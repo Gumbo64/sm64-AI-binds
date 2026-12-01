@@ -1,6 +1,0 @@
-# Branch jp-rom: build against the JP-capable sm64-binds worktree. The same
-# patch is in Cargo.toml, but /workspaces/sm64-combined/.cargo/config.toml
-# patches sm64-binds too and config patches beat manifest ones; this deeper
-# config file beats that one. Paths here are relative to objective-rrt-v2/.
-[patch.crates-io]
-sm64-binds = { path = "../../sm64-binds-jp/rust" }
