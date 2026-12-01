@@ -884,10 +884,12 @@ impl Engine {
         root: St,
         generator: Arc<dyn Generator>,
     ) -> Result<Engine> {
-        fs::create_dir_all(&cfg.out_dir)?;
         // The game version of everything written here (tree.bin, the raw
-        // .m64s): `game_version`, and "version" in summary.json.
+        // .m64s): `game_version`, and "version" in summary.json. Checked
+        // first: an out dir (e.g. OBRRT_RESUME's own) of another version is
+        // refused before anything in it is touched.
         obrrt_core::version::stamp_dir(&cfg.out_dir)?;
+        fs::create_dir_all(&cfg.out_dir)?;
         let workers = workers.into_iter().map(std::sync::Mutex::new).collect::<Vec<_>>();
         let events = BufWriter::new(File::create(format!("{}/events.jsonl", cfg.out_dir))?);
         let rng = SmallRng::seed_from_u64(cfg.seed);

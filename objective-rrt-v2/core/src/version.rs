@@ -141,10 +141,21 @@ pub fn check_saved(saved: Option<&str>, what: &str) -> Result<()> {
 /// The file in a run directory that names its game version.
 pub const DIR_FILE: &str = "game_version";
 
-/// Writes `dir`/game_version (the running game's version).
+/// Writes `dir`/game_version (the running game's version). Fails, writing
+/// nothing, if `dir` already holds another version's data: a game_version
+/// file of that version, or (on JP) an unstamped run (US data: tree.bin or
+/// summary.json without a stamp). Call it before writing anything else there.
 pub fn stamp_dir(dir: &str) -> Result<()> {
+    let file = format!("{dir}/{DIR_FILE}");
+    match std::fs::read_to_string(&file) {
+        Ok(s) => check_saved(Some(s.trim()), &format!("run {dir}"))?,
+        Err(_) if ["tree.bin", "summary.json"].iter().any(|f| std::path::Path::new(&format!("{dir}/{f}")).exists()) => {
+            check_saved(None, &format!("run {dir}"))?
+        }
+        Err(_) => {}
+    }
     std::fs::create_dir_all(dir)?;
-    std::fs::write(format!("{dir}/{DIR_FILE}"), format!("{}\n", current()))?;
+    std::fs::write(&file, format!("{}\n", current()))?;
     Ok(())
 }
 
