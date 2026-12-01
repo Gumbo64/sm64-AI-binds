@@ -23,12 +23,22 @@ else is passed to `atlas_search`'s parser (`oss2::run::atlas_args`).
 
 ## How it fits in oss2
 
-Two small changes in oss2:
+Three small changes in oss2:
 - `run::run_with` takes a per-step hook.
 - `atlas_search`'s argument and env defaults moved into `run::atlas_args`.
+- `Search::seed_from(cell, inputs)` plays from a cell as `Search::seed` plays
+  from power-on (no stop at a death or when a busy state ends).
 
-The hook runs on the coordinator thread, where `Search::seed` (play from
-power-on, keep every new or faster cell) is safe even during `run_async`.
+The hook runs on the coordinator thread, where playing on the coordinator's
+game is safe even during `run_async`.
+
+A replay isn't played from power-on. The bridge walks the archive's input tree
+(`Archive::keep_kids`, turned on at the first ingest) to the deepest cell whose
+path from power-on is a prefix of the replay, and plays only the rest from
+there (`bridge::ingest_pads`). The cells on the shared prefix are already ours
+at the same frames, so the archive ends up as a full replay would leave it.
+The peer is charged only the frames emulated: the start cell's restore, then
+the rest. `tests/prefix_ingest.rs` checks this against `Search::seed`.
 
 ## Protocol (`src/wire.rs`, `src/node.rs`)
 
@@ -81,11 +91,12 @@ Selection favours novelty over trimming:
 
 ## Limits and next steps
 
-- Replays play from power-on, so a 40k-frame replay costs 40k frames even if
-  only its last second is new. Prefix reuse would fix this: restore the
-  deepest archive node whose inputs match the replay's prefix (`keep_kids`)
-  and play only the tail. Zone-relative slices (`since_entry`) would also let
-  differently-routed peers share in-level movement.
+- A replay is played from the deepest *cell* on its shared prefix, not the
+  deepest node: a match that ends inside a node's inputs, or at a node whose
+  cell has since been replaced, starts from an earlier cell. A replay we
+  already have costs nothing, so a peer that only echoes our replays back is
+  never measured (its score stays at the prior). Zone-relative slices
+  (`since_entry`) would let differently-routed peers share in-level movement.
 - Blobs are served only by their author. `iroh-blobs` would let popular
   replays fan out across the swarm.
 - Speed mode (`--mode speedup`) runs the hook too, but its own cells are

@@ -2955,6 +2955,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sm64-binds",
+ "sm64_ai",
  "tokio",
 ]
 

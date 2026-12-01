@@ -1,8 +1,9 @@
 //! The search side, run from oss2's per-step hook (`run::run_with`) on the
 //! coordinator thread.
 //!
-//! - In: plays peers' replays from power-on (`Search::seed`) while foreign
-//!   frames stay under `budget` of the search's own, measures what each did
+//! - In: plays peers' replays while foreign frames stay under `budget` of the
+//!   search's own, from the deepest cell on the replay's path ([`ingest_pads`]:
+//!   the shared prefix isn't played again), measures what each did
 //!   to our archive ([`measure`]) and reports it to the network side, which
 //!   scores the peer by it (`score::Weights::gain`).
 //! - Out: every `period`, picks up to `k` replays worth sharing among the
@@ -165,11 +166,49 @@ pub struct Bridge {
     round_frames: u64,
     foreign_gain: f64,
     pub foreign_frames: u64,
+    /// Whether the archive keeps its nodes' children (for [`shared_prefix`]).
+    kids: bool,
+}
+
+/// The deepest cell on `pads`: a cell whose node's inputs from power-on are a
+/// prefix of `pads`, and that prefix's length. Walks the input tree from the
+/// root, so it needs [`Archive::keep_kids`]; else (or if nothing deeper
+/// matches) cell 0, power-on, at 0.
+pub fn shared_prefix(a: &Archive, pads: &[GamePad]) -> (usize, usize) {
+    // Every node whose whole path matches, with its path's length. Several
+    // can match at once (a kid whose inputs are a prefix of a sibling's).
+    let mut matched: HashMap<u32, usize> = HashMap::new();
+    let mut stack = vec![(0u32, 0usize)];
+    while let Some((n, len)) = stack.pop() {
+        matched.insert(n, len);
+        for &k in a.kids(n as usize) {
+            let seg = a.inputs(k as usize);
+            if pads.get(len..len + seg.len()) == Some(seg) {
+                stack.push((k, len + seg.len()));
+            }
+        }
+    }
+    a.cells.iter().enumerate().filter_map(|(i, c)| matched.get(&c.node).map(|&l| (i, l))).max_by_key(|x| x.1).unwrap_or((0, 0))
+}
+
+/// Plays a replay from power-on as [`Search::seed`] does, but only the part
+/// after its [`shared_prefix`] with the archive: the cells on that prefix are
+/// already ours, at the same frames, so this keeps the same new or faster
+/// cells. Returns the cells changed, the frames emulated (restoring the start
+/// cell, then the rest) and the frames skipped. The archive must keep kids.
+pub fn ingest_pads(s: &mut Search, mut pads: Vec<GamePad>) -> Result<(usize, u64, usize)> {
+    let (cell, skip) = shared_prefix(&s.archive, &pads);
+    if skip == pads.len() {
+        return Ok((0, 0, skip));
+    }
+    let restore = s.archive.nodes[s.archive.cells[cell].node as usize].replay as u64;
+    let (changed, played) = s.seed_from(cell, pads.split_off(skip))?;
+    Ok((changed, restore + played as u64, skip))
 }
 
 impl Bridge {
     pub fn new(o: Opts, rx: mpsc::Receiver<Inbound>, fb: mpsc::UnboundedSender<Feedback>, out: mpsc::UnboundedSender<Round>) -> Bridge {
-        Bridge { o, rx, fb, out, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0 }
+        Bridge { o, rx, fb, out, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0, kids: false }
     }
 
     pub fn step(&mut self, s: &mut Search) -> Result<()> {
@@ -189,14 +228,23 @@ impl Bridge {
         Ok(())
     }
 
-    /// Plays a peer's replay. An emulator error while playing it is the
-    /// peer's problem, not the search's: it scores as no gain.
+    /// Plays a peer's replay past its shared prefix with our archive. An
+    /// emulator error while playing it is the peer's problem, not the
+    /// search's: it scores as no gain, charged the replay's length.
     fn ingest(&mut self, s: &mut Search, r: Inbound) {
-        let before = Snap::of(&s.archive);
-        let frames = r.pads.len() as u64;
-        if let Err(e) = s.seed(r.pads) {
-            eprintln!("p2p: replay {} failed to play: {e}", r.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>());
+        if !self.kids {
+            s.archive.keep_kids();
+            self.kids = true;
         }
+        let before = Snap::of(&s.archive);
+        let len = r.pads.len() as u64;
+        let frames = match ingest_pads(s, r.pads) {
+            Ok((_, frames, _)) => frames,
+            Err(e) => {
+                eprintln!("p2p: replay {} failed to play: {e}", r.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>());
+                len
+            }
+        };
         self.foreign_frames += frames;
         let a = &s.archive;
         let delta = measure(&before, a, &self.o.weights);

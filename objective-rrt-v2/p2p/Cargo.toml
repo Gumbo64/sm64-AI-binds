@@ -24,3 +24,6 @@ postcard = { version = "1", features = ["alloc"] }
 futures-lite = "2"
 rand_distr = "0.5"
 data-encoding = "2"
+
+[dev-dependencies]
+sm64_ai = { path = "../../rust" }
