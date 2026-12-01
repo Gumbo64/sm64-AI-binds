@@ -1,0 +1,77 @@
+{
+  "name": "BobCoins",
+  "doc": "Simple BoB coin & red-coin collector atlas (CastleGrounds -> Lobby_0Star -> Course_BoB with key_coins + key_red_coins). Same course as bob_rush.json and star16.json, but opposite objective and finer coin-keyed buckets: demonstrates asymmetric schema-agnostic sharing where fast traversal replays still improve early BoB buckets while coin detours diverge.",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,safeland,-moatwarp",
+    "exclude_directives": [
+      "Sign::Read", "Mario::Wait"
+    ],
+    "directive_weights": {
+      "Painting::Enter": 12.0,
+      "Door::Enter": 6.0,
+      "Coin::Collect": 20.0,
+      "CoinFormation::Sweep": 20.0,
+      "Coins::Milestone": 20.0,
+      "Coins::Reach100": 24.0,
+      "RedCoin::Next": 24.0,
+      "Mission::ReachRedCoinStar": 20.0,
+      "Star::Collect": 12.0,
+      "Tech::LakituSkip": 16.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "BobCoinsAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": false
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "CastleGrounds",
+        "params": {
+          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_rules": [
+            { "min_z": -1200.0, "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "Door::Enter": 0.0, "*": 0.05 } }
+          ],
+          "directive_weights": { "Door::Enter": 24.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Side", "name": "CastleDoor", "params": { "point": [0, 803, -3155], "normal": [0, 0, -1], "radius": 1200 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_0Star",
+        "params": {
+          "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "Painting::Enter": 24.0, "Door::Enter": 12.0, "*": 0.05 }
+        },
+        "children": []
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BoB_Coins",
+        "params": {
+          "level": 9, "max_keys": 0, "max_stars": 6, "grid_log2": 8, "y_grid_log2": 8,
+          "key_coins": true, "coin_step": 5, "key_red_coins": true, "red_coin_star": 3,
+          "directive_weights": {
+            "Coin::Collect": 24.0, "CoinFormation::Sweep": 24.0, "Coins::Milestone": 24.0,
+            "Coins::Reach100": 24.0, "RedCoin::Next": 24.0, "Star::Collect": 16.0
+          }
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "BoBCoinStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      }
+    ]
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "GroundsExplore",
+  "doc": "Simple Castle Grounds free-roam atlas that avoids the castle door and explores outside hills/moat/trees instead. Designed as a fast off-wavelength peer for P2P bandit tests: diverges from star16/star0/bob_rush within ~150 frames from power-on so peers quickly tune it down.",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,safeland,-moatwarp",
+    "exclude_directives": [
+      "Door::Enter", "Tech::LakituSkip", "Sign::Read", "Mario::Wait"
+    ],
+    "directive_weights": {
+      "Door::Enter": 0.0,
+      "Tech::LakituSkip": 0.0,
+      "Mario::PosDist": 16.0,
+      "Pole::Climb": 12.0,
+      "Cannon::Enter": 12.0,
+      "Coin::Collect": 12.0,
+      "WallKick::Climb": 12.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "GroundsExploreAtlas",
+    "params": {
+      "grid_log2": 9,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": false
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "CastleGrounds_FreeRoam",
+        "params": {
+          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 7, "y_grid_log2": 7,
+          "directive_weights": { "Door::Enter": 0.0, "Tech::LakituSkip": 0.0, "Mario::PosDist": 16.0, "*": 1.0 }
+        },
+        "children": []
+      }
+    ]
+  }
+}
