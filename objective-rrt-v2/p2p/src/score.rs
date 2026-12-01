@@ -109,7 +109,7 @@ impl Default for Params {
         Params {
             half_life: Duration::from_secs(15 * 60),
             explore: 0.2,
-            proven_kframes: 20.0,
+            proven_kframes: 5.0,
             out_frac: 0.05,
             vs_own: 0.5,
             poll_min: Duration::from_secs(5),

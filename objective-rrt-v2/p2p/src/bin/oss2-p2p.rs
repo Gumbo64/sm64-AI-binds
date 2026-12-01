@@ -75,6 +75,7 @@ fn main() -> Result<()> {
     }
     cfg.weights = o.weights;
     cfg.max_frames = o.max_frames;
+    (cfg.budget, cfg.warmup) = (o.budget, o.warmup);
     // As `atlas_search` takes them (its mode defaults, `--directives`).
     let args = oss2::run::Args::parse(oss2::run::atlas_args(rest).into_iter())?;
 

@@ -40,6 +40,9 @@ pub struct Config {
     pub status_every: Duration,
     /// Log each replay played and its gain.
     pub verbose: bool,
+    /// The bridge's foreign-frame budget (`bridge::Opts`), for the explore share.
+    pub budget: f64,
+    pub warmup: u64,
 }
 
 impl Default for Config {
@@ -56,6 +59,8 @@ impl Default for Config {
             probation_frames: 20_000,
             status_every: Duration::from_secs(15),
             verbose: true,
+            budget: 0.15,
+            warmup: 60_000,
         }
     }
 }
@@ -103,15 +108,18 @@ struct State {
     /// bar peers' replays are measured against.
     own_gain: f64,
     own_kf: f64,
+    /// Our own search's frames so far.
+    own_frames: u64,
 }
 
 const OUTBOX: usize = 512;
 const PENDING: usize = 64;
 const MAX_PEERS: usize = 256;
 const MAX_REFER: usize = 3;
+const FETCH_AHEAD: usize = 4;
 const MAX_POLL_FAILS: u32 = 5;
 /// Frames an unmeasured peer may cost before the explore share applies.
-const EXPLORE_WARMUP: u64 = 30_000;
+const EXPLORE_WARMUP: u64 = 20_000;
 /// The least a fetch is charged (snapshots and diffs cost something even for
 /// a tiny replay), and what a failed one is charged at least.
 const MIN_CHARGE: u64 = 300;
@@ -167,8 +175,12 @@ impl State {
     }
 
     /// Room for another replay from an unmeasured peer.
-    fn explore_room(&self) -> bool {
-        (self.stats.explore_frames as f64) < self.scorer.p.explore * self.stats.frames_in as f64 + EXPLORE_WARMUP as f64
+    /// Unmeasured peers may take `explore` of the foreign-frame budget (which
+    /// grows with our own search's frames, as the bridge's does): however
+    /// many fresh identities turn up, they share that slice.
+    fn explore_room(&self, cfg: &Config) -> bool {
+        let budget = cfg.budget * self.own_frames as f64 + cfg.warmup as f64;
+        (self.stats.explore_frames as f64) < self.scorer.p.explore * budget + EXPLORE_WARMUP as f64
     }
 }
 
@@ -178,6 +190,8 @@ struct Shared {
     ep: Endpoint,
     lookup: MemoryLookup,
     cfg: Arc<Config>,
+    /// One open connection per peer, reused across requests.
+    conns: Arc<Mutex<HashMap<EndpointId, Connection>>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -202,18 +216,50 @@ impl Shared {
         new
     }
 
-    async fn request(&self, id: EndpointId, req: &Req) -> Result<Resp> {
+    /// The peer's open connection, or a new one.
+    async fn conn(&self, id: EndpointId) -> Result<Connection> {
+        if let Some(c) = self.conns.lock().unwrap().get(&id)
+            && c.close_reason().is_none()
+        {
+            return Ok(c.clone());
+        }
         let addr = self.lock().peers.get(&id).and_then(|p| p.addr.clone()).unwrap_or_else(|| EndpointAddr::new(id));
+        let c = self.ep.connect(addr, ALPN).await?;
+        self.conns.lock().unwrap().insert(id, c.clone());
+        Ok(c)
+    }
+
+    /// One request on its own stream of the peer's connection; a stale
+    /// cached connection is replaced and the request tried once more.
+    async fn request(&self, id: EndpointId, req: &Req) -> Result<Resp> {
+        let once = async || {
+            let conn = self.conn(id).await?;
+            let r = async {
+                let (mut send, mut recv) = conn.open_bi().await?;
+                send.write_all(&postcard::to_stdvec(req)?).await?;
+                send.finish()?;
+                let bytes = recv.read_to_end(64 << 20).await?;
+                Ok::<_, anyhow::Error>(postcard::from_bytes(&bytes)?)
+            }
+            .await;
+            if r.is_err() {
+                self.conns.lock().unwrap().remove(&id);
+            }
+            r
+        };
         let fut = async {
-            let conn = self.ep.connect(addr, ALPN).await?;
-            let (mut send, mut recv) = conn.open_bi().await?;
-            send.write_all(&postcard::to_stdvec(req)?).await?;
-            send.finish()?;
-            let bytes = recv.read_to_end(64 << 20).await?;
-            conn.close(0u32.into(), b"");
-            Ok::<_, anyhow::Error>(postcard::from_bytes(&bytes)?)
+            match once().await {
+                Ok(r) => Ok(r),
+                Err(_) => once().await,
+            }
         };
         tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow!("timed out"))?
+    }
+
+    fn forget(&self, id: &EndpointId) {
+        if let Some(c) = self.conns.lock().unwrap().remove(id) {
+            c.close(0u32.into(), b"bye");
+        }
     }
 
     fn answer(&self, req: Req) -> Resp {
@@ -309,16 +355,19 @@ impl Node {
             stats: Stats::default(),
             own_gain: 0.0,
             own_kf: 0.0,
+            own_frames: 0,
         };
         let cfg = Arc::new(cfg);
-        let sh = Shared { st: Arc::new(Mutex::new(st)), ep: ep.clone(), lookup, cfg: cfg.clone() };
+        let sh = Shared { st: Arc::new(Mutex::new(st)), ep: ep.clone(), lookup, cfg: cfg.clone(), conns: Arc::default() };
         let router = Router::builder(ep.clone()).accept(iroh_gossip::ALPN, gossip.clone()).accept(ALPN, sh.clone()).spawn();
         for a in &cfg.join {
             sh.learn(a.id, Some(a.clone()), 0.0, true);
         }
         let (gtx, mut grx) = gossip.subscribe(topic_id(&cfg.topic), cfg.join.iter().map(|a| a.id).collect()).await?.split();
 
-        let (in_tx, rx) = mpsc::channel::<Inbound>(2);
+        // Capacity: replays fetched or being fetched ahead of the search (so up
+        // to this many fetches run at once).
+        let (in_tx, rx) = mpsc::channel::<Inbound>(FETCH_AHEAD);
         let (fb, mut fb_rx) = mpsc::unbounded_channel::<Feedback>();
         let (out, mut out_rx) = mpsc::unbounded_channel::<Round>();
 
@@ -356,6 +405,7 @@ impl Node {
                     st.decay();
                     st.own_gain += round.own_gain;
                     st.own_kf += round.own_frames as f64 / 1000.0;
+                    st.own_frames += round.own_frames;
                 }
                 let mut best = None;
                 for p in round.batch {
@@ -392,13 +442,13 @@ impl Node {
         tokio::spawn(async move {
             let mut rng = SmallRng::from_os_rng();
             loop {
-                let Ok(permit) = in_tx.reserve().await else { return };
+                let Ok(permit) = in_tx.clone().reserve_owned().await else { return };
                 let choice = {
                     let mut st = s.lock();
                     st.decay();
                     let cands: Vec<EndpointId> = st.peers.iter().filter(|(_, p)| !p.pending.is_empty()).map(|(k, _)| *k).collect();
                     let floor = st.scorer.p.vs_own * st.own_rate();
-                    let allow_new = st.explore_room();
+                    let allow_new = st.explore_room(&s.cfg);
                     let mut got = None;
                     if let Some(id) = st.scorer.pick(&cands, floor, allow_new, &mut rng) {
                         let limit = if st.scorer.proven(&id) { s.cfg.max_frames } else { s.cfg.probation_frames };
@@ -418,6 +468,8 @@ impl Node {
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     continue;
                 };
+                let s = s.clone();
+                tokio::spawn(async move {
                 let r = s.request(id, &Req::Get { hash: e.hash }).await.and_then(|r| match r {
                     Resp::Replay(Some(z)) => wire::unpack(&e.hash, &z, limit),
                     _ => Err(anyhow!("not served")),
@@ -442,6 +494,7 @@ impl Node {
                         }
                     }
                 }
+                });
             }
         });
 
@@ -486,6 +539,8 @@ impl Node {
                                 // Gone (or never reachable): forget it.
                                 st.peers.remove(&id);
                                 st.scorer.remove(&id);
+                                drop(st);
+                                s.forget(&id);
                                 return;
                             }
                             if let Ok(Resp::Feed { entries, refer }) = r {

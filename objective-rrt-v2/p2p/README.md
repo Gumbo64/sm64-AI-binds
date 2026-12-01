@@ -6,7 +6,7 @@ replays through their own archive. No peer's claims are trusted. A replay is
 worth exactly what it does to *your* buckets, and each peer is tuned in or out
 by that alone. The tuning is the same whether a peer is malicious, playing
 another game, or just after a different goal: a peer whose replays don't help
-you costs a few thousand frames and is then ignored.
+you costs a few kiloframes of the explore share and is then ignored.
 
 ```sh
 cargo build --release -p oss2-p2p
@@ -52,23 +52,47 @@ the rest. `tests/prefix_ingest.rs` checks this against `Search::seed`.
   - `Get { hash }`: one replay, lz4-compressed `.m64` frames. It is checked
     against the BLAKE3 hash, so it can't be swapped in transit.
 
+Requests to a peer share one cached connection, and up to 4 fetches run at
+once (`FETCH_AHEAD`).
+
 Tuning in means polling a peer's feed more often (every 5 s for the best
-peer, 60 s for the worst) and fetching more of what's pending from it.
-Tuning out means dropping its announces and not polling it at all.
+peer, up to 60 s for worse ones, 32 s for one not yet measured) and fetching
+more of what's pending from it. Tuning out means dropping its announces and
+not polling it at all. Peers whose feed can't be reached 5 times in a row are
+forgotten; at most 256 peers and 3 referrals per feed are kept.
 
 ## Scoring (`src/score.rs`)
 
-Each played replay is diffed against the archive before and after:
+Each played replay is measured by what it changed in our archive
+(`bridge::measure`), by the same weights a peer uses to choose what to publish
+(`score::Weights`, `--w-*`):
 
-    gain = 1·added + 0.25·improved + 1·(seconds saved)      (--w-add, --w-improve, --w-sec)
+    gain = 1·added' + 0.25·improved + 1·(seconds saved) + 25·(stages reached) + 5·(seconds stages reached sooner)
 
-A peer's worth is gain per 1000 frames emulated for it. This is modelled as a
-Poisson rate with a Gamma prior (1 gain per 1 kf), and both sums decay with a
-15-minute half-life (`--half-life`), so old records fade and tuned-out peers
-get another try later. Fetches go to the peer with the highest Thompson
-sample. A fixed share (`--explore`, 20%) is reserved for peers with under
-20 kf measured, so any number of fresh identities can only ever take that
-share. A measured peer below 5% of the best peer's mean is tuned out.
+- `added'`: new buckets, each worth `100/(100+n)` in a group already holding
+  `n` (`--dense`). Bulk in a crowded area counts for little, and a new area
+  counts fully.
+- Seconds saved count once per group (the largest saving among its improved
+  buckets). One faster route improves hundreds of buckets by about the same
+  amount, and that's one improvement.
+- Stages are the atlas's groups: reaching one first, or sooner (its earliest
+  bucket), is the milestone term and dominates.
+
+A peer's worth is gain per 1000 frames emulated for it (at least 300 per
+replay; a failed fetch is charged the replay's length at gain 0, so peers that
+don't deliver get measured and tuned out). This is modelled as a Poisson rate
+with a Gamma prior (1 gain per kf), and the sums decay with a 15-minute
+half-life (`--half-life`), so old records fade and tuned-out peers get another
+try later.
+
+Which pending replay to fetch next:
+- among measured peers (5 kf or more), the highest Thompson sample, which must
+  also clear half our own search's gain per kf (`--vs-own`). Below that, our
+  own search makes better use of the frames;
+- peers not yet measured may take `--explore` (20%) of the foreign-frame
+  budget, so any number of fresh identities share that slice, each with
+  replays of at most `--probation` (20000) frames;
+- a measured peer below 5% of the best peer's mean is tuned out.
 
 Foreign replays are capped at `--budget` (15%) of the search's own frames,
 plus a `--warmup` of 60 kf on top.
@@ -77,12 +101,13 @@ plus a `--warmup` of 60 kf on top.
 
 Every `--publish-secs` (20), up to `--publish-k` (8) replays are chosen from
 the buckets this peer's *own* search added or improved since the last round.
-Buckets a peer gave it are never re-shared, since they would only echo back.
-Selection favours novelty over trimming:
+Buckets and stages a peer gave it are never re-shared, since they would only
+echo back. Selection favours novelty over trimming, by the receivers' weights:
 
-- a new bucket is worth `w-add`; an improvement is worth `w-improve` plus
-  `w-sec` per second saved, or nothing if it saves under `--min-saved` (15)
-  frames;
+- a new bucket is worth `w-add·100/(100+n)`; an improvement is worth
+  `w-improve` plus `w-sec` per second saved, or nothing if it saves under
+  `--min-saved` (15) frames; the bucket that is now a stage's earliest carries
+  that stage's milestone worth;
 - a replay to a node collects the worth of everything on its path, longest
   first, so a replay that is a prefix of a chosen one is dropped (the longer
   one carries it);
@@ -93,9 +118,7 @@ Selection favours novelty over trimming:
 
 - A replay is played from the deepest *cell* on its shared prefix, not the
   deepest node: a match that ends inside a node's inputs, or at a node whose
-  cell has since been replaced, starts from an earlier cell. A replay we
-  already have costs nothing, so a peer that only echoes our replays back is
-  never measured (its score stays at the prior). Zone-relative slices
+  cell has since been replaced, starts from an earlier cell. Zone-relative slices
   (`since_entry`) would let differently-routed peers share in-level movement.
 - Blobs are served only by their author. `iroh-blobs` would let popular
   replays fan out across the swarm.
