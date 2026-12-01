@@ -5,6 +5,9 @@
 //! (a few nanoseconds per field). The names come from `fields.tsv`, generated
 //! from the decomp headers and the build's linker map by `tools/gen_fields.py`
 //! (`FIELDS.md` lists them all; [`list_fields`] enumerates them for a DSL).
+//! Globals' addresses are per game version: `fields.tsv` is the US build's,
+//! `fields_jp.tsv` (`gen_fields.py jp`) gives the JP address of each by name;
+//! [`table`] is the running version's.
 //!
 //! Path grammar (`root (step)*`):
 //! - `root`: a global (`gGlobalTimer`, `gRandomSeed16`, `gMarioStates`, `gCamera`,
@@ -27,6 +30,8 @@ use obrrt_core::St;
 use super::behaviours;
 
 const TSV: &str = include_str!("fields.tsv");
+/// JP addresses of the globals, by name (globals JP lacks are left out).
+const TSV_JP: &str = include_str!("fields_jp.tsv");
 fn pool() -> usize {
     obrrt_core::layout::addrs().gObjectPool as usize
 }
@@ -119,9 +124,11 @@ pub fn struct_size(name: &str) -> Option<usize> {
     }
 }
 
+/// The running game version's table (resolved once per version).
 pub fn table() -> &'static Table {
-    static T: OnceLock<Table> = OnceLock::new();
-    T.get_or_init(|| {
+    static T: [OnceLock<Table>; 2] = [OnceLock::new(), OnceLock::new()];
+    let v = obrrt_core::version::current();
+    T[v as usize].get_or_init(|| {
         let mut t = Table { globals: HashMap::new(), structs: HashMap::new() };
         for line in TSV.lines() {
             if line.starts_with('#') || line.is_empty() {
@@ -139,6 +146,23 @@ pub fn table() -> &'static Table {
                 }
                 _ => {}
             }
+        }
+        if v == obrrt_core::Version::Jp {
+            let jp: HashMap<&str, usize> = TSV_JP
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .map(|l| {
+                    let (n, a) = l.split_once('\t').unwrap();
+                    (n, a.parse().unwrap())
+                })
+                .collect();
+            t.globals.retain(|n, g| match jp.get(n.as_str()) {
+                Some(&a) => {
+                    g.addr = a;
+                    true
+                }
+                None => false,
+            });
         }
         t
     })
