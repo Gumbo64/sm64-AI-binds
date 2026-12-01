@@ -163,6 +163,12 @@ pub fn coarsen(schema: &str) -> Result<String> {
 }
 
 pub fn run(args: Args, share: bool) -> Result<()> {
+    run_with(args, share, &mut |_| Ok(()))
+}
+
+/// [`run`], calling `hook` once per search step on the coordinator thread
+/// (where [`Search::play_from`] is safe): the p2p crate swaps replays there.
+pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Result<()>) -> Result<()> {
     let stem = std::path::Path::new(&args.schema).file_stem().unwrap().to_string_lossy().to_string();
     let dir = args.out.clone().unwrap_or_else(|| format!("runs/{stem}{}", if share { "-share" } else { "" }));
     std::fs::create_dir_all(&dir)?;
@@ -342,6 +348,7 @@ pub fn run(args: Args, share: bool) -> Result<()> {
             let this_epoch_secs = epoch_secs.min(remaining);
             let mut on_step = |search: &mut Search| -> Result<bool> {
                 iter += 1;
+                hook(search)?;
                 if let Some(sh) = auto_sharer.as_mut()
                     && iter % 120 == 0
                 {
@@ -457,6 +464,7 @@ pub fn run(args: Args, share: bool) -> Result<()> {
     if !done(iter, search.frames) {
         let mut on_step = |search: &mut Search| -> Result<bool> {
             iter += 1;
+            hook(search)?;
             if let Some(sh) = sharer.as_mut()
                 && iter % 100 == 0
             {
@@ -546,4 +554,82 @@ pub fn run(args: Args, share: bool) -> Result<()> {
         search.improved_per_mframe()
     );
     Ok(())
+}
+
+fn set_default(key: &str, val: &str) {
+    if std::env::var_os(key).is_none() {
+        // Safe: single-threaded at process startup before spawning rayon workers.
+        unsafe { std::env::set_var(key, val) };
+    }
+}
+
+/// `atlas_search`'s arguments with its own (`--directives`) taken out and its
+/// environment defaults set (see the `atlas_search` binary's doc).
+pub fn atlas_args(raw: Vec<String>) -> Vec<String> {
+    let mut is_speedup = false;
+    let mut directives: Option<String> = None;
+    let mut forwarded = Vec::with_capacity(raw.len());
+    let mut i = 0;
+    while i < raw.len() {
+        if raw[i] == "--mode" && i + 1 < raw.len() {
+            is_speedup = raw[i + 1] == "speedup";
+            forwarded.push(raw[i].clone());
+            forwarded.push(raw[i + 1].clone());
+            i += 2;
+        } else if raw[i] == "--directives" && i + 1 < raw.len() {
+            directives = Some(raw[i + 1].clone());
+            i += 2;
+        } else {
+            forwarded.push(raw[i].clone());
+            i += 1;
+        }
+    }
+    if let Some(d) = directives {
+        unsafe { std::env::set_var("OBRRT_SPEC", d) };
+    }
+    set_default("OBRRT_GROUNDS_FIX", "1");
+    set_default("OBRRT_MOVES", "1");
+    set_default("OBRRT_MOVE_GA", "1");
+    set_default("OBRRT_MOVE_GA_EXTRA", "1");
+    set_default("OBRRT_MOVES_MODES", "1");
+    set_default("OBRRT_MOVES_EXTRA", "1");
+    set_default("OBRRT_MOVES_SEEDED", "1");
+    set_default("OBRRT_CALM", "1");
+    set_default("OBRRT_GA_GAMMA", "0.995");
+    set_default("OSS_ASYNC", "1");
+    // `OBRRT_TECH` and `OBRRT_EXCLUDE_KINDS` are now configured declaratively
+    // from the loaded Atlas (`Root.params.tech`, `tech_explore`, `exclude_directives`)
+    // in `oss2::run`, with env vars overriding if explicitly passed.
+    set_default("OBRRT_GOAL_WIDE", "1");
+    set_default("OBRRT_SWIM_HOLD", "1");
+    set_default("OBRRT_LAKITU_ARC", "1");
+    set_default("OBRRT_PAINTING_FAST", "1");
+    set_default("OBRRT_PAINT_FRONT", "1");
+    set_default("OBRRT_RED_V2", "1");
+    set_default("OBRRT_WFCLIMB", "1");
+    set_default("OBRRT_TALK_NIL", "1");
+    set_default("OBRRT_GP_CATCH", "1");
+    if is_speedup {
+        set_default("OSS_GA", "1.0");
+        set_default("OSS_GA_BY", "frames");
+        set_default("OSS_GA_HARVEST", "winner");
+        set_default("OSS_SELECT", "route");
+        set_default("OSS_GA_TARGET", "hybrid");
+        set_default("OSS_PROP", "0.15");
+        set_default("OSS_SPEED_EXPLORE", "0.15");
+        set_default("OBRRT_GA_KEEP_SEED", "1");
+        // Default to NO corridor so speedup can discover global route shortcuts
+        // (faster stars, LakituSkip, skipping detours) as well as local movement shaves!
+        set_default("OSS_CORRIDOR", "0");
+        set_default("OBRRT_GA_SCALE", "1.5");
+        set_default("OBRRT_GA_BUDGET", "1");
+    } else {
+        set_default("OSS_GA", "0.95");
+        set_default("OSS_GA_BY", "expansions");
+        set_default("OSS_GA_HARVEST", "winner");
+        set_default("OSS_FRONTIER", "0.98");
+        set_default("OBRRT_GA_SCALE", "1.5");
+        set_default("OBRRT_GA_BUDGET", "1");
+    }
+    forwarded
 }

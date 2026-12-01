@@ -1,0 +1,26 @@
+[package]
+name = "oss2-p2p"
+description = "oss2 over iroh: peers swap replays and each tunes into the peers whose replays improve its own buckets."
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "oss2-p2p"
+path = "src/bin/oss2-p2p.rs"
+
+[dependencies]
+anyhow.workspace = true
+rand.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sm64-binds.workspace = true
+lz4_flex.workspace = true
+oss2 = { path = "../oss2" }
+iroh = "1.5"
+iroh-gossip = "0.103"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+blake3 = "1"
+postcard = { version = "1", features = ["alloc"] }
+futures-lite = "2"
+rand_distr = "0.5"
+data-encoding = "2"
