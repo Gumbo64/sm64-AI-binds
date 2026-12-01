@@ -1,0 +1,217 @@
+{
+  "name": "Star0",
+  "doc": "Unified 0-Star Run Config + Hierarchical Bucketing Atlas (v7): companion to star16.json demonstrating partial P2P overlap. Shares CastleGrounds and Lobby_0Star identically (direct Frame-0 .m64 transfer); diverges completely on star courses (BoB/WF/CCM/PSS/LLL/SSL/HMC/DDD/MIPS vs LBLJ/SBLJ); and revisits BitDW/Bowser1/BitFS/Bowser2/Upstairs_Key2/BitS/Bowser3 at different (stars, frame) counts with BLJ-focused Lenses (transferable via zone-relative input slices even when Frame-0 replays do not match Root's star count).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,lblj,safeland,-moatwarp",
+    "exclude_directives": [
+      "Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait",
+      "Coin::Collect", "Coins::Milestone", "CoinFormation::Sweep",
+      "BlueCoinSwitch::Press", "BlueCoinSwitch::Pound", "CrazyBox::Bounce"
+    ],
+    "directive_weights": {
+      "Coin::Collect": 0.05, "CoinFormation::Sweep": 0.05, "Coins::Milestone": 0.05, "Coins::Reach100": 0.05,
+      "OneUp::Collect": 0.05, "OneUpTrigger::Touch": 0.05, "Heart::Spin": 0.05,
+      "Mario::PosDist": 0.08, "Mario::Settle": 0.08, "Secrets::Tour": 0.05,
+      "Cannon::Enter": 0.05, "Post::Circle": 0.05, "Sign::Read": 0.05, "Teleporter::Enter": 0.05,
+      "Star::*": 0.05, "Painting::*": 0.05, "RedCoin::*": 0.05, "Mips::*": 0.05,
+      "Door::Enter": 0.50, "Platform::Ride": 0.90, "Platform::Board": 0.90,
+      "BowserStage::*": 10.0, "Pipe::*": 10.0, "KeyDoor::*": 10.0, "Zone::*": 8.0, "Bowser::*": 10.0,
+      "Mission::BowserCourse": 10.0, "PurpleSwitch::Press": 8.0, "Pole::Climb": 8.0,
+      "WarpFloor::*": 8.0, "WarpHole::*": 6.0,
+      "Tech::LakituSkip": 16.0, "Tech::Lblj": 16.0, "Tech::Door30Blj": 16.0,
+      "Tech::Door50Blj": 16.0, "Tech::Climb3F": 12.0, "Tech::EndlessStairsBlj": 16.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Star0Atlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": false
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "CastleGrounds",
+        "params": {
+          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_rules": [
+            { "min_z": -1200.0, "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "Door::Enter": 0.0, "*": 0.05 } }
+          ],
+          "directive_weights": { "Door::Enter": 24.0, "*": 0.05 }
+        },
+        "children": [
+          {
+            "kind": "Side",
+            "name": "CastleDoor",
+            "params": { "point": [0, 803, -3155], "normal": [0, 0, -1], "radius": 1200 }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_0Star",
+        "params": {
+          "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "Tech::Lblj": 28.0, "BowserStage::Enter": 24.0, "WarpFloor::Enter": 24.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Lens", "name": "LobbyBLJ", "params": { "center": [-2230, 0, 303], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Side", "name": "StarDoor8", "params": { "point": [-2652, 512, -1463], "normal": [0.7071, 0, 0.7071], "radius": 2500 } },
+          { "kind": "Lens", "name": "TrapFloor", "params": { "center": [-5513, 717, -4324], "radius": 900, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "BitDW",
+        "params": {
+          "level": 17, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Lens", "name": "FerrisBLJ", "params": { "center": [370, -1666, 3989], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Lens", "name": "BitDWPipe", "params": { "center": [6816, 2860, -7], "radius": 600, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser1",
+        "params": { "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8 },
+        "children": [
+          { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_Key1",
+        "params": {
+          "level": 6, "area": 1, "min_keys": 1, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "KeyDoor::Enter": 24.0, "Door::Enter": 16.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Side", "name": "BasementKeyDoor", "params": { "point": [-1023, -1074, 922], "normal": [0, 0, 1], "radius": 1500 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Basement_Key1",
+        "params": {
+          "level": 6, "area": 3, "min_keys": 1, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_rules": [
+            { "min_x": 320.0, "weights": { "BowserStage::Enter": 24.0, "WarpHole::Enter": 24.0, "*": 0.05 } }
+          ],
+          "directive_weights": { "Tech::Door30Blj": 28.0, "BowserStage::Enter": 20.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Lens", "name": "BasementBLJ", "params": { "center": [-926, -1044, 1496], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Side", "name": "StarDoor30", "params": { "point": [307, -1074, 1997], "normal": [-1, 0, 0], "radius": 1800 } },
+          { "kind": "Lens", "name": "BitFSWarp", "params": { "center": [4147, -1280, 1997], "radius": 1200, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "BitFS",
+        "params": {
+          "level": 19, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "key_health": false,
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Lens", "name": "BitFSElevatorBLJ", "params": { "center": [-6288, 2495, 563], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Lens", "name": "BitFSPipe", "params": { "center": [6735, 3681, 99], "radius": 600, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser2",
+        "params": { "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8 },
+        "children": [
+          { "kind": "Lens", "name": "Bowser2BLJ", "params": { "center": [-2798, 727, -1266], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "BitFS_ExitKey2",
+        "params": {
+          "level": 19, "min_keys": 2, "grid_log2": 9, "y_grid_log2": 9,
+          "directive_weights": { "Mario::GoToCastle": 24.0, "Mario::Settle": 24.0, "*": 0.05 }
+        },
+        "children": []
+      },
+      {
+        "kind": "Stage",
+        "name": "Basement_Key2",
+        "params": {
+          "level": 6, "area": 3, "min_keys": 2, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 2,
+          "directive_weights": { "Door::Enter": 22.0, "KeyDoor::Enter": 22.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Side", "name": "StarDoor30_Key2", "params": { "point": [307, -1074, 1997], "normal": [1, 0, 0], "radius": 1800 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_Key2",
+        "params": {
+          "level": 6, "area": 1, "min_keys": 2, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 4,
+          "directive_weights": { "KeyDoor::Enter": 22.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Lens", "name": "EastStepBLJ", "params": { "center": [3389, 307, -1620], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Side", "name": "UpstairsKeyDoor", "params": { "point": [-1023, 512, -1074], "normal": [0, 0, 1], "radius": 1500 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Upstairs_Key2",
+        "params": {
+          "level": 6, "area": 2, "min_keys": 2, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 6,
+          "directive_rules": [
+            { "min_y": 3050.0, "weights": { "Door::Enter": 18.0, "Tech::Door50Blj": 18.0, "Tech::Climb3F": 18.0, "StarDoor::Enter": 18.0, "Tech::EndlessStairsBlj": 24.0, "BowserStage::Enter": 18.0, "*": 0.05 } }
+          ],
+          "directive_weights": { "Tech::Door50Blj": 24.0, "Tech::Climb3F": 18.0, "StarDoor::Enter": 18.0, "Tech::EndlessStairsBlj": 24.0, "BowserStage::Enter": 18.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Lens", "name": "Door50StairsBLJ", "params": { "center": [-180, 1203, 1558], "radius": 500, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 90 } },
+          { "kind": "Side", "name": "StarDoor50", "params": { "point": [-250, 2253, 4900], "normal": [0, 0, -1], "radius": 2200 } },
+          { "kind": "Lens", "name": "EndlessStairsBLJ", "params": { "center": [-210, 3174, 3050], "radius": 500, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 90 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "BitS",
+        "params": {
+          "level": 21, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "PurpleSwitchPress", "name": "BitSPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },
+          { "kind": "Lens", "name": "BitSFerrisBLJ1", "params": { "center": [-1233, -1085, -629], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Lens", "name": "BitSFerrisBLJ2", "params": { "center": [2595, 5441, -921], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Lens", "name": "BitSPipe", "params": { "center": [351, 6652, -6030], "radius": 600, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser3",
+        "params": { "level": 34, "grid_log2": 8, "y_grid_log2": 8 },
+        "children": [
+          { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "EndingCredits",
+        "params": { "level": 16, "min_keys": 2, "grid_log2": 10, "stage_bonus": 5000 },
+        "children": []
+      }
+    ]
+  }
+}
