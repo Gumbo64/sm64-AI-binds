@@ -42,6 +42,8 @@ pub struct Feedback {
     pub hash: Hash,
     pub delta: Delta,
     pub frames: u64,
+    /// The groups whose buckets it added or improved (variety).
+    pub groups: Vec<u16>,
 }
 
 pub struct Publish {
@@ -69,11 +71,13 @@ pub struct Opts {
     pub min_saved: u32,
     pub max_frames: u32,
     pub weights: Weights,
+    /// Time per search step spent playing peers' replays (at least one).
+    pub ingest_time: Duration,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { budget: 0.15, warmup: 60_000, period: Duration::from_secs(20), k: 8, min_saved: 15, max_frames: 200_000, weights: Weights::default() }
+        Opts { budget: 0.15, warmup: 60_000, period: Duration::from_secs(20), k: 8, min_saved: 15, max_frames: 200_000, weights: Weights::default(), ingest_time: Duration::from_millis(30) }
     }
 }
 
@@ -212,7 +216,12 @@ impl Bridge {
     }
 
     pub fn step(&mut self, s: &mut Search) -> Result<()> {
-        if (self.foreign_frames as f64) < self.o.budget * s.frames as f64 + self.o.warmup as f64
+        // Steps come as often as the search's rollouts finish (with one worker
+        // and long GA jobs, about once a second), so play what's waiting for
+        // up to `ingest_ms` each step, not one replay.
+        let t = Instant::now();
+        while (self.foreign_frames as f64) < self.o.budget * s.frames as f64 + self.o.warmup as f64
+            && t.elapsed() < self.o.ingest_time
             && let Ok(r) = self.rx.try_recv()
         {
             self.ingest(s, r);
@@ -249,12 +258,16 @@ impl Bridge {
         let a = &s.archive;
         let delta = measure(&before, a, &self.o.weights);
         self.foreign_gain += self.o.weights.gain(&delta);
+        let mut groups = Vec::new();
         for (i, _) in changes(&before, a) {
             self.foreign.insert(a.cells[i].node);
+            groups.push(a.cells[i].group);
         }
+        groups.sort_unstable();
+        groups.dedup();
         let (reached, sooner) = milestones(&before, a);
         self.foreign_groups.extend(reached.into_iter().chain(sooner.into_iter().map(|x| x.0)));
-        let _ = self.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames });
+        let _ = self.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames, groups });
     }
 
     /// This round's replays, best first.

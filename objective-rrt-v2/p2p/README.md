@@ -53,7 +53,8 @@ the rest. `tests/prefix_ingest.rs` checks this against `Search::seed`.
     against the BLAKE3 hash, so it can't be swapped in transit.
 
 Requests to a peer share one cached connection, and up to 4 fetches run at
-once (`FETCH_AHEAD`).
+once (`FETCH_AHEAD`, 8); the search plays what has arrived for up to
+`--ingest-ms` (30) per step.
 
 Tuning in means polling a peer's feed more often (every 5 s for the best
 peer, up to 60 s for worse ones, 32 s for one not yet measured) and fetching

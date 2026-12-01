@@ -11,6 +11,7 @@
 //! - `--warmup <frames>`: foreign frames allowed on top (default 60000).
 //! - `--publish-secs <s>`, `--publish-k <n>`: a round of up to n replays every s (20, 8).
 //! - `--min-saved <frames>`: smallest improvement worth sharing (15).
+//! - `--ingest-ms <ms>`: time per search step for playing peers' replays (30).
 //! - `--w-add`, `--w-improve`, `--w-sec`, `--w-reach`, `--w-ms-sec`, `--dense`:
 //!   gain weights (1 per new bucket, 0.25 per faster one, 1 per second saved,
 //!   25 per stage reached first, 5 per second a stage is reached sooner; new
@@ -58,6 +59,7 @@ fn main() -> Result<()> {
             "--publish-secs" => o.period = Duration::from_secs_f64(val()?.parse()?),
             "--publish-k" => o.k = val()?.parse()?,
             "--min-saved" => o.min_saved = val()?.parse()?,
+            "--ingest-ms" => o.ingest_time = Duration::from_millis(val()?.parse()?),
             "--w-add" => o.weights.add = val()?.parse()?,
             "--w-improve" => o.weights.improve = val()?.parse()?,
             "--w-sec" => o.weights.per_sec = val()?.parse()?,

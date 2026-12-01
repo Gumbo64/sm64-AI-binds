@@ -110,13 +110,16 @@ struct State {
     own_kf: f64,
     /// Our own search's frames so far.
     own_frames: u64,
+    /// Groups each peer's replays changed (variety), and all of them.
+    touched: HashMap<EndpointId, HashSet<u16>>,
+    touched_all: HashSet<u16>,
 }
 
 const OUTBOX: usize = 512;
 const PENDING: usize = 64;
 const MAX_PEERS: usize = 256;
 const MAX_REFER: usize = 3;
-const FETCH_AHEAD: usize = 4;
+const FETCH_AHEAD: usize = 8;
 const MAX_POLL_FAILS: u32 = 5;
 /// Frames an unmeasured peer may cost before the explore share applies.
 const EXPLORE_WARMUP: u64 = 20_000;
@@ -356,6 +359,8 @@ impl Node {
             own_gain: 0.0,
             own_kf: 0.0,
             own_frames: 0,
+            touched: HashMap::new(),
+            touched_all: HashSet::new(),
         };
         let cfg = Arc::new(cfg);
         let sh = Shared { st: Arc::new(Mutex::new(st)), ep: ep.clone(), lookup, cfg: cfg.clone(), conns: Arc::default() };
@@ -589,6 +594,8 @@ impl Node {
                 st.scorer.observe(f.from, gain, charge);
                 st.stats.played += 1;
                 st.stats.frames_in += charge;
+                st.touched.entry(f.from).or_default().extend(f.groups.iter().copied());
+                st.touched_all.extend(f.groups.iter().copied());
                 st.stats.gain += gain;
                 st.stats.reached += d.reached as u64;
                 st.stats.ms_saved += d.ms_saved;
@@ -654,11 +661,20 @@ impl Shared {
             .map(|(id, p)| {
                 let sc = st.scorer.peers.get(*id).cloned().unwrap_or_default();
                 let tag = if st.scorer.tuned_out(id) { "out" } else if st.scorer.proven(id) { "in" } else { "new" };
-                format!("{}[{tag} {:.2}/kf {}r {:.0}g {}kf q{}]", id.fmt_short(), st.scorer.mean(id), sc.replays, sc.total_gain, sc.total_frames / 1000, p.pending.len())
+                format!(
+                    "{}[{tag} {:.2}/kf {}r {:.0}g {}kf {}grp q{}]",
+                    id.fmt_short(),
+                    st.scorer.mean(id),
+                    sc.replays,
+                    sc.total_gain,
+                    sc.total_frames / 1000,
+                    st.touched.get(*id).map_or(0, |g| g.len()),
+                    p.pending.len()
+                )
             })
             .collect();
         format!(
-            "p2p: {} peers, own {:.2}/kf | out: published {} served {} | in: announces {} fetched {} (failed {}) played {} ({}kf, gain {:.0}, stages +{} -{}f) | {}",
+            "p2p: {} peers, own {:.2}/kf | out: published {} served {} | in: announces {} fetched {} (failed {}) played {} ({}kf, gain {:.0}, stages +{} -{}f, {} groups) | {}",
             st.peers.len(),
             st.own_rate(),
             t.published,
@@ -671,6 +687,7 @@ impl Shared {
             t.gain,
             t.reached,
             t.ms_saved,
+            st.touched_all.len(),
             list.join(" ")
         )
     }
