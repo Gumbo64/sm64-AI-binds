@@ -80,6 +80,11 @@ pub trait Objective: Send + Sync {
     fn stage_bonus(&self, _st: &St) -> Option<i32> {
         None
     }
+    /// The game versions this facet applies to (empty, the default: every
+    /// version); on another version it is never evaluated (writes nothing).
+    fn versions(&self) -> &[obrrt_core::Version] {
+        &[]
+    }
 }
 
 /// One schema node as written in the file.
@@ -378,7 +383,9 @@ impl Cx<'_> {
         let insts = self.insts;
         let (parent, st) = (self.cur, self.st);
         self.cur = insts[parent].children[i];
-        insts[self.cur].obj.eval(st, self);
+        if obrrt_core::version::applies(insts[self.cur].obj.versions()) {
+            insts[self.cur].obj.eval(st, self);
+        }
         self.cur = parent;
     }
 
