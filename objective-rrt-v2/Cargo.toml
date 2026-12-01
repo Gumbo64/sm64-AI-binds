@@ -28,3 +28,7 @@ obrrt-spec = { path = "spec" }
 debug = true
 lto = "thin"
 codegen-units = 1
+
+# Branch jp-rom: the JP-capable sm64-binds (RomVersion, version autodetect) from its worktree.
+[patch.crates-io]
+sm64-binds = { path = "../../sm64-binds-jp/rust" }
