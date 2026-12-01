@@ -252,6 +252,8 @@ impl Generator for Registry {
         if !excl.is_empty() {
             out.retain(|o| !excl.iter().any(|k| k == o.kind()));
         }
+        // Objectives tagged for another game version (Objective::versions).
+        out.retain(|o| obrrt_core::version::applies(o.versions()));
         out
     }
 }
