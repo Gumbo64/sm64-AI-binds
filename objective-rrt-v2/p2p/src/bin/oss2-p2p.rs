@@ -17,7 +17,9 @@
 //!   buckets in a group of n are worth 100/(100+n)). See `score::Weights`.
 //! - `--explore <f>`: share of fetches for unmeasured peers (0.2).
 //! - `--half-life <s>`: score decay (900).
-//! - `--probation <frames>`: longest replay from an unmeasured peer (200000).
+//! - `--probation <frames>`: longest replay from an unmeasured peer (20000).
+//! - `--vs-own <f>`: fetch from a measured peer only if its sampled gain per
+//!   frame is at least f times our own search's (0.5).
 //! - `--ticket-file <file>`: also write this node's ticket there.
 //! - `--quiet`: no line per played replay.
 
@@ -63,6 +65,7 @@ fn main() -> Result<()> {
             "--w-ms-sec" => o.weights.ms_sec = val()?.parse()?,
             "--dense" => o.weights.dense = val()?.parse()?,
             "--explore" => cfg.score.explore = val()?.parse()?,
+            "--vs-own" => cfg.score.vs_own = val()?.parse()?,
             "--half-life" => cfg.score.half_life = Duration::from_secs_f64(val()?.parse()?),
             "--probation" => cfg.probation_frames = val()?.parse()?,
             "--ticket-file" => ticket_file = Some(val()?),

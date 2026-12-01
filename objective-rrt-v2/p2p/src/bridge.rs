@@ -48,6 +48,15 @@ pub struct Publish {
     pub novelty: f32,
 }
 
+/// One publish round: the replays, and what our own search gained (by the
+/// same weights, peers' contributions taken out) over how many frames, which
+/// is the bar a peer's replays have to clear (`score::Scorer::pick`).
+pub struct Round {
+    pub batch: Vec<Publish>,
+    pub own_gain: f64,
+    pub own_frames: u64,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
     /// Foreign frames allowed per own frame.
@@ -144,7 +153,7 @@ pub struct Bridge {
     pub o: Opts,
     pub rx: mpsc::Receiver<Inbound>,
     pub fb: mpsc::UnboundedSender<Feedback>,
-    pub out: mpsc::UnboundedSender<Vec<Publish>>,
+    pub out: mpsc::UnboundedSender<Round>,
     /// The archive at the last round.
     last: Snap,
     /// Nodes that peers' replays put in cells since the last round, and the
@@ -152,44 +161,52 @@ pub struct Bridge {
     foreign: HashSet<u32>,
     foreign_groups: HashSet<usize>,
     last_pub: Instant,
+    /// The search's frames at the last round, and peers' gain since.
+    round_frames: u64,
+    foreign_gain: f64,
     pub foreign_frames: u64,
 }
 
 impl Bridge {
-    pub fn new(o: Opts, rx: mpsc::Receiver<Inbound>, fb: mpsc::UnboundedSender<Feedback>, out: mpsc::UnboundedSender<Vec<Publish>>) -> Bridge {
-        Bridge { o, rx, fb, out, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), foreign_frames: 0 }
+    pub fn new(o: Opts, rx: mpsc::Receiver<Inbound>, fb: mpsc::UnboundedSender<Feedback>, out: mpsc::UnboundedSender<Round>) -> Bridge {
+        Bridge { o, rx, fb, out, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0 }
     }
 
     pub fn step(&mut self, s: &mut Search) -> Result<()> {
         if (self.foreign_frames as f64) < self.o.budget * s.frames as f64 + self.o.warmup as f64
             && let Ok(r) = self.rx.try_recv()
         {
-            self.ingest(s, r)?;
+            self.ingest(s, r);
         }
         if self.last_pub.elapsed() >= self.o.period {
             self.last_pub = Instant::now();
+            let total = self.o.weights.gain(&measure(&self.last, &s.archive, &self.o.weights));
+            let own_gain = (total - std::mem::take(&mut self.foreign_gain)).max(0.0);
+            let own_frames = s.frames - std::mem::replace(&mut self.round_frames, s.frames);
             let batch = self.pick(&s.archive);
-            if !batch.is_empty() {
-                let _ = self.out.send(batch);
-            }
+            let _ = self.out.send(Round { batch, own_gain, own_frames });
         }
         Ok(())
     }
 
-    fn ingest(&mut self, s: &mut Search, r: Inbound) -> Result<()> {
+    /// Plays a peer's replay. An emulator error while playing it is the
+    /// peer's problem, not the search's: it scores as no gain.
+    fn ingest(&mut self, s: &mut Search, r: Inbound) {
         let before = Snap::of(&s.archive);
         let frames = r.pads.len() as u64;
-        s.seed(r.pads)?;
+        if let Err(e) = s.seed(r.pads) {
+            eprintln!("p2p: replay {} failed to play: {e}", r.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>());
+        }
         self.foreign_frames += frames;
         let a = &s.archive;
         let delta = measure(&before, a, &self.o.weights);
+        self.foreign_gain += self.o.weights.gain(&delta);
         for (i, _) in changes(&before, a) {
             self.foreign.insert(a.cells[i].node);
         }
         let (reached, sooner) = milestones(&before, a);
         self.foreign_groups.extend(reached.into_iter().chain(sooner.into_iter().map(|x| x.0)));
         let _ = self.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames });
-        Ok(())
     }
 
     /// This round's replays, best first.
@@ -226,7 +243,7 @@ impl Bridge {
             if c.frames == a.groups[g].best_frames && !self.foreign_groups.contains(&g) {
                 v += ms.remove(&g).unwrap_or(0.0);
             }
-            if v > 0.0 {
+            if v > 0.0 && c.frames <= self.o.max_frames {
                 worth.insert(c.node, (v, c.group, c.frames));
             }
         }
@@ -260,7 +277,6 @@ impl Bridge {
         first.extend(rest);
         first
             .into_iter()
-            .filter(|r| worth[&r.1].2 <= self.o.max_frames)
             .take(self.o.k)
             .map(|(v, n, _)| Publish { pads: a.path(n as usize), novelty: v as f32 })
             .collect()

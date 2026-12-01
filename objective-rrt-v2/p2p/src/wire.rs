@@ -93,7 +93,7 @@ pub fn pack(pads: &[GamePad]) -> (Hash, Vec<u8>) {
 pub fn unpack(hash: &Hash, z: &[u8], max_frames: u32) -> Result<Vec<GamePad>> {
     ensure!(z.len() >= 4, "short replay");
     let n = u32::from_le_bytes(z[..4].try_into().unwrap());
-    if n % 4 != 0 || n / 4 > max_frames {
+    if n == 0 || n % 4 != 0 || n / 4 > max_frames {
         bail!("replay of {} bytes (limit {max_frames} frames)", n);
     }
     let raw = lz4_flex::decompress_size_prepended(z)?;

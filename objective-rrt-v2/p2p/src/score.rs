@@ -85,12 +85,17 @@ impl Weights {
 #[derive(Clone, Copy, Debug)]
 pub struct Params {
     pub half_life: Duration,
-    /// Share of fetches reserved for peers not yet measured.
+    /// Share of foreign frames that may go to peers not yet measured (the
+    /// node enforces it in frames; see `node`).
     pub explore: f64,
     /// Decayed kiloframes after which a peer counts as measured.
     pub proven_kframes: f64,
     /// Measured peers below this fraction of the best peer's mean are tuned out.
     pub out_frac: f64,
+    /// A measured peer is only fetched from when its sampled rate is at least
+    /// this fraction of our own search's rate: otherwise our own search makes
+    /// better use of those frames.
+    pub vs_own: f64,
     /// Feed polling: the best peer every `poll_min`, the worst every `poll_max`.
     pub poll_min: Duration,
     pub poll_max: Duration,
@@ -106,11 +111,24 @@ impl Default for Params {
             explore: 0.2,
             proven_kframes: 20.0,
             out_frac: 0.05,
+            vs_own: 0.5,
             poll_min: Duration::from_secs(5),
             poll_max: Duration::from_secs(60),
             prior_gain: 1.0,
             prior_kframes: 1.0,
         }
+    }
+}
+
+impl Params {
+    /// Clamps settings that would make the maths panic or meaningless.
+    pub fn sane(mut self) -> Params {
+        self.explore = self.explore.clamp(0.0, 1.0);
+        self.half_life = self.half_life.max(Duration::from_secs(1));
+        self.prior_gain = self.prior_gain.max(1e-3);
+        self.prior_kframes = self.prior_kframes.max(1e-3);
+        self.poll_max = self.poll_max.max(self.poll_min);
+        self
     }
 }
 
@@ -121,6 +139,7 @@ pub struct Stat {
     pub kframes: f64,
     /// Lifetime totals, for the status line.
     pub replays: u64,
+    pub fails: u64,
     pub total_gain: f64,
     pub total_frames: u64,
     /// Extra prior gain (a referral from a peer we rate).
@@ -130,16 +149,27 @@ pub struct Stat {
 pub struct Scorer<K> {
     pub p: Params,
     pub peers: HashMap<K, Stat>,
+    /// The best measured peer's mean, kept current by `observe` and `decay`.
+    best: f64,
 }
 
 impl<K: Hash + Eq + Clone> Scorer<K> {
     pub fn new(p: Params) -> Self {
-        Scorer { p, peers: HashMap::new() }
+        Scorer { p: p.sane(), peers: HashMap::new(), best: 0.0 }
     }
 
     pub fn add(&mut self, k: K, boost: f64) {
         let s = self.peers.entry(k).or_default();
         s.boost = s.boost.max(boost);
+    }
+
+    pub fn remove(&mut self, k: &K) {
+        self.peers.remove(k);
+        self.refresh();
+    }
+
+    fn refresh(&mut self) {
+        self.best = self.peers.values().filter(|s| s.kframes >= self.p.proven_kframes).map(|s| self.mean_of(s)).fold(0.0, f64::max);
     }
 
     /// Ages every peer's sums by `dt`.
@@ -148,69 +178,89 @@ impl<K: Hash + Eq + Clone> Scorer<K> {
         for s in self.peers.values_mut() {
             s.gain *= f;
             s.kframes *= f;
+            s.boost *= f;
         }
+        self.refresh();
     }
 
+    /// `gain` for `frames` of our emulation (a failed fetch is a gain of 0
+    /// for what it would have cost, so a peer that never delivers is measured
+    /// and tuned out like one whose replays are useless).
     pub fn observe(&mut self, k: K, gain: f64, frames: u64) {
         let s = self.peers.entry(k).or_default();
-        s.gain += gain;
+        s.gain += gain.max(0.0);
         s.kframes += frames as f64 / 1000.0;
         s.replays += 1;
         s.total_gain += gain;
         s.total_frames += frames;
+        self.refresh();
+    }
+
+    pub fn fail(&mut self, k: K, frames: u64) {
+        self.peers.entry(k.clone()).or_default().fails += 1;
+        self.observe(k, 0.0, frames);
     }
 
     fn shape_rate(&self, s: &Stat) -> (f64, f64) {
         (self.p.prior_gain + s.boost + s.gain, self.p.prior_kframes + s.kframes)
     }
 
+    fn mean_of(&self, s: &Stat) -> f64 {
+        let (a, b) = self.shape_rate(s);
+        a / b
+    }
+
     /// Posterior mean gain per kiloframe.
     pub fn mean(&self, k: &K) -> f64 {
-        let s = self.peers.get(k).cloned().unwrap_or_default();
-        let (a, b) = self.shape_rate(&s);
-        a / b
+        self.mean_of(&self.peers.get(k).cloned().unwrap_or_default())
     }
 
     pub fn proven(&self, k: &K) -> bool {
         self.peers.get(k).is_some_and(|s| s.kframes >= self.p.proven_kframes)
     }
 
-    fn best_mean(&self) -> f64 {
-        self.peers.keys().filter(|k| self.proven(k)).map(|k| self.mean(k)).fold(0.0, f64::max)
+    pub fn best_mean(&self) -> f64 {
+        self.best
     }
 
     pub fn tuned_out(&self, k: &K) -> bool {
-        self.proven(k) && self.mean(k) < self.p.out_frac * self.best_mean()
+        self.proven(k) && self.mean(k) < self.p.out_frac * self.best
     }
 
-    /// Which of `candidates` (peers with something pending) to fetch from next.
-    pub fn pick(&self, candidates: &[K], rng: &mut impl Rng) -> Option<K> {
-        let live: Vec<&K> = candidates.iter().filter(|k| !self.tuned_out(k)).collect();
-        let (new, old): (Vec<&K>, Vec<&K>) = live.into_iter().partition(|k| !self.proven(k));
-        let pool = match (new.is_empty(), old.is_empty()) {
-            (true, true) => return None,
-            (false, true) => new,
-            (true, false) => old,
-            _ if rng.random_bool(self.p.explore) => new,
-            _ => old,
+    fn sample(&self, k: &K, rng: &mut impl Rng) -> f64 {
+        let (a, b) = self.shape_rate(&self.peers.get(k).cloned().unwrap_or_default());
+        Gamma::new(a, 1.0 / b).map_or(0.0, |g| g.sample(rng))
+    }
+
+    /// Which of `candidates` (peers with something pending) to fetch from
+    /// next. A measured peer competes by a Thompson sample, which must clear
+    /// `floor` (our own search's rate times `vs_own`); an unmeasured one only
+    /// when `allow_new` (the node's explore frame share has room), and then
+    /// with probability `explore` against a measured one.
+    pub fn pick(&self, candidates: &[K], floor: f64, allow_new: bool, rng: &mut impl Rng) -> Option<K> {
+        let best_of = |pool: Vec<&K>, rng: &mut _| -> Option<(f64, K)> {
+            pool.into_iter().map(|k| (self.sample(k, rng), k.clone())).max_by(|x, y| x.0.total_cmp(&y.0))
         };
-        pool.into_iter()
-            .map(|k| {
-                let (a, b) = self.shape_rate(&self.peers.get(k).cloned().unwrap_or_default());
-                (Gamma::new(a, 1.0 / b).unwrap().sample(rng), k)
-            })
-            .max_by(|x, y| x.0.total_cmp(&y.0))
-            .map(|(_, k)| k.clone())
+        let live = candidates.iter().filter(|k| !self.tuned_out(k));
+        let (new, old): (Vec<&K>, Vec<&K>) = live.partition(|k| !self.proven(k));
+        let old = best_of(old, rng).filter(|x| x.0 >= floor);
+        let new = if allow_new { best_of(new, rng) } else { None };
+        match (old, new) {
+            (Some(_), Some(n)) if rng.random_bool(self.p.explore) => Some(n.1),
+            (Some(o), _) => Some(o.1),
+            (None, n) => n.map(|n| n.1),
+        }
     }
 
-    /// How long until we ask `k` for its feed again (None: tuned out).
+    /// How long until we ask `k` for its feed again (None: tuned out). The
+    /// best measured peer every `poll_min`, worse ones proportionally less
+    /// often; an unmeasured one halfway.
     pub fn poll_interval(&self, k: &K) -> Option<Duration> {
         if self.tuned_out(k) {
             return None;
         }
-        let best = self.best_mean().max(self.p.prior_gain / self.p.prior_kframes);
-        let r = (self.mean(k) / best).clamp(0.0, 1.0);
         let (lo, hi) = (self.p.poll_min.as_secs_f64(), self.p.poll_max.as_secs_f64());
+        let r = if self.proven(k) && self.best > 0.0 { (self.mean(k) / self.best).clamp(0.0, 1.0) } else { 0.5 };
         Some(Duration::from_secs_f64(hi - (hi - lo) * r))
     }
 
@@ -246,10 +296,30 @@ mod tests {
         let sybils: Vec<u32> = (100..1100).collect();
         let mut cands = vec![good, bad];
         cands.extend(&sybils);
-        let picks: Vec<u32> = (0..2000).map(|_| s.pick(&cands, &mut rng).unwrap()).collect();
+        let picks: Vec<u32> = (0..2000).map(|_| s.pick(&cands, 0.0, true, &mut rng).unwrap()).collect();
         let to_good = picks.iter().filter(|&&k| k == good).count() as f64 / 2000.0;
         assert!(!picks.contains(&bad));
         assert!((0.75..0.85).contains(&to_good), "good peer got {to_good}");
+        // With the explore share used up, sybils get nothing.
+        assert!((0..200).all(|_| s.pick(&cands, 0.0, false, &mut rng) == Some(good)));
+    }
+
+    /// A measured peer is skipped when our own search does clearly better per
+    /// frame; failing fetches measure a peer as useless.
+    #[test]
+    fn own_rate_bar_and_failures() {
+        let mut s = Scorer::new(Params::default());
+        let mut rng = SmallRng::seed_from_u64(2);
+        for _ in 0..30 {
+            s.observe(0u32, 3.0, 3000); // 1 per kf
+        }
+        assert_eq!(s.pick(&[0], 0.5, false, &mut rng), Some(0));
+        assert_eq!(s.pick(&[0], 4.0, false, &mut rng), None);
+        for _ in 0..10 {
+            s.fail(1u32, 5000);
+        }
+        assert!(s.tuned_out(&1) || s.mean(&1) < 0.05);
+        assert_eq!(s.peers[&1].fails, 10);
     }
 
     /// Decay forgives: a tuned-out peer is back in the pool after a while.

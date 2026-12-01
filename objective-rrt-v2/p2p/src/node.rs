@@ -18,7 +18,7 @@ use rand::SeedableRng;
 use rand::rngs::SmallRng;
 use tokio::sync::mpsc;
 
-use crate::bridge::{Feedback, Inbound, Publish};
+use crate::bridge::{Feedback, Inbound, Round};
 use crate::score::{Params, Scorer, Weights};
 use crate::wire::{self, ALPN, Announce, Entry, Hash, Req, Resp};
 
@@ -53,7 +53,7 @@ impl Default for Config {
             score: Params::default(),
             weights: Weights::default(),
             max_frames: 200_000,
-            probation_frames: 200_000,
+            probation_frames: 20_000,
             status_every: Duration::from_secs(15),
             verbose: true,
         }
@@ -67,6 +67,8 @@ struct Peer {
     pending: VecDeque<Entry>,
     next_poll: Option<Instant>,
     polling: bool,
+    /// Feed polls failed in a row (dropped after `MAX_POLL_FAILS`).
+    poll_fails: u32,
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -82,6 +84,8 @@ pub struct Stats {
     /// Stages peers' replays reached first, and frames they reached stages sooner by.
     pub reached: u64,
     pub ms_saved: u64,
+    /// Foreign frames spent on peers not yet measured.
+    pub explore_frames: u64,
 }
 
 struct State {
@@ -95,19 +99,36 @@ struct State {
     seen: HashSet<Hash>,
     last_decay: Instant,
     stats: Stats,
+    /// Our own search's gain and kiloframes (decayed like the peers'), the
+    /// bar peers' replays are measured against.
+    own_gain: f64,
+    own_kf: f64,
 }
 
 const OUTBOX: usize = 512;
 const PENDING: usize = 64;
+const MAX_PEERS: usize = 256;
+const MAX_REFER: usize = 3;
+const MAX_POLL_FAILS: u32 = 5;
+/// Frames an unmeasured peer may cost before the explore share applies.
+const EXPLORE_WARMUP: u64 = 30_000;
+/// The least a fetch is charged (snapshots and diffs cost something even for
+/// a tiny replay), and what a failed one is charged at least.
+const MIN_CHARGE: u64 = 300;
 
 impl State {
-    fn learn(&mut self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64) -> bool {
+    /// Adds or updates a peer; `signed` addresses (the peer's own announce, a
+    /// ticket) replace a known one, others only fill a gap. False if not new.
+    fn learn(&mut self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64, signed: bool) -> bool {
         if id == self.me {
             return false;
         }
         let new = !self.peers.contains_key(&id);
+        if new && self.peers.len() >= MAX_PEERS {
+            return false;
+        }
         let p = self.peers.entry(id).or_default();
-        if addr.is_some() {
+        if addr.is_some() && (signed || p.addr.is_none()) {
             p.addr = addr;
         }
         if new {
@@ -135,6 +156,19 @@ impl State {
         let dt = self.last_decay.elapsed();
         self.last_decay = Instant::now();
         self.scorer.decay(dt);
+        let f = 0.5f64.powf(dt.as_secs_f64() / self.scorer.p.half_life.as_secs_f64());
+        self.own_gain *= f;
+        self.own_kf *= f;
+    }
+
+    /// Our own gain per kiloframe (0 until a few thousand frames are measured).
+    fn own_rate(&self) -> f64 {
+        if self.own_kf < 5.0 { 0.0 } else { self.own_gain / self.own_kf }
+    }
+
+    /// Room for another replay from an unmeasured peer.
+    fn explore_room(&self) -> bool {
+        (self.stats.explore_frames as f64) < self.scorer.p.explore * self.stats.frames_in as f64 + EXPLORE_WARMUP as f64
     }
 }
 
@@ -157,13 +191,15 @@ impl Shared {
         self.st.lock().unwrap()
     }
 
-    fn learn(&self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64) -> bool {
-        if let Some(a) = &addr
+    fn learn(&self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64, signed: bool) -> bool {
+        let new = self.lock().learn(id, addr.clone(), boost, signed);
+        if let Some(a) = addr
             && a.id != self.ep.id()
+            && (signed || new)
         {
-            self.lookup.add_endpoint_info(a.clone());
+            self.lookup.add_endpoint_info(a);
         }
-        self.lock().learn(id, addr, boost)
+        new
     }
 
     async fn request(&self, id: EndpointId, req: &Req) -> Result<Resp> {
@@ -177,7 +213,7 @@ impl Shared {
             conn.close(0u32.into(), b"");
             Ok::<_, anyhow::Error>(postcard::from_bytes(&bytes)?)
         };
-        tokio::time::timeout(Duration::from_secs(20), fut).await.map_err(|_| anyhow!("timed out"))?
+        tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow!("timed out"))?
     }
 
     fn answer(&self, req: Req) -> Resp {
@@ -199,7 +235,10 @@ impl ProtocolHandler for Shared {
     async fn accept(&self, conn: Connection) -> Result<(), AcceptError> {
         // One request per bi stream, until the peer closes.
         while let Ok((mut send, mut recv)) = conn.accept_bi().await {
-            let bytes = recv.read_to_end(4096).await.map_err(AcceptError::from_err)?;
+            let bytes = tokio::time::timeout(Duration::from_secs(10), recv.read_to_end(4096))
+                .await
+                .map_err(AcceptError::from_err)?
+                .map_err(AcceptError::from_err)?;
             let req: Req = postcard::from_bytes(&bytes).map_err(AcceptError::from_err)?;
             let resp = postcard::to_stdvec(&self.answer(req)).map_err(AcceptError::from_err)?;
             send.write_all(&resp).await.map_err(AcceptError::from_err)?;
@@ -219,7 +258,7 @@ pub struct Node {
 pub struct Ends {
     pub rx: mpsc::Receiver<Inbound>,
     pub fb: mpsc::UnboundedSender<Feedback>,
-    pub out: mpsc::UnboundedSender<Vec<Publish>>,
+    pub out: mpsc::UnboundedSender<Round>,
 }
 
 pub fn ticket(a: &EndpointAddr) -> String {
@@ -255,9 +294,12 @@ impl Node {
             let _ = tokio::time::timeout(Duration::from_secs(10), ep.online()).await;
         }
         let gossip = Gossip::builder().spawn(ep.clone());
+        // Sequence numbers start at the clock, so a peer restarting with the
+        // same key (--key) isn't behind what others already saw from it.
+        let seq0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
         let st = State {
             me: ep.id(),
-            seq: 0,
+            seq: seq0,
             outbox: VecDeque::new(),
             blobs: HashMap::new(),
             peers: HashMap::new(),
@@ -265,18 +307,20 @@ impl Node {
             seen: HashSet::new(),
             last_decay: Instant::now(),
             stats: Stats::default(),
+            own_gain: 0.0,
+            own_kf: 0.0,
         };
         let cfg = Arc::new(cfg);
         let sh = Shared { st: Arc::new(Mutex::new(st)), ep: ep.clone(), lookup, cfg: cfg.clone() };
         let router = Router::builder(ep.clone()).accept(iroh_gossip::ALPN, gossip.clone()).accept(ALPN, sh.clone()).spawn();
         for a in &cfg.join {
-            sh.learn(a.id, Some(a.clone()), 0.0);
+            sh.learn(a.id, Some(a.clone()), 0.0, true);
         }
         let (gtx, mut grx) = gossip.subscribe(topic_id(&cfg.topic), cfg.join.iter().map(|a| a.id).collect()).await?.split();
 
         let (in_tx, rx) = mpsc::channel::<Inbound>(2);
         let (fb, mut fb_rx) = mpsc::unbounded_channel::<Feedback>();
-        let (out, mut out_rx) = mpsc::unbounded_channel::<Vec<Publish>>();
+        let (out, mut out_rx) = mpsc::unbounded_channel::<Round>();
 
         // Gossip: learn peers and their announced replays.
         let s = sh.clone();
@@ -285,13 +329,13 @@ impl Node {
                 match ev {
                     Ok(Event::Received(m)) => {
                         let Ok((from, a)) = wire::verify(&m.content) else { continue };
-                        s.learn(from, Some(a.addr), 0.0);
+                        s.learn(from, Some(a.addr), 0.0, true);
                         let mut st = s.lock();
                         st.stats.announces += 1;
                         st.offer(from, a.entry);
                     }
                     Ok(Event::NeighborUp(id)) => {
-                        s.learn(id, None, 0.0);
+                        s.learn(id, None, 0.0, false);
                     }
                     Ok(_) => {}
                     Err(e) => {
@@ -306,9 +350,15 @@ impl Node {
         let s = sh.clone();
         let g = gtx.clone();
         tokio::spawn(async move {
-            while let Some(batch) = out_rx.recv().await {
+            while let Some(round) = out_rx.recv().await {
+                {
+                    let mut st = s.lock();
+                    st.decay();
+                    st.own_gain += round.own_gain;
+                    st.own_kf += round.own_frames as f64 / 1000.0;
+                }
                 let mut best = None;
-                for p in batch {
+                for p in round.batch {
                     let (hash, z) = wire::pack(&p.pads);
                     let e = {
                         let mut st = s.lock();
@@ -347,8 +397,10 @@ impl Node {
                     let mut st = s.lock();
                     st.decay();
                     let cands: Vec<EndpointId> = st.peers.iter().filter(|(_, p)| !p.pending.is_empty()).map(|(k, _)| *k).collect();
+                    let floor = st.scorer.p.vs_own * st.own_rate();
+                    let allow_new = st.explore_room();
                     let mut got = None;
-                    if let Some(id) = st.scorer.pick(&cands, &mut rng) {
+                    if let Some(id) = st.scorer.pick(&cands, floor, allow_new, &mut rng) {
                         let limit = if st.scorer.proven(&id) { s.cfg.max_frames } else { s.cfg.probation_frames };
                         // Newest first: the freshest of a peer's finds is the
                         // least likely to be something we already reached.
@@ -376,7 +428,15 @@ impl Node {
                         permit.send(Inbound { from: id, hash: e.hash, pads });
                     }
                     Err(err) => {
-                        s.lock().stats.fetch_failed += 1;
+                        {
+                            // Charge the peer what the replay would have cost
+                            // (so failing peers get measured and tuned out),
+                            // and let another peer's copy through later.
+                            let mut st = s.lock();
+                            st.stats.fetch_failed += 1;
+                            st.seen.remove(&e.hash);
+                            st.scorer.fail(id, (e.frames as u64).max(MIN_CHARGE));
+                        }
                         if s.cfg.verbose {
                             eprintln!("p2p: fetch from {}: {err}", id.fmt_short());
                         }
@@ -415,8 +475,19 @@ impl Node {
                         let mut new_peers = Vec::new();
                         {
                             let mut st = s.lock();
-                            let mean = st.scorer.mean(&id);
+                            // Referrals from a measured peer at least half as good
+                            // as the best start with a better prior.
+                            let good = st.scorer.proven(&id) && st.scorer.mean(&id) >= 0.5 * st.scorer.best_mean();
                             let iv = st.scorer.poll_interval(&id).unwrap_or(st.scorer.p.poll_max);
+                            let ok = matches!(r, Ok(Resp::Feed { .. }));
+                            let p = st.peers.get_mut(&id).unwrap();
+                            p.poll_fails = if ok { 0 } else { p.poll_fails + 1 };
+                            if p.poll_fails >= MAX_POLL_FAILS && p.pending.is_empty() {
+                                // Gone (or never reachable): forget it.
+                                st.peers.remove(&id);
+                                st.scorer.remove(&id);
+                                return;
+                            }
                             if let Ok(Resp::Feed { entries, refer }) = r {
                                 if let Some(m) = entries.iter().map(|e| e.seq).max() {
                                     st.peers.get_mut(&id).unwrap().last_seq = m;
@@ -424,9 +495,8 @@ impl Node {
                                 for e in entries {
                                     st.offer(id, e);
                                 }
-                                // Referrals from a peer as good as the prior or better start ahead.
-                                let boost = if mean >= 1.0 { 1.0 } else { 0.0 };
-                                for a in refer {
+                                let boost = if good { 1.0 } else { 0.0 };
+                                for a in refer.into_iter().take(MAX_REFER) {
                                     new_peers.push((a, boost));
                                 }
                             }
@@ -437,7 +507,7 @@ impl Node {
                         let mut join = Vec::new();
                         for (a, boost) in new_peers {
                             let id = a.id;
-                            if s.learn(id, Some(a), boost) {
+                            if s.learn(id, Some(a), boost, false) {
                                 join.push(id);
                             }
                         }
@@ -455,11 +525,15 @@ impl Node {
             while let Some(f) = fb_rx.recv().await {
                 let d = f.delta;
                 let gain = s.cfg.weights.gain(&d);
+                let charge = f.frames.max(MIN_CHARGE);
                 let mut st = s.lock();
                 st.decay();
-                st.scorer.observe(f.from, gain, f.frames);
+                if !st.scorer.proven(&f.from) {
+                    st.stats.explore_frames += charge;
+                }
+                st.scorer.observe(f.from, gain, charge);
                 st.stats.played += 1;
-                st.stats.frames_in += f.frames;
+                st.stats.frames_in += charge;
                 st.stats.gain += gain;
                 st.stats.reached += d.reached as u64;
                 st.stats.ms_saved += d.ms_saved;
@@ -529,8 +603,9 @@ impl Shared {
             })
             .collect();
         format!(
-            "p2p: {} peers | out: published {} served {} | in: announces {} fetched {} (failed {}) played {} ({}kf, gain {:.0}, stages +{} -{}f) | {}",
+            "p2p: {} peers, own {:.2}/kf | out: published {} served {} | in: announces {} fetched {} (failed {}) played {} ({}kf, gain {:.0}, stages +{} -{}f) | {}",
             st.peers.len(),
+            st.own_rate(),
             t.published,
             t.served,
             t.announces,
