@@ -295,6 +295,7 @@ pub fn read_tree_bin(path: &str) -> Result<Vec<(i32, Vec<GamePad>)>> {
 /// Loads the route root -> `node` (default: the earliest state with more
 /// stars than the root) from `run_dir`, replaying it to read every state.
 pub fn load(game_gen: &SM64GameGenerator, run_dir: &str, node: Option<u32>) -> Result<Loaded> {
+    obrrt_core::version::check_dir(run_dir)?;
     let records = read_tree_bin(&format!("{run_dir}/tree.bin"))?;
     ensure!(records.len() >= 2, "{run_dir}/tree.bin is empty");
     let boot = records[0].1.clone();
@@ -760,6 +761,7 @@ pub struct Bench {
 impl Bench {
     pub fn new(game_gen: &SM64GameGenerator, loaded: Loaded, out_dir: &str) -> Result<Bench> {
         fs::create_dir_all(out_dir)?;
+        obrrt_core::version::stamp_dir(out_dir)?;
         let threads = rayon::current_num_threads();
         let workers = (0..threads)
             .map(|_| Ok(Mutex::new(Worker::new(game_gen)?)))
@@ -1236,6 +1238,7 @@ impl Bench {
         }
         fs::write(format!("{}/trace.csv", self.out_dir), trace)?;
         let summary = serde_json::json!({
+            "version": obrrt_core::version::current().as_str(),
             "method": method,
             "original_frame": self.loaded.original_frame,
             "best_frame": self.best.goal_frame,

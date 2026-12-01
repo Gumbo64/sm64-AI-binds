@@ -1,5 +1,6 @@
 {
   "name": "BobCoins",
+  "version": "us",
   "doc": "Simple BoB coin & red-coin collector atlas (CastleGrounds -> Lobby_0Star -> Course_BoB with key_coins + key_red_coins). Same course as bob_rush.json and star16.json, but opposite objective and finer coin-keyed buckets: demonstrates asymmetric schema-agnostic sharing where fast traversal replays still improve early BoB buckets while coin detours diverge.",
   "config": {
     "tech": "all,-moatwarp",

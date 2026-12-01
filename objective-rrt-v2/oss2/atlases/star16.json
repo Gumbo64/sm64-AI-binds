@@ -1,5 +1,6 @@
 {
   "name": "Star16",
+  "version": "us",
   "doc": "Unified 16-Star Run Config + Hierarchical Bucketing Atlas (v7): clean split between top-level run config (tech, directive exclusions, global weights) and the pure bucketing atlas tree.",
   "config": {
     "tech": "all,-moatwarp",

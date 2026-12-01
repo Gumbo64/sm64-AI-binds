@@ -247,6 +247,7 @@ pub fn load_pipe(dir: &str, node: Option<u32>) -> Result<(Vec<GamePad>, u32, u32
         }
     };
     // nodepath's walk: record 0 is the boot, node n is record n + 1.
+    obrrt_core::version::check_dir(dir)?;
     let records = obrrt_search::route::read_tree_bin(&format!("{dir}/tree.bin"))?;
     ensure!((pick.0 as usize) + 1 < records.len(), "node {} is not in tree.bin", pick.0);
     let mut chain = vec![pick.0 as usize + 1];

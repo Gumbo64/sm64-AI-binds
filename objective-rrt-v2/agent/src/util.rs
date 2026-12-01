@@ -8,7 +8,10 @@ use std::path::Path;
 
 /// The objective-rrt-v2 directory (relative paths in sessions resolve here).
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-pub const DEFAULT_ROM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../baserom.us.z64");
+/// The ROM when none is given: `SM64_ROM`, else the US ROM (obrrt_core::version).
+pub fn default_rom() -> String {
+    obrrt_core::version::default_rom()
+}
 /// obrrt2's OBRRT_TAS_BOOT root: the 2026 TAS's first 1646 frames (file
 /// select and the intro, ending on the castle grounds in control).
 const TAS_BOOT_FRAMES: usize = 1646;
@@ -41,6 +44,7 @@ pub fn write_m64(path: &str, pads: &[GamePad]) -> Result<()> {
 
 /// Inputs from power-on to an obrrt2 node (nodepath's walk).
 pub fn node_inputs(run: &str, node: u32) -> Result<Vec<GamePad>> {
+    obrrt_core::version::check_dir(run)?;
     let rec = obrrt_search::route::read_tree_bin(&format!("{run}/tree.bin"))?;
     let mut chain = vec![node];
     while let Some(&n) = chain.last() {
@@ -102,7 +106,7 @@ pub fn own_boot() -> Result<Vec<GamePad>> {
             GamePad::new(b, 0, 0)
         })
         .collect();
-    let mut game = sm64_binds::SM64GameGenerator::from_file(DEFAULT_ROM)?.create_game()?;
+    let mut game = obrrt_core::version::generator(&default_rom())?.create_game()?;
     for p in &pads {
         game.step_game(*p)?;
     }

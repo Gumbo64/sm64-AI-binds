@@ -1,5 +1,6 @@
 {
   "name": "Star0",
+  "version": "us",
   "doc": "Unified 0-Star Run Config + Hierarchical Bucketing Atlas (v7): companion to star16.json demonstrating partial P2P overlap. Shares CastleGrounds and Lobby_0Star identically (direct Frame-0 .m64 transfer); diverges completely on star courses (BoB/WF/CCM/PSS/LLL/SSL/HMC/DDD/MIPS vs LBLJ/SBLJ); and revisits BitDW/Bowser1/BitFS/Bowser2/Upstairs_Key2/BitS/Bowser3 at different (stars, frame) counts with BLJ-focused Lenses (transferable via zone-relative input slices even when Frame-0 replays do not match Root's star count).",
   "config": {
     "tech": "all,-moatwarp",

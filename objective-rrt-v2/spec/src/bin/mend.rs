@@ -52,7 +52,7 @@ use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 use serde_json::json;
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
 /// As `legs`: the P arm's movement set, which a plain run gets unless set.
 const DEFAULT_ENV: &[(&str, &str)] = &[
@@ -1202,8 +1202,8 @@ fn splice_route(f: &mut dyn Follower, game: &mut SM64Game, r: &Route, other: &st
     let inputs = read_m64(other)?;
     let gen_game = game;
     // OTHER's trace from power-on needs a fresh game.
-    let rom = format!("{}/../../baserom.us.z64", env!("CARGO_MANIFEST_DIR"));
-    let mut g0 = SM64GameGenerator::from_file(&rom)?.create_game()?;
+    let rom = obrrt_core::version::default_rom();
+    let mut g0 = obrrt_core::version::generator(&rom)?.create_game()?;
     let p = Route::open(&mut g0, inputs)?;
     drop(g0);
     let zone = p.trace[p.goal as usize].zone();
@@ -1314,7 +1314,7 @@ impl Out {
         Ok(())
     }
     fn stats(&self, t: &Stats, goal: u32) -> Result<()> {
-        std::fs::write(format!("{}/stats.json", self.dir), serde_json::to_string_pretty(&json!({"goal0": self.goal0, "goal": goal, "accepts": self.n, "stats": t, "secs": self.t0.elapsed().as_secs_f64()}))?)?;
+        std::fs::write(format!("{}/stats.json", self.dir), serde_json::to_string_pretty(&json!({"version": obrrt_core::version::current().as_str(), "goal0": self.goal0, "goal": goal, "accepts": self.n, "stats": t, "secs": self.t0.elapsed().as_secs_f64()}))?)?;
         Ok(())
     }
 }
@@ -1408,8 +1408,7 @@ fn main() -> Result<()> {
     if a.len() < 2 {
         bail!("usage: mend <route.m64> --out DIR --budget FRAMES [--goal-stars N] [--seed S] [--start-frame F] [--rom FILE] [--no-repair] [--no-cam] [--probe EVERY]");
     }
-    let crate_dir = env!("CARGO_MANIFEST_DIR");
-    let mut rom = format!("{crate_dir}/../../baserom.us.z64");
+    let mut rom = obrrt_core::version::default_rom();
     let (mut out, mut budget, mut goal_cond, mut seed, mut start_frame, mut repair, mut cam, mut probe_every) = (String::new(), 10_000_000u64, None::<Goal>, 1u64, None, true, true, None);
     let mut report_every = 2_000_000u64;
     // --trim-every F: a trim pass at the start and each F GA frames (0: none).
@@ -1465,7 +1464,8 @@ fn main() -> Result<()> {
     }
     std::fs::create_dir_all(format!("{out}/v"))?;
     let inputs = read_m64(&a[1])?;
-    let gen_ = SM64GameGenerator::from_file(&rom)?;
+    let gen_ = obrrt_core::version::generator(&rom)?;
+    obrrt_core::version::stamp_dir(&out)?;
     let mut game = gen_.create_game()?;
     // The goal to reach: as asked, or all stars the route reaches.
     let goal_cond = match goal_cond {

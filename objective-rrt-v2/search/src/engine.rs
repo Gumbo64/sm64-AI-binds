@@ -885,6 +885,9 @@ impl Engine {
         generator: Arc<dyn Generator>,
     ) -> Result<Engine> {
         fs::create_dir_all(&cfg.out_dir)?;
+        // The game version of everything written here (tree.bin, the raw
+        // .m64s): `game_version`, and "version" in summary.json.
+        obrrt_core::version::stamp_dir(&cfg.out_dir)?;
         let workers = workers.into_iter().map(std::sync::Mutex::new).collect::<Vec<_>>();
         let events = BufWriter::new(File::create(format!("{}/events.jsonl", cfg.out_dir))?);
         let rng = SmallRng::seed_from_u64(cfg.seed);
@@ -3634,6 +3637,7 @@ impl Engine {
             .map(|(k, (n, d, bk, bn))| (k, serde_json::json!({"entries": n, "mean_decay": d / n as f64, "improve_rate": if bn > 0.0 { bk / bn } else { 0.0 }})))
             .collect();
         let summary = serde_json::json!({
+            "version": obrrt_core::version::current().as_str(),
             "secs": secs, "nodes": self.tree.nodes.len(), "frames": self.total_frames,
             "frontier": {"keys": self.tree.frontier_progress.0, "stars": self.tree.frontier_progress.1, "states": self.tree.frontier.len()},
             "effective_starts": self.diag.effective_starts(),
@@ -3865,6 +3869,7 @@ impl Engine {
     /// before this fix replayed a child of a state retired earlier in the
     /// replay (so a tree made by such a resume replays as it was run).
     pub fn resume(&mut self, dir: &str) -> Result<()> {
+        obrrt_core::version::check_dir(dir)?;
         let data = fs::read(format!("{dir}/tree.bin"))?;
         let csv = fs::read_to_string(format!("{dir}/nodes.csv"))?;
         let header: Vec<&str> = csv.lines().next().unwrap_or("").split(',').collect();

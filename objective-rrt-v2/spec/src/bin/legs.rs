@@ -82,6 +82,7 @@ fn write_m64(path: &str, pads: &[GamePad]) -> Result<()> {
 
 /// Inputs from power-on to an obrrt2 node (nodepath's walk).
 fn node_inputs(run: &str, node: u32) -> Result<Vec<GamePad>> {
+    obrrt_core::version::check_dir(run)?;
     let rec = obrrt_search::route::read_tree_bin(&format!("{run}/tree.bin"))?;
     let mut chain = vec![node];
     while let Some(&n) = chain.last() {
@@ -893,7 +894,7 @@ fn main() -> Result<()> {
     // WINDOW_MAX. Transition legs (zone changes; reference legs under 60
     // frames) ride along without counting, in both modes.
     let mut window_frames: Option<f64> = None;
-    let mut rom = format!("{crate_dir}/../../baserom.us.z64");
+    let mut rom = obrrt_core::version::default_rom();
     let mut i = 2;
     while i < a.len() {
         let v = a.get(i + 1).cloned().unwrap_or_default();
@@ -1031,7 +1032,8 @@ fn main() -> Result<()> {
     let out_dir = out_dir.unwrap_or_else(|| format!("{root}/oss2/runs/legs-{name}-s{seed}"));
     std::fs::create_dir_all(&out_dir)?;
 
-    let game_gen = SM64GameGenerator::from_file(&rom)?;
+    let game_gen = obrrt_core::version::generator(&rom)?;
+    obrrt_core::version::stamp_dir(&out_dir)?;
     let threads = rayon::current_num_threads();
     let workers: Vec<Mutex<Worker>> = (0..threads).map(|_| Ok(Mutex::new(Worker::new(&game_gen)?))).collect::<Result<_>>()?;
     let games: Vec<Mutex<sm64_binds::SM64Game>> = (0..threads).map(|_| Ok(Mutex::new(game_gen.create_game()?))).collect::<Result<_>>()?;
@@ -1268,7 +1270,7 @@ fn main() -> Result<()> {
         ref_total.push(json!({"reference": "stitched (each leg's own)", "frames": stitched}));
     }
     let route = json!({
-        "name": name, "seed": seed, "beam": beam_k, "window": window_desc, "window_legs": (0..legs.len()).map(|l| window_list(l)).collect::<Vec<_>>(), "transition_legs": transition, "threads": threads, "start": start_desc, "start_frame": st_root.frame,
+        "version": obrrt_core::version::current().as_str(), "name": name, "seed": seed, "beam": beam_k, "window": window_desc, "window_legs": (0..legs.len()).map(|l| window_list(l)).collect::<Vec<_>>(), "transition_legs": transition, "threads": threads, "start": start_desc, "start_frame": st_root.frame,
         "qd": obrrt_search::qd::settings().map(|q| json!({"gammas": q.gammas, "k": q.k, "grid": q.grid, "uniform": q.uniform, "fields": q.fields})),
         "landmarks": landmarks, "legs": legs_json,
         "totals": {"legs_solved": solved, "legs": legs.len(), "frames": total, "done_frame": (solved > 0).then_some(last.done), "end_frame": last.st.frame,
