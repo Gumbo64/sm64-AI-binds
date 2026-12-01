@@ -47,18 +47,51 @@ impl Operator {
     }
 }
 
+/// Optional ABC A-button enforcement (`OSS_ABC_A=hold` for 0.5xA held, `OSS_ABC_A=off` for strict 0xA).
+fn apply_abc_a(pads: &mut [GamePad]) {
+    const A_BUTTON: u16 = 0x8000;
+    match std::env::var("OSS_ABC_A").ok().as_deref() {
+        Some("hold") => {
+            for p in pads {
+                p.button |= A_BUTTON;
+            }
+        }
+        Some("off") => {
+            for p in pads {
+                p.button &= !A_BUTTON;
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The inputs for a rollout from cell `src`, and the operator that made them.
 pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> (Operator, Vec<GamePad>) {
     let len = rng.random_range(cfg.min_len..=cfg.max_len);
     let cell = &archive.cells[src];
     if cell.busy {
         let x = [0, -127, 127][rng.random_range(0..3)];
-        return (Operator::PressThrough, press_through(x, 0, len));
+        let (ky, _) = crate::speed::progress(cell);
+        let lv = cell.key.iter().find(|e| e.0 == 0 && e.1 == 0).map_or(0, |e| e.2 >> 8);
+        let blen = if ky.unwrap_or(0) >= 2 && lv == 16 {
+            // Post-Bowser-3 Peach + Credits cutscene: play straight through L9/L24/L12 credits!
+            4500
+        } else if ky.unwrap_or(0) >= 2 && lv == 34 {
+            // Bowser 3 Grand Star flight -> Peach ending cutscene (~400f).
+            500
+        } else {
+            len.max(260)
+        };
+        let mut pads = press_through(x, 0, blen);
+        apply_abc_a(&mut pads);
+        return (Operator::PressThrough, pads);
     }
     let (op, mut slot) = if rng.random_bool(cfg.fit_prob) {
         (Operator::Fitted, Slot::fit(rng, cfg.variant, &archive.tail(cell.node as usize, cfg.fit_frames)))
     } else {
         (Operator::Noise, Slot::new(rng, cfg.variant))
     };
-    (op, (0..len).map(|_| slot.next(rng)).collect())
+    let mut pads: Vec<GamePad> = (0..len).map(|_| slot.next(rng)).collect();
+    apply_abc_a(&mut pads);
+    (op, pads)
 }

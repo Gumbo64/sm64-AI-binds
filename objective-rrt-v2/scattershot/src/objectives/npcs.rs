@@ -136,12 +136,18 @@ pub struct NpcParams {
     /// Write the NPC's own position on a grid (moving NPCs).
     pub track_pos: Option<bool>,
     pub grid_log2: Option<u32>,
+    /// Only emit fields when Mario is within `max_dist` (or holding this NPC).
+    pub max_dist: Option<f32>,
+    /// Go silent once any bit in `skip_if_save_flag` is set on `st.save_flags` (e.g. Toad star).
+    pub skip_if_save_flag: Option<u32>,
+    /// Whether to emit generic `holding` (field 4); default true for backwards compat.
+    pub key_holding: Option<bool>,
 }
 
 impl NpcParams {
     fn or(mut self, d: NpcParams) -> NpcParams {
         macro_rules! f { ($($x:ident),*) => { $( if self.$x.is_none() { self.$x = d.$x; } )* } }
-        f!(bhv, param2, star, star_bhv, min_stars, step, max_bucket, aim, aim_dist, aim_point, mario_actions, flags, rest_offset, track_pos, grid_log2);
+        f!(bhv, param2, star, star_bhv, min_stars, step, max_bucket, aim, aim_dist, aim_point, mario_actions, flags, rest_offset, track_pos, grid_log2, max_dist, skip_if_save_flag, key_holding);
         self
     }
 }
@@ -166,6 +172,9 @@ pub struct Npc {
     rest_offset: Option<[f32; 3]>,
     track_pos: bool,
     grid_log2: u32,
+    max_dist: Option<f32>,
+    skip_if_save_flag: Option<u32>,
+    key_holding: bool,
 }
 
 impl Npc {
@@ -187,6 +196,9 @@ impl Npc {
             rest_offset: p.rest_offset,
             track_pos: p.track_pos.unwrap_or(false),
             grid_log2: p.grid_log2.unwrap_or(8),
+            max_dist: p.max_dist,
+            skip_if_save_flag: p.skip_if_save_flag,
+            key_holding: p.key_holding.unwrap_or(true),
         })
     }
 
@@ -248,14 +260,22 @@ impl Objective for Npc {
         if st.stars < self.min_stars {
             return;
         }
+        if self.skip_if_save_flag.is_some_and(|m| (st.save_flags & m) != 0) {
+            return;
+        }
         let Some(t) = self.target(st) else { return };
         let Some(star) = self.star_of(st, t) else { return };
         if star.is_some_and(|(c, i)| !star_missing(st, c, i)) {
             return;
         }
-        cx.put(0, bk(dist(st.pos, self.aim_at(st, t)), self.step, self.max_bucket));
+        let held = Some(t.slot) == st.held_slot;
+        let d = dist(st.pos, self.aim_at(st, t));
+        if !held && self.max_dist.is_some_and(|m| d > m) {
+            return;
+        }
+        cx.put(0, bk(d, self.step, self.max_bucket));
         cx.put(1, t.action);
-        cx.put(2, (Some(t.slot) == st.held_slot) as i32);
+        cx.put(2, held as i32);
         let mario = if talking(st) {
             1
         } else if self.mario_actions.contains(&st.action) {
@@ -264,7 +284,9 @@ impl Objective for Npc {
             0
         };
         cx.put(3, mario);
-        cx.put(4, st.holding as i32);
+        if self.key_holding {
+            cx.put(4, st.holding as i32);
+        }
         if self.flags {
             let mut f = (t.intangible_timer != 0) as i32 | (t.raw_1ac[1] != 0) as i32 * 2 | (t.raw_1ac[3] != 0) as i32 * 4;
             if self.rest_offset.is_some_and(|r| dist(t.pos, [t.home[0] + r[0], t.home[1] + r[1], t.home[2] + r[2]]) < 2.0) {
@@ -272,7 +294,7 @@ impl Objective for Npc {
             }
             cx.put(5, f);
         }
-        if self.track_pos {
+        if self.track_pos && !held {
             cx.put(6, pack_pos(t.pos, self.grid_log2));
         }
         cx.all_children();
@@ -390,10 +412,11 @@ impl Objective for Race {
 #[serde(default)]
 pub struct Tuxie {
     pub step: f32,
+    pub max_dist: Option<f32>,
 }
 impl Default for Tuxie {
     fn default() -> Self {
-        Tuxie { step: 400.0 }
+        Tuxie { step: 400.0, max_dist: None }
     }
 }
 
@@ -411,7 +434,11 @@ impl Objective for Tuxie {
         }
         let babies = || with_bhv(st, "bhvSmallPenguin").chain(with_bhv(st, "bhvPenguinBaby")).filter(|b| byte1(b) == byte1(m));
         let held = babies().find(|b| Some(b.slot) == st.held_slot);
-        let rem = match (held, nearest(babies(), st.pos)) {
+        let near_baby = nearest(babies(), st.pos);
+        if held.is_none() && self.max_dist.is_some_and(|md| near_baby.is_none_or(|b| dist(st.pos, b.pos) > md)) {
+            return;
+        }
+        let rem = match (held, near_baby) {
             (Some(_), _) => Some(dist(st.pos, m.pos)),
             (None, Some(b)) => Some(dist(st.pos, b.pos) + dist(b.pos, m.pos)),
             _ => None,

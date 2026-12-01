@@ -46,6 +46,8 @@ pub struct Cell {
     pub busy: bool,
     /// Mario's position in the state (for the viewer's spatial index).
     pub pos: [i16; 3],
+    /// Milestone lane index inside `groups[group].lanes` (3-level selection).
+    pub lane: u32,
 }
 
 impl Cell {
@@ -61,19 +63,56 @@ impl Cell {
     }
 }
 
+/// A discrete milestone lane inside a Stage group (e.g. `PostPound.extra=2`,
+/// `RedCoins=5`, `Bowser.held=1`, `Mips.held=1`, `Door50.side=1`), grouping
+/// spatial buckets that share the same non-spatial Facet signature so rare
+/// multi-step progress states never get drowned out by thousands of walking cells.
+pub struct Lane {
+    pub prog: i32,
+    pub sub_prog: i32,
+    pub cells: Vec<u32>,
+    pub visits: f32,
+    pub succ: f32,
+}
+
+impl Lane {
+    fn new(prog: i32, sub_prog: i32) -> Lane {
+        Lane { prog, sub_prog, cells: Vec::new(), visits: 0.0, succ: 0.0 }
+    }
+
+    fn sample(&self, rng: &mut impl Rng) -> f32 {
+        let base = Beta::new(1.0 + self.succ, (1.0 + self.visits - self.succ).max(1e-3)).unwrap().sample(rng);
+        // Inverse-size rarity bonus so newly discovered milestone states (few cells)
+        // immediately receive focused expansions!
+        let rarity = 0.25 / (1.0 + (self.cells.len() as f32).ln().max(0.0));
+        base + rarity
+    }
+}
+
 /// A sampling group: the cells of one stage of the route. Cells compete only
 /// within their group; groups compete by how often expanding from them reaches
 /// new ground (a new cell in the group, or in a later one).
 pub struct Group {
     pub cells: Vec<u32>,
+    pub lanes: Vec<Lane>,
+    lane_map: HashMap<u64, u32>,
     pub visits: f32,
     pub succ: f32,
     pub best_frames: u32,
+    pub max_prog: i32,
 }
 
 impl Group {
     fn new() -> Group {
-        Group { cells: Vec::new(), visits: 0.0, succ: 0.0, best_frames: u32::MAX }
+        Group {
+            cells: Vec::new(),
+            lanes: Vec::new(),
+            lane_map: HashMap::new(),
+            visits: 0.0,
+            succ: 0.0,
+            best_frames: u32::MAX,
+            max_prog: i32::MIN,
+        }
     }
 
     /// Thompson draw of its progress rate, from a uniform Beta(1, 1) prior.
@@ -176,6 +215,28 @@ pub struct Archive {
     /// Sampling groups by objective id, and the route order of each.
     pub groups: Vec<Group>,
     rank: Vec<u16>,
+    /// Per-Facet bitmask of discrete milestone fields (non-spatial/non-distance)
+    /// used to partition each Stage into Milestone Lanes for 3-level selection.
+    milestone_masks: Vec<u32>,
+    /// Per-Facet flag: true iff this Facet is a `StarCollect` facet (so states
+    /// standing right next to an uncollected spawned star get a dedicated
+    /// high-priority Near-Star Milestone Lane).
+    star_collect_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Boss` facet (so lower boss HP
+    /// and spawned Bowser Keys / Grand Star strictly outrank tail-holding).
+    boss_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `PurpleSwitchPress` facet (so
+    /// pressed temporary-staircase switches get a high-priority Milestone Lane).
+    switch_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Stage` facet (so per-Stage
+    /// star-gated `red_coins` field 4 contributes to `rc_bonus`).
+    stage_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Lens` facet (field 4 = `payoff`).
+    lens_ids: Vec<bool>,
+    /// Per-Facet optional field index for `held` / `carrying` (local holding).
+    held_fields: Vec<Option<u8>>,
+    /// Per-Stage optional explicit frontier progression bonus from the Atlas.
+    stage_bonuses: Vec<Option<i32>>,
     /// Sample a group first, then a cell in it (else all cells at once).
     pub grouped: bool,
     /// Fewest frames of a cell with an entry from each objective id.
@@ -190,6 +251,15 @@ pub struct Archive {
     /// Speed mode: log replacements (cell, its old node) in `log`.
     pub track: bool,
     pub log: Vec<(u32, u32)>,
+    /// Leading-progress `busy` cells (star dances, key dances, save menus,
+    /// Bowser 3 ending) queued for immediate 1-shot `PressThrough`!
+    pending_busy: Vec<u32>,
+    global_max_prog: i32,
+    /// Optional Branch-and-Bound time-trial window & target (`OSS_TRIAL_FROM` / `OSS_TRIAL_GOAL`).
+    pub trial_from: u32,
+    pub trial_goal: Option<crate::config::TrialGoal>,
+    pub trial_cap: u32,
+    pub trial_best: Option<usize>,
 }
 
 impl Archive {
@@ -209,6 +279,14 @@ impl Archive {
             stale: 0,
             groups: vec![Group::new()],
             rank: vec![0],
+            milestone_masks: Vec::new(),
+            star_collect_ids: Vec::new(),
+            boss_ids: Vec::new(),
+            switch_ids: Vec::new(),
+            stage_ids: Vec::new(),
+            lens_ids: Vec::new(),
+            held_fields: Vec::new(),
+            stage_bonuses: Vec::new(),
             grouped: true,
             best: Vec::new(),
             entries: HashMap::new(),
@@ -217,6 +295,12 @@ impl Archive {
             kids: None,
             track: false,
             log: Vec::new(),
+            pending_busy: Vec::new(),
+            global_max_prog: i32::MIN,
+            trial_from: 0,
+            trial_goal: None,
+            trial_cap: u32::MAX,
+            trial_best: None,
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
@@ -241,6 +325,68 @@ impl Archive {
             self.note_best(i);
         }
         self
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_milestone_masks(
+        mut self,
+        masks: Vec<u32>,
+        star_collect_ids: Vec<bool>,
+        boss_ids: Vec<bool>,
+        switch_ids: Vec<bool>,
+        stage_ids: Vec<bool>,
+        lens_ids: Vec<bool>,
+        held_fields: Vec<Option<u8>>,
+        stage_bonuses: Vec<Option<i32>>,
+    ) -> Archive {
+        self.milestone_masks = masks;
+        self.star_collect_ids = star_collect_ids;
+        self.boss_ids = boss_ids;
+        self.switch_ids = switch_ids;
+        self.stage_ids = stage_ids;
+        self.lens_ids = lens_ids;
+        self.held_fields = held_fields;
+        self.stage_bonuses = stage_bonuses;
+        self
+    }
+
+    /// Creates a brand-new empty `Archive` inheriting this archive's exact
+    /// Atlas metadata (groups, rank, milestone masks, trial config) — used by
+    /// Full-Auto Speedup to refresh cleanly onto a newly improved route between
+    /// epochs without reallocating emulator instances.
+    pub fn fresh_like(&self, power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
+        let mut a = Archive::new(power_on, reference, key, zone)
+            .with_groups(self.rank.clone(), self.grouped)
+            .with_milestone_masks(
+                self.milestone_masks.clone(),
+                self.star_collect_ids.clone(),
+                self.boss_ids.clone(),
+                self.switch_ids.clone(),
+                self.stage_ids.clone(),
+                self.lens_ids.clone(),
+                self.held_fields.clone(),
+                self.stage_bonuses.clone(),
+            );
+        a.trial_from = self.trial_from;
+        a.trial_goal = self.trial_goal;
+        a
+    }
+
+    fn lane_sig(&self, key: &[Entry]) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for &(oid, fld, val) in key {
+            let mask = self.milestone_masks.get(oid as usize).copied().unwrap_or(0);
+            if fld < 32 && (mask & (1u32 << fld)) != 0 {
+                (oid, fld, val).hash(&mut h);
+            }
+            if fld == 1 && val <= 2 && self.star_collect_ids.get(oid as usize).copied().unwrap_or(false) {
+                (oid, 99u8, 1i32).hash(&mut h);
+            }
+            if fld == 10 && val > 0 && self.boss_ids.get(oid as usize).copied().unwrap_or(false) {
+                (oid, 98u8, 1i32).hash(&mut h);
+            }
+        }
+        h.finish()
     }
 
     // ---------- saves ----------
@@ -408,6 +554,49 @@ impl Archive {
     fn add_cell(&mut self, key: Box<[Entry]>, node: u32, frames: u32, a0: f32, b0: f32, group: u16, busy: bool, pos: [i16; 3]) -> usize {
         let i = self.cells.len();
         let h = key_hash(&key);
+        let mut sig = self.lane_sig(&key);
+        let lv0 = key.iter().find(|e| e.0 == 0 && e.1 == 0).map_or(0, |e| e.2 >> 8);
+        if lv0 == 17 {
+            // Partition BitDW by on-path progress along `BITDW_PATH`.
+            if let Some(sp) = obrrt_objectives::extra::slides::bowser_path(17) {
+                let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+                let band = if pr.off <= 1800.0 {
+                    ((sp.total() - pr.remaining).max(0.0) / 1200.0) as u64 + 1
+                } else {
+                    0
+                };
+                sig ^= band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            }
+        } else if lv0 == 19 {
+            // Partition BitFS into 512u altitude Milestone Lanes.
+            let alt_band = ((pos[1] as i32 + 5000) / 512).max(0) as u64;
+            sig ^= alt_band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        } else if lv0 == 21 {
+            // Partition BitS by on-path progress along `BITS_PATH` (ignoring off-path
+            // side towers like the east flamethrower tower at x=7680, y=4864!).
+            let sp = obrrt_objectives::extra::slides::bits();
+            let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+            let band = if pr.off <= 1800.0 {
+                ((sp.total() - pr.remaining).max(0.0) / 1200.0) as u64 + 1
+            } else {
+                0
+            };
+            sig ^= band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        } else if lv0 == 6 && key.iter().any(|e| e.0 == 0 && e.1 == 0 && (e.2 & 0xFF) == 2) {
+            // Partition Upstairs_Key2 into distinct progression bands (2F / 3F / 70* / Endless / BitS top).
+            let band: u64 = if pos[1] >= 4600 && pos[2] < -2200 {
+                4
+            } else if pos[1] >= 3050 && pos[2] < 3650 {
+                3
+            } else if pos[1] >= 3050 {
+                2
+            } else if pos[1] >= 2150 && pos[2] > 4950 {
+                1
+            } else {
+                0
+            };
+            sig ^= band.wrapping_mul(0x517c_c1b7_2722_0a95);
+        }
         self.index
             .entry(h)
             .and_modify(|s| match s {
@@ -416,10 +605,221 @@ impl Archive {
             })
             .or_insert(Slot::One(i as u32));
         let group = group.min(self.groups.len() as u16 - 1);
-        self.cells.push(Cell { key, node, frames, visits: 0.0, succ: 0.0, a0, b0, group, busy, pos });
+        self.cells.push(Cell { key, node, frames, visits: 0.0, succ: 0.0, a0, b0, group, busy, pos, lane: 0 });
+        let (ky, st) = crate::speed::progress(&self.cells[i]);
+        let mut lv_ar = 0i32;
+        let mut rc = 0i32;
+        let mut hold = 0i32;
+        let mut ddd = 0i32;
+        let mut near_star_bonus = 0i32;
+        let mut boss_bonus = 0i32;
+        let mut switch_bonus = 0i32;
+        for e in self.cells[i].key.iter() {
+            if e.0 == 0 {
+                match e.1 {
+                    0 => lv_ar = e.2,
+                    4 => rc = e.2,
+                    5 => hold = hold.max(e.2),
+                    6 => ddd = e.2,
+                    _ => {}
+                }
+            } else {
+                if self.held_fields.get(e.0 as usize).copied().flatten() == Some(e.1) && e.2 > 0 {
+                    hold = hold.max(1);
+                }
+                if e.1 == 4 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    rc = rc.max(e.2);
+                } else if e.1 == 4 && e.2 >= 1 && self.lens_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    // Lens `payoff` field (e.g. BLJ hyperspeed >= 90): top priority Milestone Lane!
+                    switch_bonus = switch_bonus.max(55);
+                } else if e.1 == 1 && e.2 <= 2 && self.star_collect_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    near_star_bonus = near_star_bonus.max(40 - e.2 * 5);
+                } else if self.switch_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 2 && e.2 >= 1 {
+                    switch_bonus = switch_bonus.max(30);
+                } else if self.boss_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    if e.1 == 4 {
+                        // Boss HP: 0 (defeated!) > 1 > 2 > 3
+                        match e.2 {
+                            0 => boss_bonus = boss_bonus.max(35),
+                            1 => boss_bonus = boss_bonus.max(16),
+                            2 => boss_bonus = boss_bonus.max(8),
+                            _ => {}
+                        }
+                    } else if e.1 == 10 && e.2 > 0 {
+                        // Bowser Key / Grand Star spawned!
+                        boss_bonus = boss_bonus.max(45);
+                    }
+                }
+            }
+        }
+        let lv = lv_ar >> 8;
+        let area = lv_ar & 0xFF;
+        let keys_i = ky.unwrap_or(0) as i32;
+        let stars_i = st.unwrap_or(0) as i32;
+        // Forward-stage tiebreak: prefer explicit `Stage.stage_bonus` from the Atlas!
+        // (For ending-credits bonuses >= 1000, require `busy` so walking out the castle
+        // front door at 16* never mimics the ending cutscene.)
+        let atlas_stage_bonus = self
+            .stage_bonuses
+            .get(group as usize)
+            .copied()
+            .flatten()
+            .map(|b| if b >= 1000 && !busy { 0 } else { b });
+        let route_stage_bonus = if let Some(b) = atlas_stage_bonus {
+            b
+        } else if keys_i >= 2 {
+            let save_bits = self.cells[i].key.iter().find(|e| e.0 == 0 && e.1 == 7).map_or(0, |e| e.2);
+            match (lv, area) {
+                // Only `busy` ending/credits cutscenes on L16 (or L9/L24/L12) after Bowser 3
+                // count as ending; controllable L16 is just walking out the castle front door!
+                (16, _) if stars_i >= 16 && busy => 5000,
+                (34, _) => 14,
+                (21, _) => 10,
+                (6, 2) => 6,
+                (6, 1) if (save_bits & 128) != 0 => 5,
+                (6, 1) => 4,
+                (6, 3) if pos[0] < 300 => 2,
+                (19, _) => 1,
+                _ => 0,
+            }
+        } else if keys_i == 1 && ddd >= 1 {
+            match lv {
+                33 => 8,
+                19 => 4,
+                _ => 0,
+            }
+        } else if keys_i == 1 && stars_i >= 15 && ddd == 0 {
+            match (lv, area) {
+                (23, 2) => 6,
+                (23, 1) => 3,
+                (6, 3) => 1,
+                _ => 0,
+            }
+        } else if keys_i == 1 && stars_i >= 8 && stars_i < 15 {
+            match (lv, area) {
+                (22, 1) | (8, 1) | (7, 1) | (6, 3) => 2,
+                _ => 0,
+            }
+        } else if keys_i == 0 && stars_i >= 9 {
+            let save_bits = self.cells[i].key.iter().find(|e| e.0 == 0 && e.1 == 7).map_or(0, |e| e.2);
+            let dx = pos[0] as f32 + 2652.0;
+            let dz = pos[2] as f32 + 1463.0;
+            let along = -(dx + dz) * 0.7071;
+            let across = (dx - dz) * 0.7071;
+            let in_bitdw_hall = along > 150.0 && across.abs() < 600.0 && pos[1] > 400;
+            match (lv, area) {
+                (30, _) => 14,
+                (17, _) => 10,
+                (6, 1) if in_bitdw_hall => 6,
+                (6, 1) if (save_bits & 16384) != 0 => 3,
+                _ => 0,
+            }
+        } else if keys_i == 0 && stars_i == 0 {
+            let dx = pos[0] as f32 + 2652.0;
+            let dz = pos[2] as f32 + 1463.0;
+            let along = -(dx + dz) * 0.7071;
+            let across = (dx - dz) * 0.7071;
+            let in_bitdw_hall = along > 150.0 && across.abs() < 600.0 && pos[1] > 400;
+            match (lv, area) {
+                (30, _) => 14,
+                (17, _) => 10,
+                (6, 1) if in_bitdw_hall => 6,
+                (9, _) => 4,
+                (6, 1) => 2,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let bowser_course = matches!(lv, 17 | 19 | 21);
+        let rc_bonus = if bowser_course { 0 } else { rc * 2 };
+        let alt_bonus = if lv == 17 {
+            if let Some(sp) = obrrt_objectives::extra::slides::bowser_path(17) {
+                let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+                if pr.off <= 1800.0 {
+                    (((sp.total() - pr.remaining).max(0.0) / 1200.0) as i32 + 1) * 4
+                } else {
+                    0
+                }
+            } else {
+                0
+            }
+        } else if lv == 19 {
+            ((pos[1] as i32 + 5000) / 512).max(0) * 3
+        } else if lv == 21 {
+            let sp = obrrt_objectives::extra::slides::bits();
+            let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
+            if pr.off <= 1800.0 {
+                (((sp.total() - pr.remaining).max(0.0) / 1200.0) as i32 + 1) * 4
+            } else {
+                0
+            }
+        } else if lv == 23 && area == 1 {
+            // DDD Area 1: swim east (+x) through the underwater tunnel into DDD Sub (Area 2)!
+            ((pos[0] as i32 + 3000) / 500).max(0) * 3
+        } else if (lv == 22 || lv == 8) && area == 2 {
+            // LLL Volcano / SSL Inside Pyramid: climb steadily upward toward the star!
+            (pos[1] as i32 / 400).max(0) * 3
+        } else if lv == 6 && area == 2 && keys_i >= 2 {
+            // Upstairs_Key2 progression ladder: 2F -> 3F room -> 70* door -> Endless Stairs -> BitS warp!
+            if pos[1] >= 4600 && pos[2] < -2200 {
+                60
+            } else if pos[1] >= 3050 && pos[2] < 3650 {
+                45
+            } else if pos[1] >= 3050 {
+                35
+            } else if pos[1] >= 2150 && pos[2] > 4950 {
+                20
+            } else {
+                0
+            }
+        } else {
+            0
+        };
+        let eff_stars = if keys_i == 1 && ddd == 0 { stars_i.min(15) } else { stars_i };
+        let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
+        let sub_prog = rc_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + alt_bonus;
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
         g.best_frames = g.best_frames.min(frames);
+        // Only controllable (`!busy`) states advance a Stage's frontier progress:
+        // star-dance exit frames inside a course must not let a finished course
+        // outrank the hub (`Lobby`/`Basement`) at `stars + 1`!
+        let eff_prog = if busy { i32::MIN / 2 } else { stage_prog };
+        if !busy && stage_prog > g.max_prog {
+            g.max_prog = stage_prog;
+            // Fresh Beta posterior & novelty at the new star/key milestone so
+            // hub Stages (Lobby_1to7, Basement_Pre15) never freeze from stale
+            // visit counts accumulated at earlier star counts!
+            g.visits = 0.0;
+            g.succ = 0.0;
+        }
+        if !busy && stage_prog > self.global_max_prog {
+            self.global_max_prog = stage_prog;
+        }
+        // Queue any new `busy` cell at or ahead of the frontier (star dance,
+        // save menu, key grab, unlock dialog, door cutscene, Bowser 3 ending)
+        // so PressThrough ALWAYS completes it and never silently drops it!
+        if busy && stage_prog >= self.global_max_prog {
+            if self.pending_busy.len() >= 256 {
+                let cells = &self.cells;
+                self.pending_busy.retain(|&bi| cells[bi as usize].visits == 0.0);
+            }
+            self.pending_busy.push(i as u32);
+        }
+        let lane_id = *g.lane_map.entry(sig).or_insert_with(|| {
+            let id = g.lanes.len() as u32;
+            g.lanes.push(Lane::new(eff_prog, sub_prog));
+            id
+        });
+        g.lanes[lane_id as usize].cells.push(i as u32);
+        if !busy && stage_prog > g.lanes[lane_id as usize].prog {
+            g.lanes[lane_id as usize].prog = stage_prog;
+        }
+        if !busy && sub_prog > g.lanes[lane_id as usize].sub_prog {
+            g.lanes[lane_id as usize].sub_prog = sub_prog;
+        }
+        self.cells[i].lane = lane_id;
         self.note_best(i);
         i
     }
@@ -469,9 +869,25 @@ impl Archive {
             let g = &mut self.groups[self.cells[i].group as usize];
             g.best_frames = g.best_frames.min(frames);
             self.note_best(i);
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy))
+                && frames < self.trial_cap
+            {
+                self.trial_cap = frames;
+                self.trial_best = Some(i);
+            }
             return Some((i, false));
         }
-        Some((self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos), true))
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos);
+        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy))
+            && frames < self.trial_cap
+        {
+            self.trial_cap = frames;
+            self.trial_best = Some(added);
+        }
+        if self.track {
+            self.log.push((added as u32, u32::MAX));
+        }
+        Some((added, true))
     }
 
     /// Adds a rollout's states, each node chained under the previous one kept,
@@ -527,21 +943,108 @@ impl Archive {
     /// added or improved another cell; its group a success if it advanced.
     pub fn credit(&mut self, src: usize, m: &Merged) {
         let src_group = self.cells[src].group as usize;
+        let src_lane = self.cells[src].lane as usize;
         let c = &mut self.cells[src];
         c.visits += 1.0;
         c.succ += (m.changed > 0) as u8 as f32;
         let g = &mut self.groups[src_group];
         g.visits += 1.0;
         g.succ += m.advanced as u8 as f32;
+        if let Some(l) = g.lanes.get_mut(src_lane) {
+            l.visits += 1.0;
+            l.succ += (m.changed > 0) as u8 as f32;
+        }
+    }
+
+    /// Branch-and-Bound time-trial selector (`OSS_TRIAL_FROM` / `OSS_TRIAL_GOAL`):
+    /// restricts expansions strictly to `[trial_from .. trial_cap)` and never
+    /// expands past a goal cell. Before a first goal hit (`trial_cap == MAX`),
+    /// prefers frontier/pending_busy within `[trial_from ..)`; once `trial_cap`
+    /// is finite, spreads 75% of Thompson sampling across ALL active cells in
+    /// `[trial_from .. trial_cap)` so the entire segment tightens continuously!
+    pub fn select_trial(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
+        let lo = self.trial_from;
+        let hi = self.trial_cap;
+        let goal = self.trial_goal;
+        let ok = |c: &Cell| {
+            c.frames >= lo
+                && c.frames < hi
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy))
+        };
+        // Press through any unvisited busy cell in [lo .. hi).
+        if !self.pending_busy.is_empty() && rng.random_bool(0.35) {
+            let mut best_bi: Option<(usize, i32)> = None;
+            for &bi in self.pending_busy.iter().rev() {
+                let c = &self.cells[bi as usize];
+                if c.visits == 0.0 && ok(c) {
+                    let (ky, st) = crate::speed::progress(c);
+                    let p = ky.unwrap_or(0) as i32 * 1000 + st.unwrap_or(0) as i32 * 20;
+                    if best_bi.is_none_or(|(_, bp)| p > bp) {
+                        best_bi = Some((bi as usize, p));
+                    }
+                }
+            }
+            if let Some((bi, _)) = best_bi {
+                return bi;
+            }
+        }
+        // Once we have a first goal hit, tighten the whole segment [lo .. hi)
+        // by sampling uniformly across active cells in [lo .. hi) with Thompson +
+        // slight preference for less-visited / earlier cells!
+        if hi < u32::MAX && rng.random_bool(0.75) {
+            let mut best: Option<(usize, f32)> = None;
+            let n = self.cells.len();
+            let draws = (k * 2).min(512).max(64);
+            for _ in 0..draws {
+                let i = rng.random_range(0..n);
+                let c = &self.cells[i];
+                if !ok(c) {
+                    continue;
+                }
+                let s = c.sample(rng) + 0.15 / (1.0 + c.visits);
+                if best.is_none_or(|(_, bs)| s > bs) {
+                    best = Some((i, s));
+                }
+            }
+            if let Some((i, _)) = best {
+                return i;
+            }
+        }
+        // Otherwise sample via frontier, retrying up to 16 times to land in [lo .. hi).
+        for _ in 0..16 {
+            let i = self.select_with_frontier(rng, k, frontier_bias);
+            if ok(&self.cells[i]) {
+                return i;
+            }
+        }
+        // Fallback: linear scan for any valid cell in [lo .. hi).
+        let mut valid = Vec::new();
+        for (i, c) in self.cells.iter().enumerate() {
+            if ok(c) {
+                valid.push(i);
+            }
+        }
+        if !valid.is_empty() {
+            return valid[rng.random_range(0..valid.len())];
+        }
+        self.cells.len().saturating_sub(1)
     }
 
     /// Thompson sampling: with groups, first over the groups that have cells,
     /// then over `k` random cells of the chosen one; without, over `k` random
     /// cells of all of them.
     pub fn select(&self, rng: &mut impl Rng, k: usize) -> usize {
+        self.select_with_frontier(rng, k, 0.0)
+    }
+
+    /// Frontier-aware Thompson sampling (`OSS_FRONTIER=<p>`):
+    /// With probability `frontier_bias`, focuses on the leading active Stage
+    /// groups (highest `rank` + highest `(keys, stars)` buckets within them) so
+    /// multi-star campaigns advance steadily instead of stalling in early stages.
+    pub fn select_with_frontier(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
         let mut best = (0, f32::NEG_INFINITY);
-        let mut consider = |i: usize, rng: &mut _| {
-            let s = self.cells[i].sample(rng);
+        let mut consider = |i: usize, bonus: f32, rng: &mut _| {
+            let s = self.cells[i].sample(rng) + bonus;
             if s > best.1 {
                 best = (i, s);
             }
@@ -549,22 +1052,187 @@ impl Archive {
         if !self.grouped || self.groups.len() <= 1 {
             for _ in 0..k {
                 let i = rng.random_range(0..self.cells.len());
-                consider(i, rng);
+                consider(i, 0.0, rng);
             }
-        } else {
-            let g = (self.groups.iter().enumerate())
-                .filter(|(_, g)| !g.cells.is_empty())
-                .map(|(i, g)| (i, g.sample(rng)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap()
-                .0;
-            let cells = &self.groups[g].cells;
-            for _ in 0..k {
-                let i = cells[rng.random_range(0..cells.len())] as usize;
-                consider(i, rng);
+            return best.0;
+        }
+        let use_frontier = frontier_bias > 0.0 && rng.random_bool(frontier_bias);
+        if use_frontier {
+            // Immediately press through any unvisited frontier busy cell (e.g. star dance,
+            // save menu, key dance, door transition) preferring the highest-progress one!
+            if !self.pending_busy.is_empty() && rng.random_bool(0.50) {
+                let mut best_bi: Option<(usize, i32)> = None;
+                for &bi in self.pending_busy.iter().rev() {
+                    let c = &self.cells[bi as usize];
+                    if c.visits == 0.0 {
+                        let (ky, st) = crate::speed::progress(c);
+                        let p = ky.unwrap_or(0) as i32 * 1000 + st.unwrap_or(0) as i32 * 20;
+                        if best_bi.is_none_or(|(_, bp)| p > bp) {
+                            best_bi = Some((bi as usize, p));
+                        }
+                    }
+                }
+                if let Some((bi, _)) = best_bi {
+                    return bi;
+                }
             }
+            // Rank active Stage groups by `(stage_max_prog, route_rank)` so once a
+            // course exits back to Lobby/Basement with `stars + 1` or `keys + 1`,
+            // the hub automatically jumps ahead of finished courses, and entering
+            // the next course at `stars + 1` immediately becomes the #1 frontier!
+            let mut active: Vec<(usize, i32, u16)> = (self.groups.iter().enumerate())
+                .filter(|(i, g)| *i > 0 && !g.cells.is_empty())
+                .map(|(i, g)| (i, g.max_prog, self.rank[i]))
+                .collect();
+            if active.is_empty() {
+                active.push((0, self.groups[0].max_prog, self.rank[0]));
+            }
+            active.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)));
+            let best_prog = active[0].1;
+            let tied_n = active.iter().take_while(|x| x.1 == best_prog).count();
+            let g = if tied_n > 1 {
+                // Multi-stage frontier balancing: with 25% probability sample
+                // uniformly across all tied-progress frontier Stages so no hub
+                // or sibling course can ever be starved; otherwise use Thompson
+                // sampling + visit-decayed novelty + gentle forward-rank prior.
+                if rng.random_bool(0.25) {
+                    active[rng.random_range(0..tied_n)].0
+                } else {
+                    let mut best_g = active[0].0;
+                    let mut best_sc = f32::NEG_INFINITY;
+                    for (pos, &(gi, _, _)) in active[..tied_n].iter().enumerate() {
+                        let gr = &self.groups[gi];
+                        let rank_bonus = 0.02 * (tied_n.saturating_sub(1 + pos)) as f32;
+                        let novelty = 0.35 / (1.0 + (gr.visits / 150.0).sqrt());
+                        let star_ready: f32 = gr
+                            .lanes
+                            .iter()
+                            .filter(|l| l.prog == best_prog && l.sub_prog >= 30)
+                            .map(|l| 0.25 / (1.0 + (l.visits / 30.0).sqrt()))
+                            .fold(0.0, f32::max);
+                        let sc = gr.sample(rng) + rank_bonus + novelty + star_ready;
+                        if sc > best_sc {
+                            best_sc = sc;
+                            best_g = gi;
+                        }
+                    }
+                    best_g
+                }
+            } else {
+                let top_n = active.len().min(3);
+                let pick_idx = if top_n == 1 {
+                    0
+                } else {
+                    let u: f64 = rng.random();
+                    if u < 0.72 {
+                        0
+                    } else if top_n == 2 || u < 0.92 {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                active[pick_idx].0
+            };
+            let grp = &self.groups[g];
+            // Level 2: pick a Milestone Lane inside Stage `g`!
+            // Focus on lanes at `grp.max_prog` (leading keys/stars/ddd_sub), using
+            // Thompson sampling + rarity bonus so rare discrete quest states
+            // (`PostPound.extra=2`, `Mips.held=1`, `Bowser.held=1`, `RedCoins=6`)
+            // compete on EQUAL footing with thousands of plain spatial cells!
+            let pool: &[u32] = if !grp.lanes.is_empty() {
+                let target_prog = grp.max_prog;
+                let max_sub = grp
+                    .lanes
+                    .iter()
+                    .filter(|l| !l.cells.is_empty() && l.prog == target_prog)
+                    .map(|l| l.sub_prog)
+                    .max()
+                    .unwrap_or(0);
+                let top_sub_p = if max_sub >= 30 { 0.85 } else if max_sub > 0 { 0.55 } else { 0.0 };
+                let focus_top_sub = top_sub_p > 0.0 && rng.random_bool(top_sub_p);
+                let best_lane = grp
+                    .lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| {
+                        !l.cells.is_empty()
+                            && l.prog == target_prog
+                            && (!focus_top_sub || l.sub_prog >= max_sub)
+                    })
+                    .max_by(|(_, a), (_, b)| {
+                        let sub_a = if max_sub > 0 {
+                            0.45 * (a.sub_prog as f32 / max_sub as f32) / (1.0 + (a.visits / 50.0).sqrt())
+                        } else {
+                            0.0
+                        };
+                        let sub_b = if max_sub > 0 {
+                            0.45 * (b.sub_prog as f32 / max_sub as f32) / (1.0 + (b.visits / 50.0).sqrt())
+                        } else {
+                            0.0
+                        };
+                        let sa = a.sample(rng) + sub_a;
+                        let sb = b.sample(rng) + sub_b;
+                        sa.total_cmp(&sb)
+                    })
+                    .map(|(idx, _)| idx);
+                match best_lane {
+                    Some(idx) => &grp.lanes[idx].cells,
+                    None => &grp.cells,
+                }
+            } else {
+                &grp.cells
+            };
+            // Level 3: pick a spatial Bucket inside the chosen Milestone Lane.
+            let n_draw = k.min(pool.len().max(1));
+            for _ in 0..n_draw {
+                let i = pool[rng.random_range(0..pool.len())] as usize;
+                let bonus = if self.cells[i].visits == 0.0 { 0.15 } else { 0.0 };
+                consider(i, bonus, rng);
+            }
+            return best.0;
+        }
+        let g = (self.groups.iter().enumerate())
+            .filter(|(_, g)| !g.cells.is_empty())
+            .map(|(i, g)| (i, g.sample(rng)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0;
+        let cells = &self.groups[g].cells;
+        for _ in 0..k {
+            let i = cells[rng.random_range(0..cells.len())] as usize;
+            consider(i, 0.0, rng);
         }
         best.0
+    }
+
+    /// Best bucket in the archive ordered by:
+    /// `(in_bowser3_or_credits, keys, stars, ddd_sub, stage_rank, -frames)`.
+    pub fn best_progress_cell(&self) -> usize {
+        let mut best_i = 0usize;
+        let mut best_key = (0i32, 0i32, 0i32, 0i32, 0i32, i64::MIN);
+        for (i, c) in self.cells.iter().enumerate() {
+            let (ky, st) = crate::speed::progress(c);
+            let ddd = c.key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2);
+            let z = self.nodes[c.node as usize].zone;
+            let lv = z >> 8;
+            let endgame = if lv == 34 { 2 } else if lv == 21 { 1 } else { 0 };
+            let rank = self.rank.get(c.group as usize).copied().unwrap_or(0) as i32;
+            let k = (endgame, ky.unwrap_or(0) as i32, st.unwrap_or(0) as i32, ddd, rank, -(c.frames as i64));
+            if k > best_key {
+                best_key = k;
+                best_i = i;
+            }
+        }
+        best_i
+    }
+
+    /// Writes a standard Mupen64 `.m64` movie file (0x400-byte US SM64 header +
+    /// 4-byte big-endian button + stick frames) for `node` from power-on.
+    pub fn write_m64(&self, node: usize, path: &str) -> Result<usize> {
+        let pads = self.path(node);
+        write_m64_pads(path, &pads)?;
+        Ok(pads.len())
     }
 
     /// Tests: files `ids` under `key`'s hash, as if they collided.
@@ -578,6 +1246,41 @@ impl Archive {
     pub(crate) fn has_save(&self, node: usize) -> bool {
         self.saves.contains_key(&(node as u32))
     }
+}
+
+/// Writes `pads` as a standard Mupen64 `.m64` file with a valid 0x400-byte US SM64 header.
+pub fn write_m64_pads(path: &str, pads: &[GamePad]) -> Result<()> {
+    let mut hdr = vec![0u8; 0x400];
+    hdr[0..4].copy_from_slice(b"M64\x1a");
+    hdr[4..8].copy_from_slice(&3u32.to_le_bytes()); // version 3
+    hdr[0x0C..0x10].copy_from_slice(&(pads.len() as u32).to_le_bytes()); // VIs
+    hdr[0x15] = 1; // 1 controller
+    hdr[0x18..0x1C].copy_from_slice(&(pads.len() as u32).to_le_bytes()); // input samples
+    hdr[0x1C] = 2; // start from power-on
+    hdr[0x20..0x24].copy_from_slice(&1u32.to_le_bytes()); // controller 1 present
+    let rom_name = b"SUPER MARIO 64";
+    hdr[0xC4..0xC4 + rom_name.len()].copy_from_slice(rom_name);
+    hdr[0xE4..0xE8].copy_from_slice(&0x635A2BFFu32.to_le_bytes()); // SM64 US CRC32
+    hdr[0xE8..0xEA].copy_from_slice(&0x0045u16.to_le_bytes()); // US country code
+    if let Some(parent) = std::path::Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = format!("{path}.tmp");
+    let mut f = BufWriter::new(File::create(&tmp)?);
+    f.write_all(&hdr)?;
+    for p in pads {
+        let bb = p.button.to_be_bytes();
+        f.write_all(&[bb[0], bb[1], p.stick_x as u8, p.stick_y as u8])?;
+    }
+    f.flush()?;
+    drop(f);
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+impl Archive {
 
     // ---------- output ----------
 

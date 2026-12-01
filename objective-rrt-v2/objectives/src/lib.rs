@@ -246,8 +246,25 @@ impl Generator for Registry {
                 out.push(Arc::new(painting::Enter::new(b, p)));
             }
         }
+        // OBRRT_EXCLUDE_KINDS: comma-separated objective kind names to drop
+        // (e.g. "Sign::Read,OneUp::Collect,OneUpTrigger::Touch,Mario::Wait,Coin::Collect,Coins::Milestone,CoinFormation::Sweep").
+        let excl = excluded_kinds();
+        if !excl.is_empty() {
+            out.retain(|o| !excl.iter().any(|k| k == o.kind()));
+        }
         out
     }
+}
+
+/// `OBRRT_EXCLUDE_KINDS=<k1,k2,...>`: exact objective `kind()` names suppressed
+/// from `Registry::generate`. Empty when unset.
+pub fn excluded_kinds() -> &'static [String] {
+    static S: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        std::env::var("OBRRT_EXCLUDE_KINDS").map_or(Vec::new(), |v| {
+            v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+        })
+    })
 }
 
 /// `OBRRT_EXIT_SKIP=<levels>` (search/src/tree.rs): courses whose entry is not

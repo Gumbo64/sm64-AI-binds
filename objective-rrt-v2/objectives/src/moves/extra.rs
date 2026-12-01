@@ -91,6 +91,7 @@ pub enum Extra {
     WallChain,
     HyperWalk,
     HyperLaunch,
+    SafeLand,
 }
 
 /// `OBRRT_MOVES_EXTRA=1`: the policies are offered (`legs` sets it unless
@@ -369,6 +370,28 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             _ if a == ACT_CROUCH_SLIDE || a == ACT_SLIDE_KICK_SLIDE || a == ACT_BUTT_SLIDE => Some(at(st, target, A_BUTTON)),
             _ => None,
         },
+        Extra::SafeLand => match a {
+            // Roll out cleanly from a fall-canceling dive slide.
+            _ if dive_slides(a) => Some(if above_slide(st) { along(st, target) } else { at(st, target, rollout_press(frame)) }),
+            ACT_DIVE | ACT_FORWARD_ROLLOUT | ACT_JUMP_KICK => Some(at(st, target, 0)),
+            ACT_AIR_HIT_WALL => Some(at(st, target, A_BUTTON)),
+            _ if air && air_actionable(a) => {
+                let h = st.pos[1] - st.floor_y;
+                let solid = st.floor_y > -10500.0 && st.floor_y > st.water_level as f32 + 40.0;
+                // Late air-kick (fv <= 28 resets peakHeight) or air-dive (fv > 28 / FREEFALL -> DIVE_SLIDE, 0 fall damage).
+                let cancel = solid
+                    && ((a == ACT_FREEFALL && st.vel[1] <= -48.0 && h <= 650.0)
+                        || (st.vel[1] <= -40.0 && h <= 380.0));
+                if cancel {
+                    Some(at(st, target, B_BUTTON))
+                } else if st.vel[1] <= -28.0 {
+                    Some(at(st, target, 0))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
     }
 }
 
@@ -412,5 +435,6 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
         }
         Extra::HyperWalk => ctx.fv <= -50.0 && !is_sliding(a),
         Extra::HyperLaunch => ctx.fv >= 100.0 && ctx.dy > 100.0,
+        Extra::SafeLand => (ctx.air && st.vel[1] <= -28.0) || ctx.dy < -300.0 || dive_slides(a),
     }
 }

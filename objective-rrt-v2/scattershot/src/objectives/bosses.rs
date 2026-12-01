@@ -224,6 +224,12 @@ pub struct BossHit {
     pub step: f32,
     #[serde(default = "sectors")]
     pub sectors: u32,
+    /// Only key this boss when Mario is within `max_dist` (or holding it).
+    #[serde(default)]
+    pub max_dist: Option<f32>,
+    /// Optional 1-based act filter (e.g. King Bob-omb only exists on Act 1).
+    #[serde(default)]
+    pub act: Option<u8>,
 }
 
 fn king() -> Bhvs {
@@ -249,6 +255,9 @@ impl Objective for BossHit {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.act.is_some_and(|a| a != st.act) {
+            return;
+        }
         let addrs = self.bhv.addrs();
         // The held one, else the nearest.
         let held = objs(st).iter().find(|o| addrs.contains(&o.bhv) && Some(o.slot) == st.held_slot);
@@ -262,13 +271,24 @@ impl Objective for BossHit {
             objs(st).iter().find(|o| o.bhv == star && (o.beh_params >> 24) as u8 == index)
         };
         let (stage, hp, d) = if b.action == self.beaten_act {
+            if held.is_none() && self.max_dist.is_some_and(|m| dist(st.pos, b.pos) > m) {
+                return;
+            }
             (1, 0, -1)
         } else if b.action == self.done_act {
             // Done counts only with a star to collect.
             let Some(s) = spawned() else { return };
-            (2, 0, bucket(dist(st.pos, s.home), self.step))
+            let sd = dist(st.pos, s.home);
+            if self.max_dist.is_some_and(|m| sd > m) {
+                return;
+            }
+            (2, 0, bucket(sd, self.step))
         } else if b.health > 0 {
-            (0, b.health, bucket(dist(st.pos, b.pos), self.step))
+            let bd = dist(st.pos, b.pos);
+            if held.is_none() && self.max_dist.is_some_and(|m| bd > m) {
+                return;
+            }
+            (0, b.health, bucket(bd, self.step))
         } else {
             return;
         };
@@ -307,6 +327,10 @@ pub struct WhompKingPound {
     pub step: f32,
     #[serde(default = "back_step")]
     pub back_step: f32,
+    #[serde(default)]
+    pub max_dist: Option<f32>,
+    #[serde(default)]
+    pub act: Option<u8>,
 }
 
 fn whomp() -> Bhvs {
@@ -326,9 +350,15 @@ impl Objective for WhompKingPound {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.act.is_some_and(|a| a != st.act) {
+            return;
+        }
         let fighting = |o: &Obj| (1..=3).contains(&o.health) && o.action < WHOMP_DIE;
         let Some(o) = nearest(st, &self.bhv.addrs(), fighting) else { return };
         if star_owned(st, o, &self.star) {
+            return;
+        }
+        if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
             return;
         }
         cx.put(0, o.health);
@@ -384,6 +414,12 @@ pub struct BigBooHit {
     pub step: f32,
     #[serde(default = "sectors")]
     pub sectors: u32,
+    /// Only key this boss when Mario is within `max_dist` (or holding it).
+    #[serde(default)]
+    pub max_dist: Option<f32>,
+    /// Optional 1-based act filter (e.g. King Bob-omb only exists on Act 1).
+    #[serde(default)]
+    pub act: Option<u8>,
 }
 
 fn big_boos() -> Bhvs {
@@ -400,9 +436,15 @@ impl Objective for BigBooHit {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.act.is_some_and(|a| a != st.act) {
+            return;
+        }
         let fighting = |o: &Obj| o.action != BIG_BOO_DEAD && !(o.action == BIG_BOO_HURT && o.health <= 1);
         let Some(o) = nearest(st, &self.bhv.addrs(), fighting) else { return };
         if star_owned(st, o, &self.star) {
+            return;
+        }
+        if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
             return;
         }
         cx.put(0, if (1..=3).contains(&o.health) { o.health } else { 3 });
@@ -595,6 +637,10 @@ pub struct BigBullyPushOff {
     pub step: f32,
     #[serde(default = "push_step")]
     pub push_step: f32,
+    #[serde(default)]
+    pub max_dist: Option<f32>,
+    #[serde(default)]
+    pub act: Option<u8>,
 }
 
 fn bullies() -> Bhvs {
@@ -614,9 +660,15 @@ impl Objective for BigBullyPushOff {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.act.is_some_and(|a| a != st.act) {
+            return;
+        }
         let active = |o: &Obj| !matches!(o.action, BULLY_INACTIVE | BULLY_ACTIVATE_AND_FALL);
         let Some(o) = nearest(st, &self.bhv.addrs(), active) else { return };
         if star_owned(st, o, &self.star) {
+            return;
+        }
+        if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
             return;
         }
         let phase = match o.action {

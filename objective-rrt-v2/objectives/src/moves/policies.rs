@@ -89,6 +89,7 @@ pub enum Policy {
     WallChain,
     HyperWalk,
     HyperLaunch,
+    SafeLand,
 }
 
 /// The policies before extra.rs: all the mover offers without
@@ -100,7 +101,7 @@ pub fn offered() -> usize {
     if super::extra::extra_on() { POLICIES.len() } else { BASE_POLICIES }
 }
 
-pub const POLICIES: [Policy; 53] = [
+pub const POLICIES: [Policy; 54] = [
     Policy::Classify,
     Policy::Run,
     Policy::UphillKick,
@@ -154,6 +155,7 @@ pub const POLICIES: [Policy; 53] = [
     Policy::WallChain,
     Policy::HyperWalk,
     Policy::HyperLaunch,
+    Policy::SafeLand,
 ];
 
 impl Policy {
@@ -212,6 +214,7 @@ impl Policy {
             Policy::WallChain => "wall-chain",
             Policy::HyperWalk => "hyper-walk",
             Policy::HyperLaunch => "hyper-launch",
+            Policy::SafeLand => "safe-land",
         }
     }
 }
@@ -517,6 +520,7 @@ impl Policy {
             Policy::WallChain => E::WallChain,
             Policy::HyperWalk => E::HyperWalk,
             Policy::HyperLaunch => E::HyperLaunch,
+            Policy::SafeLand => E::SafeLand,
             _ => return None,
         })
     }

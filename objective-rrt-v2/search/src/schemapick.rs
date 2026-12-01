@@ -237,12 +237,31 @@ impl SchemaPick {
                     if r == u32::MAX {
                         continue;
                     }
-                    let Some(h) = ok_for(tree, r, obj, cx.cutoff, cx.eta_c, cx.rrt_star) else { continue };
-                    if !ok_for_b(tree, r, b_st, &b_set) {
-                        continue;
-                    }
+                    let chosen = ok_for(tree, r, obj, cx.cutoff, cx.eta_c, cx.rrt_star)
+                        .filter(|_| ok_for_b(tree, r, b_st, &b_set))
+                        .map(|h| (r, h))
+                        .or_else(|| {
+                            // Fall back to the earliest eligible member in the cell so a
+                            // dominated or b-incompatible representative doesn't shadow valid peers.
+                            let mut best: Option<(u32, u32, f64)> = None;
+                            for &m in &self.cells[c] {
+                                if m == r {
+                                    continue;
+                                }
+                                let Some(h) = ok_for(tree, m, obj, cx.cutoff, cx.eta_c, cx.rrt_star) else { continue };
+                                if !ok_for_b(tree, m, b_st, &b_set) {
+                                    continue;
+                                }
+                                let f = tree.nodes[m as usize].st.frame;
+                                if best.is_none_or(|(_, bf, _)| f < bf) {
+                                    best = Some((m, f, h));
+                                }
+                            }
+                            best.map(|(m, _, h)| (m, h))
+                        });
+                    let Some((rep_id, h)) = chosen else { continue };
                     members += self.cells[c].len() as u64;
-                    rows.push((c as u32, h, r));
+                    rows.push((c as u32, h, rep_id));
                 }
                 let t = Rc::new((rows, members));
                 self.cache.insert(ck, t.clone());

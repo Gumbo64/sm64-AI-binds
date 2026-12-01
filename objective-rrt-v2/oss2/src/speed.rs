@@ -26,13 +26,14 @@
 //!   so the saving cascades down the subtree (as obrrt's reroute grafts).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, bail, ensure};
 use obrrt_core::{Eta, GaBudget, Mem, Objective, Precision, St, frames_for, read_state};
 use rand::Rng;
 use rand::rngs::SmallRng;
 use serde_json::{Value, json};
-use sm64_binds::GamePad;
+use sm64_binds::{GamePad, SaveState};
 
 use crate::archive::{Archive, Cell, Entry};
 use crate::config::Config;
@@ -52,6 +53,23 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
+/// Rotate the stick of `p` by the camera-yaw difference `d` (SM64 s16 angle units)
+/// so replaying downstream route inputs after a shortcut compensates for camera rotation!
+pub fn turned(p: GamePad, d: i32) -> GamePad {
+    let d = d as i16;
+    if d == 0 || (p.stick_x == 0 && p.stick_y == 0) {
+        return p;
+    }
+    let (x, y) = (p.stick_x as f32, p.stick_y as f32);
+    let a = x.atan2(-y) + d as f32 * std::f32::consts::TAU / 65536.0;
+    let r = x.hypot(y);
+    GamePad::new(
+        p.button,
+        (r * a.sin()).round().clamp(-127.0, 127.0) as i8,
+        (-r * a.cos()).round().clamp(-127.0, 127.0) as i8,
+    )
+}
+
 /// The speed switches (see the module doc and README.md).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpeedConfig {
@@ -59,29 +77,48 @@ pub struct SpeedConfig {
     pub corridor: Option<f32>,
     /// `OSS_SELECT=route`.
     pub select_route: bool,
-    /// `OSS_GA_TARGET=route`.
+    /// `OSS_GA_TARGET=route` or `hybrid`.
     pub ga_route: bool,
+    /// `OSS_GA_TARGET=hybrid`: mix `ReachRoute` beat-the-record GA (65%) with
+    /// full `Directive` registry GA (35%) so speedup can discover brand-new
+    /// shortcuts across buckets, not only local frame shaves!
+    pub ga_hybrid: bool,
     /// `OSS_GA_SEED=0|1` (1): seed the route GA's first generation with the
     /// route's own inputs from the anchor to the target (`attempt_seeded`:
     /// the seed, and copies with frames or a chunk dropped).
     pub ga_seed: bool,
     /// `OSS_PROP=<share>`: propagation's share of all frames (0 = off).
     pub prop: f64,
+    /// `OSS_SPEED_FROM=<frame>`: restrict speedup sampling to route frames >= this
+    /// (for rapid tail-segment optimization right after exploring a new stage!).
+    pub from_frame: u32,
+    /// `OSS_SPEED_TO=<frame>`: optional upper bound on route frames sampled (0 = end).
+    pub to_frame: u32,
+    /// `OSS_SPEED_EXPLORE=<share>`: always-on off-route Directive exploration
+    /// share inside speedup (0..=1), discovering fresh topologies (e.g. Owlless,
+    /// clean climbs) alongside local route tightening.
+    pub explore: f64,
 }
 
 impl SpeedConfig {
     pub fn from_env() -> Result<SpeedConfig> {
         let mut c = SpeedConfig { ga_seed: true, ..Default::default() };
         if let Ok(v) = std::env::var("OSS_CORRIDOR") {
-            let d: f32 = v.parse().context("OSS_CORRIDOR: a distance in units")?;
-            ensure!(d > 0.0, "OSS_CORRIDOR: a positive distance");
-            c.corridor = Some(d);
+            if !matches!(v.as_str(), "" | "0" | "off" | "none") {
+                let d: f32 = v.parse().context("OSS_CORRIDOR: a distance in units (or 0/off)")?;
+                ensure!(d > 0.0, "OSS_CORRIDOR: a positive distance");
+                c.corridor = Some(d);
+            }
         }
         c.select_route = std::env::var("OSS_SELECT").is_ok_and(|v| v == "route");
         match std::env::var("OSS_GA_TARGET").as_deref() {
             Err(_) | Ok("registry") => {}
             Ok("route") => c.ga_route = true,
-            Ok(v) => bail!("OSS_GA_TARGET: route or registry, not {v}"),
+            Ok("hybrid") => {
+                c.ga_route = true;
+                c.ga_hybrid = true;
+            }
+            Ok(v) => bail!("OSS_GA_TARGET: route, hybrid or registry, not {v}"),
         }
         if let Ok(v) = std::env::var("OSS_GA_SEED") {
             c.ga_seed = v != "0";
@@ -90,6 +127,17 @@ impl SpeedConfig {
             let p: f64 = v.parse()?;
             ensure!((0.0..=1.0).contains(&p), "OSS_PROP: a share in 0..=1, not {v}");
             c.prop = p;
+        }
+        if let Ok(v) = std::env::var("OSS_SPEED_FROM") {
+            c.from_frame = v.parse().context("OSS_SPEED_FROM: a frame number")?;
+        }
+        if let Ok(v) = std::env::var("OSS_SPEED_TO") {
+            c.to_frame = v.parse().context("OSS_SPEED_TO: a frame number")?;
+        }
+        if let Ok(v) = std::env::var("OSS_SPEED_EXPLORE") {
+            let p: f64 = v.parse()?;
+            ensure!((0.0..=1.0).contains(&p), "OSS_SPEED_EXPLORE: a share in 0..=1, not {v}");
+            c.explore = p;
         }
         // OSS_POLICY_SEED=1: every route-GA attempt first rolls out the active policies of the inventory
         // (OBRRT_POLICY_INV, default policy/runs/inventory; OBRRT_POLICY_SEED_EXTRA more plans as extra
@@ -123,6 +171,7 @@ pub struct RoutePt {
     pub frame: u32,
     pub phase: Phase,
     pub pos: [f32; 3],
+    pub cam_yaw: i16,
     pub key: Box<[Entry]>,
 }
 
@@ -140,6 +189,18 @@ pub struct Milestone {
     pub kind: MKind,
 }
 
+/// A deterministic spawn / zone-entry anchor on the route where SM64 resets
+/// Mario's position & velocity (level entry, star-exit hub spawn, or ending
+/// cutscene). Reaching one strictly faster triggers a full suffix replay!
+pub struct ZoneEntry {
+    pub idx: usize,
+    pub zone: u32,
+    pub stars: i16,
+    pub keys: u8,
+    pub pos: [f32; 3],
+    pub busy: bool,
+}
+
 /// The piped route.
 pub struct Route {
     /// The obrrt run dir and node.
@@ -155,6 +216,11 @@ pub struct Route {
     /// Route states by (zone, stars, keys), for anchoring off-route cells.
     by_place: HashMap<(u32, i16, u8), Vec<u32>>,
     pub milestones: Vec<Milestone>,
+    pub zone_entries: Vec<ZoneEntry>,
+    entry_by_place: HashMap<(u32, i16, u8), Vec<usize>>,
+    /// Per-frame dawdle/loop score (0 for cutscenes/fast straights, high for
+    /// slow walking, jumping in place, or looping back near an earlier spot).
+    pub dawdle: Vec<f32>,
 }
 
 /// The inputs from power-on to `node` of obrrt run `dir` (default: the
@@ -204,6 +270,9 @@ impl Route {
         let mut pts = Vec::with_capacity(sts.len());
         let (mut by_key, mut by_place) = (HashMap::new(), HashMap::<_, Vec<u32>>::new());
         let mut milestones = Vec::new();
+        let mut zone_entries = Vec::new();
+        let mut entry_by_place: HashMap<(u32, i16, u8), Vec<usize>> = HashMap::new();
+        let mut last_entry_place: Option<(u32, i16, u8, bool)> = None;
         let (mut stars, mut keys, mut zone) = (i16::MAX, u8::MAX, u32::MAX);
         let mut seen_zone = HashSet::new();
         for (t, s) in sts.iter().enumerate() {
@@ -212,6 +281,23 @@ impl Route {
             let ph = phase(s);
             if t >= start {
                 by_place.entry((ph.0, ph.1, ph.2)).or_default().push(t as u32);
+                let is_ending_busy = s.keys >= 2 && s.level == 16 && !s.controllable();
+                if s.controllable() || is_ending_busy {
+                    let place = (ph.0, s.stars, s.keys, is_ending_busy);
+                    if last_entry_place != Some(place) {
+                        let eid = zone_entries.len();
+                        zone_entries.push(ZoneEntry {
+                            idx: t,
+                            zone: ph.0,
+                            stars: s.stars,
+                            keys: s.keys,
+                            pos: s.pos,
+                            busy: is_ending_busy,
+                        });
+                        entry_by_place.entry((ph.0, s.stars, s.keys)).or_default().push(eid);
+                        last_entry_place = Some(place);
+                    }
+                }
                 if stars == i16::MAX {
                     (stars, keys, zone) = (s.stars, s.keys, ph.0);
                 }
@@ -232,9 +318,50 @@ impl Route {
                 }
                 zone = ph.0;
             }
-            pts.push(RoutePt { frame: s.frame, phase: ph, pos: s.pos, key });
+            pts.push(RoutePt { frame: s.frame, phase: ph, pos: s.pos, cam_yaw: s.cam_yaw, key });
         }
-        Route { source, node, inputs, pts, start, by_key, by_place, milestones }
+        // Compute dawdle/loop density per route frame so Speed::select immediately
+        // focuses on the slowest, loopiest controllable segments first!
+        let n = sts.len();
+        let mut dawdle = vec![0.0f32; n];
+        for t in start..n {
+            if !sts[t].controllable() || sts[t].modal() {
+                continue;
+            }
+            let ph = pts[t].phase;
+            let mut lo = t;
+            let lo_min = t.saturating_sub(64).max(start);
+            while lo > lo_min && pts[lo - 1].phase == ph {
+                lo -= 1;
+            }
+            let mut hi = t;
+            let hi_max = (t + 64).min(n - 1);
+            while hi < hi_max && pts[hi + 1].phase == ph {
+                hi += 1;
+            }
+            let span = hi.saturating_sub(lo);
+            if span >= 20 {
+                let v = dist(pts[lo].pos, pts[hi].pos) / span as f32;
+                let mut score = (32.0 - v).max(0.0);
+                // Bonus if Mario returns near this position 60..360f later in the same phase (loop!)
+                let mut k = t + 60;
+                let k_max = (t + 360).min(n);
+                while k < k_max && pts[k].phase == ph {
+                    if dist(pts[t].pos, pts[k].pos) < 350.0 {
+                        score += 24.0;
+                        break;
+                    }
+                    k += 12;
+                }
+                dawdle[t] = score;
+            }
+        }
+        Route { source, node, inputs, pts, start, by_key, by_place, milestones, zone_entries, entry_by_place, dawdle }
+    }
+
+    /// Whether the route ever visits `(zone, stars, keys)`.
+    pub fn has_place(&self, zone: u32, stars: i16, keys: u8) -> bool {
+        self.by_place.contains_key(&(zone, stars, keys))
     }
 
     /// The first route state with `key`.
@@ -316,9 +443,6 @@ impl Corridor {
 pub const DONE_DIST: f32 = 150.0;
 /// The key is compared only this close (cheap: most frames are further).
 const KEY_DIST: f32 = 2000.0;
-/// Optimism: a state is Lost once frame + OPT × ETA can't beat the record.
-pub const OPT: f64 = 0.7;
-
 /// Reach a route state sooner than the record for its key.
 ///
 /// - ETA: in the target's phase, `frames_for(distance to it)`; in an earlier
@@ -328,7 +452,9 @@ pub const OPT: f64 = 0.7;
 /// - Done: in the target's phase, the schema key equal to the target's, or
 ///   within [`DONE_DIST`] of it (keys can differ in fields that don't matter
 ///   to the route, so equality alone is too strict).
-/// - Lost once `s.frame ≥ record` or `s.frame + OPT × eta ≥ record`.
+/// - Lost ONLY on strict, zero-velocity-assumption bounds: `s.frame ≥ record`,
+///   death/life loss, or leaving the route's phase sequence (never kills wind-up
+///   strategies like BLJs, wall-kick setups, or long jumps by forcing a pace!).
 pub struct ReachRoute<'a> {
     tree: &'a Tree,
     pub frame: u32,
@@ -350,8 +476,17 @@ impl<'a> ReachRoute<'a> {
                 legs.push((route.pts[i].phase, route.pts[i].pos, route.pts[i].frame));
             }
         }
-        let h = target - anchor + 60;
-        ReachRoute { tree, frame: t.frame, record, pos: t.pos, phase: t.phase, key: &t.key, legs, budget: GaBudget { population: 16, generations: 5, horizon: h } }
+        let span = target.saturating_sub(anchor);
+        let h = (span + 40).min(360);
+        let (pop, gens) = if span <= 96 { (20, 8) } else { (24, 10) };
+        ReachRoute { tree, frame: t.frame, record, pos: t.pos, phase: t.phase, key: &t.key, legs, budget: GaBudget { population: pop, generations: gens, horizon: h } }
+    }
+
+    /// Tighten the GA horizon for spatial loop-skips (where the straight-line
+    /// distance is much shorter than `target - anchor`).
+    pub fn with_horizon(mut self, h: usize) -> Self {
+        self.budget.horizon = h.max(24).min(self.budget.horizon);
+        self
     }
 
     /// The point to head for from `s` and the frames after it, if `s` is in
@@ -381,8 +516,10 @@ impl Objective for ReachRoute<'_> {
     fn base_criteria(&self, _: &St) -> bool {
         true
     }
-    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
-        if s.frame >= self.record {
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.frame >= self.record
+            || (start.level != 1 && (!s.alive() || s.lives < start.lives || crate::search::is_death_action(s.action)))
+        {
             return Eta::Lost;
         }
         if phase(s) == self.phase {
@@ -392,8 +529,8 @@ impl Objective for ReachRoute<'_> {
             }
         }
         match self.locate(s) {
-            Some((_, e)) if (s.frame as f64 + OPT * e) < self.record as f64 => Eta::Frames(e),
-            _ => Eta::Lost,
+            Some((_, e)) => Eta::Frames(e),
+            None => Eta::Lost,
         }
     }
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -425,15 +562,201 @@ impl Objective for ReachRoute<'_> {
 /// A cell with no anchor, at the route's end, already behind every record
 /// drawn, or in a modal state (where ReachRoute can't start) gets a pellet
 /// instead (a GA `fallback`).
+/// Camera-compensated carry + up to 2 fast `ReachRoute` divergence-repair bridges
+/// from the end of `head` (currently loaded in `w.ga.tmp` at frame `start_frame`,
+/// standing for route index `start_j`), continuing up to `carry_end`.
+/// Returns `(full_pads, extra_emulated_frames)`.
+#[allow(clippy::too_many_arguments)]
+fn carry_and_repair(
+    w: &mut Worker,
+    tree: &Tree,
+    route: &Route,
+    cfg: &Config,
+    head: Vec<GamePad>,
+    start_frame: u32,
+    start_j: usize,
+    carry_end: usize,
+    rng: &mut SmallRng,
+) -> Result<(Vec<GamePad>, u64)> {
+    let mut pads = head;
+    let mut j = start_j;
+    let mut frame = start_frame;
+    let mut extra_frames = 0u64;
+    let mut repairs = 0usize;
+    let last = carry_end.min(route.inputs.len().saturating_sub(1));
+
+    'outer: loop {
+        let mut cur_st = read_state(&w.ga.tmp, frame, false);
+        let mut cam = cur_st.cam_yaw;
+        let lives0 = cur_st.lives;
+        let mut off = 0u32;
+        let mut zone_off = 0u32;
+        let mut good_j = j;
+        let mut good_len = pads.len();
+        let mut good_frame = frame;
+        let mut good_save = w.ga.tmp.save_state();
+
+        let mut diverged = false;
+        while j < last {
+            let next_j = j + 1;
+            let raw = route.inputs[next_j];
+            let pad = turned(raw, route.pts[j].cam_yaw as i32 - cam as i32);
+            w.ga.tmp.step_game(pad)?;
+            pads.push(pad);
+            extra_frames += 1;
+            frame += 1;
+            j = next_j;
+            cur_st = read_state(&w.ga.tmp, frame, false);
+            cam = cur_st.cam_yaw;
+            let rp = &route.pts[j];
+            let z = crate::search::zone(&cur_st);
+            if !cur_st.alive() || cur_st.lives < lives0 || crate::search::is_death_action(cur_st.action) {
+                diverged = true;
+                break;
+            }
+            if z != rp.phase.0 {
+                zone_off += 1;
+                if zone_off > 45 {
+                    diverged = true;
+                    break;
+                }
+            } else {
+                zone_off = 0;
+                let d = dist(cur_st.pos, rp.pos);
+                if d > 180.0 {
+                    off += 1;
+                    if off > 8 {
+                        diverged = true;
+                        break;
+                    }
+                } else {
+                    off = 0;
+                    if d <= 96.0 && cur_st.controllable() && !cur_st.modal() {
+                        good_j = j;
+                        good_len = pads.len();
+                        good_frame = frame;
+                        good_save = w.ga.tmp.save_state();
+                    }
+                }
+            }
+        }
+        if !diverged {
+            break 'outer;
+        }
+        // Truncate back to last good on-track point!
+        pads.truncate(good_len);
+        // Only attempt repair if we still have a real lead and repair budget remains.
+        if repairs >= 2 || good_frame + 1 >= route.pts[good_j].frame {
+            break 'outer;
+        }
+        repairs += 1;
+        let mut repaired = false;
+        for &span in &[80usize, 180usize] {
+            let gate = (j + span).min(last);
+            if gate <= good_j + 8 {
+                continue;
+            }
+            let record = route.pts[gate].frame;
+            if good_frame >= record {
+                continue;
+            }
+            w.ga.base.load_state(&good_save)?;
+            let from_st = read_state(&w.ga.base, good_frame, true);
+            if from_st.modal() {
+                break;
+            }
+            let mut obj = ReachRoute::new(tree, route, good_j, gate, record);
+            obj.budget = GaBudget { population: 20, generations: 8, horizon: (gate - good_j + 30).min(300) };
+            if !obj.eta(&from_st, &from_st, &mut Mem::default()).frames().is_finite() {
+                continue;
+            }
+            // Build closed-loop camera-turned seed for the repair bridge.
+            w.ga.tmp.load_state(&good_save)?;
+            let mut rseed = Vec::with_capacity(gate - good_j);
+            let mut rcam = from_st.cam_yaw;
+            let mut rfr = good_frame;
+            for k in good_j..gate {
+                let q = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - rcam as i32);
+                w.ga.tmp.step_game(q)?;
+                rfr += 1;
+                rcam = read_state(&w.ga.tmp, rfr, false).cam_yaw;
+                rseed.push(q);
+            }
+            extra_frames += rseed.len() as u64;
+            let params = obrrt_search::ga::GaParams { scale: 1.0, ..cfg.ga.params };
+            let att = w.ga.attempt_full(&[&obj], &from_st, None, rng, params, Some(&rseed), None)?;
+            extra_frames += att.frames;
+            if att.segments.first().is_some_and(|s| s.success) {
+                let bridge: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+                if !bridge.is_empty() && good_frame + (bridge.len() as u32) < record {
+                    w.ga.tmp.load_state(&good_save)?;
+                    for &p in &bridge {
+                        w.ga.tmp.step_game(p)?;
+                    }
+                    extra_frames += bridge.len() as u64;
+                    pads.extend_from_slice(&bridge);
+                    frame = good_frame + bridge.len() as u32;
+                    j = gate;
+                    repaired = true;
+                    break;
+                }
+            }
+        }
+        if !repaired {
+            break 'outer;
+        }
+    }
+    Ok((pads, extra_frames))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, route: &Route, src: usize, mut rng: SmallRng) -> Result<GaOut> {
     let cell = &archive.cells[src];
     let p = cell.p();
     let last = route.pts.len() - 1;
+    let carry_end = if cfg.speed.to_frame > 0 {
+        (cfg.speed.to_frame as usize + 1200).min(last)
+    } else {
+        last
+    };
     let mut pick = None;
+    let mut long_shortcut = false;
     if let Some(a) = route.anchor(archive, cell).filter(|&a| a < last) {
+        // 10% zero-GA fast frame trim: delete 1, 2, 4, or 8 frames at `a` and camera-carry!
+        if rng.random_bool(0.10) && a + 16 < last {
+            let n = [1usize, 2, 4, 8][rng.random_range(0..4)];
+            archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+            let st0 = read_state(&w.ga.tmp, cell.frames, false);
+            if st0.controllable() && !st0.modal() && cell.frames < route.pts[a + n].frame {
+                let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell.frames, a + n, carry_end, &mut rng)?;
+                if !full_pads.is_empty() {
+                    archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+                    let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
+                    let frames = extra + r.inputs.len() as u64;
+                    return Ok(GaOut { src, p, op: Operator::Ga, parts: vec![r], kind: Some("Speed::Trim"), met: true, eligible: 1, frames });
+                }
+            }
+        }
+        let a_phase = route.pts[a].phase;
+        // Find end of current `(zone, stars, keys)` phase (up to 1800f ahead) so
+        // long-range unseeded Move-Library GA jumps straight over 300..1800f loops!
+        let mut phase_end = a;
+        let max_scan = (a + 1800).min(last);
+        while phase_end < max_scan && route.pts[phase_end + 1].phase == a_phase {
+            phase_end += 1;
+        }
+        let try_long = phase_end > a + 300 && rng.random_bool(0.45);
         for _ in 0..4 {
-            let t = (a + rng.random_range(30..=300)).min(last);
+            let t = if try_long {
+                long_shortcut = true;
+                let lo_t = (a + 250).min(phase_end);
+                rng.random_range(lo_t..=phase_end)
+            } else {
+                long_shortcut = false;
+                let lens = [32usize, 64, 128, 256, 512];
+                let dl = lens[rng.random_range(0..lens.len())];
+                (a + dl).min(last)
+            };
             let rp = &route.pts[t];
             let record = archive.find(&rp.key).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
             if cell.frames < record {
@@ -455,20 +778,243 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
     if st.modal() || !obj.eta(&st, &st, &mut Mem::default()).frames().is_finite() {
         return fallback(w, &mut rng);
     }
-    let seed = cfg.speed.ga_seed.then(|| &route.inputs[a + 1..=t]);
+    let mut frames = 0u64;
+    // Local windows: 80% seeded with closed-loop camera-turned route inputs (so GA starts at
+    // 100% valid completion and immediately optimizes Long Jumps / Dive Rollouts / corners!).
+    // Long-range shortcuts: unseeded Move-Library GA to jump right over multi-hundred-frame loops!
+    let use_seed = cfg.speed.ga_seed && !long_shortcut && rng.random_bool(0.80);
+    let turned_seed: Option<Vec<GamePad>> = if use_seed {
+        w.ga.tmp.sync_from(&w.ga.base)?;
+        let mut s = Vec::with_capacity(t - a);
+        let mut cam = st.cam_yaw;
+        let mut fr = cell.frames;
+        for k in a..t {
+            let pad = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32);
+            w.ga.tmp.step_game(pad)?;
+            fr += 1;
+            cam = read_state(&w.ga.tmp, fr, false).cam_yaw;
+            s.push(pad);
+        }
+        frames += s.len() as u64;
+        Some(s)
+    } else {
+        None
+    };
     let params = obrrt_search::ga::GaParams { scale: 1.0, ..cfg.ga.params };
-    let att = w.ga.attempt_full(&[&obj], &st, None, &mut rng, params, seed, None)?;
+    let att = w.ga.attempt_full(&[&obj], &st, None, &mut rng, params, turned_seed.as_deref(), None)?;
     let met = att.segments.first().is_some_and(|s| s.success);
-    let mut frames = att.frames;
+    frames += att.frames;
     let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
     let mut parts = Vec::new();
     if !winner.is_empty() {
-        let g = &mut w.ga;
-        g.tmp.sync_from(&g.base)?;
-        frames += winner.len() as u64;
-        parts.push(play_on(&mut g.tmp, archive, tree, cfg, src, winner, false, true)?);
+        let win_end_frame = cell.frames + winner.len() as u32;
+        let full_pads = if met && win_end_frame < record && t < carry_end {
+            // Immediately camera-carry + repair downstream right on this parallel worker!
+            w.ga.tmp.sync_from(&w.ga.base)?;
+            for &pad in &winner {
+                w.ga.tmp.step_game(pad)?;
+            }
+            frames += winner.len() as u64;
+            let (carried, extra) = carry_and_repair(w, tree, route, cfg, winner, win_end_frame, t, carry_end, &mut rng)?;
+            frames += extra;
+            carried
+        } else {
+            winner
+        };
+        // Always restore the exact true `cell.node` state before `play_on`, because
+        // `carry_and_repair` uses `w.ga.base` as scratch during repair bridges!
+        archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+        frames += full_pads.len() as u64;
+        parts.push(play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?);
     }
     Ok(GaOut { src, p, op: Operator::Ga, parts, kind: Some("Speed::ReachRoute"), met, eligible: 1, frames })
+}
+
+/// Find reachable spatial loop-shortcuts ahead of `a` in the same `(zone, stars, keys)`
+/// phase where straight-line travel time is much shorter than the route's duration `k - a`.
+fn find_spatial_shortcut(route: &Route, a: usize, last: usize, rng: &mut SmallRng) -> Option<(usize, usize)> {
+    let a_phase = route.pts[a].phase;
+    let a_pos = route.pts[a].pos;
+    let max_scan = (a + 1800).min(last);
+    let mut phase_end = a;
+    while phase_end < max_scan && route.pts[phase_end + 1].phase == a_phase {
+        phase_end += 1;
+    }
+    if phase_end <= a + 80 {
+        return None;
+    }
+    let mut cands: Vec<(usize, f64, usize)> = Vec::new();
+    let mut k = a + 80;
+    while k <= phase_end {
+        let dt = (k - a) as f64;
+        let min_f = frames_for(dist(a_pos, route.pts[k].pos));
+        if min_f <= 180.0 && min_f * 1.35 + 24.0 < dt {
+            let saving = dt - min_f;
+            let h = ((min_f * 1.65) as usize + 45).min((k - a).saturating_sub(1)).min(300);
+            cands.push((k, saving, h));
+        }
+        k += 16;
+    }
+    if cands.is_empty() {
+        return None;
+    }
+    // Weight candidates by potential frame saving so big loops & corner cuts win!
+    let total: f64 = cands.iter().map(|c| c.1).sum();
+    let mut pick = rng.random::<f64>() * total;
+    for &(t, w, h) in &cands {
+        if pick < w {
+            return Some((t, h));
+        }
+        pick -= w;
+    }
+    cands.last().map(|&(t, _, h)| (t, h))
+}
+
+/// Self-contained route speedup job planned on the coordinator (reading
+/// `&Archive`) and executed 100% lock-free on an async worker thread.
+pub(crate) enum RoutePlan {
+    Trim { a_next: usize, carry_end: usize },
+    Reach { anchor: usize, target: usize, record: u32, long_shortcut: bool, horizon_cap: Option<usize>, carry_end: usize },
+}
+
+/// Coordinator-side planner for async route speedup jobs.
+pub(crate) fn plan_route_job(
+    archive: &Archive,
+    cfg: &Config,
+    route: &Route,
+    src: usize,
+    rng: &mut SmallRng,
+) -> Option<RoutePlan> {
+    let cell = &archive.cells[src];
+    let last = route.pts.len().saturating_sub(1);
+    let carry_end = if cfg.speed.to_frame > 0 {
+        (cfg.speed.to_frame as usize + 600).min(last)
+    } else {
+        last
+    };
+    let a = route.anchor(archive, cell).filter(|&a| a < last)?;
+    // 12% zero-GA fast frame trim: delete 1, 2, 4, 8, or 16 frames at `a` and camera-carry!
+    if rng.random_bool(0.12) && a + 20 < last {
+        let n = [1usize, 2, 4, 8, 16][rng.random_range(0..5)];
+        if cell.frames < route.pts[a + n].frame {
+            return Some(RoutePlan::Trim { a_next: a + n, carry_end });
+        }
+    }
+    // 50% spatial loop-skip when a genuinely reachable big shortcut exists ahead of `a`!
+    if rng.random_bool(0.50)
+        && let Some((t, h)) = find_spatial_shortcut(route, a, last, rng)
+    {
+        let rp = &route.pts[t];
+        let record = archive.find(&rp.key).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
+        if cell.frames < record {
+            return Some(RoutePlan::Reach {
+                anchor: a,
+                target: t,
+                record,
+                long_shortcut: true,
+                horizon_cap: Some(h),
+                carry_end,
+            });
+        }
+    }
+    for _ in 0..4 {
+        let lens = [24usize, 48, 96, 160, 256];
+        let dl = lens[rng.random_range(0..lens.len())];
+        let t = (a + dl).min(last);
+        let rp = &route.pts[t];
+        let record = archive.find(&rp.key).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
+        if cell.frames < record {
+            return Some(RoutePlan::Reach {
+                anchor: a,
+                target: t,
+                record,
+                long_shortcut: false,
+                horizon_cap: None,
+                carry_end,
+            });
+        }
+    }
+    None
+}
+
+/// Lock-free worker execution of a [`RoutePlan`] starting from `save` at
+/// `cell_frames`. Returns `(runs, kind, met, sim_frames)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_route_job(
+    w: &mut Worker,
+    tree: &Tree,
+    cfg: &Config,
+    route: &Route,
+    save: &SaveState,
+    cell_frames: u32,
+    plan: RoutePlan,
+    mut rng: SmallRng,
+) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
+    match plan {
+        RoutePlan::Trim { a_next, carry_end } => {
+            w.ga.tmp.load_state(save)?;
+            let st0 = read_state(&w.ga.tmp, cell_frames, false);
+            if !st0.controllable() || st0.modal() {
+                return Ok((Vec::new(), "Speed::Trim", false, 0));
+            }
+            let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell_frames, a_next, carry_end, &mut rng)?;
+            let met = !full_pads.is_empty();
+            let runs = if met { vec![(full_pads, true)] } else { Vec::new() };
+            Ok((runs, "Speed::Trim", met, extra))
+        }
+        RoutePlan::Reach { anchor: a, target: t, record, long_shortcut, horizon_cap, carry_end } => {
+            w.ga.base.load_state(save)?;
+            let st = read_state(&w.ga.base, cell_frames, true);
+            let mut obj = ReachRoute::new(tree, route, a, t, record);
+            if let Some(h) = horizon_cap {
+                obj = obj.with_horizon(h);
+            }
+            if st.modal() || !obj.eta(&st, &st, &mut Mem::default()).frames().is_finite() {
+                return Ok((Vec::new(), "Speed::ReachRoute", false, 0));
+            }
+            let mut frames = 0u64;
+            let use_seed = cfg.speed.ga_seed && !long_shortcut && rng.random_bool(0.80);
+            let turned_seed: Option<Vec<GamePad>> = if use_seed {
+                w.ga.tmp.sync_from(&w.ga.base)?;
+                let mut s = Vec::with_capacity(t - a);
+                let mut cam = st.cam_yaw;
+                let mut fr = cell_frames;
+                for k in a..t {
+                    let pad = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32);
+                    w.ga.tmp.step_game(pad)?;
+                    fr += 1;
+                    cam = read_state(&w.ga.tmp, fr, false).cam_yaw;
+                    s.push(pad);
+                }
+                frames += s.len() as u64;
+                Some(s)
+            } else {
+                None
+            };
+            let params = obrrt_search::ga::GaParams { scale: 1.0, ..cfg.ga.params };
+            let att = w.ga.attempt_full(&[&obj], &st, None, &mut rng, params, turned_seed.as_deref(), None)?;
+            let met = att.segments.first().is_some_and(|s| s.success);
+            frames += att.frames;
+            let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+            if winner.is_empty() {
+                return Ok((Vec::new(), "Speed::ReachRoute", met, frames));
+            }
+            let win_end_frame = cell_frames + winner.len() as u32;
+            let full_pads = if met && win_end_frame < record && t < carry_end {
+                w.ga.tmp.sync_from(&w.ga.base)?;
+                for &pad in &winner {
+                    w.ga.tmp.step_game(pad)?;
+                }
+                frames += winner.len() as u64;
+                let (carried, extra) = carry_and_repair(w, tree, route, cfg, winner, win_end_frame, t, carry_end, &mut rng)?;
+                frames += extra;
+                carried
+            } else {
+                winner
+            };
+            Ok((vec![(full_pads, true)], "Speed::ReachRoute", met, frames))
+        }
+    }
 }
 
 // ---------- selection, propagation, stats ----------
@@ -493,7 +1039,7 @@ pub struct PropStats {
 }
 
 pub struct Speed {
-    pub route: Route,
+    pub route: Arc<Route>,
     /// Recently improved cells, newest last.
     recent: VecDeque<u32>,
     /// Grafts: (improved cell, child node of its old node).
@@ -501,6 +1047,14 @@ pub struct Speed {
     /// The queued pairs (only those: a pair is forgotten when taken or
     /// dropped, so this is bounded by the queue; cf. the reroute.rs leak).
     seen: HashSet<(u32, u32)>,
+    /// Best arrival frame per route `ZoneEntry`, and pending full-suffix cascades.
+    entry_best: Vec<u32>,
+    zone_queue: VecDeque<(u32, usize)>,
+    /// Newly added or faster `busy` cells (star dances, key dances, save menus,
+    /// Grand Star cutscene) queued for immediate 1-shot `PressThrough` so faster
+    /// stars/keys ALWAYS exit cleanly to the hub and trigger `ZoneEntry` cascades!
+    busy_queue: VecDeque<u32>,
+    busy_seen: HashSet<u32>,
     pub prop: PropStats,
     /// Times each cell's best was replaced (by cell id).
     pub imp: Vec<u16>,
@@ -508,7 +1062,80 @@ pub struct Speed {
 
 impl Speed {
     pub fn new(route: Route) -> Speed {
-        Speed { route, recent: VecDeque::new(), queue: VecDeque::new(), seen: HashSet::new(), prop: PropStats::default(), imp: Vec::new() }
+        let entry_best = route.zone_entries.iter().map(|e| route.pts[e.idx].frame).collect();
+        Speed {
+            route: Arc::new(route),
+            recent: VecDeque::new(),
+            queue: VecDeque::new(),
+            seen: HashSet::new(),
+            entry_best,
+            zone_queue: VecDeque::new(),
+            busy_queue: VecDeque::new(),
+            busy_seen: HashSet::new(),
+            prop: PropStats::default(),
+            imp: Vec::new(),
+        }
+    }
+
+    pub fn push_busy(&mut self, cell: u32) {
+        if self.busy_queue.len() < 512 && self.busy_seen.insert(cell) {
+            self.busy_queue.push_back(cell);
+        }
+    }
+
+    pub fn pop_busy(&mut self) -> Option<u32> {
+        let c = self.busy_queue.pop_front()?;
+        self.busy_seen.remove(&c);
+        Some(c)
+    }
+
+    /// Branch-and-Bound zone-exit dominance ceiling: the maximum `entry_best`
+    /// across ALL route next-zone exits from `(zone, stars, keys)`. Any bucket
+    /// in `(zone, stars, keys)` with `frames >= max_exit` can never beat any
+    /// downstream exit of that place, so `Speed::select` refuses to sample it.
+    pub fn max_exit_frame(&self, zone: u32, stars: i16, keys: u8) -> Option<u32> {
+        let eids = self.route.entry_by_place.get(&(zone, stars, keys))?;
+        let mut max_f = 0u32;
+        let mut any = false;
+        for &eid in eids {
+            if let Some(&next_best) = self.entry_best.get(eid + 1) {
+                max_f = max_f.max(next_best);
+                any = true;
+            }
+        }
+        any.then_some(max_f)
+    }
+
+    /// Whether cell `c` is strictly dominated by all known exits of its
+    /// `(zone, stars, keys)` place on the route.
+    pub fn dominated(&self, a: &Archive, c: &Cell) -> bool {
+        let (Some(keys), Some(stars)) = progress(c) else { return false };
+        let z = a.nodes[c.node as usize].zone;
+        self.max_exit_frame(z, stars, keys).is_some_and(|cap| c.frames >= cap)
+    }
+
+    /// Check if `cell` reached any route `ZoneEntry` strictly faster than the
+    /// best known arrival there; if `enqueue` is true, enqueue a full suffix cascade.
+    pub fn check_zone_entry(&mut self, a: &Archive, cell: u32, min_eid: usize) {
+        let c = &a.cells[cell as usize];
+        let (Some(keys), Some(stars)) = progress(c) else { return };
+        let z = a.nodes[c.node as usize].zone;
+        let Some(eids) = self.route.entry_by_place.get(&(z, stars, keys)) else { return };
+        let cpos = c.pos.map(|v| v as f32);
+        for &eid in eids {
+            if eid < min_eid {
+                continue;
+            }
+            let e = &self.route.zone_entries[eid];
+            if c.frames < self.entry_best[eid] && c.busy == e.busy && (e.busy || dist(cpos, e.pos) <= 220.0) {
+                self.entry_best[eid] = c.frames;
+                self.zone_queue.push_back((cell, eid));
+            }
+        }
+    }
+
+    pub fn pop_zone(&mut self) -> Option<(u32, usize)> {
+        self.zone_queue.pop_front()
     }
 
     /// Cell `i` was replaced by a faster state.
@@ -573,24 +1200,149 @@ impl Speed {
     ///   corridor, every cell is a corridor cell).
     ///
     /// Deterministic: draws only from the run's rng.
-    pub fn select(&self, a: &Archive, rng: &mut impl Rng) -> usize {
+    pub fn select(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> usize {
+        let hi = if to_frame > 0 { (to_frame as usize).min(self.route.pts.len()) } else { self.route.pts.len() };
+        let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
+        let in_win = |f: u32| f >= from_frame && (to_frame == 0 || f <= to_frame);
         let r: f64 = rng.random();
-        if r < 0.5 {
-            let mut best = (i64::MIN, 0);
-            for _ in 0..4 {
-                let t = rng.random_range(self.route.start..self.route.pts.len());
-                let g = self.gap(a, t);
-                if g > best.0 {
-                    best = (g, t);
+        if r < 0.5 && lo < hi {
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..8 {
+                let t = rng.random_range(lo..hi);
+                if let Some(i) = a.find(&self.route.pts[t].key)
+                    && !self.dominated(a, &a.cells[i])
+                {
+                    let score = self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
+                    if best.is_none_or(|(bs, _)| score > bs) {
+                        best = Some((score, i));
+                    }
                 }
             }
-            if let Some(i) = a.find(&self.route.pts[best.1].key) {
+            if let Some((_, i)) = best {
                 return i;
             }
         } else if r < 0.75 && !self.recent.is_empty() {
-            return self.recent[rng.random_range(0..self.recent.len())] as usize;
+            for _ in 0..12 {
+                let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
+                if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
+                    return c;
+                }
+            }
+        } else if r < 0.90 {
+            // Focus on high-progress Milestone Lanes (Boss HP, Whomp King,
+            // Big Bully, Key/Grand Star spawned, Red Coins, NearStar, MIPS)
+            // inside the active window so shifted bosses/stars immediately
+            // finish cleanly and cascade downstream!
+            let mut active_groups: Vec<usize> = Vec::new();
+            for (gi, g) in a.groups.iter().enumerate() {
+                if g.cells.is_empty() || g.lanes.len() <= 1 {
+                    continue;
+                }
+                if g.lanes.iter().any(|l| l.sub_prog > 0) && in_win(g.best_frames) {
+                    active_groups.push(gi);
+                }
+            }
+            if !active_groups.is_empty() {
+                let gi = active_groups[rng.random_range(0..active_groups.len())];
+                let g = &a.groups[gi];
+                let prog_lanes: Vec<usize> = g
+                    .lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.sub_prog > 0 && !l.cells.is_empty())
+                    .map(|(li, _)| li)
+                    .collect();
+                if !prog_lanes.is_empty() {
+                    let li = prog_lanes[rng.random_range(0..prog_lanes.len())];
+                    let lane = &g.lanes[li];
+                    let mut best: Option<(u32, usize)> = None;
+                    for _ in 0..12 {
+                        let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
+                        let cell = &a.cells[cid];
+                        if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) && best.is_none_or(|(bf, _)| cell.frames < bf) {
+                            best = Some((cell.frames, cid));
+                        }
+                    }
+                    if let Some((_, cid)) = best {
+                        return cid;
+                    }
+                }
+            }
+        }
+        if from_frame > 0 || to_frame > 0 {
+            let mut fallback = None;
+            for _ in 0..64 {
+                let c = rng.random_range(0..a.cells.len());
+                let cell = &a.cells[c];
+                if in_win(cell.frames) && !self.dominated(a, cell) {
+                    if !cell.busy {
+                        return c;
+                    }
+                    fallback = Some(c);
+                }
+            }
+            if let Some(c) = fallback {
+                return c;
+            }
+            if let Some(i) = a.find(&self.route.pts[lo].key) {
+                return i;
+            }
         }
         rng.random_range(0..a.cells.len())
+    }
+
+    /// Always-on exploration selector inside speedup (`OSS_SPEED_EXPLORE`):
+    /// - 50%: picks the least-visited non-dominated cell in the active window
+    ///   (strongly preferring off-route frontier cells so newly discovered
+    ///   alternative topologies keep growing instead of snapping back to the
+    ///   old route).
+    /// - 50%: picks an early/high-dawdle stage cell in the active window so
+    ///   convoluted/loopy stages automatically spawn fresh alternative branches
+    ///   without comparing against any external reference run.
+    pub fn select_explore(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> usize {
+        let hi = if to_frame > 0 { (to_frame as usize).min(self.route.pts.len()) } else { self.route.pts.len() };
+        let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
+        let in_win = |f: u32| f >= from_frame && (to_frame == 0 || f <= to_frame);
+        if rng.random_bool(0.5) {
+            // Least-visited frontier cell in the active window (bonus for off-route cells!).
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..24 {
+                let c = rng.random_range(0..a.cells.len());
+                let cell = &a.cells[c];
+                if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
+                    continue;
+                }
+                let on_route = self.route.index_of(&cell.key).is_some();
+                let score = cell.visits as f64 + if on_route { 2.5 } else { 0.0 };
+                if best.is_none_or(|(bs, _)| score < bs) {
+                    best = Some((score, c));
+                }
+            }
+            if let Some((_, c)) = best {
+                return c;
+            }
+        }
+        // High-dawdle / stage-entry anchor in the active window for fresh topology discovery.
+        if lo < hi {
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..12 {
+                let t = rng.random_range(lo..hi);
+                if let Some(i) = a.find(&self.route.pts[t].key)
+                    && !a.cells[i].busy
+                    && !self.dominated(a, &a.cells[i])
+                {
+                    let dw = self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
+                    let score = dw - 0.5 * a.cells[i].visits as f64;
+                    if best.is_none_or(|(bs, _)| score > bs) {
+                        best = Some((score, i));
+                    }
+                }
+            }
+            if let Some((_, i)) = best {
+                return i;
+            }
+        }
+        self.select(a, rng, from_frame, to_frame)
     }
 
     /// The fewest frames of a cell that reached milestone `m`, and that cell.
@@ -656,6 +1408,71 @@ impl Speed {
             .map(|m| format!("{}:{}", m.name, self.best(a, m).map_or("-".into(), |b| format!("{}({:+})", b.0, m.frame as i64 - b.0 as i64))))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// Last controllable frame index of the route (skips trailing unskippable
+    /// Ending/Credits cutscenes so auto-focus windows spend 100% of compute on
+    /// active gameplay).
+    pub fn active_end(&self) -> usize {
+        self.route
+            .dawdle
+            .iter()
+            .rposition(|&d| d > 0.0)
+            .map(|i| (i + 120).min(self.route.pts.len().saturating_sub(1)))
+            .unwrap_or_else(|| self.route.pts.len().saturating_sub(1))
+    }
+
+    /// Partition `[route.start .. active_end]` into overlapping ~8,000f active
+    /// focus windows scored by total controllable dawdle (highest fat first),
+    /// for 100% hands-off Full-Auto Speedup!
+    pub fn auto_windows(&self) -> Vec<(u32, u32, f32)> {
+        let lo = self.route.start;
+        let hi = self.active_end();
+        if hi <= lo + 2000 {
+            return vec![(lo as u32, hi as u32, 1.0)];
+        }
+        let span = 8000usize;
+        let step = 6000usize;
+        let mut wins = Vec::new();
+        let mut s = lo;
+        while s < hi {
+            let e = (s + span).min(hi);
+            let dawdle_sum: f32 = self.route.dawdle[s..=e].iter().sum();
+            wins.push((s as u32, e as u32, dawdle_sum));
+            if e >= hi {
+                break;
+            }
+            s += step;
+        }
+        wins.sort_by(|a, b| b.2.total_cmp(&a.2));
+        wins
+    }
+
+    /// Best `(frames, cell)` reaching the route's final milestone.
+    pub fn final_best(&self, a: &Archive) -> Option<(u32, usize)> {
+        self.route.milestones.last().and_then(|m| self.best(a, m))
+    }
+
+    /// Furthest non-final milestone that improved over the route by at least
+    /// `min_save` frames: returns `(name, route_frame, best_frame, saved, cell)`.
+    /// Used by Full-Auto Speedup to automatically bridge big intermediate leads
+    /// across downstream Boss/RNG gates!
+    pub fn best_lead_milestone(&self, a: &Archive, min_save: i64) -> Option<(String, u32, u32, i64, usize)> {
+        let n = self.route.milestones.len();
+        if n <= 1 {
+            return None;
+        }
+        // Walk backwards from the penultimate milestone to find the furthest
+        // un-cascaded lead so bridging always pushes the leading wave forward!
+        for m in self.route.milestones[..n - 1].iter().rev() {
+            if let Some((bf, cell)) = self.best(a, m) {
+                let saved = m.frame as i64 - bf as i64;
+                if saved >= min_save {
+                    return Some((m.name.clone(), m.frame, bf, saved, cell));
+                }
+            }
+        }
+        None
     }
 }
 
@@ -755,15 +1572,17 @@ mod tests {
         // In the grounds: to the route's exit (x 1200, frame 12), then 6 frames.
         let e = o.eta(&s0, &s0, m).frames();
         assert!((e - (700.0 / 30.0 + 6.0)).abs() < 1e-6, "{e}");
-        // With a record of 18, frame 5 + 0.7 × 29.3 ≥ 18: Lost.
-        assert_eq!(ReachRoute::new(&tree, &r, 4, 17, 18).eta(&s0, &s0, m), Eta::Lost);
+        // Strict frame bound only (no velocity-bound Lost): frame 5 < record 13 is still alive,
+        // while frame 13 >= record 13 is Lost.
+        assert!(matches!(ReachRoute::new(&tree, &r, 4, 17, 13).eta(&s0, &s0, m), Eta::Frames(_)));
+        assert_eq!(ReachRoute::new(&tree, &r, 4, 17, 5).eta(&s0, &s0, m), Eta::Lost);
         assert_eq!(o.eta(&at(14, 400.0, 9, 0), &s0, m), Eta::Done, "within 150 units");
         assert_eq!(o.eta(&at(14, 900.0, 9, 0), &s0, m), Eta::Done, "the same key (1024-unit cube)");
         assert!(matches!(o.eta(&at(14, 1100.0, 9, 0), &s0, m), Eta::Frames(_)));
         assert_eq!(o.eta(&at(40, 500.0, 9, 0), &s0, m), Eta::Lost, "not sooner than the record");
         assert_eq!(o.eta(&at(14, 500.0, 9, 1), &s0, m), Eta::Lost, "a phase not on the way");
         assert_eq!(o.steer_target(&s0), Some([1200.0, 0.0, 0.0]));
-        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 60);
+        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 40);
     }
 
     #[test]

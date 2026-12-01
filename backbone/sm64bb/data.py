@@ -94,9 +94,9 @@ class Shard:
         self.on, self.tn = on, tn
         self.ooff = np.concatenate([[0], np.cumsum(on)])
         self.toff = np.concatenate([[0], np.cumsum(tn)])
-        self.oi = np.memmap(f"{d}/oi.i32", np.int32, "r", shape=(int(self.ooff[-1]), sch.n_oi))
-        self.of = np.memmap(f"{d}/of.f32", np.float32, "r", shape=(int(self.ooff[-1]), sch.n_of))
-        self.tri = np.memmap(f"{d}/tri.f32", np.float32, "r", shape=(int(self.toff[-1]), sch.n_tri))
+        self.oi = np.memmap(f"{d}/oi.i32", np.int32, "r", shape=(int(self.ooff[-1]), sch.n_oi)) if int(self.ooff[-1]) > 0 else np.zeros((0, sch.n_oi), np.int32)
+        self.of = np.memmap(f"{d}/of.f32", np.float32, "r", shape=(int(self.ooff[-1]), sch.n_of)) if int(self.ooff[-1]) > 0 else np.zeros((0, sch.n_of), np.float32)
+        self.tri = np.memmap(f"{d}/tri.f32", np.float32, "r", shape=(int(self.toff[-1]), sch.n_tri)) if int(self.toff[-1]) > 0 else np.zeros((0, sch.n_tri), np.float32)
 
 
 class Store:

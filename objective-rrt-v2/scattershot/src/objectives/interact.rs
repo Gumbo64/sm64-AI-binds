@@ -83,13 +83,16 @@ fn nearest<'a>(it: impl Iterator<Item = &'a Obj>, from: [f32; 3], point: impl Fn
 struct Gate {
     level: Option<u16>,
     area: Option<u8>,
+    act: Option<u8>,
     star: Option<[i16; 2]>,
+    max_dist: Option<f32>,
 }
 
 impl Gate {
     fn open(&self, st: &St) -> bool {
         self.level.is_none_or(|l| l == st.level)
             && self.area.is_none_or(|a| a == st.area)
+            && self.act.is_none_or(|a| a == st.act)
             && self.star.is_none_or(|[c, i]| !st.has_star(c, i as u8))
     }
 
@@ -303,7 +306,11 @@ impl Objective for Switch {
             return;
         };
         let done = self.done(st, o) || (self.k == K::PoleTop && !self.ready(st, all, o));
-        cx.put(0, if done { -1 } else { bucket(dist(st.pos, self.point(o)), self.step) });
+        let d = dist(st.pos, self.point(o));
+        if !done && self.gate.max_dist.is_some_and(|m| d > m) {
+            return;
+        }
+        cx.put(0, if done { -1 } else { bucket(d, self.step) });
         cx.put(1, self.state(st, o));
         cx.put(2, done as i32);
         if self.pound() {

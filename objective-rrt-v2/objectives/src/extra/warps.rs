@@ -579,6 +579,9 @@ impl Objective for WarpEnter {
                 req_met(w.req, s)
                     // lblj: the trap floor checks no stars; behind the 8-star door it's open.
                     || (w.name == "bitdw" && super::tech::enabled("lblj") && super::tech::lblj::behind_door(s))
+                    // star16: behind 30-star door with DDD Star 1, BitFS is open; at top of Endless Stairs, BitS is open.
+                    || (w.name == "bitfs" && super::tech::enabled("star16") && s.has_star(9, 0) && super::tech::star16::behind_door30(s))
+                    || (w.name == "bits" && super::tech::enabled("star16") && super::tech::star16::at_bits_top(s))
             })
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
@@ -797,7 +800,8 @@ impl Objective for StarDoor {
         format!("StarDoor {:?} {}", self.zone, self.id)
     }
     fn obj_weight(&self, b: &St) -> f64 {
-        if b.stars < self.stars {
+        let door70_ok = self.stars == 70 && crate::extra::tech::enabled("star16");
+        if b.stars < self.stars && !door70_ok {
             // Nothing to try yet; the pool keeps it for later states.
             0.0
         } else if self.stars >= 8 {
@@ -808,7 +812,8 @@ impl Objective for StarDoor {
         }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.stars >= self.stars
+        let door70_ok = self.stars == 70 && crate::extra::tech::enabled("star16");
+        s.zone() == self.zone && (s.stars >= self.stars || door70_ok)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 180 })

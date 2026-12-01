@@ -262,8 +262,10 @@ impl Objective for Enter {
         if self.progress.is_some_and(|p| p != s.progress_set()) {
             return false;
         }
+        let star_ok = s.stars >= stars_needed(self.painting.name)
+            || (self.painting.name == "ddd" && crate::extra::tech::enabled("star16") && crate::extra::tech::star16::behind_door30(s));
         if !paint_front() {
-            return s.stars >= stars_needed(self.painting.name);
+            return star_ok;
         }
         // In front: ahead of the wall, within a cone widening from the
         // painting's own width.
@@ -276,9 +278,9 @@ impl Objective for Enter {
                 across < half
                     && front < approach
                     && s.pos[1] < top
-                    && (front < depth || s.stars >= stars_needed(self.painting.name))
+                    && (front < depth || star_ok)
             }
-            None => s.stars >= stars_needed(self.painting.name),
+            None => star_ok,
         }
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {

@@ -410,13 +410,13 @@ impl Pool {
             return self.rate_refresh_hier(now, p);
         }
         let r0 = self.r0(now, p);
-        let mut rates: Vec<f64> = self.entries.iter().filter(|e| !e.obj.modal()).map(|e| e.rate(now, r0, p)).collect();
+        let mut rates: Vec<f64> = self.entries.iter().filter(|e| !e.obj.modal() && e.ns_upto == 0).map(|e| e.rate(now, r0, p)).collect();
         rates.sort_by(f64::total_cmp);
         let median = if rates.is_empty() { r0 } else { rates[rates.len() / 2] }.max(1e-12);
         let mut mults = Vec::with_capacity(rates.len());
         for e in &mut self.entries {
             e.decay = if e.obj.modal() { 1.0 } else { (e.rate(now, r0, p) / median).clamp(p.floor, p.cap) };
-            if !e.obj.modal() {
+            if !e.obj.modal() && e.ns_upto == 0 {
                 mults.push(e.decay);
             }
         }
@@ -451,13 +451,13 @@ impl Pool {
         }
         let kind_r = |kr: &std::collections::BTreeMap<&'static str, KindRate>, k: &str| kr.get(k).map_or(r0, |k| k.r);
         let mut rates: Vec<f64> =
-            self.entries.iter().filter(|e| !e.obj.modal()).map(|e| e.rate(now, kind_r(&self.kind_rate, e.obj.kind()), p)).collect();
+            self.entries.iter().filter(|e| !e.obj.modal() && e.ns_upto == 0).map(|e| e.rate(now, kind_r(&self.kind_rate, e.obj.kind()), p)).collect();
         rates.sort_by(f64::total_cmp);
         let median = if rates.is_empty() { r0 } else { rates[rates.len() / 2] }.max(1e-12);
         let mut mults = Vec::with_capacity(rates.len());
         for e in &mut self.entries {
             e.decay = if e.obj.modal() { 1.0 } else { (e.rate(now, kind_r(&self.kind_rate, e.obj.kind()), p) / median).clamp(p.floor, p.cap) };
-            if !e.obj.modal() {
+            if !e.obj.modal() && e.ns_upto == 0 {
                 mults.push(e.decay);
             }
         }

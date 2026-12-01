@@ -9,6 +9,8 @@
 //! Writing nothing means the objective is inactive. A child is evaluated
 //! only when its parent calls [`Cx::child`].
 
+use std::collections::BTreeMap;
+
 use anyhow::{Result, bail};
 use obrrt_core::St;
 use serde::{Deserialize, Serialize};
@@ -43,6 +45,41 @@ pub trait Objective: Send + Sync {
     fn busy(&self, _st: &St) -> bool {
         false
     }
+    /// Whether this facet tracks red coins for `st` (e.g. a stage pursuing a
+    /// red-coin star). Used to gate red-coin directives so non-red-coin stages
+    /// never chase stray red coins.
+    fn tracks_red_coins(&self, _st: &St) -> bool {
+        false
+    }
+    /// Whether this facet tracks regular coins for `st` (100-coin stars).
+    fn tracks_coins(&self, _st: &St) -> bool {
+        false
+    }
+    /// Declarative per-stage directive weight override for `(st, kind)`.
+    /// `Some(0.0)` excludes the directive; `Some(w)` sets its stage weight multiplier.
+    fn directive_weight(&self, _st: &St, _kind: &str) -> Option<f64> {
+        None
+    }
+    /// Optional default `OBRRT_TECH` spec declared on Root (`speedup` vs explore).
+    fn tech_spec(&self, _speedup: bool) -> Option<&str> {
+        None
+    }
+    /// Optional global directive kind exclusions declared on Root.
+    fn exclude_directives(&self) -> &[String] {
+        &[]
+    }
+    /// Optional `[max_eta, weight]` near-star boost declared on Root.
+    fn near_star_boost(&self) -> Option<(f64, f64)> {
+        None
+    }
+    /// Optional speedup `ReachRoute` vs Directive GA share declared on Stage.
+    fn route_share(&self, _st: &St) -> Option<f64> {
+        None
+    }
+    /// Optional explicit frontier stage progression bonus declared on Stage.
+    fn stage_bonus(&self, _st: &St) -> Option<i32> {
+        None
+    }
 }
 
 /// One schema node as written in the file.
@@ -76,21 +113,70 @@ pub struct Inst {
     pub obj: Box<dyn Objective>,
 }
 
+/// Top-level run-type directive/tech config separated from the bucketing `atlas`.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct RunConfig {
+    #[serde(default)]
+    pub tech: Option<String>,
+    #[serde(default)]
+    pub tech_explore: Option<String>,
+    #[serde(default)]
+    pub exclude_directives: Vec<String>,
+    #[serde(default)]
+    pub near_star_boost: Option<[f64; 2]>,
+    #[serde(default)]
+    pub directive_weights: BTreeMap<String, f64>,
+}
+
+/// Optional split file wrapper: `{"name": "...", "doc": "...", "config": {...}, "atlas": {...}}`.
+#[derive(Deserialize)]
+struct AtlasFile {
+    #[serde(default)]
+    config: RunConfig,
+    atlas: Spec,
+}
+
+fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
+    if map.is_empty() {
+        return None;
+    }
+    if let Some(&w) = map.get(kind) {
+        return Some(w);
+    }
+    for (pat, &w) in map {
+        if let Some(prefix) = pat.strip_suffix('*')
+            && !prefix.is_empty()
+            && kind.starts_with(prefix)
+        {
+            return Some(w);
+        }
+    }
+    map.get("*").copied()
+}
+
 pub struct Tree {
     pub insts: Vec<Inst>,
     pub objects: bool,
     /// Ids of the group objectives, in route (pre-order) order.
     pub groups: Vec<usize>,
+    /// Top-level run config (populated from `"config"` when using split atlas files).
+    pub config: RunConfig,
 }
 
 impl Tree {
     pub fn load(json: &str) -> Result<Tree> {
-        let spec: Spec = serde_json::from_str(json)?;
+        let raw: Value = serde_json::from_str(json)?;
+        let (config, spec): (RunConfig, Spec) = if raw.get("atlas").is_some() {
+            let f: AtlasFile = serde_json::from_value(raw)?;
+            (f.config, f.atlas)
+        } else {
+            (RunConfig::default(), serde_json::from_value(raw)?)
+        };
         let mut insts = Vec::new();
         add(&spec, &mut insts)?;
         let objects = insts.iter().any(|i| i.obj.needs_objects());
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
-        Ok(Tree { insts, objects, groups })
+        Ok(Tree { insts, objects, groups, config })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -102,6 +188,98 @@ impl Tree {
     /// Whether any objective says `st` is busy (a door animation, a dialog, a menu).
     pub fn busy(&self, st: &St) -> bool {
         self.insts.iter().any(|i| i.obj.busy(st))
+    }
+
+    /// Whether any active facet in the atlas tracks red coins for `st`.
+    pub fn tracks_red_coins(&self, st: &St) -> bool {
+        self.insts.iter().any(|i| i.obj.tracks_red_coins(st))
+    }
+
+    /// Whether any active facet in the atlas tracks regular coins for `st`.
+    pub fn tracks_coins(&self, st: &St) -> bool {
+        self.insts.iter().any(|i| i.obj.tracks_coins(st))
+    }
+
+    /// Declarative per-stage directive weight override from the active Stage,
+    /// falling back to top-level `config.directive_weights` (or legacy Root params).
+    pub fn directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
+        let g = self.group(st) as usize;
+        if g > 0
+            && let Some(w) = self.insts[g].obj.directive_weight(st, kind)
+        {
+            return Some(w);
+        }
+        lookup_weight(&self.config.directive_weights, kind).or_else(|| self.insts[0].obj.directive_weight(st, kind))
+    }
+
+    /// Default `OBRRT_TECH` spec declared on top-level `config` (or legacy Root params).
+    pub fn tech_spec(&self, speedup: bool) -> Option<&str> {
+        let cfg = if speedup {
+            self.config.tech.as_deref()
+        } else {
+            self.config.tech_explore.as_deref().or(self.config.tech.as_deref())
+        };
+        cfg.or_else(|| self.insts[0].obj.tech_spec(speedup))
+    }
+
+    /// Global directive kind exclusions declared on top-level `config` (or legacy Root params).
+    pub fn exclude_directives(&self) -> &[String] {
+        if !self.config.exclude_directives.is_empty() {
+            &self.config.exclude_directives
+        } else {
+            self.insts[0].obj.exclude_directives()
+        }
+    }
+
+    /// Optional near-star `(max_eta, weight)` boost declared on top-level `config` (or legacy Root params).
+    pub fn near_star_boost(&self) -> Option<(f64, f64)> {
+        self.config
+            .near_star_boost
+            .map(|[e, w]| (e, w))
+            .or_else(|| self.insts[0].obj.near_star_boost())
+    }
+
+    /// Speedup `ReachRoute` share for `st`: explicit Stage `route_share`, else
+    /// auto-detected `0.25` for any Stage containing a `Boss` child facet.
+    pub fn route_share(&self, st: &St) -> Option<f64> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            if let Some(p) = self.insts[g].obj.route_share(st) {
+                return Some(p);
+            }
+            let end = self.insts[g].end;
+            if self.insts[g..end].iter().any(|i| i.kind == "Boss") {
+                return Some(0.25);
+            }
+        }
+        self.insts[0].obj.route_share(st)
+    }
+
+    /// Explicit frontier stage progression bonus for `st` (from active Stage).
+    pub fn stage_bonus(&self, st: &St) -> Option<i32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_bonus(st)
+        } else {
+            None
+        }
+    }
+
+    /// Static stage progression bonus configured on group id `group` (for key-only callers).
+    pub fn group_stage_bonus(&self, group: usize) -> Option<i32> {
+        self.insts.get(group).and_then(|inst| inst.params.get("stage_bonus").and_then(|v| v.as_i64()).map(|v| v as i32))
+    }
+
+    /// Whether group id `group` has a `Boss` child facet or explicit `route_share`.
+    pub fn group_route_share(&self, group: usize) -> Option<f64> {
+        let inst = self.insts.get(group)?;
+        if let Some(p) = inst.params.get("route_share").and_then(|v| v.as_f64()) {
+            return Some(p);
+        }
+        if group > 0 && self.insts[group..inst.end].iter().any(|i| i.kind == "Boss") {
+            return Some(0.25);
+        }
+        None
     }
 
     /// Route order by objective id: 0 for the root and anything not a group,

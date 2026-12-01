@@ -8,6 +8,14 @@ edition.workspace = true
 name = "oss2"
 path = "src/bin/oss2.rs"
 
+[[bin]]
+name = "atlas_search"
+path = "src/bin/atlas_search.rs"
+
+[[bin]]
+name = "atlas_audit"
+path = "src/bin/atlas_audit.rs"
+
 [features]
 # OSS_POLICY_SEED=1: the reactive policy inventory seeds the route GA (off by default; obrrt-policy depends on obrrt-search, never the reverse).
 policy-seed = ["dep:obrrt-policy"]

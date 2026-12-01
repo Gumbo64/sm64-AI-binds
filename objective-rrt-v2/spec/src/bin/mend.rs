@@ -163,13 +163,34 @@ impl Saves {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Goal {
+    Stars(i16),
+    Keys(u8),
+    GrandStar,
+    Credits,
+    Open,
+}
+
+impl Goal {
+    fn hit(self, s: &St) -> bool {
+        match self {
+            Goal::Stars(n) => s.stars >= n,
+            Goal::Keys(k) => s.keys >= k,
+            Goal::GrandStar => s.keys >= 2 && s.stars >= 16 && s.level == 34 && s.action == 0x0000_1909,
+            Goal::Credits => s.keys >= 2 && s.stars >= 16 && s.level == 12,
+            Goal::Open => false,
+        }
+    }
+}
+
 /// A route and everything derived from it.
 struct Route {
     inputs: Vec<GamePad>,
     /// The state after `f` inputs (index f).
     trace: Vec<St>,
-    goal_stars: i16,
-    /// The first frame with `goal_stars` stars; inputs stop there.
+    goal_cond: Goal,
+    /// The first frame matching `goal_cond`; inputs stop there.
     goal: u32,
     saves: Saves,
 }
@@ -177,7 +198,7 @@ struct Route {
 impl Route {
     /// Replays `inputs` from power-on, or from `base` (a route sharing them
     /// up to `keep`); the route is cut at the goal. None if no goal.
-    fn build(game: &mut SM64Game, inputs: Vec<GamePad>, goal_stars: i16, base: Option<(&Route, u32)>) -> Result<Option<Route>> {
+    fn build(game: &mut SM64Game, inputs: Vec<GamePad>, goal_cond: Goal, base: Option<(&Route, u32)>) -> Result<Option<Route>> {
         let mut saves = Saves::default();
         let mut trace: Vec<St> = Vec::with_capacity(inputs.len() + 1);
         let mut from = 0u32;
@@ -202,7 +223,7 @@ impl Route {
             if f % SAVE_EVERY == 0 && s.action != 0 {
                 saves.push(f, s.zone(), &game.save_state());
             }
-            let hit = s.stars >= goal_stars;
+            let hit = goal_cond.hit(&s);
             trace.push(s);
             if hit {
                 goal = Some(f);
@@ -213,7 +234,7 @@ impl Route {
         let mut inputs = inputs;
         inputs.truncate(goal as usize);
         saves.truncate(goal);
-        Ok(Some(Route { inputs, trace, goal_stars, goal, saves }))
+        Ok(Some(Route { inputs, trace, goal_cond, goal, saves }))
     }
 
     /// A route with no goal: all of `inputs`, which end the carry ("end").
@@ -230,7 +251,7 @@ impl Route {
             trace.push(s);
         }
         let goal = inputs.len() as u32;
-        Ok(Route { inputs, trace, goal_stars: i16::MAX, goal, saves })
+        Ok(Route { inputs, trace, goal_cond: Goal::Open, goal, saves })
     }
 
     /// The route's state at frame `f` loaded into `game`.
@@ -271,8 +292,8 @@ struct Window {
     /// The route's direction at the gate; zero if it isn't moving.
     dir: [f32; 3],
     tight: (f32, bool, f32, f32),
-    /// The goal itself: Done is the goal's stars.
-    goal: Option<i16>,
+    /// The goal itself: Done is the route's goal condition.
+    goal: Option<Goal>,
     /// Done at or before this frame; past it, Lost.
     deadline: u32,
     /// The tube has dialog states (else a dialog is off the route).
@@ -303,14 +324,14 @@ impl Window {
         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let dir = if n > 6.0 && e.zone() == g.zone() { [d[0] / n, d[1] / n, d[2] / n] } else { [0.0; 3] };
         let has_dialog = t[a as usize..=b as usize].iter().any(|s| s.in_dialog());
-        let goal = (b == r.goal && r.goal_stars != i16::MAX).then_some(r.goal_stars);
+        let goal = (b == r.goal && r.goal_cond != Goal::Open).then_some(r.goal_cond);
         Window { pts, gate: g, dir, tight: TIGHT[tight], goal, deadline, has_dialog, budget: GaBudget { population: pop, generations: gens, horizon: (b - a) as usize + 30 } }
     }
 
     fn at_gate(&self, s: &St) -> bool {
         let g = &self.gate;
-        if let Some(n) = self.goal {
-            return s.stars >= n;
+        if let Some(gc) = self.goal {
+            return gc.hit(s);
         }
         if s.zone() != g.zone() || s.stars != g.stars || s.keys != g.keys || s.holding != g.holding || !gate_ok(s) {
             return false;
@@ -442,7 +463,7 @@ fn carry(game: &mut SM64Game, r: &Route, st: &St, mut j: u32, opts: &Opts, pads:
         j += 1;
         let s = read_state(game, frame, false);
         cam = s.cam_yaw;
-        if s.stars >= r.goal_stars {
+        if r.goal_cond.hit(&s) {
             return Ok(Carry::Goal { pads: std::mem::take(pads), frame });
         }
         let rf = &t[j as usize];
@@ -731,7 +752,7 @@ fn try_window(f: &mut dyn Follower, game: &mut SM64Game, x: &Ctx, p: Prop, rng: 
     let mut offs: Vec<(u32, usize, u32, usize)> = Vec::new();
     for (ci, m) in cands.iter().enumerate() {
         // The window's end reached (the goal itself: nothing to carry).
-        if m.end.stars >= r.goal_stars {
+        if r.goal_cond.hit(&m.end) {
             if m.end.frame < r.goal && best.as_ref().is_none_or(|b| m.end.frame < b.frame) {
                 best = Some(Found { a: p.a, b: p.b, len: p.len_i, tight: p.tight, lead0: p.b - m.end.frame, repairs: 0, window: m.genome.clone(), pads: m.genome.clone(), frame: m.end.frame });
             }
@@ -858,7 +879,7 @@ fn repair_chain(f: &mut dyn Follower, game: &mut SM64Game, x: &Ctx, p: Prop, sav
                 stats.repair_by_len[li][1] += 1;
                 head = pads[..pads_good].to_vec();
                 head.extend_from_slice(&n.genome);
-                if n.end.stars >= r.goal_stars {
+                if r.goal_cond.hit(&n.end) {
                     let frame = p.a + head.len() as u32;
                     if frame < r.goal {
                         return Ok(Some(Found { a: p.a, b: p.b, len: p.len_i, tight: p.tight, lead0: p.b.saturating_sub(m.end.frame), repairs, window: m.genome.clone(), pads: head, frame }));
@@ -1305,7 +1326,7 @@ fn commit(game: &mut SM64Game, route: &mut Route, a: u32, pads: &[GamePad], want
     use std::io::Write;
     let mut ni = route.inputs[..a as usize].to_vec();
     ni.extend_from_slice(pads);
-    let Some(nr) = Route::build(game, ni, route.goal_stars, Some((&*route, a)))? else {
+    let Some(nr) = Route::build(game, ni, route.goal_cond, Some((&*route, a)))? else {
         bail!("the accepted route doesn't reach the goal (replay mismatch, wanted frame {want})");
     };
     if nr.goal != want {
@@ -1389,7 +1410,7 @@ fn main() -> Result<()> {
     }
     let crate_dir = env!("CARGO_MANIFEST_DIR");
     let mut rom = format!("{crate_dir}/../../baserom.us.z64");
-    let (mut out, mut budget, mut goal_stars, mut seed, mut start_frame, mut repair, mut cam, mut probe_every) = (String::new(), 10_000_000u64, None, 1u64, None, true, true, None);
+    let (mut out, mut budget, mut goal_cond, mut seed, mut start_frame, mut repair, mut cam, mut probe_every) = (String::new(), 10_000_000u64, None::<Goal>, 1u64, None, true, true, None);
     let mut report_every = 2_000_000u64;
     // --trim-every F: a trim pass at the start and each F GA frames (0: none).
     let mut trim_every = 0u64;
@@ -1404,7 +1425,16 @@ fn main() -> Result<()> {
         match a[i].as_str() {
             "--out" => out = v,
             "--budget" => budget = v.parse()?,
-            "--goal-stars" => goal_stars = Some(v.parse::<i16>()?),
+            "--goal-stars" => goal_cond = Some(Goal::Stars(v.parse::<i16>()?)),
+            "--goal-keys" => goal_cond = Some(Goal::Keys(v.parse::<u8>()?)),
+            "--goal-grand-star" => {
+                goal_cond = Some(Goal::GrandStar);
+                one = true;
+            }
+            "--goal-credits" => {
+                goal_cond = Some(Goal::Credits);
+                one = true;
+            }
             "--seed" => seed = v.parse()?,
             "--start-frame" => start_frame = Some(v.parse::<u32>()?),
             "--rom" => rom = v,
@@ -1437,9 +1467,9 @@ fn main() -> Result<()> {
     let inputs = read_m64(&a[1])?;
     let gen_ = SM64GameGenerator::from_file(&rom)?;
     let mut game = gen_.create_game()?;
-    // The stars to reach: as asked, or all the route reaches.
-    let goal_stars = match goal_stars {
-        Some(n) => n,
+    // The goal to reach: as asked, or all stars the route reaches.
+    let goal_cond = match goal_cond {
+        Some(g) => g,
         None => {
             let mut most = 0;
             for (k, p) in inputs.iter().enumerate() {
@@ -1447,17 +1477,17 @@ fn main() -> Result<()> {
                 most = most.max(read_state(&game, k as u32 + 1, false).stars);
             }
             game = gen_.create_game()?;
-            most
+            Goal::Stars(most)
         }
     };
-    let Some(mut route) = Route::build(&mut game, inputs, goal_stars, None)? else {
-        bail!("{}: never reaches {goal_stars} stars", a[1]);
+    let Some(mut route) = Route::build(&mut game, inputs, goal_cond, None)? else {
+        bail!("{}: never reaches {goal_cond:?}", a[1]);
     };
     // First frame Mario controls (default: skip menus).
     let first = start_frame.unwrap_or_else(|| route.trace.iter().position(gate_ok).unwrap_or(1) as u32).max(SAVE_EVERY);
     let goal0 = route.goal;
     let threads = rayon::current_num_threads();
-    println!("mend {}: goal {goal_stars} stars at frame {goal0}, window starts from frame {first}, {threads} threads, budget {budget}, repair {repair}, cam {cam}, seed {seed}, {} saves", a[1], route.saves.at.len());
+    println!("mend {}: goal {goal_cond:?} at frame {goal0}, window starts from frame {first}, {threads} threads, budget {budget}, repair {repair}, cam {cam}, seed {seed}, {} saves", a[1], route.saves.at.len());
     println!("env: {}", DEFAULT_ENV.iter().map(|(k, _)| format!("{k}={}", std::env::var(k).unwrap_or_default())).collect::<Vec<_>>().join(" "));
     if let Some(every) = probe_every {
         probe(&mut game, &route, first, every, &out)?;

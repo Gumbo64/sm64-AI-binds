@@ -47,7 +47,7 @@ const N: [f32; 2] = [std::f32::consts::FRAC_1_SQRT_2, std::f32::consts::FRAC_1_S
 /// The BitDW entry: the warp under the trap floor (warps/table.rs "bitdw").
 const TRAP: [f32; 3] = [-5513.0, 512.0, -4324.0];
 /// Base states: within this (horizontal) of the door, in front of it.
-const BASE_RADIUS: f32 = 2600.0;
+const BASE_RADIUS: f32 = 4500.0;
 
 /// Signed distance of `p` past the door plane, into the corridor
 /// (negative in the lobby), and its offset across the corridor.

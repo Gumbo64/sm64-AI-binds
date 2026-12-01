@@ -29,6 +29,8 @@ fn kind(st: &St) -> i32 {
         2
     } else if ActionGroup::Door.contains(st.action) {
         1
+    } else if !st.controllable() {
+        5
     } else {
         0
     }

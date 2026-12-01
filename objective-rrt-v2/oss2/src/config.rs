@@ -6,8 +6,83 @@
 //! `OBRRT_GA_SCALE`, `OBRRT_GA_NEW`, `OBRRT_PINK`, `OBRRT_GA_BUDGET`
 //! (read as obrrt2 and goalbench read them, same defaults).
 
+use crate::archive::Entry;
 use obrrt_search::ga::{Fitness, GaParams};
 use sm64_ai::noise::Variant;
+
+/// Optional Branch-and-Bound time-trial goal (`OSS_TRIAL_GOAL`):
+/// once any rollout hits this goal at frame `F`, `trial_cap` tightens to `F`
+/// and every subsequent rollout is pruned at `frames >= trial_cap` while all
+/// workers hammer `[trial_from .. trial_cap)` to drive `F` as low as possible!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialGoal {
+    Stars { n: i16, zone: Option<(u16, u8)> },
+    Keys { n: u8, zone: Option<(u16, u8)> },
+    Zone { level: u16, area: u8 },
+    DddSub,
+    Credits,
+}
+
+impl TrialGoal {
+    pub fn parse(s: &str) -> anyhow::Result<TrialGoal> {
+        let parse_zone = |z: &str| -> anyhow::Result<(u16, u8)> {
+            let (l, a) = z.split_once('.').ok_or_else(|| anyhow::anyhow!("zone needs L.A, got {z}"))?;
+            Ok((l.parse()?, a.parse()?))
+        };
+        if s == "ddd" {
+            return Ok(TrialGoal::DddSub);
+        }
+        if s == "credits" {
+            return Ok(TrialGoal::Credits);
+        }
+        if let Some(rest) = s.strip_prefix("stars:") {
+            let (n, zone) = match rest.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (rest.parse()?, None),
+            };
+            return Ok(TrialGoal::Stars { n, zone });
+        }
+        if let Some(rest) = s.strip_prefix("keys:") {
+            let (n, zone) = match rest.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (rest.parse()?, None),
+            };
+            return Ok(TrialGoal::Keys { n, zone });
+        }
+        if let Some(rest) = s.strip_prefix("zone:") {
+            let (level, area) = parse_zone(rest)?;
+            return Ok(TrialGoal::Zone { level, area });
+        }
+        anyhow::bail!("OSS_TRIAL_GOAL: expected stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | credits, got {s}")
+    }
+
+    pub fn met_cell(self, key: &[Entry], busy: bool) -> bool {
+        let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
+        for &(o, f, v) in key {
+            if o == 0 {
+                match f {
+                    0 => la = v,
+                    1 => keys = v,
+                    2 => stars = v,
+                    6 => ddd = v,
+                    _ => {}
+                }
+            }
+        }
+        let (lv, ar) = ((la >> 8) as u16, (la & 0xFF) as u8);
+        match self {
+            TrialGoal::Stars { n, zone } => {
+                stars >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+            }
+            TrialGoal::Keys { n, zone } => {
+                keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+            }
+            TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
+            TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
+            TrialGoal::Credits => keys >= 2 && stars >= 16 && lv == 12,
+        }
+    }
+}
 
 /// Which states of a GA expansion are offered to the archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,6 +146,10 @@ pub struct Config {
     pub candidates: usize,
     /// Two-level selection: a stage group first, then a cell in it.
     pub grouped: bool,
+    /// `OSS_FRONTIER=<p>` (0.0): probability of biasing Stage & Bucket selection
+    /// toward the leading frontier (highest `(keys, stars, stage_rank)` buckets)
+    /// so long multi-star campaigns push forward instead of farming early levels.
+    pub frontier_bias: f64,
     /// Rollout length range, in frames.
     pub min_len: usize,
     pub max_len: usize,
@@ -78,6 +157,13 @@ pub struct Config {
     /// Speed mode's switches (`OSS_CORRIDOR`, `OSS_SELECT=route`,
     /// `OSS_GA_TARGET`, `OSS_GA_SEED`, `OSS_PROP`; see `speed`). All off by default.
     pub speed: crate::speed::SpeedConfig,
+    /// `OSS_TRIAL_FROM=<frame>`: only sample cells with `frames >= trial_from`.
+    pub trial_from: u32,
+    /// `OSS_TRIAL_GOAL=<spec>`: Branch-and-Bound time-trial target.
+    pub trial_goal: Option<TrialGoal>,
+    /// `OSS_ASYNC=1`: A3C-style asynchronous worker streaming (no per-batch
+    /// straggler barrier; coordinator merges & re-feeds each worker immediately).
+    pub async_workers: bool,
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -106,10 +192,14 @@ impl Config {
             fit_frames: 256,
             candidates: 256,
             grouped: true,
+            frontier_bias: 0.0,
             min_len: 60,
             max_len: 200,
             ga: GaConfig { share: 0.0, by_frames: false, harvest: Harvest::Winner, learn: true, params: obrrt2_ga_params() },
             speed: crate::speed::SpeedConfig { ga_seed: true, ..Default::default() },
+            trial_from: 0,
+            trial_goal: None,
+            async_workers: false,
         }
     }
 
@@ -127,6 +217,10 @@ impl Config {
         }
         if std::env::var("OSS_SELECT").is_ok_and(|v| v == "flat") {
             c.grouped = false;
+        }
+        if let Some(v) = env::<f64>("OSS_FRONTIER") {
+            anyhow::ensure!((0.0..=1.0).contains(&v), "OSS_FRONTIER: a share in 0..=1, not {v}");
+            c.frontier_bias = v;
         }
         if let Ok(v) = std::env::var("OSS_GA") {
             let p: f64 = v.parse()?;
@@ -148,6 +242,17 @@ impl Config {
             c.ga.learn = v != "0";
         }
         c.speed = crate::speed::SpeedConfig::from_env()?;
+        if let Some(v) = env("OSS_TRIAL_FROM") {
+            c.trial_from = v;
+        }
+        if let Ok(v) = std::env::var("OSS_TRIAL_GOAL")
+            && !v.is_empty()
+        {
+            c.trial_goal = Some(TrialGoal::parse(&v)?);
+        }
+        if let Ok(v) = std::env::var("OSS_ASYNC") {
+            c.async_workers = v != "0";
+        }
         Ok(c)
     }
 }

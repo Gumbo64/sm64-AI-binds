@@ -997,9 +997,11 @@ impl Objective for BowserGrabTail {
             return Eta::Lost;
         }
         // v1 ranked by his health too (bowser_heuristic): the throws after
-        // the one this grab leads to.
+        // the one this grab leads to. Penalize eating a hit from Bowser so
+        // Mario flanks cleanly instead of walking through him on i-frames.
         let rest = self.f.rest(start, |o0| o0.health - 1, BOWSER_HIT_CYCLE_FRAMES);
-        self.f.get(s).map_or(Eta::Lost, |o| Eta::Frames(bowser_grab_eta(s, o) + rest))
+        let dmg_pen = if s.health < start.health || matches!(s.action, 0x0102_08B0 | 0x0102_08B1) { 45.0 } else { 0.0 };
+        self.f.get(s).map_or(Eta::Lost, |o| Eta::Frames(bowser_grab_eta(s, o) + rest + dmg_pen))
     }
     fn success_value(&self) -> f64 {
         3.0

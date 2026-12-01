@@ -458,7 +458,10 @@ impl Tree {
         let progress = st.progress();
         // An exit is a state Mario can act from: the menus on the way out or in
         // (star select, the save prompt) stay inside, so they can be answered.
-        let outside = outside_lock(st.level) && st.controllable() && !st.modal() && !st.in_dialog();
+        // Or the ending (OBRRT_FINAL's goal): Peach's scene and the credits are never controllable, so the grand
+        // star's level-16 states never counted as the good exit and the final search ran its whole budget (t1 step
+        // 918: 1738 ending nodes, still searching at 213 M of 400 M frames).
+        let outside = outside_lock(st.level) && ((st.controllable() && !st.modal() && !st.in_dialog()) || st.ending());
         self.delta_bytes += save.bytes();
         let depth = self.nodes[parent as usize].depth + 1;
         obrrt_core::hooks::node_added(id, parent, &st);
@@ -483,7 +486,7 @@ impl Tree {
         }
         self.gen_step.push(!via.ends_with("~d"));
         self.note_added(id, parent);
-        self.wip.push(if self.keep_wip { self.nodes[id as usize].st.wip() } else { 0 });
+        self.wip.push(self.nodes[id as usize].st.wip());
         if outside {
             // An exit of the locked zone: recorded, then retired at once. A
             // good one: more progress than the root's (a course), or any
@@ -595,8 +598,8 @@ impl Tree {
         }
         if progress >= window_floor(self.frontier_progress) {
             self.frontier.push(id);
-        } else if self.keep_wip && !self.hold_retire {
-            self.wip_note(id);
+        } else if !self.hold_retire && !self.wip_note(id) {
+            self.retire_one(id);
         }
         (id, advanced)
     }
@@ -968,13 +971,32 @@ impl Tree {
     }
 
     /// Ids of `id` and its ancestors, nearest first, up to `k` generations up
-    /// (in attempts with OBRRT_KIN_UNIT=attempt, see `KIN_ATTEMPT`).
+    /// (in frames with OBRRT_KIN_UNIT=frames, attempts with attempt, else nodes).
     pub fn ancestors(&self, id: u32, k: u32) -> Vec<u32> {
-        if KIN_ATTEMPT.load(std::sync::atomic::Ordering::Relaxed) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if KIN_FRAMES_UNIT.load(Relaxed) {
+            self.ancestors_frames(id, k)
+        } else if KIN_ATTEMPT.load(Relaxed) {
             self.ancestors_attempt(id, k)
         } else {
             self.ancestors_node(id, k)
         }
+    }
+
+    fn ancestors_frames(&self, id: u32, k: u32) -> Vec<u32> {
+        let per = KIN_FRAMES.load(std::sync::atomic::Ordering::Relaxed).max(1) as f64;
+        let limit = k as f64;
+        let mut out = vec![id];
+        let (mut at, mut d) = (id, 0.0f64);
+        while let Some(p) = self.nodes[at as usize].parent {
+            d += self.step_cost(at, true, false, per);
+            if d > limit {
+                break;
+            }
+            out.push(p);
+            at = p;
+        }
+        out
     }
 
     /// Every node sharing an ancestor with `b` at most `k` generations above
@@ -993,7 +1015,23 @@ impl Tree {
     /// Whether `a` and `b` share an ancestor at most `k` generations above
     /// each (`b_ancestors` from `ancestors(b, k)`).
     pub fn kin(&self, a: u32, b_ancestors: &[u32], k: u32) -> bool {
-        if KIN_ATTEMPT.load(std::sync::atomic::Ordering::Relaxed) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if KIN_FRAMES_UNIT.load(Relaxed) {
+            let per = KIN_FRAMES.load(Relaxed).max(1) as f64;
+            let limit = k as f64;
+            let (mut at, mut d) = (a, 0.0f64);
+            loop {
+                if b_ancestors.contains(&at) {
+                    return true;
+                }
+                let Some(p) = self.nodes[at as usize].parent else { return false };
+                d += self.step_cost(at, true, false, per);
+                if d > limit {
+                    return false;
+                }
+                at = p;
+            }
+        } else if KIN_ATTEMPT.load(Relaxed) {
             self.kin_attempt(a, b_ancestors, k)
         } else {
             self.kin_node(a, b_ancestors, k)
@@ -1106,31 +1144,60 @@ impl Tree {
             at = p;
         }
         let mut out = Vec::new();
-        let mut dq: std::collections::VecDeque<(u32, f64)> = std::collections::VecDeque::new();
         let mut visited = 0u64;
-        'outer: for (j, &(a, up)) in anc.iter().enumerate() {
-            let skip = if j > 0 { anc[j - 1].0 } else { u32::MAX };
-            dq.clear();
-            dq.push_back((a, 0.0));
-            while let Some((n, d)) = dq.pop_front() {
-                out.push((n, weight(up.max(d))));
-                if out.len() >= cap {
-                    self.kin_stats.capped.fetch_add(1, Relaxed);
-                    break 'outer;
+        if frames {
+            // Continuous edge costs: Dijkstra min-heap so KIN_CAP keeps strictly nearest-first kin.
+            let mut heap: std::collections::BinaryHeap<std::cmp::Reverse<(u64, u32)>> = std::collections::BinaryHeap::new();
+            'outer_f: for (j, &(a, up)) in anc.iter().enumerate() {
+                let skip = if j > 0 { anc[j - 1].0 } else { u32::MAX };
+                heap.clear();
+                heap.push(std::cmp::Reverse((0.0f64.to_bits(), a)));
+                while let Some(std::cmp::Reverse((db, n))) = heap.pop() {
+                    let d = f64::from_bits(db);
+                    out.push((n, weight(up.max(d))));
+                    if out.len() >= cap {
+                        self.kin_stats.capped.fetch_add(1, Relaxed);
+                        break 'outer_f;
+                    }
+                    for &c in &self.children[n as usize] {
+                        if c == skip {
+                            continue;
+                        }
+                        visited += 1;
+                        let nd = d + self.step_cost(c, frames, attempt, per);
+                        if nd > limit {
+                            continue;
+                        }
+                        heap.push(std::cmp::Reverse((nd.to_bits(), c)));
+                    }
                 }
-                for &c in &self.children[n as usize] {
-                    if c == skip {
-                        continue;
+            }
+        } else {
+            let mut dq: std::collections::VecDeque<(u32, f64)> = std::collections::VecDeque::new();
+            'outer: for (j, &(a, up)) in anc.iter().enumerate() {
+                let skip = if j > 0 { anc[j - 1].0 } else { u32::MAX };
+                dq.clear();
+                dq.push_back((a, 0.0));
+                while let Some((n, d)) = dq.pop_front() {
+                    out.push((n, weight(up.max(d))));
+                    if out.len() >= cap {
+                        self.kin_stats.capped.fetch_add(1, Relaxed);
+                        break 'outer;
                     }
-                    visited += 1;
-                    let w = self.step_cost(c, frames, attempt, per);
-                    if d + w > limit {
-                        continue;
-                    }
-                    if w == 0.0 {
-                        dq.push_front((c, d));
-                    } else {
-                        dq.push_back((c, d + w));
+                    for &c in &self.children[n as usize] {
+                        if c == skip {
+                            continue;
+                        }
+                        visited += 1;
+                        let w = self.step_cost(c, frames, attempt, per);
+                        if d + w > limit {
+                            continue;
+                        }
+                        if w == 0.0 {
+                            dq.push_front((c, d));
+                        } else {
+                            dq.push_back((c, d + w));
+                        }
                     }
                 }
             }

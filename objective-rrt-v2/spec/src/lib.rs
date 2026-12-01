@@ -21,8 +21,26 @@ pub mod json;
 pub mod model;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::{Arc, OnceLock};
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn next_spec_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn intern_kind(name: &str) -> &'static str {
+    static INTERNED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let full = format!("Spec::{name}");
+    let mut set = INTERNED.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap();
+    if let Some(&s) = set.get(full.as_str()) {
+        return s;
+    }
+    let leaked: &'static str = Box::leak(full.into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
 
 use anyhow::{Context, Result, anyhow, bail};
 use obrrt_core::{Arrival, Eta, GaBudget, Generator, Mem, Objective, Precision, St};
@@ -73,6 +91,7 @@ const REPEAT_FRAMES: f64 = 30.0;
 /// One spec (one variant of it), ready to be an objective.
 #[derive(Debug, Clone)]
 pub struct Spec {
+    id: u64,
     pub name: String,
     pub variant: Option<String>,
     kind: &'static str,
@@ -220,17 +239,18 @@ impl Spec {
         let tracks = lost.as_ref().is_some_and(|l| l.thrown_ref().is_some())
             || phases.iter().any(|p| p.done.thrown_ref().is_some() || p.penalty.iter().any(|(w, _)| w.thrown_ref().is_some()));
         let needs_objects = needs_objects || phases.iter().any(|p| p.penalty.iter().any(|(w, _)| w.needs_objects()));
-        let kind: &'static str = Box::leak(format!("Spec::{name}").into_boxed_str());
+        let kind: &'static str = intern_kind(&name);
         let key = match &variant {
             Some(v) => format!("Spec {name} {v}"),
             None => format!("Spec {name}"),
         };
-        Ok(Spec { name, variant, kind, key, zones, gate, phases, lost, hints, expect, needs_objects, tracks })
+        Ok(Spec { id: next_spec_id(), name, variant, kind, key, zones, gate, phases, lost, hints, expect, needs_objects, tracks })
     }
 
     /// The same spec with its GA budget hint set (legs' per-leg budgets).
     pub fn clone_with_budget(&self, b: GaBudget) -> Spec {
         let mut s = self.clone();
+        s.id = next_spec_id();
         s.hints.ga_budget = Some(b);
         s
     }
@@ -362,6 +382,10 @@ impl Spec {
     }
 
     fn eta_inner(&self, s: &St, start: &St, mem: &mut Mem) -> (Eta, usize) {
+        if mem.flags & INIT == 0 {
+            mem.flags |= INIT;
+            Self::enter_phase(0, s, mem);
+        }
         if let Some(l) = &self.lost {
             if holds(l, &Cx { s, start, target: None, phase_start: mem.f[2] as u32 }) {
                 return (Eta::Lost, mem.f[0] as usize);
@@ -405,20 +429,24 @@ impl Spec {
 }
 
 thread_local! {
-    /// Per thread: (spec, frame) -> its current phase from the last eta
+    /// Per thread: (spec_id, frame) -> its current phase from the last eta
     /// call, for steering (which gets no Mem).
-    static PHASE: RefCell<HashMap<usize, (u32, usize)>> = RefCell::new(HashMap::new());
+    static PHASE: RefCell<HashMap<u64, (u32, usize)>> = RefCell::new(HashMap::new());
 }
 
 fn cache_phase(spec: &Spec, frame: u32, phase: usize) {
     PHASE.with(|m| {
-        m.borrow_mut().insert(spec as *const Spec as usize, (frame, phase));
+        let mut map = m.borrow_mut();
+        if map.len() > 1024 {
+            map.clear();
+        }
+        map.insert(spec.id, (frame, phase));
     });
 }
 
 fn cached_phase(spec: &Spec, frame: u32) -> Option<usize> {
     PHASE.with(|m| {
-        m.borrow().get(&(spec as *const Spec as usize)).filter(|(f, _)| frame.abs_diff(*f) <= 1).map(|&(_, p)| p.min(spec.phases.len() - 1))
+        m.borrow().get(&spec.id).filter(|(f, _)| frame.abs_diff(*f) <= 1).map(|&(_, p)| p.min(spec.phases.len() - 1))
     })
 }
 
@@ -620,4 +648,46 @@ pub fn wrap(inner: Arc<dyn Generator>) -> Result<Arc<dyn Generator>> {
         None => inner,
         Some(specs) => Arc::new(WithSpecs { inner, specs }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intern_kind_deduplicates() {
+        let a = intern_kind("unit_test_kind_xyz");
+        let b = intern_kind("unit_test_kind_xyz");
+        assert!(std::ptr::eq(a, b));
+        assert_eq!(a, "Spec::unit_test_kind_xyz");
+    }
+
+    #[test]
+    fn lost_phase_elapsed_does_not_trigger_on_frame_zero() {
+        let json: Value = serde_json::json!({
+            "name": "test_elapsed",
+            "zone": [9, 1],
+            "gate": { "all": [] },
+            "lost": { "phase_elapsed": { "gt": 10 } },
+            "phases": [
+                { "frames": 30, "done": { "phase_elapsed": { "ge": 20 } } }
+            ]
+        });
+        let specs = Spec::parse(&json, "test", None).unwrap();
+        assert_eq!(specs.len(), 1);
+        let spec = &specs[0];
+        let mut st = St::default();
+        st.level = 9;
+        st.area = 1;
+        st.frame = 5000; // Non-zero game frame! Previously `5000 - 0 > 10` triggered Lost immediately!
+        let mut mem = Mem::default();
+        let (eta, phase) = spec.eta_phase(&st, &st, &mut mem);
+        assert!(!matches!(eta, Eta::Lost), "got {eta:?} on initial frame 5000");
+        assert_eq!(phase, 0);
+        // Advancing past 10 frames DOES trigger Lost:
+        let mut st_late = st.clone();
+        st_late.frame = 5015;
+        let (eta2, _) = spec.eta_phase(&st_late, &st, &mut mem);
+        assert!(matches!(eta2, Eta::Lost), "expected Lost after 15 frames, got {eta2:?}");
+    }
 }

@@ -31,11 +31,20 @@ use crate::search::Search;
 use crate::share::Sharer;
 use crate::util::load_m64;
 
+/// An ordered archive seed item passed via `--seed <file.m64>` or `--load-run <dir>`.
+pub enum LoadItem {
+    M64(String),
+    RunDir(String),
+}
+
 pub struct Args {
     pub schema: String,
     pub minutes: f64,
     pub seed: u64,
-    pub seeds: Vec<String>,
+    /// Ordered list of `--seed <m64>` and `--load-run <dir>` items loaded in
+    /// the exact CLI order specified, reporting per-item `+added`, `^improved`,
+    /// and cumulative Atlas bucket count.
+    pub loads: Vec<LoadItem>,
     pub noise: String,
     pub iterations: Option<u64>,
     pub out: Option<String>,
@@ -46,17 +55,32 @@ pub struct Args {
     /// `--pipe-node <id>`: the route's end node (default: the earliest node
     /// with the most stars).
     pub pipe_node: Option<u32>,
+    /// `--load-m64 <file.m64>`: load ANY `.m64` directly into the shared Atlas
+    /// buckets (for `--mode explore` OR `--mode speedup`!).
+    pub load_m64: Option<String>,
+    /// `--mode explore|speedup` (default `explore`).
+    pub mode: String,
+    /// `--export-m64 <file.m64>`: export the best/fastest Frame-0 `.m64` at exit.
+    pub export_m64: Option<String>,
 }
 
 impl Args {
     pub fn parse(args: impl Iterator<Item = String>) -> Result<Args> {
         let mut it = args.skip(1);
-        let (mut pos, mut seeds, mut noise, mut iterations, mut out) = (Vec::new(), Vec::new(), "pink".to_string(), None, None);
+        let (mut pos, mut loads, mut noise, mut iterations, mut out) = (Vec::new(), Vec::new(), "pink".to_string(), None, None);
         let (mut frames, mut rom, mut pipe, mut pipe_node) = (None, None, None, None);
+        let (mut load_m64, mut mode, mut export_m64, mut atlas_flag) =
+            (None, "explore".to_string(), None, None);
         while let Some(a) = it.next() {
             let mut val = || it.next().with_context(|| format!("{a} needs a value"));
             match a.as_str() {
-                "--seed" => seeds.push(val()?),
+                "--atlas" | "--schema" => atlas_flag = Some(val()?),
+                "--seed" => loads.push(LoadItem::M64(val()?)),
+                "--load-m64" => load_m64 = Some(val()?),
+                "--load-run" => loads.push(LoadItem::RunDir(val()?)),
+                "--mode" => mode = val()?,
+                "--export-m64" => export_m64 = Some(val()?),
+                "--minutes" => pos.push(val()?),
                 "--noise" => noise = val()?,
                 "--iterations" => iterations = Some(val()?.parse()?),
                 "--out" => out = Some(val()?),
@@ -68,10 +92,22 @@ impl Args {
                 _ => pos.push(a),
             }
         }
-        let Some(schema) = pos.first().cloned() else { bail!("usage: <schema.json> [minutes] [seed] [--seed file.m64]... [--noise NAME] [--iterations N] [--frames N] [--out DIR] [--rom FILE] [--pipe OBRRT_RUN_DIR [--pipe-node ID]]") };
-        let minutes = pos.get(1).map_or(Ok(60.0), |s| s.parse())?;
-        let seed = pos.get(2).map_or(Ok(0), |s| s.parse())?;
-        Ok(Args { schema, minutes, seed, seeds, noise, iterations, out, frames, rom, pipe, pipe_node })
+        let (schema, minutes, seed) = if let Some(s) = atlas_flag {
+            let m = pos.first().map_or(Ok(60.0), |v| v.parse())?;
+            let sd = pos.get(1).map_or(Ok(0), |v| v.parse())?;
+            (s, m, sd)
+        } else {
+            let Some(s) = pos.first().cloned() else {
+                bail!("usage: [--atlas] <atlas.json> [minutes] [seed] [--mode explore|speedup] [--load-m64 run.m64] [--load-run dir]... [--export-m64 best.m64] [--seed file.m64]... [--noise NAME] [--iterations N] [--frames N] [--out DIR] [--rom FILE] [--pipe OBRRT_RUN_DIR [--pipe-node ID]]")
+            };
+            let m = pos.get(1).map_or(Ok(60.0), |v| v.parse())?;
+            let sd = pos.get(2).map_or(Ok(0), |v| v.parse())?;
+            (s, m, sd)
+        };
+        if mode != "explore" && mode != "speedup" {
+            bail!("--mode must be explore or speedup, not {mode}");
+        }
+        Ok(Args { schema, minutes, seed, loads, noise, iterations, out, frames, rom, pipe, pipe_node, load_m64, mode, export_m64 })
     }
 }
 
@@ -118,7 +154,11 @@ pub fn coarsen(schema: &str) -> Result<String> {
             }
         }
     }
-    walk(&mut spec, &mut 0, &grids, add, params.as_ref());
+    if let Some(atlas) = spec.get_mut("atlas") {
+        walk(atlas, &mut 0, &grids, add, params.as_ref());
+    } else {
+        walk(&mut spec, &mut 0, &grids, add, params.as_ref());
+    }
     Ok(serde_json::to_string_pretty(&spec)?)
 }
 
@@ -134,43 +174,86 @@ pub fn run(args: Args, share: bool) -> Result<()> {
     let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
     let game_gen = SM64GameGenerator::new(rom_at(args.rom.as_deref())?)?;
     let cfg = Config::from_env(variant)?;
-    if cfg.speed.needs_route() && args.pipe.is_none() {
-        bail!("OSS_CORRIDOR, OSS_SELECT=route and OSS_GA_TARGET=route need a route: --pipe <obrrt run dir>");
+    let has_route_src = args.pipe.is_some() || (args.mode == "speedup" && args.load_m64.is_some());
+    if cfg.speed.needs_route() && !has_route_src {
+        bail!("OSS_CORRIDOR, OSS_SELECT=route and OSS_GA_TARGET=route|hybrid need a route: --pipe <obrrt run dir> or --mode speedup --load-m64 <run.m64>");
     }
     if args.pipe_node.is_some() && args.pipe.is_none() {
         bail!("--pipe-node needs --pipe");
     }
     if cfg.ga.share > 0.0 {
-        // As obrrt2 sets them up: the steering controller, and the
-        // technique objectives (OBRRT_TECH, "all" by default).
-        obrrt_objectives::moves::install_controller();
-        let tech = std::env::var("OBRRT_TECH").unwrap_or_else(|_| "all".into());
-        obrrt_objectives::extra::tech::configure(&tech).map_err(anyhow::Error::msg)?;
+        // Apply declarative Atlas defaults (`Root.tech`, `Root.tech_explore`,
+        // `Root.exclude_directives`) before initializing objectives, unless
+        // explicitly overridden via environment variables.
+        if std::env::var_os("OBRRT_TECH").is_none()
+            && let Some(spec) = tree.tech_spec(args.mode == "speedup")
+        {
+            unsafe { std::env::set_var("OBRRT_TECH", spec) };
+        }
+        if std::env::var_os("OBRRT_EXCLUDE_KINDS").is_none() && !tree.exclude_directives().is_empty() {
+            unsafe { std::env::set_var("OBRRT_EXCLUDE_KINDS", tree.exclude_directives().join(",")) };
+        }
+        // As obrrt2 sets them up: the steering controller, movement library
+        // (`OBRRT_MOVES=1`), policy-seeded GA (`OBRRT_MOVE_GA=1`), fast modal
+        // policies (`OBRRT_FAST_MODAL`), and technique objectives (`OBRRT_TECH`).
+        obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
     }
     println!(
-        "ga: share {} by {} harvest {} learn {} params {:?}",
+        "atlas-directive [mode={} async={}] frontier_bias={:.2} | directives: share {} by {} harvest {} learn {} params {:?}",
+        args.mode,
+        cfg.async_workers && !share && args.iterations.is_none(),
+        cfg.frontier_bias,
         cfg.ga.share,
         if cfg.ga.by_frames { "frames" } else { "expansions" },
         cfg.ga.harvest.name(),
         cfg.ga.learn,
         cfg.ga.params
     );
-    if args.pipe.is_some() {
+    if has_route_src {
         println!("speed: {:?}", cfg.speed);
     }
     let mut search = Search::new(&game_gen, tree, cfg, args.seed)?;
-    match &args.pipe {
-        // Speed mode: the route replaces the menu-skip seed (it has its own boot).
-        Some(dir) => {
-            let (inputs, node, frame, stars) = crate::speed::load_pipe(dir, args.pipe_node)?;
-            search.pipe(dir, node, inputs, frame, stars)?;
+    if let Some(dir) = &args.pipe {
+        let (inputs, node, frame, stars) = crate::speed::load_pipe(dir, args.pipe_node)?;
+        search.pipe(dir, node, inputs, frame, stars)?;
+    } else if let Some(m64_path) = &args.load_m64 {
+        let pads = load_m64(m64_path)?;
+        if args.mode == "speedup" {
+            search.pipe_m64(m64_path, pads)?;
+        } else {
+            let n = search.seed(pads)?;
+            println!("load-m64 (explore): {m64_path}: loaded {n} Atlas buckets");
         }
-        None => {
-            search.seed(skip_menu_pads())?;
-        }
+    } else if args.loads.is_empty() {
+        search.seed(skip_menu_pads())?;
     }
-    for path in &args.seeds {
-        println!("{path}: {} cells", search.seed(load_m64(path)?)?);
+    for (idx, item) in args.loads.iter().enumerate() {
+        let before = search.archive.cells.len();
+        let rep_before = search.archive.replaced;
+        match item {
+            LoadItem::M64(path) => {
+                let pads = load_m64(path)?;
+                let n_frames = pads.len();
+                let _ = search.seed(pads)?;
+                let after = search.archive.cells.len();
+                let added = after - before;
+                let improved = (search.archive.replaced - rep_before) as usize;
+                println!(
+                    "load[{}/{}] m64 {path}: +{added} added, ^{improved} improved | total={after} buckets ({n_frames} frames)",
+                    idx + 1,
+                    args.loads.len()
+                );
+            }
+            LoadItem::RunDir(rdir) => {
+                let (added, improved, replayed) = search.load_run_dir(rdir)?;
+                let after = search.archive.cells.len();
+                println!(
+                    "load[{}/{}] run {rdir}: +{added} added, ^{improved} improved | total={after} buckets ({replayed} frames)",
+                    idx + 1,
+                    args.loads.len()
+                );
+            }
+        }
     }
     let mut sharer = share.then(|| Sharer::new(args.seed));
 
@@ -184,53 +267,272 @@ pub fn run(args: Args, share: bool) -> Result<()> {
         (None, None) => start.elapsed().as_secs_f64() >= args.minutes * 60.0,
         _ => false,
     };
-    while !done(iter, search.frames) {
-        search.iterate()?;
-        iter += 1;
-        if let Some(sh) = sharer.as_mut()
-            && iter % 100 == 0
-        {
-            sh.share(&mut search)?;
-        }
-        let dt = last_print.elapsed().as_secs_f64();
-        if dt > 5.0 {
-            let a = &search.archive;
-            let best: Vec<String> = search.best().iter().map(|(n, f)| format!("{n}:{}", f.map_or("-".into(), |f| f.to_string()))).collect();
+    let use_async = search.cfg.async_workers && !share && args.iterations.is_none();
+    let auto_speed = args.mode == "speedup"
+        && args.load_m64.is_some()
+        && search.cfg.speed.from_frame == 0
+        && search.cfg.speed.to_frame == 0
+        && args.iterations.is_none()
+        && args.frames.is_none()
+        && !share
+        && std::env::var("OSS_AUTO_SPEED").as_deref() != Ok("0");
+
+    if auto_speed {
+        let epoch_secs: f64 = std::env::var("OSS_EPOCH_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(180.0);
+        let max_save_mb: usize = std::env::var("OSS_MAX_SAVE_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(4096);
+        let auto_share = std::env::var("OSS_SHARE").as_deref() != Ok("0");
+        let mut auto_sharer = auto_share.then(|| Sharer::new(args.seed ^ 0x5A17_54A7));
+        let total_secs = args.minutes * 60.0;
+        let source_name = args.load_m64.clone().unwrap();
+        let mut best_full_pads = search.speed.as_ref().unwrap().route.inputs.clone();
+        let initial_frames = best_full_pads.len();
+        let mut bridge_seed: Option<Vec<sm64_binds::GamePad>> = None;
+        let mut bridge_tries = 0usize;
+        let mut win_cursor = 0usize;
+        let mut epoch = 0usize;
+        let mut forced_window: Option<(u32, u32)> = None;
+        let mut need_reset = false;
+
+        println!(
+            "auto-speedup ON: hands-off end-to-end persistent-tree epochs ({epoch_secs:.0}s/epoch, total {:.1}m, start={}f, explore={:.0}%, max_saves={}MB)",
+            args.minutes,
+            initial_frames,
+            search.cfg.speed.explore * 100.0,
+            max_save_mb,
+        );
+
+        while start.elapsed().as_secs_f64() < total_secs {
+            epoch += 1;
+            let (win_from, win_to, win_desc) = if let Some((wf, wt)) = forced_window.take() {
+                (wf, wt, format!("bridge [{wf}..{wt}]"))
+            } else {
+                let wins = search.speed.as_ref().unwrap().auto_windows();
+                let (wf, wt, dw) = wins[win_cursor % wins.len()];
+                win_cursor = win_cursor.wrapping_add(1);
+                (wf, wt, format!("dawdle-window #{}/{} [{wf}..{wt}] (dawdle={dw:.0})", (win_cursor - 1) % wins.len() + 1, wins.len()))
+            };
+            let save_mb = search.archive.save_bytes() >> 20;
+            if epoch == 1 {
+                search.cfg.speed.from_frame = win_from;
+                search.cfg.speed.to_frame = win_to;
+            } else if need_reset || save_mb >= max_save_mb {
+                if save_mb >= max_save_mb && !need_reset {
+                    println!("auto-speedup: compacting archive ({save_mb}MB >= {max_save_mb}MB cap)");
+                }
+                search.reset_for_speedup(&source_name, best_full_pads.clone(), bridge_seed.clone(), win_from, win_to)?;
+                last_replaced = 0;
+                last_cells = search.archive.cells.len();
+                need_reset = false;
+            } else {
+                // Keep the entire explored archive tree alive across window rotations!
+                search.cfg.speed.from_frame = win_from;
+                search.cfg.speed.to_frame = win_to;
+                println!(
+                    "auto-speedup: keeping persistent tree ({} cells, {save_mb}MB saves)",
+                    search.archive.cells.len(),
+                );
+            }
             println!(
-                "[{:.0}s] cells {} ({:.0}/s) frames {} ({:.0}/s) replaced {} ({:.0}/Mframe) saves {}MB ({} of {} nodes) | {}",
-                start.elapsed().as_secs_f64(),
-                a.cells.len(),
-                (a.cells.len() - last_cells) as f64 / dt,
-                search.frames,
-                (search.frames - last_frames) as f64 / dt,
-                a.replaced - last_replaced,
-                search.improved_per_mframe(),
-                a.save_bytes() >> 20,
-                a.checkpoints(),
-                a.nodes.len(),
-                best.join(" ")
+                "\n=== [auto-epoch {epoch}] focus={win_desc} | current_best={}f (total_saved={:+}f) ===",
+                best_full_pads.len(),
+                initial_frames as i64 - best_full_pads.len() as i64,
             );
-            if let Some(sh) = &sharer {
-                println!("  shares {} -> {} cells added/improved", sh.attempts - last_shares.0, sh.changed - last_shares.1);
-                last_shares = (sh.attempts, sh.changed);
+            let epoch_start = Instant::now();
+            let remaining = (total_secs - start.elapsed().as_secs_f64()).max(1.0);
+            let this_epoch_secs = epoch_secs.min(remaining);
+            let mut on_step = |search: &mut Search| -> Result<bool> {
+                iter += 1;
+                if let Some(sh) = auto_sharer.as_mut()
+                    && iter % 120 == 0
+                {
+                    let _ = sh.share(search);
+                }
+                let dt = last_print.elapsed().as_secs_f64();
+                if dt > 5.0 {
+                    let a = &search.archive;
+                    println!(
+                        "[{:.0}s | ep{epoch} {:.0}s] cells {} frames {} ({:.0}/s) replaced {} ({:.0}/Mframe) saves {}MB",
+                        start.elapsed().as_secs_f64(),
+                        epoch_start.elapsed().as_secs_f64(),
+                        a.cells.len(),
+                        search.frames,
+                        (search.frames - last_frames) as f64 / dt,
+                        a.replaced - last_replaced,
+                        search.improved_per_mframe(),
+                        a.save_bytes() >> 20,
+                    );
+                    if let Some(sp) = &search.speed {
+                        let (q, seen) = sp.queue_len();
+                        let p = &sp.prop;
+                        println!("  speed: {} | prop tried {} ^{} queue {q} seen {seen}", sp.line(&search.archive), p.tried, p.improved);
+                    }
+                    (last_cells, last_frames, last_replaced) = (a.cells.len(), search.frames, a.replaced);
+                    last_print = Instant::now();
+                }
+                if last_write.elapsed().as_secs() > 45 {
+                    search.write(&dir)?;
+                    last_write = Instant::now();
+                }
+                Ok(epoch_start.elapsed().as_secs_f64() >= this_epoch_secs || start.elapsed().as_secs_f64() >= total_secs)
+            };
+            if use_async {
+                search.run_async(on_step)?;
+            } else {
+                loop {
+                    search.iterate()?;
+                    if on_step(&mut search)? {
+                        break;
+                    }
+                }
             }
-            println!("  groups (cells/expansions/progress%): {}", search.groups_line());
-            println!("  operators (expansions/+added/^improved): {}", search.operators_line());
-            if let Some(sp) = &search.speed {
-                let (q, seen) = sp.queue_len();
-                let p = &sp.prop;
-                println!("  speed (milestone:best(saved)): {} | prop tried {} ^{} frames {} queue {q} seen {seen}", sp.line(&search.archive), p.tried, p.improved, p.frames);
+            // Evaluate epoch outcome: full-run win vs intermediate lead bridge vs next dawdle window!
+            let final_hit = search.speed.as_ref().and_then(|sp| sp.final_best(&search.archive));
+            if let Some((bf, cell)) = final_hit
+                && (bf as usize) < best_full_pads.len()
+            {
+                let old_f = best_full_pads.len();
+                let node = search.archive.cells[cell].node as usize;
+                best_full_pads = search.archive.path(node);
+                if let Some(exp_path) = &args.export_m64 {
+                    let _ = search.archive.write_m64(node, exp_path)?;
+                }
+                let _ = search.archive.write_m64(node, &format!("{dir}/fastest.m64"));
+                println!(
+                    ">>> [auto-epoch {epoch}] NEW FULL RECORD: {old_f}f -> {}f (-{}f / -{:.2}s; total -{}f)!! Refreshing route cleanly...",
+                    best_full_pads.len(),
+                    old_f - best_full_pads.len(),
+                    (old_f - best_full_pads.len()) as f64 / 30.0,
+                    initial_frames - best_full_pads.len(),
+                );
+                bridge_seed = None;
+                bridge_tries = 0;
+                let drop = old_f.saturating_sub(best_full_pads.len());
+                // Only refresh Route & compact on a major drop (>= 250f); for smaller
+                // wins keep the entire persistent explored tree alive!
+                if drop >= 250 {
+                    need_reset = true;
+                }
+                if drop >= 300 {
+                    win_cursor = 0;
+                }
+            } else if bridge_tries < 2
+                && let Some((mname, m_rf, m_bf, m_saved, _m_cell)) =
+                    search.speed.as_ref().and_then(|sp| sp.best_lead_milestone(&search.archive, 80))
+            {
+                let active_end = search.speed.as_ref().unwrap().active_end() as u32;
+                // Faster milestone cell is already inside the persistent tree — shift the
+                // active window straight onto it without discarding any explored branches!
+                bridge_seed = None;
+                bridge_tries += 1;
+                let next_from = m_bf.saturating_sub(400);
+                let next_to = (m_rf + 8500).min(active_end);
+                forced_window = Some((next_from, next_to));
+                println!(
+                    ">>> [auto-epoch {epoch}] Auto-bridging +{m_saved}f lead at '{mname}' (@{m_bf}f vs route {m_rf}f) in persistent tree -> next window [{next_from}..{next_to}] (try {bridge_tries}/2)"
+                );
+            } else {
+                bridge_seed = None;
+                bridge_tries = 0;
             }
-            (last_cells, last_frames, last_replaced) = (a.cells.len(), search.frames, a.replaced);
-            last_print = Instant::now();
         }
-        if last_write.elapsed().as_secs() > 30 {
-            println!("calibration (p decile: realised rate (n)): {}", search.calibration());
-            search.write(&dir)?;
-            last_write = Instant::now();
+        search.write(&dir)?;
+        if let Some(exp_path) = &args.export_m64 {
+            // Ensure exported file always holds the best full run (even if final epoch didn't beat it).
+            if let Some((bf, cell)) = search.speed.as_ref().and_then(|sp| sp.final_best(&search.archive))
+                && (bf as usize) <= best_full_pads.len()
+            {
+                let node = search.archive.cells[cell].node as usize;
+                let _ = search.archive.write_m64(node, exp_path)?;
+            }
+            println!(
+                "auto-speedup done: {epoch} epochs | {initial_frames}f -> {}f (-{}f / -{:.2}s) | exported {exp_path}",
+                best_full_pads.len(),
+                initial_frames.saturating_sub(best_full_pads.len()),
+                initial_frames.saturating_sub(best_full_pads.len()) as f64 / 30.0,
+            );
+        }
+        return Ok(());
+    }
+
+    if !done(iter, search.frames) {
+        let mut on_step = |search: &mut Search| -> Result<bool> {
+            iter += 1;
+            if let Some(sh) = sharer.as_mut()
+                && iter % 100 == 0
+            {
+                sh.share(search)?;
+            }
+            let dt = last_print.elapsed().as_secs_f64();
+            if dt > 5.0 {
+                let a = &search.archive;
+                let best: Vec<String> = search.best().iter().map(|(n, f)| format!("{n}:{}", f.map_or("-".into(), |f| f.to_string()))).collect();
+                println!(
+                    "[{:.0}s] cells {} ({:.0}/s) frames {} ({:.0}/s) replaced {} ({:.0}/Mframe) saves {}MB ({} of {} nodes) | {}",
+                    start.elapsed().as_secs_f64(),
+                    a.cells.len(),
+                    (a.cells.len() - last_cells) as f64 / dt,
+                    search.frames,
+                    (search.frames - last_frames) as f64 / dt,
+                    a.replaced - last_replaced,
+                    search.improved_per_mframe(),
+                    a.save_bytes() >> 20,
+                    a.checkpoints(),
+                    a.nodes.len(),
+                    best.join(" ")
+                );
+                if let Some(sh) = &sharer {
+                    println!("  shares {} -> {} cells added/improved", sh.attempts - last_shares.0, sh.changed - last_shares.1);
+                    last_shares = (sh.attempts, sh.changed);
+                }
+                println!("  groups (cells/expansions/progress%): {}", search.groups_line());
+                println!("  operators (expansions/+added/^improved): {}", search.operators_line());
+                if let Some(sp) = &search.speed {
+                    let (q, seen) = sp.queue_len();
+                    let p = &sp.prop;
+                    println!("  speed (milestone:best(saved)): {} | prop tried {} ^{} frames {} queue {q} seen {seen}", sp.line(&search.archive), p.tried, p.improved, p.frames);
+                }
+                if let Some(tg) = search.archive.trial_goal {
+                    println!(
+                        "  trial ({tg:?} from={}): best={}",
+                        search.archive.trial_from,
+                        search.archive.trial_best.map_or("-".into(), |i| format!("{}f (cell={i})", search.archive.cells[i].frames))
+                    );
+                }
+                (last_cells, last_frames, last_replaced) = (a.cells.len(), search.frames, a.replaced);
+                last_print = Instant::now();
+            }
+            if last_write.elapsed().as_secs() > 30 {
+                println!("calibration (p decile: realised rate (n)): {}", search.calibration());
+                search.write(&dir)?;
+                last_write = Instant::now();
+            }
+            Ok(done(iter, search.frames))
+        };
+        if use_async {
+            search.run_async(on_step)?;
+        } else {
+            loop {
+                search.iterate()?;
+                if on_step(&mut search)? {
+                    break;
+                }
+            }
         }
     }
     search.write(&dir)?;
+    if let Some(exp_path) = &args.export_m64 {
+        let best_cell = if let Some(tb) = search.archive.trial_best {
+            tb
+        } else if let Some(sp) = &search.speed {
+            sp.route.milestones.last().and_then(|m| sp.best(&search.archive, m).map(|(_, i)| i)).unwrap_or_else(|| search.archive.best_progress_cell())
+        } else {
+            search.archive.best_progress_cell()
+        };
+        let node = search.archive.cells[best_cell].node as usize;
+        let nf = search.archive.write_m64(node, exp_path)?;
+        let (ky, st) = crate::speed::progress(&search.archive.cells[best_cell]);
+        println!("exported {exp_path}: cell={best_cell} frames={nf} stars={} keys={}", st.unwrap_or(0), ky.unwrap_or(0));
+    }
     println!("calibration: {}", search.calibration());
     println!("operators (expansions/+added/^improved): {}", search.operators_line());
     println!(

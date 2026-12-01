@@ -62,11 +62,12 @@ impl Objective for Break {
         if s.zone() != self.zone {
             return Eta::Lost;
         }
-        // Gone, or (for ! boxes, which stay as an empty shell) its action
-        // moved past its first two.
+        // Gone, or (for ! boxes, which shake during action 3 and spawn their
+        // star/contents during action 4 before entering action 5) wait until
+        // action >= 5 so the spawned star actually exists in the archive state!
         match self.obj(s) {
             None => Eta::Done,
-            Some(o) if o.action != a0 && o.action >= 3 => Eta::Done,
+            Some(o) if o.action != a0 && ((self.exclamation && o.action >= 5) || (!self.exclamation && o.action >= 3)) => Eta::Done,
             Some(o) => Eta::Frames(frames_for(dist(s.pos, o.pos))),
         }
     }

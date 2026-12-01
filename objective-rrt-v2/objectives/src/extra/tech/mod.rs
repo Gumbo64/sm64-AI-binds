@@ -45,6 +45,9 @@ mod openers;
 mod wfclimb;
 pub mod blj;
 pub mod lblj;
+pub mod star16;
+pub mod pssabc;
+pub mod cupbraking;
 pub mod bljany;
 pub mod bljfast;
 mod poleredirect;
@@ -57,6 +60,7 @@ pub mod pausebuf;
 mod fastexit;
 pub mod waterwarp;
 pub mod freesetup;
+pub mod safeland;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -89,6 +93,9 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("jrbcaveclip") { out.extend(jrbcaveclip::CaveClip::new(b)); }
     if enabled("jrbclesshyper") { out.extend(jrbcless::PillarHyper::new(b)); }
     if enabled("lblj") && lblj::Lblj::start(b) { out.push(Arc::new(lblj::Lblj)); }
+    if enabled("star16") { star16::generate_level(b, out); }
+    if enabled("pssabc") { pssabc::generate_level(b, out); }
+    if enabled("cupbraking") { cupbraking::generate(b, out); }
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
     if enabled("poleredirect") { poleredirect::PoleRedirect::generate(b, out); }
     if enabled("hyperclimb") { hyperclimb::HyperClimb::generate(b, out); }
@@ -103,6 +110,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("wfclimb") && std::env::var("OBRRT_WFCLIMB").is_ok_and(|v| v == "1") { wfclimb::generate_level(b, out); }
     if enabled("slidekick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Slide))); }
     if enabled("jumpkick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Jump))); }
+    if enabled("safeland") { safeland::generate_level(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
     waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
@@ -222,6 +230,21 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     tags: &[Tag::Location],
     course: None,
 }, Technique {
+    name: "star16",
+    description: "16-star skip Directives: Door30Blj (SBLJ past 30-star door), MipsClip (carry MIPS past 30-star door), Door50Blj (2F->3F stair BLJ past 50-star door), Climb3F, EndlessStairsBlj (BLJ up endless stairs to BitS); also softens DDD/BitFS/BitS warps once physically behind each locked door",
+    tags: &[Tag::Location],
+    course: None,
+}, Technique {
+    name: "pssabc",
+    description: "ABC Princess's Secret Slide Directives: Tech::PssAbcButtBounce (0 new A presses, 0.5xA held or strict 0xA with PSS_ABC_NO_A=1; butt-bounce on flat floor -> ACT_FREEFALL via actionTimer>30 & pos.y-floor_y>500 -> ground pound box at (-6385,-4200,5770)) and Tech::PssAbcBrakingHs (braking hyperspeed setup on PSS slopes, B escape)",
+    tags: &[Tag::Location, Tag::Star],
+    course: Some(20),
+}, Technique {
+    name: "cupbraking",
+    description: "Tech::CUpBrakingHsg: general level-agnostic C-Up braking HSG on slippery slopes (sin(slope) > 0.0755); enters ACT_BRAKING from ACT_CROUCH_SLIDE via INPUT_FIRST_PERSON (U_CBUTTONS) to suppress INPUT_ABOVE_SLIDE exits and build uncapped speed into convex corners, handing off to Tech::HyperWalk",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
     name: "blj",
     description: "Tech::Blj / Tech::BljRun: BLJ at TAS spots (BoB elevator to the summit and lobby left steps into CCM: rule overlay on the GA; WF stairs to the Wild Blue ledge: stick-back + A/Z hints); graded BLJ metric as progress",
     tags: &[Tag::Movement],
@@ -330,6 +353,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     name: "fastexit",
     description: "Tech::FastExit (OBRRT_FASTEXIT=1): grab a star with a death warp already queued (below a death plane's line, 20 frames, or out of bounds, 48) so the death exit replaces the star dance, kick-out and save menu (~160 frames); progress tiers doomed > over a death plane > rest",
     tags: &[Tag::Location],
+    course: None,
+}, Technique {
+    name: "safeland",
+    description: "Tech::SafeLand: cancel fall damage and 82-frame hard knockback from fast falls via late air-kick (B at fv<=28 resets peakHeight), air-dive into rollout (B at fv>28 or FREEFALL -> DIVE_SLIDE -> A), wall kick, or ledge grab; B/A hints",
+    tags: &[Tag::Movement],
     course: None,
 }];
 

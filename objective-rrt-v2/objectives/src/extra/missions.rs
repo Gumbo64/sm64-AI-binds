@@ -691,6 +691,190 @@ impl Objective for PssUnder21 {
     }
 }
 
+/// `Mission::CcmSlideFinish`: follow CCM's winding slide (`slides::ccm()`) down
+/// to the exit room (`[-7881, -5836, -7000]`) and warp back out to area 1 so
+/// `bhvCcmTouchedStarSpawn` spawns Star 1 ("Slip Slidin' Away").
+const CCM_EXIT_DOOR: [f32; 3] = [-7881.0, -5836.0, -7000.0];
+
+pub struct CcmSlideFinish;
+
+impl Objective for CcmSlideFinish {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "Mission::CcmSlideFinish"
+    }
+    fn key(&self) -> String {
+        "CCM slide finish".to_string()
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        28.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.zone() == (LEVEL_CCM as u16, 2) && !s.has_star(4, 0) && s.alive()
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 500 })
+    }
+    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+        if s.has_star(4, 0) || (s.level as u32 == LEVEL_CCM && s.area == 1 && s.alive()) {
+            return Eta::Done;
+        }
+        if s.level as u32 != LEVEL_CCM || s.area != 2 || !s.alive() || s.pos[1] < -6500.0 {
+            return Eta::Lost;
+        }
+        let pr = super::slides::ccm().progress(s.pos);
+        if pr.remaining < 1200.0 && s.pos[1] < -5400.0 {
+            return Eta::Frames(frames_for(s.dist(CCM_EXIT_DOOR)));
+        }
+        Eta::Frames(((pr.remaining + 2.0 * pr.off) / 90.0) as f64 + 35.0)
+    }
+    fn success_value(&self) -> f64 {
+        10.0
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        let pr = super::slides::ccm().progress(s.pos);
+        if pr.remaining < 1200.0 && s.pos[1] < -5400.0 {
+            Some(CCM_EXIT_DOOR)
+        } else {
+            Some(super::slides::ccm().ahead(s.pos, 600.0))
+        }
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level as u32 == LEVEL_CCM && !s.has_star(4, 0)
+    }
+}
+
+/// `Mission::PssSlideFinish`: follow PSS's winding slide (`slides::pss()`) from
+/// anywhere along the slide down to the bottom box (`[-6385, -4200, 5770]`).
+const PSS_BOX_POS: [f32; 3] = [-6385.0, -4200.0, 5770.0];
+
+pub struct PssSlideFinish;
+
+impl Objective for PssSlideFinish {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "Mission::PssSlideFinish"
+    }
+    fn key(&self) -> String {
+        "PSS slide finish".to_string()
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        26.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.zone() == (LEVEL_PSS as u16, 1) && !s.has_star(19, 0) && s.alive()
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 500 })
+    }
+    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+        if s.has_star(19, 0) || (s.level as u32 == LEVEL_PSS && s.dist(PSS_BOX_POS) < 350.0) {
+            return Eta::Done;
+        }
+        if s.level as u32 != LEVEL_PSS || !s.alive() || s.pos[1] < -5500.0 {
+            return Eta::Lost;
+        }
+        let pr = super::slides::pss().progress(s.pos);
+        if pr.remaining < 1000.0 && s.pos[1] < -4000.0 {
+            return Eta::Frames(frames_for((s.dist(PSS_BOX_POS) - 300.0).max(0.0)));
+        }
+        Eta::Frames(((pr.remaining + 2.0 * pr.off) / PSS_SLIDE_SPEED) as f64 + 60.0)
+    }
+    fn success_value(&self) -> f64 {
+        10.0
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        let pr = super::slides::pss().progress(s.pos);
+        if pr.remaining < 1000.0 && s.pos[1] < -4000.0 {
+            Some(PSS_BOX_POS)
+        } else {
+            Some(super::slides::pss().ahead(s.pos, 600.0))
+        }
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level as u32 == LEVEL_PSS && !s.has_star(19, 0)
+    }
+}
+
+/// `Mission::BowserCourse`: follow the 3D switchback platform centerline of
+/// `BitDW`, `BitFS`, or `BitS` (`slides::bowser_path`) from start to the
+/// Bowser arena warp pipe so Mario never jumps off a cliff toward a distant
+/// straight-line pipe target.
+pub struct BowserCourse {
+    level: u32,
+    dest_level: u32,
+    pipe: [f32; 3],
+}
+
+impl BowserCourse {
+    pub fn for_level(level: u32) -> Option<BowserCourse> {
+        match level {
+            LEVEL_BITDW => Some(BowserCourse { level, dest_level: LEVEL_BOWSER_1, pipe: [6816.0, 2860.0, -7.0] }),
+            LEVEL_BITFS => Some(BowserCourse { level, dest_level: LEVEL_BOWSER_2, pipe: [6735.0, 3681.0, 99.0] }),
+            LEVEL_BITS => Some(BowserCourse { level, dest_level: LEVEL_BOWSER_3, pipe: [351.0, 6652.0, -6030.0] }),
+            _ => None,
+        }
+    }
+    fn path(&self) -> &'static super::slides::SlidePath {
+        super::slides::bowser_path(self.level).unwrap()
+    }
+}
+
+impl Objective for BowserCourse {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "Mission::BowserCourse"
+    }
+    fn key(&self) -> String {
+        format!("BowserCourse L{}", self.level)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        42.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.level as u32 == self.level && s.alive()
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
+    }
+    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+        if s.level as u32 == self.dest_level {
+            return Eta::Done;
+        }
+        if s.level as u32 != self.level || !s.alive() {
+            return Eta::Lost;
+        }
+        let pr = self.path().progress(s.pos);
+        if pr.off > 2800.0 {
+            return Eta::Lost;
+        }
+        if pr.remaining < 1000.0 {
+            return Eta::Frames(frames_for(s.dist(self.pipe)));
+        }
+        Eta::Frames(((pr.remaining + 1.8 * pr.off) / 30.0) as f64 + 15.0)
+    }
+    fn success_value(&self) -> f64 {
+        12.0
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        let pr = self.path().progress(s.pos);
+        if pr.remaining < 1000.0 {
+            Some(self.pipe)
+        } else {
+            Some(self.path().ahead(s.pos, 750.0))
+        }
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level as u32 == self.level
+    }
+}
+
 // ---------------------------------------------------------------------------
 
 /// Whether to offer `RedCoins::CollectNext` / `Secrets::FindNext`. Off:
@@ -709,6 +893,96 @@ pub fn generate(_b: &St, _o: &Obj, _out: &mut Vec<Arc<dyn Objective>>) {}
 /// collected (so an area change to there is a goal, warps.rs).
 pub fn area_has_missing_star(s: &St, level: u32, area: u8) -> bool {
     table::SPOTS.iter().any(|p| p.level == level && p.area == area && !s.has_star(p.course, p.index))
+}
+
+/// `Mission::DddSubBoard`: once the DDD Area 2 purple `!` switch is pressed
+/// (spawning the temporary staircase of hidden blocks at `z = 2000`,
+/// `x = 6475 -> 4875`, `y = 0 -> 600`), follow `slides::ddd_sub()` up the
+/// blocks onto Bowser's Sub and collect Star 1 ("Board Bowser's Sub") at
+/// `[3900, 850, -600]`.
+pub struct DddSubBoard;
+
+impl DddSubBoard {
+    const STAR: [f32; 3] = [3900.0, 850.0, -600.0];
+
+    fn switch_active(s: &St) -> bool {
+        s.objects()
+            .iter()
+            .any(|o| o.bhv_name() == "bhvFloorSwitchHiddenObjects" && o.action != 0)
+    }
+
+    fn applies(s: &St) -> bool {
+        s.level as u32 == obrrt_core::layout::LEVEL_DDD
+            && s.area == 2
+            && !s.has_star(9, 0)
+            && s.controllable()
+            && (Self::switch_active(s) || s.pos[1] >= 180.0)
+    }
+}
+
+impl Objective for DddSubBoard {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 8, air: false }
+    }
+    fn precision(&self) -> obrrt_core::Precision {
+        obrrt_core::Precision::Precise
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn kind(&self) -> &'static str {
+        "Mission::DddSubBoard"
+    }
+    fn key(&self) -> String {
+        "Mission::DddSubBoard".into()
+    }
+    fn obj_weight(&self, b: &St) -> f64 {
+        if Self::applies(b) { 45.0 } else { 0.0 }
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        Self::applies(s)
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 24, generations: 6, horizon: 260 })
+    }
+    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+        if s.has_star(9, 0) || (s.level as u32 == obrrt_core::layout::LEVEL_DDD && s.area == 2 && s.dist(Self::STAR) < 140.0) {
+            return Eta::Done;
+        }
+        if s.level as u32 != obrrt_core::layout::LEVEL_DDD || s.area != 2 || !s.alive() {
+            return Eta::Lost;
+        }
+        // Fallen back into the water after starting on the blocks/sub -> Lost!
+        if s.pos[1] < -120.0 {
+            return Eta::Lost;
+        }
+        let pr = super::slides::ddd_sub().progress(s.pos);
+        Eta::Frames(frames_for(pr.remaining + 1.8 * pr.off) + ((850.0 - s.pos[1]).max(0.0) as f64) / 28.0)
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        if s.hdist(Self::STAR) < 900.0 && s.pos[1] >= 550.0 {
+            Some(Self::STAR)
+        } else {
+            Some(super::slides::ddd_sub().ahead(s.pos, 450.0))
+        }
+    }
+    fn steer_button(&self, s: &St) -> u16 {
+        let tgt = super::slides::ddd_sub().ahead(s.pos, 320.0);
+        if tgt[1] > s.pos[1] + 40.0 {
+            obrrt_core::buttons::A_BUTTON
+        } else {
+            0
+        }
+    }
+    fn success_value(&self) -> f64 {
+        15.0
+    }
+    fn kinship(&self) -> u32 {
+        10
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level as u32 == obrrt_core::layout::LEVEL_DDD && s.area == 2 && !s.has_star(9, 0)
+    }
 }
 
 pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
@@ -755,6 +1029,18 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     }
     if level == LEVEL_PSS && !b.has_star(19, 1) {
         out.push(Arc::new(PssUnder21));
+    }
+    if level == LEVEL_PSS && !b.has_star(19, 0) {
+        out.push(Arc::new(PssSlideFinish));
+    }
+    if level == LEVEL_CCM && b.area == 2 && !b.has_star(4, 0) {
+        out.push(Arc::new(CcmSlideFinish));
+    }
+    if let Some(bc) = BowserCourse::for_level(level) {
+        out.push(Arc::new(bc));
+    }
+    if DddSubBoard::applies(b) {
+        out.push(Arc::new(DddSubBoard));
     }
     // Loaded stars too far for Star::Collect and not in the table.
     for o in b.objects() {

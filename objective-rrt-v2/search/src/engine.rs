@@ -2017,15 +2017,21 @@ impl Engine {
         if imp <= 0.0 {
             return;
         }
-        let floor = n.st.stars - 1;
+        let target_prog = n.st.progress();
+        let mut prev_prog = None;
         let mut js: Vec<usize> = Vec::new();
         let mut cur = Some(id);
         while let Some(i) = cur {
             let n = &self.tree.nodes[i as usize];
-            if n.st.stars < floor {
-                break;
+            let prog = n.st.progress();
+            if prog < target_prog {
+                match prev_prog {
+                    None => prev_prog = Some(prog),
+                    Some(pp) if prog < pp => break,
+                    _ => {}
+                }
             }
-            if let Some(j) = n.made_by.as_ref().and_then(|m| self.pool.find(&m.key())) {
+            if let Some(j) = n.made_by.as_ref().and_then(|m| self.pool.find(&self.base_obj(m).key())) {
                 if !js.contains(&j) {
                     js.push(j);
                 }
@@ -2312,7 +2318,7 @@ impl Engine {
                         _ => None,
                     };
                     let mut seed = None;
-                    let (key, obj): (String, Arc<dyn Objective>) = match (leg, way) {
+                    let (key, obj, synthetic): (String, Arc<dyn Objective>, bool) = match (leg, way) {
                         (Some(l), _) => {
                             let m: Arc<dyn Objective> = Arc::new(obrrt_objectives::mario::PosDist::leg(&st, l.to, l.frames));
                             seed = l.node.and_then(|n| self.tree.nodes.get(n as usize)).filter(|n| !n.inputs.is_empty()).map(|n| n.inputs.clone());
@@ -2321,7 +2327,7 @@ impl Engine {
                                 r.stats.legs_seeded += seed.is_some() as u64;
                             }
                             self.road_legs.push(b);
-                            (m.key(), m)
+                            (m.key(), m, true)
                         }
                         (None, None) if far.is_some() => {
                             let (t, (per, jump)) = far.unwrap();
@@ -2329,16 +2335,21 @@ impl Engine {
                             if let Some(r) = self.road.as_mut() {
                                 r.stats.climbs += 1;
                             }
-                            (m.key(), m)
+                            (m.key(), m, true)
                         }
                         (None, Some(p)) if obrrt_core::dist(p, st.pos) > 150.0 => {
                             let m: Arc<dyn Objective> = Arc::new(obrrt_objectives::mario::PosDist::new(&st, p));
-                            (m.key(), m)
+                            (m.key(), m, true)
                         }
-                        _ => (key, obj),
+                        _ => (key, obj, false),
                     };
-                    self.pool.insert(obj.clone(), &st);
+                    let inserted = self.pool.insert(obj.clone(), &st);
                     if let Some(entry) = self.pool.find(&key) {
+                        // Synthetic goal-focus waypoints are one-shot approaches; keep weight 0
+                        // so they never pollute random pool sampling and are evicted on expiry.
+                        if synthetic && inserted {
+                            self.pool.entries[entry].base_weight = 0.0;
+                        }
                         self.tree.nodes[b as usize].stats.as_b += 1;
                         return Some(Plan { stages: vec![(entry, obj)], start: b, b, rewire: None, seed, polish: None, targets: None, window_b: None, window: Vec::new(), mv: None });
                     }
@@ -2777,6 +2788,7 @@ impl Engine {
             crate::ga::budget_class(&stages)
         };
         let share = att.frames / att.segments.len().max(1) as u64;
+        let total_played: u64 = att.segments.iter().map(|s| s.played as u64).sum();
         let last_seg = att.segments.len().saturating_sub(1);
         let met = att.segments.iter().filter(|s| s.success).count();
         let mut parent = plan.start;
@@ -2811,6 +2823,7 @@ impl Engine {
             // success; the automatic tail not counted): with `start_h`, what
             // tools/analysis/eta_calib.py calibrates ETAs by.
             let seg_frames = seg.played;
+            let seg_share = if total_played > 0 { att.frames.saturating_mul(seg_frames as u64) / total_played } else { share };
             self.eta.note(kind, seg.success, start_h, seg_frames);
             // What improvement on the start is judged by (`improves`).
             let start_k = self.keys_of(obj.as_ref(), &seg_start);
@@ -2877,10 +2890,12 @@ impl Engine {
                     }
                     // v2: the controller's plan from here seeds attempts from it.
                     self.tree.nodes[id as usize].tail = seg_tail;
-                    if self.cfg.chain_route {
+                    if self.cfg.chain_route || self.cfg.rrt_star || (self.cfg.sampler_rate && self.cfg.rate.route > 0.0) {
                         let n = &mut self.tree.nodes[id as usize];
                         n.made_by = Some(obj.clone());
-                        n.met = seg.success;
+                        if self.cfg.chain_route {
+                            n.met = seg.success;
+                        }
                     }
                     if self.cfg.new_eligible {
                         self.ne_note(id, parent);
@@ -2899,7 +2914,6 @@ impl Engine {
                     }
                     self.speed.fo.rejected_added += fo_reject as u64;
                     if self.cfg.rrt_star {
-                        self.tree.nodes[id as usize].made_by = Some(obj.clone());
                         // Everything already at this place got here later (the
                         // duplicate check only lets a sooner state in): it
                         // stops being a start, and what grew from it is
@@ -2979,7 +2993,7 @@ impl Engine {
             {
                 let k = self.diag.kind(kind);
                 k.attempts += 1;
-                k.frames += share;
+                k.frames += seg_share;
                 k.died += died as u64;
                 if success {
                     k.successes += 1;
@@ -3103,7 +3117,7 @@ impl Engine {
                 r.imp_first += first;
                 r.imp_sooner += sooner;
                 r.imp_closer += closer;
-                self.pool.rate_note(entry, imp, share as f64, self.total_frames, &p, false);
+                self.pool.rate_note(entry, imp, seg_share as f64, self.total_frames, &p, false);
             }
             if self.cfg.chain_route && i > 0 {
                 let rc = &mut self.diag.route_chain;
@@ -3337,7 +3351,7 @@ impl Engine {
             }
             let (modal, frame, progress) = (st.modal(), st.frame, st.progress());
             let (id, adv) = self.tree.add(parent, std::mem::take(&mut carry[ci]), st, delta, via);
-            if self.cfg.chain_route || self.cfg.rrt_star {
+            if self.cfg.chain_route || self.cfg.rrt_star || (self.cfg.sampler_rate && self.cfg.rate.route > 0.0) {
                 self.tree.nodes[id as usize].made_by = Some(obj.clone());
             }
             if ne {

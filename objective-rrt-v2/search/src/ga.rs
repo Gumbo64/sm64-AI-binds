@@ -853,12 +853,19 @@ fn play(
     };
     let mut sums: Vec<f64> = Vec::with_capacity(len);
     let (mut sum, mut disc) = (0.0, 1.0);
-    let mut reward = |r: f64, sums: &mut Vec<f64>| {
-        sum += disc * r;
+    let mut death_disc = 0.0;
+    let regret = ga_regret();
+    let mut rec: Vec<(f64, f64, usize)> = if regret > 0 { Vec::with_capacity(len) } else { Vec::new() };
+    let bnb = crate::speed::bounds();
+    let (mut bnb_k, mut bnb_b) = (usize::MAX, None);
+    let mut reward = |r: f64, sums: &mut Vec<f64>| -> f64 {
+        let d = disc;
+        sum += d * r;
         if sums.len() >= rh.flat {
             disc *= rh.gamma;
         }
         sums.push(sum);
+        d
     };
     for f in 0..len {
         if stage >= stages.len() {
@@ -897,7 +904,10 @@ fn play(
         e.stepped += 1;
         let st = read_state(game, start.frame + abs as u32 + 1, objects);
         if !st.alive() || st.lives < start.lives {
-            reward(-rh.death, &mut sums);
+            if regret > 0 {
+                rec.push((-rh.death, f64::NAN, stage));
+            }
+            death_disc = reward(-rh.death, &mut sums);
             e.end = End::Died;
             break;
         }
@@ -908,9 +918,25 @@ fn play(
             Eta::Done => false,
         } || (obj.modal() && !eta.done() && !obj.exists_in(&st));
         if lost {
-            reward(-rh.death, &mut sums);
+            if regret > 0 {
+                rec.push((-rh.death, f64::NAN, stage));
+            }
+            death_disc = reward(-rh.death, &mut sums);
             e.end = End::Lost;
             break;
+        }
+        // OBRRT_BNB: stop early if this stage can no longer beat its best known meet.
+        let mut bnb_stop = false;
+        if let Some(bi) = bnb.as_ref() {
+            if bnb_k != stage {
+                (bnb_k, bnb_b) = (stage, bi.get(stage, seg_start.as_ref().unwrap_or(&ctx.seg_start)));
+            }
+            if let Some(b) = bnb_b {
+                let sp = crate::speed::settings();
+                if !eta.done() && st.frame as f64 + bi.opt(stage) * eta.frames() >= b as f64 + sp.slack {
+                    bnb_stop = true;
+                }
+            }
         }
         e.pads.push(pad);
         // Dense adds, `all`: candidates as they are played (objects and
@@ -966,6 +992,11 @@ fn play(
         } else {
             prev = eta.frames();
         }
+        if regret > 0 {
+            let stage_eta = if eta.done() { 0.0 } else { eta.frames() };
+            let st_idx = if eta.done() { stage.saturating_sub(1) } else { stage };
+            rec.push((r, stage_eta, st_idx));
+        }
         reward(r, &mut sums);
         e.stage.push(stage.min(255) as u8);
         e.eta.push(if stage < stages.len() { prev } else { 0.0 });
@@ -979,6 +1010,9 @@ fn play(
         }
         e.states.push(kept);
         last = st;
+        if bnb_stop {
+            break;
+        }
         if e.end == End::Cut {
             break;
         }
@@ -1000,8 +1034,19 @@ fn play(
         }
     }
     let min_t = rh.k.min(sums.len()).max(1);
-    if let Some((i, &s)) = sums.iter().enumerate().skip(min_t - 1).max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(&a.0))) {
-        e.fitness = s;
+    if regret > 0 && !rec.is_empty() {
+        let (bf, at) = regret_best_play(&rec, rh.gamma, rh.flat, regret, rh.death, min_t);
+        e.fitness = bf;
+        e.at = at;
+    } else if let Some((i, &s)) = sums.iter().enumerate().skip(min_t - 1).max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(&a.0))) {
+        let mut fitness = s;
+        // If the play died or was Lost without meeting any stage and the peak
+        // occurred before the terminal frame, apply the terminal death penalty
+        // so dying plans cannot hide behind an earlier pre-death peak.
+        if matches!(e.end, End::Died | End::Lost) && e.dones.is_empty() && i + 1 < sums.len() {
+            fitness -= death_disc * rh.death;
+        }
+        e.fitness = fitness;
         e.at = i + 1;
     }
     e.fin = Fin { stage, mem, eta: if stage < stages.len() { prev } else { 0.0 }, seg_start };
@@ -1168,8 +1213,8 @@ fn child(parents: &[Gen], rng: &mut SmallRng, b: &Breed, generation: u16, repoli
             for p in &mut g[a.min(b)..b] {
                 let ang = (p.stick_y as f32).atan2(p.stick_x as f32) + turn as f32 * TAU / 360.0;
                 let mag = ((p.stick_x as f32).powi(2) + (p.stick_y as f32).powi(2)).sqrt().min(127.0);
-                p.stick_x = (mag * ang.cos()) as i8;
-                p.stick_y = (mag * ang.sin()) as i8;
+                p.stick_x = (mag * ang.cos()).round().clamp(-128.0, 127.0) as i8;
+                p.stick_y = (mag * ang.sin()).round().clamp(-128.0, 127.0) as i8;
             }
         }
         2 => {
@@ -2001,6 +2046,38 @@ fn regret_best(rec: &[(f64, f64, usize, f64)], gamma: f64, n: usize, death: f64)
         }
     }
     (best, at, ce)
+}
+
+/// Regret-adjusted fitness for [`play`] (respects `flat` undiscounted prefix and `min_t`).
+fn regret_best_play(rec: &[(f64, f64, usize)], gamma: f64, flat: usize, n: usize, death: f64, min_t: usize) -> (f64, usize) {
+    let mut disc = vec![1.0; rec.len()];
+    for k in 1..rec.len() {
+        disc[k] = if k > flat { disc[k - 1] * gamma } else { disc[k - 1] };
+    }
+    let mut best = f64::NEG_INFINITY;
+    let mut at = min_t;
+    let mut sum = 0.0;
+    for k in 0..rec.len() {
+        sum += disc[k] * rec[k].0;
+        if k + 1 < min_t {
+            continue;
+        }
+        let mut worst = 0.0f64;
+        if !rec[k].1.is_nan() {
+            for j in k + 1..(k + 1 + n).min(rec.len()) {
+                let rise = if rec[j].1.is_nan() { death } else if rec[j].2 == rec[k].2 { rec[j].1 - rec[k].1 } else { 0.0 };
+                if rise > 0.0 {
+                    worst = worst.max(disc[j] * rise);
+                }
+            }
+        }
+        let v = sum - worst;
+        if v > best {
+            best = v;
+            at = k + 1;
+        }
+    }
+    (if best.is_finite() { best } else { 0.0 }, at)
 }
 
 fn ga_gamma() -> f64 {

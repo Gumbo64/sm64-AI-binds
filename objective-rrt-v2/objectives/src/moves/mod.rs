@@ -706,6 +706,16 @@ fn select(st: &St, key: &MoveKey, ctx: &Ctx) -> MoveKind {
     match key.geom {
         G::SteepUp if ctx.dy > -50.0 => return MoveKind::UphillKick,
         G::Pit => {
+            // Static-mesh probes cannot see dynamic moving platforms/stairways
+            // (BitFS moving stairs, tilting pyramids, BitS elevators/seesaws).
+            // When standing on a floor object, never freeze with Stop/FallSafe
+            // just because the static floor far below is lava/void!
+            if st.floor_obj.is_some() {
+                if ctx.dy > 50.0 {
+                    return MoveKind::LedgeJump;
+                }
+                return MoveKind::Run;
+            }
             // A drop that would hurt (by the floor below the edge): stop
             // at the edge rather than take it.
             if let Some((edge, depth)) = ctx.ahead.as_ref().and_then(|ah| ah.drop_depth(ctx.base)) {
@@ -876,7 +886,21 @@ pub fn pad_for_with(kind: MoveKind, st: &St, target: [f32; 3], arrival: Arrival,
     };
     match kind {
         MoveKind::Run => pad(0),
-        MoveKind::Air => pad(short_a),
+        MoveKind::Air => {
+            // Fall-damage cancel reflex: when falling near terminal speed into
+            // solid non-water ground, press B to air-kick (resets peakHeight)
+            // or air-dive (DIVE_SLIDE never checks fall damage) instead of
+            // eating an 82-frame hard knockback.
+            let h = st.pos[1] - st.floor_y;
+            let fall_cancel = air
+                && air_actionable(a)
+                && st.vel[1] <= -52.0
+                && h > 10.0
+                && h <= 360.0
+                && st.floor_y > -10500.0
+                && st.floor_y > st.water_level as f32 + 40.0;
+            pad(if fall_cancel { B_BUTTON } else { short_a })
+        }
         MoveKind::Stop => GamePad::new(0, 0, 0),
         MoveKind::UphillKick => match uphill_style() {
             UphillStyle::Kick => {

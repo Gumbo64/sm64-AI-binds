@@ -49,7 +49,7 @@ impl Objective for Boss {
     /// boss_yaw: the boss (-1 when it isn't loaded). dy: Mario's height above
     /// it. yaw, spin: Mario's facing and spin rate, only while he holds it.
     fn fields(&self) -> &[&'static str] {
-        &["pos", "held", "dist", "boss_pos", "health", "boss_action", "boss_yaw", "dy", "yaw", "spin"]
+        &["pos", "held", "dist", "boss_pos", "health", "boss_action", "boss_yaw", "dy", "yaw", "spin", "key_y"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -70,13 +70,23 @@ impl Objective for Boss {
         let boss = held.or_else(|| bosses.by_ref().min_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos))));
         cx.put(1, held.is_some() as i32);
         match boss {
+            Some(b) if b.health <= 0 => {
+                // Boss is defeated (exploding / spawning key or star): avoid keying oscillating
+                // corpse height/dist/yaw; instead track monotonic horizontal distance to the key.
+                cx.put(4, 0);
+                cx.put(5, b.action);
+            }
             Some(b) => {
-                cx.put(2, bucket(dist(b.pos, st.pos), self.step));
-                cx.put(3, pack_pos(b.pos, self.grid_log2));
+                if held.is_none() {
+                    cx.put(2, bucket(dist(b.pos, st.pos), self.step));
+                    cx.put(3, pack_pos(b.pos, self.grid_log2));
+                    cx.put(6, yaw_sector(b.yaw as i16, self.sectors));
+                    if self.dy_step > 0.0 {
+                        cx.put(7, bucket(st.pos[1] - b.pos[1], self.dy_step));
+                    }
+                }
                 cx.put(4, b.health);
                 cx.put(5, b.action);
-                cx.put(6, yaw_sector(b.yaw as i16, self.sectors));
-                cx.put(7, bucket(st.pos[1] - b.pos[1], self.dy_step));
             }
             None => (2..8).for_each(|f| cx.put(f, -1)),
         }
@@ -86,6 +96,17 @@ impl Objective for Boss {
         } else {
             cx.put(8, -1);
             cx.put(9, 0);
+        }
+        let key_bhv = bhv_addr("bhvBowserKey");
+        let grand_bhv = bhv_addr("bhvGrandStar");
+        if let Some(ko) = objs.iter().find(|o| Some(o.bhv) == key_bhv || Some(o.bhv) == grand_bhv) {
+            let hdist = ((st.pos[0] - ko.pos[0]).powi(2) + (st.pos[2] - ko.pos[2]).powi(2)).sqrt();
+            // Track monotonic vertical descent of the spawned Key / Grand Star (100u buckets)
+            // alongside horizontal distance so standing underneath the key advances buckets
+            // cleanly instead of forcing Mario to walk away during the ~50f drop cutscene.
+            let dy_b = bucket((ko.pos[1] - st.pos[1]).clamp(0.0, 2000.0), 100.0).min(20);
+            let hd_b = bucket(hdist, 200.0).min(31);
+            cx.put(10, 1 + ko.action * 1024 + dy_b * 32 + hd_b);
         }
         cx.all_children();
     }

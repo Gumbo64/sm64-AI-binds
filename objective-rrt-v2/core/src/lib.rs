@@ -106,7 +106,7 @@ impl Obj {
 
 /// A snapshot of the game after a frame: Mario, progress, and (when asked
 /// for) the loaded objects.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct St {
     /// Frames since power-on.
     pub frame: u32,

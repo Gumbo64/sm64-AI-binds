@@ -489,14 +489,14 @@ impl Rule {
         let r = yaw as f32 * std::f32::consts::TAU / 65536.0;
         let pre = [start[0] - run_up * r.sin(), start[1], start[2] - run_up * r.cos()];
         if !traj.iter().any(|t| t.hdist(pre) < 40.0) {
-            // Walk in slowly at the end so he doesn't overshoot (and stops
-            // there: a still start turns at once).
+            // Approach at full speed until close, then ease in cleanly so we
+            // don't waste frames tip-toeing from 700u away.
             let d = s.hdist(pre);
-            let tilt = if d > 700.0 { 127.0 } else { (127.0 * d / 700.0).max(30.0) };
+            let tilt = if d > 220.0 { 127.0 } else { (127.0 * d / 220.0).max(55.0) };
             let (x, y) = stick_tilt(s, yaw_to(s.pos, pre), tilt);
             return GamePad::new(0, x, y);
         }
-        let lined_up = ((s.yaw as i32 - yaw) as i16).unsigned_abs() < 0x180;
+        let lined_up = ((s.yaw as i32 - yaw) as i16).unsigned_abs() < 0x400;
         if !lined_up && s.action & ACT_FLAG_MOVING != 0 {
             // Stop before turning: from ACT_IDLE the stick sets the facing
             // at once (act_idle -> ACT_WALKING), while walking turns slowly.
@@ -1122,6 +1122,21 @@ pub fn staged_overlay(spot: &'static Spot) -> PadOverlay {
     PadOverlay::keyed(move |traj, played, genome| match traj.iter().position(|s| at_pose(spot, s)) {
         None => (setup_pad(pre, yaw, traj, genome), false),
         Some(k) => rule.pad_keyed(&traj[k..], &played[k.min(played.len())..], genome),
+    })
+}
+
+/// Custom-spot staged BLJ overlay (used by `star16` skip Directives: 30-star door, 50-star door, Endless Stairs).
+pub fn staged_overlay_custom(start: [f32; 3], yaw: i32, run_up: f32, riser: Option<[f32; 3]>, stop: f32, free_exit: bool) -> PadOverlay {
+    let r = yaw as f32 * std::f32::consts::TAU / 65536.0;
+    let pre = [start[0] - run_up * r.sin(), start[1], start[2] - run_up * r.cos()];
+    let rule = overlay_exit(start, yaw, run_up, riser, stop, free_exit);
+    PadOverlay::keyed(move |traj, played, genome| {
+        match traj.iter().position(|s| {
+            s.controllable() && s.action == ACT_IDLE && s.hdist(pre) < POSE_DIST && yaw_err(s.yaw as i32, yaw) < POSE_YAW
+        }) {
+            None => (setup_pad(pre, yaw, traj, genome), false),
+            Some(k) => rule.pad_keyed(&traj[k..], &played[k.min(played.len())..], genome),
+        }
     })
 }
 

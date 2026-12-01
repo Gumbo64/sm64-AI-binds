@@ -62,6 +62,8 @@ import time
 from collections import OrderedDict
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlparse
+import urllib.request
+import urllib.error
 
 ROOT = os.path.abspath(
     (sys.argv[2] if __name__ == "__main__" and len(sys.argv) > 2 else None)
@@ -70,6 +72,7 @@ ROOT = os.path.abspath(
 )
 RUNS = os.path.join(ROOT, "runs")
 AR = os.path.abspath(os.environ.get("AR_SESSIONS") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../agent/sessions"))
+EVO = os.path.abspath(os.environ.get("EVO_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../../backbone/taswm/runs/evo_viz"))
 
 
 def runs():
@@ -459,6 +462,16 @@ class Handler(SimpleHTTPRequestHandler):
             self.send(200, json.dumps(ar_sessions()).encode())
         elif path.startswith("/ar/"):
             self.do_ar(path, parse_qs(url.query))
+        elif path == "/api/evo":
+            idx = os.path.join(EVO, "index.json")
+            if not os.path.isfile(idx):
+                return self.send(200, json.dumps({"ready": False, "models": [], "tasks": []}).encode())
+            with open(idx, "rb") as fh:
+                self.send(200, fh.read(), gz=True)
+        elif path.startswith("/api/evo/"):
+            self.proxy_evo_live("GET")
+        elif path.startswith("/evo/"):
+            self.do_evo(path)
         elif path.startswith("/runs/") and self.compressible(path) and "gzip" in self.headers.get("Accept-Encoding", ""):
             f = self.translate_path(path)
             if not os.path.isfile(f):
@@ -494,6 +507,40 @@ class Handler(SimpleHTTPRequestHandler):
         with open(f, "rb") as fh:
             body = fh.read()
         self.send(200, body, "application/json" if f.endswith(".json") else "application/octet-stream" if not f.endswith((".jsonl", ".txt")) else "text/plain", gz=f.endswith((".json", ".jsonl")))
+
+    def do_evo(self, path):
+        rel = unquote(path[len("/evo/"):])
+        base = os.path.realpath(EVO)
+        f = os.path.realpath(os.path.join(base, rel))
+        if not rel or not f.startswith(base + os.sep) or not os.path.isfile(f):
+            return self.send_error(404)
+        with open(f, "rb") as fh:
+            body = fh.read()
+        ctype = "application/json" if f.endswith(".json") else "application/octet-stream"
+        self.send(200, body, ctype, gz=f.endswith(".json"))
+
+    def do_POST(self):
+        if urlparse(self.path).path.startswith("/api/evo/"):
+            return self.proxy_evo_live("POST")
+        self.send_error(404)
+
+    def proxy_evo_live(self, method):
+        target = f"http://127.0.0.1:8092{self.path}"
+        data = None
+        hdrs = {}
+        if method == "POST":
+            ln = int(self.headers.get("Content-Length", "0"))
+            data = self.rfile.read(ln) if ln > 0 else b""
+            hdrs["Content-Type"] = self.headers.get("Content-Type", "application/json")
+        req = urllib.request.Request(target, data=data, headers=hdrs, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                body = resp.read()
+                self.send(resp.status, body, resp.headers.get("Content-Type", "application/json"), gz=len(body) > 4096)
+        except urllib.error.HTTPError as e:
+            self.send(e.code, e.read(), "application/json")
+        except Exception as e:
+            self.send(503, json.dumps({"ok": False, "error": f"Live GPU sampler unavailable: {e}"}).encode())
 
     def do_HEAD(self):
         if urlparse(self.path).path.startswith("/runs/"):
