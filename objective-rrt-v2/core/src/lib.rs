@@ -12,12 +12,14 @@ pub mod layout;
 pub mod mover;
 mod read;
 pub mod records;
+pub mod version;
 
 use std::sync::Arc;
 
 pub use read::{bhv_addr, bhv_name, check_layout, read_state};
 /// "Earliest arrival near a point": the records hook ([`records`]).
 pub use records::earliest_near;
+pub use version::Version;
 pub use sm64_binds::{GamePad, buttons};
 
 static EARLY_DIALOG_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -812,6 +814,13 @@ pub trait Objective: Send + Sync {
     /// object exists); the pool drops objectives that are dead everywhere.
     fn exists_in(&self, _s: &St) -> bool {
         true
+    }
+    /// The game versions this objective applies to; empty (the default) =
+    /// every version. Tag only objectives that rely on version-specific game
+    /// behaviour; generators drop the ones tagged for other versions
+    /// ([`version::applies`]).
+    fn versions(&self) -> &[Version] {
+        &[]
     }
 }
 

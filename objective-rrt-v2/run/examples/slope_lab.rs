@@ -51,7 +51,7 @@
 use anyhow::{Result, bail};
 use obrrt_core::layout::*;
 use obrrt_core::{GamePad, St, read_state};
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 const ACT_READING_NPC_DIALOG: u32 = 0x2000_1306;
 const ACT_WAITING_FOR_DIALOG: u32 = 0x0000_130A;
@@ -191,7 +191,7 @@ fn main() -> Result<()> {
     let script = args[4].clone();
     let graft: Option<usize> = args.iter().position(|a| a == "--graft").map(|i| args[i + 1].parse().unwrap());
     let quiet = args.iter().any(|a| a == "--quiet");
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let mut game = gg.create_game()?;
     for p in &pads[..n] {
         game.step_game(*p)?;
@@ -203,7 +203,7 @@ fn main() -> Result<()> {
         for p in &pads[..m] {
             g2.step_game(*p)?;
         }
-        let ms = ADDR_gMarioStates as usize;
+        let ms = obrrt_core::layout::addrs().gMarioStates as usize;
         let (fields, peak) = game.with_memory(|mem| (mem[ms + 0x0C..ms + 0x60].to_vec(), mem[ms + 0xBC..ms + 0xC0].to_vec()));
         {
             let (store, _, memory) = g2.wasm_parts();
@@ -257,7 +257,7 @@ fn main() -> Result<()> {
                 // game's on the same input: a camera-yaw guess, then up to 3
                 // corrections from the intended-yaw error (reloading the
                 // frame each time).
-                let ms = ADDR_gMarioStates as usize;
+                let ms = obrrt_core::layout::addrs().gMarioStates as usize;
                 let iyaw = |g: &SM64Game| g.with_memory(|m| i16::from_le_bytes([m[ms + 0x24], m[ms + 0x25]]) as i32);
                 for _ in 0..num(parts[1]) {
                     let p = pads[tas_i];
@@ -368,7 +368,7 @@ fn main() -> Result<()> {
                 eprintln!("wrote {path} at frame {}", r.frame);
             }
             "setfv" | "setx" | "setz" | "setyaw" => {
-                let ms = ADDR_gMarioStates as usize;
+                let ms = obrrt_core::layout::addrs().gMarioStates as usize;
                 let (off, bytes) = match parts[0] {
                     "setfv" => (0x54, parts[1].parse::<f32>()?.to_le_bytes().to_vec()),
                     "setx" => (0x3C, parts[1].parse::<f32>()?.to_le_bytes().to_vec()),

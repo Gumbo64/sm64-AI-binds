@@ -80,7 +80,7 @@ fn rd_u32(m: &[u8], a: usize) -> u32 {
 /// area's (Mario on a static floor that is in it), as geo::observe_floors.
 fn snapshot(g: &SM64Game) -> Option<(Vec<Tri>, Vec<Tri>)> {
     g.with_memory(|m| {
-        let mario = obrrt_core::layout::ADDR_gMarioStates as usize;
+        let mario = obrrt_core::layout::addrs().gMarioStates as usize;
         let floor = rd_u32(m, mario + 0x68);
         if floor == 0 || rd_u32(m, floor as usize + 0x2C) != 0 {
             return None;
@@ -494,7 +494,7 @@ fn main() -> Result<()> {
     if args.len() < 4 {
         bail!("usage: riser_lab <rom> <movie.m64|tree:dir:node> <list|sweep> [opts]");
     }
-    let gen_ = SM64GameGenerator::from_file(&args[1])?;
+    let gen_ = obrrt_core::version::generator(&args[1])?;
     let mode = args[3].as_str();
     let hmax = argf(&args, "hmax", riser::H_MAX);
     let zones: Vec<(u16, u8)> = arg(&args, "zones")

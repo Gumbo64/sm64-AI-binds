@@ -6,11 +6,10 @@ use obrrt_policy::dsl;
 #[path = "../author_env.rs"]
 mod author_env;
 use obrrt_policy::inv::{Eval, Inventory, instance_of};
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let pb = load(&args[2], ".", &gg, false)?;
     let env = author_env::env();
     let ev = Eval::new(&pb, &env);

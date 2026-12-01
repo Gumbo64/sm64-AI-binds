@@ -78,7 +78,7 @@ fn run_ga_test(
 fn main() -> Result<()> {
     // Enable all tech directives (including star16).
     unsafe { std::env::set_var("OBRRT_TECH", "all"); }
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
 
     // Extract real pre-skip states from 16-star TAS (for testing autonomous GA skip reliability).
     let tas16 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-6943M-16star.m64";

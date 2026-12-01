@@ -16,9 +16,8 @@
 //! Movies: raw (4 bytes a frame from power-on) or Mupen .m64. Read only.
 
 use anyhow::{Result, bail};
-use obrrt_core::layout::{ADDR_gGlobalTimer, ADDR_gRandomSeed16};
 use obrrt_core::{GamePad, St, read_state};
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 use std::hash::{Hash, Hasher};
 use std::io::Write;
 
@@ -36,7 +35,7 @@ fn movie(path: &str) -> Result<Vec<GamePad>> {
 
 fn timers(game: &SM64Game) -> (u16, u32) {
     game.with_memory(|m| {
-        let (r, g) = (ADDR_gRandomSeed16 as usize, ADDR_gGlobalTimer as usize);
+        let (r, g) = (obrrt_core::layout::addrs().gRandomSeed16 as usize, obrrt_core::layout::addrs().gGlobalTimer as usize);
         (u16::from_le_bytes([m[r], m[r + 1]]), u32::from_le_bytes(m[g..g + 4].try_into().unwrap()))
     })
 }
@@ -52,7 +51,7 @@ fn objects(s: &St) -> (usize, u64) {
 }
 
 fn census(rom: &str, out: &str, movies: &[String]) -> Result<()> {
-    let game_gen = SM64GameGenerator::from_file(rom)?;
+    let game_gen = obrrt_core::version::generator(rom)?;
     let mut f = std::io::BufWriter::new(std::fs::File::create(out)?);
     writeln!(f, "movie,frame,changed,from,zone,x,y,z,vx,vy,vz,fvel,yaw,action,cam_yaw,rng,gtimer,stars,star_set,coins,health,save_flags,nobj,objhash,course,star,keys,act")?;
     for path in movies {
@@ -96,7 +95,7 @@ fn census(rom: &str, out: &str, movies: &[String]) -> Result<()> {
 }
 
 fn transplant(rom: &str, a: &str, fa: usize, b: &str, fb: usize, cam: bool, limit: usize) -> Result<()> {
-    let game_gen = SM64GameGenerator::from_file(rom)?;
+    let game_gen = obrrt_core::version::generator(rom)?;
     let (pa, pb) = (movie(a)?, movie(b)?);
     if fa > pa.len() || fb >= pb.len() {
         bail!("fa {fa} of {} or fb {fb} of {} out of range", pa.len(), pb.len());

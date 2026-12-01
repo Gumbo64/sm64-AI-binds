@@ -19,7 +19,7 @@ use obrrt_gp::rollout::par;
 use obrrt_policy::mpc::*;
 use rand::SeedableRng;
 use rand::rngs::SmallRng;
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Kind {
@@ -219,7 +219,7 @@ fn main() -> Result<()> {
     }
     obrrt_objectives::moves::install_controller();
     let a: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&a[1])?;
+    let gg = obrrt_core::version::generator(&a[1])?;
     let cmd = a[2].as_str();
     let pname = a.get(3).map_or("speed", |s| s.as_str());
     let pb = load(pname, ".", &gg, false)?;

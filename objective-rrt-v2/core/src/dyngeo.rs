@@ -99,8 +99,9 @@ fn rd_i32(m: &[u8], a: usize) -> Option<i32> {
 /// of `mario` (x, z), deduplicated, in list then partition order.
 pub fn read(m: &[u8], mario: [f32; 3]) -> DynGeo {
     use crate::layout::*;
-    let base = ADDR_gDynamicSurfacePartition as usize;
-    let pool = ADDR_gObjectPool as usize;
+    let a = addrs();
+    let base = a.gDynamicSurfacePartition as usize;
+    let pool = a.gObjectPool as usize;
     let cap = OBJECT_POOL_CAPACITY as usize;
     let mut seen = std::collections::HashSet::new();
     let mut out = DynGeo::default();

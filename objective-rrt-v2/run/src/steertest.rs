@@ -20,7 +20,6 @@ use anyhow::{Result, bail};
 use obrrt_core::{Eta, GamePad, Mem, Objective, St, check_layout, dist, read_state};
 use obrrt_search::route::read_tree_bin;
 use obrrt_search::steer::steer;
-use sm64_binds::SM64GameGenerator;
 
 /// An objective that only names a point to steer to.
 struct Point([f32; 3]);
@@ -59,15 +58,15 @@ fn print(f: usize, s: &St, pad: GamePad, target: Option<[f32; 3]>) {
 const MARIO_WING_CAP: u32 = 0x8;
 
 fn wing_cap(game: &mut sm64_binds::SM64Game) -> Result<()> {
-    use obrrt_core::layout::{ADDR_gMarioStates, MARIO_capTimer, MARIO_flags};
-    let flags_at = ADDR_gMarioStates as u64 + MARIO_flags as u64;
+    use obrrt_core::layout::{MARIO_capTimer, MARIO_flags};
+    let flags_at = obrrt_core::layout::addrs().gMarioStates as u64 + MARIO_flags as u64;
     let mut buf = [0u8; 4];
     game.read_memory(flags_at as u32, &mut buf)?;
     let flags = u32::from_le_bytes(buf) | MARIO_WING_CAP;
     let (store, _, memory) = game.wasm_parts();
     let view = memory.view(store);
     view.write(flags_at, &flags.to_le_bytes())?;
-    view.write(ADDR_gMarioStates as u64 + MARIO_capTimer as u64, &1800u16.to_le_bytes())?;
+    view.write(obrrt_core::layout::addrs().gMarioStates as u64 + MARIO_capTimer as u64, &1800u16.to_le_bytes())?;
     Ok(())
 }
 
@@ -78,7 +77,7 @@ fn main() -> Result<()> {
     if args.len() < 5 {
         bail!("usage: steertest <rom> <run_dir> <node id> <phase>...");
     }
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let game_gen = obrrt_core::version::generator(&args[1])?;
     let node: usize = args[3].parse()?;
     // tree.bin: record 0 is the boot, node n is record n + 1.
     let records = read_tree_bin(&format!("{}/tree.bin", args[2]))?;

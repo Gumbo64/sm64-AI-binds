@@ -68,7 +68,7 @@ impl Daemon {
             anyhow::bail!("a daemon already serves {} (pid {pid})", s.dir.display());
         }
         std::fs::write(s.dir.join("serve.pid"), format!("{}\n", std::process::id()))?;
-        let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+        let gg = obrrt_core::version::generator(&s.cfg.rom)?;
         let mut ck = ckpt::Store::open(&s.dir)?;
         let head = s.head()?;
         let mut game = gg.create_game()?;

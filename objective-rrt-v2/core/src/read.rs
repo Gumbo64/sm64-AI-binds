@@ -10,7 +10,7 @@ use sm64_binds::SM64Game;
 use crate::layout::*;
 use crate::{Obj, St};
 
-struct Mem<'a>(&'a [u8]);
+struct Mem<'a>(&'a [u8], &'static Addrs);
 
 impl Mem<'_> {
     fn bytes<const N: usize>(&self, addr: usize) -> [u8; N] {
@@ -43,42 +43,46 @@ impl Mem<'_> {
     /// the object pool.
     fn pool_obj(&self, addr: usize) -> Option<usize> {
         let o = self.u32(addr) as usize;
-        (o >= POOL && o < POOL + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize && (o - POOL) % OBJECT_SIZE == 0).then_some(o)
+        let pool = self.1.gObjectPool as usize;
+        (o >= pool && o < pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize && (o - pool) % OBJECT_SIZE == 0).then_some(o)
     }
 }
 
-/// The behaviour script at `addr`, by name.
+/// The behaviour script at `addr`, by name (the running game's version).
 pub fn bhv_name(addr: u32) -> Option<&'static str> {
-    BEHAVIOURS.binary_search_by_key(&addr, |&(a, _)| a).ok().map(|i| BEHAVIOURS[i].1)
+    let b = addrs().behaviours;
+    b.binary_search_by_key(&addr, |&(a, _)| a).ok().map(|i| b[i].1)
 }
 
-/// The address of the behaviour script called `name`.
+/// The address of the behaviour script called `name` (the running game's
+/// version).
 pub fn bhv_addr(name: &str) -> Option<u32> {
-    static BY_NAME: OnceLock<HashMap<&'static str, u32>> = OnceLock::new();
-    BY_NAME
-        .get_or_init(|| BEHAVIOURS.iter().map(|&(a, n)| (n, a)).collect())
+    static BY_NAME: [OnceLock<HashMap<&'static str, u32>>; 2] = [OnceLock::new(), OnceLock::new()];
+    let v = crate::version::current();
+    BY_NAME[v as usize]
+        .get_or_init(|| crate::layout::of(v).behaviours.iter().map(|&(a, n)| (n, a)).collect())
         .get(name)
         .copied()
 }
 
-const MARIO: usize = ADDR_gMarioStates as usize;
-const POOL: usize = ADDR_gObjectPool as usize;
-
 /// Fails unless the layout matches the game: Mario's object must be in the
 /// object pool and run `bhvMario`. Call once per game build before searching.
 pub fn check_layout(game: &SM64Game) -> Result<()> {
+    crate::version::try_set(crate::Version::from(game.get_version()))?;
+    let a = addrs();
+    let (mario, pool) = (a.gMarioStates as usize, a.gObjectPool as usize);
     game.with_memory(|m| {
-        let m = Mem(m);
-        let obj = m.u32(MARIO + MARIO_marioObj) as usize;
-        let pool_end = POOL + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize;
-        if obj < POOL || obj >= pool_end || (obj - POOL) % OBJECT_SIZE != 0 {
+        let m = Mem(m, a);
+        let obj = m.u32(mario + MARIO_marioObj) as usize;
+        let pool_end = pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize;
+        if obj < pool || obj >= pool_end || (obj - pool) % OBJECT_SIZE != 0 {
             bail!("gMarioState->marioObj ({obj:#x}) is not in gObjectPool: core/src/layout.rs doesn't match this game build (rerun tools/gen_layout.py)");
         }
         let bhv = m.u32(obj + OBJ_behavior);
         if bhv_addr("bhvMario") != Some(bhv) {
             bail!("Mario's object runs {bhv:#x}, not bhvMario: core/src/layout.rs doesn't match this game build");
         }
-        let pos = m.vec3(MARIO + MARIO_pos);
+        let pos = m.vec3(mario + MARIO_pos);
         let opos = m.vec3(obj + OBJ_oPosX);
         // Far apart, not equal: Mario's object can lag his state by a frame (t1 step 578, BBH: 45 units apart
         // at boot, and the campaign stopped). Wrong offsets give unrelated values; the pool and behaviour
@@ -93,70 +97,73 @@ pub fn check_layout(game: &SM64Game) -> Result<()> {
 /// Mario and progress after `frame` frames; with `objects`, also every active
 /// object in the pool.
 pub fn read_state(game: &SM64Game, frame: u32, objects: bool) -> St {
+    let a = addrs();
+    let mario = a.gMarioStates as usize;
+    let pool = a.gObjectPool as usize;
     game.with_memory(|m| {
-        let m = Mem(m);
-        let save_file = (m.i16(ADDR_gCurrSaveFileNum as usize).max(1) - 1) as usize;
-        let flags = m.u32(ADDR_gSaveBuffer as usize + save_file * SAVE_FILE_STRIDE + SAVE_FILE_FLAGS);
+        let m = Mem(m, a);
+        let save_file = (m.i16(a.gCurrSaveFileNum as usize).max(1) - 1) as usize;
+        let flags = m.u32(a.gSaveBuffer as usize + save_file * SAVE_FILE_STRIDE + SAVE_FILE_FLAGS);
         let keys = (flags & (SAVE_FLAG_HAVE_KEY_1 | SAVE_FLAG_UNLOCKED_BASEMENT_DOOR) != 0) as u8
             + (flags & (SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) != 0) as u8;
-        let floor = m.surface(MARIO + MARIO_floor);
+        let floor = m.surface(mario + MARIO_floor);
         let floor_obj = floor.and_then(|f| m.pool_obj(f + SURFACE_object));
         let st = St {
             frame,
-            pos: m.vec3(MARIO + MARIO_pos),
-            vel: m.vec3(MARIO + MARIO_vel),
-            forward_vel: m.f32(MARIO + MARIO_forwardVel),
-            yaw: m.i16(MARIO + MARIO_faceAngle + 2),
-            pitch: m.i16(MARIO + MARIO_faceAngle),
-            angle_vel: [0, 2, 4].map(|k| m.i16(MARIO + MARIO_angleVel + k)),
-            water_level: m.i16(MARIO + MARIO_waterLevel),
-            cam_yaw: m.i16(ADDR_gLakituState as usize + LAKITU_yaw),
-            action: m.u32(MARIO + MARIO_action),
-            mario_flags: m.u32(MARIO + MARIO_flags),
-            holding: m.u32(MARIO + MARIO_heldObj) != 0,
+            pos: m.vec3(mario + MARIO_pos),
+            vel: m.vec3(mario + MARIO_vel),
+            forward_vel: m.f32(mario + MARIO_forwardVel),
+            yaw: m.i16(mario + MARIO_faceAngle + 2),
+            pitch: m.i16(mario + MARIO_faceAngle),
+            angle_vel: [0, 2, 4].map(|k| m.i16(mario + MARIO_angleVel + k)),
+            water_level: m.i16(mario + MARIO_waterLevel),
+            cam_yaw: m.i16(a.gLakituState as usize + LAKITU_yaw),
+            action: m.u32(mario + MARIO_action),
+            mario_flags: m.u32(mario + MARIO_flags),
+            holding: m.u32(mario + MARIO_heldObj) != 0,
             held_slot: {
-                let h = m.u32(MARIO + MARIO_heldObj) as usize;
-                (h >= POOL && h < POOL + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize).then(|| ((h - POOL) / OBJECT_SIZE) as u16)
+                let h = m.u32(mario + MARIO_heldObj) as usize;
+                (h >= pool && h < pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize).then(|| ((h - pool) / OBJECT_SIZE) as u16)
             },
-            red_coins: m.i8(ADDR_gRedCoinsCollected as usize) as i16,
-            level: m.i16(ADDR_gCurrLevelNum as usize) as u16,
-            area: m.i16(ADDR_gCurrAreaIndex as usize) as u8,
-            act: m.i16(ADDR_gCurrActNum as usize) as u8,
-            course: m.i16(ADDR_gCurrCourseNum as usize),
-            stars: m.i16(MARIO + MARIO_numStars),
+            red_coins: m.i8(a.gRedCoinsCollected as usize) as i16,
+            level: m.i16(a.gCurrLevelNum as usize) as u16,
+            area: m.i16(a.gCurrAreaIndex as usize) as u8,
+            act: m.i16(a.gCurrActNum as usize) as u8,
+            course: m.i16(a.gCurrCourseNum as usize),
+            stars: m.i16(mario + MARIO_numStars),
             keys,
-            coins: m.i16(MARIO + MARIO_numCoins),
-            lives: m.i8(MARIO + MARIO_numLives),
-            health: m.i16(MARIO + MARIO_health),
-            play_mode: m.i16(ADDR_sCurrPlayMode as usize),
-            transition: m.i16(ADDR_sTransitionTimer as usize),
-            dialog: m.i16(ADDR_gDialogID as usize),
-            dialog_choice: m.i8(ADDR_gLastDialogResponse as usize) == 1,
-            menu_line: m.i8(ADDR_gDialogLineNum as usize),
-            menu_mode: m.i16(ADDR_gMenuMode as usize),
-            act_select: m.i8(ADDR_sLoadedActNum as usize) == 0 && m.i32(ADDR_sActSelectorMenuTimer as usize) > 0,
-            act_init: m.i8(ADDR_sInitSelectedActNum as usize) as u8,
-            act_cursor: m.i8(ADDR_sSelectableStarIndex as usize),
-            dialog_state: m.i8(ADDR_gDialogBoxState as usize),
-            dialog_last_page: m.i16(ADDR_gLastDialogPageStrPos as usize) == -1,
-            menu_timer: if m.i16(ADDR_gMenuMode as usize) == MENU_MODE_RENDER_COURSE_COMPLETE_SCREEN as i16 {
-                m.i32(ADDR_gCourseDoneMenuTimer as usize)
-            } else if m.i8(ADDR_sLoadedActNum as usize) == 0 && m.i32(ADDR_sActSelectorMenuTimer as usize) > 0 {
-                m.i32(ADDR_sActSelectorMenuTimer as usize)
+            coins: m.i16(mario + MARIO_numCoins),
+            lives: m.i8(mario + MARIO_numLives),
+            health: m.i16(mario + MARIO_health),
+            play_mode: m.i16(a.sCurrPlayMode as usize),
+            transition: m.i16(a.sTransitionTimer as usize),
+            dialog: m.i16(a.gDialogID as usize),
+            dialog_choice: m.i8(a.gLastDialogResponse as usize) == 1,
+            menu_line: m.i8(a.gDialogLineNum as usize),
+            menu_mode: m.i16(a.gMenuMode as usize),
+            act_select: m.i8(a.sLoadedActNum as usize) == 0 && m.i32(a.sActSelectorMenuTimer as usize) > 0,
+            act_init: m.i8(a.sInitSelectedActNum as usize) as u8,
+            act_cursor: m.i8(a.sSelectableStarIndex as usize),
+            dialog_state: m.i8(a.gDialogBoxState as usize),
+            dialog_last_page: m.i16(a.gLastDialogPageStrPos as usize) == -1,
+            menu_timer: if m.i16(a.gMenuMode as usize) == MENU_MODE_RENDER_COURSE_COMPLETE_SCREEN as i16 {
+                m.i32(a.gCourseDoneMenuTimer as usize)
+            } else if m.i8(a.sLoadedActNum as usize) == 0 && m.i32(a.sActSelectorMenuTimer as usize) > 0 {
+                m.i32(a.sActSelectorMenuTimer as usize)
             } else {
                 0
             },
-            floor_y: m.f32(MARIO + MARIO_floorHeight),
-            ceil_y: m.f32(MARIO + MARIO_ceilHeight),
+            floor_y: m.f32(mario + MARIO_floorHeight),
+            ceil_y: m.f32(mario + MARIO_ceilHeight),
             floor_type: floor.map_or(-1, |f| m.i16(f + SURFACE_type)),
             floor_normal: floor.map_or([0.0; 3], |f| m.vec3(f + SURFACE_normal)),
-            floor_obj: floor_obj.map(|o| ((o - POOL) / OBJECT_SIZE) as u16),
+            floor_obj: floor_obj.map(|o| ((o - pool) / OBJECT_SIZE) as u16),
             floor_obj_vy: floor_obj.map(|o| m.f32(o + OBJ_oVelY)),
             floor_obj_y: floor_obj.map(|o| m.f32(o + OBJ_oPosY)),
-            action_timer: m.i16(MARIO + MARIO_actionTimer) as u16,
-            cap_timer: m.i16(MARIO + MARIO_capTimer) as u16,
-            wall_normal: m.surface(MARIO + MARIO_wall).map(|w| m.vec3(w + SURFACE_normal)),
-            course_stars: m.bytes(ADDR_gSaveBuffer as usize + save_file * SAVE_FILE_STRIDE + SAVE_FILE_COURSE_STARS),
+            action_timer: m.i16(mario + MARIO_actionTimer) as u16,
+            cap_timer: m.i16(mario + MARIO_capTimer) as u16,
+            wall_normal: m.surface(mario + MARIO_wall).map(|w| m.vec3(w + SURFACE_normal)),
+            course_stars: m.bytes(a.gSaveBuffer as usize + save_file * SAVE_FILE_STRIDE + SAVE_FILE_COURSE_STARS),
             save_flags: flags,
             objects: objects.then(|| Arc::new(read_objects(&m))),
         };
@@ -196,10 +203,11 @@ const STATIC_BHV: [&str; 12] = [
 ];
 
 fn read_objects(m: &Mem) -> Vec<Obj> {
-    let mario_obj = m.u32(MARIO + MARIO_marioObj) as usize;
+    let (mario, pool) = (m.1.gMarioStates as usize, m.1.gObjectPool as usize);
+    let mario_obj = m.u32(mario + MARIO_marioObj) as usize;
     (0..OBJECT_POOL_CAPACITY as usize)
         .filter_map(|i| {
-            let o = POOL + i * OBJECT_SIZE;
+            let o = pool + i * OBJECT_SIZE;
             let active = m.i16(o + OBJ_activeFlags) as u16 as u32;
             if active & ACTIVE_FLAG_ACTIVE == 0 || o == mario_obj {
                 return None;

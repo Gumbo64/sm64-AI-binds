@@ -19,7 +19,7 @@ use oss2::archive::write_m64_pads;
 use oss2::config::obrrt2_ga_params;
 use rand::SeedableRng;
 use rand::rngs::SmallRng;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 const PLATEAU_TARGET: [f32; 3] = [1900.0, -1484.0, -350.0];
 
@@ -111,7 +111,7 @@ fn main() -> Result<()> {
     }
     let full_path: Vec<GamePad> = parts.into_iter().rev().flatten().copied().collect();
 
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut g = game_gen.create_game()?;
 
     // Cut at top of the straightaway (z ~ 3200, x ~ 1850, y ~ -1000) so GA has plenty of room to slow down!

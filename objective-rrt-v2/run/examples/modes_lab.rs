@@ -35,7 +35,7 @@ use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
 use obrrt_core::{Arrival, GamePad, St, check_layout, dist, read_state};
 use obrrt_objectives::moves::{self, cannon, pole, slide, water_air};
 use obrrt_search::route::read_tree_bin;
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 fn start(game: &mut SM64Game, spec: &str) -> Result<u32> {
     let mut frame = 0u32;
@@ -120,7 +120,7 @@ fn main() -> Result<()> {
     if args.len() < 4 {
         bail!("usage: modes_lab <rom> <start> cannon|swim|fly|slide|pole [args]");
     }
-    let gen_ = SM64GameGenerator::from_file(&args[1])?;
+    let gen_ = obrrt_core::version::generator(&args[1])?;
     let mut game = gen_.create_game()?;
     let frame0 = start(&mut game, &args[2])?;
     let s0 = read_state(&game, frame0, true);

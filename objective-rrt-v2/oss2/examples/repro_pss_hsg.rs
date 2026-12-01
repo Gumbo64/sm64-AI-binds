@@ -11,7 +11,7 @@ use obrrt_search::ga::Worker as GaWorker;
 use oss2::config::obrrt2_ga_params;
 use rand::SeedableRng;
 use rand::rngs::SmallRng;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn main() -> Result<()> {
     unsafe { std::env::set_var("OBRRT_TECH", "pssabc"); }
@@ -32,7 +32,7 @@ fn main() -> Result<()> {
 
     // Find a cell from our strict 0.5xA archive that passes near the HSG ledge (2193, -1484, -930)
     let text = std::fs::read_to_string(format!("{dir}/cells.jsonl"))?;
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
 
     // Replay a single trajectory that reaches the bottom of PSS to grab the frame closest to PSS_HSG_LEDGE!
     let last_cell: serde_json::Value = serde_json::from_str(text.lines().last().unwrap())?;

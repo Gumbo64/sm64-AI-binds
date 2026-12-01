@@ -13,7 +13,7 @@ use oss2::archive::write_m64_pads;
 use oss2::config::obrrt2_ga_params;
 use rand::SeedableRng;
 use rand::rngs::SmallRng;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 const PLATEAU_TARGET: [f32; 3] = [1900.0, -1484.0, -350.0];
 struct StopOnPlateau;
@@ -72,7 +72,7 @@ fn main() -> Result<()> {
     while node >= 0 { parts.push(&records[node as usize].1); node = records[node as usize].0; }
     let full_path: Vec<GamePad> = parts.into_iter().rev().flatten().copied().collect();
 
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut g = game_gen.create_game()?;
     let mut cut_f = 0;
     for (idx, &p) in full_path.iter().enumerate() {

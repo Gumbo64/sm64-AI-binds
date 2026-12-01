@@ -360,7 +360,7 @@ fn main() -> Result<()> {
     if args.len() < 4 {
         bail!("usage: painting_lab <rom> measure <run_dir> [node] | ga <tree:run:node> [seeds=6] [paint=NAME]");
     }
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     match args[2].as_str() {
         "measure" => measure(&gg, &args[3], args.get(4).and_then(|v| v.parse().ok())),
         "ga" => ga(&gg, &args),

@@ -79,7 +79,7 @@ fn main() -> Result<()> {
     if args.len() < 4 {
         bail!("policy <rom> <problem> <command> ...");
     }
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let threads: usize = opt(&args, "--threads").map_or(Ok(4), |s| s.parse())?;
     match args[3].as_str() {
         #[cfg(feature = "ga")]

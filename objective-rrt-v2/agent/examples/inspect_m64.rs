@@ -3,7 +3,7 @@
 //! inspect_m64 <m64> <frame> <cmd> [args...] [--json]
 //!   cmds: state | progress | objects [near] [bhv] | geo [radius] | behavior <name> | level [all]
 //!         | objectives [kind] | diff <frame2> | summary
-//! ROM: $SM64_ROM or /workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64.
+//! ROM: $SM64_ROM or sm64-AI-binds/baserom.us.z64.
 
 #[path = "../src/inspect/mod.rs"]
 #[allow(dead_code)]
@@ -12,7 +12,6 @@ mod inspect;
 use anyhow::{Result, bail};
 use inspect::View;
 use obrrt_core::{GamePad, read_state};
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
@@ -21,14 +20,14 @@ fn main() -> Result<()> {
     if args.len() < 3 {
         bail!("usage: inspect_m64 <m64> <frame> <cmd> [args...] [--json]");
     }
-    let rom = std::env::var("SM64_ROM").unwrap_or_else(|_| "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64".into());
+    let rom = obrrt_core::version::default_rom();
     // `behavior` needs no game.
     if args[2] == "behavior" {
         let v = inspect::behavior(args.get(3).map_or("", |s| s))?;
         println!("{}", if json { serde_json::to_string_pretty(&v)? } else { inspect::render("behavior", &v) });
         return Ok(());
     }
-    let mut game = SM64GameGenerator::from_file(&rom)?.create_game()?;
+    let mut game = obrrt_core::version::generator(&rom)?.create_game()?;
     let bytes = std::fs::read(&args[0])?;
     let bytes = if bytes.starts_with(b"M64\x1a") { &bytes[0x400..] } else { &bytes[..] };
     let pads: Vec<GamePad> = bytes.chunks_exact(4).map(|c| GamePad::new(u16::from_be_bytes([c[0], c[1]]), c[2] as i8, c[3] as i8)).collect();

@@ -27,7 +27,9 @@ use obrrt_core::St;
 use super::behaviours;
 
 const TSV: &str = include_str!("fields.tsv");
-const POOL: usize = obrrt_core::layout::ADDR_gObjectPool as usize;
+fn pool() -> usize {
+    obrrt_core::layout::addrs().gObjectPool as usize
+}
 const OBJ_SIZE: usize = obrrt_core::layout::OBJECT_SIZE;
 const POOL_CAP: usize = obrrt_core::layout::OBJECT_POOL_CAPACITY as usize;
 
@@ -363,7 +365,7 @@ impl FieldSet {
             match name.as_str() {
                 "mario_obj" | "held" => {
                     let f = if name == "held" { "heldObj" } else { "marioObj" };
-                    root = Root::Abs(obrrt_core::layout::ADDR_gMarioStates as usize);
+                    root = Root::Abs(obrrt_core::layout::addrs().gMarioStates as usize);
                     steps.push(Step::Add(mario_off(f)));
                     steps.push(Step::Deref);
                     cur = Cur::Struct("Object".into());
@@ -504,9 +506,9 @@ impl FieldSet {
     fn read(f: &Field, m: &[u8], slots: &[Option<usize>]) -> Value {
         let mut a = match f.root {
             Root::Abs(a) => a,
-            Root::Slot(s) => POOL + s * OBJ_SIZE,
+            Root::Slot(s) => pool() + s * OBJ_SIZE,
             Root::Nearest(i) => match slots[i] {
-                Some(s) if s < POOL_CAP => POOL + s * OBJ_SIZE,
+                Some(s) if s < POOL_CAP => pool() + s * OBJ_SIZE,
                 _ => return Value::Missing,
             },
         };

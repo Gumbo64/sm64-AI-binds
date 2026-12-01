@@ -44,7 +44,7 @@
 use anyhow::{Result, bail};
 use obrrt_core::{GamePad, St, read_state};
 use rand::{Rng, SeedableRng, rngs::SmallRng};
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
 const LEVEL_VCUTM: u16 = 18;
 const ACT_DISAPPEARED: u32 = 0x0000_1300;
@@ -236,7 +236,7 @@ fn main() -> Result<()> {
         bail!("usage: moatwarp_lab <rom> <movie.m64> tas|walkgrid|chain|start|pause ...");
     }
     let pads = pads_of(&args[2])?;
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let mut game = gg.create_game()?;
     let mw = args[3].starts_with("mw");
     let boot = if args[3].ends_with("overlay") { args[4].parse::<usize>()?.min(1755) } else { 1755usize };

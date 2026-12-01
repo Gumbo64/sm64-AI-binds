@@ -15,7 +15,7 @@ use obrrt_core::read_state;
 use oss2::archive::{Entry, write_m64_pads};
 use oss2::objective::Tree;
 use oss2::util::load_m64;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn fmt_key(tree: &Tree, key: &[Entry]) -> String {
     let mut parts = Vec::new();
@@ -32,7 +32,7 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
     let schema = std::fs::read_to_string(atlas_path).with_context(|| format!("reading {atlas_path}"))?;
     let tree = Tree::load(&schema)?;
     let pads = load_m64(m64_path).with_context(|| format!("reading {m64_path}"))?;
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut game = game_gen.create_game()?;
 
     let mut last_seen: HashMap<Box<[Entry]>, (usize, usize)> = HashMap::new(); // key -> (first_f, last_f)
@@ -353,7 +353,7 @@ fn audit_run(dir: &str, export_m64: Option<&str>, verify: bool, force_cell: Opti
                 println!("Exported verified lineage to {out} ({} frames)", pads.len());
             }
             if verify {
-                let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+                let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
                 let mut game = game_gen.create_game()?;
                 let mut seen_lv = HashSet::new();
                 for (t, &pad) in pads.iter().enumerate() {

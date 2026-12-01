@@ -46,7 +46,9 @@ fn boot_inputs() -> Vec<GamePad> {
         .collect()
 }
 
-const M: usize = obrrt_core::layout::ADDR_gMarioStates as usize;
+fn mario_states() -> usize {
+    obrrt_core::layout::addrs().gMarioStates as usize
+}
 
 fn write(g: &mut sm64_binds::SM64Game, addr: usize, bytes: &[u8]) -> Result<()> {
     let (store, _, memory) = g.wasm_parts();
@@ -93,11 +95,11 @@ fn steer_lab(gg: &SM64GameGenerator, starts: &[String]) -> Result<()> {
             let tris = g.with_memory(obrrt_core::geo::read_floors).0;
             let y = obrrt_core::geo::floor_below(&tris, x, z, 3000.0).unwrap_or(811.0);
             for _ in 0..4 {
-                write(&mut g, M + 0x3C, &[x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat())?;
-                write(&mut g, M + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
-                write(&mut g, M + 0x54, &0f32.to_le_bytes())?;
-                write(&mut g, M + 0x2E, &yaw.to_le_bytes())?;
-                write(&mut g, M + 0x0C, &0x0C40_0201u32.to_le_bytes())?;
+                write(&mut g, mario_states() + 0x3C, &[x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat())?;
+                write(&mut g, mario_states() + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
+                write(&mut g, mario_states() + 0x54, &0f32.to_le_bytes())?;
+                write(&mut g, mario_states() + 0x2E, &yaw.to_le_bytes())?;
+                write(&mut g, mario_states() + 0x0C, &0x0C40_0201u32.to_le_bytes())?;
                 g.step_game(GamePad::new(0, 0, 0))?;
                 f += 1;
             }
@@ -205,7 +207,7 @@ fn main() -> Result<()> {
     // The steering controller (objectives/src/moves; move library off).
     obrrt_objectives::moves::install_controller();
     let a: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&a[1])?;
+    let gg = obrrt_core::version::generator(&a[1])?;
     if a[2] == "boot" && a[3] == "walls" {
         // Static wall triangles with a vertex in x0..x1, z0..z1.
         let v: Vec<f32> = a[4..8].iter().map(|t| t.parse().unwrap()).collect();

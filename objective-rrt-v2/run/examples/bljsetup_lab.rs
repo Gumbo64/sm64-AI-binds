@@ -25,7 +25,7 @@ const ACT_FLAG_AIR: u32 = 0x800;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let gen_ = SM64GameGenerator::from_file(&args[1])?;
+    let gen_ = obrrt_core::version::generator(&args[1])?;
     if args[2] == "ga" {
         return ga_mode(&gen_, &args);
     }

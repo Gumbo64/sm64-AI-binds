@@ -5,7 +5,7 @@ use obrrt_core::buttons::A_BUTTON;
 use obrrt_core::layout::LEVEL_PSS;
 use obrrt_core::read_state;
 use obrrt_objectives::extra::tech::pssabc::{ACT_BUTT_SLIDE_AIR, PSS_BOX_POS};
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn main() -> Result<()> {
     let dir = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_explore";
@@ -55,7 +55,7 @@ fn main() -> Result<()> {
     }
     println!("Found {} late box-lens cells, replaying {} trajectories...", box_cells.len(), chosen.len());
 
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     // Replay common prefix up to frame 22320 once!
     let mut out = BufWriter::new(File::create(out_path)?);
     let mut total_bounces = 0u32;

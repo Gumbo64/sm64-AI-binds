@@ -23,7 +23,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned());
     anyhow::ensure!(args.len() >= 4, "plga <rom> <problem> run|adapt ...");
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let pb = load(&args[2], ".", &gg, false)?;
     let flag = |k: &str| args.iter().any(|a| a == k);
     let seeds: u64 = opt("--seeds").map_or(Ok(3), |s| s.parse())?;

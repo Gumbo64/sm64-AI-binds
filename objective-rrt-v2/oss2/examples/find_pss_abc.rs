@@ -4,10 +4,9 @@ use obrrt_core::layout::LEVEL_PSS;
 use obrrt_core::read_state;
 use oss2::archive::write_m64_pads;
 use oss2::util::load_m64;
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let m64_path = std::env::args().nth(1).unwrap_or_else(|| {
         "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/v26_14star_pssbox.m64".into()
     });
