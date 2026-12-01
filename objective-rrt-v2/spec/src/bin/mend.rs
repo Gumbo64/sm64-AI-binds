@@ -1198,12 +1198,12 @@ fn probe_repair(slots: &[Mutex<(Worker, SM64Game)>], r: &Route, first: u32, ever
 /// repaired against OTHER's trace, then this route's rest carried from the
 /// nearest point of its own and repaired. Repeats with new seeds until a goal
 /// sooner or the budget is out. The zone is the one OTHER ends in.
-fn splice_route(f: &mut dyn Follower, game: &mut SM64Game, r: &Route, other: &str, seed: u64, stats: &mut Stats, cam: bool, budget: u64) -> Result<Option<Found>> {
+#[allow(clippy::too_many_arguments)]
+fn splice_route(f: &mut dyn Follower, game: &mut SM64Game, rom: &str, r: &Route, other: &str, seed: u64, stats: &mut Stats, cam: bool, budget: u64) -> Result<Option<Found>> {
     let inputs = read_m64(other)?;
     let gen_game = game;
-    // OTHER's trace from power-on needs a fresh game.
-    let rom = obrrt_core::version::default_rom();
-    let mut g0 = obrrt_core::version::generator(&rom)?.create_game()?;
+    // OTHER's trace from power-on needs a fresh game (of --rom).
+    let mut g0 = obrrt_core::version::generator(rom)?.create_game()?;
     let p = Route::open(&mut g0, inputs)?;
     drop(g0);
     let zone = p.trace[p.goal as usize].zone();
@@ -1519,7 +1519,7 @@ fn main() -> Result<()> {
         let mut guard = slots[0].lock().unwrap();
         let (w, g) = &mut *guard;
         let mut f = GaFollower { worker: w, params, cam };
-        if let Some(n) = splice_route(&mut f, g, &route, sp, seed, &mut total, cam, budget)? {
+        if let Some(n) = splice_route(&mut f, g, &rom, &route, sp, seed, &mut total, cam, budget)? {
             let what = format!("splice {sp}");
             commit(&mut game, &mut route, n.a, &n.pads, n.frame, &what, n.lead0, n.repairs, &total, &mut o)?;
         }

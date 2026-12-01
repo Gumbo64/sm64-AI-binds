@@ -1033,6 +1033,10 @@ fn main() -> Result<()> {
     std::fs::create_dir_all(&out_dir)?;
 
     let game_gen = obrrt_core::version::generator(&rom)?;
+    // {"boot": "tas"} plays a US TAS: US only (obrrt2's OBRRT_TAS_BOOT likewise).
+    if obrrt_core::version::current() != obrrt_core::Version::Us && (start_desc == "boot: tas" || ref_srcs.iter().any(|r| r.0 == "boot: tas")) {
+        bail!("{{\"boot\": \"tas\"}} plays a US TAS: US only (this is the {} game)", obrrt_core::version::current());
+    }
     obrrt_core::version::stamp_dir(&out_dir)?;
     let threads = rayon::current_num_threads();
     let workers: Vec<Mutex<Worker>> = (0..threads).map(|_| Ok(Mutex::new(Worker::new(&game_gen)?))).collect::<Result<_>>()?;

@@ -158,7 +158,7 @@ impl Session {
         for d in ["inputs", "ckpt", "pop", "inbox"] {
             std::fs::create_dir_all(dir.join(d))?;
         }
-        let (pads, desc) = source_inputs(&cfg.start)?;
+        let (pads, desc) = source_inputs(&cfg.start, &cfg.rom)?;
         cfg.start_desc = desc;
         cfg.name = dir.file_name().unwrap().to_string_lossy().into();
         cfg.version = Some(obrrt_core::version::current().as_str().into());
