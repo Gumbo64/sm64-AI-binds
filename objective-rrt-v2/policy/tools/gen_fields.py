@@ -3,7 +3,7 @@
 
     python3 policy/tools/gen_fields.py us [<us linker map>]
 
-(default map: sm64-binds-jp/sm64-port/build/us_web_headless/sm64.map, the build the shipped US WASM was made
+(default map: sm64-binds/sm64-port/build/us_web_headless/sm64.map, the build the shipped US WASM was made
 from; the headers are read from that map's sm64-port). The old form `gen_fields.py [<sm64-port dir>]` reads
 <port>/build/us_web_headless/sm64.map.
 
@@ -15,14 +15,14 @@ global's C declaration for its type. Rerun after rebuilding the game (addresses 
     python3 policy/tools/gen_fields.py jp [<jp linker map>]
 
 writes only src/sense/fields_jp.tsv: the JP address of every global in fields.tsv, by name, from the JP
-build's map (default sm64-binds-jp/sm64-port/build/jp_web_headless/sm64.map). Types, sizes and struct
+build's map (default sm64-binds/sm64-port/build/jp_web_headless/sm64.map). Types, sizes and struct
 fields are shared; a global whose JP size differs (or that JP lacks) is left out, and reads unknown on JP.
 """
 import glob, os, re, sys, collections
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 if len(sys.argv) > 1 and sys.argv[1] == "us":
-    _map = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds-jp", "sm64-port", "build", "us_web_headless", "sm64.map"))
+    _map = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds", "sm64-port", "build", "us_web_headless", "sm64.map"))
     BUILD = os.path.dirname(_map)
     PORT = os.path.dirname(os.path.dirname(BUILD))
 else:
@@ -259,6 +259,6 @@ def main_jp(map_path):
 
 
 if len(sys.argv) > 1 and sys.argv[1] == "jp":
-    main_jp(os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds-jp", "sm64-port", "build", "jp_web_headless", "sm64.map")))
+    main_jp(os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds", "sm64-port", "build", "jp_web_headless", "sm64.map")))
 else:
     main()
