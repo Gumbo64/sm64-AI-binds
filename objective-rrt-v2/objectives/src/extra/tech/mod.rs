@@ -61,6 +61,7 @@ mod fastexit;
 pub mod waterwarp;
 pub mod freesetup;
 pub mod safeland;
+mod lllvolcano;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -112,6 +113,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("slidekick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Slide))); }
     if enabled("jumpkick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Jump))); }
     if enabled("safeland") { safeland::generate_level(b, out); }
+    if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
     waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
@@ -365,6 +367,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::SafeLand: cancel fall damage and 82-frame hard knockback from fast falls via late air-kick (B at fv<=28 resets peakHeight), air-dive into rollout (B at fv>28 or FREEFALL -> DIVE_SLIDE -> A), wall kick, or ledge grab; B/A hints",
     tags: &[Tag::Movement],
     course: None,
+}, Technique {
+    name: "lllvolcano",
+    description: "Lll::VolcanoShortcut: LLL Volcano interior (L22 A2) double re-armed ACT_LAVA_BOOST climb off the two SURFACE_BURNING waterfall apron/ridge floor triangles ([85,335,-2833] -> [137,1395,-2892]) onto the upper walkway ([366,2551,-2658]); requires health >= 0x700",
+    tags: &[Tag::Star, Tag::Location],
+    course: Some(7),
 }];
 
 static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();

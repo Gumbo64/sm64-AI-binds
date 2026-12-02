@@ -262,7 +262,14 @@ impl Objective for Enter {
         if self.progress.is_some_and(|p| p != s.progress_set()) {
             return false;
         }
+        let behind_jrb_door3 = self.painting.name == "jrb"
+            && s.level as u32 == LEVEL_CASTLE
+            && s.area == 1
+            && s.pos[0] > 1075.0
+            && s.pos[2] > -1700.0
+            && s.pos[2] < 1300.0;
         let star_ok = s.stars >= stars_needed(self.painting.name)
+            || behind_jrb_door3
             || (self.painting.name == "ddd" && crate::extra::tech::enabled("star16") && crate::extra::tech::star16::behind_door30(s));
         if !paint_front() {
             return star_ok;
@@ -316,5 +323,24 @@ impl Objective for Enter {
     }
     fn kinship(&self) -> u32 {
         10
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::{ACT_WALKING, st};
+
+    #[test]
+    fn jrb_painting_allowed_at_zero_stars_behind_door3() {
+        let jrb = crate::painting_table::PAINTINGS
+            .iter()
+            .find(|p| p.name == "jrb")
+            .unwrap();
+        let lobby = st(LEVEL_CASTLE, 1, [600.0, 120.0, -229.0], ACT_WALKING);
+        let behind = st(LEVEL_CASTLE, 1, [1200.0, 205.0, -229.0], ACT_WALKING);
+        let obj = Enter::new(&behind, jrb);
+        assert!(!obj.base_criteria(&lobby), "lobby at 0 stars must not allow JRB");
+        assert!(obj.base_criteria(&behind), "behind JRB 3-star door at 0 stars must allow JRB");
     }
 }

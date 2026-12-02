@@ -27,6 +27,30 @@ use crate::store::Packer;
 /// cascades to the cells after it.
 const RESET: f32 = 0.25;
 
+/// Minimum health wedges required for the healthy Pareto tier (`>= 6`, not in `ACT_LAVA_BOOST`).
+pub const HEALTHY_MIN_WEDGES: u8 = 6;
+
+/// Whether a state belongs to the damaged Pareto tier: non-busy, and either in
+/// `ACT_LAVA_BOOST` or below [`HEALTHY_MIN_WEDGES`] (ignoring `wedges == 0`,
+/// which occurs on title/file-select screens before health initializes).
+#[inline]
+pub fn is_damaged_tier(busy: bool, wedges: u8, lava_boost: bool) -> bool {
+    !busy && (lava_boost || (wedges > 0 && wedges < HEALTHY_MIN_WEDGES))
+}
+
+#[inline]
+fn health_weight(c: &Cell) -> f32 {
+    let mut w = if c.busy || c.wedges == 0 {
+        1.0
+    } else {
+        (c.wedges as f32 / 8.0).clamp(0.25, 1.0)
+    };
+    if c.lava_boost {
+        w *= 0.35;
+    }
+    w
+}
+
 /// A key entry: (objective id, field, value).
 pub type Entry = (u16, u8, i32);
 
@@ -48,6 +72,15 @@ pub struct Cell {
     pub pos: [i16; 3],
     /// Milestone lane index inside `groups[group].lanes` (3-level selection).
     pub lane: u32,
+    /// Mario's health wedges (`0..=8`) at this cell's state.
+    pub wedges: u8,
+    /// Whether Mario is mid-`ACT_LAVA_BOOST` (`0x0102_08B7`) at this state.
+    pub lava_boost: bool,
+    /// Whether this cell occupies the damaged Pareto tier for its key.
+    pub damaged: bool,
+    /// True once a healthy cell with the same `key` arrives at `<= frames`,
+    /// strictly Pareto-dominating this damaged cell (skipped in selection).
+    pub dominated: bool,
 }
 
 impl Cell {
@@ -151,6 +184,10 @@ pub struct Found {
     pub entered: bool,
     /// Mario's position there.
     pub pos: [i16; 3],
+    /// Mario's health wedges (`0..=8`) there.
+    pub wedges: u8,
+    /// Whether Mario is mid-`ACT_LAVA_BOOST` (`0x0102_08B7`) there.
+    pub lava_boost: bool,
 }
 
 /// Inputs played from cell `src`, whose state was node `node` at `frames`;
@@ -318,7 +355,7 @@ impl Archive {
         a.put_save(0, save);
         a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0 });
         a.entries.entry(zone).or_default().push(0);
-        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3]);
+        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false);
         a
     }
 
@@ -587,17 +624,74 @@ impl Archive {
 
     // ---------- cells ----------
 
-    /// The cell with `key`, if any.
+    /// Returns `(healthy_cell, damaged_cell)` for `key`, if present.
+    fn find_tiers(&self, key: &[Entry]) -> (Option<usize>, Option<usize>) {
+        let Some(slot) = self.index.get(&key_hash(key)) else {
+            return (None, None);
+        };
+        let (mut healthy, mut damaged) = (None, None);
+        let mut visit = |i: usize| {
+            let c = &self.cells[i];
+            if *c.key == *key {
+                if c.damaged {
+                    damaged = Some(i);
+                } else {
+                    healthy = Some(i);
+                }
+            }
+        };
+        match slot {
+            Slot::One(i) => visit(*i as usize),
+            Slot::Many(v) => {
+                for &i in v {
+                    visit(i as usize);
+                }
+            }
+        }
+        (healthy, damaged)
+    }
+
+    /// The cell with `key` in the requested Pareto tier (`damaged = false` healthy, `true` damaged).
+    pub fn find_tier(&self, key: &[Entry], damaged: bool) -> Option<usize> {
+        let (h, d) = self.find_tiers(key);
+        if damaged { d } else { h }
+    }
+
+    /// The fastest non-dominated cell with `key`, if any (prefers healthy on ties).
     pub fn find(&self, key: &[Entry]) -> Option<usize> {
-        match self.index.get(&key_hash(key))? {
-            Slot::One(i) => (*self.cells[*i as usize].key == *key).then_some(*i as usize),
-            Slot::Many(v) => v.iter().map(|&i| i as usize).find(|&i| *self.cells[i].key == *key),
+        match self.find_tiers(key) {
+            (Some(h), Some(d)) => {
+                if self.cells[d].dominated || self.cells[h].frames <= self.cells[d].frames {
+                    Some(h)
+                } else {
+                    Some(d)
+                }
+            }
+            (Some(h), None) => Some(h),
+            (None, Some(d)) => Some(d),
+            (None, None) => None,
         }
     }
 
-    /// Whether a state with `key` at `frames` would be new or better.
+    /// Whether a state with `key` at `frames` and Pareto tier `damaged` would be new or better:
+    /// - Healthy (`!damaged`): wanted iff no healthy cell exists yet, or `frames < healthy.frames`.
+    /// - Damaged (`damaged`): rejected if a healthy cell already exists at `<= frames`;
+    ///   otherwise wanted iff no damaged cell exists yet, or `frames < damaged.frames`.
+    pub fn wanted_tier(&self, key: &[Entry], frames: u32, damaged: bool) -> bool {
+        let (healthy, dam) = self.find_tiers(key);
+        if !damaged {
+            healthy.is_none_or(|h| frames < self.cells[h].frames)
+        } else {
+            if healthy.is_some_and(|h| self.cells[h].frames <= frames) {
+                return false;
+            }
+            dam.is_none_or(|d| frames < self.cells[d].frames)
+        }
+    }
+
+    /// Whether a healthy state with `key` at `frames` would be new or better.
     pub fn wanted(&self, key: &[Entry], frames: u32) -> bool {
-        self.find(key).is_none_or(|i| frames < self.cells[i].frames)
+        self.wanted_tier(key, frames, false)
     }
 
     /// The fewest frames of a cell with an entry from any objective in `ids`.
@@ -615,9 +709,23 @@ impl Archive {
         }
     }
 
-    fn add_cell(&mut self, key: Box<[Entry]>, node: u32, frames: u32, a0: f32, b0: f32, group: u16, busy: bool, pos: [i16; 3]) -> usize {
+    #[allow(clippy::too_many_arguments)]
+    fn add_cell(
+        &mut self,
+        key: Box<[Entry]>,
+        node: u32,
+        frames: u32,
+        a0: f32,
+        b0: f32,
+        group: u16,
+        busy: bool,
+        pos: [i16; 3],
+        wedges: u8,
+        lava_boost: bool,
+    ) -> usize {
         let i = self.cells.len();
         let h = key_hash(&key);
+        let damaged = is_damaged_tier(busy, wedges, lava_boost);
         let mut sig = self.lane_sig(&key);
         let lv0 = key.iter().find(|e| e.0 == 0 && e.1 == 0).map_or(0, |e| e.2 >> 8);
         if lv0 == 17 {
@@ -631,8 +739,8 @@ impl Archive {
                 };
                 sig ^= band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
             }
-        } else if lv0 == 19 {
-            // Partition BitFS into 512u altitude Milestone Lanes.
+        } else if lv0 == 19 && !lava_boost {
+            // Partition BitFS into 512u altitude Milestone Lanes (never for mid-lava-boost apexes).
             let alt_band = ((pos[1] as i32 + 5000) / 512).max(0) as u64;
             sig ^= alt_band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
         } else if lv0 == 21 {
@@ -669,7 +777,23 @@ impl Archive {
             })
             .or_insert(Slot::One(i as u32));
         let group = group.min(self.groups.len() as u16 - 1);
-        self.cells.push(Cell { key, node, frames, visits: 0.0, succ: 0.0, a0, b0, group, busy, pos, lane: 0 });
+        self.cells.push(Cell {
+            key,
+            node,
+            frames,
+            visits: 0.0,
+            succ: 0.0,
+            a0,
+            b0,
+            group,
+            busy,
+            pos,
+            lane: 0,
+            wedges,
+            lava_boost,
+            damaged,
+            dominated: false,
+        });
         let (ky, st) = crate::speed::progress(&self.cells[i]);
         let mut lv_ar = 0i32;
         let mut rc = 0i32;
@@ -797,7 +921,10 @@ impl Archive {
         };
         let bowser_course = matches!(lv, 17 | 19 | 21);
         let rc_bonus = if bowser_course { 0 } else { rc * 2 };
-        let alt_bonus = if lv == 17 {
+        let alt_bonus = if lava_boost {
+            // Transient mid-air ACT_LAVA_BOOST apexes must never claim altitude Milestone Lanes.
+            0
+        } else if lv == 17 {
             if let Some(sp) = obrrt_objectives::extra::slides::bowser_path(17) {
                 let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
                 if pr.off <= 1800.0 {
@@ -891,8 +1018,9 @@ impl Archive {
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+        let damaged = is_damaged_tier(f.busy, f.wedges, f.lava_boost);
         let entry_frames = if entered { frames } else { self.entry_frames(parent) };
-        if !self.admits_time(f.group, frames, entry_frames) || !self.wanted(&f.key, frames) {
+        if !self.admits_time(f.group, frames, entry_frames) || !self.wanted_tier(&f.key, frames, damaged) {
             return None;
         }
         let node = self.nodes.len() as u32;
@@ -920,10 +1048,20 @@ impl Archive {
         }
         let m = self.cells[src].p();
         let (a0, b0) = (2.0 * m, 2.0 * (1.0 - m));
-        if let Some(i) = self.find(&f.key) {
+        let (healthy_idx, damaged_idx) = self.find_tiers(&f.key);
+        if !damaged
+            && let Some(d) = damaged_idx
+            && self.cells[d].frames >= frames
+        {
+            // A healthy state at `<= damaged.frames` strictly Pareto-dominates the damaged tier.
+            self.cells[d].dominated = true;
+        }
+        let existing = if damaged { damaged_idx } else { healthy_idx };
+        if let Some(i) = existing {
             let c = &mut self.cells[i];
             let old = std::mem::replace(&mut c.node, node);
             (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
+            (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
             c.visits *= RESET;
             c.succ *= RESET;
             self.pending_free.push(old);
@@ -942,7 +1080,7 @@ impl Archive {
             }
             return Some((i, false));
         }
-        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos);
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost);
         if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy))
             && frames < self.trial_cap
         {
@@ -998,13 +1136,17 @@ impl Archive {
             }
             if let Some((i, added)) = self.insert(f, frames, parent, &r.inputs[start..=t], r.src, entered) {
                 (parent, start, entered) = (self.nodes.len() - 1, t + 1, false);
-                m.changed += (i != r.src) as usize;
-                if added {
-                    m.added += 1;
-                    let g = self.cells[i].group as usize;
-                    m.advanced |= g == src_group || self.rank[g] > self.rank[src_group];
-                } else {
-                    m.improved += 1;
+                // Zero Thompson novelty credit for damaged-tier insertions so taking
+                // lava damage can never farm `m.added` / `m.changed` / `m.advanced`.
+                if !self.cells[i].damaged {
+                    m.changed += (i != r.src) as usize;
+                    if added {
+                        m.added += 1;
+                        let g = self.cells[i].group as usize;
+                        m.advanced |= g == src_group || self.rank[g] > self.rank[src_group];
+                    } else {
+                        m.improved += 1;
+                    }
                 }
             }
         }
@@ -1039,7 +1181,8 @@ impl Archive {
         let hi = self.trial_cap;
         let goal = self.trial_goal;
         let ok = |c: &Cell| {
-            c.frames >= lo
+            !c.dominated
+                && c.frames >= lo
                 && c.frames < hi
                 && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy))
         };
@@ -1073,7 +1216,8 @@ impl Archive {
                 if !ok(c) {
                     continue;
                 }
-                let s = c.sample(rng) + 0.15 / (1.0 + c.visits);
+                let unvisited_bonus = if c.damaged { 0.0 } else { 0.15 / (1.0 + c.visits) };
+                let s = c.sample(rng) * health_weight(c) + unvisited_bonus;
                 if best.is_none_or(|(_, bs)| s > bs) {
                     best = Some((i, s));
                 }
@@ -1116,7 +1260,11 @@ impl Archive {
     pub fn select_with_frontier(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
         let mut best = (0, f32::NEG_INFINITY);
         let mut consider = |i: usize, bonus: f32, rng: &mut _| {
-            let s = self.cells[i].sample(rng) + bonus;
+            let c = &self.cells[i];
+            if c.dominated {
+                return;
+            }
+            let s = c.sample(rng) * health_weight(c) + bonus;
             if s > best.1 {
                 best = (i, s);
             }
@@ -1125,6 +1273,9 @@ impl Archive {
             for _ in 0..k {
                 let i = rng.random_range(0..self.cells.len());
                 consider(i, 0.0, rng);
+            }
+            if best.1 == f32::NEG_INFINITY {
+                return (0..self.cells.len()).find(|&i| !self.cells[i].dominated).unwrap_or(0);
             }
             return best.0;
         }
@@ -1259,8 +1410,16 @@ impl Archive {
             let n_draw = k.min(pool.len().max(1));
             for _ in 0..n_draw {
                 let i = pool[rng.random_range(0..pool.len())] as usize;
-                let bonus = if self.cells[i].visits == 0.0 { 0.15 } else { 0.0 };
+                let c = &self.cells[i];
+                let bonus = if c.visits == 0.0 && !c.damaged { 0.15 } else { 0.0 };
                 consider(i, bonus, rng);
+            }
+            if best.1 == f32::NEG_INFINITY {
+                return pool
+                    .iter()
+                    .map(|&cid| cid as usize)
+                    .find(|&i| !self.cells[i].dominated)
+                    .unwrap_or_else(|| pool[0] as usize);
             }
             return best.0;
         }
@@ -1274,6 +1433,13 @@ impl Archive {
         for _ in 0..k {
             let i = cells[rng.random_range(0..cells.len())] as usize;
             consider(i, 0.0, rng);
+        }
+        if best.1 == f32::NEG_INFINITY {
+            return cells
+                .iter()
+                .map(|&cid| cid as usize)
+                .find(|&i| !self.cells[i].dominated)
+                .unwrap_or_else(|| cells[0] as usize);
         }
         best.0
     }
@@ -1537,4 +1703,167 @@ pub fn write_grid(path: &str, jsonl_bytes: u64, zones: &[u32], cells: &[Cell]) -
         f.write_all(&i.to_le_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::SmallRng;
+
+    fn dummy_save() -> SaveState {
+        let mut b = b"SM64SAVE".to_vec();
+        b.extend(1u32.to_le_bytes());
+        b.extend([0u8; 20]);
+        b.extend(0u32.to_le_bytes());
+        b.extend(16u64.to_le_bytes());
+        b.extend([5u8; 16]);
+        SaveState::from_bytes(b).unwrap()
+    }
+
+    fn mk_archive() -> Archive {
+        let s = dummy_save();
+        Archive::new(&s, &s, vec![(0, 0, 0)], 0).with_groups(vec![0, 1], true)
+    }
+
+    fn mk_found(key: Vec<Entry>, t: usize, group: u16, pos: [i16; 3], wedges: u8, lava_boost: bool) -> Found {
+        Found { key, t, save: None, group, busy: false, zone: 0, entered: false, pos, wedges, lava_boost }
+    }
+
+    fn merge_one(a: &mut Archive, f: Found) -> Merged {
+        let n = f.t + 1;
+        let r = Rollout {
+            src: 0,
+            node: 0,
+            frames: 0,
+            p: a.cells[0].p(),
+            inputs: vec![GamePad::new(0, 0, 0); n],
+            found: vec![f],
+        };
+        a.merge(r)
+    }
+
+    #[test]
+    fn pareto_faster_damaged_does_not_evict_healthy_and_slower_healthy_enters_alongside() {
+        let mut a = mk_archive();
+        let k1 = vec![(0, 0, 100)];
+        let k2 = vec![(0, 0, 200)];
+
+        // Part A: Healthy cell enters K1 at frame 100; faster damaged lava-boost arrives at frame 60.
+        let m_h1 = merge_one(&mut a, mk_found(k1.clone(), 99, 1, [0; 3], 8, false));
+        assert_eq!((m_h1.added, m_h1.changed), (1, 1));
+        let h1 = a.find_tier(&k1, false).expect("healthy K1 present");
+        assert_eq!(a.cells[h1].frames, 100);
+
+        // Faster damaged lava-boost arrives at frame 60: must NOT evict healthy K1,
+        // and must NOT earn Thompson novelty credit (`added == 0, changed == 0, !advanced`).
+        let m_d1 = merge_one(&mut a, mk_found(k1.clone(), 59, 1, [0; 3], 5, true));
+        assert_eq!((m_d1.added, m_d1.changed, m_d1.advanced), (0, 0, false));
+        assert_eq!(a.find_tier(&k1, false), Some(h1));
+        assert_eq!(a.cells[h1].frames, 100);
+        assert!(!a.cells[h1].dominated);
+        let d1 = a.find_tier(&k1, true).expect("faster damaged K1 coexists");
+        assert_ne!(d1, h1);
+        assert_eq!(a.cells[d1].frames, 60);
+        assert!(a.cells[d1].damaged);
+        assert!(a.cells[d1].lava_boost);
+        assert!(!a.cells[d1].dominated);
+
+        // Part B: Faster damaged cell claims K2 at frame 50 FIRST; slower healthy cell at frame 90
+        // must STILL be admitted alongside it (breaking the lava-bounce local-minimum trap).
+        let m_d2 = merge_one(&mut a, mk_found(k2.clone(), 49, 1, [0; 3], 5, true));
+        assert_eq!((m_d2.added, m_d2.changed), (0, 0));
+        let d2 = a.find_tier(&k2, true).expect("damaged K2 present");
+        assert_eq!(a.cells[d2].frames, 50);
+
+        assert!(a.wanted_tier(&k2, 90, false));
+        let m_h2 = merge_one(&mut a, mk_found(k2.clone(), 89, 1, [0; 3], 8, false));
+        assert_eq!((m_h2.added, m_h2.changed), (1, 1));
+        let h2 = a.find_tier(&k2, false).expect("slower healthy K2 enters alongside faster damaged");
+        assert_ne!(h2, d2);
+        assert_eq!(a.cells[h2].frames, 90);
+        assert!(!a.cells[h2].damaged);
+        assert!(!a.cells[d2].dominated, "faster damaged K2 is not dominated by slower healthy K2");
+    }
+
+    #[test]
+    fn pareto_faster_healthy_dominates_slower_damaged() {
+        let mut a = mk_archive();
+        let k = vec![(0, 0, 300)];
+
+        // Damaged cell enters K at frame 100.
+        merge_one(&mut a, mk_found(k.clone(), 99, 1, [0; 3], 5, false));
+        let d = a.find_tier(&k, true).expect("damaged K present");
+        assert!(!a.cells[d].dominated);
+
+        // Faster healthy cell arrives at frame 80: dominates the slower damaged cell.
+        let m = merge_one(&mut a, mk_found(k.clone(), 79, 1, [0; 3], 8, false));
+        assert_eq!(m.added, 1);
+        let h = a.find_tier(&k, false).expect("healthy K present");
+        assert_eq!(a.cells[h].frames, 80);
+        assert!(a.cells[d].dominated, "slower damaged cell is strictly dominated");
+        assert_eq!(a.find(&k), Some(h));
+
+        // Subsequent slower damaged state (frame 90 >= 80) is rejected.
+        assert!(!a.wanted_tier(&k, 90, true));
+        assert!(!a.wanted_tier(&k, 80, true));
+        let m_rej = merge_one(&mut a, mk_found(k.clone(), 89, 1, [0; 3], 4, true));
+        assert_eq!((m_rej.added, m_rej.changed), (0, 0));
+        assert_eq!(a.cells[d].frames, 100);
+
+        // Dominated damaged cell is never selected by select_with_frontier.
+        let mut rng = SmallRng::seed_from_u64(42);
+        for _ in 0..200 {
+            let picked = a.select_with_frontier(&mut rng, 8, 1.0);
+            assert_ne!(picked, d, "dominated cell must never be selected");
+        }
+
+        // An even faster damaged state (frame 40 < 80) can re-activate the damaged slot
+        // without evicting the healthy cell at frame 80.
+        assert!(a.wanted_tier(&k, 40, true));
+        merge_one(&mut a, mk_found(k.clone(), 39, 1, [0; 3], 5, true));
+        assert_eq!(a.cells[d].frames, 40);
+        assert!(!a.cells[d].dominated);
+        assert_eq!(a.cells[h].frames, 80);
+    }
+
+    #[test]
+    fn mid_lava_boost_does_not_get_altitude_lane_promotion() {
+        // BitFS (level 19, area 1)
+        let mut a_bitfs = mk_archive();
+        let bitfs_lv_ar = (19 << 8) | 1;
+        let k_bitfs = vec![(0, 0, bitfs_lv_ar)];
+        merge_one(&mut a_bitfs, mk_found(k_bitfs.clone(), 19, 1, [0, 2000, 0], 5, true));
+        let d_bitfs = a_bitfs.find_tier(&k_bitfs, true).unwrap();
+        let d_lane = a_bitfs.cells[d_bitfs].lane as usize;
+        assert_eq!(
+            a_bitfs.groups[1].lanes[d_lane].sub_prog, 0,
+            "mid-ACT_LAVA_BOOST in BitFS must not claim altitude lane bonus"
+        );
+
+        // Grounded healthy state at the same height DOES claim BitFS altitude Milestone Lane.
+        merge_one(&mut a_bitfs, mk_found(k_bitfs.clone(), 29, 1, [0, 2000, 0], 8, false));
+        let h_bitfs = a_bitfs.find_tier(&k_bitfs, false).unwrap();
+        let h_lane = a_bitfs.cells[h_bitfs].lane as usize;
+        assert_ne!(h_lane, d_lane, "BitFS grounded altitude lane should be separate from mid-lava-boost");
+        assert_eq!(a_bitfs.groups[1].lanes[h_lane].sub_prog, ((2000 + 5000) / 512) * 3);
+
+        // LLL Volcano (level 22, area 2)
+        let mut a_volc = mk_archive();
+        let volc_lv_ar = (22 << 8) | 2;
+        let k_volc = vec![(0, 0, volc_lv_ar)];
+        merge_one(&mut a_volc, mk_found(k_volc.clone(), 19, 1, [0, 2400, 0], 5, true));
+        let d_volc = a_volc.find_tier(&k_volc, true).unwrap();
+        let d_vlane = a_volc.cells[d_volc].lane as usize;
+        assert_eq!(
+            a_volc.groups[1].lanes[d_vlane].sub_prog, 0,
+            "mid-ACT_LAVA_BOOST in LLL Volcano must not claim altitude lane bonus"
+        );
+
+        // Grounded healthy state at the same height DOES claim Volcano altitude bonus.
+        merge_one(&mut a_volc, mk_found(k_volc.clone(), 29, 1, [0, 2400, 0], 8, false));
+        let h_volc = a_volc.find_tier(&k_volc, false).unwrap();
+        let h_vlane = a_volc.cells[h_volc].lane as usize;
+        assert_eq!(a_volc.groups[1].lanes[h_vlane].sub_prog, (2400 / 400) * 3);
+    }
 }

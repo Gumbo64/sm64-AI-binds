@@ -93,6 +93,7 @@ pub enum Extra {
     HyperLaunch,
     SafeLand,
     AirKick,
+    ForwardSideFlip,
 }
 
 /// `OBRRT_MOVES_EXTRA=1`: the policies are offered (`legs` sets it unless
@@ -410,6 +411,27 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             _ if walks(a) || stationary(a) => Some(at(st, target, if even { A_BUTTON } else { 0 })),
             _ => None,
         },
+        Extra::ForwardSideFlip => match a {
+            // Stateless 1-frame turnaround while running toward target (fv >= 16):
+            // flick stick opposite facing (`yaw + 0x8000`) with button = 0 to enter
+            // ACT_TURNING_AROUND on the next frame.
+            ACT_WALKING if fv >= 16.0 && ctx.yaw_err <= 0x471C => {
+                let back_yaw = (st.yaw as u16).wrapping_add(0x8000) as i16;
+                let (bx, by) = stick_dir(st, back_yaw as f32 * TAU / 65536.0);
+                Some(GamePad::new(0, bx, by))
+            }
+            ACT_WALKING if fv >= 16.0 => Some(at(st, target, 0)),
+            // Turnaround frame: snap stick straight toward target + fresh A -> ACT_SIDE_FLIP.
+            ACT_TURNING_AROUND | ACT_FINISH_TURNING_AROUND => Some(at(st, target, A_BUTTON)),
+            // Side flip: hold stick toward target with button = 0 so ACT_AIR_HIT_WALL
+            // immediately gets a fresh A press for WALL_KICK_AIR.
+            ACT_SIDE_FLIP => Some(at(st, target, 0)),
+            ACT_AIR_HIT_WALL => Some(at(st, target, A_BUTTON)),
+            ACT_SOFT_BONK | ACT_BACKWARD_AIR_KB => Some(at(st, target, if even { A_BUTTON } else { 0 })),
+            // Ground build-up (fv < 16.0 or idle/landing): run straight toward target.
+            _ if !air && !is_sliding(a) => Some(at(st, target, 0)),
+            _ => None,
+        },
     }
 }
 
@@ -457,6 +479,15 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
         Extra::AirKick => {
             matches!(a, ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_SIDE_FLIP | ACT_BACKFLIP | ACT_WALL_KICK_AIR | ACT_JUMP_KICK)
                 || (ground && !is_sliding(a) && st.ceil_y - st.pos[1] > 180.0 && (pass || ctx.dy > 40.0 || ctx.hd > 120.0))
+        }
+        Extra::ForwardSideFlip => {
+            let wall = st.wall_normal.is_some() || wall_along(st, ctx, ctx.dir, 700.0);
+            let step = ctx.ahead.as_ref().is_some_and(|ah| {
+                ah.step_up(ctx.base, 120.0).is_some_and(|(d, h)| d <= 550.0 && h >= 120.0)
+            });
+            let tall = ctx.dy > 140.0 || step || (wall && ctx.dy > 100.0);
+            let state_ok = ground || matches!(a, ACT_SIDE_FLIP | ACT_AIR_HIT_WALL | ACT_SOFT_BONK);
+            ctx.yaw_err <= 0x5500 && tall && st.ceil_y - st.pos[1] > 260.0 && state_ok
         }
     }
 }

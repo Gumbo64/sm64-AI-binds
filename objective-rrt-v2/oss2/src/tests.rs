@@ -114,7 +114,7 @@ fn archive() -> Archive {
 
 fn rollout(src: usize, a: &Archive, keys: &[i32]) -> Rollout {
     let c = &a.cells[src];
-    let found = keys.iter().enumerate().map(|(t, &v)| Found { key: vec![(0, 0, v)], t, save: None, group: 0, busy: false, zone: 0, entered: false, pos: [0; 3] }).collect();
+    let found = keys.iter().enumerate().map(|(t, &v)| Found { key: vec![(0, 0, v)], t, save: None, group: 0, busy: false, zone: 0, entered: false, pos: [0; 3], wedges: 8, lava_boost: false }).collect();
     let inputs = vec![sm64_binds::GamePad::new(0, 0, 0); keys.len()];
     Rollout { src, node: c.node as usize, frames: c.frames, p: c.p(), inputs, found }
 }
@@ -176,7 +176,7 @@ fn replacement_resets_evidence() {
 #[test]
 fn zone_entries() {
     let mut a = archive();
-    let found = |v, t, zone, entered| Found { key: vec![(0, 0, v)], t, save: Some(vec![1].into()), group: 0, busy: false, zone, entered, pos: [0; 3] };
+    let found = |v, t, zone, entered| Found { key: vec![(0, 0, v)], t, save: Some(vec![1].into()), group: 0, busy: false, zone, entered, pos: [0; 3], wedges: 8, lava_boost: false };
     let mut r = rollout(0, &a, &[]);
     r.inputs = vec![sm64_binds::GamePad::new(0, 0, 0); 10];
     r.found = vec![found(1, 2, 5, true), found(2, 4, 5, false)];
@@ -346,7 +346,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0 });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -377,7 +377,7 @@ fn selection_is_two_level() {
 #[test]
 fn group_reward_needs_new_ground() {
     let mut a = archive().with_groups(vec![0, 1, 2], true);
-    let found = |key: i32, group: u16, t: usize| Found { key: vec![(0, 0, key)], t, save: None, group, busy: false, zone: 0, entered: false, pos: [0; 3] };
+    let found = |key: i32, group: u16, t: usize| Found { key: vec![(0, 0, key)], t, save: None, group, busy: false, zone: 0, entered: false, pos: [0; 3], wedges: 8, lava_boost: false };
     let roll = |a: &Archive, src: usize, found: Vec<Found>| {
         let c = &a.cells[src];
         let n = found.last().map_or(1, |f| f.t + 1);
@@ -488,7 +488,7 @@ fn roll_from(a: &Archive, src: usize, found: &[(i32, usize, bool)]) -> Rollout {
     let n = found.iter().map(|f| f.1 + 1).max().unwrap_or(1);
     let found = found
         .iter()
-        .map(|&(v, t, save)| Found { key: vec![(0, 0, v)], t, save: save.then(|| vec![7u8].into()), group: 0, busy: false, zone: 0, entered: false, pos: [0; 3] })
+        .map(|&(v, t, save)| Found { key: vec![(0, 0, v)], t, save: save.then(|| vec![7u8].into()), group: 0, busy: false, zone: 0, entered: false, pos: [0; 3], wedges: 8, lava_boost: false })
         .collect();
     Rollout { src, node: c.node as usize, frames: c.frames, p: c.p(), inputs: vec![sm64_binds::GamePad::new(0, 0, 0); n], found }
 }
@@ -568,7 +568,7 @@ fn best_frames_per_objective_match_a_full_scan() {
         let found: Vec<Found> = (0..n)
             .map(|t| {
                 let key = (0..rng.random_range(1..4)).map(|o| (o as u16, 0u8, rng.random_range(0..20))).collect();
-                Found { key, t, save: None, group: 0, busy: false, zone: 0, entered: false, pos: [0; 3] }
+                Found { key, t, save: None, group: 0, busy: false, zone: 0, entered: false, pos: [0; 3], wedges: 8, lava_boost: false }
             })
             .collect();
         let r = Rollout { src, node: c.node as usize, frames: c.frames, p: c.p(), inputs: vec![sm64_binds::GamePad::new(0, 0, 0); n], found };
@@ -759,6 +759,8 @@ fn stage_max_frames_prunes_over_budget_states() {
         zone,
         entered,
         pos: [0; 3],
+        wedges: 8,
+        lava_boost: false,
     };
     let r = Rollout {
         src: 0,
@@ -836,6 +838,8 @@ fn stage_max_zone_frames_prunes_per_zone_duration() {
         zone,
         entered,
         pos: [0; 3],
+        wedges: 8,
+        lava_boost: false,
     };
 
     // Enter zone 1 at frame 10; frame 15 (zone_frames = 5) is admitted, frame 16 (zone_frames = 6) is pruned.

@@ -3,10 +3,11 @@
 use std::collections::BTreeMap;
 
 use obrrt_core::St;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::util::pack_pos;
 use crate::objective::{Cx, Objective};
+use crate::trick_pool::ResolvedStageTrick;
 
 fn lookup_directive_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
     if map.is_empty() {
@@ -137,7 +138,7 @@ impl Objective for Root {
 }
 
 /// Conditional spatial/state directive-weight rule inside a [`Stage`].
-#[derive(Deserialize, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct DirectiveRule {
     #[serde(default)]
     pub min_x: Option<f32>,
@@ -162,7 +163,7 @@ pub struct DirectiveRule {
 }
 
 impl DirectiveRule {
-    fn matches(&self, st: &St) -> bool {
+    pub fn matches(&self, st: &St) -> bool {
         self.min_x.is_none_or(|v| st.pos[0] >= v)
             && self.max_x.is_none_or(|v| st.pos[0] <= v)
             && self.min_y.is_none_or(|v| st.pos[1] >= v)
@@ -249,6 +250,18 @@ pub struct Stage {
     /// `frames - entry_frames > max_zone_frames` are pruned/not merged during search).
     #[serde(default)]
     pub max_zone_frames: Option<u32>,
+    /// Optional explicit trick IDs from the universal trick pool to attach to this Stage.
+    #[serde(default)]
+    pub tricks: Option<Vec<String>>,
+    /// Optional trick IDs to exclude from auto-attachment on this Stage.
+    #[serde(default)]
+    pub exclude_tricks: Vec<String>,
+    /// Optional per-Stage override for global `config.tricks.auto_attach`.
+    #[serde(default)]
+    pub auto_tricks: Option<bool>,
+    /// Internal resolved trick entries populated by `attach_tricks_to_atlas`.
+    #[serde(default, rename = "_resolved_tricks")]
+    pub attached_tricks: Vec<ResolvedStageTrick>,
 }
 
 fn pack_pos_y(p: [f32; 3], xz_log2: u32, y_log2: u32) -> i32 {
@@ -301,6 +314,12 @@ impl Objective for Stage {
         self.grid_log2
     }
 
+    fn needs_objects(&self) -> bool {
+        self.attached_tricks
+            .iter()
+            .any(|t| !t.requires.require_objects.is_empty())
+    }
+
     fn tracks_red_coins(&self, st: &St) -> bool {
         self.inside(st) && self.wants_red_coins(st)
     }
@@ -320,7 +339,24 @@ impl Objective for Stage {
                 return Some(w);
             }
         }
-        lookup_directive_weight(&self.directive_weights, kind)
+        if let Some(w) = lookup_directive_weight(&self.directive_weights, kind) {
+            return Some(w);
+        }
+        for trick in &self.attached_tricks {
+            if trick.requires.matches_state(st) && trick.trigger_region.contains(st.pos) {
+                for rule in &trick.directive_rules {
+                    if rule.matches(st)
+                        && let Some(w) = lookup_directive_weight(&rule.weights, kind)
+                    {
+                        return Some(w);
+                    }
+                }
+                if let Some(w) = lookup_directive_weight(&trick.directive_weights, kind) {
+                    return Some(w);
+                }
+            }
+        }
+        None
     }
 
     fn route_share(&self, st: &St) -> Option<f64> {

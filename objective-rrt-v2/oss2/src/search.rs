@@ -131,6 +131,9 @@ pub(crate) fn play_on_loaded(
         let key = tree.key(&st);
         let st_busy = tree.busy(&st);
         let group = tree.group(&st);
+        let st_wedges = st.wedges().clamp(0, 8) as u8;
+        let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
+        let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
         let time_ok = archive.admits_time(group, frames, entry_frames);
         if !time_ok {
             // Stop extending once controllable Mario exceeds this Stage's time
@@ -141,7 +144,10 @@ pub(crate) fn play_on_loaded(
                 inputs.truncate(t);
                 break;
             }
-        } else if archive.wanted(&key, frames) && archive.admits(&st) && seen.insert(key.clone()) {
+        } else if archive.wanted_tier(&key, frames, st_damaged)
+            && archive.admits(&st)
+            && seen.insert((key.clone(), st_damaged))
+        {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
             let save = (replay > cfg.replay_max).then(|| archive.pack(&game.save_state(), z));
@@ -149,7 +155,18 @@ pub(crate) fn play_on_loaded(
                 replay = 0;
             }
             let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-            found.push(Found { key, t, save, group, busy: st_busy, zone: z, entered, pos });
+            found.push(Found {
+                key,
+                t,
+                save,
+                group,
+                busy: st_busy,
+                zone: z,
+                entered,
+                pos,
+                wedges: st_wedges,
+                lava_boost: st_lava,
+            });
             entered = false;
         }
         // A PressThrough rollout starting from a `busy` state (cutscene, dialog,
@@ -533,7 +550,11 @@ impl Search {
                 }
                 let key = self.tree.key(&st);
                 let group = self.tree.group(&st);
-                if self.archive.wanted(&key, cur_frames)
+                let st_busy = self.tree.busy(&st);
+                let st_wedges = st.wedges().clamp(0, 8) as u8;
+                let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
+                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+                if self.archive.wanted_tier(&key, cur_frames, st_damaged)
                     && self.archive.admits(&st)
                     && self.archive.admits_time(group, cur_frames, cur_entry_frames)
                 {
@@ -546,10 +567,12 @@ impl Search {
                         t: cur_pending.len().saturating_sub(1),
                         save,
                         group,
-                        busy: self.tree.busy(&st),
+                        busy: st_busy,
                         zone: z,
                         entered: cur_entered,
                         pos,
+                        wedges: st_wedges,
+                        lava_boost: st_lava,
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
                         cur_parent = self.archive.cells[cid].node as usize;
@@ -843,10 +866,14 @@ impl Search {
             }
             let key = self.tree.key(&st);
             let group = self.tree.group(&st);
-            if self.archive.wanted(&key, frames)
+            let st_busy = self.tree.busy(&st);
+            let st_wedges = st.wedges().clamp(0, 8) as u8;
+            let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
+            let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+            if self.archive.wanted_tier(&key, frames, st_damaged)
                 && admitted
                 && self.archive.admits_time(group, frames, entry_frames)
-                && seen.insert(key.clone())
+                && seen.insert((key.clone(), st_damaged))
             {
                 replay += (t + 1 - chained) as u32;
                 chained = t + 1;
@@ -855,7 +882,18 @@ impl Search {
                     replay = 0;
                 }
                 let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                found.push(Found { key, t, save, group, busy: self.tree.busy(&st), zone: z, entered, pos });
+                found.push(Found {
+                    key,
+                    t,
+                    save,
+                    group,
+                    busy: st_busy,
+                    zone: z,
+                    entered,
+                    pos,
+                    wedges: st_wedges,
+                    lava_boost: st_lava,
+                });
                 entered = false;
             }
         }

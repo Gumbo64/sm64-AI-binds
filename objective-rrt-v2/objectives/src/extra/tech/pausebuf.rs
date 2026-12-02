@@ -29,10 +29,17 @@ use obrrt_core::buttons::{A_BUTTON, B_BUTTON, START_BUTTON, Z_TRIG};
 use obrrt_core::{GamePad, PadOverlay, St};
 
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
+const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
+const ACT_SOFT_BONK: u32 = 0x0102_08B6;
 
-/// The frames after a buffered press (press + START): Z, Z + START
+/// The frames after a buffered BLJ press (press + START): Z, Z + START
 /// (unpause), Z. Verified in run/examples/moatwarp_lab.rs `pause`.
 pub const TAIL: [u16; 3] = [Z_TRIG, Z_TRIG | START_BUTTON, Z_TRIG];
+
+/// The 3-frame unpause tail after a non-BLJ buffered press (no Z held so air
+/// states do not trigger ground pound): release A, START (unpause), release.
+pub const TAIL_NOZ: [u16; 3] = [0, START_BUTTON, 0];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -60,11 +67,23 @@ pub fn on() -> bool {
     mode() == Mode::Always
 }
 
-/// Position in an open pause sequence: `Some(k)` if the next pad is TAIL[k].
-fn open_seq(played: &[GamePad]) -> Option<usize> {
+/// Next button in an open pause sequence: returns `Some(btn)` from [`TAIL`]
+/// (if the initiating press held `Z_TRIG`, i.e. BLJ) or [`TAIL_NOZ`] (non-BLJ).
+fn open_seq(played: &[GamePad]) -> Option<u16> {
     let j = played.iter().rposition(|p| p.button & (A_BUTTON | START_BUTTON) == A_BUTTON | START_BUTTON)?;
+    let tail = if played[j].button & Z_TRIG != 0 { TAIL } else { TAIL_NOZ };
     let k = played.len() - 1 - j;
-    (k < TAIL.len() && played[j + 1..].iter().zip(TAIL).all(|(p, t)| p.button == t)).then_some(k)
+    (k < tail.len() && played[j + 1..].iter().zip(tail).all(|(p, t)| p.button == t)).then(|| tail[k])
+}
+
+/// Non-BLJ states where pause-buffering an `A` press re-arms `INPUT_A_PRESSED`
+/// on the very next game frame: wall-hit/bonk windows and high-speed (`|fv| > 80`)
+/// `ACT_WALKING` jumps into a wall.
+fn wallkick_eligible(s: &St, pad: GamePad) -> bool {
+    s.play_mode == 0
+        && pad.button & A_BUTTON != 0
+        && (matches!(s.action, ACT_AIR_HIT_WALL | ACT_SOFT_BONK)
+            || (s.action == ACT_WALKING && s.forward_vel.abs() > 80.0))
 }
 
 /// The backward speed from which a chain press is buffered
@@ -101,11 +120,13 @@ pub fn wrap(inner: PadOverlay) -> PadOverlay {
 
 fn wrap_mode(inner: PadOverlay, min_spd: f32, m: Mode) -> PadOverlay {
     PadOverlay::keyed(move |traj, played, genome| {
-        if let Some(k) = open_seq(played) {
-            return (GamePad::new(TAIL[k], 0, 0), false);
+        if let Some(btn) = open_seq(played) {
+            return (GamePad::new(btn, 0, 0), false);
         }
         let (pad, key) = inner.pad_keyed(traj, played, genome);
-        let s = traj.last().unwrap();
+        let Some(s) = traj.last() else {
+            return (pad, key);
+        };
         let press = pad.button & A_BUTTON != 0 && s.action == ACT_LONG_JUMP_LAND && s.play_mode == 0;
         let want = match m {
             Mode::Always => true,
@@ -115,8 +136,48 @@ fn wrap_mode(inner: PadOverlay, min_spd: f32, m: Mode) -> PadOverlay {
         if press && want && -s.forward_vel >= min_spd && !stalled(traj) {
             return (GamePad::new((pad.button & !B_BUTTON) | START_BUTTON, pad.stick_x, pad.stick_y), key);
         }
+        // In Auto mode, also allow genome-selected (`B_BUTTON`) non-BLJ pause-buffered
+        // consecutive `A`-press resets on wall hits / high-speed wall jumps.
+        if m == Mode::Auto && genome.button & B_BUTTON != 0 && wallkick_eligible(s, pad) {
+            return (
+                GamePad::new((pad.button & !(B_BUTTON | Z_TRIG)) | START_BUTTON, pad.stick_x, pad.stick_y),
+                key,
+            );
+        }
         (pad, key)
     })
+}
+
+fn wrap_wallkick_mode(inner: PadOverlay, m: Mode) -> PadOverlay {
+    PadOverlay::keyed(move |traj, played, genome| {
+        if let Some(btn) = open_seq(played) {
+            return (GamePad::new(btn, 0, 0), false);
+        }
+        let (pad, key) = inner.pad_keyed(traj, played, genome);
+        let Some(s) = traj.last() else {
+            return (pad, key);
+        };
+        let want = match m {
+            Mode::Always => true,
+            Mode::Auto => genome.button & B_BUTTON != 0,
+            Mode::Off => false,
+        };
+        if want && wallkick_eligible(s, pad) {
+            return (
+                GamePad::new((pad.button & !(B_BUTTON | Z_TRIG)) | START_BUTTON, pad.stick_x, pad.stick_y),
+                key,
+            );
+        }
+        (pad, key)
+    })
+}
+
+/// Wraps `inner` with non-BLJ pause-buffered consecutive `A`-press resets on
+/// `ACT_AIR_HIT_WALL | ACT_SOFT_BONK` and high-speed (`|fv| > 80`) `ACT_WALKING`
+/// wall jumps (`OBRRT_PAUSE_BUF=auto` default: genome sets `B_BUTTON`; `1` forced; `0` off).
+pub fn wrap_wallkick(inner: PadOverlay) -> PadOverlay {
+    let m = mode();
+    if m == Mode::Off { inner } else { wrap_wallkick_mode(inner, m) }
 }
 
 /// Wraps `inner` with pause buffering above `min_spd` (`OBRRT_PAUSE_BUF=1` forced,
@@ -129,4 +190,86 @@ pub fn maybe_min(inner: PadOverlay, min_spd: f32) -> PadOverlay {
 /// [`maybe_min`] with the default [`min_speed`].
 pub fn maybe(inner: PadOverlay) -> PadOverlay {
     maybe_min(inner, min_speed())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::st;
+    use obrrt_core::layout::LEVEL_BOB;
+
+    fn passthrough() -> PadOverlay {
+        PadOverlay::new(|_, _, g| g)
+    }
+
+    #[test]
+    fn wallkick_pause_buffer_rearms_a_press() {
+        let ov = wrap_wallkick_mode(passthrough(), Mode::Auto);
+
+        // 1. ACT_AIR_HIT_WALL without B: no START injected.
+        let hit = st(LEVEL_BOB, 1, [0.0, 200.0, 0.0], ACT_AIR_HIT_WALL);
+        let p_no_b = ov.pad(&[hit.clone()], &[], GamePad::new(A_BUTTON, 0, -127));
+        assert_eq!(p_no_b.button, A_BUTTON);
+
+        // 2. ACT_AIR_HIT_WALL with B in Auto mode: injects START + 3-frame TAIL_NOZ.
+        let p0 = ov.pad(&[hit.clone()], &[], GamePad::new(A_BUTTON | B_BUTTON, 12, -120));
+        assert_eq!(p0.button, A_BUTTON | START_BUTTON);
+        assert_eq!((p0.stick_x, p0.stick_y), (12, -120));
+
+        let mut played = vec![p0];
+        let traj = vec![hit.clone()];
+        for expected in TAIL_NOZ {
+            let p = ov.pad(&traj, &played, GamePad::new(A_BUTTON | B_BUTTON, 50, 50));
+            assert_eq!(p.button, expected);
+            assert_eq!((p.stick_x, p.stick_y), (0, 0));
+            played.push(p);
+        }
+        // Frame 4 (first live game frame after unpause): A was released on frame 3,
+        // so inner runs cleanly and INPUT_A_PRESSED re-arms!
+        assert_eq!(played.last().unwrap().button & A_BUTTON, 0);
+        let p4 = ov.pad(&traj, &played, GamePad::new(A_BUTTON, 0, -127));
+        assert_eq!(p4.button, A_BUTTON);
+
+        // 3. ACT_SOFT_BONK also triggers when genome sets B.
+        let bonk = st(LEVEL_BOB, 1, [0.0, 200.0, 0.0], ACT_SOFT_BONK);
+        let pb = ov.pad(&[bonk], &[], GamePad::new(A_BUTTON | B_BUTTON, 0, 0));
+        assert_eq!(pb.button, A_BUTTON | START_BUTTON);
+
+        // 4. High-speed ACT_WALKING (|fv| > 80) jumping into a wall triggers; slow walking does not.
+        let mut fast_walk = st(LEVEL_BOB, 1, [0.0; 3], ACT_WALKING);
+        fast_walk.forward_vel = 110.0;
+        let pf = ov.pad(&[fast_walk], &[], GamePad::new(A_BUTTON | B_BUTTON, 0, -127));
+        assert_eq!(pf.button, A_BUTTON | START_BUTTON);
+
+        let mut slow_walk = st(LEVEL_BOB, 1, [0.0; 3], ACT_WALKING);
+        slow_walk.forward_vel = 30.0;
+        let ps = ov.pad(&[slow_walk], &[], GamePad::new(A_BUTTON | B_BUTTON, 0, -127));
+        assert_eq!(ps.button, A_BUTTON | B_BUTTON);
+    }
+
+    #[test]
+    fn blj_tail_keeps_z_and_auto_supports_wallkick() {
+        let ov = wrap_mode(passthrough(), 200.0, Mode::Auto);
+
+        // BLJ press on ACT_LONG_JUMP_LAND keeps Z_TRIG through the 3-frame TAIL.
+        let mut blj = st(LEVEL_BOB, 1, [0.0; 3], ACT_LONG_JUMP_LAND);
+        blj.forward_vel = -250.0;
+        let p0 = ov.pad(&[blj.clone()], &[], GamePad::new(Z_TRIG | A_BUTTON | B_BUTTON, 0, 127));
+        assert_eq!(p0.button, Z_TRIG | A_BUTTON | START_BUTTON);
+
+        let mut played = vec![p0];
+        let traj = vec![blj];
+        for expected in TAIL {
+            let p = ov.pad(&traj, &played, GamePad::new(Z_TRIG | A_BUTTON, 0, 127));
+            assert_eq!(p.button, expected);
+            played.push(p);
+        }
+
+        // Same overlay in Auto mode also buffers ACT_AIR_HIT_WALL with TAIL_NOZ.
+        let hit = st(LEVEL_BOB, 1, [0.0, 200.0, 0.0], ACT_AIR_HIT_WALL);
+        let pw0 = ov.pad(&[hit.clone()], &[], GamePad::new(A_BUTTON | B_BUTTON, 0, -127));
+        assert_eq!(pw0.button, A_BUTTON | START_BUTTON);
+        let pw1 = ov.pad(&[hit], &[pw0], GamePad::new(A_BUTTON, 0, -127));
+        assert_eq!(pw1.button, TAIL_NOZ[0]);
+    }
 }

@@ -21,6 +21,7 @@ pub mod run;
 pub mod search;
 pub mod share;
 pub mod store;
+pub mod trick_pool;
 pub mod util;
 
 #[cfg(test)]

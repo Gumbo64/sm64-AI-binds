@@ -857,13 +857,19 @@ fn play_and_record(
         let key = tree.key(&st);
         let st_busy = tree.busy(&st);
         let group = tree.group(&st);
+        let st_wedges = st.wedges().clamp(0, 8) as u8;
+        let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
+        let st_damaged = oss2::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
         let time_ok = archive.admits_time(group, next_frames, entry_frames);
         if !time_ok {
             if !st_busy && st.controllable() {
                 inputs.truncate(t);
                 break;
             }
-        } else if archive.wanted(&key, next_frames) && archive.admits(&st) && seen.insert(key.clone()) {
+        } else if archive.wanted_tier(&key, next_frames, st_damaged)
+            && archive.admits(&st)
+            && seen.insert((key.clone(), st_damaged))
+        {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
             let save = (replay > cfg.replay_max).then(|| archive.pack(&game.save_state(), z));
@@ -871,7 +877,18 @@ fn play_and_record(
                 replay = 0;
             }
             let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-            found.push(Found { key, t, save, group, busy: st_busy, zone: z, entered, pos });
+            found.push(Found {
+                key,
+                t,
+                save,
+                group,
+                busy: st_busy,
+                zone: z,
+                entered,
+                pos,
+                wedges: st_wedges,
+                lava_boost: st_lava,
+            });
             entered = false;
         }
         if cell_busy && !st_busy {

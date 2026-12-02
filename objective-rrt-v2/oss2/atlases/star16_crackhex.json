@@ -3,7 +3,13 @@
   "doc": "Unified 16-Star SBLJless (1-Key / Moat-Warp) Atlas modeled on Crackhex's 12:19.92 TAS: LakituSkip -> Lobby BLJ into JRB (Blast to the Stone Pillar) -> 3x WF (Wall/Cage/Wild Blue) -> Save&Quit -> MoatWarp BLJ into VCutM -> pit exit to underwater Moat Door (Key 1 Skip!) -> Basement (0 keys: 3x SSL, 4x LLL, 3x HMC + Basement Toad = 15*) -> Double MIPS Clip -> DDD Sub (16*) -> BitFS (Pole-Cage Clip) -> Bowser 2 (Key 2 -> st.keys=1) -> BitFS Exit Course to Lobby -> Upstairs Key Door + 50*/Endless BLJs -> BitS (Double Ferris-Wheel BLJ Skip) -> Bowser 3. See atlases/star16_crackhex_1219.md for full timestamped breakdown.",
   "config": {
     "tech": "all,moatwarp",
-    "tech_explore": "all,-movement,hyperwalk,blj,bljany,bljkinds,moatwarp,jrbcless,jrbclesshyper,wfcless,wfclessbelow,owlless,bombclip,safeland,wallkick,tjwk,wksideflip,wkredirect,wkchain,cupbraking,hyperclimb,jumpkick",
+    "tech_explore": "all,-movement,hyperwalk,blj,bljany,bljkinds,moatwarp,jrbcless,jrbclesshyper,wfcless,wfclessbelow,owlless,bombclip,safeland,lllvolcano,wallkick,tjwk,wksideflip,wkredirect,wkchain,cupbraking,hyperclimb,jumpkick",
+    "trick_pool": "builtin",
+    "tricks": {
+      "auto_attach": true,
+      "include_tags": ["crackhex"],
+      "exclude_tags": ["abc"]
+    },
     "exclude_directives": [
       "Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait",
       "Coin::Collect", "Coins::Milestone", "CoinFormation::Sweep",
@@ -65,7 +71,7 @@
         "params": {
           "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
           "max_zone_frames": 600, "max_frames": 3000,
-          "directive_weights": { "Tech::BljAny": 28.0, "Tech::HyperWalk": 16.0, "Painting::Enter": 24.0, "StarDoor::Enter": 16.0, "Door::Enter": 12.0, "*": 0.10 }
+          "directive_weights": { "Trick::BljClip::lobby_jrb_3star_blj": 32.0, "Tech::BljAny": 24.0, "Tech::HyperWalk": 16.0, "Painting::Enter": 24.0, "StarDoor::Enter": 16.0, "Door::Enter": 12.0, "*": 0.10 }
         },
         "children": [
           { "kind": "Lens", "name": "JrbStairsBLJ", "params": { "center": [500, 120, -229], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
@@ -192,7 +198,10 @@
       {
         "kind": "Stage",
         "name": "Course_LLL_Volcano",
-        "params": { "level": 22, "area": 2, "max_keys": 0, "min_stars": 4, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "max_zone_frames": 900, "max_frames": 29000 },
+        "params": {
+          "level": 22, "area": 2, "max_keys": 0, "min_stars": 4, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "max_zone_frames": 900, "max_frames": 29000,
+          "directive_weights": { "Lll::VolcanoShortcut": 28.0, "Star::Collect": 24.0 }
+        },
         "children": [
           { "kind": "StarCollect", "name": "LLLVolcanoStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]
@@ -282,9 +291,12 @@
       {
         "kind": "Stage",
         "name": "Bowser2",
-        "params": { "level": 33, "max_keys": 0, "min_stars": 16, "grid_log2": 8, "y_grid_log2": 8, "max_zone_frames": 2100, "max_frames": 37300 },
+        "params": {
+          "level": 33, "max_keys": 0, "min_stars": 16, "grid_log2": 8, "y_grid_log2": 11, "key_vy_sign": true, "max_zone_frames": 2100, "max_frames": 37300,
+          "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+        },
         "children": [
-          { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+          { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
         ]
       },
       {
@@ -342,7 +354,7 @@
         "params": {
           "level": 21, "min_keys": 1, "min_stars": 16, "grid_log2": 8, "y_grid_log2": 8,
           "max_zone_frames": 1600, "max_frames": 41300,
-          "directive_weights": { "BowserStage::Enter": 24.0, "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Tech::BljAny": 24.0, "Tech::HyperWalk": 16.0, "Tech::HyperClimb": 16.0, "PurpleSwitch::Press": 12.0, "Pole::Climb": 12.0, "Seesaw::Board": 6.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+          "directive_weights": { "BowserStage::Enter": 24.0, "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bits_ferris1_blj": 28.0, "Trick::BljFlight::bits_ferris2_blj": 28.0, "Tech::BljAny": 20.0, "Tech::HyperWalk": 16.0, "Tech::HyperClimb": 16.0, "PurpleSwitch::Press": 12.0, "Pole::Climb": 12.0, "Seesaw::Board": 6.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
         },
         "children": [
           { "kind": "Lens", "name": "BitSFerrisBLJ1", "params": { "center": [-1233, -1085, -629], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
@@ -353,9 +365,12 @@
       {
         "kind": "Stage",
         "name": "Bowser3",
-        "params": { "level": 34, "min_keys": 1, "min_stars": 16, "grid_log2": 8, "y_grid_log2": 8, "max_zone_frames": 2400, "max_frames": 43700 },
+        "params": {
+          "level": 34, "min_keys": 1, "min_stars": 16, "grid_log2": 8, "y_grid_log2": 10, "key_vy_sign": true, "max_zone_frames": 2400, "max_frames": 43700,
+          "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+        },
         "children": [
-          { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+          { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
         ]
       },
       {

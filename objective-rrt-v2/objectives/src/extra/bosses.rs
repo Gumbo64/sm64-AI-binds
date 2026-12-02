@@ -64,6 +64,7 @@ const ACT_HOLDING_BOWSER: u32 = 0x0000_0391;
 const ACT_RELEASING_BOWSER: u32 = 0x0000_0392;
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
 const ACT_GROUND_POUND_LAND: u32 = 0x0080_023C;
+const ACT_FLAG_INVULNERABLE: u32 = 0x0002_0000;
 
 // Whomp actions (whomp.inc.c, `sWhompActions`).
 const WHOMP_INIT: i32 = 0;
@@ -96,6 +97,15 @@ const BULLY_ACT_LAVA_DEATH: i32 = 100;
 const BULLY_ACT_DEATH_PLANE_DEATH: i32 = 101;
 const BOWSER_ACT_THROWN: i32 = 1;
 const BOWSER_ACT_DEAD: i32 = 4;
+const BOWSER_ACT_CHARGE_MARIO: i32 = 7;
+const BOWSER_ACT_SPIT_FIRE_INTO_SKY: i32 = 8;
+const BOWSER_ACT_SPIT_FIRE_ONTO_FLOOR: i32 = 9;
+const BOWSER_ACT_HIT_MINE: i32 = 12;
+const BOWSER_ACT_BIG_JUMP: i32 = 13;
+const BOWSER_ACT_BREATH_FIRE: i32 = 15;
+const BOWSER_ACT_TELEPORT: i32 = 16;
+const BOWSER_ACT_QUICK_JUMP: i32 = 17;
+const BOWSER_ACT_TILT_LAVA_PLATFORM: i32 = 19;
 
 // ETA phase estimates (v2, GOALS.md rule 3), in frames. Rough: calibrated
 // later from runs (tools/analysis/eta_calib.py).
@@ -149,27 +159,32 @@ const BULLY_DEATH_FRAMES: f64 = 15.0;
 const TAIL_GRAB_FRAMES: f64 = 10.0;
 /// ACT_PICKING_UP_BOWSER to ACT_HOLDING_BOWSER (its animation, ~2/3 s).
 const PICKUP_FRAMES: f64 = 20.0;
-/// Spin to release at: v1's steering threw at |angleVel| >= 0xE00 (the 2.5x
-/// throw speed needs ~0xF12).
-const SPIN_TARGET: i32 = 0xE00;
-/// Spin gained per frame with the stick rotating 0x3000/frame
-/// (act_holding_bowser: 0x60).
-const SPIN_ACCEL: f64 = 0x60 as f64;
+/// Spin to release at: `0xF12` (3858) is the exact 2.5x super-throw threshold
+/// (`bowser_thrown_dropped_update`: `angleVel / 3000 * 70 > 90`).
+const SPIN_TARGET: i32 = 0xF12;
+/// Spin gained per frame with the stick rotating 0x5000/frame
+/// (`act_holding_bowser`: max +0x80/frame).
+const SPIN_ACCEL: f64 = 0x80 as f64;
 /// Holding him still to SPIN_TARGET.
 const SPIN_FRAMES: f64 = SPIN_TARGET as f64 / SPIN_ACCEL;
-/// Spun up to facing a bomb: half a turn at 0xE00/frame on average.
+/// Spun up to facing a bomb: half a turn at 0xF12/frame on average.
 const AIM_FRAMES: f64 = 9.0;
 /// B to Bowser's thrown act (ACT_RELEASING_BOWSER throws on its first frame).
 const RELEASE_FRAMES: f64 = 2.0;
-/// Thrown Bowser's speed at SPIN_TARGET: 0xE00 / 3000 * 70 * 2.5
+/// Thrown Bowser's speed at SPIN_TARGET: 0xF12 / 3000 * 70 * 2.5 ≈ 225
 /// (bowser_thrown_dropped_update).
-const THROW_PACE: f32 = 209.0;
+const THROW_PACE: f32 = 225.0;
 /// A bomb explodes on thrown Bowser within 800 (bowser_check_hit_mine).
 const BOMB_REACH: f32 = 800.0;
 /// Flight frames when no bomb is in the list (objects not read).
 const NO_BOMB_FLIGHT_FRAMES: f64 = 10.0;
 /// `mem.flags` of Bowser::ThrowAtBomb: Mario has held him this attempt.
 const HELD_BOWSER: u32 = 1;
+/// `mem.flags` of Bowser::GrabTail / Bowser::ThrowAtBomb: Mario took damage or entered
+/// an invulnerable hit action this attempt.
+const TOOK_DAMAGE: u32 = 2;
+/// Penalty (in frames, applied to both `eta` and `done_frames`) for taking a hit from Bowser.
+const BOWSER_DAMAGE_PENALTY: f64 = 60.0;
 
 // The rest of a fight after this hit (v1 ranked fight starts by hits left,
 // 10 heuristic units a hit): (hits left after this one) x one hit's cycle,
@@ -911,6 +926,12 @@ fn holding_bowser(s: &St) -> bool {
     matches!(s.action, ACT_PICKING_UP_BOWSER | ACT_HOLDING_BOWSER)
 }
 
+/// Whether Mario lost health or entered an invulnerable damage/knockback action
+/// during a Bowser attempt.
+fn bowser_damaged(s: &St, start: &St) -> bool {
+    s.health < start.health || (s.action & ACT_FLAG_INVULNERABLE) != 0
+}
+
 /// Bowser's tail anchor (bhvBowserTailAnchor) nearest him, else a point
 /// behind him.
 fn bowser_tail(s: &St, o: &Obj) -> [f32; 3] {
@@ -926,38 +947,108 @@ fn bowser_tail(s: &St, o: &Obj) -> [f32; 3] {
 /// Whether Mario is behind Bowser (on his tail's side).
 fn behind_bowser(s: &St, o: &Obj) -> bool {
     let (fx, fz) = yaw_to_vec(o.yaw);
-    (s.pos[0] - o.pos[0]) * fx + (s.pos[2] - o.pos[2]) * fz < -150.0
+    (s.pos[0] - o.pos[0]) * fx + (s.pos[2] - o.pos[2]) * fz < -100.0
 }
 
-/// Steering to grab the tail: around to his back, then onto the tail, B.
+/// Action-aware steering to grab Bowser's tail:
+/// - Stay near arena center during Bowser 2's lava platform tilt.
+/// - Widen to ±420u only when Bowser is actively charging or breathing fire
+///   with Mario in front (`along > 0`).
+/// - Otherwise hug a tight tangent just outside the 137u body hurtbox so
+///   walking (32 u/f) out-turns HP-3 Bowser's 0x400/f turn rate (`R < 326u`):
+///   `along > 80` -> `(-40, ±240)` (`R = 243u`),
+///   `-150 < along <= 80` -> `(-280, ±160)` (`R = 322u`),
+///   `along <= -150` -> `bowser_tail`.
 fn bowser_grab_target(s: &St, o: &Obj) -> [f32; 3] {
-    if behind_bowser(s, o) {
-        bowser_tail(s, o)
+    if o.action == BOWSER_ACT_TILT_LAVA_PLATFORM {
+        return [0.0, o.pos[1], 0.0];
+    }
+    let (fx, fz) = yaw_to_vec(o.yaw);
+    let dx = s.pos[0] - o.pos[0];
+    let dz = s.pos[2] - o.pos[2];
+    let along = dx * fx + dz * fz;
+    let side = dx * fz - dz * fx;
+    let sgn = if side >= 0.0 { 1.0 } else { -1.0 };
+    let wide_hazard = matches!(
+        o.action,
+        BOWSER_ACT_CHARGE_MARIO
+            | BOWSER_ACT_SPIT_FIRE_INTO_SKY
+            | BOWSER_ACT_BREATH_FIRE
+            | BOWSER_ACT_SPIT_FIRE_ONTO_FLOOR
+    );
+    if wide_hazard && along > 0.0 {
+        return offset(o.pos, o.yaw, along.clamp(0.0, 200.0), sgn * 420.0, 0.0);
+    }
+    if along > 80.0 {
+        // Tight tangent outside the 137u body hurtbox (R = 243u < 326u out-turns HP-3 Bowser).
+        offset(o.pos, o.yaw, -40.0, sgn * 240.0, 0.0)
+    } else if along > -150.0 {
+        // Curve smoothly behind his side toward the tail (R = 322u).
+        offset(o.pos, o.yaw, -280.0, sgn * 160.0, 0.0)
     } else {
-        // Swing round his side to a point well behind him.
-        let (fx, fz) = yaw_to_vec(o.yaw);
-        let side = (s.pos[0] - o.pos[0]) * fz - (s.pos[2] - o.pos[2]) * fx;
-        offset(o.pos, o.yaw, -500.0, if side >= 0.0 { 450.0 } else { -450.0 }, 0.0)
+        bowser_tail(s, o)
     }
 }
 
+/// Action-aware button hint while approaching Bowser's tail:
+/// - `0` during lava tilt / teleport.
+/// - `A_BUTTON` jump hint on jump slam (`o.pos[1] > s.pos[1] + 20 && hdist < 900`)
+///   or B3 shockwave (`bhvBowserShockWave`).
+/// - `B_BUTTON` grab only when behind Bowser on his tail (`hdist < 170 && yaw_diff < 0x5000`).
 fn bowser_grab_button(s: &St, o: &Obj) -> u16 {
+    if matches!(o.action, BOWSER_ACT_TILT_LAVA_PLATFORM | BOWSER_ACT_TELEPORT) {
+        return 0;
+    }
+    if !in_air(s) {
+        let jump_slam = o.pos[1] > s.pos[1] + 20.0
+            && s.hdist(o.pos) < 900.0
+            && (matches!(o.action, BOWSER_ACT_BIG_JUMP | BOWSER_ACT_QUICK_JUMP)
+                || (s.level as u32 == LEVEL_BOWSER_1 && !matches!(o.action, BOWSER_ACT_THROWN | BOWSER_ACT_HIT_MINE)));
+        let shockwave = s.objects().iter().any(|w| w.bhv_name() == "bhvBowserShockWave");
+        if jump_slam || shockwave {
+            return A_BUTTON;
+        }
+    }
     let tail = bowser_tail(s, o);
-    // Facing his way (mario_check_object_grab: within 0x5555) and on the tail.
-    if s.hdist(tail) < 170.0 && yaw_diff(s.yaw as i32, o.yaw).abs() < 0x5000 { B_BUTTON } else { 0 }
+    // Facing his way (mario_check_object_grab: within 0x5555) and behind him on the tail.
+    if behind_bowser(s, o) && s.hdist(tail) < 170.0 && yaw_diff(s.yaw as i32, o.yaw).abs() < 0x5000 {
+        B_BUTTON
+    } else {
+        0
+    }
 }
 
-/// Frames to holding him: round to his back (via the steering point beside
-/// him), onto the tail, the grab.
+/// Continuous hurtbox-repelling ETA to holding Bowser's tail:
+/// angular arc around Bowser + radial tail distance (220..250u orbit) + hurtbox
+/// penalty when `!behind_bowser && hdist < 185` (`(185 - hdist) * 0.20`) +
+/// fire-cone penalty (`+25.0`) during `BREATH_FIRE` / `SPIT_FIRE_ONTO_FLOOR`.
 fn bowser_grab_eta(s: &St, o: &Obj) -> f64 {
     let tail = bowser_tail(s, o);
-    let approach = if behind_bowser(s, o) {
-        frames_for(dist(s.pos, tail))
+    let hdist_b = s.hdist(o.pos);
+    let r_tail = (tail[0] - o.pos[0]).hypot(tail[2] - o.pos[2]).clamp(220.0, 250.0);
+    let to_mario = yaw_between(o.pos, s.pos);
+    let tail_yaw = yaw_between(o.pos, tail);
+    let ang = if hdist_b > 1.0 {
+        yaw_diff(to_mario, tail_yaw).abs() as f64 * std::f64::consts::PI / 32768.0
     } else {
-        let t = bowser_grab_target(s, o);
-        frames_for(dist(s.pos, t)) + frames_for(dist(t, tail))
+        std::f64::consts::PI
     };
-    approach + TAIL_GRAB_FRAMES
+    let arc = frames_for((ang * r_tail as f64) as f32);
+    let radial = frames_for((hdist_b - r_tail).abs().hypot(s.pos[1] - tail[1]));
+    let hurtbox = if !behind_bowser(s, o) && hdist_b < 185.0 {
+        (185.0 - hdist_b) as f64 * 0.20
+    } else {
+        0.0
+    };
+    let fire_cone = if matches!(o.action, BOWSER_ACT_BREATH_FIRE | BOWSER_ACT_SPIT_FIRE_ONTO_FLOOR)
+        && hdist_b < 1400.0
+        && (hdist_b <= 1.0 || yaw_diff(to_mario, o.yaw).abs() < 0x2800)
+    {
+        25.0
+    } else {
+        0.0
+    };
+    arc + radial + hurtbox + fire_cone + TAIL_GRAB_FRAMES
 }
 
 /// `Bowser::GrabTail(id)`: get behind Bowser and grab his tail (B).
@@ -988,7 +1079,11 @@ impl Objective for BowserGrabTail {
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget { population: 20, generations: 6, horizon: 240 })
     }
-    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
+        let damaged = bowser_damaged(s, start) || (mem.flags & TOOK_DAMAGE) != 0;
+        if damaged {
+            mem.flags |= TOOK_DAMAGE;
+        }
         // Picking him up always ends in holding him (act_picking_up_bowser).
         if holding_bowser(s) {
             return Eta::Done;
@@ -1000,8 +1095,15 @@ impl Objective for BowserGrabTail {
         // the one this grab leads to. Penalize eating a hit from Bowser so
         // Mario flanks cleanly instead of walking through him on i-frames.
         let rest = self.f.rest(start, |o0| o0.health - 1, BOWSER_HIT_CYCLE_FRAMES);
-        let dmg_pen = if s.health < start.health || matches!(s.action, 0x0102_08B0 | 0x0102_08B1) { 45.0 } else { 0.0 };
+        let dmg_pen = if damaged { BOWSER_DAMAGE_PENALTY } else { 0.0 };
         self.f.get(s).map_or(Eta::Lost, |o| Eta::Frames(bowser_grab_eta(s, o) + rest + dmg_pen))
+    }
+    fn done_frames(&self, s: &St, mem: &Mem) -> f64 {
+        if (mem.flags & TOOK_DAMAGE) != 0 || (s.action & ACT_FLAG_INVULNERABLE) != 0 {
+            BOWSER_DAMAGE_PENALTY
+        } else {
+            0.0
+        }
     }
     fn success_value(&self) -> f64 {
         3.0
@@ -1025,6 +1127,34 @@ impl Objective for BowserGrabTail {
 /// key is out.
 struct BowserDefeated {
     f: Fight,
+}
+
+impl BowserDefeated {
+    /// Target standing spot to trigger `bowser_dead_wait_for_mario`:
+    /// - Bowser 3: 560u from Bowser toward `(0, y, 0)` (clamped to `(0, y, 0)`
+    ///   if `hypot <= 580`), so Mario unlocks directly beneath the `(0, 507, 0)`
+    ///   Grand Star.
+    /// - Bowser 1 / 2: 260u outside Bowser toward Mario (outside `r=100`
+    ///   collision, right next to where `bhvBowserKey` drops straight down).
+    fn trigger_pos(s: &St, o: &Obj) -> [f32; 3] {
+        if s.level as u32 == LEVEL_BOWSER_3 {
+            let (dx, dz) = (-o.pos[0], -o.pos[2]);
+            let d = dx.hypot(dz);
+            if d <= 580.0 {
+                [0.0, o.pos[1], 0.0]
+            } else {
+                [o.pos[0] + dx / d * 560.0, o.pos[1], o.pos[2] + dz / d * 560.0]
+            }
+        } else {
+            let (dx, dz) = (s.pos[0] - o.pos[0], s.pos[2] - o.pos[2]);
+            let d = dx.hypot(dz);
+            if d > 1.0 {
+                [o.pos[0] + dx / d * 260.0, o.pos[1], o.pos[2] + dz / d * 260.0]
+            } else {
+                offset(o.pos, o.yaw, 260.0, 0.0, 0.0)
+            }
+        }
+    }
 }
 
 impl Objective for BowserDefeated {
@@ -1053,14 +1183,33 @@ impl Objective for BowserDefeated {
         if s.dialog >= 0 || bowser_prize_out(s) {
             return Eta::Done;
         }
-        // To 500 units of him (the game asks 700), then the dialog's start.
-        self.f.get(s).map_or(Eta::Lost, |o| Eta::Frames(frames_for((s.hdist(o.pos) - 500.0).max(0.0)) + (s.pos[1] - o.pos[1]).abs() as f64 / 30.0 + 10.0))
+        let Some(o) = self.f.get(s) else { return Eta::Lost };
+        let trig = Self::trigger_pos(s, o);
+        let d_trig = frames_for(dist(s.pos, trig));
+        let face_err = yaw_diff(s.yaw as i32, yaw_between(s.pos, o.pos)).abs() as f64;
+        let face_pen = (face_err / 32768.0) * 6.0;
+        let air_pen = if in_air(s) { 8.0 } else { 0.0 };
+        Eta::Frames(d_trig + face_pen + air_pen + 4.0)
     }
     fn success_value(&self) -> f64 {
         15.0
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        self.f.get(s).map(|o| o.pos)
+        let o = self.f.get(s)?;
+        let trig = Self::trigger_pos(s, o);
+        let at_trig = s.hdist(trig) <= 100.0 || (dist(trig, o.pos) < 180.0 && s.hdist(o.pos) <= 220.0);
+        if !at_trig {
+            Some(trig)
+        } else if yaw_diff(s.yaw as i32, yaw_between(s.pos, o.pos)).abs() > 0x1800 {
+            // At trigger_pos: turn to face Bowser.
+            Some(o.pos)
+        } else {
+            // Facing Bowser at trigger_pos: stop so `mario_ready_to_speak()` triggers immediately.
+            Some(s.pos)
+        }
+    }
+    fn arrival(&self, _s: &St) -> obrrt_core::Arrival {
+        obrrt_core::Arrival::Stop
     }
     fn exists_in(&self, s: &St) -> bool {
         self.f.base(s).is_some_and(|o| bowser_lies_beaten(s, o))
@@ -1121,6 +1270,10 @@ impl Objective for BowserThrow {
         Some(GaBudget { population: 24, generations: 6, horizon: 240 })
     }
     fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
+        let damaged = bowser_damaged(s, start) || (mem.flags & TOOK_DAMAGE) != 0;
+        if damaged {
+            mem.flags |= TOOK_DAMAGE;
+        }
         let o = match self.f.hit(s, start, |_, o| o.action == BOWSER_ACT_DEAD) {
             Ok(o) => o,
             Err(e) => return e,
@@ -1134,7 +1287,8 @@ impl Objective for BowserThrow {
         let from_mario = AIM_FRAMES + RELEASE_FRAMES + Self::flight(s, s.pos);
         // He dies at 0 (bowser.inc.c): health - 1 throws after this one.
         let rest = self.f.rest(start, |o0| o0.health - 1, BOWSER_HIT_CYCLE_FRAMES);
-        Eta::Frames(rest + match s.action {
+        let dmg_pen = if damaged { BOWSER_DAMAGE_PENALTY } else { 0.0 };
+        Eta::Frames(rest + dmg_pen + match s.action {
             ACT_PICKING_UP_BOWSER => PICKUP_FRAMES + SPIN_FRAMES + from_mario,
             ACT_HOLDING_BOWSER => {
                 (SPIN_TARGET - (s.angle_vel[1] as i32).abs()).max(0) as f64 / SPIN_ACCEL + from_mario
@@ -1144,16 +1298,23 @@ impl Objective for BowserThrow {
             _ => bowser_grab_eta(s, o) + PICKUP_FRAMES + SPIN_FRAMES + from_mario,
         })
     }
+    fn done_frames(&self, s: &St, mem: &Mem) -> f64 {
+        if (mem.flags & TOOK_DAMAGE) != 0 || (s.action & ACT_FLAG_INVULNERABLE) != 0 {
+            BOWSER_DAMAGE_PENALTY
+        } else {
+            0.0
+        }
+    }
     fn success_value(&self) -> f64 {
         15.0
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let o = self.f.get(s)?;
         if holding_bowser(s) {
-            // Spin: a stick direction rotating 0x3000 per frame accelerates
-            // him by 0x60 per frame (act_holding_bowser), to the 0x1000 cap in
-            // ~45 frames.
-            let a = (s.frame as i64 * 0x3000 % 0x10000) as i32;
+            // Spin: rotate stick by 0x5000/frame in the current spin direction
+            // (`act_holding_bowser` hits max ±0x80/frame accel once |Δyaw| >= 0x4000).
+            let dir: i64 = if s.angle_vel[1] < 0 { -1 } else { 1 };
+            let a = (s.frame as i64 * dir * 0x5000).rem_euclid(0x10000) as i32;
             Some(offset(s.pos, a, 500.0, 0.0, 0.0))
         } else {
             Some(bowser_grab_target(s, o))
@@ -1161,15 +1322,23 @@ impl Objective for BowserThrow {
     }
     fn steer_button(&self, s: &St) -> u16 {
         let Some(o) = self.f.get(s) else { return 0 };
-        let spin = self.spin_at(s);
+        let spin = self.spin_at(s).abs();
         if s.action == ACT_HOLDING_BOWSER {
-            // Release along Mario's yaw: when facing a bomb, at near-full spin
-            // (only angleVel >= ~0xF12 gives the 2.5x throw speed), or close
-            // to the bomb already.
-            let facing = Self::bombs(s).find(|b| yaw_diff(yaw_between(s.pos, b.pos), s.yaw as i32).abs() < 0x1400);
+            // Release along Mario's yaw when facing a bomb at 0xF12 super-throw spin,
+            // or medium/short spin when already close to the bomb — never at spin == 0.
+            let facing = Self::bombs(s)
+                .filter(|b| yaw_diff(yaw_between(s.pos, b.pos), s.yaw as i32).abs() < 0x1400)
+                .min_by(|a, b| s.hdist(a.pos).total_cmp(&s.hdist(b.pos)));
             match facing {
-                Some(b) if spin.abs() >= 0xE00 || s.hdist(b.pos) < 1300.0 => B_BUTTON,
-                _ => 0,
+                Some(b) => {
+                    let hd = s.hdist(b.pos);
+                    if spin >= SPIN_TARGET || (hd < 1500.0 && spin >= 0x700) || (hd < 950.0 && spin >= 0x300) {
+                        B_BUTTON
+                    } else {
+                        0
+                    }
+                }
+                None => 0,
             }
         } else if holding_bowser(s) {
             0
@@ -1332,6 +1501,209 @@ mod tests {
         };
         assert_eq!(gen_(1), 0);
         assert_eq!(gen_(4), 1);
+    }
+
+    /// `Bowser::Defeated`: B3 pre-positions 560u toward `(0, y, 0)` (clamped to
+    /// `(0, y, 0)` when `hypot <= 580`), B1/B2 targets 260u outside collision;
+    /// steering moves to `trigger_pos`, faces Bowser, then stops; ETA includes
+    /// distance, facing error, and airborne penalty.
+    #[test]
+    fn bowser_defeated_b3_prepositions_and_faces() {
+        // B3 far from origin: 560u from Bowser toward (0, y, 0).
+        let b_far = bowser(BOWSER_ACT_DEAD, 0, [1000.0, 307.0, 0.0]);
+        let s_far = st(LEVEL_BOWSER_3, [1200.0, 307.0, 400.0], vec![b_far.clone()]);
+        let def_far = BowserDefeated { f: Fight::new(&s_far, &b_far, None) };
+        let trig_far = BowserDefeated::trigger_pos(&s_far, &b_far);
+        assert!((trig_far[0] - 440.0).abs() < 1e-2 && trig_far[2].abs() < 1e-2, "trig_far={trig_far:?}");
+        assert_eq!(def_far.steer_target(&s_far), Some(trig_far));
+
+        // B3 within 580u of origin: clamped to (0, y, 0) directly under Grand Star.
+        let b_near = bowser(BOWSER_ACT_DEAD, 0, [400.0, 307.0, 300.0]);
+        let mut s_near = st(LEVEL_BOWSER_3, [0.0, 307.0, 0.0], vec![b_near.clone()]);
+        let def_near = BowserDefeated { f: Fight::new(&s_near, &b_near, None) };
+        assert_eq!(BowserDefeated::trigger_pos(&s_near, &b_near), [0.0, 307.0, 0.0]);
+
+        // At trigger_pos facing away -> steer_target turns toward Bowser.
+        s_near.yaw = -0x6000;
+        assert_eq!(def_near.steer_target(&s_near), Some(b_near.pos));
+        let eta_away = start_eta(&def_near, &s_near);
+
+        // At trigger_pos facing Bowser -> steer_target stops (s.pos) and ETA drops.
+        s_near.yaw = yaw_between(s_near.pos, b_near.pos) as i16;
+        assert_eq!(def_near.steer_target(&s_near), Some(s_near.pos));
+        let eta_facing = start_eta(&def_near, &s_near);
+        assert!(eta_facing < eta_away, "facing={eta_facing} away={eta_away}");
+
+        // Airborne penalty applies when Mario is in the air.
+        let mut s_air = s_near.clone();
+        s_air.action = ACT_FLAG_AIR;
+        assert!(start_eta(&def_near, &s_air) > eta_facing + 5.0);
+
+        // B1/B2: 260u outside Bowser toward Mario (outside r=100 collision).
+        let b1 = bowser(BOWSER_ACT_DEAD, 0, [500.0, 307.0, 0.0]);
+        let s_b1 = st(LEVEL_BOWSER_1, [1000.0, 307.0, 0.0], vec![b1.clone()]);
+        let trig_b1 = BowserDefeated::trigger_pos(&s_b1, &b1);
+        assert!((trig_b1[0] - 760.0).abs() < 1e-2 && trig_b1[2].abs() < 1e-2, "trig_b1={trig_b1:?}");
+    }
+
+    /// Hurtbox flanking ETA: walking into Bowser's chest increases ETA (no
+    /// chest-walk reward), flanking smoothly decreases ETA, and fire-breath
+    /// adds +25 in the front cone. Also checks action-aware target & buttons.
+    #[test]
+    fn bowser_grab_hurtbox_flank_and_actions() {
+        let home = [0.0; 3];
+        let eta_at = |pos: [f32; 3], act: i32| {
+            let s = bowser_st(pos, ACT_IDLE_TEST, bowser(act, 1, home), 0);
+            bowser_grab_eta(&s, &s.objects()[0])
+        };
+        // Walking straight into Bowser's front hurtbox (< 185u) is penalized, never rewarded.
+        let e_front_240 = eta_at([0.0, 0.0, 240.0], 0);
+        let e_chest_150 = eta_at([0.0, 0.0, 150.0], 0);
+        let e_chest_50 = eta_at([0.0, 0.0, 50.0], 0);
+        assert!(e_chest_150 > e_front_240 + 8.0, "150={e_chest_150} 240={e_front_240}");
+        assert!(e_chest_50 > e_chest_150 + 20.0, "50={e_chest_50} 150={e_chest_150}");
+
+        // Tight tangent flanking around Bowser's side (R ~ 240u) to his tail strictly decreases ETA.
+        let flank = [
+            eta_at([0.0, 0.0, 400.0], 0),
+            eta_at([210.0, 0.0, 120.0], 0),
+            eta_at([240.0, 0.0, 0.0], 0),
+            eta_at([180.0, 0.0, -180.0], 0),
+            eta_at([0.0, 0.0, -250.0], 0),
+        ];
+        assert!(falls(&flank), "flank ETA must fall smoothly: {flank:?}");
+
+        // Tight tangent target (R = 243u) vs wide hazard target (±420u) during charge/fire.
+        let s_front = bowser_st([10.0, 0.0, 250.0], ACT_IDLE_TEST, bowser(0, 3, home), 0);
+        let t_tight = bowser_grab_target(&s_front, &s_front.objects()[0]);
+        assert!((t_tight[0] - 240.0).abs() < 1e-2 && (t_tight[2] + 40.0).abs() < 1e-2, "t_tight={t_tight:?}");
+        let s_side = bowser_st([200.0, 0.0, 0.0], ACT_IDLE_TEST, bowser(0, 3, home), 0);
+        let t_curve = bowser_grab_target(&s_side, &s_side.objects()[0]);
+        assert!((t_curve[0] - 160.0).abs() < 1e-2 && (t_curve[2] + 280.0).abs() < 1e-2, "t_curve={t_curve:?}");
+        let s_charge = bowser_st([10.0, 0.0, 250.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_CHARGE_MARIO, 3, home), 0);
+        let t_charge = bowser_grab_target(&s_charge, &s_charge.objects()[0]);
+        assert!((t_charge[0] - 420.0).abs() < 1e-2, "t_charge={t_charge:?}");
+        let s_skyfire = bowser_st([10.0, 0.0, 250.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_SPIT_FIRE_INTO_SKY, 3, home), 0);
+        let t_skyfire = bowser_grab_target(&s_skyfire, &s_skyfire.objects()[0]);
+        assert!((t_skyfire[0] - 420.0).abs() < 1e-2, "t_skyfire={t_skyfire:?}");
+
+        // Fire cone adds +25 in front during BREATH_FIRE / SPIT_FIRE, drops off on the flank.
+        let e_fire_front = eta_at([0.0, 0.0, 600.0], BOWSER_ACT_BREATH_FIRE);
+        let e_idle_front = eta_at([0.0, 0.0, 600.0], 0);
+        assert!((e_fire_front - e_idle_front - 25.0).abs() < 1e-6);
+        let e_spit_front = eta_at([0.0, 0.0, 600.0], BOWSER_ACT_SPIT_FIRE_ONTO_FLOOR);
+        assert!((e_spit_front - e_idle_front - 25.0).abs() < 1e-6);
+        let e_fire_side = eta_at([600.0, 0.0, 0.0], BOWSER_ACT_BREATH_FIRE);
+        let e_idle_side = eta_at([600.0, 0.0, 0.0], 0);
+        assert!((e_fire_side - e_idle_side).abs() < 1e-6);
+
+        // Tilt lava platform steers to center [0, y, 0] and suppresses buttons.
+        let s_tilt = bowser_st([800.0, 307.0, 0.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_TILT_LAVA_PLATFORM, 1, [200.0, 307.0, 200.0]), 0);
+        assert_eq!(bowser_grab_target(&s_tilt, &s_tilt.objects()[0]), [0.0, 307.0, 0.0]);
+        assert_eq!(bowser_grab_button(&s_tilt, &s_tilt.objects()[0]), 0);
+
+        // B1 jump slam and B3 shockwave hint A_BUTTON.
+        let s_slam = bowser_st([0.0, 0.0, 500.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_QUICK_JUMP, 1, [0.0, 80.0, 0.0]), 0);
+        assert_eq!(bowser_grab_button(&s_slam, &s_slam.objects()[0]), A_BUTTON);
+        let mut s_wave = st(
+            LEVEL_BOWSER_3,
+            [0.0, 0.0, 500.0],
+            vec![bowser(0, 3, home), obj("bhvBowserShockWave", 11, home, 0, 0)],
+        );
+        s_wave.action = ACT_IDLE_TEST;
+        assert_eq!(bowser_grab_button(&s_wave, &s_wave.objects()[0]), A_BUTTON);
+
+        // B_BUTTON grab requires behind_bowser + near tail + aligned yaw.
+        let s_behind = bowser_st([0.0, 0.0, -320.0], ACT_IDLE_TEST, bowser(0, 1, home), 0);
+        assert_eq!(bowser_grab_button(&s_behind, &s_behind.objects()[0]), B_BUTTON);
+    }
+
+    /// Full hitless penalty in both `BowserGrabTail` and `BowserThrow`: +60 in
+    /// `eta` and +60 in `done_frames` on health drop or `ACT_FLAG_INVULNERABLE`.
+    #[test]
+    fn bowser_hitless_invulnerable_and_damage_penalties() {
+        let home = [0.0; 3];
+        let start = bowser_st([0.0, 0.0, -350.0], ACT_IDLE_TEST, bowser(0, 1, home), 0);
+        let o = start.objects()[0].clone();
+        let grab = BowserGrabTail { f: Fight::new(&start, &o, None) };
+        let throw = BowserThrow { f: Fight::new(&start, &o, None) };
+
+        // Clean vs ACT_FLAG_INVULNERABLE on GrabTail & Throw.
+        let mut invuln = start.clone();
+        invuln.action = ACT_IDLE_TEST | ACT_FLAG_INVULNERABLE;
+        let grab_clean = grab.eta(&start, &start, &mut Mem::default()).frames();
+        let grab_inv = grab.eta(&invuln, &start, &mut Mem::default()).frames();
+        assert!((grab_inv - grab_clean - 60.0).abs() < 1e-6, "grab inv={grab_inv} clean={grab_clean}");
+        let throw_clean = throw.eta(&start, &start, &mut Mem::default()).frames();
+        let throw_inv = throw.eta(&invuln, &start, &mut Mem::default()).frames();
+        assert!((throw_inv - throw_clean - 60.0).abs() < 1e-6, "throw inv={throw_inv} clean={throw_clean}");
+
+        // Taking damage mid-attempt latches TOOK_DAMAGE so done_frames returns 60.0
+        // even when finishing cleanly on a later frame.
+        let mut hit_mid = start.clone();
+        hit_mid.health -= 0x200;
+        let mut done_grab = hit_mid.clone();
+        done_grab.action = ACT_PICKING_UP_BOWSER;
+        let mut mem = Mem::default();
+        assert!(!grab.eta(&hit_mid, &start, &mut mem).done());
+        assert_eq!(grab.eta(&done_grab, &start, &mut mem), Eta::Done);
+        assert_eq!(grab.done_frames(&done_grab, &mem), 60.0);
+
+        let mut clean_done_grab = start.clone();
+        clean_done_grab.action = ACT_PICKING_UP_BOWSER;
+        let mut mem_clean = Mem::default();
+        assert_eq!(grab.eta(&clean_done_grab, &start, &mut mem_clean), Eta::Done);
+        assert_eq!(grab.done_frames(&clean_done_grab, &mem_clean), 0.0);
+
+        // Same for BowserThrow: taking a hit before throwing costs 60.0 in done_frames.
+        let mut done_throw = bowser_st([0.0, 0.0, -350.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_THROWN, 0, [0.0, 0.0, 2300.0]), 0);
+        done_throw.health -= 0x200;
+        let mut tmem = Mem::default();
+        assert_eq!(throw.eta(&done_throw, &start, &mut tmem), Eta::Done);
+        assert_eq!(throw.done_frames(&done_throw, &tmem), 60.0);
+
+        let clean_done_throw = bowser_st([0.0, 0.0, -350.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_THROWN, 0, [0.0, 0.0, 2300.0]), 0);
+        let mut tmem_clean = Mem::default();
+        assert_eq!(throw.eta(&clean_done_throw, &start, &mut tmem_clean), Eta::Done);
+        assert_eq!(throw.done_frames(&clean_done_throw, &tmem_clean), 0.0);
+    }
+
+    /// `BowserThrow` spin steering & release: 0x5000/f bidirectional spin and
+    /// exact 0xF12 super-throw threshold (never releasing at spin == 0).
+    #[test]
+    fn bowser_throw_super_threshold_and_bidirectional_spin() {
+        let home = [0.0; 3];
+        let mk = |pos: [f32; 3], av: i16, frame: u32| {
+            let mut s = bowser_st(pos, ACT_HOLDING_BOWSER, bowser(0, 1, home), av);
+            s.yaw = 0; // facing bomb at [0, 0, 3000]
+            s.frame = frame;
+            s
+        };
+        let s0 = mk([0.0, 0.0, 0.0], 0, 10);
+        let throw = BowserThrow { f: Fight::new(&s0, &s0.objects()[0], None) };
+
+        // Bidirectional 0x5000/f stick rotation.
+        let dir_yaw = |s: &St| {
+            let t = throw.steer_target(s).unwrap();
+            yaw_between(s.pos, t)
+        };
+        assert_eq!(yaw_diff(dir_yaw(&mk(home, 0x400, 11)), dir_yaw(&mk(home, 0x400, 10))), 0x5000);
+        assert_eq!(yaw_diff(dir_yaw(&mk(home, -0x400, 11)), dir_yaw(&mk(home, -0x400, 10))), -0x5000);
+
+        // Far from bomb (3000u): wait for full 0xF12 super-throw (both signs).
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 0.0], 0, 10)), 0);
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 0.0], 0xF11, 10)), 0);
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 0.0], 0xF12, 10)), B_BUTTON);
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 0.0], -0xF12, 10)), B_BUTTON);
+
+        // Medium range (< 1500u): needs >= 0x700.
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 1700.0], 0x6FF, 10)), 0);
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 1700.0], 0x700, 10)), B_BUTTON);
+
+        // Close range (< 950u): needs >= 0x300, NEVER releases at spin == 0.
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 2500.0], 0, 10)), 0);
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 2500.0], 0x2FF, 10)), 0);
+        assert_eq!(throw.steer_button(&mk([0.0, 0.0, 2500.0], 0x300, 10)), B_BUTTON);
     }
 
     const ACT_IDLE_TEST: u32 = obrrt_core::layout::ACT_IDLE;

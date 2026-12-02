@@ -1121,6 +1121,9 @@ impl Speed {
     /// Whether cell `c` is strictly dominated by all known exits of its
     /// `(zone, stars, keys, ddd_sub)` place on the route.
     pub fn dominated(&self, a: &Archive, c: &Cell) -> bool {
+        if c.dominated {
+            return true;
+        }
         let (Some(keys), Some(stars)) = progress(c) else { return false };
         let z = a.nodes[c.node as usize].zone;
         let ddd = key_ddd_sub(&c.key);

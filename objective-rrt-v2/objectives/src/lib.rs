@@ -21,6 +21,7 @@ mod painting;
 mod painting_table;
 pub mod setup;
 mod star;
+pub mod tricks;
 pub mod walk;
 
 use std::sync::Arc;
@@ -206,12 +207,20 @@ impl Generator for Registry {
                 INTERACT_COIN if o.bhv_name() == "bhvHiddenBlueCoin" => {}
                 INTERACT_COIN => out.push(Arc::new(coin::Collect::new(b, o))),
                 INTERACT_STAR_OR_KEY => out.push(Arc::new(star::Collect::new(b, o))),
-                // A spawned star in its spawn cutscene has no star hitbox yet
-                // (bhvSpawnedStar sets it in action 3); target it from the
-                // spawn on (star.rs).
-                _ if star::spawned_star(o) => out.push(Arc::new(star::Collect::new(b, o))),
+                // A spawned star in its spawn cutscene (or a Bowser key falling
+                // during oAction == 0) has no star/key hitbox yet; target it
+                // immediately so Mario pre-positions under the landing spot.
+                _ if star::spawned_star(o) || star::bowser_key(o) => {
+                    out.push(Arc::new(star::Collect::new(b, o)))
+                }
                 INTERACT_WARP_DOOR | INTERACT_DOOR => out.push(Arc::new(door::Enter::new(b, o))),
                 INTERACT_GRABBABLE => {
+                    // Bowser has dedicated tail-grab / throw objectives in
+                    // extra/bosses.rs; raw Object::Grab targets his front origin
+                    // and walks Mario straight into his body hurtbox.
+                    if o.bhv_name() == "bhvBowser" {
+                        continue;
+                    }
                     let boss = BOSSES.contains(&o.bhv_name());
                     // A boss whose star is already collected needn't be beaten.
                     if boss && boss::boss_star(o.bhv_name()).is_some_and(|(c, i)| b.has_star(c, i)) {
@@ -241,6 +250,7 @@ impl Generator for Registry {
             near_len(&mut out);
         }
         extra::generate_level(b, &mut out);
+        tricks::generate_level(b, &mut out);
         if b.level as u32 == LEVEL_CASTLE {
             for p in painting_table::PAINTINGS.iter().filter(|p| p.area == b.area) {
                 out.push(Arc::new(painting::Enter::new(b, p)));

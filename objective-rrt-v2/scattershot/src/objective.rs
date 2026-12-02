@@ -139,6 +139,10 @@ pub struct RunConfig {
     pub near_star_boost: Option<[f64; 2]>,
     #[serde(default)]
     pub directive_weights: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub trick_pool: Option<String>,
+    #[serde(default)]
+    pub tricks: Option<crate::trick_pool::TrickFilter>,
 }
 
 /// Optional split file wrapper: `{"name": "...", "doc": "...", "version": "us", "config": {...}, "atlas": {...}}`.
@@ -182,14 +186,21 @@ pub struct Tree {
 }
 
 impl Tree {
+    pub fn from_atlas_file(path: impl AsRef<std::path::Path>) -> Result<Tree> {
+        let json = std::fs::read_to_string(path)?;
+        Tree::load(&json)
+    }
+
     pub fn load(json: &str) -> Result<Tree> {
         let raw: Value = serde_json::from_str(json)?;
-        let (config, spec, version): (RunConfig, Spec, Option<String>) = if raw.get("atlas").is_some() {
+        let (config, mut spec, version): (RunConfig, Spec, Option<String>) = if raw.get("atlas").is_some() {
             let f: AtlasFile = serde_json::from_value(raw)?;
             (f.config, f.atlas, f.version)
         } else {
             (RunConfig::default(), serde_json::from_value(raw)?, None)
         };
+        crate::trick_pool::attach_tricks_to_atlas(&config, &mut spec, version.as_deref())
+            .map_err(|e| anyhow::anyhow!("trick pool attachment failed: {e}"))?;
         let mut insts = Vec::new();
         add(&spec, &mut insts)?;
         let objects = insts.iter().any(|i| i.obj.needs_objects());

@@ -70,10 +70,18 @@ pub fn spawned_star(o: &Obj) -> bool {
     matches!(o.bhv_name(), "bhvSpawnedStar" | "bhvSpawnedStarNoLevelExit" | "bhvStarSpawnCoordinates")
 }
 
-/// A spawned star not yet collectable: in its spawn cutscene (before action
-/// 3, for all three behaviours).
+/// A spawned star or Bowser key not yet collectable: in its spawn cutscene
+/// (before action 3 for spawned stars, action 2 for the Grand Star, action 1
+/// for a Bowser key).
 pub fn spawning(o: &Obj) -> bool {
-    (spawned_star(o) && o.action < 3) || (grand_star(o) && o.action < 2)
+    (spawned_star(o) && o.action < 3) || (grand_star(o) && o.action < 2) || (bowser_key(o) && o.action < 1)
+}
+
+/// The Bowser key (`bhvBowserKey`, spawned by Bowser 1/2's death): bounces down
+/// straight onto the floor with `oForwardVel == 0` during action 0, becoming
+/// collectable (`INTERACT_STAR_OR_KEY`) in action 1 (bowser_key.inc.c).
+pub fn bowser_key(o: &Obj) -> bool {
+    o.bhv_name() == "bhvBowserKey"
 }
 
 /// The Grand Star (bhvGrandStar, spawned by Bowser 3's death, bowser.inc.c `bowser_spawn_collectable`): 70
@@ -130,7 +138,13 @@ pub fn star_blocked(s: &St, course: i16, index: u8) -> bool {
 
 impl Collect {
     pub fn new(b: &St, o: &Obj) -> Collect {
-        Collect { id: o.id, pos: rest_pos(o), zone: b.zone(), star: star_of(b, o), spawning: spawning(o), grand: grand_star(o) }
+        let pos = if bowser_key(o) && o.action < 1 {
+            // Key falls straight down with oForwardVel == 0 onto (o.pos[0], floor_y, o.pos[2]).
+            [o.pos[0], b.pos[1], o.pos[2]]
+        } else {
+            rest_pos(o)
+        };
+        Collect { id: o.id, pos, zone: b.zone(), star: star_of(b, o), spawning: spawning(o), grand: grand_star(o) }
     }
 
     fn here(&self, s: &St) -> bool {
@@ -207,5 +221,26 @@ impl Objective for Collect {
     }
     fn kinship(&self) -> u32 {
         10
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::testkit::{obj, st};
+    use obrrt_core::layout::LEVEL_BOWSER_1;
+
+    #[test]
+    fn bowser_key_spawning_targets_floor_under_key() {
+        let key_falling = obj("bhvBowserKey", 3, [420.0, 950.0, -180.0], 0, 0);
+        let key_landed = obj("bhvBowserKey", 3, [420.0, 307.0, -180.0], 1, 0);
+        assert!(bowser_key(&key_falling));
+        assert!(spawning(&key_falling));
+        assert!(!spawning(&key_landed));
+
+        let b = st(LEVEL_BOWSER_1, [100.0, 307.0, 50.0], vec![key_falling.clone()]);
+        let c = Collect::new(&b, &key_falling);
+        assert!(c.spawning);
+        assert_eq!(c.steer_target(&b), Some([420.0, 307.0, -180.0]));
     }
 }

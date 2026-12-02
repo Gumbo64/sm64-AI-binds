@@ -626,6 +626,9 @@ impl Eta {
 /// Reference pace (units per frame) distances are turned into frames by.
 pub const PACE: f64 = 30.0;
 
+/// Mario's lava-boost action (`ACT_LAVA_BOOST`, `sm64.h`: launches Mario at `vy = 84`).
+pub const ACT_LAVA_BOOST: u32 = 0x0102_08B7;
+
 /// Default start softmax temperature in ETA frames: a start 60 frames
 /// further away is e times less likely.
 pub const START_TEMPERATURE: f64 = 60.0;
@@ -831,6 +834,12 @@ pub trait Objective: Send + Sync {
     /// ([`version::applies`]).
     fn versions(&self) -> &[Version] {
         &[]
+    }
+    /// Whether this objective intentionally uses `ACT_LAVA_BOOST` / non-fatal damage
+    /// (e.g. `Lll::VolcanoShortcut`). When `false` (default), GA rollouts penalize
+    /// non-fatal damage / lava boosts and avoid cutting segments mid-lava-boost.
+    fn allows_lava_boost(&self) -> bool {
+        false
     }
 }
 

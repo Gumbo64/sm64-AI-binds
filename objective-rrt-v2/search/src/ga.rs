@@ -17,7 +17,7 @@ use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 use anyhow::Result;
-use obrrt_core::{Budget, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, PadPolicy, Precision, St, read_state};
+use obrrt_core::{ACT_LAVA_BOOST, Budget, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, PadPolicy, Precision, St, read_state};
 use rand::Rng;
 use rand::rngs::SmallRng;
 use sm64_binds::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
@@ -2013,12 +2013,29 @@ fn ga_regret() -> usize {
     *N.get_or_init(|| std::env::var("OBRRT_GA_REGRET").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
+/// Non-fatal damage / lava-boost penalty (in ETA frames) for one rollout step
+/// when the active objective does not intentionally allow lava boosts.
+/// - Losing wedges costs `20.0` ETA frames per wedge (so a 3-wedge lava hit
+///   costs `60.0` ETA frames; genuine shortcuts saving >60f still win while
+///   gratuitous lava hops lose).
+/// - Entering `ACT_LAVA_BOOST` costs at least `45.0` ETA frames immediately
+///   (using `.max(...)` so wedge loss on the same frame is not double-counted).
+/// - Healing gives `0.0` bonus (asymmetric).
+fn nonfatal_damage_penalty(allow_lava: bool, prev_wedges: i32, cur_wedges: i32, prev_action: u32, cur_action: u32) -> f64 {
+    if allow_lava {
+        return 0.0;
+    }
+    let wedge_pen = if cur_wedges < prev_wedges { 20.0 * (prev_wedges - cur_wedges) as f64 } else { 0.0 };
+    let lava_entry_pen = if cur_action == ACT_LAVA_BOOST && prev_action != ACT_LAVA_BOOST { 45.0 } else { 0.0 };
+    wedge_pen.max(lava_entry_pen)
+}
+
 /// The open fitness with regret: per step k (state k + 1) the discounted sum
 /// S_k minus max over j in (k, k + n] of γ^j × (eta_j − eta_k) for a rise in
 /// the same stage, or γ^j × `death` for a death or Lost at j; the best value
 /// (> 0, the earliest on ties) and its state index, and that step's cut ETA
 /// (None: the empty prefix). One pass of n per step after the fold.
-fn regret_best(rec: &[(f64, f64, usize, f64)], gamma: f64, n: usize, death: f64) -> (f64, usize, Option<f64>) {
+fn regret_best(rec: &[(f64, f64, usize, f64, bool)], gamma: f64, n: usize, death: f64) -> (f64, usize, Option<f64>) {
     let mut disc = vec![1.0; rec.len()];
     for k in 1..rec.len() {
         disc[k] = disc[k - 1] * gamma;
@@ -2037,7 +2054,7 @@ fn regret_best(rec: &[(f64, f64, usize, f64)], gamma: f64, n: usize, death: f64)
             }
         }
         let v = sum - worst;
-        if v > best {
+        if rec[k].4 && v > best {
             best = v;
             at = k + 1;
             if !rec[k].1.is_nan() {
@@ -2300,10 +2317,13 @@ impl Worker {
         }
         let (mut sum, mut disc) = (0.0, 1.0);
         let (mut best, mut at, mut cut_eta) = (0.0, 0, prev);
+        let allow_lava_stages: Vec<bool> = stages.iter().map(|o| o.allows_lava_boost()).collect();
+        let mut prev_wedges = start.wedges();
+        let mut prev_action = start.action;
         // OBRRT_GA_REGRET=N: per step (reward, the stage's ETA after it, the
-        // stage index, the cut ETA), for the regretted argmax after the fold.
+        // stage index, the cut ETA, can_cut), for the regretted argmax after the fold.
         let regret = ga_regret();
-        let mut rec: Vec<(f64, f64, usize, f64)> = Vec::new();
+        let mut rec: Vec<(f64, f64, usize, f64, bool)> = Vec::new();
         // OBRRT_GA_GAMMAS (qd.rs): the same rewards under the extra γ's.
         let qx = crate::qd::extra_gammas();
         let (mut qx_sum, mut qx_disc, mut qx_best, mut qx_at) = (vec![0.0; qx.len()], vec![1.0; qx.len()], vec![0.0; qx.len()], vec![0usize; qx.len()]);
@@ -2361,7 +2381,7 @@ impl Worker {
             if end {
                 if regret > 0 {
                     // A death or Lost: a rise of the death penalty.
-                    rec.push((r, f64::NAN, ends.len(), cut_eta));
+                    rec.push((r, f64::NAN, ends.len(), cut_eta, false));
                 }
                 sum += disc * r;
                 if sum > best {
@@ -2412,6 +2432,12 @@ impl Worker {
                     c.cur.push((t, full, save, kk));
                 }
             }
+            let allow_lava = allow_lava_stages[k];
+            let cur_wedges = st.wedges();
+            let cur_action = st.action;
+            r -= nonfatal_damage_penalty(allow_lava, prev_wedges, cur_wedges, prev_action, cur_action);
+            prev_wedges = cur_wedges;
+            prev_action = cur_action;
             traj.push(st);
             r += prev - eta.frames();
             if eta.done() {
@@ -2441,21 +2467,24 @@ impl Worker {
             } else {
                 prev = eta.frames();
             }
+            // Do not cut an unmet-stage segment mid-ACT_LAVA_BOOST unless the objective
+            // intentionally uses lava boosts; force the GA to land on safe ground first.
+            let can_cut = allow_lava || ends.len() == stages.len() || eta.done() || cur_action != ACT_LAVA_BOOST;
             if regret > 0 {
                 let ce = if ends.len() < stages.len() { prev } else { 0.0 };
                 // The ETA of the stage this step ended in (a met stage: 0).
                 let stage_eta = if eta.done() { 0.0 } else { eta.frames() };
-                rec.push((r, stage_eta, if eta.done() { ends.len() - 1 } else { ends.len() }, ce));
+                rec.push((r, stage_eta, if eta.done() { ends.len() - 1 } else { ends.len() }, ce, can_cut));
             }
             sum += disc * r;
             disc *= gamma;
-            if sum > best {
+            if can_cut && sum > best {
                 (best, at, cut_eta) = (sum, traj.len() - 1, if ends.len() < stages.len() { prev } else { 0.0 });
             }
             for i in 0..qx.len() {
                 qx_sum[i] += qx_disc[i] * r;
                 qx_disc[i] *= qx[i];
-                if qx_sum[i] > qx_best[i] {
+                if can_cut && qx_sum[i] > qx_best[i] {
                     (qx_best[i], qx_at[i]) = (qx_sum[i], traj.len() - 1);
                 }
             }
@@ -3206,5 +3235,41 @@ impl Worker {
             segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, model, tail, played: committed });
         }
         Ok(Attempt { segments, frames, died: best.died, ga, dense })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nonfatal_damage_penalty_scales_and_respects_allow_lava() {
+        const ACT_WALKING: u32 = 0x0400_0440;
+        // Opt-in lava objectives incur zero penalty.
+        assert_eq!(nonfatal_damage_penalty(true, 8, 5, ACT_WALKING, ACT_LAVA_BOOST), 0.0);
+        // Normal damage: 20 ETA-frames per wedge lost, asymmetric (healing = 0).
+        assert_eq!(nonfatal_damage_penalty(false, 8, 7, ACT_WALKING, ACT_WALKING), 20.0);
+        assert_eq!(nonfatal_damage_penalty(false, 8, 5, ACT_WALKING, ACT_WALKING), 60.0);
+        assert_eq!(nonfatal_damage_penalty(false, 5, 6, ACT_WALKING, ACT_WALKING), 0.0);
+        // Entering ACT_LAVA_BOOST: minimum 45 ETA-frames even before wedges drain;
+        // 3-wedge drop on entry frame uses .max(...) => 60 (no double-counting).
+        assert_eq!(nonfatal_damage_penalty(false, 8, 8, ACT_WALKING, ACT_LAVA_BOOST), 45.0);
+        assert_eq!(nonfatal_damage_penalty(false, 8, 5, ACT_WALKING, ACT_LAVA_BOOST), 60.0);
+        // Staying in ACT_LAVA_BOOST without further wedge loss incurs no extra entry penalty.
+        assert_eq!(nonfatal_damage_penalty(false, 5, 5, ACT_LAVA_BOOST, ACT_LAVA_BOOST), 0.0);
+    }
+
+    #[test]
+    fn regret_best_skips_disallowed_mid_lava_cut() {
+        // Frame 1 (k=0): mid-lava-boost apex with highest reward (+50) but can_cut=false.
+        // Frame 2 (k=1): safe landing with lower cumulative reward (+30) and can_cut=true.
+        let rec = vec![
+            (50.0, 10.0, 0, 10.0, false),
+            (-20.0, 30.0, 0, 30.0, true),
+        ];
+        let (best, at, ce) = regret_best(&rec, 1.0, 5, 1000.0);
+        assert_eq!(at, 2);
+        assert!((best - 30.0).abs() < 1e-9);
+        assert_eq!(ce, Some(30.0));
     }
 }

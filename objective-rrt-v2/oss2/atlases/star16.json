@@ -4,7 +4,7 @@
   "doc": "Unified 16-Star Run Config + Hierarchical Bucketing Atlas (v7): clean split between top-level run config (tech, directive exclusions, global weights) and the pure bucketing atlas tree.",
   "config": {
     "tech": "all,-moatwarp",
-    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,-moatwarp",
     "exclude_directives": [
       "Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait",
       "Coin::Collect", "Coins::Milestone", "CoinFormation::Sweep",
@@ -162,9 +162,12 @@
     {
       "kind": "Stage",
       "name": "Bowser1",
-      "params": { "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8 },
+      "params": {
+        "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 10, "key_vy_sign": true,
+        "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+      },
       "children": [
-        { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+        { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
       ]
     },
     {
@@ -212,7 +215,10 @@
     {
       "kind": "Stage",
       "name": "Course_LLL_Volcano",
-      "params": { "level": 22, "area": 2, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8 },
+      "params": {
+        "level": 22, "area": 2, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8,
+        "directive_weights": { "Lll::VolcanoShortcut": 24.0, "Star::Collect": 24.0 }
+      },
       "children": [
         { "kind": "StarCollect", "name": "LLLVolcanoStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
       ]
@@ -305,9 +311,12 @@
     {
       "kind": "Stage",
       "name": "Bowser2",
-      "params": { "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8 },
+      "params": {
+        "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 11, "key_vy_sign": true,
+        "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+      },
       "children": [
-        { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+        { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
       ]
     },
     {
@@ -375,9 +384,12 @@
     {
       "kind": "Stage",
       "name": "Bowser3",
-      "params": { "level": 34, "grid_log2": 8, "y_grid_log2": 8 },
+      "params": {
+        "level": 34, "grid_log2": 8, "y_grid_log2": 10, "key_vy_sign": true,
+        "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+      },
       "children": [
-        { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+        { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
       ]
     },
     {

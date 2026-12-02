@@ -410,3 +410,62 @@ fn air_kick_buttons() {
     let land = mk(979, ACT_FREEFALL_LAND, [0.0; 3], 20.0, 0, [0.0, 1.0, 0.0]);
     assert_eq!(extra_pad(Extra::AirKick, &land, t, Arrival::Pass, 5).unwrap().button, A_BUTTON);
 }
+
+/// Forward sideflip (ForwardSideFlip): stateless 3-step sequence
+/// WALKING(fv>=16) -> back stick, 0 -> TURNING_AROUND -> fwd stick, A ->
+/// SIDE_FLIP -> fwd stick, 0 -> AIR_HIT_WALL -> fwd stick, A.
+#[test]
+fn forward_sideflip_sequence() {
+    use super::Ctx;
+    use super::extra::{Extra, extra_pad, plausible};
+    use obrrt_core::buttons::A_BUTTON;
+
+    const ACT_TURNING_AROUND: u32 = 0x0000_0443;
+    const ACT_SIDE_FLIP: u32 = 0x0100_0887;
+    const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
+
+    // Mario at origin facing +z (yaw=0, cam_yaw=0); target ahead and tall (+z, dy=250).
+    // With cam_yaw=0, forward (+z) is stick (0, -127) and backward (-z) is stick (0, +127).
+    let t = [0.0, 250.0, 600.0];
+
+    // Ground fv < 16: build speed straight toward target with button = 0.
+    let slow = mk(980, ACT_WALKING, [0.0; 3], 10.0, 0, [0.0, 1.0, 0.0]);
+    let p_slow = extra_pad(Extra::ForwardSideFlip, &slow, t, Arrival::Pass, 0).unwrap();
+    assert_eq!(p_slow.button, 0);
+    assert!(p_slow.stick_y < -100 && p_slow.stick_x.abs() < 10, "expected fwd stick: {p_slow:?}");
+
+    // Step 1: WALKING(fv >= 16) facing target -> 1-frame backward stick, button = 0.
+    let fast = mk(980, ACT_WALKING, [0.0; 3], 20.0, 0, [0.0, 1.0, 0.0]);
+    let p1 = extra_pad(Extra::ForwardSideFlip, &fast, t, Arrival::Pass, 1).unwrap();
+    assert_eq!(p1.button, 0);
+    assert!(p1.stick_y > 100 && p1.stick_x.abs() < 10, "expected back stick: {p1:?}");
+
+    // Step 2: TURNING_AROUND -> snap stick forward toward target + A_BUTTON.
+    let turn = mk(980, ACT_TURNING_AROUND, [0.0; 3], 16.0, 0, [0.0, 1.0, 0.0]);
+    let p2 = extra_pad(Extra::ForwardSideFlip, &turn, t, Arrival::Pass, 2).unwrap();
+    assert_eq!(p2.button, A_BUTTON);
+    assert!(p2.stick_y < -100 && p2.stick_x.abs() < 10, "expected fwd stick: {p2:?}");
+
+    // Step 3: SIDE_FLIP -> hold stick forward toward target, button = 0 (re-arms A for wall kick).
+    let flip = mk(980, ACT_SIDE_FLIP, [0.0, 62.0, 20.0], 20.0, 0, [0.0, 1.0, 0.0]);
+    let p3 = extra_pad(Extra::ForwardSideFlip, &flip, t, Arrival::Pass, 3).unwrap();
+    assert_eq!(p3.button, 0);
+    assert!(p3.stick_y < -100 && p3.stick_x.abs() < 10, "expected fwd stick: {p3:?}");
+
+    // Follow-up: AIR_HIT_WALL -> immediate fresh A_BUTTON for WALL_KICK_AIR.
+    let wall = mk(980, ACT_AIR_HIT_WALL, [0.0, 200.0, 300.0], 0.0, 0, [0.0, 1.0, 0.0]);
+    let p4 = extra_pad(Extra::ForwardSideFlip, &wall, t, Arrival::Pass, 4).unwrap();
+    assert_eq!(p4.button, A_BUTTON);
+
+    // Plausibility checks:
+    assert!(plausible(Extra::ForwardSideFlip, &fast, &Ctx::with(&fast, t, Arrival::Pass)));
+    // Target behind -> not plausible.
+    let behind = mk(980, ACT_WALKING, [0.0; 3], 20.0, i16::MIN, [0.0, 1.0, 0.0]);
+    assert!(!plausible(Extra::ForwardSideFlip, &behind, &Ctx::with(&behind, t, Arrival::Pass)));
+    // Low ceiling -> not plausible.
+    let mut low_ceil = fast.clone();
+    low_ceil.ceil_y = 200.0;
+    assert!(!plausible(Extra::ForwardSideFlip, &low_ceil, &Ctx::with(&low_ceil, t, Arrival::Pass)));
+    // Flat target -> not plausible.
+    assert!(!plausible(Extra::ForwardSideFlip, &fast, &Ctx::with(&fast, [0.0, 20.0, 600.0], Arrival::Pass)));
+}

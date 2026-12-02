@@ -35,6 +35,10 @@ const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
 const MIN_SLOPE_NY: f32 = 0.9971;
 /// Target hyperspeed threshold for handing off to `Tech::HyperWalk`.
 const TARGET_HSG_SPD: f32 = 150.0;
+/// Minimum negative BLJ exit speed for flat-ground C-Up speed reversal (`<= -80`).
+const FLAT_BLJ_MIN_FV: f32 = -80.0;
+/// Minimum preserved positive speed during flat-ground C-Up reversal combo.
+const FLAT_REV_MIN_POS: f32 = 60.0;
 
 fn facing_downhill(s: &St) -> bool {
     let down_yaw = (s.floor_normal[0].atan2(s.floor_normal[2]) * 32768.0 / std::f32::consts::PI) as i32;
@@ -58,6 +62,9 @@ pub struct CUpBrakingHsg {
     zone: (u16, u8),
     cell: [i32; 3],
     target_spd: f32,
+    /// Flat-ground hyperspeed BLJ exit speed reversal (`fv <= -80` -> `Z + C-Up`
+    /// -> positive `CROUCH_SLIDE` -> `BRAKING` -> `B` / `A+B` `JUMP_KICK`).
+    flat_reverse: bool,
 }
 
 impl Objective for CUpBrakingHsg {
@@ -66,10 +73,17 @@ impl Objective for CUpBrakingHsg {
     }
 
     fn key(&self) -> String {
-        format!(
-            "cupbraking:{}_{}:{},{},{}:{}",
-            self.zone.0, self.zone.1, self.cell[0], self.cell[1], self.cell[2], self.target_spd as i32
-        )
+        if self.flat_reverse {
+            format!(
+                "cupbraking:flat:{}_{}:{},{},{}:{}",
+                self.zone.0, self.zone.1, self.cell[0], self.cell[1], self.cell[2], self.target_spd as i32
+            )
+        } else {
+            format!(
+                "cupbraking:{}_{}:{},{},{}:{}",
+                self.zone.0, self.zone.1, self.cell[0], self.cell[1], self.cell[2], self.target_spd as i32
+            )
+        }
     }
 
     fn obj_weight(&self, _: &St) -> f64 {
@@ -81,6 +95,12 @@ impl Objective for CUpBrakingHsg {
             return false;
         }
         let ny = s.floor_normal[1];
+        if self.flat_reverse {
+            return ny >= MIN_SLOPE_NY
+                && (s.forward_vel <= FLAT_BLJ_MIN_FV
+                    || (matches!(s.action, ACT_CROUCH_SLIDE | ACT_BRAKING | ACT_MOVE_PUNCHING)
+                        && s.forward_vel >= FLAT_REV_MIN_POS));
+        }
         let on_steep = ny > 0.5 && ny < MIN_SLOPE_NY;
         let in_setup = matches!(s.action, ACT_BRAKING | ACT_CROUCH_SLIDE | ACT_FREEFALL_LAND);
         on_steep || in_setup
@@ -100,23 +120,45 @@ impl Objective for CUpBrakingHsg {
 
     fn pad_overlay(&self) -> Option<PadOverlay> {
         let target_spd = self.target_spd;
-        Some(PadOverlay::new(move |traj, pads, mut g| {
+        let flat_reverse = self.flat_reverse;
+        Some(PadOverlay::keyed(move |traj, pads, mut g| {
             g.button = apply_abc_constraint(g.button);
             if let Some(s) = traj.last() {
                 let ny = s.floor_normal[1];
                 let spd = s.forward_vel.abs();
                 let held_b = pads.last().is_some_and(|p| p.button & B_BUTTON != 0);
+                if flat_reverse {
+                    // Flat-ground BLJ exit speed reversal (50-star door TAS combo):
+                    // Z + C-Up (aimed by genome stick) -> positive CROUCH_SLIDE ->
+                    // C-Up -> BRAKING -> B / A+B -> JUMP_KICK.
+                    if s.action == ACT_MOVE_PUNCHING && s.forward_vel >= FLAT_REV_MIN_POS {
+                        return (GamePad::new(apply_abc_constraint(A_BUTTON), g.stick_x, g.stick_y), false);
+                    }
+                    if s.action == ACT_BRAKING && s.forward_vel >= FLAT_REV_MIN_POS {
+                        if !held_b {
+                            return (GamePad::new(apply_abc_constraint(A_BUTTON | B_BUTTON), g.stick_x, g.stick_y), true);
+                        }
+                        return (GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0), false);
+                    }
+                    if s.action == ACT_CROUCH_SLIDE && s.forward_vel >= FLAT_REV_MIN_POS {
+                        return (GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0), false);
+                    }
+                    if s.forward_vel <= FLAT_BLJ_MIN_FV && ny >= MIN_SLOPE_NY {
+                        return (GamePad::new(apply_abc_constraint(Z_TRIG | U_CBUTTONS), g.stick_x, g.stick_y), true);
+                    }
+                    return (g, false);
+                }
                 // High-speed jump-kick exit (`B -> MOVE_PUNCHING -> A+B JUMP_KICK`, CATALOGUE G14):
                 if s.action == ACT_MOVE_PUNCHING && spd >= 80.0 {
-                    return GamePad::new(apply_abc_constraint(A_BUTTON), g.stick_x, g.stick_y);
+                    return (GamePad::new(apply_abc_constraint(A_BUTTON), g.stick_x, g.stick_y), false);
                 }
                 if s.action == ACT_BRAKING && spd >= 2.0 && ny < MIN_SLOPE_NY {
                     // Exit into jump-kick if speed built and genome presses B (and ABC allows A).
                     if spd >= (target_spd - 10.0).max(80.0) && !held_b && g.button & B_BUTTON != 0 {
-                        return GamePad::new(apply_abc_constraint(A_BUTTON | B_BUTTON), 0, 0);
+                        return (GamePad::new(apply_abc_constraint(A_BUTTON | B_BUTTON), 0, 0), false);
                     }
                     // Otherwise hold C-Up + neutral stick to suppress INPUT_ABOVE_SLIDE!
-                    return GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0);
+                    return (GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0), false);
                 }
                 // Positive-speed C-Up braking entry on steep slippery slopes (CATALOGUE G14):
                 // `act_walking` / `act_decelerating` with `INPUT_FIRST_PERSON` calls `begin_braking_action`.
@@ -126,11 +168,11 @@ impl Objective for CUpBrakingHsg {
                     && ny < MIN_SLOPE_NY
                     && facing_downhill(s)
                 {
-                    return GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0);
+                    return (GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0), false);
                 }
                 // In ACT_CROUCH_SLIDE on a steep slope with negative speed, press C-Up to enter ACT_BRAKING
                 if s.action == ACT_CROUCH_SLIDE && s.forward_vel < -4.0 && ny < MIN_SLOPE_NY {
-                    return GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0);
+                    return (GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0), false);
                 }
                 // On ACT_FREEFALL_LAND with negative speed: neutral for frames 1..3, fresh Z + stick on frame 4
                 if s.action == ACT_FREEFALL_LAND && s.forward_vel < -0.5 {
@@ -140,13 +182,13 @@ impl Objective for CUpBrakingHsg {
                         .take_while(|st| st.action == ACT_FREEFALL_LAND)
                         .count();
                     if ff_frames >= 4 {
-                        return GamePad::new(apply_abc_constraint(g.button | Z_TRIG), g.stick_x, g.stick_y);
+                        return (GamePad::new(apply_abc_constraint(g.button | Z_TRIG), g.stick_x, g.stick_y), false);
                     } else {
-                        return GamePad::new(apply_abc_constraint(0), 0, 0);
+                        return (GamePad::new(apply_abc_constraint(0), 0, 0), false);
                     }
                 }
             }
-            g
+            (g, false)
         }))
     }
 
@@ -155,6 +197,29 @@ impl Objective for CUpBrakingHsg {
             return Eta::Lost;
         }
         let spd = s.forward_vel.abs();
+        if self.flat_reverse {
+            let need_pos = (start.forward_vel.abs() * 0.65).max(FLAT_REV_MIN_POS);
+            if s.action == ACT_JUMP_KICK && s.forward_vel >= need_pos {
+                return Eta::Done;
+            }
+            if s.action == ACT_MOVE_PUNCHING && s.forward_vel >= FLAT_REV_MIN_POS {
+                return Eta::Frames(1.0);
+            }
+            if s.action == ACT_BRAKING && s.forward_vel >= FLAT_REV_MIN_POS {
+                return Eta::Frames(2.0);
+            }
+            if s.action == ACT_CROUCH_SLIDE && s.forward_vel >= FLAT_REV_MIN_POS {
+                return Eta::Frames(3.0);
+            }
+            if s.action == ACT_CROUCH_SLIDE && s.forward_vel <= FLAT_BLJ_MIN_FV {
+                return Eta::Frames(5.0);
+            }
+            if s.forward_vel <= FLAT_BLJ_MIN_FV {
+                return Eta::Frames(6.0);
+            }
+            return Eta::Frames(40.0 + (80.0 - spd).max(0.0) as f64 * 0.5);
+        }
+
         // Success: reached target hyperspeed in ACT_BRAKING, or exited into FREEFALL / JUMP_KICK at speed!
         if (s.action == ACT_BRAKING && spd >= self.target_spd)
             || (matches!(s.action, ACT_FREEFALL | ACT_JUMP_KICK | ACT_MOVE_PUNCHING)
@@ -202,7 +267,8 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     let ny = b.floor_normal[1];
     let on_steep = ny > 0.5 && ny < MIN_SLOPE_NY;
     let in_setup = matches!(b.action, ACT_BRAKING | ACT_CROUCH_SLIDE | ACT_FREEFALL_LAND);
-    if !on_steep && !in_setup {
+    let flat_blj = ny >= MIN_SLOPE_NY && b.forward_vel <= FLAT_BLJ_MIN_FV;
+    if !on_steep && !in_setup && !flat_blj {
         return;
     }
     let cell = [
@@ -210,14 +276,84 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
         (b.pos[1] / 500.0).floor() as i32,
         (b.pos[2] / 500.0).floor() as i32,
     ];
-    let target_spd = if b.forward_vel.abs() >= 140.0 {
-        265.0
-    } else {
-        TARGET_HSG_SPD
-    };
-    out.push(Arc::new(CUpBrakingHsg {
-        zone: b.zone(),
-        cell,
-        target_spd,
-    }));
+    if on_steep || in_setup {
+        let target_spd = if b.forward_vel.abs() >= 140.0 {
+            265.0
+        } else {
+            TARGET_HSG_SPD
+        };
+        out.push(Arc::new(CUpBrakingHsg {
+            zone: b.zone(),
+            cell,
+            target_spd,
+            flat_reverse: false,
+        }));
+    }
+    if flat_blj {
+        out.push(Arc::new(CUpBrakingHsg {
+            zone: b.zone(),
+            cell,
+            target_spd: (b.forward_vel.abs() * 0.75).max(FLAT_REV_MIN_POS),
+            flat_reverse: true,
+        }));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::st;
+    use obrrt_core::fold;
+    use obrrt_core::layout::LEVEL_CASTLE;
+
+    #[test]
+    fn flat_ground_blj_reversal_combo() {
+        let mut start = st(LEVEL_CASTLE, 2, [0.0, 1000.0, 0.0], ACT_WALKING);
+        start.forward_vel = -150.0;
+
+        let mut out = Vec::new();
+        generate(&start, &mut out);
+        assert_eq!(out.len(), 1);
+        let obj = &out[0];
+        assert!(obj.base_criteria(&start));
+
+        let ov = obj.pad_overlay().unwrap();
+        let g = GamePad::new(0, 64, -90);
+        // Step 1: flat ground fv <= -80 -> Z + U_CBUTTONS with genome stick.
+        let p0 = ov.pad(&[start.clone()], &[], g);
+        assert_eq!(p0.button, Z_TRIG | U_CBUTTONS);
+        assert_eq!((p0.stick_x, p0.stick_y), (64, -90));
+
+        // Step 2: positive CROUCH_SLIDE -> U_CBUTTONS to enter BRAKING.
+        let mut cs = start.clone();
+        cs.action = ACT_CROUCH_SLIDE;
+        cs.forward_vel = 135.0;
+        let p1 = ov.pad(&[start.clone(), cs.clone()], &[p0], g);
+        assert_eq!(p1.button, U_CBUTTONS);
+
+        // Step 3: positive BRAKING -> A + B to launch JUMP_KICK.
+        let mut brk = start.clone();
+        brk.action = ACT_BRAKING;
+        brk.forward_vel = 130.0;
+        let p2 = ov.pad(&[start.clone(), cs.clone(), brk.clone()], &[p0, p1], g);
+        assert_eq!(p2.button, A_BUTTON | B_BUTTON);
+
+        // Step 4: MOVE_PUNCHING -> A to finish JUMP_KICK.
+        let mut mp = start.clone();
+        mp.action = ACT_MOVE_PUNCHING;
+        mp.forward_vel = 128.0;
+        let p3 = ov.pad(&[start.clone(), cs.clone(), brk.clone(), mp.clone()], &[p0, p1, p2], g);
+        assert_eq!(p3.button, A_BUTTON);
+
+        // Step 5: JUMP_KICK at positive speed -> Done!
+        let mut jk = start.clone();
+        jk.action = ACT_JUMP_KICK;
+        jk.forward_vel = 125.0;
+
+        let traj = vec![start, cs, brk, mp, jk];
+        let (met, etas) = fold(obj.as_ref(), &traj);
+        assert_eq!(met, Some(4), "{etas:?}");
+        let f: Vec<f64> = etas.iter().map(|e| e.frames()).collect();
+        assert!(f.windows(2).all(|w| w[1] < w[0]), "ETA not strictly decreasing: {f:?}");
+    }
 }
