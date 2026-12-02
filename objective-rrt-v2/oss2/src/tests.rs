@@ -724,7 +724,7 @@ fn coarsen_moves_grids_and_sets_params() {
 
 #[test]
 fn kind_rate_is_a_posterior_mean() {
-    let k = crate::ga::KindStats { tried: 8, succ: 2, ..Default::default() };
+    let k = crate::ga::KindStats { tried: 8, met: 2, ..Default::default() };
     assert!((k.rate() - 0.3).abs() < 1e-12);
     assert_eq!(crate::ga::KindStats::default().rate(), 0.5);
 }

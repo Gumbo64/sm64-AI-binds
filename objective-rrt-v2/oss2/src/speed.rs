@@ -187,6 +187,7 @@ pub struct Milestone {
     pub name: String,
     pub frame: u32,
     pub kind: MKind,
+    pub ddd_sub: i32,
 }
 
 /// A deterministic spawn / zone-entry anchor on the route where SM64 resets
@@ -197,6 +198,7 @@ pub struct ZoneEntry {
     pub zone: u32,
     pub stars: i16,
     pub keys: u8,
+    pub ddd_sub: i32,
     pub pos: [f32; 3],
     pub busy: bool,
 }
@@ -272,18 +274,19 @@ impl Route {
         let mut milestones = Vec::new();
         let mut zone_entries = Vec::new();
         let mut entry_by_place: HashMap<(u32, i16, u8), Vec<usize>> = HashMap::new();
-        let mut last_entry_place: Option<(u32, i16, u8, bool)> = None;
+        let mut last_entry_place: Option<(u32, i16, u8, i32, bool)> = None;
         let (mut stars, mut keys, mut zone) = (i16::MAX, u8::MAX, u32::MAX);
         let mut seen_zone = HashSet::new();
         for (t, s) in sts.iter().enumerate() {
             let key: Box<[Entry]> = tree.key(s).into();
+            let ddd = key_ddd_sub(&key);
             by_key.entry(key.clone()).or_insert(t as u32);
             let ph = phase(s);
             if t >= start {
                 by_place.entry((ph.0, ph.1, ph.2)).or_default().push(t as u32);
-                let is_ending_busy = s.keys >= 2 && s.level == 16 && !s.controllable();
+                let is_ending_busy = s.has_key_2() && s.level == 16 && !s.controllable();
                 if s.controllable() || is_ending_busy {
-                    let place = (ph.0, s.stars, s.keys, is_ending_busy);
+                    let place = (ph.0, s.stars, s.keys, ddd, is_ending_busy);
                     if last_entry_place != Some(place) {
                         let eid = zone_entries.len();
                         zone_entries.push(ZoneEntry {
@@ -291,6 +294,7 @@ impl Route {
                             zone: ph.0,
                             stars: s.stars,
                             keys: s.keys,
+                            ddd_sub: ddd,
                             pos: s.pos,
                             busy: is_ending_busy,
                         });
@@ -302,19 +306,18 @@ impl Route {
                     (stars, keys, zone) = (s.stars, s.keys, ph.0);
                 }
                 for n in stars + 1..=s.stars {
-                    milestones.push(Milestone { name: format!("star {n}"), frame: s.frame, kind: MKind::Stars(n) });
+                    milestones.push(Milestone { name: format!("star {n}"), frame: s.frame, kind: MKind::Stars(n), ddd_sub: ddd });
                 }
                 for n in keys.saturating_add(1)..=s.keys {
-                    milestones.push(Milestone { name: format!("key {n}"), frame: s.frame, kind: MKind::Keys(n) });
+                    milestones.push(Milestone { name: format!("key {n}"), frame: s.frame, kind: MKind::Keys(n), ddd_sub: ddd });
                 }
                 (stars, keys) = (stars.max(s.stars), keys.max(s.keys));
                 // A zone entry is a milestone only the first time the route is
-                // in that zone with those stars and keys at all (a star got
-                // in a zone isn't an entry when the route comes back).
-                let new = seen_zone.insert((ph.0, s.stars, s.keys));
+                // in that zone with those stars, keys, and ddd_sub flag at all.
+                let new = seen_zone.insert((ph.0, s.stars, s.keys, ddd));
                 if ph.0 != zone && new {
                     let name = format!("zone {}.{} ({}*{})", s.level, s.area, s.stars, if s.keys > 0 { format!(" {}k", s.keys) } else { String::new() });
-                    milestones.push(Milestone { name, frame: s.frame, kind: MKind::Zone(ph.0, s.stars, s.keys) });
+                    milestones.push(Milestone { name, frame: s.frame, kind: MKind::Zone(ph.0, s.stars, s.keys), ddd_sub: ddd });
                 }
                 zone = ph.0;
             }
@@ -389,6 +392,11 @@ impl Route {
 pub fn progress(c: &Cell) -> (Option<u8>, Option<i16>) {
     let get = |f: u8| c.key.iter().find(|e| e.0 == 0 && e.1 == f).map(|e| e.2);
     (get(1).map(|v| v as u8), get(2).map(|v| v as i16))
+}
+
+/// A key's `ddd_sub` flag from Root field 6 (0 when absent or `key_ddd_sub: false`).
+pub fn key_ddd_sub(key: &[Entry]) -> i32 {
+    key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2)
 }
 
 // ---------- the corridor ----------
@@ -1090,14 +1098,17 @@ impl Speed {
     }
 
     /// Branch-and-Bound zone-exit dominance ceiling: the maximum `entry_best`
-    /// across ALL route next-zone exits from `(zone, stars, keys)`. Any bucket
-    /// in `(zone, stars, keys)` with `frames >= max_exit` can never beat any
+    /// across ALL route next-zone exits from `(zone, stars, keys, ddd_sub)`. Any bucket
+    /// in `(zone, stars, keys, ddd_sub)` with `frames >= max_exit` can never beat any
     /// downstream exit of that place, so `Speed::select` refuses to sample it.
-    pub fn max_exit_frame(&self, zone: u32, stars: i16, keys: u8) -> Option<u32> {
+    pub fn max_exit_frame(&self, zone: u32, stars: i16, keys: u8, ddd_sub: i32) -> Option<u32> {
         let eids = self.route.entry_by_place.get(&(zone, stars, keys))?;
         let mut max_f = 0u32;
         let mut any = false;
         for &eid in eids {
+            if self.route.zone_entries[eid].ddd_sub != ddd_sub {
+                continue;
+            }
             if let Some(&next_best) = self.entry_best.get(eid + 1) {
                 max_f = max_f.max(next_best);
                 any = true;
@@ -1107,11 +1118,12 @@ impl Speed {
     }
 
     /// Whether cell `c` is strictly dominated by all known exits of its
-    /// `(zone, stars, keys)` place on the route.
+    /// `(zone, stars, keys, ddd_sub)` place on the route.
     pub fn dominated(&self, a: &Archive, c: &Cell) -> bool {
         let (Some(keys), Some(stars)) = progress(c) else { return false };
         let z = a.nodes[c.node as usize].zone;
-        self.max_exit_frame(z, stars, keys).is_some_and(|cap| c.frames >= cap)
+        let ddd = key_ddd_sub(&c.key);
+        self.max_exit_frame(z, stars, keys, ddd).is_some_and(|cap| c.frames >= cap)
     }
 
     /// Check if `cell` reached any route `ZoneEntry` strictly faster than the
@@ -1120,6 +1132,7 @@ impl Speed {
         let c = &a.cells[cell as usize];
         let (Some(keys), Some(stars)) = progress(c) else { return };
         let z = a.nodes[c.node as usize].zone;
+        let ddd = key_ddd_sub(&c.key);
         let Some(eids) = self.route.entry_by_place.get(&(z, stars, keys)) else { return };
         let cpos = c.pos.map(|v| v as f32);
         for &eid in eids {
@@ -1127,6 +1140,9 @@ impl Speed {
                 continue;
             }
             let e = &self.route.zone_entries[eid];
+            if e.ddd_sub != ddd {
+                continue;
+            }
             if c.frames < self.entry_best[eid] && c.busy == e.busy && (e.busy || dist(cpos, e.pos) <= 220.0) {
                 self.entry_best[eid] = c.frames;
                 self.zone_queue.push_back((cell, eid));
@@ -1350,6 +1366,10 @@ impl Speed {
         (a.cells.iter().enumerate())
             .filter(|(_, c)| {
                 let (keys, stars) = progress(c);
+                let ddd = key_ddd_sub(&c.key);
+                if ddd < m.ddd_sub {
+                    return false;
+                }
                 match m.kind {
                     MKind::Stars(n) => stars.is_some_and(|s| s >= n),
                     MKind::Keys(n) => keys.is_some_and(|k| k >= n),
@@ -1453,22 +1473,24 @@ impl Speed {
         self.route.milestones.last().and_then(|m| self.best(a, m))
     }
 
-    /// Furthest non-final milestone that improved over the route by at least
-    /// `min_save` frames: returns `(name, route_frame, best_frame, saved, cell)`.
-    /// Used by Full-Auto Speedup to automatically bridge big intermediate leads
-    /// across downstream Boss/RNG gates!
-    pub fn best_lead_milestone(&self, a: &Archive, min_save: i64) -> Option<(String, u32, u32, i64, usize)> {
+    /// Furthest active (pre-credits) milestone that leads the current full-run
+    /// saving (`final_saved`) by at least `min_save` frames: returns
+    /// `(name, route_frame, best_frame, extra_lead, cell)`.
+    pub fn best_lead_milestone(&self, a: &Archive, final_saved: i64, min_save: i64) -> Option<(String, u32, u32, i64, usize)> {
         let n = self.route.milestones.len();
         if n <= 1 {
             return None;
         }
-        // Walk backwards from the penultimate milestone to find the furthest
-        // un-cascaded lead so bridging always pushes the leading wave forward!
+        let active_end = self.active_end() as u32;
         for m in self.route.milestones[..n - 1].iter().rev() {
+            if m.frame > active_end {
+                continue;
+            }
             if let Some((bf, cell)) = self.best(a, m) {
                 let saved = m.frame as i64 - bf as i64;
-                if saved >= min_save {
-                    return Some((m.name.clone(), m.frame, bf, saved, cell));
+                let extra = saved - final_saved;
+                if extra >= min_save && bf < active_end {
+                    return Some((m.name.clone(), m.frame, bf, extra, cell));
                 }
             }
         }

@@ -28,7 +28,7 @@ fn fmt_key(tree: &Tree, key: &[Entry]) -> String {
     parts.join(" ")
 }
 
-fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_menu: bool) -> Result<()> {
+fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_menu: bool, dump: Option<(usize, usize)>) -> Result<()> {
     let schema = std::fs::read_to_string(atlas_path).with_context(|| format!("reading {atlas_path}"))?;
     let tree = Tree::load(&schema)?;
     let pads = load_m64(m64_path).with_context(|| format!("reading {m64_path}"))?;
@@ -61,6 +61,14 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
         game.step_game(pad)?;
         let f = t + 1;
         let st = read_state(&game, f as u32, tree.objects);
+        if let Some((df0, df1)) = dump {
+            if f >= df0 && f <= df1 {
+                println!(
+                    "f{:5} L{:2}A{} {:2}* pos=({:7.1},{:6.1},{:7.1}) fy={:6.1} cy={:7.1} fv={:7.1} vy={:5.1} yaw={:6} act={:#010x}",
+                    f, st.level, st.area, st.stars, st.pos[0], st.pos[1], st.pos[2], st.floor_y, st.ceil_y, st.forward_vel, st.vel[1], st.yaw, st.action
+                );
+            }
+        }
         if started {
             if st.action == 0x0300_0888 { long_jump_frames += 1; }
             if st.action == 0x0188_088A { dive_frames += 1; }
@@ -93,8 +101,8 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
                 continue;
             }
         }
-        // Stop once Bowser 3 credits begin (after keys==2 && level==34 is left into credits sequence).
-        if max_keys >= 2 && matches!(st.level, 16 | 15 | 24 | 12 | 9) && st.play_mode == 0 && !st.controllable() && f > 22200 {
+        // Stop once Bowser 3 credits begin (after Key 2 && level==34 is left into credits sequence).
+        if st.has_key_2() && matches!(st.level, 16 | 15 | 24 | 12 | 9) && st.play_mode == 0 && !st.controllable() && f > 22200 {
             continue;
         }
         active_frames += 1;
@@ -312,9 +320,9 @@ fn audit_run(dir: &str, export_m64: Option<&str>, verify: bool, force_cell: Opti
         le.0 += 1;
         le.1 = le.1.min(fr);
         let is_busy = c["busy"].as_bool().unwrap_or(false);
-        let endgame = if matches!(lv, 12 | 24 | 9) && keys >= 2 && stars >= 16 && is_busy {
+        let endgame = if matches!(lv, 12 | 24 | 9) && keys >= 1 && stars >= 16 && is_busy {
             7
-        } else if lv == 16 && keys >= 2 && stars >= 16 && is_busy {
+        } else if lv == 16 && keys >= 1 && stars >= 16 && is_busy {
             6
         } else if lv == 34 {
             5
@@ -382,7 +390,7 @@ fn main() -> Result<()> {
     };
     match cmd {
         "tas" => {
-            let (mut atlas, mut m64, mut max_loops, mut from_f0) = (None, None, 30usize, false);
+            let (mut atlas, mut m64, mut max_loops, mut from_f0, mut dump) = (None, None, 30usize, false, None);
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -390,6 +398,12 @@ fn main() -> Result<()> {
                     "--m64" => { m64 = args.get(i + 1).cloned(); i += 2; }
                     "--max-loops" => { max_loops = args[i + 1].parse()?; i += 2; }
                     "--from-frame0" => { from_f0 = true; i += 1; }
+                    "--dump" => {
+                        let spec = args.get(i + 1).context("missing --dump START..END")?;
+                        let (a, b) = spec.split_once("..").context("expected START..END")?;
+                        dump = Some((a.parse()?, b.parse()?));
+                        i += 2;
+                    }
                     other => bail!("unknown flag {other}"),
                 }
             }
@@ -398,6 +412,7 @@ fn main() -> Result<()> {
                 &m64.context("missing --m64")?,
                 max_loops,
                 !from_f0,
+                dump,
             )
         }
         "run" => {

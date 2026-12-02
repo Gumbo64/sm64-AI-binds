@@ -718,7 +718,10 @@ impl Objective for CcmSlideFinish {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 500 })
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
-        if s.has_star(4, 0) || (s.level as u32 == LEVEL_CCM && s.area == 1 && s.alive()) {
+        // Exiting via the bottom slide door returns to area 1 around y = -4600
+        // and spawns Star 1 ("Slip Slidin' Away"); walking back out the top
+        // entrance door puts Mario in area 1 near y = +2560 with no star!
+        if s.has_star(4, 0) || (s.level as u32 == LEVEL_CCM && s.area == 1 && s.pos[1] < -2000.0 && s.alive()) {
             return Eta::Done;
         }
         if s.level as u32 != LEVEL_CCM || s.area != 2 || !s.alive() || s.pos[1] < -6500.0 {

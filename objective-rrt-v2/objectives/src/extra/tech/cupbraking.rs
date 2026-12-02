@@ -19,11 +19,15 @@
 
 use std::sync::Arc;
 
-use obrrt_core::buttons::{A_BUTTON, U_CBUTTONS, Z_TRIG};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, U_CBUTTONS, Z_TRIG};
 use obrrt_core::{Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St};
 
+const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_DECELERATING: u32 = 0x0400_044A;
 const ACT_BRAKING: u32 = 0x0400_0445;
 const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+const ACT_MOVE_PUNCHING: u32 = 0x0080_0457;
+const ACT_JUMP_KICK: u32 = 0x0180_08AC;
 const ACT_FREEFALL: u32 = 0x0100_088C;
 const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
 
@@ -31,6 +35,16 @@ const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
 const MIN_SLOPE_NY: f32 = 0.9971;
 /// Target hyperspeed threshold for handing off to `Tech::HyperWalk`.
 const TARGET_HSG_SPD: f32 = 150.0;
+
+fn facing_downhill(s: &St) -> bool {
+    let down_yaw = (s.floor_normal[0].atan2(s.floor_normal[2]) * 32768.0 / std::f32::consts::PI) as i32;
+    ((s.yaw as i32 - down_yaw) as i16).unsigned_abs() < 0x3800
+}
+
+fn net_slope_accel(ny: f32) -> f32 {
+    let sin_slope = (1.0 - ny.clamp(0.0, 1.0).powi(2)).max(0.0).sqrt();
+    (5.3 * sin_slope - 0.40).max(0.25)
+}
 
 fn apply_abc_constraint(btn: u16) -> u16 {
     match std::env::var("OSS_ABC_A").ok().as_deref() {
@@ -85,12 +99,33 @@ impl Objective for CUpBrakingHsg {
     }
 
     fn pad_overlay(&self) -> Option<PadOverlay> {
-        Some(PadOverlay::new(|traj, _pads, mut g| {
+        let target_spd = self.target_spd;
+        Some(PadOverlay::new(move |traj, pads, mut g| {
             g.button = apply_abc_constraint(g.button);
             if let Some(s) = traj.last() {
                 let ny = s.floor_normal[1];
-                // Once building speed in ACT_BRAKING on a steep slope, hold C-Up + neutral stick!
-                if s.action == ACT_BRAKING && s.forward_vel.abs() >= 2.0 && ny < MIN_SLOPE_NY {
+                let spd = s.forward_vel.abs();
+                let held_b = pads.last().is_some_and(|p| p.button & B_BUTTON != 0);
+                // High-speed jump-kick exit (`B -> MOVE_PUNCHING -> A+B JUMP_KICK`, CATALOGUE G14):
+                if s.action == ACT_MOVE_PUNCHING && spd >= 80.0 {
+                    return GamePad::new(apply_abc_constraint(A_BUTTON), g.stick_x, g.stick_y);
+                }
+                if s.action == ACT_BRAKING && spd >= 2.0 && ny < MIN_SLOPE_NY {
+                    // Exit into jump-kick if speed built and genome presses B (and ABC allows A).
+                    if spd >= (target_spd - 10.0).max(80.0) && !held_b && g.button & B_BUTTON != 0 {
+                        return GamePad::new(apply_abc_constraint(A_BUTTON | B_BUTTON), 0, 0);
+                    }
+                    // Otherwise hold C-Up + neutral stick to suppress INPUT_ABOVE_SLIDE!
+                    return GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0);
+                }
+                // Positive-speed C-Up braking entry on steep slippery slopes (CATALOGUE G14):
+                // `act_walking` / `act_decelerating` with `INPUT_FIRST_PERSON` calls `begin_braking_action`.
+                if matches!(s.action, ACT_WALKING | ACT_DECELERATING)
+                    && s.forward_vel >= 16.0
+                    && ny > 0.25
+                    && ny < MIN_SLOPE_NY
+                    && facing_downhill(s)
+                {
                     return GamePad::new(apply_abc_constraint(U_CBUTTONS), 0, 0);
                 }
                 // In ACT_CROUCH_SLIDE on a steep slope with negative speed, press C-Up to enter ACT_BRAKING
@@ -120,20 +155,35 @@ impl Objective for CUpBrakingHsg {
             return Eta::Lost;
         }
         let spd = s.forward_vel.abs();
-        // Success: reached target hyperspeed in ACT_BRAKING or auto-released into ACT_FREEFALL!
+        // Success: reached target hyperspeed in ACT_BRAKING, or exited into FREEFALL / JUMP_KICK at speed!
         if (s.action == ACT_BRAKING && spd >= self.target_spd)
-            || (s.action == ACT_FREEFALL && spd >= 120.0 && start.forward_vel.abs() < 110.0)
+            || (matches!(s.action, ACT_FREEFALL | ACT_JUMP_KICK | ACT_MOVE_PUNCHING)
+                && spd >= 120.0
+                && start.forward_vel.abs() < 110.0)
         {
             return Eta::Done;
         }
 
-        // Phase 2: Actively building speed in ACT_BRAKING
+        // Phase 2: Actively building speed in ACT_BRAKING using decomp exact net slope accel
+        // (`a_net = 5.3 * sin(slope) - 0.40`).
         if s.action == ACT_BRAKING && spd > 2.0 {
-            let rem = (self.target_spd - spd).max(0.0) as f64;
-            return Eta::Frames((rem * 0.4 + 2.0).max(1.0));
+            let rem = (self.target_spd - spd).max(0.0);
+            let a_net = net_slope_accel(s.floor_normal[1]);
+            return Eta::Frames(((rem / a_net) as f64 + 2.0).max(1.0));
         }
 
-        // Phase 1: In negative ACT_CROUCH_SLIDE or ACT_FREEFALL_LAND approaching a slope
+        // Phase 1b: Positive-speed WALKING / DECELERATING facing downhill on a steep slope (1 frame to BRAKING).
+        if matches!(s.action, ACT_WALKING | ACT_DECELERATING)
+            && s.forward_vel >= 16.0
+            && s.floor_normal[1] < MIN_SLOPE_NY
+            && facing_downhill(s)
+        {
+            let rem = (self.target_spd - spd).max(0.0);
+            let a_net = net_slope_accel(s.floor_normal[1]);
+            return Eta::Frames(((rem / a_net) as f64 + 5.0).max(4.0));
+        }
+
+        // Phase 1a: In negative ACT_CROUCH_SLIDE or ACT_FREEFALL_LAND approaching a slope
         if s.action == ACT_CROUCH_SLIDE && s.forward_vel < -1.0 {
             return Eta::Frames((60.0 - (-s.forward_vel).min(40.0) as f64 * 0.5).max(35.0));
         }

@@ -79,7 +79,7 @@ impl TrialGoal {
             }
             TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
             TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
-            TrialGoal::Credits => keys >= 2 && stars >= 16 && lv == 12,
+            TrialGoal::Credits => keys >= 1 && stars >= 16 && lv == 12,
         }
     }
 }

@@ -20,7 +20,7 @@
       "Mission::BowserCourse": 8.0, "Mission::DddSubBoard": 8.0, "PurpleSwitch::Press": 6.0, "Npc::Talk": 8.0,
       "Tech::LakituSkip": 16.0, "Tech::MoatWarpBlj": 20.0,
       "Jrb::PillarCannonless": 20.0, "Jrb::PillarHyper": 20.0,
-      "Wf::Cless": 20.0, "Owlless::Cage": 20.0, "Wf::TopKick": 16.0,
+      "Wf::Cless": 20.0, "Wf::ClessBelow": 32.0, "Owlless::Cage": 20.0, "Wf::TopKick": 16.0,
       "Tech::MipsDoor1Clip": 12.0, "Tech::MipsClip": 12.0,
       "Tech::Door50Blj": 12.0, "Tech::Climb3F": 10.0, "Tech::EndlessStairsBlj": 12.0,
       "WarpFloor::*": 4.0, "WarpHole::*": 2.5,
@@ -99,7 +99,7 @@
         "name": "Course_WF",
         "params": {
           "level": 24, "max_keys": 0, "min_stars": 1, "max_stars": 4, "grid_log2": 8, "y_grid_log2": 8,
-          "directive_weights": { "Wf::Cless": 24.0, "Owlless::Cage": 24.0, "Wf::TopKick": 20.0, "Star::Collect": 24.0, "Hoot::Wake": 0.0, "Hoot::Fly": 0.0, "Boss::WhompFast": 0.05 }
+          "directive_weights": { "Wf::Cless": 24.0, "Wf::ClessBelow": 36.0, "Owlless::Cage": 24.0, "Wf::TopKick": 20.0, "Star::Collect": 24.0, "Hoot::Wake": 0.0, "Hoot::Fly": 0.0, "Boss::WhompFast": 0.05 }
         },
         "children": [
           { "kind": "StarCollect", "name": "WFStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
@@ -114,6 +114,7 @@
         },
         "children": [
           { "kind": "Lens", "name": "MoatBankBLJ", "params": { "center": [3442, -166, 787], "radius": 1000, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
+          { "kind": "Lens", "name": "MoatClimbBLJ", "params": { "center": [2200, 350, 350], "radius": 1100, "grid_log2": 7, "speed_step": 80, "yaw_sectors": 4, "payoff_speed": 80 } },
           { "kind": "Lens", "name": "MoatWallStall", "params": { "center": [932, 717, -71], "radius": 900, "grid_log2": 7, "speed_step": 80, "yaw_sectors": 4, "payoff_speed": 90 } },
           { "kind": "Lens", "name": "VCutMWarp", "params": { "center": [-3379, -815, -2025], "radius": 900, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
         ]

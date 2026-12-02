@@ -624,7 +624,7 @@ fn riser_overlay(r: riser::Riser, mode: RMode, p: [f32; 3], fast: bool) -> PadOv
     use obrrt_core::GamePad;
     use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
     let away = r.away_yaw();
-    PadOverlay::keyed(move |traj, played, g| {
+    super::pausebuf::maybe_min(PadOverlay::keyed(move |traj, played, g| {
         let s = traj.last().unwrap();
         let held_a = played.last().is_some_and(|q| q.button & A_BUTTON != 0);
         let pose = if fast { Some(0) } else { traj.iter().position(|t| t.action == ACT_IDLE && t.forward_vel == 0.0 && t.hdist(p) < RISER_POSE) };
@@ -703,7 +703,7 @@ fn riser_overlay(r: riser::Riser, mode: RMode, p: [f32; 3], fast: bool) -> PadOv
             return (GamePad::new(Z_TRIG, 0, 0), false);
         }
         (GamePad::new(0, 0, 0), false)
-    })
+    }), 180.0)
 }
 
 // ---- The Wall clause (OBRRT_BLJ_WALLS=1; default off) ----
@@ -801,7 +801,7 @@ fn wall_overlay(c: riser::Corner, p: [f32; 3], fast: bool) -> PadOverlay {
     use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
     let setup = riser_overlay(c.riser, RMode::Wall, p, fast);
     let face0 = c.face_yaw();
-    PadOverlay::keyed(move |traj, played, g| {
+    super::pausebuf::maybe_min(PadOverlay::keyed(move |traj, played, g| {
         let s = traj.last().unwrap();
         let pose = if fast { Some(0) } else { traj.iter().position(|t| t.action == ACT_IDLE && t.forward_vel == 0.0 && t.hdist(p) < RISER_POSE) };
         let Some(kp) = pose else { return setup.pad_keyed(traj, played, g) };
@@ -841,7 +841,7 @@ fn wall_overlay(c: riser::Corner, p: [f32; 3], fast: bool) -> PadOverlay {
             return (GamePad::new(Z_TRIG, x, y), false);
         }
         (GamePad::new(0, 0, 0), false)
-    })
+    }), 180.0)
 }
 
 /// The press offset whose sideways strain (10 sin(off) a frame over the

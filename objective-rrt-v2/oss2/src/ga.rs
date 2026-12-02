@@ -546,7 +546,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
     // Directives like `RedCoin::Next`, `Tech::MipsClip`, `Bowser::ThrowAtBomb`!) that is
     // physically closest to the Directive's steer target (with a visit penalty).
     if cfg.frontier_bias > 0.0
-        && !matches!(obj.kind(), "Tech::HyperWalk" | "Tech::Lblj" | "Tech::BljRun" | "Tech::Blj")
+        && !matches!(obj.kind(), "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj")
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
     {
@@ -701,7 +701,7 @@ pub(crate) fn plan_directive_job(
     let eligible = cands.len();
 
     if cfg.frontier_bias > 0.0
-        && !matches!(obj.kind(), "Tech::HyperWalk" | "Tech::Lblj" | "Tech::BljRun" | "Tech::Blj")
+        && !matches!(obj.kind(), "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj")
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
     {

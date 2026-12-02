@@ -577,22 +577,51 @@ impl Search {
         let end_keys = sts.last().map_or(0, |s| s.keys);
         let route = Route::new(source.to_string(), 0, inputs.clone(), &sts, &self.tree);
         drop(sts);
+        let hotstart = self.archive.cells.len() > 1;
+        let pre_cells = self.archive.cells.len();
+        let rep_before = self.archive.replaced;
         if self.cfg.speed.prop > 0.0 {
             self.archive.keep_kids();
         }
-        let n = self.play_from(0, inputs, false)?;
-        self.archive.log.clear();
-        self.archive.track = true;
         if let Some(w) = self.cfg.speed.corridor {
             self.archive.corridor = Some(Corridor::new(w, &route.pts));
         }
         println!(
-            "load-m64 (speedup): {source}: {} frames, {end_stars} stars, {end_keys} keys, {n} Atlas buckets; control from frame {}; milestones: {}",
+            "load-m64 (speedup{}): {source}: {} frames, {end_stars} stars, {end_keys} keys; control from frame {}; milestones: {}",
+            if hotstart { format!(" hotstart from {pre_cells} buckets") } else { String::new() },
             route.inputs.len(),
             route.pts[route.start].frame,
             route.milestones.iter().map(|m| format!("{} @{}", m.name, m.frame)).collect::<Vec<_>>().join(", ")
         );
         self.speed = Some(Speed::new(route));
+        if hotstart {
+            // Track every bucket replacement as the target .m64 overlays our
+            // pre-loaded tree so `play_from -> drain_log` immediately queues
+            // downstream child grafts and zone-entry suffix cascades!
+            self.archive.log.clear();
+            self.archive.track = true;
+            let n = self.play_from(0, inputs, false)?;
+            let improved = self.archive.replaced.saturating_sub(rep_before);
+            // Also scan pre-loaded cells in case our tree ALREADY beat any
+            // zone-entry arrival of the target .m64.
+            if self.cfg.speed.prop > 0.0
+                && let Some(sp) = self.speed.as_mut()
+            {
+                for cid in 0..self.archive.cells.len() {
+                    sp.check_zone_entry(&self.archive, cid as u32, 0);
+                }
+            }
+            let (q, seen) = self.speed.as_ref().map_or((0, 0), |sp| sp.queue_len());
+            println!(
+                "  hotstart overlay: {n} touched (^{improved} replaced pre-loaded buckets) | total={} buckets | prop queue={q} seen={seen}",
+                self.archive.cells.len()
+            );
+        } else {
+            let n = self.play_from(0, inputs, false)?;
+            self.archive.log.clear();
+            self.archive.track = true;
+            println!("  loaded {n} Atlas buckets");
+        }
         Ok(())
     }
 

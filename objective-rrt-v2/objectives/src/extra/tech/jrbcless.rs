@@ -486,7 +486,8 @@ impl Objective for PillarHyper {
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         let free = super::freesetup::on().then_some(RUNWAYS[self.fs as usize]);
-        Some(PadOverlay::keyed(move |traj, played, genome| {
+        // Pause-buffer eligible on the JRB dock slope BLJ (TAS buffers from -246; CATALOGUE G31).
+        Some(super::pausebuf::maybe_min(PadOverlay::keyed(move |traj, played, genome| {
             let s = traj.last().unwrap();
             let held = |b: u16| played.last().is_some_and(|p| p.button & b != 0);
             // The BLJ: from a slow dock start, until -400 or the chain breaks.
@@ -510,7 +511,7 @@ impl Objective for PillarHyper {
                 return (GamePad::new(forced, genome.stick_x, genome.stick_y), true);
             }
             (genome, false)
-        }))
+        }), 220.0))
     }
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone && !s.has_star(COURSE, INDEX) && star_box(s).is_some()

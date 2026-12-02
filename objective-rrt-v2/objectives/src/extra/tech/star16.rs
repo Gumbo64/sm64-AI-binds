@@ -44,6 +44,28 @@ fn hdist_pts(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
 }
 
+/// Quarter-step door/wall clip ETA for a backward BLJ chain (`|fv| > 16`):
+/// projects backward speed onto the clip axis (`target_yaw`), counts exact
+/// `×1.498` BLJ pumps needed for each 1/4-frame quarter-step to span the
+/// door/wall collision plane (`v_perp >= v_clip`), and adds axis travel +
+/// angle-alignment frames.
+fn qstep_clip_eta(rem_axis: f32, yaw: i32, target_yaw: i32, fvel: f32, v_clip: f32) -> Option<f64> {
+    let err = ((yaw - target_yaw) as i16).unsigned_abs();
+    if err >= 0x2000 || fvel >= -16.0 {
+        return None;
+    }
+    let cos_align = ((err as f32) * std::f32::consts::TAU / 65536.0).cos().max(0.25);
+    let v_perp = (-fvel) * cos_align;
+    let pumps = if v_perp >= v_clip {
+        0.0
+    } else {
+        ((v_clip / v_perp).ln() / 1.498f32.ln()).max(0.0) as f64
+    };
+    let travel = (rem_axis.max(0.0) / v_perp.max(v_clip)) as f64;
+    let yaw_pen = (err as f64) / 900.0;
+    Some(2.0 * pumps + travel + yaw_pen)
+}
+
 pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if !enabled("star16") {
         return;
@@ -81,7 +103,6 @@ impl Door30Blj {
     fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 3
-            && s.keys >= 1
             && s.stars < 30
             && !behind_door30(s)
             && s.controllable()
@@ -114,8 +135,11 @@ impl Objective for Door30Blj {
         }
         let sp = blj::chain_step(s, mem);
         let pre = pre_point(D30_START, D30_YAW, 40.0);
-        if sp >= 180.0 && s.pos[0] > -1200.0 {
-            return Eta::Frames(frames_for((420.0 - s.pos[0]).max(0.0)) * 0.25);
+        if blj::long_jumping(s) {
+            if let Some(q_eta) = qstep_clip_eta(420.0 - s.pos[0], s.yaw as i32, D30_YAW, s.forward_vel, 300.0) {
+                let bonus = if sp >= 180.0 && s.pos[0] > -1200.0 { 0.0 } else { 10.0 };
+                return Eta::Frames(q_eta + bonus);
+            }
         }
         Eta::Frames(blj::build_eta(s, Some(pre), 300.0) + 15.0)
     }
@@ -309,7 +333,6 @@ impl MipsDoor1Clip {
     fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 3
-            && s.keys >= 1
             && s.stars >= 15
             && s.stars < 30
             && !behind_door30(s)
@@ -428,7 +451,6 @@ impl MipsClip {
     fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 3
-            && s.keys >= 1
             && s.stars >= 15
             && s.stars < 30
             && !behind_door30(s)
@@ -516,7 +538,7 @@ impl Door50Blj {
     fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
-            && s.keys >= 2
+            && s.has_key_2()
             && s.stars < 50
             && !in_3f_room(s)
             && !at_bits_top(s)
@@ -551,8 +573,11 @@ impl Objective for Door50Blj {
             return Eta::Lost;
         }
         let sp = blj::chain_step(s, mem);
-        if sp >= 180.0 && s.pos[2] > 1800.0 {
-            return Eta::Frames(frames_for((5150.0 - s.pos[2]).max(0.0)) * 0.25);
+        if blj::long_jumping(s) {
+            if let Some(q_eta) = qstep_clip_eta(5150.0 - s.pos[2], s.yaw as i32, D50_YAW, s.forward_vel, 320.0) {
+                let bonus = if sp >= 180.0 && s.pos[2] > 1800.0 { 0.0 } else { 10.0 };
+                return Eta::Frames(q_eta + bonus);
+            }
         }
         let pre = pre_point(D50_START, D50_YAW, 40.0);
         if !blj::long_jumping(s) && s.pos[0] < -550.0 && s.pos[2] > 1400.0 {
@@ -591,7 +616,7 @@ impl Climb3F {
     fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
-            && s.keys >= 2
+            && s.has_key_2()
             && s.pos[2] > 4200.0
             && s.pos[1] >= 2150.0
             && s.pos[1] < 3120.0
@@ -649,7 +674,7 @@ impl EndlessStairsBlj {
     fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
-            && s.keys >= 2
+            && s.has_key_2()
             && s.stars < 70
             && !at_bits_top(s)
             && s.pos[1] >= 3050.0
@@ -681,8 +706,11 @@ impl Objective for EndlessStairsBlj {
             return Eta::Lost;
         }
         let sp = blj::chain_step(s, mem);
-        if sp >= 120.0 && s.pos[2] < 3000.0 {
-            return Eta::Frames(frames_for((s.pos[2] - (-2500.0)).max(0.0)) * 0.25);
+        if blj::long_jumping(s) {
+            if let Some(q_eta) = qstep_clip_eta(s.pos[2] - (-2500.0), s.yaw as i32, ENDLESS_YAW, s.forward_vel, 260.0) {
+                let bonus = if sp >= 120.0 && s.pos[2] < 3000.0 { 0.0 } else { 12.0 };
+                return Eta::Frames(q_eta + bonus);
+            }
         }
         let pre = pre_point(ENDLESS_START, ENDLESS_YAW, 40.0);
         Eta::Frames(blj::build_eta(s, Some(pre), 260.0) + 20.0)

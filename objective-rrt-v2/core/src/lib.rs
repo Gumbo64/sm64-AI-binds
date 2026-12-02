@@ -376,6 +376,16 @@ impl St {
         self.level == 16 && matches!(self.action, 0x1918 | 0x1319 | 0x131A)
     }
 
+    /// Whether Key 1 (Basement key) is held or the Basement key door is already unlocked.
+    pub fn has_key_1(&self) -> bool {
+        self.save_flags & (layout::SAVE_FLAG_HAVE_KEY_1 | layout::SAVE_FLAG_UNLOCKED_BASEMENT_DOOR) != 0
+    }
+
+    /// Whether Key 2 (Upstairs key) is held or the Upstairs key door is already unlocked.
+    pub fn has_key_2(&self) -> bool {
+        self.save_flags & (layout::SAVE_FLAG_HAVE_KEY_2 | layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) != 0
+    }
+
     /// Whether star `index` (0-5 acts, 6 the 100-coin star) of `course` is
     /// collected.
     pub fn has_star(&self, course: i16, index: u8) -> bool {

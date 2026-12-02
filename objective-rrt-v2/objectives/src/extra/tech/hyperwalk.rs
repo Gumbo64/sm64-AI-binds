@@ -69,7 +69,7 @@
 use std::f32::consts::{PI, TAU};
 use std::sync::Arc;
 
-use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, U_CBUTTONS, Z_TRIG};
 use obrrt_core::layout::*;
 use obrrt_core::{Eta, GamePad, Mem, Objective, PadOverlay, Precision, St, dist};
 
@@ -78,6 +78,7 @@ use super::bljany;
 const ACT_WALKING: u32 = 0x0400_0440;
 const ACT_DECELERATING: u32 = 0x0400_044A;
 const ACT_BRAKING: u32 = 0x0400_0445;
+const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
 const ACT_JUMP_LAND: u32 = 0x0400_0470;
 const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
@@ -124,12 +125,14 @@ enum Goal {
     Place,
 }
 
-/// The actions HyperWalk starts from (CATALOGUE G01 preconditions).
+/// The actions HyperWalk starts from (CATALOGUE G01 + G14 C-Up braking handoff).
 fn hyper_action(a: u32) -> bool {
     matches!(
         a,
         ACT_WALKING
             | ACT_DECELERATING
+            | ACT_BRAKING
+            | ACT_CROUCH_SLIDE
             | ACT_FREEFALL_LAND
             | ACT_JUMP_LAND
             | ACT_LONG_JUMP_LAND
@@ -424,6 +427,17 @@ impl Rule {
             if fresh_b && (genome.button & B_BUTTON != 0 || (self.grab && !air && d < 2.0 * fv.abs())) {
                 button |= B_BUTTON;
             }
+        }
+        if s.action == ACT_CROUCH_SLIDE && fv.abs() >= HYPER {
+            // C-Up (`INPUT_FIRST_PERSON`) in ACT_CROUCH_SLIDE enters ACT_BRAKING,
+            // re-aiming vel along faceAngle with only -4/f decel (TAS f22609/f22641).
+            return GamePad::new(Z_TRIG | U_CBUTTONS, stick.0, stick.1);
+        }
+        // C-Up slope protection while hyperspeed walking on steep slopes (`ny < 0.85`):
+        // pressing U_CBUTTONS enters ACT_BRAKING/DECELERATING and suppresses INPUT_ABOVE_SLIDE
+        // so Mario doesn't lose HSW to ACT_BUTT_SLIDE!
+        if s.action == ACT_WALKING && fv.abs() >= HYPER && s.floor_normal[1] > 0.2 && s.floor_normal[1] < 0.85 {
+            button |= U_CBUTTONS;
         }
         if s.action == ACT_MOVE_PUNCHING || s.action == ACT_JUMP {
             // Not the hop's own frames: keep A as it is.

@@ -32,8 +32,8 @@ impl Enter {
         };
         // Castle key doors (INTERACT_WARP_DOOR, interaction.c
         // interact_warp_door): door 2 (basement) needs key 1, door 1
-        // (upstairs) needs key 2. Key 1 always comes first (Bowser in the
-        // Dark World before the Fire Sea), so they need 1 and 2 keys.
+        // (upstairs) needs key 2. Checked by specific key flag (`has_key_1` /
+        // `has_key_2`) so 1-Key / Moat-Warp routes (Key 2 without Key 1) work.
         let keys = if b.level as u32 == obrrt_core::layout::LEVEL_CASTLE && o.interact_type == obrrt_core::layout::INTERACT_WARP_DOOR {
             match o.beh_params >> 24 {
                 2 => 1,
@@ -62,7 +62,13 @@ impl Objective for Enter {
         8.0
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.stars >= self.needs && s.keys >= self.keys
+        let key_ok = match self.keys {
+            0 => true,
+            1 => s.has_key_1(),
+            2 => s.has_key_2(),
+            _ => s.keys >= self.keys,
+        };
+        s.zone() == self.zone && s.stars >= self.needs && key_ok
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
         // Leaving the zone is the objective (a warp door), as is a door

@@ -79,6 +79,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("wftop") { out.extend(wftop::TopKick::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("ccmslideskip") { out.extend(ccmslideskip::SlideSkip::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("wfcless") { out.extend(wfcless::Cless::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
+    if enabled("wfclessbelow") { out.extend(wfcless::ClessBelow::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("wallkick") { wallkick::Climb::generate(b, wallkick::Mode::WallKick, out); }
     if enabled("tjwk") { wallkick::Climb::generate(b, wallkick::Mode::Tjwk, out); }
     if enabled("wksideflip") { wallkick::Climb::generate(b, wallkick::Mode::SideFlip, out); }
@@ -154,6 +155,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
 }, Technique {
     name: "wfcless",
     description: "Wf::Cless: WF star 6 without the cannon: fall off the walkway by the corner and ledge-grab into the wall beside the star (v19 found it)",
+    tags: &[Tag::Star, Tag::Location],
+    course: Some(2),
+}, Technique {
+    name: "wfclessbelow",
+    description: "Wf::ClessBelow: WF star 6 (Blast Away the Wall) cannonless from BELOW as the 2026 120-star TAS does (f21005-21127, 4.1s from spawn): backflip onto spawn pole -> pole wall-kick + dive onto wet plateau -> double + triple jump -> 2 corner wall kicks -> quarter-step ledge-grab collect at (620, 2290, 2744)",
     tags: &[Tag::Star, Tag::Location],
     course: Some(2),
 }, Technique {

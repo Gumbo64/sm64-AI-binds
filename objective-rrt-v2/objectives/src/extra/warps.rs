@@ -297,12 +297,12 @@ fn angle_diff(a: i32, b: i32) -> i32 {
 /// are finished give little.
 fn dest_worth(s: &St, dest: u32) -> f64 {
     let done = match dest {
-        LEVEL_BOWSER_1 => s.keys >= 1,
-        LEVEL_BOWSER_2 => s.keys >= 2,
+        LEVEL_BOWSER_1 => s.has_key_1(),
+        LEVEL_BOWSER_2 => s.has_key_2(),
         LEVEL_BOWSER_3 => false,
         // A Bowser course is worth its fight as well as its red-coin star.
-        LEVEL_BITDW => s.keys >= 1 && s.course_done(16),
-        LEVEL_BITFS => s.keys >= 2 && s.course_done(17),
+        LEVEL_BITDW => s.has_key_1() && s.course_done(16),
+        LEVEL_BITFS => s.has_key_2() && s.course_done(17),
         _ => {
             let c = course_of_level(dest);
             // A cap course isn't done with its switch unpressed (St::course_done;
@@ -850,6 +850,14 @@ impl KeyDoor {
         let keys = if o.beh_params >> 24 == 1 { 2 } else { 1 };
         KeyDoor { id: o.id, zone: b.zone(), pos: o.pos, keys }
     }
+
+    fn has_key(&self, s: &St) -> bool {
+        match self.keys {
+            1 => s.has_key_1(),
+            2 => s.has_key_2(),
+            _ => s.keys >= self.keys,
+        }
+    }
 }
 
 impl Objective for KeyDoor {
@@ -864,10 +872,10 @@ impl Objective for KeyDoor {
         format!("KeyDoor {:?} {}", self.zone, self.id)
     }
     fn obj_weight(&self, b: &St) -> f64 {
-        if b.keys >= self.keys { 12.0 } else { 0.0 }
+        if self.has_key(b) { 12.0 } else { 0.0 }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.keys >= self.keys
+        s.zone() == self.zone && self.has_key(s)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 180 })

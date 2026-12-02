@@ -1183,7 +1183,7 @@ pub fn generic_overlay(spot: &'static Spot) -> PadOverlay {
     // the probed riser as its first-landing aim (none: every landing
     // presses, as on a rising floor).
     let rule = Rule { start, yaw: away, run_up: 0.0, spot: riser, stop: 1000.0, free_exit: false };
-    PadOverlay::keyed(move |traj, played, genome| {
+    super::pausebuf::maybe(PadOverlay::keyed(move |traj, played, genome| {
         let s = traj.last().unwrap();
         let held_z = played.last().is_some_and(|p| p.button & Z_TRIG != 0);
         let mid_chain = long_jumping(&traj[0]) && traj[0].forward_vel < 0.0;
@@ -1206,7 +1206,7 @@ pub fn generic_overlay(spot: &'static Spot) -> PadOverlay {
             && riser.is_none_or(|r| (LAUNCH_REACH.0..LAUNCH_REACH.1).contains(&s.hdist(r)))
             && !held_z;
         (GamePad::new((genome.button & !Z_TRIG) | if z { Z_TRIG } else { 0 }, genome.stick_x, genome.stick_y), false)
-    })
+    }))
 }
 
 /// The generic setup's highest launch speed.

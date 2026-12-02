@@ -306,8 +306,8 @@ fn bully_fighting(o: &Obj) -> bool {
 /// second BITFS's; `St::keys` counts keys held or used).
 fn bowser_fighting(s: &St, o: &Obj) -> bool {
     let key_done = match s.level as u32 {
-        LEVEL_BOWSER_1 => s.keys >= 1,
-        LEVEL_BOWSER_2 => s.keys >= 2,
+        LEVEL_BOWSER_1 => s.has_key_1(),
+        LEVEL_BOWSER_2 => s.has_key_2(),
         LEVEL_BOWSER_3 => false,
         _ => return false,
     };
@@ -320,8 +320,8 @@ fn bowser_fighting(s: &St, o: &Obj) -> bool {
 /// `bowser_spawn_collectable` (bowser.inc.c).
 fn bowser_lies_beaten(s: &St, o: &Obj) -> bool {
     let key_done = match s.level as u32 {
-        LEVEL_BOWSER_1 => s.keys >= 1,
-        LEVEL_BOWSER_2 => s.keys >= 2,
+        LEVEL_BOWSER_1 => s.has_key_1(),
+        LEVEL_BOWSER_2 => s.has_key_2(),
         LEVEL_BOWSER_3 => false,
         _ => return false,
     };

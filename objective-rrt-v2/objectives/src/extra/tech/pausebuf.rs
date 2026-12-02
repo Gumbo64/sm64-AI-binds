@@ -25,7 +25,7 @@
 
 use std::sync::OnceLock;
 
-use obrrt_core::buttons::{A_BUTTON, START_BUTTON, Z_TRIG};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, START_BUTTON, Z_TRIG};
 use obrrt_core::{GamePad, PadOverlay, St};
 
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
@@ -34,9 +34,30 @@ const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
 /// (unpause), Z. Verified in run/examples/moatwarp_lab.rs `pause`.
 pub const TAIL: [u16; 3] = [Z_TRIG, Z_TRIG | START_BUTTON, Z_TRIG];
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Disabled (`OBRRT_PAUSE_BUF=0`).
+    Off,
+    /// Genome-selectable (`OBRRT_PAUSE_BUF` unset or `auto`): buffers a BLJ press
+    /// when `genome.button & B_BUTTON != 0` (`B` is unused on `ACT_LONG_JUMP_LAND`
+    /// press frames, so the GA can selectively pause-buffer tight slopes/risers
+    /// without paying +3 frozen frames on long staircases!).
+    Auto,
+    /// Forced (`OBRRT_PAUSE_BUF=1`): deterministically buffers every eligible press.
+    Always,
+}
+
+fn mode() -> Mode {
+    static M: OnceLock<Mode> = OnceLock::new();
+    *M.get_or_init(|| match std::env::var("OBRRT_PAUSE_BUF").ok().as_deref() {
+        Some("1") | Some("always") | Some("true") => Mode::Always,
+        Some("0") | Some("off") | Some("false") => Mode::Off,
+        _ => Mode::Auto,
+    })
+}
+
 pub fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_PAUSE_BUF").is_ok_and(|v| v == "1"))
+    mode() == Mode::Always
 }
 
 /// Position in an open pause sequence: `Some(k)` if the next pad is TAIL[k].
@@ -68,8 +89,17 @@ fn stalled(traj: &[St]) -> bool {
     }
 }
 
-/// `inner` with pause-buffered presses (see the module doc).
+/// `inner` with pause-buffered presses (always on above `min_spd`).
+pub fn wrap_min(inner: PadOverlay, min_spd: f32) -> PadOverlay {
+    wrap_mode(inner, min_spd, Mode::Always)
+}
+
+/// `inner` with pause-buffered presses (always on above default [`min_speed`]).
 pub fn wrap(inner: PadOverlay) -> PadOverlay {
+    wrap_mode(inner, min_speed(), Mode::Always)
+}
+
+fn wrap_mode(inner: PadOverlay, min_spd: f32, m: Mode) -> PadOverlay {
     PadOverlay::keyed(move |traj, played, genome| {
         if let Some(k) = open_seq(played) {
             return (GamePad::new(TAIL[k], 0, 0), false);
@@ -77,14 +107,26 @@ pub fn wrap(inner: PadOverlay) -> PadOverlay {
         let (pad, key) = inner.pad_keyed(traj, played, genome);
         let s = traj.last().unwrap();
         let press = pad.button & A_BUTTON != 0 && s.action == ACT_LONG_JUMP_LAND && s.play_mode == 0;
-        if press && -s.forward_vel >= min_speed() && !stalled(traj) {
-            return (GamePad::new(pad.button | START_BUTTON, pad.stick_x, pad.stick_y), key);
+        let want = match m {
+            Mode::Always => true,
+            Mode::Auto => genome.button & B_BUTTON != 0,
+            Mode::Off => false,
+        };
+        if press && want && -s.forward_vel >= min_spd && !stalled(traj) {
+            return (GamePad::new((pad.button & !B_BUTTON) | START_BUTTON, pad.stick_x, pad.stick_y), key);
         }
         (pad, key)
     })
 }
 
-/// [`wrap`] when `OBRRT_PAUSE_BUF=1`, else `inner` unchanged.
+/// Wraps `inner` with pause buffering above `min_spd` (`OBRRT_PAUSE_BUF=1` forced,
+/// default `auto` genome-selectable via `B` on BLJ press frames, `0` off).
+pub fn maybe_min(inner: PadOverlay, min_spd: f32) -> PadOverlay {
+    let m = mode();
+    if m == Mode::Off { inner } else { wrap_mode(inner, min_spd, m) }
+}
+
+/// [`maybe_min`] with the default [`min_speed`].
 pub fn maybe(inner: PadOverlay) -> PadOverlay {
-    if on() { wrap(inner) } else { inner }
+    maybe_min(inner, min_speed())
 }

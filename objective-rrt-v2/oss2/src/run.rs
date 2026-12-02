@@ -213,47 +213,61 @@ pub fn run(args: Args, share: bool) -> Result<()> {
         println!("speed: {:?}", cfg.speed);
     }
     let mut search = Search::new(&game_gen, tree, cfg, args.seed)?;
+    let load_items = |search: &mut Search, loads: &[LoadItem]| -> Result<()> {
+        for (idx, item) in loads.iter().enumerate() {
+            let before = search.archive.cells.len();
+            let rep_before = search.archive.replaced;
+            match item {
+                LoadItem::M64(path) => {
+                    let pads = load_m64(path)?;
+                    let n_frames = pads.len();
+                    let _ = search.seed(pads)?;
+                    let after = search.archive.cells.len();
+                    let added = after - before;
+                    let improved = (search.archive.replaced - rep_before) as usize;
+                    println!(
+                        "load[{}/{}] m64 {path}: +{added} added, ^{improved} improved | total={after} buckets ({n_frames} frames)",
+                        idx + 1,
+                        loads.len()
+                    );
+                }
+                LoadItem::RunDir(rdir) => {
+                    let (added, improved, replayed) = search.load_run_dir(rdir)?;
+                    let after = search.archive.cells.len();
+                    println!(
+                        "load[{}/{}] run {rdir}: +{added} added, ^{improved} improved | total={after} buckets ({replayed} frames)",
+                        idx + 1,
+                        loads.len()
+                    );
+                }
+            }
+        }
+        Ok(())
+    };
+    let hotstart_speedup = args.mode == "speedup" && args.load_m64.is_some() && !args.loads.is_empty();
     if let Some(dir) = &args.pipe {
         let (inputs, node, frame, stars) = crate::speed::load_pipe(dir, args.pipe_node)?;
         search.pipe(dir, node, inputs, frame, stars)?;
+        load_items(&mut search, &args.loads)?;
     } else if let Some(m64_path) = &args.load_m64 {
         let pads = load_m64(m64_path)?;
         if args.mode == "speedup" {
+            // Hot-start order: load any --load-run / --seed trees FIRST so
+            // `pipe_m64` overlays the target .m64 on top of them, triggering
+            // immediate child-graft propagation + zone-entry suffix cascades!
+            if !args.loads.is_empty() {
+                load_items(&mut search, &args.loads)?;
+            }
             search.pipe_m64(m64_path, pads)?;
         } else {
             let n = search.seed(pads)?;
             println!("load-m64 (explore): {m64_path}: loaded {n} Atlas buckets");
+            load_items(&mut search, &args.loads)?;
         }
     } else if args.loads.is_empty() {
         search.seed(skip_menu_pads())?;
-    }
-    for (idx, item) in args.loads.iter().enumerate() {
-        let before = search.archive.cells.len();
-        let rep_before = search.archive.replaced;
-        match item {
-            LoadItem::M64(path) => {
-                let pads = load_m64(path)?;
-                let n_frames = pads.len();
-                let _ = search.seed(pads)?;
-                let after = search.archive.cells.len();
-                let added = after - before;
-                let improved = (search.archive.replaced - rep_before) as usize;
-                println!(
-                    "load[{}/{}] m64 {path}: +{added} added, ^{improved} improved | total={after} buckets ({n_frames} frames)",
-                    idx + 1,
-                    args.loads.len()
-                );
-            }
-            LoadItem::RunDir(rdir) => {
-                let (added, improved, replayed) = search.load_run_dir(rdir)?;
-                let after = search.archive.cells.len();
-                println!(
-                    "load[{}/{}] run {rdir}: +{added} added, ^{improved} improved | total={after} buckets ({replayed} frames)",
-                    idx + 1,
-                    args.loads.len()
-                );
-            }
-        }
+    } else {
+        load_items(&mut search, &args.loads)?;
     }
     let mut sharer = share.then(|| Sharer::new(args.seed));
 
@@ -343,9 +357,21 @@ pub fn run(args: Args, share: bool) -> Result<()> {
             let mut on_step = |search: &mut Search| -> Result<bool> {
                 iter += 1;
                 if let Some(sh) = auto_sharer.as_mut()
-                    && iter % 120 == 0
+                    && (iter % 120 == 0 || (hotstart_speedup && iter == 1))
                 {
-                    let _ = sh.share(search);
+                    if hotstart_speedup && iter == 1 {
+                        let (a0, c0) = (sh.attempts, sh.changed);
+                        for _ in 0..16 {
+                            let _ = sh.share(search);
+                        }
+                        println!(
+                            "  hotstart initial share: {} attempts, +{} changed",
+                            sh.attempts - a0,
+                            sh.changed - c0,
+                        );
+                    } else {
+                        let _ = sh.share(search);
+                    }
                 }
                 let dt = last_print.elapsed().as_secs_f64();
                 if dt > 5.0 {
@@ -416,16 +442,18 @@ pub fn run(args: Args, share: bool) -> Result<()> {
                     win_cursor = 0;
                 }
             } else if bridge_tries < 2
-                && let Some((mname, m_rf, m_bf, m_saved, _m_cell)) =
-                    search.speed.as_ref().and_then(|sp| sp.best_lead_milestone(&search.archive, 80))
+                && let Some((mname, m_rf, m_bf, m_saved, _m_cell)) = search.speed.as_ref().and_then(|sp| {
+                    let final_saved = (sp.route.pts.len() as i64 - best_full_pads.len() as i64).max(0);
+                    sp.best_lead_milestone(&search.archive, final_saved, 80)
+                })
             {
                 let active_end = search.speed.as_ref().unwrap().active_end() as u32;
                 // Faster milestone cell is already inside the persistent tree — shift the
                 // active window straight onto it without discarding any explored branches!
                 bridge_seed = None;
                 bridge_tries += 1;
-                let next_from = m_bf.saturating_sub(400);
-                let next_to = (m_rf + 8500).min(active_end);
+                let next_from = m_bf.saturating_sub(400).min(active_end.saturating_sub(1000));
+                let next_to = (m_rf + 8500).min(active_end).max(next_from + 1000);
                 forced_window = Some((next_from, next_to));
                 println!(
                     ">>> [auto-epoch {epoch}] Auto-bridging +{m_saved}f lead at '{mname}' (@{m_bf}f vs route {m_rf}f) in persistent tree -> next window [{next_from}..{next_to}] (try {bridge_tries}/2)"
