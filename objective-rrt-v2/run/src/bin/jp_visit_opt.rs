@@ -299,9 +299,11 @@ fn write_result_json(path: &str, val: &Value) -> Result<()> {
 struct VisitGoal {
     start_course_stars: [u8; 25],
     start_save_flags: u32,
+    start_lives: i8,
     req_course_bits: Vec<(i16, u8)>, // (course 1..=25, star_idx 0..=6)
     req_sf_mask: u32,
     expected_next_level: Option<u16>,
+    expected_next_area: Option<u8>,
     visit_level: u16,
 }
 
@@ -315,6 +317,13 @@ impl VisitGoal {
         (st.save_flags & self.req_sf_mask) == self.req_sf_mask
     }
 
+    fn area_ok(&self, st: &St, lvl: u16) -> bool {
+        match self.expected_next_area {
+            Some(ea) if lvl == LEVEL_CASTLE as u16 || lvl == 16 || lvl == 26 => st.area == ea,
+            _ => true,
+        }
+    }
+
     fn fully_done(&self, st: &St) -> bool {
         if !st.alive() || !self.stars_and_flags_met(st) {
             return false;
@@ -325,7 +334,7 @@ impl VisitGoal {
                 // Castle hub -> course entry: visit ends as soon as level changes to the target course!
                 st.level == lvl
             }
-            Some(lvl) => st.level == lvl && !is_busy(st),
+            Some(lvl) => st.level == lvl && self.area_ok(st, lvl) && !is_busy(st),
         }
     }
 
@@ -609,6 +618,54 @@ impl Objective for ClearCapSwitchDialogObj {
     }
 }
 
+/// Direct chase & grab objective for MIPS (`bhvMips`) in Castle Basement.
+struct DirectMipsObj {
+    zone: (u16, u8),
+    req_bit: u32,
+}
+
+impl Objective for DirectMipsObj {
+    fn kind(&self) -> &'static str {
+        "JpOpt::GrabMips"
+    }
+    fn key(&self) -> String {
+        format!("JpOpt::GrabMips({:#x})", self.req_bit)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        110.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.alive() && s.zone() == self.zone && (s.save_flags & self.req_bit) == 0
+    }
+    fn precision(&self) -> Precision {
+        Precision::Precise
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        s.objects()
+            .iter()
+            .find(|o| o.bhv_name() == "bhvMips")
+            .map(|o| o.pos)
+    }
+    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+        if !s.alive() || s.zone() != self.zone {
+            return Eta::Lost;
+        }
+        if (s.save_flags & self.req_bit) != 0
+            || s.in_dialog()
+            || is_dialog_act(s.action)
+            || s.held_slot.is_some()
+        {
+            return Eta::Done;
+        }
+        if let Some(m) = s.objects().iter().find(|o| o.bhv_name() == "bhvMips") {
+            let d = dist(s.pos, m.pos);
+            Eta::Frames(frames_for(d).max(1.0))
+        } else {
+            Eta::Lost
+        }
+    }
+}
+
 fn default_ga_params(scale: f64) -> GaParams {
     GaParams {
         scale,
@@ -646,6 +703,7 @@ struct RepairBundle {
     level_name: String,
     act: u8,
     expected_next_level: Option<u16>,
+    expected_next_area: Option<u8>,
     first_diff_rel: Option<usize>,
     root_cause: String,
     stars_collected: Vec<(i16, u8, String, Option<[f32; 3]>)>,
@@ -653,6 +711,8 @@ struct RepairBundle {
     us_inputs: Vec<GamePad>,
     us_dialog_frames: Vec<bool>,
     dialog_starts_rel: Vec<usize>,
+    act_dlg_starts_rel: Vec<usize>,
+    cutscene_unfreezes_rel: Vec<usize>,
     dialog_ids: Vec<i16>,
     needs_red_coins: bool,
     target_sf_gain: u32,
@@ -777,6 +837,49 @@ fn load_repair_bundle(path: &str) -> Result<RepairBundle> {
         }
     }
     let needs_red_coins = us_traj.iter().any(|t| t.red_coins >= 8);
+    let expected_next_area = us_traj
+        .last()
+        .and_then(|t| {
+            if expected_next_level.is_some_and(|el| t.level == el) {
+                Some(t.area)
+            } else {
+                None
+            }
+        });
+
+    // Detect FIRST frame of each ACT_READING_*_DIALOG block (often ~19 frames earlier than dialog box open!)
+    let mut act_dlg_starts_rel = Vec::new();
+    let mut prev_da = false;
+    for (u, t) in us_traj.iter().enumerate() {
+        let da = is_dialog_act(t.action);
+        if da && !prev_da {
+            act_dlg_starts_rel.push(u);
+        }
+        prev_da = da;
+    }
+
+    // Detect non-dialog cutscene TIME_STOP unfreeze frames (pos frozen >= 15f while vel != 0, then moves!)
+    let mut cutscene_unfreezes_rel = Vec::new();
+    let mut frozen_run = 0usize;
+    for u in 1..us_traj.len() {
+        let prev = &us_traj[u - 1];
+        let cur = &us_traj[u];
+        let is_f = cur.level == prev.level
+            && cur.area == prev.area
+            && cur.action == prev.action
+            && !is_dialog_act(cur.action)
+            && !is_star_dance_act(cur.action)
+            && dist(cur.pos, prev.pos) < 0.01
+            && (cur.vel[0].abs() + cur.vel[1].abs() + cur.vel[2].abs()) > 1.0;
+        if is_f {
+            frozen_run += 1;
+        } else {
+            if frozen_run >= 15 {
+                cutscene_unfreezes_rel.push(u);
+            }
+            frozen_run = 0;
+        }
+    }
 
     Ok(RepairBundle {
         visit_idx,
@@ -784,6 +887,7 @@ fn load_repair_bundle(path: &str) -> Result<RepairBundle> {
         level_name,
         act,
         expected_next_level,
+        expected_next_area,
         first_diff_rel,
         root_cause,
         stars_collected,
@@ -791,6 +895,8 @@ fn load_repair_bundle(path: &str) -> Result<RepairBundle> {
         us_inputs,
         us_dialog_frames,
         dialog_starts_rel,
+        act_dlg_starts_rel,
+        cutscene_unfreezes_rel,
         dialog_ids,
         needs_red_coins,
         target_sf_gain,
@@ -821,9 +927,11 @@ fn build_bundle_goal(bundle: &RepairBundle, start_st: &St) -> VisitGoal {
     VisitGoal {
         start_course_stars: start_st.course_stars,
         start_save_flags: start_st.save_flags,
+        start_lives: start_st.lives,
         req_course_bits,
         req_sf_mask,
         expected_next_level: bundle.expected_next_level,
+        expected_next_area: bundle.expected_next_area,
         visit_level: bundle.level,
     }
 }
@@ -861,6 +969,8 @@ struct ReplayOutcome {
     first_div_j: Option<usize>,
     first_div_dist: f32,
     rejoin_err: f32,
+    first_dlg_stop_err: f32,
+    reached_new_area: bool,
     matched_u_max: usize,
     min_dist_after_div: f32,
     min_dist_to_target: f32,
@@ -975,13 +1085,22 @@ fn run_traj_lockstep(
 
     let n_u = bundle.us_inputs.len().min(bundle.us_traj.len());
     let mut u_idx = if cut_early_for_dlg {
-        // Align u_idx to the dialog start nearest to u_start so lockstep pairs it cleanly!
-        bundle
-            .dialog_starts_rel
+        // Align u_idx to the FIRST ACT_READING_*_DIALOG frame nearest to u_start (not dialog box open!)
+        let near_act = bundle
+            .act_dlg_starts_rel
             .iter()
             .copied()
             .min_by_key(|&ds| ds.abs_diff(u_start))
-            .filter(|&ds| ds.abs_diff(u_start) < 90)
+            .filter(|&ds| ds.abs_diff(u_start) < 90);
+        near_act
+            .or_else(|| {
+                bundle
+                    .dialog_starts_rel
+                    .iter()
+                    .copied()
+                    .min_by_key(|&ds| ds.abs_diff(u_start))
+                    .filter(|&ds| ds.abs_diff(u_start) < 90)
+            })
             .unwrap_or(u_start)
             .min(n_u)
     } else {
@@ -1000,7 +1119,29 @@ fn run_traj_lockstep(
     } else {
         0.0
     };
+    let us_is_ts_frozen = |u: usize| -> bool {
+        if u == 0 || u >= n_u {
+            return false;
+        }
+        let prev = &bundle.us_traj[u - 1];
+        let cur = &bundle.us_traj[u];
+        cur.level == prev.level
+            && cur.area == prev.area
+            && cur.action == prev.action
+            && !is_dialog_act(cur.action)
+            && !is_star_dance_act(cur.action)
+            && dist(cur.pos, prev.pos) < 0.01
+            && (cur.vel[0].abs() + cur.vel[1].abs() + cur.vel[2].abs()) > 1.0
+    };
     let mut in_paired_dlg = false;
+    let mut in_paired_dance = false;
+    let mut dance_hold_count = 0usize;
+    let mut in_paired_ts = false;
+    let mut ts_hold_count = 0usize;
+    let mut prev_level = st.level;
+    let mut prev_area = st.area;
+    let mut first_dlg_stop_err = f32::INFINITY;
+    let mut reached_new_area = false;
     let mut first_div_u = None;
     let mut first_div_j = None;
     let mut first_div_dist = 0.0f32;
@@ -1028,18 +1169,52 @@ fn run_traj_lockstep(
             break;
         }
 
+        // Area-change resync (e.g. CCM chimney warp L5 A1 -> L5 A2 resets Mario pos/vel/action cleanly!)
+        if st.level == prev_level && st.area != prev_area {
+            reached_new_area = true;
+            if bundle.us_traj[u_idx].level != st.level || bundle.us_traj[u_idx].area != st.area {
+                let lo = u_idx.saturating_sub(35);
+                let hi = (u_idx + 55).min(n_u);
+                if let Some(u_match) = (lo..hi).find(|&u| {
+                    let t = &bundle.us_traj[u];
+                    t.level == st.level && t.area == st.area && dist(st.pos, t.pos) < 120.0
+                }) {
+                    u_idx = (u_match as isize + pd.dlg_exit_shift as isize).clamp(0, n_u as isize) as usize;
+                    if u_idx >= n_u {
+                        break;
+                    }
+                }
+            }
+        }
+        prev_level = st.level;
+        prev_area = st.area;
+
         let ut = &bundle.us_traj[u_idx];
         let u_in_d = is_dialog_act(ut.action) || bundle.us_in_dialog(u_idx);
         let j_in_d = st.in_dialog() || is_dialog_act(st.action);
+        let j_in_no_exit_dance = st.action == ACT_STAR_DANCE_NO_EXIT;
+        let u_in_no_exit_dance = ut.action == ACT_STAR_DANCE_NO_EXIT;
+
+        if j_in_no_exit_dance && u_in_no_exit_dance && !in_paired_dance {
+            in_paired_dance = true;
+            dance_hold_count = 0;
+        }
 
         if u_in_d && j_in_d && !in_paired_dlg {
             in_paired_dlg = true;
             dialogs_paired += 1;
+            if first_dlg_stop_err.is_infinite() && st.level == ut.level && st.area == ut.area {
+                first_dlg_stop_err = dist(st.pos, ut.pos);
+            }
         }
 
         // Case 1: Paired dialog finished on JP earlier than US -> exact release-frame resync!
+        // IMPORTANT: if Mario is still in ACT_STAR_DANCE_NO_EXIT (e.g. 100c star DIALOG_013!),
+        // do NOT skip past the remaining star-dance frames; let in_paired_dance resync on dance end!
         if in_paired_dlg && !j_in_d {
-            u_idx = resync_u_after_dialog(bundle, &st, u_idx, pd.dlg_exit_shift);
+            if !j_in_no_exit_dance {
+                u_idx = resync_u_after_dialog(bundle, &st, u_idx, pd.dlg_exit_shift);
+            }
             in_paired_dlg = false;
             continue;
         }
@@ -1059,8 +1234,34 @@ fn run_traj_lockstep(
                 u_idx += 1;
             }
             if in_paired_dlg && !(st.in_dialog() || is_dialog_act(st.action)) {
-                u_idx = resync_u_after_dialog(bundle, &st, u_idx, pd.dlg_exit_shift);
+                if st.action != ACT_STAR_DANCE_NO_EXIT {
+                    u_idx = resync_u_after_dialog(bundle, &st, u_idx, pd.dlg_exit_shift);
+                }
                 in_paired_dlg = false;
+            }
+            continue;
+        }
+
+        // Case 2.5: Paired ACT_STAR_DANCE_NO_EXIT (100c star!) sync so JP never eats post-dance inputs!
+        if in_paired_dance && j_in_no_exit_dance && !u_in_no_exit_dance && dance_hold_count < 35 {
+            let pad = GamePad::new(0, 0, 0);
+            game.step_game(pad)?;
+            prev_btn = 0;
+            jp_pads.push(pad);
+            jp_to_u.push(u_idx);
+            steps += 1;
+            dance_hold_count += 1;
+            st = read_state(game, st.frame + 1, false);
+            continue;
+        }
+        if in_paired_dance && !j_in_no_exit_dance {
+            while u_idx < n_u && bundle.us_traj[u_idx].action == ACT_STAR_DANCE_NO_EXIT {
+                u_idx += 1;
+            }
+            u_idx = (u_idx as isize + pd.dlg_exit_shift as isize).clamp(0, n_u as isize) as usize;
+            in_paired_dance = false;
+            if u_idx >= n_u {
+                break;
             }
             continue;
         }
@@ -1076,6 +1277,37 @@ fn run_traj_lockstep(
             st = read_state(game, st.frame + 1, false);
             if u_idx < n_u && bundle.us_traj[u_idx].action == 0 {
                 u_idx += 1;
+            }
+            continue;
+        }
+
+        // Case 3.5: Non-dialog cutscene TIME_STOP sync (e.g. WF 100c Red Coin Star spawn cutscene unfreeze!)
+        let j_ts = (read_time_stop(game) & 0x02) != 0;
+        let u_ts = us_is_ts_frozen(u_idx);
+        if j_ts && u_ts && !in_paired_ts {
+            in_paired_ts = true;
+            ts_hold_count = 0;
+        }
+        if in_paired_ts && j_ts && !u_ts && ts_hold_count < 35 {
+            // JP is still frozen past US's unfreeze frame: hold u_idx so unfreeze input isn't eaten!
+            let pad = GamePad::new(0, 0, 0);
+            game.step_game(pad)?;
+            prev_btn = 0;
+            jp_pads.push(pad);
+            jp_to_u.push(u_idx);
+            steps += 1;
+            ts_hold_count += 1;
+            st = read_state(game, st.frame + 1, false);
+            continue;
+        }
+        if in_paired_ts && !j_ts {
+            while u_idx < n_u && us_is_ts_frozen(u_idx) {
+                u_idx += 1;
+            }
+            u_idx = (u_idx as isize + pd.dlg_exit_shift as isize).clamp(0, n_u as isize) as usize;
+            in_paired_ts = false;
+            if u_idx >= n_u {
+                break;
             }
             continue;
         }
@@ -1212,6 +1444,8 @@ fn run_traj_lockstep(
         first_div_j,
         first_div_dist,
         rejoin_err,
+        first_dlg_stop_err,
+        reached_new_area,
         matched_u_max,
         min_dist_after_div,
         min_dist_to_target,
@@ -1373,8 +1607,13 @@ fn parallel_collect_star_from_checkpoint(
     let found_any = Arc::new(AtomicBool::new(false));
     let first_found_ms = Arc::new(AtomicUsize::new(0));
 
-    let course = goal.req_course_bits.first().map(|x| x.0).unwrap_or(0);
-    let star_idx = goal.req_course_bits.first().map(|x| x.1).unwrap_or(0);
+    let (course, star_idx) = goal
+        .req_course_bits
+        .iter()
+        .copied()
+        .find(|&(c, i)| !start_st.has_star(c, i))
+        .or_else(|| goal.req_course_bits.first().copied())
+        .unwrap_or((0, 0));
 
     std::thread::scope(|sc| {
         for tid in 0..threads {
@@ -1674,9 +1913,11 @@ fn run_mode_jrb_s5(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
     let goal = VisitGoal {
         start_course_stars: start_st.course_stars,
         start_save_flags: start_st.save_flags,
+        start_lives: start_st.lives,
         req_course_bits: vec![(3, 4)], // Course 3 = JRB, star_idx 4 = Star 5
         req_sf_mask: 0,
         expected_next_level: Some(args.exit_level),
+        expected_next_area: None,
         visit_level: LEVEL_JRB as u16,
     };
 
@@ -2107,6 +2348,7 @@ fn run_mode_star_collect(game_gen: &SM64GameGenerator, args: &Args) -> Result<()
     let goal = VisitGoal {
         start_course_stars: start_st.course_stars,
         start_save_flags: start_st.save_flags,
+        start_lives: start_st.lives,
         req_course_bits: if args.course > 0 {
             vec![(args.course, args.star_idx)]
         } else {
@@ -2118,6 +2360,7 @@ fn run_mode_star_collect(game_gen: &SM64GameGenerator, args: &Args) -> Result<()
         } else {
             None
         },
+        expected_next_area: None,
         visit_level: start_st.level,
     };
 
@@ -2241,7 +2484,11 @@ fn score_splice_outcome(out: &ReplayOutcome, bundle: &RepairBundle, goal: &Visit
     }
     if out.goals_met {
         let exit_pen = if let Some(el) = goal.expected_next_level {
-            if out.end_st.level == el { 0.0 } else { 5000.0 }
+            if out.end_st.level == el && goal.area_ok(&out.end_st, el) {
+                0.0
+            } else {
+                5000.0
+            }
         } else {
             0.0
         };
@@ -2255,11 +2502,18 @@ fn score_splice_outcome(out: &ReplayOutcome, bundle: &RepairBundle, goal: &Visit
     if out.saw_spawned_star {
         s -= 400_000.0;
     }
+    if out.reached_new_area {
+        s -= 80_000.0;
+    }
     s -= (out.target_dlgs_hit as f64) * 50_000.0;
     s -= (out.dialogs_paired as f64) * 15_000.0;
-    s -= (out.matched_u_max as f64) * 40.0;
+    s -= (out.matched_u_max as f64) * 45.0;
     s -= (out.max_red_coins as f64) * 4000.0;
     s -= (out.max_wip as f64) * 3000.0;
+    if out.first_dlg_stop_err.is_finite() {
+        // Directly rewards landing at exact US dialog-stop position (fixes BUGFIX_DIALOG_TIME_STOP +1f slide!)
+        s += out.first_dlg_stop_err.min(300.0) as f64 * 40.0;
+    }
     if out.min_dist_to_target.is_finite() {
         s += out.min_dist_to_target.min(8000.0) as f64 * 1.5;
     }
@@ -2290,6 +2544,7 @@ fn run_phase_b_objective_finish(
     start_st: &St,
     bundle: &RepairBundle,
     goal: &VisitGoal,
+    u_hint: Option<usize>,
     threads: usize,
     time_limit_sec: f64,
 ) -> Result<Option<(Vec<GamePad>, String)>> {
@@ -2331,9 +2586,13 @@ fn run_phase_b_objective_finish(
             break;
         }
 
-        // Step 2: Check if target star or Bowser key is ALREADY spawned in live JP RAM!
-        let target_star_idx = goal.req_course_bits.first().map(|x| x.1);
-        let need_key = (goal.req_sf_mask & 0x30) != 0;
+        // Step 2: Check if an UNCOLLECTED target star or Bowser key is ALREADY spawned in live JP RAM!
+        let target_star_idx = goal
+            .req_course_bits
+            .iter()
+            .find(|&&(c, i)| !cur_st.has_star(c, i))
+            .map(|x| x.1);
+        let need_key = ((goal.req_sf_mask & !cur_st.save_flags) & 0x30) != 0;
         let find_live_target = |s: &St| -> Option<Obj> {
             s.objects()
                 .iter()
@@ -2402,13 +2661,30 @@ fn run_phase_b_objective_finish(
 
         if let Some(star_obj) = spawned_target {
             let sp = star_obj_rest_pos(&star_obj);
+            let star_seed: Option<&[GamePad]> = if stage == 0 {
+                u_hint.and_then(|uh| {
+                    if uh < bundle.us_inputs.len() {
+                        let end = (uh + 180).min(bundle.us_inputs.len());
+                        if end > uh + 4 {
+                            Some(&bundle.us_inputs[uh..end])
+                        } else {
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                })
+            } else {
+                None
+            };
             eprintln!(
-                "[splice:phaseB] stage {stage}: LIVE JP STAR/KEY {} at ({:.1},{:.1},{:.1}) dist={:.1} -> 14-thread collect!",
+                "[splice:phaseB] stage {stage}: LIVE JP STAR/KEY {} at ({:.1},{:.1},{:.1}) dist={:.1} seed={}f -> {threads}-thread collect!",
                 star_obj.bhv_name(),
                 sp[0],
                 sp[1],
                 sp[2],
-                dist(cur_st.pos, sp)
+                dist(cur_st.pos, sp),
+                star_seed.map_or(0, |s| s.len())
             );
             let rem = (time_limit_sec - t0.elapsed().as_secs_f64()).max(2.0);
             if let Some((seg_pads, end_st)) = parallel_collect_star_from_checkpoint(
@@ -2417,7 +2693,7 @@ fn run_phase_b_objective_finish(
                 &cur_st,
                 goal,
                 sp,
-                None,
+                star_seed,
                 320,
                 threads,
                 rem,
@@ -2444,11 +2720,11 @@ fn run_phase_b_objective_finish(
         let mut picked: Vec<Arc<dyn Objective>> = Vec::new();
         let goals_met = goal.stars_and_flags_met(&cur_st);
         // JP Cap-Switch TIME_STOP_ENABLED unblock (e.g. V40 CotMC):
-        // If all 8 red coins are collected and TIME_STOP_ENABLED is still set from a cap switch,
-        // swim/climb onto dry ground near the star platform to trigger DIALOG_011 and unfreeze bhvHiddenRedCoinStar!
+        // ONLY when this visit actually requires a cap switch bit (0x0E)!
         let ts_now = read_time_stop(&game);
+        let need_cap_sw = (goal.req_sf_mask & 0x0E) != 0;
         let cap_sw_gained = (cur_st.save_flags & 0x0E) != (goal.start_save_flags & 0x0E);
-        if !goals_met && bundle.needs_red_coins && (cur_st.red_coins >= 8 || cap_sw_gained) && (ts_now & 0x02) != 0 && (ts_now & 0x08) == 0 {
+        if !goals_met && need_cap_sw && bundle.needs_red_coins && (cur_st.red_coins >= 8 || cap_sw_gained) && (ts_now & 0x02) != 0 && (ts_now & 0x08) == 0 {
             let sp = bundle
                 .stars_collected
                 .first()
@@ -2527,12 +2803,20 @@ fn run_phase_b_objective_finish(
                     .map(|t| t.pos);
                 let mut paint_objs: Vec<Arc<dyn Objective>> = reg_objs
                     .iter()
-                    .filter(|o| matches!(o.kind(), "Painting::Enter" | "Warp::Enter") && o.base_criteria(&cur_st))
+                    .filter(|o| {
+                        matches!(
+                            o.kind(),
+                            "Painting::Enter" | "Warp::Enter" | "SecretEntrance::Enter" | "WarpFloor::Enter"
+                        ) && o.base_criteria(&cur_st)
+                    })
                     .cloned()
                     .collect();
                 let mut door_objs: Vec<Arc<dyn Objective>> = reg_objs
                     .iter()
-                    .filter(|o| o.kind() == "Door::Open" && o.base_criteria(&cur_st))
+                    .filter(|o| {
+                        matches!(o.kind(), "Door::Enter" | "StarDoor::Enter" | "KeyDoor::Enter")
+                            && o.base_criteria(&cur_st)
+                    })
                     .cloned()
                     .collect();
                 if let Some(ep) = ut_exit_pos {
@@ -2567,12 +2851,17 @@ fn run_phase_b_objective_finish(
                 "Bowser::Defeated",
                 "Bowser::ThrowAtBomb",
                 "Bowser::GrabTail",
+                "Boss::GrabRelease",
+                "Boss::WhompFast",
                 "WhompKing::Pound",
                 "Boss::Hit",
                 "BigBoo::Hit",
+                "Boo::GhostHunt",
+                "Boo::HitFromBehind",
                 "Wiggler::Stomp",
                 "Eyerok::PunchEye",
                 "Eyerok::Wake",
+                "RedCoin::Next",
                 "RedCoins::CollectNext",
                 "Npc::Talk",
             ] {
@@ -2598,18 +2887,30 @@ fn run_phase_b_objective_finish(
                     }));
                 }
             }
-            // If Castle Toad / MIPS star needed, filter to the EXACT target Toad/MIPS!
-            if (goal.req_sf_mask & 0x1F00_0000) != 0 {
-                let want_toad_dlg: Option<u32> = if (goal.req_sf_mask & (1 << 24)) != 0 {
+            // If Castle Toad / MIPS star still needed, target ONLY the remaining uncollected Toad/MIPS!
+            let remaining_sf = goal.req_sf_mask & !cur_st.save_flags;
+            if (remaining_sf & 0x1F00_0000) != 0 {
+                let rem_mips = remaining_sf & ((1 << 27) | (1 << 28));
+                let rem_toad_dlg: Option<u32> = if (remaining_sf & (1 << 24)) != 0 {
                     Some(82)
-                } else if (goal.req_sf_mask & (1 << 25)) != 0 {
+                } else if (remaining_sf & (1 << 25)) != 0 {
                     Some(76)
-                } else if (goal.req_sf_mask & (1 << 26)) != 0 {
+                } else if (remaining_sf & (1 << 26)) != 0 {
                     Some(83)
                 } else {
                     None
                 };
-                if let Some(tdlg) = want_toad_dlg {
+                if rem_mips != 0 {
+                    if cur_st.objects().iter().any(|o| o.bhv_name() == "bhvMips") {
+                        picked.insert(
+                            0,
+                            Arc::new(DirectMipsObj {
+                                zone: cur_st.zone(),
+                                req_bit: rem_mips,
+                            }),
+                        );
+                    }
+                } else if let Some(tdlg) = rem_toad_dlg {
                     if let Some(toad) = cur_st
                         .objects()
                         .iter()
@@ -2623,17 +2924,6 @@ fn run_phase_b_objective_finish(
                         picked.push(Arc::new(DirectPointObj {
                             label: format!("ReachToad{tdlg}"),
                             target_pos: tpos,
-                            radius: 90.0,
-                            zone: cur_st.zone(),
-                            target_level: None,
-                        }));
-                    }
-                }
-                if (goal.req_sf_mask & ((1 << 27) | (1 << 28))) != 0 {
-                    if let Some(mips) = cur_st.objects().iter().find(|o| o.bhv_name() == "bhvMips") {
-                        picked.push(Arc::new(DirectPointObj {
-                            label: "ReachMips".to_string(),
-                            target_pos: mips.pos,
                             radius: 90.0,
                             zone: cur_st.zone(),
                             target_level: None,
@@ -2820,6 +3110,10 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
         ("pd_strong_m1", PdConfig { kp: 5.0, kd: 1.5, cap: 90.0, max_dist: 160.0, dlg_exit_shift: -1, early_dlg_handoff: false }),
         ("pd_strong_p1", PdConfig { kp: 5.0, kd: 1.5, cap: 90.0, max_dist: 160.0, dlg_exit_shift: 1, early_dlg_handoff: false }),
         ("pd_wide", PdConfig { kp: 4.0, kd: 1.2, cap: 110.0, max_dist: 350.0, dlg_exit_shift: 0, early_dlg_handoff: false }),
+        ("pd_wide_m1", PdConfig { kp: 4.0, kd: 1.2, cap: 110.0, max_dist: 350.0, dlg_exit_shift: -1, early_dlg_handoff: false }),
+        ("pd_wide_p1", PdConfig { kp: 4.0, kd: 1.2, cap: 110.0, max_dist: 350.0, dlg_exit_shift: 1, early_dlg_handoff: false }),
+        ("pd_wide_m2", PdConfig { kp: 4.0, kd: 1.2, cap: 110.0, max_dist: 350.0, dlg_exit_shift: -2, early_dlg_handoff: false }),
+        ("pd_wide_p2", PdConfig { kp: 4.0, kd: 1.2, cap: 110.0, max_dist: 350.0, dlg_exit_shift: 2, early_dlg_handoff: false }),
         ("pd_snappy", PdConfig { kp: 7.0, kd: 2.0, cap: 120.0, max_dist: 200.0, dlg_exit_shift: 0, early_dlg_handoff: false }),
     ];
 
@@ -2902,7 +3196,7 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
         .or(bundle.first_diff_rel)
         .unwrap_or(us_frames / 2);
     eprintln!(
-        "[splice] Stage 0 best ({}) matched_u={} first_div_u={:?} (dist={:.1}) red_coins={} wip={} goals_met={} -> launching Phase A (14-thread splice GA)",
+        "[splice] Stage 0 best ({}) matched_u={} first_div_u={:?} (dist={:.1}) red_coins={} wip={} goals_met={} -> launching Stage 0.5/0.7 + Phase A",
         stage0_all[0].0,
         best_s0.matched_u_max,
         t_div,
@@ -2913,47 +3207,806 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
     );
 
     // -----------------------------------------------------------------------
-    // Phase A: 14-Thread Native Rust Re-Converge Splice GA around t_div
+    // Stage 0.5: Optimal JP Early Cap-Switch Ledge Dialog Strategy (e.g. V040 CotMC!)
+    // Instead of diving into water while TIME_STOP_ENABLED is armed, stand on the dry
+    // cap-switch ledge right at sw_u so CUTSCENE_CAP_SWITCH_PRESS + DIALOG_011 fires
+    // immediately, pick "Don't Save", clear TIME_STOP, then splice back into US suffix!
     // -----------------------------------------------------------------------
-    // Build EXACT (cj, u_cut) prefix checkpoints from best_pads_src using its recorded jp_to_u!
-    let mut cut_specs: Vec<(usize, usize, Vec<GamePad>, St, SaveState)> = Vec::new();
-    let best_pads_src = if best_s0.matched_u_max >= pure_out.matched_u_max {
+    let mut early_cap_sw_ckpt: Option<(usize, Vec<GamePad>, St, SaveState)> = None;
+    if (goal.req_sf_mask & 0x0E) != 0 && bundle.needs_red_coins {
+        let sf0 = bundle.us_traj.first().map(|t| t.save_flags).unwrap_or(0);
+        if let Some(sw_u) = bundle
+            .us_traj
+            .iter()
+            .position(|t| (t.save_flags & 0x0E) != (sf0 & 0x0E))
+        {
+            let sw_j_base = pure_out
+                .jp_to_u
+                .iter()
+                .position(|&u| u >= sw_u)
+                .unwrap_or_else(|| sw_u.min(pure_out.jp_pads.len()));
+            eprintln!(
+                "[splice:cap-sw] Detected US cap-switch press at u={sw_u} (jp~{sw_j_base}) -> testing dry-ledge early DIALOG_011 clear!"
+            );
+            // Try cutting 0..=4 frames before sw_j_base and braking/standing on the switch ledge (keep Mario at y~610!)
+            let mut best_clear: Option<(usize, usize, Vec<GamePad>, St, SaveState)> = None;
+            let brake_pads = [
+                GamePad::new(0, 0, 0),
+                GamePad::new(0, 0, -80),
+                GamePad::new(0, -80, 0),
+                GamePad::new(0, 0, 80),
+                GamePad::new(0, 80, 0),
+                GamePad::new(0, -127, 0),
+                GamePad::new(0, 127, 0),
+                GamePad::new(0, 0, -127),
+                GamePad::new(0, 0, 127),
+                GamePad::new(Z_TRIG, 0, 0),
+                GamePad::new(Z_TRIG, -80, 0),
+                GamePad::new(Z_TRIG, 0, -80),
+            ];
+            for back in 0..=4usize {
+                let cj = sw_j_base.saturating_sub(back).min(pure_out.jp_pads.len());
+                game.load_state(&start_save)?;
+                let mut cst = start_st.clone();
+                for (i, &p) in pure_out.jp_pads[..cj].iter().enumerate() {
+                    game.step_game(p)?;
+                    cst = read_state(&game, (i + 1) as u32, false);
+                }
+                let ckpt_sv = game.save_state();
+                for &bpad in &brake_pads {
+                    game.load_state(&ckpt_sv)?;
+                    let mut seq = pure_out.jp_pads[..cj].to_vec();
+                    let mut st = cst.clone();
+                    let mut pb = seq.last().map(|p| p.button).unwrap_or(0);
+                    let mut saw_cap_dlg = false;
+                    let mut cleared = false;
+                    for step_k in 0..150 {
+                        let sw_set = (st.save_flags & 0x0E) != (goal.start_save_flags & 0x0E);
+                        let in_d = st.in_dialog() || is_dialog_act(st.action);
+                        if in_d && matches!(st.dialog, 10 | 11 | 12) {
+                            saw_cap_dlg = true;
+                        }
+                        if sw_set && saw_cap_dlg && !in_d && (read_time_stop(&game) & 0x02) == 0 && st.controllable() {
+                            cleared = true;
+                            break;
+                        }
+                        let pad = if in_d {
+                            dialog_mash_pad(&st, pb)
+                        } else if !sw_set && step_k < 5 {
+                            // Keep pressing onto the switch if we cut 1-4f early
+                            let idx = cj + step_k;
+                            if idx < pure_out.jp_pads.len() {
+                                GamePad::new(0, pure_out.jp_pads[idx].stick_x / 2, pure_out.jp_pads[idx].stick_y / 2)
+                            } else {
+                                bpad
+                            }
+                        } else if step_k < 12 {
+                            bpad
+                        } else {
+                            GamePad::new(0, 0, 0)
+                        };
+                        game.step_game(pad)?;
+                        pb = pad.button;
+                        seq.push(pad);
+                        st = read_state(&game, st.frame + 1, false);
+                        if !st.alive() || st.pos[1] < cst.pos[1] - 120.0 {
+                            break;
+                        }
+                    }
+                    if cleared {
+                        let st_full = read_state(&game, st.frame, true);
+                        let sv_full = game.save_state();
+                        let extra = seq.len().saturating_sub(sw_j_base);
+                        if best_clear.as_ref().is_none_or(|b| seq.len() < b.0) {
+                            best_clear = Some((seq.len(), extra, seq, st_full, sv_full));
+                        }
+                    }
+                }
+            }
+
+            if let Some((cl_len, extra_f, cl_pads, cl_st, cl_save)) = best_clear {
+                eprintln!(
+                    "[splice:cap-sw] DRY-LEDGE DIALOG_011 CLEARED at jp={}f (+{}f)! pos=({:.1},{:.1},{:.1}) rc={} sf={:#x} ts={:#x}",
+                    cl_len,
+                    extra_f,
+                    cl_st.pos[0],
+                    cl_st.pos[1],
+                    cl_st.pos[2],
+                    cl_st.red_coins,
+                    cl_st.save_flags,
+                    { game.load_state(&cl_save)?; read_time_stop(&game) }
+                );
+                // Immediate direct lockstep + PD sweep rejoining US right at sw_u-4..sw_u+10!
+                let pb0 = cl_pads.last().map(|p| p.button).unwrap_or(0);
+                let rejoin_pds = [
+                    PdConfig::NONE,
+                    PdConfig { kp: 2.0, kd: 0.7, cap: 55.0, max_dist: 160.0, dlg_exit_shift: 0, early_dlg_handoff: false },
+                    PdConfig { kp: 4.0, kd: 1.2, cap: 95.0, max_dist: 260.0, dlg_exit_shift: 0, early_dlg_handoff: false },
+                    PdConfig { kp: 6.5, kd: 1.8, cap: 127.0, max_dist: 420.0, dlg_exit_shift: 0, early_dlg_handoff: false },
+                ];
+                let mut direct_best: Option<(usize, Vec<GamePad>, String)> = None;
+                for u_r in sw_u.saturating_sub(4)..=(sw_u + 10).min(bundle.us_inputs.len()) {
+                    for (pi, &pd_c) in rejoin_pds.iter().enumerate() {
+                        game.load_state(&cl_save)?;
+                        if let Ok(out) = run_traj_lockstep(
+                            &mut game,
+                            cl_st.clone(),
+                            &bundle,
+                            &goal,
+                            u_r,
+                            &[],
+                            pd_c,
+                            pb0,
+                            us_frames + 220 - cl_len.min(us_frames),
+                        ) {
+                            if out.passed {
+                                let total = cl_pads.len() + out.jp_pads.len();
+                                if direct_best.as_ref().is_none_or(|b| total < b.0) {
+                                    let mut full = cl_pads.clone();
+                                    full.extend_from_slice(&out.jp_pads);
+                                    direct_best = Some((total, full, format!("cap_sw_ledge_direct_u{u_r}_pd{pi}")));
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some((_, win_pads, method)) = direct_best {
+                    let (verified, end_st) = verify_fresh(game_gen, savestate_path, &win_pads, &goal)?;
+                    if verified {
+                        let elapsed = t0.elapsed().as_secs_f64();
+                        let delta = win_pads.len() as isize - us_frames as isize;
+                        eprintln!(
+                            "[splice:cap-sw] DIRECT SOLVED ({method})! jp={}f vs us={}f (delta={}f) stars={:?} sf={:#x} elapsed={:.2}s",
+                            win_pads.len(),
+                            us_frames,
+                            delta,
+                            goal.stars_gained_labels(&end_st),
+                            goal.save_flags_gained(&end_st),
+                            elapsed
+                        );
+                        return write_splice_output(args, &bundle, savestate_path, &goal, &win_pads, &end_st, &method, elapsed);
+                    }
+                }
+                // 14-thread Phase A GA directly from the post-DIALOG_011 dry ledge rejoining us_traj[sw_u..]!!
+                eprintln!("[splice:cap-sw] Launching 14-thread ledge-rejoin GA into US rel={sw_u}..{us_frames}...");
+                let cap_t0 = Instant::now();
+                let cap_limit = (args.time_limit * 0.45).clamp(4.0, 12.0);
+                let cap_solved = Arc::new(AtomicBool::new(false));
+                let cap_solved_ms = Arc::new(AtomicUsize::new(0));
+                let cap_best: Arc<Mutex<Option<(usize, Vec<GamePad>, String)>>> = Arc::new(Mutex::new(None));
+                std::thread::scope(|sc| {
+                    for tid in 0..args.threads {
+                        let bundle = &bundle;
+                        let goal = &goal;
+                        let cl_pads = &cl_pads;
+                        let cl_st = &cl_st;
+                        let cl_save = &cl_save;
+                        let cap_solved = Arc::clone(&cap_solved);
+                        let cap_solved_ms = Arc::clone(&cap_solved_ms);
+                        let cap_best = Arc::clone(&cap_best);
+                        sc.spawn(move || {
+                            let Ok(mut base_g) = game_gen.create_game() else { return };
+                            let Ok(mut tmp_g) = game_gen.create_game() else { return };
+                            if base_g.load_state(cl_save).is_err() {
+                                return;
+                            }
+                            let mut rng = SmallRng::seed_from_u64(
+                                0xC07C_1234_5678u64 ^ ((tid as u64 + 1) * 0x9E37_79B9_7F4A_7C15),
+                            );
+                            let win_len = [18usize, 26, 36, 48, 64, 22, 30][tid % 7];
+                            let u_base = sw_u.saturating_sub([0usize, 1, 2, 0][tid % 4]);
+                            let pd_suffix = match tid % 4 {
+                                0 => PdConfig::NONE,
+                                1 => PdConfig { kp: 2.5, kd: 0.8, cap: 65.0, max_dist: 180.0, dlg_exit_shift: 0, early_dlg_handoff: false },
+                                2 => PdConfig { kp: 5.0, kd: 1.5, cap: 110.0, max_dist: 300.0, dlg_exit_shift: 0, early_dlg_handoff: false },
+                                _ => PdConfig { kp: 7.0, kd: 2.0, cap: 127.0, max_dist: 450.0, dlg_exit_shift: 0, early_dlg_handoff: false },
+                            };
+                            let u_end = (u_base + win_len).min(bundle.us_inputs.len());
+                            let seed_win = bundle.us_inputs[u_base..u_end].to_vec();
+                            let pop_size = 16usize;
+                            let mut pop: Vec<(f64, Vec<GamePad>, i32)> = Vec::with_capacity(pop_size);
+                            for k in 0..pop_size {
+                                let shift: i32 = match k {
+                                    0 => 0,
+                                    1 => -2,
+                                    2 => 2,
+                                    3 => -4,
+                                    4 => 4,
+                                    _ => rng.random_range(-10i32..=10i32),
+                                };
+                                let w = if k == 0 {
+                                    seed_win.clone()
+                                } else {
+                                    mutate_pads(&seed_win, &mut rng, 0.25, 48.0)
+                                };
+                                pop.push((f64::INFINITY, w, shift));
+                            }
+                            while cap_t0.elapsed().as_secs_f64() < cap_limit {
+                                if cap_solved.load(Ordering::Relaxed) {
+                                    let sm = cap_solved_ms.load(Ordering::Relaxed) as u128;
+                                    if sm > 0 && cap_t0.elapsed().as_millis().saturating_sub(sm) > 2500 {
+                                        break;
+                                    }
+                                }
+                                for item in &mut pop {
+                                    if tmp_g.sync_from(&base_g).is_err() {
+                                        continue;
+                                    }
+                                    let u_rejoin = ((u_base as isize + item.1.len() as isize + item.2 as isize)
+                                        .clamp(u_base as isize, bundle.us_inputs.len() as isize)) as usize;
+                                    if let Ok(out) = run_traj_lockstep(
+                                        &mut tmp_g,
+                                        cl_st.clone(),
+                                        bundle,
+                                        goal,
+                                        u_rejoin,
+                                        &item.1,
+                                        pd_suffix,
+                                        pb0,
+                                        us_frames + 220 - cl_len.min(us_frames),
+                                    ) {
+                                        let sc = score_splice_outcome(&out, bundle, goal);
+                                        item.0 = sc;
+                                        if out.passed {
+                                            let total = cl_pads.len() + out.jp_pads.len();
+                                            let mut g = cap_best.lock().unwrap();
+                                            if g.as_ref().is_none_or(|b| total < b.0) {
+                                                let mut full = Vec::with_capacity(total);
+                                                full.extend_from_slice(cl_pads);
+                                                full.extend_from_slice(&out.jp_pads);
+                                                *g = Some((total, full, format!("cap_sw_ledge_ga_w{win_len}")));
+                                            }
+                                            if !cap_solved.swap(true, Ordering::Relaxed) {
+                                                cap_solved_ms.store(cap_t0.elapsed().as_millis() as usize, Ordering::Relaxed);
+                                            }
+                                        }
+                                    }
+                                }
+                                pop.sort_by(|a, b| a.0.total_cmp(&b.0));
+                                let elites = 4.min(pop.len());
+                                for i in elites..pop.len() {
+                                    let p = &pop[rng.random_range(0..elites)];
+                                    let sigma = if p.0 < -10000.0 { 22.0 } else { 48.0 };
+                                    let mut child_w = mutate_pads(&p.1, &mut rng, 0.18, sigma);
+                                    if child_w.len() > win_len + 24 {
+                                        child_w.truncate(win_len + 24);
+                                    }
+                                    let child_sh = if rng.random_bool(0.35) {
+                                        (p.2 + rng.random_range(-3i32..=3i32)).clamp(-16, 16)
+                                    } else {
+                                        p.2
+                                    };
+                                    pop[i] = (f64::INFINITY, child_w, child_sh);
+                                }
+                            }
+                        });
+                    }
+                });
+                if let Some((_, win_pads, method)) = cap_best.lock().unwrap().take() {
+                    let (verified, end_st) = verify_fresh(game_gen, savestate_path, &win_pads, &goal)?;
+                    if verified {
+                        let elapsed = t0.elapsed().as_secs_f64();
+                        let delta = win_pads.len() as isize - us_frames as isize;
+                        eprintln!(
+                            "[splice:cap-sw] GA SOLVED ({method})! jp={}f vs us={}f (delta={}f) stars={:?} sf={:#x} elapsed={:.2}s",
+                            win_pads.len(),
+                            us_frames,
+                            delta,
+                            goal.stars_gained_labels(&end_st),
+                            goal.save_flags_gained(&end_st),
+                            elapsed
+                        );
+                        return write_splice_output(args, &bundle, savestate_path, &goal, &win_pads, &end_st, &method, elapsed);
+                    }
+                }
+                early_cap_sw_ckpt = Some((cl_len, cl_pads, cl_st, cl_save));
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Stage 0.7: 14-Thread Fast Pre-Divergence Micro-Nudge & RNG Sweep
+    // Tests tiny 1-3f stick/jump/camera/RNG nudges BEFORE t_div (fixes V002 CCM baby penguin
+    // push, V027 BBH Boo, V018/V019/V011 1f dialog slide, TTC random object RNG!)
+    // Uses fast 2-stage screening (short horizon first, full rollout only on breakthrough!)
+    // and promotes any breakthrough prefix directly into Phase A!
+    // -----------------------------------------------------------------------
+    let base_pads_src = if best_s0.matched_u_max >= pure_out.matched_u_max {
         best_s0
     } else {
         pure_out
     };
-    let base_pads = &best_pads_src.jp_pads;
-    let base_j2u = &best_pads_src.jp_to_u;
+    let mut base_pads = base_pads_src.jp_pads.clone();
+    let mut base_j2u = base_pads_src.jp_to_u.clone();
+    let mut base_matched_u = base_pads_src.matched_u_max;
+    let mut base_div_j = base_pads_src.first_div_j.unwrap_or_else(|| {
+        base_j2u
+            .iter()
+            .position(|&u| u >= t_div)
+            .unwrap_or_else(|| t_div.min(base_pads.len()))
+    });
+
+    // -----------------------------------------------------------------------
+    // Stage 0.6: 14-Thread Act-Select Wait & Zero-Cost RNG-Manip Sweep
+    // Shifts gGlobalTimer & gRandomSeed16 on level load by waiting k=1..35f on Act Select
+    // (or wiggling stick/buttons during Act Select frames 16..27 at 0 extra frame cost!).
+    // Fixes V002 CCM baby penguin RNG, V101..105 TTC random cube RNG, V027 BBH Boo, V096 RR!
+    // -----------------------------------------------------------------------
+    let starts_on_act_select = start_st.act_select
+        || bundle
+            .us_traj
+            .first()
+            .is_some_and(|t| t.area == 2 && (t.action == 0x1300 || t.action == 0x1535));
+    if starts_on_act_select && bundle.us_inputs.len() > 50 {
+        // Build Act-Select jobs: (label, prefix_pads, u_start, pd_cfg)
+        let mut act_jobs: Vec<(String, Vec<GamePad>, usize, PdConfig)> = Vec::new();
+        let pd_none = PdConfig::NONE;
+        let pd_soft = PdConfig {
+            kp: 2.5,
+            kd: 0.8,
+            cap: 55.0,
+            max_dist: 120.0,
+            dlg_exit_shift: 0,
+            early_dlg_handoff: false,
+        };
+        // (A) Zero-frame-cost Act-Select RNG manip (mutate frames 16..30 AFTER act is locked at frame 15!)
+        for pat in 0..24u32 {
+            let mut pref = bundle.us_inputs[..32].to_vec();
+            for f in 16..30 {
+                let bit = (pat >> ((f - 16) % 5)) & 1;
+                let sx = if ((pat + f as u32) % 3) == 0 {
+                    -128i8
+                } else if ((pat + f as u32) % 3) == 1 {
+                    127i8
+                } else {
+                    0i8
+                };
+                let btn = if bit != 0 {
+                    if f % 2 == 0 { A_BUTTON } else { START_BUTTON }
+                } else {
+                    0
+                };
+                pref[f] = GamePad::new(btn, sx, 0);
+            }
+            act_jobs.push((format!("actsel_0f_rng{pat}"), pref, 32, pd_none));
+        }
+        // (B) Insert k = 1..=35 neutral frames at rel=0 (shifts gGlobalTimer & gRandomSeed16 cleanly!)
+        for k in 1..=35usize {
+            let pref = vec![GamePad::new(0, 0, 0); k];
+            act_jobs.push((format!("actsel_wait{k}"), pref.clone(), 0, pd_none));
+            act_jobs.push((format!("actsel_wait{k}_pd"), pref, 0, pd_soft));
+        }
+
+        let act_t0 = Instant::now();
+        let act_limit = (args.time_limit * 0.16).clamp(1.5, 3.5);
+        let act_next = AtomicUsize::new(0);
+        let act_win: Arc<Mutex<Option<(usize, Vec<GamePad>, String)>>> = Arc::new(Mutex::new(None));
+        let act_found = Arc::new(AtomicBool::new(false));
+        let act_best_prog: Arc<Mutex<Option<(f64, Vec<GamePad>, Vec<usize>, usize, Option<usize>, String)>>> =
+            Arc::new(Mutex::new(None));
+
+        std::thread::scope(|sc| {
+            for _ in 0..args.threads {
+                let bundle = &bundle;
+                let goal = &goal;
+                let start_save = &start_save;
+                let start_st = &start_st;
+                let act_jobs = &act_jobs;
+                let act_next = &act_next;
+                let act_win = Arc::clone(&act_win);
+                let act_found = Arc::clone(&act_found);
+                let act_best_prog = Arc::clone(&act_best_prog);
+                sc.spawn(move || {
+                    let Ok(mut base_g) = game_gen.create_game() else { return };
+                    let Ok(mut tmp_g) = game_gen.create_game() else { return };
+                    if base_g.load_state(start_save).is_err() {
+                        return;
+                    }
+                    loop {
+                        if act_t0.elapsed().as_secs_f64() >= act_limit || act_found.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let jidx = act_next.fetch_add(1, Ordering::Relaxed);
+                        if jidx >= act_jobs.len() {
+                            break;
+                        }
+                        let (ref lbl, ref pref, u0, pd_c) = act_jobs[jidx];
+                        if tmp_g.sync_from(&base_g).is_err() {
+                            continue;
+                        }
+                        // Stage 1: Fast screen past base_div_j + 80!
+                        let short_lim = (base_div_j + 80 + pref.len()).min(us_frames + 120);
+                        let Ok(scr) = run_traj_lockstep(
+                            &mut tmp_g,
+                            start_st.clone(),
+                            bundle,
+                            goal,
+                            u0,
+                            pref,
+                            pd_c,
+                            0,
+                            short_lim,
+                        ) else {
+                            continue;
+                        };
+                        let promising = scr.passed
+                            || scr.reached_new_area
+                            || scr.matched_u_max > base_matched_u + 20;
+                        if !promising {
+                            continue;
+                        }
+                        // Stage 2: Full rollout for promising Act-Select RNG shift!
+                        let out = if scr.passed {
+                            scr
+                        } else {
+                            if tmp_g.sync_from(&base_g).is_err() {
+                                continue;
+                            }
+                            let Ok(full_o) = run_traj_lockstep(
+                                &mut tmp_g,
+                                start_st.clone(),
+                                bundle,
+                                goal,
+                                u0,
+                                pref,
+                                pd_c,
+                                0,
+                                us_frames + 220,
+                            ) else {
+                                continue;
+                            };
+                            full_o
+                        };
+                        if out.passed {
+                            let total = out.jp_pads.len();
+                            let mut g = act_win.lock().unwrap();
+                            if g.as_ref().is_none_or(|b| total < b.0) {
+                                *g = Some((total, out.jp_pads, lbl.clone()));
+                            }
+                            act_found.store(true, Ordering::Relaxed);
+                        } else if out.matched_u_max > base_matched_u + 35 {
+                            let sc = score_splice_outcome(&out, bundle, goal);
+                            let mut gp = act_best_prog.lock().unwrap();
+                            if gp.as_ref().is_none_or(|b| sc < b.0) {
+                                *gp = Some((
+                                    sc,
+                                    out.jp_pads,
+                                    out.jp_to_u,
+                                    out.matched_u_max,
+                                    out.first_div_j,
+                                    lbl.clone(),
+                                ));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some((_, win_pads, method)) = act_win.lock().unwrap().take() {
+            let (verified, end_st) = verify_fresh(game_gen, savestate_path, &win_pads, &goal)?;
+            if verified {
+                let elapsed = t0.elapsed().as_secs_f64();
+                let delta = win_pads.len() as isize - us_frames as isize;
+                eprintln!(
+                    "[splice] STAGE 0.6 ACT-SELECT RNG WIN ({method})! jp={}f vs us={}f (delta={}f) stars={:?} elapsed={:.2}s",
+                    win_pads.len(),
+                    us_frames,
+                    delta,
+                    goal.stars_gained_labels(&end_st),
+                    elapsed
+                );
+                return write_splice_output(args, &bundle, savestate_path, &goal, &win_pads, &end_st, &method, elapsed);
+            }
+        }
+        if let Some((_, npads, nj2u, nmatch, ndiv_j, nlbl)) = act_best_prog.lock().unwrap().take() {
+            eprintln!(
+                "[splice] Stage 0.6 ACT-SELECT ({nlbl}) PROMOTED! matched_u {} -> {} (len={}f, new_div_j={:?})",
+                base_matched_u, nmatch, npads.len(), ndiv_j
+            );
+            base_pads = npads;
+            base_j2u = nj2u;
+            base_matched_u = nmatch;
+            if let Some(dj) = ndiv_j {
+                base_div_j = dj;
+            }
+        }
+    }
+
+    if base_div_j >= 8 && base_div_j < base_pads.len() {
+        let mut nudge_frames: Vec<usize> = Vec::new();
+        // Priority 1: frames right before first ACT_READING_*_DIALOG (BUGFIX_DIALOG_TIME_STOP 1f slide!)
+        for &ds in &bundle.act_dlg_starts_rel {
+            if ds > 10 && ds <= t_div + 30 {
+                let dj = base_j2u
+                    .iter()
+                    .position(|&u| u >= ds)
+                    .unwrap_or_else(|| ds.min(base_pads.len()));
+                for back in [1usize, 2, 3, 4, 5, 7, 10] {
+                    if dj > back + 3 {
+                        nudge_frames.push(dj - back);
+                    }
+                }
+            }
+        }
+        // Priority 2: closest frames right before base_div_j (reverse order: closest first!)
+        for back in [1usize, 2, 3, 4, 5, 6, 8, 10, 13, 17, 22, 30, 42, 60, 90, 140, 210, 300] {
+            if base_div_j > back + 5 {
+                nudge_frames.push(base_div_j - back);
+            }
+        }
+        // Priority 3: early frames to perturb gRandomSeed16 (e.g. CCM baby penguin walk / TTC random cube!)
+        for early in [180usize, 120, 80, 50, 30, 15] {
+            if early + 15 < base_div_j {
+                nudge_frames.push(early);
+            }
+        }
+        // Deduplicate while PRESERVING priority order (closest to divergence FIRST!)
+        let mut seen_nf = Vec::new();
+        for nf in nudge_frames {
+            if !seen_nf.contains(&nf) {
+                seen_nf.push(nf);
+            }
+        }
+        let nudge_frames = seen_nf;
+
+        // Build candidate micro-nudges: (frame_idx, dur, d_btn, dsx, dsy)
+        let mut nudge_jobs: Vec<(usize, usize, u16, i16, i16)> = Vec::new();
+        for &nf in &nudge_frames {
+            for &(dur, dbtn, dsx, dsy) in &[
+                (1usize, 0u16, 20i16, 0i16),
+                (1, 0, -20, 0),
+                (1, 0, 0, 20),
+                (1, 0, 0, -20),
+                (1, 0, 65, 0),
+                (1, 0, -65, 0),
+                (1, 0, 0, -65),
+                (1, 0, 0, 65),
+                (2, 0, 50, 0),
+                (2, 0, -50, 0),
+                (2, 0, 0, -50),
+                (3, 0, 90, 0),
+                (3, 0, -90, 0),
+                (1, A_BUTTON, 0, 0),
+                (2, A_BUTTON, 0, 0),
+                (1, L_CBUTTONS, 0, 0),
+                (1, R_CBUTTONS, 0, 0),
+                (1, U_CBUTTONS, 0, 0),
+                (1, B_BUTTON, 0, 0),
+                (1, Z_TRIG, 0, 0),
+            ] {
+                nudge_jobs.push((nf, dur, dbtn, dsx, dsy));
+            }
+        }
+        let nudge_t0 = Instant::now();
+        let nudge_limit = (args.time_limit * 0.16).clamp(1.5, 3.5);
+        let nudge_next = AtomicUsize::new(0);
+        let nudge_win: Arc<Mutex<Option<(usize, Vec<GamePad>, String)>>> = Arc::new(Mutex::new(None));
+        let nudge_found = Arc::new(AtomicBool::new(false));
+        let nudge_best_prog: Arc<Mutex<Option<(f64, Vec<GamePad>, Vec<usize>, usize, Option<usize>)>>> =
+            Arc::new(Mutex::new(None));
+
+        // Pre-save checkpoint at every distinct nudge_frame's nearest bucket (or min_nf) for fast replay!
+        let min_nf = nudge_frames.iter().copied().min().unwrap_or(0);
+        // Save checkpoints every 64 frames from min_nf up to base_div_j so each job replays <= 64f before nudge!
+        let mut ckpts: Vec<(usize, St, SaveState, u16)> = Vec::new();
+        game.load_state(&start_save)?;
+        let mut r_st = start_st.clone();
+        let mut r_pb = 0u16;
+        for (i, &p) in base_pads[..base_div_j].iter().enumerate() {
+            if i == min_nf || (i > min_nf && (i - min_nf) % 64 == 0) {
+                ckpts.push((i, r_st.clone(), game.save_state(), r_pb));
+            }
+            game.step_game(p)?;
+            r_pb = p.button;
+            r_st = read_state(&game, (i + 1) as u32, false);
+        }
+        if ckpts.is_empty() {
+            ckpts.push((0, start_st.clone(), start_save.clone(), 0));
+        }
+        let screen_steps_past = 90usize;
+
+        std::thread::scope(|sc| {
+            for _ in 0..args.threads {
+                let bundle = &bundle;
+                let goal = &goal;
+                let base_pads = &base_pads;
+                let base_j2u = &base_j2u;
+                let ckpts = &ckpts;
+                let nudge_jobs = &nudge_jobs;
+                let nudge_next = &nudge_next;
+                let nudge_win = Arc::clone(&nudge_win);
+                let nudge_found = Arc::clone(&nudge_found);
+                let nudge_best_prog = Arc::clone(&nudge_best_prog);
+                sc.spawn(move || {
+                    let Ok(mut tmp_g) = game_gen.create_game() else { return };
+                    let pd_nudge = PdConfig {
+                        kp: 2.5,
+                        kd: 0.8,
+                        cap: 55.0,
+                        max_dist: 120.0,
+                        dlg_exit_shift: 0,
+                        early_dlg_handoff: true,
+                    };
+                    loop {
+                        if nudge_t0.elapsed().as_secs_f64() >= nudge_limit || nudge_found.load(Ordering::Relaxed) {
+                            break;
+                        }
+                        let jidx = nudge_next.fetch_add(1, Ordering::Relaxed);
+                        if jidx >= nudge_jobs.len() {
+                            break;
+                        }
+                        let (nf, dur, dbtn, dsx, dsy) = nudge_jobs[jidx];
+                        // Pick closest checkpoint <= nf
+                        let (ck_f, ck_st, ck_sv, ck_pb) = ckpts
+                            .iter()
+                            .rev()
+                            .find(|c| c.0 <= nf)
+                            .unwrap_or(&ckpts[0]);
+                        if tmp_g.load_state(ck_sv).is_err() {
+                            continue;
+                        }
+                        let end_w = (nf + dur).min(base_pads.len());
+                        let mut win = base_pads[*ck_f..end_w].to_vec();
+                        for k in (nf - *ck_f)..(end_w - *ck_f) {
+                            let p = &mut win[k];
+                            p.button ^= dbtn;
+                            p.stick_x = (p.stick_x as i16 + dsx).clamp(-127, 127) as i8;
+                            p.stick_y = (p.stick_y as i16 + dsy).clamp(-127, 127) as i8;
+                        }
+                        let u_rejoin = base_j2u
+                            .get(end_w.saturating_sub(1))
+                            .copied()
+                            .unwrap_or(end_w)
+                            .min(bundle.us_inputs.len());
+                        // Stage 1: Fast screen (just past base_div_j + 90f!)
+                        let short_lim = (base_div_j + screen_steps_past).saturating_sub(*ck_f).max(win.len() + 30);
+                        let Ok(scr) = run_traj_lockstep(
+                            &mut tmp_g,
+                            ck_st.clone(),
+                            bundle,
+                            goal,
+                            u_rejoin,
+                            &win,
+                            pd_nudge,
+                            *ck_pb,
+                            short_lim,
+                        ) else {
+                            continue;
+                        };
+                        let promising = scr.passed
+                            || scr.reached_new_area
+                            || scr.matched_u_max > base_matched_u + 12
+                            || (scr.first_dlg_stop_err.is_finite() && scr.first_dlg_stop_err < 12.0);
+                        if !promising {
+                            continue;
+                        }
+                        // Stage 2: Full rollout for promising micro-nudges!
+                        let out = if scr.passed {
+                            scr
+                        } else {
+                            if tmp_g.load_state(ck_sv).is_err() {
+                                continue;
+                            }
+                            let Ok(full_o) = run_traj_lockstep(
+                                &mut tmp_g,
+                                ck_st.clone(),
+                                bundle,
+                                goal,
+                                u_rejoin,
+                                &win,
+                                pd_nudge,
+                                *ck_pb,
+                                us_frames + 180 - (*ck_f).min(us_frames),
+                            ) else {
+                                continue;
+                            };
+                            full_o
+                        };
+                        if out.passed {
+                            let total = *ck_f + out.jp_pads.len();
+                            let mut g = nudge_win.lock().unwrap();
+                            if g.as_ref().is_none_or(|b| total < b.0) {
+                                let mut full = Vec::with_capacity(total);
+                                full.extend_from_slice(&base_pads[..*ck_f]);
+                                full.extend_from_slice(&out.jp_pads);
+                                *g = Some((total, full, format!("micro_nudge_f{nf}_d{dur}_b{dbtn:#x}_s{dsx}_{dsy}")));
+                            }
+                            nudge_found.store(true, Ordering::Relaxed);
+                        } else if out.matched_u_max > base_matched_u + 25 {
+                            let sc = score_splice_outcome(&out, bundle, goal);
+                            let mut gp = nudge_best_prog.lock().unwrap();
+                            if gp.as_ref().is_none_or(|b| sc < b.0) {
+                                let mut full = Vec::with_capacity(*ck_f + out.jp_pads.len());
+                                full.extend_from_slice(&base_pads[..*ck_f]);
+                                full.extend_from_slice(&out.jp_pads);
+                                let mut full_j2u = Vec::with_capacity(*ck_f + out.jp_to_u.len());
+                                full_j2u.extend_from_slice(&base_j2u[..*ck_f]);
+                                full_j2u.extend_from_slice(&out.jp_to_u);
+                                let new_div_j = out.first_div_j.map(|dj| *ck_f + dj);
+                                *gp = Some((sc, full, full_j2u, out.matched_u_max, new_div_j));
+                            }
+                        }
+                    }
+                });
+            }
+        });
+
+        if let Some((_, win_pads, method)) = nudge_win.lock().unwrap().take() {
+            let (verified, end_st) = verify_fresh(game_gen, savestate_path, &win_pads, &goal)?;
+            if verified {
+                let elapsed = t0.elapsed().as_secs_f64();
+                let delta = win_pads.len() as isize - us_frames as isize;
+                eprintln!(
+                    "[splice] STAGE 0.7 MICRO-NUDGE INSTANT WIN ({method})! jp={}f vs us={}f (delta={}f) stars={:?} elapsed={:.2}s",
+                    win_pads.len(),
+                    us_frames,
+                    delta,
+                    goal.stars_gained_labels(&end_st),
+                    elapsed
+                );
+                return write_splice_output(args, &bundle, savestate_path, &goal, &win_pads, &end_st, &method, elapsed);
+            }
+        }
+        if let Some((_, npads, nj2u, nmatch, ndiv_j)) = nudge_best_prog.lock().unwrap().take() {
+            eprintln!(
+                "[splice] Stage 0.7 micro-nudge PROMOTED! matched_u {} -> {} (len={}f, new_div_j={:?})",
+                base_matched_u, nmatch, npads.len(), ndiv_j
+            );
+            base_pads = npads;
+            base_j2u = nj2u;
+            let _ = nmatch;
+            if let Some(dj) = ndiv_j {
+                base_div_j = dj;
+            }
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Phase A: 14-Thread Native Rust Re-Converge Splice GA around t_div
+    // -----------------------------------------------------------------------
+    // Build EXACT (cj, u_cut) prefix checkpoints from base_pads using its recorded jp_to_u!
     let find_cj_for_u = |target_u: usize| -> usize {
         base_j2u
             .iter()
             .position(|&u| u >= target_u)
             .unwrap_or_else(|| target_u.min(base_pads.len()))
     };
-
-    let base_div_j = best_pads_src
-        .first_div_j
-        .unwrap_or_else(|| find_cj_for_u(t_div));
-    let mut candidate_cuts = vec![
-        base_div_j.saturating_sub(15),
-        base_div_j.saturating_sub(6),
-        base_div_j.saturating_sub(30),
-    ];
-    if let Some(fdr) = bundle.first_diff_rel {
-        candidate_cuts.push(find_cj_for_u(fdr.saturating_sub(15)));
-        candidate_cuts.push(find_cj_for_u(fdr.saturating_sub(6)));
-    }
-    // Also add pre-dialog cuts (fixes BUGFIX_DIALOG_TIME_STOP +1f stop pos in WF S1, BoB S1, etc.!)
-    for &ds in &bundle.dialog_starts_rel {
-        if ds > 25 && ds <= t_div + 40 {
+    let mut cut_specs: Vec<(usize, usize, Vec<GamePad>, St, SaveState)> = Vec::new();
+    let mut candidate_cuts: Vec<usize> = Vec::new();
+    // Priority 1: Pre-ACT_READING_*_DIALOG cuts (EXACT fix for BUGFIX_DIALOG_TIME_STOP +1f slide in BoB S1, BoB 100c, WF S1!)
+    for &ds in &bundle.act_dlg_starts_rel {
+        if ds > 12 && ds <= t_div + 40 {
+            candidate_cuts.push(find_cj_for_u(ds.saturating_sub(4)));
+            candidate_cuts.push(find_cj_for_u(ds.saturating_sub(10)));
             candidate_cuts.push(find_cj_for_u(ds.saturating_sub(18)));
         }
     }
+    // Priority 2: Cutscene unfreeze cuts (e.g. WF 100c rel=1276 right after Red Coin Star spawn cutscene!)
+    for &uf in &bundle.cutscene_unfreezes_rel {
+        if uf > 10 && uf <= t_div + 30 {
+            candidate_cuts.push(find_cj_for_u(uf));
+            candidate_cuts.push(find_cj_for_u(uf.saturating_sub(2)));
+        }
+    }
+    // Priority 3: Right at & just before base_div_j (including 0 frames back for post-dialog/post-star-dance cuts like WF 100c @ 1392!)
+    candidate_cuts.push(base_div_j);
+    candidate_cuts.push(base_div_j.saturating_sub(6));
+    candidate_cuts.push(base_div_j.saturating_sub(15));
+    candidate_cuts.push(base_div_j.saturating_sub(30));
+    if let Some(fdr) = bundle.first_diff_rel {
+        candidate_cuts.push(find_cj_for_u(fdr.saturating_sub(6)));
+        candidate_cuts.push(find_cj_for_u(fdr.saturating_sub(15)));
+    }
+    // Keep top 7 deduplicated cuts so every cut gets >= 1-2 dedicated threads!
     let mut dedup_cuts = Vec::new();
     for c in candidate_cuts {
         let c = c.min(base_pads.len());
         if !dedup_cuts.iter().any(|&x: &usize| x.abs_diff(c) <= 3) {
             dedup_cuts.push(c);
+            if dedup_cuts.len() >= 7 {
+                break;
+            }
         }
     }
     let candidate_cuts = dedup_cuts;
@@ -3169,7 +4222,7 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
         .map(|x| x.1.clone())
         .unwrap_or_else(|| best_s0.jp_pads.clone());
 
-    let mut phase_b_candidates: Vec<(String, Vec<GamePad>, St, SaveState)> = Vec::new();
+    let mut phase_b_candidates: Vec<(String, Vec<GamePad>, St, SaveState, Option<usize>)> = Vec::new();
     // Scan best_traj_pads AND pure_out.jp_pads to find:
     // (1) first frame where a live star/key is spawned & Mario is controllable,
     // (2) JP cap-switch TIME_STOP_ENABLED with rc >= 8 (V40 CotMC!),
@@ -3180,9 +4233,10 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
     if pure_out.jp_pads != best_s0.jp_pads {
         scan_sources.push((&pure_out.jp_pads, &pure_out.jp_to_u));
     }
-    let mut star_spawn_ckpt: Option<(usize, Vec<GamePad>, St, SaveState)> = None;
-    let mut rc8_ts_ckpt: Option<(usize, Vec<GamePad>, St, SaveState)> = None;
-    let mut post_dlg_ckpt: Option<(usize, Vec<GamePad>, St, SaveState)> = None;
+    let mut star_spawn_ckpt: Option<(usize, Vec<GamePad>, St, SaveState, Option<usize>)> = None;
+    let mut rc8_ts_ckpt: Option<(usize, Vec<GamePad>, St, SaveState, Option<usize>)> = None;
+    let mut post_dlg_ckpt: Option<(usize, Vec<GamePad>, St, SaveState, Option<usize>)> = None;
+    let mut post_star_ckpt: Option<(usize, Vec<GamePad>, St, SaveState, Option<usize>)> = None;
     for (src_pads, src_j2u) in scan_sources {
         game.load_state(&start_save)?;
         let mut was_in_dlg = false;
@@ -3192,22 +4246,33 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
             let st = read_state(&game, (i + 1) as u32, check_objs);
             let u_here = src_j2u.get(i).copied().unwrap_or(i);
             let cap_sw_done = (st.save_flags & 0x0E) != (goal.start_save_flags & 0x0E);
+            if st.stars > start_st.stars && st.controllable() {
+                if post_star_ckpt.as_ref().is_none_or(|b| st.stars > b.2.stars) {
+                    let st_full = read_state(&game, (i + 1) as u32, true);
+                    post_star_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state(), Some(u_here)));
+                }
+            }
             if rc8_ts_ckpt.is_none()
+                && (goal.req_sf_mask & 0x0E) != 0
                 && bundle.needs_red_coins
                 && (st.red_coins >= 8 || (cap_sw_done && u_here >= us_rc8_u))
                 && (read_time_stop(&game) & 0x02) != 0
                 && st.controllable()
             {
                 let st_full = read_state(&game, (i + 1) as u32, true);
-                rc8_ts_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state()));
+                rc8_ts_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state(), Some(u_here)));
             }
             if st.in_dialog() || is_dialog_act(st.action) {
                 was_in_dlg = true;
             } else if was_in_dlg && st.controllable() {
                 was_in_dlg = false;
                 let st_full = read_state(&game, (i + 1) as u32, true);
-                if post_dlg_ckpt.is_none() {
-                    post_dlg_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full.clone(), game.save_state()));
+                // Keep the LATEST post-dialog checkpoint with >= stars collected!
+                let replace_dlg = post_dlg_ckpt
+                    .as_ref()
+                    .is_none_or(|b| st_full.stars >= b.2.stars && (i + 1) >= b.0);
+                if replace_dlg {
+                    post_dlg_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full.clone(), game.save_state(), Some(u_here)));
                 }
                 if star_spawn_ckpt.is_none()
                     && st_full.objects().iter().any(|o| {
@@ -3217,7 +4282,7 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
                                 || o.bhv_name() == "bhvBowserKey")
                     })
                 {
-                    star_spawn_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state()));
+                    star_spawn_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state(), Some(u_here)));
                 }
             }
             if star_spawn_ckpt.is_none() && check_objs && st.controllable() {
@@ -3227,32 +4292,57 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
                         || o.bhv_name() == "bhvBowserKey"
                 }) {
                     let st_full = read_state(&game, (i + 1) as u32, true);
-                    star_spawn_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state()));
+                    star_spawn_ckpt = Some((i + 1, src_pads[..=i].to_vec(), st_full, game.save_state(), Some(u_here)));
                 }
             }
         }
     }
-    if let Some((idx, pref, st_c, sv_c)) = rc8_ts_ckpt {
-        phase_b_candidates.push((format!("rc8_timestop@{idx}"), pref, st_c, sv_c));
-    }
-    if let Some((idx, pref, st_c, sv_c)) = star_spawn_ckpt {
-        phase_b_candidates.push((format!("star_spawn@{idx}"), pref, st_c, sv_c));
-    }
-    if let Some((idx, pref, st_c, sv_c)) = post_dlg_ckpt {
-        phase_b_candidates.push((format!("post_dlg@{idx}"), pref, st_c, sv_c));
-    }
-    if let Some((cj, _, pref, cst, csave)) = cut_specs.first() {
-        phase_b_candidates.push((
-            format!("div_cut@{cj}"),
-            pref.clone(),
-            cst.clone(),
-            csave.clone(),
-        ));
+    if let Some((idx, pref, st_c, sv_c)) = early_cap_sw_ckpt {
+        // When early dry-ledge cap-switch clear succeeded (ts=0), give it the FULL Phase B budget!
+        phase_b_candidates.push((format!("early_cap_sw@{idx}"), pref, st_c, sv_c, None));
+    } else {
+        if let Some((idx, pref, st_c, sv_c, uh)) = post_star_ckpt {
+            phase_b_candidates.push((format!("post_star@{idx}"), pref, st_c, sv_c, uh));
+        }
+        if let Some((idx, pref, st_c, sv_c, uh)) = rc8_ts_ckpt {
+            phase_b_candidates.push((format!("rc8_timestop@{idx}"), pref, st_c, sv_c, uh));
+        }
+        if let Some((idx, pref, st_c, sv_c, uh)) = post_dlg_ckpt {
+            phase_b_candidates.push((format!("post_dlg@{idx}"), pref, st_c, sv_c, uh));
+        }
+        if let Some((cj, u_ex, pref, cst, csave)) = cut_specs.first() {
+            phase_b_candidates.push((
+                format!("div_cut@{cj}"),
+                pref.clone(),
+                cst.clone(),
+                csave.clone(),
+                Some(*u_ex),
+            ));
+        }
+        if let Some((idx, pref, st_c, sv_c, uh)) = star_spawn_ckpt {
+            phase_b_candidates.push((format!("star_spawn@{idx}"), pref, st_c, sv_c, uh));
+        }
+        // Prioritize checkpoints that ALREADY collected more of our required stars!
+        let req_done_cnt = |s: &St| -> usize {
+            goal.req_course_bits
+                .iter()
+                .filter(|&&(c, b)| s.has_star(c, b))
+                .count()
+        };
+        phase_b_candidates.sort_by(|a, b| req_done_cnt(&b.2).cmp(&req_done_cnt(&a.2)));
+        // Deduplicate checkpoints within 12 frames of each other
+        let mut dedup_pb: Vec<(String, Vec<GamePad>, St, SaveState, Option<usize>)> = Vec::new();
+        for c in phase_b_candidates {
+            if !dedup_pb.iter().any(|x| x.1.len().abs_diff(c.1.len()) <= 12) {
+                dedup_pb.push(c);
+            }
+        }
+        phase_b_candidates = dedup_pb;
     }
 
     let per_cand = (rem_time / phase_b_candidates.len().max(1) as f64).max(3.0);
-    for (lbl, pref, cst, csave) in phase_b_candidates {
-        eprintln!("[splice:phaseB] Trying checkpoint {lbl} (L{} A{} pos=({:.0},{:.0},{:.0}))", cst.level, cst.area, cst.pos[0], cst.pos[1], cst.pos[2]);
+    for (lbl, pref, cst, csave, uh) in phase_b_candidates {
+        eprintln!("[splice:phaseB] Trying checkpoint {lbl} (L{} A{} stars={} pos=({:.0},{:.0},{:.0}) u={:?})", cst.level, cst.area, cst.stars, cst.pos[0], cst.pos[1], cst.pos[2], uh);
         if let Some((win_pads, method)) = run_phase_b_objective_finish(
             game_gen,
             &pref,
@@ -3260,6 +4350,7 @@ fn run_mode_splice(game_gen: &SM64GameGenerator, args: &Args) -> Result<()> {
             &cst,
             &bundle,
             &goal,
+            uh,
             args.threads,
             per_cand,
         )? {
@@ -3332,6 +4423,9 @@ fn write_splice_output(
         "stars_gained": goal.stars_gained_labels(end_st),
         "save_flags_gained": format!("{:#x}", goal.save_flags_gained(end_st)),
         "end_level": end_st.level,
+        "end_area": end_st.area,
+        "expected_next_area": goal.expected_next_area,
+        "lives_delta": end_st.lives as i32 - goal.start_lives as i32,
         "end_pos": end_st.pos,
         "elapsed_sec": (elapsed * 100.0).round() / 100.0,
         "pads": pads.iter().map(|&p| pad_to_json(p)).collect::<Vec<_>>(),
