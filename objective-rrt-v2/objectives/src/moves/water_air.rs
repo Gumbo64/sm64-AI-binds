@@ -303,8 +303,8 @@ pub(crate) fn fly_pd(st: &St, target: [f32; 3], dive_for_speed: bool) -> (f32, f
     if fv < 24.0 {
         want_p = want_p.min(-4096.0);
     }
-    if dive_for_speed && fv < 100.0 && st.pos[1] - st.floor_y > 600.0 && hd > 1500.0 {
-        want_p = want_p.min(-6144.0);
+    if dive_for_speed && fv < 100.0 && st.pos[1] - st.floor_y > 500.0 && hd > 1500.0 {
+        want_p = -10922.0;
     }
 
     // 2nd-order pitch braking prediction.

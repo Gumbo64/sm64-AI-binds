@@ -175,6 +175,9 @@ const WET_MID: [f32; 3] = [1678.0, 922.0, 3808.0];
 const TJ_TAKEOFF: [f32; 3] = [1037.0, 922.0, 3307.0];
 const WK1: [f32; 3] = [466.4, 1546.0, 3072.4];
 const WK2: [f32; 3] = [534.3, 1666.0, 3093.0];
+/// Clear-of-wall approach waypoint just east of the corner face (TAS f=21125) before curving
+/// into `GRAB_BELOW`, so WK2 flight stays outside the `x ~ 550` wall instead of scraping it.
+const GRAB_APPROACH: [f32; 3] = [674.0, 2115.0, 2774.0];
 const GRAB_BELOW: [f32; 3] = [620.4, 2290.4, 2744.0];
 /// Peak height needed so Mario's descending quarter-step hits the corner face inside
 /// `check_ledge_grab`'s vertical window (`ledge_y - y in (100, 160]`, i.e. `y ~ 2115..2190`).
@@ -184,8 +187,20 @@ const BELOW_FLOOR_Y: f32 = 100.0;
 const ACT_HOLDING_POLE: u32 = 0x0810_0340;
 const ACT_GRAB_POLE_SLOW: u32 = 0x0010_0341;
 const ACT_GRAB_POLE_FAST: u32 = 0x0010_0342;
+const ACT_DOUBLE_JUMP_LAND: u32 = 0x0400_0472;
+const ACT_SOFT_BONK: u32 = 0x0000_08A6;
 const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
 const ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
+const ACT_GROUND_POUND: u32 = 0x0080_08A9;
+
+/// `mem.flags`: first corner-chimney wall contact / kick reached (`WK1`).
+const WK1_DONE: u32 = 1;
+/// `mem.flags`: second corner-chimney wall kick launched (`WK2`).
+const WK2_DONE: u32 = 2;
+/// `mem.flags`: reached grab apex height near the corner face (`y >= 2080`).
+const APEX_REACHED: u32 = 4;
+/// `mem.flags`: `mem.f[0]` holds previous state's action.
+const SEEN_PREV: u32 = 8;
 
 /// Exact SM64 ballistic apex height (`g = -4.0 u/f^2`: `dh = vy^2 / 8` while rising).
 fn ballistic_apex_y(s: &St) -> f32 {
@@ -269,7 +284,7 @@ impl Objective for ClessBelow {
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 28, generations: 8, horizon: 200 })
     }
-    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
         if s.has_star(COURSE, INDEX) {
             return Eta::Done;
         }
@@ -285,27 +300,111 @@ impl Objective for ClessBelow {
             return Eta::Frames((d as f64 / 30.0) + GRAB_FRAMES);
         }
 
-        // Continuous ballistic + horizontal path ETA from spawn -> pole -> wet plateau
-        // -> triple-jump -> WK1 -> WK2 -> GRAB_BELOW:
-        let apex_y = ballistic_apex_y(s);
-        let rem_y = (GRAB_APEX_Y - apex_y).max(0.0);
-        let d_grab = hdist(s.pos, GRAB_BELOW);
+        // Track actual 2-wall-kick corner chimney transitions so:
+        // - `WK1 AIR_HIT_WALL` never undercuts launching `WK1 WALL_KICK_AIR`, and
+        // - a single WK1 can NEVER falsely latch `WK2_DONE` and stall at `y = 2063`.
+        let prev_act = if mem.flags & SEEN_PREV != 0 { mem.f[0] as u32 } else { 0 };
+        let new_wk = s.action == ACT_WALL_KICK_AIR && prev_act != ACT_WALL_KICK_AIR;
+        if new_wk && s.pos[1] >= 1350.0 && hdist(s.pos, WK1) < 350.0 {
+            mem.f[1] += 1.0;
+        }
+        let wk_count = mem.f[1] as u32;
+        if wk_count >= 1 {
+            mem.flags |= WK1_DONE;
+        }
+        if (s.action == ACT_WALL_KICK_AIR
+            && s.pos[1] >= 1660.0
+            && s.vel[0] > 0.0
+            && s.vel[2] < -3.0
+            && (wk_count >= 2 || (prev_act == ACT_AIR_HIT_WALL && s.pos[1] >= 1700.0)))
+            || (s.pos[1] >= 2115.0 && hdist(s.pos, GRAB_BELOW) < 220.0)
+        {
+            mem.flags |= WK1_DONE | WK2_DONE;
+        }
+        if mem.flags & WK2_DONE != 0 && s.pos[1] >= 2080.0 && hdist(s.pos, GRAB_BELOW) < 350.0 {
+            mem.flags |= APEX_REACHED;
+        }
+        mem.flags |= SEEN_PREV;
+        mem.f[0] = s.action as f64;
 
-        // Credit grabbing the spawn pole (saves climbing the ramp to y=922):
+        // Penalize ground-pounding so Mario never stalls his horizontal drift at the peak.
+        let gp_pen = if s.action == ACT_GROUND_POUND { 30.0 } else { 0.0 };
+
+        // Phase 2b (`APEX_REACHED`): already at/near grab height — pull purely horizontally
+        // into `GRAB_BELOW` while descending through `check_ledge_grab`'s vertical band!
+        if mem.flags & APEX_REACHED != 0 && s.pos[1] >= 2040.0 {
+            let d_grab = hdist(s.pos, GRAB_BELOW);
+            return Eta::Frames(frames_for(d_grab) * 0.6 + GRAB_FRAMES + gp_pen);
+        }
+
+        // Phase 2 (`WK2_DONE`): ride WK2 along the outer wall (`GRAB_APPROACH`) up to
+        // `GRAB_APEX_Y` and fall into `GRAB_BELOW`. Horizontal weight + current-height
+        // progress + wrong-way kick penalty prevent cutting at WK2 launch or kicking back into x=508!
+        if mem.flags & WK2_DONE != 0 {
+            let apex_y = ballistic_apex_y(s);
+            let rem_y = (GRAB_APEX_Y - apex_y).max(0.0);
+            let cur_y = (GRAB_APEX_Y - s.pos[1]).max(0.0);
+            let d_grab = if s.pos[2] > 2820.0 {
+                hdist(s.pos, GRAB_APPROACH) + hdist(GRAB_APPROACH, GRAB_BELOW)
+            } else {
+                hdist(s.pos, GRAB_BELOW)
+            };
+            let wrong_dir = if s.action == ACT_WALL_KICK_AIR && s.vel[2] > -5.0 && s.pos[2] > 2820.0 {
+                4.5
+            } else {
+                0.0
+            };
+            return Eta::Frames(
+                (rem_y as f64) / 28.0
+                    + (cur_y as f64) / 140.0
+                    + frames_for(d_grab) * 0.75
+                    + GRAB_FRAMES
+                    + 1.0
+                    + wrong_dir
+                    + gp_pen,
+            );
+        }
+
+        // Phase 1 (`WK1_DONE`, before `WK2_DONE`): cap ballistic apex at WK2 height so
+        // WK1 launch never creates an ETA local minimum; pull cleanly into `WK2`.
+        // Base `23.0` (min `21.0` on `WK2 AIR_HIT_WALL`) stays strictly above Phase 2's
+        // `WK2` launch ETA (`~15.6`, even with wrong_dir `~20.1`) so Mario always kicks off WK2!
+        if mem.flags & WK1_DONE != 0 {
+            let apex_y = ballistic_apex_y(s).min(1720.0);
+            let rem_y = (1720.0 - apex_y).max(0.0);
+            let d_wk2 = hdist(s.pos, WK2);
+            let wk2_hit_bonus = if matches!(s.action, ACT_AIR_HIT_WALL | ACT_SOFT_BONK)
+                && s.pos[1] >= 1600.0
+                && d_wk2 < 160.0
+            {
+                2.0
+            } else {
+                0.0
+            };
+            return Eta::Frames(23.0 + (rem_y as f64) / 25.0 + frames_for(d_wk2) * 0.5 - wk2_hit_bonus + gp_pen);
+        }
+
+        // Phase 0 (before `WK1_DONE`): approach spawn pole -> wet plateau -> TJ -> `WK1`.
+        // Cap apex at WK1 height (1560) so hitting the outer wall away from WK1 cannot
+        // undercut entering the actual corner chimney; credit `AIR_HIT_WALL` at WK1 (-4f)
+        // while keeping floor `25.0` strictly above Phase 1's `23.0` so Mario always kicks off WK1!
+        let apex_y = ballistic_apex_y(s).min(1560.0);
+        let rem_y = (1560.0 - apex_y).max(0.0);
+        let d_wk1 = hdist(s.pos, WK1);
+        let wk1_hit_bonus = if matches!(s.action, ACT_AIR_HIT_WALL | ACT_SOFT_BONK)
+            && s.pos[1] >= 1350.0
+            && d_wk1 < 260.0
+        {
+            4.0
+        } else {
+            0.0
+        };
+
         let on_spawn_pole = matches!(s.action, ACT_HOLDING_POLE | ACT_GRAB_POLE_SLOW | ACT_GRAB_POLE_FAST)
             && hdist(s.pos, SPAWN_POLE) < 120.0;
         let pole_bonus = if on_spawn_pole { 8.0 } else { 0.0 };
 
-        // Each vertical unit up the fortress/chimney costs ~1/28 frame (~20f per 560u wall-kick/TJ).
-        let climb_f = (rem_y as f64) / 28.0;
-        let horiz_f = frames_for(d_grab);
-        // Once in the corner chimney (within 550u of WK1/WK2), height dominates horizontal drift.
-        let eta = if d_grab < 550.0 && s.pos[1] >= 1200.0 {
-            climb_f + horiz_f * 0.5 + GRAB_FRAMES + 2.0
-        } else {
-            (horiz_f + climb_f - pole_bonus).max(GRAB_FRAMES + 3.0)
-        };
-        Eta::Frames(eta)
+        Eta::Frames((30.0 + frames_for(d_wk1) + (rem_y as f64) / 28.0 - pole_bonus - wk1_hit_bonus + gp_pen).max(25.0))
     }
     fn success_value(&self) -> f64 {
         55.0
@@ -314,18 +413,23 @@ impl Objective for ClessBelow {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        let grab_pt = if s.pos[2] > 2820.0 { GRAB_APPROACH } else { GRAB_BELOW };
         if s.pos[1] < 780.0 && s.pos[2] > 4300.0 {
             Some(SPAWN_POLE)
         } else if s.pos[1] < 1000.0 && hdist(s.pos, WET_MID) > 350.0 && s.pos[2] > 3700.0 {
             Some(WET_MID)
         } else if s.pos[1] < 1150.0 && hdist(s.pos, TJ_TAKEOFF) > 250.0 && s.pos[2] > 3200.0 {
             Some(TJ_TAKEOFF)
+        } else if s.action == ACT_WALL_KICK_AIR && s.pos[1] >= 1700.0 {
+            Some(grab_pt)
+        } else if s.action == ACT_WALL_KICK_AIR && s.pos[1] >= 1450.0 && hdist(s.pos, WK2) < 260.0 {
+            Some(WK2)
         } else if s.pos[1] < 1600.0 {
             Some(WK1)
-        } else if s.pos[1] < 1850.0 {
+        } else if s.pos[1] < 1720.0 {
             Some(WK2)
         } else {
-            Some(GRAB_BELOW)
+            Some(grab_pt)
         }
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
@@ -336,12 +440,45 @@ impl Objective for ClessBelow {
             if s.action == ACT_HOLDING_POLE && hdist(s.pos, SPAWN_POLE) < 120.0 && !held_a {
                 return (GamePad::new(A_BUTTON, g.stick_x, g.stick_y), true);
             }
-            // 2. Corner chimney wall-kick assist: never miss the 5-frame AIR_HIT_WALL window!
-            if s.action == ACT_AIR_HIT_WALL && hdist(s.pos, WK1) < 600.0 && !held_a {
+            // 1b. At TJ_TAKEOFF in DOUBLE_JUMP_LAND: press fresh A for the triple jump into WK1!
+            if s.action == ACT_DOUBLE_JUMP_LAND && hdist(s.pos, TJ_TAKEOFF) < 260.0 {
+                if held_a {
+                    return (GamePad::new(g.button & !A_BUTTON, g.stick_x, g.stick_y), true);
+                }
                 return (GamePad::new(A_BUTTON, g.stick_x, g.stick_y), true);
             }
-            // 3. Ledge-grab window: suppress dive/ground-pound so `check_ledge_grab` fires cleanly!
-            if in_qstep_grab_window(s) && s.action == ACT_WALL_KICK_AIR {
+            // 2. Corner chimney wall-kick assist:
+            // At WK1 (`y < 1630`) on `ACT_AIR_HIT_WALL` with `s.yaw < 0` (outer face pointing +X),
+            // wait 1 frame (release A) so Mario enters `ACT_SOFT_BONK` (`s.yaw > 0`, matching TAS
+            // f=21107!) and kicks INWARD (`-X,-Z`) into Wall 2, so WK2 kicks OUTWARD (`+X,-Z`)
+            // straight toward `GRAB_APPROACH (674, 2115, 2774)`!
+            if matches!(s.action, ACT_AIR_HIT_WALL | ACT_SOFT_BONK) && hdist(s.pos, WK1) < 600.0 {
+                if s.action == ACT_AIR_HIT_WALL && s.pos[1] < 1630.0 && s.yaw < 0 {
+                    return (GamePad::new(g.button & !A_BUTTON, g.stick_x, g.stick_y), true);
+                }
+                if held_a {
+                    return (GamePad::new(g.button & !A_BUTTON, g.stick_x, g.stick_y), true);
+                }
+                return (GamePad::new(A_BUTTON, g.stick_x, g.stick_y), true);
+            }
+            // 2a. Right after WK1 launch (`y < 1660, vy > 45`), release A so `held_a` is false
+            // on the very next frame when Mario hits Wall 2 (`ACT_AIR_HIT_WALL` -> instant WK2!).
+            if s.action == ACT_WALL_KICK_AIR
+                && s.pos[1] >= 1500.0
+                && s.pos[1] < 1660.0
+                && s.vel[1] > 45.0
+                && hdist(s.pos, WK1) < 350.0
+            {
+                return (GamePad::new(g.button & !(A_BUTTON | B_BUTTON | Z_TRIG), g.stick_x, g.stick_y), true);
+            }
+            // 2b. Near peak of WK2 approaching `GRAB_APPROACH`, release A (matching TAS f=21120)
+            // so `vy` cuts cleanly into `check_ledge_grab`'s vertical band `[2115..2190]`.
+            if s.action == ACT_WALL_KICK_AIR && s.pos[1] >= 2115.0 && s.vel[1] > 10.0 && s.pos[2] < 2940.0 {
+                return (GamePad::new(g.button & !(A_BUTTON | B_BUTTON | Z_TRIG), g.stick_x, g.stick_y), true);
+            }
+            // 3. Chimney / grab airborne safety: NEVER dive or ground-pound above y=1400
+            // so Mario drifts cleanly into `WK2` and `check_ledge_grab`!
+            if s.pos[1] >= 1400.0 && (s.action & obrrt_core::layout::ACT_FLAG_AIR) != 0 {
                 return (GamePad::new(g.button & !(B_BUTTON | Z_TRIG), g.stick_x, g.stick_y), true);
             }
             (g, false)

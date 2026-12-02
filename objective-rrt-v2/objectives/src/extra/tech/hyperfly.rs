@@ -135,7 +135,7 @@ impl HyperFly {
         // Mode 2: Dive to build speed when flying high and slow (e.g. TotWC / WMotR).
         if b.action == ACT_FLYING && b.forward_vel < 90.0 && (b.pos[1] - b.floor_y) > 700.0 {
             let target_fv = (b.forward_vel + 30.0).max(90.0);
-            out.push(Arc::new(HyperFly { zone, goal: Goal::DiveGain { target_fv }, deadline: 110 }));
+            out.push(Arc::new(HyperFly { zone, goal: Goal::DiveGain { target_fv }, deadline: 170 }));
         }
 
         // Mode 3: Targeted hyperspeed flight toward high-value sky/level goals.
@@ -185,8 +185,11 @@ impl HyperFly {
             if !seen.insert(cell_200(pos)) {
                 continue;
             }
-            let est = 25 + (dist(b.pos, pos) / (0.6 * speed)) as usize;
-            let deadline = est.clamp(60, 240);
+            let yaw_to_tgt = ((pos[0] - b.pos[0]).atan2(pos[2] - b.pos[2]) * 32768.0 / std::f32::consts::PI) as i32;
+            let turn_err = ((yaw_to_tgt - b.yaw as i32) as i16).unsigned_abs() as f32;
+            let turn_frames = (turn_err / 450.0) as usize;
+            let est = 35 + turn_frames + (dist(b.pos, pos) / (0.55 * speed)) as usize;
+            let deadline = est.clamp(80, 240);
             out.push(Arc::new(HyperFly { zone, goal: Goal::Target { pos, radius }, deadline }));
             emitted += 1;
         }
@@ -286,7 +289,10 @@ impl Objective for HyperFly {
                 }
                 let lf = launch_frames(s);
                 let flight = (d / s.forward_vel.max(60.0)) as f64;
-                Eta::Frames(lf + flight)
+                let yaw_to_tgt = ((pos[0] - s.pos[0]).atan2(pos[2] - s.pos[2]) * 32768.0 / std::f32::consts::PI) as i32;
+                let yaw_err = ((yaw_to_tgt - s.yaw as i32) as i16).unsigned_abs() as f64;
+                let turn_f = if s.hdist(pos) > 300.0 { yaw_err / 550.0 } else { 0.0 };
+                Eta::Frames(lf + flight + turn_f)
             }
         }
     }
@@ -315,6 +321,11 @@ impl Objective for HyperFly {
             let held_a = last & A_BUTTON != 0;
             let held_b = last & B_BUTTON != 0;
             let (sx, sy) = (g.stick_x, g.stick_y);
+
+            // Dismiss in-flight intro dialogs (e.g. TotWC Wing Cap message at f+42) immediately!
+            if s.in_dialog() {
+                return (GamePad::new(if held_a { 0 } else { A_BUTTON }, 0, 0), false);
+            }
 
             if s.action != ACT_FLYING {
                 return match s.action {
@@ -366,6 +377,15 @@ impl Objective for HyperFly {
                 };
             }
 
+            if matches!(goal, Goal::DiveGain { .. }) && (s.pos[1] - s.floor_y) > 450.0 {
+                // Hold full nose-down (`cy = +64`) until `fv` builds past target speed
+                // so Mario stays pinned at `-0x2AAA` (+1.23 u/f) instead of pulling up early!
+                let cx = (g.stick_x as f32 * 0.25).clamp(-16.0, 16.0);
+                let cy = (64.0 + g.stick_y as f32 * 0.20).clamp(42.0, 64.0);
+                let (cx, cy) = clamp_fly_stick(cx, cy, s.forward_vel);
+                return (fly_stick_pad(0, cx, cy), true);
+            }
+
             let (aim, is_dive_gain, allow_z) = match goal {
                 Goal::Launch => (project_ahead(s.pos, traj[0].yaw, 2000.0, 0.0), false, false),
                 Goal::DiveGain { .. } => (project_ahead(s.pos, s.yaw, 2000.0, -1500.0), true, false),
@@ -375,8 +395,9 @@ impl Objective for HyperFly {
                 }
             };
             let (cx_pd, cy_pd) = fly_pd(s, aim, is_dive_gain);
+            let cy_gain = if s.forward_vel >= 100.0 { 0.35 } else { 0.5 };
             let cx = cx_pd + g.stick_x as f32 * 0.5;
-            let cy = cy_pd + g.stick_y as f32 * 0.5;
+            let cy = cy_pd + g.stick_y as f32 * cy_gain;
             let (cx, cy) = clamp_fly_stick(cx, cy, s.forward_vel);
             let btn = if allow_z { g.button & Z_TRIG } else { 0 };
             (fly_stick_pad(btn, cx, cy), true)

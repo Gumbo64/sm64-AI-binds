@@ -527,8 +527,16 @@ impl Objective for MipsClip {
 
 // ---------------------------------------------------------------- 3. Door50Blj
 
-const D50_APPROACH: [f32; 3] = [-650.0, 1203.0, 1050.0];
-const D50_START: [f32; 3] = [-180.0, 1203.0, 1558.0];
+/// West balcony ledge at the top of the Castle 2F spiral stairs (y=1050, reachable via
+/// Jump->Double-Jump from 2F entry `(-946, 512, 2721)` in ~33f, matching 120-star TAS).
+const D50_LEDGE: [f32; 3] = [-1285.0, 1050.0, 2140.0];
+/// Top of the final 5 steps up to the stairwell upper landing (`y=1203`) aligned with the 2F hub door.
+const D50_TOP: [f32; 3] = [-1015.0, 1203.0, 1500.0];
+/// Just past the unlocked 2F wooden door (`(-997, 1203, 1269 -> 877)`) into the upstairs castle hub.
+const D50_DOOR_OUT: [f32; 3] = [-997.0, 1203.0, 860.0];
+/// Open 2F hub waypoint turning east-south toward the 50-star staircase.
+const D50_APPROACH: [f32; 3] = [-650.0, 1203.0, 920.0];
+const D50_START: [f32; 3] = [-300.0, 1203.0, 1800.0];
 const D50_GOAL: [f32; 3] = [-240.0, 2253.0, 5400.0];
 const D50_YAW: i32 = 32361; // exact TAS yaw facing -Z downhill on 2F->3F stairs
 
@@ -560,7 +568,7 @@ impl Objective for Door50Blj {
     }
     fn base_criteria(&self, s: &St) -> bool { Self::applies(s) }
     fn ga_budget(&self) -> Option<GaBudget> {
-        Some(GaBudget { population: 24, generations: 6, horizon: 240 })
+        Some(GaBudget { population: 28, generations: 8, horizon: 380 })
     }
     fn precision(&self) -> Precision { Precision::Precise }
     fn kinship(&self) -> u32 { 10 }
@@ -573,27 +581,65 @@ impl Objective for Door50Blj {
             return Eta::Lost;
         }
         let sp = blj::chain_step(s, mem);
-        if blj::long_jumping(s) {
+        let pre = pre_point(D50_START, D50_YAW, 40.0);
+        // Gate the BLJ-chain / quarter-step clip branches strictly on actually being in the
+        // 50-star stairs region (upper balcony / stairs, not 2F entry foyer) or already at hyperspeed.
+        let in_stairs_region =
+            (s.pos[0] > -500.0 && s.pos[0] < 250.0 && s.pos[1] >= 1150.0 && s.pos[2] >= 1650.0)
+                || sp >= 60.0
+                || s.forward_vel <= -60.0;
+        if in_stairs_region && blj::long_jumping(s) {
             if let Some(q_eta) = qstep_clip_eta(5150.0 - s.pos[2], s.yaw as i32, D50_YAW, s.forward_vel, 320.0) {
                 let bonus = if sp >= 180.0 && s.pos[2] > 1800.0 { 0.0 } else { 10.0 };
                 return Eta::Frames(q_eta + bonus);
             }
         }
-        let pre = pre_point(D50_START, D50_YAW, 40.0);
-        if !blj::long_jumping(s) && s.pos[0] < -550.0 && s.pos[2] > 1400.0 {
-            let d = s.hdist(D50_APPROACH) + hdist_pts(D50_APPROACH, pre);
-            return Eta::Frames(frames_for(d) + 60.0);
+        if !in_stairs_region {
+            let dy = (1203.0 - s.pos[1]).max(0.0) as f64 / 18.0;
+            let in_stairwell = s.pos[0] < -780.0 && s.pos[2] > 940.0;
+            let d_path = if s.pos[1] < 1020.0 {
+                s.hdist(D50_LEDGE)
+                    + hdist_pts(D50_LEDGE, D50_TOP)
+                    + hdist_pts(D50_TOP, D50_DOOR_OUT)
+                    + hdist_pts(D50_DOOR_OUT, D50_APPROACH)
+                    + hdist_pts(D50_APPROACH, pre)
+            } else if in_stairwell && (s.pos[1] < 1185.0 || s.pos[2] > 1520.0) {
+                s.hdist(D50_TOP)
+                    + hdist_pts(D50_TOP, D50_DOOR_OUT)
+                    + hdist_pts(D50_DOOR_OUT, D50_APPROACH)
+                    + hdist_pts(D50_APPROACH, pre)
+            } else if in_stairwell {
+                s.hdist(D50_DOOR_OUT)
+                    + hdist_pts(D50_DOOR_OUT, D50_APPROACH)
+                    + hdist_pts(D50_APPROACH, pre)
+            } else if s.pos[0] < -650.0 {
+                s.hdist(D50_APPROACH) + hdist_pts(D50_APPROACH, pre)
+            } else {
+                s.hdist(pre)
+            };
+            return Eta::Frames(frames_for(d_path) + dy + 60.0);
         }
         Eta::Frames(blj::build_eta(s, Some(pre), 320.0) + 15.0)
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
-        // Continuous 2F->3F staircase: spot=None so every rising step presses Z+A!
-        Some(blj::staged_overlay_custom(D50_START, D50_YAW, 40.0, None, 460.0, true))
+        // Continuous 2F->3F staircase: spot=None so every rising step presses Z+A, and
+        // free_exit=false so the first long jump holds stick strictly BACK (+Z) onto the stairs!
+        Some(blj::staged_overlay_custom(D50_START, D50_YAW, 40.0, None, 460.0, false))
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let pre = pre_point(D50_START, D50_YAW, 40.0);
         if !blj::long_jumping(s) && s.forward_vel > -100.0 {
-            if s.pos[0] < -550.0 && s.pos[2] > 1400.0 {
+            let in_stairwell = s.pos[0] < -780.0 && s.pos[2] > 940.0;
+            if s.pos[1] < 1020.0 {
+                return Some(D50_LEDGE);
+            }
+            if in_stairwell && (s.pos[1] < 1185.0 || s.pos[2] > 1520.0) {
+                return Some(D50_TOP);
+            }
+            if in_stairwell {
+                return Some(D50_DOOR_OUT);
+            }
+            if s.pos[0] < -650.0 {
                 return Some(D50_APPROACH);
             }
             if s.hdist(pre) > 80.0 {

@@ -183,6 +183,8 @@ const HELD_BOWSER: u32 = 1;
 /// `mem.flags` of Bowser::GrabTail / Bowser::ThrowAtBomb: Mario took damage or entered
 /// an invulnerable hit action this attempt.
 const TOOK_DAMAGE: u32 = 2;
+/// `mem.flags` of Bowser::GrabTail: Bowser 2 entered `BOWSER_ACT_TILT_LAVA_PLATFORM` this attempt.
+const SEEN_TILT: u32 = 4;
 /// Penalty (in frames, applied to both `eta` and `done_frames`) for taking a hit from Bowser.
 const BOWSER_DAMAGE_PENALTY: f64 = 60.0;
 
@@ -980,11 +982,12 @@ fn bowser_grab_target(s: &St, o: &Obj) -> [f32; 3] {
         return offset(o.pos, o.yaw, along.clamp(0.0, 200.0), sgn * 420.0, 0.0);
     }
     if along > 80.0 {
-        // Tight tangent outside the 137u body hurtbox (R = 243u < 326u out-turns HP-3 Bowser).
-        offset(o.pos, o.yaw, -40.0, sgn * 240.0, 0.0)
+        // Tight forward-shifted tangent cleanly outside the 137u body hurtbox
+        // (R = 316.9u < 326u out-turns HP-3 Bowser while clearing walking B3's chest hitlessly).
+        offset(o.pos, o.yaw, 35.0, sgn * 315.0, 0.0)
     } else if along > -150.0 {
-        // Curve smoothly behind his side toward the tail (R = 322u).
-        offset(o.pos, o.yaw, -280.0, sgn * 160.0, 0.0)
+        // Curve smoothly behind his side toward the tail (R = 325u).
+        offset(o.pos, o.yaw, -260.0, sgn * 195.0, 0.0)
     } else {
         bowser_tail(s, o)
     }
@@ -1019,13 +1022,21 @@ fn bowser_grab_button(s: &St, o: &Obj) -> u16 {
 }
 
 /// Continuous hurtbox-repelling ETA to holding Bowser's tail:
-/// angular arc around Bowser + radial tail distance (220..250u orbit) + hurtbox
-/// penalty when `!behind_bowser && hdist < 185` (`(185 - hdist) * 0.20`) +
+/// angular arc around Bowser + radial tail distance (240..280u orbit) + hurtbox
+/// penalty when `!behind_bowser && hdist < 215` (`(215 - hdist) * 0.30`) +
 /// fire-cone penalty (`+25.0`) during `BREATH_FIRE` / `SPIT_FIRE_ONTO_FLOOR`.
+/// During `BOWSER_ACT_TILT_LAVA_PLATFORM`, keeps ETA monotonic toward arena center
+/// so the GA survives the tilt instead of stalling on pre-tilt frames.
 fn bowser_grab_eta(s: &St, o: &Obj) -> f64 {
+    if o.action == BOWSER_ACT_TILT_LAVA_PLATFORM {
+        let d_center = s.hdist([0.0, o.pos[1], 0.0]);
+        // Keep ETA below starting approach (~65f) while Mario retreats to center,
+        // yet above post-tilt close-in approach (~38->0f) so the GA never cuts mid-tilt!
+        return frames_for(d_center) * 0.35 + 48.0;
+    }
     let tail = bowser_tail(s, o);
     let hdist_b = s.hdist(o.pos);
-    let r_tail = (tail[0] - o.pos[0]).hypot(tail[2] - o.pos[2]).clamp(220.0, 250.0);
+    let r_tail = (tail[0] - o.pos[0]).hypot(tail[2] - o.pos[2]).clamp(240.0, 280.0);
     let to_mario = yaw_between(o.pos, s.pos);
     let tail_yaw = yaw_between(o.pos, tail);
     let ang = if hdist_b > 1.0 {
@@ -1035,8 +1046,8 @@ fn bowser_grab_eta(s: &St, o: &Obj) -> f64 {
     };
     let arc = frames_for((ang * r_tail as f64) as f32);
     let radial = frames_for((hdist_b - r_tail).abs().hypot(s.pos[1] - tail[1]));
-    let hurtbox = if !behind_bowser(s, o) && hdist_b < 185.0 {
-        (185.0 - hdist_b) as f64 * 0.20
+    let hurtbox = if !behind_bowser(s, o) && hdist_b < 245.0 {
+        (245.0 - hdist_b) as f64 * 0.40
     } else {
         0.0
     };
@@ -1077,7 +1088,8 @@ impl Objective for BowserGrabTail {
         !s.holding && self.f.base(s).is_some_and(|o| bowser_fighting(s, o))
     }
     fn ga_budget(&self) -> Option<GaBudget> {
-        Some(GaBudget { population: 20, generations: 6, horizon: 240 })
+        let horizon = if self.f.zone.0 == LEVEL_BOWSER_2 as u16 { 380 } else { 300 };
+        Some(GaBudget { population: 24, generations: 7, horizon })
     }
     fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         let damaged = bowser_damaged(s, start) || (mem.flags & TOOK_DAMAGE) != 0;
@@ -1096,7 +1108,24 @@ impl Objective for BowserGrabTail {
         // Mario flanks cleanly instead of walking through him on i-frames.
         let rest = self.f.rest(start, |o0| o0.health - 1, BOWSER_HIT_CYCLE_FRAMES);
         let dmg_pen = if damaged { BOWSER_DAMAGE_PENALTY } else { 0.0 };
-        self.f.get(s).map_or(Eta::Lost, |o| Eta::Frames(bowser_grab_eta(s, o) + rest + dmg_pen))
+        self.f.get(s).map_or(Eta::Lost, |o| {
+            let base = if s.level as u32 == LEVEL_BOWSER_2 {
+                if o.action == BOWSER_ACT_TILT_LAVA_PLATFORM {
+                    mem.flags |= SEEN_TILT;
+                    // Strictly below pre-tilt (+65 -> ~87f) and strictly above post-tilt
+                    // approach (~74 -> 0f), so the GA survives tilt and immediately closes in!
+                    frames_for(s.hdist([0.0, o.pos[1], 0.0])) * 0.35 + 78.0
+                } else {
+                    // Before Bowser 2's platform tilt, add +65f so pre-tilt proximity (~87f)
+                    // never masks surviving the tilt (~78f) or closing in post-tilt (74->0f)!
+                    let pre_tilt = if mem.flags & SEEN_TILT == 0 { 65.0 } else { 0.0 };
+                    bowser_grab_eta(s, o) + pre_tilt
+                }
+            } else {
+                bowser_grab_eta(s, o)
+            };
+            Eta::Frames(base + rest + dmg_pen)
+        })
     }
     fn done_frames(&self, s: &St, mem: &Mem) -> f64 {
         if (mem.flags & TOOK_DAMAGE) != 0 || (s.action & ACT_FLAG_INVULNERABLE) != 0 {
@@ -1573,13 +1602,13 @@ mod tests {
         ];
         assert!(falls(&flank), "flank ETA must fall smoothly: {flank:?}");
 
-        // Tight tangent target (R = 243u) vs wide hazard target (±420u) during charge/fire.
+        // Tight tangent target (R = 316.9u) vs wide hazard target (±420u) during charge/fire.
         let s_front = bowser_st([10.0, 0.0, 250.0], ACT_IDLE_TEST, bowser(0, 3, home), 0);
         let t_tight = bowser_grab_target(&s_front, &s_front.objects()[0]);
-        assert!((t_tight[0] - 240.0).abs() < 1e-2 && (t_tight[2] + 40.0).abs() < 1e-2, "t_tight={t_tight:?}");
+        assert!((t_tight[0] - 315.0).abs() < 1e-2 && (t_tight[2] - 35.0).abs() < 1e-2, "t_tight={t_tight:?}");
         let s_side = bowser_st([200.0, 0.0, 0.0], ACT_IDLE_TEST, bowser(0, 3, home), 0);
         let t_curve = bowser_grab_target(&s_side, &s_side.objects()[0]);
-        assert!((t_curve[0] - 160.0).abs() < 1e-2 && (t_curve[2] + 280.0).abs() < 1e-2, "t_curve={t_curve:?}");
+        assert!((t_curve[0] - 195.0).abs() < 1e-2 && (t_curve[2] + 260.0).abs() < 1e-2, "t_curve={t_curve:?}");
         let s_charge = bowser_st([10.0, 0.0, 250.0], ACT_IDLE_TEST, bowser(BOWSER_ACT_CHARGE_MARIO, 3, home), 0);
         let t_charge = bowser_grab_target(&s_charge, &s_charge.objects()[0]);
         assert!((t_charge[0] - 420.0).abs() < 1e-2, "t_charge={t_charge:?}");

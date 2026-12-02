@@ -19,11 +19,29 @@ const COURSE: i16 = 7;
 const STAR_ELEVATOR: u8 = 4;
 const STAR_VOLCANO: u8 = 5;
 
-const APRON_LIP: [f32; 3] = [-9.0, 1.0, -2624.0];
-const BOOST1_SPOT: [f32; 3] = [85.0, 335.0, -2833.0];
-const REARM_RIDGE: [f32; 3] = [137.0, 1395.0, -2892.0];
-const UPPER_LAND: [f32; 3] = [366.0, 2551.0, -2658.0];
+/// Solid rock waypoints matching the 120-star TAS safe approach (`f=67635..67762`):
+/// Spawn `(-955, 102, -1029)` -> Long-Jump at `HOP_LIP` across the 400u lava gap onto
+/// `ROCK_MID` -> run across the solid rock island to `ROCK_TURN` -> `ROCK_LAUNCH` ->
+/// Long-Jump across the lava lake onto the non-burning `0x13` ramp `(280, 219, -2805)`
+/// -> slide up to `BOOST1_SPOT (266, 316, -2828)` -> B1 to `REARM_RIDGE (137, 1410, -2892)` ->
+/// B2 hugging `UPPER_CLIMB (-15, 2200, -2892)` -> land on `UPPER_LAND (-45, 2485, -2631)`.
+const ROCK_MID: [f32; 3] = [136.0, 60.0, -1317.0];
+const ROCK_TURN: [f32; 3] = [915.0, 82.0, -1620.0];
+const ROCK_LAUNCH: [f32; 3] = [922.0, 31.0, -1775.0];
+const BOOST1_SPOT: [f32; 3] = [266.0, 316.0, -2828.0];
+/// Mid-height burning lava-wall ridge (`z = -2892` slopes up as `x` decreases: `x=150 -> y=1358`,
+/// `x=137 -> y=1410`, `x=122 -> y=1455`), so re-arming here gives Boost 2 an apex of `2500..2595`.
+const REARM_RIDGE: [f32; 3] = [137.0, 1410.0, -2892.0];
+/// Wall-hugging climb waypoint during Boost 2 (`z = -2892`, matching TAS f=67751) so Mario
+/// clears the upper-walkway overhang before pulling `+Z` onto `UPPER_LAND`!
+const UPPER_CLIMB: [f32; 3] = [-15.0, 2200.0, -2892.0];
+/// Safe upper walkway landing spot (non-burning `0x15` floor at `y = 2484.6`, directly
+/// reachable from `REARM_RIDGE` in one `ACT_LAVA_BOOST`, centered slightly deeper onto the flat ledge).
+const UPPER_LAND: [f32; 3] = [-60.0, 2485.0, -2560.0];
 
+const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+const ACT_LONG_JUMP: u32 = 0x0300_0888;
 const ACT_LAVA_BOOST: u32 = 0x0102_08B7;
 const ACT_LAVA_BOOST_LAND: u32 = 0x0800_0239;
 const SURFACE_BURNING: i16 = 0x0001;
@@ -32,13 +50,16 @@ const SURFACE_BURNING: i16 = 0x0001;
 const BOOST1: u32 = 1;
 /// `mem.flags`: re-armed at the mid-height ridge for the second lava boost.
 const REARMED: u32 = 2;
+/// `mem.flags`: Boost 1 launched too low (`apex < MIN_BOOST1_APEX`), unable to reach `REARM_RIDGE` high enough.
+const B1_LOW: u32 = 4;
 
-/// Minimum ballistic apex of the first lava boost to reach `REARM_RIDGE`.
-const MIN_BOOST1_APEX: f32 = 1298.0;
+/// Minimum ballistic apex of the first lava boost to reach `REARM_RIDGE` high enough
+/// (`y >= 1355`) for Boost 2 to clear the `y >= 2485` upper walkway lip.
+const MIN_BOOST1_APEX: f32 = 1360.0;
 /// Base ETA frames remaining once re-armed at `REARM_RIDGE` (Boost 2 flight).
-const PHASE2_BASE: f64 = 32.0;
+const PHASE2_BASE: f64 = 38.0;
 /// Base ETA frames remaining at `BOOST1_SPOT` just before Boost 1 triggers.
-const PHASE1_BASE: f64 = 56.0;
+const PHASE1_BASE: f64 = 62.0;
 
 fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
     (a[0] - b[0]).hypot(a[2] - b[2])
@@ -61,8 +82,25 @@ fn on_upper_walkway(s: &St) -> bool {
         && (-2950.0..=-2250.0).contains(&s.pos[2])
 }
 
-fn on_apron_lip(s: &St) -> bool {
-    (-2670.0..=-2580.0).contains(&s.pos[2]) && s.pos[1] < 80.0 && s.forward_vel > 30.0
+fn grounded(s: &St) -> bool {
+    s.pos[1] - s.floor_y < 12.0 && s.floor_type != SURFACE_BURNING
+}
+
+/// First lava-gap launch edge on the spawn platform (`(-660..-500, y<110, z>-1300)`).
+fn on_spawn_lip(s: &St) -> bool {
+    (-660.0..=-490.0).contains(&s.pos[0])
+        && s.pos[2] > -1320.0
+        && grounded(s)
+        && s.forward_vel > 12.0
+}
+
+/// North edge of the solid rock island (`ROCK_LAUNCH`), ready to long-jump over the lava
+/// lake directly onto the `y=219..316` non-burning waterfall ramp (`BOOST1_SPOT`).
+fn on_rock_launch(s: &St) -> bool {
+    (760.0..=1040.0).contains(&s.pos[0])
+        && (-1850.0..=-1710.0).contains(&s.pos[2])
+        && grounded(s)
+        && s.forward_vel > 14.0
 }
 
 pub struct VolcanoShortcut;
@@ -122,9 +160,9 @@ impl Objective for VolcanoShortcut {
 
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget {
-            population: 28,
+            population: 32,
             generations: 8,
-            horizon: 180,
+            horizon: 210,
         })
     }
 
@@ -138,19 +176,36 @@ impl Objective for VolcanoShortcut {
     }
 
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        Some(if s.pos[1] >= 1340.0 {
+        // Stay locked onto `REARM_RIDGE` through the apex of Boost 1 (`y >= 1340, vy < 55`);
+        // once Boost 2 re-arms, hug `UPPER_CLIMB` (`z = -2892`) until `y >= 2150` to clear
+        // the upper-walkway overhang, then pull `+Z` onto `UPPER_LAND`!
+        let boost2_active =
+            s.pos[1] >= 1500.0 || (s.action == ACT_LAVA_BOOST && s.pos[1] >= 1340.0 && s.vel[1] >= 55.0);
+        Some(if boost2_active && s.pos[1] >= 2150.0 {
             UPPER_LAND
+        } else if boost2_active {
+            UPPER_CLIMB
         } else if s.action == ACT_LAVA_BOOST {
             REARM_RIDGE
-        } else if s.pos[2] > -2550.0 {
-            APRON_LIP
-        } else {
+        } else if s.pos[2] <= -1710.0 || (s.action == ACT_LONG_JUMP && s.pos[0] > 200.0 && s.pos[2] < -1600.0) {
             BOOST1_SPOT
+        } else if s.pos[0] < 100.0 && s.pos[2] > -1500.0 {
+            ROCK_MID
+        } else if s.pos[0] < 820.0 && s.pos[2] > -1620.0 {
+            ROCK_TURN
+        } else {
+            ROCK_LAUNCH
         })
     }
 
     fn steer_button(&self, s: &St) -> u16 {
-        if on_apron_lip(s) { B_BUTTON } else { 0 }
+        if s.action == ACT_CROUCH_SLIDE && (on_spawn_lip(s) || on_rock_launch(s)) {
+            Z_TRIG | A_BUTTON
+        } else if s.action == ACT_WALKING && (on_spawn_lip(s) || on_rock_launch(s)) {
+            Z_TRIG
+        } else {
+            0
+        }
     }
 
     fn pad_overlay(&self) -> Option<PadOverlay> {
@@ -165,11 +220,19 @@ impl Objective for VolcanoShortcut {
                     true,
                 );
             }
-            // On APRON_LIP at speed, allow/hint a fresh B dive up the burning apron.
-            if on_apron_lip(s) {
-                let held_b = played.last().is_some_and(|p| p.button & B_BUTTON != 0);
-                if g.button & (A_BUTTON | B_BUTTON | Z_TRIG) == 0 && !held_b {
-                    return (GamePad::new(B_BUTTON, g.stick_x, g.stick_y), true);
+            // Assist clean Long-Jumps (Z -> A) at the two solid-rock launch edges:
+            // 1) `on_spawn_lip`: crosses the 400u lava gap onto `ROCK_MID`;
+            // 2) `on_rock_launch`: flies 1100u across the lava lake directly onto the
+            //    `y=219..316` non-burning ramp at `BOOST1_SPOT`!
+            if on_spawn_lip(s) || on_rock_launch(s) {
+                let held_a = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
+                let held_z = played.last().is_some_and(|p| p.button & Z_TRIG != 0);
+                if s.action == ACT_CROUCH_SLIDE {
+                    let btn = Z_TRIG | if held_a { 0 } else { A_BUTTON };
+                    return (GamePad::new(btn, g.stick_x, g.stick_y), true);
+                }
+                if s.action == ACT_WALKING && !held_z {
+                    return (GamePad::new(Z_TRIG, g.stick_x, g.stick_y), true);
                 }
                 return (g, true);
             }
@@ -182,14 +245,21 @@ impl Objective for VolcanoShortcut {
             return Eta::Done;
         }
 
+        let apex = lava_apex(s);
+
         // Latch phases before checking pre-rearm HP loss so a valid re-arm on the
-        // ridge immediately transitions to Phase 2.
-        if s.action == ACT_LAVA_BOOST && s.pos[2] < -2300.0 {
+        // ridge immediately transitions to Phase 2. Latch BOOST1 on ANY lava boost
+        // (even flat y=0 lava at z > -2300) so premature burning can never exploit
+        // Phase 0's height gradient!
+        if mem.flags & BOOST1 == 0 && s.action == ACT_LAVA_BOOST {
             mem.flags |= BOOST1;
+            if apex < MIN_BOOST1_APEX {
+                mem.flags |= B1_LOW;
+            }
         }
-        if (s.action == ACT_LAVA_BOOST && s.pos[1] >= 1320.0 && s.vel[1] >= 48.0)
-            || (s.action == ACT_LAVA_BOOST_LAND && s.pos[1] >= 1250.0)
-            || (s.pos[1] >= 1550.0 && s.pos[2] < -2300.0)
+        if (s.action == ACT_LAVA_BOOST && s.pos[1] >= 1310.0 && s.vel[1] >= 55.0 && apex >= 2430.0)
+            || (s.action == ACT_LAVA_BOOST_LAND && s.pos[1] >= 1310.0)
+            || (s.pos[1] >= 2420.0 && s.pos[2] < -2300.0)
         {
             mem.flags |= BOOST1 | REARMED;
         }
@@ -197,41 +267,67 @@ impl Objective for VolcanoShortcut {
         if s.zone() != (LEVEL_LLL as u16, 2)
             || !s.alive()
             || s.health < 0x100
-            || (mem.flags & REARMED == 0 && s.health < 0x400 && s.pos[1] < 1300.0)
+            || (mem.flags & REARMED == 0 && s.health < 0x400 && apex < 2430.0)
         {
             return Eta::Lost;
         }
 
-        let apex = lava_apex(s);
+        let b1_low_pen = if mem.flags & B1_LOW != 0 { 55.0 } else { 0.0 };
 
-        // Phase 2 (REARMED): ride the second lava boost onto UPPER_LAND.
+        // Phase 2 (REARMED): hug `UPPER_CLIMB` (`z = -2892`) until `y >= 2150` to clear
+        // the upper-walkway overhang, then pull `+Z` onto `UPPER_LAND`.
         if mem.flags & REARMED != 0 {
             let rem_y = (UPPER_LAND[1] - apex).max(0.0);
             let cur_y = (UPPER_LAND[1] - s.pos[1]).max(0.0);
-            let horiz = frames_for(hdist(s.pos, UPPER_LAND));
-            return Eta::Frames((horiz * 0.5 + cur_y as f64 / 55.0 + rem_y as f64 / 20.0 + 1.0).max(1.0));
+            let d_upper = if s.pos[1] < 2150.0 {
+                hdist(s.pos, UPPER_CLIMB) + hdist(UPPER_CLIMB, UPPER_LAND)
+            } else {
+                hdist(s.pos, UPPER_LAND)
+            };
+            let horiz = frames_for(d_upper);
+            let low2_pen = if apex < 2450.0 { b1_low_pen * 0.5 } else { 0.0 };
+            let land_rem = if s.pos[1] >= 2450.0 {
+                (s.pos[1] - s.floor_y).max(0.0) as f64 / 80.0
+            } else {
+                0.0
+            };
+            return Eta::Frames(
+                (horiz * 0.4 + cur_y as f64 / 55.0 + rem_y as f64 / 10.0 + land_rem + low2_pen + 1.0).max(1.0),
+            );
         }
 
         // Phase 1 (BOOST1): climb the first lava boost to REARM_RIDGE, heavily
-        // penalizing premature low-Y boosts whose apex cannot reach the ridge.
+        // penalizing premature low-Y boosts whose apex cannot reach the ridge high enough.
         if mem.flags & BOOST1 != 0 {
             let rem_y = (REARM_RIDGE[1] - apex).max(0.0);
             let cur_y = (REARM_RIDGE[1] - s.pos[1]).max(0.0);
             let horiz = frames_for(hdist(s.pos, REARM_RIDGE));
             let low_pen = if apex < MIN_BOOST1_APEX {
-                25.0 + (MIN_BOOST1_APEX - apex) as f64 / 25.0
+                45.0 + (MIN_BOOST1_APEX - apex) as f64 / 10.0
             } else {
                 0.0
             };
             return Eta::Frames(
-                PHASE2_BASE + horiz * 0.6 + cur_y as f64 / 55.0 + rem_y as f64 / 20.0 + low_pen,
+                PHASE2_BASE + horiz * 0.6 + cur_y as f64 / 55.0 + rem_y as f64 / 18.0 + low_pen.max(b1_low_pen),
             );
         }
 
-        // Phase 0: approach BOOST1_SPOT and climb the lava-waterfall apron height.
-        let d_boost1 = hdist(s.pos, BOOST1_SPOT);
+        // Phase 0: follow the solid-rock TAS route `ROCK_MID -> ROCK_TURN -> ROCK_LAUNCH`
+        // then long-jump across the lava lake onto the elevated `BOOST1_SPOT` apron (`y=316`).
+        let d_path = if s.pos[2] <= -1710.0 || (s.action == ACT_LONG_JUMP && s.pos[0] > 200.0 && s.pos[2] < -1600.0) {
+            hdist(s.pos, BOOST1_SPOT)
+        } else if s.pos[0] < 100.0 && s.pos[2] > -1500.0 {
+            hdist(s.pos, ROCK_MID)
+                + hdist(ROCK_MID, ROCK_TURN)
+                + hdist(ROCK_TURN, ROCK_LAUNCH)
+                + hdist(ROCK_LAUNCH, BOOST1_SPOT)
+        } else if s.pos[0] < 820.0 && s.pos[2] > -1620.0 {
+            hdist(s.pos, ROCK_TURN) + hdist(ROCK_TURN, ROCK_LAUNCH) + hdist(ROCK_LAUNCH, BOOST1_SPOT)
+        } else {
+            hdist(s.pos, ROCK_LAUNCH) + hdist(ROCK_LAUNCH, BOOST1_SPOT)
+        };
         let slope_rem = (BOOST1_SPOT[1] - s.pos[1]).max(0.0);
-        Eta::Frames(PHASE1_BASE + frames_for(d_boost1) + slope_rem as f64 / 25.0)
+        Eta::Frames(PHASE1_BASE + frames_for(d_path) + slope_rem as f64 / 15.0)
     }
 }
 
@@ -253,29 +349,30 @@ mod tests {
         assert!(obj.allows_lava_boost());
         let traj = vec![
             at_vel([-955.0, 103.0, -1029.0], 0.0, ACT_WALKING),
-            at_vel(APRON_LIP, 0.0, ACT_WALKING),
+            at_vel(ROCK_MID, 0.0, ACT_WALKING),
+            at_vel(ROCK_LAUNCH, 0.0, ACT_WALKING),
             at_vel(BOOST1_SPOT, 84.0, ACT_LAVA_BOOST),
             at_vel(REARM_RIDGE, 84.0, ACT_LAVA_BOOST),
             at_vel(UPPER_LAND, 0.0, ACT_WALKING),
         ];
         assert!(obj.base_criteria(&traj[0]));
         let (met, etas) = fold(&obj, &traj);
-        assert_eq!(met, Some(4), "{etas:?}");
+        assert_eq!(met, Some(5), "{etas:?}");
         let f: Vec<f64> = etas.iter().map(|e| e.frames()).collect();
         assert!(
             f.windows(2).all(|w| w[1] < w[0]),
             "VolcanoShortcut ETA not strictly decreasing: {f:?}"
         );
 
-        // Premature low-Y lava boost at APRON_LIP (apex ~ 1103.5 < 1298) gets the +25 penalty
-        // and scores worse than approaching BOOST1_SPOT cleanly.
+        // Premature low-Y lava boost on flat y=0 lava gets the low-apex penalty
+        // and scores worse than approaching BOOST1_SPOT cleanly from ROCK_LAUNCH.
         let mut mem_low = Mem::default();
-        let low_boost = at_vel(APRON_LIP, 84.0, ACT_LAVA_BOOST);
+        let low_boost = at_vel([400.0, 1.0, -2500.0], 84.0, ACT_LAVA_BOOST);
         let eta_low = obj.eta(&low_boost, &traj[0], &mut mem_low).frames();
         assert!(
-            eta_low > f[1] + 20.0,
-            "low-Y lava boost should be penalized: low={eta_low} vs lip={}",
-            f[1]
+            eta_low > f[2] + 20.0,
+            "low-Y lava boost should be penalized: low={eta_low} vs launch={}",
+            f[2]
         );
     }
 
@@ -308,23 +405,26 @@ mod tests {
     fn steer_targets_and_pad_overlay() {
         let obj = VolcanoShortcut;
         let s0 = at_vel([-955.0, 103.0, -1029.0], 0.0, ACT_WALKING);
-        let mut s1 = at_vel(APRON_LIP, 0.0, ACT_WALKING);
-        s1.forward_vel = 35.0;
+        let mut s1 = at_vel(ROCK_LAUNCH, 0.0, ACT_WALKING);
+        s1.floor_y = ROCK_LAUNCH[1];
+        s1.forward_vel = 30.0;
         let s2 = at_vel(BOOST1_SPOT, 84.0, ACT_LAVA_BOOST);
         let s3 = at_vel(REARM_RIDGE, 84.0, ACT_LAVA_BOOST);
+        let s4 = at_vel([-15.0, 2200.0, -2892.0], 40.0, ACT_LAVA_BOOST);
 
-        assert_eq!(obj.steer_target(&s0), Some(APRON_LIP));
+        assert_eq!(obj.steer_target(&s0), Some(ROCK_MID));
         assert_eq!(obj.steer_target(&s1), Some(BOOST1_SPOT));
         assert_eq!(obj.steer_target(&s2), Some(REARM_RIDGE));
-        assert_eq!(obj.steer_target(&s3), Some(UPPER_LAND));
+        assert_eq!(obj.steer_target(&s3), Some(UPPER_CLIMB));
+        assert_eq!(obj.steer_target(&s4), Some(UPPER_LAND));
 
         let ov = obj.pad_overlay().unwrap();
         // During ACT_LAVA_BOOST, A/B/Z are stripped while stick is kept.
         let p_boost = ov.pad(&[s2], &[], GamePad::new(A_BUTTON | B_BUTTON | Z_TRIG, 64, -90));
         assert_eq!(p_boost.button, 0);
         assert_eq!((p_boost.stick_x, p_boost.stick_y), (64, -90));
-        // On APRON_LIP at fv > 30 with no button, dive B is hinted.
-        let p_lip = ov.pad(&[s1], &[], GamePad::new(0, 10, -120));
-        assert_eq!(p_lip.button, B_BUTTON);
+        // On ROCK_LAUNCH walking at speed, Z is hinted to initiate the Long-Jump over the lava lake.
+        let p_launch = ov.pad(&[s1], &[], GamePad::new(0, 10, -120));
+        assert_eq!(p_launch.button, Z_TRIG);
     }
 }
