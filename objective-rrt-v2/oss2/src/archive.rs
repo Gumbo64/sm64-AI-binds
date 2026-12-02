@@ -125,7 +125,7 @@ impl Group {
 /// `start..start + len`). `base` is the nearest ancestor-or-self holding a
 /// save and `replay` the frames from it; `users` counts the nodes rebuilt from
 /// this one's save. `zone` is level * 256 + area at its end; `entry` the node
-/// where the path entered that zone.
+/// where the path entered that zone; `frames` the absolute Frame-0 time at its end.
 pub struct Node {
     pub parent: i32,
     start: u64,
@@ -135,6 +135,7 @@ pub struct Node {
     pub users: u32,
     pub zone: u32,
     pub entry: u32,
+    pub frames: u32,
 }
 
 /// A state worth keeping, `t + 1` frames into a rollout; `entered` if the zone
@@ -237,6 +238,14 @@ pub struct Archive {
     held_fields: Vec<Option<u8>>,
     /// Per-Stage optional explicit frontier progression bonus from the Atlas.
     stage_bonuses: Vec<Option<i32>>,
+    /// Per-Stage optional cumulative Frame-0 time barrier (`frames > max_frames` pruned).
+    stage_max_frames: Vec<Option<u32>>,
+    /// Per-Stage optional per-zone duration barrier (`frames - entry_frames > max_zone_frames` pruned).
+    stage_max_zone_frames: Vec<Option<u32>>,
+    /// Whether per-Stage time barriers (`stage_max_frames` / `stage_max_zone_frames`)
+    /// are enforced (default `true`; temporarily disabled while explicitly seeding
+    /// a user-provided `.m64` / `--pipe` route so seeding a slower baseline is never blocked).
+    pub enforce_stage_barriers: bool,
     /// Sample a group first, then a cell in it (else all cells at once).
     pub grouped: bool,
     /// Fewest frames of a cell with an entry from each objective id.
@@ -287,6 +296,9 @@ impl Archive {
             lens_ids: Vec::new(),
             held_fields: Vec::new(),
             stage_bonuses: Vec::new(),
+            stage_max_frames: Vec::new(),
+            stage_max_zone_frames: Vec::new(),
+            enforce_stage_barriers: true,
             grouped: true,
             best: Vec::new(),
             entries: HashMap::new(),
@@ -304,7 +316,7 @@ impl Archive {
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
-        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0 });
+        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0 });
         a.entries.entry(zone).or_default().push(0);
         a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3]);
         a
@@ -350,9 +362,21 @@ impl Archive {
         self
     }
 
+    /// Sets opt-in per-Stage time barriers indexed by objective id
+    /// (`Tree::group_max_frames` / `Tree::group_max_zone_frames`).
+    pub fn with_stage_barriers(
+        mut self,
+        max_frames: Vec<Option<u32>>,
+        max_zone_frames: Vec<Option<u32>>,
+    ) -> Archive {
+        self.stage_max_frames = max_frames;
+        self.stage_max_zone_frames = max_zone_frames;
+        self
+    }
+
     /// Creates a brand-new empty `Archive` inheriting this archive's exact
-    /// Atlas metadata (groups, rank, milestone masks, trial config) — used by
-    /// Full-Auto Speedup to refresh cleanly onto a newly improved route between
+    /// Atlas metadata (groups, rank, milestone masks, stage barriers, trial config) —
+    /// used by Full-Auto Speedup to refresh cleanly onto a newly improved route between
     /// epochs without reallocating emulator instances.
     pub fn fresh_like(&self, power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
         let mut a = Archive::new(power_on, reference, key, zone)
@@ -366,7 +390,9 @@ impl Archive {
                 self.lens_ids.clone(),
                 self.held_fields.clone(),
                 self.stage_bonuses.clone(),
-            );
+            )
+            .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone());
+        a.enforce_stage_barriers = self.enforce_stage_barriers;
         a.trial_from = self.trial_from;
         a.trial_goal = self.trial_goal;
         a
@@ -514,6 +540,44 @@ impl Archive {
     /// Whether a state may be kept at all: inside the corridor, if any.
     pub fn admits(&self, st: &obrrt_core::St) -> bool {
         self.corridor.as_ref().is_none_or(|c| c.admits(st))
+    }
+
+    /// Frame at which `node`'s current zone was entered.
+    pub fn entry_frames(&self, node: usize) -> u32 {
+        let entry = self.nodes[node].entry as usize;
+        self.nodes[entry].frames
+    }
+
+    /// Cumulative Frame-0 time barrier configured for `group`, if any.
+    pub fn stage_max_frames(&self, group: u16) -> Option<u32> {
+        self.stage_max_frames.get(group as usize).copied().flatten()
+    }
+
+    /// Per-zone duration barrier configured for `group`, if any.
+    pub fn stage_max_zone_frames(&self, group: u16) -> Option<u32> {
+        self.stage_max_zone_frames.get(group as usize).copied().flatten()
+    }
+
+    /// Whether a state in `group` at absolute `frames` (with current zone
+    /// entered at `entry_frames`) satisfies the Stage's optional `max_frames`
+    /// and `max_zone_frames` barriers. Always `true` when
+    /// `enforce_stage_barriers` is false (e.g. during explicit `--seed` /
+    /// `--load-m64` / `--pipe` loading).
+    pub fn admits_time(&self, group: u16, frames: u32, entry_frames: u32) -> bool {
+        if !self.enforce_stage_barriers {
+            return true;
+        }
+        if let Some(cap) = self.stage_max_frames(group)
+            && frames > cap
+        {
+            return false;
+        }
+        if let Some(zcap) = self.stage_max_zone_frames(group)
+            && frames.saturating_sub(entry_frames) > zcap
+        {
+            return false;
+        }
+        true
     }
 
     /// Zone entry nodes of `zone`.
@@ -827,7 +891,8 @@ impl Archive {
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
-        if !self.wanted(&f.key, frames) {
+        let entry_frames = if entered { frames } else { self.entry_frames(parent) };
+        if !self.admits_time(f.group, frames, entry_frames) || !self.wanted(&f.key, frames) {
             return None;
         }
         let node = self.nodes.len() as u32;
@@ -845,7 +910,7 @@ impl Archive {
         };
         let start = self.inputs.len() as u64;
         self.inputs.extend_from_slice(inputs);
-        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry });
+        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry, frames });
         if let Some(k) = self.kids.as_mut() {
             k.push(Vec::new());
             k[parent].push(node);
@@ -919,11 +984,18 @@ impl Archive {
             return None;
         }
         let (mut parent, mut start, mut entered) = (r.node, 0, false);
+        let mut entry_frames = self.entry_frames(r.node);
         let src_group = self.cells[r.src].group as usize;
         let mut m = Merged::default();
         for f in r.found {
             let (frames, t) = (r.frames + f.t as u32 + 1, f.t);
+            if f.entered {
+                entry_frames = frames;
+            }
             entered |= f.entered;
+            if !self.admits_time(f.group, frames, entry_frames) {
+                continue;
+            }
             if let Some((i, added)) = self.insert(f, frames, parent, &r.inputs[start..=t], r.src, entered) {
                 (parent, start, entered) = (self.nodes.len() - 1, t + 1, false);
                 m.changed += (i != r.src) as usize;

@@ -366,3 +366,47 @@ fn dives_respect_the_games_gates() {
     assert_eq!(extra_pad(Extra::EdgeHop, &f, t, Arrival::Pass, 0).unwrap().button, B_BUTTON);
     let _ = A_BUTTON;
 }
+
+/// Mid-air jump kick (AirKick): hold A while rising (vel.y > 4), press B once
+/// near apex/descent (vel.y <= 4 && fv <= 28) for +20 vy hangtime/height,
+/// release in ACT_JUMP_KICK, and press A on landing to chain.
+#[test]
+fn air_kick_buttons() {
+    use super::extra::{Extra, extra_pad};
+    use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
+    let t = [0.0, 200.0, 1000.0];
+    const ACT_JUMP: u32 = 0x0300_0880;
+    const ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
+    const ACT_JUMP_KICK: u32 = 0x0180_08AC;
+    const ACT_FREEFALL_LAND: u32 = 0x0400_0471;
+
+    // Ground: jump with A on even frame.
+    let w = mk(979, ACT_WALKING, [0.0; 3], 20.0, 0, [0.0, 1.0, 0.0]);
+    assert_eq!(extra_pad(Extra::AirKick, &w, t, Arrival::Pass, 0).unwrap().button, A_BUTTON);
+
+    // Rising in jump: hold A, do not press B early.
+    let mut j = mk(979, ACT_JUMP, [0.0; 3], 20.0, 0, [0.0, 1.0, 0.0]);
+    j.vel = [0.0, 24.0, 20.0];
+    assert_eq!(extra_pad(Extra::AirKick, &j, t, Arrival::Pass, 1).unwrap().button, A_BUTTON);
+
+    // Near apex at fv <= 28: press B for jump kick.
+    j.vel = [0.0, 4.0, 20.0];
+    assert_eq!(extra_pad(Extra::AirKick, &j, t, Arrival::Pass, 2).unwrap().button, B_BUTTON);
+
+    // Near apex at fv > 28: do not dive.
+    j.forward_vel = 30.0;
+    assert_eq!(extra_pad(Extra::AirKick, &j, t, Arrival::Pass, 2).unwrap().button, 0);
+
+    // Wall-kick air near apex: press B.
+    let mut wk = mk(979, ACT_WALL_KICK_AIR, [0.0; 3], 24.0, 0, [0.0, 1.0, 0.0]);
+    wk.vel = [0.0, 2.0, 24.0];
+    assert_eq!(extra_pad(Extra::AirKick, &wk, t, Arrival::Pass, 3).unwrap().button, B_BUTTON);
+
+    // In ACT_JUMP_KICK: release buttons so landing A is a fresh press.
+    let jk = mk(979, ACT_JUMP_KICK, [0.0; 3], 20.0, 0, [0.0, 1.0, 0.0]);
+    assert_eq!(extra_pad(Extra::AirKick, &jk, t, Arrival::Pass, 4).unwrap().button, 0);
+
+    // Landing: press A to chain.
+    let land = mk(979, ACT_FREEFALL_LAND, [0.0; 3], 20.0, 0, [0.0, 1.0, 0.0]);
+    assert_eq!(extra_pad(Extra::AirKick, &land, t, Arrival::Pass, 5).unwrap().button, A_BUTTON);
+}

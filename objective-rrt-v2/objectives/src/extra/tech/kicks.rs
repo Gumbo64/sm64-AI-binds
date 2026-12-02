@@ -504,7 +504,7 @@ impl Objective for KickRun {
                 // Hold A coming down from a rollout or long jump, for the
                 // landing frame's punch-to-kick.
                 ACT_FORWARD_ROLLOUT | ACT_LONG_JUMP if s.vel[1] < 0.0 => A_BUTTON,
-                _ if air && s.forward_vel <= 28.0 => B_BUTTON,
+                _ if air && s.vel[1] <= 4.0 && s.forward_vel <= 28.0 => B_BUTTON,
                 _ if moving && !air && s.forward_vel >= 29.0 => B_BUTTON,
                 _ => 0,
             },

@@ -80,6 +80,14 @@ pub trait Objective: Send + Sync {
     fn stage_bonus(&self, _st: &St) -> Option<i32> {
         None
     }
+    /// Optional cumulative Frame-0 time barrier declared on Stage (`frames > max_frames` pruned).
+    fn stage_max_frames(&self) -> Option<u32> {
+        None
+    }
+    /// Optional per-zone duration barrier declared on Stage (`frames - entry_frames > max_zone_frames` pruned).
+    fn stage_max_zone_frames(&self) -> Option<u32> {
+        None
+    }
     /// The game versions this facet applies to (empty, the default: every
     /// version); on another version it is never evaluated (writes nothing).
     fn versions(&self) -> &[obrrt_core::Version] {
@@ -278,6 +286,36 @@ impl Tree {
     /// Static stage progression bonus configured on group id `group` (for key-only callers).
     pub fn group_stage_bonus(&self, group: usize) -> Option<i32> {
         self.insts.get(group).and_then(|inst| inst.params.get("stage_bonus").and_then(|v| v.as_i64()).map(|v| v as i32))
+    }
+
+    /// Cumulative Frame-0 time barrier for `st` (from active Stage).
+    pub fn stage_max_frames(&self, st: &St) -> Option<u32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_max_frames()
+        } else {
+            None
+        }
+    }
+
+    /// Per-zone duration barrier for `st` (from active Stage).
+    pub fn stage_max_zone_frames(&self, st: &St) -> Option<u32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_max_zone_frames()
+        } else {
+            None
+        }
+    }
+
+    /// Static cumulative Frame-0 time barrier configured on group id `group`.
+    pub fn group_max_frames(&self, group: usize) -> Option<u32> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_max_frames())
+    }
+
+    /// Static per-zone duration barrier configured on group id `group`.
+    pub fn group_max_zone_frames(&self, group: usize) -> Option<u32> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_max_zone_frames())
     }
 
     /// Whether group id `group` has a `Boss` child facet or explicit `route_share`.

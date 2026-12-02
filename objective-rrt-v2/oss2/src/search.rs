@@ -98,6 +98,7 @@ pub(crate) fn play_on_loaded(
     let start_st = read_state(game, cell_frames, false);
     let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let start_lives = start_st.lives;
+    let mut entry_frames = archive.entry_frames(node);
     let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
     // Frames a state found now would need replayed from its saved ancestor.
     let (mut replay, mut chained) = (archive.nodes[node].replay, 0);
@@ -122,11 +123,25 @@ pub(crate) fn play_on_loaded(
         }
         // Without `every` the zone changes in between aren't seen: compare
         // with the start.
-        entered |= z != prev;
-        prev = z;
+        if z != prev {
+            entered = true;
+            entry_frames = frames;
+            prev = z;
+        }
         let key = tree.key(&st);
         let st_busy = tree.busy(&st);
-        if archive.wanted(&key, frames) && archive.admits(&st) && seen.insert(key.clone()) {
+        let group = tree.group(&st);
+        let time_ok = archive.admits_time(group, frames, entry_frames);
+        if !time_ok {
+            // Stop extending once controllable Mario exceeds this Stage's time
+            // barrier; in-flight busy transitions (star dances, door animations,
+            // warps) are allowed to finish into the next Stage while skipping
+            // over-budget states in the old Stage.
+            if !st_busy && st.controllable() {
+                inputs.truncate(t);
+                break;
+            }
+        } else if archive.wanted(&key, frames) && archive.admits(&st) && seen.insert(key.clone()) {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
             let save = (replay > cfg.replay_max).then(|| archive.pack(&game.save_state(), z));
@@ -134,7 +149,7 @@ pub(crate) fn play_on_loaded(
                 replay = 0;
             }
             let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-            found.push(Found { key, t, save, group: tree.group(&st), busy: st_busy, zone: z, entered, pos });
+            found.push(Found { key, t, save, group, busy: st_busy, zone: z, entered, pos });
             entered = false;
         }
         // A PressThrough rollout starting from a `busy` state (cutscene, dialog,
@@ -316,9 +331,12 @@ impl Search {
             })
             .collect();
         let stage_bonuses: Vec<Option<i32>> = (0..tree.insts.len()).map(|i| tree.group_stage_bonus(i)).collect();
+        let stage_max_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_frames(i)).collect();
+        let stage_max_zone_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_zone_frames(i)).collect();
         let mut archive = Archive::new(&power_on, &game.save_state(), tree.key(&st), zone(&st))
             .with_groups(tree.rank(), cfg.grouped)
-            .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses);
+            .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
+            .with_stage_barriers(stage_max_frames, stage_max_zone_frames);
         archive.trial_from = cfg.trial_from;
         archive.trial_goal = cfg.trial_goal;
         let workers = (0..rayon::current_num_threads())
@@ -356,10 +374,22 @@ impl Search {
         Ok(m.changed)
     }
 
+    /// Plays `inputs` from power-on without enforcing per-Stage time barriers,
+    /// then restores `archive.enforce_stage_barriers`. Used by explicit route
+    /// loaders (`seed`, `pipe`, `pipe_m64`) so seeding a slower baseline `.m64`
+    /// or piped route is never accidentally blocked by tight Stage barriers.
+    fn play_seed_unbounded(&mut self, inputs: Vec<GamePad>) -> Result<usize> {
+        let prev = std::mem::replace(&mut self.archive.enforce_stage_barriers, false);
+        let res = self.play_from(0, inputs, false);
+        self.archive.enforce_stage_barriers = prev;
+        res
+    }
+
     /// Plays `inputs` from power-on (e.g. a replay from `load_m64`) and keeps
-    /// every new or faster cell on the way.
+    /// every new or faster cell on the way. Bypasses per-Stage time barriers
+    /// while seeding so explicit user-provided routes are never blocked.
     pub fn seed(&mut self, inputs: Vec<GamePad>) -> Result<usize> {
-        self.play_from(0, inputs, false)
+        self.play_seed_unbounded(inputs)
     }
 
     /// Plays `inputs` from cell `src` as [`Search::seed`] plays them once it
@@ -446,6 +476,7 @@ impl Search {
             pending: Vec<GamePad>,
             frames: u32,
             zone: u32,
+            entry_frames: u32,
             entered: bool,
         }
 
@@ -465,6 +496,7 @@ impl Search {
             pending: Vec::new(),
             frames: 0,
             zone: start_zone,
+            entry_frames: 0,
             entered: false,
         }];
 
@@ -479,6 +511,7 @@ impl Search {
             let mut cur_parent = top.parent_node;
             let mut cur_frames = top.frames;
             let mut cur_zone = top.zone;
+            let mut cur_entry_frames = top.entry_frames;
             let mut cur_entered = top.entered;
             let mut cur_pending = top.pending.clone();
             if need_restore && let Some(ref sv) = top.save {
@@ -493,10 +526,17 @@ impl Search {
                 cur_pending.push(pad);
                 let st = read_state(&self.workers[0].game, cur_frames, self.tree.objects);
                 let z = zone(&st);
-                cur_entered |= z != cur_zone;
-                cur_zone = z;
+                if z != cur_zone {
+                    cur_entered = true;
+                    cur_entry_frames = cur_frames;
+                    cur_zone = z;
+                }
                 let key = self.tree.key(&st);
-                if self.archive.wanted(&key, cur_frames) && self.archive.admits(&st) {
+                let group = self.tree.group(&st);
+                if self.archive.wanted(&key, cur_frames)
+                    && self.archive.admits(&st)
+                    && self.archive.admits_time(group, cur_frames, cur_entry_frames)
+                {
                     let parent_replay = self.archive.nodes[cur_parent].replay;
                     let save = (parent_replay + cur_pending.len() as u32 > self.cfg.replay_max)
                         .then(|| self.archive.pack(&self.workers[0].game.save_state(), z));
@@ -505,7 +545,7 @@ impl Search {
                         key,
                         t: cur_pending.len().saturating_sub(1),
                         save,
-                        group: self.tree.group(&st),
+                        group,
                         busy: self.tree.busy(&st),
                         zone: z,
                         entered: cur_entered,
@@ -534,6 +574,7 @@ impl Search {
                     pending: cur_pending,
                     frames: cur_frames,
                     zone: cur_zone,
+                    entry_frames: cur_entry_frames,
                     entered: cur_entered,
                 });
             }
@@ -568,7 +609,7 @@ impl Search {
         if self.cfg.speed.prop > 0.0 {
             self.archive.keep_kids();
         }
-        let n = self.play_from(0, inputs, false)?;
+        let n = self.play_seed_unbounded(inputs)?;
         self.archive.log.clear();
         self.archive.track = true;
         if let Some(w) = self.cfg.speed.corridor {
@@ -625,7 +666,7 @@ impl Search {
             // downstream child grafts and zone-entry suffix cascades!
             self.archive.log.clear();
             self.archive.track = true;
-            let n = self.play_from(0, inputs, false)?;
+            let n = self.play_seed_unbounded(inputs)?;
             let improved = self.archive.replaced.saturating_sub(rep_before);
             // Also scan pre-loaded cells in case our tree ALREADY beat any
             // zone-entry arrival of the target .m64.
@@ -642,7 +683,7 @@ impl Search {
                 self.archive.cells.len()
             );
         } else {
-            let n = self.play_from(0, inputs, false)?;
+            let n = self.play_seed_unbounded(inputs)?;
             self.archive.log.clear();
             self.archive.track = true;
             println!("  loaded {n} Atlas buckets");
@@ -744,6 +785,7 @@ impl Search {
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
         let mut cam = start_st.cam_yaw;
+        let mut entry_frames = self.archive.entry_frames(node);
         let mut inputs = Vec::with_capacity(wait + suffix.len());
         let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
         let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0);
@@ -794,10 +836,18 @@ impl Search {
                     }
                 }
             }
-            entered |= z != prev;
-            prev = z;
+            if z != prev {
+                entered = true;
+                entry_frames = frames;
+                prev = z;
+            }
             let key = self.tree.key(&st);
-            if self.archive.wanted(&key, frames) && admitted && seen.insert(key.clone()) {
+            let group = self.tree.group(&st);
+            if self.archive.wanted(&key, frames)
+                && admitted
+                && self.archive.admits_time(group, frames, entry_frames)
+                && seen.insert(key.clone())
+            {
                 replay += (t + 1 - chained) as u32;
                 chained = t + 1;
                 let save = (replay > self.cfg.replay_max).then(|| self.archive.pack(&game.save_state(), z));
@@ -805,7 +855,7 @@ impl Search {
                     replay = 0;
                 }
                 let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                found.push(Found { key, t, save, group: self.tree.group(&st), busy: self.tree.busy(&st), zone: z, entered, pos });
+                found.push(Found { key, t, save, group, busy: self.tree.busy(&st), zone: z, entered, pos });
                 entered = false;
             }
         }

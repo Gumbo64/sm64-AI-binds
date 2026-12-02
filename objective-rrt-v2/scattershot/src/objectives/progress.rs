@@ -241,6 +241,14 @@ pub struct Stage {
     /// Optional explicit frontier stage progression bonus for this Stage.
     #[serde(default)]
     pub stage_bonus: Option<i32>,
+    /// Optional cumulative Frame-0 time barrier for this Stage (states with
+    /// `frames > max_frames` are pruned/not merged during search).
+    #[serde(default)]
+    pub max_frames: Option<u32>,
+    /// Optional per-zone duration barrier for this Stage (states with
+    /// `frames - entry_frames > max_zone_frames` are pruned/not merged during search).
+    #[serde(default)]
+    pub max_zone_frames: Option<u32>,
 }
 
 fn pack_pos_y(p: [f32; 3], xz_log2: u32, y_log2: u32) -> i32 {
@@ -321,6 +329,14 @@ impl Objective for Stage {
 
     fn stage_bonus(&self, st: &St) -> Option<i32> {
         self.inside(st).then_some(self.stage_bonus).flatten()
+    }
+
+    fn stage_max_frames(&self) -> Option<u32> {
+        self.max_frames
+    }
+
+    fn stage_max_zone_frames(&self) -> Option<u32> {
+        self.max_zone_frames
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
@@ -474,5 +490,57 @@ mod tests {
         assert_eq!(tree.route_share(&b1), Some(0.25));
         assert_eq!(tree.group_stage_bonus(b1_g), Some(14));
         assert_eq!(tree.stage_bonus(&b1), Some(14));
+        // Stages without time barriers default to None.
+        assert_eq!(tree.group_max_frames(0), None);
+        assert_eq!(tree.group_max_zone_frames(0), None);
+        assert_eq!(tree.group_max_frames(b1_g), None);
+        assert_eq!(tree.group_max_zone_frames(b1_g), None);
+        assert_eq!(tree.stage_max_frames(&b1), None);
+        assert_eq!(tree.stage_max_zone_frames(&b1), None);
+    }
+
+    #[test]
+    fn stage_time_barriers_opt_in() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "Stage", "name": "Unbounded", "params": { "level": 16, "area": 1, "grid_log2": 8 } },
+                { "kind": "Stage", "name": "Capped", "params": { "level": 9, "area": 1, "grid_log2": 8, "max_frames": 2400, "max_zone_frames": 900 } },
+                { "kind": "Stage", "name": "ZoneOnly", "params": { "level": 22, "area": 1, "grid_log2": 8, "max_zone_frames": 600 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+
+        let s_unb = st([0.0, 0.0, 0.0], 0.0, 16, 1, 0);
+        let g_unb = tree.group(&s_unb) as usize;
+        assert_eq!(tree.group_max_frames(g_unb), None);
+        assert_eq!(tree.group_max_zone_frames(g_unb), None);
+        assert_eq!(tree.stage_max_frames(&s_unb), None);
+        assert_eq!(tree.stage_max_zone_frames(&s_unb), None);
+        assert_eq!(tree.insts[g_unb].obj.stage_max_frames(), None);
+        assert_eq!(tree.insts[g_unb].obj.stage_max_zone_frames(), None);
+
+        let s_cap = st([0.0, 0.0, 0.0], 0.0, 9, 1, 0);
+        let g_cap = tree.group(&s_cap) as usize;
+        assert_eq!(tree.group_max_frames(g_cap), Some(2400));
+        assert_eq!(tree.group_max_zone_frames(g_cap), Some(900));
+        assert_eq!(tree.stage_max_frames(&s_cap), Some(2400));
+        assert_eq!(tree.stage_max_zone_frames(&s_cap), Some(900));
+        assert_eq!(tree.insts[g_cap].obj.stage_max_frames(), Some(2400));
+        assert_eq!(tree.insts[g_cap].obj.stage_max_zone_frames(), Some(900));
+
+        let s_zone = st([0.0, 0.0, 0.0], 0.0, 22, 1, 0);
+        let g_zone = tree.group(&s_zone) as usize;
+        assert_eq!(tree.group_max_frames(g_zone), None);
+        assert_eq!(tree.group_max_zone_frames(g_zone), Some(600));
+        assert_eq!(tree.stage_max_frames(&s_zone), None);
+        assert_eq!(tree.stage_max_zone_frames(&s_zone), Some(600));
+
+        // Root / out-of-range group returns None.
+        assert_eq!(tree.group_max_frames(0), None);
+        assert_eq!(tree.group_max_zone_frames(0), None);
+        assert_eq!(tree.group_max_frames(999), None);
+        assert_eq!(tree.group_max_zone_frames(999), None);
     }
 }

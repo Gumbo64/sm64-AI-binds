@@ -90,6 +90,7 @@ pub enum Policy {
     HyperWalk,
     HyperLaunch,
     SafeLand,
+    AirKick,
 }
 
 /// The policies before extra.rs: all the mover offers without
@@ -101,7 +102,7 @@ pub fn offered() -> usize {
     if super::extra::extra_on() { POLICIES.len() } else { BASE_POLICIES }
 }
 
-pub const POLICIES: [Policy; 54] = [
+pub const POLICIES: [Policy; 55] = [
     Policy::Classify,
     Policy::Run,
     Policy::UphillKick,
@@ -156,6 +157,7 @@ pub const POLICIES: [Policy; 54] = [
     Policy::HyperWalk,
     Policy::HyperLaunch,
     Policy::SafeLand,
+    Policy::AirKick,
 ];
 
 impl Policy {
@@ -215,6 +217,7 @@ impl Policy {
             Policy::HyperWalk => "hyper-walk",
             Policy::HyperLaunch => "hyper-launch",
             Policy::SafeLand => "safe-land",
+            Policy::AirKick => "air-kick",
         }
     }
 }
@@ -521,6 +524,7 @@ impl Policy {
             Policy::HyperWalk => E::HyperWalk,
             Policy::HyperLaunch => E::HyperLaunch,
             Policy::SafeLand => E::SafeLand,
+            Policy::AirKick => E::AirKick,
             _ => return None,
         })
     }
@@ -597,8 +601,8 @@ pub fn mode_plausible(p: Policy, st: &St, target: [f32; 3], arrival: Arrival) ->
 pub fn mode_policy_pad(p: usize, st: &St, target: [f32; 3], arrival: Arrival, button: u16, frame: usize) -> Option<GamePad> {
     let pol = *POLICIES.get(p)?;
     // WALL_KICK_AIR never reaches the ground mode (modes.rs `kick`, which
-    // holds A): the chain's own rule has to come first there.
-    if pol == Policy::WallChain {
+    // holds A): the chain / air-kick rules have to come first there.
+    if matches!(pol, Policy::WallChain | Policy::AirKick) {
         return if st.action == 0x0300_0886 { policy_pad(p, st, target, arrival, button, frame) } else { None };
     }
     match pol.mode()? {

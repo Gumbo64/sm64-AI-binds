@@ -92,6 +92,7 @@ pub enum Extra {
     HyperWalk,
     HyperLaunch,
     SafeLand,
+    AirKick,
 }
 
 /// `OBRRT_MOVES_EXTRA=1`: the policies are offered (`legs` sets it unless
@@ -392,6 +393,23 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             }
             _ => None,
         },
+        Extra::AirKick => match a {
+            // Hold A while rising for full jump height, then press B once near
+            // apex/descent (fv <= 28 so it kicks for +20 vy instead of diving).
+            ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_SIDE_FLIP | ACT_BACKFLIP | ACT_WALL_KICK_AIR => {
+                if st.vel[1] > 4.0 {
+                    Some(at(st, target, A_BUTTON))
+                } else if fv <= 28.0 {
+                    Some(at(st, target, B_BUTTON))
+                } else {
+                    Some(at(st, target, 0))
+                }
+            }
+            ACT_JUMP_KICK => Some(at(st, target, 0)),
+            _ if is_land(a) || land_stop(a) => Some(at(st, target, A_BUTTON)),
+            _ if walks(a) || stationary(a) => Some(at(st, target, if even { A_BUTTON } else { 0 })),
+            _ => None,
+        },
     }
 }
 
@@ -436,5 +454,9 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
         Extra::HyperWalk => ctx.fv <= -50.0 && !is_sliding(a),
         Extra::HyperLaunch => ctx.fv >= 100.0 && ctx.dy > 100.0,
         Extra::SafeLand => (ctx.air && st.vel[1] <= -28.0) || ctx.dy < -300.0 || dive_slides(a),
+        Extra::AirKick => {
+            matches!(a, ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_SIDE_FLIP | ACT_BACKFLIP | ACT_WALL_KICK_AIR | ACT_JUMP_KICK)
+                || (ground && !is_sliding(a) && st.ceil_y - st.pos[1] > 180.0 && (pass || ctx.dy > 40.0 || ctx.hd > 120.0))
+        }
     }
 }

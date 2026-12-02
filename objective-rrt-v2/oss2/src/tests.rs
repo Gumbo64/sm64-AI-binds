@@ -728,3 +728,214 @@ fn kind_rate_is_a_posterior_mean() {
     assert!((k.rate() - 0.3).abs() < 1e-12);
     assert_eq!(crate::ga::KindStats::default().rate(), 0.5);
 }
+
+#[test]
+fn stage_max_frames_prunes_over_budget_states() {
+    let schema = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            { "kind": "Stage", "name": "Capped", "params": { "level": 6, "area": 1, "max_frames": 10 } },
+            { "kind": "Stage", "name": "Unbounded", "params": { "level": 17, "area": 1 } }
+        ]
+    }"#;
+    let t = Tree::load(schema).unwrap();
+    assert_eq!(t.group_max_frames(0), None);
+    assert_eq!(t.group_max_frames(1), Some(10));
+    assert_eq!(t.group_max_frames(2), None);
+    assert_eq!(t.group_max_zone_frames(1), None);
+    assert_eq!(t.group_max_zone_frames(2), None);
+
+    let max_f: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_frames(i)).collect();
+    let max_zf: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_zone_frames(i)).collect();
+    let mut a = archive().with_groups(t.rank(), true).with_stage_barriers(max_f, max_zf);
+
+    let mk = |k: i32, t: usize, group: u16, zone: u32, entered: bool| Found {
+        key: vec![(0, 0, k)],
+        t,
+        save: None,
+        group,
+        busy: false,
+        zone,
+        entered,
+        pos: [0; 3],
+    };
+    let r = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 25],
+        found: vec![
+            mk(1, 4, 1, 1, true),   // frames = 5 <= 10 (admitted)
+            mk(2, 9, 1, 1, false),  // frames = 10 <= 10 (admitted)
+            mk(3, 10, 1, 1, false), // frames = 11 > 10 (pruned)
+            mk(4, 19, 1, 1, false), // frames = 20 > 10 (pruned)
+            mk(5, 24, 2, 2, true),  // frames = 25 in unbounded Stage 2 (admitted)
+        ],
+    };
+    let m = a.merge(r);
+    assert_eq!(m.added, 3);
+    assert!(a.find(&[(0, 0, 1)]).is_some());
+    assert!(a.find(&[(0, 0, 2)]).is_some());
+    assert!(a.find(&[(0, 0, 3)]).is_none());
+    assert!(a.find(&[(0, 0, 4)]).is_none());
+    assert!(a.find(&[(0, 0, 5)]).is_some());
+
+    // Disabling enforcement (as explicit --seed / --load-m64 / --pipe does) admits over-budget states.
+    a.enforce_stage_barriers = false;
+    let r_seed = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 12],
+        found: vec![mk(3, 10, 1, 1, true)], // frames = 11 > 10, admitted while disabled
+    };
+    assert_eq!(a.merge(r_seed).added, 1);
+    assert!(a.find(&[(0, 0, 3)]).is_some());
+
+    // Re-enabling enforcement resumes pruning.
+    a.enforce_stage_barriers = true;
+    let r_after = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 13],
+        found: vec![mk(6, 11, 1, 1, true)], // frames = 12 > 10, pruned
+    };
+    assert_eq!(a.merge(r_after).added, 0);
+    assert!(a.find(&[(0, 0, 6)]).is_none());
+}
+
+#[test]
+fn stage_max_zone_frames_prunes_per_zone_duration() {
+    let schema = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            { "kind": "Stage", "name": "ZoneA", "params": { "level": 6, "area": 1, "max_zone_frames": 5 } },
+            { "kind": "Stage", "name": "ZoneB", "params": { "level": 9, "area": 1, "max_zone_frames": 3 } }
+        ]
+    }"#;
+    let t = Tree::load(schema).unwrap();
+    assert_eq!(t.group_max_zone_frames(1), Some(5));
+    assert_eq!(t.group_max_zone_frames(2), Some(3));
+
+    let max_f: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_frames(i)).collect();
+    let max_zf: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_zone_frames(i)).collect();
+    let mut a = archive().with_groups(t.rank(), true).with_stage_barriers(max_f, max_zf);
+
+    let mk = |k: i32, t: usize, group: u16, zone: u32, entered: bool| Found {
+        key: vec![(0, 0, k)],
+        t,
+        save: None,
+        group,
+        busy: false,
+        zone,
+        entered,
+        pos: [0; 3],
+    };
+
+    // Enter zone 1 at frame 10; frame 15 (zone_frames = 5) is admitted, frame 16 (zone_frames = 6) is pruned.
+    let r1 = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 16],
+        found: vec![
+            mk(10, 9, 1, 1, true),   // frames = 10, entry = 10, zone_frames = 0 <= 5
+            mk(15, 14, 1, 1, false), // frames = 15, entry = 10, zone_frames = 5 <= 5
+            mk(16, 15, 1, 1, false), // frames = 16, entry = 10, zone_frames = 6 > 5 (pruned)
+        ],
+    };
+    assert_eq!(a.merge(r1).added, 2);
+    let c15 = a.find(&[(0, 0, 15)]).expect("frame 15 admitted");
+    assert!(a.find(&[(0, 0, 16)]).is_none());
+    assert_eq!(a.entry_frames(a.cells[c15].node as usize), 10);
+
+    // Rollout from frame-15 cell: staying in zone 1 at frame 16 is pruned, while
+    // entering zone 2 at frame 17 resets entry_frames to 17 (zone 2 cap = 3).
+    let r2 = Rollout {
+        src: c15,
+        node: a.cells[c15].node as usize,
+        frames: a.cells[c15].frames,
+        p: a.cells[c15].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 6],
+        found: vec![
+            mk(16, 0, 1, 1, false), // frames = 16, entry = 10, zone_frames = 6 > 5 (pruned)
+            mk(17, 1, 2, 2, true),  // frames = 17, entry = 17, zone_frames = 0 <= 3 (admitted)
+            mk(20, 4, 2, 2, false), // frames = 20, entry = 17, zone_frames = 3 <= 3 (admitted)
+            mk(21, 5, 2, 2, false), // frames = 21, entry = 17, zone_frames = 4 > 3 (pruned)
+        ],
+    };
+    assert_eq!(a.merge(r2).added, 2);
+    assert!(a.find(&[(0, 0, 16)]).is_none());
+    assert!(a.find(&[(0, 0, 17)]).is_some());
+    assert!(a.find(&[(0, 0, 20)]).is_some());
+    assert!(a.find(&[(0, 0, 21)]).is_none());
+
+    // Even when the zone-entry Found state itself is skipped (already in archive faster),
+    // merge_part still tracks entry_frames from it and prunes over-budget follow-ups.
+    let r3 = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 18],
+        found: vec![
+            mk(10, 11, 1, 1, true),  // frames = 12 (slower than existing frame 10 -> skipped!)
+            mk(170, 16, 1, 1, false), // frames = 17, entry = 12, zone_frames = 5 <= 5 (admitted)
+            mk(180, 17, 1, 1, false), // frames = 18, entry = 12, zone_frames = 6 > 5 (pruned)
+        ],
+    };
+    assert_eq!(a.merge(r3).added, 1);
+    assert!(a.find(&[(0, 0, 170)]).is_some());
+    assert!(a.find(&[(0, 0, 180)]).is_none());
+}
+
+#[test]
+fn fresh_like_preserves_stage_barriers() {
+    let mut b = b"SM64SAVE".to_vec();
+    b.extend(1u32.to_le_bytes());
+    b.extend([0u8; 20]);
+    b.extend(0u32.to_le_bytes());
+    b.extend(16u64.to_le_bytes());
+    b.extend([5u8; 16]);
+    let s = SaveState::from_bytes(b).unwrap();
+
+    let a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+        .with_groups(vec![0, 1], true)
+        .with_stage_barriers(vec![None, Some(500)], vec![None, Some(120)]);
+    let a2 = a.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+    assert_eq!(a2.stage_max_frames(1), Some(500));
+    assert_eq!(a2.stage_max_zone_frames(1), Some(120));
+    assert!(a2.enforce_stage_barriers);
+    assert!(a2.admits_time(1, 500, 380));
+    assert!(!a2.admits_time(1, 501, 380));
+    assert!(!a2.admits_time(1, 500, 379));
+}
+
+#[test]
+fn star16_crackhex_atlas_loads_barriers_and_tech_specs() {
+    let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star16_crackhex.json")).unwrap();
+    let t = Tree::load(&raw).unwrap();
+    for speedup in [false, true] {
+        let spec = t.tech_spec(speedup).expect("tech spec present");
+        let parsed = obrrt_objectives::extra::tech::parse(spec).unwrap();
+        assert!(parsed.contains("moatwarp"), "speedup={speedup} spec={spec}");
+        assert!(spec.split(',').map(str::trim).any(|w| w == "moatwarp"));
+        assert!(!spec.split(',').map(str::trim).any(|w| w == "-moatwarp"));
+    }
+    let stages: Vec<_> = t.insts.iter().enumerate().filter(|(_, inst)| inst.kind == "Stage").collect();
+    assert_eq!(stages.len(), 26);
+    for (idx, inst) in stages {
+        let name = inst.name.as_deref().unwrap_or("<unnamed>");
+        assert!(t.group_max_frames(idx).is_some(), "Stage {name} missing max_frames");
+        if name != "EndingCredits" {
+            assert!(t.group_max_zone_frames(idx).is_some(), "Stage {name} missing max_zone_frames");
+        }
+    }
+}

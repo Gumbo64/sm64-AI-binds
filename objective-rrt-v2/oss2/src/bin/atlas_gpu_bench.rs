@@ -831,6 +831,7 @@ fn play_and_record(
     let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let start_lives = start_st.lives;
 
+    let mut entry_frames = archive.entry_frames(node);
     let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
     let (mut replay, mut chained) = (archive.nodes[node].replay, 0);
     let n = inputs.len();
@@ -848,11 +849,21 @@ fn play_and_record(
             inputs.truncate(t);
             break;
         }
-        entered |= z != prev;
-        prev = z;
+        if z != prev {
+            entered = true;
+            entry_frames = next_frames;
+            prev = z;
+        }
         let key = tree.key(&st);
         let st_busy = tree.busy(&st);
-        if archive.wanted(&key, next_frames) && archive.admits(&st) && seen.insert(key.clone()) {
+        let group = tree.group(&st);
+        let time_ok = archive.admits_time(group, next_frames, entry_frames);
+        if !time_ok {
+            if !st_busy && st.controllable() {
+                inputs.truncate(t);
+                break;
+            }
+        } else if archive.wanted(&key, next_frames) && archive.admits(&st) && seen.insert(key.clone()) {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
             let save = (replay > cfg.replay_max).then(|| archive.pack(&game.save_state(), z));
@@ -860,7 +871,7 @@ fn play_and_record(
                 replay = 0;
             }
             let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-            found.push(Found { key, t, save, group: tree.group(&st), busy: st_busy, zone: z, entered, pos });
+            found.push(Found { key, t, save, group, busy: st_busy, zone: z, entered, pos });
             entered = false;
         }
         if cell_busy && !st_busy {

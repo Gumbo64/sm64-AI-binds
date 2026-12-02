@@ -200,10 +200,16 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         // Apply declarative Atlas defaults (`Root.tech`, `Root.tech_explore`,
         // `Root.exclude_directives`) before initializing objectives, unless
         // explicitly overridden via environment variables.
-        if std::env::var_os("OBRRT_TECH").is_none()
-            && let Some(spec) = tree.tech_spec(args.mode == "speedup")
-        {
-            unsafe { std::env::set_var("OBRRT_TECH", spec) };
+        if let Some(spec) = tree.tech_spec(args.mode == "speedup") {
+            if std::env::var_os("OBRRT_TECH").is_none() {
+                unsafe { std::env::set_var("OBRRT_TECH", spec) };
+            }
+            if std::env::var_os("OBRRT_MOATWARP").is_none()
+                && spec.split(',').map(str::trim).any(|t| t == "moatwarp")
+                && !spec.split(',').map(str::trim).any(|t| t == "-moatwarp")
+            {
+                unsafe { std::env::set_var("OBRRT_MOATWARP", "1") };
+            }
         }
         if std::env::var_os("OBRRT_EXCLUDE_KINDS").is_none() && !tree.exclude_directives().is_empty() {
             unsafe { std::env::set_var("OBRRT_EXCLUDE_KINDS", tree.exclude_directives().join(",")) };
