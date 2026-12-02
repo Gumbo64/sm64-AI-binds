@@ -19,7 +19,24 @@ use rand::Rng;
 use rand_distr::{Beta, Distribution};
 use sm64_binds::{GamePad, SM64Game, SaveState};
 
+use crate::objectives::progress::StageProgress;
 use crate::store::Packer;
+
+fn resolve_stage_spline(name: &str, pos: [f32; 3]) -> Option<(f32, f32)> {
+    let sp = match name {
+        "bitdw" => obrrt_objectives::extra::slides::bowser_path(17)?,
+        "bitfs" => obrrt_objectives::extra::slides::bowser_path(19)?,
+        "bits" => obrrt_objectives::extra::slides::bits(),
+        "pss" => obrrt_objectives::extra::slides::pss(),
+        "ccm" => obrrt_objectives::extra::slides::ccm(),
+        "mips_north" => obrrt_objectives::extra::slides::mips_north(),
+        "mips_clip" => obrrt_objectives::extra::slides::mips_clip(),
+        "ddd_sub" => obrrt_objectives::extra::slides::ddd_sub(),
+        _ => return None,
+    };
+    let pr = sp.progress(pos);
+    Some((pr.off, (sp.total() - pr.remaining).max(0.0)))
+}
 
 /// When a cell's best is replaced by a faster path, its evidence is scaled by
 /// this and its prior re-derived from the new source: the posterior widens
@@ -262,6 +279,8 @@ pub struct Archive {
     held_fields: Vec<Option<u8>>,
     /// Per-Stage optional explicit frontier progression bonus from the Atlas.
     stage_bonuses: Vec<Option<i32>>,
+    /// Per-Stage optional declarative intra-stage progress & Milestone Lane partitioning.
+    stage_progresses: Vec<Option<StageProgress>>,
     /// Per-Stage optional cumulative Frame-0 time barrier (`frames > max_frames` pruned).
     stage_max_frames: Vec<Option<u32>>,
     /// Per-Stage optional per-zone duration barrier (`frames - entry_frames > max_zone_frames` pruned).
@@ -320,6 +339,7 @@ impl Archive {
             lens_ids: Vec::new(),
             held_fields: Vec::new(),
             stage_bonuses: Vec::new(),
+            stage_progresses: Vec::new(),
             stage_max_frames: Vec::new(),
             stage_max_zone_frames: Vec::new(),
             enforce_stage_barriers: true,
@@ -398,6 +418,13 @@ impl Archive {
         self
     }
 
+    /// Sets declarative per-Stage intra-stage progress & lane partitioning configs
+    /// indexed by objective id (`Tree::stage_progresses`).
+    pub fn with_stage_progresses(mut self, progresses: Vec<Option<StageProgress>>) -> Archive {
+        self.stage_progresses = progresses;
+        self
+    }
+
     /// Creates a brand-new empty `Archive` inheriting this archive's exact
     /// Atlas metadata (groups, rank, milestone masks, stage barriers, trial config) —
     /// used by Full-Auto Speedup to refresh cleanly onto a newly improved route between
@@ -415,7 +442,8 @@ impl Archive {
                 self.held_fields.clone(),
                 self.stage_bonuses.clone(),
             )
-            .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone());
+            .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone())
+            .with_stage_progresses(self.stage_progresses.clone());
         a.enforce_stage_barriers = self.enforce_stage_barriers;
         a.trial_from = self.trial_from;
         a.trial_goal = self.trial_goal;
@@ -713,48 +741,17 @@ impl Archive {
         let i = self.cells.len();
         let h = key_hash(&key);
         let damaged = is_damaged_tier(busy, wedges, lava_boost);
+        let group = group.min(self.groups.len() as u16 - 1);
+        let pos_f = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
+        let keys_u8 = key.iter().find(|e| e.0 == 0 && e.1 == 1).map_or(0, |e| e.2.clamp(0, 255) as u8);
+        let (alt_bonus, progress_lane_bin) = self
+            .stage_progresses
+            .get(group as usize)
+            .and_then(|p| p.as_ref())
+            .map_or((0, None), |p| p.eval_with_spline(pos_f, keys_u8, lava_boost, resolve_stage_spline));
         let mut sig = self.lane_sig(&key);
-        let lv0 = key.iter().find(|e| e.0 == 0 && e.1 == 0).map_or(0, |e| e.2 >> 8);
-        if lv0 == 17 {
-            // Partition BitDW by on-path progress along `BITDW_PATH`.
-            if let Some(sp) = obrrt_objectives::extra::slides::bowser_path(17) {
-                let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
-                let band = if pr.off <= 1800.0 {
-                    ((sp.total() - pr.remaining).max(0.0) / 1200.0) as u64 + 1
-                } else {
-                    0
-                };
-                sig ^= band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-            }
-        } else if lv0 == 19 && !lava_boost {
-            // Partition BitFS into 512u altitude Milestone Lanes (never for mid-lava-boost apexes).
-            let alt_band = ((pos[1] as i32 + 5000) / 512).max(0) as u64;
-            sig ^= alt_band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        } else if lv0 == 21 {
-            // Partition BitS by on-path progress along `BITS_PATH` (ignoring off-path
-            // side towers like the east flamethrower tower at x=7680, y=4864!).
-            let sp = obrrt_objectives::extra::slides::bits();
-            let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
-            let band = if pr.off <= 1800.0 {
-                ((sp.total() - pr.remaining).max(0.0) / 1200.0) as u64 + 1
-            } else {
-                0
-            };
-            sig ^= band.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        } else if lv0 == 6 && key.iter().any(|e| e.0 == 0 && e.1 == 0 && (e.2 & 0xFF) == 2) {
-            // Partition Upstairs_Key2 into distinct progression bands (2F / 3F / 70* / Endless / BitS top).
-            let band: u64 = if pos[1] >= 4600 && pos[2] < -2200 {
-                4
-            } else if pos[1] >= 3050 && pos[2] < 3650 {
-                3
-            } else if pos[1] >= 3050 {
-                2
-            } else if pos[1] >= 2150 && pos[2] > 4950 {
-                1
-            } else {
-                0
-            };
-            sig ^= band.wrapping_mul(0x517c_c1b7_2722_0a95);
+        if let Some(bin) = progress_lane_bin {
+            sig ^= (bin as u64).wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
         }
         self.index
             .entry(h)
@@ -763,7 +760,6 @@ impl Archive {
                 Slot::Many(v) => v.push(i as u32),
             })
             .or_insert(Slot::One(i as u32));
-        let group = group.min(self.groups.len() as u16 - 1);
         self.cells.push(Cell {
             key,
             node,
@@ -908,52 +904,6 @@ impl Archive {
         };
         let bowser_course = matches!(lv, 17 | 19 | 21);
         let rc_bonus = if bowser_course { 0 } else { rc.clamp(0, 8) * 5 };
-        let alt_bonus = if lava_boost {
-            // Transient mid-air ACT_LAVA_BOOST apexes must never claim altitude Milestone Lanes.
-            0
-        } else if lv == 17 {
-            if let Some(sp) = obrrt_objectives::extra::slides::bowser_path(17) {
-                let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
-                if pr.off <= 1800.0 {
-                    (((sp.total() - pr.remaining).max(0.0) / 1200.0) as i32 + 1) * 4
-                } else {
-                    0
-                }
-            } else {
-                0
-            }
-        } else if lv == 19 {
-            ((pos[1] as i32 + 5000) / 512).max(0) * 3
-        } else if lv == 21 {
-            let sp = obrrt_objectives::extra::slides::bits();
-            let pr = sp.progress([pos[0] as f32, pos[1] as f32, pos[2] as f32]);
-            if pr.off <= 1800.0 {
-                (((sp.total() - pr.remaining).max(0.0) / 1200.0) as i32 + 1) * 4
-            } else {
-                0
-            }
-        } else if lv == 23 && area == 1 {
-            // DDD Area 1: swim east (+x) through the underwater tunnel into DDD Sub (Area 2)!
-            ((pos[0] as i32 + 3000) / 500).max(0) * 3
-        } else if (lv == 22 || lv == 8) && area == 2 {
-            // LLL Volcano / SSL Inside Pyramid: climb steadily upward toward the star!
-            (pos[1] as i32 / 400).max(0) * 3
-        } else if lv == 6 && area == 2 && keys_i >= 2 {
-            // Upstairs_Key2 progression ladder: 2F -> 3F room -> 70* door -> Endless Stairs -> BitS warp!
-            if pos[1] >= 4600 && pos[2] < -2200 {
-                60
-            } else if pos[1] >= 3050 && pos[2] < 3650 {
-                45
-            } else if pos[1] >= 3050 {
-                35
-            } else if pos[1] >= 2150 && pos[2] > 4950 {
-                20
-            } else {
-                0
-            }
-        } else {
-            0
-        };
         let eff_stars = if keys_i == 1 && ddd == 0 { stars_i.min(15) } else { stars_i };
         let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
         let sub_prog = rc_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + alt_bonus;
@@ -1816,8 +1766,16 @@ mod tests {
 
     #[test]
     fn mid_lava_boost_does_not_get_altitude_lane_promotion() {
-        // BitFS (level 19, area 1)
-        let mut a_bitfs = mk_archive();
+        // BitFS configured declaratively via StageProgress::Axis with lane_bin = true.
+        let bitfs_prog = StageProgress::Axis {
+            axis: 'y',
+            offset: 5000.0,
+            step: 512.0,
+            weight: 3,
+            no_lava: true,
+            lane_bin: true,
+        };
+        let mut a_bitfs = mk_archive().with_stage_progresses(vec![None, Some(bitfs_prog)]);
         let bitfs_lv_ar = (19 << 8) | 1;
         let k_bitfs = vec![(0, 0, bitfs_lv_ar)];
         merge_one(&mut a_bitfs, mk_found(k_bitfs.clone(), 19, 1, [0, 2000, 0], 5, true));
@@ -1835,8 +1793,16 @@ mod tests {
         assert_ne!(h_lane, d_lane, "BitFS grounded altitude lane should be separate from mid-lava-boost");
         assert_eq!(a_bitfs.groups[1].lanes[h_lane].sub_prog, ((2000 + 5000) / 512) * 3);
 
-        // LLL Volcano (level 22, area 2)
-        let mut a_volc = mk_archive();
+        // LLL Volcano configured declaratively via StageProgress::Axis with lane_bin = false.
+        let volc_prog = StageProgress::Axis {
+            axis: 'y',
+            offset: 0.0,
+            step: 400.0,
+            weight: 3,
+            no_lava: true,
+            lane_bin: false,
+        };
+        let mut a_volc = mk_archive().with_stage_progresses(vec![None, Some(volc_prog)]);
         let volc_lv_ar = (22 << 8) | 2;
         let k_volc = vec![(0, 0, volc_lv_ar)];
         merge_one(&mut a_volc, mk_found(k_volc.clone(), 19, 1, [0, 2400, 0], 5, true));
@@ -1852,5 +1818,58 @@ mod tests {
         let h_volc = a_volc.find_tier(&k_volc, false).unwrap();
         let h_vlane = a_volc.cells[h_volc].lane as usize;
         assert_eq!(a_volc.groups[1].lanes[h_vlane].sub_prog, (2400 / 400) * 3);
+    }
+
+    #[test]
+    fn declarative_stage_progress_spline_thresholds_and_fresh_like() {
+        use crate::objectives::progress::ProgressThreshold;
+
+        // 1. Spline progress ("bits"): on-path advances bonus + lane; off-path gets 0 bonus.
+        let bits_prog = StageProgress::Spline {
+            name: "bits".to_string(),
+            max_off: 1800.0,
+            step: 1200.0,
+            weight: 4,
+            no_lava: true,
+            lane_bin: true,
+        };
+        let mut a_bits = mk_archive().with_stage_progresses(vec![None, Some(bits_prog)]);
+        let bits_key_a = vec![(0, 0, (21 << 8) | 1), (0, 3, 1)];
+        let bits_key_b = vec![(0, 0, (21 << 8) | 1), (0, 3, 2)];
+        // Near the end of BITS_PATH: [351, 6652, -6030].
+        merge_one(&mut a_bits, mk_found(bits_key_a.clone(), 10, 1, [351, 6652, -6030], 8, false));
+        // Far off-path east tower: [7680, 4864, 0].
+        merge_one(&mut a_bits, mk_found(bits_key_b.clone(), 11, 1, [7680, 4864, 0], 8, false));
+        let ca = a_bits.find(&bits_key_a).unwrap();
+        let cb = a_bits.find(&bits_key_b).unwrap();
+        let la = a_bits.cells[ca].lane as usize;
+        let lb = a_bits.cells[cb].lane as usize;
+        assert_ne!(la, lb, "on-path and off-path BitS cells must occupy separate Milestone Lanes");
+        assert!(a_bits.groups[1].lanes[la].sub_prog >= 40, "near-pipe BitS cell should earn high spline bonus");
+        assert_eq!(a_bits.groups[1].lanes[lb].sub_prog, 0, "off-path BitS tower must earn 0 spline bonus");
+
+        // 2. Thresholds progress (Upstairs_Key2) + fresh_like preservation.
+        let up_prog = StageProgress::Thresholds {
+            steps: vec![
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(4600.0), max_y: None, min_z: None, max_z: Some(-2200.0), min_keys: Some(2), bonus: 60 },
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(3050.0), max_y: None, min_z: None, max_z: Some(3650.0), min_keys: Some(2), bonus: 45 },
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(3050.0), max_y: None, min_z: None, max_z: None, min_keys: Some(2), bonus: 35 },
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(2150.0), max_y: None, min_z: Some(4950.0), max_z: None, min_keys: Some(2), bonus: 20 },
+            ],
+            no_lava: true,
+            lane_bin: true,
+        };
+        let s = dummy_save();
+        let a_up = mk_archive().with_stage_progresses(vec![None, Some(up_prog)]);
+        let mut a_fresh = a_up.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+        let k_top = vec![(0, 0, (6 << 8) | 2), (0, 1, 2), (0, 3, 1)];
+        let k_low = vec![(0, 0, (6 << 8) | 2), (0, 1, 2), (0, 3, 2)];
+        merge_one(&mut a_fresh, mk_found(k_top.clone(), 10, 1, [0, 4700, -2500], 8, false));
+        merge_one(&mut a_fresh, mk_found(k_low.clone(), 11, 1, [0, 2200, 5100], 8, false));
+        let l_top = a_fresh.cells[a_fresh.find(&k_top).unwrap()].lane as usize;
+        let l_low = a_fresh.cells[a_fresh.find(&k_low).unwrap()].lane as usize;
+        assert_ne!(l_top, l_low);
+        assert_eq!(a_fresh.groups[1].lanes[l_top].sub_prog, 60);
+        assert_eq!(a_fresh.groups[1].lanes[l_low].sub_prog, 20);
     }
 }

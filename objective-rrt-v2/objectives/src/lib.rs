@@ -218,15 +218,16 @@ impl Generator for Registry {
                     // Bowser has dedicated tail-grab / throw objectives in
                     // extra/bosses.rs; raw Object::Grab targets his front origin
                     // and walks Mario straight into his body hurtbox.
-                    if o.bhv_name() == "bhvBowser" {
-                        continue;
+                    // IMPORTANT: do NOT `continue` the outer object loop here,
+                    // or `extra::generate(b, o, &mut out)` below gets skipped!
+                    if o.bhv_name() != "bhvBowser" {
+                        let boss = BOSSES.contains(&o.bhv_name());
+                        // A boss whose star is already collected needn't be beaten.
+                        if boss && boss::boss_star(o.bhv_name()).is_some_and(|(c, i)| b.has_star(c, i)) {
+                            continue;
+                        }
+                        out.push(Arc::new(grab::Grab::new(b, o, if boss { 20.0 } else { 1.0 }, boss)));
                     }
-                    let boss = BOSSES.contains(&o.bhv_name());
-                    // A boss whose star is already collected needn't be beaten.
-                    if boss && boss::boss_star(o.bhv_name()).is_some_and(|(c, i)| b.has_star(c, i)) {
-                        continue;
-                    }
-                    out.push(Arc::new(grab::Grab::new(b, o, if boss { 20.0 } else { 1.0 }, boss)));
                 }
                 _ if npc_weight(b, o).is_some() => out.push(Arc::new(npc::Talk::new(b, o, npc_weight(b, o).unwrap()))),
                 // Enemies that never disappear when beaten (they respawn,

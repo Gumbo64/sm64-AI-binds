@@ -88,6 +88,10 @@ pub trait Objective: Send + Sync {
     fn stage_max_zone_frames(&self) -> Option<u32> {
         None
     }
+    /// Optional declarative intra-stage progress & Milestone Lane partitioning config on Stage.
+    fn stage_progress(&self) -> Option<&crate::objectives::progress::StageProgress> {
+        None
+    }
     /// The game versions this facet applies to (empty, the default: every
     /// version); on another version it is never evaluated (writes nothing).
     fn versions(&self) -> &[obrrt_core::Version] {
@@ -329,6 +333,16 @@ impl Tree {
         self.insts.get(group).and_then(|inst| inst.obj.stage_max_zone_frames())
     }
 
+    /// Static intra-stage progress config configured on group id `group`.
+    pub fn stage_progress(&self, group: usize) -> Option<&crate::objectives::progress::StageProgress> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_progress())
+    }
+
+    /// Per-objective intra-stage progress configs indexed by objective id (for `Archive`).
+    pub fn stage_progresses(&self) -> Vec<Option<crate::objectives::progress::StageProgress>> {
+        self.insts.iter().map(|inst| inst.obj.stage_progress().cloned()).collect()
+    }
+
     /// Whether group id `group` has a `Boss` child facet or explicit `route_share`.
     pub fn group_route_share(&self, group: usize) -> Option<f64> {
         let inst = self.insts.get(group)?;
@@ -352,7 +366,13 @@ impl Tree {
     }
 
     pub fn key(&self, st: &St) -> Key {
-        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false };
+        self.key_with_zone_frames(st, None)
+    }
+
+    /// Computes the key for `st` with an optional per-zone elapsed frame count
+    /// (`frames - entry_frames`) exposed to phase-aware lenses via [`Cx::zone_frames`].
+    pub fn key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
+        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false, zone_frames };
         self.insts[0].obj.eval(st, &mut cx);
         cx.key
     }
@@ -398,9 +418,15 @@ pub struct Cx<'a> {
     key: Key,
     /// Set by [`Cx::absorb`]: nothing more is written.
     absorbed: bool,
+    /// Optional elapsed frames in the current zone (`frames - entry_frames`).
+    pub zone_frames: Option<u32>,
 }
 
 impl Cx<'_> {
+    /// Elapsed frames since entering the current zone, if supplied by the caller.
+    pub fn zone_frames(&self) -> Option<u32> {
+        self.zone_frames
+    }
     /// Writes `field` (an index into `fields()`) of the current objective.
     pub fn put(&mut self, field: usize, v: i32) {
         if !self.absorbed {

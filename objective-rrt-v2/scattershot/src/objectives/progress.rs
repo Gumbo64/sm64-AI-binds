@@ -70,8 +70,167 @@ fn default_true() -> bool {
     true
 }
 
+fn default_axis_weight() -> i32 {
+    3
+}
+
+fn default_spline_max_off() -> f32 {
+    1800.0
+}
+
+fn default_spline_step() -> f32 {
+    1200.0
+}
+
+fn default_spline_weight() -> i32 {
+    4
+}
+
 fn ten() -> u32 {
     10
+}
+
+/// One spatial/key threshold step inside [`StageProgress::Thresholds`].
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+pub struct ProgressThreshold {
+    #[serde(default)]
+    pub min_x: Option<f32>,
+    #[serde(default)]
+    pub max_x: Option<f32>,
+    #[serde(default)]
+    pub min_y: Option<f32>,
+    #[serde(default)]
+    pub max_y: Option<f32>,
+    #[serde(default)]
+    pub min_z: Option<f32>,
+    #[serde(default)]
+    pub max_z: Option<f32>,
+    #[serde(default)]
+    pub min_keys: Option<u8>,
+    pub bonus: i32,
+}
+
+impl ProgressThreshold {
+    pub fn matches(&self, pos: [f32; 3], keys: u8) -> bool {
+        self.min_x.is_none_or(|v| pos[0] >= v)
+            && self.max_x.is_none_or(|v| pos[0] <= v)
+            && self.min_y.is_none_or(|v| pos[1] >= v)
+            && self.max_y.is_none_or(|v| pos[1] <= v)
+            && self.min_z.is_none_or(|v| pos[2] >= v)
+            && self.max_z.is_none_or(|v| pos[2] <= v)
+            && self.min_keys.is_none_or(|k| keys >= k)
+    }
+}
+
+/// Declarative intra-stage progress shaping and optional Milestone Lane
+/// partitioning for a [`Stage`].
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum StageProgress {
+    /// Explicitly disables intra-stage progress bonus and lane partitioning.
+    None,
+    /// Linear coordinate-axis progress: `bin = floor((pos[axis] + offset) / step).max(0)`,
+    /// `bonus = bin * weight`. When `lane_bin == true`, also partitions Milestone Lanes by `bin`.
+    Axis {
+        axis: char,
+        #[serde(default)]
+        offset: f32,
+        step: f32,
+        #[serde(default = "default_axis_weight")]
+        weight: i32,
+        #[serde(default = "default_true")]
+        no_lava: bool,
+        #[serde(default)]
+        lane_bin: bool,
+    },
+    /// Progress along a named 3D polyline spline (e.g. `"bitdw"`, `"bitfs"`, `"bits"`),
+    /// resolved by the consumer against its course/slide paths.
+    Spline {
+        name: String,
+        #[serde(default = "default_spline_max_off")]
+        max_off: f32,
+        #[serde(default = "default_spline_step")]
+        step: f32,
+        #[serde(default = "default_spline_weight")]
+        weight: i32,
+        #[serde(default = "default_true")]
+        no_lava: bool,
+        #[serde(default = "default_true")]
+        lane_bin: bool,
+    },
+    /// Spatial/key threshold ladder returning the highest matching `bonus` (or `0`).
+    Thresholds {
+        steps: Vec<ProgressThreshold>,
+        #[serde(default = "default_true")]
+        no_lava: bool,
+        #[serde(default = "default_true")]
+        lane_bin: bool,
+    },
+}
+
+impl StageProgress {
+    /// Evaluates `(bonus, optional_lane_bin)` for `(pos, keys, lava_boost)`.
+    /// `resolve_spline(name, pos)` returns `Some((off_path_dist, along_dist))` for `Spline` variants.
+    pub fn eval_with_spline(
+        &self,
+        pos: [f32; 3],
+        keys: u8,
+        lava_boost: bool,
+        resolve_spline: impl FnOnce(&str, [f32; 3]) -> Option<(f32, f32)>,
+    ) -> (i32, Option<i32>) {
+        match self {
+            StageProgress::None => (0, None),
+            StageProgress::Axis { axis, offset, step, weight, no_lava, lane_bin } => {
+                if (*no_lava && lava_boost) || *step <= 0.0 {
+                    return (0, None);
+                }
+                let idx = match axis.to_ascii_lowercase() {
+                    'x' => 0,
+                    'y' => 1,
+                    'z' => 2,
+                    _ => return (0, None),
+                };
+                let bin = ((pos[idx] + *offset) / *step).floor().max(0.0) as i32;
+                (bin * *weight, lane_bin.then_some(bin))
+            }
+            StageProgress::Spline { name, max_off, step, weight, no_lava, lane_bin } => {
+                if (*no_lava && lava_boost) || *step <= 0.0 {
+                    return (0, None);
+                }
+                let Some((off, along)) = resolve_spline(name, pos) else {
+                    return (0, None);
+                };
+                if off <= *max_off {
+                    let bin = (along.max(0.0) / *step).floor() as i32 + 1;
+                    (bin * *weight, lane_bin.then_some(bin))
+                } else {
+                    (0, lane_bin.then_some(0))
+                }
+            }
+            StageProgress::Thresholds { steps, no_lava, lane_bin } => {
+                if *no_lava && lava_boost {
+                    return (0, None);
+                }
+                let best = steps
+                    .iter()
+                    .filter(|t| t.matches(pos, keys))
+                    .map(|t| t.bonus)
+                    .max()
+                    .unwrap_or(0);
+                (best, lane_bin.then_some(best))
+            }
+        }
+    }
+
+    /// Evaluates the intra-stage progress bonus for non-spline variants (`Axis`, `Thresholds`, `None`).
+    pub fn eval_bonus(&self, pos: [f32; 3], keys: u8, lava_boost: bool) -> i32 {
+        self.eval_with_spline(pos, keys, lava_boost, |_, _| None).0
+    }
+
+    /// Evaluates the optional Milestone Lane discriminator for non-spline variants.
+    pub fn lane_bin(&self, pos: [f32; 3], keys: u8, lava_boost: bool) -> Option<i32> {
+        self.eval_with_spline(pos, keys, lava_boost, |_, _| None).1
+    }
 }
 
 fn hash_course_stars(cs: &[u8; 25]) -> i32 {
@@ -258,6 +417,9 @@ pub struct Stage {
     /// `frames - entry_frames > max_zone_frames` are pruned/not merged during search).
     #[serde(default)]
     pub max_zone_frames: Option<u32>,
+    /// Optional declarative intra-stage progress shaping and Milestone Lane partitioning.
+    #[serde(default)]
+    pub progress: Option<StageProgress>,
     /// Optional explicit trick IDs from the universal trick pool to attach to this Stage.
     #[serde(default)]
     pub tricks: Option<Vec<String>>,
@@ -409,6 +571,10 @@ impl Objective for Stage {
 
     fn stage_max_zone_frames(&self) -> Option<u32> {
         self.max_zone_frames
+    }
+
+    fn stage_progress(&self) -> Option<&StageProgress> {
+        self.progress.as_ref()
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
@@ -704,5 +870,138 @@ mod tests {
         let rem_nm: Vec<_> = (3..8).map(|i| mk_coin(i as u16, homes[i], homes[i])).collect();
         let knm = tree.key(&with_objects(nm, rem_nm));
         assert!(!knm.iter().any(|e| e.0 == 2 && e.1 == 6));
+    }
+
+    #[test]
+    fn stage_progress_serde_and_evaluation() {
+        use super::{ProgressThreshold, StageProgress};
+
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "BitFS",
+                    "params": {
+                        "level": 19,
+                        "grid_log2": 8,
+                        "progress": { "kind": "axis", "axis": "y", "offset": 5000.0, "step": 512.0, "weight": 3, "lane_bin": true }
+                    }
+                },
+                {
+                    "kind": "Stage",
+                    "name": "Volcano",
+                    "params": {
+                        "level": 22, "area": 2,
+                        "grid_log2": 8,
+                        "progress": { "kind": "axis", "axis": "y", "step": 400.0 }
+                    }
+                },
+                {
+                    "kind": "Stage",
+                    "name": "Upstairs",
+                    "params": {
+                        "level": 6, "area": 2, "min_keys": 2,
+                        "grid_log2": 8,
+                        "progress": {
+                            "kind": "thresholds",
+                            "steps": [
+                                { "min_y": 4600.0, "max_z": -2200.0, "min_keys": 2, "bonus": 60 },
+                                { "min_y": 3050.0, "max_z": 3650.0, "min_keys": 2, "bonus": 45 },
+                                { "min_y": 3050.0, "min_keys": 2, "bonus": 35 },
+                                { "min_y": 2150.0, "min_z": 4950.0, "min_keys": 2, "bonus": 20 }
+                            ]
+                        }
+                    }
+                },
+                {
+                    "kind": "Stage",
+                    "name": "BitDW",
+                    "params": {
+                        "level": 17,
+                        "grid_log2": 8,
+                        "progress": { "kind": "spline", "name": "bitdw" }
+                    }
+                },
+                {
+                    "kind": "Stage",
+                    "name": "Disabled",
+                    "params": {
+                        "level": 9,
+                        "grid_log2": 8,
+                        "progress": { "kind": "none" }
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let all = tree.stage_progresses();
+        assert_eq!(all.len(), tree.insts.len());
+        assert_eq!(tree.stage_progress(0), None);
+
+        // Axis with lane_bin: true & no_lava default true.
+        let p_bitfs = tree.stage_progress(1).expect("BitFS progress");
+        assert_eq!(p_bitfs.eval_bonus([0.0, 2000.0, 0.0], 1, false), 13 * 3);
+        assert_eq!(p_bitfs.lane_bin([0.0, 2000.0, 0.0], 1, false), Some(13));
+        assert_eq!(p_bitfs.eval_bonus([0.0, 2000.0, 0.0], 1, true), 0);
+        assert_eq!(p_bitfs.lane_bin([0.0, 2000.0, 0.0], 1, true), None);
+        assert_eq!(p_bitfs.eval_bonus([0.0, -6000.0, 0.0], 1, false), 0);
+
+        // Axis with default offset=0, weight=3, lane_bin=false.
+        let p_volc = tree.stage_progress(2).expect("Volcano progress");
+        assert_eq!(p_volc.eval_bonus([0.0, 2400.0, 0.0], 1, false), 6 * 3);
+        assert_eq!(p_volc.lane_bin([0.0, 2400.0, 0.0], 1, false), None);
+        assert_eq!(p_volc.eval_bonus([0.0, 2400.0, 0.0], 1, true), 0);
+
+        // Thresholds: returns highest matching bonus and respects min_keys & no_lava.
+        let p_up = tree.stage_progress(3).expect("Upstairs progress");
+        assert_eq!(p_up.eval_bonus([0.0, 4700.0, -2500.0], 2, false), 60);
+        assert_eq!(p_up.lane_bin([0.0, 4700.0, -2500.0], 2, false), Some(60));
+        assert_eq!(p_up.eval_bonus([0.0, 3200.0, 1000.0], 2, false), 45);
+        assert_eq!(p_up.eval_bonus([0.0, 3200.0, 4000.0], 2, false), 35);
+        assert_eq!(p_up.eval_bonus([0.0, 2200.0, 5100.0], 2, false), 20);
+        assert_eq!(p_up.eval_bonus([0.0, 1000.0, 0.0], 2, false), 0);
+        assert_eq!(p_up.eval_bonus([0.0, 4700.0, -2500.0], 1, false), 0);
+        assert_eq!(p_up.eval_bonus([0.0, 4700.0, -2500.0], 2, true), 0);
+
+        // Spline defaults & evaluation via resolver.
+        let p_bitdw = tree.stage_progress(4).expect("BitDW progress");
+        assert_eq!(
+            p_bitdw.eval_with_spline([0.0; 3], 0, false, |name, _| {
+                assert_eq!(name, "bitdw");
+                Some((500.0, 2500.0))
+            }),
+            (3 * 4, Some(3))
+        );
+        assert_eq!(
+            p_bitdw.eval_with_spline([0.0; 3], 0, false, |_, _| Some((2500.0, 2500.0))),
+            (0, Some(0))
+        );
+
+        // None explicitly disables bonus & lane bin, and round-trips through JSON.
+        let p_none = tree.stage_progress(5).expect("Disabled progress");
+        assert_eq!(p_none, &StageProgress::None);
+        assert_eq!(p_none.eval_bonus([1000.0, 5000.0, 1000.0], 2, false), 0);
+        assert_eq!(p_none.lane_bin([1000.0, 5000.0, 1000.0], 2, false), None);
+
+        let rt_in = StageProgress::Thresholds {
+            steps: vec![ProgressThreshold {
+                min_x: Some(-10.0),
+                max_x: None,
+                min_y: Some(100.0),
+                max_y: None,
+                min_z: None,
+                max_z: Some(50.0),
+                min_keys: Some(1),
+                bonus: 25,
+            }],
+            no_lava: false,
+            lane_bin: true,
+        };
+        let s = serde_json::to_string(&rt_in).unwrap();
+        let rt_out: StageProgress = serde_json::from_str(&s).unwrap();
+        assert_eq!(rt_in, rt_out);
+        assert_eq!(rt_out.eval_bonus([0.0, 200.0, 0.0], 1, true), 25);
     }
 }

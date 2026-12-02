@@ -74,7 +74,8 @@
         "name": "BitDW",
         "params": {
           "level": 17, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
-          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitdw_ferris_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitdw_ferris_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 },
+          "progress": { "kind": "spline", "name": "bitdw" }
         },
         "children": [
           { "kind": "Lens", "name": "FerrisBLJ", "params": { "center": [370, -1666, 3989], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
@@ -124,7 +125,8 @@
         "name": "BitFS",
         "params": {
           "level": 19, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "key_health": false,
-          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitfs_elevator_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitfs_elevator_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 },
+          "progress": { "kind": "axis", "axis": "y", "offset": 5000.0, "step": 512.0, "weight": 3, "lane_bin": true }
         },
         "children": [
           { "kind": "Lens", "name": "BitFSElevatorBLJ", "params": { "center": [-6288, 2495, 563], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 } },
@@ -183,7 +185,8 @@
           "directive_rules": [
             { "min_y": 3050.0, "weights": { "Door::Enter": 18.0, "Tech::Door50Blj": 18.0, "Tech::Climb3F": 18.0, "StarDoor::Enter": 18.0, "Tech::EndlessStairsBlj": 24.0, "BowserStage::Enter": 18.0, "*": 0.05 } }
           ],
-          "directive_weights": { "Tech::Door50Blj": 24.0, "Tech::Climb3F": 18.0, "StarDoor::Enter": 18.0, "Tech::EndlessStairsBlj": 24.0, "BowserStage::Enter": 18.0, "*": 0.05 }
+          "directive_weights": { "Tech::Door50Blj": 24.0, "Tech::Climb3F": 18.0, "StarDoor::Enter": 18.0, "Tech::EndlessStairsBlj": 24.0, "BowserStage::Enter": 18.0, "*": 0.05 },
+          "progress": { "kind": "thresholds", "steps": [ { "min_y": 4600.0, "max_z": -2200.0, "min_keys": 2, "bonus": 60 }, { "min_y": 3050.0, "max_z": 3650.0, "min_keys": 2, "bonus": 45 }, { "min_y": 3050.0, "min_keys": 2, "bonus": 35 }, { "min_y": 2150.0, "min_z": 4950.0, "min_keys": 2, "bonus": 20 } ] }
         },
         "children": [
           { "kind": "Lens", "name": "Door50StairsBLJ", "params": { "center": [-180, 1203, 1558], "radius": 500, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 90 } },
@@ -196,7 +199,8 @@
         "name": "BitS",
         "params": {
           "level": 21, "grid_log2": 8, "y_grid_log2": 8,
-          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bits_ferris1_blj": 28.0, "Trick::BljFlight::bits_ferris2_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 }
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bits_ferris1_blj": 28.0, "Trick::BljFlight::bits_ferris2_blj": 28.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "*": 0.05 },
+          "progress": { "kind": "spline", "name": "bits" }
         },
         "children": [
           { "kind": "PurpleSwitchPress", "name": "BitSPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },

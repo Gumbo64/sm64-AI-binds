@@ -943,3 +943,32 @@ fn star16_crackhex_atlas_loads_barriers_and_tech_specs() {
         }
     }
 }
+
+#[test]
+fn updated_atlases_load_declarative_stage_progress() {
+    let files = [
+        "star16.json",
+        "star0.json",
+        "star16_1trip.json",
+        "star16_proven_1trip.json",
+        "star16_lblj.json",
+        "star16_basement.json",
+        "star16_bob_1trip.json",
+    ];
+    for fname in files {
+        let path = format!("{}/atlases/{fname}", env!("CARGO_MANIFEST_DIR"));
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let t = Tree::load(&raw).unwrap_or_else(|e| panic!("Tree::load {fname}: {e}"));
+        let progresses = t.stage_progresses();
+        assert_eq!(progresses.len(), t.insts.len());
+        let with_prog: Vec<&str> = t
+            .insts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, inst)| progresses[i].as_ref().and(inst.name.as_deref()))
+            .collect();
+        assert!(with_prog.contains(&"BitFS"), "{fname}: BitFS missing declarative progress");
+        assert!(with_prog.contains(&"BitS"), "{fname}: BitS missing declarative progress");
+        assert!(with_prog.contains(&"Upstairs_Key2"), "{fname}: Upstairs_Key2 missing declarative progress");
+    }
+}
