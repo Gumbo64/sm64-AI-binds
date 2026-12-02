@@ -23,6 +23,7 @@
 //!   frame is at least f times our own search's (0.5).
 //! - `--ticket-file <file>`: also write this node's ticket there.
 //! - `--quiet`: no line per played replay.
+//! - `--no-slices`: always play peers' replays whole (no zone slices).
 
 use std::time::Duration;
 
@@ -72,6 +73,7 @@ fn main() -> Result<()> {
             "--probation" => cfg.probation_frames = val()?.parse()?,
             "--ticket-file" => ticket_file = Some(val()?),
             "--quiet" => cfg.verbose = false,
+            "--no-slices" => o.slices = false,
             _ => rest.push(a),
         }
     }

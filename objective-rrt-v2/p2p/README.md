@@ -45,16 +45,31 @@ the rest. `tests/prefix_ingest.rs` checks this against `Search::seed`.
 - **Gossip** (`iroh-gossip`, topic `blake3("oss2-p2p/v1/" + --topic)`): each
   publish round broadcasts one signed `Announce` (its best replay, plus the
   author's address). This is light sampling and discovery. The signature
-  attributes the replay to its author, not to whoever relayed it.
-- **Direct requests** (ALPN `oss2-p2p/1`, one QUIC bi stream each):
-  - `Feed { since, max }`: the author's newer replays (its last 512), plus
-    its 3 best-rated peers (peer exchange).
-  - `Get { hash }`: one replay, lz4-compressed `.m64` frames. It is checked
-    against the BLAKE3 hash, so it can't be swapped in transit.
+  attributes the replay to its author, not to whoever relayed it. An announce
+  also carries the replay's zone and the frame it entered it (see below).
+- **Feeds** (ALPN `oss2-p2p/2`, one QUIC bi stream per request):
+  `Feed { since, max }` returns a peer's newer signed announces (its last
+  512): its own replays and the others' replays it relays, plus its 3
+  best-rated peers (peer exchange).
+- **Replays** are [iroh-blobs](https://docs.rs/iroh-blobs): lz4-compressed
+  `.m64` frames, named by their BLAKE3 hash and verified as they stream, so
+  any peer can serve them and none can swap them. The size is checked against
+  the announced length before downloading.
 
-Requests to a peer share one cached connection, and up to 4 fetches run at
-once (`FETCH_AHEAD`, 8); the search plays what has arrived for up to
+Requests to a peer share one cached connection per protocol, up to 8 fetches
+run at once (`FETCH_AHEAD`), and the search plays what has arrived for up to
 `--ingest-ms` (30) per step.
+
+### Relaying (fan-out)
+
+A replay that gave us at least 2 gain, and at least what we ask per kiloframe
+of a peer, goes into our own feed as its author signed it, and we keep it in
+our blob store and serve it. Peers that poll us see it and fetch it from us
+(relayers first, then the author), so good replays spread past their author,
+reach peers that never met the author, and outlive the author leaving. The
+author is still the one credited or blamed: the signature names it, and
+scoring is per author. `tests/relay.rs` checks this: B relays A's replay, A
+shuts down, and C, which only knows B, still gets it (credited to A).
 
 Tuning in means polling a peer's feed more often (every 5 s for the best
 peer, up to 60 s for worse ones, 32 s for one not yet measured) and fetching
@@ -112,16 +127,42 @@ echo back. Selection favours novelty over trimming, by the receivers' weights:
 - a replay to a node collects the worth of everything on its path, longest
   first, so a replay that is a prefix of a chosen one is dropped (the longer
   one carries it);
-- the first pass takes one replay per bucket group, then the rest by worth,
-  so a round covers different places rather than `k` variants of one.
+- replays carrying a stage reached first or sooner always go; then one
+  replay per bucket group, then the rest by worth, so a round covers
+  different places rather than `k` variants of one.
 
-## Limits and next steps
+### Zone slices
+
+Peers often reach the same level by different routes; then no prefix is
+shared and a full replay mostly retraces the other route. So each announce
+carries the zone the replay ends in and the frame it entered that zone
+(`Archive::since_entry`). If our path parts from the replay before it enters
+the zone, and our earliest entry into that zone is no later than its entry,
+only its part in the zone is played, from that entry of ours
+(`bridge::ingest_zoned`), past what earlier slices from that entry already
+played (`shared_prefix_from`). In-level movement
+often carries over whichever way the level was entered. If it doesn't, the
+peer is charged for it like any other replay. A replay that enters the zone
+sooner than we do, or a zone we haven't reached, is played whole: its way in
+is the news.
+
+### Speed mode
+
+`--mode speedup --load-m64 route.m64` runs the hook too. Speed mode's epochs
+may start a fresh archive (`Search::reset_for_speedup`); the bridge notices
+(fewer nodes or replacements than at its last step) and starts over from it.
+
+Each round also publishes, ahead of everything else, the replay to every
+route milestone our own search now reaches sooner than at the last round (a
+new record above all; `Bridge::route_leads`). In speed mode a round has
+thousands of improved buckets, and a record mustn't be outranked by them. A
+peer plays it like any replay; its own speed search then finds the faster
+route in its archive at the end of the epoch and adopts it.
+
+## Limits
 
 - A replay is played from the deepest *cell* on its shared prefix, not the
   deepest node: a match that ends inside a node's inputs, or at a node whose
-  cell has since been replaced, starts from an earlier cell. Zone-relative slices
-  (`since_entry`) would let differently-routed peers share in-level movement.
-- Blobs are served only by their author. `iroh-blobs` would let popular
-  replays fan out across the swarm.
-- Speed mode (`--mode speedup`) runs the hook too, but its own cells are
-  route-relative; sharing has only been exercised in explore mode.
+  cell has since been replaced, starts from an earlier cell.
+- Relayers are credited nothing for curation; a peer whose relays are good
+  is only polled as often as its own replays earn.

@@ -2,20 +2,22 @@
 //!
 //! - Gossip (topic per `--topic`): a signed [`Announce`] of one fresh replay,
 //!   with the author's address so anyone can dial them. Light sampling only.
-//! - Direct requests on [`ALPN`], one bi stream each: [`Req::Feed`] (the
-//!   author's newer replays plus their best peers, the "tune in" knob) and
-//!   [`Req::Get`] (a replay by hash).
+//! - Direct requests on [`ALPN`], one bi stream each: [`Req::Feed`], a
+//!   peer's newer signed announces (its own replays and the others' replays it
+//!   relays) plus its best peers. Polling it is the "tune in" knob.
+//! - Replays are iroh-blobs (`iroh_blobs::ALPN`), fetched from their author or
+//!   from any peer that relayed them.
 //!
 //! A replay is its pads as `.m64` frames (4 bytes, big-endian buttons then
-//! stick x, y), lz4-compressed; its hash is the BLAKE3 of the raw frames, so
-//! it is checked on arrival whoever served it.
+//! stick x, y), lz4-compressed; its hash is the BLAKE3 of the compressed bytes
+//! (the iroh-blobs hash), so it is checked on arrival whoever served it.
 
 use anyhow::{Context, Result, bail, ensure};
 use iroh::{EndpointAddr, PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 use sm64_binds::GamePad;
 
-pub const ALPN: &[u8] = b"oss2-p2p/1";
+pub const ALPN: &[u8] = b"oss2-p2p/2";
 pub type Hash = [u8; 32];
 
 /// One published replay.
@@ -23,11 +25,17 @@ pub type Hash = [u8; 32];
 pub struct Entry {
     /// The author's sequence number (increasing).
     pub seq: u64,
+    /// BLAKE3 of the compressed replay.
     pub hash: Hash,
     pub frames: u32,
     /// The author's own estimate of what it is worth (see `bridge`); only a
     /// hint for ordering, never trusted for scoring.
     pub novelty: f32,
+    /// The zone (level * 256 + area) the replay ends in, and the frame it
+    /// entered that zone: a peer that got there another way can play just
+    /// the part from there on (see `bridge::ingest_pads`).
+    pub zone: u32,
+    pub entry_at: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -40,16 +48,17 @@ pub struct Announce {
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Req {
-    /// Up to `max` entries with `seq > since`, newest last.
+    /// Up to `max` of the server's announces after its position `since`,
+    /// newest last.
     Feed { since: u64, max: u32 },
-    Get { hash: Hash },
 }
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Resp {
+    /// `items`: signed announces (see [`sign`]), the server's own and those it
+    /// relays (it holds those replays too). `next`: the `since` to ask for next.
     /// `refer`: the server's best peers (peer exchange).
-    Feed { entries: Vec<Entry>, refer: Vec<EndpointAddr> },
-    Replay(Option<Vec<u8>>),
+    Feed { items: Vec<Vec<u8>>, next: u64, refer: Vec<EndpointAddr> },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -85,19 +94,26 @@ pub fn frames_bytes(pads: &[GamePad]) -> Vec<u8> {
 
 /// (hash, compressed) of a replay.
 pub fn pack(pads: &[GamePad]) -> (Hash, Vec<u8>) {
-    let raw = frames_bytes(pads);
-    (*blake3::hash(&raw).as_bytes(), lz4_flex::compress_prepend_size(&raw))
+    let z = lz4_flex::compress_prepend_size(&frames_bytes(pads));
+    (*blake3::hash(&z).as_bytes(), z)
+}
+
+/// The most bytes a compressed replay of `frames` frames can take (lz4's
+/// worst case plus the size prefix).
+pub fn max_packed(frames: u32) -> u64 {
+    let raw = frames as u64 * 4;
+    raw + raw / 255 + 16 + 4
 }
 
 /// The pads of a compressed replay, if it is `hash` and at most `max_frames` long.
 pub fn unpack(hash: &Hash, z: &[u8], max_frames: u32) -> Result<Vec<GamePad>> {
     ensure!(z.len() >= 4, "short replay");
+    ensure!(blake3::hash(z).as_bytes() == hash, "hash mismatch");
     let n = u32::from_le_bytes(z[..4].try_into().unwrap());
     if n == 0 || n % 4 != 0 || n / 4 > max_frames {
         bail!("replay of {} bytes (limit {max_frames} frames)", n);
     }
     let raw = lz4_flex::decompress_size_prepended(z)?;
-    ensure!(blake3::hash(&raw).as_bytes() == hash, "hash mismatch");
     Ok(raw.chunks_exact(4).map(|c| GamePad::new(u16::from_be_bytes([c[0], c[1]]), c[2] as i8, c[3] as i8)).collect())
 }
 
@@ -118,7 +134,7 @@ mod tests {
     #[test]
     fn announce_signature() {
         let k = SecretKey::generate();
-        let a = Announce { addr: EndpointAddr::new(k.public()), entry: Entry { seq: 3, hash: [1; 32], frames: 9, novelty: 1.0 }, nonce: 5 };
+        let a = Announce { addr: EndpointAddr::new(k.public()), entry: Entry { seq: 3, hash: [1; 32], frames: 9, novelty: 1.0, zone: 0, entry_at: 0 }, nonce: 5 };
         let b = sign(&k, &a).unwrap();
         let (from, got) = verify(&b).unwrap();
         assert_eq!((from, got.entry), (k.public(), a.entry.clone()));

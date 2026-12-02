@@ -1,5 +1,5 @@
 //! The network side: an iroh endpoint running gossip and the oss2-p2p
-//! protocol (see `wire`), tasks that fetch, poll, publish and score, and the
+//! protocol (see `wire`) and iroh-blobs, tasks that fetch, poll, publish and score, and the
 //! channels to the search thread (see `bridge`).
 
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -7,14 +7,18 @@ use std::net::{Ipv4Addr, SocketAddrV4};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use futures_lite::StreamExt;
 use iroh::address_lookup::memory::MemoryLookup;
 use iroh::endpoint::{Connection, presets};
 use iroh::protocol::{AcceptError, ProtocolHandler, Router};
 use iroh::{Endpoint, EndpointAddr, EndpointId, RelayMode, SecretKey};
+use iroh_blobs::BlobsProtocol;
+use iroh_blobs::store::mem::{MemStore, Options as MemOptions};
+use iroh_blobs::store::{GcConfig, ProtectCb, ProtectOutcome};
 use iroh_gossip::{Event, Gossip, GossipSender, TopicId};
 use rand::SeedableRng;
+use rand::seq::SliceRandom;
 use rand::rngs::SmallRng;
 use tokio::sync::mpsc;
 
@@ -65,11 +69,21 @@ impl Default for Config {
     }
 }
 
+/// A replay on offer: its author's signed announce and who else holds it.
+struct Offer {
+    entry: Entry,
+    signed: Arc<Vec<u8>>,
+    /// Peers that relayed it (they serve it too).
+    holders: Vec<EndpointId>,
+}
+
 #[derive(Default)]
 struct Peer {
     addr: Option<EndpointAddr>,
+    /// Our position in its feed.
     last_seq: u64,
-    pending: VecDeque<Entry>,
+    /// Replays it authored that we may fetch.
+    pending: VecDeque<Offer>,
     next_poll: Option<Instant>,
     polling: bool,
     /// Feed polls failed in a row (dropped after `MAX_POLL_FAILS`).
@@ -80,8 +94,12 @@ struct Peer {
 pub struct Stats {
     pub announces: u64,
     pub fetched: u64,
+    /// Fetched from a peer that relayed it rather than from its author.
+    pub via_relay: u64,
     pub fetch_failed: u64,
     pub published: u64,
+    /// Others' replays we relay (they helped us, so they may help others).
+    pub relayed: u64,
     pub served: u64,
     pub played: u64,
     pub frames_in: u64,
@@ -91,13 +109,20 @@ pub struct Stats {
     pub ms_saved: u64,
     /// Foreign frames spent on peers not yet measured.
     pub explore_frames: u64,
+    /// Replays played as zone slices, and their gain.
+    pub slices: u64,
+    pub slice_gain: f64,
 }
 
 struct State {
     me: EndpointId,
+    /// Our sequence: our own entries' `seq` and positions in our feed.
     seq: u64,
-    outbox: VecDeque<Entry>,
-    blobs: HashMap<Hash, Vec<u8>>,
+    /// Our feed: (position, hash, signed announce), our own replays and those
+    /// we relay. Its replays are kept in the blob store; others are dropped.
+    outbox: VecDeque<(u64, Hash, Arc<Vec<u8>>)>,
+    /// Replays handed to the search, until its feedback says whether to relay them.
+    inflight: HashMap<Hash, (Arc<Vec<u8>>, Vec<u8>)>,
     peers: HashMap<EndpointId, Peer>,
     scorer: Scorer<EndpointId>,
     /// Hashes fetched, being fetched, or our own.
@@ -126,6 +151,11 @@ const EXPLORE_WARMUP: u64 = 20_000;
 /// The least a fetch is charged (snapshots and diffs cost something even for
 /// a tiny replay), and what a failed one is charged at least.
 const MIN_CHARGE: u64 = 300;
+/// The least gain a peer's replay must give us to be relayed (it must also
+/// clear the rate a peer must clear to be fetched from).
+const RELAY_MIN_GAIN: f64 = 2.0;
+/// Providers tried for one replay (relayers first, in random order, then the author).
+const MAX_PROVIDERS: usize = 3;
 
 impl State {
     /// Adds or updates a peer; `signed` addresses (the peer's own announce, a
@@ -149,18 +179,34 @@ impl State {
         new
     }
 
-    fn offer(&mut self, id: EndpointId, e: Entry) {
+    /// A replay authored by `id`, offered by `holder` if it was relayed.
+    fn offer(&mut self, id: EndpointId, e: Entry, signed: Arc<Vec<u8>>, holder: Option<EndpointId>) {
         if self.seen.contains(&e.hash) || self.scorer.tuned_out(&id) {
             return;
         }
         let Some(p) = self.peers.get_mut(&id) else { return };
-        if p.pending.iter().any(|x| x.hash == e.hash) {
+        let holders: Vec<EndpointId> = holder.into_iter().filter(|h| *h != id && *h != self.me).collect();
+        if let Some(o) = p.pending.iter_mut().find(|x| x.entry.hash == e.hash) {
+            for h in holders {
+                if !o.holders.contains(&h) && o.holders.len() < 8 {
+                    o.holders.push(h);
+                }
+            }
             return;
         }
         if p.pending.len() >= PENDING {
             p.pending.pop_front();
         }
-        p.pending.push_back(e);
+        p.pending.push_back(Offer { entry: e, signed, holders });
+    }
+
+    /// Adds a signed announce to our feed (its replay must be in the store).
+    fn push_outbox(&mut self, hash: Hash, signed: Arc<Vec<u8>>) {
+        self.seq += 1;
+        self.outbox.push_back((self.seq, hash, signed));
+        if self.outbox.len() > OUTBOX {
+            self.outbox.pop_front();
+        }
     }
 
     fn decay(&mut self) {
@@ -193,8 +239,10 @@ struct Shared {
     ep: Endpoint,
     lookup: MemoryLookup,
     cfg: Arc<Config>,
-    /// One open connection per peer, reused across requests.
-    conns: Arc<Mutex<HashMap<EndpointId, Connection>>>,
+    /// One open connection per peer and protocol, reused across requests.
+    conns: Arc<Mutex<HashMap<(EndpointId, &'static [u8]), Connection>>>,
+    /// Replays we serve: our own and those we relay.
+    store: MemStore,
 }
 
 impl std::fmt::Debug for Shared {
@@ -219,34 +267,30 @@ impl Shared {
         new
     }
 
-    /// The peer's open connection, or a new one.
-    async fn conn(&self, id: EndpointId) -> Result<Connection> {
-        if let Some(c) = self.conns.lock().unwrap().get(&id)
+    /// The peer's open connection on `alpn`, or a new one.
+    async fn conn(&self, id: EndpointId, alpn: &'static [u8]) -> Result<Connection> {
+        if let Some(c) = self.conns.lock().unwrap().get(&(id, alpn))
             && c.close_reason().is_none()
         {
             return Ok(c.clone());
         }
         let addr = self.lock().peers.get(&id).and_then(|p| p.addr.clone()).unwrap_or_else(|| EndpointAddr::new(id));
-        let c = self.ep.connect(addr, ALPN).await?;
-        self.conns.lock().unwrap().insert(id, c.clone());
+        let c = self.ep.connect(addr, alpn).await?;
+        self.conns.lock().unwrap().insert((id, alpn), c.clone());
         Ok(c)
     }
 
-    /// One request on its own stream of the peer's connection; a stale
-    /// cached connection is replaced and the request tried once more.
-    async fn request(&self, id: EndpointId, req: &Req) -> Result<Resp> {
+    /// Runs `f` on the peer's connection; a stale cached connection is
+    /// replaced and `f` tried once more. 10 s in all.
+    async fn with_conn<T, F>(&self, id: EndpointId, alpn: &'static [u8], f: impl Fn(Connection) -> F) -> Result<T>
+    where
+        F: Future<Output = Result<T>>,
+    {
         let once = async || {
-            let conn = self.conn(id).await?;
-            let r = async {
-                let (mut send, mut recv) = conn.open_bi().await?;
-                send.write_all(&postcard::to_stdvec(req)?).await?;
-                send.finish()?;
-                let bytes = recv.read_to_end(64 << 20).await?;
-                Ok::<_, anyhow::Error>(postcard::from_bytes(&bytes)?)
-            }
-            .await;
+            let conn = self.conn(id, alpn).await?;
+            let r = f(conn).await;
             if r.is_err() {
-                self.conns.lock().unwrap().remove(&id);
+                self.conns.lock().unwrap().remove(&(id, alpn));
             }
             r
         };
@@ -259,9 +303,56 @@ impl Shared {
         tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow!("timed out"))?
     }
 
+    /// One request on its own stream of the peer's connection.
+    async fn request(&self, id: EndpointId, req: &Req) -> Result<Resp> {
+        let req = postcard::to_stdvec(req)?;
+        self.with_conn(id, ALPN, |conn| {
+            let req = req.clone();
+            async move {
+                let (mut send, mut recv) = conn.open_bi().await?;
+                send.write_all(&req).await?;
+                send.finish()?;
+                let bytes = recv.read_to_end(4 << 20).await?;
+                Ok(postcard::from_bytes(&bytes)?)
+            }
+        })
+        .await
+    }
+
+    /// A replay from a peer that holds it (iroh-blobs, verified against the
+    /// hash as it streams), refused before download if over `max` bytes.
+    async fn get_blob(&self, id: EndpointId, hash: Hash, max: u64) -> Result<Vec<u8>> {
+        use iroh_blobs::get::fsm;
+        self.with_conn(id, iroh_blobs::ALPN, |conn| async move {
+            let req = iroh_blobs::protocol::GetRequest::blob(iroh_blobs::Hash::from_bytes(hash));
+            let connected = fsm::start(conn, req, Default::default()).next().await?;
+            let fsm::ConnectedNext::StartRoot(root) = connected.next().await? else { bail!("no root") };
+            let (content, size) = root.next().next().await?;
+            ensure!(size <= max, "replay of {size} bytes (limit {max})");
+            let (end, z) = content.concatenate_into_vec().await?;
+            let fsm::EndBlobNext::Closing(closing) = end.next() else { bail!("more than one blob") };
+            closing.next().await?;
+            Ok(z)
+        })
+        .await
+    }
+
+    /// Puts a replay in the store and our feed.
+    async fn hold(&self, hash: Hash, z: Vec<u8>, signed: Arc<Vec<u8>>) -> Result<()> {
+        // The temp tag keeps it until it is in the outbox, which then keeps it
+        // (see the GC's protect callback).
+        let tag = self.store.add_bytes(z).temp_tag().await?;
+        ensure!(tag.hash().as_bytes() == &hash, "stored under another hash");
+        self.lock().push_outbox(hash, signed);
+        drop(tag);
+        Ok(())
+    }
+
     fn forget(&self, id: &EndpointId) {
-        if let Some(c) = self.conns.lock().unwrap().remove(id) {
-            c.close(0u32.into(), b"bye");
+        for alpn in [ALPN, iroh_blobs::ALPN] {
+            if let Some(c) = self.conns.lock().unwrap().remove(&(*id, alpn)) {
+                c.close(0u32.into(), b"bye");
+            }
         }
     }
 
@@ -270,12 +361,13 @@ impl Shared {
         st.stats.served += 1;
         match req {
             Req::Feed { since, max } => {
-                let mut entries: Vec<Entry> = st.outbox.iter().filter(|e| e.seq > since).cloned().collect();
-                entries = entries.split_off(entries.len().saturating_sub(max.min(256) as usize));
+                let mut items: Vec<&(u64, Hash, Arc<Vec<u8>>)> = st.outbox.iter().filter(|o| o.0 > since).collect();
+                items = items.split_off(items.len().saturating_sub(max.min(256) as usize));
+                let next = items.last().map_or(since, |o| o.0);
+                let items = items.into_iter().map(|o| o.2.to_vec()).collect();
                 let refer = st.scorer.top(3).into_iter().filter_map(|k| st.peers.get(&k)?.addr.clone()).collect();
-                Resp::Feed { entries, refer }
+                Resp::Feed { items, next, refer }
             }
-            Req::Get { hash } => Resp::Replay(st.blobs.get(&hash).cloned()),
         }
     }
 }
@@ -350,7 +442,7 @@ impl Node {
             me: ep.id(),
             seq: seq0,
             outbox: VecDeque::new(),
-            blobs: HashMap::new(),
+            inflight: HashMap::new(),
             peers: HashMap::new(),
             scorer: Scorer::new(cfg.score),
             seen: HashSet::new(),
@@ -363,8 +455,20 @@ impl Node {
             touched_all: HashSet::new(),
         };
         let cfg = Arc::new(cfg);
-        let sh = Shared { st: Arc::new(Mutex::new(st)), ep: ep.clone(), lookup, cfg: cfg.clone(), conns: Arc::default() };
-        let router = Router::builder(ep.clone()).accept(iroh_gossip::ALPN, gossip.clone()).accept(ALPN, sh.clone()).spawn();
+        let st = Arc::new(Mutex::new(st));
+        // The store keeps the replays in our feed; the rest are collected.
+        let held = st.clone();
+        let protect: ProtectCb = Arc::new(move |live: &mut HashSet<iroh_blobs::Hash>| {
+            live.extend(held.lock().unwrap().outbox.iter().map(|o| iroh_blobs::Hash::from_bytes(o.1)));
+            Box::pin(async { ProtectOutcome::Continue })
+        });
+        let store = MemStore::new_with_opts(MemOptions { gc_config: Some(GcConfig { interval: Duration::from_secs(60), add_protected: Some(protect) }) });
+        let sh = Shared { st, ep: ep.clone(), lookup, cfg: cfg.clone(), conns: Arc::default(), store: store.clone() };
+        let router = Router::builder(ep.clone())
+            .accept(iroh_gossip::ALPN, gossip.clone())
+            .accept(ALPN, sh.clone())
+            .accept(iroh_blobs::ALPN, BlobsProtocol::new(&store, None))
+            .spawn();
         for a in &cfg.join {
             sh.learn(a.id, Some(a.clone()), 0.0, true);
         }
@@ -386,7 +490,7 @@ impl Node {
                         s.learn(from, Some(a.addr), 0.0, true);
                         let mut st = s.lock();
                         st.stats.announces += 1;
-                        st.offer(from, a.entry);
+                        st.offer(from, a.entry, Arc::new(m.content.to_vec()), None);
                     }
                     Ok(Event::NeighborUp(id)) => {
                         s.learn(id, None, 0.0, false);
@@ -415,29 +519,24 @@ impl Node {
                 let mut best = None;
                 for p in round.batch {
                     let (hash, z) = wire::pack(&p.pads);
-                    let e = {
+                    let entry = {
                         let mut st = s.lock();
                         if !st.seen.insert(hash) {
                             continue;
                         }
-                        st.seq += 1;
-                        let e = Entry { seq: st.seq, hash, frames: p.pads.len() as u32, novelty: p.novelty };
-                        st.blobs.insert(hash, z);
-                        st.outbox.push_back(e.clone());
-                        if st.outbox.len() > OUTBOX {
-                            let old = st.outbox.pop_front().unwrap();
-                            st.blobs.remove(&old.hash);
-                        }
-                        st.stats.published += 1;
-                        e
+                        Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, novelty: p.novelty, zone: p.zone, entry_at: p.entry_at }
                     };
-                    best.get_or_insert(e);
-                }
-                if let Some(entry) = best {
-                    let a = Announce { addr: s.ep.addr(), entry, nonce: rand::random() };
-                    if let Ok(b) = wire::sign(s.ep.secret_key(), &a) {
-                        let _ = g.broadcast(b.into()).await;
+                    let Ok(signed) = wire::sign(s.ep.secret_key(), &Announce { addr: s.ep.addr(), entry, nonce: rand::random() }) else { continue };
+                    let signed = Arc::new(signed);
+                    if let Err(e) = s.hold(hash, z, signed.clone()).await {
+                        eprintln!("p2p: store: {e}");
+                        continue;
                     }
+                    s.lock().stats.published += 1;
+                    best.get_or_insert(signed);
+                }
+                if let Some(signed) = best {
+                    let _ = g.broadcast(signed.to_vec().into()).await;
                 }
             }
         });
@@ -459,30 +558,45 @@ impl Node {
                         let limit = if st.scorer.proven(&id) { s.cfg.max_frames } else { s.cfg.probation_frames };
                         // Newest first: the freshest of a peer's finds is the
                         // least likely to be something we already reached.
-                        while let Some(e) = st.peers.get_mut(&id).unwrap().pending.pop_back() {
-                            if e.frames <= limit && st.seen.insert(e.hash) {
-                                got = Some((id, e, limit));
+                        while let Some(o) = st.peers.get_mut(&id).unwrap().pending.pop_back() {
+                            if o.entry.frames <= limit && st.seen.insert(o.entry.hash) {
+                                got = Some((id, o, limit));
                                 break;
                             }
                         }
                     }
                     got
                 };
-                let Some((id, e, limit)) = choice else {
+                let Some((id, o, limit)) = choice else {
                     drop(permit);
                     tokio::time::sleep(Duration::from_millis(250)).await;
                     continue;
                 };
                 let s = s.clone();
+                let mut providers = o.holders.clone();
+                providers.shuffle(&mut rng);
+                providers.truncate(MAX_PROVIDERS - 1);
+                providers.push(id);
                 tokio::spawn(async move {
-                let r = s.request(id, &Req::Get { hash: e.hash }).await.and_then(|r| match r {
-                    Resp::Replay(Some(z)) => wire::unpack(&e.hash, &z, limit),
-                    _ => Err(anyhow!("not served")),
-                });
+                let e = o.entry;
+                // Relayers first: that spreads the load off popular authors,
+                // and works when the author has gone.
+                let mut r = Err(anyhow!("no providers"));
+                for p in providers {
+                    r = s.get_blob(p, e.hash, wire::max_packed(limit)).await.and_then(|z| Ok((p, wire::unpack(&e.hash, &z, limit)?, z)));
+                    if r.is_ok() {
+                        break;
+                    }
+                }
                 match r {
-                    Ok(pads) => {
-                        s.lock().stats.fetched += 1;
-                        permit.send(Inbound { from: id, hash: e.hash, pads });
+                    Ok((p, pads, z)) => {
+                        {
+                            let mut st = s.lock();
+                            st.stats.fetched += 1;
+                            st.stats.via_relay += (p != id) as u64;
+                            st.inflight.insert(e.hash, (o.signed, z));
+                        }
+                        permit.send(Inbound { from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at });
                     }
                     Err(err) => {
                         {
@@ -531,6 +645,7 @@ impl Node {
                     tokio::spawn(async move {
                         let r = s.request(id, &Req::Feed { since, max: 32 }).await;
                         let mut new_peers = Vec::new();
+                        let mut announces = Vec::new();
                         {
                             let mut st = s.lock();
                             // Referrals from a measured peer at least half as good
@@ -548,12 +663,12 @@ impl Node {
                                 s.forget(&id);
                                 return;
                             }
-                            if let Ok(Resp::Feed { entries, refer }) = r {
-                                if let Some(m) = entries.iter().map(|e| e.seq).max() {
-                                    st.peers.get_mut(&id).unwrap().last_seq = m;
-                                }
-                                for e in entries {
-                                    st.offer(id, e);
+                            if let Ok(Resp::Feed { items, next, refer }) = r {
+                                st.peers.get_mut(&id).unwrap().last_seq = next;
+                                for b in items {
+                                    if let Ok((author, a)) = wire::verify(&b) {
+                                        announces.push((author, a, Arc::new(b)));
+                                    }
                                 }
                                 let boost = if good { 1.0 } else { 0.0 };
                                 for a in refer.into_iter().take(MAX_REFER) {
@@ -565,6 +680,14 @@ impl Node {
                             p.next_poll = Some(Instant::now() + iv);
                         }
                         let mut join = Vec::new();
+                        // Replays it relays are offered under their author
+                        // (who is credited or blamed for them), with it as a holder.
+                        for (author, a, signed) in announces {
+                            if author != id && s.learn(author, Some(a.addr), 0.0, true) {
+                                join.push(author);
+                            }
+                            s.lock().offer(author, a.entry, signed, Some(id));
+                        }
                         for (a, boost) in new_peers {
                             let id = a.id;
                             if s.learn(id, Some(a), boost, false) {
@@ -586,6 +709,18 @@ impl Node {
                 let d = f.delta;
                 let gain = s.cfg.weights.gain(&d);
                 let charge = f.frames.max(MIN_CHARGE);
+                // Relay what helped us at least as much per frame as we ask
+                // of a peer: peers like us (who'd poll us) likely want it too.
+                let relay = {
+                    let mut st = s.lock();
+                    let floor = st.scorer.p.vs_own * st.own_rate();
+                    st.inflight.remove(&f.hash).filter(|_| gain >= RELAY_MIN_GAIN && gain * 1000.0 / charge as f64 >= floor)
+                };
+                if let Some((signed, z)) = relay
+                    && s.hold(f.hash, z, signed).await.is_ok()
+                {
+                    s.lock().stats.relayed += 1;
+                }
                 let mut st = s.lock();
                 st.decay();
                 if !st.scorer.proven(&f.from) {
@@ -599,10 +734,15 @@ impl Node {
                 st.stats.gain += gain;
                 st.stats.reached += d.reached as u64;
                 st.stats.ms_saved += d.ms_saved;
+                if f.slice {
+                    st.stats.slices += 1;
+                    st.stats.slice_gain += gain;
+                }
                 if s.cfg.verbose {
                     println!(
-                        "p2p: played {} from {}: {}f +{}({:.1}) ^{} -{}f stages +{} -{}f gain {:.1} -> peer {:.2}/kf{}",
+                        "p2p: played {}{} from {}: {}f +{}({:.1}) ^{} -{}f stages +{} -{}f gain {:.1} -> peer {:.2}/kf{}",
                         hex(&f.hash),
+                        if f.slice { " (slice)" } else { "" },
                         f.from.fmt_short(),
                         f.frames,
                         d.added_raw,
@@ -674,13 +814,15 @@ impl Shared {
             })
             .collect();
         format!(
-            "p2p: {} peers, own {:.2}/kf | out: published {} served {} | in: announces {} fetched {} (failed {}) played {} ({}kf, gain {:.0}, stages +{} -{}f, {} groups) | {}",
+            "p2p: {} peers, own {:.2}/kf | out: published {} relayed {} served {} | in: announces {} fetched {} (via relay {}, failed {}) played {} ({}kf, gain {:.0}, stages +{} -{}f, {} groups, {} slices gain {:.0}) | {}",
             st.peers.len(),
             st.own_rate(),
             t.published,
+            t.relayed,
             t.served,
             t.announces,
             t.fetched,
+            t.via_relay,
             t.fetch_failed,
             t.played,
             t.frames_in / 1000,
@@ -688,6 +830,8 @@ impl Shared {
             t.reached,
             t.ms_saved,
             st.touched_all.len(),
+            t.slices,
+            t.slice_gain,
             list.join(" ")
         )
     }

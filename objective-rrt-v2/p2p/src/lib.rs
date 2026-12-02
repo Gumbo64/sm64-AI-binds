@@ -7,7 +7,7 @@
 //! - `wire`: messages, signatures, replay packing.
 //! - `score`: per-peer gain per frame, Thompson sampling, decay.
 //! - `bridge`: the search side (oss2's per-step hook): play in, pick out.
-//! - `node`: the iroh side: gossip, feed/get protocol, fetch/poll tasks.
+//! - `node`: the iroh side: gossip, feed protocol, replays as iroh-blobs, fetch/poll/relay tasks.
 
 pub mod bridge;
 pub mod node;
