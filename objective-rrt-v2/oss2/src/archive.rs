@@ -38,19 +38,6 @@ pub fn is_damaged_tier(busy: bool, wedges: u8, lava_boost: bool) -> bool {
     !busy && (lava_boost || (wedges > 0 && wedges < HEALTHY_MIN_WEDGES))
 }
 
-#[inline]
-fn health_weight(c: &Cell) -> f32 {
-    let mut w = if c.busy || c.wedges == 0 {
-        1.0
-    } else {
-        (c.wedges as f32 / 8.0).clamp(0.25, 1.0)
-    };
-    if c.lava_boost {
-        w *= 0.35;
-    }
-    w
-}
-
 /// A key entry: (objective id, field, value).
 pub type Entry = (u16, u8, i32);
 
@@ -1217,7 +1204,7 @@ impl Archive {
                     continue;
                 }
                 let unvisited_bonus = if c.damaged { 0.0 } else { 0.15 / (1.0 + c.visits) };
-                let s = c.sample(rng) * health_weight(c) + unvisited_bonus;
+                let s = c.sample(rng) + unvisited_bonus;
                 if best.is_none_or(|(_, bs)| s > bs) {
                     best = Some((i, s));
                 }
@@ -1264,7 +1251,7 @@ impl Archive {
             if c.dominated {
                 return;
             }
-            let s = c.sample(rng) * health_weight(c) + bonus;
+            let s = c.sample(rng) + bonus;
             if s > best.1 {
                 best = (i, s);
             }

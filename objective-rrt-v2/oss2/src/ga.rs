@@ -581,32 +581,24 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
         } else {
             None
         };
-        let allow_lava = obj.allows_lava_boost();
         for &cid in pool {
             let i = cid as usize;
             let c = &archive.cells[i];
             if c.busy || c.dominated || (!stay_in_lane && crate::speed::progress(c) != my_prog) {
                 continue;
             }
-            let health_pen = if allow_lava {
-                0.0
-            } else {
-                let lava_pen = if c.lava_boost { 400.0 } else { 0.0 };
-                let missing = if c.wedges > 0 { 8u8.saturating_sub(c.wedges) } else { 0 };
-                lava_pen + 60.0 * missing as f32
-            };
             let score = if let Some(sp) = path_guide {
                 let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
                 if pr.off > 2400.0 {
                     continue;
                 }
-                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + health_pen + rng.random_range(0.0..180.0)
+                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
             } else {
                 let dx = c.pos[0] as f32 - tgt[0];
                 let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
                 let dz = c.pos[2] as f32 - tgt[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * c.visits + health_pen + rng.random_range(0.0..120.0)
+                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
             };
             if best_cand.is_none_or(|(_, bs)| score < bs) {
                 best_cand = Some((i, score));
@@ -744,32 +736,24 @@ pub(crate) fn plan_directive_job(
         } else {
             None
         };
-        let allow_lava = obj.allows_lava_boost();
         for &cid in pool {
             let i = cid as usize;
             let c = &archive.cells[i];
             if c.busy || c.dominated || (!stay_in_lane && crate::speed::progress(c) != my_prog) {
                 continue;
             }
-            let health_pen = if allow_lava {
-                0.0
-            } else {
-                let lava_pen = if c.lava_boost { 400.0 } else { 0.0 };
-                let missing = if c.wedges > 0 { 8u8.saturating_sub(c.wedges) } else { 0 };
-                lava_pen + 60.0 * missing as f32
-            };
             let score = if let Some(sp) = path_guide {
                 let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
                 if pr.off > 2400.0 {
                     continue;
                 }
-                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + health_pen + rng.random_range(0.0..180.0)
+                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
             } else {
                 let dx = c.pos[0] as f32 - tgt[0];
                 let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
                 let dz = c.pos[2] as f32 - tgt[2];
                 let dist = (dx * dx + dy * dy + dz * dz).sqrt();
-                dist + 280.0 * c.visits + health_pen + rng.random_range(0.0..120.0)
+                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
             };
             if best_cand.is_none_or(|(_, bs)| score < bs) {
                 best_cand = Some((i, score));

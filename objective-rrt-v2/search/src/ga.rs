@@ -2013,23 +2013,6 @@ fn ga_regret() -> usize {
     *N.get_or_init(|| std::env::var("OBRRT_GA_REGRET").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
-/// Non-fatal damage / lava-boost penalty (in ETA frames) for one rollout step
-/// when the active objective does not intentionally allow lava boosts.
-/// - Losing wedges costs `20.0` ETA frames per wedge (so a 3-wedge lava hit
-///   costs `60.0` ETA frames; genuine shortcuts saving >60f still win while
-///   gratuitous lava hops lose).
-/// - Entering `ACT_LAVA_BOOST` costs at least `45.0` ETA frames immediately
-///   (using `.max(...)` so wedge loss on the same frame is not double-counted).
-/// - Healing gives `0.0` bonus (asymmetric).
-fn nonfatal_damage_penalty(allow_lava: bool, prev_wedges: i32, cur_wedges: i32, prev_action: u32, cur_action: u32) -> f64 {
-    if allow_lava {
-        return 0.0;
-    }
-    let wedge_pen = if cur_wedges < prev_wedges { 20.0 * (prev_wedges - cur_wedges) as f64 } else { 0.0 };
-    let lava_entry_pen = if cur_action == ACT_LAVA_BOOST && prev_action != ACT_LAVA_BOOST { 45.0 } else { 0.0 };
-    wedge_pen.max(lava_entry_pen)
-}
-
 /// The open fitness with regret: per step k (state k + 1) the discounted sum
 /// S_k minus max over j in (k, k + n] of γ^j × (eta_j − eta_k) for a rise in
 /// the same stage, or γ^j × `death` for a death or Lost at j; the best value
@@ -2318,8 +2301,6 @@ impl Worker {
         let (mut sum, mut disc) = (0.0, 1.0);
         let (mut best, mut at, mut cut_eta) = (0.0, 0, prev);
         let allow_lava_stages: Vec<bool> = stages.iter().map(|o| o.allows_lava_boost()).collect();
-        let mut prev_wedges = start.wedges();
-        let mut prev_action = start.action;
         // OBRRT_GA_REGRET=N: per step (reward, the stage's ETA after it, the
         // stage index, the cut ETA, can_cut), for the regretted argmax after the fold.
         let regret = ga_regret();
@@ -2433,11 +2414,7 @@ impl Worker {
                 }
             }
             let allow_lava = allow_lava_stages[k];
-            let cur_wedges = st.wedges();
             let cur_action = st.action;
-            r -= nonfatal_damage_penalty(allow_lava, prev_wedges, cur_wedges, prev_action, cur_action);
-            prev_wedges = cur_wedges;
-            prev_action = cur_action;
             traj.push(st);
             r += prev - eta.frames();
             if eta.done() {
@@ -3241,23 +3218,6 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn nonfatal_damage_penalty_scales_and_respects_allow_lava() {
-        const ACT_WALKING: u32 = 0x0400_0440;
-        // Opt-in lava objectives incur zero penalty.
-        assert_eq!(nonfatal_damage_penalty(true, 8, 5, ACT_WALKING, ACT_LAVA_BOOST), 0.0);
-        // Normal damage: 20 ETA-frames per wedge lost, asymmetric (healing = 0).
-        assert_eq!(nonfatal_damage_penalty(false, 8, 7, ACT_WALKING, ACT_WALKING), 20.0);
-        assert_eq!(nonfatal_damage_penalty(false, 8, 5, ACT_WALKING, ACT_WALKING), 60.0);
-        assert_eq!(nonfatal_damage_penalty(false, 5, 6, ACT_WALKING, ACT_WALKING), 0.0);
-        // Entering ACT_LAVA_BOOST: minimum 45 ETA-frames even before wedges drain;
-        // 3-wedge drop on entry frame uses .max(...) => 60 (no double-counting).
-        assert_eq!(nonfatal_damage_penalty(false, 8, 8, ACT_WALKING, ACT_LAVA_BOOST), 45.0);
-        assert_eq!(nonfatal_damage_penalty(false, 8, 5, ACT_WALKING, ACT_LAVA_BOOST), 60.0);
-        // Staying in ACT_LAVA_BOOST without further wedge loss incurs no extra entry penalty.
-        assert_eq!(nonfatal_damage_penalty(false, 5, 5, ACT_LAVA_BOOST, ACT_LAVA_BOOST), 0.0);
-    }
 
     #[test]
     fn regret_best_skips_disallowed_mid_lava_cut() {
