@@ -15,10 +15,10 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
-use obrrt_core::buttons::A_BUTTON;
+use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
 use obrrt_core::layout::{
     ACT_FLAG_INVULNERABLE, LEVEL_BOB, LEVEL_BOWSER_1, LEVEL_BOWSER_2, LEVEL_BOWSER_3, LEVEL_CASTLE,
-    LEVEL_CASTLE_GROUNDS, LEVEL_LLL, LEVEL_TOTWC, LEVEL_WF,
+    LEVEL_CASTLE_GROUNDS, LEVEL_LLL, LEVEL_TOTWC, LEVEL_TTC, LEVEL_VCUTM, LEVEL_WF,
 };
 use obrrt_core::{Arrival, GamePad, Generator, Objective, St, check_layout, dist, read_state, start_eta};
 use obrrt_objectives::Registry;
@@ -50,6 +50,8 @@ const ACT_LAVA_BOOST: u32 = 0x0102_08B7;
 const ACT_LAVA_BOOST_LAND: u32 = 0x0800_0239;
 const ACT_FLYING: u32 = 0x1088_0899;
 const ACT_HOLDING_BOWSER: u32 = 0x0000_0391;
+const ACT_LEDGE_GRAB: u32 = 0x0800_034B;
+const ACT_SOFT_BONK: u32 = 0x0102_08B6;
 const MARIO_WING_CAP: u32 = 0x08;
 
 const SEEDS_5: [u64; 5] = [101, 202, 303, 404, 505];
@@ -216,7 +218,9 @@ struct Extracted6943 {
     lll_a1_red_entry: Option<SavedState>,
     lll_volcano_entry: Option<SavedState>,
     castle_2f_entry: Option<SavedState>,
+    castle_3f_ttc: Option<SavedState>,
     blj50_neg_hs_land: Option<SavedState>,
+    ledge_grab_state: Option<SavedState>,
     bowser1_start: Option<SavedState>,
     bowser1_hold: Option<SavedState>,
     bowser2_start: Option<SavedState>,
@@ -238,6 +242,8 @@ struct Extracted7310 {
     bob_hyperfly_24286: Option<SavedState>,
     bob_hyperfly_28924: Option<SavedState>,
     bob_hyperfly_in_air: Option<SavedState>,
+    cap_switch_state: Option<SavedState>,
+    ledge_grab_state: Option<SavedState>,
 }
 
 fn extract_6943(game_gen: &SM64GameGenerator, m64_path: &str) -> Result<Extracted6943> {
@@ -254,7 +260,9 @@ fn extract_6943(game_gen: &SM64GameGenerator, m64_path: &str) -> Result<Extracte
         lll_a1_red_entry: None,
         lll_volcano_entry: None,
         castle_2f_entry: None,
+        castle_3f_ttc: None,
         blj50_neg_hs_land: None,
+        ledge_grab_state: None,
         bowser1_start: None,
         bowser1_hold: None,
         bowser2_start: None,
@@ -276,6 +284,11 @@ fn extract_6943(game_gen: &SM64GameGenerator, m64_path: &str) -> Result<Extracte
         }
         if !s.controllable() || !s.alive() {
             continue;
+        }
+
+        if ex.ledge_grab_state.is_none() && s.action == ACT_LEDGE_GRAB {
+            let full = read_state(&game, f, true);
+            ex.ledge_grab_state = Some(SavedState { label: "ledge_grab_6943".into(), st: full, save: game.save_state() });
         }
 
         // Castle Grounds flat walking & jump states for Policy tests
@@ -378,6 +391,14 @@ fn extract_6943(game_gen: &SM64GameGenerator, m64_path: &str) -> Result<Extracte
                     });
                 }
             }
+            if ex.castle_3f_ttc.is_none() && s.pos[2] > 5050.0 && s.pos[1] >= 2200.0 {
+                let full = read_state(&game, f, true);
+                ex.castle_3f_ttc = Some(SavedState {
+                    label: "castle_3f_room".into(),
+                    st: full,
+                    save: game.save_state(),
+                });
+            }
         }
 
         // Bowser 1, 2, 3 (check via find_bowser_obj so we capture them even with lib.rs:222 bug!)
@@ -448,7 +469,7 @@ fn extract_6943(game_gen: &SM64GameGenerator, m64_path: &str) -> Result<Extracte
             if hdist_pts(cur.pos, waypoints[wp_i]) < 150.0 && wp_i + 1 < waypoints.len() {
                 wp_i += 1;
             }
-            let pad = mover.control(&cur, waypoints[wp_i], Arrival::Stop, 0, step, 0, None);
+            let pad = mover.control(&cur, waypoints[wp_i], Arrival::Stop, 0, step, 4, None);
             game.step_game(pad)?;
             f += 1;
             cur = read_state(&game, f, false);
@@ -471,6 +492,35 @@ fn extract_6943(game_gen: &SM64GameGenerator, m64_path: &str) -> Result<Extracte
                         save: game.save_state(),
                     });
                     break;
+                }
+            }
+        }
+    }
+
+    // Walk cleanly in real WASM from the Castle 3F entry right up to the TTC clock face [-205, 2253, 6820]!
+    if let Some(ref c3) = ex.castle_3f_ttc.clone() {
+        if find_obj(&c3.st, "TtcClock::EnterAt").is_none() {
+            game.load_state(&c3.save)?;
+            obrrt_core::mover::publish();
+            let mover = obrrt_core::mover::mover().expect("mover installed");
+            let mut cur = c3.st.clone();
+            let mut f = c3.st.frame;
+            let ttc_wait = [-205.0f32, 2253.0, 6820.0];
+            for step in 0..220 {
+                let pad = mover.control(&cur, ttc_wait, Arrival::Stop, 0, step, 4, None);
+                game.step_game(pad)?;
+                f += 1;
+                cur = read_state(&game, f, false);
+                if cur.level as u32 == LEVEL_CASTLE && cur.area == 2 && cur.controllable() && hdist_pts(cur.pos, ttc_wait) < 400.0 {
+                    let full = read_state(&game, f, true);
+                    if find_obj(&full, "TtcClock::EnterAt").is_some() {
+                        ex.castle_3f_ttc = Some(SavedState {
+                            label: "castle_3f_ttc".into(),
+                            st: full,
+                            save: game.save_state(),
+                        });
+                        break;
+                    }
                 }
             }
         }
@@ -500,6 +550,8 @@ fn extract_7310(
         bob_hyperfly_24286: None,
         bob_hyperfly_28924: None,
         bob_hyperfly_in_air: None,
+        cap_switch_state: None,
+        ledge_grab_state: None,
     };
 
     for (i, &p) in pads[..limit].iter().enumerate() {
@@ -508,6 +560,31 @@ fn extract_7310(
         let s = read_state(&game, f, false);
         if !s.controllable() || !s.alive() {
             continue;
+        }
+
+        if ex.ledge_grab_state.is_none() && s.action == ACT_LEDGE_GRAB {
+            let full = read_state(&game, f, true);
+            ex.ledge_grab_state = Some(SavedState { label: "ledge_grab_7310".into(), st: full, save: game.save_state() });
+        }
+
+        // Unpressed CapSwitch in VCutM (18) or TotWC (29) near the switch (for CapSwitch::CutsceneSkip)
+        if ex.cap_switch_state.is_none()
+            && matches!(s.level as u32, LEVEL_VCUTM | LEVEL_TOTWC)
+            && s.action & obrrt_core::layout::ACT_FLAG_AIR == 0
+        {
+            let full = read_state(&game, f, true);
+            let near_sw = full.objects().iter().any(|o| {
+                o.bhv_name() == "bhvCapSwitch"
+                    && matches!(o.action, 0 | 1)
+                    && dist(full.pos, o.pos) < 900.0
+            });
+            if near_sw && find_obj(&full, "CapSwitch::CutsceneSkip").is_some() {
+                ex.cap_switch_state = Some(SavedState {
+                    label: if s.level as u32 == LEVEL_VCUTM { "vcutm_capswitch".into() } else { "totwc_capswitch".into() },
+                    st: full,
+                    save: game.save_state(),
+                });
+            }
         }
 
         // TotWC ACT_FLYING (around f=13758)
@@ -644,6 +721,8 @@ fn extract_7310(
             && ex.bob_hyperfly_24286.is_some()
             && ex.bob_hyperfly_in_air.is_some()
             && ex.bob_hyperfly_28924.is_some()
+            && ex.cap_switch_state.is_some()
+            && ex.ledge_grab_state.is_some()
             && (!need_lll_volcano || ex.lll_volcano_entry.is_some());
         if done_core {
             eprintln!("[extract] 7310M all target states found by frame {f}!");
@@ -1507,6 +1586,225 @@ fn test_cup_braking_flat(
     })
 }
 
+fn test_ttc_clock_enter_at(
+    game_gen: &SM64GameGenerator,
+    saved: &SavedState,
+    speed_label: &str,
+    target_speed: u8,
+    params: GaParams,
+) -> Result<ScoreRow> {
+    let want_key = format!("TtcClock::EnterAt {speed_label}");
+    let obj = find_obj_pred(&saved.st, |o| o.kind() == "TtcClock::EnterAt" && o.key() == want_key)
+        .with_context(|| format!("{want_key} not generated at {}", saved.label))?;
+    let res = run_seeds(game_gen, saved, obj, &SEEDS_5, params, true)?;
+    let passed = res.iter().filter(|r| r.success).count();
+    let best_frames = res.iter().filter(|r| r.success).map(|r| r.played).min();
+    let mut best_eta = f64::INFINITY;
+    let mut stall_info = String::new();
+
+    println!("\n=== [9a] TtcClock::EnterAt({speed_label}) ({}) ===", saved.summary());
+    for r in &res {
+        let end = r.traj.last().unwrap();
+        let entered_ttc = r.traj.iter().any(|s| s.level as u32 == LEVEL_TTC);
+        let speed_ok = r.traj.iter().any(|s| s.level as u32 == LEVEL_TTC && s.ttc_speed == target_speed);
+        if r.end_eta < best_eta {
+            best_eta = r.end_eta;
+            if !r.success {
+                stall_info = format!(
+                    "eta={:.1} L{} ttcSpd={} pos=({:.0},{:.0},{:.0})",
+                    r.end_eta, end.level, end.ttc_speed, end.pos[0], end.pos[1], end.pos[2]
+                );
+            }
+        }
+        println!(
+            "  seed {:3}: {} played={:3}f eta={:5.1}->{:5.1} ttc={} spdOk={} endL={} endSpd={} pos=({:.0},{:.0},{:.0})",
+            r.seed,
+            if r.success { "PASS" } else { "FAIL" },
+            r.played,
+            r.start_eta,
+            r.end_eta,
+            entered_ttc as u8,
+            speed_ok as u8,
+            end.level,
+            end.ttc_speed,
+            end.pos[0],
+            end.pos[1],
+            end.pos[2],
+        );
+    }
+
+    Ok(ScoreRow {
+        directive: format!("TtcClock::EnterAt({speed_label})"),
+        state: saved.label.clone(),
+        passed,
+        attempts: res.len(),
+        best_frames: best_frames.map_or("-".into(), |f| format!("{f}f")),
+        key_metrics: format!("targetSpd={target_speed}, bestETA={best_eta:.1}"),
+        diagnosis: if passed == res.len() { "OK".into() } else if passed > 0 { format!("partial; {stall_info}") } else { stall_info },
+    })
+}
+
+fn test_wing_red_next(
+    game_gen: &SM64GameGenerator,
+    saved: &SavedState,
+    params: GaParams,
+) -> Result<ScoreRow> {
+    let obj = find_obj(&saved.st, "WingRed::Next")
+        .with_context(|| format!("WingRed::Next not generated at {}", saved.label))?;
+    let res = run_seeds(game_gen, saved, obj, &SEEDS_5, params, true)?;
+    let passed = res.iter().filter(|r| r.success).count();
+    let best_frames = res.iter().filter(|r| r.success).map(|r| r.played).min();
+    let mut best_eta = f64::INFINITY;
+    let mut max_reds = saved.st.red_coins;
+    let mut stall_info = String::new();
+
+    println!("\n=== [9b] WingRed::Next ({}) ===", saved.summary());
+    for r in &res {
+        let end = r.traj.last().unwrap();
+        let peak_red = r.traj.iter().map(|s| s.red_coins).max().unwrap_or(saved.st.red_coins);
+        max_reds = max_reds.max(peak_red);
+        if r.end_eta < best_eta {
+            best_eta = r.end_eta;
+            if !r.success {
+                stall_info = format!(
+                    "eta={:.1} red={}->{} fv={:.1} act={:#x}",
+                    r.end_eta, saved.st.red_coins, end.red_coins, end.forward_vel, end.action
+                );
+            }
+        }
+        println!(
+            "  seed {:3}: {} played={:3}f eta={:5.1}->{:5.1} red={}->{} endFv={:.1} act={:#x}",
+            r.seed,
+            if r.success { "PASS" } else { "FAIL" },
+            r.played,
+            r.start_eta,
+            r.end_eta,
+            saved.st.red_coins,
+            peak_red,
+            end.forward_vel,
+            end.action
+        );
+    }
+
+    Ok(ScoreRow {
+        directive: "WingRed::Next".into(),
+        state: saved.label.clone(),
+        passed,
+        attempts: res.len(),
+        best_frames: best_frames.map_or("-".into(), |f| format!("{f}f")),
+        key_metrics: format!("red={}->{max_reds}, bestETA={best_eta:.1}", saved.st.red_coins),
+        diagnosis: if passed == res.len() { "OK".into() } else if passed > 0 { format!("partial; {stall_info}") } else { stall_info },
+    })
+}
+
+fn test_cap_switch_cutscene_skip(
+    game_gen: &SM64GameGenerator,
+    saved: &SavedState,
+    params: GaParams,
+) -> Result<ScoreRow> {
+    let obj = find_obj(&saved.st, "CapSwitch::CutsceneSkip")
+        .with_context(|| format!("CapSwitch::CutsceneSkip not generated at {}", saved.label))?;
+    let res = run_seeds(game_gen, saved, obj, &SEEDS_5, params, true)?;
+    let passed = res.iter().filter(|r| r.success).count();
+    let best_frames = res.iter().filter(|r| r.success).map(|r| r.played).min();
+    let mut best_eta = f64::INFINITY;
+    let mut pressed_cnt = 0usize;
+    let mut stall_info = String::new();
+
+    println!("\n=== [9c] CapSwitch::CutsceneSkip ({}) ===", saved.summary());
+    for r in &res {
+        let end = r.traj.last().unwrap();
+        let cap_set = (end.save_flags & 0x0E) != (saved.st.save_flags & 0x0E);
+        if cap_set {
+            pressed_cnt += 1;
+        }
+        if r.end_eta < best_eta {
+            best_eta = r.end_eta;
+            if !r.success {
+                stall_info = format!(
+                    "eta={:.1} capSet={} dlg={} act={:#x}",
+                    r.end_eta, cap_set as u8, end.dialog, end.action
+                );
+            }
+        }
+        println!(
+            "  seed {:3}: {} played={:3}f eta={:5.1}->{:5.1} capSet={} dlg={} ctrl={} act={:#x}",
+            r.seed,
+            if r.success { "PASS" } else { "FAIL" },
+            r.played,
+            r.start_eta,
+            r.end_eta,
+            cap_set as u8,
+            end.dialog,
+            end.controllable() as u8,
+            end.action
+        );
+    }
+
+    Ok(ScoreRow {
+        directive: "CapSwitch::CutsceneSkip".into(),
+        state: saved.label.clone(),
+        passed,
+        attempts: res.len(),
+        best_frames: best_frames.map_or("-".into(), |f| format!("{f}f")),
+        key_metrics: format!("capSet={pressed_cnt}/5, bestETA={best_eta:.1}"),
+        diagnosis: if passed == res.len() { "OK".into() } else if passed > 0 { format!("partial; {stall_info}") } else { stall_info },
+    })
+}
+
+fn test_ledge_grab_z_cancel(game_gen: &SM64GameGenerator, saved: &SavedState) -> Result<ScoreRow> {
+    let mut game = game_gen.create_game()?;
+    let s0 = saved.st.clone();
+    // Target well below Mario (`dy = -300`): must fire instant 1-frame Z_TRIG cancel (`let_go_of_ledge`)!
+    let target_low = [s0.pos[0], s0.pos[1] - 300.0, s0.pos[2] + 300.0];
+    let target_high = [s0.pos[0], s0.pos[1] + 200.0, s0.pos[2] + 300.0];
+
+    // 1. Z-cancel drop test in real WASM via moves::classify + moves::pad_for_with (same path as Library::control):
+    game.load_state(&saved.save)?;
+    let kind_low = obrrt_objectives::moves::classify_with(&s0, target_low, Arrival::Pass);
+    let pad_z = obrrt_objectives::moves::pad_for_with(kind_low, &s0, target_low, Arrival::Pass, 0);
+    game.step_game(pad_z)?;
+    let after_1f = read_state(&game, s0.frame + 1, false);
+    let pressed_z = (pad_z.button & Z_TRIG) != 0;
+    let dropped_1f = after_1f.action == ACT_SOFT_BONK;
+
+    // 2. Baseline climb test (target above) for frame-count comparison:
+    game.load_state(&saved.save)?;
+    let mut cur = s0.clone();
+    let mut climb_frames = 0usize;
+    for f in 0..25 {
+        let kind_hi = obrrt_objectives::moves::classify_with(&cur, target_high, Arrival::Pass);
+        let pad_a = obrrt_objectives::moves::pad_for_with(kind_hi, &cur, target_high, Arrival::Pass, f);
+        game.step_game(pad_a)?;
+        cur = read_state(&game, s0.frame + f as u32 + 1, false);
+        climb_frames = f + 1;
+        if cur.action != ACT_LEDGE_GRAB && !(0x0000_054C..=0x0000_054F).contains(&cur.action) {
+            break;
+        }
+    }
+
+    println!("\n=== [9d] ACT_LEDGE_GRAB Z-Cancel ({}) ===", saved.summary());
+    println!(
+        "  pad_z={:#06x} (Z={}) after1fAct={:#010x} dropped1f={} vs climbFrames={climb_frames}f",
+        pad_z.button, pressed_z as u8, after_1f.action, dropped_1f as u8
+    );
+
+    let ok = pressed_z && dropped_1f && climb_frames >= 8;
+    Ok(ScoreRow {
+        directive: "Moves::LedgeGrabZCancel".into(),
+        state: saved.label.clone(),
+        passed: usize::from(ok),
+        attempts: 1,
+        best_frames: if ok { "1f".into() } else { "-".into() },
+        key_metrics: format!("Z={}, 1fAct={:#x}, climb={climb_frames}f", pressed_z as u8, after_1f.action),
+        diagnosis: if ok {
+            format!("OK (1f Z-cancel -> SOFT_BONK vs {climb_frames}f climb)")
+        } else {
+            format!("Z={pressed_z} act={:#x} climb={climb_frames}f", after_1f.action)
+        },
+    })
+}
+
 fn main() -> Result<()> {
     let t0 = Instant::now();
     let (tech, tech_names) = obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
@@ -1570,6 +1868,10 @@ fn main() -> Result<()> {
         ("8a grounds_walk", &ex16.grounds_walk),
         ("8b grounds_jump", &ex16.grounds_jump),
         ("8c blj50_neg_hs_land", &ex16.blj50_neg_hs_land),
+        ("9a castle_3f_ttc", &ex16.castle_3f_ttc),
+        ("9b cap_switch_state", &ex120.cap_switch_state),
+        ("9c ledge_grab_6943", &ex16.ledge_grab_state),
+        ("9d ledge_grab_7310", &ex120.ledge_grab_state),
     ];
     println!("\n--- Extracted Real TAS States ---");
     for (name, opt) in all_extracted {
@@ -1700,6 +2002,23 @@ fn main() -> Result<()> {
         }
         if let Some(ref s) = ex16.blj50_neg_hs_land {
             rows.push(test_cup_braking_flat(&game_gen, s, params)?);
+        }
+    }
+
+    // 9. 120-Star Directives & Ledge-Grab Z-Cancel (BATTLETEST_ONLY=star120)
+    if want_section("star120") {
+        if let Some(ref s) = ex16.castle_3f_ttc {
+            rows.push(test_ttc_clock_enter_at(&game_gen, s, "stopped", 3, params)?);
+            rows.push(test_ttc_clock_enter_at(&game_gen, s, "slow", 0, params)?);
+        }
+        if let Some(ref s) = ex120.totwc_fly_target {
+            rows.push(test_wing_red_next(&game_gen, s, params)?);
+        }
+        if let Some(ref s) = ex120.cap_switch_state {
+            rows.push(test_cap_switch_cutscene_skip(&game_gen, s, params)?);
+        }
+        if let Some(ref s) = ex120.ledge_grab_state.as_ref().or(ex16.ledge_grab_state.as_ref()) {
+            rows.push(test_ledge_grab_z_cancel(&game_gen, s)?);
         }
     }
 

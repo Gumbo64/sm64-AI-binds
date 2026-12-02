@@ -67,12 +67,17 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if let Some(h) = ddd_pole::Hop::new(b) {
         out.push(Arc::new(h));
         if b.red_coins < 4 {
-            if let Some(r) = coins::RedNext::new(b) {
+            for r in coins::RedNext::portfolio(b) {
                 out.push(Arc::new(r));
             }
         }
-    } else if let Some(r) = coins::RedNext::new(b) {
-        out.push(Arc::new(r));
+    } else {
+        for r in coins::RedNext::portfolio(b) {
+            out.push(Arc::new(r));
+        }
+    }
+    if let Some(w) = coins::WingRed::new(b) {
+        out.push(Arc::new(w));
     }
     if let Some(r) = coins::RedRide::new(b) {
         out.push(Arc::new(r));

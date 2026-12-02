@@ -46,6 +46,7 @@ mod wfclimb;
 pub mod blj;
 pub mod lblj;
 pub mod star16;
+pub mod star120;
 pub mod pssabc;
 pub mod cupbraking;
 pub mod bljany;
@@ -97,6 +98,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("jrbclesshyper") { out.extend(jrbcless::PillarHyper::new(b)); }
     if enabled("lblj") && lblj::Lblj::start(b) { out.push(Arc::new(lblj::Lblj)); }
     if enabled("star16") { star16::generate_level(b, out); }
+    if enabled("star120") { star120::generate_level(b, out); }
     if enabled("pssabc") { pssabc::generate_level(b, out); }
     if enabled("cupbraking") { cupbraking::generate(b, out); }
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
@@ -242,6 +244,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
 }, Technique {
     name: "star16",
     description: "16-star skip Directives: Door30Blj (SBLJ past 30-star door), MipsClip (carry MIPS past 30-star door), Door50Blj (2F->3F stair BLJ past 50-star door), Climb3F, EndlessStairsBlj (BLJ up endless stairs to BitS); also softens DDD/BitFS/BitS warps once physically behind each locked door",
+    tags: &[Tag::Location],
+    course: None,
+}, Technique {
+    name: "star120",
+    description: "120-star castle Directives: Tech::ToadHmcKnockback (Basement HMC Toad star grab + wall jump-kick -48 knockback glide onto HMC metal portal) and TtcClock::EnterAt (Upstairs TTC clock minute-hand timed entry for STOPPED/SLOW/FAST/RANDOM)",
     tags: &[Tag::Location],
     course: None,
 }, Technique {

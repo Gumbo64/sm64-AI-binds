@@ -598,12 +598,31 @@ fn air_actionable(a: u32) -> bool {
     matches!(a, ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_TRIPLE_JUMP | ACT_BACKFLIP | ACT_SIDE_FLIP)
 }
 
+/// Whether `ACT_LEDGE_GRAB` should fire an instant 1-frame `Z_TRIG` cancel
+/// (`let_go_of_ledge`, `mario_actions_automatic.c:509-520`) instead of a 14f climb:
+/// - `dy <= -150.0` (target is below — drop off immediately!), OR
+/// - walkable floor exists within `100.0` below `pos` at `pos - 60 * facing`
+///   (`let_go_of_ledge` 1-frame floor snap!).
+fn ledge_z_cancel(st: &St, ctx: &Ctx) -> bool {
+    if ctx.dy <= -150.0 {
+        return true;
+    }
+    let f = facing_dir(st);
+    let bx = st.pos[0] - 60.0 * f[0];
+    let bz = st.pos[2] - 60.0 * f[1];
+    geom::with_grid(st.zone(), |g| {
+        g.floor_below(bx, bz, st.pos[1] + 5.0)
+            .is_some_and(|fl| st.pos[1] - fl.y <= geom::LEDGE_DROP)
+    })
+    .unwrap_or(false)
+}
+
 fn select(st: &St, key: &MoveKey, ctx: &Ctx) -> MoveKind {
     use GeomClass as G;
     use StartClass as S;
     let a = st.action;
     match key.start {
-        S::LedgeGrab => return if ctx.dy > -150.0 { MoveKind::LedgeClimb } else { MoveKind::Air },
+        S::LedgeGrab => return MoveKind::LedgeClimb,
         S::HitWall => {
             // Kick off unless the target is well below on this side: it
             // turns him around with 52 up (a reversal, or the next wall
@@ -1045,7 +1064,14 @@ pub fn pad_for_with(kind: MoveKind, st: &St, target: [f32; 3], arrival: Arrival,
         // Let go of the stick at the edge (decelerates; the GA can still
         // try the drop).
         MoveKind::FallSafe => GamePad::new(0, 0, 0),
-        MoveKind::LedgeClimb => pad(if even { A_BUTTON } else { 0 }),
+        MoveKind::LedgeClimb => {
+            let ctx = Ctx::with(st, target, arrival);
+            if ledge_z_cancel(st, &ctx) {
+                pad(if st.action_timer == 0 || even { Z_TRIG } else { 0 })
+            } else {
+                pad(if even { A_BUTTON } else { 0 })
+            }
+        }
         MoveKind::SlideEscape => pad(if even { A_BUTTON } else { 0 }),
         MoveKind::SlideRide => pad(0),
     }

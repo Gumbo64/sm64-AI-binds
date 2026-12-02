@@ -291,33 +291,38 @@ pub struct SelectAct {
 }
 
 impl SelectAct {
-    /// The acts worth selecting on the act select screen open in `b`: those
-    /// it can load whose star is missing. The game loads min(selected act,
-    /// first missing act), so that is the first missing act; when only the
-    /// 100-coin star is missing, every act (it can be collected in any).
+    /// The acts worth selecting on the act select screen open in `b`.
+    /// SM64 (`star_select.c:435-439`) loads `min(selected_act, sInitSelectedActNum)`,
+    /// so every selectable act in `1..=b.act_init` loads a distinct act number
+    /// (allowing 120-star routes to legally enter earlier acts like Act 1 after
+    /// collecting later acts, e.g. CCM Act 1 after Act 2/5, WF Act 1 after Act 2,
+    /// TTC Act 1 after Act 2). When all 6 act stars are collected (`acts_done`)
+    /// or 6+ stars give 7 slots (`b.act_init > 6`), every act `1..=6` is offered.
     pub fn options(b: &St) -> Vec<SelectAct> {
         let course = b.course;
         let acts_done = (0..6).all(|i| b.has_star(course, i));
+        // Selectable acts, in cursor order: collected ones and the first
+        // missing one (all six once the acts are done, or with seven slots).
+        let selectable: Vec<u8> = (1..=6u8)
+            .filter(|&a| acts_done || b.act_init > 6 || b.has_star(course, a - 1) || a == b.act_init)
+            .collect();
         let mut acts: Vec<u8> = Vec::new();
         if acts_done {
             if !b.has_star(course, 6) {
                 acts.extend(1..=6);
             }
-        } else if (1..=6).contains(&b.act_init) && !b.has_star(course, b.act_init - 1) {
-            acts.push(b.act_init);
+        } else if (1..=6).contains(&b.act_init) {
+            acts.extend(selectable.iter().copied().filter(|&a| a <= b.act_init));
         } else if b.act_init > 6 {
             // Five act stars and the 100-coin star (six obtained): seven
             // slots show, every one selectable, and the act under the cursor
             // loads (bhv_act_selector_init sets the default to the slot count).
-            acts.extend((1..=6u8).filter(|&a| !b.has_star(course, a - 1)));
+            acts.extend(1..=6);
         }
         if acts.is_empty() {
             // Course done: still leave the screen (the first missing act or 1).
             acts.push(b.act_init.clamp(1, 6));
         }
-        // Selectable acts, in cursor order: collected ones and the first
-        // missing one (all six once the acts are done, or with seven slots).
-        let selectable: Vec<u8> = (1..=6u8).filter(|&a| acts_done || b.act_init > 6 || b.has_star(course, a - 1) || a == b.act_init).collect();
         acts.into_iter()
             .map(|act| {
                 let target = selectable.iter().position(|&a| a == act).unwrap_or(0) as i32;
@@ -401,5 +406,34 @@ impl Objective for SelectAct {
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_act_allows_earlier_acts_up_to_act_init() {
+        let mut b = St::default();
+        b.act_select = true;
+        b.course = 4; // CCM
+        // Acts 1, 2, 5 collected; Act 3 is first missing (`act_init = 3`).
+        b.course_stars[3] = (1 << 0) | (1 << 1) | (1 << 4);
+        b.act_init = 3;
+        b.act_cursor = 2;
+        let opts = SelectAct::options(&b);
+        let acts: Vec<u8> = opts.iter().map(|o| o.act).collect();
+        assert_eq!(acts, vec![1, 2, 3], "must allow earlier acts 1..=act_init");
+        assert_eq!(opts[0].target, 0);
+        assert_eq!(opts[1].target, 1);
+        assert_eq!(opts[2].target, 2);
+
+        // 7-slot screen (act_init > 6): all 6 acts selectable.
+        b.course_stars[3] = 0b101_1111; // 5 act stars + 100-coin star
+        b.act_init = 7;
+        let opts7 = SelectAct::options(&b);
+        let acts7: Vec<u8> = opts7.iter().map(|o| o.act).collect();
+        assert_eq!(acts7, vec![1, 2, 3, 4, 5, 6]);
     }
 }

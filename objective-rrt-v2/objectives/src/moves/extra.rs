@@ -270,8 +270,24 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             ACT_FREEFALL => Some(at(st, target, B_BUTTON)),
             ACT_DIVE | ACT_FORWARD_ROLLOUT => Some(at(st, target, 0)),
             _ if dive_slides(a) => {
-                let edge = ctx.ahead.as_ref().and_then(|ah| ah.drop_depth(ctx.base)).is_some_and(|(e, _)| e <= (fv.abs() * 3.0).max(60.0));
-                Some(if fv >= 45.0 || !edge { at(st, target, rollout_press(frame)) } else { along(st, target) })
+                // Trigger at 100u drops (geom::LEDGE_DROP) and on dynamic object platforms.
+                // Never press B_BUTTON on ACT_DIVE_SLIDE so B is cleanly released for the
+                // next ACT_FREEFALL edge-dive; when descending (`dy < -150`) near a drop,
+                // hold 0 buttons for a 1-frame ACT_DIVE_SLIDE -> ACT_FREEFALL edge-graze
+                // preserving full horizontal speed without dive-roll recovery!
+                let edge = st.floor_obj.is_some()
+                    || ctx
+                        .ahead
+                        .as_ref()
+                        .and_then(|ah| ah.drop_depth(ctx.base))
+                        .is_some_and(|(e, _)| e <= (fv.abs() * 3.0).max(60.0));
+                if edge && (ctx.dy < -150.0 || fv < 45.0) {
+                    Some(along(st, target))
+                } else if above_slide(st) {
+                    Some(along(st, target))
+                } else {
+                    Some(at(st, target, if even { A_BUTTON } else { 0 }))
+                }
             }
             _ if !air && !is_sliding(a) => Some(at(st, target, 0)),
             _ => None,
@@ -378,8 +394,22 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             _ => None,
         },
         Extra::SafeLand => match a {
-            // Roll out cleanly from a fall-canceling dive slide.
-            _ if dive_slides(a) => Some(if above_slide(st) { along(st, target) } else { at(st, target, rollout_press(frame)) }),
+            // Roll out cleanly from a fall-canceling dive slide (with A_BUTTON only so B is
+            // cleanly released), or perform a 1-frame ACT_DIVE_SLIDE -> ACT_FREEFALL edge-graze
+            // when near a 100u drop / object platform with target still below (`dy < -150`).
+            _ if dive_slides(a) => {
+                let edge = st.floor_obj.is_some()
+                    || ctx
+                        .ahead
+                        .as_ref()
+                        .and_then(|ah| ah.drop_depth(ctx.base))
+                        .is_some_and(|(e, _)| e <= (fv.abs() * 3.0).max(60.0));
+                if (ctx.dy < -150.0 && edge) || above_slide(st) {
+                    Some(along(st, target))
+                } else {
+                    Some(at(st, target, if even { A_BUTTON } else { 0 }))
+                }
+            }
             ACT_DIVE | ACT_FORWARD_ROLLOUT | ACT_JUMP_KICK => Some(at(st, target, 0)),
             ACT_AIR_HIT_WALL => Some(at(st, target, A_BUTTON)),
             _ if air && air_actionable(a) => {
@@ -492,7 +522,13 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
             let steep = floor_too_steep(st, ctx) || ctx.ahead.as_ref().is_some_and(|ah| ah.steepest(ctx.dir, ctx.hd.clamp(60.0, 800.0)) > STEEP_GRADE);
             (ctx.dy > 50.0 || steep) && !(ground && above_slide(st))
         }
-        Extra::EdgeHop => away && (a == ACT_FREEFALL || !ctx.air && !is_sliding(a)) && (ctx.hd > 800.0 || ctx.ahead.as_ref().is_none_or(|ah| ah.drop_depth(ctx.base).is_some())),
+        Extra::EdgeHop => {
+            away
+                && (a == ACT_FREEFALL || dive_slides(a) || (!ctx.air && !is_sliding(a)))
+                && (st.floor_obj.is_some()
+                    || ctx.hd > 800.0
+                    || ctx.ahead.as_ref().is_none_or(|ah| ah.drop_depth(ctx.base).is_some()))
+        }
         Extra::JumpDive => away && ctx.dy < 1500.0 && st.ceil_y - st.pos[1] > 300.0,
         Extra::TurnDive => matches!(a, ACT_TURNING_AROUND | ACT_FINISH_TURNING_AROUND | ACT_SIDE_FLIP) || ground && ctx.yaw_err > 0x471C && ctx.fv >= 16.0,
         Extra::ButtBoost => away && (matches!(a, ACT_BUTT_SLIDE | ACT_BEGIN_SLIDING) || speed_floor(st, ctx)),

@@ -64,7 +64,7 @@ impl Objective for Talk {
         true
     }
     fn arrival(&self, _s: &St) -> obrrt_core::Arrival {
-        obrrt_core::Arrival::Stop
+        obrrt_core::Arrival::Pass
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         self.pos_in(s)

@@ -57,8 +57,15 @@ use obrrt_core::{Eta, Mem, Obj, ObjId, Objective, St, dist, frames_for};
 
 use crate::star::{rest_pos, spawned_star, star_blocked, star_of};
 
-/// `SURFACE_DEATH_PLANE` (surface_terrains.h).
+/// `SURFACE_DEATH_PLANE` (`surface_terrains.h:10`) and `SURFACE_VERTICAL_WIND`
+/// (`surface_terrains.h:45`): both invoke `check_death_barrier(m)` in
+/// `interaction.c:1896-1899`.
 const SURFACE_DEATH_PLANE: i16 = 0x0A;
+const SURFACE_VERTICAL_WIND: i16 = 0x38;
+
+fn is_death_plane(floor_type: i16) -> bool {
+    matches!(floor_type, SURFACE_DEATH_PLANE | SURFACE_VERTICAL_WIND)
+}
 /// `check_death_barrier`: the warp is queued below the plane's height + this.
 const LINE: f32 = 2048.0;
 /// Frames between the queue and the warp (level_update.c, level_trigger_warp).
@@ -95,31 +102,31 @@ struct Spot {
     drop: [f32; 3],
 }
 
-/// Known spots (from `fastexit_lab scan` and the 2026 TAS; see the module
-/// doc). Our own levels (BoB, WF, CCM) have none: their death planes' lines
-/// are 2500-5300 under every star (WF -1023, CCM -6143), and BoB's star 6
-/// (out of bounds at the gate) is `gateclip`'s.
-/// - TTM star 2 (index 1, the spawned star by the pool, ~(2500, -1200,
-///   1294)): the TAS (f87270-87319) falls in a jump down the pit by the pool
-///   at (2545, -4028, 890) past the line (-6143) at f87299, is put back up at
-///   the pool's surface (y -1772, WATER_PLUNGE) the next frame, double-jumps
-///   and touches the star at f87319, 20 frames after the doom; the death
-///   exit follows.
-/// - (HMC's four, f59196-61380, come from parallel-universe positions,
-///   x ~583000, which the search doesn't make; not listed.)
-const SPOTS: &[Spot] = &[Spot { level: 36, area: 1, index: 1, drop: [2545.0, -4000.0, 890.0] }];
+/// Known 120-star `7310M` death-exit spots:
+/// - BoB S6 (`LEVEL_BOB=9`, index 5): OOB clip at the Chain Chomp gate (`[1550, 1150, 500]`).
+/// - HMC S3-S6 (`LEVEL_HMC=7`, indices 2..=5): death-plane exits around HMC stars 3-6.
+/// - TTM S2 (`LEVEL_TTM=36`, index 1): pit death-plane / vertical wind by the pool
+///   (`[2545, -4000, 890]`, TAS f87270-87319).
+const SPOTS: &[Spot] = &[
+    Spot { level: 9, area: 1, index: 5, drop: [1550.0, 1150.0, 500.0] },
+    Spot { level: 7, area: 1, index: 2, drop: [6200.0, -4400.0, 2300.0] },
+    Spot { level: 7, area: 1, index: 3, drop: [-2100.0, 2100.0, -7550.0] },
+    Spot { level: 7, area: 1, index: 4, drop: [-6500.0, 2700.0, -1600.0] },
+    Spot { level: 7, area: 1, index: 5, drop: [-5000.0, 3050.0, -6700.0] },
+    Spot { level: 36, area: 1, index: 1, drop: [2545.0, -4000.0, 890.0] },
+];
 
 /// Whether the frame after `s` has a death warp queued that leaves Mario in
-/// control, and the warp's frames: None if not (or if it would be a game
-/// over, or isn't a course).
+/// control, and the warp's frames: None if not (or if it would leave < 1 life
+/// post-exit, or isn't a course).
 pub fn doom(s: &St) -> Option<usize> {
-    if !(1..=24).contains(&s.course) || s.lives < 1 || s.play_mode != 0 || s.action == 0 {
+    if !(1..=24).contains(&s.course) || s.lives < 2 || s.play_mode != 0 || s.action == 0 {
         return None;
     }
     if s.action & ACT_GROUP_MASK == ACT_GROUP_CUTSCENE {
         return None;
     }
-    if s.floor_type == SURFACE_DEATH_PLANE && s.pos[1] < s.floor_y + LINE {
+    if is_death_plane(s.floor_type) && s.pos[1] < s.floor_y + LINE {
         Some(PLANE_FRAMES)
     } else if s.floor_type == -1 {
         Some(OOB_FRAMES)
@@ -129,7 +136,7 @@ pub fn doom(s: &St) -> Option<usize> {
 }
 
 fn over_plane(s: &St) -> bool {
-    s.floor_type == SURFACE_DEATH_PLANE && s.action & ACT_GROUP_MASK != ACT_GROUP_CUTSCENE
+    is_death_plane(s.floor_type) && s.action & ACT_GROUP_MASK != ACT_GROUP_CUTSCENE
 }
 
 /// How far above the death line a star can be and still be touched once
@@ -204,7 +211,7 @@ impl Objective for FastExit {
             && self.here(s)
             && !s.has_star(c, i)
             && !star_blocked(s, c, i)
-            && s.lives >= 1
+            && s.lives >= 2
             && s.alive()
             && s.controllable()
             && s.dist(self.pos) < RADIUS
@@ -213,12 +220,12 @@ impl Objective for FastExit {
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 24, generations: 6, horizon: 240 })
     }
-    fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         let (c, i) = self.star;
-        // v1: the star had, in the zone, at a state after the first doomed
-        // one (the doom latched from earlier frames only).
+        // Strictly gated on actually gaining the star (`s.stars > start.stars && s.has_star(c, i)`)
+        // with at least 1 life remaining post-exit so it NEVER suicides without a star.
         if mem.flags & DOOMED != 0 {
-            if s.zone() == self.zone && s.has_star(c, i) {
+            if s.stars > start.stars && s.has_star(c, i) && s.lives >= 1 {
                 return Eta::Done;
             }
             mem.f[0] -= 1.0;
@@ -276,5 +283,50 @@ impl Objective for FastExit {
     }
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone && self.here(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::{ACT_WALKING, obj, st, with};
+    use obrrt_core::fold;
+
+    #[test]
+    fn vertical_wind_and_life_star_safety_gates() {
+        let mut star = obj("bhvStar", 4, [2500.0, -4200.0, 900.0], 0, 0);
+        star.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
+        star.beh_params = 1 << 24; // TTM star 2 (index 1)
+
+        let mut s0 = with(st(36, 1, [2545.0, -4200.0, 890.0], ACT_WALKING), vec![star.clone()]);
+        s0.lives = 2;
+        s0.floor_type = SURFACE_VERTICAL_WIND;
+        s0.floor_y = -6143.0;
+        assert_eq!(doom(&s0), Some(PLANE_FRAMES), "SURFACE_VERTICAL_WIND must trigger death-plane doom");
+
+        // With only 1 life, doom refuses to suicide (would leave 0 lives / game over).
+        let mut low_lives = s0.clone();
+        low_lives.lives = 1;
+        assert_eq!(doom(&low_lives), None);
+
+        let fe = FastExit::new(&s0, &star).expect("TTM S2 spot");
+        assert!(fe.drop.is_some());
+        assert!(fe.base_criteria(&s0));
+        assert!(!fe.base_criteria(&low_lives));
+
+        // Doomed -> grab star (stars increases) -> Done!
+        let mut s_grab = s0.clone();
+        s_grab.stars = 1;
+        s_grab.course_stars[11] = 1 << 1;
+        let (met, _) = fold(&fe, &[s0.clone(), s_grab]);
+        assert_eq!(met, Some(1));
+
+        // Doomed -> exits zone WITHOUT gaining a star -> Lost (never suicides without a star!).
+        let mut s_suicide = s0.clone();
+        s_suicide.level = 6;
+        s_suicide.area = 2;
+        let (met_bad, etas_bad) = fold(&fe, &[s0, s_suicide]);
+        assert_eq!(met_bad, None);
+        assert_eq!(etas_bad[1], Eta::Lost);
     }
 }
