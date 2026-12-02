@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """Generates policy/src/sense/fields.tsv and policy/FIELDS.md: every game field a policy can read by name.
 
-    python3 policy/tools/gen_fields.py [<sm64-port dir>]
+    python3 policy/tools/gen_fields.py us [<us linker map>]
+
+(default map: sm64-binds-jp/sm64-port/build/us_web_headless/sm64.map, the build the shipped US WASM was made
+from; the headers are read from that map's sm64-port). The old form `gen_fields.py [<sm64-port dir>]` reads
+<port>/build/us_web_headless/sm64.map.
 
 Sources (all read-only): struct definitions with their /*0xOFF*/ offset comments (wasm32 layout = the
 N64 layout the comments document; checked against core/src/layout.rs), the Object raw-field macros of
@@ -17,9 +21,14 @@ fields are shared; a global whose JP size differs (or that JP lacks) is left out
 import glob, os, re, sys, collections
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PORT = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds", "sm64-port")
-PORT = os.path.abspath(PORT)
-BUILD = os.path.join(PORT, "build", "us_web_headless")
+if len(sys.argv) > 1 and sys.argv[1] == "us":
+    _map = os.path.abspath(sys.argv[2] if len(sys.argv) > 2 else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds-jp", "sm64-port", "build", "us_web_headless", "sm64.map"))
+    BUILD = os.path.dirname(_map)
+    PORT = os.path.dirname(os.path.dirname(BUILD))
+else:
+    PORT = sys.argv[1] if len(sys.argv) > 1 and sys.argv[1] != "jp" else os.path.join(HERE, "..", "..", "..", "..", "sm64-binds", "sm64-port")
+    PORT = os.path.abspath(PORT)
+    BUILD = os.path.join(PORT, "build", "us_web_headless")
 OUT_TSV = os.path.join(HERE, "..", "src", "sense", "fields.tsv")
 OUT_MD = os.path.join(HERE, "..", "FIELDS.md")
 
