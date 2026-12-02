@@ -71,11 +71,13 @@ pub(crate) fn play_on(game: &mut SM64Game, archive: &Archive, tree: &Tree, cfg: 
     let cell = &archive.cells[src];
     let node = cell.node as usize;
     let start_zone = archive.nodes[node].zone;
-    play_on_loaded(game, archive, tree, cfg, src, node, cell.frames, cell.p(), cell.busy, start_zone, inputs, stay, every)
+    play_on_loaded(game, archive, tree, cfg, src, node, cell.frames, cell.p(), cell.busy, start_zone, inputs, stay, every, true)
 }
 
 /// Same as [`play_on`], taking explicit source metadata so async merges can
-/// replay directly from a worker's captured `SaveState`.
+/// replay directly from a worker's captured `SaveState`. Without `deaths` it
+/// doesn't stop when Mario dies (as when playing from power-on, where he isn't
+/// alive yet).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play_on_loaded(
     game: &mut SM64Game,
@@ -91,9 +93,10 @@ pub(crate) fn play_on_loaded(
     mut inputs: Vec<GamePad>,
     stay: bool,
     every: bool,
+    deaths: bool,
 ) -> Result<Rollout> {
     let start_st = read_state(game, cell_frames, false);
-    let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
+    let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let start_lives = start_st.lives;
     let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
     // Frames a state found now would need replayed from its saved ancestor.
@@ -357,6 +360,27 @@ impl Search {
     /// every new or faster cell on the way.
     pub fn seed(&mut self, inputs: Vec<GamePad>) -> Result<usize> {
         self.play_from(0, inputs, false)
+    }
+
+    /// Plays `inputs` from cell `src` as [`Search::seed`] plays them once it
+    /// has reached `src`'s state: it doesn't stop when Mario dies or regains
+    /// control (power-on is neither alive nor busy). If `src`'s path is a
+    /// prefix of a replay, `seed_from(src, rest)` keeps the same new or faster
+    /// cells as `seed(replay)` (those on the prefix are already in the archive),
+    /// at the same absolute frames, without playing the prefix again (the
+    /// `oss2-p2p` crate's ingest). The merge credits `src`. Returns the cells
+    /// added or improved and the frames played after `src`.
+    pub fn seed_from(&mut self, src: usize, inputs: Vec<GamePad>) -> Result<(usize, usize)> {
+        let cell = &self.archive.cells[src];
+        let (node, frames, p) = (cell.node as usize, cell.frames, cell.p());
+        let zone = self.archive.nodes[node].zone;
+        self.archive.restore(&mut self.coord_game, node)?;
+        let r = play_on_loaded(&mut self.coord_game, &self.archive, &self.tree, &self.cfg, src, node, frames, p, false, zone, inputs, false, true, false)?;
+        let played = r.inputs.len();
+        let m = self.archive.merge(r);
+        self.drain_log();
+        self.archive.free_pending();
+        Ok((m.changed, played))
     }
 
     /// Loads ALL fastest bucket solutions from a saved run directory
@@ -1126,6 +1150,7 @@ impl Search {
                 inputs,
                 false,
                 every,
+                true,
             )?;
             total_frames += r.inputs.len() as u64;
             parts.push(r);
