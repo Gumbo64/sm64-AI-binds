@@ -14,112 +14,112 @@ see `src/sense/reader.rs` for the path grammar.
 
 | name | type | count | address |
 |---|---|---|---|
-| `gAiBufferLengths` | s16 | 3 | 0xbbd5ec |
-| `gAiBuffers` | ptr void | 3 | 0xbbd5e0 |
-| `gAiFrequency` | s32 |  | 0xbc5ab0 |
-| `gAlBankSets` | ptr void |  | 0xbc22b0 |
-| `gAlCtlHeader` | ptr void |  | 0xbc22a0 |
-| `gAlTbl` | ptr void |  | 0xbc22a4 |
-| `gAreaData` | struct Area |  | 0xb09560 |
-| `gAreaUpdateCounter` | u16 |  | 0xbb0be8 |
+| `gAiBufferLengths` | s16 | 3 | 0xbbd5cc |
+| `gAiBuffers` | ptr void | 3 | 0xbbd5c0 |
+| `gAiFrequency` | s32 |  | 0xbc5a90 |
+| `gAlBankSets` | ptr void |  | 0xbc2290 |
+| `gAlCtlHeader` | ptr void |  | 0xbc2280 |
+| `gAlTbl` | ptr void |  | 0xbc2284 |
+| `gAreaData` | struct Area |  | 0xb09540 |
+| `gAreaUpdateCounter` | u16 |  | 0xbb0bc8 |
 | `gAreas` | ptr Area |  | 0x7ba09c |
-| `gAudioCmdBuffers` | ptr void | 2 | 0xbbd52c |
-| `gAudioErrorFlags` | s32 |  | 0xbbd664 |
-| `gAudioFrameCount` | s32 |  | 0xbbd51c |
-| `gAudioHeap` | u8 | 201216 | 0xbc5c90 |
+| `gAudioCmdBuffers` | ptr void | 2 | 0xbbd50c |
+| `gAudioErrorFlags` | s32 |  | 0xbbd644 |
+| `gAudioFrameCount` | s32 |  | 0xbbd4fc |
+| `gAudioHeap` | u8 | 201216 | 0xbc5c70 |
 | `gAudioHeapSize` | s32 |  | 0x7c1104 |
 | `gAudioInitPoolSize` | s32 |  | 0x7c1108 |
-| `gAudioLoadLock` | s32 |  | 0xbbd518 |
-| `gAudioRandom` | u32 |  | 0xbbd660 |
-| `gAudioTaskIndex` | s32 |  | 0xbbd524 |
-| `gAudioUpdatesPerFrame` | s8 |  | 0xbc5ac2 |
-| `gBankLoadStatus` | u8 | 64 | 0xbc0dd0 |
+| `gAudioLoadLock` | s32 |  | 0xbbd4f8 |
+| `gAudioRandom` | u32 |  | 0xbbd640 |
+| `gAudioTaskIndex` | s32 |  | 0xbbd504 |
+| `gAudioUpdatesPerFrame` | s8 |  | 0xbc5aa2 |
+| `gBankLoadStatus` | u8 | 64 | 0xbc0db0 |
 | `gBankSetsData` | u8 | 160 | 0xa4dc60 |
-| `gBodyStates` | struct MarioBodyState | 2 | 0xb0a1f0 |
-| `gCCMEnteredSlide` | s16 |  | 0xb8ca28 |
-| `gCamera` | ptr Camera |  | 0xb098f4 |
-| `gCameraMovementFlags` | s16 |  | 0xb098ee |
+| `gBodyStates` | struct MarioBodyState | 2 | 0xb0a1d0 |
+| `gCCMEnteredSlide` | s16 |  | 0xb8ca08 |
+| `gCamera` | ptr Camera |  | 0xb098d4 |
+| `gCameraMovementFlags` | s16 |  | 0xb098ce |
 | `gCameraZoomDist` | f32 |  | 0x7baef0 |
-| `gCheckingSurfaceCollisionsForCamera` | s16 |  | 0xbb04bc |
-| `gControllerBits` | u8 |  | 0xb09f70 |
-| `gControllers` | struct Controller | 3 | 0xb09ec0 |
-| `gCourseCompleteCoins` | s32 |  | 0xb0a024 |
-| `gCourseCompleteCoinsEqual` | s8 |  | 0xb0a01c |
-| `gCourseDoneMenuTimer` | s32 |  | 0xb0a020 |
-| `gCtlEntries` | ptr CtlEntry |  | 0xbc22a8 |
-| `gCurAnimData` | ptr void |  | 0xbb0bfc |
-| `gCurAnimEnabled` | u8 |  | 0xbb0bf4 |
-| `gCurAnimTranslationMultiplier` | f32 |  | 0xbb0c00 |
-| `gCurAnimType` | u8 |  | 0xbb0bf0 |
-| `gCurBhvCommand` | ptr void |  | 0xbb08ac |
-| `gCurGraphNodeCamFrustum` | ptr GraphNodePerspective |  | 0xbb0bd8 |
-| `gCurGraphNodeCamera` | ptr GraphNodeCamera |  | 0xbb0bdc |
-| `gCurGraphNodeHeldObject` | ptr GraphNodeHeldObject |  | 0xbb0be4 |
-| `gCurGraphNodeIndex` | s16 |  | 0xb05f92 |
-| `gCurGraphNodeList` | ptr GraphNode | 32 | 0xb05fa0 |
-| `gCurGraphNodeMasterList` | ptr GraphNodeMasterList |  | 0xbb0bd4 |
-| `gCurGraphNodeObject` | ptr GraphNodeObject |  | 0xbb0be0 |
-| `gCurGraphNodeRoot` | ptr GraphNodeRoot |  | 0xbb0bd0 |
-| `gCurRootGraphNode` | ptr GraphNode |  | 0xb06040 |
-| `gCurrActNum` | s16 |  | 0xb0977e |
-| `gCurrAiBufferIndex` | s32 |  | 0xbbd528 |
-| `gCurrAnimAttribute` | ptr void |  | 0xbb0bf8 |
-| `gCurrAnimFrame` | s16 |  | 0xbb0bf2 |
-| `gCurrAreaIndex` | s16 |  | 0xb09776 |
-| `gCurrAudioFrameDmaCount` | s32 |  | 0xbbd520 |
-| `gCurrCourseNum` | s16 |  | 0xb0977c |
-| `gCurrCourseStarFlags` | u8 |  | 0xbbd4d4 |
-| `gCurrCreditsEntry` | ptr CreditsEntry |  | 0xb09744 |
-| `gCurrDemoInput` | ptr DemoInput |  | 0xb09f14 |
-| `gCurrLevelArea` | s32 |  | 0xb09794 |
+| `gCheckingSurfaceCollisionsForCamera` | s16 |  | 0xbb049c |
+| `gControllerBits` | u8 |  | 0xb09f50 |
+| `gControllers` | struct Controller | 3 | 0xb09ea0 |
+| `gCourseCompleteCoins` | s32 |  | 0xb0a004 |
+| `gCourseCompleteCoinsEqual` | s8 |  | 0xb09ffc |
+| `gCourseDoneMenuTimer` | s32 |  | 0xb0a000 |
+| `gCtlEntries` | ptr CtlEntry |  | 0xbc2288 |
+| `gCurAnimData` | ptr void |  | 0xbb0bdc |
+| `gCurAnimEnabled` | u8 |  | 0xbb0bd4 |
+| `gCurAnimTranslationMultiplier` | f32 |  | 0xbb0be0 |
+| `gCurAnimType` | u8 |  | 0xbb0bd0 |
+| `gCurBhvCommand` | ptr void |  | 0xbb088c |
+| `gCurGraphNodeCamFrustum` | ptr GraphNodePerspective |  | 0xbb0bb8 |
+| `gCurGraphNodeCamera` | ptr GraphNodeCamera |  | 0xbb0bbc |
+| `gCurGraphNodeHeldObject` | ptr GraphNodeHeldObject |  | 0xbb0bc4 |
+| `gCurGraphNodeIndex` | s16 |  | 0xb05f72 |
+| `gCurGraphNodeList` | ptr GraphNode | 32 | 0xb05f80 |
+| `gCurGraphNodeMasterList` | ptr GraphNodeMasterList |  | 0xbb0bb4 |
+| `gCurGraphNodeObject` | ptr GraphNodeObject |  | 0xbb0bc0 |
+| `gCurGraphNodeRoot` | ptr GraphNodeRoot |  | 0xbb0bb0 |
+| `gCurRootGraphNode` | ptr GraphNode |  | 0xb06020 |
+| `gCurrActNum` | s16 |  | 0xb0975e |
+| `gCurrAiBufferIndex` | s32 |  | 0xbbd508 |
+| `gCurrAnimAttribute` | ptr void |  | 0xbb0bd8 |
+| `gCurrAnimFrame` | s16 |  | 0xbb0bd2 |
+| `gCurrAreaIndex` | s16 |  | 0xb09756 |
+| `gCurrAudioFrameDmaCount` | s32 |  | 0xbbd500 |
+| `gCurrCourseNum` | s16 |  | 0xb0975c |
+| `gCurrCourseStarFlags` | u8 |  | 0xbbd4b4 |
+| `gCurrCreditsEntry` | ptr CreditsEntry |  | 0xb09724 |
+| `gCurrDemoInput` | ptr DemoInput |  | 0xb09ef4 |
+| `gCurrLevelArea` | s32 |  | 0xb09774 |
 | `gCurrLevelNum` | s16 |  | 0x7ba0a2 |
 | `gCurrSaveFileNum` | s16 |  | 0x7ba0a0 |
-| `gCurrentArea` | ptr Area |  | 0xb09740 |
+| `gCurrentArea` | ptr Area |  | 0xb09720 |
 | `gCurrentFrameIndex1` | s16 |  | 0x7bf352 |
-| `gCurrentObject` | ptr Object |  | 0xb8c394 |
-| `gCutsceneFocus` | ptr Object |  | 0xb09784 |
+| `gCurrentObject` | ptr Object |  | 0xb8c374 |
+| `gCutsceneFocus` | ptr Object |  | 0xb09764 |
 | `gCutsceneMsgDuration` | s16 |  | 0x7bd35a |
-| `gCutsceneMsgFade` | u16 |  | 0xb0a010 |
+| `gCutsceneMsgFade` | u16 |  | 0xb09ff0 |
 | `gCutsceneMsgIndex` | s16 |  | 0x7bd358 |
-| `gCutsceneMsgTimer` | s16 |  | 0xb0a012 |
-| `gCutsceneMsgXOffset` | s16 |  | 0xb0a014 |
-| `gCutsceneMsgYOffset` | s16 |  | 0xb0a016 |
-| `gCutsceneObjSpawn` | u32 |  | 0xb09a08 |
-| `gCutsceneTimer` | s16 |  | 0xb09a02 |
-| `gDddPaintingStatus` | s8 |  | 0xbb0948 |
-| `gDebugInfo` | s16 | 128 | 0xbb04e0 |
-| `gDebugInfoFlags` | s32 |  | 0xbb04c0 |
-| `gDebugLevelSelect` | s8 |  | 0xcad96a |
-| `gDebugPrintState1` | s16 | 6 | 0xb09e5a |
-| `gDebugPrintState2` | s16 | 6 | 0xb09e66 |
+| `gCutsceneMsgTimer` | s16 |  | 0xb09ff2 |
+| `gCutsceneMsgXOffset` | s16 |  | 0xb09ff4 |
+| `gCutsceneMsgYOffset` | s16 |  | 0xb09ff6 |
+| `gCutsceneObjSpawn` | u32 |  | 0xb099e8 |
+| `gCutsceneTimer` | s16 |  | 0xb099e2 |
+| `gDddPaintingStatus` | s8 |  | 0xbb0928 |
+| `gDebugInfo` | s16 | 128 | 0xbb04c0 |
+| `gDebugInfoFlags` | s32 |  | 0xbb04a0 |
+| `gDebugLevelSelect` | s8 |  | 0xcad94a |
+| `gDebugPrintState1` | s16 | 6 | 0xb09e3a |
+| `gDebugPrintState2` | s16 | 6 | 0xb09e46 |
 | `gDefaultPanVolume` | f32 | 128 | 0x7c0300 |
 | `gDefaultShortNoteDurationTable` | u8 | 16 | 0x7bfca0 |
 | `gDefaultShortNoteVelocityTable` | u8 | 16 | 0x7bfc90 |
-| `gDemoInputListID` | u16 |  | 0xb09f18 |
-| `gDemoInputs` | u8 | 6912 | 0xac47dc |
-| `gDemoInputsMemAlloc` | ptr void |  | 0xb09fcc |
+| `gDemoInputListID` | u16 |  | 0xb09ef8 |
+| `gDemoInputs` | u8 | 6912 | 0xac47bc |
+| `gDemoInputsMemAlloc` | ptr void |  | 0xb09fac |
 | `gDialogBoxOpenTimer` | f32 |  | 0x7bd200 |
 | `gDialogBoxScale` | f32 |  | 0x7bd204 |
-| `gDialogBoxState` | s8 |  | 0xb09ff5 |
-| `gDialogBoxType` | s8 |  | 0xb09ff8 |
+| `gDialogBoxState` | s8 |  | 0xb09fd5 |
+| `gDialogBoxType` | s8 |  | 0xb09fd8 |
 | `gDialogCameraAngleIndex` | s8 |  | 0x7bd35c |
 | `gDialogCharWidths` | u8 | 256 | 0x7bd100 |
-| `gDialogColorFadeTimer` | u16 |  | 0xb0a00c |
+| `gDialogColorFadeTimer` | u16 |  | 0xb09fec |
 | `gDialogCourseActNum` | s8 |  | 0x7bd35d |
 | `gDialogID` | s16 |  | 0x7bd208 |
 | `gDialogLineNum` | s8 |  | 0x7bd20a |
-| `gDialogResponse` | s32 |  | 0xb0a004 |
-| `gDialogScrollOffsetY` | s16 |  | 0xb09ff6 |
-| `gDialogTextAlpha` | u16 |  | 0xb0a01a |
-| `gDialogTextPos` | s16 |  | 0xb09ffc |
-| `gDialogVariable` | s32 |  | 0xb0a008 |
-| `gDisplayListEndInChunk` | ptr void |  | 0xb09f1c |
-| `gDisplayListHeadInChunk` | ptr void |  | 0xb09f20 |
-| `gDisplayListHeap` | ptr AllocOnlyPool |  | 0xbb1444 |
-| `gDoorAdjacentRooms` | s8 | 120 | 0xb8ca30 |
-| `gDynamicSurfacePartition` | u8 | 6144 | 0xb06140 |
-| `gEepromProbe` | s8 |  | 0xb09fb0 |
-| `gEffectsMemoryPool` | ptr MemoryPool |  | 0xb0a33c |
+| `gDialogResponse` | s32 |  | 0xb09fe4 |
+| `gDialogScrollOffsetY` | s16 |  | 0xb09fd6 |
+| `gDialogTextAlpha` | u16 |  | 0xb09ffa |
+| `gDialogTextPos` | s16 |  | 0xb09fdc |
+| `gDialogVariable` | s32 |  | 0xb09fe8 |
+| `gDisplayListEndInChunk` | ptr void |  | 0xb09efc |
+| `gDisplayListHeadInChunk` | ptr void |  | 0xb09f00 |
+| `gDisplayListHeap` | ptr AllocOnlyPool |  | 0xbb1424 |
+| `gDoorAdjacentRooms` | s8 | 120 | 0xb8ca10 |
+| `gDynamicSurfacePartition` | u8 | 6144 | 0xb06120 |
+| `gEepromProbe` | s8 |  | 0xb09f90 |
+| `gEffectsMemoryPool` | ptr MemoryPool |  | 0xb0a31c |
 | `gEndCutsceneStrEn0` | u8 | 7 | 0x7bd212 |
 | `gEndCutsceneStrEn1` | u8 | 52 | 0x7bd220 |
 | `gEndCutsceneStrEn2` | u8 | 31 | 0x7bd260 |
@@ -130,217 +130,217 @@ see `src/sense/reader.rs` for the path grammar.
 | `gEndCutsceneStrEn7` | u8 | 16 | 0x7bd310 |
 | `gEndCutsceneStrEn8` | u8 | 7 | 0x7bd320 |
 | `gEndCutsceneStringsEn` | ptr void | 10 | 0x7bd330 |
-| `gEnvFxBubbleConfig` | s16 | 10 | 0xb09e80 |
-| `gEnvFxBuffer` | ptr EnvFxParticle |  | 0xb09ea4 |
-| `gEnvFxMode` | s8 |  | 0xb09e9c |
-| `gEnvironmentLevels` | s32 | 20 | 0xbb08d0 |
-| `gEnvironmentRegions` | ptr void |  | 0xbb08c4 |
-| `gFBSetColor` | u32 |  | 0xb09754 |
-| `gFindFloorIncludeSurfaceIntangible` | s16 |  | 0xbb08c0 |
-| `gFlyingCarpetState` | s8 |  | 0xb09fea |
-| `gFrameBuffers` | u16 | 230400 | 0xbf7df0 |
-| `gFreeObjectList` | struct ObjectNode |  | 0xbb0840 |
-| `gGdBoneList` | ptr ObjBone |  | 0xcc68d0 |
-| `gGdCameraCount` | s32 |  | 0xcc6844 |
-| `gGdCameraList` | ptr ObjCamera |  | 0xcc6848 |
-| `gGdFrameBufNum` | s32 |  | 0xcc6910 |
-| `gGdGroupCount` | s32 |  | 0xcc6868 |
-| `gGdGroupList` | ptr ObjGroup |  | 0xcc686c |
-| `gGdJointList` | ptr ObjJoint |  | 0xcc68d4 |
-| `gGdLightGroup` | ptr ObjGroup |  | 0xcc6314 |
-| `gGdMoveScene` | s32 |  | 0xac7068 |
-| `gGdObjCount` | s32 |  | 0xcc6838 |
-| `gGdObjectList` | ptr GdObj |  | 0xcc683c |
-| `gGdPlaneCount` | s32 |  | 0xcc6840 |
-| `gGdSkinNet` | ptr ObjNet |  | 0xcca1b4 |
-| `gGdUseVtxNormal` | s32 |  | 0xac706c |
-| `gGdViewsGroup` | ptr ObjGroup |  | 0xcc684c |
-| `gGeoLayoutCommand` | ptr void |  | 0xb05f44 |
-| `gGeoLayoutReturnIndex` | s16 |  | 0xb05f94 |
-| `gGeoLayoutStack` | u32 | 16 | 0xb05f50 |
-| `gGeoLayoutStackIndex` | s16 |  | 0xb05f90 |
-| `gGeoNumViews` | u16 |  | 0xb06020 |
-| `gGfxAllocOnlyPool` | ptr AllocOnlyPool |  | 0xb09f6c |
-| `gGfxPool` | ptr GfxPool |  | 0xb09f34 |
-| `gGfxSPTask` | ptr SPTask |  | 0xb09f50 |
-| `gGfxSPTaskStack` | u8 | 1024 | 0xbf6e90 |
-| `gGfxSPTaskYieldBuffer` | u8 | 2304 | 0xbf7290 |
-| `gGlobalSoundSource` | f32 | 3 | 0xbbd688 |
-| `gGlobalTimer` | u32 |  | 0xb09eb4 |
-| `gGotFileCoinHiScore` | u8 |  | 0xbbd4d3 |
-| `gGraphNodePool` | ptr AllocOnlyPool |  | 0xb06028 |
+| `gEnvFxBubbleConfig` | s16 | 10 | 0xb09e60 |
+| `gEnvFxBuffer` | ptr EnvFxParticle |  | 0xb09e84 |
+| `gEnvFxMode` | s8 |  | 0xb09e7c |
+| `gEnvironmentLevels` | s32 | 20 | 0xbb08b0 |
+| `gEnvironmentRegions` | ptr void |  | 0xbb08a4 |
+| `gFBSetColor` | u32 |  | 0xb09734 |
+| `gFindFloorIncludeSurfaceIntangible` | s16 |  | 0xbb08a0 |
+| `gFlyingCarpetState` | s8 |  | 0xb09fca |
+| `gFrameBuffers` | u16 | 230400 | 0xbf7dd0 |
+| `gFreeObjectList` | struct ObjectNode |  | 0xbb0820 |
+| `gGdBoneList` | ptr ObjBone |  | 0xcc68a0 |
+| `gGdCameraCount` | s32 |  | 0xcc6814 |
+| `gGdCameraList` | ptr ObjCamera |  | 0xcc6818 |
+| `gGdFrameBufNum` | s32 |  | 0xcc68e0 |
+| `gGdGroupCount` | s32 |  | 0xcc6838 |
+| `gGdGroupList` | ptr ObjGroup |  | 0xcc683c |
+| `gGdJointList` | ptr ObjJoint |  | 0xcc68a4 |
+| `gGdLightGroup` | ptr ObjGroup |  | 0xcc62e4 |
+| `gGdMoveScene` | s32 |  | 0xac7048 |
+| `gGdObjCount` | s32 |  | 0xcc6808 |
+| `gGdObjectList` | ptr GdObj |  | 0xcc680c |
+| `gGdPlaneCount` | s32 |  | 0xcc6810 |
+| `gGdSkinNet` | ptr ObjNet |  | 0xcca184 |
+| `gGdUseVtxNormal` | s32 |  | 0xac704c |
+| `gGdViewsGroup` | ptr ObjGroup |  | 0xcc681c |
+| `gGeoLayoutCommand` | ptr void |  | 0xb05f24 |
+| `gGeoLayoutReturnIndex` | s16 |  | 0xb05f74 |
+| `gGeoLayoutStack` | u32 | 16 | 0xb05f30 |
+| `gGeoLayoutStackIndex` | s16 |  | 0xb05f70 |
+| `gGeoNumViews` | u16 |  | 0xb06000 |
+| `gGfxAllocOnlyPool` | ptr AllocOnlyPool |  | 0xb09f4c |
+| `gGfxPool` | ptr GfxPool |  | 0xb09f14 |
+| `gGfxSPTask` | ptr SPTask |  | 0xb09f30 |
+| `gGfxSPTaskStack` | u8 | 1024 | 0xbf6e70 |
+| `gGfxSPTaskYieldBuffer` | u8 | 2304 | 0xbf7270 |
+| `gGlobalSoundSource` | f32 | 3 | 0xbbd668 |
+| `gGlobalTimer` | u32 |  | 0xb09e94 |
+| `gGotFileCoinHiScore` | u8 |  | 0xbbd4b3 |
+| `gGraphNodePool` | ptr AllocOnlyPool |  | 0xb06008 |
 | `gHeadsetPanVolume` | f32 | 128 | 0x7bff00 |
-| `gHudDisplay` | struct HudDisplay |  | 0xb0a0fa |
-| `gHudFlash` | s8 |  | 0xb0a028 |
+| `gHudDisplay` | struct HudDisplay |  | 0xb0a0da |
+| `gHudFlash` | s8 |  | 0xb0a008 |
 | `gHudSymCoin` | u8 | 2 | 0x7bd20b |
 | `gHudSymX` | u8 | 2 | 0x7bd20d |
-| `gLakituState` | struct LakituState |  | 0xb097e8 |
-| `gLastCompletedCourseNum` | u8 |  | 0xbbd4d0 |
-| `gLastCompletedStarNum` | u8 |  | 0xbbd4d1 |
-| `gLastDialogLineNum` | s8 |  | 0xb0a00e |
-| `gLastDialogPageStrPos` | s16 |  | 0xb09ffa |
-| `gLastDialogResponse` | s8 |  | 0xb09ffe |
-| `gLastPaintingUpdateCounter` | s16 |  | 0xbb0928 |
+| `gLakituState` | struct LakituState |  | 0xb097c8 |
+| `gLastCompletedCourseNum` | u8 |  | 0xbbd4b0 |
+| `gLastCompletedStarNum` | u8 |  | 0xbbd4b1 |
+| `gLastDialogLineNum` | s8 |  | 0xb09fee |
+| `gLastDialogPageStrPos` | s16 |  | 0xb09fda |
+| `gLastDialogResponse` | s8 |  | 0xb09fde |
+| `gLastPaintingUpdateCounter` | s16 |  | 0xbb0908 |
 | `gLevelToCourseNumTable` | s8 | 38 | 0x7bf3f0 |
-| `gLuigiObject` | ptr Object |  | 0xbb08a8 |
-| `gMacroObjectDefaultParent` | struct Object |  | 0xbb05e0 |
-| `gMainMenuDataModified` | s8 |  | 0xbbd4d7 |
-| `gMainPoolState` | ptr MainPoolState |  | 0xb0a334 |
+| `gLuigiObject` | ptr Object |  | 0xbb0888 |
+| `gMacroObjectDefaultParent` | struct Object |  | 0xbb05c0 |
+| `gMainMenuDataModified` | s8 |  | 0xbbd4b7 |
+| `gMainPoolState` | ptr MainPoolState |  | 0xb0a314 |
 | `gMarioAnims` | u8 | 580632 | 0x60425c |
-| `gMarioAnimsMemAlloc` | ptr void |  | 0xb09fbc |
+| `gMarioAnimsMemAlloc` | ptr void |  | 0xb09f9c |
 | `gMarioAttackScaleAnimation` | s8 | 18 | 0x11d00 |
 | `gMarioBlinkAnimation` | s8 | 7 | 0x11cee |
-| `gMarioCurrentRoom` | s16 |  | 0xb8ca2c |
-| `gMarioFaceGrp` | ptr ObjGroup |  | 0xcca170 |
-| `gMarioObject` | ptr Object |  | 0xb8c398 |
-| `gMarioOnIceOrCarpet` | s8 |  | 0xbbd4ea |
-| `gMarioOnMerryGoRound` | s16 |  | 0xb8ca26 |
-| `gMarioPlatform` | ptr Object |  | 0xbb094c |
-| `gMarioShotFromCannon` | s16 |  | 0xbb0926 |
+| `gMarioCurrentRoom` | s16 |  | 0xb8ca0c |
+| `gMarioFaceGrp` | ptr ObjGroup |  | 0xcca140 |
+| `gMarioObject` | ptr Object |  | 0xb8c378 |
+| `gMarioOnIceOrCarpet` | s8 |  | 0xbbd4ca |
+| `gMarioOnMerryGoRound` | s16 |  | 0xb8ca06 |
+| `gMarioPlatform` | ptr Object |  | 0xbb092c |
+| `gMarioShotFromCannon` | s16 |  | 0xbb0906 |
 | `gMarioSpawnInfo` | ptr SpawnInfo |  | 0x7ba094 |
 | `gMarioState` | ptr MarioState |  | 0x7bd700 |
-| `gMarioStates` | struct MarioState |  | 0xb0a030 |
-| `gMatStack` | f32 | 512 | 0xbb0c30 |
-| `gMatStackFixed` | ptr void | 32 | 0xbb1450 |
-| `gMatStackIndex` | s16 |  | 0xbb1430 |
-| `gMaxAudioCmds` | s32 |  | 0xbc5ab4 |
-| `gMaxSimultaneousNotes` | s32 |  | 0xbc229c |
-| `gMenuHoldKeyIndex` | u8 |  | 0xb09fff |
-| `gMenuHoldKeyTimer` | u8 |  | 0xb0a000 |
+| `gMarioStates` | struct MarioState |  | 0xb0a010 |
+| `gMatStack` | f32 | 512 | 0xbb0c10 |
+| `gMatStackFixed` | ptr void | 32 | 0xbb1430 |
+| `gMatStackIndex` | s16 |  | 0xbb1410 |
+| `gMaxAudioCmds` | s32 |  | 0xbc5a94 |
+| `gMaxSimultaneousNotes` | s32 |  | 0xbc227c |
+| `gMenuHoldKeyIndex` | u8 |  | 0xb09fdf |
+| `gMenuHoldKeyTimer` | u8 |  | 0xb09fe0 |
 | `gMenuMode` | s16 |  | 0x7bd210 |
-| `gMenuOptSelectIndex` | s16 |  | 0xb09778 |
-| `gMinAiBufferLength` | s32 |  | 0xbc5abc |
-| `gMirrorMario` | struct GraphNodeObject |  | 0xb0a244 |
-| `gMovetexLastTextureId` | s16 |  | 0xb8a34c |
+| `gMenuOptSelectIndex` | s16 |  | 0xb09758 |
+| `gMinAiBufferLength` | s32 |  | 0xbc5a9c |
+| `gMirrorMario` | struct GraphNodeObject |  | 0xb0a224 |
+| `gMovetexLastTextureId` | s16 |  | 0xb8a32c |
 | `gMovtexCounter` | s16 |  | 0x7be76c |
-| `gMovtexCounterPrev` | s16 |  | 0xb8a340 |
+| `gMovtexCounterPrev` | s16 |  | 0xb8a320 |
 | `gMovtexIdToTexture` | ptr void | 8 | 0x7be770 |
-| `gMovtexVtxColor` | s8 |  | 0xb8a342 |
+| `gMovtexVtxColor` | s8 |  | 0xb8a322 |
 | `gMusicData` | u8 | 114112 | 0xa31ea0 |
-| `gN64Sp` | u32 |  | 0xb8c350 |
-| `gNeverEnteredCastle` | s8 |  | 0xb0a12c |
-| `gNmiResetBarsTimer` | s8 |  | 0xcad969 |
+| `gN64Sp` | u32 |  | 0xb8c330 |
+| `gNeverEnteredCastle` | s8 |  | 0xb0a10c |
+| `gNmiResetBarsTimer` | s8 |  | 0xcad949 |
 | `gNoteFrequencies` | f32 | 128 | 0x7bfa90 |
-| `gNotes` | ptr Note |  | 0xbc2790 |
-| `gNumFindFloorMisses` | s32 |  | 0xbb04c4 |
-| `gNumRoomedObjectsInMarioRoom` | s16 |  | 0xbb04b8 |
-| `gNumRoomedObjectsNotInMarioRoom` | s16 |  | 0xbb04ba |
-| `gNumStaticSurfaceNodes` | s32 |  | 0xbb08b8 |
-| `gNumStaticSurfaces` | s32 |  | 0xbb08bc |
-| `gObjCutsceneDone` | s32 |  | 0xb09a0c |
-| `gObjectCounter` | u32 |  | 0xbb04b4 |
-| `gObjectListArray` | struct ObjectNode | 16 | 0xb8c3a0 |
-| `gObjectLists` | ptr ObjectNode |  | 0xb8ca20 |
-| `gObjectMemoryPool` | ptr MemoryPool |  | 0xbb04b0 |
-| `gObjectPool` | struct Object | 240 | 0xb8cab0 |
-| `gPaintingMarioFloorType` | s16 |  | 0xbb093c |
-| `gPaintingMarioXPos` | f32 |  | 0xbb0934 |
-| `gPaintingMarioYEntry` | f32 |  | 0xb8a344 |
-| `gPaintingMarioYPos` | f32 |  | 0xbb092c |
-| `gPaintingMarioZPos` | f32 |  | 0xbb0930 |
-| `gPaintingMesh` | ptr PaintingMeshVertex |  | 0xbb0940 |
-| `gPaintingTriNorms` | ptr void |  | 0xbb0944 |
+| `gNotes` | ptr Note |  | 0xbc2770 |
+| `gNumFindFloorMisses` | s32 |  | 0xbb04a4 |
+| `gNumRoomedObjectsInMarioRoom` | s16 |  | 0xbb0498 |
+| `gNumRoomedObjectsNotInMarioRoom` | s16 |  | 0xbb049a |
+| `gNumStaticSurfaceNodes` | s32 |  | 0xbb0898 |
+| `gNumStaticSurfaces` | s32 |  | 0xbb089c |
+| `gObjCutsceneDone` | s32 |  | 0xb099ec |
+| `gObjectCounter` | u32 |  | 0xbb0494 |
+| `gObjectListArray` | struct ObjectNode | 16 | 0xb8c380 |
+| `gObjectLists` | ptr ObjectNode |  | 0xb8ca00 |
+| `gObjectMemoryPool` | ptr MemoryPool |  | 0xbb0490 |
+| `gObjectPool` | struct Object | 240 | 0xb8ca90 |
+| `gPaintingMarioFloorType` | s16 |  | 0xbb091c |
+| `gPaintingMarioXPos` | f32 |  | 0xbb0914 |
+| `gPaintingMarioYEntry` | f32 |  | 0xb8a324 |
+| `gPaintingMarioYPos` | f32 |  | 0xbb090c |
+| `gPaintingMarioZPos` | f32 |  | 0xbb0910 |
+| `gPaintingMesh` | ptr PaintingMeshVertex |  | 0xbb0920 |
+| `gPaintingTriNorms` | ptr void |  | 0xbb0924 |
 | `gPaintingUpdateCounter` | s16 |  | 0x7bf350 |
-| `gPhysicalFrameBuffers` | u32 | 3 | 0xb09f28 |
-| `gPhysicalZBuffer` | u32 |  | 0xb09f24 |
+| `gPhysicalFrameBuffers` | u32 | 3 | 0xb09f08 |
+| `gPhysicalZBuffer` | u32 |  | 0xb09f04 |
 | `gPlayer1Controller` | ptr Controller |  | 0x7bd0ec |
 | `gPlayer2Controller` | ptr Controller |  | 0x7bd0f0 |
 | `gPlayer3Controller` | ptr Controller |  | 0x7bd0f4 |
-| `gPlayerCameraState` | struct PlayerCameraState | 2 | 0xb097a0 |
-| `gPlayerSpawnInfos` | struct SpawnInfo |  | 0xb09140 |
-| `gPrevFrameObjectCount` | s16 |  | 0xbb04be |
-| `gPrevLevel` | u32 |  | 0xb09798 |
-| `gProfilerMode` | s16 |  | 0xbb0a30 |
-| `gRandomSeed16` | u16 |  | 0xb05f40 |
-| `gRecentCutscene` | u8 |  | 0xb0979d |
-| `gRedCoinsCollected` | s8 |  | 0xb0a018 |
-| `gResetTimer` | s8 |  | 0xcad968 |
-| `gReverbDownsampleRate` | s8 |  | 0xbc14e0 |
-| `gRipplingPainting` | ptr Painting |  | 0xbb0938 |
-| `gSampleDmaNumListItems` | u32 |  | 0xbc1c60 |
-| `gSamplesPerFrameTarget` | s32 |  | 0xbc5ab8 |
-| `gSaveBuffer` | u8 | 512 | 0xbf7b90 |
-| `gSaveFileModified` | s8 |  | 0xbbd4d6 |
-| `gSaveOptSelectIndex` | s16 |  | 0xb0977a |
-| `gSavedCourseNum` | s16 |  | 0xb09780 |
-| `gSecondCameraFocus` | ptr Object |  | 0xb09790 |
-| `gSeqFileHeader` | ptr void |  | 0xbc22ac |
-| `gSeqLoadStatus` | u8 | 256 | 0xbc0e10 |
-| `gSequenceCount` | u16 |  | 0xbc22b4 |
-| `gShadowAboveWaterOrLava` | s8 |  | 0xbbd4e6 |
-| `gShapeRedSpark` | ptr ObjShape |  | 0xcca178 |
-| `gShapeRedStar` | ptr ObjShape |  | 0xcca180 |
-| `gShapeSilverSpark` | ptr ObjShape |  | 0xcca17c |
-| `gShapeSilverStar` | ptr ObjShape |  | 0xcca184 |
-| `gShowDebugText` | s8 |  | 0xcad96c |
-| `gShowProfiler` | s8 |  | 0xcad96b |
+| `gPlayerCameraState` | struct PlayerCameraState | 2 | 0xb09780 |
+| `gPlayerSpawnInfos` | struct SpawnInfo |  | 0xb09120 |
+| `gPrevFrameObjectCount` | s16 |  | 0xbb049e |
+| `gPrevLevel` | u32 |  | 0xb09778 |
+| `gProfilerMode` | s16 |  | 0xbb0a10 |
+| `gRandomSeed16` | u16 |  | 0xb05f20 |
+| `gRecentCutscene` | u8 |  | 0xb0977d |
+| `gRedCoinsCollected` | s8 |  | 0xb09ff8 |
+| `gResetTimer` | s8 |  | 0xcad948 |
+| `gReverbDownsampleRate` | s8 |  | 0xbc14c0 |
+| `gRipplingPainting` | ptr Painting |  | 0xbb0918 |
+| `gSampleDmaNumListItems` | u32 |  | 0xbc1c40 |
+| `gSamplesPerFrameTarget` | s32 |  | 0xbc5a98 |
+| `gSaveBuffer` | u8 | 512 | 0xbf7b70 |
+| `gSaveFileModified` | s8 |  | 0xbbd4b6 |
+| `gSaveOptSelectIndex` | s16 |  | 0xb0975a |
+| `gSavedCourseNum` | s16 |  | 0xb09760 |
+| `gSecondCameraFocus` | ptr Object |  | 0xb09770 |
+| `gSeqFileHeader` | ptr void |  | 0xbc228c |
+| `gSeqLoadStatus` | u8 | 256 | 0xbc0df0 |
+| `gSequenceCount` | u16 |  | 0xbc2294 |
+| `gShadowAboveWaterOrLava` | s8 |  | 0xbbd4c6 |
+| `gShapeRedSpark` | ptr ObjShape |  | 0xcca148 |
+| `gShapeRedStar` | ptr ObjShape |  | 0xcca150 |
+| `gShapeSilverSpark` | ptr ObjShape |  | 0xcca14c |
+| `gShapeSilverStar` | ptr ObjShape |  | 0xcca154 |
+| `gShowDebugText` | s8 |  | 0xcad94c |
+| `gShowProfiler` | s8 |  | 0xcad94b |
 | `gSineTable` | f32 | 5120 | 0x7b4890 |
-| `gSnowCylinderLastPos` | s32 | 3 | 0xb09ea8 |
-| `gSnowParticleCount` | s16 |  | 0xb09ea0 |
-| `gSnowParticleMaxCount` | s16 |  | 0xb09e9e |
+| `gSnowCylinderLastPos` | s32 | 3 | 0xb09e88 |
+| `gSnowParticleCount` | s16 |  | 0xb09e80 |
+| `gSnowParticleMaxCount` | s16 |  | 0xb09e7e |
 | `gSoundDataADSR` | u8 | 97856 | 0x7fcd60 |
 | `gSoundDataRaw` | u8 | 2216704 | 0x814ba0 |
-| `gSoundMode` | s8 |  | 0xbc2680 |
-| `gSpecialTripleJump` | u8 |  | 0xbbd4d5 |
-| `gSplineKeyframe` | ptr void |  | 0xb060f4 |
-| `gSplineKeyframeFraction` | f32 |  | 0xb060f8 |
-| `gSplineState` | s32 |  | 0xb060f0 |
-| `gSpotShape` | ptr ObjShape |  | 0xcca174 |
-| `gStaticSurfacePartition` | u8 | 6144 | 0xb07940 |
+| `gSoundMode` | s8 |  | 0xbc2660 |
+| `gSpecialTripleJump` | u8 |  | 0xbbd4b5 |
+| `gSplineKeyframe` | ptr void |  | 0xb060d4 |
+| `gSplineKeyframeFraction` | f32 |  | 0xb060d8 |
+| `gSplineState` | s32 |  | 0xb060d0 |
+| `gSpotShape` | ptr ObjShape |  | 0xcca144 |
+| `gStaticSurfacePartition` | u8 | 6144 | 0xb07920 |
 | `gStereoPanVolume` | f32 | 128 | 0x7c0100 |
-| `gSurfaceNodesAllocated` | s32 |  | 0xbb08b0 |
-| `gSurfacesAllocated` | s32 |  | 0xbb08b4 |
-| `gTHIWaterDrained` | s16 |  | 0xb8ca2a |
-| `gTTCSpeedSetting` | s16 |  | 0xbb0924 |
+| `gSurfaceNodesAllocated` | s32 |  | 0xbb0890 |
+| `gSurfacesAllocated` | s32 |  | 0xbb0894 |
+| `gTHIWaterDrained` | s16 |  | 0xb8ca0a |
+| `gTTCSpeedSetting` | s16 |  | 0xbb0904 |
 | `gTatumsPerBeat` | s16 |  | 0x7c1100 |
-| `gTempoInternalToExternal` | s16 |  | 0xbc5ac0 |
-| `gTimeStopState` | u32 |  | 0xb8c39c |
-| `gUnknownWallCount` | s32 |  | 0xbb04c8 |
-| `gUnused80226E58` | u32 | 16 | 0xbbd600 |
-| `gUnused80226E98` | u16 | 16 | 0xbbd640 |
+| `gTempoInternalToExternal` | s16 |  | 0xbc5aa0 |
+| `gTimeStopState` | u32 |  | 0xb8c37c |
+| `gUnknownWallCount` | s32 |  | 0xbb04a8 |
+| `gUnused80226E58` | u32 | 16 | 0xbbd5e0 |
+| `gUnused80226E98` | u16 | 16 | 0xbbd620 |
 | `gUnusedCount80333EE8` | s8 |  | 0x7c1102 |
 | `gVec3fOne` | f32 | 3 | 0x7b4784 |
-| `gVec3fZero` | f32 | 3 | 0xb06044 |
-| `gVec3sZero` | s16 | 3 | 0xb06050 |
+| `gVec3fZero` | f32 | 3 | 0xb06024 |
+| `gVec3sZero` | s16 | 3 | 0xb06030 |
 | `gVibratoCurve` | s8 | 16 | 0x7bfcb0 |
-| `gViewUpdateCamera` | ptr ObjCamera |  | 0xcc6304 |
+| `gViewUpdateCamera` | ptr ObjCamera |  | 0xcc62d4 |
 | `gVolRampingLhs128` | f32 | 128 | 0x7c0d00 |
 | `gVolRampingLhs136` | f32 | 128 | 0x7c0500 |
 | `gVolRampingLhs144` | f32 | 128 | 0x7c0900 |
 | `gVolRampingRhs128` | f32 | 128 | 0x7c0f00 |
 | `gVolRampingRhs136` | f32 | 128 | 0x7c0700 |
 | `gVolRampingRhs144` | f32 | 128 | 0x7c0b00 |
-| `gVolume` | s16 |  | 0xbc14e2 |
-| `gWDWWaterLevelChanging` | s16 |  | 0xb8ca24 |
-| `gWarpTransBlue` | u8 |  | 0xb0975e |
-| `gWarpTransDelay` | s16 |  | 0xb09750 |
-| `gWarpTransFBSetColor` | u32 |  | 0xb09758 |
-| `gWarpTransGreen` | u8 |  | 0xb0975d |
-| `gWarpTransRed` | u8 |  | 0xb0975c |
-| `gWarpTransition` | struct WarpTransition |  | 0xb09760 |
+| `gVolume` | s16 |  | 0xbc14c2 |
+| `gWDWWaterLevelChanging` | s16 |  | 0xb8ca04 |
+| `gWarpTransBlue` | u8 |  | 0xb0973e |
+| `gWarpTransDelay` | s16 |  | 0xb09730 |
+| `gWarpTransFBSetColor` | u32 |  | 0xb09738 |
+| `gWarpTransGreen` | u8 |  | 0xb0973d |
+| `gWarpTransRed` | u8 |  | 0xb0973c |
+| `gWarpTransition` | struct WarpTransition |  | 0xb09740 |
 | `gWaterSurfacePseudoFloor` | struct Surface |  | 0x7be73c |
-| `gWdwWaterLevelSet` | s32 |  | 0xb8a348 |
-| `gZBuffer` | u16 | 76800 | 0xc875f0 |
-| `sActSelectorMenuTimer` | s32 |  | 0xbc5c78 |
-| `sActiveMemTrackers` | ptr MemTracker | 16 | 0xcc5d30 |
-| `sActiveView` | ptr ObjView |  | 0xcc7928 |
-| `sAllFilesExist` | s8 |  | 0xbc5c23 |
-| `sAlpha` | s16 |  | 0xcc7afc |
-| `sAreaYaw` | s16 |  | 0xb098e6 |
-| `sAreaYawChange` | s16 |  | 0xb09940 |
-| `sAvoidYawVel` | s16 |  | 0xb09988 |
+| `gWdwWaterLevelSet` | s32 |  | 0xb8a328 |
+| `gZBuffer` | u16 | 76800 | 0xc875d0 |
+| `sActSelectorMenuTimer` | s32 |  | 0xbc5c58 |
+| `sActiveMemTrackers` | ptr MemTracker | 16 | 0xcc5d00 |
+| `sActiveView` | ptr ObjView |  | 0xcc78f8 |
+| `sAllFilesExist` | s8 |  | 0xbc5c03 |
+| `sAlpha` | s16 |  | 0xcc7acc |
+| `sAreaYaw` | s16 |  | 0xb098c6 |
+| `sAreaYawChange` | s16 |  | 0xb09920 |
+| `sAvoidYawVel` | s16 |  | 0xb09968 |
 | `sBackgroundMusicDefaultVolume` | u8 | 35 | 0x7c1460 |
 | `sBackgroundMusicForDynamics` | u8 |  | 0x7c1281 |
-| `sBackgroundMusicMaxTargetVolume` | u8 |  | 0xbbd6b8 |
-| `sBackgroundMusicQueueSize` | u8 |  | 0xbbd6bb |
-| `sBackgroundMusicTargetVolume` | u8 |  | 0xbc0dac |
+| `sBackgroundMusicMaxTargetVolume` | u8 |  | 0xbbd698 |
+| `sBackgroundMusicQueueSize` | u8 |  | 0xbbd69b |
+| `sBackgroundMusicTargetVolume` | u8 |  | 0xbc0d8c |
 | `sBackwardKnockbackActions` | u32 | 9 | 0x11b80 |
 | `sBbhStairJiggleOffsets` | s8 | 4 | 0x11f58 |
-| `sBehindMarioSoundTimer` | s16 |  | 0xb0997c |
-| `sBgMusicDisabled` | u8 |  | 0xbbd511 |
-| `sBobHeight` | f32 |  | 0xb0a1e8 |
-| `sBobTimer` | s16 |  | 0xb0a1e2 |
-| `sBoneCount` | s32 |  | 0xcc6818 |
+| `sBehindMarioSoundTimer` | s16 |  | 0xb0995c |
+| `sBgMusicDisabled` | u8 |  | 0xbbd4f1 |
+| `sBobHeight` | f32 |  | 0xb0a1c8 |
+| `sBobTimer` | s16 |  | 0xb0a1c2 |
+| `sBoneCount` | s32 |  | 0xcc67e8 |
 | `sBooHitRotations` | s16 | 32 | 0x11a20 |
 | `sBowserDanceStepNoises` | s8 | 4 | 0x7ba444 |
 | `sBowserDefeatedDialogText` | s16 | 3 | 0x7ba448 |
@@ -349,219 +349,219 @@ see `src/sense/reader.rs` for the path grammar.
 | `sBowserRainbowLight` | s8 | 3 | 0x7ba5c8 |
 | `sBowserShockwaveHitPoints` | f32 | 4 | 0x7ba360 |
 | `sBowserVelYAir` | s16 |  | 0x7ba440 |
-| `sBubbleParticleCount` | s32 |  | 0xb09e94 |
-| `sBubbleParticleMaxCount` | s32 |  | 0xb09e74 |
-| `sCButtonsPressed` | u16 |  | 0xb0997e |
-| `sCSideButtonYaw` | s16 |  | 0xb09978 |
-| `sCUpCameraPitch` | s16 |  | 0xb099ae |
-| `sCameraSoundFlags` | s16 |  | 0xb099ac |
+| `sBubbleParticleCount` | s32 |  | 0xb09e74 |
+| `sBubbleParticleMaxCount` | s32 |  | 0xb09e54 |
+| `sCButtonsPressed` | u16 |  | 0xb0995e |
+| `sCSideButtonYaw` | s16 |  | 0xb09958 |
+| `sCUpCameraPitch` | s16 |  | 0xb0998e |
+| `sCameraSoundFlags` | s16 |  | 0xb0998c |
 | `sCameraTriggers` | ptr CameraTrigger | 40 | 0x7bbbd0 |
-| `sCameraYawAfterDoorCutscene` | s16 |  | 0xb09984 |
-| `sCannonYOffset` | f32 |  | 0xb099b0 |
+| `sCameraYawAfterDoorCutscene` | s16 |  | 0xb09964 |
+| `sCannonYOffset` | f32 |  | 0xb09990 |
 | `sCapFlickerFrames` | u64 |  | 0x7be560 |
 | `sCapSaveFlags` | s32 | 3 | 0x11994 |
-| `sCarGdDlNum` | s32 |  | 0xcc78cc |
-| `sCarSceneView` | ptr ObjView |  | 0xcc78f4 |
-| `sCastleEntranceOffset` | f32 | 3 | 0xb0996c |
+| `sCarGdDlNum` | s32 |  | 0xcc789c |
+| `sCarSceneView` | ptr ObjView |  | 0xcc78c4 |
+| `sCastleEntranceOffset` | f32 | 3 | 0xb0994c |
 | `sCloudPartHeights` | s8 | 6 | 0x11d6c |
 | `sCoinArrowPositions` | s16 | 16 | 0x7ba2a0 |
-| `sColourPalette` | ptr GdColour | 5 | 0xac6f90 |
-| `sCreditsPlayer2Pitch` | s16 |  | 0xb09a3c |
-| `sCreditsPlayer2Yaw` | s16 |  | 0xb09a3e |
-| `sCubeShape` | ptr ObjShape |  | 0xcca1ac |
-| `sCubeShapeGroup` | ptr ObjGroup |  | 0xcca1b0 |
+| `sColourPalette` | ptr GdColour | 5 | 0xac6f70 |
+| `sCreditsPlayer2Pitch` | s16 |  | 0xb09a1c |
+| `sCreditsPlayer2Yaw` | s16 |  | 0xb09a1e |
+| `sCubeShape` | ptr ObjShape |  | 0xcca17c |
+| `sCubeShapeGroup` | ptr ObjGroup |  | 0xcca180 |
 | `sCurAreaTimer` | s16 |  | 0x7bd0f8 |
 | `sCurrAreaIndex` | s16 |  | 0x7b4888 |
-| `sCurrDebugViewIndex` | s32 |  | 0xcca0f8 |
-| `sCurrPlayMode` | s16 |  | 0xb0a10c |
-| `sCurrSfx` | u32 |  | 0xcca16c |
+| `sCurrDebugViewIndex` | s32 |  | 0xcca0c8 |
+| `sCurrPlayMode` | s16 |  | 0xb0a0ec |
+| `sCurrSfx` | u32 |  | 0xcca13c |
 | `sCurrentBackgroundMusicSeqId` | u8 |  | 0x7c1483 |
 | `sCurrentCapMusic` | u16 |  | 0x7bf480 |
-| `sCurrentCmd` | ptr LevelCommand |  | 0xb06058 |
-| `sCurrentGdDl` | ptr GdDisplayList |  | 0xcc6914 |
-| `sCurrentMenuLevel` | s8 |  | 0xbc5b90 |
-| `sCurrentMoveCamera` | ptr ObjCamera |  | 0xcc68c0 |
-| `sCurrentMoveGrp` | ptr ObjGroup |  | 0xcc6870 |
-| `sCurrentMoveView` | ptr ObjView |  | 0xcc68c4 |
+| `sCurrentCmd` | ptr LevelCommand |  | 0xb06038 |
+| `sCurrentGdDl` | ptr GdDisplayList |  | 0xcc68e4 |
+| `sCurrentMenuLevel` | s8 |  | 0xbc5b70 |
+| `sCurrentMoveCamera` | ptr ObjCamera |  | 0xcc6890 |
+| `sCurrentMoveGrp` | ptr ObjGroup |  | 0xcc6840 |
+| `sCurrentMoveView` | ptr ObjView |  | 0xcc6894 |
 | `sCurrentMusic` | u16 |  | 0x7bf47e |
 | `sCurrentMusicDynamic` | u8 |  | 0x7c1280 |
-| `sCurrentSound` | u8 | 10 | 0xbc0a90 |
-| `sCursorClickingTimer` | s16 |  | 0xbc5b92 |
-| `sCutsceneDialogID` | s16 |  | 0xb09e28 |
-| `sCutsceneDialogResponse` | u8 |  | 0xb0979f |
-| `sCutsceneShot` | s16 |  | 0xb09a04 |
-| `sCutsceneSplineSegment` | s16 |  | 0xb09c50 |
-| `sCutsceneSplineSegmentProgress` | f32 |  | 0xb09c54 |
+| `sCurrentSound` | u8 | 10 | 0xbc0a70 |
+| `sCursorClickingTimer` | s16 |  | 0xbc5b72 |
+| `sCutsceneDialogID` | s16 |  | 0xb09e08 |
+| `sCutsceneDialogResponse` | u8 |  | 0xb0977f |
+| `sCutsceneShot` | s16 |  | 0xb099e4 |
+| `sCutsceneSplineSegment` | s16 |  | 0xb09c30 |
+| `sCutsceneSplineSegmentProgress` | f32 |  | 0xb09c34 |
 | `sDanceCutsceneIndexTable` | u8 | 108 | 0x7bc7a0 |
 | `sDanceCutsceneTable` | u8 | 10 | 0x7baf58 |
 | `sDebugEffectStringInfo` | ptr void | 9 | 0x7bcfe0 |
 | `sDebugEnemyStringInfo` | ptr void | 9 | 0x7bd010 |
-| `sDebugInfoDPadMask` | s32 |  | 0xb09e4c |
-| `sDebugInfoDPadUpdID` | s32 |  | 0xb09e50 |
-| `sDebugLvSelectCheckFlag` | s8 |  | 0xb09e54 |
-| `sDebugPage` | s8 |  | 0xb09e55 |
-| `sDebugStringArrPrinted` | s8 |  | 0xb09e57 |
-| `sDebugSysCursor` | s8 |  | 0xb09e58 |
-| `sDebugViews` | ptr ObjView | 2 | 0xcca100 |
-| `sDebugViewsCount` | s32 |  | 0xcca0fc |
-| `sDelayFrames` | u16 |  | 0xb060e0 |
-| `sDelayFrames2` | u16 |  | 0xb060e2 |
-| `sDelayInvincTimer` | u8 |  | 0xb0a02e |
-| `sDelayedWarpArg` | s32 |  | 0xb0a11c |
-| `sDelayedWarpOp` | s16 |  | 0xb0a10a |
-| `sDelayedWarpTimer` | s16 |  | 0xb0a120 |
-| `sDemoCountdown` | u16 |  | 0xbc5c7c |
+| `sDebugInfoDPadMask` | s32 |  | 0xb09e2c |
+| `sDebugInfoDPadUpdID` | s32 |  | 0xb09e30 |
+| `sDebugLvSelectCheckFlag` | s8 |  | 0xb09e34 |
+| `sDebugPage` | s8 |  | 0xb09e35 |
+| `sDebugStringArrPrinted` | s8 |  | 0xb09e37 |
+| `sDebugSysCursor` | s8 |  | 0xb09e38 |
+| `sDebugViews` | ptr ObjView | 2 | 0xcca0d0 |
+| `sDebugViewsCount` | s32 |  | 0xcca0cc |
+| `sDelayFrames` | u16 |  | 0xb060c0 |
+| `sDelayFrames2` | u16 |  | 0xb060c2 |
+| `sDelayInvincTimer` | u8 |  | 0xb0a00e |
+| `sDelayedWarpArg` | s32 |  | 0xb0a0fc |
+| `sDelayedWarpOp` | s16 |  | 0xb0a0ea |
+| `sDelayedWarpTimer` | s16 |  | 0xb0a100 |
+| `sDemoCountdown` | u16 |  | 0xbc5c5c |
 | `sDialogSpeaker` | u8 | 170 | 0x7c1110 |
 | `sDialogSpeakerVoice` | s32 | 15 | 0x7c11c0 |
-| `sDispCreditsEntry` | ptr CreditsEntry |  | 0xb0a134 |
-| `sDisplayingDoorText` | u8 |  | 0xb0a02d |
-| `sDmaBufSize` | u32 |  | 0xbc2298 |
+| `sDispCreditsEntry` | ptr CreditsEntry |  | 0xb0a114 |
+| `sDisplayingDoorText` | u8 |  | 0xb0a00d |
+| `sDmaBufSize` | u32 |  | 0xbc2278 |
 | `sDonutPlatformPositions` | s16 | 93 | 0x11e00 |
 | `sDoorCloseSounds` | s32 | 2 | 0x119e4 |
 | `sDoorOpenSounds` | s32 | 2 | 0x119dc |
-| `sDrawArenaUsed` | u32 |  | 0xb0a338 |
+| `sDrawArenaUsed` | u32 |  | 0xb0a318 |
 | `sDynBbh` | s16 | 6 | 0x7c11fc |
 | `sDynDdd` | s16 | 12 | 0x7c1210 |
 | `sDynHmc` | s16 | 8 | 0x7c1260 |
 | `sDynJrb` | s16 | 13 | 0x7c1230 |
-| `sDynListCurInfo` | ptr DynObjInfo |  | 0xcc6498 |
-| `sDynListCurObj` | ptr GdObj |  | 0xcc64a0 |
-| `sDynNameSuffix` | s8 | 8 | 0xcc64b0 |
-| `sDynNetCount` | s32 |  | 0xcc64bc |
-| `sDynNetNameSuffix` | s8 | 32 | 0xcc64e0 |
-| `sDynNone` | s16 | 2 | 0xbbd66e |
+| `sDynListCurInfo` | ptr DynObjInfo |  | 0xcc6468 |
+| `sDynListCurObj` | ptr GdObj |  | 0xcc6470 |
+| `sDynNameSuffix` | s8 | 8 | 0xcc6480 |
+| `sDynNetCount` | s32 |  | 0xcc648c |
+| `sDynNetNameSuffix` | s8 | 32 | 0xcc64b0 |
+| `sDynNone` | s16 | 2 | 0xbbd64e |
 | `sDynUnk38` | s16 | 8 | 0x7c1270 |
 | `sDynWdw` | s16 | 7 | 0x7c124a |
-| `sDynamicMainDls` | ptr GdDisplayList | 2 | 0xcc7930 |
-| `sDynamicSurfaceNodePool` | ptr AllocOnlyPool |  | 0xb06124 |
-| `sDynamicSurfacePool` | ptr AllocOnlyPool |  | 0xb06128 |
+| `sDynamicMainDls` | ptr GdDisplayList | 2 | 0xcc7900 |
+| `sDynamicSurfaceNodePool` | ptr AllocOnlyPool |  | 0xb06104 |
+| `sDynamicSurfacePool` | ptr AllocOnlyPool |  | 0xb06108 |
 | `sElevatorHeights` | s16 | 21 | 0x119f0 |
-| `sEndJumboStarObj` | ptr Object |  | 0xb0a14c |
-| `sEndLeftToadObj` | ptr Object |  | 0xb0a158 |
-| `sEndPeachAnimation` | s16 |  | 0xb0a138 |
-| `sEndPeachObj` | ptr Object |  | 0xb0a150 |
-| `sEndRightToadObj` | ptr Object |  | 0xb0a154 |
-| `sEndToadAnims` | s16 | 2 | 0xb0a13a |
-| `sFadeOutText` | s8 |  | 0xbc5c22 |
+| `sEndJumboStarObj` | ptr Object |  | 0xb0a12c |
+| `sEndLeftToadObj` | ptr Object |  | 0xb0a138 |
+| `sEndPeachAnimation` | s16 |  | 0xb0a118 |
+| `sEndPeachObj` | ptr Object |  | 0xb0a130 |
+| `sEndRightToadObj` | ptr Object |  | 0xb0a134 |
+| `sEndToadAnims` | s16 | 2 | 0xb0a11a |
+| `sFadeOutText` | s8 |  | 0xbc5c02 |
 | `sFixedModeBasePosition` | f32 | 3 | 0x7baefc |
 | `sFlameFloatingYLimit` | f32 | 3 | 0x7ba680 |
-| `sFloorAlignMatrix` | f32 | 32 | 0xb0a160 |
+| `sFloorAlignMatrix` | f32 | 32 | 0xb0a140 |
 | `sFlyGuyJitterAmounts` | s16 | 3 | 0x11eba |
-| `sFlyingCarpetRippleTimer` | s16 |  | 0xb09fe8 |
+| `sFlyingCarpetRippleTimer` | s16 |  | 0xb09fc8 |
 | `sForwardKnockbackActions` | u32 | 9 | 0x11bb0 |
-| `sFramesPaused` | u8 |  | 0xb09a40 |
-| `sFramesSinceCutsceneEnded` | u8 |  | 0xb0979e |
-| `sGameLoopTicked` | s32 |  | 0xbbd668 |
-| `sGameOverFrameCounter` | s32 |  | 0xbc5c3c |
-| `sGameOverTableIndex` | s32 |  | 0xbc5c40 |
-| `sGdDLArray` | ptr GdDisplayList | 1000 | 0xcc6920 |
-| `sGdDlCount` | u32 |  | 0xcc792c |
-| `sGdDlStash` | ptr GdDisplayList |  | 0xcc7938 |
-| `sGdDynObjList` | ptr DynObjInfo |  | 0xcc64b8 |
-| `sGdPerspTimer` | f32 |  | 0xac7120 |
-| `sGdShapeCount` | u32 |  | 0xcca188 |
-| `sGdShapeListHead` | ptr ObjShape |  | 0xcca18c |
-| `sGeoCacheCount` | u32 |  | 0xbb0bec |
+| `sFramesPaused` | u8 |  | 0xb09a20 |
+| `sFramesSinceCutsceneEnded` | u8 |  | 0xb0977e |
+| `sGameLoopTicked` | s32 |  | 0xbbd648 |
+| `sGameOverFrameCounter` | s32 |  | 0xbc5c1c |
+| `sGameOverTableIndex` | s32 |  | 0xbc5c20 |
+| `sGdDLArray` | ptr GdDisplayList | 1000 | 0xcc68f0 |
+| `sGdDlCount` | u32 |  | 0xcc78fc |
+| `sGdDlStash` | ptr GdDisplayList |  | 0xcc7908 |
+| `sGdDynObjList` | ptr DynObjInfo |  | 0xcc6488 |
+| `sGdPerspTimer` | f32 |  | 0xac7100 |
+| `sGdShapeCount` | u32 |  | 0xcca158 |
+| `sGdShapeListHead` | ptr ObjShape |  | 0xcca15c |
+| `sGeoCacheCount` | u32 |  | 0xbb0bcc |
 | `sGeoCacheGeneration` | u32 |  | 0x7bf3e0 |
-| `sGfxCursor` | ptr void |  | 0xb09e98 |
+| `sGfxCursor` | ptr void |  | 0xb09e78 |
 | `sGoombaAttackHandlers` | u8 | 12 | 0x7bed7c |
-| `sGrabJointTestShape` | ptr ObjShape |  | 0xcca1a8 |
-| `sHandShape` | ptr ObjShape |  | 0xcca11c |
-| `sHandView` | ptr ObjView |  | 0xcc7918 |
-| `sHandheldShakeInc` | f32 |  | 0xb09c5c |
-| `sHandheldShakeMag` | s16 |  | 0xb09c64 |
-| `sHandheldShakePitch` | s16 |  | 0xb09cb0 |
-| `sHandheldShakeRoll` | s16 |  | 0xb09a00 |
-| `sHandheldShakeTimer` | f32 |  | 0xb09c60 |
-| `sHandheldShakeYaw` | s16 |  | 0xb09cb2 |
-| `sHasStartedFadeOut` | u8 |  | 0xbbd6b1 |
+| `sGrabJointTestShape` | ptr ObjShape |  | 0xcca178 |
+| `sHandShape` | ptr ObjShape |  | 0xcca0ec |
+| `sHandView` | ptr ObjView |  | 0xcc78e8 |
+| `sHandheldShakeInc` | f32 |  | 0xb09c3c |
+| `sHandheldShakeMag` | s16 |  | 0xb09c44 |
+| `sHandheldShakePitch` | s16 |  | 0xb09c90 |
+| `sHandheldShakeRoll` | s16 |  | 0xb099e0 |
+| `sHandheldShakeTimer` | f32 |  | 0xb09c40 |
+| `sHandheldShakeYaw` | s16 |  | 0xb09c92 |
+| `sHasStartedFadeOut` | u8 |  | 0xbbd691 |
 | `sHexNumerals` | s8 | 17 | 0x7b36a0 |
 | `sHmcPaintings` | ptr Painting | 2 | 0x7bf2f0 |
-| `sInitSelectedActNum` | u8 |  | 0xbc5c72 |
+| `sInitSelectedActNum` | u8 |  | 0xbc5c52 |
 | `sInsideCastlePaintings` | ptr Painting | 15 | 0x7bf300 |
-| `sIntToStringBuf` | s8 | 8 | 0xcc6610 |
-| `sIntroFrameCounter` | s16 |  | 0xbc5c36 |
-| `sIntroWarpPipeObj` | ptr Object |  | 0xb0a148 |
-| `sInvulnerable` | s16 |  | 0xb0a02a |
-| `sJointCount` | s32 |  | 0xcc6800 |
-| `sJointNotF1Count` | s32 |  | 0xcc6804 |
+| `sIntToStringBuf` | s8 | 8 | 0xcc65e0 |
+| `sIntroFrameCounter` | s16 |  | 0xbc5c16 |
+| `sIntroWarpPipeObj` | ptr Object |  | 0xb0a128 |
+| `sInvulnerable` | s16 |  | 0xb0a00a |
+| `sJointCount` | s32 |  | 0xcc67d0 |
+| `sJointNotF1Count` | s32 |  | 0xcc67d4 |
 | `sJumboStarKeyframes` | s16 | 108 | 0x7be570 |
-| `sJustTeleported` | u8 |  | 0xb0a02c |
+| `sJustTeleported` | u8 |  | 0xb0a00c |
 | `sKleptoAttackHandlers` | u8 | 6 | 0x7bf028 |
 | `sKleptoTargetPositions` | f32 | 9 | 0x11f10 |
 | `sKoopaShelledAttackHandlers` | u8 | 6 | 0x7bf0c6 |
 | `sKoopaUnshelledAttackHandlers` | u8 | 6 | 0x7bf0c0 |
-| `sLakituDist` | s16 |  | 0xb098e8 |
-| `sLakituPitch` | s16 |  | 0xb098dc |
+| `sLakituDist` | s16 |  | 0xb098c8 |
+| `sLakituPitch` | s16 |  | 0xb098bc |
 | `sLevelAcousticReaches` | u16 | 39 | 0x7c1410 |
 | `sLevelAreaReverbs` | u8 | 117 | 0x7c1390 |
 | `sLevelDynamics` | ptr void | 39 | 0x7c1290 |
-| `sLevelPool` | ptr AllocOnlyPool |  | 0xb060ec |
+| `sLevelPool` | ptr AllocOnlyPool |  | 0xb060cc |
 | `sLevelSelectStageNames` | s8 | 1024 | 0x7c1610 |
-| `sLightDlCounter` | s32 |  | 0xac6fbc |
-| `sLightId` | s32 |  | 0xcc7b00 |
-| `sLoadedActNum` | s8 |  | 0xbc5c75 |
-| `sLoadedDynObjs` | s32 |  | 0xcc64ac |
-| `sLowerBackgroundMusicVolume` | u8 |  | 0xbbdec0 |
+| `sLightDlCounter` | s32 |  | 0xac6f9c |
+| `sLightId` | s32 |  | 0xcc7ad0 |
+| `sLoadedActNum` | s8 |  | 0xbc5c55 |
+| `sLoadedDynObjs` | s32 |  | 0xcc647c |
+| `sLowerBackgroundMusicVolume` | u8 |  | 0xbbdea0 |
 | `sLuigiCamState` | ptr PlayerCameraState |  | 0x7baef8 |
-| `sMHeadMainDls` | ptr GdDisplayList | 2 | 0xcc791c |
-| `sMSceneView` | ptr ObjView |  | 0xcc78f0 |
-| `sMainMenuButtons` | ptr Object | 32 | 0xbc5ba0 |
-| `sMainMenuTimer` | s16 |  | 0xbc5c20 |
+| `sMHeadMainDls` | ptr GdDisplayList | 2 | 0xcc78ec |
+| `sMSceneView` | ptr ObjView |  | 0xcc78c0 |
+| `sMainMenuButtons` | ptr Object | 32 | 0xbc5b80 |
+| `sMainMenuTimer` | s16 |  | 0xbc5c00 |
 | `sMarioBlinkOverride` | u8 | 20 | 0x11c90 |
 | `sMarioCamState` | ptr PlayerCameraState |  | 0x7baef4 |
-| `sMarioOnFlyingCarpet` | s8 |  | 0xbbd4e7 |
-| `sMarioSceneGrp` | ptr ObjGroup |  | 0xcc78c0 |
-| `sMasterTreadmill` | ptr Object |  | 0xb8c374 |
+| `sMarioOnFlyingCarpet` | s8 |  | 0xbbd4c7 |
+| `sMarioSceneGrp` | ptr ObjGroup |  | 0xcc7890 |
+| `sMasterTreadmill` | ptr Object |  | 0xb8c354 |
 | `sMaxChannelsForSoundBank` | u8 | 10 | 0x7c148e |
-| `sMemPoolForGoddard` | ptr MemoryPool |  | 0xb060e8 |
-| `sModeOffsetYaw` | s16 |  | 0xb098e4 |
-| `sMontyMoleHoleList` | ptr Object |  | 0xb8c360 |
-| `sMontyMoleKillStreak` | s32 |  | 0xb8c364 |
-| `sMontyMoleLastKilledPosX` | f32 |  | 0xb8c368 |
-| `sMontyMoleLastKilledPosY` | f32 |  | 0xb8c36c |
-| `sMontyMoleLastKilledPosZ` | f32 |  | 0xb8c370 |
+| `sMemPoolForGoddard` | ptr MemoryPool |  | 0xb060c8 |
+| `sModeOffsetYaw` | s16 |  | 0xb098c4 |
+| `sMontyMoleHoleList` | ptr Object |  | 0xb8c340 |
+| `sMontyMoleKillStreak` | s32 |  | 0xb8c344 |
+| `sMontyMoleLastKilledPosX` | f32 |  | 0xb8c348 |
+| `sMontyMoleLastKilledPosY` | f32 |  | 0xb8c34c |
+| `sMontyMoleLastKilledPosZ` | f32 |  | 0xb8c350 |
 | `sMovingSandSpeeds` | s16 | 4 | 0x11d12 |
-| `sMusicDynamicDelay` | u8 |  | 0xbbd672 |
-| `sMusicVolume` | u8 |  | 0xbbd510 |
-| `sN64StackWords` | s32 | 2048 | 0xb8a350 |
-| `sNetCount` | s32 |  | 0xcca1b8 |
-| `sNoExtraDebug` | s8 |  | 0xb09e56 |
-| `sNumActiveFirePiranhaPlants` | s32 |  | 0xb8c37c |
-| `sNumActiveLights` | s32 |  | 0xcc6328 |
-| `sNumActiveMemTrackers` | s32 |  | 0xcc5d20 |
-| `sNumKilledFirePiranhaPlants` | s32 |  | 0xb8c378 |
-| `sNumLights` | s32 |  | 0xcc7b04 |
-| `sNumProcessedSoundRequests` | u8 |  | 0xbbd66c |
-| `sNumRoutinesInStack` | s32 |  | 0xcc61f4 |
-| `sNumSoundsInBank` | u8 | 10 | 0xbbd67d |
+| `sMusicDynamicDelay` | u8 |  | 0xbbd652 |
+| `sMusicVolume` | u8 |  | 0xbbd4f0 |
+| `sN64StackWords` | s32 | 2048 | 0xb8a330 |
+| `sNetCount` | s32 |  | 0xcca188 |
+| `sNoExtraDebug` | s8 |  | 0xb09e36 |
+| `sNumActiveFirePiranhaPlants` | s32 |  | 0xb8c35c |
+| `sNumActiveLights` | s32 |  | 0xcc62f8 |
+| `sNumActiveMemTrackers` | s32 |  | 0xcc5cf0 |
+| `sNumKilledFirePiranhaPlants` | s32 |  | 0xb8c358 |
+| `sNumLights` | s32 |  | 0xcc7ad4 |
+| `sNumProcessedSoundRequests` | u8 |  | 0xbbd64c |
+| `sNumRoutinesInStack` | s32 |  | 0xcc61c4 |
+| `sNumSoundsInBank` | u8 | 10 | 0xbbd65d |
 | `sNumSoundsPerBank` | u8 | 10 | 0x7c1498 |
-| `sObjFloor` | ptr Surface |  | 0xb8c358 |
-| `sObjSavedPosX` | f32 |  | 0xb8c380 |
-| `sObjSavedPosY` | f32 |  | 0xb8c384 |
-| `sObjSavedPosZ` | f32 |  | 0xb8c388 |
-| `sObjectCutscene` | u8 |  | 0xb0979c |
-| `sObjectFreezeMode` | s32 |  | 0xcad8ec |
+| `sObjFloor` | ptr Surface |  | 0xb8c338 |
+| `sObjSavedPosX` | f32 |  | 0xb8c360 |
+| `sObjSavedPosY` | f32 |  | 0xb8c364 |
+| `sObjSavedPosZ` | f32 |  | 0xb8c368 |
+| `sObjectCutscene` | u8 |  | 0xb0977c |
+| `sObjectFreezeMode` | s32 |  | 0xcad8cc |
 | `sObjectListUpdateOrder` | s8 | 11 | 0x7bf1a8 |
-| `sObjectsEverFrozen` | s32 |  | 0xcad8f0 |
-| `sObtainedStars` | u8 |  | 0xbc5c71 |
+| `sObjectsEverFrozen` | s32 |  | 0xcad8d0 |
+| `sObtainedStars` | u8 |  | 0xbc5c51 |
 | `sOctagonalPlatformAngularVelocities` | s16 | 4 | 0x11dec |
 | `sOctagonalPlatformCollision` | ptr void | 2 | 0x7beec0 |
-| `sOldFocus` | f32 | 3 | 0xb099e8 |
-| `sOldPosition` | f32 | 3 | 0xb099dc |
-| `sOrientObjWithFloor` | s8 |  | 0xb8c357 |
-| `sPaintingEjectSoundPlayed` | s8 |  | 0xbbd512 |
-| `sPanDistance` | f32 |  | 0xb098e0 |
-| `sParTrackIndex` | u32 |  | 0xb09948 |
-| `sParTrackPath` | ptr ParallelTrackingPoint |  | 0xb09944 |
-| `sParentObjInfo` | ptr DynObjInfo |  | 0xcc6500 |
-| `sPhongLight` | ptr ObjLight |  | 0xcc6330 |
-| `sPickBuf` | ptr void |  | 0xcca160 |
-| `sPickBufPosition` | s32 |  | 0xcca164 |
-| `sPickBuffer` | s16 | 100 | 0xcc63d0 |
-| `sPickDataTemp` | s32 |  | 0xcc63c0 |
-| `sPickObjDistance` | f32 |  | 0xcc63c4 |
-| `sPickedObject` | ptr GdObj |  | 0xcc63c8 |
+| `sOldFocus` | f32 | 3 | 0xb099c8 |
+| `sOldPosition` | f32 | 3 | 0xb099bc |
+| `sOrientObjWithFloor` | s8 |  | 0xb8c337 |
+| `sPaintingEjectSoundPlayed` | s8 |  | 0xbbd4f2 |
+| `sPanDistance` | f32 |  | 0xb098c0 |
+| `sParTrackIndex` | u32 |  | 0xb09928 |
+| `sParTrackPath` | ptr ParallelTrackingPoint |  | 0xb09924 |
+| `sParentObjInfo` | ptr DynObjInfo |  | 0xcc64d0 |
+| `sPhongLight` | ptr ObjLight |  | 0xcc6300 |
+| `sPickBuf` | ptr void |  | 0xcca130 |
+| `sPickBufPosition` | s32 |  | 0xcca134 |
+| `sPickBuffer` | s16 | 100 | 0xcc63a0 |
+| `sPickDataTemp` | s32 |  | 0xcc6390 |
+| `sPickObjDistance` | f32 |  | 0xcc6394 |
+| `sPickedObject` | ptr GdObj |  | 0xcc6398 |
 | `sPieceActions01` | s8 | 27 | 0x7bad20 |
 | `sPieceActions02` | s8 | 27 | 0x7bad40 |
 | `sPieceActions03` | s8 | 27 | 0x7bad60 |
@@ -577,76 +577,76 @@ see `src/sense/reader.rs` for the path grammar.
 | `sPieceActions13` | s8 | 27 | 0x7baea0 |
 | `sPieceActions14` | s8 | 27 | 0x7baec0 |
 | `sPiranhaPlantBiteSoundFrames` | s8 | 5 | 0x7ba910 |
-| `sPlayer2FocusOffset` | f32 | 3 | 0xb099f4 |
-| `sPlayingInfiniteStairs` | u8 |  | 0xbbd513 |
+| `sPlayer2FocusOffset` | f32 | 3 | 0xb099d4 |
+| `sPlayingInfiniteStairs` | u8 |  | 0xbbd4f3 |
 | `sPokeyBodyPartAttackHandlers` | u8 | 6 | 0x7bed44 |
-| `sPoolListHeadL` | ptr MainPoolBlock |  | 0xb0a330 |
-| `sPowerMeterStoredHealth` | s16 |  | 0xb09ff0 |
-| `sPowerMeterVisibleTimer` | s32 |  | 0xb09fec |
+| `sPoolListHeadL` | ptr MainPoolBlock |  | 0xb0a310 |
+| `sPowerMeterStoredHealth` | s16 |  | 0xb09fd0 |
+| `sPowerMeterVisibleTimer` | s32 |  | 0xb09fcc |
 | `sPowersOfTwo` | s16 | 8 | 0x11f60 |
-| `sPrevCheckMarioRoom` | s16 |  | 0xb8c354 |
-| `sPrevSfx` | u32 |  | 0xcca168 |
-| `sPrimarySeed` | u32 |  | 0xac6f60 |
-| `sPssSlideStarted` | u8 |  | 0xb0a02f |
+| `sPrevCheckMarioRoom` | s16 |  | 0xb8c334 |
+| `sPrevSfx` | u32 |  | 0xcca138 |
+| `sPrimarySeed` | u32 |  | 0xac6f40 |
+| `sPssSlideStarted` | u8 |  | 0xb0a00f |
 | `sPunchingForwardVelocities` | s8 | 8 | 0x7be730 |
-| `sRegister` | s32 |  | 0xb060e4 |
-| `sRenderedFramebuffer` | u16 |  | 0xb09eb8 |
-| `sRenderingFrameBuffer` | u16 |  | 0xb09eba |
-| `sResetCurWeight` | ptr ObjWeight |  | 0xcca1bc |
-| `sResetWeightVtxNum` | s32 |  | 0xcc681c |
-| `sReverbDownsampleRateLog` | u8 |  | 0xbc14e1 |
-| `sRoutineNames` | ptr void | 64 | 0xcc6200 |
-| `sSampleDmaListSize1` | u32 |  | 0xbc1548 |
-| `sSampleDmaReuseQueue1` | u8 | 256 | 0xbc1b60 |
-| `sSampleDmaReuseQueue2` | u8 | 256 | 0xbc1c70 |
-| `sSampleDmaReuseQueueHead1` | u8 |  | 0xbc1b50 |
-| `sSampleDmaReuseQueueHead2` | u8 |  | 0xbc1c64 |
-| `sSampleDmaReuseQueueTail1` | u8 |  | 0xbc1d75 |
-| `sSampleDmaReuseQueueTail2` | u8 |  | 0xbc1d74 |
+| `sRegister` | s32 |  | 0xb060c4 |
+| `sRenderedFramebuffer` | u16 |  | 0xb09e98 |
+| `sRenderingFrameBuffer` | u16 |  | 0xb09e9a |
+| `sResetCurWeight` | ptr ObjWeight |  | 0xcca18c |
+| `sResetWeightVtxNum` | s32 |  | 0xcc67ec |
+| `sReverbDownsampleRateLog` | u8 |  | 0xbc14c1 |
+| `sRoutineNames` | ptr void | 64 | 0xcc61d0 |
+| `sSampleDmaListSize1` | u32 |  | 0xbc1528 |
+| `sSampleDmaReuseQueue1` | u8 | 256 | 0xbc1b40 |
+| `sSampleDmaReuseQueue2` | u8 | 256 | 0xbc1c50 |
+| `sSampleDmaReuseQueueHead1` | u8 |  | 0xbc1b30 |
+| `sSampleDmaReuseQueueHead2` | u8 |  | 0xbc1c44 |
+| `sSampleDmaReuseQueueTail1` | u8 |  | 0xbc1d55 |
+| `sSampleDmaReuseQueueTail2` | u8 |  | 0xbc1d54 |
 | `sSawtoothWave` | s16 | 64 | 0x7bfe50 |
-| `sScoreFileCoinScoreMode` | s8 |  | 0xbc5c30 |
-| `sScreenView` | ptr ObjView |  | 0xcc7924 |
-| `sScriptStatus` | s16 |  | 0xb06056 |
-| `sSecondarySeed` | u32 |  | 0xac6f64 |
-| `sSegmentTable` | u32 | 32 | 0xb0a2b0 |
-| `sSelectableStarIndex` | s8 |  | 0xbc5c73 |
-| `sSelectedActIndex` | s8 |  | 0xbc5c74 |
+| `sScoreFileCoinScoreMode` | s8 |  | 0xbc5c10 |
+| `sScreenView` | ptr ObjView |  | 0xcc78f4 |
+| `sScriptStatus` | s16 |  | 0xb06036 |
+| `sSecondarySeed` | u32 |  | 0xac6f44 |
+| `sSegmentTable` | u32 | 32 | 0xb0a290 |
+| `sSelectableStarIndex` | s8 |  | 0xbc5c53 |
+| `sSelectedActIndex` | s8 |  | 0xbc5c54 |
 | `sSelectedButtonID` | s8 |  | 0x7c14a6 |
-| `sSelectedColour` | ptr GdColour |  | 0xac6fac |
+| `sSelectedColour` | ptr GdColour |  | 0xac6f8c |
 | `sSelectedFileIndex` | s8 |  | 0x7c14a7 |
-| `sSelectedFileNum` | s8 |  | 0xbc5c25 |
-| `sSelectionFlags` | s16 |  | 0xb0997a |
+| `sSelectedFileNum` | s8 |  | 0xbc5c05 |
+| `sSelectionFlags` | s16 |  | 0xb0995a |
 | `sSineWave` | s16 | 64 | 0x7bfcd0 |
 | `sSkyboxColors` | u8 | 6 | 0x7bf478 |
 | `sSkyboxTextures` | ptr void | 10 | 0x7bf450 |
-| `sSoundBankDisabled` | u8 | 16 | 0xbbd6a0 |
+| `sSoundBankDisabled` | u8 | 16 | 0xbbd680 |
 | `sSoundBankFreeListFront` | u8 | 10 | 0x7c1484 |
-| `sSoundBankUsedListBack` | u8 | 10 | 0xbbd673 |
-| `sSoundBanksThatLowerBackgroundMusic` | u16 |  | 0xbbd6b2 |
+| `sSoundBankUsedListBack` | u8 | 10 | 0xbbd653 |
+| `sSoundBanksThatLowerBackgroundMusic` | u16 |  | 0xbbd692 |
 | `sSoundMenuModeToSoundMode` | s16 | 3 | 0x11f90 |
-| `sSoundMode` | s8 |  | 0xbc5c24 |
-| `sSoundMovingSpeed` | u8 | 10 | 0xbc0dad |
-| `sSoundRequestCount` | u8 |  | 0xbbd66d |
-| `sSourceWarpNodeId` | s16 |  | 0xb0a122 |
+| `sSoundMode` | s8 |  | 0xbc5c04 |
+| `sSoundMovingSpeed` | u8 | 10 | 0xbc0d8d |
+| `sSoundRequestCount` | u8 |  | 0xbbd64d |
+| `sSourceWarpNodeId` | s16 |  | 0xb0a102 |
 | `sSpawnTypeFromWarpBhv` | u8 | 20 | 0x7ba100 |
 | `sSpinyWalkAttackHandlers` | u8 | 6 | 0x7bf104 |
-| `sSpiralStairsYawOffset` | s16 |  | 0xb0998a |
+| `sSpiralStairsYawOffset` | s16 |  | 0xb0996a |
 | `sSquareWave` | s16 | 64 | 0x7bfd50 |
 | `sSquishScaleOverTime` | u8 | 16 | 0x7be550 |
-| `sStack` | u32 | 32 | 0xb06060 |
-| `sStackBase` | ptr void |  | 0xb0605c |
+| `sStack` | u32 | 32 | 0xb06040 |
+| `sStackBase` | ptr void |  | 0xb0603c |
 | `sStackTop` | ptr void |  | 0x7b4884 |
-| `sStarSelectorModels` | ptr Object | 8 | 0xbc5c50 |
-| `sStashedDynNameSuffix` | s8 | 256 | 0xcc6510 |
-| `sStashedDynObj` | ptr GdObj |  | 0xcc64a4 |
-| `sStashedDynObjInfo` | ptr DynObjInfo |  | 0xcc649c |
-| `sStaticDl` | ptr GdDisplayList |  | 0xcc7940 |
-| `sStaticSurfaceLoadComplete` | u8 |  | 0xb06130 |
-| `sStaticSurfaceNodePool` | ptr AllocOnlyPool |  | 0xb0611c |
-| `sStaticSurfacePool` | ptr AllocOnlyPool |  | 0xb06120 |
-| `sStatusFlags` | s16 |  | 0xb098de |
-| `sStatusMessageID` | s8 |  | 0xbc5c32 |
-| `sSurfaceTypeBelowShadow` | s16 |  | 0xbbd4e8 |
+| `sStarSelectorModels` | ptr Object | 8 | 0xbc5c30 |
+| `sStashedDynNameSuffix` | s8 | 256 | 0xcc64e0 |
+| `sStashedDynObj` | ptr GdObj |  | 0xcc6474 |
+| `sStashedDynObjInfo` | ptr DynObjInfo |  | 0xcc646c |
+| `sStaticDl` | ptr GdDisplayList |  | 0xcc7910 |
+| `sStaticSurfaceLoadComplete` | u8 |  | 0xb06110 |
+| `sStaticSurfaceNodePool` | ptr AllocOnlyPool |  | 0xb060fc |
+| `sStaticSurfacePool` | ptr AllocOnlyPool |  | 0xb06100 |
+| `sStatusFlags` | s16 |  | 0xb098be |
+| `sStatusMessageID` | s8 |  | 0xbc5c12 |
+| `sSurfaceTypeBelowShadow` | s16 |  | 0xbbd4c8 |
 | `sSwimStrength` | s16 |  | 0x7be738 |
 | `sTTC2DRotatorSpeeds` | s16 | 2 | 0x11de0 |
 | `sTTC2DRotatorTimeBetweenTurns` | s16 | 8 | 0x11dd0 |
@@ -659,49 +659,49 @@ see `src/sense/reader.rs` for the path grammar.
 | `sTTCSpinnerSpeeds` | s16 | 4 | 0x11de4 |
 | `sTTCTreadmillSpeeds` | s16 | 4 | 0x11d90 |
 | `sTerrainSounds` | s8 | 42 | 0x7be520 |
-| `sTextBaseAlpha` | u8 |  | 0xbc5b91 |
-| `sTextFadeAlpha` | u8 |  | 0xbc5c31 |
-| `sTextLabels` | ptr TextLabel | 52 | 0xbb0960 |
-| `sTextLabelsCount` | s16 |  | 0xbb0950 |
-| `sTextureCount` | s32 |  | 0xcca114 |
+| `sTextBaseAlpha` | u8 |  | 0xbc5b71 |
+| `sTextFadeAlpha` | u8 |  | 0xbc5c11 |
+| `sTextLabels` | ptr TextLabel | 52 | 0xbb0940 |
+| `sTextLabelsCount` | s16 |  | 0xbb0930 |
+| `sTextureCount` | s32 |  | 0xcca0e4 |
 | `sTextureTransitionID` | ptr void | 4 | 0x7bf420 |
-| `sTimeScaleFactor` | f32 |  | 0xac7124 |
+| `sTimeScaleFactor` | f32 |  | 0xac7104 |
 | `sTimerGadgetColours` | s32 | 7 | 0x7b3680 |
-| `sTimerRunning` | s8 |  | 0xb0a108 |
+| `sTimerRunning` | s8 |  | 0xb0a0e8 |
 | `sTinyStarMovementParams` | s16 | 14 | 0x119c0 |
 | `sTinyTriMovementParams` | s16 | 12 | 0x119a0 |
-| `sTmCopyrightAlpha` | s32 |  | 0xbc5c38 |
-| `sTransitionColorFadeCount` | u8 | 4 | 0xbbd4dd |
-| `sTransitionTextureFadeCount` | u16 | 2 | 0xbbd4e2 |
-| `sTransitionTimer` | s16 |  | 0xb0a124 |
-| `sTriangleBuf` | s16 | 104 | 0xcc7a20 |
-| `sTriangleBufCount` | s32 |  | 0xcc7af0 |
+| `sTmCopyrightAlpha` | s32 |  | 0xbc5c18 |
+| `sTransitionColorFadeCount` | u8 | 4 | 0xbbd4bd |
+| `sTransitionTextureFadeCount` | u16 | 2 | 0xbbd4c2 |
+| `sTransitionTimer` | s16 |  | 0xb0a104 |
+| `sTriangleBuf` | s16 | 104 | 0xcc79f0 |
+| `sTriangleBufCount` | s32 |  | 0xcc7ac0 |
 | `sTriangleWave` | s16 | 64 | 0x7bfdd0 |
 | `sTtmPaintings` | ptr Painting | 2 | 0x7bf33c |
-| `sUnused80226B40` | u32 |  | 0xbc1d70 |
-| `sUnused80332114` | u8 |  | 0xbbd6b4 |
-| `sUnused80332118` | u16 |  | 0xbbd6b6 |
-| `sUnused8033323C` | u8 |  | 0xbbd6bc |
-| `sUnusedGotGlobalCoinHiScore` | s8 |  | 0xbbd4d2 |
-| `sUseIntegerNames` | s32 |  | 0xcc64c0 |
-| `sUsedChannelsForSoundBank` | u8 | 10 | 0xbc0db7 |
-| `sVertexBufCount` | s32 |  | 0xcc7a18 |
-| `sVertexBufStartIndex` | s32 |  | 0xcc7a14 |
-| `sViewDls` | ptr GdDisplayList | 6 | 0xcc7950 |
-| `sVisibleStars` | s8 |  | 0xbc5c70 |
+| `sUnused80226B40` | u32 |  | 0xbc1d50 |
+| `sUnused80332114` | u8 |  | 0xbbd694 |
+| `sUnused80332118` | u16 |  | 0xbbd696 |
+| `sUnused8033323C` | u8 |  | 0xbbd69c |
+| `sUnusedGotGlobalCoinHiScore` | s8 |  | 0xbbd4b2 |
+| `sUseIntegerNames` | s32 |  | 0xcc6490 |
+| `sUsedChannelsForSoundBank` | u8 | 10 | 0xbc0d97 |
+| `sVertexBufCount` | s32 |  | 0xcc79e8 |
+| `sVertexBufStartIndex` | s32 |  | 0xcc79e4 |
+| `sViewDls` | ptr GdDisplayList | 6 | 0xcc7920 |
+| `sVisibleStars` | s8 |  | 0xbc5c50 |
 | `sWarpBhvSpawnTable` | ptr void | 20 | 0x7ba0b0 |
-| `sWarpCheckpointActive` | s8 |  | 0xb0a0f8 |
-| `sWasAtSurface` | s16 |  | 0xb0a1e0 |
+| `sWarpCheckpointActive` | s8 |  | 0xb0a0d8 |
+| `sWasAtSurface` | s16 |  | 0xb0a1c0 |
 | `sWaterCurrentSpeeds` | s16 | 4 | 0x11cc8 |
-| `sWhiteBlack` | ptr GdColour | 2 | 0xac6fa4 |
+| `sWhiteBlack` | ptr GdColour | 2 | 0xac6f84 |
 | `sWigglerAttackHandlers` | u8 | 6 | 0x7bf0ec |
 | `sWigglerSpeeds` | f32 | 4 | 0x11ef0 |
 | `sYawSpeed` | s16 |  | 0x7baeec |
-| `sYoshiDead` | s8 |  | 0xb8c356 |
+| `sYoshiDead` | s8 |  | 0xb8c336 |
 | `sYoshiHomeLocations` | s16 | 8 | 0x11d20 |
-| `sYoshiSceneView` | ptr ObjView |  | 0xcc78ec |
-| `sZeroZoomDist` | f32 |  | 0xb09a14 |
-| `sZoomAmount` | f32 |  | 0xb09980 |
+| `sYoshiSceneView` | ptr ObjView |  | 0xcc78bc |
+| `sZeroZoomDist` | f32 |  | 0xb099f4 |
+| `sZoomAmount` | f32 |  | 0xb09960 |
 | `sZoomOutAreaMasks` | u8 | 20 | 0x7bc810 |
 
 ## struct MarioState (60 fields)

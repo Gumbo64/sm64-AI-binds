@@ -8,7 +8,8 @@
 //! reproducible comparisons: a seed, a thread count and N give one run);
 //! `--frames N` once N frames are emulated (equal-frame comparisons; also
 //! reproducible, it is checked between batches). The ROM is `--rom`, else
-//! `OSS_ROM`, else `sm64-AI-binds/baserom.us.z64`.
+//! `OSS_ROM`, else `SM64_ROM`, else `sm64-AI-binds/baserom.us.z64` (US or JP; the
+//! version is detected from the ROM).
 //!
 //! Key coarseness, applied to the schema before it is loaded (the
 //! schema.json written to the run dir is the schema as used):
@@ -23,7 +24,6 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use sm64_ai::noise::Variant;
 use sm64_ai::util::skip_menu_pads;
-use sm64_binds::SM64GameGenerator;
 
 use crate::config::Config;
 use crate::objective::Tree;
@@ -111,9 +111,9 @@ impl Args {
     }
 }
 
-/// The ROM's bytes: `path`, else `OSS_ROM`, else sm64-AI-binds/baserom.us.z64.
+/// The ROM's bytes: `path`, else `OSS_ROM`, else `SM64_ROM`, else sm64-AI-binds/baserom.us.z64.
 pub fn rom_at(path: Option<&str>) -> Result<Vec<u8>> {
-    let p = path.map(str::to_string).or_else(|| std::env::var("OSS_ROM").ok()).unwrap_or_else(|| concat!(env!("CARGO_MANIFEST_DIR"), "/../../baserom.us.z64").to_string());
+    let p = path.map(str::to_string).or_else(|| std::env::var("OSS_ROM").ok()).unwrap_or_else(obrrt_core::version::default_rom);
     std::fs::read(&p).with_context(|| format!("reading the ROM {p}"))
 }
 
@@ -172,7 +172,16 @@ pub fn run(args: Args, share: bool) -> Result<()> {
     std::fs::write(format!("{dir}/objectives.json"), serde_json::to_string_pretty(&tree.insts)?)?;
 
     let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
-    let game_gen = SM64GameGenerator::new(rom_at(args.rom.as_deref())?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(rom_at(args.rom.as_deref())?)?;
+    // The run's version stamp (stats.json has it too); an atlas made for
+    // another version is used with a warning (its buckets are positions).
+    obrrt_core::version::stamp_dir(&dir)?;
+    let game_v = obrrt_core::version::current();
+    match obrrt_core::Version::from_saved(tree.version.as_deref()) {
+        Ok(v) if v == game_v => println!("game version: {game_v}"),
+        Ok(v) => eprintln!("warning: {} is a {v} atlas{}, and this is the {game_v} game", args.schema, if tree.version.is_none() { " (no \"version\": US)" } else { "" }),
+        Err(e) => bail!("{}: {e}", args.schema),
+    }
     let cfg = Config::from_env(variant)?;
     let has_route_src = args.pipe.is_some() || (args.mode == "speedup" && args.load_m64.is_some());
     if cfg.speed.needs_route() && !has_route_src {

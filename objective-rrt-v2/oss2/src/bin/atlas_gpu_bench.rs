@@ -26,7 +26,7 @@ use rayon::prelude::*;
 use serde_json::{Value, json};
 use sm64_ai::noise::Variant;
 use sm64_ai::util::skip_menu_pads;
-use sm64_binds::{GamePad, SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{GamePad, SM64Game, SaveState};
 
 use oss2::archive::{Archive, Found, Rollout};
 use oss2::config::Config;
@@ -880,7 +880,7 @@ fn cmd_latency(addr: &str) -> Result<()> {
     println!("Sidecar info: {}", info);
 
     let rom = oss2::run::rom()?;
-    let ggen = SM64GameGenerator::new(rom)?;
+    let ggen = obrrt_core::version::generator_from_bytes(rom)?;
     let mut game = ggen.create_game()?;
     for pad in skip_menu_pads() {
         game.step_game(pad)?;
@@ -1019,7 +1019,7 @@ fn cmd_explore(
     let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
     let tree = Tree::load(&schema)?;
     let cfg = Config::from_env(Variant::named("pink").unwrap())?;
-    let ggen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
 
     // Prepare seed inputs (either boot skip_menu_pads or prefix of seed_m64!)
     let seed_pads: Vec<GamePad> = if let Some(p) = seed_m64 {
@@ -1518,7 +1518,7 @@ fn cmd_speedup(
     let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
     let tree = Tree::load(&schema)?;
     let cfg = Config::from_env(Variant::named("pink").unwrap())?;
-    let ggen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let pads = load_m64(m64_path)?;
 
     let mut search = Search::new(&ggen, tree, cfg, seed)?;
@@ -1633,7 +1633,7 @@ fn cmd_repair_bench(
     let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
     let tree = Tree::load(&schema)?;
     let cfg = Config::from_env(Variant::named("pink").unwrap())?;
-    let ggen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let pads = load_m64(m64_path)?;
 
     // Replay m64 and capture Route + SaveStates at anchor points

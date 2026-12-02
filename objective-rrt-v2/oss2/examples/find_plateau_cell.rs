@@ -1,6 +1,6 @@
 use anyhow::Result;
 use obrrt_core::read_state;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn main() -> Result<()> {
     let dir = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_hsg_explore";
@@ -43,7 +43,7 @@ fn main() -> Result<()> {
     cands.sort();
     println!("Found {} low-speed Facet-5 cells", cands.len());
 
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     for &(sb, frames, id, node_id) in cands.iter().take(25) {
         let mut node = node_id as i32;
         let mut parts = Vec::new();

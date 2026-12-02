@@ -13,7 +13,7 @@ use anyhow::{Result, bail};
 use obrrt_core::geo::Tri;
 use obrrt_core::{GamePad, St, read_state};
 use obrrt_objectives::extra::tech::bljany::scan::{self, Cand};
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 fn movie(path: &str) -> Result<Vec<GamePad>> {
     let bytes = std::fs::read(path)?;
@@ -36,7 +36,7 @@ type Geo = (Vec<Tri>, Vec<Tri>, Vec<Tri>);
 /// Floors, walls, ceilings if the partition is surely this area's.
 fn snapshot(g: &SM64Game) -> Option<Geo> {
     g.with_memory(|m| {
-        let mario = obrrt_core::layout::ADDR_gMarioStates as usize;
+        let mario = obrrt_core::layout::addrs().gMarioStates as usize;
         let floor = rd_u32(m, mario + 0x68);
         if floor == 0 || rd_u32(m, floor as usize + 0x2C) != 0 {
             return None;
@@ -60,7 +60,7 @@ fn main() -> Result<()> {
     if args.len() < 3 {
         bail!("usage: bljscan_lab <rom> tree:<dir>:<node>|movie:<m64>:<frame> [at=x,y,z ...]");
     }
-    let gen_ = SM64GameGenerator::from_file(&args[1])?;
+    let gen_ = obrrt_core::version::generator(&args[1])?;
     let pads: Vec<GamePad> = if let Some(rest) = args[2].strip_prefix("tree:") {
         let (dir, node) = rest.rsplit_once(':').unwrap();
         let node: usize = node.parse()?;

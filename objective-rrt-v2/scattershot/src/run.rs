@@ -12,7 +12,6 @@ use std::time::Instant;
 use anyhow::{Context, Result, bail};
 use sm64_ai::noise::Variant;
 use sm64_ai::util::skip_menu_pads;
-use sm64_binds::SM64GameGenerator;
 
 use crate::config::Config;
 use crate::objective::Tree;
@@ -62,7 +61,7 @@ pub fn run(args: Args, share: bool) -> Result<()> {
     std::fs::write(format!("{dir}/objectives.json"), serde_json::to_string_pretty(&tree.insts)?)?;
 
     let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
-    let game_gen = SM64GameGenerator::new(std::fs::read("../baserom.us.z64")?)?;
+    let game_gen = obrrt_core::version::generator(&obrrt_core::version::default_rom())?;
     let mut search = Search::new(&game_gen, tree, Config::from_env(variant), args.seed)?;
     search.seed(skip_menu_pads())?;
     for path in &args.seeds {

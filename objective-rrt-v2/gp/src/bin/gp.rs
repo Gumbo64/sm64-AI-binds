@@ -112,7 +112,7 @@ fn main() -> Result<()> {
     if args.len() < 4 {
         bail!("usage: gp <rom> <problem> <info|baseline|eval|evolve> ...");
     }
-    let gen_gen = SM64GameGenerator::from_file(&args[1])?;
+    let gen_gen = obrrt_core::version::generator(&args[1])?;
     let skip_test = args.iter().any(|a| a == "--skip-test");
     let mut pb = load(&args[2], ".", &gen_gen, skip_test)?;
     // Reports play to the horizon; only the evolution stops stalled plays.

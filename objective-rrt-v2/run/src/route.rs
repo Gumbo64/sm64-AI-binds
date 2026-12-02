@@ -9,7 +9,6 @@
 
 use anyhow::{Result, bail};
 use obrrt_search::route::{self, Bench, methods};
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     // The steering controller (objectives/src/moves; move library off).
@@ -28,7 +27,7 @@ fn main() -> Result<()> {
     let Some(mut method) = methods::make(method_name) else {
         bail!("unknown method {method_name}; methods: {}", methods::NAMES.join(", "));
     };
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let game_gen = obrrt_core::version::generator(&args[1])?;
     let loaded = route::load(&game_gen, run_dir, node)?;
     println!(
         "route: {} states ({} essential), original goal frame {}, stream {} frames, {} dialogs/menus",

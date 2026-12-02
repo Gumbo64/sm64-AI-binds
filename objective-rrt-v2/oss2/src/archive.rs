@@ -1227,7 +1227,7 @@ impl Archive {
         best_i
     }
 
-    /// Writes a standard Mupen64 `.m64` movie file (0x400-byte US SM64 header +
+    /// Writes a standard Mupen64 `.m64` movie file (0x400-byte SM64 header of the running version +
     /// 4-byte big-endian button + stick frames) for `node` from power-on.
     pub fn write_m64(&self, node: usize, path: &str) -> Result<usize> {
         let pads = self.path(node);
@@ -1248,7 +1248,9 @@ impl Archive {
     }
 }
 
-/// Writes `pads` as a standard Mupen64 `.m64` file with a valid 0x400-byte US SM64 header.
+/// Writes `pads` as a standard Mupen64 `.m64` file with a valid 0x400-byte SM64
+/// header for the running game's version (its ROM CRC and country code: the
+/// movie's version stamp).
 pub fn write_m64_pads(path: &str, pads: &[GamePad]) -> Result<()> {
     let mut hdr = vec![0u8; 0x400];
     hdr[0..4].copy_from_slice(b"M64\x1a");
@@ -1260,8 +1262,13 @@ pub fn write_m64_pads(path: &str, pads: &[GamePad]) -> Result<()> {
     hdr[0x20..0x24].copy_from_slice(&1u32.to_le_bytes()); // controller 1 present
     let rom_name = b"SUPER MARIO 64";
     hdr[0xC4..0xC4 + rom_name.len()].copy_from_slice(rom_name);
-    hdr[0xE4..0xE8].copy_from_slice(&0x635A2BFFu32.to_le_bytes()); // SM64 US CRC32
-    hdr[0xE8..0xEA].copy_from_slice(&0x0045u16.to_le_bytes()); // US country code
+    // The ROM header's CRC1 and country code ('E' US, 'J' JP).
+    let (crc, country) = match obrrt_core::version::current() {
+        obrrt_core::Version::Us => (0x635A2BFFu32, 0x0045u16),
+        obrrt_core::Version::Jp => (0x4EAA3D0Eu32, 0x004Au16),
+    };
+    hdr[0xE4..0xE8].copy_from_slice(&crc.to_le_bytes());
+    hdr[0xE8..0xEA].copy_from_slice(&country.to_le_bytes());
     if let Some(parent) = std::path::Path::new(path).parent()
         && !parent.as_os_str().is_empty()
     {

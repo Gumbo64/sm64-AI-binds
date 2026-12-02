@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let opt = |k: &str| args.iter().position(|a| a == k).and_then(|i| args.get(i + 1).cloned());
     anyhow::ensure!(args.len() >= 4, "hybrid <rom> <problem> <variant> ...");
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let pb = load(&args[2], ".", &gg, false)?;
     let wseed = args[3] == "wseed" || args[3] == "wplain";
     let variant = if wseed { Variant::Seeded } else { Variant::parse(&args[3]).ok_or_else(|| anyhow::anyhow!("variant {}", args[3]))? };

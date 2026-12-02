@@ -80,6 +80,11 @@ pub trait Objective: Send + Sync {
     fn stage_bonus(&self, _st: &St) -> Option<i32> {
         None
     }
+    /// The game versions this facet applies to (empty, the default: every
+    /// version); on another version it is never evaluated (writes nothing).
+    fn versions(&self) -> &[obrrt_core::Version] {
+        &[]
+    }
 }
 
 /// One schema node as written in the file.
@@ -128,9 +133,12 @@ pub struct RunConfig {
     pub directive_weights: BTreeMap<String, f64>,
 }
 
-/// Optional split file wrapper: `{"name": "...", "doc": "...", "config": {...}, "atlas": {...}}`.
+/// Optional split file wrapper: `{"name": "...", "doc": "...", "version": "us", "config": {...}, "atlas": {...}}`.
 #[derive(Deserialize)]
 struct AtlasFile {
+    /// The game version the atlas was made for ("us"/"jp"; missing = US).
+    #[serde(default)]
+    version: Option<String>,
     #[serde(default)]
     config: RunConfig,
     atlas: Spec,
@@ -161,22 +169,24 @@ pub struct Tree {
     pub groups: Vec<usize>,
     /// Top-level run config (populated from `"config"` when using split atlas files).
     pub config: RunConfig,
+    /// The atlas file's `"version"` (None: unstamped, US).
+    pub version: Option<String>,
 }
 
 impl Tree {
     pub fn load(json: &str) -> Result<Tree> {
         let raw: Value = serde_json::from_str(json)?;
-        let (config, spec): (RunConfig, Spec) = if raw.get("atlas").is_some() {
+        let (config, spec, version): (RunConfig, Spec, Option<String>) = if raw.get("atlas").is_some() {
             let f: AtlasFile = serde_json::from_value(raw)?;
-            (f.config, f.atlas)
+            (f.config, f.atlas, f.version)
         } else {
-            (RunConfig::default(), serde_json::from_value(raw)?)
+            (RunConfig::default(), serde_json::from_value(raw)?, None)
         };
         let mut insts = Vec::new();
         add(&spec, &mut insts)?;
         let objects = insts.iter().any(|i| i.obj.needs_objects());
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
-        Ok(Tree { insts, objects, groups, config })
+        Ok(Tree { insts, objects, groups, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -373,7 +383,9 @@ impl Cx<'_> {
         let insts = self.insts;
         let (parent, st) = (self.cur, self.st);
         self.cur = insts[parent].children[i];
-        insts[self.cur].obj.eval(st, self);
+        if obrrt_core::version::applies(insts[self.cur].obj.versions()) {
+            insts[self.cur].obj.eval(st, self);
+        }
         self.cur = parent;
     }
 

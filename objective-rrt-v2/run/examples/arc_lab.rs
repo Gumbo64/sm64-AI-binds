@@ -31,7 +31,9 @@ use serde_json::{Value, json};
 use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
 use std::fmt::Write as _;
 
-const M: usize = ADDR_gMarioStates as usize;
+fn mario_states() -> usize {
+    obrrt_core::layout::addrs().gMarioStates as usize
+}
 const AIR: u32 = 0x800;
 const ACT_WALKING: u32 = 0x0400_0440;
 const ACT_TURNING_AROUND: u32 = 0x0000_0443;
@@ -141,7 +143,7 @@ fn write(g: &mut SM64Game, addr: usize, bytes: &[u8]) -> Result<()> {
 }
 
 fn iyaw(g: &SM64Game) -> i16 {
-    g.with_memory(|m| i16::from_le_bytes(m[M + 0x24..M + 0x26].try_into().unwrap()))
+    g.with_memory(|m| i16::from_le_bytes(m[mario_states() + 0x24..mario_states() + 0x26].try_into().unwrap()))
 }
 
 fn wrap(a: i32) -> i32 {
@@ -214,11 +216,11 @@ impl Sim {
     }
 
     fn put(&mut self, p: [f32; 3], yaw: i32, action: u32) -> Result<()> {
-        write(&mut self.g, M + 0x3C, &[p[0].to_le_bytes(), p[1].to_le_bytes(), p[2].to_le_bytes()].concat())?;
-        write(&mut self.g, M + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
-        write(&mut self.g, M + 0x54, &0f32.to_le_bytes())?;
-        write(&mut self.g, M + 0x2E, &(yaw as i16).to_le_bytes())?;
-        write(&mut self.g, M + 0x0C, &action.to_le_bytes())?;
+        write(&mut self.g, mario_states() + 0x3C, &[p[0].to_le_bytes(), p[1].to_le_bytes(), p[2].to_le_bytes()].concat())?;
+        write(&mut self.g, mario_states() + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
+        write(&mut self.g, mario_states() + 0x54, &0f32.to_le_bytes())?;
+        write(&mut self.g, mario_states() + 0x2E, &(yaw as i16).to_le_bytes())?;
+        write(&mut self.g, mario_states() + 0x0C, &action.to_le_bytes())?;
         Ok(())
     }
 
@@ -232,7 +234,7 @@ fn main() -> Result<()> {
     if a.len() < 3 {
         bail!("usage: arc_lab <rom> probe|column|walls|slopes|measure|validate|door [args]");
     }
-    let gg = SM64GameGenerator::from_file(&a[1])?;
+    let gg = obrrt_core::version::generator(&a[1])?;
     let (g, st) = boot(&gg)?;
     match a[2].as_str() {
         "probe" => probe(&g, &st),
@@ -740,12 +742,12 @@ fn inject_walk(sim: &mut Sim, p: [f32; 3], yaw: i32, v: f32) -> Result<()> {
 /// slopes, where idling would slide him off first).
 fn place(sim: &mut Sim, p: [f32; 3], yaw: i32, action: u32, v: f32) -> Result<()> {
     sim.put(p, yaw, action)?;
-    write(&mut sim.g, M + 0x54, &v.to_le_bytes())?;
+    write(&mut sim.g, mario_states() + 0x54, &v.to_le_bytes())?;
     // Slides move by slideVelX/Z (0x58/0x5C), walking sets them each frame.
     let (sn, cs) = rad(yaw).sin_cos();
     let (vx, vz) = (v * sn, v * cs);
-    write(&mut sim.g, M + 0x58, &[vx.to_le_bytes(), vz.to_le_bytes()].concat())?;
-    write(&mut sim.g, M + 0x48, &[vx.to_le_bytes(), 0f32.to_le_bytes(), vz.to_le_bytes()].concat())?;
+    write(&mut sim.g, mario_states() + 0x58, &[vx.to_le_bytes(), vz.to_le_bytes()].concat())?;
+    write(&mut sim.g, mario_states() + 0x48, &[vx.to_le_bytes(), 0f32.to_le_bytes(), vz.to_le_bytes()].concat())?;
     // The state the next frame's inputs are chosen from.
     sim.st.pos = p;
     sim.st.action = action;

@@ -6,7 +6,7 @@ use obrrt_core::buttons::{A_BUTTON, U_CBUTTONS};
 use obrrt_core::layout::*;
 use obrrt_core::read_state;
 use rayon::prelude::*;
-use sm64_binds::{GamePad, SM64Game, SM64GameGenerator};
+use sm64_binds::{GamePad, SM64Game};
 use std::collections::{HashMap, HashSet};
 
 const ACT_BRAKING: u32 = 0x0400_0445;
@@ -23,7 +23,7 @@ fn read_m64_pads(path: &str) -> Result<Vec<GamePad>> {
 }
 
 fn set_mario_braking(g: &mut SM64Game, pos: [f32; 3], yaw: i16, fv: f32) {
-    let base = ADDR_gMarioStates as u64;
+    let base = obrrt_core::layout::addrs().gMarioStates as u64;
     let rad = (yaw as f32) * std::f32::consts::TAU / 65536.0;
     let vx = fv * rad.sin();
     let vz = fv * rad.cos();
@@ -188,7 +188,7 @@ fn main() -> Result<()> {
     let base_pads = read_m64_pads(
         "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_05a_pin_base.m64",
     )?;
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut g0 = game_gen.create_game()?;
     for &p in &base_pads { g0.step_game(p)?; }
     let sv_base = g0.save_state();

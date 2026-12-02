@@ -21,7 +21,6 @@ use anyhow::{Result, bail};
 use obrrt_core::{Arrival, GamePad, Objective, St, dist, read_state};
 use obrrt_objectives::moves;
 use obrrt_search::steer::{steer, steer_policy};
-use sm64_binds::SM64GameGenerator;
 
 struct Point([f32; 3], Arrival);
 
@@ -65,7 +64,7 @@ fn main() -> Result<()> {
         bail!("usage: extra_lab <rom> <movie> <frame=N|near=X,Y,Z,R> <X,Y,Z> <N> [idle=K] [run=X,Z,K] [only=a,b] [trace=a] [arrival=stop]");
     }
     let opt = |k: &str| a.iter().find_map(|s| s.strip_prefix(k).map(str::to_string));
-    let gen_ = SM64GameGenerator::from_file(&a[1])?;
+    let gen_ = obrrt_core::version::generator(&a[1])?;
     let mut g = gen_.create_game()?;
     let b = std::fs::read(&a[2])?;
     let body = if b.starts_with(b"M64\x1a") { &b[0x400..] } else { &b[..] };

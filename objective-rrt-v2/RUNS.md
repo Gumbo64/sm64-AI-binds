@@ -9,6 +9,8 @@ v2 = v1's engine and open-loop GA, with per-state ETA objectives (GOALS.md) and 
 - **`P`** is v1's best arm, mgel-lg-pf: `OBRRT_MOVES=1 OBRRT_MOVE_GA=1 OBRRT_MOVE_GA_EXTRA=1 OBRRT_CALM=1 OBRRT_LAKITU_ARC=1 OBRRT_PAINTING_FAST=1 OBRRT_ADD=last_gen OBRRT_KINSHIP_MULT=10`.
 - **v1 reference:** `../objective-rrt/runs/pf-mgel-lg-pf-s{1,2,3}` at 500 M: 6, 7, 5 stars; first star 2:03.2, 2:11.5, 2:15.6.
 
+> **Branch jp-rom: US policy reads changed.** The policy reader's named globals (`policy/src/sense/fields.tsv`) were 0x20 bytes too high for 415 `.bss` globals and 0x30 for the 89 `gGd*` ones (only the 185 `.data` ones were right), so every US read of `gMarioState.*`, `gHudDisplay.*`, `gLakituState.*`, `gCamera`, `gGlobalTimer`, ... through the reader was wrong. The table is now regenerated from the shipped US build's map (`gen_fields.py us`). Policies that read named globals behave differently from here on: earlier US policy results (policy/, PLGA, hybrid, anything using `FieldSet`) are not directly comparable with runs from this branch. Core's reads (`St`, `core/src/layout/`) did not change.
+
 ## Binaries
 
 | Build | What |

@@ -1,5 +1,6 @@
 {
   "name": "GroundsExplore",
+  "version": "us",
   "doc": "Simple Castle Grounds free-roam atlas that avoids the castle door and explores outside hills/moat/trees instead. Designed as a fast off-wavelength peer for P2P bandit tests: diverges from star16/star0/bob_rush within ~150 frames from power-on so peers quickly tune it down.",
   "config": {
     "tech": "all,-moatwarp",

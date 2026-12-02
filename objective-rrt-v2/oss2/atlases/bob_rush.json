@@ -1,5 +1,6 @@
 {
   "name": "BobRush",
+  "version": "us",
   "doc": "Simple early-game BoB star rush atlas (CastleGrounds -> Lobby_0Star -> Course_BoB). High Frame-0 overlap with star16.json (Grounds + Lobby + BoB) and early overlap with star0.json (Grounds + Lobby only). Designed for fast P2P positive-sharing tests without needing late-game runs.",
   "config": {
     "tech": "all,-moatwarp",

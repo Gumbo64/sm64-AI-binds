@@ -5,7 +5,7 @@
 use anyhow::Result;
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, D_CBUTTONS, U_CBUTTONS};
 use obrrt_core::read_state;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn read_m64_pads(path: &str) -> Result<Vec<GamePad>> {
     let data = std::fs::read(path)?;
@@ -28,7 +28,7 @@ fn stick_for_yaw(target_yaw: i16, cam_yaw: i16, mag: f32) -> (i8, i8) {
 fn main() -> Result<()> {
     let path = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_05a_hsg_max.m64";
     let pads = read_m64_pads(path)?;
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut g = game_gen.create_game()?;
 
     // Save checkpoints at f = max - 200, max - 50, max - 10, max - 2, max - 1, max

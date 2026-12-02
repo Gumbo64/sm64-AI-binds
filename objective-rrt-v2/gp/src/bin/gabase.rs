@@ -7,7 +7,6 @@ use obrrt_gp::problems::load;
 use obrrt_search::ga::{Fitness, GaParams, Worker};
 use rand::SeedableRng;
 use rand::rngs::SmallRng;
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     unsafe {
@@ -16,7 +15,7 @@ fn main() -> Result<()> {
     }
     obrrt_objectives::moves::install_controller();
     let args: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let pb = load(&args[2], ".", &gg, false)?;
     let threads: usize = args.get(3).map_or(Ok(4), |s| s.parse())?;
     let seeds: u64 = args.get(4).map_or(Ok(1), |s| s.parse())?;

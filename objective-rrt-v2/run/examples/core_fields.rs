@@ -6,7 +6,6 @@
 //! core_fields <rom> <movie.m64> <from-to>[,<from-to>...]
 use anyhow::Result;
 use obrrt_core::{GamePad, geo, read_state};
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     let a: Vec<String> = std::env::args().collect();
@@ -18,7 +17,7 @@ fn main() -> Result<()> {
         })
         .collect();
     let end = ranges.iter().map(|r| r.1).max().unwrap();
-    let gen_ = SM64GameGenerator::from_file(&a[1])?;
+    let gen_ = obrrt_core::version::generator(&a[1])?;
     let mut game = gen_.create_game()?;
     let bytes = std::fs::read(&a[2])?;
     let n = u32::from_le_bytes(bytes[0x18..0x1C].try_into().unwrap()) as usize;

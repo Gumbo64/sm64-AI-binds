@@ -13,7 +13,6 @@
 
 use anyhow::{Result, bail};
 use obrrt_core::{GamePad, check_layout, read_state};
-use sm64_binds::SM64GameGenerator;
 use std::io::Write;
 
 fn main() -> Result<()> {
@@ -50,7 +49,18 @@ fn main() -> Result<()> {
         body.chunks_exact(4).map(|c| (u16::from_be_bytes([c[0], c[1]]), c[2] as i8, c[3] as i8)).collect();
     let n = args.get(4).map_or(pads.len(), |s| s.parse::<usize>().unwrap().min(pads.len()));
 
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let game_gen = obrrt_core::version::generator(&args[1])?;
+    // A Mupen64 movie names its ROM's country ('E' US, 'J' JP): its version.
+    if bytes.len() >= 0x400 && &bytes[..4] == b"M64\x1a" {
+        let movie = match bytes[0xE8] {
+            b'E' => Some(obrrt_core::Version::Us),
+            b'J' => Some(obrrt_core::Version::Jp),
+            _ => None,
+        };
+        if let Some(v) = movie.filter(|&v| v != obrrt_core::version::current()) {
+            eprintln!("warning: {} is a {v} movie and this is the {} game: it will desync", args[2], obrrt_core::version::current());
+        }
+    }
     let mut game = game_gen.create_game()?;
     let mut checked = false;
     let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3])?);

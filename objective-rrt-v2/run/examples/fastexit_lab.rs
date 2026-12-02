@@ -82,7 +82,7 @@ fn write(g: &mut SM64Game, addr: usize, bytes: &[u8]) -> Result<()> {
 }
 
 fn teleport(g: &mut SM64Game, p: [f32; 3]) -> Result<()> {
-    let at = ADDR_gMarioStates as usize + MARIO_pos;
+    let at = obrrt_core::layout::addrs().gMarioStates as usize + MARIO_pos;
     let mut b = Vec::new();
     for v in p {
         b.extend_from_slice(&v.to_le_bytes());
@@ -93,8 +93,8 @@ fn teleport(g: &mut SM64Game, p: [f32; 3]) -> Result<()> {
     for _ in 0..3 {
         z.extend_from_slice(&0f32.to_le_bytes());
     }
-    write(g, ADDR_gMarioStates as usize + MARIO_vel, &z)?;
-    write(g, ADDR_gMarioStates as usize + MARIO_forwardVel, &0f32.to_le_bytes())
+    write(g, obrrt_core::layout::addrs().gMarioStates as usize + MARIO_vel, &z)?;
+    write(g, obrrt_core::layout::addrs().gMarioStates as usize + MARIO_forwardVel, &0f32.to_le_bytes())
 }
 
 fn stars(s: &St) -> Vec<obrrt_core::Obj> {
@@ -132,7 +132,7 @@ fn main() -> Result<()> {
     if a.len() < 5 {
         bail!("usage: fastexit_lab <rom> <run> <node> scan|cost|camyaw|ga ...");
     }
-    let gg = SM64GameGenerator::from_file(&a[1])?;
+    let gg = obrrt_core::version::generator(&a[1])?;
     let node: usize = a[3].parse()?;
     let (mut game, frame) = replay(&gg, &a[2], node)?;
     let st = read_state(&game, frame, true);
@@ -237,7 +237,7 @@ fn main() -> Result<()> {
                 f += 1;
                 let s = read_state(&game, f, false);
                 let iy = game.with_memory(|m| {
-                    let at = ADDR_gMarioStates as usize + MARIO_intendedYaw;
+                    let at = obrrt_core::layout::addrs().gMarioStates as usize + MARIO_intendedYaw;
                     i16::from_le_bytes([m[at], m[at + 1]])
                 });
                 // intendedYaw = atan2s(-stickY, stickX) + camera->yaw: the

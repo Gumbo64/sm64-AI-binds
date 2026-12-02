@@ -12,7 +12,6 @@
 use anyhow::{Context, Result, bail};
 use obrrt_core::{GamePad, read_state};
 use serde_json::{Value, json};
-use sm64_binds::SM64GameGenerator;
 
 const MOVES: &[(&str, u32)] = &[
     ("long_jump", 0x03000888),
@@ -38,7 +37,7 @@ fn main() -> Result<()> {
     if a.len() < 2 {
         bail!("usage: route-stats <route.m64> [regions.json] [--json OUT] [--rom FILE]");
     }
-    let mut rom = format!("{}/../../baserom.us.z64", env!("CARGO_MANIFEST_DIR"));
+    let mut rom = obrrt_core::version::default_rom();
     let (mut regions_path, mut out) = (None, None);
     let mut i = 2;
     while i < a.len() {
@@ -70,7 +69,7 @@ fn main() -> Result<()> {
         None => Vec::new(),
     };
     let king = obrrt_core::bhv_addr("bhvKingBobomb").unwrap_or(0);
-    let game_gen = SM64GameGenerator::from_file(&rom)?;
+    let game_gen = obrrt_core::version::generator(&rom)?;
     let mut g = game_gen.create_game()?;
     let n = MOVES.len();
     let mut total = vec![0u32; n];

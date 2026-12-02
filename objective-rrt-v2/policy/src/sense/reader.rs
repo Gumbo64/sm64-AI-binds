@@ -5,6 +5,9 @@
 //! (a few nanoseconds per field). The names come from `fields.tsv`, generated
 //! from the decomp headers and the build's linker map by `tools/gen_fields.py`
 //! (`FIELDS.md` lists them all; [`list_fields`] enumerates them for a DSL).
+//! Globals' addresses are per game version: `fields.tsv` is the US build's,
+//! `fields_jp.tsv` (`gen_fields.py jp`) gives the JP address of each by name;
+//! [`table`] is the running version's.
 //!
 //! Path grammar (`root (step)*`):
 //! - `root`: a global (`gGlobalTimer`, `gRandomSeed16`, `gMarioStates`, `gCamera`,
@@ -27,7 +30,11 @@ use obrrt_core::St;
 use super::behaviours;
 
 const TSV: &str = include_str!("fields.tsv");
-const POOL: usize = obrrt_core::layout::ADDR_gObjectPool as usize;
+/// JP addresses of the globals, by name (globals JP lacks are left out).
+const TSV_JP: &str = include_str!("fields_jp.tsv");
+fn pool() -> usize {
+    obrrt_core::layout::addrs().gObjectPool as usize
+}
 const OBJ_SIZE: usize = obrrt_core::layout::OBJECT_SIZE;
 const POOL_CAP: usize = obrrt_core::layout::OBJECT_POOL_CAPACITY as usize;
 
@@ -117,9 +124,11 @@ pub fn struct_size(name: &str) -> Option<usize> {
     }
 }
 
+/// The running game version's table (resolved once per version).
 pub fn table() -> &'static Table {
-    static T: OnceLock<Table> = OnceLock::new();
-    T.get_or_init(|| {
+    static T: [OnceLock<Table>; 2] = [OnceLock::new(), OnceLock::new()];
+    let v = obrrt_core::version::current();
+    T[v as usize].get_or_init(|| {
         let mut t = Table { globals: HashMap::new(), structs: HashMap::new() };
         for line in TSV.lines() {
             if line.starts_with('#') || line.is_empty() {
@@ -137,6 +146,23 @@ pub fn table() -> &'static Table {
                 }
                 _ => {}
             }
+        }
+        if v == obrrt_core::Version::Jp {
+            let jp: HashMap<&str, usize> = TSV_JP
+                .lines()
+                .filter(|l| !l.starts_with('#') && !l.is_empty())
+                .map(|l| {
+                    let (n, a) = l.split_once('\t').unwrap();
+                    (n, a.parse().unwrap())
+                })
+                .collect();
+            t.globals.retain(|n, g| match jp.get(n.as_str()) {
+                Some(&a) => {
+                    g.addr = a;
+                    true
+                }
+                None => false,
+            });
         }
         t
     })
@@ -363,7 +389,7 @@ impl FieldSet {
             match name.as_str() {
                 "mario_obj" | "held" => {
                     let f = if name == "held" { "heldObj" } else { "marioObj" };
-                    root = Root::Abs(obrrt_core::layout::ADDR_gMarioStates as usize);
+                    root = Root::Abs(obrrt_core::layout::addrs().gMarioStates as usize);
                     steps.push(Step::Add(mario_off(f)));
                     steps.push(Step::Deref);
                     cur = Cur::Struct("Object".into());
@@ -504,9 +530,9 @@ impl FieldSet {
     fn read(f: &Field, m: &[u8], slots: &[Option<usize>]) -> Value {
         let mut a = match f.root {
             Root::Abs(a) => a,
-            Root::Slot(s) => POOL + s * OBJ_SIZE,
+            Root::Slot(s) => pool() + s * OBJ_SIZE,
             Root::Nearest(i) => match slots[i] {
-                Some(s) if s < POOL_CAP => POOL + s * OBJ_SIZE,
+                Some(s) if s < POOL_CAP => pool() + s * OBJ_SIZE,
                 _ => return Value::Missing,
             },
         };

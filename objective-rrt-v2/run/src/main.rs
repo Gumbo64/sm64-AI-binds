@@ -2,6 +2,9 @@
 //!
 //! cargo run --release -- <rom> [out_dir=runs/obrrt] [seed=1] [minutes=30] [<start.m64>]
 //!
+//! `<rom>`: a US or JP ROM (the version is detected from it and stamped on the
+//! outputs); `-` for `SM64_ROM`, else the US ROM.
+//!
 //! Boots with the menu-skipping inputs (or plays `<start.m64>`), waits for
 //! Mario to stand still, checks the memory layout, then searches. Writes
 //! `<out_dir>/`: frontier-*.m64 and first-*.m64 replays (from power-on),
@@ -14,7 +17,6 @@ use obrrt_core::buttons::{A_BUTTON, START_BUTTON};
 use obrrt_core::{GamePad, check_layout, read_state};
 use obrrt_objectives::Registry;
 use obrrt_search::{Config, Engine};
-use sm64_binds::SM64GameGenerator;
 
 fn boot_inputs() -> Vec<GamePad> {
     (0..1680)
@@ -78,9 +80,14 @@ fn main() -> Result<()> {
     if let Some(m) = args.get(4) {
         cfg.minutes = m.parse()?;
     }
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let rom = if args[1] == "-" { obrrt_core::version::default_rom() } else { args[1].clone() };
+    let game_gen = obrrt_core::version::generator(&rom)?;
+    println!("game version: {} ({rom})", obrrt_core::version::current());
     let mut game = game_gen.create_game()?;
     let tas_boot = std::env::var("OBRRT_TAS_BOOT").is_ok_and(|v| v == "1") && args.len() <= 5;
+    if tas_boot && obrrt_core::version::current() != obrrt_core::Version::Us {
+        bail!("OBRRT_TAS_BOOT plays a US TAS's inputs: US only");
+    }
     let mut boot = match args.get(5) {
         Some(p) => read_m64(p)?,
         None if tas_boot => tas_boot_inputs()?,

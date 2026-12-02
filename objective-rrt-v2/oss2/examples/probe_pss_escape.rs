@@ -2,7 +2,7 @@ use anyhow::Result;
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, U_CBUTTONS, Z_TRIG};
 use obrrt_core::read_state;
 use oss2::archive::write_m64_pads;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 const ACT_BRAKING: u32 = 0x0400_0445;
 
@@ -20,7 +20,7 @@ fn read_m64_pads(path: &str) -> Result<Vec<GamePad>> {
 fn main() -> Result<()> {
     let base_path = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_05a_pin_base.m64";
     let mut pads = read_m64_pads(base_path)?;
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut g = game_gen.create_game()?;
     for &p in &pads {
         g.step_game(p)?;

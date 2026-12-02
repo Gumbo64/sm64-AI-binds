@@ -364,6 +364,7 @@ impl Search {
     /// strictly new or faster state in the current Atlas (`first-or-faster` DP).
     /// Returns `(added, improved, frames_replayed)`.
     pub fn load_run_dir(&mut self, dir: &str) -> Result<(usize, usize, u64)> {
+        obrrt_core::version::check_dir(dir)?;
         let t0 = Instant::now();
         let bin = std::fs::read(format!("{dir}/tree.bin"))
             .map_err(|e| anyhow::anyhow!("reading {dir}/tree.bin: {e}"))?;
@@ -1433,7 +1434,7 @@ impl Search {
         let ga = json!({"share": self.cfg.ga.share, "by_frames": self.cfg.ga.by_frames, "harvest": self.cfg.ga.harvest.name(), "learn": self.cfg.ga.learn,
             "batches": g.batches, "expansions": g.expansions, "fallbacks": g.fallbacks, "eligible": g.eligible, "met": g.met, "succ": g.succ,
             "added": g.added, "improved": g.improved, "stale": g.stale, "frames": g.frames, "kinds": kinds});
-        let stats = json!({"elapsed_s": self.elapsed_s(), "frames": self.frames, "rollouts": self.rollouts,
+        let stats = json!({"version": obrrt_core::version::current().as_str(), "elapsed_s": self.elapsed_s(), "frames": self.frames, "rollouts": self.rollouts,
             "cells": a.cells.len(), "nodes": a.nodes.len(), "stale_rollouts": a.stale, "checkpoints": a.checkpoints(), "save_bytes": a.save_bytes(), "references": a.references().0, "rss_bytes": rss,
             "replaced": a.replaced, "improved_per_mframe": self.improved_per_mframe(),
             "groups": self.group_stats(), "operators": ops, "ga": ga});

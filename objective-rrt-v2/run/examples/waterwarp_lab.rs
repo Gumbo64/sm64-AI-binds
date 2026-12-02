@@ -28,7 +28,7 @@ use anyhow::{Result, bail};
 use obrrt_core::geo::{EnvBox, Tri};
 use obrrt_core::{GamePad, St, read_state};
 use obrrt_objectives::extra::tech::waterwarp::{self, Kind, Spot};
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 fn arg<'a>(args: &'a [String], k: &str) -> Option<&'a str> {
     args.iter().find_map(|a| a.strip_prefix(k).and_then(|r| r.strip_prefix('=')))
@@ -56,7 +56,7 @@ type Snap = (Arc<[Tri]>, Arc<[Tri]>, Arc<[Tri]>, Vec<EnvBox>);
 /// partition read.
 fn snapshot(g: &SM64Game) -> Option<Snap> {
     g.with_memory(|m| {
-        let mario = obrrt_core::layout::ADDR_gMarioStates as usize;
+        let mario = obrrt_core::layout::addrs().gMarioStates as usize;
         let floor = rd_u32(m, mario + 0x68);
         if floor == 0 || rd_u32(m, floor as usize + 0x2C) != 0 {
             return None;
@@ -139,7 +139,7 @@ fn scan(args: &[String]) -> Result<()> {
     });
     let quiet = args.iter().any(|a| a == "quiet");
 
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let mut game = gg.create_game()?;
     let mut spots: BTreeMap<(u16, u8), Vec<Spot>> = BTreeMap::new();
     let mut boxes_of: HashMap<(u16, u8), Vec<EnvBox>> = HashMap::new();
@@ -397,7 +397,7 @@ fn ga(args: &[String]) -> Result<()> {
     unsafe { std::env::set_var("OBRRT_WATERWARP", "1") };
     obrrt_objectives::moves::install_controller();
     obrrt_core::geo::want_static_floors();
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let mut game = gg.create_game()?;
     let mut frame0 = play_start(&mut game, &args[3])?;
     let steps: usize = arg(args, "steps").map_or(0, |v| v.parse().unwrap());

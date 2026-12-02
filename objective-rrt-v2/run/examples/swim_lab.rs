@@ -17,7 +17,7 @@ use anyhow::{Result, bail};
 use obrrt_core::{Objective, St, check_layout, dist, read_state};
 use obrrt_search::route::read_tree_bin;
 use obrrt_search::steer::steer;
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 struct Point([f32; 3]);
 
@@ -73,7 +73,7 @@ fn main() -> Result<()> {
     if args.len() < 5 {
         bail!("usage: swim_lab <rom> <start> X,Y,Z N [trace]");
     }
-    let gen_ = SM64GameGenerator::from_file(&args[1])?;
+    let gen_ = obrrt_core::version::generator(&args[1])?;
     let mut game = gen_.create_game()?;
     let mut frame = start(&mut game, &args[2])?;
     if args[3] == "sample" {

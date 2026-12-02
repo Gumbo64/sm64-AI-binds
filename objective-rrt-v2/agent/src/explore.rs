@@ -53,7 +53,7 @@ pub fn fork(s: &Session, pos: &[String], f: &HashMap<String, String>) -> Result<
     if s.serve_pid().is_some() {
         eprintln!("note: the daemon is running; forks share the CPU with it (`ar pause` first to give them all of it)");
     }
-    let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+    let gg = obrrt_core::version::generator(&s.cfg.rom)?;
     let mut game = gg.create_game()?;
     let mut ck = ckpt::Store::open(&s.dir)?;
     let st0 = s.load_at(&mut ck, &mut game, &s.head()?, None)?;
@@ -223,7 +223,7 @@ fn import(s: &Session, run: &str, node: u32) -> Result<()> {
     if pads.len() < ours.len() || pads[..ours.len()] != ours[..] {
         bail!("node {node}'s inputs don't extend this session's path (they must start from its end, as `ar explore` runs do)");
     }
-    let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+    let gg = obrrt_core::version::generator(&s.cfg.rom)?;
     let mut game = gg.create_game()?;
     let mut ck = ckpt::Store::open(&s.dir)?;
     s.load_at(&mut ck, &mut game, &head, None)?;

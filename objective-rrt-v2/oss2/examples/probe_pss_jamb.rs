@@ -5,7 +5,7 @@
 use anyhow::Result;
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, D_CBUTTONS, U_CBUTTONS, Z_TRIG};
 use obrrt_core::read_state;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn read_m64_pads(path: &str) -> Result<Vec<GamePad>> {
     let data = std::fs::read(path)?;
@@ -19,7 +19,7 @@ fn read_m64_pads(path: &str) -> Result<Vec<GamePad>> {
 }
 
 fn main() -> Result<()> {
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
 
     // 1. Test D_CBUTTONS (exit C-Up camera) from Arch3-W max speed (-272.81)
     let pads_hsg = read_m64_pads("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_05a_hsg_max.m64")?;

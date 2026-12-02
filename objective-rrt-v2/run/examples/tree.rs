@@ -22,7 +22,6 @@ use obrrt_core::{GamePad, check_layout, read_state};
 use obrrt_objectives::Registry;
 use obrrt_search::{Config, Engine};
 use serde_json::{Map, Value};
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     // The steering controller (objectives/src/moves; move library off).
@@ -120,8 +119,8 @@ fn main() -> Result<()> {
     apply_engine(&mut cfg, &obj(&root, "engine")?)?;
 
     // 6. Boot: the fixed menu-skip inputs, the 2026 TAS's first 1646 frames, or an m64.
-    let rom = str_or(&run, "rom", "../baserom.us.z64")?;
-    let game_gen = SM64GameGenerator::from_file(&rom)?;
+    let rom = str_or(&run, "rom", &obrrt_core::version::default_rom())?;
+    let game_gen = obrrt_core::version::generator(&rom)?;
     let mut game = game_gen.create_game()?;
     let boot_kind = str_or(&run, "boot", "default")?;
     let mut boot = match boot_kind.as_str() {

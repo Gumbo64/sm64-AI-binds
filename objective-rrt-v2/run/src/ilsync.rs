@@ -11,7 +11,6 @@
 
 use anyhow::{Result, bail};
 use obrrt_core::{GamePad, read_state};
-use sm64_binds::SM64GameGenerator;
 use std::io::Write;
 
 fn pads(path: &str) -> Result<Vec<GamePad>> {
@@ -34,7 +33,7 @@ fn main() -> Result<()> {
     let prefix = pads(&a[2])?;
     let movie = pads(&a[3])?;
     let (lo, hi): (usize, usize) = (a[4].parse()?, a[5].parse::<usize>()?.min(prefix.len()));
-    let game_gen = SM64GameGenerator::from_file(&a[1])?;
+    let game_gen = obrrt_core::version::generator(&a[1])?;
     let mut game = game_gen.create_game()?;
     for p in &prefix[..lo] {
         game.step_game(*p)?;

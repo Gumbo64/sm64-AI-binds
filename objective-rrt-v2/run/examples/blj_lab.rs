@@ -16,14 +16,15 @@
 //!   scan x z                     static floor column at (x, z)
 use anyhow::Result;
 use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
-use obrrt_core::layout::ADDR_gMarioStates;
 use obrrt_core::{GamePad, St, read_state};
 use sm64_binds::{SM64Game, SM64GameGenerator};
 
 const ACT_LONG_JUMP: u32 = 0x0300_0888;
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
 const ACT_IDLE: u32 = 0x0C40_0201;
-const M: usize = ADDR_gMarioStates as usize;
+fn mario_states() -> usize {
+    obrrt_core::layout::addrs().gMarioStates as usize
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 struct Ext {
@@ -53,22 +54,22 @@ fn i16_(m: &[u8], a: usize) -> i16 {
 
 fn ext(g: &SM64Game) -> Ext {
     g.with_memory(|m| {
-        let floor = u32_(m, M + 0x68) as usize;
+        let floor = u32_(m, mario_states() + 0x68) as usize;
         let (fny, ftype, fobj) = if floor != 0 && floor + 0x30 < m.len() {
             (f32_(m, floor + 0x20), i16_(m, floor), u32_(m, floor + 0x2C) != 0)
         } else {
             (f32::NAN, -1, false)
         };
         Ext {
-            timer: u16::from_le_bytes(rd(m, M + 0x1A)),
-            imag: f32_(m, M + 0x20),
-            iyaw: i16_(m, M + 0x24),
-            floor_y: f32_(m, M + 0x70),
-            ceil_y: f32_(m, M + 0x6C),
+            timer: u16::from_le_bytes(rd(m, mario_states() + 0x1A)),
+            imag: f32_(m, mario_states() + 0x20),
+            iyaw: i16_(m, mario_states() + 0x24),
+            floor_y: f32_(m, mario_states() + 0x70),
+            ceil_y: f32_(m, mario_states() + 0x6C),
             fny,
             ftype,
             fobj,
-            wall: u32_(m, M + 0x60) != 0,
+            wall: u32_(m, mario_states() + 0x60) != 0,
         }
     })
 }
@@ -94,7 +95,7 @@ struct Boot {
 }
 
 fn boot(rom: &str, movie: &str, frames: &str) -> Result<(SM64GameGenerator, Boot, Vec<GamePad>)> {
-    let gen_ = SM64GameGenerator::from_file(rom)?;
+    let gen_ = obrrt_core::version::generator(rom)?;
     let mut game = gen_.create_game()?;
     let bytes = std::fs::read(movie)?;
     let body = if bytes.len() >= 0x400 && &bytes[..4] == b"M64\x1a" {
@@ -251,25 +252,25 @@ fn script(g: &mut SM64Game, mut frame: u32, n: u32, o: &Opts, geo: &Geo) -> Resu
 }
 
 fn set_lj_land(g: &mut SM64Game, v0: f32) -> Result<()> {
-    write(g, M + 0x54, &v0.to_le_bytes())?;
-    write(g, M + 0x0C, &ACT_LONG_JUMP_LAND.to_le_bytes())?;
-    write(g, M + 0x1A, &0u16.to_le_bytes())?;
-    write(g, M + 0x18, &0u16.to_le_bytes())?;
+    write(g, mario_states() + 0x54, &v0.to_le_bytes())?;
+    write(g, mario_states() + 0x0C, &ACT_LONG_JUMP_LAND.to_le_bytes())?;
+    write(g, mario_states() + 0x1A, &0u16.to_le_bytes())?;
+    write(g, mario_states() + 0x18, &0u16.to_le_bytes())?;
     Ok(())
 }
 
 fn inject(g: &mut SM64Game, frame: &mut u32, x: f32, y: f32, z: f32, yaw: i16, v0: f32) -> Result<()> {
     for k in 0..4 {
-        write(g, M + 0x3C, &[x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat())?;
-        write(g, M + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
-        write(g, M + 0x54, &0f32.to_le_bytes())?;
-        write(g, M + 0x2E, &yaw.to_le_bytes())?;
-        write(g, M + 0x0C, &ACT_IDLE.to_le_bytes())?;
+        write(g, mario_states() + 0x3C, &[x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat())?;
+        write(g, mario_states() + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
+        write(g, mario_states() + 0x54, &0f32.to_le_bytes())?;
+        write(g, mario_states() + 0x2E, &yaw.to_le_bytes())?;
+        write(g, mario_states() + 0x0C, &ACT_IDLE.to_le_bytes())?;
         let _ = k;
         g.step_game(GamePad::new(0, 0, 0))?;
         *frame += 1;
     }
-    write(g, M + 0x2E, &yaw.to_le_bytes())?;
+    write(g, mario_states() + 0x2E, &yaw.to_le_bytes())?;
     set_lj_land(g, v0)?;
     Ok(())
 }
@@ -302,7 +303,7 @@ fn floor_at(tris: &[obrrt_core::geo::Tri], x: f32, y: f32, z: f32) -> Option<(f3
 
 /// Static ceilings (partition list 1), as Tri.
 fn read_ceils(m: &[u8]) -> Vec<obrrt_core::geo::Tri> {
-    let part = obrrt_core::layout::ADDR_gStaticSurfacePartition as usize;
+    let part = obrrt_core::layout::addrs().gStaticSurfacePartition as usize;
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
     for cell in 0..256 {

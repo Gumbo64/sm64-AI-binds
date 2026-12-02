@@ -16,7 +16,7 @@ use obrrt_gp::problems::load;
 use obrrt_gp::rollout::{Case, in_action};
 use obrrt_policy::skills::{self, F, Skill, act::*};
 use obrrt_policy::types::*;
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 use std::f32::consts::TAU;
 
 fn yaw_of(dx: f32, dz: f32) -> i16 {
@@ -312,7 +312,7 @@ fn main() -> Result<()> {
     obrrt_objectives::moves::install_controller();
     geo::want_static_floors();
     let args: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let mode = args.get(2).map_or("run", |s| s.as_str()).to_string();
     let pname = args.get(3).map_or("speed", |s| s.as_str()).to_string();
     let n: usize = args.get(4).map_or(Ok(if mode == "match" { 3000 } else { 120 }), |s| s.parse())?;

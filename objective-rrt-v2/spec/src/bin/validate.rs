@@ -18,7 +18,6 @@ use std::hash::{Hash, Hasher};
 use anyhow::{Context, Result, bail};
 use obrrt_core::{Eta, Mem, St, read_state};
 use serde_json::{Value, json};
-use sm64_binds::SM64GameGenerator;
 
 struct Args {
     spec: String,
@@ -49,7 +48,7 @@ fn parse_args() -> Result<Args> {
         jump: 30.0,
         json: None,
         trace: 0,
-        rom: format!("{}/../../baserom.us.z64", env!("CARGO_MANIFEST_DIR")),
+        rom: obrrt_core::version::default_rom(),
     };
     let mut i = 3;
     while i < a.len() {
@@ -132,6 +131,7 @@ fn r3(x: f64) -> Value {
 fn main() -> Result<()> {
     let args = parse_args()?;
     let specs = obrrt_spec::load(&args.spec, Some(&args.run))?;
+    obrrt_core::version::check_dir(&args.run)?;
     let records = obrrt_search::route::read_tree_bin(&format!("{}/tree.bin", args.run))?;
     let rows = read_nodes(&args.run)?;
     // Default node: the earliest of those with the most stars.
@@ -157,7 +157,7 @@ fn main() -> Result<()> {
         None => None,
     };
 
-    let game_gen = SM64GameGenerator::from_file(&args.rom)?;
+    let game_gen = obrrt_core::version::generator(&args.rom)?;
     let mut game = game_gen.create_game()?;
     let mut frame = 0u32;
     for p in &records[0].1 {

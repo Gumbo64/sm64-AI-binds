@@ -28,7 +28,7 @@ use obrrt_search::route::read_tree_bin;
 use obrrt_search::steer::steer;
 use rand::SeedableRng;
 use rand::rngs::SmallRng;
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 struct Reach {
     target: [f32; 3],
@@ -185,7 +185,7 @@ fn main() -> Result<()> {
     }
     let on = |k: &str| std::env::var(k).is_ok_and(|v| v == "1");
     obrrt_core::geo::want_static_floors();
-    let gen_ = SM64GameGenerator::from_file(&args[1])?;
+    let gen_ = obrrt_core::version::generator(&args[1])?;
     let mut game = gen_.create_game()?;
     let mut frame0 = start(&mut game, &args[2])?;
     // Set-up steering: the generic controller (the mover is registered
@@ -214,7 +214,7 @@ fn main() -> Result<()> {
         }
         if let Some(v) = a.strip_prefix("health=") {
             let w: i16 = v.parse()?;
-            let at = obrrt_core::layout::ADDR_gMarioStates as u64 + obrrt_core::layout::MARIO_health as u64;
+            let at = obrrt_core::layout::addrs().gMarioStates as u64 + obrrt_core::layout::MARIO_health as u64;
             let (store, _, memory) = game.wasm_parts();
             memory.view(store).write(at, &((w << 8) | 0x80).to_le_bytes())?;
         }

@@ -24,7 +24,7 @@ fn same(a: &PlanRec, b: &PlanRec) -> bool {
 }
 
 pub fn run(s: &Session, sel: Option<Value>, steps: usize, threads: usize, samples: usize) -> Result<()> {
-    let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+    let gg = obrrt_core::version::generator(&s.cfg.rom)?;
     let head = s.head()?;
     let pads = s.path_pads(&head, true)?;
     let mut ck = ckpt::Store::open(&s.dir)?;

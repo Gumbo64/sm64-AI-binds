@@ -89,6 +89,11 @@ const COURSE: i16 = 3;
 const INDEX: u8 = 4;
 const AREA: u8 = 1;
 const BOX: &str = "bhvExclamationBox";
+
+/// US only: the JP version places a bare `bhvStar` on the pillar, no ! box
+/// (levels/jrb/script.c, `#if defined(VERSION_JP) || defined(VERSION_SH)`),
+/// and both objectives here are built around the box.
+const VERSIONS: &[obrrt_core::Version] = &[obrrt_core::Version::Us];
 const SHIP: &str = "bhvInSunkenShip3";
 /// The platform's floor is this far below the box (2160 - 1946).
 const BOX_ABOVE_FLOOR: f32 = 214.0;
@@ -167,6 +172,9 @@ impl PillarCannonless {
 }
 
 impl Objective for PillarCannonless {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        VERSIONS
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::Every { n: 1, air: true }
@@ -401,6 +409,9 @@ impl PillarHyper {
 }
 
 impl Objective for PillarHyper {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        VERSIONS
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::Every { n: 1, air: true }

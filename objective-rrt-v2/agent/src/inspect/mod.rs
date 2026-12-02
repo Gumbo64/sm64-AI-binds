@@ -59,8 +59,12 @@ impl Mem<'_> {
     }
 }
 
-const MARIO: usize = ADDR_gMarioStates as usize;
-const POOL: usize = ADDR_gObjectPool as usize;
+fn mario_states() -> usize {
+    obrrt_core::layout::addrs().gMarioStates as usize
+}
+fn pool() -> usize {
+    obrrt_core::layout::addrs().gObjectPool as usize
+}
 
 // ---- small JSON helpers ----
 
@@ -123,7 +127,7 @@ pub fn state(v: &View) -> Value {
     let st = v.st;
     let (cap_timer, invinc, hurt, heal, squish) = v.game.with_memory(|m| {
         let m = Mem(m);
-        (m.u16(MARIO + MARIO_capTimer), m.i16(MARIO + MARIO_invincTimer), m.i8(MARIO + MARIO_hurtCounter), m.i8(MARIO + MARIO_healCounter), m.u16(MARIO + MARIO_squishTimer))
+        (m.u16(mario_states() + MARIO_capTimer), m.i16(mario_states() + MARIO_invincTimer), m.i8(mario_states() + MARIO_hurtCounter), m.i8(mario_states() + MARIO_healCounter), m.u16(mario_states() + MARIO_squishTimer))
     });
     let held = st.held_slot.map(|s| json!({"slot": s, "bhv": slot_bhv(st, s)}));
     let modal = if st.in_dialog() {
@@ -199,12 +203,12 @@ pub fn progress(st: &St) -> Value {
 // ---- objects ----
 
 fn obj_json(m: &Mem, slot: usize, mario: [f32; 3]) -> Option<Value> {
-    let o = POOL + slot * OBJECT_SIZE;
+    let o = pool() + slot * OBJECT_SIZE;
     let active = m.i16(o + OBJ_activeFlags) as u16 as u32;
     if active & ACTIVE_FLAG_ACTIVE == 0 {
         return None;
     }
-    if o == m.u32(MARIO + MARIO_marioObj) as usize {
+    if o == m.u32(mario_states() + MARIO_marioObj) as usize {
         return None; // Mario himself (St.objects leaves him out too)
     }
     let bhv = m.u32(o + OBJ_behavior);

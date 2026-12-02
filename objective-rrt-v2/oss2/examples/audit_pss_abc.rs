@@ -6,13 +6,12 @@ use obrrt_objectives::extra::tech::pssabc::{
     ACT_BRAKING, ACT_BUTT_SLIDE_AIR, ACT_FREEFALL, ACT_GROUND_POUND, PSS_BOX_POS,
 };
 use oss2::util::load_m64;
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     let m64_path = std::env::args().nth(1).unwrap_or_else(|| {
         "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/pss_abc_explore/best.m64".into()
     });
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let pads = load_m64(&m64_path)?;
     let mut g = game_gen.create_game()?;
 

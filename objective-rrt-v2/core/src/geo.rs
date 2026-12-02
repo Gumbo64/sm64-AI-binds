@@ -605,7 +605,11 @@ impl St {
 // ---------------------------------------------------------------------------
 // Reading the floors from memory.
 
-const PARTITION: usize = crate::layout::ADDR_gStaticSurfacePartition as usize;
+/// gStaticSurfacePartition (the running game's version).
+#[inline]
+fn partition() -> usize {
+    crate::layout::addrs().gStaticSurfacePartition as usize
+}
 /// 16x16 cells of 3 list heads (floors, ceilings, walls) of 8 bytes.
 const CELLS: usize = 16;
 const MARIO_FLOOR: usize = 0x68;
@@ -641,7 +645,7 @@ fn read_list(m: &[u8], list: usize) -> (Vec<Tri>, HashSet<u32>) {
     let mut seen = HashSet::new();
     let mut tris = Vec::new();
     for cell in 0..CELLS * CELLS {
-        let head = PARTITION + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
+        let head = partition() + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
         let mut node = rd_u32(m, head).unwrap_or(0);
         let mut guard = 0;
         while node != 0 && guard < 100_000 {
@@ -699,7 +703,7 @@ fn cell_of(x: i32, z: i32) -> Option<usize> {
 /// lateral test's sign.
 fn first_in_list(m: &[u8], cell: usize, list: u32, x: i32, y: i32, z: i32, floor: bool) -> Option<SurfHit> {
     use crate::layout::*;
-    let head = PARTITION + cell * SPATIAL_PARTITION_CELL_SIZE + list as usize * SURFACE_NODE_SIZE;
+    let head = partition() + cell * SPATIAL_PARTITION_CELL_SIZE + list as usize * SURFACE_NODE_SIZE;
     let mut node = rd_u32(m, head)?;
     let mut guard = 0;
     while node != 0 && guard < 100_000 {
@@ -783,7 +787,7 @@ pub fn observe(m: &[u8], st: &St) {
     if with_mesh(zone, |_| ()).is_some() || !st.controllable() {
         return;
     }
-    let mario = crate::layout::ADDR_gMarioStates as usize;
+    let mario = crate::layout::addrs().gMarioStates as usize;
     let Some(floor) = rd_u32(m, mario + MARIO_FLOOR).filter(|&f| f != 0) else { return };
     if rd_u32(m, floor as usize + SURFACE_OBJECT) != Some(0) {
         return;
@@ -865,7 +869,7 @@ pub fn observe_floors(m: &[u8], st: &St) {
     if floor_cache().read().unwrap().contains_key(&zone) {
         return;
     }
-    let mario = crate::layout::ADDR_gMarioStates as usize;
+    let mario = crate::layout::addrs().gMarioStates as usize;
     let Some(floor) = rd_u32(m, mario + MARIO_FLOOR).filter(|&f| f != 0) else { return };
     if rd_u32(m, floor as usize + SURFACE_OBJECT) != Some(0) {
         return;
@@ -911,7 +915,7 @@ impl EnvBox {
 /// The current area's environment boxes, in the game's order (the first
 /// water box containing (x, z) gives find_water_level's answer).
 pub fn read_water(m: &[u8]) -> Vec<EnvBox> {
-    let Some(p) = rd_u32(m, crate::layout::ADDR_gEnvironmentRegions as usize).filter(|&p| p != 0) else {
+    let Some(p) = rd_u32(m, crate::layout::addrs().gEnvironmentRegions as usize).filter(|&p| p != 0) else {
         return Vec::new();
     };
     let p = p as usize;
@@ -989,8 +993,8 @@ mod tests {
     /// (cell (8, 8)), in the layout of surface_load.c.
     fn fake_partition() -> Vec<u8> {
         use crate::layout::*;
-        let mut m = vec![0u8; PARTITION + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x1000];
-        let base = PARTITION + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x100;
+        let mut m = vec![0u8; partition() + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x1000];
+        let base = partition() + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x100;
         let put32 = |m: &mut Vec<u8>, a: usize, v: u32| m[a..a + 4].copy_from_slice(&v.to_le_bytes());
         let put16 = |m: &mut Vec<u8>, a: usize, v: i16| m[a..a + 2].copy_from_slice(&v.to_le_bytes());
         let surf = |m: &mut Vec<u8>, at: usize, kind: i16, y: i16, verts: [[i16; 2]; 3], ny: f32| {
@@ -1015,7 +1019,7 @@ mod tests {
         put32(&mut m, nf + 4, floor as u32);
         put32(&mut m, nc + 4, ceil as u32);
         let cell = 8 * 16 + 8;
-        let head = PARTITION + cell * SPATIAL_PARTITION_CELL_SIZE;
+        let head = partition() + cell * SPATIAL_PARTITION_CELL_SIZE;
         put32(&mut m, head + SPATIAL_PARTITION_FLOORS as usize * SURFACE_NODE_SIZE, nf as u32);
         put32(&mut m, head + SPATIAL_PARTITION_CEILS as usize * SURFACE_NODE_SIZE, nc as u32);
         m

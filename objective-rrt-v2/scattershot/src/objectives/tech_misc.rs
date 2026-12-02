@@ -293,10 +293,17 @@ pub struct JrbPillarCannonless {
     pub grid_log2: u32,
 }
 
+/// US only (objectives/src/extra/tech/jrbcless.rs `VERSIONS`): JP places a
+/// bare star on the pillar, no ! box (levels/jrb/script.c).
+const JRB_BOX_VERSIONS: &[obrrt_core::Version] = &[obrrt_core::Version::Us];
+
 /// jrbcless.rs `SHIP_STERN`: (height above, z offset) from the ship's origin.
 const SHIP_STERN: [f32; 2] = [1536.0, -1840.0];
 
 impl Objective for JrbPillarCannonless {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        JRB_BOX_VERSIONS
+    }
     fn fields(&self) -> &[&'static str] {
         &["pos", "action", "launch", "done"]
     }
@@ -407,6 +414,9 @@ pub struct JrbPillarHyper {
 }
 
 impl Objective for JrbPillarHyper {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        JRB_BOX_VERSIONS
+    }
     fn fields(&self) -> &[&'static str] {
         &["phase", "pos", "hspeed", "action", "done"]
     }

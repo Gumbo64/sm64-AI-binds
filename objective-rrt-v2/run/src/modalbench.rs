@@ -21,7 +21,7 @@ use anyhow::{Result, ensure};
 use obrrt_core::{Budget, Generator, GamePad, Objective, St, read_state};
 use obrrt_objectives::Registry;
 use rand::SeedableRng;
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
 fn records(dir: &str) -> Result<Vec<(i32, Vec<GamePad>)>> {
     let bytes = std::fs::read(format!("{dir}/tree.bin"))?;
@@ -113,7 +113,7 @@ fn main() -> Result<()> {
     if let Some(t) = trace.as_mut() {
         writeln!(t, "frame,node,via,off,button,sx,sy,ctrl,modal,dialog,dstate,lastpage,choice,line,menu_mode,menu_timer,act_select,act_cursor,action,play_mode,level,area,transition,stars")?;
     }
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let game_gen = obrrt_core::version::generator(&args[1])?;
     let mut game = game_gen.create_game()?;
     let mut side = game_gen.create_game()?;
     for p in &recs[0].1 {

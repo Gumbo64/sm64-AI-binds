@@ -2,12 +2,11 @@
 //! ground at low speed. One line per frame: movie frame fv action x y z holding level
 use obrrt_core::{GamePad, read_state};
 use obrrt_gp::problems::read_movie;
-use sm64_binds::SM64GameGenerator;
 use std::io::Write;
 
 fn main() -> anyhow::Result<()> {
     let a: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&a[1])?;
+    let gg = obrrt_core::version::generator(&a[1])?;
     let mut game = gg.create_game()?;
     let power_on = game.save_state();
     let mut out = std::io::BufWriter::new(std::fs::File::create(&a[2])?);

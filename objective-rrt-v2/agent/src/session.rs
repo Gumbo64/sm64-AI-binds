@@ -21,6 +21,8 @@ use crate::util::*;
 pub struct Config {
     pub name: String,
     pub rom: String,
+    /// The game version ("us"/"jp") the session was made with; missing = US.
+    pub version: Option<String>,
     pub start: Value,
     pub start_desc: String,
     pub rh: RhConfig,
@@ -55,7 +57,8 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             name: String::new(),
-            rom: DEFAULT_ROM.into(),
+            rom: default_rom(),
+            version: None,
             start: json!({"boot": "own"}),
             start_desc: String::new(),
             rh: RhConfig::default(),
@@ -141,6 +144,7 @@ impl Session {
     pub fn open(name: &str) -> Result<Session> {
         let dir = Self::path_of(name);
         let cfg: Config = serde_json::from_value(read_json(dir.join("session.json")).with_context(|| format!("no session at {}", dir.display()))?)?;
+        obrrt_core::version::check_saved(cfg.version.as_deref(), &format!("session {}", dir.display()))?;
         Ok(Session { dir, cfg })
     }
 
@@ -154,9 +158,10 @@ impl Session {
         for d in ["inputs", "ckpt", "pop", "inbox"] {
             std::fs::create_dir_all(dir.join(d))?;
         }
-        let (pads, desc) = source_inputs(&cfg.start)?;
+        let (pads, desc) = source_inputs(&cfg.start, &cfg.rom)?;
         cfg.start_desc = desc;
         cfg.name = dir.file_name().unwrap().to_string_lossy().into();
+        cfg.version = Some(obrrt_core::version::current().as_str().into());
         write_json(dir.join("session.json"), &serde_json::to_value(&cfg)?)?;
         let s = Session { dir, cfg };
         let mut game = gg.create_game()?;
@@ -365,7 +370,7 @@ impl Session {
                 e.frame
             }
             None => {
-                *game = sm64_binds::SM64GameGenerator::from_file(&self.cfg.rom)?.create_game()?;
+                *game = obrrt_core::version::generator(&self.cfg.rom)?.create_game()?;
                 0
             }
         };

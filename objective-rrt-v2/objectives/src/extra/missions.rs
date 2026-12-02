@@ -114,6 +114,25 @@ pub struct ReachSpot {
     spot: &'static Spot,
 }
 
+/// JRB's "Blast to the Stone Pillar" star in JP (and SH): a bare `bhvStar`
+/// (behParam 0x04000000) where US has an ! box holding it (levels/jrb/script.c
+/// `#if defined(VERSION_JP) || defined(VERSION_SH)`). The table
+/// ([`table::SPOTS`]) is generated from the US level data.
+static JP_JRB_PILLAR: Spot =
+    Spot { course: 3, index: 4, level: LEVEL_JRB, area: 1, acts: 0x3f, pos: [1540.0, 2160.0, 2130.0], kind: SpotKind::Star, name: "BLAST TO THE STONE PILLAR" };
+
+/// The game versions a spot is right for: the US table's JRB pillar box is
+/// US only, [`JP_JRB_PILLAR`] JP only, the rest every version.
+fn spot_versions(spot: &Spot) -> &'static [obrrt_core::Version] {
+    if std::ptr::eq(spot, &JP_JRB_PILLAR) {
+        &[obrrt_core::Version::Jp]
+    } else if spot.level == LEVEL_JRB && spot.course == 3 && spot.index == 4 && matches!(spot.kind, SpotKind::Box) {
+        &[obrrt_core::Version::Us]
+    } else {
+        &[]
+    }
+}
+
 impl ReachSpot {
     /// Whether the spot's star is (or, for boxes, can be made) there in `s`.
     fn ready(&self, s: &St) -> bool {
@@ -127,6 +146,11 @@ impl ReachSpot {
 }
 
 impl Objective for ReachSpot {
+    /// The table is the US level data; JRB's stone-pillar star differs by
+    /// version ([`spot_versions`]).
+    fn versions(&self) -> &[obrrt_core::Version] {
+        spot_versions(self.spot)
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::Every { n: 15, air: false }
@@ -994,7 +1018,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if course == 0 {
         return;
     }
-    for spot in table::SPOTS.iter().filter(|p| p.level == level && !b.has_star(p.course, p.index)) {
+    for spot in table::SPOTS.iter().chain([&JP_JRB_PILLAR]).filter(|p| p.level == level && !b.has_star(p.course, p.index)) {
         if spot.act_ok(b) {
             out.push(Arc::new(ReachSpot { spot }));
         }

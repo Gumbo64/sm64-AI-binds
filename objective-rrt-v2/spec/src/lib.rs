@@ -106,9 +106,24 @@ pub struct Spec {
     needs_objects: bool,
     /// Some predicate uses `thrown_off` (the object's last position is kept).
     tracks: bool,
+    /// `versions`: the game versions it applies to (empty: every version).
+    pub versions: Vec<obrrt_core::Version>,
 }
 
-const TOP_KEYS: &[&str] = &["name", "zone", "zones", "gate", "phases", "lost", "hints", "variants", "params", "expect"];
+const TOP_KEYS: &[&str] = &["name", "zone", "zones", "gate", "phases", "lost", "hints", "variants", "params", "expect", "versions"];
+
+/// `versions`: `"us"`, `"jp"` or a list of them; missing = every version.
+fn parse_versions(v: Option<&Value>, path: &str) -> Result<Vec<obrrt_core::Version>> {
+    let p = key(path, "versions");
+    let one = |x: &Value| -> Result<obrrt_core::Version> {
+        x.as_str().and_then(obrrt_core::Version::parse).ok_or_else(|| anyhow!("{p}: expected \"us\" or \"jp\", got {x}"))
+    };
+    match v {
+        None => Ok(Vec::new()),
+        Some(Value::Array(a)) => a.iter().map(one).collect(),
+        Some(x) => Ok(vec![one(x)?]),
+    }
+}
 
 /// Replaces every string `"$name"` in `v` by `params[name]`.
 fn substitute(v: &Value, params: &serde_json::Map<String, Value>, path: &str) -> Result<Value> {
@@ -239,12 +254,13 @@ impl Spec {
         let tracks = lost.as_ref().is_some_and(|l| l.thrown_ref().is_some())
             || phases.iter().any(|p| p.done.thrown_ref().is_some() || p.penalty.iter().any(|(w, _)| w.thrown_ref().is_some()));
         let needs_objects = needs_objects || phases.iter().any(|p| p.penalty.iter().any(|(w, _)| w.needs_objects()));
+        let versions = parse_versions(m.get("versions"), path)?;
         let kind: &'static str = intern_kind(&name);
         let key = match &variant {
             Some(v) => format!("Spec {name} {v}"),
             None => format!("Spec {name}"),
         };
-        Ok(Spec { id: next_spec_id(), name, variant, kind, key, zones, gate, phases, lost, hints, expect, needs_objects, tracks })
+        Ok(Spec { id: next_spec_id(), name, variant, kind, key, zones, gate, phases, lost, hints, expect, needs_objects, tracks, versions })
     }
 
     /// The same spec with its GA budget hint set (legs' per-leg budgets).
@@ -273,7 +289,7 @@ impl Spec {
 
     /// Generated from `b`: the gate holds there, outside dialogs and menus.
     pub fn applies(&self, b: &St) -> bool {
-        !b.modal() && self.gate_holds(b)
+        obrrt_core::version::applies(&self.versions) && !b.modal() && self.gate_holds(b)
     }
 
     fn phase_done(&self, i: usize, s: &St, start: &St, phase_start: u32) -> bool {
@@ -451,6 +467,9 @@ fn cached_phase(spec: &Spec, frame: u32) -> Option<usize> {
 }
 
 impl Objective for Spec {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        &self.versions
+    }
     fn kind(&self) -> &'static str {
         self.kind
     }

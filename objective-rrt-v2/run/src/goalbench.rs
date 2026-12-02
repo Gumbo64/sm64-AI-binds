@@ -22,7 +22,7 @@ use obrrt_search::route::read_tree_bin;
 use rand::rngs::SmallRng;
 use rand::seq::SliceRandom;
 use rand::{Rng, SeedableRng};
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
 /// `f` over `items` on `RAYON_NUM_THREADS` threads (default: all), each
 /// with its own `init()` state; results in order (so thread count doesn't
@@ -108,7 +108,7 @@ fn main() -> Result<()> {
     let n_cands: usize = args.get(6).map_or(Ok(200), |s| s.parse())?;
     let recs = read_tree_bin(&format!("{dir}/tree.bin"))?;
     ensure!(recs.len() >= 2, "{dir}/tree.bin has no nodes");
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let game_gen = obrrt_core::version::generator(&args[1])?;
     let power_on = game_gen.create_game()?.save_state();
     let opt = if obrrt_search::ga::rh_on() { format!("rolling horizon {:?}", obrrt_search::ga::rh()) } else { "open-loop GA".into() };
     println!("{dir}: {} nodes; {opt}", recs.len() - 1);

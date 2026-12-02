@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
-use obrrt_core::layout::BEHAVIOURS;
 
 use super::*;
 
@@ -52,8 +51,9 @@ pub fn categorize(name: &str) -> u8 {
 
 /// Category of a behaviour script address (cached table over all behaviours).
 pub fn cat_of(bhv: u32) -> u8 {
-    static T: OnceLock<HashMap<u32, u8>> = OnceLock::new();
-    *T.get_or_init(|| BEHAVIOURS.iter().map(|&(a, n)| (a, categorize(n))).collect()).get(&bhv).unwrap_or(&CAT_OTHER)
+    static T: [OnceLock<HashMap<u32, u8>>; 2] = [OnceLock::new(), OnceLock::new()];
+    let v = obrrt_core::version::current();
+    *T[v as usize].get_or_init(|| obrrt_core::layout::of(v).behaviours.iter().map(|&(a, n)| (a, categorize(n))).collect()).get(&bhv).unwrap_or(&CAT_OTHER)
 }
 
 pub fn category_by_name(s: &str) -> Option<u8> {

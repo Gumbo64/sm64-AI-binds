@@ -53,6 +53,12 @@ fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
 
 v1 had `base_heuristic = dist / 400`, `arrival_scale = 400`, `progress = -min dist over traj` and `budget = Ga 16/5/150`. All of that is gone.
 
+## Game versions (US and JP)
+
+The search runs on the US or the JP ROM (`obrrt2 <rom>`, `SM64_ROM`; the version is detected from the ROM, `core/src/version.rs`). Objectives are the same on both. An objective that relies on version-specific behaviour says so with `Objective::versions()` (empty, the default, = every version); spec objectives take `"versions": "us" | "jp" | [...]`. Generators drop objectives tagged for another version. Tagged so far: JRB's stone-pillar star, an ! box in US and a bare star in JP (levels/jrb/script.c): `Mission::ReachBox` for it and `Jrb::PillarCannonless` / `Jrb::PillarHyper` are US only, a `Mission::ReachStar` spot JP only.
+
+Everything saved says its version: `game_version` in run directories (their tree.bin and raw .m64s), `"version"` in summary.json, stats.json, route.json, agent sessions and oss2 atlases, the ROM CRC and country code in oss2's .m64 headers. Missing = US. Loading a run, session or tree of another version than the game's fails; an atlas of another version only warns. Memory addresses are per version (`core/src/layout/`, `tools/gen_layout.py us|jp <map>`).
+
 ## Scope: castle + BoB only
 
 v2 ports natively only the objectives the castle grounds, castle inside/courtyard and Bob-omb Battlefield can generate. The other modules are left out of the build and listed below, so they can be ported later.
