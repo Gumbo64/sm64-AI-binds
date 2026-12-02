@@ -137,6 +137,62 @@ pub struct RedNext {
     zone: (u16, u8),
     /// The red coin star's (course, index), when known.
     star: Option<(i16, u8)>,
+    /// GA horizon chosen from distance to the next red coin at generation.
+    horizon: usize,
+}
+
+/// Exact Held-Karp TSP over `2..=8` remaining red coins, finding the optimal
+/// first coin minimizing `d_start[c_1] + sum(dist(c_i, c_{i+1})) + dist(c_n, star_marker)`.
+fn tsp_next_coin(coins: &[[f32; 3]], d_start: &[f32], star_marker: Option<[f32; 3]>) -> Option<[f32; 3]> {
+    let n = coins.len();
+    if n == 0 {
+        return None;
+    }
+    if n == 1 {
+        return Some(coins[0]);
+    }
+    debug_assert!(n <= 8);
+    let mut c2c = [[0.0f32; 8]; 8];
+    for i in 0..n {
+        for j in (i + 1)..n {
+            let d = dist(coins[i], coins[j]);
+            c2c[i][j] = d;
+            c2c[j][i] = d;
+        }
+    }
+    let full = (1usize << n) - 1;
+    let mut dp = [[f32::INFINITY; 8]; 256];
+    for i in 0..n {
+        dp[full][i] = star_marker.map_or(0.0, |m| dist(coins[i], m));
+    }
+    for mask in (1..full).rev() {
+        let mut cur = mask;
+        while cur != 0 {
+            let i = cur.trailing_zeros() as usize;
+            cur &= cur - 1;
+            let mut best = f32::INFINITY;
+            let mut rem = full ^ mask;
+            while rem != 0 {
+                let j = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let cand = c2c[i][j] + dp[mask | (1 << j)][j];
+                if cand < best {
+                    best = cand;
+                }
+            }
+            dp[mask][i] = best;
+        }
+    }
+    let mut best_i = 0;
+    let mut best_cost = f32::INFINITY;
+    for i in 0..n {
+        let cost = d_start[i] + dp[1 << i][i];
+        if cost < best_cost - 1e-3 || ((cost - best_cost).abs() <= 1e-3 && d_start[i] < d_start[best_i]) {
+            best_cost = cost;
+            best_i = i;
+        }
+    }
+    Some(coins[best_i])
 }
 
 impl RedNext {
@@ -156,17 +212,45 @@ impl RedNext {
         if star.is_some_and(|(c, i)| b.has_star(c, i)) {
             return None;
         }
-        Some(RedNext { zone: b.zone(), star })
+        let mut r = RedNext { zone: b.zone(), star, horizon: 450 };
+        let nearest_dist = r.nearest(b).map_or(f32::MAX, |p| b.dist(p));
+        r.horizon = if nearest_dist < 1600.0 {
+            200
+        } else if red_v2() {
+            600
+        } else {
+            450
+        };
+        Some(r)
     }
 
     fn nearest(&self, s: &St) -> Option<[f32; 3]> {
         if s.zone() != self.zone {
             return None;
         }
+        let objs = s.objects();
         // OBRRT_RED_V2=1 with OBRRT_GEO=1: the nearest by walking distance where the mesh knows it (a coin
         // behind a wall or up a cliff is far), else straight.
         let d = |p: [f32; 3]| if red_v2() { obrrt_core::geo::path_dist(s.zone(), s.pos, p).unwrap_or_else(|| s.dist(p)) } else { s.dist(p) };
-        s.objects().iter().filter(|o| o.bhv_name() == "bhvRedCoin").map(|o| o.pos).min_by(|a, b| d(*a).total_cmp(&d(*b)))
+        let coins: Vec<[f32; 3]> = objs.iter().filter(|o| o.bhv_name() == "bhvRedCoin").map(|o| o.pos).collect();
+        if coins.is_empty() {
+            return None;
+        }
+        if coins.len() == 1 {
+            return Some(coins[0]);
+        }
+        if coins.len() <= 8 {
+            let star_marker = objs
+                .iter()
+                .find(|o| matches!(o.bhv_name(), "bhvHiddenRedCoinStar" | "bhvBowserCourseRedCoinStar" | "bhvRedCoinStarMarker"))
+                .map(|o| o.pos);
+            let mut d_start = [0.0f32; 8];
+            for (i, &c) in coins.iter().enumerate() {
+                d_start[i] = d(c);
+            }
+            return tsp_next_coin(&coins, &d_start, star_marker);
+        }
+        coins.into_iter().min_by(|a, b| d(*a).total_cmp(&d(*b)))
     }
 }
 
@@ -206,7 +290,7 @@ impl Objective for RedNext {
         self.nearest(s).is_some() && self.star.is_none_or(|(c, i)| !s.has_star(c, i))
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
-        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: if red_v2() { 600 } else { 240 } })
+        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: self.horizon })
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
         if s.zone() != self.zone {
@@ -594,5 +678,51 @@ mod tests {
         // Off the platform at the same place is further than on it.
         let off = at([4640.0, 2160.0, 3980.0], false);
         assert!(r.eta(&off, &base, &mut Mem::default()).frames() >= c);
+    }
+
+    /// Exact Held-Karp TSP in `RedCoin::Next` chooses the clean perimeter sweep
+    /// ending next to the red-coin star marker rather than greedily grabbing the
+    /// closer coin next to the star marker and leaving an isolated straggler.
+    #[test]
+    fn red_next_tsp_sweeps_perimeter_to_star_marker_and_scales_horizon() {
+        use obrrt_core::layout::LEVEL_LLL;
+
+        // 5-coin perimeter loop around a puzzle, star marker at the south-east corner (1000, 0, 0).
+        // Mario starts near (500, 0, 150):
+        //   - Coin E (900, 0, 100) is closer to Mario (~403u) and right next to the star marker,
+        //   - Coin A (0, 0, 0) is further (~522u) at the far west end of the perimeter.
+        // Greedy nearest would grab E first and backtrack all the way across the puzzle to finish
+        // at A (1000u away from the star marker!). Exact TSP starts at A -> B -> C -> D -> E -> Star!
+        let star_pos = [1000.0, 0.0, 0.0];
+        let coin_a = [0.0, 0.0, 0.0];
+        let coin_b = [0.0, 0.0, 600.0];
+        let coin_c = [500.0, 0.0, 800.0];
+        let coin_d = [900.0, 0.0, 600.0];
+        let coin_e = [900.0, 0.0, 100.0];
+
+        let mut objs = vec![
+            obj("bhvRedCoin", 1, coin_e, 0, 0),
+            obj("bhvRedCoin", 2, coin_d, 0, 0),
+            obj("bhvRedCoin", 3, coin_c, 0, 0),
+            obj("bhvRedCoin", 4, coin_b, 0, 0),
+            obj("bhvRedCoin", 5, coin_a, 0, 0),
+            obj("bhvHiddenRedCoinStar", 6, star_pos, 0, 0),
+        ];
+        objs[5].beh_params = 2 << 24;
+
+        let s_near = st(LEVEL_LLL, [500.0, 0.0, 150.0], objs.clone());
+        let r_near = RedNext::new(&s_near).expect("RedNext active with 5 red coins");
+        assert_eq!(
+            r_near.steer_target(&s_near),
+            Some(coin_a),
+            "TSP should sweep A -> B -> C -> D -> E -> Star instead of taking nearer coin E first"
+        );
+        assert_eq!(r_near.ga_budget().unwrap().horizon, 200, "near coin (< 1600u) uses tight horizon 200");
+
+        // When Mario is far from the red-coin cluster (>= 1600u), horizon stays wide (450..=600).
+        let s_far = st(LEVEL_LLL, [4000.0, 0.0, 4000.0], objs);
+        let r_far = RedNext::new(&s_far).expect("RedNext active when far");
+        let h_far = r_far.ga_budget().unwrap().horizon;
+        assert!((450..=600).contains(&h_far), "far horizon should be in 450..=600, got {h_far}");
     }
 }

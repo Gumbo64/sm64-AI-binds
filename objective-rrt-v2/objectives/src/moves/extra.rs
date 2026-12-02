@@ -73,6 +73,10 @@ const ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
 const ACT_BACKWARD_AIR_KB: u32 = 0x0102_08B0;
 const ACT_STANDING_AGAINST_WALL: u32 = 0x0C40_0209;
 const ACT_PANTING: u32 = 0x0C40_0205;
+const ACT_FLYING: u32 = 0x1088_0899;
+const ACT_FLYING_TRIPLE_JUMP: u32 = 0x0300_0894;
+const ACT_FREEFALL_LAND_STOP: u32 = 0x0C00_0232;
+const MARIO_WING_CAP: u32 = 0x08;
 
 /// The extra policies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,6 +98,7 @@ pub enum Extra {
     SafeLand,
     AirKick,
     ForwardSideFlip,
+    HyperFly,
 }
 
 /// `OBRRT_MOVES_EXTRA=1`: the policies are offered (`legs` sets it unless
@@ -432,6 +437,33 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             _ if !air && !is_sliding(a) => Some(at(st, target, 0)),
             _ => None,
         },
+        Extra::HyperFly => {
+            if st.mario_flags & MARIO_WING_CAP == 0 {
+                return None;
+            }
+            match a {
+                ACT_FLYING => {
+                    if ctx.hd < (fv * 0.5).max(80.0) && ctx.dy < -100.0 {
+                        Some(GamePad::new(Z_TRIG, 0, 0))
+                    } else {
+                        let (cx, cy) = super::water_air::fly_pd(st, target, true);
+                        Some(super::modes::pad(0, cx, cy))
+                    }
+                }
+                ACT_FLYING_TRIPLE_JUMP => Some(at(st, target, if fv >= 50.0 { 0 } else { rising })),
+                ACT_DOUBLE_JUMP_LAND => Some(at(st, target, A_BUTTON)),
+                ACT_DOUBLE_JUMP => Some(at(st, target, 0)),
+                ACT_DIVE_SLIDE => Some(if above_slide(st) { along(st, target) } else { at(st, target, if even { A_BUTTON } else { 0 }) }),
+                ACT_BRAKING => Some(at(st, target, A_BUTTON | B_BUTTON)),
+                ACT_FREEFALL_LAND | ACT_JUMP_LAND => Some(at(st, target, A_BUTTON)),
+                ACT_JUMP_KICK => Some(at(st, target, 0)),
+                ACT_WALKING | ACT_DECELERATING | ACT_CROUCH_SLIDE | ACT_FREEFALL_LAND_STOP | ACT_IDLE | ACT_SLIDE_KICK_SLIDE => {
+                    let press = if fv >= 100.0 && a == ACT_WALKING { A_BUTTON | B_BUTTON } else { A_BUTTON };
+                    Some(at(st, target, if even { press } else { 0 }))
+                }
+                _ => None,
+            }
+        }
     }
 }
 
@@ -488,6 +520,14 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
             let tall = ctx.dy > 140.0 || step || (wall && ctx.dy > 100.0);
             let state_ok = ground || matches!(a, ACT_SIDE_FLIP | ACT_AIR_HIT_WALL | ACT_SOFT_BONK);
             ctx.yaw_err <= 0x5500 && tall && st.ceil_y - st.pos[1] > 260.0 && state_ok
+        }
+        Extra::HyperFly => {
+            (st.mario_flags & MARIO_WING_CAP != 0)
+                && (a == ACT_FLYING
+                    || a == ACT_FLYING_TRIPLE_JUMP
+                    || st.forward_vel >= 60.0
+                    || a == ACT_DIVE_SLIDE
+                    || matches!(a, ACT_DOUBLE_JUMP | ACT_DOUBLE_JUMP_LAND))
         }
     }
 }

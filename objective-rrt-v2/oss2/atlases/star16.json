@@ -163,11 +163,11 @@
       "kind": "Stage",
       "name": "Bowser1",
       "params": {
-        "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 10, "key_vy_sign": true,
+        "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8,
         "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
       },
       "children": [
-        { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
+        { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
       ]
     },
     {
@@ -205,7 +205,12 @@
     {
       "kind": "Stage",
       "name": "Course_LLL",
-      "params": { "level": 22, "area": 1, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "key_health": false, "key_red_coins": true, "red_coin_star": 2 },
+      "params": {
+        "level": 22, "area": 1, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "key_health": false, "key_red_coins": true, "red_coin_star": 2,
+        "directive_rules": [
+          { "max_x": -3600.0, "min_z": -500.0, "max_z": 2600.0, "weights": { "RedCoin::Next": 48.0, "Mission::ReachRedCoinStar": 48.0, "Star::Collect": 48.0, "*": 0.05 } }
+        ]
+      },
       "children": [
         { "kind": "BigBullyPushOff", "name": "LLLBigBully", "params": { "max_dist": 1500 } },
         { "kind": "BullyPushOff", "name": "LLLBullies", "params": { "max_dist": 1400 } },
@@ -312,11 +317,11 @@
       "kind": "Stage",
       "name": "Bowser2",
       "params": {
-        "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 11, "key_vy_sign": true,
+        "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8,
         "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
       },
       "children": [
-        { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
+        { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
       ]
     },
     {
@@ -385,11 +390,11 @@
       "kind": "Stage",
       "name": "Bowser3",
       "params": {
-        "level": 34, "grid_log2": 8, "y_grid_log2": 10, "key_vy_sign": true,
+        "level": 34, "grid_log2": 8, "y_grid_log2": 8,
         "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
       },
       "children": [
-        { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "rel_sectors": 8, "spin_step": 1024, "dy_step": 0, "emit_pos": false, "boss_grid_log2": 10 } }
+        { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
       ]
     },
     {

@@ -35,6 +35,8 @@ use obrrt_core::{Arrival, GamePad, St};
 
 use super::Library;
 
+const ACT_FLYING_TRIPLE_JUMP: u32 = 0x0300_0894;
+
 /// The frame's inputs towards `target` from `st`, in whatever control mode
 /// Mario's action is in (module docs); `frame` counts frames into the
 /// rollout (for button rhythms), `jump_every` is the generic ground rule's
@@ -57,6 +59,10 @@ pub fn control(lib: &Library, st: &St, target: [f32; 3], arrival: Arrival, butto
         // (act_shot_from_cannon, mario_actions_airborne.c).
         ACT_SHOT_FROM_CANNON => GamePad::new(0, 0, 0),
         ACT_FLYING => fly(st, target),
+        ACT_FLYING_TRIPLE_JUMP if st.forward_vel >= 60.0 || target[1] < st.pos[1] + 500.0 => {
+            let (sx, sy) = camera_stick(st, target);
+            GamePad::new(0, sx, sy)
+        }
         ACT_WALL_KICK_AIR | ACT_TOP_OF_POLE_JUMP if button == 0 => kick(st, target),
         ACT_RIDING_HOOT => hoot(st, target),
         ACT_HOLDING_BOWSER => swing_bowser(st, target, frame),
@@ -311,30 +317,10 @@ fn cannon(st: &St, target: [f32; 3], frame: usize) -> GamePad {
 }
 
 /// Flying with the wing cap (update_flying, mario_actions_airborne.c).
-/// `angleVel` ramps towards `-stickY * forwardVel / 5` (pitch; stick up
-/// dives) and `-stickX * forwardVel / 4` (yaw; stick right turns right). On
-/// top of that the nose drops by `(32 - forwardVel) * 6` a frame (×10 under
-/// 16), climbing costs speed and diving gains it. Aims the nose at the
-/// target, but dives (pitch -0x1000 or lower) while slower than 24.
+/// Delegates to [`super::water_air::fly_pd`] for 2nd-order momentum-aware
+/// pitch/yaw braking and pitch-prioritized circle clamping.
 fn fly(st: &St, target: [f32; 3]) -> GamePad {
-    let (dx, dz) = (target[0] - st.pos[0], target[2] - st.pos[2]);
-    let hd = (dx * dx + dz * dz).sqrt();
-    let fv = st.forward_vel.max(1.0);
-    let mut want = angle(target[1] - st.pos[1], hd).clamp(-0x2000, 0x2000) as f32;
-    if st.forward_vel < 24.0 {
-        want = want.min(-0x1000 as f32);
-    }
-    let drift = if st.forward_vel > 16.0 {
-        (st.forward_vel - 32.0) * 6.0
-    } else if st.forward_vel > 4.0 {
-        (st.forward_vel - 32.0) * 10.0
-    } else {
-        -1024.0
-    };
-    let pitch_vel = (want - st.pitch as f32) / 8.0 - drift;
-    let cy = (-5.0 * pitch_vel / fv).clamp(-64.0, 64.0);
-    let yaw_err = wrap(angle(dx, dz) as i32 - st.yaw as i32) as f32;
-    let cx = (-4.0 * (yaw_err / 8.0) / fv).clamp(-64.0, 64.0);
+    let (cx, cy) = super::water_air::fly_pd(st, target, false);
     pad(0, cx, cy)
 }
 
@@ -381,7 +367,7 @@ pub(super) fn wrap(a: i32) -> i16 {
 /// A pad whose stick reads as `(cx, cy)` in `controller->stickX/stickY`
 /// (±64): the inverse of adjust_analog_stick's ±6 dead zone. Values under 2
 /// can't be produced and read as 0.
-pub(super) fn pad(button: u16, cx: f32, cy: f32) -> GamePad {
+pub(crate) fn pad(button: u16, cx: f32, cy: f32) -> GamePad {
     let raw = |c: f32| {
         let c = c.round();
         if c.abs() < 2.0 { 0 } else { (c + 6.0 * c.signum()).clamp(-127.0, 127.0) as i8 }

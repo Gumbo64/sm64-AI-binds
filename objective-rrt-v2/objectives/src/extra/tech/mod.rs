@@ -54,6 +54,7 @@ mod poleredirect;
 mod hyperclimb;
 mod speedchain;
 mod hyperwalk;
+mod hyperfly;
 pub mod bombclip;
 pub mod moatwarp;
 pub mod pausebuf;
@@ -101,6 +102,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
     if enabled("poleredirect") { poleredirect::PoleRedirect::generate(b, out); }
     if enabled("hyperclimb") { hyperclimb::HyperClimb::generate(b, out); }
+    if enabled("hyperfly") { hyperfly::HyperFly::generate(b, out); }
     if enabled("speedchain") { speedchain::SpeedChain::generate(b, out); }
     if enabled("bljany") { bljany::BljAny::generate(b, out); }
     if enabled("hyperwalk") { hyperwalk::generate(b, out); }
@@ -372,6 +374,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Lll::VolcanoShortcut: LLL Volcano interior (L22 A2) double re-armed ACT_LAVA_BOOST climb off the two SURFACE_BURNING waterfall apron/ridge floor triangles ([85,335,-2833] -> [137,1395,-2892]) onto the upper walkway ([366,2551,-2658]); requires health >= 0x700",
     tags: &[Tag::Star, Tag::Location],
     course: Some(7),
+}, Technique {
+    name: "hyperfly",
+    description: "Tech::HyperFly: Wing Cap hyperspeed flying (Launch via DJ->FTJ 6f A-cut->ACT_FLYING keeping 100% fv, DiveGain speed-building dives when high & slow, and Target flight to stars/red coins/sky places with momentum-aware fly_pd overlay)",
+    tags: &[Tag::Movement],
+    course: None,
 }];
 
 static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();

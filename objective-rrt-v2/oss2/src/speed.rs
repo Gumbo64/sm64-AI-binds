@@ -170,6 +170,7 @@ impl SpeedConfig {
 pub struct RoutePt {
     pub frame: u32,
     pub phase: Phase,
+    pub red_coins: u8,
     pub pos: [f32; 3],
     pub cam_yaw: i16,
     pub key: Box<[Entry]>,
@@ -322,7 +323,14 @@ impl Route {
                 }
                 zone = ph.0;
             }
-            pts.push(RoutePt { frame: s.frame, phase: ph, pos: s.pos, cam_yaw: s.cam_yaw, key });
+            pts.push(RoutePt {
+                frame: s.frame,
+                phase: ph,
+                red_coins: s.red_coins.clamp(0, 8) as u8,
+                pos: s.pos,
+                cam_yaw: s.cam_yaw,
+                key,
+            });
         }
         // Compute dawdle/loop density per route frame so Speed::select immediately
         // focuses on the slowest, loopiest controllable segments first!
@@ -333,6 +341,7 @@ impl Route {
                 continue;
             }
             let ph = pts[t].phase;
+            let rc = pts[t].red_coins;
             let mut lo = t;
             let lo_min = t.saturating_sub(64).max(start);
             while lo > lo_min && pts[lo - 1].phase == ph {
@@ -347,10 +356,11 @@ impl Route {
             if span >= 20 {
                 let v = dist(pts[lo].pos, pts[hi].pos) / span as f32;
                 let mut score = (32.0 - v).max(0.0);
-                // Bonus if Mario returns near this position 60..360f later in the same phase (loop!)
+                // Bonus if Mario returns near this position 60..360f later in the same phase
+                // and same red_coins count (true loop, not a red-coin circuit!).
                 let mut k = t + 60;
                 let k_max = (t + 360).min(n);
-                while k < k_max && pts[k].phase == ph {
+                while k < k_max && pts[k].phase == ph && pts[k].red_coins == rc {
                     if dist(pts[t].pos, pts[k].pos) < 350.0 {
                         score += 24.0;
                         break;
@@ -470,9 +480,10 @@ pub struct ReachRoute<'a> {
     pub record: u32,
     pos: [f32; 3],
     phase: Phase,
+    target_red_coins: u8,
     key: &'a [Entry],
-    /// Earlier phases: where the route leaves each, and when.
-    legs: Vec<(Phase, [f32; 3], u32)>,
+    /// Earlier phases (or earlier red-coin counts): where the route leaves each, and when.
+    legs: Vec<(Phase, u8, [f32; 3], u32)>,
     budget: GaBudget,
 }
 
@@ -481,14 +492,26 @@ impl<'a> ReachRoute<'a> {
         let t = &route.pts[target];
         let mut legs = Vec::new();
         for i in anchor..target {
-            if route.pts[i].phase != route.pts[i + 1].phase {
-                legs.push((route.pts[i].phase, route.pts[i].pos, route.pts[i].frame));
+            if route.pts[i].phase != route.pts[i + 1].phase
+                || route.pts[i].red_coins != route.pts[i + 1].red_coins
+            {
+                legs.push((route.pts[i].phase, route.pts[i].red_coins, route.pts[i].pos, route.pts[i].frame));
             }
         }
         let span = target.saturating_sub(anchor);
         let h = (span + 40).min(360);
         let (pop, gens) = if span <= 96 { (20, 8) } else { (24, 10) };
-        ReachRoute { tree, frame: t.frame, record, pos: t.pos, phase: t.phase, key: &t.key, legs, budget: GaBudget { population: pop, generations: gens, horizon: h } }
+        ReachRoute {
+            tree,
+            frame: t.frame,
+            record,
+            pos: t.pos,
+            phase: t.phase,
+            target_red_coins: t.red_coins,
+            key: &t.key,
+            legs,
+            budget: GaBudget { population: pop, generations: gens, horizon: h },
+        }
     }
 
     /// Tighten the GA horizon for spatial loop-skips (where the straight-line
@@ -502,12 +525,20 @@ impl<'a> ReachRoute<'a> {
     /// a phase on the way.
     fn locate(&self, s: &St) -> Option<([f32; 3], f64)> {
         let ph = phase(s);
-        if ph == self.phase {
+        let rc = s.red_coins.clamp(0, 8) as u8;
+        if ph == self.phase && rc >= self.target_red_coins {
             return Some((self.pos, frames_for(dist(s.pos, self.pos))));
         }
+        let exact = (self.legs.iter())
+            .filter(|l| l.0 == ph && l.1 == rc)
+            .map(|l| (l.2, frames_for(dist(s.pos, l.2)) + (self.frame - l.3) as f64))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if exact.is_some() {
+            return exact;
+        }
         (self.legs.iter())
-            .filter(|l| l.0 == ph)
-            .map(|l| (l.1, frames_for(dist(s.pos, l.1)) + (self.frame - l.2) as f64))
+            .filter(|l| l.0 == ph && rc >= l.1)
+            .map(|l| (l.2, frames_for(dist(s.pos, l.2)) + (self.frame - l.3) as f64))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -531,7 +562,7 @@ impl Objective for ReachRoute<'_> {
         {
             return Eta::Lost;
         }
-        if phase(s) == self.phase {
+        if phase(s) == self.phase && (s.red_coins.clamp(0, 8) as u8) >= self.target_red_coins {
             let d = dist(s.pos, self.pos);
             if d <= DONE_DIST || (d <= KEY_DIST && *self.tree.key(s) == *self.key) {
                 return Eta::Done;
@@ -747,11 +778,15 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
             }
         }
         let a_phase = route.pts[a].phase;
-        // Find end of current `(zone, stars, keys)` phase (up to 1800f ahead) so
-        // long-range unseeded Move-Library GA jumps straight over 300..1800f loops!
+        let a_rc = route.pts[a].red_coins;
+        // Find end of current `(zone, stars, keys, act, red_coins)` phase (up to 1800f ahead) so
+        // long-range unseeded Move-Library GA jumps straight over 300..1800f loops without skipping red coins!
         let mut phase_end = a;
         let max_scan = (a + 1800).min(last);
-        while phase_end < max_scan && route.pts[phase_end + 1].phase == a_phase {
+        while phase_end < max_scan
+            && route.pts[phase_end + 1].phase == a_phase
+            && route.pts[phase_end + 1].red_coins == a_rc
+        {
             phase_end += 1;
         }
         let try_long = phase_end > a + 300 && rng.random_bool(0.45);
@@ -839,14 +874,18 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
     Ok(GaOut { src, p, op: Operator::Ga, parts, kind: Some("Speed::ReachRoute"), met, eligible: 1, frames })
 }
 
-/// Find reachable spatial loop-shortcuts ahead of `a` in the same `(zone, stars, keys)`
+/// Find reachable spatial loop-shortcuts ahead of `a` in the same `(zone, stars, keys, act, red_coins)`
 /// phase where straight-line travel time is much shorter than the route's duration `k - a`.
 fn find_spatial_shortcut(route: &Route, a: usize, last: usize, rng: &mut SmallRng) -> Option<(usize, usize)> {
     let a_phase = route.pts[a].phase;
+    let a_rc = route.pts[a].red_coins;
     let a_pos = route.pts[a].pos;
     let max_scan = (a + 1800).min(last);
     let mut phase_end = a;
-    while phase_end < max_scan && route.pts[phase_end + 1].phase == a_phase {
+    while phase_end < max_scan
+        && route.pts[phase_end + 1].phase == a_phase
+        && route.pts[phase_end + 1].red_coins == a_rc
+    {
         phase_end += 1;
     }
     if phase_end <= a + 80 {
@@ -1637,5 +1676,55 @@ mod tests {
         assert_eq!(sp.recent.len(), RECENT);
         assert_eq!(sp.recent.back(), Some(&29));
         assert_eq!(sp.imp[5], 2);
+    }
+
+    #[test]
+    fn reach_route_and_spatial_shortcut_preserve_red_coins() {
+        use rand::SeedableRng;
+
+        let tree = Tree::load(ROOT).unwrap();
+        // Compact LLL red-coin loop: 200 frames in level 22 area 1 where red_coins
+        // increments from 1 -> 6 while Mario stays on a compact 400u puzzle and ends
+        // right next to frame 10's position (only 20u away!).
+        let mut sts = Vec::new();
+        for f in 1..=200u32 {
+            let rc = (1 + ((f - 1) / 35)).min(6) as i16;
+            let x = if f <= 35 || f >= 180 { 0.0 } else { 400.0 };
+            let mut s = at(f, x, 22, 10);
+            s.red_coins = rc;
+            sts.push(s);
+        }
+        let inputs = vec![GamePad::new(0, 0, 0); sts.len()];
+        let r = Route::new("test-rc".into(), 0, inputs, &sts, &tree);
+
+        // 1. find_spatial_shortcut must NOT bridge from rc=1 (idx 5) across red_coins increments to rc=6 (idx 190).
+        let mut rng = SmallRng::seed_from_u64(42);
+        for _ in 0..32 {
+            let sc = find_spatial_shortcut(&r, 5, r.pts.len() - 1, &mut rng);
+            assert!(
+                sc.is_none(),
+                "spatial shortcut must not cross red_coins changes (got {sc:?})"
+            );
+        }
+
+        // 2. ReachRoute targeting idx 190 (pos=[0,0,0], rc=6) from idx 5 (rc=1):
+        let o = ReachRoute::new(&tree, &r, 5, 190, 220);
+        let m = &mut Mem::default();
+        let mut s_start = at(6, 0.0, 22, 10);
+        s_start.red_coins = 1;
+        // Standing right on top of target pos (dist=0 <= DONE_DIST) with rc=1 must NOT be Done!
+        let e_low = o.eta(&s_start, &s_start, m);
+        assert!(
+            matches!(e_low, Eta::Frames(_)),
+            "ReachRoute must not return Done when s.red_coins (1) < target_red_coins (6), got {e_low:?}"
+        );
+        // Reaching target pos with rc=6 IS Done.
+        let mut s_done = at(120, 10.0, 22, 10);
+        s_done.red_coins = 6;
+        assert_eq!(o.eta(&s_done, &s_start, m), Eta::Done);
+        // Reaching target pos with extra red coins (rc=7 >= 6) IS also Done.
+        let mut s_extra = at(120, 10.0, 22, 10);
+        s_extra.red_coins = 7;
+        assert_eq!(o.eta(&s_extra, &s_start, m), Eta::Done);
     }
 }

@@ -907,7 +907,7 @@ impl Archive {
             0
         };
         let bowser_course = matches!(lv, 17 | 19 | 21);
-        let rc_bonus = if bowser_course { 0 } else { rc * 2 };
+        let rc_bonus = if bowser_course { 0 } else { rc.clamp(0, 8) * 5 };
         let alt_bonus = if lava_boost {
             // Transient mid-air ACT_LAVA_BOOST apexes must never claim altitude Milestone Lanes.
             0

@@ -459,6 +459,8 @@ pub fn eligible_focused(
                 let k = o.kind();
                 if matches!(k, "Star::Collect" | "Mission::ReachStar") {
                     fm = 32.0;
+                } else if k == "RedCoin::Next" && st.red_coins > 0 {
+                    // Already mid-red-coin run: preserve RedCoin::Next priority.
                 } else if k == "WarpHole::Enter" {
                     return None;
                 } else {
@@ -559,7 +561,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
             grp.lanes
                 .get(cell.lane as usize)
                 .map(|l| l.cells.as_slice())
-                .filter(|c| c.len() > 1)
+                .filter(|c| !c.is_empty())
                 .unwrap_or(&grp.cells)
         } else {
             &grp.cells
@@ -714,7 +716,7 @@ pub(crate) fn plan_directive_job(
             grp.lanes
                 .get(cell.lane as usize)
                 .map(|l| l.cells.as_slice())
-                .filter(|c| c.len() > 1)
+                .filter(|c| !c.is_empty())
                 .unwrap_or(&grp.cells)
         } else {
             &grp.cells

@@ -283,10 +283,17 @@ impl Objective for Collect {
         let extra: Vec<i32> = match self.kind {
             Kind::Star => {
                 // While a spawned star flies through its spawn cutscene (action < 3),
-                // track its action + distance to rest position so standing near the
-                // landing spot advances buckets cleanly instead of wandering away.
+                // key monotonic phase only: action 0 (in-place spin) and action 2
+                // (vertical bouncing at oHome) emit a constant phase value, while
+                // action 1 (linear XZ flight toward oHome) keys horizontal distance
+                // to oHome so parabolic arcs and vertical bounces never oscillate.
                 let sp = if spawned_star(t) && t.action < 3 {
-                    1 + t.action * 16 + bucket(dist(t.pos, t.home), 200.0).min(15)
+                    if t.action == 1 {
+                        let hd = ((t.pos[0] - t.home[0]).powi(2) + (t.pos[2] - t.home[2]).powi(2)).sqrt();
+                        1 + t.action * 16 + bucket(hd, 200.0).min(15)
+                    } else {
+                        1 + t.action * 16
+                    }
                 } else {
                     0
                 };
@@ -416,6 +423,14 @@ mod tests {
         s.pos = [800.0, 100.0, 0.0];
         let k_near = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
         assert!(k_near[2].1 > 0 && k_near[2].1 < k[2].1);
+        // Vertical bouncing at home during action 2 must not oscillate spawning.
+        s.action = 2;
+        s.pos = [800.0, 0.0, 0.0];
+        let k_b0 = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
+        s.pos = [800.0, 350.0, 0.0];
+        let k_b1 = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
+        assert_eq!(k_b0[2], k_b1[2]);
+        assert!(k_b0[2].1 > 0);
         s.action = 3;
         let k = key("StarCollect", "{}", &with_objects(at(0.0), vec![s]));
         assert_eq!(k[2], (2, 0));

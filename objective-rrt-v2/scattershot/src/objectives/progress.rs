@@ -66,6 +66,10 @@ pub struct Root {
     pub directive_weights: BTreeMap<String, f64>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 fn ten() -> u32 {
     10
 }
@@ -212,6 +216,10 @@ pub struct Stage {
     /// being uncollected and optional `red_coin_acts`).
     #[serde(default)]
     pub key_red_coins: bool,
+    /// Key a deterministic hash of the remaining `bhvRedCoin` subset whenever
+    /// `key_red_coins` is active and `1 <= red_coins <= 7` (default `true`).
+    #[serde(default = "default_true")]
+    pub key_red_coin_mask: bool,
     /// 0-based star index in `st.course` for the red-coin star (e.g. `2` for LLL
     /// Star 3). When set, red coins stop keying as soon as that star is owned.
     #[serde(default)]
@@ -271,6 +279,32 @@ fn pack_pos_y(p: [f32; 3], xz_log2: u32, y_log2: u32) -> i32 {
     (qx << 20) | (qy << 10) | qz
 }
 
+/// Deterministic positive 31-bit hash of the remaining `bhvRedCoin` subset
+/// (by rounded `o.home` coordinates), emitted only when `1 <= remaining <= 7`.
+fn hash_red_coin_subset(st: &St) -> Option<i32> {
+    let objs = st.objects.as_deref()?;
+    let mut rem: Vec<(i32, i32, i32)> = objs
+        .iter()
+        .filter(|o| o.bhv_name() == "bhvRedCoin")
+        .map(|o| (o.home[0].round() as i32, o.home[2].round() as i32, o.home[1].round() as i32))
+        .collect();
+    if rem.is_empty() || rem.len() >= 8 {
+        return None;
+    }
+    rem.sort_unstable();
+    let mut h: u32 = 2166136261;
+    for (x, z, y) in rem {
+        for v in [x, z, y] {
+            for b in v.to_le_bytes() {
+                h ^= b as u32;
+                h = h.wrapping_mul(16777619);
+            }
+        }
+    }
+    let pos = (h & 0x7FFF_FFFF) as i32;
+    Some(if pos == 0 { 1 } else { pos })
+}
+
 impl Stage {
     fn inside(&self, st: &St) -> bool {
         st.level == self.level
@@ -307,7 +341,7 @@ impl Objective for Stage {
     }
 
     fn fields(&self) -> &[&'static str] {
-        &["pos", "vy_dir", "yaw_q", "health", "red_coins", "coins"]
+        &["pos", "vy_dir", "yaw_q", "health", "red_coins", "coins", "red_coin_mask"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -315,9 +349,11 @@ impl Objective for Stage {
     }
 
     fn needs_objects(&self) -> bool {
-        self.attached_tricks
-            .iter()
-            .any(|t| !t.requires.require_objects.is_empty())
+        (self.key_red_coins && self.key_red_coin_mask)
+            || self
+                .attached_tricks
+                .iter()
+                .any(|t| !t.requires.require_objects.is_empty())
     }
 
     fn tracks_red_coins(&self, st: &St) -> bool {
@@ -400,6 +436,12 @@ impl Objective for Stage {
         }
         if self.wants_red_coins(st) && st.red_coins > 0 {
             cx.put(4, st.red_coins as i32);
+            if self.key_red_coin_mask
+                && st.red_coins < 8
+                && let Some(mask) = hash_red_coin_subset(st)
+            {
+                cx.put(6, mask);
+            }
         }
         if self.wants_coins(st) && st.coins > 0 {
             let step = self.coin_step.unwrap_or(1).max(1) as i32;
@@ -578,5 +620,89 @@ mod tests {
         assert_eq!(tree.group_max_zone_frames(0), None);
         assert_eq!(tree.group_max_frames(999), None);
         assert_eq!(tree.group_max_zone_frames(999), None);
+    }
+
+    #[test]
+    fn stage_red_coin_mask_separates_subsets() {
+        use crate::testutil::{obj, with_objects};
+
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "Stage", "name": "LLL", "params": { "level": 22, "grid_log2": 8, "key_red_coins": true, "red_coin_star": 2 } },
+                { "kind": "Stage", "name": "LLL_NoMask", "params": { "level": 23, "grid_log2": 8, "key_red_coins": true, "key_red_coin_mask": false } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "Stage with key_red_coins + key_red_coin_mask must request objects");
+
+        let mk_coin = |slot: u16, home: [f32; 3], pos: [f32; 3]| {
+            let mut o = obj("bhvRedCoin", slot, pos);
+            o.home = home;
+            o
+        };
+        let homes: [[f32; 3]; 8] = [
+            [-4000.0, 100.0, -500.0],
+            [-3600.0, 100.0, -500.0],
+            [-3200.0, 100.0, -500.0],
+            [-3200.0, 100.0, 0.0],
+            [-3200.0, 100.0, 500.0],
+            [-3600.0, 100.0, 500.0],
+            [-4000.0, 100.0, 500.0],
+            [-4000.0, 100.0, 0.0],
+        ];
+        let mut base = st([-3600.0, 100.0, 0.0], 0.0, 22, 1, 1);
+        base.course = 7;
+        base.red_coins = 3;
+
+        // Subset A: coins 0,1,2 collected -> remaining {3,4,5,6,7}
+        let rem_a: Vec<_> = (3..8).map(|i| mk_coin(i as u16, homes[i], homes[i])).collect();
+        let sa = with_objects(base.clone(), rem_a);
+        // Same subset A in reversed pool order and with minor pos wobble (same home).
+        let rem_a_reordered: Vec<_> = (3..8)
+            .rev()
+            .map(|i| {
+                let mut p = homes[i];
+                p[1] += 15.0;
+                mk_coin(20 + i as u16, homes[i], p)
+            })
+            .collect();
+        let sa_reordered = with_objects(base.clone(), rem_a_reordered);
+
+        // Subset B: coins 5,6,7 collected -> remaining {0,1,2,3,4} (same pos, same red_coins=3!)
+        let rem_b: Vec<_> = (0..5).map(|i| mk_coin(i as u16, homes[i], homes[i])).collect();
+        let sb = with_objects(base.clone(), rem_b);
+
+        let ka = tree.key(&sa);
+        let ka_re = tree.key(&sa_reordered);
+        let kb = tree.key(&sb);
+
+        assert_eq!(ka, ka_re, "same remaining subset with different order/pos wobble must share key");
+        assert_ne!(ka, kb, "different 3-coin subsets at same pos and red_coins=3 must separate");
+        let mask_a = ka.iter().find(|e| e.0 == 1 && e.1 == 6).map(|e| e.2);
+        let mask_b = kb.iter().find(|e| e.0 == 1 && e.1 == 6).map(|e| e.2);
+        assert!(mask_a.is_some_and(|m| m > 0));
+        assert!(mask_b.is_some_and(|m| m > 0));
+        assert_ne!(mask_a, mask_b);
+
+        // At 0 red coins (8 remaining) or 8 red coins (0 remaining), field 6 is omitted.
+        let mut s0 = base.clone();
+        s0.red_coins = 0;
+        let all8: Vec<_> = (0..8).map(|i| mk_coin(i as u16, homes[i], homes[i])).collect();
+        let k0 = tree.key(&with_objects(s0, all8));
+        assert!(!k0.iter().any(|e| e.0 == 1 && e.1 == 6));
+
+        let mut s8 = base.clone();
+        s8.red_coins = 8;
+        let k8 = tree.key(&with_objects(s8, vec![]));
+        assert!(!k8.iter().any(|e| e.0 == 1 && e.1 == 6));
+
+        // Explicit key_red_coin_mask: false omits field 6.
+        let mut nm = st([-3600.0, 100.0, 0.0], 0.0, 23, 1, 1);
+        nm.red_coins = 3;
+        let rem_nm: Vec<_> = (3..8).map(|i| mk_coin(i as u16, homes[i], homes[i])).collect();
+        let knm = tree.key(&with_objects(nm, rem_nm));
+        assert!(!knm.iter().any(|e| e.0 == 2 && e.1 == 6));
     }
 }

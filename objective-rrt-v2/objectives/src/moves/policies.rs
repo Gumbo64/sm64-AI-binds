@@ -92,6 +92,7 @@ pub enum Policy {
     SafeLand,
     AirKick,
     ForwardSideFlip,
+    HyperFly,
 }
 
 /// The policies before extra.rs: all the mover offers without
@@ -103,7 +104,7 @@ pub fn offered() -> usize {
     if super::extra::extra_on() { POLICIES.len() } else { BASE_POLICIES }
 }
 
-pub const POLICIES: [Policy; 56] = [
+pub const POLICIES: [Policy; 57] = [
     Policy::Classify,
     Policy::Run,
     Policy::UphillKick,
@@ -160,6 +161,7 @@ pub const POLICIES: [Policy; 56] = [
     Policy::SafeLand,
     Policy::AirKick,
     Policy::ForwardSideFlip,
+    Policy::HyperFly,
 ];
 
 impl Policy {
@@ -221,6 +223,7 @@ impl Policy {
             Policy::SafeLand => "safe-land",
             Policy::AirKick => "air-kick",
             Policy::ForwardSideFlip => "fwd-sideflip",
+            Policy::HyperFly => "hyper-fly",
         }
     }
 }
@@ -529,6 +532,7 @@ impl Policy {
             Policy::SafeLand => E::SafeLand,
             Policy::AirKick => E::AirKick,
             Policy::ForwardSideFlip => E::ForwardSideFlip,
+            Policy::HyperFly => E::HyperFly,
             _ => return None,
         })
     }
@@ -613,6 +617,15 @@ pub fn mode_policy_pad(p: usize, st: &St, target: [f32; 3], arrival: Arrival, bu
     // mode-specific handler intercepts them.
     if pol == Policy::ForwardSideFlip {
         return if matches!(st.action, ACT_AIR_HIT_WALL | ACT_TURNING_AROUND | ACT_FINISH_TURNING_AROUND) {
+            policy_pad(p, st, target, arrival, button, frame)
+        } else {
+            None
+        };
+    }
+    // HyperFly handles ACT_FLYING and ACT_FLYING_TRIPLE_JUMP directly before
+    // modes.rs's default fly/FTJ handlers intercept them.
+    if pol == Policy::HyperFly {
+        return if matches!(st.action, obrrt_core::layout::ACT_FLYING | 0x0300_0894) {
             policy_pad(p, st, target, arrival, button, frame)
         } else {
             None
