@@ -90,7 +90,7 @@ fn case(games: &SM64GameGenerator, name: &str, first: &[GamePad], second: &[Game
 #[test]
 #[ignore = "needs the ROM"]
 fn prefix_ingest_matches_a_full_seed() {
-    let games = SM64GameGenerator::new(oss2::run::rom().unwrap()).unwrap();
+    let games = obrrt_core::version::generator_from_bytes(oss2::run::rom().unwrap()).unwrap();
     let menu = skip_menu_pads();
     let a: Vec<GamePad> = menu.iter().copied().chain(wander(1, 3000)).collect();
     let b: Vec<GamePad> = menu.iter().copied().chain(wander(2, 3000)).collect();

@@ -27,4 +27,5 @@ data-encoding = "2"
 iroh-blobs = { version = "0.105", default-features = false }
 
 [dev-dependencies]
+obrrt-core.workspace = true
 sm64_ai = { path = "../../rust" }

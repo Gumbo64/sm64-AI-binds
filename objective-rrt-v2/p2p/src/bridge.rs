@@ -169,6 +169,8 @@ pub struct Bridge {
     pub rx: mpsc::Receiver<Inbound>,
     pub fb: mpsc::UnboundedSender<Feedback>,
     pub out: mpsc::UnboundedSender<Round>,
+    /// Whether the first step has snapshotted the pre-loaded archive baseline.
+    initialized: bool,
     /// The archive at the last round.
     last: Snap,
     /// Nodes that peers' replays put in cells since the last round, and the
@@ -270,21 +272,51 @@ pub fn ingest_zoned(s: &mut Search, pads: Vec<GamePad>, zone: u32, entry_at: u32
 
 impl Bridge {
     pub fn new(o: Opts, rx: mpsc::Receiver<Inbound>, fb: mpsc::UnboundedSender<Feedback>, out: mpsc::UnboundedSender<Round>) -> Bridge {
-        Bridge { o, rx, fb, out, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0, kids: false, seen: (0, 0), route_best: HashMap::new() }
+        Bridge { o, rx, fb, out, initialized: false, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0, kids: false, seen: (0, 0), route_best: HashMap::new() }
     }
 
-    pub fn step(&mut self, s: &mut Search) -> Result<()> {
-        // A fresh archive: what we knew of the old one (cell indices, nodes,
-        // the input tree) no longer applies, and its seed route isn't news.
-        let now = (s.archive.nodes.len(), s.archive.replaced);
-        if now.0 < self.seen.0 || now.1 < self.seen.1 {
-            self.last = Snap::of(&s.archive);
+    fn sync_baseline(&mut self, a: &Archive, frames: u64, speed: Option<&oss2::speed::Speed>) {
+        let now = (a.nodes.len(), a.replaced);
+        if !self.initialized {
+            // Snapshot any pre-loaded seeds / route.m64 so round 1 doesn't
+            // inflate own_rate() or spam pre-loaded milestones as new.
+            self.initialized = true;
+            self.last = Snap::of(a);
+            self.round_frames = frames;
+            self.last_pub = Instant::now();
+            if let Some(sp) = speed {
+                for m in &sp.route.milestones {
+                    if let Some((f, _)) = sp.best(a, m) {
+                        self.route_best.insert(m.name.clone(), f);
+                    }
+                }
+            }
+        } else if now.0 < self.seen.0 || now.1 < self.seen.1 {
+            // A fresh archive: what we knew of the old one (cell indices, nodes,
+            // the input tree) no longer applies, and its seed route isn't news.
+            self.last = Snap::of(a);
             self.foreign.clear();
             self.foreign_groups.clear();
             self.foreign_gain = 0.0;
             self.kids = false;
         }
         self.seen = now;
+    }
+
+    fn maybe_publish(&mut self, a: &Archive, frames: u64, speed: Option<&oss2::speed::Speed>) {
+        if self.last_pub.elapsed() >= self.o.period {
+            self.last_pub = Instant::now();
+            let total = self.o.weights.gain(&measure(&self.last, a, &self.o.weights));
+            let own_gain = (total - std::mem::take(&mut self.foreign_gain)).max(0.0);
+            let own_frames = frames.saturating_sub(std::mem::replace(&mut self.round_frames, frames));
+            let mut batch = self.route_leads_of(a, speed);
+            batch.extend(self.pick(a));
+            let _ = self.out.send(Round { batch, own_gain, own_frames });
+        }
+    }
+
+    pub fn step(&mut self, s: &mut Search) -> Result<()> {
+        self.sync_baseline(&s.archive, s.frames, s.speed.as_ref());
         // Steps come as often as the search's rollouts finish (with one worker
         // and long GA jobs, about once a second), so play what's waiting for
         // up to `ingest_ms` each step, not one replay.
@@ -295,15 +327,7 @@ impl Bridge {
         {
             self.ingest(s, r);
         }
-        if self.last_pub.elapsed() >= self.o.period {
-            self.last_pub = Instant::now();
-            let total = self.o.weights.gain(&measure(&self.last, &s.archive, &self.o.weights));
-            let own_gain = (total - std::mem::take(&mut self.foreign_gain)).max(0.0);
-            let own_frames = s.frames - std::mem::replace(&mut self.round_frames, s.frames);
-            let mut batch = self.route_leads(s);
-            batch.extend(self.pick(&s.archive));
-            let _ = self.out.send(Round { batch, own_gain, own_frames });
-        }
+        self.maybe_publish(&s.archive, s.frames, s.speed.as_ref());
         Ok(())
     }
 
@@ -343,9 +367,8 @@ impl Bridge {
     /// Speed mode: the replays to the route milestones our own search now
     /// reaches sooner (a new record above all). They go first, whatever
     /// [`Bridge::pick`] makes of them: a record is the point of speed mode.
-    fn route_leads(&mut self, s: &Search) -> Vec<Publish> {
-        let Some(sp) = &s.speed else { return Vec::new() };
-        let a = &s.archive;
+    fn route_leads_of(&mut self, a: &Archive, speed: Option<&oss2::speed::Speed>) -> Vec<Publish> {
+        let Some(sp) = speed else { return Vec::new() };
         let mut out = Vec::new();
         for m in &sp.route.milestones {
             let Some((f, cell)) = sp.best(a, m) else { continue };
@@ -460,5 +483,66 @@ impl Bridge {
                 Publish { pads, novelty: v as f32, zone: a.nodes[n as usize].zone, entry_at }
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use oss2::archive::Found;
+    use sm64_binds::SaveState;
+
+    fn dummy_save() -> SaveState {
+        let mut bytes = vec![0u8; 44];
+        bytes[..8].copy_from_slice(b"SM64SAVE");
+        bytes[8..12].copy_from_slice(&1u32.to_le_bytes());
+        SaveState::from_bytes(bytes).unwrap()
+    }
+
+    fn add_cell(a: &mut Archive, key_val: i32, frames: u32, group: u16) {
+        let pads = vec![GamePad::default(); frames as usize];
+        let found = Found {
+            key: vec![(group, 0, key_val)],
+            t: frames as usize - 1,
+            save: None,
+            group,
+            busy: false,
+            zone: 0,
+            entered: false,
+            pos: [0; 3],
+        };
+        assert!(a.insert(found, frames, 0, &pads, 0, false).is_some());
+    }
+
+    #[test]
+    fn seeded_round_one_baseline_does_not_inflate_own_rate() {
+        let save = dummy_save();
+        let mut a = Archive::new(&save, &save, vec![(0, 0, 0)], 0).with_groups(vec![0, 1], true);
+        // Simulate pre-loaded --seed / route.m64 cells before the first Bridge::step.
+        for i in 1..=10 {
+            add_cell(&mut a, i, (i * 30) as u32, 1);
+        }
+
+        let (_in_tx, rx) = mpsc::channel(4);
+        let (fb, _fb_rx) = mpsc::unbounded_channel();
+        let (out, mut out_rx) = mpsc::unbounded_channel();
+        let mut bridge = Bridge::new(Opts { period: Duration::ZERO, ..Default::default() }, rx, fb, out);
+
+        // Round 1: pre-loaded cells and initial frames are snapshotted as baseline.
+        bridge.sync_baseline(&a, 50_000, None);
+        bridge.maybe_publish(&a, 50_000, None);
+        let r1 = out_rx.try_recv().expect("round 1 published");
+        assert_eq!(r1.own_gain, 0.0, "seeded archive must not inflate round-1 own_gain");
+        assert_eq!(r1.own_frames, 0, "pre-loaded frames must not count in round-1 own_frames");
+        assert!(r1.batch.is_empty(), "pre-loaded cells must not be published on round 1");
+
+        // Round 2: genuinely new search progress after baseline IS counted and published.
+        add_cell(&mut a, 99, 600, 1);
+        bridge.sync_baseline(&a, 60_000, None);
+        bridge.maybe_publish(&a, 60_000, None);
+        let r2 = out_rx.try_recv().expect("round 2 published");
+        assert!(r2.own_gain > 0.0, "new cell after baseline must produce positive own_gain");
+        assert_eq!(r2.own_frames, 10_000);
+        assert_eq!(r2.batch.len(), 1);
     }
 }

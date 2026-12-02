@@ -3,7 +3,7 @@
 //!
 //! p2p options:
 //! - `--join <ticket>` (repeatable): a peer to start from (each node prints its ticket).
-//! - `--topic <name>` (default `sm64-us`).
+//! - `--topic <name>` (default `sm64-us` or `sm64-jp` from the ROM).
 //! - `--local`: no relays or DNS lookup (same machine / LAN).
 //! - `--port <n>`: UDP port (default any).
 //! - `--key <file>`: keep the node's identity in this file (made if missing).
@@ -34,6 +34,7 @@ use oss2_p2p::node::{self, Config, Node};
 fn main() -> Result<()> {
     let mut cfg = Config::default();
     let mut o = Opts::default();
+    let mut explicit_topic = false;
     let mut ticket_file = None;
     let mut rest = Vec::new();
     let mut it = std::env::args();
@@ -42,7 +43,10 @@ fn main() -> Result<()> {
         let mut val = || it.next().with_context(|| format!("{a} needs a value"));
         match a.as_str() {
             "--join" => cfg.join.push(node::parse_ticket(&val()?)?),
-            "--topic" => cfg.topic = val()?,
+            "--topic" => {
+                cfg.topic = val()?;
+                explicit_topic = true;
+            }
             "--local" => cfg.local = true,
             "--port" => cfg.port = val()?.parse()?,
             "--key" => {
@@ -82,6 +86,12 @@ fn main() -> Result<()> {
     (cfg.budget, cfg.warmup) = (o.budget, o.warmup);
     // As `atlas_search` takes them (its mode defaults, `--directives`).
     let args = oss2::run::Args::parse(oss2::run::atlas_args(rest).into_iter())?;
+    if !explicit_topic {
+        let rom = oss2::run::rom_at(args.rom.as_deref())?;
+        if let Some(v) = sm64_binds::RomVersion::detect(&rom) {
+            cfg.topic = format!("sm64-{}", v.as_str());
+        }
+    }
 
     // The network needs little: one worker thread.
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build()?;

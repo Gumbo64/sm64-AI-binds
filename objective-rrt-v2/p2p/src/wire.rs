@@ -19,6 +19,10 @@ use sm64_binds::GamePad;
 
 pub const ALPN: &[u8] = b"oss2-p2p/2";
 pub type Hash = [u8; 32];
+/// Hard cap on a serialized signed [`Announce`] (gossip or feed item).
+pub const MAX_ANNOUNCE_BYTES: usize = 4096;
+/// Hard cap on the number of transport addresses in an announced [`EndpointAddr`].
+pub const MAX_ENDPOINT_ADDRS: usize = 16;
 
 /// One published replay.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
@@ -77,11 +81,15 @@ pub fn sign(key: &SecretKey, a: &Announce) -> Result<Vec<u8>> {
 /// The announce and its author, if the signature holds and the author is the
 /// announced address.
 pub fn verify(bytes: &[u8]) -> Result<(PublicKey, Announce)> {
-    let s: Signed = postcard::from_bytes(bytes)?;
+    ensure!(bytes.len() <= MAX_ANNOUNCE_BYTES, "announce too large: {} bytes", bytes.len());
+    let (s, rest): (Signed, _) = postcard::take_from_bytes(bytes)?;
+    ensure!(rest.is_empty(), "trailing bytes in signed announce");
     let sig: [u8; Signature::LENGTH] = s.sig.as_slice().try_into().context("signature length")?;
     s.from.verify(&s.data, &Signature::from_bytes(&sig))?;
-    let a: Announce = postcard::from_bytes(&s.data)?;
+    let (a, rest): (Announce, _) = postcard::take_from_bytes(&s.data)?;
+    ensure!(rest.is_empty(), "trailing bytes in announce");
     ensure!(a.addr.id == s.from, "announce for another endpoint");
+    ensure!(a.addr.addrs.len() <= MAX_ENDPOINT_ADDRS, "too many endpoint addresses: {}", a.addr.addrs.len());
     Ok((s.from, a))
 }
 
@@ -114,12 +122,15 @@ pub fn unpack(hash: &Hash, z: &[u8], max_frames: u32) -> Result<Vec<GamePad>> {
         bail!("replay of {} bytes (limit {max_frames} frames)", n);
     }
     let raw = lz4_flex::decompress_size_prepended(z)?;
+    ensure!(raw.len() == n as usize && raw.len() % 4 == 0, "replay decompressed to {} bytes (header {n})", raw.len());
     Ok(raw.chunks_exact(4).map(|c| GamePad::new(u16::from_be_bytes([c[0], c[1]]), c[2] as i8, c[3] as i8)).collect())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use iroh::TransportAddr;
+    use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
     #[test]
     fn replay_round_trip_and_tamper() {
@@ -136,6 +147,7 @@ mod tests {
         let k = SecretKey::generate();
         let a = Announce { addr: EndpointAddr::new(k.public()), entry: Entry { seq: 3, hash: [1; 32], frames: 9, novelty: 1.0, zone: 0, entry_at: 0 }, nonce: 5 };
         let b = sign(&k, &a).unwrap();
+        assert!(b.len() < 256, "typical signed announce was {} bytes", b.len());
         let (from, got) = verify(&b).unwrap();
         assert_eq!((from, got.entry), (k.public(), a.entry.clone()));
         // Someone else's key, announcing k's address: rejected.
@@ -145,5 +157,43 @@ mod tests {
         let n = bad.len();
         bad[n - 70] ^= 1;
         assert!(verify(&bad).is_err());
+    }
+
+    #[test]
+    fn announce_rejects_oversized_trailing_and_many_addrs() {
+        let k = SecretKey::generate();
+        let entry = Entry { seq: 1, hash: [2; 32], frames: 100, novelty: 1.0, zone: 0, entry_at: 0 };
+
+        // 16 addresses fits comfortably inside MAX_ANNOUNCE_BYTES and verifies cleanly.
+        let mut addr16 = EndpointAddr::new(k.public());
+        for i in 0..MAX_ENDPOINT_ADDRS as u16 {
+            addr16.addrs.insert(TransportAddr::Ip(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 10_000 + i)));
+        }
+        let ok16 = sign(&k, &Announce { addr: addr16.clone(), entry: entry.clone(), nonce: 1 }).unwrap();
+        assert!(ok16.len() <= MAX_ANNOUNCE_BYTES);
+        assert!(verify(&ok16).is_ok());
+
+        // 17 addresses is rejected.
+        let mut addr17 = addr16;
+        addr17.addrs.insert(TransportAddr::Ip(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 20_000)));
+        let bad17 = sign(&k, &Announce { addr: addr17, entry: entry.clone(), nonce: 2 }).unwrap();
+        assert!(verify(&bad17).is_err(), "more than MAX_ENDPOINT_ADDRS must be rejected");
+
+        // Outer trailing bytes are rejected.
+        let mut outer_trailing = ok16.clone();
+        outer_trailing.push(0);
+        assert!(verify(&outer_trailing).is_err(), "outer trailing bytes must be rejected");
+
+        // Inner trailing bytes (even validly signed) are rejected.
+        let a = Announce { addr: EndpointAddr::new(k.public()), entry, nonce: 3 };
+        let mut data = postcard::to_stdvec(&a).unwrap();
+        data.push(0xAA);
+        let sig = k.sign(&data).to_bytes().to_vec();
+        let inner_trailing = postcard::to_stdvec(&Signed { from: k.public(), data, sig }).unwrap();
+        assert!(verify(&inner_trailing).is_err(), "inner trailing bytes must be rejected");
+
+        // Oversized payload is rejected before decoding.
+        let oversized = vec![0u8; MAX_ANNOUNCE_BYTES + 1];
+        assert!(verify(&oversized).is_err(), "oversized announce must be rejected");
     }
 }

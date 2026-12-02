@@ -3051,6 +3051,7 @@ dependencies = [
  "iroh-blobs",
  "iroh-gossip",
  "lz4_flex",
+ "obrrt-core",
  "oss2",
  "postcard",
  "rand 0.9.5",

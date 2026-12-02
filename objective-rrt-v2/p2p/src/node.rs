@@ -77,7 +77,6 @@ struct Offer {
     holders: Vec<EndpointId>,
 }
 
-#[derive(Default)]
 struct Peer {
     addr: Option<EndpointAddr>,
     /// Our position in its feed.
@@ -88,6 +87,64 @@ struct Peer {
     polling: bool,
     /// Feed polls failed in a row (dropped after `MAX_POLL_FAILS`).
     poll_fails: u32,
+    /// Most recent time we learned, heard from, or polled this peer.
+    last_seen: Instant,
+}
+
+impl Peer {
+    fn new(now: Instant) -> Self {
+        Self {
+            addr: None,
+            last_seq: 0,
+            pending: VecDeque::new(),
+            next_poll: None,
+            polling: false,
+            poll_fails: 0,
+            last_seen: now,
+        }
+    }
+}
+
+/// Bounded FIFO hash set so `State::seen` cannot grow without bound.
+struct SeenSet {
+    map: HashMap<Hash, u64>,
+    order: VecDeque<(Hash, u64)>,
+    next_id: u64,
+    cap: usize,
+}
+
+impl SeenSet {
+    fn new(cap: usize) -> Self {
+        Self { map: HashMap::new(), order: VecDeque::new(), next_id: 0, cap }
+    }
+
+    fn contains(&self, h: &Hash) -> bool {
+        self.map.contains_key(h)
+    }
+
+    fn insert(&mut self, h: Hash) -> bool {
+        if self.map.contains_key(&h) {
+            return false;
+        }
+        self.next_id = self.next_id.wrapping_add(1);
+        let g = self.next_id;
+        self.map.insert(h, g);
+        self.order.push_back((h, g));
+        while self.map.len() > self.cap {
+            let Some((old, old_g)) = self.order.pop_front() else { break };
+            if self.map.get(&old) == Some(&old_g) {
+                self.map.remove(&old);
+            }
+        }
+        if self.order.len() > self.cap.saturating_mul(2) {
+            self.order.retain(|(k, g)| self.map.get(k) == Some(g));
+        }
+        true
+    }
+
+    fn remove(&mut self, h: &Hash) -> bool {
+        self.map.remove(h).is_some()
+    }
 }
 
 #[derive(Default, Debug, Clone, Copy)]
@@ -126,7 +183,7 @@ struct State {
     peers: HashMap<EndpointId, Peer>,
     scorer: Scorer<EndpointId>,
     /// Hashes fetched, being fetched, or our own.
-    seen: HashSet<Hash>,
+    seen: SeenSet,
     last_decay: Instant,
     stats: Stats,
     /// Our own search's gain and kiloframes (decayed like the peers'), the
@@ -143,6 +200,8 @@ struct State {
 const OUTBOX: usize = 512;
 const PENDING: usize = 64;
 const MAX_PEERS: usize = 256;
+const MAX_SEEN: usize = 50_000;
+const MAX_FEED_ITEMS: usize = 32;
 const MAX_REFER: usize = 3;
 const FETCH_AHEAD: usize = 8;
 const MAX_POLL_FAILS: u32 = 5;
@@ -158,33 +217,78 @@ const RELAY_MIN_GAIN: f64 = 2.0;
 const MAX_PROVIDERS: usize = 3;
 
 impl State {
+    fn evict_peer(&mut self, id: &EndpointId) {
+        self.peers.remove(id);
+        self.scorer.remove(id);
+        self.touched.remove(id);
+    }
+
+    /// Picks a peer to evict when at `MAX_PEERS`: tuned-out peers first, then
+    /// peers with poll failures, then the lowest-scoring / oldest peer.
+    fn pick_evict_victim(&self) -> Option<EndpointId> {
+        let mut best: Option<(EndpointId, u8, std::cmp::Reverse<u32>, f64, Instant)> = None;
+        for (&k, p) in &self.peers {
+            let tier = if self.scorer.poll_interval(&k).is_none() {
+                0
+            } else if p.poll_fails > 0 {
+                1
+            } else {
+                2
+            };
+            let mean = self.scorer.mean(&k);
+            let cand = (tier, std::cmp::Reverse(p.poll_fails), mean, p.last_seen);
+            let replace = match &best {
+                None => true,
+                Some((_, bt, bf, bm, bl)) => {
+                    (cand.0, cand.1).cmp(&(*bt, *bf))
+                        .then_with(|| cand.2.total_cmp(bm))
+                        .then_with(|| cand.3.cmp(bl))
+                        .is_lt()
+                }
+            };
+            if replace {
+                best = Some((k, cand.0, cand.1, cand.2, cand.3));
+            }
+        }
+        best.map(|x| x.0)
+    }
+
     /// Adds or updates a peer; `signed` addresses (the peer's own announce, a
-    /// ticket) replace a known one, others only fill a gap. False if not new.
-    fn learn(&mut self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64, signed: bool) -> bool {
+    /// ticket) replace a known one, others only fill a gap. Returns
+    /// `(is_new, admitted, evicted)`.
+    fn learn(&mut self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64, signed: bool) -> (bool, bool, Option<EndpointId>) {
         if id == self.me {
-            return false;
+            return (false, false, None);
         }
+        let now = Instant::now();
         let new = !self.peers.contains_key(&id);
+        let mut evicted = None;
         if new && self.peers.len() >= MAX_PEERS {
-            return false;
+            let Some(victim) = self.pick_evict_victim() else {
+                return (false, false, None);
+            };
+            self.evict_peer(&victim);
+            evicted = Some(victim);
         }
-        let p = self.peers.entry(id).or_default();
+        let p = self.peers.entry(id).or_insert_with(|| Peer::new(now));
+        p.last_seen = now;
         if addr.is_some() && (signed || p.addr.is_none()) {
             p.addr = addr;
         }
         if new {
-            p.next_poll = Some(Instant::now());
+            p.next_poll = Some(now);
             self.scorer.add(id, boost);
         }
-        new
+        (new, true, evicted)
     }
 
     /// A replay authored by `id`, offered by `holder` if it was relayed.
-    fn offer(&mut self, id: EndpointId, e: Entry, signed: Arc<Vec<u8>>, holder: Option<EndpointId>) {
-        if self.seen.contains(&e.hash) || self.scorer.tuned_out(&id) {
+    fn offer(&mut self, id: EndpointId, e: Entry, signed: Arc<Vec<u8>>, holder: Option<EndpointId>, max_frames: u32) {
+        if e.frames == 0 || e.frames > max_frames || self.seen.contains(&e.hash) || self.scorer.tuned_out(&id) {
             return;
         }
         let Some(p) = self.peers.get_mut(&id) else { return };
+        p.last_seen = Instant::now();
         let holders: Vec<EndpointId> = holder.into_iter().filter(|h| *h != id && *h != self.me).collect();
         if let Some(o) = p.pending.iter_mut().find(|x| x.entry.hash == e.hash) {
             for h in holders {
@@ -257,8 +361,12 @@ impl Shared {
     }
 
     fn learn(&self, id: EndpointId, addr: Option<EndpointAddr>, boost: f64, signed: bool) -> bool {
-        let new = self.lock().learn(id, addr.clone(), boost, signed);
-        if let Some(a) = addr
+        let (new, admitted, evicted) = self.lock().learn(id, addr.clone(), boost, signed);
+        if let Some(old) = evicted {
+            self.forget(&old);
+        }
+        if admitted
+            && let Some(a) = addr
             && a.id != self.ep.id()
             && (signed || new)
         {
@@ -300,7 +408,13 @@ impl Shared {
                 Err(_) => once().await,
             }
         };
-        tokio::time::timeout(Duration::from_secs(10), fut).await.map_err(|_| anyhow!("timed out"))?
+        match tokio::time::timeout(Duration::from_secs(10), fut).await {
+            Ok(r) => r,
+            Err(_) => {
+                self.conns.lock().unwrap().remove(&(id, alpn));
+                Err(anyhow!("timed out"))
+            }
+        }
     }
 
     /// One request on its own stream of the peer's connection.
@@ -354,6 +468,7 @@ impl Shared {
                 c.close(0u32.into(), b"bye");
             }
         }
+        self.lookup.remove_endpoint_info(*id);
     }
 
     fn answer(&self, req: Req) -> Resp {
@@ -382,7 +497,10 @@ impl ProtocolHandler for Shared {
                 .map_err(AcceptError::from_err)?;
             let req: Req = postcard::from_bytes(&bytes).map_err(AcceptError::from_err)?;
             let resp = postcard::to_stdvec(&self.answer(req)).map_err(AcceptError::from_err)?;
-            send.write_all(&resp).await.map_err(AcceptError::from_err)?;
+            tokio::time::timeout(Duration::from_secs(10), send.write_all(&resp))
+                .await
+                .map_err(AcceptError::from_err)?
+                .map_err(AcceptError::from_err)?;
             send.finish()?;
         }
         Ok(())
@@ -393,6 +511,7 @@ pub struct Node {
     pub router: Router,
     pub addr: EndpointAddr,
     sh: Shared,
+    tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 /// The ends the search thread holds.
@@ -445,7 +564,7 @@ impl Node {
             inflight: HashMap::new(),
             peers: HashMap::new(),
             scorer: Scorer::new(cfg.score),
-            seen: HashSet::new(),
+            seen: SeenSet::new(MAX_SEEN),
             last_decay: Instant::now(),
             stats: Stats::default(),
             own_gain: 0.0,
@@ -480,9 +599,11 @@ impl Node {
         let (fb, mut fb_rx) = mpsc::unbounded_channel::<Feedback>();
         let (out, mut out_rx) = mpsc::unbounded_channel::<Round>();
 
+        let mut tasks = Vec::new();
+
         // Gossip: learn peers and their announced replays.
         let s = sh.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             while let Some(ev) = grx.next().await {
                 match ev {
                     Ok(Event::Received(m)) => {
@@ -490,7 +611,7 @@ impl Node {
                         s.learn(from, Some(a.addr), 0.0, true);
                         let mut st = s.lock();
                         st.stats.announces += 1;
-                        st.offer(from, a.entry, Arc::new(m.content.to_vec()), None);
+                        st.offer(from, a.entry, Arc::new(m.content.to_vec()), None, s.cfg.max_frames);
                     }
                     Ok(Event::NeighborUp(id)) => {
                         s.learn(id, None, 0.0, false);
@@ -502,12 +623,12 @@ impl Node {
                     }
                 }
             }
-        });
+        }));
 
         // Publish what the search hands us: all into the feed, the best one gossiped.
         let s = sh.clone();
         let g = gtx.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             while let Some(round) = out_rx.recv().await {
                 {
                     let mut st = s.lock();
@@ -518,6 +639,9 @@ impl Node {
                 }
                 let mut best = None;
                 for p in round.batch {
+                    if p.pads.is_empty() {
+                        continue;
+                    }
                     let (hash, z) = wire::pack(&p.pads);
                     let entry = {
                         let mut st = s.lock();
@@ -539,11 +663,11 @@ impl Node {
                     let _ = g.broadcast(signed.to_vec().into()).await;
                 }
             }
-        });
+        }));
 
         // Fetch: whenever the search can take a replay, choose whose.
         let s = sh.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             let mut rng = SmallRng::from_os_rng();
             loop {
                 let Ok(permit) = in_tx.clone().reserve_owned().await else { return };
@@ -559,7 +683,7 @@ impl Node {
                         // Newest first: the freshest of a peer's finds is the
                         // least likely to be something we already reached.
                         while let Some(o) = st.peers.get_mut(&id).unwrap().pending.pop_back() {
-                            if o.entry.frames <= limit && st.seen.insert(o.entry.hash) {
+                            if o.entry.frames > 0 && o.entry.frames <= limit && st.seen.insert(o.entry.hash) {
                                 got = Some((id, o, limit));
                                 break;
                             }
@@ -578,49 +702,60 @@ impl Node {
                 providers.truncate(MAX_PROVIDERS - 1);
                 providers.push(id);
                 tokio::spawn(async move {
-                let e = o.entry;
-                // Relayers first: that spreads the load off popular authors,
-                // and works when the author has gone.
-                let mut r = Err(anyhow!("no providers"));
-                for p in providers {
-                    r = s.get_blob(p, e.hash, wire::max_packed(limit)).await.and_then(|z| Ok((p, wire::unpack(&e.hash, &z, limit)?, z)));
-                    if r.is_ok() {
-                        break;
-                    }
-                }
-                match r {
-                    Ok((p, pads, z)) => {
-                        {
-                            let mut st = s.lock();
-                            st.stats.fetched += 1;
-                            st.stats.via_relay += (p != id) as u64;
-                            st.inflight.insert(e.hash, (o.signed, z));
-                        }
-                        permit.send(Inbound { from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at });
-                    }
-                    Err(err) => {
-                        {
-                            // Charge the peer what the replay would have cost
-                            // (so failing peers get measured and tuned out),
-                            // and let another peer's copy through later.
-                            let mut st = s.lock();
-                            st.stats.fetch_failed += 1;
-                            st.seen.remove(&e.hash);
-                            st.scorer.fail(id, (e.frames as u64).max(MIN_CHARGE));
-                        }
-                        if s.cfg.verbose {
-                            eprintln!("p2p: fetch from {}: {err}", id.fmt_short());
+                    let e = o.entry;
+                    let cap = e.frames.min(limit);
+                    // Relayers first: that spreads the load off popular authors,
+                    // and works when the author has gone.
+                    let mut r = Err(anyhow!("no providers"));
+                    for p in providers {
+                        r = s.get_blob(p, e.hash, wire::max_packed(cap)).await.and_then(|z| {
+                            let pads = wire::unpack(&e.hash, &z, cap)?;
+                            ensure!(pads.len() == e.frames as usize, "replay has {} frames (announced {})", pads.len(), e.frames);
+                            Ok((p, pads, z))
+                        });
+                        if r.is_ok() {
+                            break;
                         }
                     }
-                }
+                    match r {
+                        Ok((p, pads, z)) => {
+                            {
+                                let mut st = s.lock();
+                                st.stats.fetched += 1;
+                                st.stats.via_relay += (p != id) as u64;
+                                st.inflight.insert(e.hash, (o.signed, z));
+                            }
+                            permit.send(Inbound { from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at });
+                        }
+                        Err(err) => {
+                            {
+                                // Charge the peer what the replay would have cost
+                                // (so failing peers get measured and tuned out),
+                                // and let another peer's copy through later.
+                                let mut st = s.lock();
+                                let charge = (e.frames as u64).max(MIN_CHARGE);
+                                st.stats.fetch_failed += 1;
+                                st.seen.remove(&e.hash);
+                                if !st.scorer.proven(&id) {
+                                    st.stats.explore_frames += charge;
+                                }
+                                if st.peers.contains_key(&id) {
+                                    st.scorer.fail(id, charge);
+                                }
+                            }
+                            if s.cfg.verbose {
+                                eprintln!("p2p: fetch from {}: {err}", id.fmt_short());
+                            }
+                        }
+                    }
                 });
             }
-        });
+        }));
 
         // Poll feeds: better peers more often; tuned-out peers not at all.
         let s = sh.clone();
         let g: GossipSender = gtx.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             loop {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let due: Vec<(EndpointId, u64)> = {
@@ -643,39 +778,51 @@ impl Node {
                     let s = s.clone();
                     let g = g.clone();
                     tokio::spawn(async move {
-                        let r = s.request(id, &Req::Feed { since, max: 32 }).await;
+                        let r = s.request(id, &Req::Feed { since, max: MAX_FEED_ITEMS as u32 }).await;
                         let mut new_peers = Vec::new();
                         let mut announces = Vec::new();
+                        // Verify signatures outside the State mutex, capping item count & size.
+                        let next_refer = match r {
+                            Ok(Resp::Feed { items, next, refer }) => {
+                                for b in items.into_iter().take(MAX_FEED_ITEMS) {
+                                    if b.len() <= wire::MAX_ANNOUNCE_BYTES
+                                        && let Ok((author, a)) = wire::verify(&b)
+                                    {
+                                        announces.push((author, a, Arc::new(b)));
+                                    }
+                                }
+                                Some((next, refer))
+                            }
+                            Err(_) => None,
+                        };
                         {
                             let mut st = s.lock();
                             // Referrals from a measured peer at least half as good
                             // as the best start with a better prior.
                             let good = st.scorer.proven(&id) && st.scorer.mean(&id) >= 0.5 * st.scorer.best_mean();
                             let iv = st.scorer.poll_interval(&id).unwrap_or(st.scorer.p.poll_max);
-                            let ok = matches!(r, Ok(Resp::Feed { .. }));
-                            let p = st.peers.get_mut(&id).unwrap();
+                            let ok = next_refer.is_some();
+                            let Some(p) = st.peers.get_mut(&id) else {
+                                return;
+                            };
                             p.poll_fails = if ok { 0 } else { p.poll_fails + 1 };
-                            if p.poll_fails >= MAX_POLL_FAILS && p.pending.is_empty() {
-                                // Gone (or never reachable): forget it.
-                                st.peers.remove(&id);
-                                st.scorer.remove(&id);
+                            if p.poll_fails >= MAX_POLL_FAILS {
+                                // Gone (or never reachable): forget it even if pending is non-empty.
+                                st.evict_peer(&id);
                                 drop(st);
                                 s.forget(&id);
                                 return;
                             }
-                            if let Ok(Resp::Feed { items, next, refer }) = r {
-                                st.peers.get_mut(&id).unwrap().last_seq = next;
-                                for b in items {
-                                    if let Ok((author, a)) = wire::verify(&b) {
-                                        announces.push((author, a, Arc::new(b)));
-                                    }
-                                }
+                            if let Some((next, refer)) = next_refer {
+                                p.last_seq = next;
+                                p.last_seen = Instant::now();
                                 let boost = if good { 1.0 } else { 0.0 };
                                 for a in refer.into_iter().take(MAX_REFER) {
-                                    new_peers.push((a, boost));
+                                    if a.addrs.len() <= wire::MAX_ENDPOINT_ADDRS {
+                                        new_peers.push((a, boost));
+                                    }
                                 }
                             }
-                            let p = st.peers.get_mut(&id).unwrap();
                             p.polling = false;
                             p.next_poll = Some(Instant::now() + iv);
                         }
@@ -686,7 +833,7 @@ impl Node {
                             if author != id && s.learn(author, Some(a.addr), 0.0, true) {
                                 join.push(author);
                             }
-                            s.lock().offer(author, a.entry, signed, Some(id));
+                            s.lock().offer(author, a.entry, signed, Some(id), s.cfg.max_frames);
                         }
                         for (a, boost) in new_peers {
                             let id = a.id;
@@ -700,11 +847,11 @@ impl Node {
                     });
                 }
             }
-        });
+        }));
 
         // Score what the search reports.
         let s = sh.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             while let Some(f) = fb_rx.recv().await {
                 let d = f.delta;
                 let gain = s.cfg.weights.gain(&d);
@@ -726,10 +873,12 @@ impl Node {
                 if !st.scorer.proven(&f.from) {
                     st.stats.explore_frames += charge;
                 }
-                st.scorer.observe(f.from, gain, charge);
+                if st.peers.contains_key(&f.from) {
+                    st.scorer.observe(f.from, gain, charge);
+                    st.touched.entry(f.from).or_default().extend(f.groups.iter().copied());
+                }
                 st.stats.played += 1;
                 st.stats.frames_in += charge;
-                st.touched.entry(f.from).or_default().extend(f.groups.iter().copied());
                 st.touched_all.extend(f.groups.iter().copied());
                 st.stats.gain += gain;
                 st.stats.reached += d.reached as u64;
@@ -757,19 +906,19 @@ impl Node {
                     );
                 }
             }
-        });
+        }));
 
         // Status.
         let s = sh.clone();
-        tokio::spawn(async move {
+        tasks.push(tokio::spawn(async move {
             loop {
                 tokio::time::sleep(s.cfg.status_every).await;
                 println!("{}", s.status());
             }
-        });
+        }));
 
         let addr = ep.addr();
-        Ok((Node { router, addr, sh }, Ends { rx, fb, out }))
+        Ok((Node { router, addr, sh, tasks }, Ends { rx, fb, out }))
     }
 
     pub fn status(&self) -> String {
@@ -781,6 +930,9 @@ impl Node {
     }
 
     pub async fn shutdown(self) -> Result<()> {
+        for t in self.tasks {
+            t.abort();
+        }
         self.router.shutdown().await.map_err(|e| anyhow!("{e}"))
     }
 }
@@ -834,5 +986,108 @@ impl Shared {
             t.slice_gain,
             list.join(" ")
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn make_state() -> State {
+        State {
+            me: SecretKey::generate().public(),
+            seq: 0,
+            outbox: VecDeque::new(),
+            inflight: HashMap::new(),
+            peers: HashMap::new(),
+            scorer: Scorer::new(Params::default()),
+            seen: SeenSet::new(MAX_SEEN),
+            last_decay: Instant::now(),
+            stats: Stats::default(),
+            own_gain: 0.0,
+            own_kf: 0.0,
+            own_frames: 0,
+            touched: HashMap::new(),
+            touched_all: HashSet::new(),
+        }
+    }
+
+    #[test]
+    fn peer_eviction_at_max_peers() {
+        let mut st = make_state();
+        let mut ids: Vec<EndpointId> = (0..MAX_PEERS).map(|_| SecretKey::generate().public()).collect();
+        for &id in &ids {
+            let (is_new, admitted, evicted) = st.learn(id, None, 0.0, false);
+            assert!(is_new && admitted && evicted.is_none());
+        }
+        assert_eq!(st.peers.len(), MAX_PEERS);
+
+        // Make ids[0] a strong proven peer and ids[1] a tuned-out peer with touched groups.
+        for _ in 0..20 {
+            st.scorer.observe(ids[0], 10.0, 3000);
+            st.scorer.observe(ids[1], 0.0, 3000);
+        }
+        st.touched.entry(ids[1]).or_default().insert(7);
+        assert!(st.scorer.poll_interval(&ids[1]).is_none());
+
+        // Learning a new peer evicts the tuned-out peer and cleans up scorer + touched.
+        let fresh1 = SecretKey::generate().public();
+        let (is_new, admitted, evicted) = st.learn(fresh1, None, 0.0, false);
+        assert!(is_new && admitted);
+        assert_eq!(evicted, Some(ids[1]));
+        assert_eq!(st.peers.len(), MAX_PEERS);
+        assert!(!st.peers.contains_key(&ids[1]));
+        assert!(!st.scorer.peers.contains_key(&ids[1]));
+        assert!(!st.touched.contains_key(&ids[1]));
+        assert!(st.peers.contains_key(&fresh1));
+
+        // With no tuned-out peers left, make ids[2] have poll_fails > 0: it is evicted next.
+        st.peers.get_mut(&ids[2]).unwrap().poll_fails = 2;
+        let fresh2 = SecretKey::generate().public();
+        let (is_new, admitted, evicted) = st.learn(fresh2, None, 0.0, false);
+        assert!(is_new && admitted);
+        assert_eq!(evicted, Some(ids[2]));
+        assert!(!st.peers.contains_key(&ids[2]));
+        assert!(st.peers.contains_key(&fresh2));
+
+        // With no tuned-out or failing peers, the lowest-scoring peer is evicted, never ids[0].
+        st.scorer.observe(ids[3], 0.5, 4000); // mean = 1.5 / 5.0 = 0.3 < prior 1.0
+        let fresh3 = SecretKey::generate().public();
+        let (is_new, admitted, evicted) = st.learn(fresh3, None, 0.0, false);
+        assert!(is_new && admitted);
+        assert_eq!(evicted, Some(ids[3]));
+        assert!(st.peers.contains_key(&ids[0]));
+        ids.clear();
+    }
+
+    #[test]
+    fn seen_set_is_bounded_and_handles_reinsert() {
+        let mut s = SeenSet::new(4);
+        let h = |i: u8| [i; 32];
+        for i in 0..4 {
+            assert!(s.insert(h(i)));
+        }
+        // Remove and re-insert h(0); its newer generation must not be evicted by its old queue slot.
+        assert!(s.remove(&h(0)));
+        assert!(s.insert(h(0)));
+        assert!(s.insert(h(4))); // evicts h(1), not h(0)
+        assert!(s.contains(&h(0)));
+        assert!(!s.contains(&h(1)));
+        assert!(s.contains(&h(4)));
+        assert_eq!(s.map.len(), 4);
+    }
+
+    #[test]
+    fn offer_rejects_zero_and_oversized_frames() {
+        let mut st = make_state();
+        let peer = SecretKey::generate().public();
+        st.learn(peer, None, 0.0, false);
+        let signed = Arc::new(Vec::new());
+        let mk = |hash: u8, frames: u32| Entry { seq: 1, hash: [hash; 32], frames, novelty: 1.0, zone: 0, entry_at: 0 };
+        st.offer(peer, mk(1, 0), signed.clone(), None, 1000);
+        st.offer(peer, mk(2, 1001), signed.clone(), None, 1000);
+        assert!(st.peers[&peer].pending.is_empty());
+        st.offer(peer, mk(3, 1000), signed, None, 1000);
+        assert_eq!(st.peers[&peer].pending.len(), 1);
     }
 }
