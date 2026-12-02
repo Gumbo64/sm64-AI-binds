@@ -210,6 +210,8 @@ pub struct St {
     /// The save file's flags word (`SaveFile.flags`): caps unlocked, keys,
     /// doors opened, and similar one-way unlocks.
     pub save_flags: u32,
+    /// Tick Tock Clock speed setting (`gTTCSpeedSetting`): 0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED.
+    pub ttc_speed: u8,
     pub objects: Option<Arc<Vec<Obj>>>,
 }
 

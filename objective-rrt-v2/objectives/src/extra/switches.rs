@@ -627,6 +627,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
+            ttc_speed: 0,
             objects: Some(Arc::new(vec![post])),
         }
     }

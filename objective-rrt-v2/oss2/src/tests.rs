@@ -16,7 +16,7 @@ fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, objects: None,
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, objects: None,
     }
 }
 
@@ -346,7 +346,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0 });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -971,4 +971,74 @@ fn updated_atlases_load_declarative_stage_progress() {
         assert!(with_prog.contains(&"BitS"), "{fname}: BitS missing declarative progress");
         assert!(with_prog.contains(&"Upstairs_Key2"), "{fname}: Upstairs_Key2 missing declarative progress");
     }
+}
+
+#[test]
+fn star120_jp_atlas_loads_and_covers_all_phases() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star120_jp.json");
+    let raw = std::fs::read_to_string(path).unwrap();
+    let t = Tree::load(&raw).unwrap();
+
+    assert_eq!(t.version.as_deref(), Some("jp"));
+    assert!(t.objects, "star120_jp.json must request objects for ClockHand/ObjectCount/red_coin_mask");
+    assert_eq!(t.insts[0].params["key_save_mask"].as_u64(), Some(520094478));
+    assert_eq!(t.insts[0].params["key_course_stars"].as_bool(), Some(true));
+    assert_eq!(t.insts[0].params["key_ddd_sub"].as_bool(), Some(true));
+
+    // Unique names across the entire tree.
+    let mut names = std::collections::HashSet::new();
+    for inst in &t.insts {
+        if let Some(n) = &inst.name {
+            assert!(names.insert(n.clone()), "duplicate facet name in star120_jp.json: {n}");
+        }
+    }
+
+    // Verify all 3 new 120-star facets + PhaseLens + Boss are present.
+    assert!(t.insts.iter().any(|i| i.kind == "ClockHand"));
+    assert!(t.insts.iter().any(|i| i.kind == "CapState"));
+    assert!(t.insts.iter().any(|i| i.kind == "ObjectCount"));
+    assert!(t.insts.iter().any(|i| i.kind == "PhaseLens"));
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "Boss").count(), 2);
+
+    // Every Stage must declare an explicit stage_bonus and match its own state.
+    let stages: Vec<_> = t.insts.iter().filter(|i| i.kind == "Stage").collect();
+    assert!(stages.len() >= 40, "expected >=40 Stages in star120_jp.json, got {}", stages.len());
+    for s in &stages {
+        let name = s.name.as_deref().unwrap_or("<unnamed>");
+        assert!(
+            t.group_stage_bonus(s.id).is_some(),
+            "Stage {name} must declare explicit stage_bonus so legacy 16-star rules never run"
+        );
+        let level = s.params["level"].as_u64().unwrap() as u16;
+        let area = s.params.get("area").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
+        let min_stars = s.params.get("min_stars").and_then(|v| v.as_i64()).unwrap_or(0) as i16;
+        let max_keys = s.params.get("max_keys").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
+        let min_keys = s.params.get("min_keys").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+        let mut state = st([0.0, 0.0, 0.0], 0.0, level, area, min_keys.min(max_keys));
+        state.stars = min_stars;
+        assert_eq!(
+            t.group(&state) as usize,
+            s.id,
+            "Stage {name} (L{level} A{area} {min_stars}*) did not match itself"
+        );
+        let _ = t.key(&state);
+    }
+
+    // Spot-check key 120-star Stage features: BitFS/BitS splines, WDW water_level, TTC speed, Ending 5000.
+    let find_stage = |n: &str| t.insts.iter().find(|i| i.name.as_deref() == Some(n)).expect(n).id;
+    assert!(t.stage_progress(find_stage("Course_BitFS")).is_some());
+    assert!(t.stage_progress(find_stage("Course_BitS")).is_some());
+    assert_eq!(t.group_stage_bonus(find_stage("Ending")), Some(5000));
+
+    let mut s_wdw = st([0.0, 0.0, 0.0], 0.0, 11, 1, 1);
+    s_wdw.stars = 98;
+    s_wdw.water_level = 1024;
+    let wdw_id = find_stage("Course_WDW") as u16;
+    assert_eq!(t.key(&s_wdw).iter().find(|e| e.0 == wdw_id && e.1 == 8).map(|e| e.2), Some(2));
+
+    let mut s_ttc = st([0.0, 0.0, 0.0], 0.0, 14, 1, 1);
+    s_ttc.stars = 112;
+    s_ttc.ttc_speed = 3;
+    let ttc_id = find_stage("Course_TTC") as u16;
+    assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 }

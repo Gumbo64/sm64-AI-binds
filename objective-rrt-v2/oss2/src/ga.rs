@@ -157,6 +157,12 @@ fn frontier_kind_mult(kind: &str) -> f64 {
                 | "Tech::Door50Blj"
                 | "Tech::Climb3F"
                 | "Tech::EndlessStairsBlj"
+                | "CapSwitch::CutsceneSkip"
+                | "CapSwitch::Press"
+                | "TtcClock::EnterAt"
+                | "WingRed::Next"
+                | "Tech::ToadHmcKnockback"
+                | "Tech::FastExit"
         )
     {
         return 8.0;
@@ -222,13 +228,24 @@ pub fn eligible_focused(
             if !allow_red_coins
                 && matches!(
                     okind,
-                    "RedCoin::Next" | "RedCoin::Ride" | "RedCoins::CollectNext" | "Mission::ReachRedCoinStar"
+                    "RedCoin::Next"
+                        | "RedCoin::Ride"
+                        | "RedCoins::CollectNext"
+                        | "WingRed::Next"
+                        | "Mission::ReachRedCoinStar"
                 )
             {
                 return None;
             }
             if !allow_coins
-                && matches!(okind, "Coins::Reach100" | "Coins::Milestone" | "CoinFormation::Sweep")
+                && matches!(
+                    okind,
+                    "Coins::Reach100"
+                        | "Coins::Milestone"
+                        | "CoinFormation::Sweep"
+                        | "TwoStar::CoinRun"
+                        | "TwoStar::WingRing"
+                )
             {
                 return None;
             }
@@ -256,15 +273,14 @@ pub fn eligible_focused(
             if atlas_w.is_some_and(|w| w <= 0.0) {
                 return None;
             }
+            let stage_declarative = tree.is_some_and(|t| {
+                t.stage_bonus(st).is_some() || t.stage_directive_weight(st, okind).is_some()
+            });
             let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus { frontier_kind_mult(okind) } else { 1.0 });
-            // Fast strict-16-star hub routing (zero deaths, zero slow CCM/Lobby detours):
-            // 1) CastleGrounds 0*: LakituSkip past bridge trigger -> Castle Door (~f1,902!)
-            // 2) Lobby 0*: BoB (Star 1)
-            // 3) Lobby 1..7*: fast WF + PSS + BoB stars (skip slow CCM!)
-            // 4) Lobby 8* 0k: straight through 8* Door -> BitDW -> Bowser 1 -> Key 1!
-            // 5) Lobby Key 1 (<15*): straight down Basement KeyDoor!
-            // 6) Basement Key 1 (<15*): stay in Basement for 7 fast SSL/LLL/HMC/Toad stars!
-            if frontier_focus && st.keys == 0 {
+            // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
+            // that do not declare per-Stage `stage_bonus` or `directive_weights`, preserving
+            // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
+            if frontier_focus && !stage_declarative && st.keys == 0 {
                 let k = o.kind();
                 let lblj_mode = std::env::var("OSS_LBLJ").is_ok_and(|v| v == "1");
                 if lblj_mode && st.level == 6 && st.area == 1 && st.stars == 0 {
@@ -419,7 +435,7 @@ pub fn eligible_focused(
                     }
                 }
             }
-            if frontier_focus && st.level == 6 && st.keys == 1 && st.stars >= 8 && st.stars < 15 {
+            if frontier_focus && !stage_declarative && st.level == 6 && st.keys == 1 && st.stars >= 8 && st.stars < 15 {
                 let k = o.kind();
                 if st.area == 1 {
                     // Lobby with Key 1 & >=8*: go straight down Basement KeyDoor!
@@ -455,7 +471,7 @@ pub fn eligible_focused(
                     }
                 }
             }
-            if frontier_focus && st.level == 22 && st.area == 1 && st.stars == 14 && !st.has_star(7, 3) {
+            if frontier_focus && !stage_declarative && st.level == 22 && st.area == 1 && st.stars == 14 && !st.has_star(7, 3) {
                 let k = o.kind();
                 if matches!(k, "Star::Collect" | "Mission::ReachStar") {
                     fm = 32.0;
@@ -473,7 +489,7 @@ pub fn eligible_focused(
             // DDD Area 2 dynamic switch-state gating:
             // dock purple `!` switch -> climbing the spawned block staircase ->
             // grabbing the star on top of Bowser's Sub!
-            if frontier_focus && st.level == 23 && st.area == 2 && !st.has_star(9, 0) {
+            if frontier_focus && !stage_declarative && st.level == 23 && st.area == 2 && !st.has_star(9, 0) {
                 let k = o.kind();
                 let sw_on = st.objects().iter().any(|ob| ob.bhv_name() == "bhvFloorSwitchHiddenObjects" && ob.action != 0);
                 if sw_on || st.pos[1] >= 180.0 {

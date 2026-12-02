@@ -84,8 +84,10 @@ const JUMP_VY_BASE: f32 = 42.0;
 const JUMP_VY_FSPEED: f32 = 0.25;
 /// Net per-pump BLJ speed ratio across a 2-frame stall cycle (`1.5f` minus ~0.13% decay).
 const BLJ_PUMP_RATIO: f32 = 1.498;
-/// Exact SM64 `120_first2.csv` f1761-1826 climb yaw (within 0x35A of `ideal_warp_yaw(STALL)`).
-const STALL_CLIMB_YAW_BASE: i32 = 12201;
+/// Exact SM64 `full-120star-2026-U.trace.csv` f1761-1826 bank-to-stall climb yaw:
+/// aims straight from `BANK (3442, -166, 787)` into `STALL (931.6, 716.8, -111.8)`
+/// (within `0x25A < 0x800` of final `f1827` walk launch yaw `12201`).
+const STALL_CLIMB_YAW_BASE: i32 = 12803;
 
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
@@ -98,6 +100,37 @@ fn hd(a: [f32; 3], b: [f32; 3]) -> f32 {
 
 fn wrap_s16(d: i32) -> i32 {
     (d as i16) as i32
+}
+
+/// Exact SM64 facing yaw from `pos` on the bank so backwards BLJ movement
+/// (`yaw + 0x8000`) travels dead-center into the castle wall stall
+/// `STALL_HIT = (931.6, 716.8, -111.8)`, clamped within `±0x780` of
+/// `ideal_warp_yaw(STALL)` so Mario can still snap onto `WARP` in 1 walking frame.
+pub fn aim_yaw_to_stall(pos: [f32; 3]) -> i32 {
+    const STALL_HIT: [f32; 3] = [931.6, 716.8, -111.8];
+    let dx = pos[0] - STALL_HIT[0];
+    let dz = pos[2] - STALL_HIT[2];
+    let raw = (dx.atan2(dz) * 32768.0 / std::f32::consts::PI).round() as i32;
+    let warp_y = ideal_warp_yaw(STALL);
+    let diff = wrap_s16(raw - warp_y).clamp(-0x780, 0x780);
+    warp_y + diff
+}
+
+/// Perpendicular horizontal distance from Mario's backward BLJ ray
+/// `(pos, -sin(yaw), -cos(yaw))` to the wall stall `(931.6, 716.8, -111.8)`.
+fn stall_line_miss(pos: [f32; 3], yaw: i32) -> f32 {
+    const STALL_HIT: [f32; 3] = [931.6, 716.8, -111.8];
+    let rad = (yaw as f32) * std::f32::consts::TAU / 65536.0;
+    let bx = -rad.sin();
+    let bz = -rad.cos();
+    let rx = STALL_HIT[0] - pos[0];
+    let rz = STALL_HIT[2] - pos[2];
+    let proj = rx * bx + rz * bz;
+    if proj <= 0.0 {
+        rx.hypot(rz)
+    } else {
+        (rx * bz - rz * bx).abs()
+    }
 }
 
 /// Ideal SM64 facing yaw so a negative forward velocity (`fv < 0`) moves Mario
@@ -133,7 +166,8 @@ pub struct JumpLanding {
 /// like `(-2336, -511, -1709)` at `yaw = 11540`), falling back to
 /// `MOAT_FLOOR_Y = -818.0` in headless unit tests.
 pub fn predict_jump_landing(pos: [f32; 3], launch_yaw: i32, fvel: f32) -> JumpLanding {
-    let floors = obrrt_core::geo::static_floors((LEVEL_GROUNDS, 1));
+    static GROUNDS_FLOORS: OnceLock<Option<std::sync::Arc<[obrrt_core::geo::Tri]>>> = OnceLock::new();
+    let floors = GROUNDS_FLOORS.get_or_init(|| obrrt_core::geo::static_floors((LEVEL_GROUNDS, 1)));
     predict_jump_landing_with_floors(pos, launch_yaw, fvel, floors.as_deref())
 }
 
@@ -295,9 +329,9 @@ pub struct Variant {
 
 const VARIANTS: [Variant; 4] = [
     Variant { side: 0x000, stop: 6050.0 },
-    Variant { side: 0x250, stop: 6050.0 },
-    Variant { side: 0x450, stop: 6050.0 },
-    Variant { side: -0x200, stop: 6050.0 },
+    Variant { side: 0x180, stop: 6050.0 },
+    Variant { side: -0x180, stop: 6050.0 },
+    Variant { side: -0x300, stop: 6050.0 },
 ];
 
 /// Convert a target world yaw into a full-magnitude controller stick `(sx, sy)`
@@ -353,7 +387,7 @@ pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
         if begun {
             let speed = -s.forward_vel;
             let held_a = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
-            if at_stall(s) && speed >= 1000.0 && s.play_mode == 0 {
+            if at_stall(s) && speed >= 500.0 && s.play_mode == 0 {
                 let rung = best_warp_rung(s.pos, s.yaw as i32, s.forward_vel);
                 let ready = speed >= 4500.0 && (rung.pumps == 0 || speed >= stop);
                 // Phase 3: Physics-guided launch once at optimal rung!
@@ -396,19 +430,23 @@ pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
             return rule.pad_keyed(traj, played, genome);
         }
 
-        // Phase 1: Bank setup facing `yaw` (+ genome offset ±0x500).
+        // Phase 1: Bank setup — turn & accelerate cleanly toward `target_yaw`
+        // until aligned (`|dyaw| <= 0x380`) AND fast enough (`forward_vel >= 11.0`)
+        // to trigger `ACT_CROUCH_SLIDE`, then `A+Z` into backwards `ACT_LONG_JUMP`!
+        let target_yaw = yaw + genome.stick_x as i32 * 0x400 / 128;
+        let dyaw = wrap_s16(target_yaw - s.yaw as i32).abs();
         match s.action {
             ACT_CROUCH_SLIDE => {
                 let b = stick_for_yaw(s, s.yaw as i32 + 0x8000);
                 (GamePad::new(A_BUTTON | Z_TRIG, b.0, b.1), false)
             }
-            ACT_WALKING if traj.len() > 1 => {
-                let f = stick_for_yaw(s, s.yaw as i32);
+            ACT_WALKING if dyaw <= 0x380 && s.forward_vel >= 11.0 => {
+                let f = stick_for_yaw(s, target_yaw);
                 (GamePad::new(Z_TRIG, f.0, f.1), false)
             }
-            _ if s.controllable() && traj.len() == 1 => {
-                let f = stick_for_yaw(s, yaw + genome.stick_x as i32 * 0x500 / 128);
-                (GamePad::new(0, f.0, f.1), true)
+            _ if s.controllable() => {
+                let f = stick_for_yaw(s, target_yaw);
+                (GamePad::new(0, f.0, f.1), traj.len() <= 2)
             }
             _ => (genome, false),
         }
@@ -431,7 +469,7 @@ impl MoatWarpBlj {
         let (start, base_yaw) = if mid_chain(b) {
             (b.pos, b.yaw as i32)
         } else if on_bank(b) {
-            (b.pos, STALL_CLIMB_YAW_BASE)
+            (b.pos, aim_yaw_to_stall(b.pos))
         } else {
             (BANK, STALL_CLIMB_YAW_BASE)
         };
@@ -516,9 +554,12 @@ impl Objective for MoatWarpBlj {
         // `ideal_warp_yaw(STALL)` + velocity-phase alignment once speed >= 180!
         let climb_eta = blj::build_eta(s, Some(self.start), FAST) + (hd(s.pos, STALL) as f64) / 140.0;
         let dyaw_stall = wrap_s16(ideal_warp_yaw(STALL) - s.yaw as i32).abs();
-        // Penalize bank/climb yaws that cannot turn onto the warp in 1 walking frame (±0x800).
+        // Penalize bank/climb yaws that cannot turn onto the warp in 1 walking frame (±0x800)
+        // OR whose backward ray misses the castle wall stall `(931.6, 716.8, -111.8)`.
         let angle_pen = if speed > 10.0 || matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND) {
-            ((dyaw_stall - WALK_TURN_CAP).max(0) as f64) / 140.0
+            let turn_pen = ((dyaw_stall - WALK_TURN_CAP).max(0) as f64) / 140.0;
+            let ray_pen = (stall_line_miss(s.pos, s.yaw as i32) as f64) / 80.0;
+            turn_pen + ray_pen
         } else {
             0.0
         };

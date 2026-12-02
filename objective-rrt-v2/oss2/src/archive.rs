@@ -47,6 +47,10 @@ const RESET: f32 = 0.25;
 /// Minimum health wedges required for the healthy Pareto tier (`>= 6`, not in `ACT_LAVA_BOOST`).
 pub const HEALTHY_MIN_WEDGES: u8 = 6;
 
+/// Maximum non-dominated `(coins, frames)` cells retained per base bucket in a
+/// `key_coin_pareto: true` 100-coin Stage (always keeping `min_frames` and `max_coins`).
+pub const COIN_PARETO_MAX: usize = 6;
+
 /// Whether a state belongs to the damaged Pareto tier: non-busy, and either in
 /// `ACT_LAVA_BOOST` or below [`HEALTHY_MIN_WEDGES`] (ignoring `wedges == 0`,
 /// which occurs on title/file-select screens before health initializes).
@@ -85,6 +89,8 @@ pub struct Cell {
     /// True once a healthy cell with the same `key` arrives at `<= frames`,
     /// strictly Pareto-dominating this damaged cell (skipped in selection).
     pub dominated: bool,
+    /// Coin count (exact for `key_coin_pareto`, or `Stage.coins` bucket when present, else 0).
+    pub coins: i16,
 }
 
 impl Cell {
@@ -450,9 +456,59 @@ impl Archive {
         a
     }
 
+    fn is_coin_pareto_entry(&self, e: Entry) -> bool {
+        e.1 == 9 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false)
+    }
+
+    fn coin_pareto_val(&self, key: &[Entry]) -> Option<i16> {
+        key.iter()
+            .find(|&&e| self.is_coin_pareto_entry(e))
+            .map(|e| e.2.clamp(0, i16::MAX as i32) as i16)
+    }
+
+    fn key_coins(&self, key: &[Entry]) -> i16 {
+        if let Some(c) = self.coin_pareto_val(key) {
+            return c;
+        }
+        key.iter()
+            .find(|&&e| e.1 == 5 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false))
+            .map_or(0, |e| e.2.clamp(0, i16::MAX as i32) as i16)
+    }
+
+    fn base_key_eq(&self, a: &[Entry], b: &[Entry]) -> bool {
+        let mut ia = a.iter().copied().filter(|&e| !self.is_coin_pareto_entry(e));
+        let mut ib = b.iter().copied().filter(|&e| !self.is_coin_pareto_entry(e));
+        loop {
+            match (ia.next(), ib.next()) {
+                (Some(x), Some(y)) if x == y => {}
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    fn key_hash_bucket(&self, key: &[Entry]) -> u64 {
+        if self.coin_pareto_val(key).is_none() {
+            return key_hash(key);
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let count = key.iter().filter(|&&e| !self.is_coin_pareto_entry(e)).count();
+        count.hash(&mut h);
+        for &e in key {
+            if !self.is_coin_pareto_entry(e) {
+                e.hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
     fn lane_sig(&self, key: &[Entry]) -> u64 {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for &(oid, fld, val) in key {
+            if self.is_coin_pareto_entry((oid, fld, val)) {
+                (oid, fld, (val / 10).clamp(0, 10)).hash(&mut h);
+                continue;
+            }
             let mask = self.milestone_masks.get(oid as usize).copied().unwrap_or(0);
             if fld < 32 && (mask & (1u32 << fld)) != 0 {
                 (oid, fld, val).hash(&mut h);
@@ -639,6 +695,29 @@ impl Archive {
 
     // ---------- cells ----------
 
+    /// Collects all cell indices sharing the base bucket of `key` (ignoring
+    /// `Stage.coin_pareto` field 9 when `key_coin_pareto` is active).
+    fn find_pareto_bucket(&self, key: &[Entry]) -> Vec<usize> {
+        let Some(slot) = self.index.get(&self.key_hash_bucket(key)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut visit = |i: usize| {
+            if self.base_key_eq(&self.cells[i].key, key) {
+                out.push(i);
+            }
+        };
+        match slot {
+            Slot::One(i) => visit(*i as usize),
+            Slot::Many(v) => {
+                for &i in v {
+                    visit(i as usize);
+                }
+            }
+        }
+        out
+    }
+
     /// Returns `(healthy_cell, damaged_cell)` for `key`, if present.
     fn find_tiers(&self, key: &[Entry]) -> (Option<usize>, Option<usize>) {
         let Some(slot) = self.index.get(&key_hash(key)) else {
@@ -668,12 +747,34 @@ impl Archive {
 
     /// The cell with `key` in the requested Pareto tier (`damaged = false` healthy, `true` damaged).
     pub fn find_tier(&self, key: &[Entry], damaged: bool) -> Option<usize> {
+        if let Some(req_coins) = self.coin_pareto_val(key) {
+            return self
+                .find_pareto_bucket(key)
+                .into_iter()
+                .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated && self.cells[i].coins >= req_coins)
+                .min_by_key(|&i| (self.cells[i].frames, -self.cells[i].coins));
+        }
         let (h, d) = self.find_tiers(key);
         if damaged { d } else { h }
     }
 
     /// The fastest non-dominated cell with `key`, if any (prefers healthy on ties).
     pub fn find(&self, key: &[Entry]) -> Option<usize> {
+        if let Some(req_coins) = self.coin_pareto_val(key) {
+            let bucket = self.find_pareto_bucket(key);
+            if let Some(best) = bucket
+                .iter()
+                .copied()
+                .filter(|&i| !self.cells[i].dominated && self.cells[i].coins >= req_coins)
+                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].coins))
+            {
+                return Some(best);
+            }
+            return bucket
+                .into_iter()
+                .filter(|&i| !self.cells[i].dominated)
+                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].coins));
+        }
         match self.find_tiers(key) {
             (Some(h), Some(d)) => {
                 if self.cells[d].dominated || self.cells[h].frames <= self.cells[d].frames {
@@ -689,10 +790,31 @@ impl Archive {
     }
 
     /// Whether a state with `key` at `frames` and Pareto tier `damaged` would be new or better:
-    /// - Healthy (`!damaged`): wanted iff no healthy cell exists yet, or `frames < healthy.frames`.
-    /// - Damaged (`damaged`): rejected if a healthy cell already exists at `<= frames`;
-    ///   otherwise wanted iff no damaged cell exists yet, or `frames < damaged.frames`.
+    /// - Healthy (`!damaged`): wanted iff no healthy cell exists yet, or `frames < healthy.frames`
+    ///   (or in a `key_coin_pareto` Stage, no non-dominated healthy cell has `coins >= c && frames <= f`).
+    /// - Damaged (`damaged`): rejected if a healthy cell already dominates it;
+    ///   otherwise wanted iff no damaged cell dominates it.
     pub fn wanted_tier(&self, key: &[Entry], frames: u32, damaged: bool) -> bool {
+        if let Some(coins) = self.coin_pareto_val(key) {
+            let bucket = self.find_pareto_bucket(key);
+            if !damaged {
+                return !bucket.iter().any(|&i| {
+                    let c = &self.cells[i];
+                    !c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                });
+            } else {
+                if bucket.iter().any(|&i| {
+                    let c = &self.cells[i];
+                    !c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                }) {
+                    return false;
+                }
+                return !bucket.iter().any(|&i| {
+                    let c = &self.cells[i];
+                    c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                });
+            }
+        }
         let (healthy, dam) = self.find_tiers(key);
         if !damaged {
             healthy.is_none_or(|h| frames < self.cells[h].frames)
@@ -701,6 +823,37 @@ impl Archive {
                 return false;
             }
             dam.is_none_or(|d| frames < self.cells[d].frames)
+        }
+    }
+
+    /// Enforces the bounded Pareto frontier width (`COIN_PARETO_MAX`) among active
+    /// cells of `tier` (`damaged`) in `key`'s base bucket, always preserving the
+    /// `min_frames` and `max_coins` endpoints and thinning interior points with the
+    /// smallest coin gap.
+    fn thin_coin_pareto(&mut self, key: &[Entry], damaged: bool) {
+        let mut active: Vec<usize> = self
+            .find_pareto_bucket(key)
+            .into_iter()
+            .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated)
+            .collect();
+        if active.len() <= COIN_PARETO_MAX {
+            return;
+        }
+        active.sort_by_key(|&i| (self.cells[i].coins, self.cells[i].frames));
+        while active.len() > COIN_PARETO_MAX {
+            let mut drop_pos = 1usize;
+            let mut min_gap = i32::MAX;
+            for pos in 1..active.len() - 1 {
+                let prev_c = self.cells[active[pos - 1]].coins as i32;
+                let next_c = self.cells[active[pos + 1]].coins as i32;
+                let gap = next_c - prev_c;
+                if gap < min_gap {
+                    min_gap = gap;
+                    drop_pos = pos;
+                }
+            }
+            let victim = active.remove(drop_pos);
+            self.cells[victim].dominated = true;
         }
     }
 
@@ -739,7 +892,8 @@ impl Archive {
         lava_boost: bool,
     ) -> usize {
         let i = self.cells.len();
-        let h = key_hash(&key);
+        let h = self.key_hash_bucket(&key);
+        let coins = self.key_coins(&key);
         let damaged = is_damaged_tier(busy, wedges, lava_boost);
         let group = group.min(self.groups.len() as u16 - 1);
         let pos_f = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
@@ -776,10 +930,12 @@ impl Archive {
             lava_boost,
             damaged,
             dominated: false,
+            coins,
         });
         let (ky, st) = crate::speed::progress(&self.cells[i]);
         let mut lv_ar = 0i32;
         let mut rc = 0i32;
+        let mut coins_bucket = 0i32;
         let mut hold = 0i32;
         let mut ddd = 0i32;
         let mut near_star_bonus = 0i32;
@@ -798,8 +954,13 @@ impl Archive {
                 if self.held_fields.get(e.0 as usize).copied().flatten() == Some(e.1) && e.2 > 0 {
                     hold = hold.max(1);
                 }
-                if e.1 == 4 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    rc = rc.max(e.2);
+                if self.stage_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    match e.1 {
+                        4 => rc = rc.max(e.2),
+                        5 => coins_bucket = coins_bucket.max(e.2),
+                        9 => coins_bucket = coins_bucket.max(e.2 / 10),
+                        _ => {}
+                    }
                 } else if e.1 == 4 && e.2 >= 1 && self.lens_ids.get(e.0 as usize).copied().unwrap_or(false) {
                     // Lens `payoff` field (e.g. BLJ hyperspeed >= 90): top priority Milestone Lane!
                     switch_bonus = switch_bonus.max(55);
@@ -903,10 +1064,19 @@ impl Archive {
             0
         };
         let bowser_course = matches!(lv, 17 | 19 | 21);
-        let rc_bonus = if bowser_course { 0 } else { rc.clamp(0, 8) * 5 };
-        let eff_stars = if keys_i == 1 && ddd == 0 { stars_i.min(15) } else { stars_i };
+        let rc_bonus = if bowser_course && atlas_stage_bonus.is_none() {
+            0
+        } else {
+            rc.clamp(0, 8) * 5
+        };
+        let coins_bonus = coins_bucket.clamp(0, 10) * 4;
+        let eff_stars = if atlas_stage_bonus.is_none() && keys_i == 1 && ddd == 0 {
+            stars_i.min(15)
+        } else {
+            stars_i
+        };
         let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
-        let sub_prog = rc_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + alt_bonus;
+        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + alt_bonus;
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
         g.best_frames = g.best_frames.min(frames);
@@ -985,6 +1155,59 @@ impl Archive {
         }
         let m = self.cells[src].p();
         let (a0, b0) = (2.0 * m, 2.0 * (1.0 - m));
+        if let Some(coins) = self.coin_pareto_val(&f.key) {
+            let bucket = self.find_pareto_bucket(&f.key);
+            let mut same_coin_idx = None;
+            for &bi in &bucket {
+                let c = &mut self.cells[bi];
+                if !damaged && c.damaged && c.coins <= coins && c.frames >= frames {
+                    c.dominated = true;
+                } else if c.damaged == damaged {
+                    if c.coins == coins {
+                        same_coin_idx = Some(bi);
+                    } else if c.coins <= coins && c.frames >= frames {
+                        c.dominated = true;
+                    }
+                }
+            }
+            if let Some(i) = same_coin_idx {
+                let c = &mut self.cells[i];
+                let old = std::mem::replace(&mut c.node, node);
+                (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
+                (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
+                c.visits *= RESET;
+                c.succ *= RESET;
+                self.pending_free.push(old);
+                self.replaced += 1;
+                if self.track {
+                    self.log.push((i as u32, old));
+                }
+                let g = &mut self.groups[self.cells[i].group as usize];
+                g.best_frames = g.best_frames.min(frames);
+                self.note_best(i);
+                self.thin_coin_pareto(&f.key, damaged);
+                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy))
+                    && frames < self.trial_cap
+                {
+                    self.trial_cap = frames;
+                    self.trial_best = Some(i);
+                }
+                return Some((i, false));
+            }
+            let key_copy = f.key.clone();
+            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost);
+            self.thin_coin_pareto(&key_copy, damaged);
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy))
+                && frames < self.trial_cap
+            {
+                self.trial_cap = frames;
+                self.trial_best = Some(added);
+            }
+            if self.track {
+                self.log.push((added as u32, u32::MAX));
+            }
+            return Some((added, true));
+        }
         let (healthy_idx, damaged_idx) = self.find_tiers(&f.key);
         if !damaged
             && let Some(d) = damaged_idx
@@ -1871,5 +2094,90 @@ mod tests {
         assert_ne!(l_top, l_low);
         assert_eq!(a_fresh.groups[1].lanes[l_top].sub_prog, 60);
         assert_eq!(a_fresh.groups[1].lanes[l_low].sub_prog, 20);
+    }
+
+    #[test]
+    fn declarative_stage_bonus_unblocks_120star_caps_and_coins_bonus() {
+        let s = dummy_save();
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(25)],
+            );
+        // BitFS (level 19) at 40 stars, 1 key, ddd=0, 6 red coins, 70 coins (bucket 7).
+        let k = vec![
+            (0, 0, (19 << 8) | 1),
+            (0, 1, 1),
+            (0, 2, 40),
+            (0, 6, 0),
+            (1, 4, 6),
+            (1, 5, 7),
+        ];
+        merge_one(&mut a, mk_found(k.clone(), 10, 1, [0; 3], 8, false));
+        let ci = a.find(&k).unwrap();
+        let li = a.cells[ci].lane as usize;
+        // eff_stars must NOT be capped at 15: 1*1000 + 40*20 + 0 + 25 = 1825.
+        assert_eq!(a.groups[1].lanes[li].prog, 1825);
+        // rc_bonus (6*5=30) + coins_bonus (7*4=28) = 58.
+        assert_eq!(a.groups[1].lanes[li].sub_prog, 58);
+        assert_eq!(a.cells[ci].coins, 7);
+    }
+
+    #[test]
+    fn bounded_coin_pareto_frontier_dominates_and_thins_endpoints() {
+        let s = dummy_save();
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(10)],
+            );
+        let mk_key = |coins: i32| vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
+
+        // Insert 8 strictly non-dominated (coins, frames) pairs: (10,100), (20,120), ..., (80,240).
+        for step in 1..=8i32 {
+            let coins = step * 10;
+            let t = (80 + step * 20 - 1) as usize;
+            merge_one(&mut a, mk_found(mk_key(coins), t, 1, [0; 3], 8, false));
+        }
+        // Strictly dominated point (50 coins at frame 230 — worse than (60,200) and (80,240)? wait: (60,200) has more coins & fewer frames) must be rejected.
+        assert!(!a.wanted_tier(&mk_key(50), 230, false));
+        // Strictly dominating point (90 coins at frame 150) must be accepted and dominate slower/lower-coin cells!
+        assert!(a.wanted_tier(&mk_key(90), 150, false));
+
+        // Active frontier must stay bounded at <= COIN_PARETO_MAX and keep both min_frames (10c@100f) and max_coins (80c@240f).
+        let active: Vec<(i16, u32)> = a
+            .cells
+            .iter()
+            .filter(|c| c.group == 1 && !c.damaged && !c.dominated)
+            .map(|c| (c.coins, c.frames))
+            .collect();
+        assert!(active.len() <= COIN_PARETO_MAX, "frontier len {} exceeds cap", active.len());
+        assert!(active.contains(&(10, 100)), "min_frames endpoint must be preserved: {active:?}");
+        assert!(active.contains(&(80, 240)), "max_coins endpoint must be preserved: {active:?}");
+
+        // Now insert (90 coins, 150 frames): dominates everything with coins <= 90 and frames >= 150!
+        merge_one(&mut a, mk_found(mk_key(90), 149, 1, [0; 3], 8, false));
+        let active2: Vec<(i16, u32)> = a
+            .cells
+            .iter()
+            .filter(|c| c.group == 1 && !c.damaged && !c.dominated)
+            .map(|c| (c.coins, c.frames))
+            .collect();
+        assert!(active2.contains(&(90, 150)));
+        assert!(!active2.iter().any(|&(c, f)| c < 90 && f >= 150));
     }
 }

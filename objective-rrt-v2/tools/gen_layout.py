@@ -48,12 +48,14 @@ GLOBALS = [
     "sCSideButtonYaw", "gDynamicSurfacePartition",
     # Warping by memory in tests (core/tests/version_layout.rs).
     "sWarpDest",
+    # Tick Tock Clock speed setting (0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED).
+    "gTTCSpeedSetting",
 ]
 
 OBJECT_FIELDS = [
     "oPosX", "oPosY", "oPosZ", "oVelY", "oForwardVel", "oHomeX", "oHomeY", "oHomeZ",
     "oInteractType", "oInteractStatus", "oHeldState", "oAction", "oTimer",
-    "oDamageOrCoinValue", "oHealth", "oBehParams", "oFaceAngleYaw", "oIntangibleTimer", "oNumLootCoins",
+    "oDamageOrCoinValue", "oHealth", "oBehParams", "oFaceAngleYaw", "oFaceAngleRoll", "oIntangibleTimer", "oNumLootCoins",
     # Backbone features.
     "oVelX", "oVelZ", "oAngleVelYaw", "oMoveAngleYaw", "oSubAction",
     "hitboxRadius", "hitboxHeight", "hurtboxRadius", "hurtboxHeight",

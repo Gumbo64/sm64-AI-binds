@@ -1,0 +1,1283 @@
+{
+  "name": "Star120JP",
+  "version": "jp",
+  "doc": "120-Star JP Run Config + Route-Aware Hierarchical Bucketing Atlas following tasvideos-7310M-120star across 4 Macro-Phases (0-33*, 33-74*, 74-118*, 118-120* + Ending), skipping Bowser 1 via VCutM SBLJ and exploiting JP-open JRB Star 5.",
+  "config": {
+    "tech": "all",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [28.0, 12.0],
+    "directive_weights": {
+      "Coin::Collect": 0.12,
+      "CoinFormation::Sweep": 0.40,
+      "Coins::Milestone": 0.80,
+      "Coins::Reach100": 1.20,
+      "TwoStar::CoinRun": 1.80,
+      "TwoStar::WingRing": 2.40,
+      "OneUp::Collect": 0.08,
+      "OneUpTrigger::Touch": 0.08,
+      "Heart::Spin": 0.08,
+      "Mario::PosDist": 0.08,
+      "Mario::Settle": 0.08,
+      "Cannon::Enter": 0.35,
+      "Post::Circle": 0.08,
+      "Pole::Climb": 0.25,
+      "Sign::Read": 0.08,
+      "Teleporter::Enter": 0.25,
+      "TripleJumpWallKick::Climb": 0.15,
+      "WallKick::Climb": 0.15,
+      "WallKick::SideFlip": 0.15,
+      "WallKick::Chain": 0.15,
+      "Enemy::Defeat": 0.35,
+      "Object::Grab": 0.35,
+      "Bobomb::Throw": 0.35,
+      "Door::Enter": 0.60,
+      "Platform::Ride": 0.90,
+      "Platform::Board": 0.90,
+      "SecretEntrance::*": 8.0,
+      "BowserStage::*": 8.0,
+      "Pipe::*": 8.0,
+      "KeyDoor::*": 8.0,
+      "Zone::*": 8.0,
+      "Bowser::*": 8.0,
+      "Mips::*": 8.0,
+      "CapSwitch::*": 10.0,
+      "TtcClock::*": 10.0,
+      "WingRed::*": 8.0,
+      "Tech::ToadHmcKnockback": 8.0,
+      "Tech::FastExit": 8.0,
+      "Mission::BowserCourse": 8.0,
+      "Mission::DddSubBoard": 8.0,
+      "PurpleSwitch::Press": 8.0,
+      "Npc::Talk": 8.0,
+      "Tech::Door30Blj": 8.0,
+      "Tech::MipsDoor1Clip": 8.0,
+      "Tech::MipsClip": 8.0,
+      "Tech::Door50Blj": 8.0,
+      "Tech::Climb3F": 8.0,
+      "Tech::EndlessStairsBlj": 8.0,
+      "WarpFloor::*": 3.5,
+      "WarpHole::*": 1.5,
+      "Star::*": 4.5,
+      "Boss::*": 4.5,
+      "WhompKing::*": 4.5,
+      "BigBully::*": 4.5,
+      "Bully::*": 4.5,
+      "Klepto::*": 4.5,
+      "Hmc::*": 4.5,
+      "Pyramid::*": 4.5,
+      "PyramidPillar::*": 4.5,
+      "Pillar::*": 4.5,
+      "SecretTrigger::*": 4.5,
+      "Secrets::*": 4.5,
+      "StarDoor::*": 4.5,
+      "Painting::*": 4.5,
+      "Warp::*": 4.5,
+      "Tuxie::*": 4.5,
+      "PenguinRace::*": 4.5,
+      "RedCoin::*": 4.5,
+      "Mission::*": 4.5,
+      "Post::Pound": 4.5,
+      "Tech::Lblj": 4.5,
+      "Tech::WfClimb": 4.5
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Star120JPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 520094478,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+
+      {
+        "kind": "Stage",
+        "name": "CastleGrounds",
+        "doc": "Phase 1 (0-33*): Boot -> LakituSkip -> Castle Door / Moat VCutM entry.",
+        "params": {
+          "level": 16,
+          "area": 1,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 1,
+          "directive_rules": [
+            {
+              "max_stars": 0,
+              "min_z": -1200.0,
+              "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "*": 0.20 }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "Side", "name": "CastleFrontDoor", "params": { "point": [0, 803, -3155], "normal": [0, 0, -1], "radius": 1200 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_VCutM",
+        "doc": "Phase 1 Visit #0: Vanish Cap switch + 8 red coins.",
+        "params": {
+          "level": 18,
+          "max_keys": 0,
+          "max_stars": 32,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 4,
+          "directive_weights": {
+            "CapSwitch::CutsceneSkip": 28.0,
+            "CapSwitch::Press": 24.0,
+            "RedCoin::Next": 20.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "CapState", "name": "VCutMCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "VCutMStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_0to33",
+        "doc": "Phase 1 (0-33*): Castle Lobby hub with BLJ/SBLJ lenses for CCM, PSS, BitDW, TotWC, WF, BoB, Courtyard/BBH.",
+        "params": {
+          "level": 6,
+          "area": 1,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 2
+        },
+        "children": [
+          { "kind": "Lens", "name": "LobbyBLJStairs", "params": { "center": [-1024, 512, -1650], "radius": 520, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
+          { "kind": "Lens", "name": "LobbySBLJ", "params": { "center": [-1024, 0, -250], "radius": 520, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
+          { "kind": "Side", "name": "LobbyWFDoor", "params": { "point": [256, 0, -1074], "normal": [0, 0, 1], "radius": 1600 } },
+          { "kind": "Side", "name": "LobbyCCMDoor", "params": { "point": [-2303, 0, -1074], "normal": [0, 0, 1], "radius": 1600 } },
+          { "kind": "Side", "name": "LobbyPSSDoor", "params": { "point": [640, 512, -1074], "normal": [0, 0, 1], "radius": 1500 } },
+          { "kind": "Side", "name": "LobbyStarDoor8", "params": { "point": [-2652, 512, -1463], "normal": [0.7071, 0, 0.7071], "radius": 1800 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Courtyard_0to33",
+        "doc": "Phase 1: Castle Courtyard access to Big Boo's Haunt.",
+        "params": {
+          "level": 26,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 6
+        },
+        "children": [
+          { "kind": "BooHitFromBehind", "name": "CourtyardBigBoo", "params": { "max_dist": 1400 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_CCM",
+        "doc": "Phase 1 (Visits #1-6): Cool, Cool Mountain exterior (100c+S3, S1-S6).",
+        "params": {
+          "level": 5,
+          "area": 1,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 8
+        },
+        "children": [
+          { "kind": "TuxieReturnBaby", "name": "CCMTuxie", "params": { "step": 600, "max_dist": 1400 } },
+          { "kind": "StarCollect", "name": "CCMStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_CCM_Slide",
+        "doc": "Phase 1: Cool, Cool Mountain slide (72 yellow coins + race star).",
+        "params": {
+          "level": 5,
+          "area": 2,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 9,
+          "progress": { "kind": "spline", "name": "ccm" }
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "CCMSlideStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_PSS",
+        "doc": "Phase 1 (Visits #7, #10): Princess's Secret Slide S1 (Box) & S2 (<21s).",
+        "params": {
+          "level": 27,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 10,
+          "progress": { "kind": "spline", "name": "pss" }
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "PSSStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitDW",
+        "doc": "Phase 1 (Visit #8): BitDW 8 Red Coins ONLY (skips Bowser 1 like 7310M).",
+        "params": {
+          "level": 17,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 12,
+          "directive_weights": {
+            "RedCoin::Next": 24.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0,
+            "Pipe::Enter": 0.0
+          },
+          "progress": { "kind": "spline", "name": "bitdw" }
+        },
+        "children": [
+          { "kind": "PhaseLens", "name": "BitDWMovingPlats", "params": { "center": [1500, 600, 0], "radius": 900, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "StarCollect", "name": "BitDWRedStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TotWC",
+        "doc": "Phase 1 (Visit #9): Tower of the Wing Cap switch + 8 red coins.",
+        "params": {
+          "level": 29,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 14,
+          "directive_weights": {
+            "CapSwitch::CutsceneSkip": 28.0,
+            "CapSwitch::Press": 24.0,
+            "WingRed::Next": 24.0,
+            "RedCoin::Next": 20.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "CapState", "name": "TotWCCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "TotWCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WF",
+        "doc": "Phase 1 (Visits #11-16): Whomp's Fortress (100c+S4, Whomp King, Owlless, Cannonless).",
+        "params": {
+          "level": 24,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 16,
+          "directive_weights": {
+            "Owlless::Cage": 20.0,
+            "Wf::Cless": 20.0,
+            "Wf::TopKick": 18.0,
+            "Boss::WhompFast": 20.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "WhompKingPound", "name": "WFWhompKing", "params": { "step": 800, "act": 1, "max_dist": 1500 } },
+          { "kind": "StarCollect", "name": "WFStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BoB",
+        "doc": "Phase 1 (Visits #17-22): Bob-omb Battlefield (100c+S2, S6 DeathExit, Wing/BLJ, 8r).",
+        "params": {
+          "level": 9,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 18,
+          "directive_weights": {
+            "Tech::FastExit": 18.0,
+            "TwoStar::WingRing": 14.0,
+            "Post::Pound": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "CapState", "name": "BoBCap", "params": { "timer_step": 150 } },
+          { "kind": "BossHit", "name": "BoBKingBobomb", "params": { "max_dist": 1400 } },
+          { "kind": "PostPound", "name": "BoBChompPost", "params": { "level": 9, "max_dist": 1400 } },
+          { "kind": "StarCollect", "name": "BoBStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BBH",
+        "doc": "Phase 1 (Visits #23-28): Big Boo's Haunt (100c+S2 with ObjectCount Boos, S1-S6).",
+        "params": {
+          "level": 4,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 20
+        },
+        "children": [
+          { "kind": "CapState", "name": "BBHCap", "params": { "timer_step": 150 } },
+          {
+            "kind": "ObjectCount",
+            "name": "BBHBoos",
+            "params": {
+              "bhv": ["bhvGhostHuntBoo", "bhvBoo", "bhvMerryGoRoundBoo"],
+              "max_count": 14
+            }
+          },
+          { "kind": "BigBooHit", "name": "BBHBigBoo", "params": { "max_dist": 1500 } },
+          { "kind": "StarCollect", "name": "BBHStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "VCutM_SBLJ",
+        "doc": "Phase 1 -> Phase 2 (Visit #29): Return BLJ out of VCutM directly into Basement/DDD (skipping Bowser 1).",
+        "params": {
+          "level": 18,
+          "max_keys": 0,
+          "min_stars": 33,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 22
+        },
+        "children": [
+          { "kind": "CapState", "name": "VCutMSBLJCap", "params": { "timer_step": 150 } },
+          { "kind": "Lens", "name": "VCutMSBLJLens", "params": { "center": [-3500, -1500, 0], "radius": 900, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } }
+        ]
+      },
+
+      {
+        "kind": "Stage",
+        "name": "Basement_33to74",
+        "doc": "Phase 2 (33-74*): Castle Basement hub (MIPS 1/2, Toad 1 HMC knockback, DDD, BitFS, HMC, LLL, SSL).",
+        "params": {
+          "level": 6,
+          "area": 3,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 25,
+          "directive_weights": {
+            "Tech::ToadHmcKnockback": 24.0,
+            "Mips::Catch": 18.0,
+            "Npc::Talk": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "MipsCatch", "name": "BasementMips", "params": { "max_dist": 1400, "key_holding": false } },
+          { "kind": "NpcTalk", "name": "BasementToad1", "params": { "bhv": "bhvToadMessage", "step": 350, "max_dist": 900, "skip_if_save_flag": 16777216, "key_holding": false } },
+          { "kind": "StarCollect", "name": "BasementStar", "params": { "step": 400, "max_dist": 1200, "emit_pos": false } },
+          { "kind": "Side", "name": "BasementStarDoor30", "params": { "point": [307, -1074, 1997], "normal": [-1, 0, 0], "radius": 1800 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_33to74",
+        "doc": "Phase 2 (34-74*): Castle Lobby access for JRB, Secret Aquarium, and Upstairs Key Door.",
+        "params": {
+          "level": 6,
+          "area": 1,
+          "min_stars": 34,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 26
+        },
+        "children": [
+          { "kind": "Side", "name": "Phase2UpstairsKeyDoor", "params": { "point": [-1023, 512, -1074], "normal": [0, 0, 1], "radius": 1500 } },
+          { "kind": "Side", "name": "Phase2BasementDoor", "params": { "point": [-1023, -1074, 922], "normal": [0, 0, 1], "radius": 1500 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_DDD",
+        "doc": "Phase 2 (Visits #30-35): Dire, Dire Docks Area 1 (100c+S3 tight +6c slack, S1-S6).",
+        "params": {
+          "level": 23,
+          "area": 1,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 28,
+          "progress": { "kind": "axis", "axis": "x", "offset": 3000.0, "step": 500.0, "weight": 3 }
+        },
+        "children": [
+          { "kind": "CapState", "name": "DDDCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "DDDStarA1", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_DDD_Sub",
+        "doc": "Phase 2: Dire, Dire Docks Area 2 (Sub Star 1, Poles 8r + 100c, Chests, Jet Stream).",
+        "params": {
+          "level": 23,
+          "area": 2,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 29
+        },
+        "children": [
+          { "kind": "PurpleSwitchPress", "name": "DDDPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },
+          { "kind": "StarCollect", "name": "DDDStarA2", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitFS",
+        "doc": "Phase 2 (Visit #36): BitFS 8 Red Coins + pipe to Bowser 2 with declarative Spline progress.",
+        "params": {
+          "level": 19,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 32,
+          "directive_weights": {
+            "RedCoin::Next": 22.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0,
+            "Pipe::Enter": 22.0,
+            "Mission::BowserCourse": 20.0
+          },
+          "progress": { "kind": "spline", "name": "bitfs" }
+        },
+        "children": [
+          { "kind": "PhaseLens", "name": "BitFSMovingPlats", "params": { "center": [1200, -1800, 0], "radius": 1000, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "StarCollect", "name": "BitFSRedStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } },
+          { "kind": "Lens", "name": "BitFSPipe", "params": { "center": [6735, 3681, 99], "radius": 600, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser2",
+        "doc": "Phase 2 (Visit #37): Bowser in the Fire Sea fight for Upstairs Key.",
+        "params": {
+          "level": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 36,
+          "directive_weights": {
+            "Bowser::*": 24.0,
+            "Star::Collect": 28.0,
+            "Dialog::Read": 24.0,
+            "Object::Grab": 0.0
+          }
+        },
+        "children": [
+          {
+            "kind": "Boss",
+            "name": "Bowser2Fight",
+            "params": {
+              "bhv": "bhvBowser",
+              "boss_grid_log2": 8,
+              "step": 200,
+              "sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_CotMC",
+        "doc": "Phase 2 (Visit #40): Cavern of the Metal Cap switch + 8 red coins.",
+        "params": {
+          "level": 28,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 38,
+          "directive_weights": {
+            "CapSwitch::CutsceneSkip": 28.0,
+            "CapSwitch::Press": 24.0,
+            "RedCoin::Next": 20.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "CapState", "name": "CotMCCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "CotMCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_HMC",
+        "doc": "Phase 2 (Visits #39, #41-46): Hazy Maze Cave (100c+S2, S3-S6 DeathExit, CotMC entry).",
+        "params": {
+          "level": 7,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 1,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 40,
+          "directive_weights": {
+            "Tech::FastExit": 18.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "CapState", "name": "HMCCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "HMCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_LLL",
+        "doc": "Phase 2 (Visits #48-53): Lethal Lava Land exterior (100c+S5 shell, 8r, Bullies).",
+        "params": {
+          "level": 22,
+          "area": 1,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 42
+        },
+        "children": [
+          { "kind": "BigBullyPushOff", "name": "LLLBigBully", "params": { "max_dist": 1500 } },
+          { "kind": "BullyPushOff", "name": "LLLBullies", "params": { "max_dist": 1400 } },
+          { "kind": "StarCollect", "name": "LLLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_LLL_Volcano",
+        "doc": "Phase 2: Lethal Lava Land Volcano interior (S5 + 100c finish, S6).",
+        "params": {
+          "level": 22,
+          "area": 2,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 43,
+          "directive_weights": { "Lll::VolcanoShortcut": 24.0, "Star::Collect": 24.0 },
+          "progress": { "kind": "axis", "axis": "y", "offset": 0.0, "step": 400.0, "weight": 3 }
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "LLLVolcanoStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL",
+        "doc": "Phase 2 (Visits #54-60): Shifting Sand Land exterior (100c+S6 wing Pokeys, Klepto, 4 Pillars, 8r).",
+        "params": {
+          "level": 8,
+          "area": 1,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 44
+        },
+        "children": [
+          { "kind": "CapState", "name": "SSLCap", "params": { "timer_step": 150 } },
+          { "kind": "KleptoHit", "name": "SSLKlepto", "params": { "max_dist": 1400 } },
+          {
+            "kind": "ObjectCount",
+            "name": "SSLPillars",
+            "params": { "bhv": ["bhvPyramidPillarTouchDetector"], "max_count": 4 }
+          },
+          { "kind": "PhaseLens", "name": "SSLKleptoPyramidTiming", "params": { "center": [0, 300, -1500], "radius": 1200, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "StarCollect", "name": "SSLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL_Pyramid",
+        "doc": "Phase 2: Shifting Sand Land Pyramid interior (S3, S6+100c, elevator to Eyerok).",
+        "params": {
+          "level": 8,
+          "area": 2,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 45,
+          "progress": { "kind": "axis", "axis": "y", "offset": 0.0, "step": 400.0, "weight": 3 }
+        },
+        "children": [
+          { "kind": "PhaseLens", "name": "SSLPyramidElevator", "params": { "center": [0, 3000, -1000], "radius": 900, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "StarCollect", "name": "SSLPyramidStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL_Eyerok",
+        "doc": "Phase 2: Shifting Sand Land Eyerok boss arena (S4).",
+        "params": {
+          "level": 8,
+          "area": 3,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 46
+        },
+        "children": [
+          { "kind": "EyerokWake", "name": "SSLEyerokWake", "params": {} },
+          { "kind": "EyerokPunchEye", "name": "SSLEyerokBoss", "params": {} },
+          { "kind": "StarCollect", "name": "SSLEyerokStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_JRB",
+        "doc": "Phase 2 (Visits #61-66): Jolly Roger Bay (100c+S4 tight +4c slack, Metal-Cap BLJ, JP open JRB Star 5 without cannon box!).",
+        "params": {
+          "level": 12,
+          "area": 1,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 48
+        },
+        "children": [
+          { "kind": "CapState", "name": "JRBCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "JRBStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_JRB_Ship",
+        "doc": "Phase 2: Jolly Roger Bay Sunken Ship interior (S1).",
+        "params": {
+          "level": 12,
+          "area": 2,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 49
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "JRBShipStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SA",
+        "doc": "Phase 2 (Visit #67): Secret Aquarium 8 red coins.",
+        "params": {
+          "level": 20,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 50
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "SAStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+
+      {
+        "kind": "Stage",
+        "name": "Upstairs_74to118",
+        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand facet, TTM, THI, SL, WDW, RR, TTC).",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 74,
+          "max_stars": 117,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 54,
+          "directive_weights": {
+            "TtcClock::EnterAt": 24.0,
+            "Npc::Talk": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "NpcTalk", "name": "UpstairsToads", "params": { "bhv": "bhvToadMessage", "step": 350, "max_dist": 900, "key_holding": false } },
+          { "kind": "StarCollect", "name": "UpstairsToadStar", "params": { "step": 400, "max_dist": 1200, "emit_pos": false } },
+          {
+            "kind": "Lens",
+            "name": "WDWPaintingHeight",
+            "doc": "Fine Y-height lens at the WDW painting to separate low/mid/high initial water levels.",
+            "params": {
+              "center": [-660, 1612, -143],
+              "radius": 700,
+              "grid_log2": 6,
+              "speed_step": 0,
+              "vspeed_step": 10.0,
+              "yaw_sectors": 4,
+              "actions": []
+            }
+          },
+          {
+            "kind": "ClockHand",
+            "name": "TTCClockHand",
+            "params": { "center": [-205, 2500, 7000], "radius": 1000, "sub_sectors": 8 }
+          },
+          { "kind": "Side", "name": "UpstairsStarDoor50", "params": { "point": [-250, 2253, 4900], "normal": [0, 0, -1], "radius": 2000 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM",
+        "doc": "Phase 3 (Visits #68-73): Tall, Tall Mountain exterior (100c+S3, S2 DeathExit, Ukiki).",
+        "params": {
+          "level": 36,
+          "area": 1,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 56,
+          "directive_weights": { "Tech::FastExit": 18.0, "Star::Collect": 24.0 }
+        },
+        "children": [
+          { "kind": "UkikiToCage", "name": "TTMUkiki", "params": {} },
+          { "kind": "StarCollect", "name": "TTMStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM_Slide",
+        "doc": "Phase 3: Tall, Tall Mountain Slide (Areas 2-4 coin routing & S4).",
+        "params": {
+          "level": 36,
+          "area": 2,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 57
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "TTMSlideStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM_A3",
+        "doc": "Phase 3: Tall, Tall Mountain Slide Area 3.",
+        "params": {
+          "level": 36,
+          "area": 3,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 57
+        },
+        "children": []
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM_A4",
+        "doc": "Phase 3: Tall, Tall Mountain Slide Area 4.",
+        "params": {
+          "level": 36,
+          "area": 4,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 57
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "TTMSlideEndStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Huge",
+        "doc": "Phase 3 (Visits #75-80): Tiny-Huge Island Huge Island (100c+S3, ObjectCount Piranhas).",
+        "params": {
+          "level": 13,
+          "area": 1,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 60
+        },
+        "children": [
+          {
+            "kind": "ObjectCount",
+            "name": "THIPiranhas",
+            "params": { "bhv": ["bhvFirePiranhaPlant"], "max_count": 5 }
+          },
+          { "kind": "FirePiranhaHit", "name": "THIPiranhaHit", "params": {} },
+          { "kind": "StarCollect", "name": "THIHugeStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Tiny",
+        "doc": "Phase 3: Tiny-Huge Island Tiny Island (S4 5 Secrets).",
+        "params": {
+          "level": 13,
+          "area": 2,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 61
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "THITinyStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Cave",
+        "doc": "Phase 3: Tiny-Huge Island Wiggler Cave (S5 8 Red Coins, S6 Wiggler).",
+        "params": {
+          "level": 13,
+          "area": 3,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 62
+        },
+        "children": [
+          { "kind": "WigglerStomp", "name": "THIWiggler", "params": {} },
+          { "kind": "StarCollect", "name": "THICaveStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SL",
+        "doc": "Phase 3 (Visits #81-86): Snowman's Land exterior (100c+S5 shell/Moneybag dupe, Chill Bully).",
+        "params": {
+          "level": 10,
+          "area": 1,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 64
+        },
+        "children": [
+          { "kind": "BigBullyPushOff", "name": "SLChillBully", "params": { "max_dist": 1500 } },
+          { "kind": "StarCollect", "name": "SLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SL_Igloo",
+        "doc": "Phase 3: Snowman's Land Igloo interior (S6 Vanish Cap).",
+        "params": {
+          "level": 10,
+          "area": 2,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 65
+        },
+        "children": [
+          { "kind": "CapState", "name": "SLIglooCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "SLIglooStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WDW",
+        "doc": "Phase 3 (Visits #87-92): Wet-Dry World main area with quantized water level (key_water_step: 512).",
+        "params": {
+          "level": 11,
+          "area": 1,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_water_step": 512,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 68
+        },
+        "children": [
+          {
+            "kind": "ObjectCount",
+            "name": "WDWBoxes",
+            "params": { "bhv": ["bhvExclamationBox"], "max_count": 8 }
+          },
+          { "kind": "StarCollect", "name": "WDWStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WDW_Town",
+        "doc": "Phase 3: Wet-Dry World Downtown (100c+S5 8 Red Coins, S6 Vanish Cap).",
+        "params": {
+          "level": 11,
+          "area": 2,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_water_step": 512,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 69
+        },
+        "children": [
+          { "kind": "CapState", "name": "WDWTownCap", "params": { "timer_step": 150 } },
+          {
+            "kind": "ObjectCount",
+            "name": "WDWTownBoxes",
+            "params": { "bhv": ["bhvExclamationBox"], "max_count": 8 }
+          },
+          { "kind": "StarCollect", "name": "WDWTownStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_RR",
+        "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding).",
+        "params": {
+          "level": 15,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 72
+        },
+        "children": [
+          { "kind": "PhaseLens", "name": "RRCarpetStart", "params": { "center": [4500, -1820, 2050], "radius": 700, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "PhaseLens", "name": "RRCarpetHub", "params": { "center": [1100, 920, -160], "radius": 800, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "StarCollect", "name": "RRStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTC",
+        "doc": "Phase 3 (Visits #100-105): Tick Tock Clock with key_ttc_speed: true (100c+S6, S1-S5).",
+        "params": {
+          "level": 14,
+          "min_stars": 74,
+          "max_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_ttc_speed": true,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 5,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 76
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "TTCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+
+      {
+        "kind": "Stage",
+        "name": "Upstairs_118to120",
+        "doc": "Phase 4 (118-120*): Castle 3F hub -> WMotR (119*) -> BitS (120*) -> Bowser 3.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 80,
+          "directive_weights": {
+            "SecretEntrance::Enter": 20.0,
+            "BowserStage::Enter": 24.0,
+            "StarDoor::Enter": 18.0,
+            "Tech::EndlessStairsBlj": 18.0
+          },
+          "progress": {
+            "kind": "thresholds",
+            "steps": [
+              { "min_y": 4600.0, "max_z": -2200.0, "bonus": 60 },
+              { "min_y": 3050.0, "max_z": 3650.0, "bonus": 45 },
+              { "min_y": 3050.0, "bonus": 35 },
+              { "min_y": 2150.0, "min_z": 4950.0, "bonus": 20 }
+            ]
+          }
+        },
+        "children": [
+          { "kind": "Lens", "name": "Phase4EndlessStairsBLJ", "params": { "center": [-210, 3174, 3050], "radius": 500, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 90 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WMotR",
+        "doc": "Phase 4 (Visit #106): Wing Mario Over the Rainbow (Wing Cap + 8r -> Star 119).",
+        "params": {
+          "level": 31,
+          "min_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 84,
+          "directive_weights": {
+            "WingRed::Next": 24.0,
+            "RedCoin::Next": 20.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          { "kind": "CapState", "name": "WMotRCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "WMotRStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitS",
+        "doc": "Phase 4 (Visit #107): Bowser in the Sky (8r -> Star 120 + Pipe to Bowser 3) with declarative Spline progress.",
+        "params": {
+          "level": 21,
+          "min_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 90,
+          "directive_weights": {
+            "RedCoin::Next": 22.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0,
+            "Pipe::Enter": 22.0,
+            "Mission::BowserCourse": 22.0,
+            "PurpleSwitch::Press": 16.0
+          },
+          "progress": { "kind": "spline", "name": "bits" }
+        },
+        "children": [
+          { "kind": "PhaseLens", "name": "BitSMovingPlats", "params": { "center": [350, 2600, 0], "radius": 1000, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "PurpleSwitchPress", "name": "BitSPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },
+          { "kind": "StarCollect", "name": "BitSRedStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } },
+          { "kind": "Lens", "name": "BitSPipe", "params": { "center": [351, 6652, -6030], "radius": 600, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser3",
+        "doc": "Phase 4 (Visit #108): Final Bowser fight at 120 stars.",
+        "params": {
+          "level": 34,
+          "min_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 96,
+          "directive_weights": {
+            "Bowser::*": 24.0,
+            "Star::Collect": 28.0,
+            "Dialog::Read": 24.0,
+            "Object::Grab": 0.0
+          }
+        },
+        "children": [
+          {
+            "kind": "Boss",
+            "name": "Bowser3Fight",
+            "params": {
+              "bhv": "bhvBowser",
+              "boss_grid_log2": 8,
+              "step": 200,
+              "sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Ending",
+        "doc": "Phase 4: Grand Star Ending / Credits on Castle Grounds (level 16) at 120 stars.",
+        "params": {
+          "level": 16,
+          "min_stars": 120,
+          "grid_log2": 10,
+          "stage_bonus": 5000
+        },
+        "children": []
+      }
+    ]
+  }
+}

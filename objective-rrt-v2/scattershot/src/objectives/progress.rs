@@ -379,6 +379,11 @@ pub struct Stage {
     /// `key_red_coins` is active and `1 <= red_coins <= 7` (default `true`).
     #[serde(default = "default_true")]
     pub key_red_coin_mask: bool,
+    /// Red-coin subset keying mode: `"unordered"` (default when `key_red_coin_mask`
+    /// is true — keys remaining subset) or `"ordered"` (collapses to `st.red_coins`
+    /// count only, omitting field 6).
+    #[serde(default)]
+    pub red_coin_mode: Option<String>,
     /// 0-based star index in `st.course` for the red-coin star (e.g. `2` for LLL
     /// Star 3). When set, red coins stop keying as soon as that star is owned.
     #[serde(default)]
@@ -390,12 +395,24 @@ pub struct Stage {
     /// (index 6) is uncollected (and optional `coin_acts` matches).
     #[serde(default)]
     pub key_coins: bool,
+    /// Marks a 100-coin Stage for bounded Pareto `(coins, frames)` retention in
+    /// `oss2::archive` (emits field 9 `coin_pareto` = exact `st.coins` while the
+    /// course's 100-coin star is uncollected).
+    #[serde(default)]
+    pub key_coin_pareto: bool,
     /// Optional quantization step for `key_coins` (default 1).
     #[serde(default)]
     pub coin_step: Option<i16>,
     /// Optional 1-based act allowlist for keying yellow coins.
     #[serde(default)]
     pub coin_acts: Option<Vec<u8>>,
+    /// Key `st.ttc_speed` (`gTTCSpeedSetting`, 0..=3) in field 7 (`ttc_speed`).
+    #[serde(default)]
+    pub key_ttc_speed: bool,
+    /// Key quantized `st.water_level.div_euclid(step)` in field 8 (`water_level`)
+    /// when `step > 0` and `st.water_level > -10000` (e.g. WDW water height).
+    #[serde(default)]
+    pub key_water_step: Option<i16>,
     /// Declarative per-Stage directive weight multipliers (exact kind, `"Prefix::*"`, or `"*"`).
     /// Setting `0.0` excludes a directive inside this Stage.
     #[serde(default)]
@@ -485,8 +502,12 @@ impl Stage {
             && self.red_coin_acts.as_ref().is_none_or(|acts| acts.contains(&st.act))
     }
 
+    fn wants_red_coin_mask(&self) -> bool {
+        self.key_red_coin_mask && self.red_coin_mode.as_deref() != Some("ordered")
+    }
+
     fn wants_coins(&self, st: &St) -> bool {
-        self.key_coins
+        (self.key_coins || self.key_coin_pareto)
             && (1..=15).contains(&st.course)
             && !st.has_star(st.course, 6)
             && self.coin_acts.as_ref().is_none_or(|acts| acts.contains(&st.act))
@@ -503,7 +524,18 @@ impl Objective for Stage {
     }
 
     fn fields(&self) -> &[&'static str] {
-        &["pos", "vy_dir", "yaw_q", "health", "red_coins", "coins", "red_coin_mask"]
+        &[
+            "pos",
+            "vy_dir",
+            "yaw_q",
+            "health",
+            "red_coins",
+            "coins",
+            "red_coin_mask",
+            "ttc_speed",
+            "water_level",
+            "coin_pareto",
+        ]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -511,7 +543,7 @@ impl Objective for Stage {
     }
 
     fn needs_objects(&self) -> bool {
-        (self.key_red_coins && self.key_red_coin_mask)
+        (self.key_red_coins && self.wants_red_coin_mask())
             || self
                 .attached_tricks
                 .iter()
@@ -602,7 +634,7 @@ impl Objective for Stage {
         }
         if self.wants_red_coins(st) && st.red_coins > 0 {
             cx.put(4, st.red_coins as i32);
-            if self.key_red_coin_mask
+            if self.wants_red_coin_mask()
                 && st.red_coins < 8
                 && let Some(mask) = hash_red_coin_subset(st)
             {
@@ -610,8 +642,21 @@ impl Objective for Stage {
             }
         }
         if self.wants_coins(st) && st.coins > 0 {
-            let step = self.coin_step.unwrap_or(1).max(1) as i32;
-            cx.put(5, st.coins as i32 / step);
+            if self.key_coin_pareto {
+                cx.put(9, st.coins as i32);
+            } else {
+                let step = self.coin_step.unwrap_or(1).max(1) as i32;
+                cx.put(5, st.coins as i32 / step);
+            }
+        }
+        if self.key_ttc_speed {
+            cx.put(7, st.ttc_speed as i32);
+        }
+        if let Some(step) = self.key_water_step
+            && step > 0
+            && st.water_level > -10000
+        {
+            cx.put(8, (st.water_level as i32).div_euclid(step as i32));
         }
         cx.all_children();
     }
@@ -1003,5 +1048,69 @@ mod tests {
         let rt_out: StageProgress = serde_json::from_str(&s).unwrap();
         assert_eq!(rt_in, rt_out);
         assert_eq!(rt_out.eval_bonus([0.0, 200.0, 0.0], 1, true), 25);
+    }
+
+    #[test]
+    fn stage_ttc_speed_water_step_red_coin_mode_and_coin_pareto() {
+        use crate::testutil::{obj, with_objects};
+
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "TTC",
+                    "params": {
+                        "level": 14, "grid_log2": 8,
+                        "key_ttc_speed": true,
+                        "key_red_coins": true,
+                        "red_coin_mode": "ordered",
+                        "key_coin_pareto": true
+                    }
+                },
+                {
+                    "kind": "Stage",
+                    "name": "WDW",
+                    "params": {
+                        "level": 11, "grid_log2": 8,
+                        "key_water_step": 512
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        // Ordered red_coin_mode should not require objects by itself.
+        assert!(!tree.objects);
+
+        let mut ttc = st([0.0; 3], 0.0, 14, 1, 1);
+        ttc.course = 14;
+        ttc.ttc_speed = 3; // STOPPED
+        ttc.red_coins = 3;
+        ttc.coins = 47;
+        let mut rc_obj = obj("bhvRedCoin", 1, [100.0, 0.0, 0.0]);
+        rc_obj.home = [100.0, 0.0, 0.0];
+        let ttc = with_objects(ttc, vec![rc_obj]);
+        let k_ttc = tree.key(&ttc);
+        assert_eq!(k_ttc.iter().find(|e| e.0 == 1 && e.1 == 4).map(|e| e.2), Some(3));
+        assert!(!k_ttc.iter().any(|e| e.0 == 1 && e.1 == 6), "ordered red_coin_mode omits field 6");
+        assert_eq!(k_ttc.iter().find(|e| e.0 == 1 && e.1 == 7).map(|e| e.2), Some(3));
+        assert_eq!(k_ttc.iter().find(|e| e.0 == 1 && e.1 == 9).map(|e| e.2), Some(47));
+        assert!(!k_ttc.iter().any(|e| e.0 == 1 && e.1 == 5), "key_coin_pareto emits field 9 instead of field 5");
+        assert!(tree.tracks_coins(&ttc));
+
+        // Once 100c star (bit 6) is owned, coin_pareto stops emitting.
+        let mut ttc_done = ttc.clone();
+        ttc_done.course_stars[13] |= 1 << 6;
+        assert!(!tree.key(&ttc_done).iter().any(|e| e.0 == 1 && e.1 == 9));
+
+        // WDW water level step: emits div_euclid when water_level > -10000, omits at -11000.
+        let mut wdw = st([0.0; 3], 0.0, 11, 1, 1);
+        wdw.water_level = 1024;
+        assert_eq!(tree.key(&wdw).iter().find(|e| e.0 == 2 && e.1 == 8).map(|e| e.2), Some(2));
+        wdw.water_level = -256;
+        assert_eq!(tree.key(&wdw).iter().find(|e| e.0 == 2 && e.1 == 8).map(|e| e.2), Some(-1));
+        wdw.water_level = -11000;
+        assert!(!tree.key(&wdw).iter().any(|e| e.0 == 2 && e.1 == 8));
     }
 }

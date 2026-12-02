@@ -233,13 +233,21 @@ impl Tree {
         self.insts.iter().any(|i| i.obj.tracks_coins(st))
     }
 
+    /// Declarative per-stage directive weight override from the active Stage ONLY
+    /// (excluding top-level `config.directive_weights` / Root fallback).
+    pub fn stage_directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.directive_weight(st, kind)
+        } else {
+            None
+        }
+    }
+
     /// Declarative per-stage directive weight override from the active Stage,
     /// falling back to top-level `config.directive_weights` (or legacy Root params).
     pub fn directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
-        let g = self.group(st) as usize;
-        if g > 0
-            && let Some(w) = self.insts[g].obj.directive_weight(st, kind)
-        {
+        if let Some(w) = self.stage_directive_weight(st, kind) {
             return Some(w);
         }
         lookup_weight(&self.config.directive_weights, kind).or_else(|| self.insts[0].obj.directive_weight(st, kind))

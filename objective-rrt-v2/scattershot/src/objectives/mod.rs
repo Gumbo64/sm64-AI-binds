@@ -12,6 +12,7 @@ pub mod tech_kick;
 pub mod tech_misc;
 pub mod boss;
 pub mod busy;
+pub mod facets120;
 pub mod lens;
 pub mod progress;
 pub mod util;
@@ -31,6 +32,9 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "Side" => Box::new(serde_json::from_value::<lens::Side>(p)?),
         "Busy" => Box::new(serde_json::from_value::<busy::Busy>(p)?),
         "Boss" => Box::new(serde_json::from_value::<boss::Boss>(p)?),
+        "ClockHand" => Box::new(serde_json::from_value::<facets120::ClockHand>(p)?),
+        "CapState" => Box::new(serde_json::from_value::<facets120::CapState>(p)?),
+        "ObjectCount" => Box::new(serde_json::from_value::<facets120::ObjectCount>(p)?),
         _ => {
             // The ported families, each with its own kinds.
             let families: [fn(&str, &Value) -> Option<Result<Box<dyn Objective>>>; 10] = [

@@ -171,6 +171,7 @@ pub struct RoutePt {
     pub frame: u32,
     pub phase: Phase,
     pub red_coins: u8,
+    pub coins: i16,
     pub pos: [f32; 3],
     pub cam_yaw: i16,
     pub key: Box<[Entry]>,
@@ -327,6 +328,7 @@ impl Route {
                 frame: s.frame,
                 phase: ph,
                 red_coins: s.red_coins.clamp(0, 8) as u8,
+                coins: s.coins,
                 pos: s.pos,
                 cam_yaw: s.cam_yaw,
                 key,
@@ -342,6 +344,7 @@ impl Route {
             }
             let ph = pts[t].phase;
             let rc = pts[t].red_coins;
+            let coins = pts[t].coins;
             let mut lo = t;
             let lo_min = t.saturating_sub(64).max(start);
             while lo > lo_min && pts[lo - 1].phase == ph {
@@ -356,11 +359,11 @@ impl Route {
             if span >= 20 {
                 let v = dist(pts[lo].pos, pts[hi].pos) / span as f32;
                 let mut score = (32.0 - v).max(0.0);
-                // Bonus if Mario returns near this position 60..360f later in the same phase
-                // and same red_coins count (true loop, not a red-coin circuit!).
+                // Bonus if Mario returns near this position 60..360f later in the same phase,
+                // same red_coins count, and same coin count (true loop, not a coin circuit!).
                 let mut k = t + 60;
                 let k_max = (t + 360).min(n);
-                while k < k_max && pts[k].phase == ph && pts[k].red_coins == rc {
+                while k < k_max && pts[k].phase == ph && pts[k].red_coins == rc && pts[k].coins == coins {
                     if dist(pts[t].pos, pts[k].pos) < 350.0 {
                         score += 24.0;
                         break;
@@ -474,6 +477,12 @@ const KEY_DIST: f32 = 2000.0;
 /// - Lost ONLY on strict, zero-velocity-assumption bounds: `s.frame ≥ record`,
 ///   death/life loss, or leaving the route's phase sequence (never kills wind-up
 ///   strategies like BLJs, wall-kick setups, or long jumps by forcing a pace!).
+/// Whether `s`'s current main course already has its 100-coin star (bit 6).
+#[inline]
+fn has_100c_star(s: &St) -> bool {
+    (1..=15).contains(&s.course) && s.has_star(s.course, 6)
+}
+
 pub struct ReachRoute<'a> {
     tree: &'a Tree,
     pub frame: u32,
@@ -481,6 +490,7 @@ pub struct ReachRoute<'a> {
     pos: [f32; 3],
     phase: Phase,
     target_red_coins: u8,
+    target_coins: i16,
     key: &'a [Entry],
     /// Earlier phases (or earlier red-coin counts): where the route leaves each, and when.
     legs: Vec<(Phase, u8, [f32; 3], u32)>,
@@ -508,6 +518,7 @@ impl<'a> ReachRoute<'a> {
             pos: t.pos,
             phase: t.phase,
             target_red_coins: t.red_coins,
+            target_coins: t.coins,
             key: &t.key,
             legs,
             budget: GaBudget { population: pop, generations: gens, horizon: h },
@@ -557,12 +568,23 @@ impl Objective for ReachRoute<'_> {
         true
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        let cap_switch_gained = ((s.save_flags & 0x0E) & !(start.save_flags & 0x0E)) != 0;
+        let death_exit_ok = s.lives >= 1 && (s.stars > start.stars || cap_switch_gained);
         if s.frame >= self.record
-            || (start.level != 1 && (!s.alive() || s.lives < start.lives || crate::search::is_death_action(s.action)))
+            || (start.level != 1
+                && !death_exit_ok
+                && (!s.alive() || s.lives < start.lives || crate::search::is_death_action(s.action)))
         {
             return Eta::Lost;
         }
-        if phase(s) == self.phase && (s.red_coins.clamp(0, 8) as u8) >= self.target_red_coins {
+        let coins_ok = self.target_coins <= 0
+            || s.coins >= 100
+            || has_100c_star(s)
+            || s.coins >= self.target_coins;
+        if phase(s) == self.phase
+            && (s.red_coins.clamp(0, 8) as u8) >= self.target_red_coins
+            && coins_ok
+        {
             let d = dist(s.pos, self.pos);
             if d <= DONE_DIST || (d <= KEY_DIST && *self.tree.key(s) == *self.key) {
                 return Eta::Done;
@@ -629,6 +651,8 @@ fn carry_and_repair(
         let mut cur_st = read_state(&w.ga.tmp, frame, false);
         let mut cam = cur_st.cam_yaw;
         let lives0 = cur_st.lives;
+        let stars0 = cur_st.stars;
+        let save_flags0 = cur_st.save_flags;
         let mut off = 0u32;
         let mut zone_off = 0u32;
         let mut good_j = j;
@@ -650,7 +674,11 @@ fn carry_and_repair(
             cam = cur_st.cam_yaw;
             let rp = &route.pts[j];
             let z = crate::search::zone(&cur_st);
-            if !cur_st.alive() || cur_st.lives < lives0 || crate::search::is_death_action(cur_st.action) {
+            let cap_switch_gained = ((cur_st.save_flags & 0x0E) & !(save_flags0 & 0x0E)) != 0;
+            let death_exit_ok = cur_st.lives >= 1 && (cur_st.stars > stars0 || cap_switch_gained);
+            if !death_exit_ok
+                && (!cur_st.alive() || cur_st.lives < lives0 || crate::search::is_death_action(cur_st.action))
+            {
                 diverged = true;
                 break;
             }
@@ -779,13 +807,15 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
         }
         let a_phase = route.pts[a].phase;
         let a_rc = route.pts[a].red_coins;
-        // Find end of current `(zone, stars, keys, act, red_coins)` phase (up to 1800f ahead) so
-        // long-range unseeded Move-Library GA jumps straight over 300..1800f loops without skipping red coins!
+        let a_coins = route.pts[a].coins.max(cell.coins);
+        // Find end of current `(zone, stars, keys, act, red_coins, coins)` phase (up to 1800f ahead) so
+        // long-range unseeded Move-Library GA jumps straight over 300..1800f loops without skipping coins!
         let mut phase_end = a;
         let max_scan = (a + 1800).min(last);
         while phase_end < max_scan
             && route.pts[phase_end + 1].phase == a_phase
             && route.pts[phase_end + 1].red_coins == a_rc
+            && route.pts[phase_end + 1].coins <= a_coins
         {
             phase_end += 1;
         }
@@ -875,10 +905,12 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
 }
 
 /// Find reachable spatial loop-shortcuts ahead of `a` in the same `(zone, stars, keys, act, red_coins)`
-/// phase where straight-line travel time is much shorter than the route's duration `k - a`.
-fn find_spatial_shortcut(route: &Route, a: usize, last: usize, rng: &mut SmallRng) -> Option<(usize, usize)> {
+/// phase where straight-line travel time is much shorter than the route's duration `k - a`,
+/// never silently skipping coins (`route.pts[k].coins <= route.pts[a].coins` or `cell_coins >= route.pts[k].coins`).
+fn find_spatial_shortcut(route: &Route, a: usize, last: usize, cell_coins: i16, rng: &mut SmallRng) -> Option<(usize, usize)> {
     let a_phase = route.pts[a].phase;
     let a_rc = route.pts[a].red_coins;
+    let a_coins = route.pts[a].coins;
     let a_pos = route.pts[a].pos;
     let max_scan = (a + 1800).min(last);
     let mut phase_end = a;
@@ -894,12 +926,14 @@ fn find_spatial_shortcut(route: &Route, a: usize, last: usize, rng: &mut SmallRn
     let mut cands: Vec<(usize, f64, usize)> = Vec::new();
     let mut k = a + 80;
     while k <= phase_end {
-        let dt = (k - a) as f64;
-        let min_f = frames_for(dist(a_pos, route.pts[k].pos));
-        if min_f <= 180.0 && min_f * 1.35 + 24.0 < dt {
-            let saving = dt - min_f;
-            let h = ((min_f * 1.65) as usize + 45).min((k - a).saturating_sub(1)).min(300);
-            cands.push((k, saving, h));
+        if route.pts[k].coins <= a_coins || cell_coins >= route.pts[k].coins {
+            let dt = (k - a) as f64;
+            let min_f = frames_for(dist(a_pos, route.pts[k].pos));
+            if min_f <= 180.0 && min_f * 1.35 + 24.0 < dt {
+                let saving = dt - min_f;
+                let h = ((min_f * 1.65) as usize + 45).min((k - a).saturating_sub(1)).min(300);
+                cands.push((k, saving, h));
+            }
         }
         k += 16;
     }
@@ -950,7 +984,7 @@ pub(crate) fn plan_route_job(
     }
     // 50% spatial loop-skip when a genuinely reachable big shortcut exists ahead of `a`!
     if rng.random_bool(0.50)
-        && let Some((t, h)) = find_spatial_shortcut(route, a, last, rng)
+        && let Some((t, h)) = find_spatial_shortcut(route, a, last, cell.coins, rng)
     {
         let rp = &route.pts[t];
         let record = archive.find(&rp.key).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
@@ -1700,7 +1734,7 @@ mod tests {
         // 1. find_spatial_shortcut must NOT bridge from rc=1 (idx 5) across red_coins increments to rc=6 (idx 190).
         let mut rng = SmallRng::seed_from_u64(42);
         for _ in 0..32 {
-            let sc = find_spatial_shortcut(&r, 5, r.pts.len() - 1, &mut rng);
+            let sc = find_spatial_shortcut(&r, 5, r.pts.len() - 1, 0, &mut rng);
             assert!(
                 sc.is_none(),
                 "spatial shortcut must not cross red_coins changes (got {sc:?})"
@@ -1726,5 +1760,90 @@ mod tests {
         let mut s_extra = at(120, 10.0, 22, 10);
         s_extra.red_coins = 7;
         assert_eq!(o.eta(&s_extra, &s_start, m), Eta::Done);
+    }
+
+    #[test]
+    fn reach_route_and_spatial_shortcut_preserve_coins_and_allow_death_exit() {
+        use rand::SeedableRng;
+
+        let tree = Tree::load(ROOT).unwrap();
+        let mut sts = Vec::new();
+        for f in 1..=200u32 {
+            let coins = (10 + ((f - 1) / 4)) as i16; // 10 -> 59 coins
+            let x = if f <= 20 || f >= 180 { 0.0 } else { 500.0 };
+            let mut s = at(f, x, 9, 20);
+            s.course = 1;
+            s.coins = coins;
+            sts.push(s);
+        }
+        let inputs = vec![GamePad::new(0, 0, 0); sts.len()];
+        let r = Route::new("test-coins".into(), 0, inputs, &sts, &tree);
+
+        // 1. find_spatial_shortcut must NOT jump from 11c (idx 5) to 57c (idx 190) when cell has 11c,
+        //    but MAY jump if a duped/faster cell already has >= 60c!
+        let mut rng = SmallRng::seed_from_u64(7);
+        for _ in 0..32 {
+            assert!(find_spatial_shortcut(&r, 5, r.pts.len() - 1, 11, &mut rng).is_none());
+        }
+        let mut saw_jump = false;
+        for _ in 0..32 {
+            if find_spatial_shortcut(&r, 5, r.pts.len() - 1, 60, &mut rng).is_some() {
+                saw_jump = true;
+                break;
+            }
+        }
+        assert!(saw_jump, "duped/surplus coin cell must be allowed to take spatial shortcut");
+
+        // 2. ReachRoute targeting idx 190 (pos=[0,0,0], coins=57):
+        let o = ReachRoute::new(&tree, &r, 5, 190, 220);
+        let m = &mut Mem::default();
+        let mut start = at(6, 0.0, 9, 20);
+        start.course = 1;
+        start.coins = 11;
+        // Standing on target with only 20c (< 57c) is NOT Done.
+        let mut low_c = at(100, 0.0, 9, 20);
+        low_c.course = 1;
+        low_c.coins = 20;
+        assert!(!o.eta(&low_c, &start, m).done());
+        // Reaching target with 57c or 70c (coin substitution / dupe) IS Done.
+        let mut ok_c = low_c.clone();
+        ok_c.coins = 57;
+        assert_eq!(o.eta(&ok_c, &start, m), Eta::Done);
+        ok_c.coins = 70;
+        assert_eq!(o.eta(&ok_c, &start, m), Eta::Done);
+        // Once 100c star (bit 6) is owned, coin count no longer blocks Done.
+        let mut done_100c = low_c.clone();
+        done_100c.course_stars[0] |= 1 << 6;
+        assert_eq!(o.eta(&done_100c, &start, m), Eta::Done);
+
+        // 3. Death-exit unblocked in ReachRoute::eta after gaining a star or cap switch (with lives >= 1).
+        let mut dead_no_prog = at(100, 100.0, 9, 20);
+        dead_no_prog.lives = 3;
+        dead_no_prog.health = 0;
+        assert_eq!(o.eta(&dead_no_prog, &start, m), Eta::Lost);
+
+        let mut dead_after_star = at(18, 0.0, 9, 21);
+        dead_after_star.lives = 3;
+        dead_after_star.health = 0;
+        dead_after_star.coins = 57;
+        // Not Lost on death check (phase differs here, so check with matching star phase).
+        let mut sts_de = Vec::new();
+        for f in 1..=20u32 {
+            let mut s = at(f, 0.0, 9, if f >= 10 { 21 } else { 20 });
+            s.lives = if f >= 15 { 3 } else { 4 };
+            sts_de.push(s);
+        }
+        let r_de = Route::new("test-de".into(), 0, vec![GamePad::new(0, 0, 0); 20], &sts_de, &tree);
+        let o_de = ReachRoute::new(&tree, &r_de, 2, 18, 25);
+        let start_de = at(3, 0.0, 9, 20);
+        assert_eq!(o_de.eta(&dead_after_star, &start_de, m), Eta::Done);
+
+        // Cap-switch death exit (e.g. CotMC / TotWC / VCutM switch pressed + death exit).
+        let mut dead_after_cap = at(100, 0.0, 9, 20);
+        dead_after_cap.lives = 3;
+        dead_after_cap.health = 0;
+        dead_after_cap.save_flags = 0x04; // metal cap switch gained
+        dead_after_cap.coins = 57;
+        assert_eq!(o.eta(&dead_after_cap, &start, m), Eta::Done);
     }
 }

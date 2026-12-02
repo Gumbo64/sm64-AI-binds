@@ -165,6 +165,7 @@ pub fn read_state(game: &SM64Game, frame: u32, objects: bool) -> St {
             wall_normal: m.surface(mario + MARIO_wall).map(|w| m.vec3(w + SURFACE_normal)),
             course_stars: m.bytes(a.gSaveBuffer as usize + save_file * SAVE_FILE_STRIDE + SAVE_FILE_COURSE_STARS),
             save_flags: flags,
+            ttc_speed: m.i8(a.gTTCSpeedSetting as usize) as u8,
             objects: objects.then(|| Arc::new(read_objects(&m))),
         };
         if objects {
@@ -273,7 +274,11 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                 } else if bhv_name(bhv) == Some("bhvSwingPlatform") {
                     // The pendulum's roll (oFaceAngleRoll, 0xD8; swing_platform.inc.c): +-0x2000 over a
                     // 256-frame period, so the objective can time the crossing.
-                    m.i32(o + 0xD8)
+                    m.i32(o + OBJ_oFaceAngleRoll)
+                } else if bhv_name(bhv) == Some("bhvClockMinuteHand") {
+                    // The TTC clock painting's minute hand roll (`oFaceAngleRoll`, 0xD8; clock_arm.inc.c):
+                    // determines `gTTCSpeedSetting` when Mario enters TTC.
+                    m.i32(o + OBJ_oFaceAngleRoll)
                 } else if bhv_name(bhv) == Some("bhvMrI") {
                     // Mr. I's turn so far in one direction (oMrIUnkFC, 0xFC, mr_i.inc.c mr_i_act_2): at
                     // 0x10000 he dies. Reset to 0 whenever his yaw pauses or reverses.

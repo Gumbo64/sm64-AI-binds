@@ -52,6 +52,7 @@ fn st(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor_n: [f32; 3
         wall_normal: None,
         course_stars: [0; 25],
         save_flags: 0,
+        ttc_speed: 0,
         objects: None,
     }
 }

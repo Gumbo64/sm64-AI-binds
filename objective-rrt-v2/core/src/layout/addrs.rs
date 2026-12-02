@@ -30,6 +30,7 @@ pub struct Addrs {
     pub gRedCoinsCollected: u32,
     pub gSaveBuffer: u32,
     pub gStaticSurfacePartition: u32,
+    pub gTTCSpeedSetting: u32,
     pub sActSelectorMenuTimer: u32,
     pub sCSideButtonYaw: u32,
     pub sCurrPlayMode: u32,

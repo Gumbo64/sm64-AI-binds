@@ -30,6 +30,7 @@ pub static ADDRS: Addrs = Addrs {
     gRedCoinsCollected: 0xb09ff8,
     gSaveBuffer: 0xbf7b70,
     gStaticSurfacePartition: 0xb07920,
+    gTTCSpeedSetting: 0xbb0904,
     sActSelectorMenuTimer: 0xbc5c58,
     sCSideButtonYaw: 0xb09958,
     sCurrPlayMode: 0xb0a0ec,

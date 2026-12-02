@@ -33,6 +33,7 @@ pub const OBJ_oDamageOrCoinValue: usize = 384;
 pub const OBJ_oHealth: usize = 388;
 pub const OBJ_oBehParams: usize = 392;
 pub const OBJ_oFaceAngleYaw: usize = 212;
+pub const OBJ_oFaceAngleRoll: usize = 216;
 pub const OBJ_oIntangibleTimer: usize = 156;
 pub const OBJ_oNumLootCoins: usize = 408;
 pub const OBJ_oVelX: usize = 172;
