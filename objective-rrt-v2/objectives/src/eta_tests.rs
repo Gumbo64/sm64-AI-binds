@@ -15,6 +15,7 @@ fn st(level: u32, area: u8, pos: [f32; 3]) -> St {
         pos,
         vel: [0.0; 3],
         forward_vel: 0.0,
+        slide_vel: [0.0; 2],
         yaw: 0,
         pitch: 0,
         angle_vel: [0; 3],
@@ -57,6 +58,7 @@ fn st(level: u32, area: u8, pos: [f32; 3]) -> St {
         wall_normal: None,
         course_stars: [0; 25],
         save_flags: 0,
+        ttc_speed: 0, rng_seed: 0, global_timer: 0,
         objects: None,
     }
 }

@@ -354,7 +354,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("collect") => {
-            let gg = SM64GameGenerator::from_file(&args[2])?;
+            let gg = obrrt_core::version::generator(&args[2])?;
             let threads: usize = args.get(4).map_or(Ok(4), |s| s.parse())?;
             let cap: usize = args.get(5).map_or(Ok(25), |s| s.parse())?;
             let gap: usize = args.get(6).map_or(Ok(20), |s| s.parse())?;
@@ -381,7 +381,7 @@ fn main() -> Result<()> {
             });
         }
         Some("carry") => {
-            let gg = SM64GameGenerator::from_file(&args[2])?;
+            let gg = obrrt_core::version::generator(&args[2])?;
             let recs = load_records(&args[3])?;
             let threads: usize = args.get(4).map_or(Ok(4), |s| s.parse())?;
             let out: Mutex<HashMap<u32, CarryAgg>> = Mutex::new(HashMap::new());
@@ -413,7 +413,7 @@ fn main() -> Result<()> {
             }
         }
         Some("eval") => {
-            let gg = SM64GameGenerator::from_file(&args[2])?;
+            let gg = obrrt_core::version::generator(&args[2])?;
             let recs = load_records(&args[3])?;
             let threads: usize = args.get(4).map_or(Ok(4), |s| s.parse())?;
             let out: Mutex<HashMap<u32, Agg>> = Mutex::new(HashMap::new());

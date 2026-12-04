@@ -163,15 +163,20 @@ fn shore_ahead(st: &St, target: [f32; 3], fv: f32) -> bool {
     .unwrap_or(false)
 }
 
+fn swim_hold_env() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_SWIM_HOLD").is_ok_and(|v| v == "1"))
+}
+
 pub fn swim_plausible(k: Swim, st: &St, target: [f32; 3]) -> bool {
     if !swimming(st) {
         return false;
     }
     let surf = surface(st);
     match k {
-        // The default swimming is this cadence already (the lab: no wins, a
-        // slot taken): not offered.
-        Swim::Tas => false,
+        // With OBRRT_SWIM_HOLD=1 the default swimming is this cadence
+        // already (the lab: no wins, a slot taken): offered without it.
+        Swim::Tas => !swim_hold_env(),
         // A target well below the surface and far: else it is swim-tas.
         Swim::Surface => target[1] < surf - 300.0 && st.hdist(target) > 1200.0 && st.pos[1] < surf - 200.0,
         // A target out of the water the jump reaches.
@@ -224,8 +229,11 @@ fn ramp(cur: i16, target: i16, reverse_cap: i32, a: i32, b: i32) -> i16 {
 }
 
 /// One frame of update_flying with the stick (`cx`, `cy`) as the game reads
-/// it (±64), no collisions.
+/// it (±64), no collisions. Clamps `(cx, cy)` to the stick circle of radius 64
+/// matching SM64 `adjust_analog_stick` (`game_init.c:487`).
 pub fn fly_step(f: &mut Flyer, cx: f32, cy: f32) {
+    let mag = cx.hypot(cy);
+    let (cx, cy) = if mag > 64.0 { (cx * 64.0 / mag, cy * 64.0 / mag) } else { (cx, cy) };
     let tp = -((cy * (f.fv / 5.0)) as i32 as i16);
     f.pitch_vel = ramp(f.pitch_vel, tp, 0x20, 0x20, 0x40);
     let ty = -((cx * (f.fv / 4.0)) as i32 as i16);
@@ -253,37 +261,122 @@ pub fn fly_step(f: &mut Flyer, cx: f32, cy: f32) {
     f.pos[2] += f.fv * cp * cyw;
 }
 
+/// Clamp a flight stick `(cx, cy)` to the N64 radius-64 circle.
+/// At hyperspeed (`fv >= 80`), prioritize pitch authority (`cy` kept within ±60,
+/// `cx` clamped to the remaining circle budget) so hyperspeed never loses pitch
+/// control and skyrockets or crashes.
+pub(crate) fn clamp_fly_stick(cx: f32, cy: f32, fv: f32) -> (f32, f32) {
+    let mag = cx.hypot(cy);
+    if mag <= 64.0 {
+        return (cx, cy);
+    }
+    if fv >= 80.0 {
+        let cy = cy.clamp(-60.0, 60.0);
+        let max_x = (64.0 * 64.0 - cy * cy).max(0.0).sqrt();
+        (cx.clamp(-max_x, max_x), cy)
+    } else {
+        let scale = 64.0 / mag;
+        (cx * scale, cy * scale)
+    }
+}
+
+/// Momentum-aware 2nd-order PD controller for `ACT_FLYING` (`update_flying`).
+/// Accounts for the asymmetric `angle_vel` braking ramps (32/f accelerating vs
+/// 64/f decelerating in pitch; 64/f in yaw) and the speed-proportional nose
+/// drift `(fv - 32) * 6`, returning `(cx, cy)` clamped within the radius-64
+/// stick circle.
+pub(crate) fn fly_pd(st: &St, target: [f32; 3], dive_for_speed: bool) -> (f32, f32) {
+    let fv = st.forward_vel.max(1.0);
+    let drift = if fv > 16.0 {
+        (fv - 32.0) * 6.0
+    } else if fv > 4.0 {
+        (fv - 32.0) * 10.0
+    } else {
+        -1024.0
+    };
+    let dx = target[0] - st.pos[0];
+    let dy = target[1] - st.pos[1];
+    let dz = target[2] - st.pos[2];
+    let hd = dx.hypot(dz).max(1.0);
+
+    let mut want_p = (dy.atan2(hd) * 32768.0 / std::f32::consts::PI).clamp(-9216.0, 9216.0);
+    if fv < 24.0 {
+        want_p = want_p.min(-4096.0);
+    }
+    if dive_for_speed && fv < 100.0 && st.pos[1] - st.floor_y > 500.0 && hd > 1500.0 {
+        want_p = -10922.0;
+    }
+
+    // 2nd-order pitch braking prediction.
+    let avp = st.angle_vel[0] as f32;
+    let p_dot = drift + avp;
+    let b_p = if (p_dot > 0.0 && avp <= 0.0) || (p_dot < 0.0 && avp >= 0.0) { 32.0 } else { 64.0 };
+    let p_stop = st.pitch as f32 + p_dot * p_dot.abs() / (2.0 * b_p);
+    let p_err = want_p - p_stop;
+    let want_avp = (p_err / 4.0).clamp(-2048.0, 2048.0) - drift;
+    let cy = (-5.0 * want_avp / fv).clamp(-64.0, 64.0);
+
+    // 2nd-order yaw braking prediction.
+    let avy = st.angle_vel[1] as f32;
+    let yaw_stop = st.yaw as i32 + (avy * avy.abs() / 128.0) as i32;
+    let yaw_err = wrap(angle(dx, dz) as i32 - yaw_stop);
+    let want_avy = (yaw_err as f32 / 4.0).clamp(-1600.0, 1600.0);
+    let cx = (-4.0 * want_avy / fv).clamp(-64.0, 64.0);
+
+    clamp_fly_stick(cx, cy, fv)
+}
+
 /// Frames a plan looks ahead, and its sticks (each held constant).
 pub const PLAN_FRAMES: usize = 48;
 pub const PLAN_STICKS: [f32; 5] = [-64.0, -32.0, 0.0, 32.0, 64.0];
 
 /// The constant stick (cx, cy) whose predicted flight gets within `reach`
 /// of `aim` soonest (else ends nearest, by distance over speed), avoiding
-/// predicted floors (sampled every 4 frames). Ties go to the first.
+/// predicted floors (sampled every 4 frames, or every frame above fv 100).
+/// Ties go to the first.
 pub fn fly_plan(st: &St, aim: [f32; 3], reach: f32) -> (f32, f32) {
     let zone = st.zone();
+    let fv = st.forward_vel;
+    let horizon = if fv > 70.0 {
+        (2400.0 / fv).clamp(16.0, 48.0) as usize
+    } else {
+        PLAN_FRAMES
+    };
+    let check_every = fv > 100.0;
     let mut best = (f32::MAX, 0.0, 0.0);
-    for &cy in &PLAN_STICKS {
-        for &cx in &PLAN_STICKS {
-            let mut f = Flyer::of(st);
-            let mut score = None;
-            for k in 0..PLAN_FRAMES {
-                fly_step(&mut f, cx, cy);
-                let d = obrrt_core::dist(f.pos, aim);
-                if d < reach {
-                    score = Some(k as f32);
-                    break;
-                }
-                if k % 4 == 3 && geom::floor_y(zone, f.pos[0], f.pos[2], f.pos[1]).is_some_and(|y| f.pos[1] < y + 20.0) && d > 300.0 {
-                    score = Some(f32::MAX / 2.0); // crash
-                    break;
-                }
+    let mut eval = |cx: f32, cy: f32| {
+        let mut f = Flyer::of(st);
+        let mut score = None;
+        for k in 0..horizon {
+            fly_step(&mut f, cx, cy);
+            let d = obrrt_core::dist(f.pos, aim);
+            if d < reach {
+                score = Some(k as f32);
+                break;
             }
-            let s = score.unwrap_or_else(|| PLAN_FRAMES as f32 + obrrt_core::dist(f.pos, aim) / f.fv.max(10.0));
-            if s < best.0 {
-                best = (s, cx, cy);
+            if (check_every || k % 4 == 3) && geom::floor_y(zone, f.pos[0], f.pos[2], f.pos[1]).is_some_and(|y| f.pos[1] < y + 20.0) && d > 300.0 {
+                score = Some(f32::MAX / 2.0); // crash
+                break;
             }
         }
+        let s = score.unwrap_or_else(|| horizon as f32 + obrrt_core::dist(f.pos, aim) / f.fv.max(10.0));
+        if s < best.0 {
+            best = (s, cx, cy);
+        }
+    };
+    for &cy in &PLAN_STICKS {
+        for &cx in &PLAN_STICKS {
+            eval(cx, cy);
+        }
+    }
+    if fv > 70.0 {
+        let cy_eq = (30.0 * (1.0 - 32.0 / fv)).clamp(-64.0, 64.0);
+        for &cx in &PLAN_STICKS {
+            let (cx, cy) = clamp_fly_stick(cx, cy_eq, fv);
+            eval(cx, cy);
+        }
+        let (pd_x, pd_y) = fly_pd(st, aim, false);
+        eval(pd_x, pd_y);
     }
     (best.1, best.2)
 }

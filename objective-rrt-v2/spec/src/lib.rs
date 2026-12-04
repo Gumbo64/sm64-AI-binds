@@ -21,8 +21,26 @@ pub mod json;
 pub mod model;
 
 use std::cell::RefCell;
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+fn next_spec_id() -> u64 {
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn intern_kind(name: &str) -> &'static str {
+    static INTERNED: OnceLock<Mutex<HashSet<&'static str>>> = OnceLock::new();
+    let full = format!("Spec::{name}");
+    let mut set = INTERNED.get_or_init(|| Mutex::new(HashSet::new())).lock().unwrap();
+    if let Some(&s) = set.get(full.as_str()) {
+        return s;
+    }
+    let leaked: &'static str = Box::leak(full.into_boxed_str());
+    set.insert(leaked);
+    leaked
+}
 
 use anyhow::{Context, Result, anyhow, bail};
 use obrrt_core::{Arrival, Eta, GaBudget, Generator, Mem, Objective, Precision, St};
@@ -73,6 +91,7 @@ const REPEAT_FRAMES: f64 = 30.0;
 /// One spec (one variant of it), ready to be an objective.
 #[derive(Debug, Clone)]
 pub struct Spec {
+    id: u64,
     pub name: String,
     pub variant: Option<String>,
     kind: &'static str,
@@ -87,9 +106,24 @@ pub struct Spec {
     needs_objects: bool,
     /// Some predicate uses `thrown_off` (the object's last position is kept).
     tracks: bool,
+    /// `versions`: the game versions it applies to (empty: every version).
+    pub versions: Vec<obrrt_core::Version>,
 }
 
-const TOP_KEYS: &[&str] = &["name", "zone", "zones", "gate", "phases", "lost", "hints", "variants", "params", "expect"];
+const TOP_KEYS: &[&str] = &["name", "zone", "zones", "gate", "phases", "lost", "hints", "variants", "params", "expect", "versions"];
+
+/// `versions`: `"us"`, `"jp"` or a list of them; missing = every version.
+fn parse_versions(v: Option<&Value>, path: &str) -> Result<Vec<obrrt_core::Version>> {
+    let p = key(path, "versions");
+    let one = |x: &Value| -> Result<obrrt_core::Version> {
+        x.as_str().and_then(obrrt_core::Version::parse).ok_or_else(|| anyhow!("{p}: expected \"us\" or \"jp\", got {x}"))
+    };
+    match v {
+        None => Ok(Vec::new()),
+        Some(Value::Array(a)) => a.iter().map(one).collect(),
+        Some(x) => Ok(vec![one(x)?]),
+    }
+}
 
 /// Replaces every string `"$name"` in `v` by `params[name]`.
 fn substitute(v: &Value, params: &serde_json::Map<String, Value>, path: &str) -> Result<Value> {
@@ -220,17 +254,19 @@ impl Spec {
         let tracks = lost.as_ref().is_some_and(|l| l.thrown_ref().is_some())
             || phases.iter().any(|p| p.done.thrown_ref().is_some() || p.penalty.iter().any(|(w, _)| w.thrown_ref().is_some()));
         let needs_objects = needs_objects || phases.iter().any(|p| p.penalty.iter().any(|(w, _)| w.needs_objects()));
-        let kind: &'static str = Box::leak(format!("Spec::{name}").into_boxed_str());
+        let versions = parse_versions(m.get("versions"), path)?;
+        let kind: &'static str = intern_kind(&name);
         let key = match &variant {
             Some(v) => format!("Spec {name} {v}"),
             None => format!("Spec {name}"),
         };
-        Ok(Spec { name, variant, kind, key, zones, gate, phases, lost, hints, expect, needs_objects, tracks })
+        Ok(Spec { id: next_spec_id(), name, variant, kind, key, zones, gate, phases, lost, hints, expect, needs_objects, tracks, versions })
     }
 
     /// The same spec with its GA budget hint set (legs' per-leg budgets).
     pub fn clone_with_budget(&self, b: GaBudget) -> Spec {
         let mut s = self.clone();
+        s.id = next_spec_id();
         s.hints.ga_budget = Some(b);
         s
     }
@@ -253,7 +289,7 @@ impl Spec {
 
     /// Generated from `b`: the gate holds there, outside dialogs and menus.
     pub fn applies(&self, b: &St) -> bool {
-        !b.modal() && self.gate_holds(b)
+        obrrt_core::version::applies(&self.versions) && !b.modal() && self.gate_holds(b)
     }
 
     fn phase_done(&self, i: usize, s: &St, start: &St, phase_start: u32) -> bool {
@@ -362,6 +398,10 @@ impl Spec {
     }
 
     fn eta_inner(&self, s: &St, start: &St, mem: &mut Mem) -> (Eta, usize) {
+        if mem.flags & INIT == 0 {
+            mem.flags |= INIT;
+            Self::enter_phase(0, s, mem);
+        }
         if let Some(l) = &self.lost {
             if holds(l, &Cx { s, start, target: None, phase_start: mem.f[2] as u32 }) {
                 return (Eta::Lost, mem.f[0] as usize);
@@ -405,24 +445,31 @@ impl Spec {
 }
 
 thread_local! {
-    /// Per thread: (spec, frame) -> its current phase from the last eta
+    /// Per thread: (spec_id, frame) -> its current phase from the last eta
     /// call, for steering (which gets no Mem).
-    static PHASE: RefCell<HashMap<usize, (u32, usize)>> = RefCell::new(HashMap::new());
+    static PHASE: RefCell<HashMap<u64, (u32, usize)>> = RefCell::new(HashMap::new());
 }
 
 fn cache_phase(spec: &Spec, frame: u32, phase: usize) {
     PHASE.with(|m| {
-        m.borrow_mut().insert(spec as *const Spec as usize, (frame, phase));
+        let mut map = m.borrow_mut();
+        if map.len() > 1024 {
+            map.clear();
+        }
+        map.insert(spec.id, (frame, phase));
     });
 }
 
 fn cached_phase(spec: &Spec, frame: u32) -> Option<usize> {
     PHASE.with(|m| {
-        m.borrow().get(&(spec as *const Spec as usize)).filter(|(f, _)| frame.abs_diff(*f) <= 1).map(|&(_, p)| p.min(spec.phases.len() - 1))
+        m.borrow().get(&spec.id).filter(|(f, _)| frame.abs_diff(*f) <= 1).map(|&(_, p)| p.min(spec.phases.len() - 1))
     })
 }
 
 impl Objective for Spec {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        &self.versions
+    }
     fn kind(&self) -> &'static str {
         self.kind
     }
@@ -487,7 +534,7 @@ impl Objective for Spec {
 
 /// Node positions from a run's nodes.csv (`{"node": id}` targets).
 pub fn node_positions(run_dir: &str) -> Result<HashMap<u32, [f32; 3]>> {
-    let csv = obrrt_core::sys::fs::read_to_string(format!("{run_dir}/nodes.csv")).with_context(|| format!("reading {run_dir}/nodes.csv"))?;
+    let csv = std::fs::read_to_string(format!("{run_dir}/nodes.csv")).with_context(|| format!("reading {run_dir}/nodes.csv"))?;
     let mut out = HashMap::new();
     for l in csv.lines().skip(1) {
         let c: Vec<&str> = l.split(',').collect();
@@ -535,9 +582,9 @@ pub fn load(path: &str, run_dir: Option<&str>) -> Result<Vec<Spec>> {
     };
     let lookup = nodes.map(|n| move |id: u32| n.get(&id).copied());
     let nodes_fn: Option<&NodePos> = lookup.as_ref().map(|f| f as &NodePos);
-    let meta = obrrt_core::sys::fs::metadata(path).with_context(|| format!("OBRRT_SPEC: {path}"))?;
+    let meta = std::fs::metadata(path).with_context(|| format!("OBRRT_SPEC: {path}"))?;
     let files: Vec<String> = if meta.is_dir() {
-        let mut v: Vec<String> = obrrt_core::sys::fs::read_dir(path)?
+        let mut v: Vec<String> = std::fs::read_dir(path)?
             .filter_map(|e| e.ok())
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|x| x == "json"))
@@ -550,7 +597,7 @@ pub fn load(path: &str, run_dir: Option<&str>) -> Result<Vec<Spec>> {
     };
     let mut out = Vec::new();
     for f in files {
-        let text = obrrt_core::sys::fs::read_to_string(&f).with_context(|| format!("reading {f}"))?;
+        let text = std::fs::read_to_string(&f).with_context(|| format!("reading {f}"))?;
         out.extend(parse_doc(&text, &f, nodes_fn)?);
     }
     let mut keys = std::collections::HashSet::new();
@@ -562,24 +609,37 @@ pub fn load(path: &str, run_dir: Option<&str>) -> Result<Vec<Spec>> {
     Ok(out)
 }
 
-/// The specs the running config names (`OBRRT_SPEC`, node targets from `OBRRT_SPEC_RUN`),
-/// loaded once per config; None when unset.
+static PATH_OVERRIDE: OnceLock<String> = OnceLock::new();
+
+/// Sets the spec path explicitly (`atlas_search --directives <file|dir>`; an
+/// empty string means none), taking precedence over the `OBRRT_SPEC` env var
+/// that legacy binaries still use. Call before the first [`from_env`]/[`extra`];
+/// first call wins (returns false if a path was already set).
+pub fn set_path(path: impl Into<String>) -> bool {
+    PATH_OVERRIDE.set(path.into()).is_ok()
+}
+
+/// The specs named by [`set_path`] or else `OBRRT_SPEC` (node targets from
+/// `OBRRT_SPEC_RUN`), loaded once; None when unset.
 pub fn from_env() -> Result<Option<&'static [Arc<Spec>]>> {
-    let loaded = obrrt_core::per_config!(std::result::Result<Option<Vec<Arc<Spec>>>, String>, |cfg| {
-        match cfg.objectives.spec.as_deref().filter(|p| !p.is_empty()) {
-            Some(p) => load(p, cfg.objectives.spec_run.as_deref())
-                .map(|specs| {
-                    eprintln!("OBRRT_SPEC: {} spec objectives from {p}: {}", specs.len(), specs.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
-                    Some(specs.into_iter().map(Arc::new).collect())
-                })
-                .map_err(|e| format!("{e:#}")),
-            None => Ok(None),
-        }
-    });
-    match loaded {
-        Ok(v) => Ok(v.as_deref()),
-        Err(e) => Err(anyhow::anyhow!("{e}")),
+    static SPECS: OnceLock<Option<Vec<Arc<Spec>>>> = OnceLock::new();
+    if SPECS.get().is_none() {
+        let path = match PATH_OVERRIDE.get() {
+            Some(p) => Ok(p.clone()),
+            None => std::env::var("OBRRT_SPEC"),
+        };
+        let v = match path {
+            Ok(p) if !p.is_empty() => {
+                let run = std::env::var("OBRRT_SPEC_RUN").ok();
+                let specs = load(&p, run.as_deref())?;
+                eprintln!("OBRRT_SPEC: {} spec objectives from {p}: {}", specs.len(), specs.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
+                Some(specs.into_iter().map(Arc::new).collect())
+            }
+            _ => None,
+        };
+        let _ = SPECS.set(v);
     }
+    Ok(SPECS.get().unwrap().as_deref())
 }
 
 /// The specs that apply at `b` (empty with `OBRRT_SPEC` unset). For oss2's
@@ -621,4 +681,46 @@ pub fn wrap(inner: Arc<dyn Generator>) -> Result<Arc<dyn Generator>> {
         None => inner,
         Some(specs) => Arc::new(WithSpecs { inner, specs }),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn intern_kind_deduplicates() {
+        let a = intern_kind("unit_test_kind_xyz");
+        let b = intern_kind("unit_test_kind_xyz");
+        assert!(std::ptr::eq(a, b));
+        assert_eq!(a, "Spec::unit_test_kind_xyz");
+    }
+
+    #[test]
+    fn lost_phase_elapsed_does_not_trigger_on_frame_zero() {
+        let json: Value = serde_json::json!({
+            "name": "test_elapsed",
+            "zone": [9, 1],
+            "gate": { "all": [] },
+            "lost": { "phase_elapsed": { "gt": 10 } },
+            "phases": [
+                { "frames": 30, "done": { "phase_elapsed": { "ge": 20 } } }
+            ]
+        });
+        let specs = Spec::parse(&json, "test", None).unwrap();
+        assert_eq!(specs.len(), 1);
+        let spec = &specs[0];
+        let mut st = St::default();
+        st.level = 9;
+        st.area = 1;
+        st.frame = 5000; // Non-zero game frame! Previously `5000 - 0 > 10` triggered Lost immediately!
+        let mut mem = Mem::default();
+        let (eta, phase) = spec.eta_phase(&st, &st, &mut mem);
+        assert!(!matches!(eta, Eta::Lost), "got {eta:?} on initial frame 5000");
+        assert_eq!(phase, 0);
+        // Advancing past 10 frames DOES trigger Lost:
+        let mut st_late = st.clone();
+        st_late.frame = 5015;
+        let (eta2, _) = spec.eta_phase(&st_late, &st, &mut mem);
+        assert!(matches!(eta2, Eta::Lost), "expected Lost after 15 frames, got {eta2:?}");
+    }
 }

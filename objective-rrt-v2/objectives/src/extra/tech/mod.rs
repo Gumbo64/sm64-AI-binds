@@ -23,7 +23,7 @@
 //! `location,gateclip`. An unknown entry is an error.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use obrrt_core::{Obj, Objective, St};
 
@@ -42,14 +42,31 @@ mod kinghits;
 mod whomphits;
 mod lakituskip;
 mod openers;
+mod wfclimb;
 pub mod blj;
+pub mod thiblj;
 pub mod lblj;
+pub mod star16;
+pub mod star120;
+pub mod pssabc;
+pub mod cupbraking;
 pub mod bljany;
+pub mod bljfast;
 mod poleredirect;
 mod hyperclimb;
 mod speedchain;
 mod hyperwalk;
+mod hyperfly;
 pub mod bombclip;
+pub mod moatwarp;
+pub mod vcutm_sblj;
+pub mod pausebuf;
+mod fastexit;
+pub mod waterwarp;
+pub mod freesetup;
+pub mod safeland;
+mod lllvolcano;
+pub mod rng_grind;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -58,6 +75,7 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("kinghits") { kinghits::generate(b, o, out); }
     if enabled("whomphits") { whomphits::generate(b, o, out); }
     if enabled("lakituskip") { lakituskip::generate(b, o, out); }
+    if enabled("fastexit") { fastexit::generate(b, o, out); }
 }
 
 /// Objectives from the technique files in this directory, once per `b`.
@@ -67,6 +85,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("wftop") { out.extend(wftop::TopKick::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("ccmslideskip") { out.extend(ccmslideskip::SlideSkip::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("wfcless") { out.extend(wfcless::Cless::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
+    if enabled("wfclessbelow") { out.extend(wfcless::ClessBelow::new(b).map(|x| Arc::new(x) as Arc<dyn Objective>)); }
     if enabled("wallkick") { wallkick::Climb::generate(b, wallkick::Mode::WallKick, out); }
     if enabled("tjwk") { wallkick::Climb::generate(b, wallkick::Mode::Tjwk, out); }
     if enabled("wksideflip") { wallkick::Climb::generate(b, wallkick::Mode::SideFlip, out); }
@@ -81,18 +100,32 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("jrbcaveclip") { out.extend(jrbcaveclip::CaveClip::new(b)); }
     if enabled("jrbclesshyper") { out.extend(jrbcless::PillarHyper::new(b)); }
     if enabled("lblj") && lblj::Lblj::start(b) { out.push(Arc::new(lblj::Lblj)); }
+    if enabled("star16") { star16::generate_level(b, out); }
+    if enabled("star120") { star120::generate_level(b, out); }
+    if enabled("pssabc") { pssabc::generate_level(b, out); }
+    if enabled("cupbraking") { cupbraking::generate(b, out); }
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
+    if enabled("thiblj") { thiblj::ThiBlj::generate(b, out); }
     if enabled("poleredirect") { poleredirect::PoleRedirect::generate(b, out); }
     if enabled("hyperclimb") { hyperclimb::HyperClimb::generate(b, out); }
+    if enabled("hyperfly") { hyperfly::HyperFly::generate(b, out); }
     if enabled("speedchain") { speedchain::SpeedChain::generate(b, out); }
     if enabled("bljany") { bljany::BljAny::generate(b, out); }
     if enabled("hyperwalk") { hyperwalk::generate(b, out); }
     if enabled("bombclip") { bombclip::BombClip::generate(b, out); }
+    if enabled("moatwarp") { moatwarp::MoatWarpBlj::generate(b, out); }
+    if enabled("vcutmsblj") { vcutm_sblj::VcutmBasementSblj::generate(b, out); }
     if enabled("lakituskip") { lakituskip::generate_level(b, out); }
     if enabled("wfopener") { openers::generate_level(b, openers::Which::Wf, out); }
     if enabled("bobopener") { openers::generate_level(b, openers::Which::Bob, out); }
+    if enabled("wfclimb") && std::env::var("OBRRT_WFCLIMB").is_ok_and(|v| v == "1") { wfclimb::generate_level(b, out); }
     if enabled("slidekick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Slide))); }
     if enabled("jumpkick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Jump))); }
+    if enabled("safeland") { safeland::generate_level(b, out); }
+    if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
+    if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
+    if travel::aim_on() { travel::generate_aim(b, out); }
+    waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +167,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
 }, Technique {
     name: "wfcless",
     description: "Wf::Cless: WF star 6 without the cannon: fall off the walkway by the corner and ledge-grab into the wall beside the star (v19 found it)",
+    tags: &[Tag::Star, Tag::Location],
+    course: Some(2),
+}, Technique {
+    name: "wfclessbelow",
+    description: "Wf::ClessBelow: WF star 6 (Blast Away the Wall) cannonless from BELOW as the 2026 120-star TAS does (f21005-21127, 4.1s from spawn): backflip onto spawn pole -> pole wall-kick + dive onto wet plateau -> double + triple jump -> 2 corner wall kicks -> quarter-step ledge-grab collect at (620, 2290, 2744)",
     tags: &[Tag::Star, Tag::Location],
     course: Some(2),
 }, Technique {
@@ -210,6 +248,26 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     tags: &[Tag::Location],
     course: None,
 }, Technique {
+    name: "star16",
+    description: "16-star skip Directives: Door30Blj (SBLJ past 30-star door), MipsClip (carry MIPS past 30-star door), Door50Blj (2F->3F stair BLJ past 50-star door), Climb3F, EndlessStairsBlj (BLJ up endless stairs to BitS); also softens DDD/BitFS/BitS warps once physically behind each locked door",
+    tags: &[Tag::Location],
+    course: None,
+}, Technique {
+    name: "star120",
+    description: "120-star castle Directives: Tech::ToadHmcKnockback (Basement HMC Toad star grab + wall jump-kick -48 knockback glide onto HMC metal portal) and TtcClock::EnterAt (Upstairs TTC clock minute-hand timed entry for STOPPED/SLOW/FAST/RANDOM)",
+    tags: &[Tag::Location],
+    course: None,
+}, Technique {
+    name: "pssabc",
+    description: "ABC Princess's Secret Slide Directives: Tech::PssAbcButtBounce (0 new A presses, 0.5xA held or strict 0xA with PSS_ABC_NO_A=1; butt-bounce on flat floor -> ACT_FREEFALL via actionTimer>30 & pos.y-floor_y>500 -> ground pound box at (-6385,-4200,5770)) and Tech::PssAbcBrakingHs (braking hyperspeed setup on PSS slopes, B escape)",
+    tags: &[Tag::Location, Tag::Star],
+    course: Some(20),
+}, Technique {
+    name: "cupbraking",
+    description: "Tech::CUpBrakingHsg: general level-agnostic C-Up braking HSG on slippery slopes (sin(slope) > 0.0755); enters ACT_BRAKING from ACT_CROUCH_SLIDE via INPUT_FIRST_PERSON (U_CBUTTONS) to suppress INPUT_ABOVE_SLIDE exits and build uncapped speed into convex corners, handing off to Tech::HyperWalk",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
     name: "blj",
     description: "Tech::Blj / Tech::BljRun: BLJ at TAS spots (BoB elevator to the summit and lobby left steps into CCM: rule overlay on the GA; WF stairs to the Wild Blue ledge: stick-back + A/Z hints); graded BLJ metric as progress",
     tags: &[Tag::Movement],
@@ -219,6 +277,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::BljAny: BLJ anywhere blj_ok holds (rising object floor, low ceiling, steep non-slippery slope, or already <= -53; ref/blj-conditions.md), one per 400 cell; GA + BLJ overlay; graded BLJ metric; success = landing <= -100 800+ away or 2500 behind by dist/60",
     tags: &[Tag::Movement],
     course: None,
+}, Technique {
+    name: "moatwarp",
+    description: "Tech::MoatWarpBlj (also needs OBRRT_MOATWARP=1): the 2026 TAS opening, BLJ up the castle-grounds moat bank (3442, -166, 787) to a wall stall, x1.5 per 2 frames, then one walking frame into the VCutM warp (-3379, -815, -2025) r 600; BLJ overlay + free exit; success = VCutM after a BLJ",
+    tags: &[Tag::Location, Tag::Star],
+    course: Some(22),
 }, Technique {
     name: "bljkinds",
     description: "bljany's extra BLJ kinds (CATALOGUE G02): rising object floor without oVelY (tilted object floor or a known platform), shallow-water slope (water-100 < y < water-40, no slide test), blocked quarter step (LONG_JUMP at the floor, vy -2/-4, fv <= -3), step riser (LONG_JUMP_LAND at -53 < fv <= -20 on a flat floor: growth seen, not just a wall behind); water gate y > water-100",
@@ -259,6 +322,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Opener::Bob: from the BoB painting landing, the Chain Chomp plateau near (1600, 768, 4150) within 6 s (TAS 5.1 s with slide-kick / dive-rollout chains); A/B hints",
     tags: &[Tag::Location],
     course: Some(1),
+}, Technique {
+    name: "wfclimb",
+    description: "Wf::FortressClimb: from the WF painting landing, the fortress top (y 3584, within 1450 of the Whomp King: a whomphits start) within 8 / 11 / 15 s (distance to the arena disc; TAS 175 frames: long jumps, wall kicks, dive rollouts, steep jumps, side-flip wall kick); progress = distance gained on long-jump / wall-kick / flip / steep-jump / dive / rollout frames only, every loss counted, minus 1 a frame (no walk credit); success needs one in the segment; Z/A/B hints; experimental: also needs OBRRT_WFCLIMB=1 (0 successes in 4 test trees)",
+    tags: &[Tag::Location],
+    course: Some(2),
 }, Technique {
     name: "poleredirect",
     description: "Tech::PoleRedirect: hyperspeed (|vel_xz| >= 150) into a tree/pole low on its trunk keeps the speed in vel; on the IDLE frame stick + Z + C-up crouch-slides at +|v| along the stick, BRAKING keeps it, A+B jump-kicks (TAS BoB tree +380); success fv >= 0.8 stored within 10 frames; also makes blj bob-elevator succeed at the tree (300+ toward it)",
@@ -304,7 +372,44 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::BombClip: at a wall with a floor seen 150-300 behind it, air-throw a bob-omb towards the wall, regrab it as it bloats (hitbox 65->117), carry it facing away (it pushes Mario back ~49/frame) to the wall and release it at the hand (push up to ~110) through the wall; keyed rule overlay (release/regrab windows); progress 0 until a bloated-bob-omb push frame, then depth through the plane; success past the plane on a floor (or a star) with the bob-omb/explosion near",
     tags: &[Tag::Movement],
     course: None,
+}, Technique {
+    name: "fastexit",
+    description: "Tech::FastExit (OBRRT_FASTEXIT=1): grab a star with a death warp already queued (below a death plane's line, 20 frames, or out of bounds, 48) so the death exit replaces the star dance, kick-out and save menu (~160 frames); progress tiers doomed > over a death plane > rest",
+    tags: &[Tag::Location],
+    course: None,
+}, Technique {
+    name: "safeland",
+    description: "Tech::SafeLand: cancel fall damage and 82-frame hard knockback from fast falls via late air-kick (B at fv<=28 resets peakHeight), air-dive into rollout (B at fv>28 or FREEFALL -> DIVE_SLIDE -> A), wall kick, or ledge grab; B/A hints",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "lllvolcano",
+    description: "Lll::VolcanoShortcut: LLL Volcano interior (L22 A2) double re-armed ACT_LAVA_BOOST climb off the two SURFACE_BURNING waterfall apron/ridge floor triangles ([85,335,-2833] -> [137,1395,-2892]) onto the upper walkway ([366,2551,-2658]); requires health >= 0x700",
+    tags: &[Tag::Star, Tag::Location],
+    course: Some(7),
+}, Technique {
+    name: "hyperfly",
+    description: "Tech::HyperFly: Wing Cap hyperspeed flying (Launch via DJ->FTJ 6f A-cut->ACT_FLYING keeping 100% fv, DiveGain speed-building dives when high & slow, and Target flight to stars/red coins/sky places with momentum-aware fly_pd overlay)",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "rnggrind",
+    description: "Rng::Toggle: generalized movement-preserving RNG branching macro (0f-2f dust/skid wiggle, hop dust, water splash) to smoothly branch gRandomSeed16 mid-stage toward RngLens choke points or OBRRT_RNG_TARGETS",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "thiblj",
+    description: "Tech::ThiBlj: Tiny-Huge Island Huge Island (L13A1) BLJs decoded from 7310M (US & JP): two-stage beach/mid-hill slope BLJ -> Red Coin Cave (L13A3), low-ceiling overhang BLJ -> island-wide HyperWalk, and east 7-deg ramp BLJ -> Koopa the Quick Flag",
+    tags: &[Tag::Location, Tag::Star],
+    course: Some(13),
+}, Technique {
+    name: "vcutmsblj",
+    description: "Tech::VcutmBasementSblj: VCutM (L18A1) SE rising-platform SBLJ (~1.11M slideVel conservation across pit warp) -> Castle Grounds (L16A1) shallow moat-bank Z-exit -> analytical 2-hop dry-PU transfer (y=-511) -> 1-frame Q-step into undrained Basement Moat Door -> Basement (L6A3) (US & JP)",
+    tags: &[Tag::Location],
+    course: Some(22),
 }];
+
+static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();
 
 /// Parses an `OBRRT_TECH` value into the set of enabled technique names.
 pub fn parse(spec: &str) -> Result<HashSet<&'static str>, String> {
@@ -346,10 +451,11 @@ pub fn parse(spec: &str) -> Result<HashSet<&'static str>, String> {
     Ok(set)
 }
 
-/// Checks an `OBRRT_TECH` value (an unknown entry is an error); the techniques themselves come from the
-/// running config ([`obrrt_core::config::current`]).
+/// Sets the enabled techniques once, before the search starts. Without a
+/// call every technique is on (`all`).
 pub fn configure(spec: &str) -> Result<(), String> {
-    parse(spec).map(|_| ())
+    let set = parse(spec)?;
+    ENABLED.set(set).map_err(|_| "techniques already configured".to_string())
 }
 
 /// The enabled techniques' names (for the run's log).
@@ -357,20 +463,12 @@ pub fn enabled_names() -> Vec<&'static str> {
     TECHNIQUES.iter().map(|t| t.name).filter(|n| enabled(n)).collect()
 }
 
-/// Whether technique `name` is on in the running config (`OBRRT_TECH`; an unparsable value turns all on).
+/// Whether technique `name` is on.
 pub fn enabled(name: &str) -> bool {
-    thread_local! {
-        static CACHE: std::cell::RefCell<(usize, Option<HashSet<&'static str>>)> = const { std::cell::RefCell::new((0, None)) };
+    match ENABLED.get() {
+        Some(set) => set.contains(name),
+        None => true,
     }
-    let cfg = obrrt_core::config::current();
-    let key = cfg as *const _ as usize;
-    CACHE.with(|c| {
-        let mut c = c.borrow_mut();
-        if c.0 != key {
-            *c = (key, parse(&cfg.objectives.tech).ok());
-        }
-        c.1.as_ref().is_none_or(|set| set.contains(name))
-    })
 }
 
 #[cfg(test)]
@@ -412,6 +510,7 @@ pub(crate) mod testkit {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -454,6 +553,7 @@ pub(crate) mod testkit {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(Vec::new())),
         }
     }

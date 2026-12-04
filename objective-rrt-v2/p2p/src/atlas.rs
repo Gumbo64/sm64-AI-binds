@@ -1,0 +1,182 @@
+//! Atlases that need no files: `--builtin-atlas <name>` (embedded in the
+//! binary) and `--atlas-url <url>` (fetched). Either becomes a file in a
+//! private temp directory (whose name we choose) that the search loads as it
+//! would any `--atlas`.
+
+use std::path::PathBuf;
+
+use anyhow::{Context, Result, ensure};
+
+use crate::fetch;
+
+pub const BUILTIN: &[(&str, &str)] = &[
+    ("star16_moatwarp_jp", include_str!("../../oss2/atlases/star16_moatwarp_jp.json")),
+    ("star120_jp", include_str!("../../oss2/atlases/star120_jp.json")),
+];
+
+pub fn builtin(name: &str) -> Result<&'static str> {
+    BUILTIN.iter().find(|(n, _)| *n == name).map(|(_, t)| *t).with_context(|| {
+        format!("unknown built-in atlas {name:?} (have: {})", BUILTIN.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "))
+    })
+}
+
+/// A file name stem made only of `[A-Za-z0-9_-]`, from the last path segment of a URL.
+pub fn stem_of_url(url: &str) -> String {
+    let seg = fetch::check_url(url).ok().and_then(|u| u.path_segments().and_then(|mut s| s.next_back().map(str::to_string))).unwrap_or_default();
+    let seg = seg.strip_suffix(".json").unwrap_or(&seg);
+    let s: String = seg.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_' || *c == '-').take(48).collect();
+    if s.is_empty() { "atlas".into() } else { s }
+}
+
+/// The text is a JSON object with an `atlas` tree (what `Tree::load` reads):
+/// a cheap check before it is written anywhere. The search validates the rest.
+pub fn check_atlas_text(t: &str) -> Result<()> {
+    let v: serde_json::Value = serde_json::from_str(t).context("atlas is not valid JSON")?;
+    ensure!(v.get("atlas").is_some_and(|a| a.is_object()), "atlas JSON has no \"atlas\" object");
+    Ok(())
+}
+
+/// Keys that name a file: never allowed with a non-empty string in an atlas
+/// from the network (the search would open that path: `/dev/zero`, a FIFO, a
+/// UNC path). `config.trick_pool` is the only such field the search reads; the
+/// scan also refuses anything else that looks like one, at any depth.
+pub fn check_fetched_atlas(t: &str) -> Result<()> {
+    check_atlas_text(t)?;
+    let v: serde_json::Value = serde_json::from_str(t)?;
+    if let Some(p) = v.pointer("/config/trick_pool").filter(|p| !p.is_null()) {
+        let ok = p.as_str().is_some_and(|s| matches!(s.trim(), "" | "builtin"));
+        ensure!(ok, "fetched atlas sets config.trick_pool to a file path; only \"builtin\" or nothing is allowed for atlases from the network");
+    }
+    fn walk(v: &serde_json::Value, at: &str) -> Result<()> {
+        match v {
+            serde_json::Value::Object(m) => {
+                for (k, x) in m {
+                    let kl = k.to_ascii_lowercase();
+                    let names_file = kl.contains("path") || kl.contains("file") || kl == "trick_pool";
+                    if names_file && !(kl == "trick_pool" && at == "/config") {
+                        ensure!(x.as_str().is_none_or(|s| s.trim().is_empty()) && !x.is_array() && !x.is_object(), "fetched atlas has a file-naming field {at}/{k}; not allowed for atlases from the network");
+                    }
+                    walk(x, &format!("{at}/{k}"))?;
+                }
+            }
+            serde_json::Value::Array(a) => a.iter().try_for_each(|x| walk(x, at))?,
+            _ => {}
+        }
+        Ok(())
+    }
+    walk(&v, "")
+}
+
+/// The name (and so the `runs/<name>` directory) of an atlas fetched from
+/// `url`: a distinct prefix and a hash of the URL, never just what the page
+/// says, so it cannot land in an existing run's directory.
+pub fn fetched_name(url: &str) -> String {
+    let h = blake3::hash(url.trim().as_bytes());
+    format!("url-{}-{}", stem_of_url(url).chars().take(24).collect::<String>(), &h.to_hex()[..8])
+}
+
+/// A private temp directory holding one atlas file; removed on drop.
+pub struct TempAtlas {
+    dir: PathBuf,
+    pub path: String,
+}
+
+impl TempAtlas {
+    pub fn write(stem: &str, text: &str) -> Result<TempAtlas> {
+        check_atlas_text(text)?;
+        ensure!(!stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'), "bad atlas name");
+        let dir = std::env::temp_dir().join(format!("oss2-p2p-{}-{:08x}", std::process::id(), rand::random::<u32>()));
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            b.mode(0o700);
+        }
+        b.create(&dir).with_context(|| format!("creating {}", dir.display()))?;
+        let f = dir.join(format!("{stem}.json"));
+        std::fs::write(&f, text)?;
+        let path = f.to_str().context("temp path is not UTF-8")?.to_string();
+        Ok(TempAtlas { dir, path })
+    }
+
+    pub async fn fetch(url: &str) -> Result<TempAtlas> {
+        let text = fetch::get_text(url, fetch::MAX_ATLAS_BYTES).await.context("--atlas-url")?;
+        check_fetched_atlas(&text)?;
+        TempAtlas::write(&fetched_name(url), &text)
+    }
+
+    /// The temp directory (so a signal handler can remove it).
+    pub fn dir(&self) -> PathBuf {
+        self.dir.clone()
+    }
+
+    pub fn builtin(name: &str) -> Result<TempAtlas> {
+        TempAtlas::write(name, builtin(name)?)
+    }
+}
+
+impl Drop for TempAtlas {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.dir);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn builtin_atlases_are_valid_and_unknown_names_listed() {
+        for (n, t) in BUILTIN {
+            check_atlas_text(t).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+        let e = builtin("nope").unwrap_err().to_string();
+        assert!(e.contains("star16_moatwarp_jp") && e.contains("star120_jp"));
+    }
+
+    #[test]
+    fn url_stems_are_sanitised() {
+        assert_eq!(stem_of_url("https://x.org/a/star120_jp.json?x=1"), "star120_jp");
+        assert_eq!(stem_of_url("https://x.org/../..%2f$(rm).json"), "2frm");
+        assert_eq!(stem_of_url("https://x.org/"), "atlas");
+    }
+
+    #[test]
+    fn fetched_atlases_cannot_name_files() {
+        let ok = |c: &str| check_fetched_atlas(&format!(r#"{{"config": {c}, "atlas": {{}}}}"#));
+        assert!(ok("{}").is_ok());
+        assert!(ok(r#"{"trick_pool": null}"#).is_ok());
+        assert!(ok(r#"{"trick_pool": ""}"#).is_ok());
+        assert!(ok(r#"{"trick_pool": "builtin"}"#).is_ok());
+        for bad in ["/dev/zero", "/tmp/fifo", r"\\\\host\\share\\x", "tricks.json", "../x"] {
+            assert!(ok(&format!(r#"{{"trick_pool": {}}}"#, serde_json::to_string(bad).unwrap())).is_err(), "{bad}");
+        }
+        assert!(check_fetched_atlas(r#"{"atlas": {"params": {"spots_file": "/dev/zero"}}}"#).is_err());
+        // The shipped atlases are clean.
+        for (n, t) in BUILTIN {
+            check_fetched_atlas(t).unwrap_or_else(|e| panic!("{n}: {e}"));
+        }
+    }
+
+    #[test]
+    fn fetched_names_are_prefixed_and_hashed() {
+        let a = fetched_name("https://x.org/star120_jp.json");
+        assert!(a.starts_with("url-star120_jp-") && a.len() == "url-star120_jp-".len() + 8, "{a}");
+        assert_ne!(a, fetched_name("https://y.org/star120_jp.json"));
+        assert!(fetched_name("https://x.org/").starts_with("url-atlas-"));
+        // Never equal to a plain run name like `star120_jp`.
+        assert_ne!(a, "star120_jp");
+    }
+
+    #[test]
+    fn temp_atlas_is_private_and_cleaned_up() {
+        let d;
+        {
+            let t = TempAtlas::builtin("star16_moatwarp_jp").unwrap();
+            assert!(std::fs::read_to_string(&t.path).unwrap().contains("atlas"));
+            d = t.dir.clone();
+        }
+        assert!(!d.exists());
+        assert!(TempAtlas::write("x", "{}").is_err());
+    }
+}

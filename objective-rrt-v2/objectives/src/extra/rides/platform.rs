@@ -13,6 +13,7 @@
 
 use std::sync::Arc;
 
+use obrrt_core::buttons::A_BUTTON;
 use obrrt_core::layout::*;
 use obrrt_core::{Eta, Mem, Obj, Objective, St, dist, frames_for};
 
@@ -83,6 +84,14 @@ fn spec_of(o: &Obj) -> Option<Spec> {
         "bhvPyramidElevator" => ride(3.0, sh([-511.0, 512.0], [-50.0, 256.0], [-511.0, 512.0]), 500.0),
         // ttc/elevator_platform.
         "bhvTTCElevator" => ride(2.0, sh([-255.0, 256.0], [-153.0, 0.0], [-127.0, 128.0]), 200.0),
+        // actors/thwomp/collision.inc.c: TTC's rising Thwomp (Stomp on the Thwomp, star 4, index 3).
+        "bhvThwomp2" => {
+            Spec { weight: 4.0, star: Some((14, 3)), ..ride(4.0, sh([-156.0, 157.0], [200.0, 340.0], [-156.0, 157.0]), 250.0) }
+        }
+        // levels/ttc/clock_hand/collision.inc.c: solid TTC clock hands (bp2 == 0; bp2 == 1 are visual cogs).
+        "bhvTTC2DRotator" if p2 == 0 => {
+            ride(4.0, sh([-180.0, 181.0], [0.0, 41.0], [-81.0, 1577.0]), 600.0)
+        }
         // tower_platform.inc.c; wf/extending_platform.
         "bhvWfElevatorTowerPlatform" => ride(3.0, sh([-214.0, 215.0], [0.0, 102.0], [-204.0, 205.0]), 200.0),
         "bhvWfSlidingTowerPlatform" => ride(2.0, sh([-214.0, 215.0], [0.0, 102.0], [-204.0, 205.0]), 200.0),
@@ -144,6 +153,13 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
     if spec.travel.is_some() {
         out.push(Arc::new(Ride { ident, zone, spec }));
     }
+    if matches!(
+        o.bhv_name(),
+        "bhvThwomp2" | "bhvTTC2DRotator" | "bhvHmcElevatorPlatform" | "bhvMeshElevator" | "bhvRrElevatorPlatform"
+    ) && spec.travel.is_some()
+    {
+        out.push(Arc::new(ApexJump { ident, zone, spec }));
+    }
     // Off: the star was not had from the gap (zt-wdwdrop-1: WdwDrop::Gap 21%, Star::Collect 0 of 251 after it).
     if false && o.bhv_name() == "bhvWdwExpressElevator" && b.level as u32 == LEVEL_WDW && !b.has_star(11, 3) {
         out.push(Arc::new(WdwDrop { zone }));
@@ -177,6 +193,10 @@ impl Board {
 }
 
 impl Objective for Board {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         if self.spec.seesaw { "Seesaw::Board" } else { "Platform::Board" }
     }
@@ -237,6 +257,10 @@ impl Ride {
 }
 
 impl Objective for Ride {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         "Platform::Ride"
     }
@@ -253,10 +277,14 @@ impl Objective for Ride {
         Some(obrrt_core::GaBudget { population: 12, generations: 4, horizon: 300 })
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
-        // How far it carried Mario is measured from where it was at the start.
-        let Some(p0) = self.plat(start).map(|p| p.pos) else { return Eta::Lost };
+        // How far it carried Mario is measured from where it was at the start
+        // (including rotational arc carry for in-place rotating platforms like `bhvTTC2DRotator`).
+        let Some(p0) = self.plat(start) else { return Eta::Lost };
         let Some(p) = self.plat(s) else { return Eta::Lost };
-        let moved = dist(p.pos, p0);
+        let pos_moved = dist(p.pos, p0.pos);
+        let dyaw_raw = (p.yaw - p0.yaw).rem_euclid(65536);
+        let dyaw_rad = dyaw_raw.min(65536 - dyaw_raw) as f32 * std::f32::consts::TAU / 65536.0;
+        let moved = pos_moved.max(dyaw_rad * 900.0);
         let ride = (self.travel() - moved).max(0.0) as f64 / PLATFORM_SPEED;
         if on(&self.spec, s, p) {
             if moved >= self.travel() {
@@ -278,6 +306,92 @@ impl Objective for Ride {
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         // Onto it, then stay in its middle.
         self.plat(s).map(|p| self.spec.shape.top(p))
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        self.plat(s).is_some()
+    }
+}
+
+/// `Platform::ApexJump`: rides a vertical elevator / rising Thwomp / rotating clock hand
+/// (`bhvThwomp2`, `bhvTTC2DRotator`, `bhvHmcElevatorPlatform`, `bhvMeshElevator`,
+/// `bhvRrElevatorPlatform`) to >=85% travel / apex and triggers an explicit `A_BUTTON`
+/// jump-off into the air above the platform!
+pub struct ApexJump {
+    ident: Ident,
+    zone: (u16, u8),
+    spec: Spec,
+}
+
+impl ApexJump {
+    fn plat<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        if s.zone() != self.zone {
+            return None;
+        }
+        self.ident.find(s)
+    }
+
+    fn travel(&self) -> f32 {
+        self.spec.travel.unwrap_or(200.0)
+    }
+}
+
+impl Objective for ApexJump {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 10, air: true }
+    }
+    fn precision(&self) -> obrrt_core::Precision {
+        obrrt_core::Precision::Precise
+    }
+    fn kind(&self) -> &'static str {
+        "Platform::ApexJump"
+    }
+    fn key(&self) -> String {
+        format!("ApexJump {:?} {}", self.zone, self.ident.key())
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        self.spec.weight + 2.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        star_open(&self.spec, s) && self.plat(s).is_some_and(usable)
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        let Some(p0) = self.plat(start) else { return Eta::Lost };
+        let Some(p) = self.plat(s) else { return Eta::Lost };
+        let pos_moved = dist(p.pos, p0.pos);
+        let dyaw_raw = (p.yaw - p0.yaw).rem_euclid(65536);
+        let dyaw_rad = dyaw_raw.min(65536 - dyaw_raw) as f32 * std::f32::consts::TAU / 65536.0;
+        let moved = pos_moved.max(dyaw_rad * 900.0);
+        let near_apex = moved >= (self.travel() * 0.85).max(self.travel() - 30.0);
+        let top = self.spec.shape.top(p);
+        // Done: carried to apex AND jumped off cleanly above the platform!
+        if near_apex && s.action_has(ACT_FLAG_AIR) && s.pos[1] > top[1] + 20.0 && dist(s.pos, top) < 400.0 {
+            return Eta::Done;
+        }
+        let ride = (self.travel() - moved).max(0.0) as f64 / PLATFORM_SPEED;
+        if on(&self.spec, s, p) {
+            return Eta::Frames(ride + 6.0);
+        }
+        Eta::Frames(frames_for(dist(s.pos, top)) + BOARD_FRAMES + ride + 6.0)
+    }
+    fn success_value(&self) -> f64 {
+        if self.spec.star.is_some() { 4.0 } else { 2.0 }
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        self.plat(s).map(|p| self.spec.shape.top(p))
+    }
+    fn steer_button(&self, s: &St) -> u16 {
+        let Some(p) = self.plat(s) else { return 0 };
+        if on(&self.spec, s, p) && (p.pos[1] - p.home[1]).abs() >= (self.travel() * 0.80).min(200.0) {
+            A_BUTTON
+        } else {
+            0
+        }
     }
     fn exists_in(&self, s: &St) -> bool {
         self.plat(s).is_some()

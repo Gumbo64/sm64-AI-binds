@@ -1,0 +1,373 @@
+{
+ "name": "Coin100BobKoopaJp",
+ "version": "jp",
+ "doc": "coin100_bob_jp + facets of star120_jp for level 9; raised: {'KoopaRace::ReachFlag': 34.0, 'KoopaRace::Await': 40.0, 'KoopaRace::Claim': 70.0, 'Npc::Talk': 20.0, 'Tech::HyperWalk': 24.0, 'Tech::Blj': 24.0, 'Tech::BljRun': 24.0}",
+ "config": {
+  "tech": "all,-moatwarp",
+  "tech_explore": "all,-moatwarp,-fastexit",
+  "exclude_directives": [
+   "Sign::Read",
+   "OneUp::Collect",
+   "OneUpTrigger::Touch",
+   "Mario::Wait"
+  ],
+  "near_star_boost": [
+   24.0,
+   28.0
+  ],
+  "directive_weights": {
+   "Coin::Collect": 24.0,
+   "CoinFormation::Sweep": 32.0,
+   "Coins::Milestone": 16.0,
+   "Coins::Reach100": 32.0,
+   "Coins::Spawn100NearStar": 40.0,
+   "Coins::ClusterTour": 40.0,
+   "TwoStar::CoinRun": 14.0,
+   "TwoStar::WingRing": 52.0,
+   "Enemy::Defeat": 24.0,
+   "Post::Circle": 18.0,
+   "Object::Break": 8.0,
+   "Cap::Collect": 24.0,
+   "Cap::*": 16.0,
+   "Fly::Start": 10.0,
+   "Fly::*": 10.0,
+   "Cannon::Enter": 14.0,
+   "Star::Collect": 28.0,
+   "RedCoin::Next": 0.0,
+   "RedCoin::Chain2": 0.0,
+   "WingRed::Next": 0.0,
+   "WingRed::*": 0.0,
+   "Mission::*": 0.0,
+   "Mission::ReachRedCoinStar": 0.0,
+   "Mission::ReachBox": 0.0,
+   "SecretTrigger::Touch": 0.0,
+   "Secrets::Tour": 0.0,
+   "Post::Pound": 0.0,
+   "Npc::Talk": 20.0,
+   "Tech::FastExit": 0.0,
+   "KoopaRace::ReachFlag": 34.0,
+   "KoopaRace::Await": 40.0,
+   "KoopaRace::Claim": 70.0,
+   "Tech::HyperWalk": 24.0,
+   "Tech::Blj": 24.0,
+   "Tech::BljRun": 24.0
+  }
+ },
+ "atlas": {
+  "kind": "Root",
+  "name": "Coin100BoBJPAtlas",
+  "params": {
+   "grid_log2": 10,
+   "key_red_coins": false,
+   "key_holding": false,
+   "key_ddd_sub": true,
+   "key_save_mask": 521207758,
+   "key_course_stars": true
+  },
+  "children": [
+   {
+    "kind": "Busy",
+    "name": "Busy",
+    "params": {}
+   },
+   {
+    "kind": "DialogOption",
+    "name": "Dialog",
+    "params": {}
+   },
+   {
+    "kind": "SaveMenuOption",
+    "name": "SaveMenu",
+    "params": {}
+   },
+   {
+    "kind": "ActSelectOption",
+    "name": "ActSelect",
+    "params": {}
+   },
+   {
+    "kind": "Stage",
+    "name": "Course_BoB",
+    "doc": "BoB Act 3 100c (first) + companion star (S3/S4/S5).",
+    "params": {
+     "level": 9,
+     "min_keys": 0,
+     "max_keys": 0,
+     "min_stars": 22,
+     "max_stars": 24,
+     "grid_log2": 8,
+     "y_grid_log2": 8,
+     "key_coins": true,
+     "coin_step": 10,
+     "key_coin_pareto": true,
+     "key_supply_sig": true,
+     "require_100c_first": true,
+     "stage_bonus": 50,
+     "directive_rules": [
+      {
+       "has_100c": false,
+       "max_coins": 99,
+       "weights": {
+        "Star::Collect": 0.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0,
+        "Mission::ReachBox": 0.0,
+        "Mission::ReachHiddenStar": 0.0,
+        "RedCoin::Next": 0.0,
+        "RedCoin::Chain2": 0.0,
+        "WingRed::Next": 0.0,
+        "WingRed::*": 0.0,
+        "SecretTrigger::Touch": 0.0,
+        "Secrets::Tour": 0.0,
+        "Npc::Talk": 20.0,
+        "Post::Pound": 0.0,
+        "Tech::FastExit": 0.0,
+        "KoopaRace::ReachFlag": 34.0,
+        "KoopaRace::Await": 40.0,
+        "KoopaRace::Claim": 70.0,
+        "Tech::HyperWalk": 24.0,
+        "Tech::Blj": 24.0,
+        "Tech::BljRun": 24.0
+       }
+      },
+      {
+       "has_100c": false,
+       "min_coins": 100,
+       "weights": {
+        "Star::Collect": 60.0,
+        "Coins::ClusterTour": 0.0,
+        "Coins::Reach100": 0.0,
+        "Coins::Spawn100NearStar": 0.0,
+        "Coins::Milestone": 0.0,
+        "CoinFormation::Sweep": 0.0,
+        "Coin::Collect": 0.0,
+        "TwoStar::CoinRun": 0.0,
+        "TwoStar::WingRing": 0.0,
+        "Enemy::Defeat": 0.0,
+        "Post::Circle": 0.0,
+        "Object::Break": 0.0,
+        "Cannon::Enter": 0.0,
+        "Fly::Start": 0.0,
+        "Fly::*": 0.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0,
+        "Mission::ReachBox": 0.0,
+        "RedCoin::Next": 0.0,
+        "RedCoin::Chain2": 0.0,
+        "WingRed::Next": 0.0,
+        "Npc::Talk": 20.0,
+        "Post::Pound": 0.0,
+        "Tech::FastExit": 0.0,
+        "KoopaRace::ReachFlag": 34.0,
+        "KoopaRace::Await": 40.0,
+        "KoopaRace::Claim": 70.0,
+        "Tech::HyperWalk": 24.0,
+        "Tech::Blj": 24.0,
+        "Tech::BljRun": 24.0
+       }
+      },
+      {
+       "has_100c": true,
+       "weights": {
+        "Star::Collect": 50.0,
+        "Mission::ReachStar": 40.0,
+        "Mission::ReachBox": 36.0,
+        "Mission::ReachHiddenStar": 36.0,
+        "Mission::ReachRedCoinStar": 36.0,
+        "RedCoin::Next": 28.0,
+        "RedCoin::Chain2": 20.0,
+        "WingRed::Next": 28.0,
+        "WingRed::*": 24.0,
+        "Object::Break": 32.0,
+        "Cannon::Enter": 24.0,
+        "Cap::Collect": 20.0,
+        "Fly::*": 18.0,
+        "Coins::ClusterTour": 0.0,
+        "Coins::Reach100": 0.0,
+        "Coins::Milestone": 0.0,
+        "CoinFormation::Sweep": 0.0,
+        "Coin::Collect": 0.0,
+        "TwoStar::CoinRun": 0.0,
+        "TwoStar::WingRing": 0.0,
+        "Enemy::Defeat": 0.0,
+        "Post::Circle": 0.0,
+        "Npc::Talk": 20.0,
+        "Post::Pound": 0.0,
+        "KoopaRace::ReachFlag": 34.0,
+        "KoopaRace::Await": 40.0,
+        "KoopaRace::Claim": 70.0,
+        "Tech::HyperWalk": 24.0,
+        "Tech::Blj": 24.0,
+        "Tech::BljRun": 24.0
+       }
+      }
+     ]
+    },
+    "children": [
+     {
+      "kind": "CapState",
+      "name": "BoBCap",
+      "params": {
+       "timer_step": 150
+      }
+     },
+     {
+      "kind": "StarCollect",
+      "name": "BoBStar",
+      "params": {
+       "step": 600,
+       "max_dist": 1200,
+       "emit_pos": false
+      }
+     },
+     {
+      "kind": "BossHit",
+      "name": "BoBKingBobomb",
+      "params": {
+       "max_dist": 1400
+      }
+     },
+     {
+      "kind": "PostPound",
+      "name": "BoBChompPost",
+      "params": {
+       "level": 9,
+       "max_dist": 1400
+      }
+     },
+     {
+      "kind": "KoopaRaceReachFlag",
+      "name": "BoBKoopaRace",
+      "params": {
+       "step": 300
+      }
+     },
+     {
+      "kind": "KoopaRaceClaim",
+      "name": "BoBKoopaClaim",
+      "params": {
+       "max_dist": 1200
+      }
+     },
+     {
+      "kind": "RngLens",
+      "name": "BoBMidFieldRng",
+      "doc": "BoB mid-field pre-mountain choke (V018/V019 Pure_RNG).",
+      "params": {
+       "level": 9,
+       "area": 1,
+       "center": [
+        -1400.0,
+        100.0,
+        1800.0
+       ],
+       "radius": 750.0,
+       "grid_log2": 0,
+       "rng_buckets": 16,
+       "gt_mod": 0,
+       "min_coins": 15,
+       "max_coins": 95,
+       "stitch": {
+        "bridge_frames": 24,
+        "rng_match": "any"
+       }
+      }
+     },
+     {
+      "kind": "BossGrabRelease",
+      "name": "BoBKingGrabRelease",
+      "params": {}
+     },
+     {
+      "kind": "Lens",
+      "name": "BoBKingRimLens",
+      "doc": "Summit west rim (x~1298) for 1-frame ACT_PICKING_UP -> ACT_DIVE_SLIDE King Bob-omb fast throws.",
+      "params": {
+       "center": [
+        1310.0,
+        4293.0,
+        -5250.0
+       ],
+       "radius": 420.0,
+       "grid_log2": 6,
+       "speed_step": 16.0,
+       "yaw_sectors": 8,
+       "while_object": "bhvKingBobomb"
+      }
+     },
+     {
+      "kind": "ObjectCount",
+      "name": "BoBSecrets",
+      "params": {
+       "bhv": [
+        "bhvHiddenStarTrigger"
+       ],
+       "max_count": 5
+      }
+     },
+     {
+      "kind": "Near",
+      "name": "BoBSecretNear",
+      "params": {
+       "bhv": [
+        "bhvHiddenStarTrigger"
+       ],
+       "radius": 1400.0
+      },
+      "children": [
+       {
+        "kind": "SecretTriggerTouch",
+        "name": "BoBSecretTouch",
+        "params": {
+         "step": 450
+        }
+       }
+      ]
+     },
+     {
+      "kind": "CannonFire",
+      "name": "BoBCannonFire",
+      "params": {
+       "yaw_sectors": 64,
+       "pitch_sectors": 16,
+       "miss_step": 250.0
+      }
+     },
+     {
+      "kind": "CannonFlight",
+      "name": "BoBCannonFlight",
+      "params": {
+       "flight_step": 500.0
+      }
+     },
+     {
+      "kind": "NpcTalk",
+      "name": "BoBKoopaTalk",
+      "params": {
+       "bhv": "bhvKoopa",
+       "param2": [
+        2
+       ],
+       "star_bhv": "self",
+       "max_dist": 1600,
+       "step": 400
+      }
+     }
+    ]
+   },
+   {
+    "kind": "Stage",
+    "name": "Hub_Exit_BoB",
+    "doc": "Exit to Castle Lobby at 24* after 100c + companion star.",
+    "params": {
+     "level": 6,
+     "area": 1,
+     "min_stars": 24,
+     "grid_log2": 9,
+     "stage_bonus": 100
+    },
+    "children": []
+   }
+  ]
+ }
+}

@@ -75,17 +75,17 @@ use obrrt_core::{Eta, GamePad, Mem, Objective, PadOverlay, PadPolicy, Precision,
 use super::enabled;
 use super::poleredirect;
 
-pub(super) const ACT_LONG_JUMP: u32 = 0x0300_0888;
-pub(super) const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
-pub(super) const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+pub(crate) const ACT_LONG_JUMP: u32 = 0x0300_0888;
+pub(crate) const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
+pub(crate) const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
 
-pub(super) fn long_jumping(s: &St) -> bool {
+pub(crate) fn long_jumping(s: &St) -> bool {
     matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND)
 }
 
 /// The BLJ steer hint: in a long jump, a point behind Mario's facing (the
 /// stick held back), else `goal`.
-pub(super) fn steer(s: &St, goal: [f32; 3]) -> [f32; 3] {
+pub(crate) fn steer(s: &St, goal: [f32; 3]) -> [f32; 3] {
     if long_jumping(s) {
         let yaw = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
         [s.pos[0] - 1000.0 * yaw.sin(), s.pos[1], s.pos[2] - 1000.0 * yaw.cos()]
@@ -95,7 +95,7 @@ pub(super) fn steer(s: &St, goal: [f32; 3]) -> [f32; 3] {
 }
 
 /// The BLJ button hint (pressed on alternate frames by the controller).
-pub(super) fn button(s: &St) -> u16 {
+pub(crate) fn button(s: &St) -> u16 {
     if long_jumping(s) || s.action == ACT_CROUCH_SLIDE { A_BUTTON | Z_TRIG } else { 0 }
 }
 
@@ -202,21 +202,58 @@ pub fn chain_frames(v: f32, target: f32) -> f64 {
     if v >= target { 0.0 } else { (target as f64 / v as f64).ln() / 1.5f64.ln() * JUMP_FRAMES }
 }
 
+/// Smooth fractional-step frames to accelerate walking from `v0` to `need`.
+fn smooth_speed_frames(v0: f32, need: f32) -> f64 {
+    let need = need.min(super::freesetup::RUN - 0.1);
+    let mut v = v0.clamp(0.0, super::freesetup::RUN);
+    if v >= need {
+        return 0.0;
+    }
+    let mut k = 0.0f64;
+    while v < need && k < 200.0 {
+        let dv = (1.1 - v / 43.0).max(0.05);
+        if v + dv >= need {
+            k += ((need - v) / dv) as f64;
+            break;
+        }
+        v += dv;
+        k += 1.0;
+    }
+    k
+}
+
 /// The ETA of building a BLJ chain to backwards speed `target` from `s`,
-/// with the setup at `setup` (None: wherever Mario is): in the chain
-/// (a long jump or its landing moving backwards) the re-jumps left; in the
-/// first long jump its flight and the whole chain; in the crouch slide one
-/// press more; else the walk to the setup point and the setup.
+/// with the setup at `setup` (None: wherever Mario is): smooth and plateau-free
+/// across walk, turn, acceleration to 10.5, crouch-slide, airborne first
+/// long-jump flight (`fv > -16`), and x1.5 re-jump chain (`fv <= -16`).
 pub fn build_eta(s: &St, setup: Option<[f32; 3]>, target: f32) -> f64 {
     let chain = chain_frames(CHAIN_BASE, target);
-    if long_jumping(s) && s.forward_vel < -1.0 {
+    if long_jumping(s) && s.forward_vel <= -CHAIN_BASE {
         chain_frames(-s.forward_vel, target)
     } else if long_jumping(s) {
-        FIRST_FLIGHT_FRAMES + chain
+        // Continuous remaining airborne flight estimate (g = -2.0 in ACT_LONG_JUMP)
+        // blended with speed reversal to -16 so there is no flat 25f plateau.
+        let h = (s.pos[1] - s.floor_y).max(0.0) as f64;
+        let vy = s.vel[1] as f64;
+        let t_ballistic = ((vy + (vy * vy + 4.0 * h).sqrt()) * 0.5).clamp(0.0, 30.0) * (FIRST_FLIGHT_FRAMES / 30.0);
+        let t_rev = ((s.forward_vel + CHAIN_BASE).max(0.0) / 1.5) as f64;
+        let air_rem = if s.action == ACT_LONG_JUMP {
+            t_ballistic.max(t_rev * 0.5).min(FIRST_FLIGHT_FRAMES)
+        } else {
+            t_rev.min(FIRST_FLIGHT_FRAMES)
+        };
+        air_rem + chain
     } else if s.action == ACT_CROUCH_SLIDE {
-        1.0 + FIRST_FLIGHT_FRAMES + chain
+        let speed_pen = ((10.5 - s.forward_vel).max(0.0) * 1.5) as f64;
+        1.0 + speed_pen + FIRST_FLIGHT_FRAMES + chain
     } else {
-        setup.map_or(0.0, |p| frames_for(s.hdist(p))) + SETUP_FRAMES_ETA + FIRST_FLIGHT_FRAMES + chain
+        let walk = setup.map_or(0.0, |p| frames_for(s.hdist(p)));
+        let turn = match setup {
+            Some(p) if s.hdist(p) > 40.0 => super::freesetup::turn_frames(s, yaw_to(s.pos, p)).min(8.0),
+            _ => 0.0,
+        };
+        let accel = smooth_speed_frames(s.forward_vel.max(0.0), 10.5);
+        walk + turn + accel + 2.0 + FIRST_FLIGHT_FRAMES + chain
     }
 }
 
@@ -272,7 +309,44 @@ pub fn alignment(s: &St, goal: [f32; 3]) -> f32 {
     if n < 1e-3 { 0.0 } else { (vx * gx + vz * gz) / n }
 }
 
+/// OBRRT_BLJ_ALIGN=1 (off by default, as in v1: in 40 M trees from
+/// v42-tech-s1 node 4985 it cut BljRun successes; the presets' rule yaw
+/// already lines the chains up, cos 0.992-0.999 at the hand-off): a spot's
+/// ETA counts the chain's misalignment, [`misalign_frames`].
+fn align_eta() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_BLJ_ALIGN").is_ok_and(|v| v == "1"))
+}
 
+/// Share of the chain lost at right angles to the goal (cos 0): v1's
+/// progress factor 0.5 + 0.5 max(0, cos) on the chain metric.
+const ALIGN_SHARE: f64 = 0.5;
+
+/// Frames lost to a chain travelling off the bearing to `goal`: v1 scaled
+/// the chain's metric (x1.5 re-jumps built, each [`JUMP_FRAMES`]) by
+/// 0.5 + 0.5 max(0, cos); in frames, the re-jumps built so far (from
+/// [`CHAIN_BASE`] to the current backwards speed) times
+/// ALIGN_SHARE (1 - max(0, cos)). Only in a chain (a re-jump seen, `mem`'s
+/// [`M_ON`], and long jumping backwards); 0 at the chain's first speed, so
+/// it starts continuously, and with the alignment held it still falls as
+/// the speed grows (the chain left falls faster than this grows).
+pub fn misalign_frames(s: &St, mem: &Mem, goal: [f32; 3]) -> f64 {
+    if mem.flags & M_ON == 0 || !long_jumping(s) || s.forward_vel >= -CHAIN_BASE {
+        return 0.0;
+    }
+    let built = chain_frames(CHAIN_BASE, -s.forward_vel);
+    ALIGN_SHARE * (1.0 - alignment(s, goal).max(0.0) as f64) * built
+}
+
+/// With OBRRT_BLJ_ALIGN_SUCCESS=1 a spot's speed success also needs the
+/// travel within 30 degrees of the goal's bearing.
+fn align_success() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_BLJ_ALIGN_SUCCESS").is_ok_and(|v| v == "1"))
+}
+pub(super) fn aligned_ok(s: &St, goal: [f32; 3]) -> bool {
+    !align_success() || alignment(s, goal) >= 0.866
+}
 
 /// The full-tilt raw stick that points `intendedYaw` along `yaw` (s16
 /// units), camera-relative as in update_mario_joystick_inputs.
@@ -347,13 +421,14 @@ pub fn overlay(start: [f32; 3], yaw: i32, run_up: f32, spot: Option<[f32; 3]>, s
 /// is played (it steers the exit to the spot's goal) instead of nothing.
 pub fn overlay_exit(start: [f32; 3], yaw: i32, run_up: f32, spot: Option<[f32; 3]>, stop: f32, free_exit: bool) -> PadOverlay {
     let r = Rule { start, yaw, run_up, spot, stop, free_exit };
-    PadOverlay::keyed(move |traj, played, genome| {
+    // OBRRT_PAUSE_BUF=1: pause-buffer presses after a same-frame landing.
+    super::pausebuf::maybe(PadOverlay::keyed(move |traj, played, genome| {
         let pad = r.pad(traj, played, Some(genome));
         // Key frames: the chain's presses (the genome's stick is used there).
         let key = pad.button & A_BUTTON != 0 && traj.last().is_some_and(|s| s.action == ACT_LONG_JUMP_LAND)
             || (r.free_exit && traj.last().is_some_and(|s| s.action == ACT_LONG_JUMP) && !traj.iter().any(|t| t.action == ACT_LONG_JUMP_LAND));
         (pad, key)
-    })
+    }))
 }
 
 #[derive(Clone, Copy)]
@@ -451,14 +526,14 @@ impl Rule {
         let r = yaw as f32 * std::f32::consts::TAU / 65536.0;
         let pre = [start[0] - run_up * r.sin(), start[1], start[2] - run_up * r.cos()];
         if !traj.iter().any(|t| t.hdist(pre) < 40.0) {
-            // Walk in slowly at the end so he doesn't overshoot (and stops
-            // there: a still start turns at once).
+            // Approach at full speed until close, then ease in cleanly so we
+            // don't waste frames tip-toeing from 700u away.
             let d = s.hdist(pre);
-            let tilt = if d > 700.0 { 127.0 } else { (127.0 * d / 700.0).max(30.0) };
+            let tilt = if d > 220.0 { 127.0 } else { (127.0 * d / 220.0).max(55.0) };
             let (x, y) = stick_tilt(s, yaw_to(s.pos, pre), tilt);
             return GamePad::new(0, x, y);
         }
-        let lined_up = ((s.yaw as i32 - yaw) as i16).unsigned_abs() < 0x180;
+        let lined_up = ((s.yaw as i32 - yaw) as i16).unsigned_abs() < 0x400;
         if !lined_up && s.action & ACT_FLAG_MOVING != 0 {
             // Stop before turning: from ACT_IDLE the stick sets the facing
             // at once (act_idle -> ACT_WALKING), while walking turns slowly.
@@ -509,6 +584,8 @@ pub struct Spot {
     tree_handoff: bool,
 }
 
+/// The tree the TAS's BoB elevator BLJ flies into (-420).
+const BOB_TREE: [f32; 3] = [4208.0, 927.0, 3772.0];
 /// The lobby-steps chain target (TAS -317 at the back wall).
 const LOBBY_WALL_SPEED: f32 = 300.0;
 /// The `tree_handoff` speed (TAS: -420 into the BoB tree).
@@ -738,6 +815,19 @@ pub struct Blj {
     run: bool,
     /// The pole objects of the base (`tree_handoff` with `poleredirect` on).
     poles: Vec<[f32; 3]>,
+    /// The generic BLJ ([`generic_overlay`]: start region + destination
+    /// only) with OBRRT_BLJ_GENERIC=1, else the per-spot pose rules.
+    generic: bool,
+    /// OBRRT_BLJ_FAST's setup variant (rule spots; 0 off).
+    var: u8,
+}
+
+/// The per-spot pose-based setup ([`staged_overlay`]): the default; with
+/// OBRRT_BLJ_GENERIC=1 the generic BLJ ([`generic_overlay`]) instead (it
+/// doesn't build speed yet: lab 0 / 48, RUNS.md bljtree).
+fn pose_mode() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("OBRRT_BLJ_GENERIC").is_ok_and(|v| v == "1"))
 }
 
 impl Blj {
@@ -747,11 +837,29 @@ impl Blj {
     pub fn generate(b: &St, out: &mut Vec<std::sync::Arc<dyn Objective>>) {
         for spot in SPOTS.iter().filter(|s| enabled(s.tech)) {
             let poles = if spot.tree_handoff && enabled("poleredirect") { poleredirect::poles(b) } else { Vec::new() };
-            let o = Blj { spot, run: spot.rule.is_some(), poles };
+            let generic = !pose_mode();
+            if generic {
+                obrrt_core::geo::want_static_floors();
+            }
+            let mut o = Blj { spot, run: generic || spot.rule.is_some(), poles, generic, var: 0 };
+            if o.fast() {
+                o.var = super::bljfast::variant(b, spot.start, spot.rule.unwrap().0, (b.frame % 2) as u8);
+            }
             if o.start(b) {
                 out.push(std::sync::Arc::new(o));
             }
         }
+    }
+
+    /// OBRRT_BLJ_FAST on a rule spot (bljfast): the fast setup.
+    fn fast(&self) -> bool {
+        super::bljfast::on() && self.run && !self.generic && self.spot.rule.is_some()
+    }
+
+    /// The fast setup's platform phase (a rule spot without a riser: a
+    /// rising floor, the BoB elevator).
+    fn wait(&self, s: &St) -> Option<(f64, f64)> {
+        self.spot.rule.filter(|r| r.2.is_none()).and_then(|_| super::bljfast::platform_wait(s, None, self.spot.start))
     }
 
     fn in_area(&self, s: &St) -> bool {
@@ -759,6 +867,13 @@ impl Blj {
     }
 
     fn start(&self, s: &St) -> bool {
+        if self.generic {
+            // Anywhere in the rough start region, not already fast backwards.
+            return spot_open(self.spot, s)
+                && s.controllable()
+                && s.forward_vel > -CHAIN_BUILT
+                && s.dist(self.spot.start) < GENERIC_RADIUS.max(self.spot.start_radius);
+        }
         if self.run {
             // Anywhere near the spot (the setup stage walks to the pose),
             // not already moving backwards fast (that's HyperWalk's). The
@@ -767,9 +882,17 @@ impl Blj {
             // RUNS.md pole row), so they keep their start radius (in 40 M
             // trees with the wide radius they took 2/3 of the BljRun budget).
             let radius = if self.spot.tech == "blj" { SETUP_RADIUS.max(self.spot.start_radius) } else { self.spot.start_radius };
-            return spot_open(self.spot, s) && s.controllable() && s.forward_vel > -CHAIN_BUILT && s.dist(self.spot.start) < radius;
+            // OBRRT_BLJ_FAST: a variant's bases approach from its side.
+            let side = !self.fast() || super::bljfast::side(s, self.spot.start, self.spot.rule.unwrap().0) == self.var >> 1;
+            return side && spot_open(self.spot, s) && s.controllable() && s.forward_vel > -CHAIN_BUILT && s.dist(self.spot.start) < radius;
         }
         self.in_area(s) && self.spot.star.is_none_or(|(c, i)| !s.has_star(c, i)) && s.dist(self.spot.start) < self.spot.start_radius
+    }
+
+    /// Where the chain should travel: the spot's goal, or with the tree
+    /// hand-off on, the TAS's tree (the summit is reached via redirects).
+    fn align_goal(&self) -> [f32; 3] {
+        if self.poles.is_empty() { self.spot.goal } else { BOB_TREE }
     }
 
     /// The backwards speed whose chain is this spot's success: the tree
@@ -817,11 +940,22 @@ impl Blj {
 }
 
 impl Objective for Blj {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 1, air: true }
+    }
     fn kind(&self) -> &'static str {
         if self.run { "Tech::BljRun" } else { "Tech::Blj" }
     }
     fn key(&self) -> String {
+        if self.fast() {
+            return format!("{} {} v{}", self.kind(), self.spot.name, self.var);
+        }
         format!("{} {}", self.kind(), self.spot.name)
+    }
+    fn needs_objects(&self) -> bool {
+        // OBRRT_BLJ_FAST: the platform phase reads the platforms each frame.
+        self.fast() && self.spot.rule.is_some_and(|r| r.2.is_none())
     }
     fn obj_weight(&self, b: &St) -> f64 {
         if self.start(b) { 8.0 } else { 0.0 }
@@ -830,6 +964,9 @@ impl Objective for Blj {
         self.start(s)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        if self.generic {
+            return Some(obrrt_core::GaBudget { population: 48, generations: 7, horizon: self.spot.horizon + GENERIC_SETUP_FRAMES });
+        }
         if self.run {
             // The lab's 48 x 20 is about 7 generations at the default 3x
             // scale; the horizon has room for the setup stage too.
@@ -850,7 +987,7 @@ impl Objective for Blj {
         let target = self.chain_target();
         let slow = start.forward_vel > -target;
         let built = sp >= CHAIN_BUILT;
-        let speed_ok = slow && !first && sp > 0.0 && self.in_area(s) && s.alive() && long_jumping(s) && s.forward_vel <= -target;
+        let speed_ok = slow && !first && sp > 0.0 && self.in_area(s) && s.alive() && long_jumping(s) && s.forward_vel <= -target && aligned_ok(s, self.align_goal());
         let place_ok = built
             && (self.arrived(s)
                 || self.spot.star.is_some_and(|(c, k)| s.stars > start.stars && s.has_star(c, k))
@@ -862,9 +999,22 @@ impl Objective for Blj {
             return Eta::Lost;
         }
         // The chain to the target speed, set up at the pose (run spots),
-        // or the start point.
-        let setup = pose_point(self.spot).filter(|_| self.run).map_or(self.spot.start, |(p, _)| p);
-        let speed = build_eta(s, Some(setup), target);
+        // the generic launch point, or the start point.
+        let setup = if self.generic {
+            launch_point(self.spot)
+        } else {
+            pose_point(self.spot).filter(|_| self.run).map_or(self.spot.start, |(p, _)| p)
+        };
+        let mut speed = if self.fast() {
+            super::bljfast::build_eta(s, self.spot.start, self.spot.rule.unwrap().0, target, self.wait(s))
+        } else {
+            build_eta(s, Some(setup), target)
+        };
+        // OBRRT_BLJ_ALIGN: v1's alignment factor (not for generic spots,
+        // whose v1 progress had none).
+        if align_eta() && !self.generic {
+            speed += misalign_frames(s, mem, self.align_goal());
+        }
         // Once built, the place at the chain's speed is the other way in.
         let place = if built && self.spot.goal_y.is_none() {
             ((s.dist(self.spot.goal) - self.spot.goal_radius).max(0.0) / (-s.forward_vel).max(obrrt_core::PACE as f32)) as f64
@@ -880,6 +1030,19 @@ impl Objective for Blj {
         3.0
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        if self.generic {
+            // Before the chain: run away from the destination through the
+            // start region (the BLJ then carries Mario back towards it);
+            // in a long jump: straight back.
+            if long_jumping(s) || s.forward_vel <= -CHAIN_BUILT {
+                return Some(steer(s, self.spot.goal));
+            }
+            return Some(launch_point(self.spot));
+        }
+        // OBRRT_BLJ_FAST: the approach is the genome's, to the spot.
+        if self.fast() && !long_jumping(s) && s.forward_vel > -CHAIN_BUILT {
+            return Some(self.spot.start);
+        }
         // With the overlay only the press frames' stick is the genome's;
         // seed it at the riser before the chain, then straight back.
         if let Some((pre, _)) = pose_point(self.spot).filter(|_| self.run && !long_jumping(s)) {
@@ -896,7 +1059,16 @@ impl Objective for Blj {
         }
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
-        self.spot.rule.filter(|_| self.run)?;
+        if self.generic {
+            return Some(generic_overlay(self.spot));
+        }
+        let (yaw, run_up, riser) = self.spot.rule.filter(|_| self.run)?;
+        if self.fast() {
+            let f = super::bljfast::Board::Near;
+            let board = if riser.is_none() { super::bljfast::Board::Rising } else { f };
+            let chain = overlay_exit(self.spot.start, yaw, run_up, riser, 1000.0, self.spot.free_exit);
+            return Some(super::bljfast::overlay(self.spot.start, yaw, super::bljfast::PRESET, self.var & 1, board, chain));
+        }
         Some(staged_overlay(self.spot))
     }
     fn steer_button(&self, s: &St) -> u16 {
@@ -940,64 +1112,169 @@ pub fn at_pose(spot: &Spot, s: &St) -> bool {
 /// Setup stage: the genome's pad farther than this from the pose point.
 const SETUP_GENOME: f32 = 100.0;
 
-/// The setup stage's pad: the genome's while more than [`SETUP_GENOME`]
-/// away (the GA finds the way; the controller seeds steer to the point),
-/// then walk in slowly (tilt from 127 at 700 down to 30), stop once within
-/// 0.6 [`POSE_DIST`], and from idle a one-frame light tilt along the yaw if
-/// the facing is off (from ACT_IDLE the stick sets the facing at once),
-/// then stop again; idle too far off, walk in again.
+/// Fast setup pad (no slow crawl or rigid `ACT_IDLE` double-stop):
+/// farther than [`SETUP_GENOME`] from `pre`, let the genome steer freely;
+/// once within [`SETUP_GENOME`], run along `yaw` at full tilt so Mario turns
+/// briskly and hits `fv >= 10.5` for immediate on-the-fly `Z` initiation.
 fn setup_pad(pre: [f32; 3], yaw: i32, traj: &[St], genome: GamePad) -> GamePad {
     let s = traj.last().unwrap();
     let d = s.hdist(pre);
-    let arrived = traj.iter().any(|t| t.hdist(pre) < POSE_DIST * 0.6);
-    if !arrived && d > SETUP_GENOME {
+    if d > SETUP_GENOME {
         return genome;
     }
-    if s.action == ACT_IDLE && d < POSE_DIST {
-        if yaw_err(s.yaw as i32, yaw) < POSE_YAW / 2 {
-            return GamePad::new(0, 0, 0);
-        }
-        let (x, y) = stick_tilt(s, yaw, 24.0);
-        return GamePad::new(0, x, y);
-    }
-    if arrived && s.action & ACT_FLAG_MOVING != 0 {
-        return GamePad::new(0, 0, 0);
-    }
-    if arrived && s.action != ACT_IDLE {
-        // Landing, stopping: wait.
-        return GamePad::new(0, 0, 0);
-    }
-    let tilt = (127.0 * d / 700.0).clamp(30.0, 127.0);
-    let (x, y) = stick_tilt(s, yaw_to(s.pos, pre), tilt);
+    let (x, y) = stick_along(s, yaw);
     GamePad::new(0, x, y)
 }
 
-/// A run spot's overlay in two stages (`Tech::BljRun`): [`setup_pad`]
-/// until a state is [`at_pose`] (idle at the run-up point facing the yaw:
-/// the TAS's and the lab's start; from a moving start the rule's run-up
-/// lands differently every time), then the rule ([`overlay_exit`]) on the
-/// trajectory from that state, so a tree state anywhere near the spot is a
-/// start (lab, 24 real lobby tree states within 550 of the spot x 2
-/// seeds: 15 / 48 chains at -150; the old base and rule: offered at 26,
-/// 9 reached -150, 0 successes).
+/// Shared fast-init staged step for [`staged_overlay`] and [`staged_overlay_custom`]:
+/// 1. Checks `mid_chain` FIRST so mid-BLJ archive cells NEVER abort and walk back downhill.
+/// 2. Hands straight off to `rule` once crouch-slide / backwards LJ begins near the spot,
+///    or if the classic idle pose was reached.
+/// 3. Within 300u of `pre` / `start`, walking at `fv >= 10.5` facing within `0x1000` of
+///    `yaw`, triggers `Z_TRIG` immediately on the fly without forcing `ACT_IDLE`!
+fn fast_staged_step(
+    start: [f32; 3],
+    pre: [f32; 3],
+    yaw: i32,
+    rule: &PadOverlay,
+    traj: &[St],
+    played: &[GamePad],
+    genome: GamePad,
+) -> (GamePad, bool) {
+    // 1. Mid-chain archive cell: keep chaining immediately!
+    if long_jumping(&traj[0]) && traj[0].forward_vel < 0.0 {
+        return rule.pad_keyed(traj, played, genome);
+    }
+    // 2. Crouch slide or backwards LJ already started near the launch spot: hand to rule.
+    if let Some(kc) = traj.iter().position(|t| {
+        (t.action == ACT_CROUCH_SLIDE && (t.hdist(pre) < 350.0 || t.hdist(start) < 350.0))
+            || (long_jumping(t) && t.forward_vel < 0.0)
+    }) {
+        return rule.pad_keyed(&traj[kc..], &played[kc.min(played.len())..], genome);
+    }
+    // 3. Classic idle pose (still honored if Mario happens to start idle at `pre`).
+    if let Some(k) = traj.iter().position(|t| {
+        t.controllable() && t.action == ACT_IDLE && t.hdist(pre) < POSE_DIST && yaw_err(t.yaw as i32, yaw) < POSE_YAW
+    }) {
+        return rule.pad_keyed(&traj[k..], &played[k.min(played.len())..], genome);
+    }
+    // 4. On-the-fly Z initiation inside 300u of `pre`/`start` without forcing ACT_IDLE!
+    let s = traj.last().unwrap();
+    let held_z = played.last().is_some_and(|p| p.button & Z_TRIG != 0);
+    if (s.hdist(pre) < 300.0 || s.hdist(start) < 300.0)
+        && s.action == ACT_WALKING
+        && s.forward_vel >= 10.5
+        && yaw_err(s.yaw as i32, yaw) < 0x1000
+        && !held_z
+    {
+        let (x, y) = stick_along(s, yaw);
+        return (GamePad::new(Z_TRIG, x, y), true);
+    }
+    (setup_pad(pre, yaw, traj, genome), false)
+}
+
+/// A run spot's overlay (`Tech::BljRun`): fast on-the-fly initiation + mid-chain
+/// preservation, handing straight off to `overlay_exit`.
 pub fn staged_overlay(spot: &'static Spot) -> PadOverlay {
     let (yaw, run_up, riser) = spot.rule.expect("rule spot");
     let (pre, _) = pose_point(spot).unwrap();
-    let rule = overlay_exit(spot.start, yaw, run_up, riser, 1000.0, spot.free_exit);
-    PadOverlay::keyed(move |traj, played, genome| match traj.iter().position(|s| at_pose(spot, s)) {
-        None => (setup_pad(pre, yaw, traj, genome), false),
-        Some(k) => rule.pad_keyed(&traj[k..], &played[k.min(played.len())..], genome),
-    })
+    let start = spot.start;
+    let rule = overlay_exit(start, yaw, run_up, riser, 1000.0, spot.free_exit);
+    PadOverlay::keyed(move |traj, played, genome| fast_staged_step(start, pre, yaw, &rule, traj, played, genome))
+}
+
+/// Custom-spot staged BLJ overlay (used by `star16` skip Directives: 30-star door, 50-star door, Endless Stairs).
+pub fn staged_overlay_custom(start: [f32; 3], yaw: i32, run_up: f32, riser: Option<[f32; 3]>, stop: f32, free_exit: bool) -> PadOverlay {
+    let r = yaw as f32 * std::f32::consts::TAU / 65536.0;
+    let pre = [start[0] - run_up * r.sin(), start[1], start[2] - run_up * r.cos()];
+    let rule = overlay_exit(start, yaw, run_up, riser, stop, free_exit);
+    PadOverlay::keyed(move |traj, played, genome| fast_staged_step(start, pre, yaw, &rule, traj, played, genome))
 }
 
 
-/// The rough start region's radius of a spot (the riser probe's search area).
+// ---- The generic BLJ (OBRRT_BLJ_GENERIC=1; default: the pose rules) ----
+//
+// A spot is used only as a rough start region (`start`, GENERIC_RADIUS) and
+// a destination (`goal`, `dest`) with a speed target (`chain_target`); its
+// `rule` (pose, yaw, riser point, run-up) is not read. The GA does the
+// setup (where and which way to run, the first long jump's stick, the press
+// sticks); the overlay only supplies what the decomp fixes for every BLJ.
+
+/// The start region's radius.
 const GENERIC_RADIUS: f32 = 600.0;
+/// The controller's pre-chain target: this far from the start, away from
+/// the destination.
+const GENERIC_ANCHOR: f32 = 300.0;
+const ACT_WALKING: u32 = 0x0400_0440;
 
 /// The facing whose backwards travel points from the spot's start at its
 /// destination (straight-line bearing).
 fn away_yaw(spot: &Spot) -> i32 {
     yaw_to(spot.goal, spot.start)
+}
+
+/// The generic BLJ overlay:
+/// - setup: the genome's pad without its Z; Z (a new press) while walking
+///   at fv >= 10.5 facing within 0x1000 of [`away_yaw`] inside the start
+///   region, so a run away from the destination becomes a crouch slide
+///   (act_walking), and in the crouch slide a new A with the stick back:
+///   the long jump (act_crouch_slide needs fv > 10);
+/// - the first long jump's air stick: the genome's (key frames), so the GA
+///   finds where it lands (a riser, a slope, a rising floor);
+/// - the chain: Z held and the stick back in the air; on ACT_LONG_JUMP_LAND
+///   with fv < 0 a new A + Z from the chain's lowest floor (any landing on
+///   an object floor: elevators rise), with the genome's stick (key frames);
+///   neutral between presses (the landing keeps the speed);
+/// - after the chain: neutral.
+pub fn generic_overlay(spot: &'static Spot) -> PadOverlay {
+    let away = setup_facing(spot);
+    let (start, radius) = (spot.start, GENERIC_RADIUS.max(spot.start_radius));
+    let riser = probe_riser(spot);
+    // The chain (and the crouch slide's long jump) is the shared rule, with
+    // the probed riser as its first-landing aim (none: every landing
+    // presses, as on a rising floor).
+    let rule = Rule { start, yaw: away, run_up: 0.0, spot: riser, stop: 1000.0, free_exit: false };
+    super::pausebuf::maybe(PadOverlay::keyed(move |traj, played, genome| {
+        let s = traj.last().unwrap();
+        let held_z = played.last().is_some_and(|p| p.button & Z_TRIG != 0);
+        let mid_chain = long_jumping(&traj[0]) && traj[0].forward_vel < 0.0;
+        let chain = if mid_chain { traj } else { &traj[1..] };
+        let begun = mid_chain || chain.iter().any(|t| t.action == ACT_LONG_JUMP);
+        if begun || s.action == ACT_CROUCH_SLIDE {
+            let pad = rule.pad(traj, played, Some(genome));
+            let key = pad.button & A_BUTTON != 0 && s.action == ACT_LONG_JUMP_LAND;
+            return (pad, key);
+        }
+        // With a riser, launch at a long jump's reach from it (a crouch
+        // slide's long jump comes back down ~225 behind its start at -16:
+        // pose lab / TAS), so the first landing can be steered onto it.
+        // A slow launch (fv 10.5..15, as the rule's 40-unit run-up from
+        // idle): faster crouch-slide long jumps fly past a riser.
+        let z = s.action == ACT_WALKING
+            && (10.5..=LAUNCH_FV).contains(&s.forward_vel)
+            && yaw_err(s.yaw as i32, away) < 0x1000
+            && s.dist(start) < radius
+            && riser.is_none_or(|r| (LAUNCH_REACH.0..LAUNCH_REACH.1).contains(&s.hdist(r)))
+            && !held_z;
+        (GamePad::new((genome.button & !Z_TRIG) | if z { Z_TRIG } else { 0 }, genome.stick_x, genome.stick_y), false)
+    }))
+}
+
+/// The generic setup's highest launch speed.
+const LAUNCH_FV: f32 = 15.0;
+/// Horizontal distance from a riser at which the generic setup launches.
+const LAUNCH_REACH: (f32, f32) = (180.0, 280.0);
+
+/// The generic setup's run target: [`LAUNCH_REACH`] mid-distance from the
+/// probed riser, away from the destination (else the start region's
+/// anchor).
+fn launch_point(spot: &'static Spot) -> [f32; 3] {
+    let away = setup_facing(spot) as f32 * std::f32::consts::TAU / 65536.0;
+    let (c, d) = match probe_riser(spot) {
+        Some(r) => (r, 0.5 * (LAUNCH_REACH.0 + LAUNCH_REACH.1) + 40.0),
+        None => (spot.start, GENERIC_ANCHOR),
+    };
+    [c[0] + d * away.sin(), c[1], c[2] + d * away.cos()]
 }
 
 /// A step riser for a BLJ in `spot`'s start region, from the zone's static
@@ -1090,6 +1367,87 @@ pub fn probe_named(name: &str) -> Option<[f32; 3]> {
 /// Frames added to a run spot's horizon for the setup stage (GA budget).
 const SETUP_FRAMES: usize = 150;
 /// Frames added to the spot's horizon for the GA's own setup (GA budget).
+const GENERIC_SETUP_FRAMES: usize = 100;
+
+#[cfg(test)]
+mod align_tests {
+    use super::*;
+    use crate::extra::testkit::st;
+
+    /// OBRRT_BLJ_ALIGN's term: 0 lined up, outside a chain or at its first
+    /// speed; half the chain built at right angles; and with the alignment
+    /// held, the build ETA plus it still falls as the speed grows.
+    #[test]
+    fn misalign_frames_v1_factor() {
+        let goal = [0.0, 0.0, -5000.0];
+        let chain = |v: f32, vx: f32, vz: f32| {
+            let mut s = st(LEVEL_CASTLE, [0.0; 3], vec![]);
+            s.action = ACT_LONG_JUMP;
+            s.forward_vel = -v;
+            s.vel = [vx, 0.0, vz];
+            s
+        };
+        let on = Mem { flags: M_SEEN | M_ON, ..Mem::default() };
+        assert_eq!(misalign_frames(&chain(100.0, 0.0, -100.0), &on, goal), 0.0);
+        assert_eq!(misalign_frames(&chain(100.0, 100.0, 0.0), &Mem::default(), goal), 0.0);
+        assert_eq!(misalign_frames(&chain(CHAIN_BASE, 16.0, 0.0), &on, goal), 0.0);
+        let side = misalign_frames(&chain(100.0, 100.0, 0.0), &on, goal);
+        assert!((side - ALIGN_SHARE * chain_frames(CHAIN_BASE, 100.0)).abs() < 1e-9);
+        let total = |v: f32| build_eta(&chain(v, v, 0.0), None, 400.0) + misalign_frames(&chain(v, v, 0.0), &on, goal);
+        assert!(total(200.0) < total(100.0) && total(100.0) < total(40.0));
+    }
+
+    #[test]
+    fn staged_overlay_custom_preserves_mid_chain_and_fires_on_the_fly() {
+        let start = [-180.0, 1203.0, 1558.0];
+        let yaw = 32361;
+        let ov = staged_overlay_custom(start, yaw, 40.0, None, 460.0, true);
+
+        // Mid-chain archive cell far up the stairs: MUST press Z+A, never walk back downhill!
+        let mut s_mid = st(LEVEL_CASTLE, [-200.0, 1700.0, 3200.0], vec![]);
+        s_mid.action = ACT_LONG_JUMP_LAND;
+        s_mid.forward_vel = -80.0;
+        s_mid.yaw = yaw as i16;
+        let (pad, key) = ov.pad_keyed(&[s_mid], &[], GamePad::new(0, 0, 0));
+        assert_eq!(pad.button & (Z_TRIG | A_BUTTON), Z_TRIG | A_BUTTON);
+        assert!(key);
+
+        // Walking inside 300u at fv >= 10.5 facing yaw: fires Z immediately without ACT_IDLE stop!
+        let mut s_walk = st(LEVEL_CASTLE, [-180.0, 1203.0, 1700.0], vec![]);
+        s_walk.action = ACT_WALKING;
+        s_walk.forward_vel = 15.0;
+        s_walk.yaw = yaw as i16;
+        let (pad_z, key_z) = ov.pad_keyed(&[s_walk], &[], GamePad::new(0, 0, 0));
+        assert_eq!(pad_z.button & Z_TRIG, Z_TRIG);
+        assert!(key_z);
+    }
+
+    #[test]
+    fn build_eta_smooth_without_flat_plateau() {
+        let setup = [0.0, 0.0, 0.0];
+        let mk = |fv: f32, y: f32, vy: f32, act: u32| {
+            let mut s = st(LEVEL_CASTLE, [0.0, y, 0.0], vec![]);
+            s.floor_y = 0.0;
+            s.forward_vel = fv;
+            s.vel = [0.0, vy, 0.0];
+            s.action = act;
+            s
+        };
+        let e0 = build_eta(&mk(0.0, 0.0, 0.0, ACT_WALKING), Some(setup), 300.0);
+        let e1 = build_eta(&mk(6.0, 0.0, 0.0, ACT_WALKING), Some(setup), 300.0);
+        let e2 = build_eta(&mk(11.0, 0.0, 0.0, ACT_WALKING), Some(setup), 300.0);
+        let e3 = build_eta(&mk(11.0, 0.0, 0.0, ACT_CROUCH_SLIDE), Some(setup), 300.0);
+        let e4 = build_eta(&mk(14.5, 30.0, 28.0, ACT_LONG_JUMP), Some(setup), 300.0);
+        let e5 = build_eta(&mk(-6.5, 240.0, 0.0, ACT_LONG_JUMP), Some(setup), 300.0);
+        let e6 = build_eta(&mk(-15.0, 58.0, -26.0, ACT_LONG_JUMP), Some(setup), 300.0);
+        let e7 = build_eta(&mk(-16.0, 0.0, 0.0, ACT_LONG_JUMP_LAND), Some(setup), 300.0);
+        let e8 = build_eta(&mk(-50.0, 0.0, 0.0, ACT_LONG_JUMP_LAND), Some(setup), 300.0);
+        let seq = [e0, e1, e2, e3, e4, e5, e6, e7, e8];
+        for w in seq.windows(2) {
+            assert!(w[1] < w[0], "build_eta plateau/regression: {seq:?}");
+        }
+    }
+}
 
 /// The preset spots (the BLJ spot registry's `preset` source): name, zone,
 /// start, the rule's facing (None: a hint spot), and whether the rule has a

@@ -8,6 +8,14 @@ edition.workspace = true
 name = "oss2"
 path = "src/bin/oss2.rs"
 
+[[bin]]
+name = "atlas_search"
+path = "src/bin/atlas_search.rs"
+
+[[bin]]
+name = "atlas_audit"
+path = "src/bin/atlas_audit.rs"
+
 [features]
 # OSS_POLICY_SEED=1: the reactive policy inventory seeds the route GA (off by default; obrrt-policy depends on obrrt-search, never the reverse).
 policy-seed = ["dep:obrrt-policy"]
@@ -30,10 +38,8 @@ obrrt-spec.workspace = true
 # The schema tree and the objective kinds (key writers): the vendored copy of
 # objective-scattershot that obrrt-search already uses, so they aren't duplicated.
 objective-scattershot = { path = "../scattershot" }
+sm64_ai = { path = "../../rust" }
 
-# Native: sm64-binds' default backend (wasmer sys); the browser (wasm32): wasmer's JS backend.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-sm64-binds = { workspace = true, features = ["default"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-sm64-binds = { workspace = true, features = ["wasm_js"] }
+[dev-dependencies]
+# save_bench: zstd cold-pool ratio/latency next to LZ4 (benchmark only).
+zstd = "0.13"

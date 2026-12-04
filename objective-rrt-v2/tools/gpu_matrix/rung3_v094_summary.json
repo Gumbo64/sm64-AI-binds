@@ -1,0 +1,39 @@
+{
+  "rom": "jp",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain_v58/stuck_v094_seed.m64",
+  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_jp_v094.json",
+  "sites_loaded": 47,
+  "zero_f_sites": 42,
+  "slice_frames": 8335,
+  "base_end_rng": "0x9573",
+  "n_targets": 2,
+  "combos_evaluated": 200,
+  "combos_preserved_pos": 146,
+  "distinct_end_rngs_achieved": 53,
+  "mitm_exact_additive_rate": "0/32",
+  "target_hits": 0,
+  "wall_s": 28.14,
+  "eval_rate_combos_per_s": 7.1,
+  "best": {
+    "combo_id": 66,
+    "cost_frames": 1,
+    "n_flips": 9,
+    "choices": {
+      "L10A1_f132413_f132626": 1,
+      "L13A3_f129786_f130263": 1,
+      "L10A1_f132413_f132482": 1,
+      "L10A1_f132413_f132578": 2,
+      "L10A1_f132413_f132466": 2,
+      "L10A1_f133169_f133318": 2,
+      "L10A1_f132413_f132562": 1,
+      "L6A2_f133440_f133597": 1,
+      "L6A2_f134209_f134534": 1
+    },
+    "end_rng": 7277,
+    "end_gt": 138288,
+    "end_dist": 0.0,
+    "hit_target": false,
+    "min_residual": 22811,
+    "ttc_speed": 0
+  }
+}

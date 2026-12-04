@@ -2,7 +2,7 @@
 //! variables (kept from the earlier version, so scripts still work):
 //! `OSS_REPLAY_MAX`, `OSS_FIT`, `OSS_SELECT=flat`, `OSS_K`.
 
-use crate::noise::Variant;
+use sm64_ai::noise::Variant;
 
 #[derive(Clone, Copy)]
 pub struct Config {
@@ -28,7 +28,7 @@ pub struct Config {
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
-    obrrt_core::sys::env::var(name).ok().and_then(|s| s.parse().ok())
+    std::env::var(name).ok().and_then(|s| s.parse().ok())
 }
 
 impl Config {
@@ -57,7 +57,7 @@ impl Config {
         if let Some(v) = env("OSS_K") {
             c.candidates = v;
         }
-        if obrrt_core::sys::env::var("OSS_SELECT").is_ok_and(|v| v == "flat") {
+        if std::env::var("OSS_SELECT").is_ok_and(|v| v == "flat") {
             c.grouped = false;
         }
         c

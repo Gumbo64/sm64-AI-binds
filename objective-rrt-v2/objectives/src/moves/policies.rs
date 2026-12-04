@@ -89,6 +89,10 @@ pub enum Policy {
     WallChain,
     HyperWalk,
     HyperLaunch,
+    SafeLand,
+    AirKick,
+    ForwardSideFlip,
+    HyperFly,
 }
 
 /// The policies before extra.rs: all the mover offers without
@@ -100,7 +104,7 @@ pub fn offered() -> usize {
     if super::extra::extra_on() { POLICIES.len() } else { BASE_POLICIES }
 }
 
-pub const POLICIES: [Policy; 53] = [
+pub const POLICIES: [Policy; 57] = [
     Policy::Classify,
     Policy::Run,
     Policy::UphillKick,
@@ -154,6 +158,10 @@ pub const POLICIES: [Policy; 53] = [
     Policy::WallChain,
     Policy::HyperWalk,
     Policy::HyperLaunch,
+    Policy::SafeLand,
+    Policy::AirKick,
+    Policy::ForwardSideFlip,
+    Policy::HyperFly,
 ];
 
 impl Policy {
@@ -212,6 +220,10 @@ impl Policy {
             Policy::WallChain => "wall-chain",
             Policy::HyperWalk => "hyper-walk",
             Policy::HyperLaunch => "hyper-launch",
+            Policy::SafeLand => "safe-land",
+            Policy::AirKick => "air-kick",
+            Policy::ForwardSideFlip => "fwd-sideflip",
+            Policy::HyperFly => "hyper-fly",
         }
     }
 }
@@ -405,10 +417,10 @@ pub fn classify_pad(st: &St, target: [f32; 3], arrival: Arrival, frame: usize) -
         return None;
     }
     let mut kind = select(st, &key, &ctx);
-    // Calm: with the target well behind on the ground, turn (stick
+    // OBRRT_CALM: with the target well behind on the ground, turn (stick
     // at it, no A: a jump stops the turn) instead of jumping on; a wall
     // kick reversal and a side flip onto a tall step keep their reasons.
-    if !ctx.air && ctx.yaw_err > BEHIND && JUMPY.contains(&kind) {
+    if calm() && !ctx.air && ctx.yaw_err > BEHIND && JUMPY.contains(&kind) {
         kind = MoveKind::Run;
     }
     Some(pad_for_with(kind, st, target, arrival, frame))
@@ -428,6 +440,12 @@ const JUMPY: [MoveKind; 7] = [
     MoveKind::UphillKick,
 ];
 
+/// `OBRRT_CALM=1`: fewer pointless jumps (module docs of mod.rs).
+pub fn calm() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_CALM").is_ok_and(|v| v == "1"))
+}
+
 const ACT_STEEP_JUMP: u32 = 0x0300_0885;
 const ACT_HOLD_JUMP: u32 = 0x0300_08A0;
 
@@ -441,7 +459,7 @@ pub fn is_jump_start(prev: &St, cur: &St) -> bool {
 }
 
 /// How useful jumping is from `st` towards `target` (a multiplier on
-/// random genomes' A presses, calm): lower indoors (a ceiling
+/// random genomes' A presses, `OBRRT_CALM`): lower indoors (a ceiling
 /// within 3000), near a door or a spot to stop at (within 800), with
 /// nothing to jump onto, over or off ahead, and with the target behind
 /// (jumping stops a turn, unless a wall ahead makes it a wall-kick
@@ -511,6 +529,10 @@ impl Policy {
             Policy::WallChain => E::WallChain,
             Policy::HyperWalk => E::HyperWalk,
             Policy::HyperLaunch => E::HyperLaunch,
+            Policy::SafeLand => E::SafeLand,
+            Policy::AirKick => E::AirKick,
+            Policy::ForwardSideFlip => E::ForwardSideFlip,
+            Policy::HyperFly => E::HyperFly,
             _ => return None,
         })
     }
@@ -550,7 +572,8 @@ impl Policy {
 /// policies are offered. Unset, they are never plausible and never play:
 /// the GA's plans are exactly what they were before them.
 pub fn modes_on() -> bool {
-    obrrt_core::config::current().objectives.moves_modes
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_MOVES_MODES").is_ok_and(|v| v == "1"))
 }
 
 fn mode_pad(p: Policy, st: &St, target: [f32; 3], arrival: Arrival, frame: usize) -> Option<GamePad> {
@@ -586,9 +609,27 @@ pub fn mode_plausible(p: Policy, st: &St, target: [f32; 3], arrival: Arrival) ->
 pub fn mode_policy_pad(p: usize, st: &St, target: [f32; 3], arrival: Arrival, button: u16, frame: usize) -> Option<GamePad> {
     let pol = *POLICIES.get(p)?;
     // WALL_KICK_AIR never reaches the ground mode (modes.rs `kick`, which
-    // holds A): the chain's own rule has to come first there.
-    if pol == Policy::WallChain {
+    // holds A): the chain / air-kick rules have to come first there.
+    if matches!(pol, Policy::WallChain | Policy::AirKick) {
         return if st.action == 0x0300_0886 { policy_pad(p, st, target, arrival, button, frame) } else { None };
+    }
+    // ForwardSideFlip handles wall contact and turnaround directly before any
+    // mode-specific handler intercepts them.
+    if pol == Policy::ForwardSideFlip {
+        return if matches!(st.action, ACT_AIR_HIT_WALL | ACT_TURNING_AROUND | ACT_FINISH_TURNING_AROUND) {
+            policy_pad(p, st, target, arrival, button, frame)
+        } else {
+            None
+        };
+    }
+    // HyperFly handles ACT_FLYING and ACT_FLYING_TRIPLE_JUMP directly before
+    // modes.rs's default fly/FTJ handlers intercept them.
+    if pol == Policy::HyperFly {
+        return if matches!(st.action, obrrt_core::layout::ACT_FLYING | 0x0300_0894) {
+            policy_pad(p, st, target, arrival, button, frame)
+        } else {
+            None
+        };
     }
     match pol.mode()? {
         Mode::Slide(_) | Mode::Tech(_) => None, // ground mode: through policy_pad

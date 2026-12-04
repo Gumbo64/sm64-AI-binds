@@ -52,14 +52,21 @@ use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
 use rayon::prelude::*;
 use serde_json::json;
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
 /// As `legs`: the P arm's movement set, which a plain run gets unless set.
 const DEFAULT_ENV: &[(&str, &str)] = &[
+    ("OBRRT_MOVES", "1"),
+    ("OBRRT_MOVE_GA", "1"),
     ("OBRRT_MOVE_GA_EXTRA", "1"),
     ("OBRRT_MOVES_MODES", "1"),
     ("OBRRT_MOVES_EXTRA", "1"),
     ("OBRRT_MOVES_SEEDED", "1"),
+    ("OBRRT_CALM", "1"),
+    ("OBRRT_LAKITU_ARC", "1"),
+    ("OBRRT_PAINTING_FAST", "1"),
+    ("OBRRT_GP_CATCH", "1"),
+    ("OBRRT_SWIM_HOLD", "1"),
     ("OBRRT_TECH", "all"),
     // The route's inputs can't be bred out.
     ("OBRRT_GA_KEEP_SEED", "1"),
@@ -93,7 +100,7 @@ const BUCKET: u32 = 24;
 const OPT: f64 = 0.5;
 
 fn read_m64(path: &str) -> Result<Vec<GamePad>> {
-    let b = obrrt_core::sys::fs::read(path).with_context(|| path.to_string())?;
+    let b = std::fs::read(path).with_context(|| path.to_string())?;
     let body = if b.len() >= 0x400 && &b[..4] == b"M64\x1a" { &b[0x400..] } else { &b[..] };
     Ok(body.chunks_exact(4).map(|c| GamePad::new(u16::from_be_bytes([c[0], c[1]]), c[2] as i8, c[3] as i8)).collect())
 }
@@ -106,8 +113,8 @@ fn write_m64(path: &str, pads: &[GamePad]) -> Result<()> {
         out.push(p.stick_y as u8);
     }
     let tmp = format!("{path}.tmp");
-    obrrt_core::sys::fs::write(&tmp, out)?;
-    obrrt_core::sys::fs::rename(&tmp, path)?;
+    std::fs::write(&tmp, out)?;
+    std::fs::rename(&tmp, path)?;
     Ok(())
 }
 
@@ -156,13 +163,34 @@ impl Saves {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Goal {
+    Stars(i16),
+    Keys(u8),
+    GrandStar,
+    Credits,
+    Open,
+}
+
+impl Goal {
+    fn hit(self, s: &St) -> bool {
+        match self {
+            Goal::Stars(n) => s.stars >= n,
+            Goal::Keys(k) => s.keys >= k,
+            Goal::GrandStar => s.keys >= 2 && s.stars >= 16 && s.level == 34 && s.action == 0x0000_1909,
+            Goal::Credits => s.keys >= 2 && s.stars >= 16 && s.level == 12,
+            Goal::Open => false,
+        }
+    }
+}
+
 /// A route and everything derived from it.
 struct Route {
     inputs: Vec<GamePad>,
     /// The state after `f` inputs (index f).
     trace: Vec<St>,
-    goal_stars: i16,
-    /// The first frame with `goal_stars` stars; inputs stop there.
+    goal_cond: Goal,
+    /// The first frame matching `goal_cond`; inputs stop there.
     goal: u32,
     saves: Saves,
 }
@@ -170,7 +198,7 @@ struct Route {
 impl Route {
     /// Replays `inputs` from power-on, or from `base` (a route sharing them
     /// up to `keep`); the route is cut at the goal. None if no goal.
-    fn build(game: &mut SM64Game, inputs: Vec<GamePad>, goal_stars: i16, base: Option<(&Route, u32)>) -> Result<Option<Route>> {
+    fn build(game: &mut SM64Game, inputs: Vec<GamePad>, goal_cond: Goal, base: Option<(&Route, u32)>) -> Result<Option<Route>> {
         let mut saves = Saves::default();
         let mut trace: Vec<St> = Vec::with_capacity(inputs.len() + 1);
         let mut from = 0u32;
@@ -195,7 +223,7 @@ impl Route {
             if f % SAVE_EVERY == 0 && s.action != 0 {
                 saves.push(f, s.zone(), &game.save_state());
             }
-            let hit = s.stars >= goal_stars;
+            let hit = goal_cond.hit(&s);
             trace.push(s);
             if hit {
                 goal = Some(f);
@@ -206,7 +234,7 @@ impl Route {
         let mut inputs = inputs;
         inputs.truncate(goal as usize);
         saves.truncate(goal);
-        Ok(Some(Route { inputs, trace, goal_stars, goal, saves }))
+        Ok(Some(Route { inputs, trace, goal_cond, goal, saves }))
     }
 
     /// A route with no goal: all of `inputs`, which end the carry ("end").
@@ -223,7 +251,7 @@ impl Route {
             trace.push(s);
         }
         let goal = inputs.len() as u32;
-        Ok(Route { inputs, trace, goal_stars: i16::MAX, goal, saves })
+        Ok(Route { inputs, trace, goal_cond: Goal::Open, goal, saves })
     }
 
     /// The route's state at frame `f` loaded into `game`.
@@ -264,8 +292,8 @@ struct Window {
     /// The route's direction at the gate; zero if it isn't moving.
     dir: [f32; 3],
     tight: (f32, bool, f32, f32),
-    /// The goal itself: Done is the goal's stars.
-    goal: Option<i16>,
+    /// The goal itself: Done is the route's goal condition.
+    goal: Option<Goal>,
     /// Done at or before this frame; past it, Lost.
     deadline: u32,
     /// The tube has dialog states (else a dialog is off the route).
@@ -296,14 +324,14 @@ impl Window {
         let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         let dir = if n > 6.0 && e.zone() == g.zone() { [d[0] / n, d[1] / n, d[2] / n] } else { [0.0; 3] };
         let has_dialog = t[a as usize..=b as usize].iter().any(|s| s.in_dialog());
-        let goal = (b == r.goal && r.goal_stars != i16::MAX).then_some(r.goal_stars);
+        let goal = (b == r.goal && r.goal_cond != Goal::Open).then_some(r.goal_cond);
         Window { pts, gate: g, dir, tight: TIGHT[tight], goal, deadline, has_dialog, budget: GaBudget { population: pop, generations: gens, horizon: (b - a) as usize + 30 } }
     }
 
     fn at_gate(&self, s: &St) -> bool {
         let g = &self.gate;
-        if let Some(n) = self.goal {
-            return s.stars >= n;
+        if let Some(gc) = self.goal {
+            return gc.hit(s);
         }
         if s.zone() != g.zone() || s.stars != g.stars || s.keys != g.keys || s.holding != g.holding || !gate_ok(s) {
             return false;
@@ -435,7 +463,7 @@ fn carry(game: &mut SM64Game, r: &Route, st: &St, mut j: u32, opts: &Opts, pads:
         j += 1;
         let s = read_state(game, frame, false);
         cam = s.cam_yaw;
-        if s.stars >= r.goal_stars {
+        if r.goal_cond.hit(&s) {
             return Ok(Carry::Goal { pads: std::mem::take(pads), frame });
         }
         let rf = &t[j as usize];
@@ -724,7 +752,7 @@ fn try_window(f: &mut dyn Follower, game: &mut SM64Game, x: &Ctx, p: Prop, rng: 
     let mut offs: Vec<(u32, usize, u32, usize)> = Vec::new();
     for (ci, m) in cands.iter().enumerate() {
         // The window's end reached (the goal itself: nothing to carry).
-        if m.end.stars >= r.goal_stars {
+        if r.goal_cond.hit(&m.end) {
             if m.end.frame < r.goal && best.as_ref().is_none_or(|b| m.end.frame < b.frame) {
                 best = Some(Found { a: p.a, b: p.b, len: p.len_i, tight: p.tight, lead0: p.b - m.end.frame, repairs: 0, window: m.genome.clone(), pads: m.genome.clone(), frame: m.end.frame });
             }
@@ -810,7 +838,7 @@ fn repair_chain(f: &mut dyn Follower, game: &mut SM64Game, x: &Ctx, p: Prop, sav
                 (pads_good, good, at, why)
             }
         };
-        if obrrt_core::sys::env::var_os("MEND_DEBUG").is_some() {
+        if std::env::var_os("MEND_DEBUG").is_some() {
             println!("  chain: off at route frame {at} ({why}), last good {good} (frame {}), repairs {repairs}, route goal {}, GA {}", p.a + pads_good as u32, r.goal, stats.ga_frames);
         }
         if why == "end" && x.end_ok {
@@ -851,7 +879,7 @@ fn repair_chain(f: &mut dyn Follower, game: &mut SM64Game, x: &Ctx, p: Prop, sav
                 stats.repair_by_len[li][1] += 1;
                 head = pads[..pads_good].to_vec();
                 head.extend_from_slice(&n.genome);
-                if n.end.stars >= r.goal_stars {
+                if r.goal_cond.hit(&n.end) {
                     let frame = p.a + head.len() as u32;
                     if frame < r.goal {
                         return Ok(Some(Found { a: p.a, b: p.b, len: p.len_i, tight: p.tight, lead0: p.b.saturating_sub(m.end.frame), repairs, window: m.genome.clone(), pads: head, frame }));
@@ -1053,7 +1081,7 @@ fn try_trim(game: &mut SM64Game, r: &Route, p: u32, n: u32, opts: &Opts, frames:
 // ---- the probe: how far a route survives a one-frame shift ----
 
 fn probe(game: &mut SM64Game, r: &Route, first: u32, every: u32, out: &str) -> Result<()> {
-    let mut f = std::io::BufWriter::new(obrrt_core::sys::fs::File::create(format!("{out}/probe.csv"))?);
+    let mut f = std::io::BufWriter::new(std::fs::File::create(format!("{out}/probe.csv"))?);
     use std::io::Write;
     writeln!(f, "frame,zone,action,hspeed,kind,cam,survived,why,goal,lead_at_goal")?;
     let mut p = first;
@@ -1154,7 +1182,7 @@ fn probe_repair(slots: &[Mutex<(Worker, SM64Game)>], r: &Route, first: u32, ever
             Some(format!("{p},{}:{},{:#x},{:.1},{n},{sp},{tight},{},{},{}", s.level, s.area, s.action, hspeed(s), out.frames, best.is_some() as u8, best.unwrap_or(0)))
         })
         .collect();
-    let mut f = obrrt_core::sys::fs::File::create(format!("{out}/probe_repair.csv"))?;
+    let mut f = std::fs::File::create(format!("{out}/probe_repair.csv"))?;
     writeln!(f, "frame,zone,action,hspeed,trim,spacing,tight,frames,met,lead")?;
     for l in rows {
         writeln!(f, "{l}")?;
@@ -1170,12 +1198,12 @@ fn probe_repair(slots: &[Mutex<(Worker, SM64Game)>], r: &Route, first: u32, ever
 /// repaired against OTHER's trace, then this route's rest carried from the
 /// nearest point of its own and repaired. Repeats with new seeds until a goal
 /// sooner or the budget is out. The zone is the one OTHER ends in.
-fn splice_route(f: &mut dyn Follower, game: &mut SM64Game, r: &Route, other: &str, seed: u64, stats: &mut Stats, cam: bool, budget: u64) -> Result<Option<Found>> {
+#[allow(clippy::too_many_arguments)]
+fn splice_route(f: &mut dyn Follower, game: &mut SM64Game, rom: &str, r: &Route, other: &str, seed: u64, stats: &mut Stats, cam: bool, budget: u64) -> Result<Option<Found>> {
     let inputs = read_m64(other)?;
     let gen_game = game;
-    // OTHER's trace from power-on needs a fresh game.
-    let rom = format!("{}/../../baserom.us.z64", env!("CARGO_MANIFEST_DIR"));
-    let mut g0 = SM64GameGenerator::from_file(&rom)?.create_game()?;
+    // OTHER's trace from power-on needs a fresh game (of --rom).
+    let mut g0 = obrrt_core::version::generator(rom)?.create_game()?;
     let p = Route::open(&mut g0, inputs)?;
     drop(g0);
     let zone = p.trace[p.goal as usize].zone();
@@ -1271,11 +1299,11 @@ fn splice_route(f: &mut dyn Follower, game: &mut SM64Game, r: &Route, other: &st
 /// The run's outputs.
 struct Out {
     dir: String,
-    curve: std::io::BufWriter<obrrt_core::sys::fs::File>,
-    accepts: std::io::BufWriter<obrrt_core::sys::fs::File>,
+    curve: std::io::BufWriter<std::fs::File>,
+    accepts: std::io::BufWriter<std::fs::File>,
     n: u32,
     goal0: u32,
-    t0: obrrt_core::sys::Instant,
+    t0: std::time::Instant,
 }
 
 impl Out {
@@ -1286,7 +1314,7 @@ impl Out {
         Ok(())
     }
     fn stats(&self, t: &Stats, goal: u32) -> Result<()> {
-        obrrt_core::sys::fs::write(format!("{}/stats.json", self.dir), serde_json::to_string_pretty(&json!({"goal0": self.goal0, "goal": goal, "accepts": self.n, "stats": t, "secs": self.t0.elapsed().as_secs_f64()}))?)?;
+        std::fs::write(format!("{}/stats.json", self.dir), serde_json::to_string_pretty(&json!({"version": obrrt_core::version::current().as_str(), "goal0": self.goal0, "goal": goal, "accepts": self.n, "stats": t, "secs": self.t0.elapsed().as_secs_f64()}))?)?;
         Ok(())
     }
 }
@@ -1298,7 +1326,7 @@ fn commit(game: &mut SM64Game, route: &mut Route, a: u32, pads: &[GamePad], want
     use std::io::Write;
     let mut ni = route.inputs[..a as usize].to_vec();
     ni.extend_from_slice(pads);
-    let Some(nr) = Route::build(game, ni, route.goal_stars, Some((&*route, a)))? else {
+    let Some(nr) = Route::build(game, ni, route.goal_cond, Some((&*route, a)))? else {
         bail!("the accepted route doesn't reach the goal (replay mismatch, wanted frame {want})");
     };
     if nr.goal != want {
@@ -1370,19 +1398,18 @@ fn trim_pass(slots: &[Mutex<(Worker, SM64Game)>], game: &mut SM64Game, route: &m
 
 fn main() -> Result<()> {
     for (k, v) in DEFAULT_ENV {
-        if obrrt_core::sys::env::var_os(k).is_none() {
+        if std::env::var_os(k).is_none() {
             // SAFETY: single-threaded here, before any thread is started.
-            unsafe { obrrt_core::sys::env::set_var(k, v) };
+            unsafe { std::env::set_var(k, v) };
         }
     }
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
-    let a: Vec<String> = obrrt_core::sys::env::args().collect();
+    let a: Vec<String> = std::env::args().collect();
     if a.len() < 2 {
         bail!("usage: mend <route.m64> --out DIR --budget FRAMES [--goal-stars N] [--seed S] [--start-frame F] [--rom FILE] [--no-repair] [--no-cam] [--probe EVERY]");
     }
-    let crate_dir = env!("CARGO_MANIFEST_DIR");
-    let mut rom = format!("{crate_dir}/../../baserom.us.z64");
-    let (mut out, mut budget, mut goal_stars, mut seed, mut start_frame, mut repair, mut cam, mut probe_every) = (String::new(), 10_000_000u64, None, 1u64, None, true, true, None);
+    let mut rom = obrrt_core::version::default_rom();
+    let (mut out, mut budget, mut goal_cond, mut seed, mut start_frame, mut repair, mut cam, mut probe_every) = (String::new(), 10_000_000u64, None::<Goal>, 1u64, None, true, true, None);
     let mut report_every = 2_000_000u64;
     // --trim-every F: a trim pass at the start and each F GA frames (0: none).
     let mut trim_every = 0u64;
@@ -1397,7 +1424,16 @@ fn main() -> Result<()> {
         match a[i].as_str() {
             "--out" => out = v,
             "--budget" => budget = v.parse()?,
-            "--goal-stars" => goal_stars = Some(v.parse::<i16>()?),
+            "--goal-stars" => goal_cond = Some(Goal::Stars(v.parse::<i16>()?)),
+            "--goal-keys" => goal_cond = Some(Goal::Keys(v.parse::<u8>()?)),
+            "--goal-grand-star" => {
+                goal_cond = Some(Goal::GrandStar);
+                one = true;
+            }
+            "--goal-credits" => {
+                goal_cond = Some(Goal::Credits);
+                one = true;
+            }
             "--seed" => seed = v.parse()?,
             "--start-frame" => start_frame = Some(v.parse::<u32>()?),
             "--rom" => rom = v,
@@ -1426,13 +1462,14 @@ fn main() -> Result<()> {
     if out.is_empty() {
         bail!("--out DIR");
     }
-    obrrt_core::sys::fs::create_dir_all(format!("{out}/v"))?;
+    std::fs::create_dir_all(format!("{out}/v"))?;
     let inputs = read_m64(&a[1])?;
-    let gen_ = SM64GameGenerator::from_file(&rom)?;
+    let gen_ = obrrt_core::version::generator(&rom)?;
+    obrrt_core::version::stamp_dir(&out)?;
     let mut game = gen_.create_game()?;
-    // The stars to reach: as asked, or all the route reaches.
-    let goal_stars = match goal_stars {
-        Some(n) => n,
+    // The goal to reach: as asked, or all stars the route reaches.
+    let goal_cond = match goal_cond {
+        Some(g) => g,
         None => {
             let mut most = 0;
             for (k, p) in inputs.iter().enumerate() {
@@ -1440,39 +1477,39 @@ fn main() -> Result<()> {
                 most = most.max(read_state(&game, k as u32 + 1, false).stars);
             }
             game = gen_.create_game()?;
-            most
+            Goal::Stars(most)
         }
     };
-    let Some(mut route) = Route::build(&mut game, inputs, goal_stars, None)? else {
-        bail!("{}: never reaches {goal_stars} stars", a[1]);
+    let Some(mut route) = Route::build(&mut game, inputs, goal_cond, None)? else {
+        bail!("{}: never reaches {goal_cond:?}", a[1]);
     };
     // First frame Mario controls (default: skip menus).
     let first = start_frame.unwrap_or_else(|| route.trace.iter().position(gate_ok).unwrap_or(1) as u32).max(SAVE_EVERY);
     let goal0 = route.goal;
     let threads = rayon::current_num_threads();
-    println!("mend {}: goal {goal_stars} stars at frame {goal0}, window starts from frame {first}, {threads} threads, budget {budget}, repair {repair}, cam {cam}, seed {seed}, {} saves", a[1], route.saves.at.len());
-    println!("env: {}", DEFAULT_ENV.iter().map(|(k, _)| format!("{k}={}", obrrt_core::sys::env::var(k).unwrap_or_default())).collect::<Vec<_>>().join(" "));
+    println!("mend {}: goal {goal_cond:?} at frame {goal0}, window starts from frame {first}, {threads} threads, budget {budget}, repair {repair}, cam {cam}, seed {seed}, {} saves", a[1], route.saves.at.len());
+    println!("env: {}", DEFAULT_ENV.iter().map(|(k, _)| format!("{k}={}", std::env::var(k).unwrap_or_default())).collect::<Vec<_>>().join(" "));
     if let Some(every) = probe_every {
         probe(&mut game, &route, first, every, &out)?;
         return Ok(());
     }
-    obrrt_search::movegenome::set_with_seed(obrrt_core::sys::env::var("OBRRT_MOVES_SEEDED").is_ok_and(|v| v == "1"));
+    obrrt_search::movegenome::set_with_seed(std::env::var("OBRRT_MOVES_SEEDED").is_ok_and(|v| v == "1"));
     // A few policy rollouts per GA; the seed's variants are the point here.
-    if obrrt_core::sys::env::var_os("OBRRT_MOVE_GA_N").is_none() {
+    if std::env::var_os("OBRRT_MOVE_GA_N").is_none() {
         obrrt_search::movegenome::set_budget(6);
     }
-    let params = GaParams { scale: 1.0, pink: 0.0 };
+    let params = GaParams { scale: 1.0, fitness: obrrt_search::ga::Fitness::Steps, new_ops: true, pink: 0.0, per_objective_budget: false };
     let slots: Vec<Mutex<(Worker, SM64Game)>> = (0..threads).map(|_| Ok(Mutex::new((Worker::new(&gen_)?, gen_.create_game()?)))).collect::<Result<_>>()?;
     if let Some(e) = probe_rep {
         return probe_repair(&slots, &route, first, e, params, cam, seed, &out);
     }
     use std::io::Write;
-    let mut curve = std::io::BufWriter::new(obrrt_core::sys::fs::File::create(format!("{out}/curve.csv"))?);
+    let mut curve = std::io::BufWriter::new(std::fs::File::create(format!("{out}/curve.csv"))?);
     writeln!(curve, "ga_frames,replay_frames,trim_frames,secs,goal,saved,windows")?;
-    let mut accepts = std::io::BufWriter::new(obrrt_core::sys::fs::File::create(format!("{out}/accepts.csv"))?);
+    let mut accepts = std::io::BufWriter::new(std::fs::File::create(format!("{out}/accepts.csv"))?);
     writeln!(accepts, "n,ga_frames,replay_frames,trim_frames,goal,saved,what,a,lead0,repairs,zone")?;
     write_m64(&format!("{out}/route.m64"), &route.inputs)?;
-    let t0 = obrrt_core::sys::Instant::now();
+    let t0 = std::time::Instant::now();
     let mut o = Out { dir: out.clone(), curve, accepts, n: 0, goal0, t0 };
     let mut total = Stats::default();
     let mut bandit = Bandit::new((route.goal / BUCKET) as usize + 1);
@@ -1482,7 +1519,7 @@ fn main() -> Result<()> {
         let mut guard = slots[0].lock().unwrap();
         let (w, g) = &mut *guard;
         let mut f = GaFollower { worker: w, params, cam };
-        if let Some(n) = splice_route(&mut f, g, &route, sp, seed, &mut total, cam, budget)? {
+        if let Some(n) = splice_route(&mut f, g, &rom, &route, sp, seed, &mut total, cam, budget)? {
             let what = format!("splice {sp}");
             commit(&mut game, &mut route, n.a, &n.pads, n.frame, &what, n.lead0, n.repairs, &total, &mut o)?;
         }

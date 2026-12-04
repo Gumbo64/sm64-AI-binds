@@ -81,7 +81,12 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
             out.push(Arc::new(CannonFire::far(b, o)));
             if let Some(aim) = cannon_aim_yaw(o) {
                 for &(level, area, name, target, star) in CANNON_TARGETS {
-                    if (level, area) == (b.level as u32, b.area) && !b.has_star(star.0, star.1) {
+                    let needed = if name == "wdw_town" {
+                        wdw_town_missing(b) || !b.has_star(11, 6)
+                    } else {
+                        !b.has_star(star.0, star.1)
+                    };
+                    if (level, area) == (b.level as u32, b.area) && needed {
                         if let Some(f) = CannonFire::aimed(b, o, aim, name, target, star) {
                             out.push(Arc::new(f));
                         }
@@ -193,6 +198,9 @@ impl WarpFloorEnter {
 }
 
 impl Objective for WarpFloorEnter {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "WarpFloor::Enter"
     }
@@ -294,12 +302,12 @@ fn angle_diff(a: i32, b: i32) -> i32 {
 /// are finished give little.
 fn dest_worth(s: &St, dest: u32) -> f64 {
     let done = match dest {
-        LEVEL_BOWSER_1 => s.keys >= 1,
-        LEVEL_BOWSER_2 => s.keys >= 2,
+        LEVEL_BOWSER_1 => s.has_key_1(),
+        LEVEL_BOWSER_2 => s.has_key_2(),
         LEVEL_BOWSER_3 => false,
         // A Bowser course is worth its fight as well as its red-coin star.
-        LEVEL_BITDW => s.keys >= 1 && s.course_done(16),
-        LEVEL_BITFS => s.keys >= 2 && s.course_done(17),
+        LEVEL_BITDW => s.has_key_1() && s.course_done(16),
+        LEVEL_BITFS => s.has_key_2() && s.course_done(17),
         _ => {
             let c = course_of_level(dest);
             // A cap course isn't done with its switch unpressed (St::course_done;
@@ -334,11 +342,9 @@ fn dest_worth(s: &St, dest: u32) -> f64 {
 /// tower of the wing cap, whose entrance is in the lobby: 150 M frames,
 /// 26,841 nodes, 302 of them in the lobby, all at the very end.
 fn zone_path() -> &'static [((u16, u8), (u16, u8), [f32; 3])] {
-    obrrt_core::per_config!(Vec<((u16, u8), (u16, u8), [f32; 3])>, |cfg| {
-        let v = &cfg.zone.path;
-        if v.is_empty() {
-            return Vec::new();
-        }
+    static P: std::sync::OnceLock<Vec<((u16, u8), (u16, u8), [f32; 3])>> = std::sync::OnceLock::new();
+    P.get_or_init(|| {
+        let Ok(v) = std::env::var("OBRRT_ZONE_PATH") else { return Vec::new() };
         let zone = |t: &str| -> Option<(u16, u8)> {
             let (l, a) = t.split_once('.')?;
             Some((l.trim().parse().ok()?, a.trim().parse().ok()?))
@@ -385,6 +391,9 @@ impl ZoneGo {
 }
 
 impl Objective for ZoneGo {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "Zone::Go"
     }
@@ -446,7 +455,8 @@ fn req_met(req: Req, s: &St) -> bool {
 
 /// OBRRT_GOAL_WIDE=1 (see objectives/src/lib.rs).
 pub(crate) fn goal_wide() -> bool {
-    obrrt_core::config::current().goal_focus.wide
+    static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1"))
 }
 
 // ---------------------------------------------------------- warp objects
@@ -518,6 +528,10 @@ impl WarpEnter {
 }
 
 impl Objective for WarpEnter {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         self.kind
     }
@@ -570,6 +584,9 @@ impl Objective for WarpEnter {
                 req_met(w.req, s)
                     // lblj: the trap floor checks no stars; behind the 8-star door it's open.
                     || (w.name == "bitdw" && super::tech::enabled("lblj") && super::tech::lblj::behind_door(s))
+                    // star16: behind 30-star door with DDD Star 1, BitFS is open; at top of Endless Stairs, BitS is open.
+                    || (w.name == "bitfs" && super::tech::enabled("star16") && s.has_star(9, 0) && super::tech::star16::behind_door30(s))
+                    || (w.name == "bits" && super::tech::enabled("star16") && super::tech::star16::at_bits_top(s))
             })
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
@@ -629,6 +646,10 @@ impl BbhEnter {
 }
 
 impl Objective for BbhEnter {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "BbhEntrance::Enter"
     }
@@ -688,6 +709,10 @@ impl TornadoEnter {
 }
 
 impl Objective for TornadoEnter {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "Tornado::Enter"
     }
@@ -769,6 +794,10 @@ impl StarDoor {
 }
 
 impl Objective for StarDoor {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "StarDoor::Enter"
     }
@@ -776,7 +805,8 @@ impl Objective for StarDoor {
         format!("StarDoor {:?} {}", self.zone, self.id)
     }
     fn obj_weight(&self, b: &St) -> f64 {
-        if b.stars < self.stars {
+        let door70_ok = self.stars == 70 && crate::extra::tech::enabled("star16");
+        if b.stars < self.stars && !door70_ok {
             // Nothing to try yet; the pool keeps it for later states.
             0.0
         } else if self.stars >= 8 {
@@ -787,7 +817,8 @@ impl Objective for StarDoor {
         }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.stars >= self.stars
+        let door70_ok = self.stars == 70 && crate::extra::tech::enabled("star16");
+        s.zone() == self.zone && (s.stars >= self.stars || door70_ok)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 180 })
@@ -824,9 +855,21 @@ impl KeyDoor {
         let keys = if o.beh_params >> 24 == 1 { 2 } else { 1 };
         KeyDoor { id: o.id, zone: b.zone(), pos: o.pos, keys }
     }
+
+    fn has_key(&self, s: &St) -> bool {
+        match self.keys {
+            1 => s.has_key_1(),
+            2 => s.has_key_2(),
+            _ => s.keys >= self.keys,
+        }
+    }
 }
 
 impl Objective for KeyDoor {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "KeyDoor::Enter"
     }
@@ -834,10 +877,10 @@ impl Objective for KeyDoor {
         format!("KeyDoor {:?} {}", self.zone, self.id)
     }
     fn obj_weight(&self, b: &St) -> f64 {
-        if b.keys >= self.keys { 12.0 } else { 0.0 }
+        if self.has_key(b) { 12.0 } else { 0.0 }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.keys >= self.keys
+        s.zone() == self.zone && self.has_key(s)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 180 })
@@ -867,7 +910,8 @@ impl Objective for KeyDoor {
 /// grounds' trees weigh a quarter (switches.rs). Off by default: it changes
 /// runs.
 pub fn grounds_fix() -> bool {
-    obrrt_core::config::current().objectives.grounds_fix
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_GROUNDS_FIX").is_ok_and(|v| v == "1"))
 }
 
 /// Whether this zone's cannon is covered (`OBRRT_GROUNDS_FIX=1` only). The
@@ -907,6 +951,10 @@ impl CannonEnter {
 }
 
 impl Objective for CannonEnter {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -926,6 +974,10 @@ impl Objective for CannonEnter {
         }
         // WDW's cannon is the way into the downtown tunnel (stars 5 and 6, CANNON_TARGETS "wdw_town").
         if wdw_town_missing(b) {
+            return 30.0;
+        }
+        // WMotR's cannons reach the high/south clouds for the 8 airborne red coins.
+        if b.level as u32 == obrrt_core::layout::LEVEL_WMOTR && !b.has_star(23, 0) {
             return 30.0;
         }
         if c != 0 && b.course_done(c) { 1.0 } else { 8.0 }
@@ -997,7 +1049,7 @@ fn flight_miss(cannon: [f32; 3], yaw: i32, pitch: i32, target: [f32; 3]) -> f32 
         pos[2] += fv * y.cos();
         vy = (vy - 1.0).max(-75.0);
         best = best.min(dist(pos, target));
-        if pos[1] < target[1] - 3000.0 {
+        if vy < 0.0 && pos[1] < target[1] - 3000.0 {
             break;
         }
     }
@@ -1097,6 +1149,10 @@ impl CannonFire {
 const CANNON_FRESH_BIAS: f64 = 1e-6;
 
 impl Objective for CannonFire {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -1184,6 +1240,10 @@ impl PillarPound {
 }
 
 impl Objective for PillarPound {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -1263,6 +1323,10 @@ fn on_sun_spot(s: &St) -> bool {
 pub struct SunStand;
 
 impl Objective for SunStand {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "SunSpot::Stand"
     }
@@ -1310,6 +1374,10 @@ impl Objective for SunStand {
 pub struct SunLookUp;
 
 impl Objective for SunLookUp {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "SecretEntrance::Enter"
     }
@@ -1347,5 +1415,25 @@ impl Objective for SunLookUp {
     }
     fn temperature(&self) -> f64 {
         0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flight_miss_handles_high_targets_like_wmotr_high() {
+        let cannon_b = [-4456.0f32, 827.0, 191.0];
+        let target = [-2700.0f32, 4800.0, -4400.0];
+        // Aim yaw directly toward target, search pitch over cannon range 0..=0x38E3.
+        let dx = target[0] - cannon_b[0];
+        let dz = target[2] - cannon_b[2];
+        let yaw = (dx.atan2(dz) / std::f32::consts::TAU * 65536.0).round() as i32;
+        let mut best = f32::MAX;
+        for p in (0..=0x38E3).step_by(0x40) {
+            best = best.min(flight_miss(cannon_b, yaw, p, target));
+        }
+        assert!(best < 50.0, "wmotr_high flight_miss must not break on rising arc (got {best:.1})");
     }
 }

@@ -1,0 +1,90 @@
+{
+  "tag": "B1_s6_stopped3",
+  "dt": 38.9,
+  "frames": 2521223,
+  "ttc_cells": 296,
+  "max_stars": 99,
+  "max_coins_bin": 0,
+  "max_rc": 8,
+  "star_sets_gt98": 1,
+  "bsw_states": {},
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 16
+  },
+  "best_m64": {
+    "delta_f": 1167,
+    "level": 6,
+    "area": 2,
+    "stars": 99,
+    "coins": 16,
+    "rc": 0,
+    "ttc_spd": 3,
+    "ttc_stars": [
+      "S3",
+      "S6"
+    ],
+    "max_y": -2802.0,
+    "end_pos": [
+      -205.0,
+      2253.0,
+      6700.0
+    ]
+  },
+  "ga": {
+    "Mission::ReachRedCoinStar": {
+      "added": 7,
+      "frames": 203984,
+      "improved": 1,
+      "met": 16,
+      "rate": 0.9694444444444444,
+      "succ": 3,
+      "tried": 16
+    },
+    "Object::Break": {
+      "added": 0,
+      "frames": 5557,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "Platform::Ride": {
+      "added": 0,
+      "frames": 8166,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "RedCoin::Chain2": {
+      "added": 3,
+      "frames": 350558,
+      "improved": 2,
+      "met": 0,
+      "rate": 0.10666666666666667,
+      "succ": 4,
+      "tried": 13
+    },
+    "RedCoin::Next": {
+      "added": 138,
+      "frames": 1494470,
+      "improved": 35,
+      "met": 28,
+      "rate": 0.3425,
+      "succ": 35,
+      "tried": 98
+    },
+    "Star::Collect": {
+      "added": 64,
+      "frames": 453045,
+      "improved": 3,
+      "met": 1,
+      "rate": 0.15833333333333333,
+      "succ": 12,
+      "tried": 22
+    }
+  }
+}

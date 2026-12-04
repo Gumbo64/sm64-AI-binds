@@ -50,7 +50,7 @@ use obrrt_core::{Obj, St, bhv_addr};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::util::{bucket, dist, pack_pos, yaw_bucket};
+use super::util::{BhvSet, bucket, dist, pack_pos, yaw_bucket};
 use crate::objective::{Cx, Objective};
 
 // Mario actions, from include/sm64.h.
@@ -83,13 +83,16 @@ fn nearest<'a>(it: impl Iterator<Item = &'a Obj>, from: [f32; 3], point: impl Fn
 struct Gate {
     level: Option<u16>,
     area: Option<u8>,
+    act: Option<u8>,
     star: Option<[i16; 2]>,
+    max_dist: Option<f32>,
 }
 
 impl Gate {
     fn open(&self, st: &St) -> bool {
         self.level.is_none_or(|l| l == st.level)
             && self.area.is_none_or(|a| a == st.area)
+            && self.act.is_none_or(|a| a == st.act)
             && self.star.is_none_or(|[c, i]| !st.has_star(c, i as u8))
     }
 
@@ -100,9 +103,9 @@ impl Gate {
     }
 }
 
-fn bhvs(names: &Option<Vec<String>>, default: &[&str]) -> Result<Vec<u32>> {
+fn bhvs(names: &Option<Vec<String>>, default: &[&str]) -> Result<BhvSet> {
     let names: Vec<String> = names.clone().unwrap_or_else(|| default.iter().map(|s| s.to_string()).collect());
-    names.iter().map(|n| bhv_addr(n).ok_or_else(|| anyhow::anyhow!("unknown behaviour {n}"))).collect()
+    BhvSet::validated(names)
 }
 
 fn step() -> f32 {
@@ -155,7 +158,7 @@ struct SwitchP {
 pub struct Switch {
     k: K,
     gate: Gate,
-    bhv: Vec<u32>,
+    bhv: BhvSet,
     step: f32,
     grid_log2: u32,
 }
@@ -172,7 +175,7 @@ impl Switch {
         Ok(Box::new(Switch {
             k,
             gate: p.gate.default_to(level, star),
-            bhv: if k == K::PoleTop && p.bhv.is_none() { Vec::new() } else { bhvs(&p.bhv, default)? },
+            bhv: if k == K::PoleTop && p.bhv.is_none() { BhvSet::default() } else { bhvs(&p.bhv, default)? },
             step: p.step,
             grid_log2: p.grid_log2,
         }))
@@ -182,7 +185,7 @@ impl Switch {
         if self.k == K::PoleTop && self.bhv.is_empty() {
             return o.interact_type == INTERACT_POLE;
         }
-        if !self.bhv.contains(&o.bhv) {
+        if !self.bhv.contains(o.bhv) {
             return false;
         }
         match self.k {
@@ -303,7 +306,11 @@ impl Objective for Switch {
             return;
         };
         let done = self.done(st, o) || (self.k == K::PoleTop && !self.ready(st, all, o));
-        cx.put(0, if done { -1 } else { bucket(dist(st.pos, self.point(o)), self.step) });
+        let d = dist(st.pos, self.point(o));
+        if !done && self.gate.max_dist.is_some_and(|m| d > m) {
+            return;
+        }
+        cx.put(0, if done { -1 } else { bucket(d, self.step) });
         cx.put(1, self.state(st, o));
         cx.put(2, done as i32);
         if self.pound() {
@@ -401,6 +408,8 @@ fn spec_of(o: &Obj) -> Option<Spec> {
         "bhvArrowLift" => ride(sh([-64.0, 63.0], [0.0, 127.0], [-60.0, 67.0])),
         "bhvPyramidElevator" => ride(sh([-511.0, 512.0], [-50.0, 256.0], [-511.0, 512.0])),
         "bhvTTCElevator" => ride(sh([-255.0, 256.0], [-153.0, 0.0], [-127.0, 128.0])),
+        "bhvThwomp2" => Spec { star: Some((14, 3)), ..ride(sh([-156.0, 157.0], [200.0, 340.0], [-156.0, 157.0])) },
+        "bhvTTC2DRotator" if p2 == 0 => ride(sh([-180.0, 181.0], [0.0, 41.0], [-81.0, 1577.0])),
         "bhvWfElevatorTowerPlatform" | "bhvWfSlidingTowerPlatform" => ride(sh([-214.0, 215.0], [0.0, 102.0], [-204.0, 205.0])),
         "bhvCheckerboardPlatformSub" => ride(sh([-255.0, 256.0], [-25.0, 26.0], [-153.0, 154.0])),
         "bhvControllablePlatform" => ride(sh([-306.0, 307.0], [0.0, 51.0], [-306.0, 307.0])),
@@ -461,7 +470,7 @@ pub struct Platform {
     ride: bool,
     seesaw_only: bool,
     gate: Gate,
-    bhv: Option<Vec<u32>>,
+    bhv: Option<BhvSet>,
     step: f32,
     grid_log2: u32,
 }
@@ -505,7 +514,7 @@ impl Objective for Platform {
         if !self.gate.open(st) {
             return;
         }
-        let cands = objs(st).iter().filter(|o| usable(o) && self.bhv.as_ref().is_none_or(|b| b.contains(&o.bhv))).filter_map(|o| {
+        let cands = objs(st).iter().filter(|o| usable(o) && self.bhv.as_ref().is_none_or(|b| b.contains(o.bhv))).filter_map(|o| {
             let s = spec_of(o)?;
             (s.seesaw == self.seesaw_only || (!self.seesaw_only && s.seesaw && self.bhv.is_some()))
                 .then_some(())?;
@@ -631,7 +640,7 @@ struct RingP {
 /// the game does; -1 if none), `collected` (rings with oAction 1 loaded, 0-9).
 pub struct WaterRingSwimThrough {
     gate: Gate,
-    rings: Vec<u32>,
+    rings: BhvSet,
     step: f32,
 }
 
@@ -648,7 +657,7 @@ impl Objective for WaterRingSwimThrough {
         if !self.gate.open(st) {
             return;
         }
-        let rings: Vec<&Obj> = objs(st).iter().filter(|o| self.rings.contains(&o.bhv)).collect();
+        let rings: Vec<&Obj> = objs(st).iter().filter(|o| self.rings.contains(o.bhv)).collect();
         if rings.is_empty() {
             return;
         }

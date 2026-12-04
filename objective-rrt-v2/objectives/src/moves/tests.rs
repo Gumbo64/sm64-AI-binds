@@ -10,6 +10,7 @@ fn st(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor_n: [f32; 3
         pos,
         vel: [0.0; 3],
         forward_vel: fv,
+        slide_vel: [0.0; 2],
         yaw,
         pitch: 0,
         angle_vel: [0; 3],
@@ -52,6 +53,7 @@ fn st(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor_n: [f32; 3
         wall_normal: None,
         course_stars: [0; 25],
         save_flags: 0,
+        ttc_speed: 0, rng_seed: 0, global_timer: 0,
         objects: None,
     }
 }
@@ -322,4 +324,49 @@ fn walls_reverse_and_chain() {
     let c = st(914, ACT_WALKING, [0.0, 0.0, 0.0], 20.0, NORTH, UP);
     assert_eq!(key(&c, [0.0, 800.0, 400.0]).geom, GeomClass::Cliff);
     assert_eq!(classify(&c, [0.0, 800.0, 400.0]), MoveKind::WallKick);
+}
+
+#[test]
+fn edge_drop_100u_and_forward_wall_at_drop() {
+    // 115u drop (between SM64's exact 100.0 threshold and old 150.0): must detect drop!
+    let mut t = Vec::new();
+    t.extend(quad(-500.0, 500.0, -500.0, 80.0, 0.0, 0.0));
+    t.extend(quad(-500.0, 500.0, 80.0, 1000.0, -115.0, -115.0));
+    // Forward-facing drop wall at z = 80 with normal pointing +Z (along dir = [0, 1]).
+    let fwd_wall = wall(80.0, -1.0);
+    geom::insert_with_walls((918, 1), &t, &fwd_wall);
+    let s = st(918, ACT_WALKING, [0.0, 0.0, 0.0], 25.0, NORTH, UP);
+    let ah = geom::ahead(&s, [0.0, 1.0], 600.0, 0.0).unwrap();
+    let (edge, depth) = ah.drop_depth(0.0).expect("115u drop must exceed 100u LEDGE_DROP");
+    assert!((edge - 50.0).abs() < 1.0, "edge={edge}");
+    assert!((depth - 115.0).abs() < 1.0, "depth={depth}");
+    assert!(geom::forward_wall_at_drop(&s, [0.0, 1.0], &ah, 0.0));
+
+    // EdgeHop on ACT_DIVE_SLIDE near a 115u drop with dy < -150 releases B cleanly (0 buttons) for 1f edge-graze.
+    let ds = st(918, ACT_DIVE_SLIDE, [0.0, 0.0, 40.0], 46.0, NORTH, UP);
+    let p_graze = extra::extra_pad(extra::Extra::EdgeHop, &ds, [0.0, -300.0, 500.0], Arrival::Pass, 2).unwrap();
+    assert_eq!(p_graze.button, 0, "1f edge-graze must release B/A cleanly");
+    // Even when rolling out on flat ground (frame % 3 == 2), EdgeHop never presses B on ACT_DIVE_SLIDE.
+    let p_roll = extra::extra_pad(extra::Extra::EdgeHop, &ds, [0.0, 0.0, 500.0], Arrival::Pass, 2).unwrap();
+    assert_eq!(p_roll.button & B_BUTTON, 0, "EdgeHop must never press B in ACT_DIVE_SLIDE");
+}
+
+#[test]
+fn ledge_grab_z_cancel_on_low_target_or_floor_behind() {
+    // Target below (dy <= -150): instant Z_TRIG cancel even without a floor grid.
+    let g_no_grid = st(919, ACT_LEDGE_GRAB, [0.0, 200.0, 0.0], 0.0, NORTH, UP);
+    assert_eq!(classify(&g_no_grid, [0.0, 0.0, 500.0]), MoveKind::LedgeClimb);
+    assert_eq!(pad_for(MoveKind::LedgeClimb, &g_no_grid, [0.0, 0.0, 500.0], 1).button, Z_TRIG);
+    // Target above with no floor behind: climbs with A.
+    assert_eq!(pad_for(MoveKind::LedgeClimb, &g_no_grid, [0.0, 300.0, 500.0], 0).button, A_BUTTON);
+
+    // Walkable floor within 100u below pos at pos - 60*facing (-z = -60): instant Z_TRIG 1f snap!
+    let floor_behind = quad(-500.0, 500.0, -300.0, 0.0, 130.0, 130.0);
+    geom::insert((920, 1), &floor_behind);
+    let g_snap = st(920, ACT_LEDGE_GRAB, [0.0, 200.0, 0.0], 0.0, NORTH, UP);
+    assert_eq!(
+        pad_for(MoveKind::LedgeClimb, &g_snap, [0.0, 210.0, 500.0], 1).button,
+        Z_TRIG,
+        "floor 70u below pos - 60*dir must trigger instant 1f Z-cancel snap"
+    );
 }

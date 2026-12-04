@@ -646,7 +646,7 @@ fn dyn_wall_ray(m: &[u8], o: [f32; 3], hs: &[f32], d: [f32; 2], len: f32, r: f32
             continue;
         }
         last = cell;
-        let head = ADDR_gDynamicSurfacePartition as usize + cell * SPATIAL_PARTITION_CELL_SIZE + SPATIAL_PARTITION_WALLS as usize * SURFACE_NODE_SIZE;
+        let head = obrrt_core::layout::addrs().gDynamicSurfacePartition as usize + cell * SPATIAL_PARTITION_CELL_SIZE + SPATIAL_PARTITION_WALLS as usize * SURFACE_NODE_SIZE;
         let mut node = rd_u32(m, head).unwrap_or(0);
         let mut guard = 0;
         while node != 0 && guard < 400 {
@@ -666,7 +666,7 @@ fn dyn_wall_ray(m: &[u8], o: [f32; 3], hs: &[f32], d: [f32; 2], len: f32, r: f32
                 if let Some(t) = ray_tri(&tr, [o[0], o[1] + h, o[2]], d, len, r)
                     && best.is_none_or(|b| t < b.0)
                 {
-                    let slot = if obj >= ADDR_gObjectPool as usize { ((obj - ADDR_gObjectPool as usize) / OBJECT_SIZE) as u16 } else { u16::MAX };
+                    let slot = if obj >= obrrt_core::layout::addrs().gObjectPool as usize { ((obj - obrrt_core::layout::addrs().gObjectPool as usize) / OBJECT_SIZE) as u16 } else { u16::MAX };
                     best = Some((t, slot, tr.n));
                 }
             }
@@ -711,7 +711,7 @@ impl SenseCtx {
         if !st.controllable() {
             return false;
         }
-        let mario = ADDR_gMarioStates as usize;
+        let mario = obrrt_core::layout::addrs().gMarioStates as usize;
         let Some(floor) = rd_u32(m, mario + MARIO_floor).filter(|&f| f != 0) else { return false };
         let (floors, seen) = geo::read_floors(m);
         if !seen.contains(&floor) {
@@ -747,7 +747,7 @@ impl SenseCtx {
         }
         let (cx, cz) = (((xi + b) / c) & (NUM_CELLS as i32 - 1), ((zi + b) / c) & (NUM_CELLS as i32 - 1));
         let cell = (cz * NUM_CELLS as i32 + cx) as usize;
-        let head = ADDR_gDynamicSurfacePartition as usize + cell * SPATIAL_PARTITION_CELL_SIZE + SPATIAL_PARTITION_FLOORS as usize * SURFACE_NODE_SIZE;
+        let head = obrrt_core::layout::addrs().gDynamicSurfacePartition as usize + cell * SPATIAL_PARTITION_CELL_SIZE + SPATIAL_PARTITION_FLOORS as usize * SURFACE_NODE_SIZE;
         let mut node = rd_u32(m, head)?;
         let mut best: Option<SurfHit> = None;
         let yref = s16(y) as f32;
@@ -1020,7 +1020,7 @@ impl SenseCtx {
         let Some(objs) = st.objects.as_ref() else { return };
         let me = st.pos;
         for ob in objs.iter() {
-            let base = ADDR_gObjectPool as usize + ob.slot as usize * OBJECT_SIZE;
+            let base = obrrt_core::layout::addrs().gObjectPool as usize + ob.slot as usize * OBJECT_SIZE;
             let Some(cd) = rd_u32(m, base + 536).filter(|&p| p != 0) else { continue };
             let (dx, dy, dz) = (ob.pos[0] - me[0], ob.pos[1] - me[1], ob.pos[2] - me[2]);
             let dist3 = (dx * dx + dy * dy + dz * dz).sqrt();
@@ -1051,7 +1051,7 @@ impl SenseCtx {
             if dist > 4000.0 {
                 continue;
             }
-            let hr = rd_f32(m, ADDR_gObjectPool as usize + ob.slot as usize * OBJECT_SIZE + 504).filter(|r| r.is_finite() && *r > 0.0 && *r < 3000.0);
+            let hr = rd_f32(m, obrrt_core::layout::addrs().gObjectPool as usize + ob.slot as usize * OBJECT_SIZE + 504).filter(|r| r.is_finite() && *r > 0.0 && *r < 3000.0);
             let p = ObjProbe { cat: c, dist, rel_yaw: yaw_of(dx, dz).wrapping_sub(st.yaw), dy, radius: hr.unwrap_or_else(|| behaviours::default_radius(c)) };
             let v = &mut per[c as usize];
             if v.len() < 3 {

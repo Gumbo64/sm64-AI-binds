@@ -1,0 +1,134 @@
+{
+  "name": "Coin100BBH",
+  "version": "us",
+  "doc": "100-Coin Verification Atlas for BBH (7310M Visit #27, Act 2, 30->32*, 100c via 14 Boos + S2).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 6.0,
+      "CoinFormation::Sweep": 12.0,
+      "Coins::Milestone": 20.0,
+      "Coins::Reach100": 32.0,
+      "Coins::Spawn100NearStar": 38.0,
+      "Coins::ClusterTour": 32.0,
+      "TwoStar::CoinRun": 32.0,
+      "BlueCoinSwitch::Press": 24.0,
+      "BlueCoinSwitch::Run": 28.0,
+      "HiddenBlueCoin::Collect": 28.0,
+      "RedCoin::Next": 8.0,
+      "RedCoin::Chain2": 10.0,
+      "Mission::ReachRedCoinStar": 0.0,
+      "Enemy::Defeat": 18.0,
+      "Object::Break": 2.0,
+      "Boo::*": 32.0,
+      "MerryGoRound::Enter": 24.0,
+      "BigBoo::*": 0.0,
+      "Door::Enter": 4.0,
+      "Star::Collect": 28.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100BBHAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 520094478,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_BBH",
+        "doc": "Big Boo's Haunt 100c (14 Boos = 70 blue coins + switch) + S2.",
+        "params": {
+          "level": 4,
+          "min_keys": 0,
+          "max_keys": 0,
+          "min_stars": 30,
+          "max_stars": 32,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 50,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Npc::Talk": 0.0,
+                "BigBoo::*": 0.0,
+                "Door::Enter": 8.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "BigBoo::*": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 32.0,
+                "Mission::ReachStar": 24.0,
+                "BigBoo::*": 32.0,
+                "Boo::*": 24.0,
+                "MerryGoRound::Enter": 24.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "BlueSwitchFacet", "name": "BBHBlueSwitch", "params": { "level": 4, "area": 1 } },
+          { "kind": "CapState", "name": "BBHCap", "params": { "timer_step": 150 } },
+          {
+            "kind": "ObjectCount",
+            "name": "BBHBoos",
+            "params": {
+              "bhv": ["bhvGhostHuntBoo", "bhvBoo", "bhvMerryGoRoundBoo"],
+              "max_count": 14
+            }
+          },
+          { "kind": "BigBooHit", "name": "BBHBigBoo", "params": { "max_dist": 1500 } },
+          { "kind": "StarCollect", "name": "BBHStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_BBH",
+        "doc": "Exit to Castle Courtyard at 32* after 100c + S2.",
+        "params": {
+          "level": 26,
+          "area": 1,
+          "min_stars": 32,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

@@ -19,10 +19,10 @@
 
 pub mod methods;
 
-use obrrt_core::sys::fs;
+use std::fs;
 use std::io::Write as _;
 use std::sync::Mutex;
-use obrrt_core::sys::Instant;
+use std::time::Instant;
 
 use anyhow::{Result, bail, ensure};
 use obrrt_core::buttons::A_BUTTON;
@@ -295,6 +295,7 @@ pub fn read_tree_bin(path: &str) -> Result<Vec<(i32, Vec<GamePad>)>> {
 /// Loads the route root -> `node` (default: the earliest state with more
 /// stars than the root) from `run_dir`, replaying it to read every state.
 pub fn load(game_gen: &SM64GameGenerator, run_dir: &str, node: Option<u32>) -> Result<Loaded> {
+    obrrt_core::version::check_dir(run_dir)?;
     let records = read_tree_bin(&format!("{run_dir}/tree.bin"))?;
     ensure!(records.len() >= 2, "{run_dir}/tree.bin is empty");
     let boot = records[0].1.clone();
@@ -760,6 +761,7 @@ pub struct Bench {
 impl Bench {
     pub fn new(game_gen: &SM64GameGenerator, loaded: Loaded, out_dir: &str) -> Result<Bench> {
         fs::create_dir_all(out_dir)?;
+        obrrt_core::version::stamp_dir(out_dir)?;
         let threads = rayon::current_num_threads();
         let workers = (0..threads)
             .map(|_| Ok(Mutex::new(Worker::new(game_gen)?)))
@@ -813,7 +815,7 @@ impl Bench {
         let essential: Vec<&Waypoint> = ld.waypoints.iter().filter(|w| w.essential).collect();
         let r = rollout(w, &ld.root, stream, &essential, &ld.policy, 0, horizon, true)?;
         if r.ends.len() < essential.len() {
-            if obrrt_core::sys::env::var("ROUTE_DEBUG").is_ok() {
+            if std::env::var("ROUTE_DEBUG").is_ok() {
                 let last = r.traj.last();
                 eprintln!(
                     "verify: met {}/{} essential; next {:?} at {:?} stars {} modal {:?}; end: zone {:?} pos {:?} action {:#x} modal {:?} controllable {} frames {} stream {}/{}",
@@ -945,7 +947,7 @@ impl Bench {
                 }
             }
             let r = rollout(w, start, &g, &stages, &ld.policy, episode, horizon, false)?;
-            if i == 0 && obrrt_core::sys::env::var("ROUTE_DEBUG").is_ok() {
+            if i == 0 && std::env::var("ROUTE_DEBUG").is_ok() {
                 let want: Vec<String> = t.stages.iter().map(|&k| format!("{}:{:?}", k, self.best.arrival[k].map(|a| a.0 - from_frame))).collect();
                 eprintln!("seed: met {}/{} ends {:?}\n  best arrivals {:?}", r.ends.len(), stages.len(), r.ends.iter().map(|e| e.0).collect::<Vec<_>>(), want);
             }
@@ -1236,6 +1238,7 @@ impl Bench {
         }
         fs::write(format!("{}/trace.csv", self.out_dir), trace)?;
         let summary = serde_json::json!({
+            "version": obrrt_core::version::current().as_str(),
             "method": method,
             "original_frame": self.loaded.original_frame,
             "best_frame": self.best.goal_frame,

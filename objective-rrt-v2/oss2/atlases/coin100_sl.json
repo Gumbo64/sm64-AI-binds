@@ -1,0 +1,124 @@
+{
+  "name": "Coin100SL",
+  "version": "us",
+  "doc": "100-Coin Verification Atlas for SL (7310M Visit #81, Act 1, 89->91*, Shell + Rapid Moneybag Duplication + S5 Red Coins).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 8.0,
+      "CoinFormation::Sweep": 20.0,
+      "Coins::Milestone": 24.0,
+      "Coins::Reach100": 32.0,
+      "Coins::Spawn100NearStar": 38.0,
+      "Coins::ClusterTour": 36.0,
+      "TwoStar::CoinRun": 32.0,
+      "Moneybag::Reveal": 32.0,
+      "Moneybag::Stomp": 32.0,
+      "Shell::*": 28.0,
+      "Object::Break": 4.0,
+      "RedCoin::Next": 4.0,
+      "RedCoin::Chain2": 4.0,
+      "Mission::ReachRedCoinStar": 0.0,
+      "Mission::ReachBox": 0.0,
+      "BigBully::*": 0.0,
+      "Enemy::Defeat": 18.0,
+      "Star::Collect": 28.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100SLAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 520094478,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_SL",
+        "doc": "Snowman's Land exterior (Shell + Moneybags + 8 Red Coins S5).",
+        "params": {
+          "level": 10,
+          "area": 1,
+          "min_keys": 1,
+          "min_stars": 89,
+          "max_stars": 91,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 50,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Mission::ReachBox": 0.0,
+                "BigBully::*": 0.0,
+                "RedCoin::Next": 4.0,
+                "Npc::Talk": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 24.0,
+                "Mission::ReachStar": 16.0,
+                "RedCoin::Next": 36.0,
+                "RedCoin::Chain2": 28.0,
+                "Mission::ReachRedCoinStar": 40.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "MoneybagDupeFacet", "name": "SLMoneybagDupeFacet", "params": { "level": 10, "area": 1, "pos": [-2550.0, 1150.0, -3900.0], "radius": 900.0 } },
+          { "kind": "Lens", "name": "SLMoneybagDupe", "params": { "center": [-2550, 1150, -3900], "radius": 900, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
+          { "kind": "StarCollect", "name": "SLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_SL",
+        "doc": "Exit to Castle Upstairs at 91* after 100c + S5.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 91,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

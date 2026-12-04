@@ -132,6 +132,12 @@ fn print(v: &Value, a: &Args, kind: &str) {
 /// move library, techniques), with legs' defaults for unset switches.
 fn setup_domain() -> Result<()> {
     const DEFAULTS: &[(&str, &str)] = &[
+        ("OBRRT_MOVES", "1"),
+        ("OBRRT_CALM", "1"),
+        ("OBRRT_LAKITU_ARC", "1"),
+        ("OBRRT_PAINTING_FAST", "1"),
+        ("OBRRT_GP_CATCH", "1"),
+        ("OBRRT_SWIM_HOLD", "1"),
         ("OBRRT_TECH", "all"),
     ];
     for (k, v) in DEFAULTS {
@@ -207,7 +213,7 @@ struct Loaded {
 }
 
 fn load(s: &Session, at: Option<&str>) -> Result<Loaded> {
-    let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+    let gg = obrrt_core::version::generator(&s.cfg.rom)?;
     let mut game = gg.create_game()?;
     let mut ck = ckpt::Store::open(&s.dir)?;
     let (head, frame) = target(s, at)?;
@@ -289,7 +295,7 @@ fn run() -> Result<()> {
             if let Some(why) = session::below_floor(&cfg.rh) {
                 bail!("--set: {why}");
             }
-            let gg = sm64_binds::SM64GameGenerator::from_file(&cfg.rom)?;
+            let gg = obrrt_core::version::generator(&cfg.rom)?;
             let s = Session::create(name, cfg, &gg)?;
             std::fs::write(current_file(), format!("{}\n", s.dir.display()))?;
             println!("session {} at {} ({}); current", s.cfg.name, s.dir.display(), s.cfg.start_desc);
@@ -470,7 +476,7 @@ fn run() -> Result<()> {
             println!("revoked {n} checkpoint(s) of {owner} after frame {after}");
         }
         "viewer" => {
-            let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+            let gg = obrrt_core::version::generator(&s.cfg.rom)?;
             let mut ck = ckpt::Store::open(&s.dir)?;
             viewer::sync(&s, &gg, &mut ck, u64::MAX)?;
             println!("viewer data written: {}/viewer.json, paths/", s.dir.display());

@@ -12,13 +12,13 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 31,
+    "loot": 57,
     "warps": [],
     "fixed": 84,
-    "total": 115
+    "total": 141
    }
   },
-  "total": 115,
+  "total": 141,
   "fixed": 84
  },
  "2": {
@@ -56,12 +56,12 @@
     "blue_hidden": 30,
     "box": 3,
     "special": 0,
-    "loot": 0,
+    "loot": 3,
     "warps": [
      2
     ],
     "fixed": 101,
-    "total": 101
+    "total": 104
    },
    "2": {
     "yellow": 0,
@@ -79,7 +79,7 @@
     "total": 0
    }
   },
-  "total": 101,
+  "total": 104,
   "fixed": 101
  },
  "4": {
@@ -136,13 +136,13 @@
     "blue_hidden": 20,
     "box": 10,
     "special": 0,
-    "loot": 40,
+    "loot": 47,
     "warps": [],
     "fixed": 46,
-    "total": 86
+    "total": 93
    }
   },
-  "total": 86,
+  "total": 93,
   "fixed": 46
  },
  "6": {
@@ -180,12 +180,12 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 15,
+    "loot": 22,
     "warps": [
      2
     ],
     "fixed": 79,
-    "total": 94
+    "total": 101
    },
    "2": {
     "yellow": 19,
@@ -197,13 +197,13 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 0,
+    "loot": 2,
     "warps": [],
     "fixed": 24,
-    "total": 24
+    "total": 26
    }
   },
-  "total": 118,
+  "total": 127,
   "fixed": 103
  },
  "8": {
@@ -219,12 +219,12 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 42,
+    "loot": 44,
     "warps": [
      2
     ],
     "fixed": 30,
-    "total": 72
+    "total": 74
    },
    "2": {
     "yellow": 15,
@@ -236,12 +236,12 @@
     "blue_hidden": 15,
     "box": 0,
     "special": 0,
-    "loot": 6,
+    "loot": 9,
     "warps": [
      3
     ],
     "fixed": 53,
-    "total": 59
+    "total": 62
    },
    "3": {
     "yellow": 0,
@@ -261,7 +261,7 @@
     "total": 0
    }
   },
-  "total": 131,
+  "total": 136,
   "fixed": 83
  },
  "9": {
@@ -318,12 +318,12 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 47,
+    "loot": 58,
     "warps": [
      2
     ],
     "fixed": 32,
-    "total": 79
+    "total": 90
    },
    "2": {
     "yellow": 3,
@@ -343,7 +343,7 @@
     "total": 38
    }
   },
-  "total": 117,
+  "total": 128,
   "fixed": 58
  },
  "11": {
@@ -400,12 +400,12 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 12,
+    "loot": 26,
     "warps": [
      2
     ],
     "fixed": 49,
-    "total": 61
+    "total": 75
    },
    "2": {
     "yellow": 2,
@@ -459,7 +459,7 @@
     "total": 13
    }
   },
-  "total": 123,
+  "total": 137,
   "fixed": 111
  },
  "13": {
@@ -475,12 +475,12 @@
     "blue_hidden": 0,
     "box": 0,
     "special": 0,
-    "loot": 39,
+    "loot": 52,
     "warps": [
      3
     ],
     "fixed": 27,
-    "total": 66
+    "total": 79
    },
    "2": {
     "yellow": 10,
@@ -492,10 +492,10 @@
     "blue_hidden": 0,
     "box": 3,
     "special": 0,
-    "loot": 11,
+    "loot": 16,
     "warps": [],
     "fixed": 18,
-    "total": 29
+    "total": 34
    },
    "3": {
     "yellow": 0,
@@ -515,7 +515,7 @@
     "total": 36
    }
   },
-  "total": 131,
+  "total": 149,
   "fixed": 81
  },
  "14": {
@@ -531,13 +531,13 @@
     "blue_hidden": 35,
     "box": 68,
     "special": 0,
-    "loot": 0,
+    "loot": 2,
     "warps": [],
     "fixed": 126,
-    "total": 126
+    "total": 128
    }
   },
-  "total": 126,
+  "total": 128,
   "fixed": 126
  },
  "15": {
@@ -553,13 +553,13 @@
     "blue_hidden": 30,
     "box": 0,
     "special": 0,
-    "loot": 18,
+    "loot": 22,
     "warps": [],
     "fixed": 124,
-    "total": 142
+    "total": 146
    }
   },
-  "total": 142,
+  "total": 146,
   "fixed": 124
  }
 }

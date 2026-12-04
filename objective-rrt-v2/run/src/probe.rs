@@ -4,11 +4,10 @@
 
 use anyhow::Result;
 use obrrt_core::{GamePad, check_layout, read_state};
-use sm64_binds::SM64GameGenerator;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    let game_gen = SM64GameGenerator::from_file(&args[1])?;
+    let game_gen = obrrt_core::version::generator(&args[1])?;
     obrrt_objectives::extra::missions::twostar::install();
     let mut game = game_gen.create_game()?;
     let bytes = std::fs::read(&args[2])?;

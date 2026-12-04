@@ -17,7 +17,7 @@ use std::f32::consts::TAU;
 use std::sync::OnceLock;
 
 use anyhow::Result;
-use obrrt_core::{Budget, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, PadPolicy, Precision, St, read_state};
+use obrrt_core::{ACT_LAVA_BOOST, Budget, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, PadPolicy, Precision, St, read_state};
 use rand::Rng;
 use rand::rngs::SmallRng;
 use sm64_binds::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
@@ -65,25 +65,29 @@ pub struct Rh {
 /// `OBRRT_RH=1`: attempts use the rolling-horizon controller instead of
 /// v1's open-loop GA (the default; see [`Worker::attempt_open`]).
 pub fn rh_on() -> bool {
-    obrrt_core::config::current().research.rh.on
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_RH").is_ok_and(|v| v == "1"))
 }
 
 /// [`Rh`] from the environment.
 pub fn rh() -> &'static Rh {
-    obrrt_core::per_config!(Rh, |cfg| {
-        let c = &cfg.research.rh;
+    static R: OnceLock<Rh> = OnceLock::new();
+    R.get_or_init(|| {
+        fn env<T: std::str::FromStr>(k: &str, d: T) -> T {
+            std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d)
+        }
         Rh {
-            pop: c.pop.max(2),
-            h: c.h.max(1),
-            k: c.k.max(1),
-            g: c.g.max(1),
-            g_precise: c.g_precise.max(1),
-            gamma: c.gamma,
-            bonus: c.bonus,
-            death: c.death,
-            stall: c.stall.max(1),
-            hot: c.hot.max(1),
-            maxlen: c.maxlen.max(60),
+            pop: env("OBRRT_RH_POP", 32usize).max(2),
+            h: env("OBRRT_RH_H", 240usize).max(1),
+            k: env("OBRRT_RH_K", 15usize).max(1),
+            g: env("OBRRT_RH_G", 1usize).max(1),
+            g_precise: env("OBRRT_RH_G_PRECISE", 3usize).max(1),
+            gamma: env("OBRRT_RH_GAMMA", 0.99f64),
+            bonus: env("OBRRT_RH_BONUS", 300.0f64),
+            death: env("OBRRT_RH_DEATH", 600.0f64),
+            stall: env("OBRRT_RH_STALL", 6usize).max(1),
+            hot: env("OBRRT_RH_HOT", 3usize).max(1),
+            maxlen: env("OBRRT_RH_MAXLEN", 900usize).max(60),
             through: false,
             press: false,
             flat: 0,
@@ -134,6 +138,8 @@ pub struct Segment<S = SaveState> {
     pub success: bool,
     /// Minus the objective's ETA (frames) at the end: 0 for a success.
     pub progress: f64,
+    /// The end state as the learned model scored it (`OBRRT_MODEL`).
+    pub model: Option<std::sync::Arc<crate::model::NodeModel>>,
     /// The controller's plan beyond the end: the best plan's inputs not yet
     /// committed when the segment ended (seeds the next attempt from the
     /// node made of it; empty for fixed plays and after an automatic tail).
@@ -176,6 +182,18 @@ pub const MOVES: [(&str, u32); 7] = [
     ("slide_kick", 0x018008AA),
 ];
 
+/// How rollouts were ranked in v1 (`OBRRT_FITNESS`). Moot in v2: the
+/// fitness is the discounted ETA decrease; parsed, ignored.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Fitness {
+    /// Goals met, then progress on the next (or the last's success heuristic).
+    Met,
+    /// Frames to goal 1 (sooner is better, unmet is worst), then frames to
+    /// goal 2, ...; at the first goal neither met, progress on it; all met,
+    /// the last's success heuristic.
+    Steps,
+}
+
 pub const ORIGINS: [&str; 16] = [
     "seeded", "random", "span", "turn", "a-toggle", "resteer", "press", "pink", "key", "backseed", "policy", "repolicy", "model",
     "repair", "crossover", "tail",
@@ -190,6 +208,27 @@ const ORIGIN_POLICY: u8 = 10;
 const ORIGIN_REPOLICY: u8 = 11;
 const ORIGIN_CROSSOVER: u8 = 14;
 const ORIGIN_TAIL: u8 = 15;
+
+/// [`ORIGINS`] index of a first-generation rollout from the learned policy
+/// (`OBRRT_MODEL_POLICY`) and of one from inverse-dynamics repair toward a
+/// recorded route (`OBRRT_MODEL_REPAIR`), model.rs.
+const ORIGIN_MODEL: u8 = 12;
+const ORIGIN_REPAIR: u8 = 13;
+
+/// A recorded route's states as repair targets: frames after the attempt's
+/// start, and their model data.
+pub type RepairTargets = std::sync::Arc<Vec<(u32, std::sync::Arc<crate::model::NodeModel>)>>;
+
+thread_local! {
+    /// The next attempt's repair targets (`OBRRT_MODEL_REPAIR`), set by the
+    /// engine for seeded attempts that have them.
+    static REPAIR: std::cell::RefCell<Option<RepairTargets>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Sets the repair targets for the next attempt on this thread.
+pub fn set_repair_targets(t: Option<RepairTargets>) {
+    REPAIR.with(|r| *r.borrow_mut() = t);
+}
 
 thread_local! {
     /// The next attempt's carried plan (the start node's [`Segment::tail`]),
@@ -236,6 +275,23 @@ fn sink_met(genome: &[GamePad], end: &St) {
         v.insert(at, MetRollout { genome: genome.to_vec(), end });
         v.truncate(*cap);
     });
+}
+
+thread_local! {
+    /// OBRRT_PARENT_WINDOW: inputs every first-generation rollout starts with.
+    static WINDOW: std::cell::RefCell<Vec<GamePad>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Its length for the whole attempt: those frames are played as recorded,
+    /// without overlays, in later generations too.
+    static WINDOW_LEN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// OBRRT_PARENT_WINDOW: the next attempt on this thread starts from the
+/// selected node's parent; every first-generation genome begins with the
+/// recorded inputs from the parent to that node, so the GA optimises both
+/// segments together.
+pub fn set_window(w: Vec<GamePad>) {
+    WINDOW_LEN.with(|l| l.set(w.len()));
+    WINDOW.with(|r| *r.borrow_mut() = w);
 }
 
 /// Sets the carried plan for the next attempt on this thread.
@@ -287,14 +343,14 @@ pub fn policy_seed_on() -> bool {
         1 => true,
         _ => {
             static ON: OnceLock<bool> = OnceLock::new();
-            *ON.get_or_init(|| obrrt_core::sys::env::var("OBRRT_POLICY_SEED").is_ok_and(|v| v == "1"))
+            *ON.get_or_init(|| std::env::var("OBRRT_POLICY_SEED").is_ok_and(|v| v == "1"))
         }
     }
 }
 
 fn policy_seed_extra() -> usize {
     static N: OnceLock<usize> = OnceLock::new();
-    *N.get_or_init(|| obrrt_core::sys::env::var("OBRRT_POLICY_SEED_EXTRA").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
+    *N.get_or_init(|| std::env::var("OBRRT_POLICY_SEED_EXTRA").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 /// A policy-driven breeding operator that does not live in this crate (the
@@ -355,12 +411,12 @@ pub fn policy_repolicy() -> f64 {
         return f as f64 / 1e6;
     }
     static P: OnceLock<f64> = OnceLock::new();
-    *P.get_or_init(|| obrrt_core::sys::env::var("OBRRT_POLICY_REPOLICY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0))
+    *P.get_or_init(|| std::env::var("OBRRT_POLICY_REPOLICY").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0))
 }
 
 fn repolicy_market() -> bool {
     static M: OnceLock<bool> = OnceLock::new();
-    *M.get_or_init(|| obrrt_core::sys::env::var("OBRRT_POLICY_REPOLICY_MARKET").is_ok_and(|v| v == "1"))
+    *M.get_or_init(|| std::env::var("OBRRT_POLICY_REPOLICY_MARKET").is_ok_and(|v| v == "1"))
 }
 
 /// Process-wide tallies of the policy breeding operator: children made,
@@ -380,16 +436,25 @@ const KEY_P: f64 = 0.5;
 /// The steps' standard deviation, in raw stick units.
 const KEY_SIGMA: f32 = 20.0;
 
-/// The GA's settings.
+/// The GA's settings (experiment knobs included). `fitness` is moot in v2.
 #[derive(Debug, Clone, Copy)]
 pub struct GaParams {
     /// Multiplies generations.
     pub scale: f64,
+    pub fitness: Fitness,
+    /// New input operators (per-button spans in random segments, a mutation
+    /// that inserts A/B/Z presses) and no stopping after the first success.
+    pub new_ops: bool,
     /// Share of the starting population made of full-length pink-noise
     /// inputs (the pre-tree GAs' inputs). At 1, the GA is purely the old
     /// kind: no steering controller anywhere, and mutations splice and
     /// refill with pink noise.
     pub pink: f64,
+    /// Per-objective budgets: an attempt whose stages are all
+    /// [`Precision::Explore`] runs 1x generations and stops one generation
+    /// after a full success (new operators and fitness unchanged); one with
+    /// any `Precise` stage gets `scale` and no early stop as usual.
+    pub per_objective_budget: bool,
 }
 
 /// An attempt's budget class for diagnostics: `"macro"` (a fixed play,
@@ -418,6 +483,9 @@ pub struct Attempt<S = SaveState> {
 
 /// What a dense-add attempt collects, and against what (see dense.rs).
 pub struct DenseReq<'a> {
+    pub modes: crate::dense::Modes,
+    pub grid: f32,
+    pub cap: usize,
     /// The tree's dense-key index as of the round's start: whether a state
     /// with this key at this frame would be new.
     pub novel: &'a (dyn Fn(u64, u32) -> bool + Sync),
@@ -443,11 +511,15 @@ pub(crate) struct Collector<'a> {
     best: std::collections::HashMap<u64, u32>,
     chains: Vec<DChain>,
     stats: crate::dense::Stats,
+    /// The rollout being played (`all`): its candidates, and the inputs
+    /// count at its last save (None: the start's anchor).
+    cur: Vec<(usize, St, Option<crate::store::Delta>, u64)>,
+    cur_save: Option<usize>,
 }
 
 impl<'a> Collector<'a> {
     fn new(req: &'a DenseReq<'a>) -> Self {
-        Collector { req, best: Default::default(), chains: Vec::new(), stats: Default::default() }
+        Collector { req, best: Default::default(), chains: Vec::new(), stats: Default::default(), cur: Vec::new(), cur_save: None }
     }
 
     /// Whether `st` (`t` inputs into its rollout) is a new candidate; if so
@@ -457,8 +529,14 @@ impl<'a> Collector<'a> {
         if !crate::dense::eligible(st, start) {
             return None;
         }
-        let k = crate::dense::dkey(st, crate::dense::GRID);
+        let k = crate::dense::dkey(st, self.req.grid);
         if !(self.req.novel)(k, st.frame) || self.best.get(&k).is_some_and(|&f| f <= st.frame) {
+            return None;
+        }
+        // With a cap, at most 2x it are held (each with its objects, ~10 KB)
+        // until the attempt ends: later ones are refused.
+        if self.req.cap > 0 && self.stats.novel >= 2 * self.req.cap as u64 {
+            self.stats.capped += 1;
             return None;
         }
         self.stats.novel += 1;
@@ -488,6 +566,16 @@ impl<'a> Collector<'a> {
                     self.stats.beaten += 1;
                 }
             }
+        }
+        if self.req.cap > 0 && all.len() > self.req.cap {
+            let mut by_frame: Vec<usize> = (0..all.len()).collect();
+            by_frame.sort_by_key(|&i| (all[i].2, i));
+            let mut keep = vec![false; all.len()];
+            for &i in &by_frame[..self.req.cap] {
+                keep[i] = true;
+            }
+            self.stats.capped += (all.len() - self.req.cap) as u64;
+            all = all.into_iter().zip(keep).filter(|x| x.1).map(|x| x.0).collect();
         }
         let mut out = crate::dense::Out::default();
         let mut prev: Vec<usize> = vec![0; self.chains.len()];
@@ -519,6 +607,7 @@ impl Attempt {
                 end: s.end.map(|(st, save)| (st, f(save))),
                 success: s.success,
                 progress: s.progress,
+                model: s.model,
                 tail: s.tail,
                 played: s.played,
             })
@@ -723,6 +812,7 @@ enum Src<'a> {
 #[allow(clippy::too_many_arguments)]
 fn play(
     game: &mut SM64Game,
+    dc: &mut Option<Collector>,
     stages: &[&dyn Objective],
     start: &St,
     ctx: &Ctx,
@@ -763,12 +853,19 @@ fn play(
     };
     let mut sums: Vec<f64> = Vec::with_capacity(len);
     let (mut sum, mut disc) = (0.0, 1.0);
-    let mut reward = |r: f64, sums: &mut Vec<f64>| {
-        sum += disc * r;
+    let mut death_disc = 0.0;
+    let regret = ga_regret();
+    let mut rec: Vec<(f64, f64, usize)> = if regret > 0 { Vec::with_capacity(len) } else { Vec::new() };
+    let bnb = crate::speed::bounds();
+    let (mut bnb_k, mut bnb_b) = (usize::MAX, None);
+    let mut reward = |r: f64, sums: &mut Vec<f64>| -> f64 {
+        let d = disc;
+        sum += d * r;
         if sums.len() >= rh.flat {
             disc *= rh.gamma;
         }
         sums.push(sum);
+        d
     };
     for f in 0..len {
         if stage >= stages.len() {
@@ -803,11 +900,21 @@ fn play(
             _ => pad,
         };
         let pad = if rh.press && !obj.modal() && (!last.controllable() || last.modal()) { GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0) } else { pad };
-        game.step_game(pad)?;
+        if game.step_game(pad).is_err() {
+            if regret > 0 {
+                rec.push((-rh.death, f64::NAN, stage));
+            }
+            death_disc = reward(-rh.death, &mut sums);
+            e.end = End::Died;
+            break;
+        }
         e.stepped += 1;
         let st = read_state(game, start.frame + abs as u32 + 1, objects);
         if !st.alive() || st.lives < start.lives {
-            reward(-rh.death, &mut sums);
+            if regret > 0 {
+                rec.push((-rh.death, f64::NAN, stage));
+            }
+            death_disc = reward(-rh.death, &mut sums);
             e.end = End::Died;
             break;
         }
@@ -818,11 +925,49 @@ fn play(
             Eta::Done => false,
         } || (obj.modal() && !eta.done() && !obj.exists_in(&st));
         if lost {
-            reward(-rh.death, &mut sums);
+            if regret > 0 {
+                rec.push((-rh.death, f64::NAN, stage));
+            }
+            death_disc = reward(-rh.death, &mut sums);
             e.end = End::Lost;
             break;
         }
+        // OBRRT_BNB: stop early if this stage can no longer beat its best known meet.
+        let mut bnb_stop = false;
+        if let Some(bi) = bnb.as_ref() {
+            if bnb_k != stage {
+                (bnb_k, bnb_b) = (stage, bi.get(stage, seg_start.as_ref().unwrap_or(&ctx.seg_start)));
+            }
+            if let Some(b) = bnb_b {
+                let sp = crate::speed::settings();
+                if !eta.done() && st.frame as f64 + bi.opt(stage) * eta.frames() >= b as f64 + sp.slack {
+                    bnb_stop = true;
+                }
+            }
+        }
         e.pads.push(pad);
+        // Dense adds, `all`: candidates as they are played (objects and
+        // saves read right here, as objective-scattershot does).
+        if let Some(c) = dc.as_mut().filter(|c| c.req.modes.all).filter(|_| {
+            // OBRRT_DENSE_EVERY / _AIR (the plan's end isn't known here:
+            // every n-th frame only).
+            crate::dense::settings()
+                .filter(|d| d.thins())
+                .is_none_or(|d| crate::dense::thinned(d.rule(obj), abs + 1, usize::MAX, &st, Some(&last)))
+        }) {
+            if let Some(k) = c.wanted(&st, start) {
+                let t = abs + 1;
+                let full = if st.objects.is_some() { st.clone() } else { read_state(game, st.frame, true) };
+                let save = if c.needs_save(t, c.cur_save) {
+                    c.cur_save = Some(t);
+                    c.stats.saves += 1;
+                    Some((c.req.pack)(&game.save_state()))
+                } else {
+                    None
+                };
+                c.cur.push((t, full, save, k));
+            }
+        }
         let mut r = prev - eta.frames();
         if eta.done() {
             // What the goal still costs after this state (0 for most).
@@ -854,6 +999,11 @@ fn play(
         } else {
             prev = eta.frames();
         }
+        if regret > 0 {
+            let stage_eta = if eta.done() { 0.0 } else { eta.frames() };
+            let st_idx = if eta.done() { stage.saturating_sub(1) } else { stage };
+            rec.push((r, stage_eta, st_idx));
+        }
         reward(r, &mut sums);
         e.stage.push(stage.min(255) as u8);
         e.eta.push(if stage < stages.len() { prev } else { 0.0 });
@@ -867,6 +1017,9 @@ fn play(
         }
         e.states.push(kept);
         last = st;
+        if bnb_stop {
+            break;
+        }
         if e.end == End::Cut {
             break;
         }
@@ -875,9 +1028,32 @@ fn play(
             break;
         }
     }
+    // Dense `all`: this play's candidates form a chain from the start (the
+    // committed inputs, then the play's).
+    if let Some(c) = dc.as_mut().filter(|c| c.req.modes.all) {
+        c.cur_save = None;
+        if !c.cur.is_empty() {
+            let cands = std::mem::take(&mut c.cur);
+            let n = cands.last().unwrap().0;
+            let mut genome = ctx.pads.clone();
+            genome.extend_from_slice(&e.pads[..n - base]);
+            c.chains.push(DChain { genome, cands });
+        }
+    }
     let min_t = rh.k.min(sums.len()).max(1);
-    if let Some((i, &s)) = sums.iter().enumerate().skip(min_t - 1).max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(&a.0))) {
-        e.fitness = s;
+    if regret > 0 && !rec.is_empty() {
+        let (bf, at) = regret_best_play(&rec, rh.gamma, rh.flat, regret, rh.death, min_t);
+        e.fitness = bf;
+        e.at = at;
+    } else if let Some((i, &s)) = sums.iter().enumerate().skip(min_t - 1).max_by(|a, b| a.1.total_cmp(b.1).then(b.0.cmp(&a.0))) {
+        let mut fitness = s;
+        // If the play died or was Lost without meeting any stage and the peak
+        // occurred before the terminal frame, apply the terminal death penalty
+        // so dying plans cannot hide behind an earlier pre-death peak.
+        if matches!(e.end, End::Died | End::Lost) && e.dones.is_empty() && i + 1 < sums.len() {
+            fitness -= death_disc * rh.death;
+        }
+        e.fitness = fitness;
         e.at = i + 1;
     }
     e.fin = Fin { stage, mem, eta: if stage < stages.len() { prev } else { 0.0 }, seg_start };
@@ -1044,8 +1220,8 @@ fn child(parents: &[Gen], rng: &mut SmallRng, b: &Breed, generation: u16, repoli
             for p in &mut g[a.min(b)..b] {
                 let ang = (p.stick_y as f32).atan2(p.stick_x as f32) + turn as f32 * TAU / 360.0;
                 let mag = ((p.stick_x as f32).powi(2) + (p.stick_y as f32).powi(2)).sqrt().min(127.0);
-                p.stick_x = (mag * ang.cos()) as i8;
-                p.stick_y = (mag * ang.sin()) as i8;
+                p.stick_x = (mag * ang.cos()).round().clamp(-128.0, 127.0) as i8;
+                p.stick_y = (mag * ang.sin()).round().clamp(-128.0, 127.0) as i8;
             }
         }
         2 => {
@@ -1057,8 +1233,8 @@ fn child(parents: &[Gen], rng: &mut SmallRng, b: &Breed, generation: u16, repoli
         4 => {
             // Press A, B or Z for a few frames somewhere.
             let mut button = [A_BUTTON, A_BUTTON, Z_TRIG, Z_TRIG, B_BUTTON][rng.random_range(0..5)];
-            // Calm: an A press only as often as A looks useful.
-            if button == A_BUTTON && !rng.random_bool(a_mult()) {
+            // OBRRT_CALM: an A press only as often as A looks useful.
+            if button == A_BUTTON && calm() && !rng.random_bool(a_mult()) {
                 button = 0;
             }
             let n = rng.random_range(1..5);
@@ -1162,8 +1338,14 @@ pub fn makeup_line() -> String {
     format!("gen0 per attempt: {}; children per breed: {}", part(&m.gen0, m.attempts), part(&m.children, m.breeds))
 }
 
-// Calm: random genomes' A presses scaled by how useful jumping looks from
-// the start (the mover's `jump_useful`), and fewer jump starts as a tiebreak.
+/// `OBRRT_CALM=1`: random genomes' A presses scaled by how useful jumping
+/// looks from the start (the mover's `jump_useful`). v1's other half, fewer
+/// jump starts as a tiebreak, is dropped: v2's fitness is a real-valued
+/// discounted sum and practically never ties.
+fn calm() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_CALM").is_ok_and(|v| v == "1"))
+}
 
 fn a_mult() -> f64 {
     A_MULT.with(|a| a.get())
@@ -1200,6 +1382,30 @@ pub(crate) fn random_segment_v2(rng: &mut SmallRng, out: &mut Vec<GamePad>, len:
             }
         }
     }
+    c_turn(rng, out, at, len);
+}
+
+/// `OBRRT_GA_CBUTTONS=<p>`: the chance per random segment of a C-left or
+/// C-right span (default 0: off, no extra draws). The stick is read
+/// relative to the camera's yaw, which a held C button turns (~310 a
+/// frame), so a fixed stick then steers along a turning line, and
+/// directions between the 8-bit stick's become reachable.
+fn c_buttons_p() -> f64 {
+    static P: OnceLock<f64> = OnceLock::new();
+    *P.get_or_init(|| std::env::var("OBRRT_GA_CBUTTONS").ok().and_then(|v| v.parse().ok()).unwrap_or(0.0))
+}
+
+fn c_turn(rng: &mut SmallRng, out: &mut [GamePad], at: usize, len: usize) {
+    let p = c_buttons_p();
+    if p <= 0.0 || len == 0 || !rng.random_bool(p.min(1.0)) {
+        return;
+    }
+    let button = if rng.random_bool(0.5) { sm64_binds::buttons::L_CBUTTONS } else { sm64_binds::buttons::R_CBUTTONS };
+    let from = rng.random_range(0..len);
+    let n = if rng.random_bool(0.5) { rng.random_range(1..4) } else { rng.random_range(1..=len - from) };
+    for pad in &mut out[at + from..(at + from + n).min(at + len)] {
+        pad.button |= button;
+    }
 }
 
 fn random_segment(rng: &mut SmallRng, out: &mut Vec<GamePad>, len: usize) {
@@ -1217,10 +1423,12 @@ fn random_segment(rng: &mut SmallRng, out: &mut Vec<GamePad>, len: usize) {
         button |= Z_TRIG;
     }
     let tap = rng.random_bool(0.5);
+    let at = out.len();
     for i in 0..len {
         let b = if tap && i > 0 { button & !A_BUTTON & !B_BUTTON } else { button };
         out.push(GamePad::new(b, sx, sy));
     }
+    c_turn(rng, out, at, len);
 }
 
 /// `n` frames of random held inputs (v1's new operators' segments).
@@ -1317,20 +1525,21 @@ impl Worker {
             }
         }
         let seed = if policy_pick.is_some() { policy_pick.as_deref() } else { seed };
-        // Calm: random genomes' A presses scaled by how useful
+        // OBRRT_CALM: random genomes' A presses scaled by how useful
         // jumping looks from the start (the mover's jump_useful).
-        {
+        if calm() {
             let m = match (obrrt_core::mover::mover(), stages[0].steer_target(start)) {
                 (Some(m), Some(t)) => (m.jump_useful(start, t, stages[0].arrival(start)) as f64).clamp(0.05, 1.0),
                 _ => 1.0,
             };
             A_MULT.with(|a| a.set(m));
         }
-        let mut dc = dense.map(Collector::new);
+        let mut dc = dense.filter(|d| d.modes.any()).map(Collector::new);
         let out = if rh_on() {
+            set_window(Vec::new());
             self.attempt_rh(&mut dc, stages, start, save, rng, params, seed, tail)
         } else {
-            self.attempt_open(&mut dc, stages, start, save, rng, params, seed)
+            self.attempt_open(&mut dc, stages, start, save, rng, params, seed, tail)
         };
         A_MULT.with(|a| a.set(1.0));
         EXTRA_SEEDS.with(|e| e.borrow_mut().clear());
@@ -1452,6 +1661,28 @@ impl Worker {
                 pop.push(c);
             }
         }
+        // OBRRT_MODEL (model.rs): plans from the learned model on top of
+        // the first generation (none when the model is off).
+        if let Some(ms) = crate::model::settings() {
+            let goal = if seed.is_none() && !pure { stages[0].steer_target(start) } else { None };
+            if let Some(goal) = goal.filter(|_| ms.policy > 0) {
+                for _ in 0..ms.policy {
+                    self.tmp.sync_from(&self.cur)?;
+                    let g = crate::model::policy_genome(&mut self.tmp, start, goal, h, rng)?;
+                    pop.push(Gen::new(g, None, ORIGIN_MODEL));
+                }
+            }
+            let targets = REPAIR.with(|r| r.borrow_mut().take());
+            if let Some(t) = targets.filter(|t| ms.repair > 0 && seed.is_some() && !t.is_empty()) {
+                for _ in 0..ms.repair {
+                    self.tmp.sync_from(&self.cur)?;
+                    let g = crate::model::repair_genome(&mut self.tmp, start, &t, h.max(seed.map_or(0, |s| s.len())))?;
+                    let mut pl = Gen::new(g, None, ORIGIN_REPAIR);
+                    pl.full = true;
+                    pop.push(pl);
+                }
+            }
+        }
         let mut m = makeup().lock().unwrap();
         m.attempts += 1;
         for g in &pop {
@@ -1496,9 +1727,9 @@ impl Worker {
             let e = match &b {
                 Budget::Macro(pads) => {
                     let raw = if seed.is_some() { pads.len() } else { 0 };
-                    play(&mut self.tmp, stages, start, &ctx, Src::Plan { pads, raw, steer: None, policy: None }, pads.len(), true, &rh)?
+                    play(&mut self.tmp, dc, stages, start, &ctx, Src::Plan { pads, raw, steer: None, policy: None }, pads.len(), true, &rh)?
                 }
-                Budget::Policy { limit, policy } => play(&mut self.tmp, stages, start, &ctx, Src::Policy(policy), *limit, true, &rh)?,
+                Budget::Policy { limit, policy } => play(&mut self.tmp, dc, stages, start, &ctx, Src::Policy(policy), *limit, true, &rh)?,
             };
             frames += e.stepped as u64;
             died = e.end == End::Died;
@@ -1530,7 +1761,7 @@ impl Worker {
                         let len = if pl.full { pl.pads.len().max(plen) } else { plen };
                         self.tmp.sync_from(&self.cur)?;
                         let src = Src::Plan { pads: &pl.pads, raw: pl.raw, steer: pl.steer, policy: pl.policy.as_ref() };
-                        let e = play(&mut self.tmp, stages, start, &ctx, src, len, false, &rh)?;
+                        let e = play(&mut self.tmp, dc, stages, start, &ctx, src, len, false, &rh)?;
                         frames += e.stepped as u64;
                         if pl.full && pl.origin == ORIGIN_SEED && seed_hit.is_none() {
                             let all = ctx.ends.len() + e.dones.len() >= n;
@@ -1572,7 +1803,7 @@ impl Worker {
                         died = best.end == End::Died;
                         cut = best.end == End::Cut;
                     }
-                    if dc.is_some() {
+                    if dc.as_ref().is_some_and(|c| c.req.modes.last_gen && !c.req.modes.all) {
                         last_gen = pop
                             .iter()
                             .enumerate()
@@ -1607,15 +1838,37 @@ impl Worker {
             });
         }
 
-        // Dense adds after the controller: the committed end, the last
-        // population's final states.
+        // Dense adds after the controller: the committed states, the last
+        // population's final states (`all` collected them as they were played).
         let dense = match dc.take() {
             Some(mut c) => {
-                let k = ctx.traj.len() - 1;
-                let genome = ctx.pads.clone();
-                self.collect_posthoc(&mut c, &genome, &[(k, &ctx.traj[k])], start)?;
-                for (g, last) in &last_gen {
-                    self.collect_posthoc(&mut c, g, &[(g.len(), last)], start)?;
+                if !c.req.modes.all {
+                    if c.req.modes.winner_all {
+                        // OBRRT_DENSE_EVERY / _AIR: thinned by the rule of
+                        // the stage each frame worked on.
+                        let ds = crate::dense::settings().filter(|d| d.thins());
+                        let len = ctx.traj.len() - 1;
+                        let stage_of = |t: usize| ctx.ends.iter().filter(|&&e| e < t).count().min(n - 1);
+                        let states: Vec<(usize, &St)> = ctx
+                            .traj
+                            .iter()
+                            .enumerate()
+                            .skip(1)
+                            .filter(|(t, st)| {
+                                ds.as_ref().is_none_or(|d| crate::dense::thinned(d.rule(stages[stage_of(*t)]), *t, len, st, ctx.traj.get(t - 1)))
+                            })
+                            .collect();
+                        let genome = ctx.pads.clone();
+                        self.collect_posthoc(&mut c, &genome, &states, start)?;
+                    }
+                    if c.req.modes.last_gen {
+                        let k = ctx.traj.len() - 1;
+                        let genome = ctx.pads.clone();
+                        self.collect_posthoc(&mut c, &genome, &[(k, &ctx.traj[k])], start)?;
+                        for (g, last) in &last_gen {
+                            self.collect_posthoc(&mut c, g, &[(g.len(), last)], start)?;
+                        }
+                    }
                 }
                 let out = c.finish();
                 frames += out.stats.replay_frames;
@@ -1642,19 +1895,23 @@ impl Worker {
         for (i, (at, success, progress, tail)) in bounds.into_iter().enumerate() {
             if at <= played {
                 // Met where the previous one was (or at the start): nothing to add.
-                segments.push(Segment { inputs: Vec::new(), end: None, success, progress, tail: Vec::new(), played: 0 });
+                segments.push(Segment { inputs: Vec::new(), end: None, success, progress, model: None, tail: Vec::new(), played: 0 });
                 continue;
             }
             let mut inputs = genome[played..at].to_vec();
             let committed = inputs.len();
             for p in &inputs {
-                self.tmp.step_game(*p)?;
+                if self.tmp.step_game(*p).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
             }
             frames += (at - played) as u64;
             played = at;
             if i != nb - 1 {
                 let st = read_state(&self.tmp, start.frame + played as u32, true);
-                segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, tail, played: committed });
+                let model = crate::model::node(&self.tmp, &st, inputs.last().copied().unwrap_or_default());
+                segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, model, tail, played: committed });
                 continue;
             }
             // Universal tail: press A through cutscenes and warps until the
@@ -1664,7 +1921,10 @@ impl Worker {
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
                 let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
-                self.tmp.step_game(pad)?;
+                if self.tmp.step_game(pad).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
                 inputs.push(pad);
                 extra += 1;
                 st = read_state(&self.tmp, start.frame + (played + extra) as u32, false);
@@ -1675,13 +1935,14 @@ impl Worker {
             // fade-out still counts, and the death warp is just the way out.
             let gained = st.progress() > start.progress();
             if !(st.controllable() || st.modal() || st.ending()) || (!gained && (!st.alive() || st.lives < start.lives)) {
-                segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, tail: Vec::new(), played: 0 });
+                segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
                 return Ok(Attempt { segments, frames, died: true, ga, dense });
             }
             let st = read_state(&self.tmp, start.frame + (played + extra) as u32, true);
+            let model = crate::model::node(&self.tmp, &st, inputs.last().copied().unwrap_or_default());
             // The plan was for the state before the automatic tail.
             let tail = if extra == 0 { tail } else { Vec::new() };
-            segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, tail, played: committed });
+            segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, model, tail, played: committed });
         }
         Ok(Attempt { segments, frames, died, ga, dense })
     }
@@ -1693,7 +1954,7 @@ impl Worker {
         if pads.is_empty() {
             return Ok(false);
         }
-        let e = play(&mut self.cur, stages, start, ctx, Src::Replay(pads), pads.len(), true, rh)?;
+        let e = play(&mut self.cur, &mut None, stages, start, ctx, Src::Replay(pads), pads.len(), true, rh)?;
         *frames += e.stepped as u64;
         debug_assert_eq!(e.pads.len(), pads.len(), "a commit replays as it was played");
         Ok(ctx.absorb(e))
@@ -1721,9 +1982,11 @@ impl Worker {
         let mut cands = Vec::with_capacity(want.len());
         let mut played = 0;
         let mut last = None;
-        for (t, k) in want {
+        'dense_want: for (t, k) in want {
             while played < t {
-                self.tmp.step_game(genome[played])?;
+                if self.tmp.step_game(genome[played]).is_err() {
+                    break 'dense_want;
+                }
                 played += 1;
             }
             let st = read_state(&self.tmp, start.frame + t as u32, true);
@@ -1747,11 +2010,11 @@ impl Worker {
 
 /// v1's random inputs: `new` (the new operators) uses
 /// [`random_segment_v2`]'s per-button spans.
-fn random_inputs_v1(rng: &mut SmallRng, n: usize) -> Vec<GamePad> {
+fn random_inputs_v1(rng: &mut SmallRng, n: usize, new: bool) -> Vec<GamePad> {
     let mut out = Vec::with_capacity(n + 32);
     while out.len() < n {
         let len = rng.random_range(3..30);
-        random_segment_v2(rng, &mut out, len);
+        if new { random_segment_v2(rng, &mut out, len) } else { random_segment(rng, &mut out, len) }
     }
     out.truncate(n);
     out
@@ -1761,7 +2024,8 @@ fn random_inputs_v1(rng: &mut SmallRng, n: usize) -> Vec<GamePad> {
 /// `OBRRT_GA_REGRET=N` (frames; unset or 0: off): a prefix whose ETA rises
 /// within the next N frames loses the discounted rise (see [`regret_best`]).
 fn ga_regret() -> usize {
-    obrrt_core::config::current().ga.regret
+    static N: OnceLock<usize> = OnceLock::new();
+    *N.get_or_init(|| std::env::var("OBRRT_GA_REGRET").ok().and_then(|v| v.parse().ok()).unwrap_or(0))
 }
 
 /// The open fitness with regret: per step k (state k + 1) the discounted sum
@@ -1769,7 +2033,7 @@ fn ga_regret() -> usize {
 /// the same stage, or γ^j × `death` for a death or Lost at j; the best value
 /// (> 0, the earliest on ties) and its state index, and that step's cut ETA
 /// (None: the empty prefix). One pass of n per step after the fold.
-fn regret_best(rec: &[(f64, f64, usize, f64)], gamma: f64, n: usize, death: f64) -> (f64, usize, Option<f64>) {
+fn regret_best(rec: &[(f64, f64, usize, f64, bool)], gamma: f64, n: usize, death: f64) -> (f64, usize, Option<f64>) {
     let mut disc = vec![1.0; rec.len()];
     for k in 1..rec.len() {
         disc[k] = disc[k - 1] * gamma;
@@ -1788,7 +2052,7 @@ fn regret_best(rec: &[(f64, f64, usize, f64)], gamma: f64, n: usize, death: f64)
             }
         }
         let v = sum - worst;
-        if v > best {
+        if rec[k].4 && v > best {
             best = v;
             at = k + 1;
             if !rec[k].1.is_nan() {
@@ -1799,12 +2063,58 @@ fn regret_best(rec: &[(f64, f64, usize, f64)], gamma: f64, n: usize, death: f64)
     (best, at, ce)
 }
 
+/// Regret-adjusted fitness for [`play`] (respects `flat` undiscounted prefix and `min_t`).
+fn regret_best_play(rec: &[(f64, f64, usize)], gamma: f64, flat: usize, n: usize, death: f64, min_t: usize) -> (f64, usize) {
+    let mut disc = vec![1.0; rec.len()];
+    for k in 1..rec.len() {
+        disc[k] = if k > flat { disc[k - 1] * gamma } else { disc[k - 1] };
+    }
+    let mut best = f64::NEG_INFINITY;
+    let mut at = min_t;
+    let mut sum = 0.0;
+    for k in 0..rec.len() {
+        sum += disc[k] * rec[k].0;
+        if k + 1 < min_t {
+            continue;
+        }
+        let mut worst = 0.0f64;
+        if !rec[k].1.is_nan() {
+            for j in k + 1..(k + 1 + n).min(rec.len()) {
+                let rise = if rec[j].1.is_nan() { death } else if rec[j].2 == rec[k].2 { rec[j].1 - rec[k].1 } else { 0.0 };
+                if rise > 0.0 {
+                    worst = worst.max(disc[j] * rise);
+                }
+            }
+        }
+        let v = sum - worst;
+        if v > best {
+            best = v;
+            at = k + 1;
+        }
+    }
+    (if best.is_finite() { best } else { 0.0 }, at)
+}
+
 fn ga_gamma() -> f64 {
-    obrrt_core::config::current().ga.gamma
+    // OBRRT_GAMMA_SET: the attempt's drawn γ (gammaset.rs; None when off).
+    if let Some(i) = crate::gammaset::current() {
+        return crate::gammaset::gamma(i);
+    }
+    static G: OnceLock<f64> = OnceLock::new();
+    *G.get_or_init(|| std::env::var("OBRRT_GA_GAMMA").ok().and_then(|v| v.parse().ok()).unwrap_or(0.99))
+}
+
+/// `OBRRT_TAIL=1`: winners' inputs after their cut are kept on the node
+/// made of it ([`Segment::tail`]) and seed attempts from there. Off by
+/// default (v1 plus the ETA fitness).
+fn tail_on() -> bool {
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_TAIL").is_ok_and(|v| v == "1"))
 }
 
 /// The GA budget of objectives without [`Objective::ga_budget`]:
-/// 16 individuals, 5 generations, horizon 150 (v1's most common budget).
+/// `OBRRT_GA_POP` / `OBRRT_GA_GENS` / `OBRRT_GA_HORIZON`, default 16 / 5 /
+/// 150 (v1's most common budget).
 /// OBRRT_REACH_PRIOR=<file>: a JSON object, objective kind -> the start ETA
 /// (frames) beyond which attempts of that kind have not succeeded in past
 /// runs (backbone/attempts/reach.py, from every attempt logged). An attempt
@@ -1812,17 +2122,22 @@ fn ga_gamma() -> f64 {
 /// but at the full budget it cost about five times a move: Boss::Hit from
 /// over 200 frames away was 13,607 attempts, 1 success and 0.96 B frames.
 fn reach_prior() -> &'static std::collections::HashMap<String, f64> {
-    obrrt_core::per_config!(std::collections::HashMap<String, f64>, |cfg| {
-        let Some(path) = cfg.priors.reach_prior.clone() else { return Default::default() };
-        let text = obrrt_core::sys::fs::read_to_string(&path).unwrap_or_else(|e| panic!("OBRRT_REACH_PRIOR {path}: {e}"));
+    static R: OnceLock<std::collections::HashMap<String, f64>> = OnceLock::new();
+    R.get_or_init(|| {
+        let Ok(path) = std::env::var("OBRRT_REACH_PRIOR") else { return Default::default() };
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("OBRRT_REACH_PRIOR {path}: {e}"));
         serde_json::from_str(&text).unwrap_or_else(|e| panic!("OBRRT_REACH_PRIOR {path}: {e}"))
     })
 }
 
-/// The budget of an attempt from beyond its kind's reach (12, 3, 120: about
-/// what a move costs).
+/// OBRRT_REACH_BUDGET=pop,gens,horizon: the budget of an attempt from beyond
+/// its kind's reach (default 12,3,120: about what a move costs).
 fn reach_budget() -> GaBudget {
-    GaBudget { population: 12, generations: 3, horizon: 120 }
+    static B: OnceLock<GaBudget> = OnceLock::new();
+    *B.get_or_init(|| {
+        let v: Vec<usize> = std::env::var("OBRRT_REACH_BUDGET").ok().map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect()).unwrap_or_default();
+        if v.len() == 3 { GaBudget { population: v[0].max(1), generations: v[1].max(1), horizon: v[2].max(1) } } else { GaBudget { population: 12, generations: 3, horizon: 120 } }
+    })
 }
 
 /// OBRRT_RESCUE_PRIOR=<file>: a JSON object, objective kind -> how often an
@@ -1831,14 +2146,17 @@ fn reach_budget() -> GaBudget {
 /// 776,061 single-objective attempts on disk on 2026-11-09, generation 0 met
 /// the objective in 25% and 92.5% of those succeeded; of the rest 8.2%
 /// succeeded, and they took 83% of all frames. So for a kind whose rescue
-/// rate is under 0.05, an attempt whose
-/// generation 0 missed stops after 2 more generations unless one has met the objective by then: it still adds its best end
+/// rate is under OBRRT_RESCUE_MIN (default 0.05), an attempt whose
+/// generation 0 missed stops after OBRRT_GATE_GENS more generations (default
+/// 2) unless one has met the objective by then: it still adds its best end
 /// state, as an approach. Returns that number of generations for `o`.
 fn gen0_gate(o: &dyn Objective) -> Option<usize> {
-    let (prior, min, gens) = obrrt_core::per_config!((std::collections::HashMap<String, f64>, f64, usize), |cfg| {
-        let Some(path) = cfg.priors.rescue_prior.clone() else { return Default::default() };
-        let text = obrrt_core::sys::fs::read_to_string(&path).unwrap_or_else(|e| panic!("OBRRT_RESCUE_PRIOR {path}: {e}"));
-        (serde_json::from_str(&text).unwrap_or_else(|e| panic!("OBRRT_RESCUE_PRIOR {path}: {e}")), 0.05, 2usize)
+    static R: OnceLock<(std::collections::HashMap<String, f64>, f64, usize)> = OnceLock::new();
+    let (prior, min, gens) = R.get_or_init(|| {
+        let Ok(path) = std::env::var("OBRRT_RESCUE_PRIOR") else { return Default::default() };
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("OBRRT_RESCUE_PRIOR {path}: {e}"));
+        let f = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        (serde_json::from_str(&text).unwrap_or_else(|e| panic!("OBRRT_RESCUE_PRIOR {path}: {e}")), f("OBRRT_RESCUE_MIN", 0.05), f("OBRRT_GATE_GENS", 2.0) as usize)
     });
     prior.get(o.kind()).is_some_and(|r| r < min).then_some(*gens)
 }
@@ -1849,7 +2167,11 @@ pub fn beyond_reach(o: &dyn Objective, start: &St) -> bool {
 }
 
 fn default_budget() -> GaBudget {
-    GaBudget { population: 16, generations: 5, horizon: 150 }
+    static B: OnceLock<GaBudget> = OnceLock::new();
+    *B.get_or_init(|| {
+        let env = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        GaBudget { population: env("OBRRT_GA_POP", 16).max(1), generations: env("OBRRT_GA_GENS", 5).max(1), horizon: env("OBRRT_GA_HORIZON", 150).max(1) }
+    })
 }
 
 #[derive(Clone)]
@@ -1880,7 +2202,7 @@ struct Rollout {
     /// policy of the `repolicy` mutation that made it (`u8::MAX` none).
     plan: u32,
     rp: u8,
-    /// Calm: jump starts from the ground in the trajectory (the
+    /// `OBRRT_CALM`: jump starts from the ground in the trajectory (the
     /// mover's [`obrrt_core::mover::Mover::is_jump_start`]; 0 when off).
     jumps: u32,
     /// Genome indices an objective's keyed overlay marked as key frames.
@@ -1906,27 +2228,28 @@ fn qd_insert(a: &mut crate::qd::Archive, q: &crate::qd::Qd, r: &Rollout, n_stage
 
 impl Rollout {
     /// Greater is better: fitness, then fewer frames to its maximum, then
-    /// the lower final ETA, then fewer jump starts.
+    /// the lower final ETA, then (`OBRRT_CALM`) fewer jump starts.
     fn better(&self, other: &Rollout) -> Ordering {
         let o = self
             .fitness
             .total_cmp(&other.fitness)
             .then(other.at.cmp(&self.at))
             .then(other.final_eta.total_cmp(&self.final_eta));
-        if o.is_eq() { other.jumps.cmp(&self.jumps) } else { o }
+        if o.is_eq() && calm() { other.jumps.cmp(&self.jumps) } else { o }
     }
 }
 
 impl Worker {
     fn rollout(
         &mut self,
+        dc: &mut Option<Collector>,
         stages: &[&dyn Objective],
         start: &St,
         prefix: &[GamePad],
         steer_to: Option<usize>,
         horizon: usize,
     ) -> Result<Rollout> {
-        self.rollout_inner(stages, start, prefix, steer_to, None, None, horizon)
+        self.rollout_inner(dc, stages, start, prefix, steer_to, None, None, horizon)
     }
 
     /// Plays `prefix` from the start, then (with `steer_to`) steers
@@ -1944,6 +2267,7 @@ impl Worker {
     #[allow(clippy::too_many_arguments)]
     fn rollout_inner(
         &mut self,
+        dc: &mut Option<Collector>,
         stages: &[&dyn Objective],
         start: &St,
         prefix: &[GamePad],
@@ -1962,7 +2286,13 @@ impl Worker {
         // which play their own inputs).
         let overlays: Vec<Option<PadOverlay>> =
             if policy.is_some() { Vec::new() } else { stages.iter().map(|o| o.pad_overlay()).collect() };
-        let raw = if RAW_PREFIX.with(|r| r.get()) { prefix.len() } else { 0 };
+        let joined = WINDOW.with(|w| {
+            let w = w.borrow();
+            (!w.is_empty()).then(|| [&w[..], prefix].concat())
+        });
+        let prefix = joined.as_deref().unwrap_or(prefix);
+        // A window's copy is recorded as played, like a seed.
+        let raw = if RAW_PREFIX.with(|r| r.get()) { prefix.len() } else { WINDOW_LEN.with(|l| l.get()).min(prefix.len()) };
         traj.push(start.clone());
         let mut ends = Vec::new();
         let mut key = Vec::new();
@@ -1985,13 +2315,19 @@ impl Worker {
         }
         let (mut sum, mut disc) = (0.0, 1.0);
         let (mut best, mut at, mut cut_eta) = (0.0, 0, prev);
+        let allow_lava_stages: Vec<bool> = stages.iter().map(|o| o.allows_lava_boost()).collect();
         // OBRRT_GA_REGRET=N: per step (reward, the stage's ETA after it, the
-        // stage index, the cut ETA), for the regretted argmax after the fold.
+        // stage index, the cut ETA, can_cut), for the regretted argmax after the fold.
         let regret = ga_regret();
-        let mut rec: Vec<(f64, f64, usize, f64)> = Vec::new();
+        let mut rec: Vec<(f64, f64, usize, f64, bool)> = Vec::new();
         // OBRRT_GA_GAMMAS (qd.rs): the same rewards under the extra γ's.
         let qx = crate::qd::extra_gammas();
         let (mut qx_sum, mut qx_disc, mut qx_best, mut qx_at) = (vec![0.0; qx.len()], vec![1.0; qx.len()], vec![0.0; qx.len()], vec![0usize; qx.len()]);
+        // OBRRT_BNB: the current stage's best meet of its key from its start's
+        // context (see speed), looked up when the stage changes.
+        let bnb = crate::speed::bounds();
+        let mut bnb_stop = false;
+        let (mut bnb_k, mut bnb_b) = (usize::MAX, None);
         'frames: for f in 0..horizon {
             if ends.len() == stages.len() || cut {
                 break;
@@ -2016,7 +2352,24 @@ impl Worker {
                 }
                 _ => pad,
             };
-            self.tmp.step_game(pad)?;
+            if self.tmp.step_game(pad).is_err() {
+                died = true;
+                let r = -rh.death;
+                if regret > 0 {
+                    rec.push((r, f64::NAN, ends.len(), cut_eta, false));
+                }
+                sum += disc * r;
+                if sum > best {
+                    (best, at) = (sum, traj.len());
+                }
+                for i in 0..qx.len() {
+                    qx_sum[i] += qx_disc[i] * r;
+                    if qx_sum[i] > qx_best[i] {
+                        (qx_best[i], qx_at[i]) = (qx_sum[i], traj.len());
+                    }
+                }
+                break;
+            }
             let st = read_state(&self.tmp, start.frame + f as u32 + 1, objects);
             let mut r = 0.0;
             let mut end = false;
@@ -2041,7 +2394,7 @@ impl Worker {
             if end {
                 if regret > 0 {
                     // A death or Lost: a rise of the death penalty.
-                    rec.push((r, f64::NAN, ends.len(), cut_eta));
+                    rec.push((r, f64::NAN, ends.len(), cut_eta, false));
                 }
                 sum += disc * r;
                 if sum > best {
@@ -2055,7 +2408,45 @@ impl Worker {
                 }
                 break;
             }
+            // OBRRT_BNB: this stage can no longer beat its best known meet,
+            // even at the optimism factor: stop, scored as it stands.
+            if let Some(bi) = bnb.as_ref() {
+                if bnb_k != k {
+                    (bnb_k, bnb_b) = (k, bi.get(k, &traj[seg]));
+                }
+                if let Some(b) = bnb_b {
+                    let sp = crate::speed::settings();
+                    if !eta.done() && st.frame as f64 + bi.opt(k) * eta.frames() >= b as f64 + sp.slack {
+                        bnb_stop = true;
+                    }
+                }
+            }
             genome.push(pad);
+            // Dense adds, `all`: candidates as they are played (objects
+            // and saves read right here, as objective-scattershot does).
+            if let Some(c) = dc.as_mut().filter(|c| c.req.modes.all).filter(|_| {
+                // OBRRT_DENSE_EVERY / _AIR (the rollout's end isn't known
+                // here: every n-th frame only).
+                crate::dense::settings().filter(|d| d.thins()).is_none_or(|d| {
+                    let rule = d.rule(stages[k.min(stages.len() - 1)]);
+                    crate::dense::thinned(rule, genome.len(), usize::MAX, &st, traj.last())
+                })
+            }) {
+                if let Some(kk) = c.wanted(&st, start) {
+                    let t = genome.len();
+                    let full = if st.objects.is_some() { st.clone() } else { read_state(&self.tmp, st.frame, true) };
+                    let save = if c.needs_save(t, c.cur_save) {
+                        c.cur_save = Some(t);
+                        c.stats.saves += 1;
+                        Some((c.req.pack)(&self.tmp.save_state()))
+                    } else {
+                        None
+                    };
+                    c.cur.push((t, full, save, kk));
+                }
+            }
+            let allow_lava = allow_lava_stages[k];
+            let cur_action = st.action;
             traj.push(st);
             r += prev - eta.frames();
             if eta.done() {
@@ -2085,26 +2476,41 @@ impl Worker {
             } else {
                 prev = eta.frames();
             }
+            // Do not cut an unmet-stage segment mid-ACT_LAVA_BOOST unless the objective
+            // intentionally uses lava boosts; force the GA to land on safe ground first.
+            let can_cut = allow_lava || ends.len() == stages.len() || eta.done() || cur_action != ACT_LAVA_BOOST;
             if regret > 0 {
                 let ce = if ends.len() < stages.len() { prev } else { 0.0 };
                 // The ETA of the stage this step ended in (a met stage: 0).
                 let stage_eta = if eta.done() { 0.0 } else { eta.frames() };
-                rec.push((r, stage_eta, if eta.done() { ends.len() - 1 } else { ends.len() }, ce));
+                rec.push((r, stage_eta, if eta.done() { ends.len() - 1 } else { ends.len() }, ce, can_cut));
             }
             sum += disc * r;
             disc *= gamma;
-            if sum > best {
+            if can_cut && sum > best {
                 (best, at, cut_eta) = (sum, traj.len() - 1, if ends.len() < stages.len() { prev } else { 0.0 });
             }
             for i in 0..qx.len() {
                 qx_sum[i] += qx_disc[i] * r;
                 qx_disc[i] *= qx[i];
-                if qx_sum[i] > qx_best[i] {
+                if can_cut && qx_sum[i] > qx_best[i] {
                     (qx_best[i], qx_at[i]) = (qx_sum[i], traj.len() - 1);
                 }
             }
-            if cut {
+            if cut || bnb_stop {
                 break 'frames;
+            }
+        }
+        if bnb.is_some() {
+            let planned = if steer_to.is_some() || policy.is_some() { horizon } else { prefix.len().min(horizon) };
+            crate::speed::bnb_note(bnb_stop, planned.saturating_sub(genome.len()) as u64);
+        }
+        if let Some(c) = dc.as_mut().filter(|c| c.req.modes.all) {
+            c.cur_save = None;
+            if !c.cur.is_empty() {
+                let cands = std::mem::take(&mut c.cur);
+                let n = cands.last().unwrap().0;
+                c.chains.push(DChain { genome: genome[..n].to_vec(), cands });
             }
         }
         // OBRRT_GA_REGRET: the argmax by regretted prefix values (the primary
@@ -2135,7 +2541,7 @@ impl Worker {
         let traj_len = traj.len();
         let final_eta = if ends.len() < stages.len() { prev } else { 0.0 };
         let jumps = match obrrt_core::mover::mover() {
-            Some(m) => traj.windows(2).filter(|w| m.is_jump_start(&w[0], &w[1])).count() as u32,
+            Some(m) if calm() => traj.windows(2).filter(|w| m.is_jump_start(&w[0], &w[1])).count() as u32,
             _ => 0,
         };
         if objects {
@@ -2179,9 +2585,10 @@ impl Worker {
         rng: &mut SmallRng,
         params: GaParams,
         seed: Option<&[GamePad]>,
+        tail: Option<Vec<GamePad>>,
     ) -> Result<Attempt> {
         RAW_PREFIX.with(|r| r.set(seed.is_some()));
-        let out = self.attempt_open_inner(dc, stages, start, save, rng, params, seed);
+        let out = self.attempt_open_inner(dc, stages, start, save, rng, params, seed, tail.filter(|_| tail_on()));
         RAW_PREFIX.with(|r| r.set(false));
         out
     }
@@ -2196,8 +2603,13 @@ impl Worker {
         rng: &mut SmallRng,
         params: GaParams,
         seed: Option<&[GamePad]>,
+        tail: Option<Vec<GamePad>>,
     ) -> Result<Attempt> {
-        let ga_scale = params.scale;
+        // Per-objective budgets: all-Explore attempts get the cheap GA (1x,
+        // early stop); everything else is unchanged.
+        let explore = params.per_objective_budget && stages.iter().all(|o| o.precision() == Precision::Explore);
+        let ga_scale = if explore { 1.0 } else { params.scale };
+        let early_stop = !params.new_ops || explore;
         if let Some(save) = save {
             self.base.load_state(save)?;
         }
@@ -2215,7 +2627,7 @@ impl Worker {
             _ => None,
         };
         let best = if let Some((limit, pads, policy)) = fixed {
-            let r = self.rollout_inner(stages, start, &pads, None, policy.as_ref(), None, limit)?;
+            let r = self.rollout_inner(dc, stages, start, &pads, None, policy.as_ref(), None, limit)?;
             frames += r.genome.len() as u64;
             r
         } else {
@@ -2236,6 +2648,7 @@ impl Worker {
             if let Some(s) = seed {
                 horizon = horizon.max(s.len());
             }
+            horizon += WINDOW.with(|w| w.borrow().len());
             let generations = ((generations as f64 * ga_scale).round() as usize).max(1);
             let pure = params.pink >= 1.0;
             let target = if pure { None } else { stages[0].steer_target(start).map(|_| ()) };
@@ -2260,7 +2673,7 @@ impl Worker {
             for i in 0..population + if extra { plans.len() } else { 0 } {
                 let k = if extra { i.checked_sub(population) } else { crate::movegenome::slot(i, pass).filter(|&k| k < plans.len()) };
                 if let Some(k) = k {
-                    let mut r = self.rollout_inner(stages, start, &[], Some(4), None, Some(&plans[k]), horizon)?;
+                    let mut r = self.rollout_inner(dc, stages, start, &[], Some(4), None, Some(&plans[k]), horizon)?;
                     r.origin = ORIGIN_POLICY;
                     r.plan = k as u32;
                     frames += r.genome.len() as u64;
@@ -2294,12 +2707,12 @@ impl Worker {
                                 if target.is_some() {
                                     steer_every = Some([2, 4, 8, 16, 30][rng.random_range(0..5)]);
                                 } else {
-                                    g.extend(random_inputs_v1(rng, horizon - a));
+                                    g.extend(random_inputs_v1(rng, horizon - a, params.new_ops));
                                 }
                             }
                         }
                     }
-                    let mut r = self.rollout(stages, start, &g, steer_every, horizon)?;
+                    let mut r = self.rollout(dc, stages, start, &g, steer_every, horizon)?;
                     if i == 0 {
                         seed_hit = Some((r.ends.len() == stages.len(), r.ends.last().copied().unwrap_or(0) as u32));
                     }
@@ -2310,7 +2723,7 @@ impl Worker {
                 }
                 if params.pink > 0.0 && rng.random_bool(params.pink.min(1.0)) {
                     let g = crate::noise::pink_inputs(rng, horizon);
-                    let mut r = self.rollout(stages, start, &g, None, horizon)?;
+                    let mut r = self.rollout(dc, stages, start, &g, None, horizon)?;
                     r.origin = ORIGIN_PINK;
                     frames += r.genome.len() as u64;
                     pop.push(r);
@@ -2320,11 +2733,11 @@ impl Worker {
                     Some(()) if i % 2 == 0 => {
                         let every = [2, 4, 8, 16, 30][rng.random_range(0..5)];
                         let n = rng.random_range(0..horizon / 4 + 1);
-                        let noise = random_inputs_v1(rng, n);
-                        self.rollout(stages, start, &noise, Some(every), horizon)?
+                        let noise = random_inputs_v1(rng, n, params.new_ops);
+                        self.rollout(dc, stages, start, &noise, Some(every), horizon)?
                     }
                     _ => {
-                        let mut r = self.rollout(stages, start, &random_inputs_v1(rng, horizon), None, horizon)?;
+                        let mut r = self.rollout(dc, stages, start, &random_inputs_v1(rng, horizon, params.new_ops), None, horizon)?;
                         r.origin = ORIGIN_RANDOM;
                         r
                     }
@@ -2333,24 +2746,65 @@ impl Worker {
                 frames += r.genome.len() as u64;
                 pop.push(r);
             }
+            // OBRRT_TAIL: the start node's leftover plan on top of the first
+            // generation (played as recorded, then steered).
+            if let Some(t) = tail {
+                let mut g = t;
+                g.truncate(horizon);
+                RAW_PREFIX.with(|r| r.set(true));
+                let mut r = self.rollout(dc, stages, start, &g, target.map(|_| 4), horizon);
+                RAW_PREFIX.with(|r| r.set(seed.is_some()));
+                if let Ok(r) = r.as_mut() {
+                    r.origin = ORIGIN_TAIL;
+                    frames += r.genome.len() as u64;
+                }
+                pop.push(r?);
+            }
             // OBRRT_POLICY_SEED (+_EXTRA): further source plans, played as given.
             for x in EXTRA_SEEDS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
                 let mut g = x;
                 g.truncate(horizon);
                 RAW_PREFIX.with(|r| r.set(true));
-                let r = self.rollout(stages, start, &g, None, horizon);
+                let r = self.rollout(dc, stages, start, &g, None, horizon);
                 RAW_PREFIX.with(|r| r.set(seed.is_some()));
                 let mut r = r?;
                 r.origin = ORIGIN_SEED;
                 frames += r.genome.len() as u64;
                 pop.push(r);
             }
+            // OBRRT_MODEL (model.rs): rollouts from the learned model on top
+            // of the first generation (none when the model is off).
+            if let Some(ms) = crate::model::settings() {
+                let goal = if seed.is_none() && !pure { stages[0].steer_target(start) } else { None };
+                if let Some(goal) = goal.filter(|_| ms.policy > 0) {
+                    for _ in 0..ms.policy {
+                        self.tmp.sync_from(&self.base)?;
+                        let g = crate::model::policy_genome(&mut self.tmp, start, goal, horizon, rng)?;
+                        let mut r = self.rollout(dc, stages, start, &g, None, horizon)?;
+                        r.origin = ORIGIN_MODEL;
+                        frames += r.genome.len() as u64;
+                        pop.push(r);
+                    }
+                }
+                let targets = REPAIR.with(|r| r.borrow_mut().take());
+                if let Some(t) = targets.filter(|t| ms.repair > 0 && seed.is_some() && !t.is_empty()) {
+                    for _ in 0..ms.repair {
+                        self.tmp.sync_from(&self.base)?;
+                        let g = crate::model::repair_genome(&mut self.tmp, start, &t, horizon)?;
+                        let mut r = self.rollout(dc, stages, start, &g, None, horizon)?;
+                        r.origin = ORIGIN_REPAIR;
+                        frames += r.genome.len() as u64;
+                        pop.push(r);
+                    }
+                }
+            }
+            WINDOW.with(|w| w.borrow_mut().clear());
             for r in &pop {
                 gen0_origins[r.origin as usize] += 1;
             }
             // OBRRT_GA_KEEP_SEED: the seed as given (slot 0's rollout) stays
             // in the elite every generation, so the reference can't be bred out.
-            let pinned = if seed.is_some() && obrrt_core::config::current().ga.keep_seed {
+            let pinned = if seed.is_some() && std::env::var("OBRRT_GA_KEEP_SEED").is_ok_and(|v| v == "1") {
                 pop.iter().find(|r| r.origin == ORIGIN_SEED).cloned()
             } else {
                 None
@@ -2358,6 +2812,7 @@ impl Worker {
             let gen0_best = pop.iter().max_by(|a, b| a.better(b)).unwrap();
             let gen0 = (gen0_best.ends.len(), gen0_best.fitness);
             let gen0_plan = (gen0_best.origin == ORIGIN_POLICY).then_some(gen0_best.plan as usize);
+            let mut found_at = None;
             let mut made = [0u64; ORIGINS.len()];
             let mut breeds = 0u64;
             // OBRRT_POLICY_REPOLICY: the policy breeding operator (single stage only).
@@ -2385,6 +2840,12 @@ impl Worker {
                 if let (Some(q), Some(a)) = (qd, arch.as_mut()) {
                     for r in &pop {
                         qd_insert(a, q, r, stages.len(), start, qd_target);
+                    }
+                }
+                if pop[0].ends.len() == stages.len() && early_stop {
+                    match found_at {
+                        None => found_at = Some(generation),
+                        Some(_) => break,
                     }
                 }
                 // OBRRT_POLICY_REPOLICY_MARKET: credit of the last breed's children.
@@ -2454,7 +2915,7 @@ impl Worker {
                                 let mut g = pads;
                                 g.truncate(horizon);
                                 RAW_PREFIX.with(|r| r.set(true));
-                                let child = self.rollout(stages, start, &g, None, horizon);
+                                let child = self.rollout(dc, stages, start, &g, None, horizon);
                                 RAW_PREFIX.with(|r| r.set(rmode));
                                 let mut child = child?;
                                 child.generation = generation as u16;
@@ -2492,7 +2953,7 @@ impl Worker {
                     // OBRRT_MOVE_GA: re-simulate a span under another policy.
                     if !ok.is_empty() && rng.random_bool(crate::movegenome::repolicy_p()) {
                         if let Some((pre, pl)) = crate::movegenome::repolicy(&g, &ok, horizon, rng) {
-                            let mut child = self.rollout_inner(stages, start, &pre, Some(4), None, Some(&pl), horizon)?;
+                            let mut child = self.rollout_inner(dc, stages, start, &pre, Some(4), None, Some(&pl), horizon)?;
                             child.generation = generation as u16;
                             child.origin = ORIGIN_REPOLICY;
                             child.plan = lineage;
@@ -2523,7 +2984,7 @@ impl Worker {
                             g[i].stick_y = (g[i].stick_y as f32 + dy).round().clamp(-128.0, 127.0) as i8;
                         }
                         g.truncate(horizon);
-                        let mut child = self.rollout(stages, start, &g, target.map(|_| 4), horizon)?;
+                        let mut child = self.rollout(dc, stages, start, &g, target.map(|_| 4), horizon)?;
                         child.generation = generation as u16;
                         child.origin = ORIGIN_KEY;
                         child.plan = lineage;
@@ -2536,7 +2997,7 @@ impl Worker {
                     let len = g.len().max(1);
                     let a = rng.random_range(0..len);
                     // The "press" mutation is new; the pure old GA doesn't have it.
-                    let op = rng.random_range(0..if pure { 4 } else { 5 });
+                    let op = rng.random_range(0..if params.new_ops && !pure { 5 } else { 4 });
                     let mut child = match op {
                         0 => {
                             let b = (a + rng.random_range(3..40)).min(horizon);
@@ -2549,7 +3010,7 @@ impl Worker {
                             }
                             g.splice(a.min(g.len())..b.min(g.len()), seg);
                             g.truncate(horizon);
-                            self.rollout(stages, start, &g, target.map(|_| 4), horizon)?
+                            self.rollout(dc, stages, start, &g, target.map(|_| 4), horizon)?
                         }
                         1 => {
                             let b = (a + rng.random_range(5..60)).min(g.len());
@@ -2560,20 +3021,20 @@ impl Worker {
                                 p.stick_x = (mag * ang.cos()) as i8;
                                 p.stick_y = (mag * ang.sin()) as i8;
                             }
-                            self.rollout(stages, start, &g, target.map(|_| 4), horizon)?
+                            self.rollout(dc, stages, start, &g, target.map(|_| 4), horizon)?
                         }
                         2 => {
                             let b = (a + rng.random_range(1..12)).min(g.len());
                             for p in &mut g[a.min(b)..b] {
                                 p.button ^= A_BUTTON;
                             }
-                            self.rollout(stages, start, &g, target.map(|_| 4), horizon)?
+                            self.rollout(dc, stages, start, &g, target.map(|_| 4), horizon)?
                         }
                         4 => {
                             // Press A, B or Z for a few frames somewhere.
                             let mut button = [A_BUTTON, A_BUTTON, Z_TRIG, Z_TRIG, B_BUTTON][rng.random_range(0..5)];
-                            // Calm: an A press only as often as A looks useful.
-                            if button == A_BUTTON && !rng.random_bool(a_mult()) {
+                            // OBRRT_CALM: an A press only as often as A looks useful.
+                            if button == A_BUTTON && calm() && !rng.random_bool(a_mult()) {
                                 button = 0;
                             }
                             let n = rng.random_range(1..5);
@@ -2584,23 +3045,23 @@ impl Worker {
                             for p in &mut g[a.min(horizon.saturating_sub(1))..(a + n).min(horizon)] {
                                 p.button |= button;
                             }
-                            self.rollout(stages, start, &g, target.map(|_| 4), horizon)?
+                            self.rollout(dc, stages, start, &g, target.map(|_| 4), horizon)?
                         }
                         _ => {
                             g.truncate(a);
                             match target {
                                 Some(()) => {
                                     let every = [2, 4, 8, 16, 30][rng.random_range(0..5)];
-                                    self.rollout(stages, start, &g, Some(every), horizon)?
+                                    self.rollout(dc, stages, start, &g, Some(every), horizon)?
                                 }
                                 None if pure => {
                                     g.extend(crate::noise::pink_inputs(rng, horizon - a));
-                                    self.rollout(stages, start, &g, None, horizon)?
+                                    self.rollout(dc, stages, start, &g, None, horizon)?
                                 }
                                 None => {
-                                    let rest = random_inputs_v1(rng, horizon - a);
+                                    let rest = random_inputs_v1(rng, horizon - a, params.new_ops);
                                     g.extend(rest);
-                                    self.rollout(stages, start, &g, None, horizon)?
+                                    self.rollout(dc, stages, start, &g, None, horizon)?
                                 }
                             }
                         }
@@ -2644,7 +3105,7 @@ impl Worker {
                 let _ = (q_uni, q_eli);
                 qd_parents = (q_uni, q_eli);
             }
-            if dc.is_some() {
+            if dc.as_ref().is_some_and(|c| c.req.modes.last_gen && !c.req.modes.all) {
                 last_gen = pop[1..].iter().map(|r| (r.genome.clone(), r.traj.last().unwrap().clone())).collect();
             }
             let best = pop.swap_remove(0);
@@ -2674,14 +3135,36 @@ impl Worker {
         };
 
         let mut qd_added = 0u64;
-        // Dense adds after the GA: the winner's end, the last generation's
-        // final states.
+        // Dense adds after the GA: the winner's states, the last generation's
+        // final states (`all` collected them as they were played).
         let dense = match dc.take() {
             Some(mut c) => {
-                let n = best.traj.len() - 1;
-                self.collect_posthoc(&mut c, &best.genome, &[(n, &best.traj[n])], start)?;
-                for (g, last) in &last_gen {
-                    self.collect_posthoc(&mut c, g, &[(g.len(), last)], start)?;
+                if !c.req.modes.all {
+                    if c.req.modes.winner_all {
+                        // OBRRT_DENSE_EVERY / _AIR: thinned by the rule of
+                        // the stage each frame worked on (the winner's ends
+                        // split its rollout into stages).
+                        let ds = crate::dense::settings().filter(|d| d.thins());
+                        let len = best.traj.len() - 1;
+                        let stage_of = |t: usize| best.ends.iter().filter(|&&e| e < t).count().min(stages.len() - 1);
+                        let states: Vec<(usize, &St)> = best
+                            .traj
+                            .iter()
+                            .enumerate()
+                            .skip(1)
+                            .filter(|(t, st)| {
+                                ds.as_ref().is_none_or(|d| crate::dense::thinned(d.rule(stages[stage_of(*t)]), *t, len, st, best.traj.get(t - 1)))
+                            })
+                            .collect();
+                        self.collect_posthoc(&mut c, &best.genome, &states, start)?;
+                    }
+                    if c.req.modes.last_gen {
+                        let n = best.traj.len() - 1;
+                        self.collect_posthoc(&mut c, &best.genome, &[(n, &best.traj[n])], start)?;
+                        for (g, last) in &last_gen {
+                            self.collect_posthoc(&mut c, g, &[(g.len(), last)], start)?;
+                        }
+                    }
                 }
                 // OBRRT_GA_QD_ADD: the archive's distinct picks as candidates.
                 if let Some(o) = qd_out.as_ref().filter(|_| crate::qd::settings().is_some_and(|q| q.add)) {
@@ -2715,20 +3198,25 @@ impl Worker {
         for (i, (at, success, progress)) in bounds.into_iter().enumerate() {
             if at <= played {
                 // Met where the previous one was (or at the start): nothing to add.
-                segments.push(Segment { inputs: Vec::new(), end: None, success, progress, tail: Vec::new(), played: 0 });
+                segments.push(Segment { inputs: Vec::new(), end: None, success, progress, model: None, tail: Vec::new(), played: 0 });
                 continue;
             }
             let mut inputs = best.genome[played..at].to_vec();
             let committed = inputs.len();
             for p in &inputs {
-                self.tmp.step_game(*p)?;
+                if self.tmp.step_game(*p).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
             }
             frames += committed as u64;
             played = at;
-            let tail: Vec<GamePad> = Vec::new();
+            // OBRRT_TAIL: the winner's inputs after the last segment's end.
+            let tail = if tail_on() && i == nb - 1 { best.genome[at.min(best.genome.len())..].to_vec() } else { Vec::new() };
             if i != nb - 1 {
                 let st = read_state(&self.tmp, start.frame + played as u32, true);
-                segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, tail, played: committed });
+                let model = crate::model::node(&self.tmp, &st, inputs.last().copied().unwrap_or_default());
+                segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, model, tail, played: committed });
                 continue;
             }
             // Universal tail: press A through cutscenes and warps until the
@@ -2738,7 +3226,10 @@ impl Worker {
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
                 let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
-                self.tmp.step_game(pad)?;
+                if self.tmp.step_game(pad).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
                 inputs.push(pad);
                 extra += 1;
                 st = read_state(&self.tmp, start.frame + (played + extra) as u32, false);
@@ -2749,14 +3240,34 @@ impl Worker {
             // fade-out still counts, and the death warp is just the way out.
             let gained = st.progress() > start.progress();
             if !(st.controllable() || st.modal() || st.ending()) || (!gained && (!st.alive() || st.lives < start.lives)) {
-                segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, tail: Vec::new(), played: 0 });
+                segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
                 return Ok(Attempt { segments, frames, died: true, ga, dense });
             }
             let st = read_state(&self.tmp, start.frame + (played + extra) as u32, true);
+            let model = crate::model::node(&self.tmp, &st, inputs.last().copied().unwrap_or_default());
             // The plan was for the state before the automatic tail.
             let tail = if extra == 0 { tail } else { Vec::new() };
-            segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, tail, played: committed });
+            segments.push(Segment { inputs, end: Some((st, self.tmp.save_state())), success, progress, model, tail, played: committed });
         }
         Ok(Attempt { segments, frames, died: best.died, ga, dense })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn regret_best_skips_disallowed_mid_lava_cut() {
+        // Frame 1 (k=0): mid-lava-boost apex with highest reward (+50) but can_cut=false.
+        // Frame 2 (k=1): safe landing with lower cumulative reward (+30) and can_cut=true.
+        let rec = vec![
+            (50.0, 10.0, 0, 10.0, false),
+            (-20.0, 30.0, 0, 30.0, true),
+        ];
+        let (best, at, ce) = regret_best(&rec, 1.0, 5, 1000.0);
+        assert_eq!(at, 2);
+        assert!((best - 30.0).abs() < 1e-9);
+        assert_eq!(ce, Some(30.0));
     }
 }

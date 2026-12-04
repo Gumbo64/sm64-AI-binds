@@ -53,7 +53,8 @@ const HIT_CYCLE_FRAMES: f64 = REGRAB_FRAMES + GRAB_FRAMES + THROW_FRAMES + LAND_
 /// frame and last, kept in `mem`), or already off it, costs his way back and
 /// another throw: no better than not throwing, so the GA aims at the summit.
 pub fn king_landing() -> bool {
-    obrrt_core::config::current().objectives.king_landing
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_KING_LANDING").is_ok_and(|v| v == "1"))
 }
 /// Off the hill to home: his landing animation (act 4's sub-action 1), the
 /// jump back (act 5: oVelY 100 up to home height, then a 100-up / -4 arc,
@@ -140,6 +141,10 @@ impl Hit {
 }
 
 impl Objective for Hit {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): boss hits are timing windows: a state every 10 frames, mid-air too.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 10, air: true }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -304,6 +309,7 @@ mod tests {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -346,6 +352,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(vec![k])),
         }
     }

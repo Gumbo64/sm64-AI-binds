@@ -8,7 +8,10 @@ use std::path::Path;
 
 /// The objective-rrt-v2 directory (relative paths in sessions resolve here).
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
-pub const DEFAULT_ROM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../baserom.us.z64");
+/// The ROM when none is given: `SM64_ROM`, else the US ROM (obrrt_core::version).
+pub fn default_rom() -> String {
+    obrrt_core::version::default_rom()
+}
 /// obrrt2's OBRRT_TAS_BOOT root: the 2026 TAS's first 1646 frames (file
 /// select and the intro, ending on the castle grounds in control).
 const TAS_BOOT_FRAMES: usize = 1646;
@@ -41,6 +44,7 @@ pub fn write_m64(path: &str, pads: &[GamePad]) -> Result<()> {
 
 /// Inputs from power-on to an obrrt2 node (nodepath's walk).
 pub fn node_inputs(run: &str, node: u32) -> Result<Vec<GamePad>> {
+    obrrt_core::version::check_dir(run)?;
     let rec = obrrt_search::route::read_tree_bin(&format!("{run}/tree.bin"))?;
     let mut chain = vec![node];
     while let Some(&n) = chain.last() {
@@ -61,12 +65,17 @@ pub fn resolve(p: &str) -> String {
     if p.starts_with('/') { p.to_string() } else { format!("{ROOT}/{p}") }
 }
 
-/// A start: {"boot": "tas"}, {"run": dir, "node": id}, {"m64": file, "frames": n}.
-pub fn source_inputs(v: &Value) -> Result<(Vec<GamePad>, String)> {
+/// A start: {"boot": "tas"}, {"run": dir, "node": id}, {"m64": file, "frames": n};
+/// `rom` is the session's ROM (the own boot is played on it).
+pub fn source_inputs(v: &Value, rom: &str) -> Result<(Vec<GamePad>, String)> {
     if v["boot"] == "own" || v.get("boot").is_none() && v.get("run").is_none() && v.get("m64").is_none() {
-        return Ok((own_boot()?, "boot: own (obrrt2's fixed menu-skip inputs, then idle until Mario stands still; no replay inputs)".into()));
+        return Ok((own_boot(rom)?, "boot: own (obrrt2's fixed menu-skip inputs, then idle until Mario stands still; no replay inputs)".into()));
     }
     if v.get("boot").is_some() {
+        // A US TAS: its inputs desync on another version (obrrt2's OBRRT_TAS_BOOT likewise).
+        if obrrt_core::version::current() != obrrt_core::Version::Us {
+            bail!("start {{\"boot\": \"tas\"}} plays a US TAS: US only (this is the {} game)", obrrt_core::version::current());
+        }
         let mut t = read_m64(TAS)?;
         t.truncate(TAS_BOOT_FRAMES);
         return Ok((t, "boot: tas (file select and intro only)".into()));
@@ -88,7 +97,7 @@ pub fn source_inputs(v: &Value) -> Result<(Vec<GamePad>, String)> {
 /// obrrt2's fixed boot (run/src/main.rs `boot_inputs`): A on alternate
 /// frames with Start at 150-160 and 200-300, 1680 frames; then idle frames
 /// until Mario is controllable and has stood still for 10 frames.
-pub fn own_boot() -> Result<Vec<GamePad>> {
+pub fn own_boot(rom: &str) -> Result<Vec<GamePad>> {
     use obrrt_core::buttons::{A_BUTTON, START_BUTTON};
     let mut pads: Vec<GamePad> = (0..1680)
         .map(|i| {
@@ -102,7 +111,7 @@ pub fn own_boot() -> Result<Vec<GamePad>> {
             GamePad::new(b, 0, 0)
         })
         .collect();
-    let mut game = sm64_binds::SM64GameGenerator::from_file(DEFAULT_ROM)?.create_game()?;
+    let mut game = obrrt_core::version::generator(rom)?.create_game()?;
     for p in &pads {
         game.step_game(*p)?;
     }

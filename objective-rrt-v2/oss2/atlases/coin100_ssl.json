@@ -1,0 +1,159 @@
+{
+  "name": "Coin100SSL",
+  "version": "us",
+  "doc": "100-Coin Verification Atlas for SSL (7310M Visit #57, Act 2, 62->64*, Wing flight + 4 Pokeys + Pyramid A1->A2 + S6).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 6.0,
+      "CoinFormation::Sweep": 14.0,
+      "Coins::Milestone": 20.0,
+      "Coins::Reach100": 32.0,
+      "Coins::Spawn100NearStar": 38.0,
+      "Coins::ClusterTour": 32.0,
+      "TwoStar::CoinRun": 32.0,
+      "TwoStar::WingRing": 32.0,
+      "WingRed::*": 16.0,
+      "BlueCoinSwitch::Press": 24.0,
+      "BlueCoinSwitch::Run": 28.0,
+      "HiddenBlueCoin::Collect": 28.0,
+      "Enemy::Defeat": 16.0,
+      "Object::Break": 14.0,
+      "Fly::*": 18.0,
+      "Cap::Collect": 24.0,
+      "Pyramid::*": 4.0,
+      "PyramidPillar::*": 10.0,
+      "Pillar::*": 10.0,
+      "Cap::*": 16.0,
+      "Star::Collect": 28.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100SSLAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 520094478,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL",
+        "doc": "SSL Area 1 exterior (Wing Cap, 4 Pokeys, outside coins -> Pyramid).",
+        "params": {
+          "level": 8,
+          "area": 1,
+          "min_keys": 1,
+          "min_stars": 62,
+          "max_stars": 64,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 52,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": { "Star::Collect": 0.0, "Mission::ReachStar": 0.0, "Npc::Talk": 0.0, "Pyramid::TopHole": 3.0 }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": { "Star::Collect": 40.0, "Mission::ReachStar": 0.0 }
+            },
+            {
+              "has_100c": true,
+              "weights": { "Star::Collect": 32.0, "Mission::ReachStar": 24.0, "Pyramid::*": 24.0, "SecretTrigger::Touch": 28.0 }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "CorkBoxDupeFacet", "name": "SSLCorkBox", "params": { "level": 8, "area": 1, "pos": [-3800.0, 100.0, 5200.0], "radius": 1800.0 } },
+          { "kind": "CapState", "name": "SSLCap", "params": { "timer_step": 150 } },
+          {
+            "kind": "ObjectCount",
+            "name": "SSLPillars",
+            "params": { "bhv": ["bhvPyramidPillarTouchDetector"], "max_count": 4 }
+          },
+          { "kind": "StarCollect", "name": "SSLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL_Pyramid",
+        "doc": "SSL Area 2 Pyramid interior (100c finish + S6 Pyramid Puzzle).",
+        "params": {
+          "level": 8,
+          "area": 2,
+          "min_keys": 1,
+          "min_stars": 62,
+          "max_stars": 64,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 52,
+          "progress": { "kind": "axis", "axis": "y", "offset": 0.0, "step": 400.0, "weight": 3 },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": { "Star::Collect": 0.0, "Mission::ReachStar": 0.0, "Npc::Talk": 0.0 }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": { "Star::Collect": 40.0, "Mission::ReachStar": 0.0 }
+            },
+            {
+              "has_100c": true,
+              "weights": { "Star::Collect": 32.0, "Mission::ReachStar": 24.0, "Pyramid::*": 24.0, "SecretTrigger::Touch": 32.0 }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "BlueSwitchFacet", "name": "SSLBlueSwitch", "params": { "level": 8, "area": 2 } },
+          { "kind": "PhaseLens", "name": "SSLPyramidElevator", "params": { "center": [0, 3000, -1000], "radius": 900, "phase_step": 30, "phase_bins": 8 } },
+          { "kind": "StarCollect", "name": "SSLPyramidStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_SSL",
+        "doc": "Exit to Castle Basement at 64* after 100c + S6.",
+        "params": {
+          "level": 6,
+          "area": 3,
+          "min_stars": 64,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

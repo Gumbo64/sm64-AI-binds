@@ -44,11 +44,11 @@
 //! ```
 
 use anyhow::{Result, bail};
-use obrrt_core::{Obj, St, bhv_addr};
+use obrrt_core::{Obj, St};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::util::{bucket, dist, pack_pos};
+use super::util::{BhvSet, bucket, dist, pack_pos};
 use crate::objective::{Cx, Objective};
 
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
@@ -110,6 +110,12 @@ pub struct Params {
     /// Counts (`left`) are capped here.
     #[serde(default = "eight_i")]
     max_left: i32,
+    /// Only emit fields when Mario is within `max_dist` of the nearest target.
+    #[serde(default)]
+    max_dist: Option<f32>,
+    /// Whether to emit Mario's coarse `pos` (set false inside a Stage that already keys `pos`).
+    #[serde(default = "yes")]
+    emit_pos: bool,
 }
 
 fn step() -> f32 {
@@ -130,7 +136,7 @@ fn speed_step() -> f32 {
 
 pub struct Collect {
     kind: Kind,
-    bhvs: Vec<u32>,
+    bhvs: BhvSet,
     p: Params,
     cap_flag: u32,
     fields: &'static [&'static str],
@@ -174,13 +180,7 @@ impl Collect {
             OneOrMany::One(s) => vec![s.clone()],
             OneOrMany::Many(v) => v.clone(),
         };
-        let mut bhvs = Vec::new();
-        for n in &names {
-            match bhv_addr(n) {
-                Some(a) => bhvs.push(a),
-                None => bail!("unknown behaviour {n}"),
-            }
-        }
+        let bhvs = BhvSet::validated(names)?;
         let cap_flag = match (kind, p.cap.as_deref()) {
             (Kind::Cap, Some("wing")) => MARIO_WING_CAP,
             (Kind::Cap, Some("metal")) => MARIO_METAL_CAP,
@@ -236,7 +236,8 @@ impl Collect {
     }
 
     fn candidates<'a>(&self, st: &'a St) -> Vec<&'a Obj> {
-        objs(st).iter().filter(|o| self.bhvs.contains(&o.bhv) && self.wanted(st, o)).collect()
+        let addrs = self.bhvs.addrs();
+        objs(st).iter().filter(|o| addrs.contains(&o.bhv) && self.wanted(st, o)).collect()
     }
 }
 
@@ -257,6 +258,10 @@ impl Objective for Collect {
         true
     }
 
+    fn tracks_red_coins(&self, st: &St) -> bool {
+        self.kind == Kind::RedNext && self.open(st)
+    }
+
     fn eval(&self, st: &St, cx: &mut Cx) {
         if !self.open(st) {
             return;
@@ -266,9 +271,29 @@ impl Objective for Collect {
         let Some(t) = nearest(st, &cands, at) else { return };
         let left = |n: usize| (n as i32).min(self.p.max_left);
         let mut d = dist(at(t), st.pos);
+        if self.p.max_dist.is_some_and(|m| d > m) {
+            return;
+        }
         // Extra field values, in order after pos and dist.
         let extra: Vec<i32> = match self.kind {
-            Kind::Star => vec![(spawned_star(t) && t.action < 3) as i32],
+            Kind::Star => {
+                // While a spawned star flies through its spawn cutscene (action < 3),
+                // key monotonic phase only: action 0 (in-place spin) and action 2
+                // (vertical bouncing at oHome) emit a constant phase value, while
+                // action 1 (linear XZ flight toward oHome) keys horizontal distance
+                // to oHome so parabolic arcs and vertical bounces never oscillate.
+                let sp = if spawned_star(t) && t.action < 3 {
+                    if t.action == 1 {
+                        let hd = ((t.pos[0] - t.home[0]).powi(2) + (t.pos[2] - t.home[2]).powi(2)).sqrt();
+                        1 + t.action * 16 + bucket(hd, 200.0).min(15)
+                    } else {
+                        1 + t.action * 16
+                    }
+                } else {
+                    0
+                };
+                vec![sp]
+            }
             Kind::OneUp => vec![st.lives as i32],
             Kind::HiddenBlue | Kind::OneUpTrigger | Kind::SecretTrigger => vec![left(cands.len())],
             Kind::BlueSwitch => {
@@ -307,7 +332,9 @@ impl Objective for Collect {
             Kind::CrazyBox => vec![(st.held_slot == Some(t.slot)) as i32, (st.action & ACT_FLAG_AIR != 0) as i32],
             Kind::Cap => vec![],
         };
-        cx.put(0, pack_pos(st.pos, self.p.grid_log2));
+        if self.p.emit_pos {
+            cx.put(0, pack_pos(st.pos, self.p.grid_log2));
+        }
         cx.put(1, bucket(d, self.p.step));
         for (i, v) in extra.into_iter().enumerate() {
             cx.put(2 + i, v);
@@ -387,7 +414,18 @@ mod tests {
         s.action = 1;
         let k = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
         assert_eq!(k[1], (1, 2)); // 800 away, not 5000
-        assert_eq!(k[2], (2, 1));
+        assert!(k[2].0 == 2 && k[2].1 > 0);
+        s.pos = [800.0, 100.0, 0.0];
+        let k_near = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
+        assert!(k_near[2].1 > 0 && k_near[2].1 < k[2].1);
+        // Vertical bouncing at home during action 2 must not oscillate spawning.
+        s.action = 2;
+        s.pos = [800.0, 0.0, 0.0];
+        let k_b0 = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
+        s.pos = [800.0, 350.0, 0.0];
+        let k_b1 = key("StarCollect", "{}", &with_objects(at(0.0), vec![s.clone()]));
+        assert_eq!(k_b0[2], k_b1[2]);
+        assert!(k_b0[2].1 > 0);
         s.action = 3;
         let k = key("StarCollect", "{}", &with_objects(at(0.0), vec![s]));
         assert_eq!(k[2], (2, 0));

@@ -64,7 +64,7 @@ pub struct Near {
     #[serde(default = "near_radius")]
     pub radius: f32,
     #[serde(skip)]
-    addrs: std::sync::OnceLock<Vec<u32>>,
+    addrs: [std::sync::OnceLock<Vec<u32>>; 2],
 }
 
 fn near_radius() -> f32 {
@@ -81,7 +81,8 @@ impl Objective for Near {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        let addrs = self.addrs.get_or_init(|| self.bhv.iter().filter_map(|b| bhv_addr(b)).collect());
+        let v = obrrt_core::version::current() as usize;
+        let addrs = self.addrs[v].get_or_init(|| self.bhv.iter().filter_map(|b| bhv_addr(b)).collect());
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
         if objs.iter().any(|o| addrs.contains(&o.bhv) && dist(o.pos, st.pos) <= self.radius) {
             cx.all_children();

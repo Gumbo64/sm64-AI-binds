@@ -1,0 +1,524 @@
+game version: us
+=== ATLAS TAS NON-LOOPING AUDIT ===
+Atlas:             oss2/atlases/star120_jp.json (169 Facets)
+TAS:               /workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64 (128808 total, 124991 active, 75604 controllable, stars=120, keys=1)
+Buckets visited:   23637 distinct (20676 controllable, 25432 transitions, 5.29x compression)
+Dwell fidelity:    mean=4.91f | p50=2f | p95=16f | max=155f
+CONTROLLABLE LOOPS: 710 FAIL
+ALL-FRAME LOOPS:    1795 (includes cutscenes/menus)
+Movement tech:      long_jump=7541f | dive=4950f
+
+Stars collected (frame | star# | level | course.idx | act | red_coins | coins):
+  f 2569 | # 1 | L18 | C22.0 | act=0 | red_coins=8 | coins=16
+  f 4119 | # 2 | L 5 | C 4.0 | act=1 | red_coins=0 | coins=2
+  f 6230 | # 3 | L 5 | C 4.6 | act=2 | red_coins=2 | coins=100
+  f 6685 | # 4 | L 5 | C 4.2 | act=2 | red_coins=2 | coins=100
+  f 7574 | # 5 | L 5 | C 4.1 | act=1 | red_coins=0 | coins=0
+  f 8901 | # 6 | L 5 | C 4.3 | act=1 | red_coins=8 | coins=16
+  f10363 | # 7 | L 5 | C 4.4 | act=5 | red_coins=0 | coins=4
+  f10938 | # 8 | L 5 | C 4.5 | act=1 | red_coins=0 | coins=0
+  f12172 | # 9 | L27 | C19.0 | act=1 | red_coins=0 | coins=0
+  f13538 | #10 | L17 | C16.0 | act=1 | red_coins=8 | coins=28
+  f14325 | #11 | L29 | C21.0 | act=1 | red_coins=8 | coins=26
+  f15339 | #12 | L27 | C19.1 | act=1 | red_coins=0 | coins=1
+  f16699 | #13 | L24 | C 2.0 | act=1 | red_coins=0 | coins=1
+  f17416 | #14 | L24 | C 2.1 | act=2 | red_coins=0 | coins=1
+  f18046 | #15 | L24 | C 2.2 | act=1 | red_coins=0 | coins=2
+  f19690 | #16 | L24 | C 2.6 | act=1 | red_coins=8 | coins=100
+  f19880 | #17 | L24 | C 2.3 | act=1 | red_coins=8 | coins=100
+  f20554 | #18 | L24 | C 2.4 | act=1 | red_coins=0 | coins=1
+  f21127 | #19 | L24 | C 2.5 | act=1 | red_coins=0 | coins=0
+  f22104 | #20 | L 9 | C 1.5 | act=1 | red_coins=0 | coins=0
+  f23290 | #21 | L 9 | C 1.0 | act=1 | red_coins=0 | coins=0
+  f25940 | #22 | L 9 | C 1.6 | act=2 | red_coins=6 | coins=100
+  f26059 | #23 | L 9 | C 1.1 | act=2 | red_coins=6 | coins=100
+  f26892 | #24 | L 9 | C 1.2 | act=3 | red_coins=0 | coins=0
+  f28152 | #25 | L 9 | C 1.3 | act=1 | red_coins=8 | coins=18
+  f29201 | #26 | L 9 | C 1.4 | act=3 | red_coins=1 | coins=10
+  f31041 | #27 | L 4 | C 5.0 | act=1 | red_coins=2 | coins=4
+  f32429 | #28 | L 4 | C 5.3 | act=2 | red_coins=8 | coins=16
+  f33278 | #29 | L 4 | C 5.2 | act=2 | red_coins=0 | coins=0
+  f34569 | #30 | L 4 | C 5.5 | act=2 | red_coins=0 | coins=0
+  f37318 | #31 | L 4 | C 5.6 | act=2 | red_coins=5 | coins=100
+  f37441 | #32 | L 4 | C 5.1 | act=2 | red_coins=5 | coins=100
+  f38634 | #33 | L 4 | C 5.4 | act=2 | red_coins=0 | coins=0
+  f42827 | #34 | L23 | C 9.6 | act=1 | red_coins=8 | coins=100
+  f43033 | #35 | L23 | C 9.2 | act=1 | red_coins=8 | coins=100
+  f44241 | #36 | L23 | C 9.1 | act=1 | red_coins=0 | coins=0
+  f45633 | #37 | L23 | C 9.3 | act=1 | red_coins=0 | coins=1
+  f47138 | #38 | L23 | C 9.5 | act=1 | red_coins=0 | coins=1
+  f48429 | #39 | L23 | C 9.0 | act=1 | red_coins=0 | coins=1
+  f49304 | #40 | L23 | C 9.4 | act=5 | red_coins=0 | coins=0
+  f50980 | #41 | L19 | C17.0 | act=5 | red_coins=8 | coins=20
+  f52886 | #42 | L 6 | C 0.255 | act=5 | red_coins=0 | coins=20
+  f53369 | #43 | L 6 | C 0.255 | act=5 | red_coins=0 | coins=20
+  f54659 | #44 | L28 | C20.0 | act=1 | red_coins=8 | coins=22
+  f57406 | #45 | L 7 | C 6.6 | act=1 | red_coins=8 | coins=100
+  f57591 | #46 | L 7 | C 6.1 | act=1 | red_coins=8 | coins=100
+  f58304 | #47 | L 7 | C 6.0 | act=1 | red_coins=0 | coins=1
+  f59201 | #48 | L 7 | C 6.2 | act=3 | red_coins=0 | coins=0
+  f59933 | #49 | L 7 | C 6.3 | act=4 | red_coins=0 | coins=0
+  f60665 | #50 | L 7 | C 6.4 | act=5 | red_coins=0 | coins=0
+  f61397 | #51 | L 7 | C 6.5 | act=6 | red_coins=0 | coins=0
+  f61851 | #52 | L 6 | C 0.255 | act=6 | red_coins=0 | coins=0
+  f62585 | #53 | L22 | C 7.2 | act=1 | red_coins=8 | coins=16
+  f63471 | #54 | L22 | C 7.5 | act=1 | red_coins=0 | coins=0
+  f64087 | #55 | L22 | C 7.3 | act=1 | red_coins=0 | coins=0
+  f64901 | #56 | L22 | C 7.0 | act=1 | red_coins=0 | coins=0
+  f65831 | #57 | L22 | C 7.1 | act=2 | red_coins=0 | coins=2
+  f67882 | #58 | L22 | C 7.6 | act=5 | red_coins=7 | coins=100
+  f68063 | #59 | L22 | C 7.4 | act=5 | red_coins=7 | coins=100
+  f68928 | #60 | L 8 | C 8.0 | act=1 | red_coins=0 | coins=5
+  f70183 | #61 | L 8 | C 8.4 | act=2 | red_coins=8 | coins=16
+  f70908 | #62 | L 8 | C 8.2 | act=2 | red_coins=0 | coins=0
+  f73264 | #63 | L 8 | C 8.6 | act=2 | red_coins=7 | coins=100
+  f73443 | #64 | L 8 | C 8.5 | act=2 | red_coins=7 | coins=100
+  f74016 | #65 | L 8 | C 8.1 | act=2 | red_coins=0 | coins=0
+  f75769 | #66 | L 8 | C 8.3 | act=2 | red_coins=0 | coins=0
+  f77357 | #67 | L12 | C 3.0 | act=1 | red_coins=0 | coins=2
+  f79632 | #68 | L12 | C 3.6 | act=2 | red_coins=8 | coins=100
+  f79888 | #69 | L12 | C 3.3 | act=2 | red_coins=8 | coins=100
+  f81021 | #70 | L12 | C 3.1 | act=2 | red_coins=0 | coins=2
+  f82000 | #71 | L12 | C 3.2 | act=1 | red_coins=0 | coins=2
+  f82718 | #72 | L12 | C 3.4 | act=1 | red_coins=0 | coins=1
+  f83385 | #73 | L12 | C 3.5 | act=2 | red_coins=0 | coins=2
+  f84933 | #74 | L20 | C24.0 | act=2 | red_coins=8 | coins=24
+  f86024 | #75 | L36 | C12.0 | act=1 | red_coins=0 | coins=0
+  f87319 | #76 | L36 | C12.1 | act=2 | red_coins=0 | coins=0
+  f89886 | #77 | L36 | C12.6 | act=3 | red_coins=8 | coins=100
+  f90003 | #78 | L36 | C12.2 | act=3 | red_coins=8 | coins=100
+  f90565 | #79 | L36 | C12.3 | act=4 | red_coins=0 | coins=0
+  f91250 | #80 | L36 | C12.4 | act=5 | red_coins=0 | coins=0
+  f91809 | #81 | L36 | C12.5 | act=6 | red_coins=0 | coins=0
+  f92321 | #82 | L 6 | C 0.255 | act=6 | red_coins=0 | coins=0
+  f93065 | #83 | L13 | C13.1 | act=1 | red_coins=0 | coins=0
+  f94186 | #84 | L13 | C13.0 | act=1 | red_coins=0 | coins=0
+  f96660 | #85 | L13 | C13.6 | act=3 | red_coins=7 | coins=100
+  f96780 | #86 | L13 | C13.2 | act=3 | red_coins=7 | coins=100
+  f97692 | #87 | L13 | C13.3 | act=2 | red_coins=0 | coins=1
+  f98881 | #88 | L13 | C13.4 | act=2 | red_coins=8 | coins=16
+  f100512 | #89 | L13 | C13.5 | act=2 | red_coins=0 | coins=0
+  f102047 | #90 | L10 | C10.6 | act=1 | red_coins=8 | coins=100
+  f102267 | #91 | L10 | C10.4 | act=1 | red_coins=8 | coins=100
+  f102978 | #92 | L10 | C10.5 | act=1 | red_coins=0 | coins=0
+  f103623 | #93 | L10 | C10.0 | act=1 | red_coins=0 | coins=0
+  f104377 | #94 | L10 | C10.1 | act=2 | red_coins=0 | coins=0
+  f104944 | #95 | L10 | C10.2 | act=3 | red_coins=0 | coins=0
+  f105711 | #96 | L10 | C10.3 | act=4 | red_coins=0 | coins=0
+  f107061 | #97 | L11 | C11.2 | act=1 | red_coins=0 | coins=0
+  f107814 | #98 | L11 | C11.0 | act=1 | red_coins=0 | coins=2
+  f108441 | #99 | L11 | C11.3 | act=2 | red_coins=0 | coins=0
+  f109242 | #100 | L11 | C11.5 | act=2 | red_coins=0 | coins=2
+  f111188 | #101 | L11 | C11.6 | act=2 | red_coins=8 | coins=100
+  f111328 | #102 | L11 | C11.4 | act=2 | red_coins=8 | coins=100
+  f112098 | #103 | L11 | C11.1 | act=2 | red_coins=0 | coins=0
+  f112686 | #104 | L 6 | C 0.255 | act=2 | red_coins=0 | coins=0
+  f114834 | #105 | L15 | C15.6 | act=1 | red_coins=7 | coins=100
+  f114956 | #106 | L15 | C15.5 | act=1 | red_coins=7 | coins=100
+  f116015 | #107 | L15 | C15.1 | act=1 | red_coins=0 | coins=2
+  f116755 | #108 | L15 | C15.3 | act=1 | red_coins=0 | coins=0
+  f117621 | #109 | L15 | C15.0 | act=1 | red_coins=0 | coins=1
+  f118611 | #110 | L15 | C15.2 | act=3 | red_coins=8 | coins=19
+  f119288 | #111 | L15 | C15.4 | act=5 | red_coins=0 | coins=0
+  f119923 | #112 | L14 | C14.2 | act=1 | red_coins=0 | coins=0
+  f121547 | #113 | L14 | C14.6 | act=1 | red_coins=8 | coins=100
+  f121664 | #114 | L14 | C14.5 | act=1 | red_coins=8 | coins=100
+  f122375 | #115 | L14 | C14.3 | act=1 | red_coins=0 | coins=0
+  f122962 | #116 | L14 | C14.0 | act=1 | red_coins=0 | coins=0
+  f123568 | #117 | L14 | C14.1 | act=2 | red_coins=0 | coins=0
+  f124196 | #118 | L14 | C14.4 | act=1 | red_coins=0 | coins=0
+  f125692 | #119 | L31 | C23.0 | act=1 | red_coins=8 | coins=16
+  f127519 | #120 | L21 | C18.0 | act=1 | red_coins=8 | coins=19
+
+Deaths / Life Losses (7):
+  f22140 | L 6A1 | 20* 0k | lives=7 health=0x140 act=0x00020467 pos=(-4942,307,-461)
+  f39032 | L16A1 | 33* 0k | lives=4 health=0x880 act=0x04000440 pos=(-1321,260,4658)
+  f59242 | L 6A3 | 48* 1k | lives=9 health=0x140 act=0x00020460 pos=(3143,-1381,-2662)
+  f59974 | L 6A3 | 49* 1k | lives=8 health=0x140 act=0x00020460 pos=(3143,-1381,-2662)
+  f60706 | L 6A3 | 50* 1k | lives=7 health=0x140 act=0x00020460 pos=(3143,-1381,-2662)
+  f61438 | L 6A3 | 51* 1k | lives=6 health=0x140 act=0x00020460 pos=(3143,-1381,-2662)
+  f87348 | L 6A2 | 76* 1k | lives=12 health=0x140 act=0x00020467 pos=(-675,1203,3534)
+
+Per-Stage compression (stage: frames / distinct_buckets = ratio):
+  Basement_33to74         :   8645f /   668 buckets = 12.94x
+  Bowser2                 :   1056f /   188 buckets =  5.62x
+  Bowser3                 :   1109f /   243 buckets =  4.56x
+  CastleGrounds           :   1070f /   187 buckets =  5.72x
+  Course_BBH              :   6908f /  1067 buckets =  6.47x
+  Course_BitDW            :   1111f /   300 buckets =  3.70x
+  Course_BitFS            :   1611f /   398 buckets =  4.05x
+  Course_BitS             :   1468f /   394 buckets =  3.73x
+  Course_BoB              :   6431f /  1786 buckets =  3.60x
+  Course_CCM              :   3983f /   865 buckets =  4.60x
+  Course_CCM_Slide        :   2418f /   592 buckets =  4.08x
+  Course_CotMC            :    702f /   104 buckets =  6.75x
+  Course_DDD              :   3874f /   546 buckets =  7.10x
+  Course_DDD_Sub          :   3818f /   647 buckets =  5.90x
+  Course_HMC              :   5638f /  1256 buckets =  4.49x
+  Course_JRB              :   3753f /   947 buckets =  3.96x
+  Course_JRB_Ship         :    868f /   104 buckets =  8.35x
+  Course_LLL              :   3597f /   871 buckets =  4.13x
+  Course_LLL_Volcano      :   1218f /   143 buckets =  8.52x
+  Course_PSS              :   1550f /   397 buckets =  3.90x
+  Course_RR               :   4050f /   898 buckets =  4.51x
+  Course_SA               :   1301f /   137 buckets =  9.50x
+  Course_SL               :   3100f /   702 buckets =  4.42x
+  Course_SL_Igloo         :    500f /    66 buckets =  7.58x
+  Course_SSL              :   3413f /  1299 buckets =  2.63x
+  Course_SSL_Eyerok       :   1059f /   114 buckets =  9.29x
+  Course_SSL_Pyramid      :   1803f /   322 buckets =  5.60x
+  Course_THI_Cave         :   1776f /   321 buckets =  5.53x
+  Course_THI_Huge         :   3546f /   827 buckets =  4.29x
+  Course_THI_Tiny         :   1194f /   198 buckets =  6.03x
+  Course_TTC              :   3250f /   968 buckets =  3.36x
+  Course_TTM              :   3696f /   731 buckets =  5.06x
+  Course_TTM_A3           :    521f /   267 buckets =  1.95x
+  Course_TTM_A4           :    374f /   177 buckets =  2.11x
+  Course_TTM_Slide        :    466f /   106 buckets =  4.40x
+  Course_TotWC            :    683f /   159 buckets =  4.30x
+  Course_VCutM            :    832f /   188 buckets =  4.43x
+  Course_WDW              :   3282f /   711 buckets =  4.62x
+  Course_WDW_Town         :   1416f /   279 buckets =  5.08x
+  Course_WF               :   4185f /   742 buckets =  5.64x
+  Course_WMotR            :   1226f /   363 buckets =  3.38x
+  Courtyard_0to33         :   2467f /   426 buckets =  5.79x
+  Lobby_0to33             :   6146f /   610 buckets = 10.08x
+  Lobby_33to74            :   2198f /   160 buckets = 13.74x
+  Upstairs_118to120       :    694f /   112 buckets =  6.20x
+  Upstairs_74to118        :  10598f /   919 buckets = 11.53x
+  VCutM_SBLJ              :    387f /   132 buckets =  2.93x
+
+First 200 CONTROLLABLE loops (prev_exit -> reenter | gap | act | vel | pos | BucketKey):
+  # 1 f 1740 -> f 1742 (gap=   2f) L16A1  0* 0k act=0x018008ac vy= 16.0 pos=(  2807,    5,  1586) | Star120JPAtlas.level=4097 Star120JPAtlas.keys=0 Star120JPAtlas.stars=0 Star120JPAtlas.pos=2097153 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=0 Star120JPAtlas.star_set=-1880195137 CastleGrounds.pos=10485766
+  # 2 f 1784 -> f 1791 (gap=   7f) L16A1  0* 0k act=0x00000479 vy=  0.0 pos=(  3342,    7,   724) | Star120JPAtlas.level=4097 Star120JPAtlas.keys=0 Star120JPAtlas.stars=0 Star120JPAtlas.pos=3145728 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=0 Star120JPAtlas.star_set=-1880195137 CastleGrounds.pos=13631490
+  # 3 f 2178 -> f 2182 (gap=   4f) L18A1  0* 0k act=0x010008a6 vy= 22.0 pos=( -2201,-2810, -3030) | Star120JPAtlas.level=4609 Star120JPAtlas.keys=0 Star120JPAtlas.stars=0 Star120JPAtlas.pos=1071642621 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=0 Star120JPAtlas.star_set=-1880195137 Course_VCutM.pos=1065342964 Course_VCutM.red_coins=4 Course_VCutM.red_coin_mask=240 VCutMCap.caps=2 VCutMCap.timer=1
+  # 4 f 3238 -> f 3250 (gap=  12f) L 6A1  1* 0k act=0x03000888 vy= 26.0 pos=( -2121,   58,   524) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=1 Star120JPAtlas.pos=1070596096 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1069695150 Lobby_0to33.pos=1064304642
+  # 5 f 3248 -> f 3267 (gap=  19f) L 6A1  1* 0k act=0x03000888 vy= -8.0 pos=( -2192,  228,   500) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=1 Star120JPAtlas.pos=1070596096 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1069695150 Lobby_0to33.pos=1064304641 LobbyCCMDoor.side=1
+  # 6 f 3666 -> f 3668 (gap=   2f) L 5A2  1* 0k act=0x03000886 vy= 58.0 pos=( -4674, 6676, -6543) | Star120JPAtlas.level=1282 Star120JPAtlas.keys=0 Star120JPAtlas.stars=1 Star120JPAtlas.pos=1068506105 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1069695150 Course_CCM_Slide.pos=1053846502 Course_CCM_Slide.coin_pareto=2
+  # 7 f 4629 -> f 4636 (gap=   7f) L 5A1  2* 0k act=0x00840452 vy=  0.0 pos=(   756, 2686, -2310) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=3069 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=2108406 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=2
+  # 8 f 4751 -> f 4754 (gap=   3f) L 5A1  2* 0k act=0x0c000232 vy= 26.0 pos=(  3479, -742,    79) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=4193280 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=14676992 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=6
+  # 9 f 4753 -> f 4777 (gap=  24f) L 5A1  2* 0k act=0x0080023c vy=-62.0 pos=(  3458, -782,    61) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=4193280 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=14675968 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=6
+  #10 f 4776 -> f 4783 (gap=   7f) L 5A1  2* 0k act=0x03000880 vy= 36.2 pos=(  3475, -734,    81) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=4193280 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=14676992 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=6
+  #11 f 4750 -> f 4793 (gap=  43f) L 5A1  2* 0k act=0x018008ac vy=-12.0 pos=(  3596, -617,   181) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=4193280 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=15725568 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=6
+  #12 f 4853 -> f 4860 (gap=   7f) L 5A1  2* 0k act=0x04000440 vy=  0.0 pos=(  3122, -294, -2234) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=4194301 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=13630455 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=11
+  #13 f 4895 -> f 4898 (gap=   3f) L 5A1  2* 0k act=0x04000440 vy=  0.0 pos=(  -861, -511,  2302) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=1073740802 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=1070594056 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=16 Course_CCM.supply_sig=4
+  #14 f 4894 -> f 4900 (gap=   6f) L 5A1  2* 0k act=0x04000440 vy=  0.0 pos=(  -703, -511,  2224) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=1073740802 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=1071642632 Course_CCM.red_coins=1 Course_CCM.red_coin_mask=247 Course_CCM.coin_pareto=16 Course_CCM.supply_sig=4
+  #15 f 4943 -> f 4945 (gap=   2f) L 5A1  2* 0k act=0x0400044a vy=  0.0 pos=(  -803, 3783,  -467) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=1072697343 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM.pos=1069562878 Course_CCM.red_coins=2 Course_CCM.red_coin_mask=243 Course_CCM.coin_pareto=18 Course_CCM.supply_sig=4 CCMTuxie.phase=0 CCMTuxie.carrying=0 CCMTuxie.remaining=18
+  #16 f 6087 -> f 6092 (gap=   5f) L 5A2  2* 0k act=0x03000886 vy= 54.0 pos=( -6384,-5681, -7133) | Star120JPAtlas.level=1282 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=1067445241 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM_Slide.pos=1048553444 Course_CCM_Slide.coin_pareto=99 Course_CCM_Slide.supply_sig=48
+  #17 f 6084 -> f 6095 (gap=  11f) L 5A2  2* 0k act=0x03000886 vy=  5.5 pos=( -6391,-5604, -6849) | Star120JPAtlas.level=1282 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=1067445241 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM_Slide.pos=1048554469 Course_CCM_Slide.coin_pareto=99 Course_CCM_Slide.supply_sig=48
+  #18 f 6082 -> f 6099 (gap=  17f) L 5A2  2* 0k act=0x0188088a vy=-10.5 pos=( -6398,-5606, -6609) | Star120JPAtlas.level=1282 Star120JPAtlas.keys=0 Star120JPAtlas.stars=2 Star120JPAtlas.pos=1067445241 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=1826051735 Course_CCM_Slide.pos=1048554470 Course_CCM_Slide.coin_pareto=99 Course_CCM_Slide.supply_sig=48
+  #19 f 8306 -> f 8308 (gap=   2f) L 5A1  5* 0k act=0x010208b6 vy= -4.0 pos=( -3836,-2119,  6471) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=5 Star120JPAtlas.pos=1070593030 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-1977814143 Course_CCM.pos=1059052569 Course_CCM.red_coins=3 Course_CCM.red_coin_mask=244
+  #20 f 8374 -> f 8376 (gap=   2f) L 5A1  5* 0k act=0x04000440 vy=  0.0 pos=( -4396,-1740,  3896) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=5 Star120JPAtlas.pos=1069545475 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-1977814143 Course_CCM.pos=1055908879 Course_CCM.red_coins=3 Course_CCM.red_coin_mask=244
+  #21 f 8434 -> f 8436 (gap=   2f) L 5A1  5* 0k act=0x0c000232 vy= 26.0 pos=(  4006,-4607,  4684) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=5 Star120JPAtlas.pos=4189188 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-1977814143 Course_CCM.pos=16758802 Course_CCM.red_coins=4 Course_CCM.red_coin_mask=228
+  #22 f 9441 -> f 9519 (gap=  78f) L 5A1  6* 0k act=0x018008ac vy=  4.0 pos=(  2010, 2616, -1044) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1051646 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=7351291
+  #23 f 9590 -> f 9594 (gap=   4f) L 5A1  6* 0k act=0x01000887 vy= 50.0 pos=(  -509, 2734, -1453) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1072696318 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1071655930
+  #24 f10099 -> f10101 (gap=   2f) L 5A1  6* 0k act=0x108008a4 vy= 12.0 pos=( -3732, -844,    86) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1070595072 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1059057664
+  #25 f10098 -> f10102 (gap=   4f) L 5A1  6* 0k act=0x108008a4 vy=  8.0 pos=( -4218, -832,   171) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1069546496 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1056960512
+  #26 f10097 -> f10103 (gap=   6f) L 5A1  6* 0k act=0x108008a4 vy=  4.0 pos=( -4691, -824,   302) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1069546496 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1054863361
+  #27 f10096 -> f10104 (gap=   8f) L 5A1  6* 0k act=0x108008a4 vy=  0.0 pos=( -5156, -820,   455) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1068497920 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1052766209
+  #28 f10122 -> f10124 (gap=   2f) L 5A1  6* 0k act=0x108008a4 vy=-12.5 pos=( -2955, -999,  1870) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1071643649 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1062203399
+  #29 f10121 -> f10125 (gap=   4f) L 5A1  6* 0k act=0x108008a4 vy=-12.5 pos=( -3406,-1012,  1859) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1070595073 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1060106247
+  #30 f10135 -> f10137 (gap=   2f) L 5A1  6* 0k act=0x108008a4 vy=-12.5 pos=( -7741,-1162,  1369) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1066399745 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1042279429
+  #31 f10134 -> f10138 (gap=   4f) L 5A1  6* 0k act=0x108008a4 vy=-12.5 pos=( -7297,-1174,  1413) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1066399745 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1044376581
+  #32 f10132 -> f10140 (gap=   8f) L 5A1  6* 0k act=0x108008a4 vy=-12.5 pos=( -6411,-1199,  1494) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1067448321 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1047522309
+  #33 f10147 -> f10149 (gap=   2f) L 5A1  6* 0k act=0x108008a4 vy=-12.5 pos=( -3513,-1312,   952) | Star120JPAtlas.level=1281 Star120JPAtlas.keys=0 Star120JPAtlas.stars=6 Star120JPAtlas.pos=1070594048 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=607663433 Course_CCM.pos=1060104195
+  #34 f11389 -> f11393 (gap=   4f) L 6A1  8* 0k act=0x04000440 vy=  0.0 pos=( -1570,   -0,  1431) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=8 Star120JPAtlas.pos=1071644673 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-2020300135 Lobby_0to33.pos=1066401797 LobbyBLJStairs.payoff=1 LobbyBLJStairs.hspeed=-12 LobbySBLJ.payoff=1 LobbySBLJ.hspeed=-12
+  #35 f11387 -> f11394 (gap=   7f) L 6A1  8* 0k act=0x04000440 vy=  0.0 pos=( -1775,   -0,  1225) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=8 Star120JPAtlas.pos=1071644673 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-2020300135 Lobby_0to33.pos=1066401796 LobbyBLJStairs.payoff=1 LobbyBLJStairs.hspeed=-12 LobbySBLJ.payoff=1 LobbySBLJ.hspeed=-12
+  #36 f11386 -> f11395 (gap=   9f) L 6A1  8* 0k act=0x04000440 vy=  0.0 pos=( -1907,   -0,  1093) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=8 Star120JPAtlas.pos=1071644673 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-2020300135 Lobby_0to33.pos=1065353220 LobbyBLJStairs.payoff=1 LobbyBLJStairs.hspeed=-12 LobbySBLJ.payoff=1 LobbySBLJ.hspeed=-12
+  #37 f11829 -> f11835 (gap=   6f) L27A1  8* 0k act=0x00880456 vy=  0.0 pos=( -6386,-3757, -3682) | Star120JPAtlas.level=6913 Star120JPAtlas.keys=0 Star120JPAtlas.stars=8 Star120JPAtlas.pos=1067447292 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=-2020300135 Course_PSS.pos=1048561649
+  #38 f12457 -> f12461 (gap=   4f) L 6A1  9* 0k act=0x010008a6 vy= 22.0 pos=( -1485,    6,   567) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=1071644672 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Lobby_0to33.pos=1067450370
+  #39 f12490 -> f12495 (gap=   5f) L 6A1  9* 0k act=0x03000888 vy=  4.0 pos=( -2105,  234,   494) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=1070596096 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Lobby_0to33.pos=1064304641 LobbyCCMDoor.side=1
+  #40 f12691 -> f12694 (gap=   3f) L17A1  9* 0k act=0x010008a6 vy= 26.0 pos=( -5380,-3328,  3580) | Star120JPAtlas.level=4353 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=1068494851 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Course_BitDW.pos=1051708429
+  #41 f12770 -> f12772 (gap=   2f) L17A1  9* 0k act=0x010008a6 vy= 26.0 pos=( -4473,-3328,  3990) | Star120JPAtlas.level=4353 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=1069543427 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Course_BitDW.pos=1055902735
+  #42 f12786 -> f12788 (gap=   2f) L17A1  9* 0k act=0x03000880 vy= 51.3 pos=( -5296,-3303,  4065) | Star120JPAtlas.level=4353 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=1068494851 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Course_BitDW.pos=1052757007
+  #43 f12924 -> f12926 (gap=   2f) L17A1  9* 0k act=0x010008a6 vy= 26.0 pos=( -4434,-3328,  4209) | Star120JPAtlas.level=4353 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=1069543428 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Course_BitDW.pos=1055902736 Course_BitDW.red_coins=1 Course_BitDW.red_coin_mask=254
+  #44 f13152 -> f13154 (gap=   2f) L17A1  9* 0k act=0x0400044a vy=  0.0 pos=(  3242, 1024,   -57) | Star120JPAtlas.level=4353 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=3147775 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Course_BitDW.pos=12588031 Course_BitDW.red_coins=5 Course_BitDW.red_coin_mask=84
+  #45 f13151 -> f13155 (gap=   4f) L17A1  9* 0k act=0x0400044a vy=  0.0 pos=(  2894, 1024,   -57) | Star120JPAtlas.level=4353 Star120JPAtlas.keys=0 Star120JPAtlas.stars=9 Star120JPAtlas.pos=2099199 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=8 Star120JPAtlas.star_set=462522738 Course_BitDW.pos=11539455 Course_BitDW.red_coins=5 Course_BitDW.red_coin_mask=84
+  #46 f14674 -> f14676 (gap=   2f) L 6A1 11* 0k act=0x00000479 vy=  0.0 pos=( -2547,   51,   453) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=11 Star120JPAtlas.pos=1070596096 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1377162696 Lobby_0to33.pos=1063256065 LobbyCCMDoor.side=1
+  #47 f15115 -> f15122 (gap=   7f) L27A1 11* 0k act=0x03000886 vy=  2.5 pos=( -5036,-3066, -2579) | Star120JPAtlas.level=6913 Star120JPAtlas.keys=0 Star120JPAtlas.stars=11 Star120JPAtlas.pos=1069545469 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1377162696 Course_PSS.pos=1053807605
+  #48 f15624 -> f15628 (gap=   4f) L 6A1 12* 0k act=0x010008a6 vy= 22.0 pos=(  -564,    6,   564) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=1072693248 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Lobby_0to33.pos=1070596098
+  #49 f15682 -> f15684 (gap=   2f) L 6A1 12* 0k act=0x00000479 vy=  0.0 pos=(   192,   -0,   346) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=0 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Lobby_0to33.pos=1 LobbyWFDoor.side=1
+  #50 f15994 -> f15996 (gap=   2f) L24A1 12* 0k act=0x010008a6 vy= 26.0 pos=(  3356, 1309,  2860) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=3146754 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Course_WF.pos=13636619 Course_WF.coin_pareto=1 Course_WF.supply_sig=64
+  #51 f16035 -> f16037 (gap=   2f) L24A1 12* 0k act=0x00000479 vy=-16.0 pos=(  2348, 1787,  1347) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=2098177 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Course_WF.pos=9443333 Course_WF.coin_pareto=1 Course_WF.supply_sig=64
+  #52 f16034 -> f16038 (gap=   4f) L24A1 12* 0k act=0x00000479 vy=  0.0 pos=(  2331, 1828,  1333) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=2098177 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Course_WF.pos=9444357 Course_WF.coin_pareto=1 Course_WF.supply_sig=64
+  #53 f16365 -> f16371 (gap=   6f) L24A1 12* 0k act=0x03000881 vy=-13.5 pos=(   759, 3836,  -213) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=4095 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Course_WF.pos=2112511 Course_WF.coin_pareto=1 Course_WF.supply_sig=64 WFWhompKing.hp=2 WFWhompKing.phase=2 WFWhompKing.dist=0 WFWhompKing.on_top=0 WFWhompKing.pound=0
+  #54 f16287 -> f16395 (gap= 108f) L24A1 12* 0k act=0x0080023c vy=-54.0 pos=(   945, 3784,  -255) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=4095 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Course_WF.pos=3161087 Course_WF.coin_pareto=1 Course_WF.supply_sig=64 WFWhompKing.hp=2 WFWhompKing.phase=3 WFWhompKing.dist=2 WFWhompKing.on_top=1 WFWhompKing.pound=2
+  #55 f16414 -> f16431 (gap=  17f) L24A1 12* 0k act=0x03000880 vy=-35.8 pos=(   829, 4090,   -48) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=12 Star120JPAtlas.pos=4095 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-378856494 Course_WF.pos=3162111 Course_WF.coin_pareto=1 Course_WF.supply_sig=64 WFWhompKing.hp=1 WFWhompKing.phase=3 WFWhompKing.dist=1 WFWhompKing.on_top=1 WFWhompKing.pound=0
+  #56 f17265 -> f17267 (gap=   2f) L24A1 13* 0k act=0x00000479 vy=-14.0 pos=(  2310, 1832,  1389) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=13 Star120JPAtlas.pos=2098177 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=579213215 Course_WF.pos=9444357 Course_WF.coin_pareto=1 Course_WF.supply_sig=64
+  #57 f18598 -> f18600 (gap=   2f) L24A1 15* 0k act=0x0100088c vy=  0.0 pos=(  3724, 1288,  1152) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=15 Star120JPAtlas.pos=3146753 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1130039033 Course_WF.pos=14685188 Course_WF.coin_pareto=5 Course_WF.supply_sig=64
+  #58 f18629 -> f18631 (gap=   2f) L24A1 15* 0k act=0x0100088c vy=  0.0 pos=(  3584, 1806,  1421) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=15 Star120JPAtlas.pos=3146753 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1130039033 Course_WF.pos=14687237 Course_WF.red_coins=1 Course_WF.red_coin_mask=127 Course_WF.coin_pareto=7 Course_WF.supply_sig=64
+  #59 f18932 -> f18947 (gap=  15f) L24A1 15* 0k act=0x008008a9 vy=-58.0 pos=( -2422,  468,  -227) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=15 Star120JPAtlas.pos=1070597119 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1130039033 Course_WF.pos=1063258111 Course_WF.red_coins=2 Course_WF.red_coin_mask=126 Course_WF.coin_pareto=27 Course_WF.supply_sig=65
+  #60 f18959 -> f18972 (gap=  13f) L24A1 15* 0k act=0x03000880 vy=-30.9 pos=( -2400,  511,  -506) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=15 Star120JPAtlas.pos=1070597119 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1130039033 Course_WF.pos=1063258110 Course_WF.red_coins=2 Course_WF.red_coin_mask=126 Course_WF.coin_pareto=27 Course_WF.supply_sig=65 WFBlueSwitch.switch_act=2 WFBlueSwitch.active_blue_mask=4194580
+  #61 f18983 -> f18985 (gap=   2f) L24A1 15* 0k act=0x010008a6 vy= -6.0 pos=( -2403,  510, -1020) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=15 Star120JPAtlas.pos=1070597119 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1130039033 Course_WF.pos=1063258108 Course_WF.red_coins=2 Course_WF.red_coin_mask=126 Course_WF.coin_pareto=37 Course_WF.supply_sig=65 WFBlueSwitch.switch_act=2 WFBlueSwitch.active_blue_mask=20
+  #62 f19827 -> f19831 (gap=   4f) L24A1 16* 0k act=0x04000471 vy= -8.0 pos=(  1998, 2560,  1023) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=16 Star120JPAtlas.pos=1050624 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=365525945 Course_WF.pos=7350275 Course_WF.red_coins=8
+  #63 f20403 -> f20405 (gap=   2f) L24A1 17* 0k act=0x010008a6 vy= 26.0 pos=(  3377, 1310,  2858) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=17 Star120JPAtlas.pos=3146754 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1110742977 Course_WF.pos=13636619
+  #64 f20455 -> f20457 (gap=   2f) L24A1 17* 0k act=0x04000440 vy=  0.0 pos=(  2981, 2056,   367) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=17 Star120JPAtlas.pos=2099200 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1110742977 Course_WF.pos=11542529
+  #65 f20534 -> f20536 (gap=   2f) L24A1 17* 0k act=0x000008a7 vy= -6.0 pos=(  2885, 4094,  -159) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=17 Star120JPAtlas.pos=2101247 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1110742977 Course_WF.pos=11550719 WFStar.dist=0 WFStar.spawning=0
+  #66 f20535 -> f20537 (gap=   2f) L24A1 17* 0k act=0x03000886 vy= 58.0 pos=(  2907, 4156,  -147) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=17 Star120JPAtlas.pos=2102271 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1110742977 Course_WF.pos=11551743 WFStar.dist=0 WFStar.spawning=0
+  #67 f21020 -> f21022 (gap=   2f) L24A1 18* 0k act=0x01000883 vy= -6.0 pos=(  2563,  766,  4813) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=18 Star120JPAtlas.pos=2097156 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-562886447 Course_WF.pos=10487826
+  #68 f21022 -> f21028 (gap=   6f) L24A1 18* 0k act=0x00100341 vy=  0.0 pos=(  2560,  656,  4608) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=18 Star120JPAtlas.pos=2097156 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-562886447 Course_WF.pos=10487826
+  #69 f21105 -> f21107 (gap=   2f) L24A1 18* 0k act=0x010208b6 vy= -4.0 pos=(   542, 1546,  3101) | Star120JPAtlas.level=6145 Star120JPAtlas.keys=0 Star120JPAtlas.stars=18 Star120JPAtlas.pos=1027 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-562886447 Course_WF.pos=2103308 WFStar.dist=1 WFStar.spawning=0
+  #70 f21467 -> f21489 (gap=  22f) L 6A1 19* 0k act=0x00000479 vy=  0.0 pos=(   483,  -25, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1048574 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=2097144 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #71 f21468 -> f21490 (gap=  22f) L 6A1 19* 0k act=0x00000479 vy= 28.0 pos=(   479,   -0, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1022 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1049592 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #72 f21489 -> f21491 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy=  0.0 pos=(   463,  -25, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1048574 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=2097144 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #73 f21490 -> f21492 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy= 28.0 pos=(   457,   -0, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1022 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1049592 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #74 f21491 -> f21493 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy=  0.0 pos=(   434,  -25, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1048574 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=2097144 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #75 f21492 -> f21494 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy= 28.0 pos=(   418,   -0, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1022 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1049592 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #76 f21493 -> f21495 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy=  0.0 pos=(   386,  -25, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1048574 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=2097144 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #77 f21494 -> f21496 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy= 28.0 pos=(   375,   -0, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1022 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1049592 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #78 f21495 -> f21497 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy=  0.0 pos=(   331,  -25, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1048574 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=2097144 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #79 f21496 -> f21498 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy= 28.0 pos=(   301,   -0, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1022 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1049592 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #80 f21499 -> f21501 (gap=   2f) L 6A1 19* 0k act=0x00000479 vy=  0.0 pos=(   134,  -25, -1843) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1048574 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1048568 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #81 f21555 -> f21558 (gap=   3f) L 6A1 19* 0k act=0x04000440 vy=  0.0 pos=(  -488, -101, -1995) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1073741822 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1072693240 LobbyBLJStairs.payoff=1 LobbyBLJStairs.hspeed=-12 LobbySBLJ.payoff=1 LobbySBLJ.hspeed=-12 LobbyWFDoor.side=0
+  #82 f21566 -> f21569 (gap=   3f) L 6A1 19* 0k act=0x04000440 vy=  0.0 pos=(   487,   -0, -1175) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1022 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Lobby_0to33.pos=1049595 LobbyBLJStairs.payoff=1 LobbyBLJStairs.hspeed=-12 LobbySBLJ.payoff=1 LobbySBLJ.hspeed=-12 LobbyWFDoor.side=0 LobbyPSSDoor.side=0
+  #83 f22071 -> f22090 (gap=  19f) L 9A1 19* 0k act=0x03000886 vy= 42.0 pos=(  1878, 1068,   404) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=19 Star120JPAtlas.pos=1049600 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-1510594895 Course_BoB.pos=7344129 Course_BoB.supply_sig=8
+  #84 f22407 -> f22412 (gap=   5f) L 9A1 20* 0k act=0x03000880 vy=-12.0 pos=( -6475,  252,  6643) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1066401798 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=1046478873 Course_BoB.supply_sig=8
+  #85 f22881 -> f22884 (gap=   3f) L 9A1 20* 0k act=0x018008ac vy= -8.0 pos=(  1542, 4349, -5561) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053690 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=6308842 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=2 BoBKingBobomb.held=0 BoBKingBobomb.side=4 BoBKingBobomb.dist=1
+  #86 f22883 -> f22890 (gap=   7f) L 9A1 20* 0k act=0x03000881 vy= 46.9 pos=(  1543, 4399, -5508) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053690 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=6309866 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=2 BoBKingBobomb.held=0 BoBKingBobomb.side=4 BoBKingBobomb.dist=1
+  #87 f22902 -> f22905 (gap=   3f) L 9A1 20* 0k act=0x01000882 vy= 65.0 pos=(  1537, 4362, -5315) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053690 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=6309867 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=2 BoBKingBobomb.held=0 BoBKingBobomb.side=3 BoBKingBobomb.dist=0
+  #88 f23012 -> f23024 (gap=  12f) L 9A1 20* 0k act=0x01000883 vy=-22.0 pos=(  1317, 4755, -4774) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053691 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=5262317 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=1 BoBKingBobomb.held=0 BoBKingBobomb.side=0 BoBKingBobomb.dist=1
+  #89 f23009 -> f23029 (gap=  20f) L 9A1 20* 0k act=0x01000883 vy=-42.0 pos=(  1321, 4605, -4844) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053691 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=5261293 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=1 BoBKingBobomb.held=0 BoBKingBobomb.side=0 BoBKingBobomb.dist=1
+  #90 f22988 -> f23031 (gap=  43f) L 9A1 20* 0k act=0x01000883 vy=-50.0 pos=(  1316, 4517, -4876) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053691 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=5261292 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=1 BoBKingBobomb.held=0 BoBKingBobomb.side=0 BoBKingBobomb.dist=0
+  #91 f22979 -> f23036 (gap=  57f) L 9A1 20* 0k act=0x0400047a vy=  0.0 pos=(  1312, 4293, -4951) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053691 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=5260268 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=1 BoBKingBobomb.held=0 BoBKingBobomb.side=4 BoBKingBobomb.dist=0
+  #92 f23045 -> f23047 (gap=   2f) L 9A1 20* 0k act=0x00880456 vy= -4.0 pos=(  1298, 4293, -5074) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053691 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=5260268 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=1 BoBKingBobomb.held=0 BoBKingBobomb.side=4 BoBKingBobomb.dist=0
+  #93 f23065 -> f23068 (gap=   3f) L 9A1 20* 0k act=0x0188088a vy= -8.0 pos=(  1737, 4349, -4633) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=20 Star120JPAtlas.pos=1053691 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-2130591983 Course_BoB.pos=6308845 Course_BoB.supply_sig=8 BoBKingBobomb.stage=0 BoBKingBobomb.hp=1 BoBKingBobomb.held=0 BoBKingBobomb.side=2 BoBKingBobomb.dist=1
+  #94 f24991 -> f25014 (gap=  23f) L 9A1 21* 0k act=0x03000888 vy=-24.0 pos=( -5490, 1003, -6089) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1067451386 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1050677224 Course_BoB.red_coins=2 Course_BoB.red_coin_mask=63 Course_BoB.coin_pareto=66 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=5
+  #95 f24987 -> f25028 (gap=  41f) L 9A1 21* 0k act=0x00000479 vy=  0.0 pos=( -5447,  979, -5852) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1067451386 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1050677225 Course_BoB.red_coins=2 Course_BoB.red_coin_mask=63 Course_BoB.coin_pareto=66 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=5
+  #96 f25064 -> f25080 (gap=  16f) L 9A1 21* 0k act=0x010008a6 vy=-20.0 pos=( -5487, 1011,  3034) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1067450370 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1050676235 Course_BoB.red_coins=3 Course_BoB.red_coin_mask=61 Course_BoB.coin_pareto=68 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=5
+  #97 f25119 -> f25124 (gap=   5f) L 9A1 21* 0k act=0x018008ac vy= -8.0 pos=( -6492, 1023,  2999) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1066401794 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1046481931 Course_BoB.red_coins=3 Course_BoB.red_coin_mask=61 Course_BoB.coin_pareto=73 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=5
+  #98 f25171 -> f25182 (gap=  11f) L 9A1 21* 0k act=0x03000880 vy=-16.4 pos=( -6498, 1012,  1821) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1066401793 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1046481927 Course_BoB.red_coins=4 Course_BoB.red_coin_mask=60 Course_BoB.coin_pareto=80 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=4
+  #99 f25233 -> f25247 (gap=  14f) L 9A1 21* 0k act=0x010008ad vy=-30.0 pos=( -5514, 1003,  1845) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1067450369 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1050676231 Course_BoB.red_coins=4 Course_BoB.red_coin_mask=60 Course_BoB.coin_pareto=86 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=4
+  #100 f25399 -> f25406 (gap=   7f) L 9A1 21* 0k act=0x03000880 vy= 36.2 pos=(   278, 1057,  1933) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1025 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=1052679 Course_BoB.red_coins=5 Course_BoB.red_coin_mask=52 Course_BoB.coin_pareto=93 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=3
+  #101 f25502 -> f25504 (gap=   2f) L 9A1 21* 0k act=0x01000887 vy= -6.0 pos=(  1736, 1278,  4221) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1049604 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=6295568 Course_BoB.red_coins=5 Course_BoB.red_coin_mask=52 Course_BoB.coin_pareto=97 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=2
+  #102 f25516 -> f25518 (gap=   2f) L 9A1 21* 0k act=0x0188088a vy=-62.0 pos=(  1708,  830,  4343) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1048580 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=6294544 Course_BoB.red_coins=6 Course_BoB.red_coin_mask=20 Course_BoB.coin_pareto=99 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=2
+  #103 f25589 -> f25601 (gap=  12f) L 9A1 21* 0k act=0x03000888 vy=  2.0 pos=(  1540,  457,  4555) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=1048580 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=6292497 Course_BoB.red_coins=6 Course_BoB.red_coin_mask=20 Course_BoB.coin_pareto=99 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=1
+  #104 f25733 -> f25736 (gap=   3f) L 9A1 21* 0k act=0x018008ac vy= -8.0 pos=(  2822, 4349, -4304) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=2102267 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=11551727 Course_BoB.red_coins=6 Course_BoB.red_coin_mask=20 Course_BoB.coin_pareto=99 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=0
+  #105 f25737 -> f25744 (gap=   7f) L 9A1 21* 0k act=0x00800380 vy=  0.0 pos=(  2821, 4293, -4304) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=21 Star120JPAtlas.pos=2102267 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2046214878 Course_BoB.pos=11551727 Course_BoB.red_coins=6 Course_BoB.red_coin_mask=20 Course_BoB.coin_pareto=99 Course_BoB.supply_sig=8 BoBCap.caps=8 BoBCap.timer=0
+  #106 f26519 -> f26524 (gap=   5f) L 9A1 23* 0k act=0x03000880 vy=-12.0 pos=( -6475,  252,  6643) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=23 Star120JPAtlas.pos=1066401798 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1259816560 Course_BoB.pos=1046478873
+  #107 f27602 -> f27610 (gap=   8f) L 9A1 24* 0k act=0x03000888 vy= 28.0 pos=(  1427,  268,  4429) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=24 Star120JPAtlas.pos=1048580 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=599305892 Course_BoB.pos=5243921 Course_BoB.red_coins=1 Course_BoB.red_coin_mask=223 BoBCap.caps=8 BoBCap.timer=11
+  #108 f27732 -> f27737 (gap=   5f) L 9A1 24* 0k act=0x03000894 vy= 15.5 pos=( -7789, 1755,  4447) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=24 Star120JPAtlas.pos=1065354244 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=599305892 Course_BoB.pos=1041242129 Course_BoB.red_coins=4 Course_BoB.red_coin_mask=85 BoBCap.caps=8 BoBCap.timer=10
+  #109 f27731 -> f27738 (gap=   7f) L 9A1 24* 0k act=0x03000894 vy= 11.5 pos=( -7613, 1770,  4299) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=24 Star120JPAtlas.pos=1065354244 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=599305892 Course_BoB.pos=1042290704 Course_BoB.red_coins=4 Course_BoB.red_coin_mask=85 BoBCap.caps=8 BoBCap.timer=10
+  #110 f27729 -> f27740 (gap=  11f) L 9A1 24* 0k act=0x03000894 vy=  3.5 pos=( -7266, 1789,  3997) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=24 Star120JPAtlas.pos=1065354243 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=599305892 Course_BoB.pos=1043339279 Course_BoB.red_coins=4 Course_BoB.red_coin_mask=85 BoBCap.caps=8 BoBCap.timer=10
+  #111 f28843 -> f28883 (gap=  40f) L 9A1 25* 0k act=0x03000888 vy= -6.0 pos=(  1536,  456,  4491) | Star120JPAtlas.level=2305 Star120JPAtlas.keys=0 Star120JPAtlas.stars=25 Star120JPAtlas.pos=1048580 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=2026338364 Course_BoB.pos=6292497 BoBCap.caps=8 BoBCap.timer=11
+  #112 f29514 -> f29528 (gap=  14f) L 6A1 26* 0k act=0x03000888 vy=-14.0 pos=( -4165,  505,  -731) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1068499967 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Lobby_0to33.pos=1055918077 LobbyStarDoor8.side=0
+  #113 f29590 -> f29592 (gap=   2f) L 6A1 26* 0k act=0x0100088c vy=-32.0 pos=( -2306,  177,  -973) | Star120JPAtlas.level=1537 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1070597119 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Lobby_0to33.pos=1063257084 LobbyBLJStairs.payoff=1 LobbyBLJStairs.hspeed=-9 LobbySBLJ.payoff=1 LobbySBLJ.hspeed=-9 LobbyCCMDoor.side=1 LobbyStarDoor8.side=1
+  #114 f29740 -> f29744 (gap=   4f) L26A1 26* 0k act=0x0188088a vy= 12.0 pos=(  -972,   36, -1182) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1072694270 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Courtyard_0to33.pos=1069548539 CourtyardBigBoo.dist=2 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=-1 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #115 f29812 -> f29818 (gap=   6f) L26A1 26* 0k act=0x010008a6 vy=-30.0 pos=( -1663,   30, -2124) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #116 f30278 -> f30286 (gap=   8f) L 4A1 26* 0k act=0x0188088a vy=  6.5 pos=( -2015,  203,   -63) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1071645695 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=1065354239 Course_BBH.supply_sig=1 BBHBoos.count=6
+  #117 f30273 -> f30289 (gap=  16f) L 4A1 26* 0k act=0x0188088a vy= -5.5 pos=( -1774,  210,   -24) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1071645695 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=1066402815 Course_BBH.supply_sig=1 BBHBoos.count=6
+  #118 f30390 -> f30393 (gap=   3f) L 4A1 26* 0k act=0x00000479 vy=-20.0 pos=(  -716,  512,   103) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1072693248 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=1070598144 Course_BBH.supply_sig=1 BBHBoos.count=4
+  #119 f30569 -> f30581 (gap=  12f) L 4A1 26* 0k act=0x04000440 vy=  0.0 pos=(  3534,   -0,   259) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=3145728 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=13631489 Course_BBH.red_coins=1 Course_BBH.red_coin_mask=251 Course_BBH.coin_pareto=2 Course_BBH.supply_sig=1 BBHBoos.count=4
+  #120 f30681 -> f30695 (gap=  14f) L 4A1 26* 0k act=0x04000440 vy=  0.0 pos=(  -439,    0, -1161) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1072694270 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=1071645691 Course_BBH.red_coins=2 Course_BBH.red_coin_mask=187 Course_BBH.coin_pareto=4 Course_BBH.supply_sig=1 BBHBoos.count=2
+  #121 f30668 -> f30704 (gap=  36f) L 4A1 26* 0k act=0x018008ac vy= 16.0 pos=(   265,   20,  -151) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=1023 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=1049599 Course_BBH.red_coins=2 Course_BBH.red_coin_mask=187 Course_BBH.coin_pareto=4 Course_BBH.supply_sig=1 BBHBoos.count=2 BBHBigBoo.hp=3 BBHBigBoo.phase=0 BBHBigBoo.tangible=0 BBHBigBoo.dist=5 BBHBigBoo.side=5
+  #122 f30666 -> f30706 (gap=  40f) L 4A1 26* 0k act=0x018008ac vy=  8.0 pos=(   528,   48,   252) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=0 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=2097152 Course_BBH.red_coins=2 Course_BBH.red_coin_mask=187 Course_BBH.coin_pareto=4 Course_BBH.supply_sig=1 BBHBoos.count=2 BBHBigBoo.hp=3 BBHBigBoo.phase=0 BBHBigBoo.tangible=0 BBHBigBoo.dist=3 BBHBigBoo.side=5
+  #123 f30880 -> f30882 (gap=   2f) L 4A1 26* 0k act=0x04000445 vy=  0.0 pos=(   938,   -0,   850) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=26 Star120JPAtlas.pos=0 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1716339820 Course_BBH.pos=3145731 Course_BBH.red_coins=2 Course_BBH.red_coin_mask=187 Course_BBH.coin_pareto=4 Course_BBH.supply_sig=1 BBHBoos.count=1 BBHBigBoo.hp=0 BBHBigBoo.phase=3
+  #124 f31443 -> f31445 (gap=   2f) L26A1 27* 0k act=0x010008a6 vy=-18.0 pos=( -1614,   96, -2166) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=27 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=841854575 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #125 f31456 -> f31458 (gap=   2f) L26A1 27* 0k act=0x00880456 vy=-12.0 pos=( -1633,    0, -2156) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=27 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=841854575 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #126 f31392 -> f31465 (gap=  73f) L26A1 27* 0k act=0x0188088a vy= 49.1 pos=( -1529,  171, -2296) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=27 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=841854575 Courtyard_0to33.pos=1067451383 CourtyardBigBoo.dist=5 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=-1 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #127 f32018 -> f32025 (gap=   7f) L 4A1 27* 0k act=0x04000440 vy=  0.0 pos=(  3001,  819,  2510) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=27 Star120JPAtlas.pos=2097154 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=841854575 Course_BBH.pos=11537417 Course_BBH.red_coins=4 Course_BBH.red_coin_mask=71 Course_BBH.coin_pareto=8 Course_BBH.supply_sig=1 BBHBoos.count=6
+  #128 f32040 -> f32043 (gap=   3f) L 4A1 27* 0k act=0x0400044a vy=  0.0 pos=(  -296,  819,  1602) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=27 Star120JPAtlas.pos=1072693249 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=841854575 Course_BBH.pos=1071647750 Course_BBH.red_coins=4 Course_BBH.red_coin_mask=71 Course_BBH.coin_pareto=8 Course_BBH.supply_sig=1 BBHBoos.count=6
+  #129 f32831 -> f32833 (gap=   2f) L26A1 28* 0k act=0x010008a6 vy=-18.0 pos=( -1614,   96, -2166) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=28 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1007133319 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #130 f32844 -> f32846 (gap=   2f) L26A1 28* 0k act=0x00880456 vy=-12.0 pos=( -1633,    0, -2156) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=28 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1007133319 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #131 f32780 -> f32853 (gap=  73f) L26A1 28* 0k act=0x0188088a vy= 49.1 pos=( -1529,  171, -2296) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=28 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1007133319 Courtyard_0to33.pos=1067451383 CourtyardBigBoo.dist=5 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=-1 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #132 f33681 -> f33683 (gap=   2f) L26A1 29* 0k act=0x010008a6 vy=-18.0 pos=( -1614,   96, -2166) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #133 f33694 -> f33696 (gap=   2f) L26A1 29* 0k act=0x00880456 vy=-12.0 pos=( -1633,    0, -2156) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #134 f33630 -> f33703 (gap=  73f) L26A1 29* 0k act=0x0188088a vy= 49.1 pos=( -1529,  171, -2296) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Courtyard_0to33.pos=1067451383 CourtyardBigBoo.dist=5 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=-1 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #135 f34016 -> f34021 (gap=   5f) L 4A1 29* 0k act=0x03000881 vy=-16.0 pos=(  1208,  960,  1946) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=1048577 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=4197383 Course_BBH.supply_sig=1 BBHBoos.count=6 BBHBigBoo.hp=3 BBHBigBoo.phase=0 BBHBigBoo.tangible=1 BBHBigBoo.dist=4 BBHBigBoo.side=4
+  #136 f34235 -> f34240 (gap=   5f) L 4A1 29* 0k act=0x018008ac vy=-12.0 pos=(  1693, 1789,   479) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=1049600 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=6297601 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=2 BBHBoos.count=6
+  #137 f34239 -> f34244 (gap=   5f) L 4A1 29* 0k act=0x03000881 vy= 53.2 pos=(  1617, 1798,   473) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=1049600 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=6298625 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=2 BBHBoos.count=6
+  #138 f34294 -> f34299 (gap=   5f) L 4A1 29* 0k act=0x0188088a vy=-12.0 pos=(   502, 1789,  -207) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=1055743 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=2 BBHBoos.count=6
+  #139 f34331 -> f34340 (gap=   9f) L 4A1 29* 0k act=0x03000880 vy=-23.1 pos=(   915, 1776,  -338) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=3152894 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #140 f34339 -> f34351 (gap=  12f) L 4A1 29* 0k act=0x03000880 vy= 36.2 pos=(   902, 1825,  -339) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=3153918 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #141 f34380 -> f34413 (gap=  33f) L 4A1 29* 0k act=0x03000886 vy=-40.5 pos=(   248, 2046,  -340) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=8190 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #142 f34375 -> f34414 (gap=  39f) L 4A1 29* 0k act=0x03000886 vy=-44.5 pos=(   300, 2006,  -340) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=1056766 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #143 f34369 -> f34419 (gap=  50f) L 4A1 29* 0k act=0x03000886 vy=-64.5 pos=(   563, 1744,  -340) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=2104318 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #144 f34350 -> f34424 (gap=  74f) L 4A1 29* 0k act=0x018008ac vy= 16.0 pos=(   782, 1761,  -341) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=3152894 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #145 f34359 -> f34427 (gap=  68f) L 4A1 29* 0k act=0x018008ac vy=  4.0 pos=(   932, 1797,  -341) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=29 Star120JPAtlas.pos=2047 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1089772691 Course_BBH.pos=3153918 Course_BBH.supply_sig=1 BBHCap.caps=2 BBHCap.timer=1 BBHBoos.count=6
+  #146 f34955 -> f34958 (gap=   3f) L26A1 30* 0k act=0x0188088a vy= -4.0 pos=(  -657,  162, -1190) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072694270 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Courtyard_0to33.pos=1070597115 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=7 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #147 f35047 -> f35049 (gap=   2f) L26A1 30* 0k act=0x00880456 vy=-12.0 pos=( -1635,    0, -2154) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #148 f34983 -> f35056 (gap=  73f) L26A1 30* 0k act=0x0188088a vy= 49.5 pos=( -1525,  172, -2301) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Courtyard_0to33.pos=1067451383 CourtyardBigBoo.dist=5 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=-1 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #149 f35460 -> f35466 (gap=   6f) L 4A1 30* 0k act=0x0100088c vy=  0.0 pos=( -1330,  102,   263) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1071644672 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1067450369 Course_BBH.supply_sig=1 BBHBoos.count=6
+  #150 f35757 -> f35787 (gap=  30f) L 4A1 30* 0k act=0x04000440 vy=  0.0 pos=(   493,   -0,  -465) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1023 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1049598 Course_BBH.coin_pareto=19 Course_BBH.supply_sig=1 BBHBoos.count=4
+  #151 f35770 -> f35793 (gap=  23f) L 4A1 30* 0k act=0x04000445 vy=  0.0 pos=(   327,   -0,  -523) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1023 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1049597 Course_BBH.coin_pareto=19 Course_BBH.supply_sig=1 BBHBoos.count=4
+  #152 f35984 -> f35989 (gap=   5f) L 4A1 30* 0k act=0x01000887 vy= 50.0 pos=(   509,  174,   365) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=0 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1048577 Course_BBH.coin_pareto=31 Course_BBH.supply_sig=11 BBHBoos.count=3
+  #153 f36092 -> f36100 (gap=   8f) L 4A1 30* 0k act=0x03000880 vy=-18.9 pos=(  2548, 1015,   627) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=2097152 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=9440258 Course_BBH.coin_pareto=31 Course_BBH.supply_sig=11 BBHBoos.count=3
+  #154 f36290 -> f36292 (gap=   2f) L 4A1 30* 0k act=0x03000880 vy= 40.7 pos=(   681, 1786,   848) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1024 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=2103299 Course_BBH.coin_pareto=31 Course_BBH.supply_sig=11 BBHBoos.count=3 BBHBigBoo.hp=3 BBHBigBoo.phase=0 BBHBigBoo.tangible=1 BBHBigBoo.dist=5 BBHBigBoo.side=5
+  #155 f36284 -> f36293 (gap=   9f) L 4A1 30* 0k act=0x03000880 vy= 36.7 pos=(   671, 1826,   850) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1024 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=2104323 Course_BBH.coin_pareto=31 Course_BBH.supply_sig=11 BBHBoos.count=3 BBHBigBoo.hp=3 BBHBigBoo.phase=0 BBHBigBoo.tangible=1 BBHBigBoo.dist=5 BBHBigBoo.side=5
+  #156 f36306 -> f36311 (gap=   5f) L 4A1 30* 0k act=0x010008a6 vy= 22.0 pos=(   277, 1797,   909) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1024 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1055747 Course_BBH.coin_pareto=31 Course_BBH.supply_sig=11 BBHBoos.count=3
+  #157 f36358 -> f36362 (gap=   4f) L 4A1 30* 0k act=0x04000440 vy=  0.0 pos=(  -158, 1741,   252) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072694272 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1072699392 Course_BBH.coin_pareto=41 Course_BBH.supply_sig=11 BBHBoos.count=3
+  #158 f36570 -> f36574 (gap=   4f) L 4A1 30* 0k act=0x03000880 vy= 40.9 pos=(  2714,  794,  2097) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=2097154 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=10488840 Course_BBH.coin_pareto=68 Course_BBH.supply_sig=27 BBHBoos.count=2
+  #159 f36842 -> f36844 (gap=   2f) L 4A1 30* 0k act=0x01000887 vy= -6.0 pos=(  -838,-2050,   235) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070586880 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=2
+  #160 f36854 -> f36856 (gap=   2f) L 4A1 30* 0k act=0x01000887 vy= 26.0 pos=(  -745,-2267,   400) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1071635457 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #161 f36851 -> f36859 (gap=   8f) L 4A1 30* 0k act=0x01000887 vy= 14.0 pos=(  -773,-2201,   421) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070586881 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #162 f36871 -> f36886 (gap=  15f) L 4A1 30* 0k act=0x0188088a vy= 42.0 pos=(  -985,-2290,   677) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070586882 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #163 f36912 -> f36933 (gap=  21f) L 4A1 30* 0k act=0x018008ac vy=  0.0 pos=( -1756,-2397,   340) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072690176 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1067440129 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #164 f36812 -> f36962 (gap= 150f) L 4A1 30* 0k act=0x03000881 vy= 16.0 pos=( -1174,-2288,   579) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072690176 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1069538306 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=2
+  #165 f36961 -> f36972 (gap=  11f) L 4A1 30* 0k act=0x03000881 vy=-24.0 pos=( -1030,-2308,   616) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072690176 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1069537282 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=2
+  #166 f36885 -> f36973 (gap=  88f) L 4A1 30* 0k act=0x03000881 vy=-28.0 pos=( -1016,-2332,   619) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070585858 Course_BBH.coin_pareto=75 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #167 f36997 -> f37003 (gap=   6f) L 4A1 30* 0k act=0x03000881 vy=-13.6 pos=(  -754,-2306,   636) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1071634434 Course_BBH.coin_pareto=80 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #168 f36989 -> f37005 (gap=  16f) L 4A1 30* 0k act=0x03000881 vy=-21.6 pos=(  -768,-2337,   622) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070585858 Course_BBH.coin_pareto=80 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #169 f37019 -> f37053 (gap=  34f) L 4A1 30* 0k act=0x03000881 vy=-31.5 pos=(  -770,-2445,   628) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070585858 Course_BBH.coin_pareto=85 Course_BBH.supply_sig=27 BBHBoos.count=3
+  #170 f37113 -> f37132 (gap=  19f) L 4A1 30* 0k act=0x010008a6 vy= 14.0 pos=(  -858,-2464,   523) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1073738752 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1070585858 Course_BBH.coin_pareto=95 Course_BBH.supply_sig=19 BBHBoos.count=1 BBHBigBoo.hp=2 BBHBigBoo.phase=1 BBHBigBoo.tangible=1 BBHBigBoo.dist=1 BBHBigBoo.side=7
+  #171 f37159 -> f37161 (gap=   2f) L 4A1 30* 0k act=0x018008aa vy= -8.0 pos=( -1141,-2530,   408) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072690176 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1069537281 Course_BBH.coin_pareto=95 Course_BBH.supply_sig=19 BBHBoos.count=1 BBHBigBoo.hp=2 BBHBigBoo.phase=1 BBHBigBoo.tangible=1 BBHBigBoo.dist=1 BBHBigBoo.side=0
+  #172 f37209 -> f37211 (gap=   2f) L 4A1 30* 0k act=0x018008ac vy=-20.0 pos=( -1632,-2437,   305) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=30 Star120JPAtlas.pos=1072690176 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=1750887667 Course_BBH.pos=1067440129 Course_BBH.coin_pareto=95 Course_BBH.supply_sig=19 BBHBoos.count=1 BBHBigBoo.hp=0 BBHBigBoo.phase=3
+  #173 f37844 -> f37846 (gap=   2f) L26A1 32* 0k act=0x010008a6 vy=-18.0 pos=( -1614,   96, -2166) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #174 f37857 -> f37859 (gap=   2f) L26A1 32* 0k act=0x00880456 vy=-12.0 pos=( -1633,    0, -2156) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Courtyard_0to33.pos=1066402807 CourtyardBigBoo.dist=1 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=6 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #175 f37793 -> f37866 (gap=  73f) L26A1 32* 0k act=0x0188088a vy= 49.1 pos=( -1529,  171, -2296) | Star120JPAtlas.level=6657 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1071645693 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Courtyard_0to33.pos=1067451383 CourtyardBigBoo.dist=5 CourtyardBigBoo.held=0 CourtyardBigBoo.eaction=0 CourtyardBigBoo.health=0 CourtyardBigBoo.approach=-1 CourtyardBigBoo.dy=0 CourtyardBigBoo.orbit=0 CourtyardBigBoo.eyaw=0 CourtyardBigBoo.away=0 CourtyardBigBoo.drop=0 CourtyardBigBoo.speed=0 CourtyardBigBoo.cap=0 CourtyardBigBoo.maction=0 CourtyardBigBoo.epos=0
+  #176 f38161 -> f38164 (gap=   3f) L 4A1 32* 0k act=0x03000886 vy= 58.0 pos=( -4091,   30,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1056964616 BBHBoos.count=6
+  #177 f38157 -> f38169 (gap=  12f) L 4A1 32* 0k act=0x03000886 vy= 38.0 pos=( -3811,  280,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1058014216 BBHBoos.count=6
+  #178 f38152 -> f38173 (gap=  21f) L 4A1 32* 0k act=0x03000886 vy= 22.0 pos=( -3584,  408,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1059062792 BBHBoos.count=6
+  #179 f38141 -> f38182 (gap=  41f) L 4A1 32* 0k act=0x03000886 vy=-14.0 pos=( -3064,  462,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1061159944 BBHBoos.count=6
+  #180 f38137 -> f38187 (gap=  50f) L 4A1 32* 0k act=0x03000886 vy=-34.0 pos=( -2770,  352,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1062208520 BBHBoos.count=6
+  #181 f38133 -> f38190 (gap=  57f) L 4A1 32* 0k act=0x03000886 vy=-46.0 pos=( -2592,  238,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1062207496 BBHBoos.count=6
+  #182 f38132 -> f38191 (gap=  59f) L 4A1 32* 0k act=0x03000886 vy=-50.0 pos=( -2532,  192,  2148) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1063256072 BBHBoos.count=6
+  #183 f38190 -> f38197 (gap=   7f) L 4A1 32* 0k act=0x03000886 vy= 50.0 pos=( -2585,  204,  2147) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1062207496 BBHBoos.count=6
+  #184 f38189 -> f38199 (gap=  10f) L 4A1 32* 0k act=0x03000886 vy= 42.0 pos=( -2707,  300,  2147) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1062208520 BBHBoos.count=6
+  #185 f38186 -> f38201 (gap=  15f) L 4A1 32* 0k act=0x03000886 vy= 34.0 pos=( -2829,  380,  2147) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1061159944 BBHBoos.count=6
+  #186 f38181 -> f38205 (gap=  24f) L 4A1 32* 0k act=0x03000886 vy= 18.0 pos=( -3076,  492,  2147) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1060111368 BBHBoos.count=6
+  #187 f38147 -> f38207 (gap=  60f) L 4A1 32* 0k act=0x03000886 vy= 10.0 pos=( -3200,  524,  2147) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1060112392 BBHBoos.count=6
+  #188 f38150 -> f38210 (gap=  60f) L 4A1 32* 0k act=0x03000886 vy= -2.0 pos=( -3387,  542,  2146) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1059063816 BBHBoos.count=6
+  #189 f38172 -> f38214 (gap=  42f) L 4A1 32* 0k act=0x03000886 vy=-18.0 pos=( -3639,  510,  2146) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1058014216 BBHBoos.count=6
+  #190 f38158 -> f38218 (gap=  60f) L 4A1 32* 0k act=0x03000886 vy=-34.0 pos=( -3893,  414,  2146) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1056965640 BBHBoos.count=6
+  #191 f38162 -> f38222 (gap=  60f) L 4A1 32* 0k act=0x000008a7 vy=-50.0 pos=( -4147,  254,  2145) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1068498946 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1055916040 BBHBoos.count=6
+  #192 f38221 -> f38223 (gap=   2f) L 4A1 32* 0k act=0x03000886 vy= 58.0 pos=( -4082,  316,  2145) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1056965640 BBHBoos.count=6
+  #193 f38213 -> f38231 (gap=  18f) L 4A1 32* 0k act=0x03000886 vy= 26.0 pos=( -3561,  668,  2145) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1059063816 BBHBoos.count=6
+  #194 f38209 -> f38235 (gap=  26f) L 4A1 32* 0k act=0x03000886 vy= 10.0 pos=( -3297,  748,  2145) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1060112392 BBHBoos.count=6
+  #195 f38142 -> f38239 (gap=  97f) L 4A1 32* 0k act=0x03000886 vy= -6.0 pos=( -3030,  764,  2145) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1061160968 BBHBoos.count=6
+  #196 f38245 -> f38252 (gap=   7f) L 4A1 32* 0k act=0x03000886 vy= 50.0 pos=( -2610,  698,  2145) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070596098 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1062209544 BBHBoos.count=6
+  #197 f38273 -> f38275 (gap=   2f) L 4A1 32* 0k act=0x03000886 vy= 58.0 pos=( -4075,  936,  2142) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069547522 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1056967688 BBHBoos.count=6
+  #198 f38267 -> f38279 (gap=  12f) L 4A1 32* 0k act=0x03000886 vy= 42.0 pos=( -3784, 1144,  2142) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069548546 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1058017288 BBHBoos.count=6
+  #199 f38265 -> f38282 (gap=  17f) L 4A1 32* 0k act=0x03000886 vy= 30.0 pos=( -3564, 1258,  2142) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1069548546 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1059065864 BBHBoos.count=6
+  #200 f38297 -> f38299 (gap=   2f) L 4A1 32* 0k act=0x03000886 vy= 58.0 pos=( -2480, 1320,  2142) | Star120JPAtlas.level=1025 Star120JPAtlas.keys=0 Star120JPAtlas.stars=32 Star120JPAtlas.pos=1070597122 Star120JPAtlas.ddd_sub=0 Star120JPAtlas.save_bits=10 Star120JPAtlas.star_set=-480240447 Course_BBH.pos=1063261192 BBHBoos.count=6
+
+Controllable loops by (level, area, stars, keys):
+  L 4 A1 26* 0k : 8 loops
+  L 4 A1 27* 0k : 2 loops
+  L 4 A1 29* 0k : 11 loops
+  L 4 A1 30* 0k : 24 loops
+  L 4 A1 32* 0k : 29 loops
+  L 5 A1  2* 0k : 9 loops
+  L 5 A1  5* 0k : 3 loops
+  L 5 A1  6* 0k : 12 loops
+  L 5 A2  1* 0k : 1 loops
+  L 5 A2  2* 0k : 3 loops
+  L 6 A1  1* 0k : 2 loops
+  L 6 A1  8* 0k : 3 loops
+  L 6 A1  9* 0k : 2 loops
+  L 6 A1 11* 0k : 1 loops
+  L 6 A1 12* 0k : 2 loops
+  L 6 A1 19* 0k : 13 loops
+  L 6 A1 26* 0k : 2 loops
+  L 6 A1 66* 1k : 3 loops
+  L 6 A1 73* 1k : 1 loops
+  L 6 A1 74* 1k : 6 loops
+  L 6 A2 82* 1k : 1 loops
+  L 6 A2 84* 1k : 1 loops
+  L 6 A2 87* 1k : 1 loops
+  L 6 A2 89* 1k : 2 loops
+  L 6 A2 96* 1k : 2 loops
+  L 6 A2 103* 1k : 3 loops
+  L 6 A2 118* 1k : 1 loops
+  L 6 A2 119* 1k : 1 loops
+  L 6 A3 33* 0k : 1 loops
+  L 6 A3 39* 0k : 1 loops
+  L 6 A3 40* 0k : 2 loops
+  L 6 A3 41* 1k : 4 loops
+  L 6 A3 48* 1k : 1 loops
+  L 6 A3 49* 1k : 1 loops
+  L 6 A3 50* 1k : 1 loops
+  L 6 A3 51* 1k : 16 loops
+  L 7 A1 43* 1k : 7 loops
+  L 7 A1 44* 1k : 16 loops
+  L 7 A1 46* 1k : 1 loops
+  L 7 A1 47* 1k : 4 loops
+  L 7 A1 48* 1k : 4 loops
+  L 7 A1 49* 1k : 4 loops
+  L 7 A1 50* 1k : 4 loops
+  L 8 A1 59* 1k : 2 loops
+  L 8 A1 60* 1k : 26 loops
+  L 8 A1 61* 1k : 2 loops
+  L 8 A1 62* 1k : 8 loops
+  L 8 A1 65* 1k : 2 loops
+  L 8 A2 62* 1k : 14 loops
+  L 8 A2 65* 1k : 1 loops
+  L 8 A3 65* 1k : 13 loops
+  L 9 A1 19* 0k : 1 loops
+  L 9 A1 20* 0k : 10 loops
+  L 9 A1 21* 0k : 12 loops
+  L 9 A1 23* 0k : 1 loops
+  L 9 A1 24* 0k : 4 loops
+  L 9 A1 25* 0k : 1 loops
+  L10 A1 89* 1k : 29 loops
+  L10 A1 93* 1k : 1 loops
+  L10 A1 94* 1k : 1 loops
+  L11 A1 96* 1k : 12 loops
+  L11 A1 97* 1k : 1 loops
+  L11 A1 98* 1k : 1 loops
+  L11 A1 99* 1k : 4 loops
+  L11 A1 100* 1k : 7 loops
+  L11 A2 100* 1k : 2 loops
+  L11 A2 101* 1k : 2 loops
+  L12 A1 66* 1k : 2 loops
+  L12 A1 67* 1k : 7 loops
+  L12 A1 69* 1k : 3 loops
+  L12 A1 70* 1k : 5 loops
+  L12 A1 71* 1k : 7 loops
+  L12 A1 72* 1k : 2 loops
+  L12 A2 66* 1k : 3 loops
+  L13 A1 82* 1k : 1 loops
+  L13 A1 84* 1k : 19 loops
+  L13 A1 87* 1k : 1 loops
+  L13 A1 88* 1k : 1 loops
+  L13 A2 83* 1k : 1 loops
+  L13 A2 88* 1k : 1 loops
+  L13 A3 84* 1k : 1 loops
+  L13 A3 88* 1k : 1 loops
+  L14 A1 112* 1k : 23 loops
+  L14 A1 114* 1k : 13 loops
+  L14 A1 115* 1k : 13 loops
+  L14 A1 116* 1k : 13 loops
+  L14 A1 117* 1k : 14 loops
+  L15 A1 104* 1k : 8 loops
+  L15 A1 106* 1k : 7 loops
+  L15 A1 107* 1k : 1 loops
+  L15 A1 108* 1k : 5 loops
+  L15 A1 109* 1k : 2 loops
+  L15 A1 110* 1k : 5 loops
+  L16 A1  0* 0k : 2 loops
+  L16 A1 33* 0k : 3 loops
+  L17 A1  9* 0k : 6 loops
+  L18 A1  0* 0k : 1 loops
+  L18 A1 33* 0k : 5 loops
+  L19 A1 40* 0k : 31 loops
+  L21 A1 119* 1k : 9 loops
+  L22 A1 52* 1k : 12 loops
+  L22 A1 53* 1k : 1 loops
+  L22 A1 54* 1k : 1 loops
+  L22 A1 55* 1k : 1 loops
+  L22 A1 56* 1k : 8 loops
+  L22 A1 57* 1k : 14 loops
+  L23 A1 35* 0k : 2 loops
+  L23 A2 33* 0k : 10 loops
+  L23 A2 37* 0k : 2 loops
+  L24 A1 12* 0k : 6 loops
+  L24 A1 13* 0k : 1 loops
+  L24 A1 15* 0k : 5 loops
+  L24 A1 16* 0k : 1 loops
+  L24 A1 17* 0k : 4 loops
+  L24 A1 18* 0k : 3 loops
+  L26 A1 26* 0k : 2 loops
+  L26 A1 27* 0k : 3 loops
+  L26 A1 28* 0k : 3 loops
+  L26 A1 29* 0k : 3 loops
+  L26 A1 30* 0k : 3 loops
+  L26 A1 32* 0k : 3 loops
+  L27 A1  8* 0k : 1 loops
+  L27 A1 11* 0k : 1 loops
+  L28 A1 43* 1k : 1 loops
+  L31 A1 118* 1k : 4 loops
+  L34 A1 120* 1k : 12 loops
+  L36 A1 74* 1k : 1 loops
+  L36 A1 75* 1k : 3 loops
+  L36 A1 76* 1k : 8 loops
+  L36 A1 79* 1k : 1 loops
+  L36 A1 80* 1k : 1 loops

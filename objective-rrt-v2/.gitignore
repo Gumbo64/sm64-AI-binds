@@ -11,3 +11,23 @@
 __pycache__/
 # Reference material fetched from the web
 /ref/
+# Core dumps, ROMs, and large generated replay/cache artifacts under tools/
+core.*
+*.z64
+*.v64
+*.n64
+# oss2-p2p identity keys
+*.key
+tools/**/*.m64
+tools/**/*.bin
+tools/**/*.npy
+tools/**/*.jsonl
+tools/**/*.log
+tools/jp_port/chain/
+tools/jp_port/chain_v*/
+tools/jp_port/repairs/
+tools/old_star_opt/**/*.json
+!tools/gpu_matrix/*.json
+!tools/jp_port/castle_waypoints.json
+!tools/jp_port/sync_report.json
+

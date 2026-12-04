@@ -1,0 +1,3388 @@
+{
+  "total_visits": 109,
+  "total_stars": 120,
+  "freedom_counts": {
+    "Fixed-Anchor": 10,
+    "Course-Batch-Reorderable": 90,
+    "Freely-Reroutable": 5,
+    "Floor-Reorderable": 4
+  },
+  "coin100_courses": {
+    "CCM": {
+      "max_coins": 154,
+      "tas_pair": "S3 (Li'l Penguin Lost -> Slide Race)",
+      "alt_pairs": [
+        "S1 (Slip Slidin' Away, slide coins -> 100c -> S1)",
+        "S4 (8 Red Coins, +16c synergy)",
+        "S2 (Tuxie's Mother)",
+        "S5 (Snowman's Lost His Head)"
+      ],
+      "note": "Slide alone has 76+ coins; pairing with S1 or S4 dodges V002's A2=2 Tuxie/Penguin 0x20001306 diff."
+    },
+    "WF": {
+      "max_coins": 141,
+      "tas_pair": "S4 (8 Red Coins)",
+      "alt_pairs": [
+        "S6 (Blast Away the Wall \u2014 ALREADY verified Route-Free 2-star PASS in 41s!)",
+        "S2 (Top of Fortress)",
+        "S3 (Shoot into Wild Blue)",
+        "S5 (Fall onto Caged Island)"
+      ],
+      "note": "Pairing 100c -> S6 (cannonless) avoids Floating Isle red-coin climb; requires >=1\u2605 (WF door) & Act 1..6."
+    },
+    "BoB": {
+      "max_coins": 146,
+      "tas_pair": "S2 (Footrace with Koopa the Quick)",
+      "alt_pairs": [
+        "S5 (Mario Wings to the Sky \u2014 ALREADY verified JP PASS in coin100_bob_jp.json!)",
+        "S4 (8 Red Coins, +16c)",
+        "S3 (Shoot to Island in the Sky)",
+        "S6 (Behind Chain Chomp's Gate)"
+      ],
+      "note": "Opening BoB cannons + pairing 100c -> S5 dodges V019's A2=2 Koopa 0x20001306 diff AND skips manual Koopa race!"
+    },
+    "BBH": {
+      "max_coins": 151,
+      "tas_pair": "S2 (Merry-Go-Round)",
+      "alt_pairs": [
+        "S4 (8 Red Coins, +16c)",
+        "S3 (Secret of the Haunted Books)",
+        "S5 (Big Boo's Balcony)",
+        "S6 (Eye to Eye, needs Vanish Cap)"
+      ],
+      "note": "Needs S1 cleared first (so Boos/Merry-Go-Round/upper doors spawn). Pairing with S4 or S5 avoids V027's rel=1461 A2=2 collision diff."
+    },
+    "DDD": {
+      "max_coins": 106,
+      "tas_pair": "S3 (Pole-Jumping for Red Coins)",
+      "alt_pairs": [
+        "S4 (Through the Jet Stream)",
+        "S5 (Manta Ray's Reward)",
+        "S6 (Collect the Caps, needs Vanish+Metal)",
+        "S2 (Chests in the Current)"
+      ],
+      "note": "Tightest non-JRB slack (+6c, 106 total); MUST press 30hb Blue Coin Switch in A2. Act >=2 or post-Bowser2 spawns poles cleanly; S3 reds give +16c."
+    },
+    "HMC": {
+      "max_coins": 139,
+      "tas_pair": "S2 (Elevating for 8 Red Coins)",
+      "alt_pairs": [
+        "S1 (Swimming Beast in the Cavern / Dorrie \u2014 ALREADY verified JP PASS in coin100_hmc_jp.json!)",
+        "S4 (Navigating Toxic Maze)",
+        "S5 (A-Maze-Ing Emergency Exit)",
+        "S6 (Watch for Rolling Rocks)"
+      ],
+      "note": "Dorrie cavern + Toxic Maze + 35hb Blue Switch give easy 100c; pairing with S1 (Dorrie) avoids elevator red-coin backtracking (proven in #59!)."
+    },
+    "LLL": {
+      "max_coins": 133,
+      "tas_pair": "S5 (Hot-Foot-It into the Volcano)",
+      "alt_pairs": [
+        "S3 (8-Coin Puzzle, +16c)",
+        "S6 (Elevator Tour in the Volcano)",
+        "S1 (Boil the Big Bully)",
+        "S2 (Bully the Bullies)",
+        "S4 (Red-Hot Log Rolling)"
+      ],
+      "note": "V053 has MAJOR JP physics diff (A2=3: Koopa Shell wall-touch zeroes fv). Pairing 100c -> S3 (8 reds, no volcano warp) or S6 with non-shell/wide-shell line cleanly sidesteps it."
+    },
+    "SSL": {
+      "max_coins": 136,
+      "tas_pair": "S6 (Pyramid Puzzle)",
+      "alt_pairs": [
+        "S3 (Inside the Ancient Pyramid)",
+        "S5 (Free Flying for 8 Red Coins, +16c outside)",
+        "S4 (Stand Tall on 4 Pillars -> Eyerok)"
+      ],
+      "note": "1-way A1->A2 Pyramid warp requires >=57c in A1 (or 53c + Pyramid Blue Switch). Wing Cap (V009) makes outside rings/boxes fast."
+    },
+    "JRB": {
+      "max_coins": 104,
+      "tas_pair": "S4 (Red Coins on the Ship Afloat)",
+      "alt_pairs": [
+        "S6 (Through the Jet Stream \u2014 ALREADY verified Route-Free 2-star PASS!)",
+        "S2 (Can the Eel Come Out to Play?)",
+        "S3 (Treasure of the Ocean Cave)",
+        "S5 (Blast to the Stone Pillar)"
+      ],
+      "note": "Tightest coin slack in SM64 (+4c, 104 total); MUST hit 30hb Blue Switch + Metal Cap (V040) for fast bottom movement; Act >=2 keeps ship raised."
+    },
+    "TTM": {
+      "max_coins": 137,
+      "tas_pair": "S3 (Scary 'Shrooms, Red Coins)",
+      "alt_pairs": [
+        "S4 (Mysterious Mountainside \u2014 slide has 50+ coins!)",
+        "S5 (Breathtaking View from Bridge)",
+        "S1 (Scale the Mountain)",
+        "S6 (Blast to the Lonely Mushroom)"
+      ],
+      "note": "Slide + red coins + Monty Moles give generous +37c slack; S3 or S4 are both super clean 100c companions."
+    },
+    "THI": {
+      "max_coins": 192,
+      "tas_pair": "S3 (Rematch with Koopa the Quick)",
+      "alt_pairs": [
+        "S1 (Pluck the Piranha Flower)",
+        "S2 (Tip Top of Huge Island)",
+        "S5 (Wiggler's Red Coins, +16c)",
+        "S4 (Five Itty Bitty Secrets)"
+      ],
+      "note": "Richest coin course in SM64 (192c \u2014 Giant Goombas drop 5c Blue Coins!). Pairing 100c -> S1/S2/S5 COMPLETELY DODGES V077's A2=2 Koopa 0x20001306 diff!"
+    },
+    "SL": {
+      "max_coins": 127,
+      "tas_pair": "S5 (Shell Shreddin' for Red Coins)",
+      "alt_pairs": [
+        "S6 (Into the Igloo \u2014 Igloo A2 holds 38c incl. 2 Blue Coins, no Moneybag dupe needed!)",
+        "S2 (Chill with the Bully)",
+        "S3 (In the Deep Freeze)",
+        "S4 (Whirl from the Freezing Pond)"
+      ],
+      "note": "7310M uses Rapid Moneybag Duplication for +40c without Igloo; rerouting 100c -> S6 (via Igloo A2) is far easier for automated search (requires Vanish Cap V000)."
+    },
+    "WDW": {
+      "max_coins": 152,
+      "tas_pair": "S5 (Go to Town for Red Coins)",
+      "alt_pairs": [
+        "S6 (Quick Race Through Downtown, needs Vanish Cap)",
+        "S3 (Secrets in the Shallows & Sky)",
+        "S4 (Express Elevator)"
+      ],
+      "note": "Downtown A2 has 8 reds (+16c) + 30hb Blue Switch + boxes; high-water painting entry makes reaching Downtown cannonless fast."
+    },
+    "RR": {
+      "max_coins": 146,
+      "tas_pair": "S6 (Somewhere Over the Rainbow)",
+      "alt_pairs": [
+        "S3 (Coins Amassed in a Maze \u2014 8 reds + 20hb Blue Switch right there!)",
+        "S2 (Big House in the Sky)",
+        "S5 (Tricky Triangles)"
+      ],
+      "note": "8 reds + Maze Blue Switch (20hb) + Cruiser coins easily hit 100c; pairing with S3 avoids Cruiser/cannon detour."
+    },
+    "TTC": {
+      "max_coins": 128,
+      "tas_pair": "S6 (Stop Time for Red Coins)",
+      "alt_pairs": [
+        "S5 (Stomp on the Thwomp)",
+        "S4 (Timed Jumps on Moving Bars)",
+        "S3 (Get a Hand)",
+        "S1 (Roll into the Cage)",
+        "S2 (The Pit and the Pendulums)"
+      ],
+      "note": "7310M runs TTC_SPEED_RANDOM (ttc_speed=2, Extreme RNG!). Entering at 12 o'clock (STOPPED, ttc_speed=0) makes 100c -> S6 100% deterministic (0 RNG cog drift)!"
+    }
+  },
+  "visits": [
+    {
+      "visit_idx": 0,
+      "level_name": "VCutM",
+      "act": 0,
+      "us_frames": "1852..2683",
+      "us_dur": 832,
+      "stars_collected": [
+        "VCutM:S1"
+      ],
+      "hub_room": "Castle Grounds -> Moat (VCutM)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 249,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Castle Grounds -> VCutM hole; unlocks Vanish Cap Switch 0x08)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V000, V025] (must precede BBH:S6 V026 / V029 VCutM; earliest=V000)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "V"
+    },
+    {
+      "visit_idx": 1,
+      "level_name": "CCM",
+      "act": 1,
+      "us_frames": "3393..4235",
+      "us_dur": 843,
+      "stars_collected": [
+        "CCM:S1"
+      ],
+      "hub_room": "Lobby 1F Left: CCM Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 777,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (OR door-clip; 7310M clips CCM 3\u2605 door at 1\u2605 in V001!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (Lobby 3\u2605 door or clip; V002 S3 after 1 CCM\u2605)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 2,
+      "level_name": "CCM",
+      "act": 2,
+      "us_frames": "4488..6797",
+      "us_dur": 2310,
+      "stars_collected": [
+        "CCM:100c",
+        "CCM:S3"
+      ],
+      "hub_room": "Lobby 1F Left: CCM Room (L6A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 1982,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (OR door-clip; 7310M clips CCM 3\u2605 door at 1\u2605 in V001!)",
+        "Act >=2 (Big Penguin Race) \u2014 unlocked after 1\u2605 in CCM (or Act 2 select)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (Lobby 3\u2605 door or clip; V002 S3 after 1 CCM\u2605)",
+      "within_visit_freedom": [
+        "100c (154c avail) paired with S3 (Li'l Penguin Lost -> Slide Race); alts: S1 (Slip Slidin' Away, slide coins -> 100c -> S1), S4 (8 Red Coins, +16c synergy)",
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 3,
+      "level_name": "CCM",
+      "act": 1,
+      "us_frames": "7050..7689",
+      "us_dur": 640,
+      "stars_collected": [
+        "CCM:S2"
+      ],
+      "hub_room": "Lobby 1F Left: CCM Room (L6A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 563,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (OR door-clip; 7310M clips CCM 3\u2605 door at 1\u2605 in V001!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (Lobby 3\u2605 door or clip; V002 S3 after 1 CCM\u2605)",
+      "within_visit_freedom": [
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 4,
+      "level_name": "CCM",
+      "act": 1,
+      "us_frames": "7942..9016",
+      "us_dur": 1075,
+      "stars_collected": [
+        "CCM:S4"
+      ],
+      "hub_room": "Lobby 1F Left: CCM Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 1027,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (OR door-clip; 7310M clips CCM 3\u2605 door at 1\u2605 in V001!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (Lobby 3\u2605 door or clip; V002 S3 after 1 CCM\u2605)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 5,
+      "level_name": "CCM",
+      "act": 5,
+      "us_frames": "9269..10480",
+      "us_dur": 1212,
+      "stars_collected": [
+        "CCM:S5"
+      ],
+      "hub_room": "Lobby 1F Left: CCM Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1122,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (OR door-clip; 7310M clips CCM 3\u2605 door at 1\u2605 in V001!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (Lobby 3\u2605 door or clip; V002 S3 after 1 CCM\u2605)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 6,
+      "level_name": "CCM",
+      "act": 1,
+      "us_frames": "10733..11053",
+      "us_dur": 321,
+      "stars_collected": [
+        "CCM:S6"
+      ],
+      "hub_room": "Lobby 1F Left: CCM Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 275,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (OR door-clip; 7310M clips CCM 3\u2605 door at 1\u2605 in V001!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (Lobby 3\u2605 door or clip; V002 S3 after 1 CCM\u2605)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 7,
+      "level_name": "PSS",
+      "act": 1,
+      "us_frames": "11450..12287",
+      "us_dur": 838,
+      "stars_collected": [
+        "PSS:S1"
+      ],
+      "hub_room": "Lobby 1F Upper/Center: PSS / BitDW / TotWC (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 774,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (PSS room in Lobby)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Freely-Reroutable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 8,
+      "level_name": "BitDW",
+      "act": 1,
+      "us_frames": "12587..13697",
+      "us_dur": 1111,
+      "stars_collected": [
+        "BitDW:S1"
+      ],
+      "hub_room": "Lobby 1F Upper/Center: PSS / BitDW / TotWC (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 436,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "8\u2605 Star Door (OR Lobby SBLJ/clip; 7310M enters at 9\u2605)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Freely-Reroutable",
+      "legal_window": "[V007, V106] (anytime after 8\u2605 in Lobby; Bowser 1 Key 1 skipped via V029!)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 9,
+      "level_name": "TotWC",
+      "act": 1,
+      "us_frames": "13759..14441",
+      "us_dur": 683,
+      "stars_collected": [
+        "TotWC:S1"
+      ],
+      "hub_room": "Lobby 1F Upper/Center: PSS / BitDW / TotWC (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 186,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "10\u2605 (Lobby Sun Carpet look-up trigger; unlocks Wing Cap Switch 0x02)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V009, V018] (requires 10\u2605; must precede Wing-Cap BoB V019 / SSL V055 / WMotR V106)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 10,
+      "level_name": "PSS",
+      "act": 1,
+      "us_frames": "14743..15454",
+      "us_dur": 712,
+      "stars_collected": [
+        "PSS:S2"
+      ],
+      "hub_room": "Lobby 1F Upper/Center: PSS / BitDW / TotWC (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 671,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (PSS room in Lobby)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Freely-Reroutable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 11,
+      "level_name": "WF",
+      "act": 1,
+      "us_frames": "15795..16814",
+      "us_dur": 1020,
+      "stars_collected": [
+        "WF:S1"
+      ],
+      "hub_room": "Lobby 1F Right: WF Room (L6A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 142,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (WF room in Lobby)"
+      ],
+      "couplings": [
+        "Must precede WF:S2 (raises tower)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby; WF:S1 before WF:S2)",
+      "within_visit_freedom": [
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 12,
+      "level_name": "WF",
+      "act": 2,
+      "us_frames": "17067..17528",
+      "us_dur": 462,
+      "stars_collected": [
+        "WF:S2"
+      ],
+      "hub_room": "Lobby 1F Right: WF Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 90,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (WF room in Lobby)",
+        "WF:S1 cleared (raises Whomp Fortress tower!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby; WF:S1 before WF:S2)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 13,
+      "level_name": "WF",
+      "act": 1,
+      "us_frames": "17781..18159",
+      "us_dur": 379,
+      "stars_collected": [
+        "WF:S3"
+      ],
+      "hub_room": "Lobby 1F Right: WF Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 76,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (WF room in Lobby)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby; WF:S1 before WF:S2)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 14,
+      "level_name": "WF",
+      "act": 1,
+      "us_frames": "18412..19994",
+      "us_dur": 1583,
+      "stars_collected": [
+        "WF:100c",
+        "WF:S4"
+      ],
+      "hub_room": "Lobby 1F Right: WF Room (L6A1)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 554,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (WF room in Lobby)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby; WF:S1 before WF:S2)",
+      "within_visit_freedom": [
+        "100c (141c avail) paired with S4 (8 Red Coins); alts: S6 (Blast Away the Wall \u2014 ALREADY verified Route-Free 2-star PASS in 41s!), S2 (Top of Fortress)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 15,
+      "level_name": "WF",
+      "act": 1,
+      "us_frames": "20247..20668",
+      "us_dur": 422,
+      "stars_collected": [
+        "WF:S5"
+      ],
+      "hub_room": "Lobby 1F Right: WF Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 32,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (WF room in Lobby)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby; WF:S1 before WF:S2)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 16,
+      "level_name": "WF",
+      "act": 1,
+      "us_frames": "20921..21239",
+      "us_dur": 319,
+      "stars_collected": [
+        "WF:S6"
+      ],
+      "hub_room": "Lobby 1F Right: WF Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 49,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "1\u2605 door (WF room in Lobby)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V001, V106] (anytime after 1\u2605 in Lobby; WF:S1 before WF:S2)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 17,
+      "level_name": "BoB",
+      "act": 1,
+      "us_frames": "21672..22109",
+      "us_dur": 438,
+      "stars_collected": [
+        "BoB:S6"
+      ],
+      "hub_room": "Lobby 1F Left-Front: BoB Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 358,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Lobby BoB door)"
+      ],
+      "couplings": [
+        "Death-exit (spends 1 life; saves ~80-150f over star-dance exit, requires lives >= 2)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (0\u2605 Lobby; Wing-Cap V019/V021/V022 after TotWC V009 unless using cannons)",
+      "within_visit_freedom": [
+        "Exit choice: death-exit (fast, -1 life) vs normal star-exit (0 lives lost, slightly slower)"
+      ],
+      "is_100c": false,
+      "is_death_exit": true,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 18,
+      "level_name": "BoB",
+      "act": 1,
+      "us_frames": "22314..23404",
+      "us_dur": 1091,
+      "stars_collected": [
+        "BoB:S1"
+      ],
+      "hub_room": "Lobby 1F Left-Front: BoB Room (L6A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 821,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Lobby BoB door)"
+      ],
+      "couplings": [
+        "Must precede BoB:S2 (unlocks Koopa race)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (0\u2605 Lobby; Wing-Cap V019/V021/V022 after TotWC V009 unless using cannons)",
+      "within_visit_freedom": [
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 19,
+      "level_name": "BoB",
+      "act": 2,
+      "us_frames": "23657..26173",
+      "us_dur": 2517,
+      "stars_collected": [
+        "BoB:100c",
+        "BoB:S2"
+      ],
+      "hub_room": "Lobby 1F Left-Front: BoB Room (L6A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 2271,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Lobby BoB door)",
+        "BoB:S1 cleared (spawns Koopa the Quick!)",
+        "Wing Cap Switch (V009 TotWC) for fast sky flight (cannonless)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (0\u2605 Lobby; Wing-Cap V019/V021/V022 after TotWC V009 unless using cannons)",
+      "within_visit_freedom": [
+        "100c (146c avail) paired with S2 (Footrace with Koopa the Quick); alts: S5 (Mario Wings to the Sky \u2014 ALREADY verified JP PASS in coin100_bob_jp.json!), S4 (8 Red Coins, +16c)",
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars",
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 20,
+      "level_name": "BoB",
+      "act": 3,
+      "us_frames": "26426..27007",
+      "us_dur": 582,
+      "stars_collected": [
+        "BoB:S3"
+      ],
+      "hub_room": "Lobby 1F Left-Front: BoB Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 504,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Lobby BoB door)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (0\u2605 Lobby; Wing-Cap V019/V021/V022 after TotWC V009 unless using cannons)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 21,
+      "level_name": "BoB",
+      "act": 1,
+      "us_frames": "27260..28266",
+      "us_dur": 1007,
+      "stars_collected": [
+        "BoB:S4"
+      ],
+      "hub_room": "Lobby 1F Left-Front: BoB Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 917,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Lobby BoB door)",
+        "Wing Cap Switch (V009 TotWC) for fast sky flight (cannonless)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (0\u2605 Lobby; Wing-Cap V019/V021/V022 after TotWC V009 unless using cannons)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 22,
+      "level_name": "BoB",
+      "act": 3,
+      "us_frames": "28519..29314",
+      "us_dur": 796,
+      "stars_collected": [
+        "BoB:S5"
+      ],
+      "hub_room": "Lobby 1F Left-Front: BoB Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 710,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "0\u2605 (Lobby BoB door)",
+        "Wing Cap Switch (V009 TotWC) for fast sky flight (cannonless)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V000, V106] (0\u2605 Lobby; Wing-Cap V019/V021/V022 after TotWC V009 unless using cannons)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 23,
+      "level_name": "BBH",
+      "act": 1,
+      "us_frames": "29904..31156",
+      "us_dur": 1253,
+      "stars_collected": [
+        "BBH:S1"
+      ],
+      "hub_room": "Castle Courtyard: BBH Cage (L26A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 193,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "12\u2605 (spawns Big Boo in Courtyard L26A1; or 15\u2605 in casual)"
+      ],
+      "couplings": [
+        "Must precede BBH:S2..S6 (unlocks Act 2+)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V011, V106] (after 12\u2605 Courtyard Boo; BBH:S1 first; BBH:S6 after VCutM V000)",
+      "within_visit_freedom": [
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 24,
+      "level_name": "BBH",
+      "act": 2,
+      "us_frames": "31532..32544",
+      "us_dur": 1013,
+      "stars_collected": [
+        "BBH:S4"
+      ],
+      "hub_room": "Castle Courtyard: BBH Cage (L26A1)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 845,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "12\u2605 (spawns Big Boo in Courtyard L26A1; or 15\u2605 in casual)",
+        "BBH:S1 cleared (enables Act >=2: Merry-Go-Round, Books, Balcony, Eye)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V011, V106] (after 12\u2605 Courtyard Boo; BBH:S1 first; BBH:S6 after VCutM V000)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 25,
+      "level_name": "BBH",
+      "act": 2,
+      "us_frames": "32920..33394",
+      "us_dur": 475,
+      "stars_collected": [
+        "BBH:S3"
+      ],
+      "hub_room": "Castle Courtyard: BBH Cage (L26A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 40,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "12\u2605 (spawns Big Boo in Courtyard L26A1; or 15\u2605 in casual)",
+        "BBH:S1 cleared (enables Act >=2: Merry-Go-Round, Books, Balcony, Eye)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V011, V106] (after 12\u2605 Courtyard Boo; BBH:S1 first; BBH:S6 after VCutM V000)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 26,
+      "level_name": "BBH",
+      "act": 2,
+      "us_frames": "33770..34683",
+      "us_dur": 914,
+      "stars_collected": [
+        "BBH:S6"
+      ],
+      "hub_room": "Castle Courtyard: BBH Cage (L26A1)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 741,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "12\u2605 (spawns Big Boo in Courtyard L26A1; or 15\u2605 in casual)",
+        "BBH:S1 cleared (enables Act >=2: Merry-Go-Round, Books, Balcony, Eye)",
+        "Vanish Cap Switch (V000 VCutM) for BBH:S6 Eye room wall"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V011, V106] (after 12\u2605 Courtyard Boo; BBH:S1 first; BBH:S6 after VCutM V000)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "V"
+    },
+    {
+      "visit_idx": 27,
+      "level_name": "BBH",
+      "act": 2,
+      "us_frames": "35123..37557",
+      "us_dur": 2435,
+      "stars_collected": [
+        "BBH:100c",
+        "BBH:S2"
+      ],
+      "hub_room": "Castle Courtyard: BBH Cage (L26A1)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 459,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "12\u2605 (spawns Big Boo in Courtyard L26A1; or 15\u2605 in casual)",
+        "BBH:S1 cleared (enables Act >=2: Merry-Go-Round, Books, Balcony, Eye)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V011, V106] (after 12\u2605 Courtyard Boo; BBH:S1 first; BBH:S6 after VCutM V000)",
+      "within_visit_freedom": [
+        "100c (151c avail) paired with S2 (Merry-Go-Round); alts: S4 (8 Red Coins, +16c), S3 (Secret of the Haunted Books)",
+        "JP Family D (BBH collision rel=1461): alternate 100c companion (S4/S5) or slightly wider jump arc"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 28,
+      "level_name": "BBH",
+      "act": 2,
+      "us_frames": "37933..38750",
+      "us_dur": 818,
+      "stars_collected": [
+        "BBH:S5"
+      ],
+      "hub_room": "Castle Courtyard: BBH Cage (L26A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 155,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "12\u2605 (spawns Big Boo in Courtyard L26A1; or 15\u2605 in casual)",
+        "BBH:S1 cleared (enables Act >=2: Merry-Go-Round, Books, Balcony, Eye)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V011, V106] (after 12\u2605 Courtyard Boo; BBH:S1 first; BBH:S6 after VCutM V000)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 29,
+      "level_name": "VCutM",
+      "act": 2,
+      "us_frames": "39238..39624",
+      "us_dur": 387,
+      "stars_collected": [],
+      "hub_room": "Castle Grounds -> Moat SBLJ -> Basement (L16->L18->L16->L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 32,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Vanish Cap (optional, speeds VCutM) + Moat MUST remain UN-drained (so water-jump restores -1.1M fv in L16A1!)"
+      ],
+      "couplings": [
+        "HARD PHYSICAL CARRYOVER: conserves fv=-1,112,360 from VCutM L18A1 -> L16A1 moat water-jump -> undrained Basement Moat Door -> L6A3"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V029, V029] (Basement-entry anchor if skipping Key 1; OR replace entirely by beating Bowser 1 in V008!)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "V"
+    },
+    {
+      "visit_idx": 30,
+      "level_name": "DDD",
+      "act": 1,
+      "us_frames": "40393..43149",
+      "us_dur": 2757,
+      "stars_collected": [
+        "DDD:100c",
+        "DDD:S3"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 2431,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ) + 30\u2605 Star Door (OR BLJ/MIPS clip)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V035] before BitFS (DDD:S1 must precede V036 BitFS; other DDD stars [V030, V106])",
+      "within_visit_freedom": [
+        "100c (106c avail) paired with S3 (Pole-Jumping for Red Coins); alts: S4 (Through the Jet Stream), S5 (Manta Ray's Reward)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 31,
+      "level_name": "DDD",
+      "act": 1,
+      "us_frames": "43408..44353",
+      "us_dur": 946,
+      "stars_collected": [
+        "DDD:S2"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 855,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ) + 30\u2605 Star Door (OR BLJ/MIPS clip)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V035] before BitFS (DDD:S1 must precede V036 BitFS; other DDD stars [V030, V106])",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 32,
+      "level_name": "DDD",
+      "act": 1,
+      "us_frames": "44612..45745",
+      "us_dur": 1134,
+      "stars_collected": [
+        "DDD:S4"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 1034,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ) + 30\u2605 Star Door (OR BLJ/MIPS clip)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V035] before BitFS (DDD:S1 must precede V036 BitFS; other DDD stars [V030, V106])",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 33,
+      "level_name": "DDD",
+      "act": 1,
+      "us_frames": "46004..47250",
+      "us_dur": 1247,
+      "stars_collected": [
+        "DDD:S6"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 1137,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ) + 30\u2605 Star Door (OR BLJ/MIPS clip)",
+        "Vanish Cap (V000) + Metal Cap (V040) normally (7310M clips/skips Metal Cap in V033!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V035] before BitFS (DDD:S1 must precede V036 BitFS; other DDD stars [V030, V106])",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 34,
+      "level_name": "DDD",
+      "act": 1,
+      "us_frames": "47509..48545",
+      "us_dur": 1037,
+      "stars_collected": [
+        "DDD:S1"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 921,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ) + 30\u2605 Star Door (OR BLJ/MIPS clip)"
+      ],
+      "couplings": [
+        "Must precede DDD:S5 & BitFS (moves sub/painting back)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V035] before BitFS (DDD:S1 must precede V036 BitFS; other DDD stars [V030, V106])",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 35,
+      "level_name": "DDD",
+      "act": 5,
+      "us_frames": "48846..49416",
+      "us_dur": 571,
+      "stars_collected": [
+        "DDD:S5"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 482,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ) + 30\u2605 Star Door (OR BLJ/MIPS clip)",
+        "DDD:S1 cleared (moves Bowser Sub back so Manta Ray / Act 5 spawns!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V035] before BitFS (DDD:S1 must precede V036 BitFS; other DDD stars [V030, V106])",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 36,
+      "level_name": "BitFS",
+      "act": 5,
+      "us_frames": "49640..51250",
+      "us_dur": 1611,
+      "stars_collected": [
+        "BitFS:S1"
+      ],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1577,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access + 30\u2605 Door + DDD:S1 cleared (moves DDD painting back to reveal BitFS trapdoor!)"
+      ],
+      "couplings": [
+        "Direct pipe chain V036 BitFS -> V037 Bowser2 -> V038 Castle (20c carried over)"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V035+, V067] (requires Basement + 30\u2605 + DDD:S1; must precede all Upstairs V068..V108!)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 37,
+      "level_name": "Bowser2",
+      "act": 5,
+      "us_frames": "51251..52306",
+      "us_dur": 1056,
+      "stars_collected": [],
+      "hub_room": "Basement Back (30\u2605 Door): DDD / BitFS / Bowser2 (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 2,
+      "rng_ticks": 973,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "BitFS pipe reached (V036 -> V037 chained directly; grants Key 2 0x20)"
+      ],
+      "couplings": [
+        "Direct pipe chain V036 BitFS -> V037 Bowser2 -> V038 Castle (20c carried over)"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V035+, V067] (requires Basement + 30\u2605 + DDD:S1; must precede all Upstairs V068..V108!)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 38,
+      "level_name": "Castle",
+      "act": 5,
+      "us_frames": "52307..53589",
+      "us_dur": 1283,
+      "stars_collected": [
+        "Castle:MIPS1",
+        "Castle:Toad1"
+      ],
+      "hub_room": "Basement Hub: MIPS / Toad1 (L6A3)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 3,
+      "rng_ticks": 278,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access + >=15\u2605 (MIPS1) + >=12\u2605 (Toad1); 7310M grabs right after Bowser2 exit"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Floor-Reorderable",
+      "legal_window": "[V030, V106] (MIPS1 >=15\u2605, Toad1 >=12\u2605, anytime in Basement)",
+      "within_visit_freedom": [
+        "JP Family C (Castle NPC): normal grab/talk instead of -269fv slide-grab (already battletest PASS)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 39,
+      "level_name": "HMC",
+      "act": 1,
+      "us_frames": "53590..54069",
+      "us_dur": 480,
+      "stars_collected": [],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 127,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Direct warp chain V039 HMC -> V040 CotMC (Dorrie cavern underwater metal-cap warp)"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V030, V060] (anytime in Basement; CotMC Metal Cap must precede JRB V061..V066 if using Metal Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 40,
+      "level_name": "CotMC",
+      "act": 1,
+      "us_frames": "54070..54771",
+      "us_dur": 702,
+      "stars_collected": [
+        "CotMC:S1"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 242,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access -> HMC Dorrie Cavern warp (V039 -> V040); unlocks Metal Cap Switch 0x04"
+      ],
+      "couplings": [
+        "Direct warp chain V039 HMC -> V040 CotMC (Dorrie cavern underwater metal-cap warp)"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V030, V060] (anytime in Basement; CotMC Metal Cap must precede JRB V061..V066 if using Metal Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "M"
+    },
+    {
+      "visit_idx": 41,
+      "level_name": "HMC",
+      "act": 1,
+      "us_frames": "55039..57706",
+      "us_dur": 2668,
+      "stars_collected": [
+        "HMC:100c",
+        "HMC:S2"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 693,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access)",
+      "within_visit_freedom": [
+        "100c (139c avail) paired with S2 (Elevating for 8 Red Coins); alts: S1 (Swimming Beast in the Cavern / Dorrie \u2014 ALREADY verified JP PASS in coin100_hmc_jp.json!), S4 (Navigating Toxic Maze)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 42,
+      "level_name": "HMC",
+      "act": 1,
+      "us_frames": "57974..58419",
+      "us_dur": 446,
+      "stars_collected": [
+        "HMC:S1"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 87,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 43,
+      "level_name": "HMC",
+      "act": 3,
+      "us_frames": "58687..59203",
+      "us_dur": 517,
+      "stars_collected": [
+        "HMC:S3"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 101,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Death-exit (spends 1 life; saves ~80-150f over star-dance exit, requires lives >= 2)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access)",
+      "within_visit_freedom": [
+        "Exit choice: death-exit (fast, -1 life) vs normal star-exit (0 lives lost, slightly slower)"
+      ],
+      "is_100c": false,
+      "is_death_exit": true,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 44,
+      "level_name": "HMC",
+      "act": 4,
+      "us_frames": "59427..59935",
+      "us_dur": 509,
+      "stars_collected": [
+        "HMC:S4"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 99,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Death-exit (spends 1 life; saves ~80-150f over star-dance exit, requires lives >= 2)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access)",
+      "within_visit_freedom": [
+        "Exit choice: death-exit (fast, -1 life) vs normal star-exit (0 lives lost, slightly slower)"
+      ],
+      "is_100c": false,
+      "is_death_exit": true,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 45,
+      "level_name": "HMC",
+      "act": 5,
+      "us_frames": "60159..60667",
+      "us_dur": 509,
+      "stars_collected": [
+        "HMC:S5"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 99,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Death-exit (spends 1 life; saves ~80-150f over star-dance exit, requires lives >= 2)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access)",
+      "within_visit_freedom": [
+        "Exit choice: death-exit (fast, -1 life) vs normal star-exit (0 lives lost, slightly slower)"
+      ],
+      "is_100c": false,
+      "is_death_exit": true,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 46,
+      "level_name": "HMC",
+      "act": 6,
+      "us_frames": "60891..61399",
+      "us_dur": 509,
+      "stars_collected": [
+        "HMC:S6"
+      ],
+      "hub_room": "Basement Left: HMC / CotMC (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 108,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Death-exit (spends 1 life; saves ~80-150f over star-dance exit, requires lives >= 2)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access)",
+      "within_visit_freedom": [
+        "Exit choice: death-exit (fast, -1 life) vs normal star-exit (0 lives lost, slightly slower)"
+      ],
+      "is_100c": false,
+      "is_death_exit": true,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 47,
+      "level_name": "Castle",
+      "act": 6,
+      "us_frames": "61400..62138",
+      "us_dur": 739,
+      "stars_collected": [
+        "Castle:MIPS2"
+      ],
+      "hub_room": "Basement Hub: MIPS / Toad1 (L6A3)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 116,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access + >=50\u2605 (spawns MIPS2!)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Floor-Reorderable",
+      "legal_window": "[V046, V106] (anytime in Basement once >=50\u2605)",
+      "within_visit_freedom": [
+        "JP Family C (Castle NPC): normal grab/talk instead of -269fv slide-grab (already battletest PASS)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 48,
+      "level_name": "LLL",
+      "act": 1,
+      "us_frames": "62139..62698",
+      "us_dur": 560,
+      "stars_collected": [
+        "LLL:S3"
+      ],
+      "hub_room": "Basement Center: LLL (L6A3)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 498,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 49,
+      "level_name": "LLL",
+      "act": 1,
+      "us_frames": "62944..63585",
+      "us_dur": 642,
+      "stars_collected": [
+        "LLL:S6"
+      ],
+      "hub_room": "Basement Center: LLL (L6A3)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 263,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 50,
+      "level_name": "LLL",
+      "act": 1,
+      "us_frames": "63831..64200",
+      "us_dur": 370,
+      "stars_collected": [
+        "LLL:S4"
+      ],
+      "hub_room": "Basement Center: LLL (L6A3)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 315,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 51,
+      "level_name": "LLL",
+      "act": 1,
+      "us_frames": "64446..65014",
+      "us_dur": 569,
+      "stars_collected": [
+        "LLL:S1"
+      ],
+      "hub_room": "Basement Center: LLL (L6A3)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 499,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 52,
+      "level_name": "LLL",
+      "act": 2,
+      "us_frames": "65260..65945",
+      "us_dur": 686,
+      "stars_collected": [
+        "LLL:S2"
+      ],
+      "hub_room": "Basement Center: LLL (L6A3)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 625,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 53,
+      "level_name": "LLL",
+      "act": 5,
+      "us_frames": "66191..68178",
+      "us_dur": 1988,
+      "stars_collected": [
+        "LLL:100c",
+        "LLL:S5"
+      ],
+      "hub_room": "Basement Center: LLL (L6A3)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 3,
+      "rng_ticks": 1519,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "100c (133c avail) paired with S5 (Hot-Foot-It into the Volcano); alts: S3 (8-Coin Puzzle, +16c), S6 (Elevator Tour in the Volcano)",
+        "JP Family B (wall-bonk fv=0 / steep wall-kick bonk, A2=3): steer wider off wall / avoid shell wall-scrape / non-BLJ wall-kick"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 54,
+      "level_name": "SSL",
+      "act": 1,
+      "us_frames": "68494..69042",
+      "us_dur": 549,
+      "stars_collected": [
+        "SSL:S1"
+      ],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 463,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 55,
+      "level_name": "SSL",
+      "act": 2,
+      "us_frames": "69290..70297",
+      "us_dur": 1008,
+      "stars_collected": [
+        "SSL:S5"
+      ],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 919,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)",
+        "Wing Cap Switch (V009 TotWC) for V055/V057 sky flight"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 56,
+      "level_name": "SSL",
+      "act": 2,
+      "us_frames": "70545..71020",
+      "us_dur": 476,
+      "stars_collected": [
+        "SSL:S3"
+      ],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 284,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 57,
+      "level_name": "SSL",
+      "act": 2,
+      "us_frames": "71268..73556",
+      "us_dur": 2289,
+      "stars_collected": [
+        "SSL:100c",
+        "SSL:S6"
+      ],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1464,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)",
+        "Wing Cap Switch (V009 TotWC) for V055/V057 sky flight"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "100c (136c avail) paired with S6 (Pyramid Puzzle); alts: S3 (Inside the Ancient Pyramid), S5 (Free Flying for 8 Red Coins, +16c outside)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 58,
+      "level_name": "SSL",
+      "act": 2,
+      "us_frames": "73804..74128",
+      "us_dur": 325,
+      "stars_collected": [
+        "SSL:S2"
+      ],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 279,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 59,
+      "level_name": "SSL",
+      "act": 2,
+      "us_frames": "74376..75884",
+      "us_dur": 1509,
+      "stars_collected": [
+        "SSL:S4"
+      ],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 412,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 60,
+      "level_name": "SSL",
+      "act": 2,
+      "us_frames": "76132..76250",
+      "us_dur": 119,
+      "stars_collected": [],
+      "hub_room": "Basement Right: SSL (L6A3)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 40,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Basement access (Key1 OR V029 VCutM SBLJ)"
+      ],
+      "couplings": [
+        "0-star SSL warp/reposition exiting Basement to Lobby for JRB batch"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V030, V106] (anytime after Basement access; SSL Wing Cap V055/V057 after TotWC)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 61,
+      "level_name": "JRB",
+      "act": 1,
+      "us_frames": "76432..77470",
+      "us_dur": 1039,
+      "stars_collected": [
+        "JRB:S1"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 674,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (Lobby JRB room)",
+        "Metal Cap Switch (V040 CotMC) for fast underwater movement/S6 Jet Stream"
+      ],
+      "couplings": [
+        "Must precede JRB:S2, S4, S6 (raises ship)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V002, V106] (3\u2605 Lobby; after CotMC V040 if using Metal Cap; JRB:S1 before S2/S4/S6)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "M"
+    },
+    {
+      "visit_idx": 62,
+      "level_name": "JRB",
+      "act": 2,
+      "us_frames": "77723..80003",
+      "us_dur": 2281,
+      "stars_collected": [
+        "JRB:100c",
+        "JRB:S4"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1977,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (Lobby JRB room)",
+        "JRB:S1 cleared (raises sunken ship for Act >=2: S2, S4, S6)",
+        "Metal Cap Switch (V040 CotMC) for fast underwater movement/S6 Jet Stream"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V002, V106] (3\u2605 Lobby; after CotMC V040 if using Metal Cap; JRB:S1 before S2/S4/S6)",
+      "within_visit_freedom": [
+        "100c (104c avail) paired with S4 (Red Coins on the Ship Afloat); alts: S6 (Through the Jet Stream \u2014 ALREADY verified Route-Free 2-star PASS!), S2 (Can the Eel Come Out to Play?)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "M"
+    },
+    {
+      "visit_idx": 63,
+      "level_name": "JRB",
+      "act": 2,
+      "us_frames": "80256..81133",
+      "us_dur": 878,
+      "stars_collected": [
+        "JRB:S2"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 762,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (Lobby JRB room)",
+        "JRB:S1 cleared (raises sunken ship for Act >=2: S2, S4, S6)",
+        "Metal Cap Switch (V040 CotMC) for fast underwater movement/S6 Jet Stream"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V002, V106] (3\u2605 Lobby; after CotMC V040 if using Metal Cap; JRB:S1 before S2/S4/S6)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "M"
+    },
+    {
+      "visit_idx": 64,
+      "level_name": "JRB",
+      "act": 1,
+      "us_frames": "81432..82115",
+      "us_dur": 684,
+      "stars_collected": [
+        "JRB:S3"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 230,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (Lobby JRB room)",
+        "JRB:S1 cleared (raises sunken ship for Act >=2: S2, S4, S6)",
+        "Metal Cap Switch (V040 CotMC) for fast underwater movement/S6 Jet Stream"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V002, V106] (3\u2605 Lobby; after CotMC V040 if using Metal Cap; JRB:S1 before S2/S4/S6)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "M"
+    },
+    {
+      "visit_idx": 65,
+      "level_name": "JRB",
+      "act": 1,
+      "us_frames": "82368..82832",
+      "us_dur": 465,
+      "stars_collected": [
+        "JRB:S5"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 137,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (Lobby JRB room)",
+        "JRB:S1 cleared (raises sunken ship for Act >=2: S2, S4, S6)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V002, V106] (3\u2605 Lobby; after CotMC V040 if using Metal Cap; JRB:S1 before S2/S4/S6)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 66,
+      "level_name": "JRB",
+      "act": 2,
+      "us_frames": "83085..83497",
+      "us_dur": 413,
+      "stars_collected": [
+        "JRB:S6"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 349,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (Lobby JRB room)",
+        "JRB:S1 cleared (raises sunken ship for Act >=2: S2, S4, S6)",
+        "Metal Cap Switch (V040 CotMC) for fast underwater movement/S6 Jet Stream"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V002, V106] (3\u2605 Lobby; after CotMC V040 if using Metal Cap; JRB:S1 before S2/S4/S6)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "M"
+    },
+    {
+      "visit_idx": 67,
+      "level_name": "SA",
+      "act": 2,
+      "us_frames": "83745..85045",
+      "us_dur": 1301,
+      "stars_collected": [
+        "SA:S1"
+      ],
+      "hub_room": "Lobby 1F Right-Front: JRB / SA Room (L6A1)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 1262,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "3\u2605 door (JRB room wall alcove; 0 extra prereqs)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Freely-Reroutable",
+      "legal_window": "[V002, V106] (anytime in Lobby JRB room after 3\u2605)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 68,
+      "level_name": "TTM",
+      "act": 1,
+      "us_frames": "85675..86140",
+      "us_dur": 466,
+      "stars_collected": [
+        "TTM:S1"
+      ],
+      "hub_room": "Upstairs 2F: TTM Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 420,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (V037 Bowser2 -> Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 69,
+      "level_name": "TTM",
+      "act": 2,
+      "us_frames": "86389..87321",
+      "us_dur": 933,
+      "stars_collected": [
+        "TTM:S2"
+      ],
+      "hub_room": "Upstairs 2F: TTM Painting (L6A2)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 787,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (V037 Bowser2 -> Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Death-exit (spends 1 life; saves ~80-150f over star-dance exit, requires lives >= 2)"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Exit choice: death-exit (fast, -1 life) vs normal star-exit (0 lives lost, slightly slower)",
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": true,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 70,
+      "level_name": "TTM",
+      "act": 3,
+      "us_frames": "87522..90115",
+      "us_dur": 2594,
+      "stars_collected": [
+        "TTM:100c",
+        "TTM:S3"
+      ],
+      "hub_room": "Upstairs 2F: TTM Painting (L6A2)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 2290,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (V037 Bowser2 -> Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "100c (137c avail) paired with S3 (Scary 'Shrooms, Red Coins); alts: S4 (Mysterious Mountainside \u2014 slide has 50+ coins!), S5 (Breathtaking View from Bridge)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 71,
+      "level_name": "TTM",
+      "act": 4,
+      "us_frames": "90364..90680",
+      "us_dur": 317,
+      "stars_collected": [
+        "TTM:S4"
+      ],
+      "hub_room": "Upstairs 2F: TTM Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 271,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (V037 Bowser2 -> Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 72,
+      "level_name": "TTM",
+      "act": 5,
+      "us_frames": "90929..91362",
+      "us_dur": 434,
+      "stars_collected": [
+        "TTM:S5"
+      ],
+      "hub_room": "Upstairs 2F: TTM Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 388,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (V037 Bowser2 -> Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 73,
+      "level_name": "TTM",
+      "act": 6,
+      "us_frames": "91611..91923",
+      "us_dur": 313,
+      "stars_collected": [
+        "TTM:S6"
+      ],
+      "hub_room": "Upstairs 2F: TTM Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 267,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (V037 Bowser2 -> Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 74,
+      "level_name": "Castle",
+      "act": 6,
+      "us_frames": "91924..92659",
+      "us_dur": 736,
+      "stars_collected": [
+        "Castle:Toad2"
+      ],
+      "hub_room": "Upstairs 2F Hub: Toad2 (L6A2)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 117,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2) + >=25\u2605 (Toad2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Floor-Reorderable",
+      "legal_window": "[V038+, V106] (Upstairs Toad2 >=25\u2605)",
+      "within_visit_freedom": [
+        "JP Family C (Castle NPC): normal grab/talk instead of -269fv slide-grab (already battletest PASS)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 75,
+      "level_name": "THI",
+      "act": 1,
+      "us_frames": "92660..93180",
+      "us_dur": 521,
+      "stars_collected": [
+        "THI:S2"
+      ],
+      "hub_room": "Upstairs 2F: THI Tiny/Huge Paintings (L6A2)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 429,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Dual paintings (Tiny L13A2 vs Huge L13A1) + warp pipes between islands"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 76,
+      "level_name": "THI",
+      "act": 1,
+      "us_frames": "93445..94299",
+      "us_dur": 855,
+      "stars_collected": [
+        "THI:S1"
+      ],
+      "hub_room": "Upstairs 2F: THI Tiny/Huge Paintings (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 741,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Dual paintings (Tiny L13A2 vs Huge L13A1) + warp pipes between islands"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 77,
+      "level_name": "THI",
+      "act": 3,
+      "us_frames": "94629..96894",
+      "us_dur": 2266,
+      "stars_collected": [
+        "THI:100c",
+        "THI:S3"
+      ],
+      "hub_room": "Upstairs 2F: THI Tiny/Huge Paintings (L6A2)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 1805,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)",
+        "Act >=3 (Koopa the Quick Rematch)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "100c (192c avail) paired with S3 (Rematch with Koopa the Quick); alts: S1 (Pluck the Piranha Flower), S2 (Tip Top of Huge Island)",
+        "Dual paintings (Tiny L13A2 vs Huge L13A1) + warp pipes between islands",
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 78,
+      "level_name": "THI",
+      "act": 2,
+      "us_frames": "97159..97804",
+      "us_dur": 646,
+      "stars_collected": [
+        "THI:S4"
+      ],
+      "hub_room": "Upstairs 2F: THI Tiny/Huge Paintings (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 550,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Dual paintings (Tiny L13A2 vs Huge L13A1) + warp pipes between islands"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 79,
+      "level_name": "THI",
+      "act": 2,
+      "us_frames": "98134..98995",
+      "us_dur": 862,
+      "stars_collected": [
+        "THI:S5"
+      ],
+      "hub_room": "Upstairs 2F: THI Tiny/Huge Paintings (L6A2)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 512,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Dual paintings (Tiny L13A2 vs Huge L13A1) + warp pipes between islands"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 80,
+      "level_name": "THI",
+      "act": 2,
+      "us_frames": "99260..100625",
+      "us_dur": 1366,
+      "stars_collected": [
+        "THI:S6"
+      ],
+      "hub_room": "Upstairs 2F: THI Tiny/Huge Paintings (L6A2)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 2,
+      "rng_ticks": 639,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Dual paintings (Tiny L13A2 vs Huge L13A1) + warp pipes between islands",
+        "JP Family A (mario_ready_to_speak +1f): brake 1f before NPC dialog trigger OR swap 100c companion (V019->S5, V077->S1/S5)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 81,
+      "level_name": "SL",
+      "act": 1,
+      "us_frames": "100968..102380",
+      "us_dur": 1413,
+      "stars_collected": [
+        "SL:100c",
+        "SL:S5"
+      ],
+      "hub_room": "Upstairs 2F: SL Mirror/Painting (L6A2)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1346,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "100c (127c avail) paired with S5 (Shell Shreddin' for Red Coins); alts: S6 (Into the Igloo \u2014 Igloo A2 holds 38c incl. 2 Blue Coins, no Moneybag dupe needed!), S2 (Chill with the Bully)"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 82,
+      "level_name": "SL",
+      "act": 1,
+      "us_frames": "102633..103098",
+      "us_dur": 466,
+      "stars_collected": [
+        "SL:S6"
+      ],
+      "hub_room": "Upstairs 2F: SL Mirror/Painting (L6A2)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 391,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)",
+        "Vanish Cap Switch (V000 VCutM) for Igloo ice cage"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 83,
+      "level_name": "SL",
+      "act": 1,
+      "us_frames": "103351..103735",
+      "us_dur": 385,
+      "stars_collected": [
+        "SL:S1"
+      ],
+      "hub_room": "Upstairs 2F: SL Mirror/Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 339,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 84,
+      "level_name": "SL",
+      "act": 2,
+      "us_frames": "103988..104491",
+      "us_dur": 504,
+      "stars_collected": [
+        "SL:S2"
+      ],
+      "hub_room": "Upstairs 2F: SL Mirror/Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 458,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 85,
+      "level_name": "SL",
+      "act": 3,
+      "us_frames": "104744..105058",
+      "us_dur": 315,
+      "stars_collected": [
+        "SL:S3"
+      ],
+      "hub_room": "Upstairs 2F: SL Mirror/Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 269,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 86,
+      "level_name": "SL",
+      "act": 4,
+      "us_frames": "105311..105827",
+      "us_dur": 517,
+      "stars_collected": [
+        "SL:S4"
+      ],
+      "hub_room": "Upstairs 2F: SL Mirror/Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 471,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 87,
+      "level_name": "WDW",
+      "act": 1,
+      "us_frames": "106258..107176",
+      "us_dur": 919,
+      "stars_collected": [
+        "WDW:S3"
+      ],
+      "hub_room": "Upstairs 2F: WDW Painting (L6A2)",
+      "axis1_stitching": "Almost Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 788,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Painting jump height controls initial water level (low/mid/high); Downtown accessible via cannon OR high-water/BLJ"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 88,
+      "level_name": "WDW",
+      "act": 1,
+      "us_frames": "107428..107930",
+      "us_dur": 503,
+      "stars_collected": [
+        "WDW:S1"
+      ],
+      "hub_room": "Upstairs 2F: WDW Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 390,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Painting jump height controls initial water level (low/mid/high); Downtown accessible via cannon OR high-water/BLJ"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 89,
+      "level_name": "WDW",
+      "act": 2,
+      "us_frames": "108183..108553",
+      "us_dur": 371,
+      "stars_collected": [
+        "WDW:S4"
+      ],
+      "hub_room": "Upstairs 2F: WDW Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 282,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Painting jump height controls initial water level (low/mid/high); Downtown accessible via cannon OR high-water/BLJ"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 90,
+      "level_name": "WDW",
+      "act": 2,
+      "us_frames": "108806..109354",
+      "us_dur": 549,
+      "stars_collected": [
+        "WDW:S6"
+      ],
+      "hub_room": "Upstairs 2F: WDW Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 365,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)",
+        "Vanish Cap Switch (V000 VCutM) for Downtown cage (or clip)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Painting jump height controls initial water level (low/mid/high); Downtown accessible via cannon OR high-water/BLJ"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 91,
+      "level_name": "WDW",
+      "act": 2,
+      "us_frames": "109607..111443",
+      "us_dur": 1837,
+      "stars_collected": [
+        "WDW:100c",
+        "WDW:S5"
+      ],
+      "hub_room": "Upstairs 2F: WDW Painting (L6A2)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1145,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "100c (152c avail) paired with S5 (Go to Town for Red Coins); alts: S6 (Quick Race Through Downtown, needs Vanish Cap), S3 (Secrets in the Shallows & Sky)",
+        "Painting jump height controls initial water level (low/mid/high); Downtown accessible via cannon OR high-water/BLJ"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 92,
+      "level_name": "WDW",
+      "act": 2,
+      "us_frames": "111695..112213",
+      "us_dur": 519,
+      "stars_collected": [
+        "WDW:S2"
+      ],
+      "hub_room": "Upstairs 2F: WDW Painting (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 406,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 (Upstairs L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V038+, V106] (anytime after Key 2 Upstairs access; SL:S6 & WDW:S6 after Vanish Cap)",
+      "within_visit_freedom": [
+        "Painting jump height controls initial water level (low/mid/high); Downtown accessible via cannon OR high-water/BLJ"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 93,
+      "level_name": "Castle",
+      "act": 2,
+      "us_frames": "112214..112957",
+      "us_dur": 744,
+      "stars_collected": [
+        "Castle:Toad3"
+      ],
+      "hub_room": "Upstairs 3F Hub: Toad3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 1,
+      "rng_ticks": 128,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2) + >=35\u2605 (Toad3)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Floor-Reorderable",
+      "legal_window": "[V047+, V106] (Upstairs 3F Toad3 >=35\u2605 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 94,
+      "level_name": "RR",
+      "act": 1,
+      "us_frames": "112958..115071",
+      "us_dur": 2114,
+      "stars_collected": [
+        "RR:100c",
+        "RR:S6"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1857,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "100c (146c avail) paired with S6 (Somewhere Over the Rainbow); alts: S3 (Coins Amassed in a Maze \u2014 8 reds + 20hb Blue Switch right there!), S2 (Big House in the Sky)",
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 95,
+      "level_name": "RR",
+      "act": 1,
+      "us_frames": "115345..116129",
+      "us_dur": 785,
+      "stars_collected": [
+        "RR:S2"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 726,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 96,
+      "level_name": "RR",
+      "act": 1,
+      "us_frames": "116403..116874",
+      "us_dur": 472,
+      "stars_collected": [
+        "RR:S4"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 3,
+      "rng_ticks": 421,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Cannon alternative: 7310M is 100% cannonless; opening Pink Bob-omb cannon (e.g. BoB V019) simplifies sky/island stars",
+        "JP Family B (wall-bonk fv=0 / steep wall-kick bonk, A2=3): steer wider off wall / avoid shell wall-scrape / non-BLJ wall-kick"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 97,
+      "level_name": "RR",
+      "act": 1,
+      "us_frames": "117148..117735",
+      "us_dur": 588,
+      "stars_collected": [
+        "RR:S1"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 519,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 98,
+      "level_name": "RR",
+      "act": 3,
+      "us_frames": "118009..118727",
+      "us_dur": 719,
+      "stars_collected": [
+        "RR:S3"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 633,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 99,
+      "level_name": "RR",
+      "act": 5,
+      "us_frames": "119001..119405",
+      "us_dur": 405,
+      "stars_collected": [
+        "RR:S5"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 354,
+      "ttc_speed": 0,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 100,
+      "level_name": "TTC",
+      "act": 1,
+      "us_frames": "119727..120038",
+      "us_dur": 312,
+      "stars_collected": [
+        "TTC:S3"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 263,
+      "ttc_speed": 1,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "Clock hand entry selectable (STOPPED/SLOW/FAST/RANDOM)"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 101,
+      "level_name": "TTC",
+      "act": 1,
+      "us_frames": "120306..121776",
+      "us_dur": 1471,
+      "stars_collected": [
+        "TTC:100c",
+        "TTC:S6"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 1,
+      "rng_ticks": 1228,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "100c (128c avail) paired with S6 (Stop Time for Red Coins); alts: S5 (Stomp on the Thwomp), S4 (Timed Jumps on Moving Bars)",
+        "ENTRY MODE REROUTE: 7310M uses ttc_speed=2 (RANDOM, Extreme RNG!); entering at 12:00 (STOPPED, ttc_speed=0) or 3:00 (SLOW, ttc_speed=1) eliminates 100% of cog RNG!"
+      ],
+      "is_100c": true,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 102,
+      "level_name": "TTC",
+      "act": 1,
+      "us_frames": "122044..122489",
+      "us_dur": 446,
+      "stars_collected": [
+        "TTC:S4"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 327,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "ENTRY MODE REROUTE: 7310M uses ttc_speed=2 (RANDOM, Extreme RNG!); entering at 12:00 (STOPPED, ttc_speed=0) or 3:00 (SLOW, ttc_speed=1) eliminates 100% of cog RNG!"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 103,
+      "level_name": "TTC",
+      "act": 1,
+      "us_frames": "122757..123078",
+      "us_dur": 322,
+      "stars_collected": [
+        "TTC:S1"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 238,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "ENTRY MODE REROUTE: 7310M uses ttc_speed=2 (RANDOM, Extreme RNG!); entering at 12:00 (STOPPED, ttc_speed=0) or 3:00 (SLOW, ttc_speed=1) eliminates 100% of cog RNG!"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 104,
+      "level_name": "TTC",
+      "act": 2,
+      "us_frames": "123346..123680",
+      "us_dur": 335,
+      "stars_collected": [
+        "TTC:S2"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 247,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "ENTRY MODE REROUTE: 7310M uses ttc_speed=2 (RANDOM, Extreme RNG!); entering at 12:00 (STOPPED, ttc_speed=0) or 3:00 (SLOW, ttc_speed=1) eliminates 100% of cog RNG!"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 105,
+      "level_name": "TTC",
+      "act": 1,
+      "us_frames": "123948..124311",
+      "us_dur": 364,
+      "stars_collected": [
+        "TTC:S5"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Extreme RNG Manip",
+      "axis2_version_diff": 0,
+      "rng_ticks": 263,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Course-Batch-Reorderable",
+      "legal_window": "[V047+, V106] (anytime on Upstairs 3F after Key 2 + 50\u2605 door)",
+      "within_visit_freedom": [
+        "ENTRY MODE REROUTE: 7310M uses ttc_speed=2 (RANDOM, Extreme RNG!); entering at 12:00 (STOPPED, ttc_speed=0) or 3:00 (SLOW, ttc_speed=1) eliminates 100% of cog RNG!"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 106,
+      "level_name": "WMotR",
+      "act": 1,
+      "us_frames": "124582..125807",
+      "us_dur": 1226,
+      "stars_collected": [
+        "WMotR:S1"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 0,
+      "rng_ticks": 1042,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door (Upstairs 3F L6A2)",
+        "Wing Cap Switch (V009 TotWC) \u2014 mandatory for WMotR flight"
+      ],
+      "couplings": [
+        "Room locality only (same hub painting/floor as adjacent visits); note m->slideYaw & sSelectionFlags carry across warps"
+      ],
+      "cross_visit_freedom": "Freely-Reroutable",
+      "legal_window": "[V047+, V106] (Upstairs 3F after Key 2 + 50\u2605 door + Wing Cap V009)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "W"
+    },
+    {
+      "visit_idx": 107,
+      "level_name": "BitS",
+      "act": 1,
+      "us_frames": "126232..127699",
+      "us_dur": 1468,
+      "stars_collected": [
+        "BitS:S1"
+      ],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Needs Re-search",
+      "axis2_version_diff": 3,
+      "rng_ticks": 769,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "Key 2 + 50\u2605 Door + 70\u2605 Endless Stairs (or BLJ); in 120\u2605 requires 119\u2605 prior if collecting BitS red star as #120"
+      ],
+      "couplings": [
+        "Direct pipe chain V107 BitS -> V108 Bowser3 (19c carried over)"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V107, V107] (final red-coin star #120 -> directly pipes into V108 Bowser 3)",
+      "within_visit_freedom": [
+        "JP Family B (wall-bonk fv=0 / steep wall-kick bonk, A2=3): steer wider off wall / avoid shell wall-scrape / non-BLJ wall-kick"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "None"
+    },
+    {
+      "visit_idx": 108,
+      "level_name": "Bowser3",
+      "act": 1,
+      "us_frames": "127700..128808",
+      "us_dur": 1109,
+      "stars_collected": [],
+      "hub_room": "Upstairs 3F (50\u2605 Door): RR / TTC / WMotR / BitS / Bowser3 (L6A2)",
+      "axis1_stitching": "Trivial",
+      "axis2_version_diff": 2,
+      "rng_ticks": 353,
+      "ttc_speed": 2,
+      "hard_prereqs": [
+        "BitS pipe reached (V107 -> V108 chained directly) + 120\u2605 collected for 120-star completion"
+      ],
+      "couplings": [
+        "Direct pipe chain V107 BitS -> V108 Bowser3 (19c carried over)"
+      ],
+      "cross_visit_freedom": "Fixed-Anchor",
+      "legal_window": "[V108, V108] (run-ending anchor: Grand Star -> Credits)",
+      "within_visit_freedom": [
+        "Act-selectable / standard movement; star-exit or pause-exit"
+      ],
+      "is_100c": false,
+      "is_death_exit": false,
+      "caps_used": "W"
+    }
+  ]
+}

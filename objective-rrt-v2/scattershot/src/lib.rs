@@ -15,13 +15,13 @@
 pub mod archive;
 pub mod config;
 pub mod inputs;
-pub mod noise;
 pub mod objective;
 pub mod objectives;
 pub mod run;
 pub mod search;
 pub mod share;
 pub mod store;
+pub mod trick_pool;
 pub mod util;
 
 #[cfg(test)]

@@ -6,7 +6,7 @@
 
 use anyhow::Result;
 use obrrt_core::read_state;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
@@ -26,7 +26,7 @@ fn main() -> Result<()> {
     let text = std::fs::read_to_string(format!("{dir}/cells.jsonl"))?;
     let lines: Vec<&str> = text.lines().collect();
     let stride: usize = std::env::var("OSS_INSPECT_STRIDE").ok().and_then(|s| s.parse().ok()).unwrap_or(0);
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let objects = true;
     for id in wanted {
         let cell: serde_json::Value = serde_json::from_str(lines[id])?;

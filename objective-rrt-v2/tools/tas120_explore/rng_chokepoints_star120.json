@@ -1,0 +1,448 @@
+{
+  "doc": "Verified mid-level RngLens choke-point coordinates & Rng::Toggle directive rules for oss2/atlases/star120_jp.json and oss2/examples/gen_star120.rs. Extracted empirically from tasvideos-7310M-120star.m64 + us_control_109.json (#76) + Rung 4 mid-TTC validation (#109).",
+  "design_rules": {
+    "grid_log2": 0,
+    "passive_rng_gt_keys": true,
+    "budget_note": "Each RngLens uses narrow 450-800u choke regions + coin gating (where 100c-specific) and grid_log2=0 so bucket expansion is bounded to <= rng_buckets * max(1, gt_mod) cells inside the choke only (zero global lane explosion).",
+    "gt_cap_note": "For Pure_GT / Both_RNG_and_GT courses (BBH, HMC, LLL, JRB, SL), cap rng_buckets=8 with gt_mod=8, gt_step=15 (<=64 local buckets max)."
+  },
+  "tech_explore_addition": "rnggrind",
+  "chokepoints": [
+    {
+      "stage": "Course_WF",
+      "us_control_class": "Pure_RNG",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "WFPreBlueSwitchRng",
+          "params": {
+            "level": 24, "area": 1,
+            "center": [-2500.0, 480.0, -250.0], "radius": 600.0,
+            "grid_log2": 0, "rng_buckets": 12, "gt_mod": 0,
+            "min_coins": 10, "max_coins": 90
+          },
+          "rationale": "Exact bhvBlueCoinSwitch (-2500, 384, -250) approach on V014 100c."
+        },
+        {
+          "kind": "RngLens",
+          "name": "WFMidRampRng",
+          "params": {
+            "level": 24, "area": 1,
+            "center": [1412.0, 922.0, 2645.0], "radius": 600.0,
+            "grid_log2": 0, "rng_buckets": 12, "gt_mod": 0,
+            "min_coins": 10, "max_coins": 85
+          },
+          "rationale": "Mid-ramp before Piranha/Thwomp coin scatter (~20c in 7310M)."
+        }
+      ]
+    },
+    {
+      "stage": "Course_BBH",
+      "us_control_class": "Pure_GT (V024) + Pure_RNG (V026/V027)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "BBHFoyerRng",
+          "params": {
+            "level": 4, "area": 1,
+            "center": [231.0, 100.0, -734.0], "radius": 650.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 0, "max_coins": 95
+          },
+          "rationale": "Mansion foyer pre-Boo swarm & moving-platform gt phase (V024 Pure_GT, V026/V027 Pure_RNG)."
+        },
+        {
+          "kind": "RngLens",
+          "name": "BBH2FBlueSwitchRng",
+          "params": {
+            "level": 4, "area": 1,
+            "center": [640.0, 1741.0, 760.0], "radius": 550.0,
+            "grid_log2": 0, "rng_buckets": 12, "gt_mod": 0,
+            "min_coins": 15, "max_coins": 95
+          },
+          "rationale": "Exact 2F bhvBlueCoinSwitch (640, 1741, 760) on V027 100c."
+        }
+      ]
+    },
+    {
+      "stage": "Course_HMC",
+      "us_control_class": "Both_RNG_and_GT",
+      "rng_toggle_weight": 6.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 6.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "HMCPreBlueSwitchRng",
+          "params": {
+            "level": 7, "area": 1,
+            "center": [5145.0, -767.0, -2954.0], "radius": 650.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 15, "max_coins": 95
+          },
+          "rationale": "Exact bhvBlueCoinSwitch (5145, -767, -2954) + Rolling Rocks/Eye timing on V041 100c."
+        },
+        {
+          "kind": "RngLens",
+          "name": "HMCToxicDorrieRng",
+          "params": {
+            "level": 7, "area": 1,
+            "center": [2100.0, -900.0, -4300.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 20, "max_coins": 95
+          },
+          "rationale": "Toxic Maze / Dorrie cavern transit (~40-60c in 7310M, Both_RNG_and_GT)."
+        }
+      ]
+    },
+    {
+      "stage": "Course_LLL",
+      "us_control_class": "Pure_GT (V048..V052) + Both_RNG_and_GT (V053)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "LLLEntryPhaseRng",
+          "params": {
+            "level": 22, "area": 1,
+            "center": [-3837.0, 150.0, 6272.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 0, "max_coins": 95
+          },
+          "rationale": "LLL spawn platform gGlobalTimer bully/tilting-platform cycle (V048..V052 Pure_GT + V053)."
+        }
+      ]
+    },
+    {
+      "stage": "Course_LLL_Volcano",
+      "us_control_class": "Both_RNG_and_GT (V053)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "LLLVolcanoEntryRng",
+          "params": {
+            "level": 22, "area": 2,
+            "center": [-955.0, 1103.0, -1029.0], "radius": 700.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 40, "max_coins": 99
+          },
+          "rationale": "Volcano entry L22 A2 (-955, 1103, -1029) right before final 100c/S5 climb."
+        }
+      ]
+    },
+    {
+      "stage": "Course_SSL",
+      "us_control_class": "Pure_RNG (V057)",
+      "rng_toggle_weight": 6.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 6.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "SSLPreTopHoleRng",
+          "params": {
+            "level": 8, "area": 1,
+            "min": [-1200.0, 1800.0, -1200.0], "max": [1200.0, 3600.0, 1200.0],
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 40, "max_coins": 75
+          },
+          "rationale": "A1 pre-Top-Hole 1-way Pyramid drop at 45..65c (decouples Pokey/FlyGuy A1 scatter from Pyramid A2)."
+        }
+      ]
+    },
+    {
+      "stage": "Course_SSL_Pyramid",
+      "us_control_class": "Pure_RNG (V057)",
+      "rng_toggle_weight": 6.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 6.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "SSLPyramidBlueSwitchRng",
+          "params": {
+            "level": 8, "area": 2,
+            "center": [-719.0, 100.0, 4772.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 45, "max_coins": 95
+          },
+          "rationale": "Exact Pyramid L8 A2 bhvBlueCoinSwitch (-719, 0, 4772) + mid-climb choke."
+        }
+      ]
+    },
+    {
+      "stage": "Course_JRB",
+      "us_control_class": "Both_RNG_and_GT (V062)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "JRBPreBlueSwitchRng",
+          "params": {
+            "level": 12, "area": 1,
+            "center": [6011.0, -2966.0, -5511.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 15, "max_coins": 95
+          },
+          "rationale": "Exact JRB bhvBlueCoinSwitch (6011, -2966, -5511) & Clam/Unagi gt phase (+4c tightest slack)."
+        },
+        {
+          "kind": "RngLens",
+          "name": "JRBShipDeckRng",
+          "params": {
+            "level": 12, "area": 1,
+            "center": [3147.0, 1536.0, 5762.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 50, "max_coins": 99
+          },
+          "rationale": "Sunken/raised ship deck approach (~75-95c in 7310M) before final red coins."
+        }
+      ]
+    },
+    {
+      "stage": "Course_TTM",
+      "us_control_class": "Pure_RNG (V070)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "TTMShroomSlideRng",
+          "params": {
+            "level": 36, "area": 1,
+            "center": [-1870.0, -800.0, -3270.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 10, "max_coins": 95
+          },
+          "rationale": "Mid-mountain shroom climb / pre-slide Monty Mole & FlyGuy scatter on V070 100c."
+        }
+      ]
+    },
+    {
+      "stage": "Course_THI_Huge",
+      "us_control_class": "Pure_RNG (V077/V079) + Mild (V075/V080)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "THIHugePipeRng",
+          "params": {
+            "level": 13, "area": 1,
+            "center": [-3072.0, 512.0, -3840.0], "radius": 700.0,
+            "grid_log2": 0, "rng_buckets": 12, "gt_mod": 0,
+            "min_coins": 0, "max_coins": 95
+          },
+          "rationale": "Exact Huge Island bhvWarpPipe (-3072, 512, -3840) linking Huge <-> Tiny."
+        },
+        {
+          "kind": "RngLens",
+          "name": "THIPreWigglerHoleRng",
+          "params": {
+            "level": 13, "area": 1,
+            "center": [0.0, 3277.0, 0.0], "radius": 650.0,
+            "grid_log2": 0, "rng_buckets": 12, "gt_mod": 0,
+            "min_coins": 0, "max_coins": 95
+          },
+          "rationale": "Huge Island summit Top Hole (0, 3277, 0) right before Wiggler Cave L13 A3."
+        }
+      ]
+    },
+    {
+      "stage": "Course_THI_Tiny",
+      "us_control_class": "Pure_RNG (V079) + Mild (V080)",
+      "rng_toggle_weight": 4.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 4.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "THITinyPipeRng",
+          "params": {
+            "level": 13, "area": 2,
+            "center": [-922.0, 154.0, -1152.0], "radius": 550.0,
+            "grid_log2": 0, "rng_buckets": 12, "gt_mod": 0,
+            "min_coins": 0, "max_coins": 95
+          },
+          "rationale": "Exact Tiny Island bhvWarpPipe (-922, 154, -1152) linking Tiny <-> Huge."
+        }
+      ]
+    },
+    {
+      "stage": "Course_SL",
+      "us_control_class": "Both_RNG_and_GT (V081) + Pure_RNG (V082)",
+      "rng_toggle_weight": 6.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 6.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "SLMoneybagMeadowRng",
+          "params": {
+            "level": 10, "area": 1,
+            "center": [-2400.0, 1177.0, -4200.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 8, "gt_mod": 8, "gt_step": 15,
+            "min_coins": 10, "max_coins": 95
+          },
+          "rationale": "Exact bhvMoneybagHidden (-2400, 1177, -4200) meadow & post-Igloo exit (Both_RNG_and_GT)."
+        }
+      ]
+    },
+    {
+      "stage": "Course_WDW",
+      "us_control_class": "Pure_RNG (V091) + Mild (V087)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "WDWPreTownRng",
+          "params": {
+            "level": 11, "area": 1,
+            "center": [-2688.0, 3328.0, 3198.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 25, "max_coins": 90
+          },
+          "rationale": "Pre-Downtown cannon (-2688, 3328, 3198) / rim transition into 1-way Downtown L11 A2."
+        }
+      ]
+    },
+    {
+      "stage": "Course_WDW_Town",
+      "us_control_class": "Pure_RNG (V091)",
+      "rng_toggle_weight": 5.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 5.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "WDWTownBlueSwitchRng",
+          "params": {
+            "level": 11, "area": 2,
+            "center": [-861.0, -2200.0, 583.0], "radius": 800.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 45, "max_coins": 99
+          },
+          "rationale": "Downtown L11 A2 plaza & Blue Coin Switch before final reds + 100c."
+        }
+      ]
+    },
+    {
+      "stage": "Course_RR",
+      "us_control_class": "Pure_RNG (V094) + Mild (V096)",
+      "rng_toggle_weight": 6.0,
+      "rng_toggle_rule": { "has_100c": false, "max_coins": 99, "weights": { "Rng::Toggle": 6.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "RRPreBlueShaftRng",
+          "params": {
+            "level": 15, "area": 1,
+            "center": [-6930.0, -1791.0, 521.0], "radius": 700.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 25, "max_coins": 95
+          },
+          "rationale": "Exact RR bhvBlueCoinSwitch (-6930, -1791, 521) wall-kick shaft on V094 100c."
+        },
+        {
+          "kind": "RngLens",
+          "name": "RRMazeCruiserSplitRng",
+          "params": {
+            "level": 15, "area": 1,
+            "center": [1100.0, 920.0, -160.0], "radius": 750.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 15, "max_coins": 95
+          },
+          "rationale": "Central Maze / Cruiser split hub (matches RRCarpetHub)."
+        }
+      ]
+    },
+    {
+      "stage": "Course_TTC",
+      "us_control_class": "Pure_RNG (TTC_SPEED_RANDOM V101..V105)",
+      "rng_toggle_weight": 10.0,
+      "rng_toggle_rule": { "weights": { "Rng::Toggle": 10.0 } },
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "TTCLowerRng",
+          "params": {
+            "level": 14, "area": 1,
+            "min": [-1200.0, -4800.0, -1200.0], "max": [1800.0, -3000.0, 1600.0],
+            "grid_log2": 0, "rng_buckets": 24, "gt_mod": 0,
+            "min_coins": 0, "max_coins": 100
+          },
+          "rationale": "Lower cog/pendulum choke — proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds."
+        },
+        {
+          "kind": "RngLens",
+          "name": "TTCMidChokeRng",
+          "params": {
+            "level": 14, "area": 1,
+            "min": [-1600.0, -2500.0, -1600.0], "max": [1600.0, 1200.0, 1600.0],
+            "grid_log2": 0, "rng_buckets": 24, "gt_mod": 0,
+            "min_coins": 0, "max_coins": 100
+          },
+          "rationale": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109)."
+        },
+        {
+          "kind": "RngLens",
+          "name": "TTCUpperCogRng",
+          "params": {
+            "level": 14, "area": 1,
+            "min": [-1600.0, 1400.0, -1600.0], "max": [1600.0, 3800.0, 1600.0],
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0,
+            "min_coins": 0, "max_coins": 100
+          },
+          "rationale": "Upper Thwomp / Moving Bars / Spinner cog choke."
+        }
+      ]
+    },
+    {
+      "stage": "Basement_33to74",
+      "us_control_class": "Pre-SSL Hub Entry",
+      "rng_toggle_weight": 0.0,
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "PreSSLPaintingRng",
+          "params": {
+            "level": 6, "area": 3,
+            "center": [-2923.0, -1177.0, -1124.0], "radius": 450.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0
+          },
+          "rationale": "Pre-SSL wall painting entry sphere (feeds multi-seed entry bank into V057 SSL 100c)."
+        }
+      ]
+    },
+    {
+      "stage": "Upstairs_74to118",
+      "us_control_class": "Pre-RR / Pre-TTC Hub Entry",
+      "rng_toggle_weight": 0.0,
+      "lenses": [
+        {
+          "kind": "RngLens",
+          "name": "PreRRPaintingRng",
+          "params": {
+            "level": 6, "area": 2,
+            "center": [-3431.0, 2816.0, 5834.0], "radius": 450.0,
+            "grid_log2": 0, "rng_buckets": 16, "gt_mod": 0
+          },
+          "rationale": "Pre-RR 3F entry sphere (feeds multi-seed entry bank into V094 RR 100c)."
+        },
+        {
+          "kind": "RngLens",
+          "name": "PreTTCPaintingRng",
+          "params": {
+            "level": 6, "area": 2,
+            "center": [-359.0, 2611.0, 7282.0], "radius": 450.0,
+            "grid_log2": 0, "rng_buckets": 24, "gt_mod": 0
+          },
+          "rationale": "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC)."
+        }
+      ]
+    }
+  ]
+}

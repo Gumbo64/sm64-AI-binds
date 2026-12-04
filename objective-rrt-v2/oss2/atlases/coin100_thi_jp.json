@@ -1,0 +1,360 @@
+{
+  "name": "Coin100THIJP",
+  "version": "jp",
+  "doc": "100-Coin Route-Free Atlas for JP THI V077 (80->82*, 100c FIRST + S2 Tip Top of Huge Island -> 6.2 Castle Upstairs).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 60.0,
+      "CoinFormation::Sweep": 62.0,
+      "Coins::Milestone": 22.0,
+      "Coins::Reach100": 42.0,
+      "Coins::Spawn100NearStar": 30.0,
+      "Coins::ClusterTour": 60.0,
+      "TwoStar::CoinRun": 14.0,
+      "BlueCoinSwitch::Pound": 75.0,
+      "BlueCoinSwitch::Press": 75.0,
+      "BlueCoinSwitch::Run": 75.0,
+      "HiddenBlueCoin::Collect": 75.0,
+      "Enemy::Defeat": 75.0,
+      "Object::Break": 12.0,
+      "Pipe::*": 6.0,
+      "WarpPipe::*": 6.0,
+      "WarpHole::Enter": 6.0,
+      "Warp::*": 6.0,
+      "Platform::Board": 16.0,
+      "Platform::Ride": 16.0,
+      "Pole::Climb": 18.0,
+      "Star::Collect": 95.0,
+      "Mission::ReachStar": 65.0,
+      "Mission::*": 24.0,
+      "SecretTrigger::Touch": 0.0,
+      "Secrets::Tour": 0.0,
+      "Wiggler::*": 0.0,
+      "Chuckya::*": 0.0,
+      "IslandTop::*": 0.0,
+      "Post::*": 0.0,
+      "Npc::Talk": 0.0,
+      "Tech::FastExit": 0.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100THIJPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Tiny",
+        "doc": "THI Area 2 Tiny Island: collect coins & warp via pipe to Huge Island (13.1).",
+        "params": {
+          "level": 13,
+          "area": 2,
+          "min_stars": 80,
+          "max_stars": 82,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 50,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "SecretTrigger::Touch": 0.0,
+                "Secrets::Tour": 0.0,
+                "Coin::Collect": 58.0,
+                "CoinFormation::Sweep": 60.0,
+                "Coins::ClusterTour": 58.0,
+                "Coins::Reach100": 40.0,
+                "Enemy::Defeat": 68.0,
+                "Object::Break": 6.0,
+                "BlueCoinSwitch::Pound": 75.0,
+                "BlueCoinSwitch::Press": 75.0,
+                "BlueCoinSwitch::Run": 75.0,
+                "HiddenBlueCoin::Collect": 75.0,
+                "Pipe::*": 8.0,
+                "WarpPipe::*": 8.0,
+                "Warp::*": 8.0,
+                "IslandTop::*": 0.0,
+                "Post::*": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 95.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "Coins::Milestone": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coin::Collect": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "Pipe::*": 0.0,
+                "WarpPipe::*": 0.0,
+                "Warp::*": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Pipe::*": 85.0,
+                "WarpPipe::*": 85.0,
+                "Warp::*": 75.0,
+                "Star::Collect": 98.0,
+                "Mission::ReachStar": 40.0,
+                "SecretTrigger::Touch": 0.0,
+                "Secrets::Tour": 0.0,
+                "Coin::Collect": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Milestone": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "BlueSwitchFacet", "name": "THITinyBlueSwitch", "params": { "level": 13, "area": 2 } },
+          { "kind": "StarCollect", "name": "THITinyStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Huge",
+        "doc": "THI Area 1 Huge Island: Giant Goombas (5c), coins -> 100c FIRST, then S2 Tip Top of Huge Island yellow box -> 82*.",
+        "params": {
+          "level": 13,
+          "area": 1,
+          "min_stars": 80,
+          "max_stars": 82,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 65,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "SecretTrigger::Touch": 0.0,
+                "Secrets::Tour": 0.0,
+                "FirePiranha::*": 0.0,
+                "Coin::Collect": 62.0,
+                "CoinFormation::Sweep": 64.0,
+                "Coins::ClusterTour": 62.0,
+                "Coins::Reach100": 45.0,
+                "Coins::Spawn100NearStar": 32.0,
+                "Enemy::Defeat": 78.0,
+                "Object::Break": 6.0,
+                "BlueCoinSwitch::Pound": 78.0,
+                "BlueCoinSwitch::Press": 78.0,
+                "BlueCoinSwitch::Run": 78.0,
+                "HiddenBlueCoin::Collect": 78.0,
+                "Pipe::*": 4.0,
+                "WarpPipe::*": 4.0,
+                "WarpHole::Enter": 4.0,
+                "Warp::*": 4.0,
+                "Chuckya::*": 0.0,
+                "Post::*": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 95.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "Coins::Milestone": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coin::Collect": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "Pipe::*": 0.0,
+                "WarpPipe::*": 0.0,
+                "WarpHole::Enter": 0.0,
+                "Warp::*": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Object::Break": 92.0,
+                "Mission::ReachStar": 85.0,
+                "Mission::*": 45.0,
+                "Pole::Climb": 24.0,
+                "WallKick::Climb": 24.0,
+                "Platform::Board": 20.0,
+                "Platform::Ride": 20.0,
+                "Coin::Collect": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Milestone": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Pipe::*": 0.0,
+                "WarpPipe::*": 0.0,
+                "WarpHole::Enter": 0.0,
+                "Warp::*": 0.0,
+                "SecretTrigger::Touch": 0.0,
+                "Secrets::Tour": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "BlueSwitchFacet", "name": "THIHugeBlueSwitch", "params": { "level": 13, "area": 1 } },
+          { "kind": "StarCollect", "name": "THIHugeStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Cave",
+        "doc": "THI Area 3 Wiggler Cave (extra 16c from 8 red coins, then exit to Huge Island).",
+        "params": {
+          "level": 13,
+          "area": 3,
+          "min_stars": 80,
+          "max_stars": 82,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 58,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Coin::Collect": 62.0,
+                "CoinFormation::Sweep": 62.0,
+                "RedCoin::Next": 68.0,
+                "RedCoin::Chain2": 40.0,
+                "Coins::ClusterTour": 60.0,
+                "Warp::*": 24.0,
+                "WarpHole::Enter": 24.0,
+                "Wiggler::*": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 95.0,
+                "Coin::Collect": 0.0,
+                "RedCoin::Next": 0.0,
+                "Warp::*": 0.0,
+                "WarpHole::Enter": 0.0,
+                "Mission::*": 0.0,
+                "Npc::Talk": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Warp::*": 80.0,
+                "WarpHole::Enter": 85.0,
+                "Mission::ReachStar": 50.0,
+                "Coin::Collect": 0.0,
+                "RedCoin::Next": 0.0,
+                "Wiggler::*": 0.0,
+                "Npc::Talk": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "StarCollect", "name": "THICaveStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_THI",
+        "doc": "Exit to Castle Upstairs (6.2) at 82* after THI:100c + S2.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 82,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

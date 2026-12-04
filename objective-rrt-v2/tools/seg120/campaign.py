@@ -30,6 +30,10 @@ ap.add_argument('--coin-retries', type=int, default=3, help='weak coin legs in a
 ap.add_argument('--coin-legs', type=int, default=20, help='at most this many coin legs per course visit')
 ap.add_argument('--coin-area-move', type=int, default=1, help='a coin leg that gains nothing goes on into another area that holds the coins left for 100 (coin_inventory.json)')
 ap.add_argument('--coin-gain', type=int, default=4, help='two coin legs in a row gaining fewer coins than this end the legs')
+ap.add_argument('--cluster', action='store_true', help='Floor-clustered course-finishing route: stay at same painting/floor to eliminate castle backtracking!')
+ap.add_argument('--coins-last', action='store_true', help='Only trigger 100-coin legs once >=5 normal stars of that course are collected')
+ap.add_argument('--prune', action='store_true', help='Prune low-yield/junk objectives (OBRRT_EXCLUDE_KINDS + OBRRT_TALK_NIL + OBRRT_GOAL_WIDE + OBRRT_PAINT_FRONT + trimmed OBRRT_TECH)')
+ap.add_argument('--mlflow', action='store_true', help='Log every campaign step (stars, frames, projected 120-star hours) to MLflow taswm-fast120')
 A = ap.parse_args()
 D = f'logs/campaign/{A.name}'; os.makedirs(D, exist_ok=True)
 HUB = {6, 16, 26}
@@ -90,17 +94,49 @@ NEAR = {15: 14}
 ENTRY_HINT = {15: ((6, 2), (-3410.0, 2816.0, 5886.0))}
 
 
+# Optimal floor-clustered 120-star macro order (eliminates castle stair backtracking!):
+# Lobby -> BitDW (Key 1) -> Basement/Courtyard -> BitFS (Key 2) -> Floor 2 -> Floor 3 -> BitS
+CLUSTER_ORDER = [
+    9, 24, 5, 12, 27, 20, 29, 17,           # Floor 1 Lobby + Wing Cap + Key 1
+    4, 7, 28, 22, 8, 23, 18, 19,            # Courtyard + Basement + Metal/Vanish Cap + Key 2
+    10, 11, 36, 13,                          # Floor 2
+    14, 15, 31, 21,                          # Floor 3 + BitS
+]
+# Minimum (stars, keys) unlock prerequisites for clustered course selection
+CLUSTER_REQ = {
+    9: (0, 0), 24: (1, 0), 5: (3, 0), 12: (3, 0), 27: (1, 0), 20: (3, 0), 29: (10, 0), 17: (8, 0),
+    4: (12, 0), 7: (8, 1), 28: (8, 1), 22: (8, 1), 8: (8, 1), 23: (30, 1), 18: (8, 1), 19: (30, 1),
+    10: (30, 2), 11: (30, 2), 36: (30, 2), 13: (30, 2),
+    14: (50, 2), 15: (50, 2), 31: (50, 2), 21: (70, 2),
+}
+
+
 def want_open(s):
-    '''After a castle tree found no new course (budgets doubled, the skip list cleared): the main course with the
-    most stars missing, the least visited first, not one with only its 100 coins left after coin legs gave up.
-    t1 at 85 stars: Rainbow Ride (0 of 7) never entered and Snowman's Land (1 of 7) once in 623 steps, while the
-    castle's trees took the nearest paintings (JRB 21 times, WF 16, BoB 15).'''
-    # Every castle step, not only after one found nothing (from step 654): the castle's trees otherwise take the
-    # nearest paintings, and courses with the most stars left (RR 6, SL 6 at 86 stars) waited behind
-    # courses whose last stars no objective gets (WDW's elevator, THI's Wiggler).
+    '''Pick the next course to enter from the castle.
+    With --cluster: stay right outside the same painting until finished, then finish all courses
+    on the same castle floor before moving to the next floor (cuts ~50 min of castle backtracking!).'''
     f = flags(s['flags']) if s['flags'] else {}
+    ng = set(no_go(s)) | set(s.get('open_fail', []))
+    if A.cluster:
+        # 1) Stay right at the painting Mario just exited if it still has uncollected stars!
+        last_c = s.get('last_course')
+        if last_c in COURSE and last_c not in ng:
+            req_st, req_k = CLUSTER_REQ.get(last_c, (0, 0))
+            if s['stars'] >= req_st and s['keys'] >= req_k:
+                return last_c
+        # 2) Otherwise pick next unlocked course on the current/earliest incomplete floor!
+        for l in CLUSTER_ORDER:
+            if l in ng:
+                continue
+            req_st, req_k = CLUSTER_REQ.get(l, (0, 0))
+            if s['stars'] >= req_st and s['keys'] >= req_k:
+                # Don't enter VCutM until moat is drained
+                if l == 18 and not s.get('moat_drained', False):
+                    continue
+                return l
+        return None
     been = collections.Counter(h.get('to') for h in s['history'])
-    open_ = [l for l, c in COURSE.items() if 1 <= c <= 15 and l not in no_go(s) and l not in s.get('open_fail', [])]
+    open_ = [l for l, c in COURSE.items() if 1 <= c <= 15 and l not in ng]
     if not open_: return None
     return max(open_, key=lambda l: (STARS_IN[COURSE[l]] - bin(f.get(COURSE[l], 0)).count('1'), -been[LV[l]]))
 
@@ -126,8 +162,35 @@ def load():
     if os.path.exists(p): return json.load(open(p))
     return dict(step=0, route=None, hub_route=None, level=None, stars=0, keys=0, flags='', skip=[], mult=1.0, frames=0, history=[])
 
+_MLF_INIT = False
+def _mlf_log_step(s):
+    global _MLF_INIT
+    if not A.mlflow:
+        return
+    try:
+        import mlflow
+        if not _MLF_INIT:
+            mlflow.set_tracking_uri('sqlite:////workspaces/sm64-combined/sm64-AI-binds/backbone/mlflow.db')
+            mlflow.set_experiment('taswm-fast120')
+            mlflow.start_run(run_name=f'campaign_{A.name}')
+            mlflow.log_params(dict(name=A.name, cluster=A.cluster, coins_last=A.coins_last, hub=A.hub, course=A.course, grace=A.grace))
+            _MLF_INIT = True
+        st = int(s.get('stars', 0))
+        rf = 0
+        if s.get('route') and os.path.exists(s['route']):
+            b = open(s['route'], 'rb').read()
+            rf = len(b[0x400:] if b[:4] == b'M64\x1a' else b) // 4
+        m = dict(stars=st, keys=int(s.get('keys', 0)), route_frames=rf, route_mins=rf / 1800.0, sim_mframes=s.get('frames', 0) / 1e6)
+        if st > 0 and rf > 0:
+            m['frames_per_star'] = rf / st
+            m['projected_120star_hours'] = (rf / st) * 120.0 / 108000.0
+        mlflow.log_metrics(m, step=int(s.get('step', 0)))
+    except Exception:
+        pass
+
 def save(s):
     json.dump(s, open(f'{D}/state.json.tmp', 'w'), indent=1); os.replace(f'{D}/state.json.tmp', f'{D}/state.json')
+    _mlf_log_step(s)
 
 def flags(t):
     o = {}
@@ -184,7 +247,8 @@ def cannon_cp(out, root):
 # checkpoint goals don't rank them (a done step has no ETA left). t1 step 812: HMC pressed the grill switch 174 times
 # in 400 M frames, checkpoint 1 went to a 3-red-coin state; the earliest switch state, put in by hand, gave the
 # metal-head star in 28.8 M frames (step 813). Eyerok (step 790) and RR's cannon (step 756) were the same story.
-STAGE_KINDS = ('Hmc::MetalSwitch', 'Pyramid::TopHole', 'WarpFloor::Enter', 'PenguinRace::Win', 'Snowman::LeadBody', 'WdwWater::Slab', 'MrI::Box', 'MrI::Climb', 'MrI::Gate')
+# Not WarpFloor::Enter: t1 step 877's checkpoint 1 was WDW's town arrival (0 red coins) over states with 5 of 8.
+STAGE_KINDS = ('Hmc::MetalSwitch', 'Pyramid::TopHole', 'PenguinRace::Win', 'Snowman::LeadBody', 'WdwWater::Slab', 'MrI::Box', 'MrI::Climb', 'MrI::Gate')
 
 
 def stage_cp(out, root, zone, avoid=(), used=()):
@@ -218,6 +282,29 @@ def stage_cp(out, root, zone, avoid=(), used=()):
                 pos=pos, eta=0.0, eta0=None, wip=0, wip0=0, weight=0.0)
 
 
+def climb_cp(out, root, zone, avoid=()):
+    '''The final mode's fallback: the highest healthy grounded (or swimming) state of a BitS / Bowser 3 tree, any in the
+    arena first, if it climbed at least 200 above the root. t1 steps 916-917: two 400 M BitS trees reached y 4455 and
+    4542 standing, the goal checkpoints went to a Tech::HyperWalk state at y -1187 and then to none, and the course
+    was skipped back to the castle, the only course left (the pipe is at the top, y 6652).'''
+    if int(root['level']) == ARENA[BITS]: return None   # in the arena the fight's own checkpoints (boss wip) decide
+    best = None
+    for r in csv.DictReader(open(out + '/nodes.csv')):
+        lv = int(r['level'])
+        if lv not in (BITS, ARENA[BITS]) or int(r['frame']) <= int(root['frame']): continue
+        a = int(r['action'], 16)
+        if a & 0x1C0 not in (0x000, 0x040, 0x0C0) or a & 0x20000 or int(r.get('health') or '0x880', 16) < 0x500: continue
+        pos = [float(r['x']), float(r['y']), float(r['z'])]
+        if any(lv == l and sum((x - y) ** 2 for x, y in zip(pos, q)) < 300 ** 2 for l, q in avoid): continue
+        k = (lv == ARENA[BITS], pos[1], -int(r['frame']))
+        if best is None or k > best[0]: best = (k, r, pos)
+    if best is None: return None
+    _, r, pos = best
+    if int(r['level']) != ARENA[BITS] and pos[1] < float(root['y']) + 200: return None
+    return dict(node=int(r['id']), kind='Final::Climb', key=None, how='climb', frame=int(r['frame']), level=int(r['level']),
+                pos=pos, eta=0.0, eta0=None, wip=0, wip0=0, weight=0.0)
+
+
 def flags_raw(t):
     o = {}
     for p in t.split():
@@ -246,7 +333,7 @@ def checkpoint(out, root, zone, n, prefer=None, avoid=(), keys=0, end=False):
         # Movement-only goals (Tech::*) may lead the first checkpoint, not later ones: t1 BBH checkpoints 1 and 3
         # (steps 589-592) and CCM checkpoints 2 and 3 (steps 604-605) went for Tech::HyperWalk, 300 units apart,
         # 800 M frames each, no star.
-        if n >= 1 and str(g.get('kind', '')).startswith('Tech::'): continue
+        if (n >= 1 or end) and str(g.get('kind', '')).startswith('Tech::'): continue
         cps = g.get('cps') or [g]   # builds before v3j: one state per goal
         cps = [c for c in cps if c['frame'] > int(root['frame'])]
         # Not where an earlier checkpoint of this course already led nowhere (within 300 units): WDW's star 4
@@ -289,27 +376,48 @@ CASTLE_STARS = {24: ((6, 3), 12, 1), 25: ((6, 2), 25, 2), 26: ((6, 2), 50, 2), 2
 # Where Mario was in the castle, per level, the last time the route entered it from there (a painting, a hole):
 # filled by `replay`, the last hop of `zone_path`.
 ENTRY_AT = {}
+_REPLAY_CACHE = {}
 
 
 def replay(route):
     """What a replay of the route's own inputs shows: its changes between castle areas ({from: {to: (Mario's place
     at the change, True)}}; a door the route went through one way only is taken to work the other way too, from
-    where Mario came out, marked False), the castle area each level was entered from, and the save flags at the end."""
-    edges, entry, flags_ = {}, {}, 0
-    if not route: return edges, entry, flags_
-    tmp = f'{D}/zones.csv'
-    subprocess.run(['nice', '-n', '5', 'builds/tools/tasplay', '../baserom.us.z64', route, tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    if not os.path.exists(tmp): return edges, entry, flags_
-    prev = at = None
-    for r in csv.DictReader(open(tmp)):
-        z, pos = (int(r['level']), int(r['area'])), tuple(float(r[k]) for k in 'xyz')
-        if prev and z != prev and prev[0] in HUB:
-            if z[0] in HUB:
-                edges.setdefault(prev, {})[z] = (at, True)
-                if not edges.setdefault(z, {}).get(prev, (None, False))[1]: edges[z][prev] = (pos, False)
-            else: entry[z[0]] = prev; ENTRY_AT[z[0]] = at
-        prev, at, flags_ = z, pos, int(r['save_flags'], 16)
-    os.remove(tmp)
+    where Mario came out, marked False), the castle area each level was entered from, and the save flags at the end.
+    Cached by (route, mtime, size) so hub steps don't replay the full movie 3x."""
+    global ENTRY_AT
+    edges, entry, entry_at, flags_ = {}, {}, {}, 0
+    if not route or not os.path.exists(route):
+        ENTRY_AT = {}
+        return edges, entry, flags_
+    st = os.stat(route)
+    ck = (os.path.abspath(route), st.st_mtime_ns, st.st_size)
+    if ck in _REPLAY_CACHE:
+        edges, entry, entry_at, flags_ = _REPLAY_CACHE[ck]
+        ENTRY_AT = dict(entry_at)
+        return edges, entry, flags_
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix='camp-zones-') as td:
+        tmp = os.path.join(td, 'zones.csv')
+        subprocess.run(['nice', '-n', '5', 'builds/tools/tasplay', '../baserom.us.z64', route, tmp], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if not os.path.exists(tmp):
+            ENTRY_AT = {}
+            return edges, entry, flags_
+        prev = at = None
+        with open(tmp) as fh:
+            for r in csv.DictReader(fh):
+                z, pos = (int(r['level']), int(r['area'])), tuple(float(r[k]) for k in 'xyz')
+                if prev and z != prev and prev[0] in HUB:
+                    if z[0] in HUB:
+                        edges.setdefault(prev, {})[z] = (at, True)
+                        if not edges.setdefault(z, {}).get(prev, (None, False))[1]: edges[z][prev] = (pos, False)
+                    else:
+                        entry[z[0]] = prev
+                        entry_at[z[0]] = at
+                prev, at, flags_ = z, pos, int(r['save_flags'], 16)
+    if len(_REPLAY_CACHE) >= 4:
+        _REPLAY_CACHE.clear()
+    _REPLAY_CACHE[ck] = (edges, entry, entry_at, flags_)
+    ENTRY_AT = dict(entry_at)
     return edges, entry, flags_
 
 def hops(edges, to):
@@ -363,27 +471,33 @@ def moat_step(s):
 
 
 def pause_exit(route, out):
-    '''Leave the course from the pause menu: START, the stick down to "Exit Course", A (raw inputs), then idle until
-    Mario is in control in the castle. Checked by replay (tasplay): written to `out` up to that frame, with
-    (level, stars, frame), only if it gets there with the stars the route had. t1 step 463: BitFS's red-coin star
-    had without leaving, and no way out found by a tree (its one star held, the arena a dead end).'''
+    '''Leave the course from the pause menu: START, verify pause menu opened (play_mode == 2), stick down to
+    "Exit Course", A (raw inputs), then idle until Mario is in control in the castle. Retries a few START lead-in
+    delays if Mario was briefly non-pauseable on frame n0. Checked by replay (tasplay): written to `out` up to that
+    frame, with (level, stars, frame), only if it gets there with the stars the route had.'''
     import struct, tempfile
     pad = lambda b=0, y=0: struct.pack('>Hbb', b, 0, y)
     base = open(route, 'rb').read(); base = base[0x400:] if base[:4] == b'M64\x1a' else base
     n0 = len(base) // 4
-    tail = pad(0x1000) + pad() * 30 + pad(0, -80) * 3 + pad() * 10 + pad(0x8000) + pad() * 400
-    with tempfile.TemporaryDirectory() as tmp:
-        open(f'{tmp}/m.m64', 'wb').write(base + tail)
-        subprocess.run(['nice', '-n', '10', 'builds/tools/tasplay', '../baserom.us.z64', f'{tmp}/m.m64', f'{tmp}/p.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        rows = list(csv.DictReader(open(f'{tmp}/p.csv'))) if os.path.exists(f'{tmp}/p.csv') else []
-    if len(rows) < n0: return None
-    stars0 = int(rows[n0 - 1]['stars'])
-    for r in rows[n0:]:
-        if int(r['level']) in HUB and r['controllable'] == '1' and r['play_mode'] == '0':
-            if int(r['stars']) < stars0: return None
-            f = int(r['frame'])
-            open(out, 'wb').write(base + tail[:(f - n0) * 4])
-            return int(r['level']), int(r['stars']), f
+    for lead in (0, 15, 35):
+        tail = pad() * lead + pad(0x1000) + pad() * 30 + pad(0, -80) * 3 + pad() * 10 + pad(0x8000) + pad() * 400
+        with tempfile.TemporaryDirectory(prefix='camp-pexit-') as tmp:
+            open(f'{tmp}/m.m64', 'wb').write(base + tail)
+            subprocess.run(['nice', '-n', '10', 'builds/tools/tasplay', '../baserom.us.z64', f'{tmp}/m.m64', f'{tmp}/p.csv'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rows = list(csv.DictReader(open(f'{tmp}/p.csv'))) if os.path.exists(f'{tmp}/p.csv') else []
+        if len(rows) < n0:
+            continue
+        stars0 = int(rows[n0 - 1]['stars'])
+        paused = any(r.get('play_mode') == '2' for r in rows[n0:n0 + lead + 45])
+        if not paused:
+            continue
+        for r in rows[n0:]:
+            if int(r['level']) in HUB and r['controllable'] == '1' and r['play_mode'] == '0':
+                if int(r['stars']) < stars0:
+                    return None
+                f = int(r['frame'])
+                open(out, 'wb').write(base + tail[:(f - n0) * 4])
+                return int(r['level']), int(r['stars']), f
     return None
 
 
@@ -503,6 +617,21 @@ def run_tree(s, budget, grace, star=None, coins=False, moat=None):
     out = f'runs/camp-{A.name}-{s["step"]:04d}'; shutil.rmtree(out, ignore_errors=True)
     env = dict(os.environ, RAYON_NUM_THREADS=str(A.threads), OBRRT_MAX_FRAMES=str(int(budget)), OBRRT_STOP_EXIT_GRACE=str(int(grace)))
     env.update(e.split('=', 1) for e in ENV + A.env.split())
+    if A.prune:
+        # Data-driven objective pruning from our 916-step t1 audit:
+        # 1) Always enable distant goal visibility, skip nil NPCs, front-of-painting starts, and drop standalone
+        #    zero-yield movement/BLJ spam while keeping all Star/Location speedrun tricks + move-ga fast movement!
+        env.setdefault('OBRRT_GOAL_WIDE', '1')
+        env.setdefault('OBRRT_TALK_NIL', '1')
+        env.setdefault('OBRRT_PAINT_FRONT', '1')
+        if env.get('OBRRT_TECH', 'all') == 'all':
+            env['OBRRT_TECH'] = 'all,-movement,-lblj,-moatwarp'
+        # 2) Mode-aware objective pruning: drop pure-junk objectives always, and drop yellow/blue coin spam outside 100-coin legs!
+        junk = ['Sign::Read', 'OneUp::Collect', 'OneUpTrigger::Touch', 'Mario::Wait']
+        if not coins:
+            junk += ['Coin::Collect', 'Coins::Milestone', 'CoinFormation::Sweep', 'BlueCoinSwitch::Press', 'BlueCoinSwitch::Pound', 'CrazyBox::Bounce']
+        prev_excl = [x for x in env.get('OBRRT_EXCLUDE_KINDS', '').split(',') if x]
+        env['OBRRT_EXCLUDE_KINDS'] = ','.join(dict.fromkeys(prev_excl + junk))
     skip = no_go(s)
     # The castle is rooms and corridors: goals ranked and approached along the walkable mesh (core/src/geo.rs).
     # zt-totwc-4 against zt-totwc-3 (2026-11-10, basement to the Tower of the Wing Cap): 15.9 M frames against none in 41.4 M.
@@ -531,8 +660,13 @@ def run_tree(s, budget, grace, star=None, coins=False, moat=None):
     if coins:
         # A coin leg: the 100-coin macro on (coins as work in progress), stopping on the star (it doesn't end the visit).
         env['OBRRT_TWOSTAR'] = '1'; env['OBRRT_STOP_PROGRESS'] = '1'; env['OBRRT_EXIT_NOSTOP'] = '1'
-    if s.get('coin_got'):
-        # The 100-coin star is had inside the course: any way out is good.
+    c100 = COURSE.get(s['level'] or 0, 0)
+    if s.get('coin_got') and flags(s.get('held_flags', s['flags'])).get(c100, 0) & 0x3F == 0x3F:
+        # The 100-coin star is had inside the course and its other stars too: any way out is good. With one of
+        # them still missing the tree goes for it as usual: the 100-coin star doesn't end the visit
+        # (sparkle_spawn_star.inc.c bhv_spawn_star_no_level_exit sets INT_SUBTYPE_NO_EXIT) and every other star
+        # does, so the 100 comes first and the course's red coins or other star in the same visit (the user,
+        # 2026-11-23: "you have to collect the 100 coin one first"). No exit found: the pause menu, as before.
         env['OBRRT_ANY_EXIT'] = '1'
     cmd = ['nice', '-n', '5', A.bin, '../baserom.us.z64', out, str(s['step'] + 1), '600'] + ([s['route']] if s['route'] else [])
     with open(f'{D}/step-{s["step"]:04d}.log', 'w') as f:
@@ -554,7 +688,7 @@ def leave_by_pause(s, why):
     got = [tuple(g) for g in s.get('held_got', [])]
     b = open(s['route'], 'rb').read(); n0 = len(b[0x400:] if b[:4] == b'M64\x1a' else b) // 4
     rec = dict(step=s['step'], zone=LV.get(zone, zone), stars=s['stars'], used=0.0, nodes=0, exits=1, to=LV.get(lvl, lvl), frame=f, took=f - n0, got=got, via='pause exit', note=f'pause menu ({why})')
-    s.update(route=route, level=lvl, stars=stars, flags=s.get('held_flags', s['flags']), mult=1.0, coin_got=False, held=False, cp_n=0)
+    s.update(route=route, level=lvl, stars=stars, flags=s.get('held_flags') or s['flags'], mult=1.0, coin_got=False, held=False, held_flags=None, held_got=[], cp_n=0)
     s['skip'] = [l for l in s['skip'] if l != zone]
     s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
     log(f'step {rec["step"]}: {rec["zone"]} -> {rec["to"]} at frame {f} by the pause menu ({why}), stars {stars} NEW {got}')
@@ -573,7 +707,9 @@ def main():
         # Both pillars have to be pounded: drained at 80.8 M in one test, not in 60 M or 150 M in two others.
         if moat is not None: budget = 3 * A.hub
         c = COURSE.get(s['level'] or 0, 0)
-        coins = (A.coins > 0 and not in_hub and s['route'] and 1 <= c <= 15 and not s.get('coin_got') and s['level'] not in s.get('coin_skip', [])
+        normal_cnt = bin(flags(s['flags']).get(c, 0) & 0x3f).count('1') if c else 0
+        coins_ok_order = (not A.coins_last) or (normal_cnt >= 5)
+        coins = (A.coins > 0 and coins_ok_order and not in_hub and s['route'] and 1 <= c <= 15 and not s.get('coin_got') and s['level'] not in s.get('coin_skip', [])
                  and not flags(s['flags']).get(c, 0) & 0x40 and (s.get('coin') or s.get('cp_n', 0) == 0))
         if coins:
             s.setdefault('coin', None)
@@ -593,17 +729,31 @@ def main():
             # a TTM leg (t1 step 219) had no live grounded state in 1196 nodes and the legs ended.
             # Not hurt: no knockback (ACT_FLAG_INVULNERABLE 0x20000) and 3 or more health segments (t1 step 398:
             # LLL at 93 coins from a hard knockback at 1 segment, every attempt dead at once, 7.6 hours stuck).
-            inside = [r for r in rows[1:] if int(r['level']) in (zone, ARENA.get(zone, zone)) and int(r['action'], 16) & 0x1C0 in (0x000, 0x040)
+            # Underwater (0x0C0) too: DDD's last coins are at the pool's bottom, and t1 steps 903-906 got the 100-coin
+            # star there in all four legs (Mario in ACT_WATER_IDLE, 0x380022C0), which only grounded states could pass.
+            inside = [r for r in rows[1:] if int(r['level']) in (zone, ARENA.get(zone, zone)) and int(r['action'], 16) & 0x1C0 in (0x000, 0x040, 0x0C0)
                       and not int(r['action'], 16) & 0x20000 and int(r.get('health') or '0x880', 16) >= 0x300
                       # Not mid-slide (butt/stomach slide 0x40000, dive slide 0x80000): CCM's legs went on from Mario
                       # sliding down the slide at 53 coins; trees from there were a few thousand nodes, nothing gained.
-                      and not int(r['action'], 16) & 0xC0000]
+                      and not int(r['action'], 16) & 0xC0000
+                      # Not sunk in SSL's quicksand (y below the desert floor, -5): a leg started from Mario sinking at
+                      # y -194 or -230 made 1-node trees (t1 steps 777-778; the ssl100 agent's chain, leg 6).
+                      and not (int(r['level']) == 8 and int(r['area']) == 1 and float(r['y']) < -5)]
             # Not near a leg start that was a dead end (a tree of 1-2 nodes: t1 steps 777-778, SSL at 32 coins with
             # Mario sinking in quicksand at y -194; every attempt died, the legs restarted from it twice).
             dead = cm.get('dead', [])
             inside = [r for r in inside if not any(sum((float(r[k]) - q[i]) ** 2 for i, k in enumerate('xyz')) < 300 ** 2 for q in dead)]
             got = [r for r in inside if flags(r['star_flags']).get(c, 0) & 0x40]
             best = pick_feasible(out, inside, zone in SINGLE_AREA)
+            # Another star had without leaving the course (t1 steps 903-905, DDD at 98 coins: every leg stopped at
+            # 9-10 M frames on a 119-star state inside the zone, OBRRT_STOP_PROGRESS, and the leg went on from the
+            # 98-coin root, the star thrown away): kept, and the legs go on from it; the exit later counts it.
+            more = [r for r in inside if int(r['stars']) > int(root['stars'])] if not got else []
+            if more:
+                best = max(more, key=lambda r: (int(r['coins']), -int(r['frame'])))
+                new = new_stars(s['flags'], best['star_flags'])
+                s['held_flags'] = best['star_flags']; s['held_got'] = [list(g) for g in new]
+                log(f'step {s["step"]}: coin leg in {LV.get(zone, zone)}: star {new} had without leaving, at {best["coins"]} coins; the legs go on from it')
             # Into another area (one the course may not let Mario leave, like LLL's volcano): only with enough coins
             # there for 100, else the best state in the leg's own area. The user: LLL's legs went into the volcano at
             # 88 coins (leg 4) with about 15 left in it (103 at most); it got to 100 only after 2 weak legs.
@@ -634,8 +784,9 @@ def main():
                     gain = int(best['coins']) - int(root['coins'])
                     log(f'step {s["step"]}: no coins gained in area {root["area"]}: on into area {best["area"]} at {best["coins"]} coins (the course holds {sum(coin_inventory().get(COURSE.get(zone), {}).values())})')
             if best is not None:
-                # Booked to the area the leg began in (a leg that walks in at its end took its coins outside).
-                g = cm.setdefault('got', {}); g[str(int(root['area']))] = int(g.get(str(int(root['area'])), 0)) + max(0, gain)
+                # Book coins to the area where they were collected (destination area on a cross-area gain).
+                book_area = str(int(best['area'])) if best['area'] != root['area'] and gain > 0 else str(int(root['area']))
+                g = cm.setdefault('got', {}); g[book_area] = int(g.get(book_area, 0)) + max(0, gain)
             # Low: fewer than --coin-gain coins, or than half of those still missing near the end (JRB, sc1
             # step 103: stopped at 98 of 104 after 95 -> 95 -> 98, 3 coins being 'low').
             low = gain < min(A.coin_gain, max(1, (100 - int(best['coins'] if best else root['coins'])) // 2))
@@ -646,13 +797,21 @@ def main():
                 route = f'{D}/coin-{s["step"]:04d}.m64'
                 subprocess.run(['builds/tools/nodepath', out, pick['id'], route], check=True, stdout=subprocess.DEVNULL)
                 s['route'] = route; s['coin'] = None; s['coin_got'] = True; s['cp_n'] = 0
-                s['held_flags'] = pick['star_flags']; s['held_got'] = [[c, 7]]; s['held'] = False
+                prev_got = [list(g) for g in s.get('held_got', [])]
+                if [c, 7] not in prev_got:
+                    prev_got.append([c, 7])
+                s['held_flags'] = pick['star_flags']; s['held_got'] = prev_got; s['held'] = False
                 rec.update(got=[(c, 7)], frame=int(pick['frame']))
                 log(f'step {s["step"]}: 100 COINS in {LV.get(zone, zone)} at frame {pick["frame"]} (leg {cm["n"]}, {rec["used"]} M frames); now out of the course')
             elif len(rows) <= 2 and cm.get('trail'):
-                # A dead start: back to the leg before, and that spot is avoided from now on.
+                # A dead start: back to the leg before (rolling back cm['got'] too), and avoid that spot.
                 cm.setdefault('dead', []).append([float(root[k]) for k in 'xyz'])
-                s['route'] = cm['trail'].pop()
+                prev_ent = cm['trail'].pop()
+                if isinstance(prev_ent, dict):
+                    s['route'] = prev_ent['route']
+                    cm['got'] = dict(prev_ent.get('got', {}))
+                else:
+                    s['route'] = prev_ent
                 log(f'step {s["step"]}: coin leg {cm["n"]} in {LV.get(zone, zone)}: a dead start at {[round(float(root[k])) for k in "xyz"]} ({len(rows)} nodes); back to the leg before')
                 s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
                 if not A.keep: shutil.rmtree(out, ignore_errors=True)
@@ -663,37 +822,40 @@ def main():
                 if best is not None:
                     route = f'{D}/coin-{s["step"]:04d}.m64'
                     subprocess.run(['builds/tools/nodepath', out, best['id'], route], check=True, stdout=subprocess.DEVNULL)
-                    cm.setdefault('trail', []).append(s['route'])
+                    cm.setdefault('trail', []).append(dict(route=s['route'], got=dict(cm.get('got', {}))))
                     s['route'] = route
                 log(f'step {s["step"]}: coin leg {cm["n"]} in {LV.get(zone, zone)}: {root["coins"]} -> ' + (f'{best["coins"]} coins at frame {best["frame"]}' if best else 'no state to go on from (again from the same one)') + f' ({rec["used"]} M frames, {len(rows)} nodes)')
             else:
                 s.setdefault('coin_skip', []).append(cm['level']); s['route'] = cm['start']; s['coin'] = None
+                s['held'] = False; s['held_flags'] = None; s['held_got'] = []
                 log(f'step {s["step"]}: coin legs in {LV.get(zone, zone)} stop at {best["coins"] if best else "?"} coins (leg {cm["n"]} gained {gain}); the course from its entry')
             s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
             if not A.keep: shutil.rmtree(out, ignore_errors=True)
             continue
         if moat is not None:
             root = rows[0]
-            got = [r for r in rows[1:] if int(r['level']) in HUB and int(r.get('save_flags') or '0', 16) & MOAT and int(r['action'], 16) & 0x1C0 != 0x100]
+            got = [r for r in rows[1:] if int(r['level']) in HUB and int(r.get('save_flags') or '0', 16) & MOAT
+                   and int(r['action'], 16) & 0x1C0 < 0x100 and not int(r['action'], 16) & 0x20000]
             rec = dict(step=s['step'], zone='Castle', stars=int(root['stars']), used=round(used / 1e6, 1), nodes=len(rows), exits=len(got))
             if got:
                 pick = min(got, key=lambda r: int(r['frame']))
                 route = f'{D}/route-{s["step"]:04d}.m64'
                 subprocess.run(['builds/tools/nodepath', out, pick['id'], route], check=True, stdout=subprocess.DEVNULL)
                 rec.update(to='Castle', frame=int(pick['frame']), took=int(pick['frame']) - int(root['frame']), got=[], via=pick['via'], note='moat drained')
-                s.update(route=route, level=int(pick['level']), mult=1.0)
+                s.update(route=route, level=int(pick['level']), mult=1.0, moat_drained=True)
                 log(f'step {s["step"]}: MOAT DRAINED at frame {pick["frame"]} (+{rec["took"]}); {rec["used"]} M frames, {len(rows)} nodes')
             else:
                 s['moat_try'] = [s['stars'], s['keys']]
                 log(f'step {s["step"]}: moat not drained in {rec["used"]} M frames ({len(rows)} nodes); on with the courses')
             s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
-            if not A.keep and got: shutil.rmtree(out, ignore_errors=True)
+            if not A.keep: shutil.rmtree(out, ignore_errors=True)
             continue
         if star:
             root = rows[0]
-            # In control (not in the cutscene action group: the star's dance, its save prompt), so the next tree boots.
-            got = [r for r in rows[1:] if int(r['level']) in HUB and r['retired'] != '1' and int(r['stars']) > int(root['stars'])
-                   and int(r['action'], 16) & 0x1C0 != 0x100]
+            # Controllable action groups only (< 0x100: stationary/moving/airborne/submerged; excludes cutscene/automatic/object).
+            # Include retired nodes too so an earlier star state isn't discarded when a later progress retired it.
+            got = [r for r in rows[1:] if int(r['level']) in HUB and int(r['stars']) > int(root['stars'])
+                   and int(r['action'], 16) & 0x1C0 < 0x100 and not int(r['action'], 16) & 0x20000]
             rec = dict(step=s['step'], zone=LV.get(int(root['level']), root['level']), stars=int(root['stars']), used=round(used / 1e6, 1), nodes=len(rows), exits=len(got))
             if got:
                 pick = min(got, key=lambda r: int(r['frame']))
@@ -706,7 +868,7 @@ def main():
                 s['castle_try'] = [s['stars'], s['keys']]
                 log(f'step {s["step"]}: no castle star in {rec["used"]} M frames ({len(rows)} nodes); on with the courses')
             s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
-            if not A.keep and got: shutil.rmtree(out, ignore_errors=True)
+            if not A.keep: shutil.rmtree(out, ignore_errors=True)
             continue
         root = rows[0]; zone = int(root['level']); inside = HUB if zone in HUB else {zone, ARENA.get(zone, zone)}
         if final(s) and zone in (BITS, ARENA[BITS]):
@@ -747,8 +909,9 @@ def main():
         # Every useful exit is kept as inputs from power-on (the segment library's raw material), not only
         # the one the route takes: the fastest of each (level entered, stars gained).
         alts = {}
+        base_flags = s['flags'] if zone not in HUB else root['star_flags']
         for r in ex:
-            got_r = tuple(new_stars(root['star_flags'], r['star_flags'])); dk = int(r['keys']) - int(root['keys'])
+            got_r = tuple(new_stars(base_flags, r['star_flags'])); dk = int(r['keys']) - int(root['keys'])
             if zone not in HUB and not got_r and dk <= 0: continue
             k = (int(r['level']), r['act'] if zone in HUB else '', got_r, dk)
             if k not in alts or int(r['frame']) < int(alts[k]['frame']): alts[k] = r
@@ -757,13 +920,15 @@ def main():
             f = f'{D}/exits/s{s["step"]:04d}-n{r["id"]}.m64'
             subprocess.run(['builds/tools/nodepath', out, r['id'], f], check=True, stdout=subprocess.DEVNULL)
             open(f'{D}/exits/index.jsonl', 'a').write(json.dumps(dict(step=s['step'], file=f, zone=zone, root_frame=int(root['frame']), frame=int(r['frame']),
-                to=lvl, act=act, got=list(got_r), keys=dk, stars=int(r['stars']), flags=r['star_flags'], from_flags=root['star_flags'])) + '\n')
+                to=lvl, act=act, got=list(got_r), keys=dk, stars=int(r['stars']), flags=r['star_flags'], from_flags=base_flags)) + '\n')
         if pick is not None:
             route = f'{D}/route-{s["step"]:04d}.m64'
             subprocess.run(['builds/tools/nodepath', out, pick['id'], route], check=True, stdout=subprocess.DEVNULL)
             got = new_stars(s['flags'] if zone not in HUB else root['star_flags'], pick['star_flags']); s['coin_got'] = False
+            s['held'] = False; s['held_flags'] = None; s['held_got'] = []
             rec.update(to=LV.get(int(pick['level']), pick['level']), frame=int(pick['frame']), took=int(pick['frame']) - int(root['frame']), got=got, via=pick['via'])
             if zone in HUB: s['hub_route'] = s['route']; s['hub_level'] = zone
+            else: s['last_course'] = zone
             s['cp_n'] = 0
             # A star opens the next act of its own course, so that course is tried again; the others stay
             # skipped until the castle has nothing else (then the list is cleared and budgets doubled).
@@ -771,9 +936,11 @@ def main():
             if cap_new: rec['caps'] = caps
             if got or int(pick['keys']) > s['keys'] or cap_new: s['skip'] = [l for l in s['skip'] if l not in (zone, s['level'])]; s['mult'] = 1.0; s['open_fail'] = []
             s.update(route=route, level=int(pick['level']), stars=int(pick['stars']), keys=int(pick['keys']), flags=pick['star_flags'], caps=caps)
-            # A course given up after checkpoints is resumed from its last one, while nothing was gained since.
+            # A course given up after checkpoints is resumed from its last one ONLY if nothing (flags, keys, caps, moat, stars) changed since.
             kept = s.get('cps', {}).get(str(s['level']))
-            if zone in HUB and kept and (kept['flags'], kept['keys']) == (s['flags'], s['keys']) and os.path.exists(kept['route']):
+            cur_sig = (s['flags'], s['keys'], s.get('caps', 0), bool(s.get('moat_drained', False)), s['stars'])
+            kept_sig = (kept['flags'], kept['keys'], kept.get('caps', 0), bool(kept.get('moat', False)), kept.get('stars', -1)) if kept else None
+            if zone in HUB and kept and kept_sig == cur_sig and os.path.exists(kept['route']):
                 s['route'] = kept['route']; rec['resumed'] = kept['route']
             log(f'step {s["step"]}: {rec["zone"]} -> {rec["to"]} at frame {rec["frame"]} (+{rec["took"]}), stars {s["stars"]}' + (f' NEW {got}' if got else '') + (' CAP SWITCH' if cap_new else '') + f'; {rec["used"]} M frames, {len(rows)} nodes, {len(ex)} exits')
         elif zone in HUB and want:
@@ -800,7 +967,7 @@ def main():
             s['held_flags'] = pick_h['star_flags']; s['held_got'] = [list(g) for g in new_stars(s['flags'], pick_h['star_flags'])]; s['held'] = True
             rec.update(held=new_stars(s['flags'], pick_h['star_flags']), frame=int(pick_h['frame']))
             log(f'step {s["step"]}: {rec["zone"]} star {rec["held"]} had at frame {pick_h["frame"]} without leaving ({rec["used"]} M frames); next: out of the course')
-        elif zone not in HUB and s.get('cp_n', 0) < A.checkpoints and (cp := (cannon_cp(out, root) or stage_cp(out, root, zone, dead_ends(s, zone), s.get('cp_seen', {}).get(str(zone), {}).get('stages', [])) or checkpoint(out, root, zone, s.get('cp_n', 0), s.get('cp_goal') if s.get('cp_n', 0) else None,
+        elif zone not in HUB and (s.get('cp_n', 0) < A.checkpoints or final(s)) and (cp := ((climb_cp(out, root, zone, dead_ends(s, zone)) if final(s) else None) or cannon_cp(out, root) or stage_cp(out, root, zone, dead_ends(s, zone), s.get('cp_seen', {}).get(str(zone), {}).get('stages', [])) or checkpoint(out, root, zone, s.get('cp_n', 0), s.get('cp_goal') if s.get('cp_n', 0) else None,
                                                                                       dead_ends(s, zone), s['keys'], final(s)))) is not None:
             # No exit, but further along a goal: a fresh tree goes on from there.
             route = f'{D}/cp-{s["step"]:04d}.m64'
@@ -811,7 +978,10 @@ def main():
             seen['at'].append([cp['level'], [round(x) for x in cp['pos']]])
             if cp['how'] == 'stage': seen.setdefault('stages', []).append(cp['kind'])
             s['cp_goal'] = [cp['key'], cp['how']] if cp.get('key') and cp['how'] != 'moved' else None
-            s.setdefault('cps', {})[str(s['level'])] = dict(route=route, flags=s['flags'], keys=s['keys'])
+            s.setdefault('cps', {})[str(s['level'])] = dict(
+                route=route, flags=s['flags'], keys=s['keys'],
+                caps=s.get('caps', 0), moat=bool(s.get('moat_drained', False)), stars=s['stars'],
+            )
             rec.update(cp=dict(node=cp['node'], goal=cp['kind'], how=cp['how'], frame=cp['frame'], level=cp['level'], eta=cp['eta'], eta0=cp['eta0'], wip=cp['wip']))
             e0 = 'none' if cp['eta0'] is None else f'{cp["eta0"]:.0f}'
             log(f'step {s["step"]}: {rec["zone"]} no exit in {rec["used"]} M frames ({len(rows)} nodes); checkpoint {s["cp_n"]} at node {cp["node"]}, frame {cp["frame"]} (+{cp["frame"] - int(root["frame"])}), '
@@ -819,12 +989,19 @@ def main():
         else:
             if s.get('coin_got') and leave_by_pause(s, 'no exit found'):
                 continue
+            if final(s) and zone in (BITS, ARENA[BITS]):
+                # The final mode has nowhere else to go: a fresh tree from the same start (a new seed), not a skip
+                # back to the castle (t1 step 917 skipped BitS, the only course left, after 800 M frames of climb).
+                log(f'step {s["step"]}: {rec["zone"]} no exit and no checkpoint in {rec["used"]} M frames ({len(rows)} nodes); the final search again from the same start')
+                s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
+                continue
             # The course gave nothing: back to the castle state before it, and skip it for now.
             zone = s['level'] if s['level'] not in HUB else zone; s['cp_n'] = 0; s['coin_got'] = False
+            s['held'] = False; s['held_flags'] = None; s['held_got'] = []
             s['skip'] = sorted(set(s['skip']) | {zone} | {c for c, v in VIA.items() if v == zone}); s['route'] = s['hub_route']; s['level'] = s.get('hub_level', 6)
             log(f'step {s["step"]}: {rec["zone"]} gave no star in {rec["used"]} M frames ({len(rows)} nodes, {len(ex)} exits); skipping it, back to the castle')
         s['history'].append(dict(rec, after=dict(stars=s['stars'], keys=s['keys'], caps=s.get('caps', 0)))); s['step'] += 1; save(s)
-        if not A.keep and pick is not None: shutil.rmtree(out, ignore_errors=True)
+        if not A.keep: shutil.rmtree(out, ignore_errors=True)
     return 0
 
 if __name__ == '__main__':

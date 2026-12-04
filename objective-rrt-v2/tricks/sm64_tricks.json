@@ -1,0 +1,2051 @@
+{
+  "schema_version": 2,
+  "tricks": [
+    {
+      "id": "grounds_lakitu_skip",
+      "name": "Castle Grounds Lakitu Intro Skip",
+      "category": "skip",
+      "enabled_by_default": true,
+      "tags": ["star0", "star16", "star70", "star120", "crackhex", "grounds", "castle", "skip"],
+      "zone": { "level": 16, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "max_stars": 0,
+        "max_keys": 0,
+        "require_objects": [{ "bhv": "bhvCameraLakitu", "min_count": 1 }]
+      },
+      "trigger_region": { "type": "whole_zone" },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["lakituskip"],
+        "directives": ["Tech::LakituSkip"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::LakituSkip": 24.0,
+        "Lakitu::Intro": 0.0
+      },
+      "directive_rules": [
+        {
+          "min_z": -1200.0,
+          "weights": {
+            "Tech::LakituSkip": 24.0,
+            "Lakitu::Intro": 0.0,
+            "Door::Enter": 0.0
+          }
+        }
+      ],
+      "facets": [
+        {
+          "kind": "Side",
+          "name": "CastleDoor",
+          "params": { "point": [0, 803, -3155], "normal": [0, 0, -1], "radius": 1200 }
+        }
+      ]
+    },
+    {
+      "id": "grounds_moat_warp_blj",
+      "name": "Castle Grounds Moat Warp BLJ to VCutM",
+      "category": "blj_flight",
+      "enabled_by_default": false,
+      "tags": ["crackhex", "star120", "blj", "grounds", "castle", "moatwarp", "skip"],
+      "zone": { "level": 16, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "max_keys": 0
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [2400.0, 200.0, 400.0],
+        "radius": 2600.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["moatwarp"],
+        "directives": ["Tech::MoatWarpBlj"],
+        "env_flags": { "OBRRT_MOATWARP": "1" }
+      },
+      "directive_weights": {
+        "Tech::MoatWarpBlj": 32.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "MoatBankBLJ",
+          "params": { "center": [3442, -166, 787], "radius": 1000, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Lens",
+          "name": "MoatClimbBLJ",
+          "params": { "center": [2200, 350, 350], "radius": 1100, "grid_log2": 7, "speed_step": 80, "yaw_sectors": 4, "payoff_speed": 80 }
+        },
+        {
+          "kind": "Lens",
+          "name": "MoatWallStall",
+          "params": { "center": [932, 717, -71], "radius": 900, "grid_log2": 7, "speed_step": 80, "yaw_sectors": 4, "payoff_speed": 90 }
+        },
+        {
+          "kind": "Lens",
+          "name": "VCutMWarp",
+          "params": { "center": [-3379, -815, -2025], "radius": 900, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] }
+        }
+      ]
+    },
+    {
+      "id": "lobby_lblj_8star",
+      "name": "Lobby BLJ Past 8-Star Door (LBLJ)",
+      "category": "blj_clip",
+      "enabled_by_default": true,
+      "tags": ["star0", "star16", "blj", "clip", "castle", "lobby", "lblj"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "max_stars": 7,
+        "max_keys": 0
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-2230.0, 0.0, 303.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["lblj"],
+        "directives": ["Tech::Lblj"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::Lblj": 28.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "LobbyBLJ",
+          "params": { "center": [-2230, 0, 303], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "StarDoor8",
+          "params": { "point": [-2652, 512, -1463], "normal": [0.7071, 0, 0.7071], "radius": 2500 }
+        },
+        {
+          "kind": "Lens",
+          "name": "TrapFloor",
+          "params": { "center": [-5513, 717, -4324], "radius": 900, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] }
+        }
+      ]
+    },
+    {
+      "id": "lobby_jrb_3star_blj",
+      "name": "Lobby East Red Stairs BLJ Past 3-Star JRB Door",
+      "category": "blj_clip",
+      "enabled_by_default": true,
+      "tags": ["blj", "clip", "castle", "lobby", "jrb", "low_star", "crackhex", "star16"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": 2,
+        "require_key_2": null,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [320.0, 100.0, 220.0],
+        "radius": 2600.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_clip",
+        "legacy_kind": null,
+        "mode": "continuous_stairs",
+        "launch": {
+          "mode": "continuous_stairs",
+          "zone_aabb": {
+            "min": [-120.0, -20.0, 140.0],
+            "max": [760.0, 220.0, 560.0]
+          },
+          "target_yaw": -15733,
+          "yaw_tol": 4096,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": null,
+          "approach_hint": [40.0, 0.0, 420.0],
+          "pause_buf_min": 140.0
+        },
+        "goal": {
+          "type": "pass_plane",
+          "axis": "x",
+          "dir": 1,
+          "value": 1075.0,
+          "bounds": {
+            "min": [1075.0, -200.0, -1700.0],
+            "max": [5500.0, 1500.0, 1300.0]
+          },
+          "region_tag": "behind_jrb_door3",
+          "dest_level": 12
+        },
+        "params": {
+          "v_clip": 260.0,
+          "stop_speed": 420.0,
+          "free_exit": true,
+          "weight": 18.0,
+          "success_value": 10.0,
+          "ga_budget": { "population": 24, "generations": 6, "horizon": 220 }
+        }
+      },
+      "directive_weights": {
+        "Trick::BljClip::lobby_jrb_3star_blj": 28.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "JrbStairsBLJ",
+          "params": { "center": [420, 100, 320], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "JrbDoor3",
+          "params": { "point": [1075, 205, -229], "normal": [-1, 0, 0], "radius": 1600 }
+        }
+      ]
+    },
+    {
+      "id": "lobby_east_step_blj",
+      "name": "Lobby East Step BLJ to Upstairs Key Door",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star0", "blj", "castle", "lobby"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "require_key_2": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [3389.0, 307.0, -1620.0],
+        "radius": 1400.0
+      },
+      "execution": {
+        "type": "facet_only"
+      },
+      "directive_weights": {
+        "Tech::BljAny": 16.0,
+        "KeyDoor::Enter": 22.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "EastStepBLJ",
+          "params": { "center": [3389, 307, -1620], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "UpstairsKeyDoor",
+          "params": { "point": [-1023, 512, -1074], "normal": [0, 0, 1], "radius": 1500 }
+        }
+      ]
+    },
+    {
+      "id": "lobby_steps_ccm_blj",
+      "name": "Lobby Left Steps Riser BLJ to CCM",
+      "category": "blj_clip",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "blj", "clip", "castle", "lobby", "ccm"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-2105.0, 0.0, 501.0],
+        "radius": 1000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["blj"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 16.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "LobbyStepsCcmBLJ",
+          "params": { "center": [-2105, 0, 501], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "CCMDoor3",
+          "params": { "point": [-2303, 0, -1074], "normal": [0, 0, 1], "radius": 1800 }
+        }
+      ]
+    },
+    {
+      "id": "lobby_centre_wf_blj",
+      "name": "Lobby Centre Steps BLJ to WF Painting",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "blj", "castle", "lobby", "wf"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-25.0, 0.0, 431.0],
+        "radius": 900.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "LobbyCentreWfBLJ",
+          "params": { "center": [-25, 0, 431], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "WFDoor1",
+          "params": { "point": [256, 0, -1074], "normal": [0, 0, 1], "radius": 1800 }
+        }
+      ]
+    },
+    {
+      "id": "lobby_wf_room_bob_blj",
+      "name": "WF-Room Steps BLJ to BoB Painting",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "blj", "castle", "lobby", "bob"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [501.0, -101.0, -1970.0],
+        "radius": 900.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WfRoomBobBLJ",
+          "params": { "center": [501, -101, -1970], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "lobby_left_pss_blj",
+      "name": "Lobby Left Steps BLJ to PSS Window",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "blj", "castle", "lobby", "pss"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-2212.0, 0.0, 329.0],
+        "radius": 900.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "LobbyLeftPssBLJ",
+          "params": { "center": [-2212, 0, 329], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "PSSDoor1",
+          "params": { "point": [640, 512, -1074], "normal": [0, 0, 1], "radius": 1600 }
+        }
+      ]
+    },
+    {
+      "id": "lobby_seam_pss_blj",
+      "name": "Castle 1F West Seam BLJ to PSS Window",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "blj", "castle", "lobby", "pss"],
+      "zone": { "level": 6, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-2555.0, -409.0, -3805.0],
+        "radius": 900.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "LobbySeamPssBLJ",
+          "params": { "center": [-2555, -409, -3805], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "basement_door30_sblj",
+      "name": "Basement 30-Star Door SBLJ",
+      "category": "blj_clip",
+      "enabled_by_default": true,
+      "tags": ["star0", "star16", "blj", "clip", "castle", "basement", "sblj"],
+      "zone": { "level": 6, "area": 3 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "max_stars": 29
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-1170.0, -1074.0, 1301.0],
+        "radius": 2000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["star16"],
+        "directives": ["Tech::Door30Blj"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::Door30Blj": 28.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BasementBLJ",
+          "params": { "center": [-926, -1044, 1496], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        },
+        {
+          "kind": "Side",
+          "name": "StarDoor30",
+          "params": { "point": [307, -1074, 1997], "normal": [-1, 0, 0], "radius": 1800 }
+        }
+      ]
+    },
+    {
+      "id": "basement_mips_door1_clip",
+      "name": "Basement MIPS Wooden Door 1 Clip",
+      "category": "clip",
+      "enabled_by_default": true,
+      "tags": ["star16", "crackhex", "clip", "castle", "basement", "mips"],
+      "zone": { "level": 6, "area": 3 },
+      "requires": {
+        "min_stars": 15,
+        "max_stars": 29,
+        "require_ddd_sub": false,
+        "require_objects": [{ "bhv": "bhvMips", "min_count": 1 }]
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-4500.0, -1500.0, -2000.0],
+        "max": [320.0, -700.0, 1485.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["star16"],
+        "directives": ["Tech::MipsDoor1Clip"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::MipsDoor1Clip": 32.0,
+        "Mips::Catch": 20.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "MipsCatch",
+          "name": "MipsState",
+          "params": { "max_dist": 1400, "key_holding": false }
+        },
+        {
+          "kind": "Side",
+          "name": "WoodDoorMips",
+          "params": { "point": [-3097, -1279, 1480], "normal": [0, 0, -1], "radius": 1400 }
+        }
+      ]
+    },
+    {
+      "id": "basement_mips_door2_clip",
+      "name": "Basement MIPS 30-Star Door Clip",
+      "category": "clip",
+      "enabled_by_default": true,
+      "tags": ["star16", "crackhex", "clip", "castle", "basement", "mips"],
+      "zone": { "level": 6, "area": 3 },
+      "requires": {
+        "min_stars": 15,
+        "max_stars": 29,
+        "require_ddd_sub": false,
+        "require_objects": [{ "bhv": "bhvMips", "min_count": 1 }]
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-3400.0, -1500.0, 1440.0],
+        "max": [335.0, -700.0, 3200.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["star16"],
+        "directives": ["Tech::MipsClip"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::MipsClip": 32.0,
+        "Mips::Catch": 20.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Side",
+          "name": "StarDoor30_15",
+          "params": { "point": [307, -1074, 1997], "normal": [-1, 0, 0], "radius": 1800 }
+        },
+        {
+          "kind": "Lens",
+          "name": "MipsDoorLens",
+          "params": { "center": [230, -1074, 2100], "radius": 380, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] }
+        }
+      ]
+    },
+    {
+      "id": "upstairs_door50_blj",
+      "name": "Upstairs 50-Star Door Stair BLJ",
+      "category": "blj_clip",
+      "enabled_by_default": false,
+      "tags": ["blj", "clip", "castle", "upstairs", "star16", "star0", "crackhex"],
+      "zone": { "level": 6, "area": 2 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": 49,
+        "require_key_2": true,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-180.0, 1203.0, 1558.0],
+        "radius": 2800.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_clip",
+        "legacy_kind": "Tech::Door50Blj",
+        "mode": "continuous_stairs",
+        "launch": {
+          "mode": "continuous_stairs",
+          "zone_aabb": {
+            "min": [-520.0, 1150.0, 1300.0],
+            "max": [180.0, 2300.0, 4900.0]
+          },
+          "target_yaw": 32361,
+          "yaw_tol": 4096,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": null,
+          "approach_hint": [-180.0, 1203.0, 1558.0],
+          "pause_buf_min": 180.0
+        },
+        "goal": {
+          "type": "pass_plane",
+          "axis": "z",
+          "dir": 1,
+          "value": 5020.0,
+          "bounds": {
+            "min": [-2000.0, 2150.0, 5020.0],
+            "max": [2000.0, 4000.0, 8000.0]
+          },
+          "region_tag": "in_3f_room",
+          "dest_level": 21
+        },
+        "params": {
+          "v_clip": 320.0,
+          "stop_speed": 460.0,
+          "free_exit": true,
+          "weight": 30.0,
+          "success_value": 15.0,
+          "ga_budget": { "population": 24, "generations": 6, "horizon": 240 }
+        }
+      },
+      "directive_weights": {
+        "Tech::Door50Blj": 24.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "Door50StairsBLJ",
+          "params": { "center": [-180, 1203, 1558], "radius": 500, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 90 }
+        },
+        {
+          "kind": "Side",
+          "name": "StarDoor50",
+          "params": { "point": [-250, 2253, 4900], "normal": [0, 0, -1], "radius": 2200 }
+        }
+      ]
+    },
+    {
+      "id": "upstairs_climb_3f",
+      "name": "Upstairs 3F Spiral Ramp Climb to Endless Stairs Door",
+      "category": "shortcut",
+      "enabled_by_default": true,
+      "tags": ["star0", "star16", "star70", "star120", "crackhex", "castle", "upstairs"],
+      "zone": { "level": 6, "area": 2 },
+      "requires": {
+        "require_key_2": true
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-2000.0, 2150.0, 4200.0],
+        "max": [2000.0, 3120.0, 8000.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["star16"],
+        "directives": ["Tech::Climb3F"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::Climb3F": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "Climb3FLanding",
+          "params": { "center": [-200, 3174, 3920], "radius": 450, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] }
+        }
+      ]
+    },
+    {
+      "id": "upstairs_endless_stairs_blj",
+      "name": "Upstairs Endless Stairs BLJ to BitS",
+      "category": "blj_clip",
+      "enabled_by_default": true,
+      "tags": ["star0", "star16", "crackhex", "blj", "clip", "castle", "upstairs"],
+      "zone": { "level": 6, "area": 2 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "max_stars": 69,
+        "require_key_2": true
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-1500.0, 3050.0, -2400.0],
+        "max": [1500.0, 4900.0, 3650.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["star16"],
+        "directives": ["Tech::EndlessStairsBlj"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::EndlessStairsBlj": 24.0
+      },
+      "directive_rules": [
+        {
+          "min_y": 3050.0,
+          "weights": {
+            "Tech::EndlessStairsBlj": 24.0,
+            "BowserStage::Enter": 18.0
+          }
+        }
+      ],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "EndlessStairsBLJ",
+          "params": { "center": [-210, 3174, 3050], "radius": 500, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 90 }
+        }
+      ]
+    },
+    {
+      "id": "bob_opener",
+      "name": "BoB Spawn-to-Plateau Opener",
+      "category": "opener",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "bob", "opener"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {},
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-6558.0, 0.0, 6464.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bobopener"],
+        "directives": ["Opener::Bob"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Opener::Bob": 16.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BoBSpawnOpener",
+          "params": { "center": [-5802, 400, 6800], "radius": 1200, "grid_log2": 7, "speed_step": 20, "yaw_sectors": 8, "payoff_speed": 55 }
+        }
+      ]
+    },
+    {
+      "id": "bob_gate_clip",
+      "name": "BoB Chain Chomp Gate Bomb Clip",
+      "category": "clip",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "bob", "clip", "bombclip"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[1, 5]],
+        "require_objects": [{ "bhv": "bhvChainChompGate", "min_count": 1 }]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1456.0, 768.0, 445.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["gateclip", "bombclip"],
+        "directives": ["Bobomb::GateClip", "Tech::BombClip"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Bobomb::GateClip": 24.0,
+        "Tech::BombClip": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Side",
+          "name": "ChainChompGate",
+          "params": { "point": [1456, 768, 445], "normal": [0.53, 0, -0.85], "radius": 1200 }
+        }
+      ]
+    },
+    {
+      "id": "bob_island_hop",
+      "name": "BoB Floating Island Hop (Cannonless Star 3)",
+      "category": "cannonless",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "bob", "cannonless"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[1, 2]],
+        "caps_none": ["wing"]
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [500.0, 2800.0, -6000.0],
+        "max": [6000.0, 5000.0, 2600.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["islandhop"],
+        "directives": ["IslandHop::Jump"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "IslandHop::Jump": 20.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BoBIslandHopLedge",
+          "params": { "center": [3341, 3007, -1564], "radius": 900, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bob_king_grab_release",
+      "name": "BoB King Bob-omb Fast Grab-Release",
+      "category": "boss_fast",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "bob", "boss"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {
+        "acts": [1],
+        "missing_any_stars": [[1, 0]],
+        "require_objects": [{ "bhv": "bhvKingBobomb", "min_count": 1 }]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1636.0, 4242.0, -5567.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["kinghits"],
+        "directives": ["Boss::GrabRelease"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Boss::GrabRelease": 24.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "BossHit",
+          "name": "BoBKingBobomb",
+          "params": { "bhv": "bhvKingBobomb", "star": [1, 0], "step": 400, "sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "bob_elevator_blj",
+      "name": "BoB Checkerboard Elevator BLJ to Summit",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "bob", "blj"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1591.0, 300.0, 4552.0],
+        "radius": 1200.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["blj", "poleredirect"],
+        "directives": ["Tech::BljRun", "Tech::PoleRedirect"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 18.0,
+        "Tech::PoleRedirect": 16.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BoBElevatorBLJ",
+          "params": { "center": [1591, 300, 4552], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bob_slope_blj",
+      "name": "BoB Steep Slope BLJ to Red-Coin Posts",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star120", "bob", "blj"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-5591.0, 895.0, -5880.0],
+        "radius": 1000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BoBSlopeBLJ",
+          "params": { "center": [-5591, 895, -5880], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bob_speed_chain",
+      "name": "BoB Spawn Slope Speed Chain to Elevator Ramp",
+      "category": "opener",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "bob", "opener", "speed"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {},
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-7200.0, -200.0, 2000.0],
+        "max": [1200.0, 1200.0, 8000.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["speedchain"],
+        "directives": ["Tech::SpeedChain"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::SpeedChain": 16.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BoBSpeedChainSlope",
+          "params": { "center": [-5802, 571, 7625], "radius": 900, "grid_log2": 7, "speed_step": 20, "yaw_sectors": 8, "payoff_speed": 55 }
+        }
+      ]
+    },
+    {
+      "id": "wf_opener",
+      "name": "WF Painting-to-High-Ground Opener",
+      "category": "opener",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "wf", "opener"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {},
+      "trigger_region": {
+        "type": "sphere",
+        "center": [2600.0, 256.0, 5120.0],
+        "radius": 2400.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["wfopener"],
+        "directives": ["Opener::Wf"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Opener::Wf": 16.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WFOpenerWallKick",
+          "params": { "center": [3276, 740, 3890], "radius": 900, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8, "payoff_speed": 45 }
+        }
+      ]
+    },
+    {
+      "id": "wf_whomp_fast",
+      "name": "WF Whomp King Fast 114-Frame Cycle",
+      "category": "boss_fast",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "wf", "boss"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {
+        "acts": [1],
+        "missing_any_stars": [[2, 0]],
+        "require_objects": [{ "bhv": "bhvWhompKingBoss", "min_count": 1 }]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [180.0, 3584.0, 340.0],
+        "radius": 3000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["whomphits"],
+        "directives": ["Boss::WhompFast"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Boss::WhompFast": 20.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "WhompKingPound",
+          "name": "WFWhompFast",
+          "params": { "step": 800, "act": 1, "max_dist": 1500 }
+        }
+      ]
+    },
+    {
+      "id": "wf_cless_top",
+      "name": "WF Cannonless from Upper Walkway",
+      "category": "cannonless",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "wf", "cannonless"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[2, 5]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [642.0, 2560.0, 2723.0],
+        "radius": 2000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["wfcless"],
+        "directives": ["Wf::Cless"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Wf::Cless": 24.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WFClessCorner",
+          "params": { "center": [642, 2450, 2723], "radius": 600, "grid_log2": 6, "speed_step": 12, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "wf_cless_below",
+      "name": "WF Cannonless from Below (Pole + Corner Chimney)",
+      "category": "cannonless",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "wf", "cannonless"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[2, 5]]
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-200.0, 180.0, 2100.0],
+        "max": [3200.0, 2350.0, 5600.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["wfclessbelow"],
+        "directives": ["Wf::ClessBelow"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Wf::ClessBelow": 36.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WFClessBelowChimney",
+          "params": { "center": [560, 1850, 2950], "radius": 850, "grid_log2": 6, "speed_step": 12, "vspeed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "wf_top_kick",
+      "name": "WF Tower Wall-Kick Shortcut (Star 2)",
+      "category": "shortcut",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "wf", "shortcut"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {
+        "acts": [2, 3, 4, 5, 6],
+        "missing_any_stars": [[2, 1]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [0.0, 4200.0, 0.0],
+        "radius": 1800.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["wftop"],
+        "directives": ["Wf::TopKick"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Wf::TopKick": 20.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WFTopTowerKick",
+          "params": { "center": [569, 4715, -227], "radius": 900, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "wf_owlless_cage",
+      "name": "WF Owlless Caged Island Jump (Star 5)",
+      "category": "shortcut",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "wf", "shortcut", "owlless"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[2, 4]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [2880.0, 3800.0, 190.0],
+        "radius": 1800.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["owlless"],
+        "directives": ["Owlless::Cage"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Owlless::Cage": 24.0,
+        "Hoot::Wake": 0.0,
+        "Hoot::Fly": 0.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WFOwllessCage",
+          "params": { "center": [2880, 4096, 190], "radius": 900, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "wf_stairs_wild_blue_blj",
+      "name": "WF Stairs BLJ to Wild Blue Ledge (Star 3)",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "wf", "blj"],
+      "zone": { "level": 24, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[2, 2]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [4460.0, 256.0, 4097.0],
+        "radius": 1000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["blj"],
+        "directives": ["Tech::Blj"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::Blj": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "WFStairsWildBlueBLJ",
+          "params": { "center": [4460, 256, 4097], "radius": 700, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "jrb_pillar_cannonless",
+      "name": "JRB Stone Pillar Cannonless (Spire Wall-Kick)",
+      "category": "cannonless",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "jrb", "cannonless"],
+      "zone": { "level": 12, "area": 1 },
+      "requires": {
+        "versions": ["us"],
+        "missing_any_stars": [[3, 4]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1200.0, 1500.0, 2300.0],
+        "radius": 2400.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["jrbcless"],
+        "directives": ["Jrb::PillarCannonless"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Jrb::PillarCannonless": 28.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "JrbStonePillar",
+          "params": { "center": [1540, 1800, 2130], "radius": 1200, "grid_log2": 7, "speed_step": 25, "yaw_sectors": 8, "payoff_speed": 45 }
+        }
+      ]
+    },
+    {
+      "id": "jrb_pillar_hyper",
+      "name": "JRB Stone Pillar Hyperspeed Dock BLJ",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star16", "star120", "crackhex", "jrb", "cannonless", "blj"],
+      "zone": { "level": 12, "area": 1 },
+      "requires": {
+        "versions": ["us"],
+        "missing_any_stars": [[3, 4]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-5115.0, 947.0, 1230.0],
+        "radius": 2800.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["jrbclesshyper"],
+        "directives": ["Jrb::PillarHyper"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Jrb::PillarHyper": 28.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "JrbDockSlopeBLJ",
+          "params": { "center": [-5115, 947, 1230], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "jrb_cave_clip",
+      "name": "JRB Ocean Cave Mouth Swim Clip",
+      "category": "clip",
+      "enabled_by_default": true,
+      "tags": ["star70", "star120", "jrb", "clip"],
+      "zone": { "level": 12, "area": 1 },
+      "requires": {},
+      "trigger_region": {
+        "type": "sphere",
+        "center": [5214.0, -500.0, -300.0],
+        "radius": 1800.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["jrbcaveclip"],
+        "directives": ["Jrb::CaveClip"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Jrb::CaveClip": 20.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Side",
+          "name": "JrbCaveMouth",
+          "params": { "point": [5214, -500, -669], "normal": [0, 0, 1], "radius": 1400 }
+        }
+      ]
+    },
+    {
+      "id": "ccm_slide_skip",
+      "name": "CCM Slide Top Rim Wall-Kick Skip",
+      "category": "shortcut",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "ccm", "shortcut", "skip"],
+      "zone": { "level": 5, "area": 2 },
+      "requires": {
+        "missing_any_stars": [[4, 0]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-5836.0, 6656.0, -6143.0],
+        "radius": 2200.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["ccmslideskip"],
+        "directives": ["Ccm::SlideSkip"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Ccm::SlideSkip": 24.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "CCMSlideKickRim",
+          "params": { "center": [-4659, 6614, -6518], "radius": 1000, "grid_log2": 7, "speed_step": 20, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "ccm_east_blj",
+      "name": "CCM East Blocked Quarter-Step BLJ to Chimney",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star120", "ccm", "blj"],
+      "zone": { "level": 5, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [3796.0, -818.0, 424.0],
+        "radius": 1000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "CCMEastBLJ",
+          "params": { "center": [3796, -818, 424], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "ccm_plateau_blj",
+      "name": "CCM Mr. Blizzard Plateau BLJ to Bottom Warp",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["star120", "ccm", "blj"],
+      "zone": { "level": 5, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-3437.0, -1740.0, 6120.0],
+        "radius": 1000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["bljspots"],
+        "directives": ["Tech::BljRun"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BljRun": 14.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "CCMPlateauBLJ",
+          "params": { "center": [-3437, -1740, 6120], "radius": 600, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "pss_abc_butt_bounce",
+      "name": "PSS A-Button-Challenge Butt-Bounce Box Star",
+      "category": "abc",
+      "enabled_by_default": false,
+      "tags": ["abc", "pss"],
+      "zone": { "level": 27, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[19, 0]]
+      },
+      "trigger_region": { "type": "whole_zone" },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["pssabc"],
+        "directives": ["Tech::PssAbcButtBounce"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::PssAbcButtBounce": 28.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "PSS_BottomBounceLens",
+          "params": { "center": [-6357, -4350, 3400], "radius": 2200, "grid_log2": 7, "speed_step": 25, "yaw_sectors": 8, "payoff_speed": 60 }
+        },
+        {
+          "kind": "Lens",
+          "name": "PSS_BoxRoomLens",
+          "params": { "center": [-6385, -4200, 5400], "radius": 1800, "grid_log2": 6, "speed_step": 20, "yaw_sectors": 8, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "pss_abc_braking_hs",
+      "name": "PSS A-Button-Challenge C-Up Braking HSG Pillar Pin",
+      "category": "abc",
+      "enabled_by_default": false,
+      "tags": ["abc", "pss", "hsg"],
+      "zone": { "level": 27, "area": 1 },
+      "requires": {
+        "missing_any_stars": [[19, 0]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1480.0, -1829.0, -1644.0],
+        "radius": 1800.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["pssabc", "cupbraking"],
+        "directives": ["Tech::PssAbcBrakingHs", "Tech::PssAbcPillarPin"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::PssAbcBrakingHs": 24.0,
+        "Tech::PssAbcPillarPin": 24.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "PSS_HsgPillarLens",
+          "params": { "center": [1480, -1829, -1644], "radius": 1100, "grid_log2": 7, "speed_step": 25, "yaw_sectors": 8, "payoff_speed": 65 }
+        }
+      ]
+    },
+    {
+      "id": "lll_volcano_waterfall_shortcut",
+      "name": "LLL Volcano Lava-Waterfall Double Lava-Boost Shortcut",
+      "category": "shortcut",
+      "enabled_by_default": true,
+      "tags": ["star16", "star70", "star120", "crackhex", "lll", "volcano", "shortcut"],
+      "zone": { "level": 22, "area": 2 },
+      "requires": {
+        "min_health": 1792,
+        "missing_any_stars": [[7, 4], [7, 5]]
+      },
+      "trigger_region": {
+        "type": "aabb",
+        "min": [-2000.0, -200.0, -3200.0],
+        "max": [1500.0, 2400.0, 0.0]
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["lllvolcano"],
+        "directives": ["Lll::VolcanoShortcut"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Lll::VolcanoShortcut": 24.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "LLLVolcanoApron",
+          "params": { "center": [85, 335, -2833], "radius": 950, "grid_log2": 6, "speed_step": 15, "vspeed_step": 20, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "bitdw_ferris_blj",
+      "name": "BitDW Ferris Wheel Elevator BLJ",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["blj", "flight", "bitdw", "ferris", "bowser_course", "star0", "star16"],
+      "zone": { "level": 17, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": null,
+        "require_key_2": null,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [370.0, -1666.0, 3989.0],
+        "radius": 1800.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_flight",
+        "legacy_kind": null,
+        "mode": "elevator",
+        "launch": {
+          "mode": "elevator",
+          "zone_aabb": {
+            "min": [-300.0, -2300.0, 3300.0],
+            "max": [1100.0, -1000.0, 4650.0]
+          },
+          "target_yaw": -10596,
+          "yaw_tol": 6144,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": "bhvFerrisWheelPlatform",
+          "approach_hint": [370.0, -1666.0, 3989.0],
+          "pause_buf_min": 180.0
+        },
+        "goal": {
+          "type": "reach_region",
+          "center": [6816.0, 2860.0, -7.0],
+          "radius": 1000.0,
+          "min_y": 2200.0,
+          "region_tag": null,
+          "dest_level": 30
+        },
+        "params": {
+          "v_clip": 320.0,
+          "stop_speed": 500.0,
+          "free_exit": true,
+          "weight": 22.0,
+          "success_value": 12.0,
+          "ga_budget": { "population": 28, "generations": 6, "horizon": 240 }
+        }
+      },
+      "directive_weights": {
+        "Trick::BljFlight::bitdw_ferris_blj": 22.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "FerrisBLJ",
+          "params": { "center": [370, -1666, 3989], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bitfs_elevator_blj",
+      "name": "BitFS Elevator BLJ to Pipe",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["blj", "flight", "bitfs", "elevator", "bowser_course", "star0", "star16"],
+      "zone": { "level": 19, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": null,
+        "require_key_2": null,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-6288.0, 2495.0, 563.0],
+        "radius": 1800.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_flight",
+        "legacy_kind": null,
+        "mode": "elevator",
+        "launch": {
+          "mode": "elevator",
+          "zone_aabb": {
+            "min": [-7000.0, 1800.0, -200.0],
+            "max": [-5500.0, 3200.0, 1300.0]
+          },
+          "target_yaw": -16013,
+          "yaw_tol": 6144,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": null,
+          "approach_hint": [-6288.0, 2495.0, 563.0],
+          "pause_buf_min": 180.0
+        },
+        "goal": {
+          "type": "reach_region",
+          "center": [6735.0, 3681.0, 99.0],
+          "radius": 1000.0,
+          "min_y": 3000.0,
+          "region_tag": null,
+          "dest_level": 33
+        },
+        "params": {
+          "v_clip": 340.0,
+          "stop_speed": 520.0,
+          "free_exit": true,
+          "weight": 22.0,
+          "success_value": 12.0,
+          "ga_budget": { "population": 28, "generations": 6, "horizon": 240 }
+        }
+      },
+      "directive_weights": {
+        "Trick::BljFlight::bitfs_elevator_blj": 22.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BitFSElevatorBLJ",
+          "params": { "center": [-6288, 2495, 563], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bowser2_tilt_blj",
+      "name": "Bowser 2 Tilting Arena Platform BLJ",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["blj", "flight", "bowser2", "tilt", "boss", "star0", "star16"],
+      "zone": { "level": 33, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": null,
+        "require_key_2": null,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-2798.0, 727.0, -1266.0],
+        "radius": 1400.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_flight",
+        "legacy_kind": null,
+        "mode": "elevator",
+        "launch": {
+          "mode": "elevator",
+          "zone_aabb": {
+            "min": [-3500.0, 300.0, -2000.0],
+            "max": [-2000.0, 1250.0, -500.0]
+          },
+          "target_yaw": -20868,
+          "yaw_tol": 6144,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": "bhvTiltingBowserLavaPlatform",
+          "approach_hint": [-2798.0, 727.0, -1266.0],
+          "pause_buf_min": 160.0
+        },
+        "goal": {
+          "type": "reach_region",
+          "center": [0.0, 1200.0, 0.0],
+          "radius": 900.0,
+          "min_y": 950.0,
+          "region_tag": null,
+          "dest_level": null
+        },
+        "params": {
+          "v_clip": 220.0,
+          "stop_speed": 360.0,
+          "free_exit": true,
+          "weight": 18.0,
+          "success_value": 10.0,
+          "ga_budget": { "population": 24, "generations": 6, "horizon": 180 }
+        }
+      },
+      "directive_weights": {
+        "Trick::BljFlight::bowser2_tilt_blj": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "Bowser2BLJ",
+          "params": { "center": [-2798, 727, -1266], "radius": 900, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bits_ferris1_blj",
+      "name": "BitS First Ferris Wheel BLJ",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["blj", "flight", "bits", "ferris", "bowser_course", "star0", "star16", "crackhex"],
+      "zone": { "level": 21, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": null,
+        "require_key_2": null,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-1233.0, -1085.0, -629.0],
+        "radius": 1600.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_flight",
+        "legacy_kind": null,
+        "mode": "elevator",
+        "launch": {
+          "mode": "elevator",
+          "zone_aabb": {
+            "min": [-1850.0, -1700.0, -1250.0],
+            "max": [-600.0, -400.0, 0.0]
+          },
+          "target_yaw": -15590,
+          "yaw_tol": 6144,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": "bhvFerrisWheelPlatform",
+          "approach_hint": [-1233.0, -1085.0, -629.0],
+          "pause_buf_min": 180.0
+        },
+        "goal": {
+          "type": "reach_region",
+          "center": [2595.0, 5441.0, -921.0],
+          "radius": 1200.0,
+          "min_y": 4400.0,
+          "region_tag": null,
+          "dest_level": null
+        },
+        "params": {
+          "v_clip": 320.0,
+          "stop_speed": 480.0,
+          "free_exit": true,
+          "weight": 22.0,
+          "success_value": 12.0,
+          "ga_budget": { "population": 28, "generations": 6, "horizon": 240 }
+        }
+      },
+      "directive_weights": {
+        "Trick::BljFlight::bits_ferris1_blj": 22.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BitSFerrisBLJ1",
+          "params": { "center": [-1233, -1085, -629], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bits_ferris2_blj",
+      "name": "BitS Second Ferris Wheel BLJ to Pipe",
+      "category": "blj_flight",
+      "enabled_by_default": true,
+      "tags": ["blj", "flight", "bits", "ferris", "bowser_course", "star0", "star16", "crackhex"],
+      "zone": { "level": 21, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "min_stars": null,
+        "max_stars": null,
+        "require_key_2": null,
+        "not_past_goal": true
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [2595.0, 5441.0, -921.0],
+        "radius": 1600.0
+      },
+      "execution": {
+        "type": "blj",
+        "kind": "blj_flight",
+        "legacy_kind": null,
+        "mode": "elevator",
+        "launch": {
+          "mode": "elevator",
+          "zone_aabb": {
+            "min": [1950.0, 4600.0, -1600.0],
+            "max": [3250.0, 6100.0, -300.0]
+          },
+          "target_yaw": 4317,
+          "yaw_tol": 6144,
+          "z_max_fv": 24.0,
+          "riser": null,
+          "platform_bhv": "bhvFerrisWheelPlatform",
+          "approach_hint": [2595.0, 5441.0, -921.0],
+          "pause_buf_min": 180.0
+        },
+        "goal": {
+          "type": "reach_region",
+          "center": [351.0, 6652.0, -6030.0],
+          "radius": 900.0,
+          "min_y": 5900.0,
+          "region_tag": null,
+          "dest_level": 34
+        },
+        "params": {
+          "v_clip": 320.0,
+          "stop_speed": 480.0,
+          "free_exit": true,
+          "weight": 26.0,
+          "success_value": 15.0,
+          "ga_budget": { "population": 28, "generations": 6, "horizon": 240 }
+        }
+      },
+      "directive_weights": {
+        "Trick::BljFlight::bits_ferris2_blj": 26.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BitSFerrisBLJ2",
+          "params": { "center": [2595, 5441, -921], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 40 }
+        }
+      ]
+    },
+    {
+      "id": "bob_s6_death_exit",
+      "name": "BoB S6 Chain Chomp Gate OOB Death Exit",
+      "category": "death_exit",
+      "enabled_by_default": true,
+      "tags": ["star120", "bob", "death_exit", "fastexit"],
+      "zone": { "level": 9, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[1, 5]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1550.0, 1150.0, 500.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["fastexit"],
+        "directives": ["Tech::FastExit"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::FastExit": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "BoBS6DeathExitDrop",
+          "params": { "center": [1550, 1150, 500], "radius": 650, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "hmc_s3_death_exit",
+      "name": "HMC S3 Metal-Cap Cavern Pit Death Exit",
+      "category": "death_exit",
+      "enabled_by_default": true,
+      "tags": ["star120", "hmc", "death_exit", "fastexit"],
+      "zone": { "level": 7, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[6, 2]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [6200.0, -4400.0, 2300.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["fastexit"],
+        "directives": ["Tech::FastExit"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::FastExit": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "HMCS3DeathExitDrop",
+          "params": { "center": [6200, -4400, 2300], "radius": 650, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "hmc_s4_death_exit",
+      "name": "HMC S4 Toxic Maze Emergency Exit Pit Death Exit",
+      "category": "death_exit",
+      "enabled_by_default": true,
+      "tags": ["star120", "hmc", "death_exit", "fastexit"],
+      "zone": { "level": 7, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[6, 3]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-2100.0, 2100.0, -7550.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["fastexit"],
+        "directives": ["Tech::FastExit"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::FastExit": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "HMCS4DeathExitDrop",
+          "params": { "center": [-2100, 2100, -7550], "radius": 650, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "hmc_s5_death_exit",
+      "name": "HMC S5 Maze-for-Toxic Pit Death Exit",
+      "category": "death_exit",
+      "enabled_by_default": true,
+      "tags": ["star120", "hmc", "death_exit", "fastexit"],
+      "zone": { "level": 7, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[6, 4]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-6500.0, 2700.0, -1600.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["fastexit"],
+        "directives": ["Tech::FastExit"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::FastExit": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "HMCS5DeathExitDrop",
+          "params": { "center": [-6500, 2700, -1600], "radius": 650, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "hmc_s6_death_exit",
+      "name": "HMC S6 Watch-for-Rolling-Rocks Pit Death Exit",
+      "category": "death_exit",
+      "enabled_by_default": true,
+      "tags": ["star120", "hmc", "death_exit", "fastexit"],
+      "zone": { "level": 7, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[6, 5]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [-5000.0, 3050.0, -6700.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["fastexit"],
+        "directives": ["Tech::FastExit"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::FastExit": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "HMCS6DeathExitDrop",
+          "params": { "center": [-5000, 3050, -6700], "radius": 650, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "ttm_s2_death_exit",
+      "name": "TTM S2 Ukiki Cage Vertical-Wind Pit Death Exit",
+      "category": "death_exit",
+      "enabled_by_default": true,
+      "tags": ["star120", "ttm", "death_exit", "fastexit"],
+      "zone": { "level": 36, "area": 1 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "missing_any_stars": [[12, 1]]
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [2545.0, -4000.0, 890.0],
+        "radius": 2500.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["fastexit"],
+        "directives": ["Tech::FastExit"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::FastExit": 18.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "TTMS2DeathExitDrop",
+          "params": { "center": [2545, -4000, 890], "radius": 650, "grid_log2": 7, "speed_step": 15, "yaw_sectors": 8 }
+        }
+      ]
+    },
+    {
+      "id": "vcutm_sblj_basement",
+      "name": "Basement Stair / Corner SBLJ into VCutM Moat Pillar",
+      "category": "blj",
+      "enabled_by_default": true,
+      "tags": ["star120", "blj", "sblj", "vcutm"],
+      "zone": { "level": 6, "area": 3 },
+      "requires": {
+        "versions": ["us", "jp"],
+        "end_level": 6,
+        "end_area": 3
+      },
+      "trigger_region": {
+        "type": "sphere",
+        "center": [1350.0, -1400.0, -6200.0],
+        "radius": 1000.0
+      },
+      "execution": {
+        "type": "native",
+        "tech_flags": ["blj", "freeformblj"],
+        "directives": ["Tech::BLJ"],
+        "env_flags": {}
+      },
+      "directive_weights": {
+        "Tech::BLJ": 22.0
+      },
+      "directive_rules": [],
+      "facets": [
+        {
+          "kind": "Lens",
+          "name": "VCutMSBLJLens",
+          "params": { "center": [1350, -1400, -6200], "radius": 1000, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 }
+        }
+      ]
+    }
+  ]
+}

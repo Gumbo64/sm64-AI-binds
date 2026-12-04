@@ -1,6 +1,6 @@
 //! Object collision (the dynamic surface partition) per state, for
-//! the BLJ spot registry's miss dumps (`OBRRT_BLJ_SPOTS=1`; otherwise
-//! nothing is read or stored; the agent's inspector reads it directly).
+//! objectives' geometry probes (`OBRRT_BLJ_SCAN_OBJECTS=1`, default off:
+//! nothing is read or stored).
 //!
 //! `gDynamicSurfacePartition` (surface_collision.c / surface_load.c) has the
 //! static partition's layout (16 x 16 cells of floor / ceiling / wall list
@@ -24,9 +24,10 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 use crate::geo::Tri;
 use crate::{Obj, St};
 
-/// Whether states carry their object collision (`OBRRT_BLJ_SPOTS=1`).
+/// OBRRT_BLJ_SCAN_OBJECTS=1.
 pub fn on() -> bool {
-    crate::config::current().objectives.blj_spots
+    static ON: OnceLock<bool> = OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_BLJ_SCAN_OBJECTS").is_ok_and(|v| v == "1"))
 }
 
 /// Surfaces with a vertex within this of Mario (horizontally) are kept.
@@ -98,8 +99,9 @@ fn rd_i32(m: &[u8], a: usize) -> Option<i32> {
 /// of `mario` (x, z), deduplicated, in list then partition order.
 pub fn read(m: &[u8], mario: [f32; 3]) -> DynGeo {
     use crate::layout::*;
-    let base = ADDR_gDynamicSurfacePartition as usize;
-    let pool = ADDR_gObjectPool as usize;
+    let a = addrs();
+    let base = a.gDynamicSurfacePartition as usize;
+    let pool = a.gObjectPool as usize;
     let cap = OBJECT_POOL_CAPACITY as usize;
     let mut seen = std::collections::HashSet::new();
     let mut out = DynGeo::default();

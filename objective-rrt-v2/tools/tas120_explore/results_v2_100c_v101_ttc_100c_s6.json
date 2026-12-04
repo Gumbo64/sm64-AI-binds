@@ -1,0 +1,89 @@
+[
+  {
+    "name": "v101_ttc_100c_s6",
+    "batch": "C",
+    "trial_from": 120306,
+    "goal": "stars:114@6.2",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 6273,
+      "frames": 119923,
+      "stars": 112,
+      "keys": 1
+    },
+    "post_cells": 842,
+    "total_cells": 7126,
+    "max_stars": 112,
+    "target_stars": 114,
+    "max_keys": 1,
+    "zones": [
+      "14.1",
+      "14.2"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v101_ttc_100c_s6_Atlas:6244/1/100% Course_TTC:870/393/28%",
+    "last_milestones": "BT_v101_ttc_100c_s6_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Course_TTC:119727 TTCBLJLens:119837 TTCBlueSwitch:- TTCCloneHold:119771 TTCStar:119901 TTCBLJStep:119837 TTCBobombClone:120620 Upstairs_74to118:- UpstairsToads:- UpstairsToadStar:- WDWPaintingHeight:- TTCClockHand:- UpstairsStarDoor50:-",
+    "top_ga": [
+      {
+        "kind": "Coins::Milestone",
+        "frames_m": 1.45,
+        "tried": 126,
+        "met": 4,
+        "added": 210
+      },
+      {
+        "kind": "TwoStar::CoinRun",
+        "frames_m": 1.24,
+        "tried": 118,
+        "met": 0,
+        "added": 167
+      },
+      {
+        "kind": "Coins::ClusterTour",
+        "frames_m": 0.76,
+        "tried": 93,
+        "met": 3,
+        "added": 109
+      },
+      {
+        "kind": "RedCoin::Chain2",
+        "frames_m": 0.27,
+        "tried": 11,
+        "met": 2,
+        "added": 80
+      },
+      {
+        "kind": "RedCoin::Next",
+        "frames_m": 0.24,
+        "tried": 14,
+        "met": 4,
+        "added": 92
+      },
+      {
+        "kind": "BlueCoinSwitch::Press",
+        "frames_m": 0.13,
+        "tried": 28,
+        "met": 0,
+        "added": 0
+      }
+    ],
+    "iterations": null,
+    "frames_total": 4464995,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v101_ttc_100c_s6_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 48.4,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v101_ttc_100c_s6.m64: loaded 6204 Atlas buckets",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "trial (Stars { n: 114, zone: Some((6, 2)) } from=120306): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v101_ttc_100c_s6_v2/best.m64: cell=6273 frames=119923 stars=112 keys=1"
+    ]
+  }
+]

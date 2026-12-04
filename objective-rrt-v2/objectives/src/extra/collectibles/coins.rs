@@ -21,10 +21,15 @@
 //!   just deletes it on landing, with no coins.
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
-use obrrt_core::layout::INTERACT_COIN;
-use obrrt_core::{Eta, Mem, Obj, ObjId, Objective, St, dist, frames_for};
+use obrrt_core::layout::{ACT_FLYING, INTERACT_COIN};
+use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, Precision, St, dist, frames_for};
 
 use super::common::{approach, find, gone};
+use crate::moves::modes::pad as fly_stick_pad;
+use crate::moves::water_air::{clamp_fly_stick, fly_pd};
+
+const MARIO_WING_CAP: u32 = 0x08;
+const ACT_IN_CANNON: u32 = 0x0000_1371;
 
 /// How far from a formation's origin its coins can be.
 const FORMATION_RADIUS: f32 = 450.0;
@@ -81,6 +86,10 @@ impl Sweep {
 }
 
 impl Objective for Sweep {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         "CoinFormation::Sweep"
     }
@@ -133,34 +142,271 @@ pub struct RedNext {
     zone: (u16, u8),
     /// The red coin star's (course, index), when known.
     star: Option<(i16, u8)>,
+    /// GA horizon chosen from distance to the next red coin at generation.
+    horizon: usize,
+    /// Portfolio rank (0 = optimal TSP first coin, 1..=2 = competitive softmax alternatives).
+    rank: u8,
+    /// Relative softmax weight multiplier for portfolio rank > 0.
+    weight_scale: f64,
+}
+
+/// Asymmetric SM64 physics-weighted travel cost from `a` to `b`:
+/// climbing costs 3.2x horizontal distance, dropping costs 0.6x.
+pub(crate) fn physics_edge_cost(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let horiz = (b[0] - a[0]).hypot(b[2] - a[2]);
+    let dy = b[1] - a[1];
+    horiz + 3.2 * dy.max(0.0) + 0.6 * (-dy).max(0.0)
+}
+
+/// First-leg cost from Mario's current state `s` to coin `c`, including the
+/// horizontal velocity-alignment discount (`-6.0 * dot(vel_xz, dir_xz)`).
+fn first_leg_cost(s: &St, c: [f32; 3]) -> f32 {
+    let base = if red_v2() {
+        obrrt_core::geo::path_dist(s.zone(), s.pos, c).unwrap_or_else(|| physics_edge_cost(s.pos, c))
+    } else {
+        physics_edge_cost(s.pos, c)
+    };
+    let dx = c[0] - s.pos[0];
+    let dz = c[2] - s.pos[2];
+    let hd = dx.hypot(dz);
+    let vel_discount = if hd > 1e-3 {
+        -6.0 * (s.vel[0] * (dx / hd) + s.vel[2] * (dz / hd))
+    } else {
+        0.0
+    };
+    base + vel_discount
+}
+
+/// Exact asymmetric Held-Karp TSP over `2..=8` remaining red coins, ranking
+/// every candidate first coin by `d_start[c_1] + sum(physics_edge_cost(c_i, c_{i+1})) + physics_edge_cost(c_n, star_marker)`.
+fn tsp_ranked_coins(coins: &[[f32; 3]], d_start: &[f32], star_marker: Option<[f32; 3]>) -> Vec<([f32; 3], f32)> {
+    let n = coins.len();
+    if n == 0 {
+        return Vec::new();
+    }
+    if n == 1 {
+        return vec![(coins[0], d_start[0])];
+    }
+    debug_assert!(n <= 8);
+    let mut c2c = [[0.0f32; 8]; 8];
+    for i in 0..n {
+        for j in 0..n {
+            if i != j {
+                c2c[i][j] = physics_edge_cost(coins[i], coins[j]);
+            }
+        }
+    }
+    let full = (1usize << n) - 1;
+    let mut dp = [[f32::INFINITY; 8]; 256];
+    for i in 0..n {
+        dp[full][i] = star_marker.map_or(0.0, |m| physics_edge_cost(coins[i], m));
+    }
+    for mask in (1..full).rev() {
+        let mut cur = mask;
+        while cur != 0 {
+            let i = cur.trailing_zeros() as usize;
+            cur &= cur - 1;
+            let mut best = f32::INFINITY;
+            let mut rem = full ^ mask;
+            while rem != 0 {
+                let j = rem.trailing_zeros() as usize;
+                rem &= rem - 1;
+                let cand = c2c[i][j] + dp[mask | (1 << j)][j];
+                if cand < best {
+                    best = cand;
+                }
+            }
+            dp[mask][i] = best;
+        }
+    }
+    let mut ranked: Vec<(usize, f32)> = (0..n).map(|i| (i, d_start[i] + dp[1 << i][i])).collect();
+    ranked.sort_by(|a, b| {
+        if (a.1 - b.1).abs() <= 1e-3 {
+            d_start[a.0].total_cmp(&d_start[b.0])
+        } else {
+            a.1.total_cmp(&b.1)
+        }
+    });
+    ranked.into_iter().map(|(i, cost)| (coins[i], cost)).collect()
+}
+
+/// Softmax temperature (physics-weighted units) for top-3 first-coin portfolio sampling.
+const RED_SOFTMAX_TEMP: f64 = 400.0;
+
+/// Fixed topological climb order of Bowser in the Sky's 8 red coins so
+/// `RedCoin::Next` follows the solid switchback climb instead of steering
+/// across the void by Euclidean distance.
+const BITS_RED_ORDER: &[[f32; 3]] = &[
+    [-2960.0, -3360.0, 0.0],
+    [1590.0, -1120.0, -2055.0],
+    [-298.0, -2600.0, -1600.0],
+    [7618.0, 4850.0, -1909.0],
+    [-136.0, 3109.0, -909.0],
+    [-4830.0, 2103.0, -1030.0],
+    [-3330.0, 4050.0, -900.0],
+    [348.0, 5921.0, -4585.0],
+];
+
+/// Raised-ship boarding waypoints in JRB Act >= 2 (from exact 7310M V062 trace)
+/// so `RedCoin::Next` climbs via the SE launch cliff -> stern -> mid-deck -> upper deck
+/// instead of swimming under the sheer dynamic `bhvInSunkenShip3` hull.
+pub(crate) fn jrb_ship_steer(s: &St, tgt: [f32; 3]) -> Option<[f32; 3]> {
+    if s.level as u32 != obrrt_core::layout::LEVEL_JRB
+        || s.area != 1
+        || s.act < 2
+        || tgt[0] <= 4000.0
+        || tgt[1] <= 1500.0
+    {
+        return None;
+    }
+    if s.pos[0] >= 4200.0 && s.pos[1] >= 1450.0 {
+        return None;
+    }
+    const WAYPOINTS: &[[f32; 3]] = &[
+        [3147.0, 1536.0, 5762.0], // SE launch cliff
+        [4833.0, 1647.0, 4725.0], // raised ship stern
+        [5229.0, 1452.0, 3828.0], // mid-deck
+        [5601.0, 1879.0, 2414.0], // upper deck
+    ];
+    // Pick the first waypoint Mario hasn't passed yet along the boarding sequence.
+    let mut best = 0usize;
+    let mut best_d = f32::MAX;
+    for (i, &w) in WAYPOINTS.iter().enumerate() {
+        let d = dist(s.pos, w);
+        if d < best_d {
+            best_d = d;
+            best = i;
+        }
+    }
+    let next = if best_d < 450.0 { best + 1 } else { best };
+    WAYPOINTS.get(next).copied()
+}
+
+fn bits_red_slot(p: [f32; 3]) -> usize {
+    BITS_RED_ORDER
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| dist(p, **a).total_cmp(&dist(p, **b)))
+        .map_or(0, |(i, _)| i)
 }
 
 impl RedNext {
-    /// One per zone, when `b` has red coins left.
-    pub fn new(b: &St) -> Option<RedNext> {
-        let objs = b.objects();
-        if !objs.iter().any(|o| o.bhv_name() == "bhvRedCoin") {
-            return None;
-        }
-        let index = objs.iter().find_map(|o| match o.bhv_name() {
+    fn red_star(b: &St) -> Option<(i16, u8)> {
+        let index = b.objects().iter().find_map(|o| match o.bhv_name() {
             "bhvHiddenRedCoinStar" => Some((o.beh_params >> 24) as u8),
             // Bowser courses have a single star.
             "bhvBowserCourseRedCoinStar" => Some(0),
             _ => None,
         });
-        let star = index.filter(|&i| i <= 6 && (1..=24).contains(&b.course)).map(|i| (b.course, i));
+        index.filter(|&i| i <= 6 && (1..=24).contains(&b.course)).map(|i| (b.course, i))
+    }
+
+    fn make(b: &St, star: Option<(i16, u8)>, rank: u8, weight_scale: f64) -> RedNext {
+        let mut r = RedNext { zone: b.zone(), star, horizon: 450, rank, weight_scale };
+        let nearest_dist = r.nearest(b).map_or(f32::MAX, |p| b.dist(p));
+        r.horizon = if nearest_dist < 1600.0 {
+            200
+        } else if red_v2() {
+            600
+        } else {
+            450
+        };
+        r
+    }
+
+    /// Primary optimal physics-weighted TSP objective for `b`'s zone.
+    pub fn new(b: &St) -> Option<RedNext> {
+        if !b.objects().iter().any(|o| o.bhv_name() == "bhvRedCoin") {
+            return None;
+        }
+        let star = Self::red_star(b);
         if star.is_some_and(|(c, i)| b.has_star(c, i)) {
             return None;
         }
-        Some(RedNext { zone: b.zone(), star })
+        Some(Self::make(b, star, 0, 1.0))
+    }
+
+    /// Top-3 softmax first-coin portfolio: always includes the rank-0 TSP optimum
+    /// plus up to 2 competitive alternative first coins weighted by softmax
+    /// `exp(-(cost_k - cost_0) / RED_SOFTMAX_TEMP)` so search can discover faster
+    /// non-Euclidean permutations.
+    pub fn portfolio(b: &St) -> Vec<RedNext> {
+        let Some(primary) = Self::new(b) else { return Vec::new() };
+        let ranked = primary.ranked(b);
+        let top_k = ranked.len().min(3);
+        if top_k <= 1 {
+            return vec![primary];
+        }
+        let best_cost = ranked[0].1 as f64;
+        let exps: Vec<f64> = ranked[..top_k]
+            .iter()
+            .map(|&(_, c)| (-(c as f64 - best_cost) / RED_SOFTMAX_TEMP).exp())
+            .collect();
+        let sum: f64 = exps.iter().sum::<f64>().max(1e-9);
+        let p0 = exps[0] / sum;
+        let mut out = vec![primary];
+        for r in 1..top_k {
+            let pr = exps[r] / sum;
+            if pr >= 0.12 {
+                let scale = (pr / p0).clamp(0.15, 1.0);
+                out.push(Self::make(b, out[0].star, r as u8, scale));
+            }
+        }
+        out
+    }
+
+    fn ranked(&self, s: &St) -> Vec<([f32; 3], f32)> {
+        if s.zone() != self.zone {
+            return Vec::new();
+        }
+        let objs = s.objects();
+        let coins: Vec<[f32; 3]> = objs.iter().filter(|o| o.bhv_name() == "bhvRedCoin").map(|o| o.pos).collect();
+        if coins.is_empty() {
+            return Vec::new();
+        }
+        if s.level as u32 == obrrt_core::layout::LEVEL_BITS {
+            let mut v: Vec<(usize, [f32; 3], f32)> = coins
+                .into_iter()
+                .map(|c| (bits_red_slot(c), c, first_leg_cost(s, c)))
+                .collect();
+            v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.total_cmp(&b.2)));
+            return v.into_iter().map(|(_, c, d)| (c, d)).collect();
+        }
+        if coins.len() == 1 {
+            return vec![(coins[0], first_leg_cost(s, coins[0]))];
+        }
+        if coins.len() <= 8 {
+            let star_marker = objs
+                .iter()
+                .find(|o| matches!(o.bhv_name(), "bhvHiddenRedCoinStar" | "bhvBowserCourseRedCoinStar" | "bhvRedCoinStarMarker"))
+                .map(|o| o.pos);
+            let mut d_start = [0.0f32; 8];
+            for (i, &c) in coins.iter().enumerate() {
+                d_start[i] = first_leg_cost(s, c);
+            }
+            return tsp_ranked_coins(&coins, &d_start, star_marker);
+        }
+        let mut v: Vec<([f32; 3], f32)> = coins.into_iter().map(|c| (c, first_leg_cost(s, c))).collect();
+        v.sort_by(|a, b| a.1.total_cmp(&b.1));
+        v
     }
 
     fn nearest(&self, s: &St) -> Option<[f32; 3]> {
-        if s.zone() != self.zone {
+        let ranked = self.ranked(s);
+        if ranked.is_empty() {
             return None;
         }
-        s.objects().iter().filter(|o| o.bhv_name() == "bhvRedCoin").map(|o| o.pos).min_by(|a, b| s.dist(*a).total_cmp(&s.dist(*b)))
+        let idx = (self.rank as usize).min(ranked.len() - 1);
+        Some(ranked[idx].0)
     }
+}
+
+/// OBRRT_RED_V2=1: red coins by walking distance and with longer attempts (600 frames, not 240). The red-coin
+/// stars were the search's weakest: HMC `RedCoin::Next` 1 success of 768 attempts; t1 spent 3.1 B frames on
+/// HMC's and ended with 7 of 8 coins.
+fn red_v2() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_RED_V2").is_ok_and(|v| v == "1"))
 }
 
 /// RedCoin::Next start bias per red coin already had: v1's 2 heuristic
@@ -168,11 +414,19 @@ impl RedNext {
 const RED_HAD_BIAS_FRAMES: f64 = 2.0 * obrrt_core::V1_UNIT_FRAMES;
 
 impl Objective for RedNext {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         "RedCoin::Next"
     }
     fn key(&self) -> String {
-        format!("RedNext {:?}", self.zone)
+        if self.rank == 0 {
+            format!("RedNext {:?}", self.zone)
+        } else {
+            format!("RedNext {:?} #{}", self.zone, self.rank)
+        }
     }
     fn obj_weight(&self, _b: &St) -> f64 {
         // OBRRT_GOAL_WIDE=1: a goal (weight 25), so the goal focus builds on
@@ -180,13 +434,15 @@ impl Objective for RedNext {
         // (engine `index_frontier`, OBRRT_GOAL_WIP_W). No red-coin star had
         // been found by any tree before 2026-11-09: states with 2 of 8 were a
         // few hundred among tens of thousands and almost never a start.
-        if obrrt_core::config::current().goal_focus.wide { 25.0 } else { 5.0 }
+        static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let base = if *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 25.0 } else { 5.0 };
+        base * self.weight_scale
     }
     fn base_criteria(&self, s: &St) -> bool {
         self.nearest(s).is_some() && self.star.is_none_or(|(c, i)| !s.has_star(c, i))
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
-        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: 240 })
+        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: self.horizon })
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
         if s.zone() != self.zone {
@@ -213,7 +469,593 @@ impl Objective for RedNext {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        self.nearest(s)
+        let tgt = self.nearest(s)?;
+        if let Some(wp) = jrb_ship_steer(s, tgt) {
+            return Some(wp);
+        }
+        if s.level as u32 == obrrt_core::layout::LEVEL_BITS && dist(s.pos, tgt) > 1500.0 {
+            let east_bridge = [5439.0f32, 2571.0, -1019.0];
+            if tgt[0] > 6000.0 {
+                if s.pos[0] < 4500.0 {
+                    return Some(crate::extra::slides::bits().ahead(s.pos, 750.0));
+                }
+                if s.pos[1] < 2400.0 {
+                    return Some(east_bridge);
+                }
+                return Some(tgt);
+            }
+            if s.pos[0] > 5000.0 && tgt[0] < 3000.0 {
+                if s.pos[0] > 5800.0 {
+                    return Some(east_bridge);
+                }
+                return Some(crate::extra::slides::bits().ahead(s.pos, 750.0));
+            }
+            return Some(crate::extra::slides::bits().ahead(s.pos, 750.0));
+        }
+        Some(tgt)
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        self.base_criteria(s)
+    }
+}
+
+/// `RedCoin::Chain2`: 2-coin momentum-carry leg (`15%` share of the `RedCoin`
+/// portfolio in `COIN_ROUTING_ARCHITECTURE.md` §3.1) using the physics-weighted
+/// Held-Karp DP's best 2-coin pair `(c1, c2)`, so fast rollouts chain straight
+/// through two adjacent red coins without breaking momentum.
+pub struct RedChain2 {
+    zone: (u16, u8),
+    star: Option<(i16, u8)>,
+    horizon: usize,
+}
+
+impl RedChain2 {
+    pub fn new(b: &St) -> Option<RedChain2> {
+        if matches!(b.level as u32, obrrt_core::layout::LEVEL_WMOTR | obrrt_core::layout::LEVEL_TOTWC)
+            && (b.mario_flags & MARIO_WING_CAP) == 0
+        {
+            return None;
+        }
+        let count = b.objects().iter().filter(|o| o.bhv_name() == "bhvRedCoin").count();
+        if count < 2 {
+            return None;
+        }
+        let star = RedNext::red_star(b);
+        if star.is_some_and(|(c, i)| b.has_star(c, i)) {
+            return None;
+        }
+        let primary = RedNext::new(b)?;
+        let horizon = (primary.horizon + 120).min(600);
+        Some(RedChain2 { zone: b.zone(), star, horizon })
+    }
+
+    fn best_pair(&self, s: &St) -> Option<([f32; 3], Option<[f32; 3]>, f32)> {
+        if s.zone() != self.zone {
+            return None;
+        }
+        let objs = s.objects();
+        let coins: Vec<[f32; 3]> = objs.iter().filter(|o| o.bhv_name() == "bhvRedCoin").map(|o| o.pos).collect();
+        if coins.is_empty() {
+            return None;
+        }
+        if coins.len() == 1 {
+            return Some((coins[0], None, first_leg_cost(s, coins[0])));
+        }
+        let star_marker = objs
+            .iter()
+            .find(|o| matches!(o.bhv_name(), "bhvHiddenRedCoinStar" | "bhvBowserCourseRedCoinStar" | "bhvRedCoinStarMarker"))
+            .map(|o| o.pos);
+        if coins.len() <= 8 {
+            let mut d_start = [0.0f32; 8];
+            for (i, &c) in coins.iter().enumerate() {
+                d_start[i] = first_leg_cost(s, c);
+            }
+            let ranked = tsp_ranked_coins(&coins, &d_start, star_marker);
+            let c1 = ranked[0].0;
+            let rem: Vec<[f32; 3]> = coins.into_iter().filter(|&p| p != c1).collect();
+            let c2 = rem
+                .iter()
+                .copied()
+                .min_by(|a, b| physics_edge_cost(c1, *a).total_cmp(&physics_edge_cost(c1, *b)));
+            let total = first_leg_cost(s, c1) + c2.map_or(0.0, |p| physics_edge_cost(c1, p));
+            return Some((c1, c2, total));
+        }
+        let mut by_first: Vec<([f32; 3], f32)> = coins.iter().map(|&c| (c, first_leg_cost(s, c))).collect();
+        by_first.sort_by(|a, b| a.1.total_cmp(&b.1));
+        let c1 = by_first[0].0;
+        let c2 = by_first.get(1).map(|x| x.0);
+        Some((c1, c2, by_first[0].1 + c2.map_or(0.0, |p| physics_edge_cost(c1, p))))
+    }
+}
+
+impl Objective for RedChain2 {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "RedCoin::Chain2"
+    }
+    fn key(&self) -> String {
+        format!("RedChain2 {:?}", self.zone)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        // ~15% portfolio share relative to RedCoin::Next primary + softmax alternatives.
+        static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let base = if *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 25.0 } else { 5.0 };
+        base * 0.28
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        if matches!(s.level as u32, obrrt_core::layout::LEVEL_WMOTR | obrrt_core::layout::LEVEL_TOTWC)
+            && (s.mario_flags & MARIO_WING_CAP) == 0
+        {
+            return false;
+        }
+        s.zone() == self.zone
+            && s.objects().iter().filter(|o| o.bhv_name() == "bhvRedCoin").count() >= 2
+            && self.star.is_none_or(|(c, i)| !s.has_star(c, i))
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: self.horizon })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.zone() != self.zone || !s.alive() {
+            return Eta::Lost;
+        }
+        let goal = (start.red_coins + 2).min(8);
+        if s.red_coins >= goal || self.star.is_some_and(|(c, i)| s.has_star(c, i)) {
+            return Eta::Done;
+        }
+        let Some((c1, c2, pair_cost)) = self.best_pair(s) else {
+            return Eta::Lost;
+        };
+        let drain = crate::extra::rides::water::town_drain_frames(s);
+        let d = if s.red_coins > start.red_coins {
+            frames_for(s.dist(c1))
+        } else {
+            let first = approach(s, Some(c1)).frames();
+            let second = c2.map_or(0.0, |p| frames_for(physics_edge_cost(c1, p).max(0.0)));
+            let _ = pair_cost;
+            first + second
+        };
+        Eta::Frames(d + drain)
+    }
+    fn start_bias(&self, s: &St) -> f64 {
+        -(s.red_coins.clamp(0, 8) as f64) * RED_HAD_BIAS_FRAMES
+    }
+    fn success_value(&self) -> f64 {
+        4.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        self.best_pair(s).map(|(c1, _, _)| c1)
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.zone() == self.zone && self.star.is_none_or(|(c, i)| !s.has_star(c, i))
+    }
+}
+
+/// `Coins::ClusterTour`: steers route-free 100-coin exploration across macro
+/// coin clusters/sources (Blue Coin Switches, Coin Formations, enemy packs,
+/// Moneybag dupe sites, and area exits) ranked by `cluster_coins / (travel_frames + 12)`,
+/// completing when `s.coins >= (start.coins + 8).min(100)`.
+pub struct ClusterTour {
+    level: u16,
+    course: i16,
+}
+
+impl ClusterTour {
+    pub fn new(b: &St) -> Option<ClusterTour> {
+        if !crate::extra::missions::twostar::on() || b.coins >= 100 || b.objects.is_none() {
+            return None;
+        }
+        let course = obrrt_core::course_of_level(b.level as u32);
+        if !(1..=15).contains(&course) || b.has_star(course, 6) {
+            return None;
+        }
+        (!crate::extra::missions::twostar::coin_sources(b).is_empty()).then_some(ClusterTour {
+            level: b.level,
+            course,
+        })
+    }
+
+    /// Cluster nearby coin sources (~700u radius) and pick the highest coin-rate
+    /// cluster centroid `(target, cluster_coins, tour_frames)`.
+    fn best_cluster(s: &St) -> Option<([f32; 3], f32, f64)> {
+        let srcs = crate::extra::missions::twostar::coin_sources(s);
+        if srcs.is_empty() {
+            return None;
+        }
+        let mut clusters: Vec<([f32; 3], f32)> = Vec::new();
+        for (pos, val) in srcs {
+            if let Some((c_pos, c_val)) = clusters
+                .iter_mut()
+                .find(|(cp, _)| dist(*cp, pos) <= 700.0)
+            {
+                let tot = *c_val + val;
+                if tot > 0.0 {
+                    c_pos[0] = (c_pos[0] * *c_val + pos[0] * val) / tot;
+                    c_pos[1] = (c_pos[1] * *c_val + pos[1] * val) / tot;
+                    c_pos[2] = (c_pos[2] * *c_val + pos[2] * val) / tot;
+                }
+                *c_val = tot;
+            } else {
+                clusters.push((pos, val));
+            }
+        }
+        let need = (100 - s.coins).max(1) as f32;
+        clusters
+            .into_iter()
+            .map(|(p, v)| {
+                let d = s.path_dist(p).min(dist(s.pos, p) * 2.5);
+                let f = frames_for(d);
+                let score = v.min(need) as f64 / (f + 12.0);
+                (p, v, f, score)
+            })
+            .max_by(|a, b| a.3.total_cmp(&b.3))
+            .map(|(p, v, f, _)| (p, v, f))
+    }
+}
+
+impl Objective for ClusterTour {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "Coins::ClusterTour"
+    }
+    fn key(&self) -> String {
+        format!("ClusterTour {}", self.course)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        10.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.level == self.level
+            && s.coins < 100
+            && !s.has_star(self.course, 6)
+            && Self::best_cluster(s).is_some()
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.level != self.level || !s.alive() {
+            return Eta::Lost;
+        }
+        let goal = (start.coins + 5).min(100);
+        if s.coins >= goal || s.has_star(self.course, 6) {
+            return Eta::Done;
+        }
+        let rem_goal = (goal - s.coins).max(0) as f64;
+        // Coin gain (-60/coin) strictly dominates any cluster-switch travel jump (< 50),
+        // while smooth rational saturation `50 * f / (f + 80)` preserves gradient at all distances.
+        let travel = match Self::best_cluster(s) {
+            Some((_, _, f)) => {
+                let f = f.max(0.0);
+                50.0 * f / (f + 80.0)
+            }
+            None => 50.0,
+        };
+        Eta::Frames(rem_goal * 60.0 + travel)
+    }
+    fn success_value(&self) -> f64 {
+        3.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        Self::best_cluster(s).map(|(p, _, _)| p)
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level == self.level && !s.has_star(self.course, 6)
+    }
+}
+
+/// `Coins::Spawn100NearStar`: companion-aware 100th-coin spawn positioning at `90..=99` coins.
+/// Targets the live coin source minimizing `frames_for(dist(s, c)) + 0.9 * frames_for(dist(c, comp_pos))`
+/// and ranks completion via `done_frames` by proximity to the companion star on dry ground,
+/// matching `7310M`'s 95–99c positioning right next to the paired companion star.
+pub struct Spawn100NearStar {
+    level: u16,
+    area: u8,
+    course: i16,
+}
+
+impl Spawn100NearStar {
+    pub fn new(b: &St) -> Option<Spawn100NearStar> {
+        if !crate::extra::missions::twostar::on() || !(90..100).contains(&b.coins) || b.objects.is_none() {
+            return None;
+        }
+        let course = obrrt_core::course_of_level(b.level as u32);
+        if !(1..=15).contains(&course) || b.has_star(course, 6) {
+            return None;
+        }
+        let comp = Self::companion_anchor(b, course)?;
+        Self::best_coin_near(b, comp)?;
+        Some(Spawn100NearStar { level: b.level, area: b.area, course })
+    }
+
+    /// Nearest uncollected companion star, red-coin anchor, or companion boss/race object in `s`'s area.
+    pub fn companion_anchor(s: &St, course: i16) -> Option<[f32; 3]> {
+        let red_star = RedNext::red_star(s);
+        let red_unowned = red_star.is_none_or(|(c, i)| !s.has_star(c, i));
+        let mut best: Option<([f32; 3], f32)> = None;
+        for o in s.objects().iter() {
+            let candidate = match o.bhv_name() {
+                "bhvStar" | "bhvSpawnedStar" | "bhvStarSpawnCoordinates" => {
+                    let idx = (o.beh_params >> 24) as u8;
+                    (idx < 6 && !s.has_star(course, idx)).then(|| crate::star::rest_pos(o))
+                }
+                "bhvHiddenRedCoinStar" | "bhvRedCoinStarMarker" => {
+                    let idx = (o.beh_params >> 24) as u8;
+                    ((idx < 6 && !s.has_star(course, idx)) || red_unowned).then_some(o.pos)
+                }
+                "bhvRedCoin" if red_unowned => Some(o.pos),
+                "bhvMerryGoRoundBigBoo" | "bhvBalconyBigBoo" | "bhvGhostHuntBigBoo" if o.health > 0 => {
+                    let idx = (o.beh_params >> 24) as u8;
+                    (idx >= 6 || !s.has_star(course, idx)).then_some(o.pos)
+                }
+                "bhvKoopa" => {
+                    let idx = (o.beh_params >> 24) as u8;
+                    (idx >= 6 || !s.has_star(course, idx)).then_some(o.pos)
+                }
+                _ => None,
+            };
+            if let Some(p) = candidate {
+                let d = dist(s.pos, p);
+                if best.is_none_or(|(_, bd)| d < bd) {
+                    best = Some((p, d));
+                }
+            }
+        }
+        best.map(|(p, _)| p)
+    }
+
+    fn best_coin_near(s: &St, comp_pos: [f32; 3]) -> Option<([f32; 3], f64)> {
+        let srcs = crate::extra::missions::twostar::coin_sources_here(s);
+        if srcs.is_empty() {
+            return None;
+        }
+        srcs.into_iter()
+            .map(|(c, _)| {
+                let score = frames_for(dist(s.pos, c)) + 0.9 * frames_for(dist(c, comp_pos));
+                (c, score)
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+    }
+}
+
+impl Objective for Spawn100NearStar {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "Coins::Spawn100NearStar"
+    }
+    fn key(&self) -> String {
+        format!("Spawn100NearStar ({}, {})", self.level, self.area)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        18.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.level == self.level
+            && s.area == self.area
+            && (90..100).contains(&s.coins)
+            && !s.has_star(self.course, 6)
+            && Self::companion_anchor(s, self.course)
+                .and_then(|cp| Self::best_coin_near(s, cp))
+                .is_some()
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: 300 })
+    }
+    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+        if s.level != self.level || !s.alive() {
+            return Eta::Lost;
+        }
+        if s.coins >= 100 || s.has_star(self.course, 6) {
+            return Eta::Done;
+        }
+        let rem = (100 - s.coins).max(1) as f64;
+        let travel = Self::companion_anchor(s, self.course)
+            .and_then(|cp| Self::best_coin_near(s, cp))
+            .map_or(120.0, |(_, sc)| {
+                let sc = sc.max(0.0);
+                120.0 * sc / (sc + 120.0)
+            });
+        Eta::Frames(rem * 25.0 + travel)
+    }
+    fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
+        let air_pen = if (s.action & obrrt_core::layout::ACT_FLAG_AIR) != 0 { 12.0 } else { 0.0 };
+        let dist_pen = Self::companion_anchor(s, self.course)
+            .map_or(0.0, |cp| (dist(s.pos, cp) as f64 / 40.0).min(120.0));
+        dist_pen + air_pen
+    }
+    fn success_value(&self) -> f64 {
+        5.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        Self::companion_anchor(s, self.course)
+            .and_then(|cp| Self::best_coin_near(s, cp))
+            .map(|(p, _)| p)
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level == self.level && s.area == self.area && !s.has_star(self.course, 6)
+    }
+}
+
+/// Flight-energy invariant for `WingRed::Next`:
+/// `E(s, p) = fv^2 / 4 + s.pos[1] - p[1] - 300.0 - 0.05 * dist(s, p)`.
+/// Non-negative energy indicates coin `p` is directly reachable in a single flight leg.
+pub fn wing_flight_energy(s: &St, p: [f32; 3]) -> f32 {
+    let fv = s.forward_vel.max(0.0);
+    (fv * fv) * 0.25 + s.pos[1] - p[1] - 300.0 - 0.05 * dist(s.pos, p)
+}
+
+/// Wing-flight hitbox center for a red coin at `p`: Mario's flying body center
+/// sits ~48 units above `m->pos[1]`, so aiming at `p[1] - 48.0` passes cleanly
+/// through the coin hitbox.
+fn wing_aim(p: [f32; 3]) -> [f32; 3] {
+    [p[0], p[1] - 48.0, p[2]]
+}
+
+fn winged_or_cannon(s: &St) -> bool {
+    (s.mario_flags & MARIO_WING_CAP) != 0 || s.action == ACT_IN_CANNON
+}
+
+/// `WingRed::Next`: wing-cap / cannon red-coin collection objective using the
+/// flight-energy invariant `E(s, p)`, hitbox-centered aiming (`p[1] - 48.0`),
+/// and HyperFly momentum-aware flight control (`fly_pd`).
+pub struct WingRed {
+    zone: (u16, u8),
+    star: Option<(i16, u8)>,
+}
+
+impl WingRed {
+    pub fn new(b: &St) -> Option<WingRed> {
+        if !winged_or_cannon(b) || !b.objects().iter().any(|o| o.bhv_name() == "bhvRedCoin") {
+            return None;
+        }
+        let star = RedNext::red_star(b);
+        if star.is_some_and(|(c, i)| b.has_star(c, i)) {
+            return None;
+        }
+        Some(WingRed { zone: b.zone(), star })
+    }
+
+    /// Best remaining red coin by flight energy: prefers energy-reachable coins
+    /// (`E(s, p) >= 0`) with shortest flight time, else the coin with highest energy.
+    pub fn target_coin(&self, s: &St) -> Option<[f32; 3]> {
+        if s.zone() != self.zone {
+            return None;
+        }
+        let speed = s.forward_vel.max(40.0);
+        let is_wmotr = s.level as u32 == obrrt_core::layout::LEVEL_WMOTR;
+        let max_reach_y = if is_wmotr {
+            s.objects()
+                .iter()
+                .filter(|o| o.bhv_name() == "bhvRedCoin" && wing_flight_energy(s, o.pos) >= 0.0)
+                .map(|o| o.pos[1])
+                .fold(f32::NEG_INFINITY, f32::max)
+        } else {
+            f32::NEG_INFINITY
+        };
+        let mut best_reach: Option<([f32; 3], f32)> = None;
+        let mut best_energy: Option<([f32; 3], f32)> = None;
+        for o in s.objects().iter().filter(|o| o.bhv_name() == "bhvRedCoin") {
+            let p = o.pos;
+            let e = wing_flight_energy(s, p);
+            if e >= 0.0 {
+                let d = dist(s.pos, wing_aim(p));
+                let yaw_to = ((p[0] - s.pos[0]).atan2(p[2] - s.pos[2]) * 32768.0 / std::f32::consts::PI) as i32;
+                let yaw_err = ((yaw_to - s.yaw as i32) as i16).unsigned_abs() as f32;
+                let y_pen = if is_wmotr && max_reach_y.is_finite() {
+                    (max_reach_y - p[1]).max(0.0) / 25.0
+                } else {
+                    0.0
+                };
+                let t = d / speed + yaw_err / 600.0 + y_pen;
+                if best_reach.is_none_or(|(_, bt)| t < bt) {
+                    best_reach = Some((p, t));
+                }
+            }
+            if best_energy.is_none_or(|(_, be)| e > be) {
+                best_energy = Some((p, e));
+            }
+        }
+        best_reach.or(best_energy).map(|(p, _)| p)
+    }
+}
+
+impl Objective for WingRed {
+    fn dense_keep(&self) -> DenseKeep {
+        DenseKeep::Every { n: 5, air: true }
+    }
+    fn precision(&self) -> Precision {
+        Precision::Precise
+    }
+    fn kind(&self) -> &'static str {
+        "WingRed::Next"
+    }
+    fn key(&self) -> String {
+        format!("WingRed {:?}", self.zone)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 28.0 } else { 12.0 }
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        winged_or_cannon(s)
+            && self.target_coin(s).is_some()
+            && self.star.is_none_or(|(c, i)| !s.has_star(c, i))
+    }
+    fn ga_budget(&self) -> Option<GaBudget> {
+        Some(GaBudget { population: 24, generations: 5, horizon: 240 })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.zone() != self.zone || !s.alive() {
+            return Eta::Lost;
+        }
+        if s.red_coins > start.red_coins {
+            return Eta::Done;
+        }
+        let Some(coin) = self.target_coin(s) else { return Eta::Lost };
+        let aim = wing_aim(coin);
+        let d = dist(s.pos, aim);
+        let speed = s.forward_vel.max(40.0);
+        let deficit = (-wing_flight_energy(s, coin)).max(0.0);
+        Eta::Frames((d / speed) as f64 + (deficit / 25.0) as f64)
+    }
+    fn start_bias(&self, s: &St) -> f64 {
+        -(s.red_coins.clamp(0, 8) as f64) * RED_HAD_BIAS_FRAMES
+    }
+    fn success_value(&self) -> f64 {
+        4.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        self.target_coin(s).map(wing_aim)
+    }
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        let zone = self.zone;
+        let star = self.star;
+        Some(PadOverlay::keyed(move |traj, played, g| {
+            let s = traj.last().unwrap();
+            let last_btn = played.last().map_or(0, |p| p.button);
+            if s.in_dialog() {
+                let btn = if last_btn & A_BUTTON != 0 { B_BUTTON } else { A_BUTTON };
+                return (GamePad::new(btn, 0, 0), false);
+            }
+            if s.action == ACT_FLYING {
+                let helper = WingRed { zone, star };
+                if let Some(coin) = helper.target_coin(s) {
+                    let aim = wing_aim(coin);
+                    let dive = wing_flight_energy(s, coin) < 0.0;
+                    let eff_aim = if dive && s.forward_vel < 48.0 && (s.pos[1] - s.floor_y) > 350.0 {
+                        let a = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+                        [s.pos[0] + 1500.0 * a.sin(), s.pos[1] - 1000.0, s.pos[2] + 1500.0 * a.cos()]
+                    } else {
+                        aim
+                    };
+                    let (cx_pd, cy_pd) = fly_pd(s, eff_aim, dive);
+                    let cy_gain = if s.forward_vel >= 100.0 { 0.35 } else { 0.5 };
+                    let cx = cx_pd + g.stick_x as f32 * 0.5;
+                    let cy = cy_pd + g.stick_y as f32 * cy_gain;
+                    let (cx, cy) = clamp_fly_stick(cx, cy, s.forward_vel);
+                    return (fly_stick_pad(0, cx, cy), true);
+                }
+            }
+            (g, false)
+        }))
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
@@ -348,6 +1190,10 @@ impl RedRide {
 }
 
 impl Objective for RedRide {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         "RedCoin::Ride"
     }
@@ -416,6 +1262,10 @@ impl CrazyBox {
 }
 
 impl Objective for CrazyBox {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         "CrazyBox::Bounce"
     }
@@ -480,6 +1330,116 @@ impl Objective for CrazyBox {
     }
     fn exists_in(&self, s: &St) -> bool {
         find(s, self.zone, self.id).is_some()
+    }
+}
+
+/// `Moneybag::DupeOscillate`: SL (`level == 10`, `area == 1`) Moneybag meadow
+/// coin-duplication oscillation across the `800u` wake / `100u` home boundary
+/// around `(-2550, 1150, -3900)` while `coins < 100` (unlocking `7310M`'s
+/// Igloo-skip Moneybag dupe!).
+pub struct MoneybagDupeOscillate {
+    zone: (u16, u8),
+}
+
+const SL_MONEYBAG_SITE: [f32; 3] = [-2550.0, 1150.0, -3900.0];
+const SL_MONEYBAG_OUTER: [f32; 3] = [-1650.0, 1150.0, -3900.0];
+
+impl MoneybagDupeOscillate {
+    pub fn new(b: &St) -> Option<MoneybagDupeOscillate> {
+        if b.level != obrrt_core::layout::LEVEL_SL as u16 || b.area != 1 {
+            return None;
+        }
+        if b.has_star(10, 6) || b.coins >= 100 {
+            return None;
+        }
+        let has_mb = b.objects().iter().any(|o| {
+            matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden")
+                && dist(b.pos, o.pos) < 2200.0
+        });
+        (has_mb || dist(b.pos, SL_MONEYBAG_SITE) < 1800.0)
+            .then_some(MoneybagDupeOscillate { zone: b.zone() })
+    }
+
+    fn nearest_mb<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        s.objects()
+            .iter()
+            .filter(|o| matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden"))
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+    }
+}
+
+impl Objective for MoneybagDupeOscillate {
+    fn dense_keep(&self) -> DenseKeep {
+        DenseKeep::Every { n: 10, air: false }
+    }
+    fn precision(&self) -> Precision {
+        Precision::Precise
+    }
+    fn kind(&self) -> &'static str {
+        "Moneybag::DupeOscillate"
+    }
+    fn key(&self) -> String {
+        format!("MoneybagDupeOsc {:?}", self.zone)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        14.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.zone() == self.zone
+            && !s.has_star(10, 6)
+            && s.coins < 100
+            && (self.nearest_mb(s).is_some() || dist(s.pos, SL_MONEYBAG_SITE) < 1800.0)
+    }
+    fn ga_budget(&self) -> Option<GaBudget> {
+        Some(GaBudget { population: 20, generations: 6, horizon: 220 })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.zone() != self.zone || !s.alive() {
+            return Eta::Lost;
+        }
+        let gained = (s.coins - start.coins).max(0);
+        if s.coins >= 100 || gained >= 10 {
+            return Eta::Done;
+        }
+        // Any popped yellow/blue coins from the Moneybag: grab them immediately!
+        if let Some(c) = s
+            .objects()
+            .iter()
+            .filter(|o| o.interact_type == INTERACT_COIN && dist(o.pos, SL_MONEYBAG_SITE) < 1200.0)
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+        {
+            return Eta::Frames(frames_for(dist(s.pos, c.pos)) + (10 - gained).max(0) as f64 * 4.0);
+        }
+        let tgt = self.steer_target(s).unwrap_or(SL_MONEYBAG_SITE);
+        Eta::Frames(frames_for(dist(s.pos, tgt)) + 20.0 + (10 - gained).max(0) as f64 * 4.0)
+    }
+    fn success_value(&self) -> f64 {
+        5.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        if let Some(c) = s
+            .objects()
+            .iter()
+            .filter(|o| o.interact_type == INTERACT_COIN && dist(o.pos, SL_MONEYBAG_SITE) < 1200.0)
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+        {
+            return Some(c.pos);
+        }
+        if let Some(mb) = self.nearest_mb(s) {
+            // Oscillate: if active awake moneybag (`bhvMoneybag`, action > 0) and Mario is inside
+            // 700u, retreat past 850u to force home-reset dupe; else close in on it!
+            if mb.bhv_name() == "bhvMoneybag" && mb.action > 0 && dist(s.pos, mb.pos) < 700.0 {
+                return Some(SL_MONEYBAG_OUTER);
+            }
+            return Some(mb.pos);
+        }
+        Some(SL_MONEYBAG_SITE)
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        self.base_criteria(s)
     }
 }
 
@@ -566,5 +1526,231 @@ mod tests {
         // Off the platform at the same place is further than on it.
         let off = at([4640.0, 2160.0, 3980.0], false);
         assert!(r.eta(&off, &base, &mut Mem::default()).frames() >= c);
+    }
+
+    /// Exact Held-Karp TSP in `RedCoin::Next` chooses the clean perimeter sweep
+    /// ending next to the red-coin star marker rather than greedily grabbing the
+    /// closer coin next to the star marker and leaving an isolated straggler.
+    #[test]
+    fn red_next_tsp_sweeps_perimeter_to_star_marker_and_scales_horizon() {
+        use obrrt_core::layout::LEVEL_LLL;
+
+        // 5-coin perimeter loop around a puzzle, star marker at the south-east corner (1000, 0, 0).
+        // Mario starts near (500, 0, 150):
+        //   - Coin E (900, 0, 100) is closer to Mario (~403u) and right next to the star marker,
+        //   - Coin A (0, 0, 0) is further (~522u) at the far west end of the perimeter.
+        // Greedy nearest would grab E first and backtrack all the way across the puzzle to finish
+        // at A (1000u away from the star marker!). Exact TSP starts at A -> B -> C -> D -> E -> Star!
+        let star_pos = [1000.0, 0.0, 0.0];
+        let coin_a = [0.0, 0.0, 0.0];
+        let coin_b = [0.0, 0.0, 600.0];
+        let coin_c = [500.0, 0.0, 800.0];
+        let coin_d = [900.0, 0.0, 600.0];
+        let coin_e = [900.0, 0.0, 100.0];
+
+        let mut objs = vec![
+            obj("bhvRedCoin", 1, coin_e, 0, 0),
+            obj("bhvRedCoin", 2, coin_d, 0, 0),
+            obj("bhvRedCoin", 3, coin_c, 0, 0),
+            obj("bhvRedCoin", 4, coin_b, 0, 0),
+            obj("bhvRedCoin", 5, coin_a, 0, 0),
+            obj("bhvHiddenRedCoinStar", 6, star_pos, 0, 0),
+        ];
+        objs[5].beh_params = 2 << 24;
+
+        let s_near = st(LEVEL_LLL, [500.0, 0.0, 150.0], objs.clone());
+        let r_near = RedNext::new(&s_near).expect("RedNext active with 5 red coins");
+        assert_eq!(
+            r_near.steer_target(&s_near),
+            Some(coin_a),
+            "TSP should sweep A -> B -> C -> D -> E -> Star instead of taking nearer coin E first"
+        );
+        assert_eq!(r_near.ga_budget().unwrap().horizon, 200, "near coin (< 1600u) uses tight horizon 200");
+
+        // When Mario is far from the red-coin cluster (>= 1600u), horizon stays wide (450..=600).
+        let s_far = st(LEVEL_LLL, [4000.0, 0.0, 4000.0], objs);
+        let r_far = RedNext::new(&s_far).expect("RedNext active when far");
+        let h_far = r_far.ga_budget().unwrap().horizon;
+        assert!((450..=600).contains(&h_far), "far horizon should be in 450..=600, got {h_far}");
+    }
+
+    #[test]
+    fn red_next_physics_weight_verticality_velocity_and_portfolio() {
+        use obrrt_core::layout::LEVEL_BOB;
+        // Two coins equidistant horizontally (400u), one +300u uphill and one -300u downhill.
+        // Asymmetric physics-weighted TSP avoids dropping -300u only to climb +600u back up
+        // (cost 3300); instead it climbs +300u first then drops -600u (cost 2520)!
+        let high = [400.0, 300.0, 0.0];
+        let low = [-400.0, -300.0, 0.0];
+        let objs = vec![obj("bhvRedCoin", 1, high, 0, 0), obj("bhvRedCoin", 2, low, 0, 0)];
+        let s = st(LEVEL_BOB, [0.0, 0.0, 0.0], objs);
+        let r = RedNext::new(&s).unwrap();
+        assert_eq!(r.steer_target(&s), Some(high), "asymmetric TSP should climb +300 then drop -600 (2520) vs drop -300 then climb +600 (3300)");
+
+        // Velocity alignment: two symmetric coins at (+500, 0, 0) and (-500, 0, 0).
+        // Moving fast along +X selects the +X coin via the -6.0 * dot(vel_xz, dir_xz) discount.
+        let east = [500.0, 0.0, 0.0];
+        let west = [-500.0, 0.0, 0.0];
+        let objs_sym = vec![obj("bhvRedCoin", 1, west, 0, 0), obj("bhvRedCoin", 2, east, 0, 0)];
+        let mut s_vel = st(LEVEL_BOB, [0.0, 0.0, 0.0], objs_sym);
+        s_vel.vel = [40.0, 0.0, 0.0];
+        let r_vel = RedNext::new(&s_vel).unwrap();
+        assert_eq!(r_vel.steer_target(&s_vel), Some(east));
+        // Softmax portfolio emits competitive top-k options.
+        let port = RedNext::portfolio(&s_vel);
+        assert!(port.len() >= 2, "symmetric coins should yield >=2 portfolio entries, got {}", port.len());
+        assert_eq!(port[0].steer_target(&s_vel), Some(east));
+        assert_eq!(port[1].steer_target(&s_vel), Some(west));
+    }
+
+    #[test]
+    fn wing_red_flight_energy_aim_and_done() {
+        use obrrt_core::layout::LEVEL_TOTWC;
+        let coin_high = [0.0, 1800.0, 1200.0];
+        let coin_low = [0.0, 800.0, 1000.0];
+        let objs = vec![
+            obj("bhvRedCoin", 1, coin_high, 0, 0),
+            obj("bhvRedCoin", 2, coin_low, 0, 0),
+        ];
+        // Without wing cap (and not in cannon): not generated.
+        let no_wing = st(LEVEL_TOTWC, [0.0, 1000.0, 0.0], objs.clone());
+        assert!(WingRed::new(&no_wing).is_none());
+
+        // With wing cap in flight: generated, targets energy-reachable coin at y - 48.0 hitbox center.
+        let mut fly = no_wing.clone();
+        fly.mario_flags = MARIO_WING_CAP;
+        fly.action = ACT_FLYING;
+        fly.forward_vel = 60.0;
+        let wr = WingRed::new(&fly).expect("WingRed active when winged");
+        assert_eq!(wr.kind(), "WingRed::Next");
+        // Energy check: E(fly, coin_low) = 60^2/4 + 1000 - 800 - 300 - 0.05*1020 > 0;
+        // E(fly, coin_high) = 900 + 1000 - 1800 - 300 - 0.05*1442 < 0.
+        assert!(wing_flight_energy(&fly, coin_low) > 0.0);
+        assert!(wing_flight_energy(&fly, coin_high) < 0.0);
+        assert_eq!(wr.steer_target(&fly), Some([coin_low[0], coin_low[1] - 48.0, coin_low[2]]));
+
+        // Collecting a red coin marks WingRed Done.
+        let mut got = fly.clone();
+        got.red_coins = 1;
+        assert_eq!(wr.eta(&got, &fly, &mut Mem::default()), Eta::Done);
+
+        // Also triggers in ACT_IN_CANNON even without wing flag.
+        let mut cannon = no_wing;
+        cannon.action = ACT_IN_CANNON;
+        assert!(WingRed::new(&cannon).is_some());
+    }
+
+    #[test]
+    fn red_chain2_targets_two_coins_and_completes() {
+        use obrrt_core::layout::LEVEL_BOB;
+        let c1 = [300.0, 0.0, 0.0];
+        let c2 = [500.0, 0.0, 0.0];
+        let c3 = [2000.0, 0.0, 0.0];
+        let objs = vec![
+            obj("bhvRedCoin", 1, c1, 0, 0),
+            obj("bhvRedCoin", 2, c2, 0, 0),
+            obj("bhvRedCoin", 3, c3, 0, 0),
+        ];
+        let start = st(LEVEL_BOB, [0.0, 0.0, 0.0], objs.clone());
+        let rc2 = RedChain2::new(&start).expect("RedChain2 active with >=2 red coins");
+        assert_eq!(rc2.kind(), "RedCoin::Chain2");
+        assert_eq!(rc2.steer_target(&start), Some(c1));
+
+        // 1 red coin gained: still active, ETA drops, not Done yet.
+        let mut mid = st(LEVEL_BOB, c1, vec![obj("bhvRedCoin", 2, c2, 0, 0), obj("bhvRedCoin", 3, c3, 0, 0)]);
+        mid.red_coins = 1;
+        let e0 = rc2.eta(&start, &start, &mut Mem::default()).frames();
+        let e1 = rc2.eta(&mid, &start, &mut Mem::default()).frames();
+        assert!(e1 < e0, "1-coin progress must reduce RedChain2 ETA: {e0} -> {e1}");
+
+        // 2 red coins gained: Done!
+        let mut done = st(LEVEL_BOB, c2, vec![obj("bhvRedCoin", 3, c3, 0, 0)]);
+        done.red_coins = 2;
+        assert_eq!(rc2.eta(&done, &start, &mut Mem::default()), Eta::Done);
+    }
+
+    #[test]
+    fn cluster_tour_ranks_dense_coin_cluster_and_completes() {
+        use obrrt_core::layout::LEVEL_WF;
+        let mut sw = obj("bhvBlueCoinSwitch", 1, [1200.0, 0.0, 0.0], 0, 0);
+        let mut h1 = obj("bhvHiddenBlueCoin", 2, [1250.0, 0.0, 0.0], 1, 0);
+        let mut h2 = obj("bhvHiddenBlueCoin", 3, [1300.0, 0.0, 0.0], 1, 0);
+        let mut h3 = obj("bhvHiddenBlueCoin", 4, [1350.0, 0.0, 0.0], 1, 0);
+        let mut h4 = obj("bhvHiddenBlueCoin", 5, [1400.0, 0.0, 0.0], 1, 0);
+        let mut y1 = obj("bhvYellowCoin", 6, [0.0, 0.0, 600.0], 0, 0);
+        y1.interact_type = INTERACT_COIN;
+        y1.value = 1;
+        sw.action = 0;
+        h1.action = 1;
+        h2.action = 1;
+        h3.action = 1;
+        h4.action = 1;
+        let start = st(LEVEL_WF, [0.0, 0.0, 0.0], vec![sw, h1, h2, h3, h4, y1]);
+        let tour = ClusterTour { level: LEVEL_WF as u16, course: 2 };
+        assert!(tour.base_criteria(&start));
+        // 20-coin BlueSwitch cluster beats lone 1-coin yellow coin.
+        let tgt = tour.steer_target(&start).unwrap();
+        assert!((tgt[0] - 1200.0).abs() < 10.0, "expected BlueSwitch cluster, got {tgt:?}");
+        // Collecting 1 coin strictly decreases ETA even if best_cluster jumps far away!
+        let e0 = tour.eta(&start, &start, &mut Mem::default()).frames();
+        let mut far_coin = obj("bhvYellowCoin", 7, [6000.0, 0.0, 0.0], 0, 0);
+        far_coin.interact_type = INTERACT_COIN;
+        far_coin.value = 1;
+        let mut after_one = st(LEVEL_WF, [0.0, 0.0, 0.0], vec![far_coin]);
+        after_one.coins = 1;
+        let e1 = tour.eta(&after_one, &start, &mut Mem::default()).frames();
+        assert!(e1 < e0, "collecting 1 coin must reduce ClusterTour ETA even on far cluster jump: {e0} -> {e1}");
+
+        let mut done = start.clone();
+        done.coins = 5;
+        assert_eq!(tour.eta(&done, &start, &mut Mem::default()), Eta::Done);
+    }
+
+    #[test]
+    fn spawn100_near_star_prefers_coin_near_companion_and_ranks_ground_close() {
+        use obrrt_core::layout::LEVEL_JRB;
+        let mut comp = obj("bhvHiddenRedCoinStar", 1, [2000.0, 0.0, 0.0], 0, 0);
+        comp.beh_params = 3 << 24; // JRB S4 red-coin star
+        let mut c_near_mario = obj("bhvYellowCoin", 2, [-600.0, 0.0, 0.0], 0, 0);
+        c_near_mario.interact_type = INTERACT_COIN;
+        c_near_mario.value = 1;
+        let mut c_near_star = obj("bhvYellowCoin", 3, [1900.0, 0.0, 0.0], 0, 0);
+        c_near_star.interact_type = INTERACT_COIN;
+        c_near_star.value = 1;
+
+        let mut s = st(LEVEL_JRB, [0.0, 0.0, 0.0], vec![comp, c_near_mario, c_near_star]);
+        s.course = 3;
+        s.coins = 98;
+        let sp = Spawn100NearStar { level: LEVEL_JRB as u16, area: 1, course: 3 };
+        assert!(sp.base_criteria(&s));
+        // c_near_star (dist=1900 + 0.9*100 = 1990) strictly beats c_near_mario (dist=600 + 0.9*2600 = 2940)!
+        let tgt = sp.steer_target(&s).unwrap();
+        assert!((tgt[0] - 1900.0).abs() < 1.0, "expected coin near companion star, got {tgt:?}");
+
+        let mut close_ground = s.clone();
+        close_ground.pos = [1950.0, 0.0, 0.0];
+        close_ground.coins = 100;
+        let mut far_air = s.clone();
+        far_air.pos = [-600.0, 200.0, 0.0];
+        far_air.action = obrrt_core::layout::ACT_FLAG_AIR;
+        far_air.coins = 100;
+        assert_eq!(sp.eta(&close_ground, &s, &mut Mem::default()), Eta::Done);
+        assert!(sp.done_frames(&close_ground, &Mem::default()) < sp.done_frames(&far_air, &Mem::default()));
+    }
+
+    #[test]
+    fn moneybag_dupe_oscillate_tracks_sl_meadow_and_completes_on_coins() {
+        use obrrt_core::layout::LEVEL_SL;
+        let mb = obj("bhvMoneybag", 1, SL_MONEYBAG_SITE, 1, 0);
+        let mut s0 = st(LEVEL_SL, [-2400.0, 1150.0, -3900.0], vec![mb]);
+        s0.course = 10;
+        s0.coins = 20;
+        let d = MoneybagDupeOscillate::new(&s0).expect("must spawn in SL meadow < 100c");
+        assert!(d.base_criteria(&s0));
+        // Awake moneybag within 700u steers outward to reset/dupe.
+        assert_eq!(d.steer_target(&s0), Some(SL_MONEYBAG_OUTER));
+        let mut s_done = s0.clone();
+        s_done.coins = 30;
+        assert_eq!(d.eta(&s_done, &s0, &mut Mem::default()), Eta::Done);
     }
 }

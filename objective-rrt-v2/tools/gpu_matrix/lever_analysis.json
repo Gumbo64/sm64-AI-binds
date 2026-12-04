@@ -1,0 +1,574 @@
+{
+  "elapsed_sec": 0.26,
+  "lever1_3f_clock_room": {
+    "jp_clock_windows_after_save_menu": {
+      "t_first_idle": 163,
+      "t_earliest_ttc_touch": 191,
+      "cycle_frames": 170.67,
+      "RANDOM_2": [
+        185,
+        212
+      ],
+      "FAST_1": [
+        213,
+        276
+      ],
+      "STOPPED_3": [
+        277,
+        290
+      ],
+      "SLOW_0": [
+        291,
+        354
+      ]
+    },
+    "wait_table_from_exit": {
+      "TTC": {
+        "RANDOM(2)": 0,
+        "FAST(1)": 22,
+        "STOPPED(3)": 86,
+        "SLOW(0)": 100
+      },
+      "RR": {
+        "RANDOM(2)": 111,
+        "FAST(1)": 0,
+        "STOPPED(3)": 32,
+        "SLOW(0)": 46
+      },
+      "WMotR": {
+        "RANDOM(2)": 115,
+        "FAST(1)": 0,
+        "STOPPED(3)": 36,
+        "SLOW(0)": 50
+      }
+    },
+    "deterministic_pass1_dp": {
+      "batched_cost": 4081,
+      "opt_cost": 3985,
+      "saved_frames": 96,
+      "opt_path": [
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "TTC(STOP,+32f)",
+        "WMotR",
+        "TTC(STOP,+36f)",
+        "TTC(FAST,+22f)",
+        "TTC(FAST,+22f)",
+        "TTC(STOP,+86f)",
+        "TTC(STOP,+86f)",
+        "BitS"
+      ]
+    },
+    "pass2_7310m_random_dp": {
+      "baseline_7310m_cost": 3715,
+      "opt_cost": 3715,
+      "saved_frames": 0,
+      "opt_path": [
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "TTC(FAST,+0f)",
+        "TTC(RAND,+0f)",
+        "TTC(RAND,+0f)",
+        "TTC(RAND,+0f)",
+        "TTC(RAND,+0f)",
+        "TTC(RAND,+0f)",
+        "WMotR",
+        "BitS"
+      ]
+    },
+    "wmotr_before_ttc_note": "Moving WMotR before TTC (RR->WMotR->TTC->BitS) replaces WMotR->BitS (424f) with TTC->BitS (~360f), saving ~64f on BitS entry AND giving a free FAST(1) clock phase!"
+  },
+  "lever2_hubs_and_transits": {
+    "v060_ssl_warp": {
+      "total_frames_7310m": 366,
+      "hub_before": 247,
+      "in_ssl_pause_exit": 119,
+      "why_7310m_uses_it": "Key 1 (Bowser 1) is skipped via V029 VCutM SBLJ, so Basement->Lobby Key Door (-1023,-1074,922) is LOCKED; Pause->Exit Course from any Basement course warps directly to L6A1 (-1006,-50,712)!",
+      "death_exit_before_warp_saving_f": 44,
+      "key1_alternative_cost": "Beating Bowser 1 in V008 costs ~1,050f (net LOSS vs V060 366f), confirming Pause-Exit warp is optimal without Key 1; ending Basement on a Death-Exit star (e.g. HMC:S6 V046 or LLL/SSL death-exit) cuts V060 hub re-entry from 247f -> 203f (-44f) + death-exit (-156f) = -200f!"
+    },
+    "hmc_100c_to_cotmc": {
+      "v039_dur": 480,
+      "v041_dur": 2668,
+      "combined_7310m": 3148,
+      "visit_count_invariant": "7 HMC entries either way (6 exiting stars S1..S6 + 1 CotMC warp = 7 exits; 100c is non-exiting)",
+      "in_course_saving_est_f": "100..250f (eliminates 480f V039 Dorrie run overhead by finishing 100c at Dorrie Cavern -> CotMC warp, while S2 solo is ~650f; also dodges V041 Extreme RNG+GT!)"
+    },
+    "floor_2f_tsp": {
+      "7310m_order": [
+        "TTM",
+        "THI",
+        "SL",
+        "WDW"
+      ],
+      "7310m_dist_u": 21251.6,
+      "best_order": [
+        "THI",
+        "TTM",
+        "SL",
+        "WDW"
+      ],
+      "best_dist_u": 19955.4,
+      "dist_saved_u": 1296.3,
+      "est_saved_f": 29,
+      "top5_orders": [
+        [
+          [
+            "THI",
+            "TTM",
+            "SL",
+            "WDW"
+          ],
+          19955.4
+        ],
+        [
+          [
+            "TTM",
+            "THI",
+            "WDW",
+            "SL"
+          ],
+          20497.6
+        ],
+        [
+          [
+            "SL",
+            "TTM",
+            "THI",
+            "WDW"
+          ],
+          20679.6
+        ],
+        [
+          [
+            "WDW",
+            "THI",
+            "TTM",
+            "SL"
+          ],
+          20778.9
+        ],
+        [
+          [
+            "TTM",
+            "THI",
+            "SL",
+            "WDW"
+          ],
+          21251.6
+        ]
+      ]
+    },
+    "basement_order_distances_u": {
+      "HMC->LLL->SSL (7310M)": 8659.7,
+      "HMC->SSL->LLL": 10207.1,
+      "SSL->LLL->HMC (end on HMC death-exit!)": 12713.6
+    }
+  },
+  "lever3_death_exits": {
+    "verified_saving_per_death_exit_f": {
+      "BoB": 157,
+      "HMC": 156,
+      "TTM": 160,
+      "typical": 156
+    },
+    "existing_7310m_death_exits": 6,
+    "spare_lives_available_end_of_run": 24,
+    "max_additional_legal_death_exits_by_lives": 22,
+    "high_confidence_candidates": 13,
+    "high_confidence_total_saving_f": 1899,
+    "all_candidates_count": 21,
+    "all_candidates_total_saving_f": 3007,
+    "candidates": [
+      {
+        "visit": "V095",
+        "course": "RR",
+        "star": "S2 (Big House)",
+        "mechanism": "Void/Pit OOB grab off balcony/platform edge",
+        "setup_cost_f": 15,
+        "net_saving_f": 142,
+        "confidence": "HIGH",
+        "notes": "Star at (-4276,6491,-4439) hangs over RR bottomless void; Carpetless/edge-grab falls straight into DEATH_PLANE!"
+      },
+      {
+        "visit": "V096",
+        "course": "RR",
+        "star": "S4 (Swingin' Breeze)",
+        "mechanism": "Void/Pit grab off platform edge",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "notes": "Star at (-5739,-885,4954) sits right above RR bottomless void!"
+      },
+      {
+        "visit": "V097",
+        "course": "RR",
+        "star": "S1 (Cruiser)",
+        "mechanism": "Void/Pit grab off cruiser bow edge",
+        "setup_cost_f": 12,
+        "net_saving_f": 144,
+        "confidence": "HIGH",
+        "notes": "Star at (1452,3190,-2235) overhangs void at cruiser edge!"
+      },
+      {
+        "visit": "V098",
+        "course": "RR",
+        "star": "S3 (8 Red Coins)",
+        "mechanism": "Void/Pit grab off maze platform edge",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "notes": "Star at (-5261,-1596,-34) near open maze drop to void!"
+      },
+      {
+        "visit": "V099",
+        "course": "RR",
+        "star": "S5 (Tricky Triangles)",
+        "mechanism": "Void/Pit grab off high platform edge",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "notes": "Star at (3797,-591,6665) overhangs RR bottomless void!"
+      },
+      {
+        "visit": "V100",
+        "course": "TTC",
+        "star": "S3 (Get a Hand)",
+        "mechanism": "Void/Pit grab off clock hand",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "notes": "Star at (-1211,-2423,-1229) hangs directly over TTC bottomless pit! Plus shifts L6A2 clock phase!"
+      },
+      {
+        "visit": "V103",
+        "course": "TTC",
+        "star": "S1 (Roll into Cage)",
+        "mechanism": "Void/Pit OOB clip / edge drop",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "HIGH",
+        "notes": "Star at (-1533,-1338,-1058) inside outer cage wall directly over TTC void!"
+      },
+      {
+        "visit": "V104",
+        "course": "TTC",
+        "star": "S2 (Pendulums)",
+        "mechanism": "Void/Pit grab off narrow ledge",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "notes": "Star at (-1766,221,-867) overhangs TTC void!"
+      },
+      {
+        "visit": "V105",
+        "course": "TTC",
+        "star": "S5 (Moving Bars)",
+        "mechanism": "Void/Pit grab off moving bar",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "notes": "Star at (-1034,2193,-695) hangs directly over TTC void!"
+      },
+      {
+        "visit": "V072",
+        "course": "TTM",
+        "star": "S5 (Bridge)",
+        "mechanism": "Void/Pit grab off waterfall cliff edge",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "notes": "Star at (1838,1081,1145) right on steep cliff drop-off to TTM void!"
+      },
+      {
+        "visit": "V073",
+        "course": "TTM",
+        "star": "S6 (Lonely Mushroom)",
+        "mechanism": "Void/Pit grab off mushroom rim",
+        "setup_cost_f": 6,
+        "net_saving_f": 150,
+        "confidence": "HIGH",
+        "notes": "Star at (7221,-3306,1214) on tiny mushroom directly above TTM bottomless void!"
+      },
+      {
+        "visit": "V048",
+        "course": "LLL",
+        "star": "S3 (8 Red Coins)",
+        "mechanism": "1-HP Lava / OOB death on star grab",
+        "setup_cost_f": 25,
+        "net_saving_f": 131,
+        "confidence": "MEDIUM",
+        "notes": "Star at (-4439,154,355) directly surrounded by LLL lava (requires pre-damage to 1-2 HP or lava-boost hit)!"
+      },
+      {
+        "visit": "V050",
+        "course": "LLL",
+        "star": "S4 (Log Rolling)",
+        "mechanism": "1-HP Lava death right at star",
+        "setup_cost_f": 20,
+        "net_saving_f": 136,
+        "confidence": "MEDIUM",
+        "notes": "Star at (3070,256,7877) right above LLL lava!"
+      },
+      {
+        "visit": "V051",
+        "course": "LLL",
+        "star": "S1 (Big Bully)",
+        "mechanism": "1-HP Lava death right at star",
+        "setup_cost_f": 20,
+        "net_saving_f": 136,
+        "confidence": "MEDIUM",
+        "notes": "Star at (21,768,-6698) over lava ring!"
+      },
+      {
+        "visit": "V055",
+        "course": "SSL",
+        "star": "S5 (Free Flying 8 Reds)",
+        "mechanism": "Instant Quicksand grab",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "notes": "Star at (6069,630,3594) near SSL instant-quicksand perimeter!"
+      },
+      {
+        "visit": "V058",
+        "course": "SSL",
+        "star": "S2 (Shining Atop Pyramid)",
+        "mechanism": "OOB/Quicksand/Fall-damage grab",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "notes": "Star at (-1983,1103,-484) at pyramid rim!"
+      },
+      {
+        "visit": "V013",
+        "course": "WF",
+        "star": "S3 (Wild Blue)",
+        "mechanism": "Void/Pit grab off outer platform edge",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "notes": "Star at (-2582,1331,-709) hangs directly over WF bottomless void!"
+      },
+      {
+        "visit": "V016",
+        "course": "WF",
+        "star": "S6 (Blast Away Wall)",
+        "mechanism": "Void/Pit grab off wall ledge",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "notes": "Star at (677,922,2764) right on WF cliff edge above void!"
+      },
+      {
+        "visit": "V006",
+        "course": "CCM",
+        "star": "S6 (Wall Kicks Will Work)",
+        "mechanism": "Void/Pit grab off narrow ridge",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "notes": "Star at (-2005,-2422,-2887) sits on tiny ledge over CCM bottomless pit!"
+      },
+      {
+        "visit": "V028",
+        "course": "BBH",
+        "star": "S5 (Big Boo's Balcony)",
+        "mechanism": "Void/OOB grab off balcony roof",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "notes": "Star at (752,2990,1980) near BBH outer boundary!"
+      },
+      {
+        "visit": "V089",
+        "course": "WDW",
+        "star": "S4 (Express Elevator)",
+        "mechanism": "Void/OOB cage clip grab",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "notes": "Star at (954,3328,-2125) inside wire cage over void/drop!"
+      }
+    ]
+  },
+  "lever4_free_rng_dial": {
+    "rtx4080_op8_65536_screen_ms": 13.73,
+    "op8_top90_count": 90,
+    "local_0f_toggle_bank_size": 77,
+    "courses": [
+      {
+        "course": "WF",
+        "target_visit": "V014",
+        "siblings": 4,
+        "legal_subsets_0f": 16,
+        "distinct_subset_rng": 16,
+        "distinct_subset_gt_mod64": 16,
+        "combined_0f_rng_states": 1091,
+        "cycle_coverage_pct": 1.68,
+        "hit_info": {}
+      },
+      {
+        "course": "BBH",
+        "target_visit": "V027",
+        "siblings": 4,
+        "legal_subsets_0f": 16,
+        "distinct_subset_rng": 16,
+        "distinct_subset_gt_mod64": 16,
+        "combined_0f_rng_states": 1232,
+        "cycle_coverage_pct": 1.89,
+        "hit_info": {}
+      },
+      {
+        "course": "HMC",
+        "target_visit": "V041",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 16,
+        "combined_0f_rng_states": 1988,
+        "cycle_coverage_pct": 3.05,
+        "hit_info": {
+          "jp_base": "0xda85",
+          "target": "0x6c64",
+          "raw_gap_steps": 35381,
+          "best_subset_residual_steps": 11443,
+          "best_subset_mask": [
+            "V042",
+            "V043",
+            "V044",
+            "V045",
+            "V046"
+          ],
+          "best_subset_dgt_mod64": 40,
+          "best_with_0f_toggles_residual_steps": 11359
+        }
+      },
+      {
+        "course": "LLL",
+        "target_visit": "V053",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 29,
+        "combined_0f_rng_states": 2454,
+        "cycle_coverage_pct": 3.77,
+        "hit_info": {}
+      },
+      {
+        "course": "SSL",
+        "target_visit": "V057",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 28,
+        "combined_0f_rng_states": 2404,
+        "cycle_coverage_pct": 3.69,
+        "hit_info": {
+          "jp_base": "0x7dca",
+          "target": "0x38ae",
+          "raw_gap_steps": 26020,
+          "best_subset_residual_steps": 8002,
+          "best_subset_mask": [
+            "V054",
+            "V055",
+            "V056",
+            "V058",
+            "V059"
+          ],
+          "best_subset_dgt_mod64": 45,
+          "best_with_0f_toggles_residual_steps": 7918
+        }
+      },
+      {
+        "course": "JRB",
+        "target_visit": "V062",
+        "siblings": 4,
+        "legal_subsets_0f": 16,
+        "distinct_subset_rng": 16,
+        "distinct_subset_gt_mod64": 16,
+        "combined_0f_rng_states": 1232,
+        "cycle_coverage_pct": 1.89,
+        "hit_info": {}
+      },
+      {
+        "course": "TTM",
+        "target_visit": "V070",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 28,
+        "combined_0f_rng_states": 2464,
+        "cycle_coverage_pct": 3.78,
+        "hit_info": {}
+      },
+      {
+        "course": "THI",
+        "target_visit": "V077",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 25,
+        "combined_0f_rng_states": 1944,
+        "cycle_coverage_pct": 2.99,
+        "hit_info": {}
+      },
+      {
+        "course": "SL",
+        "target_visit": "V081",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 12,
+        "combined_0f_rng_states": 2464,
+        "cycle_coverage_pct": 3.78,
+        "hit_info": {}
+      },
+      {
+        "course": "WDW",
+        "target_visit": "V091",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 26,
+        "combined_0f_rng_states": 2280,
+        "cycle_coverage_pct": 3.5,
+        "hit_info": {}
+      },
+      {
+        "course": "RR",
+        "target_visit": "V094",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 22,
+        "combined_0f_rng_states": 2464,
+        "cycle_coverage_pct": 3.78,
+        "hit_info": {}
+      },
+      {
+        "course": "TTC",
+        "target_visit": "V101",
+        "siblings": 5,
+        "legal_subsets_0f": 32,
+        "distinct_subset_rng": 32,
+        "distinct_subset_gt_mod64": 24,
+        "combined_0f_rng_states": 2198,
+        "cycle_coverage_pct": 3.38,
+        "hit_info": {
+          "jp_base": "0x80f7",
+          "op8_top90_exact_0f_hits": 3,
+          "min_dist_to_op8_top90": 0
+        }
+      }
+    ]
+  }
+}

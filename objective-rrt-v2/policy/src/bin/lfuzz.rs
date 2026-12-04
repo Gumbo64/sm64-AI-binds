@@ -17,9 +17,11 @@ use obrrt_policy::eval::Env;
 use obrrt_policy::inv::{Eval, Inventory, instance_of};
 use rand::rngs::SmallRng;
 use rand::{Rng, SeedableRng};
-use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
+use sm64_binds::{SM64Game, SaveState};
 
-const M: usize = obrrt_core::layout::ADDR_gMarioStates as usize;
+fn mario_states() -> usize {
+    obrrt_core::layout::addrs().gMarioStates as usize
+}
 const BOX_X: (f32, f32) = (-544.0, 545.0);
 const BOX_Z: (f32, f32) = (-2000.0, -177.0);
 const DOOR: [f32; 3] = [0.0, 803.0, -3155.0];
@@ -111,11 +113,12 @@ fn verify(g: &mut SM64Game, c: &Case, pads: &[GamePad]) -> Result<(bool, String)
 
 fn main() -> Result<()> {
     unsafe {
+        std::env::set_var("OBRRT_LAKITU_ARC", "1");
         std::env::set_var("OBRRT_GROUNDS_FIX", "1");
     }
     obrrt_objectives::moves::install_controller();
     let a: Vec<String> = std::env::args().collect();
-    let gg = SM64GameGenerator::from_file(&a[1])?;
+    let gg = obrrt_core::version::generator(&a[1])?;
     let sbytes = std::fs::read(&a[2])?;
     let (na, nb): (usize, usize) = (a[3].parse()?, a[4].parse()?);
     let seed: u64 = a[5].parse()?;
@@ -151,11 +154,11 @@ fn main() -> Result<()> {
         let tris = g.with_memory(obrrt_core::geo::read_floors).0;
         let y = obrrt_core::geo::floor_below(&tris, x, z, 3000.0).unwrap_or(811.0);
         for _ in 0..4 {
-            write(g, M + 0x3C, &[x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat())?;
-            write(g, M + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
-            write(g, M + 0x54, &0f32.to_le_bytes())?;
-            write(g, M + 0x2E, &yaw.to_le_bytes())?;
-            write(g, M + 0x0C, &0x0C40_0201u32.to_le_bytes())?;
+            write(g, mario_states() + 0x3C, &[x.to_le_bytes(), y.to_le_bytes(), z.to_le_bytes()].concat())?;
+            write(g, mario_states() + 0x48, &[0f32.to_le_bytes(); 3].concat())?;
+            write(g, mario_states() + 0x54, &0f32.to_le_bytes())?;
+            write(g, mario_states() + 0x2E, &yaw.to_le_bytes())?;
+            write(g, mario_states() + 0x0C, &0x0C40_0201u32.to_le_bytes())?;
             g.step_game(GamePad::new(0, 0, 0))?;
             *f += 1;
         }
@@ -205,9 +208,9 @@ fn main() -> Result<()> {
         if i > 0 {
             let fv = s_base.forward_vel * fs;
             let yaw = (s_base.yaw as i32 + dy) as i16;
-            write(&mut g, M + 0x3C, &[(s_base.pos[0] + dx).to_le_bytes(), s_base.pos[1].to_le_bytes(), (s_base.pos[2] + dz).to_le_bytes()].concat())?;
-            write(&mut g, M + 0x54, &fv.to_le_bytes())?;
-            write(&mut g, M + 0x2E, &yaw.to_le_bytes())?;
+            write(&mut g, mario_states() + 0x3C, &[(s_base.pos[0] + dx).to_le_bytes(), s_base.pos[1].to_le_bytes(), (s_base.pos[2] + dz).to_le_bytes()].concat())?;
+            write(&mut g, mario_states() + 0x54, &fv.to_le_bytes())?;
+            write(&mut g, mario_states() + 0x2E, &yaw.to_le_bytes())?;
         }
         let s0 = read_state(&g, 1648, true);
         cases.push(mkcase(&g, format!("B{i}"), &s0, &tmpl));

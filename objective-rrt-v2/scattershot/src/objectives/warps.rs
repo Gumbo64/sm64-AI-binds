@@ -196,12 +196,22 @@ mod table {
     /// Cannon targets worth a dedicated aimed shot: (level, area, name,
     /// point, the star it leads to as (course, index)).
     pub const CANNON_TARGETS: &[(u32, u8, &str, [f32; 3], (i16, u8))] = &[
-        // BoB: macro_box_star_3 on the floating island ("Shoot to the Island in the Sky").
         (LEVEL_BOB, 1, "bob_island", [5540.0, 3350.0, 1200.0], (1, 2)),
-        // WF: bhvStar behind the wall ("Blast Away the Wall").
         (LEVEL_WF, 1, "wf_wall", [590.0, 2450.0, 2650.0], (2, 5)),
-        // RR: macro_box_star_6.
+        (LEVEL_JRB, 1, "jrb_ship", [4900.0, 2400.0, 800.0], (3, 3)),
+        (LEVEL_JRB, 1, "jrb_pillar", [1540.0, 2160.0, 2130.0], (3, 4)),
+        (LEVEL_WDW, 1, "wdw_town", [4090.0, 3000.0, -3330.0], (11, 4)),
+        (LEVEL_WDW, 1, "wdw_cage", [890.0, 3400.0, -2040.0], (11, 3)),
+        (LEVEL_TTM, 1, "ttm_mushroom", [7300.0, -3100.0, 1300.0], (12, 5)),
+        (LEVEL_TTM, 1, "ttm_island", [1800.0, 1200.0, 1050.0], (12, 4)),
+        (LEVEL_THI, 1, "thi_island", [2600.0, 3500.0, -2400.0], (13, 1)),
         (LEVEL_RR, 1, "rr_box_6", [5000.0, 4100.0, 4440.0], (15, 5)),
+        (LEVEL_RR, 1, "rr_cruiser", [1450.0, 3400.0, -2352.0], (15, 0)),
+        (LEVEL_RR, 1, "rr_house", [-4200.0, 6700.0, -4450.0], (15, 1)),
+        (LEVEL_WMOTR, 1, "wmotr_center", [-160.0, 1950.0, -470.0], (23, 0)),
+        (LEVEL_WMOTR, 1, "wmotr_high", [-2700.0, 4800.0, -4400.0], (23, 0)),
+        (LEVEL_WMOTR, 1, "wmotr_south_red", [-600.0, -1360.0, 5040.0], (23, 0)),
+        (LEVEL_WMOTR, 1, "wmotr_south_cap", [-240.0, -1080.0, 4520.0], (23, 0)),
     ];
 
     /// The floor that warps to the Tower of the Wing Cap when Mario looks up
@@ -250,8 +260,9 @@ mod table {
         p!("thi_tiny", 2, LEVEL_THI, 180.0, [-4598.7842, 1354.752, 3005.44], 393.216),
         p!("ttm", 2, LEVEL_TTM, 180.0, [-546.816, 1356.8, 3813.376], 256.0),
         p!("ttc", 2, LEVEL_TTC, 180.0, [0.0, 2713.6, 7232.5122], 409.6),
-        p!("sl", 1, LEVEL_SL, 0.0, [3179.52, 1408.0, -271.36], 716.8),
+        p!("sl", 2, LEVEL_SL, 0.0, [3179.52, 1408.0, -271.36], 716.8),
         p!("thi_huge", 2, LEVEL_THI, 0.0, [-5614.5918, 1510.4, -3292.16], 1638.4),
+        p!("rr", 2, LEVEL_RR, 0.0, [-3513.0, 2816.0, 5886.5], 205.0),
     ];
 }
 
@@ -710,7 +721,7 @@ fn flight_miss(cannon: [f32; 3], yaw: i32, pitch: i32, target: [f32; 3]) -> f32 
         pos[2] += fv * y.cos();
         vy = (vy - 1.0).max(-75.0);
         best = best.min(dist(pos, target));
-        if pos[1] < target[1] - 3000.0 {
+        if vy < 0.0 && pos[1] < target[1] - 3000.0 {
             break;
         }
     }

@@ -57,20 +57,54 @@ fn phi(z: f32) -> f32 {
     (0.5 * (1.0 + if x >= 0.0 { y } else { -y })) as f32
 }
 
+/// Persistent 5-channel 1/f (pink) noise generator for incremental refills
+/// (e.g. rolling-horizon 1-frame refills without collapsing to white noise).
+pub struct PinkGen {
+    ch: [Pink; 5],
+}
+
+impl PinkGen {
+    pub fn new(rng: &mut SmallRng) -> Self {
+        Self { ch: std::array::from_fn(|_| Pink::new(rng)) }
+    }
+
+    pub fn next_pad(&mut self, rng: &mut SmallRng) -> GamePad {
+        let stick = |z: f32| ((phi(z) * 256.0).floor() as i32 - 128).clamp(-128, 127) as i8;
+        let (x, y) = (stick(self.ch[0].next(rng)), stick(self.ch[1].next(rng)));
+        let mut button = 0;
+        for (i, b) in [A_BUTTON, B_BUTTON, Z_TRIG].into_iter().enumerate() {
+            if self.ch[2 + i].next(rng) > PRESS_Z {
+                button |= b;
+            }
+        }
+        GamePad::new(button, x, y)
+    }
+
+    pub fn take(&mut self, rng: &mut SmallRng, n: usize) -> Vec<GamePad> {
+        (0..n).map(|_| self.next_pad(rng)).collect()
+    }
+}
+
 /// `n` frames of pink-noise input.
 pub fn pink_inputs(rng: &mut SmallRng, n: usize) -> Vec<GamePad> {
-    let mut ch: Vec<Pink> = (0..5).map(|_| Pink::new(rng)).collect();
-    let stick = |z: f32| ((phi(z) * 256.0).floor() as i32 - 128).clamp(-128, 127) as i8;
-    (0..n)
-        .map(|_| {
-            let (x, y) = (stick(ch[0].next(rng)), stick(ch[1].next(rng)));
-            let mut button = 0;
-            for (i, b) in [A_BUTTON, B_BUTTON, Z_TRIG].into_iter().enumerate() {
-                if ch[2 + i].next(rng) > PRESS_Z {
-                    button |= b;
-                }
-            }
-            GamePad::new(button, x, y)
-        })
-        .collect()
+    PinkGen::new(rng).take(rng, n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+
+    #[test]
+    fn pink_gen_preserves_temporal_correlation() {
+        let mut rng = SmallRng::seed_from_u64(42);
+        let mut pg = PinkGen::new(&mut rng);
+        let pads: Vec<GamePad> = (0..500).map(|_| pg.next_pad(&mut rng)).collect();
+        let xs: Vec<f64> = pads.iter().map(|p| p.stick_x as f64).collect();
+        let mean = xs.iter().sum::<f64>() / xs.len() as f64;
+        let var: f64 = xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / xs.len() as f64;
+        let cov1: f64 = xs.windows(2).map(|w| (w[0] - mean) * (w[1] - mean)).sum::<f64>() / (xs.len() - 1) as f64;
+        let corr1 = cov1 / var.max(1e-9);
+        assert!(corr1 > 0.7, "expected strong lag-1 autocorrelation for 1/f PinkGen, got {corr1:.3}");
+    }
 }

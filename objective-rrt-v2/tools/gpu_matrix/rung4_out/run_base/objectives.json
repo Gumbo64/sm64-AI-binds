@@ -1,0 +1,273 @@
+[
+  {
+    "id": 0,
+    "kind": "Root",
+    "name": "Coin100TTCAtlas",
+    "doc": null,
+    "params": {
+      "grid_log2": 10,
+      "key_course_stars": true,
+      "key_ddd_sub": true,
+      "key_holding": false,
+      "key_red_coins": false,
+      "key_save_mask": 520094478
+    },
+    "children": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      10
+    ],
+    "fields": [
+      "level",
+      "keys",
+      "stars",
+      "pos",
+      "red_coins",
+      "holding",
+      "ddd_sub",
+      "save_bits",
+      "star_set"
+    ]
+  },
+  {
+    "id": 1,
+    "kind": "Busy",
+    "name": "Busy",
+    "doc": null,
+    "params": {},
+    "children": [],
+    "fields": [
+      "busy",
+      "dialog"
+    ]
+  },
+  {
+    "id": 2,
+    "kind": "DialogOption",
+    "name": "Dialog",
+    "doc": null,
+    "params": {},
+    "children": [],
+    "fields": [
+      "phase",
+      "last_page",
+      "line"
+    ]
+  },
+  {
+    "id": 3,
+    "kind": "SaveMenuOption",
+    "name": "SaveMenu",
+    "doc": null,
+    "params": {},
+    "children": [],
+    "fields": [
+      "shown",
+      "line",
+      "ready"
+    ]
+  },
+  {
+    "id": 4,
+    "kind": "ActSelectOption",
+    "name": "ActSelect",
+    "doc": null,
+    "params": {},
+    "children": [],
+    "fields": [
+      "cursor",
+      "ready"
+    ]
+  },
+  {
+    "id": 5,
+    "kind": "Stage",
+    "name": "Course_TTC",
+    "doc": "Tick Tock Clock (100c + S6 Stop Time for Red Coins, key_ttc_speed: true).",
+    "params": {
+      "coin_step": 10,
+      "directive_rules": [
+        {
+          "has_100c": false,
+          "max_coins": 99,
+          "weights": {
+            "Mission::ReachRedCoinStar": 0.0,
+            "Mission::ReachStar": 0.0,
+            "Npc::Talk": 0.0,
+            "RedCoin::Next": 10.0,
+            "Star::Collect": 0.0
+          }
+        },
+        {
+          "has_100c": false,
+          "min_coins": 100,
+          "weights": {
+            "Mission::ReachRedCoinStar": 0.0,
+            "Mission::ReachStar": 0.0,
+            "Star::Collect": 40.0
+          }
+        },
+        {
+          "has_100c": true,
+          "weights": {
+            "Mission::ReachRedCoinStar": 40.0,
+            "Mission::ReachStar": 20.0,
+            "RedCoin::Chain2": 28.0,
+            "RedCoin::Next": 36.0,
+            "Star::Collect": 24.0
+          }
+        }
+      ],
+      "grid_log2": 8,
+      "key_coin_pareto": true,
+      "key_coins": true,
+      "key_red_coin_mask": true,
+      "key_red_coins": true,
+      "key_supply_sig": true,
+      "key_ttc_speed": true,
+      "level": 14,
+      "max_stars": 100,
+      "min_keys": 1,
+      "min_stars": 98,
+      "progress": {
+        "axis": "y",
+        "kind": "axis",
+        "offset": 5000.0,
+        "step": 400.0,
+        "weight": 6
+      },
+      "red_coin_star": 5,
+      "require_100c_first": true,
+      "stage_bonus": 50,
+      "y_grid_log2": 8
+    },
+    "children": [
+      6,
+      7,
+      8,
+      9
+    ],
+    "fields": [
+      "pos",
+      "vy_dir",
+      "yaw_q",
+      "health",
+      "red_coins",
+      "coins",
+      "red_coin_mask",
+      "ttc_speed",
+      "water_level",
+      "coin_pareto",
+      "supply_sig"
+    ]
+  },
+  {
+    "id": 6,
+    "kind": "BlueSwitchFacet",
+    "name": "TTCBlueSwitch",
+    "doc": null,
+    "params": {
+      "area": 1,
+      "level": 14
+    },
+    "children": [],
+    "fields": [
+      "switch_act",
+      "active_blue_mask"
+    ]
+  },
+  {
+    "id": 7,
+    "kind": "CloneHoldFacet",
+    "name": "TTCBobombClone",
+    "doc": null,
+    "params": {
+      "area": 1,
+      "bhv": "bhvBobomb",
+      "level": 14
+    },
+    "children": [],
+    "fields": [
+      "holding",
+      "held_action",
+      "clone_count"
+    ]
+  },
+  {
+    "id": 8,
+    "kind": "Lens",
+    "name": "TTCBLJStep",
+    "doc": null,
+    "params": {
+      "center": [
+        505,
+        -4407,
+        -721
+      ],
+      "grid_log2": 7,
+      "payoff_speed": 90,
+      "radius": 450,
+      "speed_step": 32,
+      "yaw_sectors": 8
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "hspeed",
+      "yaw",
+      "action",
+      "payoff",
+      "vspeed",
+      "caught",
+      "phase"
+    ]
+  },
+  {
+    "id": 9,
+    "kind": "StarCollect",
+    "name": "TTCStar",
+    "doc": null,
+    "params": {
+      "emit_pos": false,
+      "grid_log2": 8,
+      "max_dist": 1200,
+      "step": 600
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "dist",
+      "spawning"
+    ]
+  },
+  {
+    "id": 10,
+    "kind": "Stage",
+    "name": "Hub_Exit_TTC",
+    "doc": "Exit to Castle Upstairs at 114* after 100c + S6.",
+    "params": {
+      "area": 2,
+      "grid_log2": 9,
+      "level": 6,
+      "min_stars": 100,
+      "stage_bonus": 100
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "vy_dir",
+      "yaw_q",
+      "health",
+      "red_coins",
+      "coins",
+      "red_coin_mask",
+      "ttc_speed",
+      "water_level",
+      "coin_pareto",
+      "supply_sig"
+    ]
+  }
+]

@@ -1,0 +1,364 @@
+{
+  "name": "Star120JP",
+  "version": "jp",
+  "doc": "120-Star JP Run Config + Route-Aware Hierarchical Bucketing Atlas following tasvideos-7310M-120star across 4 Macro-Phases (0-33*, 33-74*, 74-118*, 118-120* + Ending), skipping Bowser 1 via VCutM SBLJ and exploiting JP-open JRB Star 5.",
+  "config": {
+    "tech": "all",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit,rnggrind",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [
+      28.0,
+      12.0
+    ],
+    "directive_weights": {
+      "Coin::Collect": 0.12,
+      "CoinFormation::Sweep": 0.4,
+      "Coins::Milestone": 0.8,
+      "Coins::Reach100": 1.2,
+      "TwoStar::CoinRun": 1.8,
+      "TwoStar::WingRing": 2.4,
+      "OneUp::Collect": 0.08,
+      "OneUpTrigger::Touch": 0.08,
+      "Heart::Spin": 0.08,
+      "Mario::PosDist": 0.08,
+      "Mario::Settle": 0.08,
+      "Cannon::Enter": 0.35,
+      "Post::Circle": 0.08,
+      "Pole::Climb": 0.25,
+      "Sign::Read": 0.08,
+      "Teleporter::Enter": 0.25,
+      "TripleJumpWallKick::Climb": 0.15,
+      "WallKick::Climb": 0.15,
+      "WallKick::SideFlip": 0.15,
+      "WallKick::Chain": 0.15,
+      "Enemy::Defeat": 0.35,
+      "Object::Grab": 0.35,
+      "Bobomb::Throw": 0.35,
+      "Door::Enter": 0.6,
+      "Platform::Ride": 0.9,
+      "Platform::Board": 0.9,
+      "SecretEntrance::*": 8.0,
+      "BowserStage::*": 8.0,
+      "Pipe::*": 8.0,
+      "KeyDoor::*": 8.0,
+      "Zone::*": 8.0,
+      "Bowser::*": 8.0,
+      "Mips::*": 8.0,
+      "CapSwitch::*": 10.0,
+      "TtcClock::*": 10.0,
+      "WingRed::*": 8.0,
+      "Tech::ToadHmcKnockback": 8.0,
+      "Tech::FastExit": 8.0,
+      "Mission::BowserCourse": 8.0,
+      "Mission::DddSubBoard": 8.0,
+      "PurpleSwitch::Press": 8.0,
+      "Npc::Talk": 8.0,
+      "Tech::Door30Blj": 8.0,
+      "Tech::MipsDoor1Clip": 8.0,
+      "Tech::MipsClip": 8.0,
+      "Tech::Door50Blj": 8.0,
+      "Tech::Climb3F": 8.0,
+      "Tech::EndlessStairsBlj": 8.0,
+      "WarpFloor::*": 3.5,
+      "WarpHole::*": 1.5,
+      "Star::*": 4.5,
+      "Boss::*": 4.5,
+      "WhompKing::*": 4.5,
+      "BigBully::*": 4.5,
+      "Bully::*": 4.5,
+      "Klepto::*": 4.5,
+      "Hmc::*": 4.5,
+      "Pyramid::*": 4.5,
+      "PyramidPillar::*": 4.5,
+      "Pillar::*": 4.5,
+      "SecretTrigger::*": 4.5,
+      "Secrets::*": 4.5,
+      "StarDoor::*": 4.5,
+      "Painting::*": 4.5,
+      "Warp::*": 4.5,
+      "Tuxie::*": 4.5,
+      "PenguinRace::*": 4.5,
+      "RedCoin::*": 4.5,
+      "Mission::*": 4.5,
+      "Post::Pound": 4.5,
+      "Tech::Lblj": 4.5,
+      "Tech::WfClimb": 4.5,
+      "Rng::Toggle": 0.15
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Star120JPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      {
+        "kind": "Busy",
+        "name": "Busy",
+        "params": {}
+      },
+      {
+        "kind": "DialogOption",
+        "name": "Dialog",
+        "params": {}
+      },
+      {
+        "kind": "SaveMenuOption",
+        "name": "SaveMenu",
+        "params": {}
+      },
+      {
+        "kind": "ActSelectOption",
+        "name": "ActSelect",
+        "params": {}
+      },
+      {
+        "kind": "Stage",
+        "name": "Basement_33to74",
+        "doc": "Phase 2 (33-74*): Castle Basement hub (MIPS 1/2, Toad 1 HMC knockback, DDD, BitFS, HMC, LLL, SSL).",
+        "params": {
+          "level": 6,
+          "area": 3,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 25,
+          "directive_weights": {
+            "Tech::ToadHmcKnockback": 24.0,
+            "Mips::Catch": 18.0,
+            "Npc::Talk": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "MipsCatch",
+            "name": "BasementMips",
+            "params": {
+              "max_dist": 1400,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "BasementToad1",
+            "params": {
+              "bhv": "bhvToadMessage",
+              "step": 350,
+              "max_dist": 900,
+              "skip_if_save_flag": 16777216,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BasementStar",
+            "params": {
+              "step": 400,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "BasementStarDoor30",
+            "params": {
+              "point": [
+                307,
+                -1074,
+                1997
+              ],
+              "normal": [
+                -1,
+                0,
+                0
+              ],
+              "radius": 1800
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreSSLPaintingRng",
+            "doc": "Pre-SSL wall painting entry sphere (feeds multi-seed entry bank into V057 SSL 100c).",
+            "params": {
+              "level": 6,
+              "area": 3,
+              "center": [
+                -2923.0,
+                -1177.0,
+                -1124.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_HMC",
+        "doc": "Phase 2 (Visits #39, #41-46): Hazy Maze Cave (100c+S2, S3-S6 DeathExit, CotMC entry).",
+        "params": {
+          "level": 7,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 1,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 40,
+          "directive_weights": {
+            "Tech::FastExit": 18.0,
+            "Star::Collect": 24.0
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 6.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "HMCCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "PurpleSwitchPress",
+            "name": "HMCPurpleSwitch",
+            "params": {
+              "step": 600,
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "HMCBlueSwitch",
+            "params": {
+              "level": 7,
+              "area": 1
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "HMCStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "HMCPreBlueSwitchRng",
+            "doc": "Exact bhvBlueCoinSwitch (5145, -767, -2954) + Rolling Rocks/Eye timing on V041 100c.",
+            "params": {
+              "level": 7,
+              "area": 1,
+              "center": [
+                5145.0,
+                -767.0,
+                -2954.0
+              ],
+              "radius": 650.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 15,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "HMCToxicDorrieRng",
+            "doc": "Toxic Maze / Dorrie cavern transit (~40-60c in 7310M, Both_RNG_and_GT).",
+            "params": {
+              "level": 7,
+              "area": 1,
+              "center": [
+                2100.0,
+                -900.0,
+                -4300.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 20,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

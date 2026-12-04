@@ -5,12 +5,13 @@
 use anyhow::{Result, bail};
 use oss2::objective::Tree;
 use obrrt_core::read_state;
-use sm64_binds::{GamePad, SM64GameGenerator};
+use sm64_binds::GamePad;
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let dir = &args[1];
     let n: usize = args.get(2).map_or(Ok(3), |s| s.parse())?;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let tree = Tree::load(&std::fs::read_to_string(format!("{dir}/schema.json"))?)?;
 
     let bin = std::fs::read(format!("{dir}/tree.bin"))?;
@@ -25,7 +26,6 @@ fn main() -> Result<()> {
     }
 
     let cells: Vec<serde_json::Value> = std::fs::read_to_string(format!("{dir}/cells.jsonl"))?.lines().map(serde_json::from_str).collect::<Result<_, _>>()?;
-    let game_gen = SM64GameGenerator::new(oss2::run::rom()?)?;
     let ids: Vec<usize> = match std::env::var("VERIFY_IDS") {
         Ok(v) => v.split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?,
         Err(_) => (0..n).map(|k| (k + 1) * cells.len() / (n + 1)).collect(),

@@ -13,19 +13,54 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufWriter, Write};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 
 use anyhow::Result;
 use rand::Rng;
 use rand_distr::{Beta, Distribution};
 use sm64_binds::{GamePad, SM64Game, SaveState};
 
+use crate::objectives::progress::StageProgress;
 use crate::store::Packer;
+
+fn resolve_stage_spline(name: &str, pos: [f32; 3]) -> Option<(f32, f32)> {
+    let sp = match name {
+        "bitdw" => obrrt_objectives::extra::slides::bowser_path(17)?,
+        "bitfs" => obrrt_objectives::extra::slides::bowser_path(19)?,
+        "bits" => obrrt_objectives::extra::slides::bits(),
+        "pss" => obrrt_objectives::extra::slides::pss(),
+        "ccm" => obrrt_objectives::extra::slides::ccm(),
+        "mips_north" => obrrt_objectives::extra::slides::mips_north(),
+        "mips_clip" => obrrt_objectives::extra::slides::mips_clip(),
+        "ddd_sub" => obrrt_objectives::extra::slides::ddd_sub(),
+        _ => return None,
+    };
+    let pr = sp.progress(pos);
+    Some((pr.off, (sp.total() - pr.remaining).max(0.0)))
+}
 
 /// When a cell's best is replaced by a faster path, its evidence is scaled by
 /// this and its prior re-derived from the new source: the posterior widens
 /// towards the prior, so the improved cell is re-expanded soon and the speedup
 /// cascades to the cells after it.
 const RESET: f32 = 0.25;
+
+/// Minimum health wedges required for the healthy Pareto tier (`>= 6`, not in `ACT_LAVA_BOOST`).
+pub const HEALTHY_MIN_WEDGES: u8 = 6;
+
+/// Maximum non-dominated `(coins, frames)` cells retained per base bucket in a
+/// `key_coin_pareto: true` 100-coin Stage (always keeping `min_frames` and `max_coins`).
+pub const COIN_PARETO_MAX: usize = 6;
+
+/// Whether a state belongs to the damaged Pareto tier: non-busy, and either in
+/// `ACT_LAVA_BOOST` or below [`HEALTHY_MIN_WEDGES`] (ignoring `wedges == 0`,
+/// which occurs on title/file-select screens before health initializes).
+#[inline]
+pub fn is_damaged_tier(busy: bool, wedges: u8, lava_boost: bool) -> bool {
+    !busy && (lava_boost || (wedges > 0 && wedges < HEALTHY_MIN_WEDGES))
+}
 
 /// A key entry: (objective id, field, value).
 pub type Entry = (u16, u8, i32);
@@ -46,6 +81,31 @@ pub struct Cell {
     pub busy: bool,
     /// Mario's position in the state (for the viewer's spatial index).
     pub pos: [i16; 3],
+    /// Milestone lane index inside `groups[group].lanes` (3-level selection).
+    pub lane: u32,
+    /// Mario's health wedges (`0..=8`) at this cell's state.
+    pub wedges: u8,
+    /// Whether Mario is mid-`ACT_LAVA_BOOST` (`0x0102_08B7`) at this state.
+    pub lava_boost: bool,
+    /// Whether this cell occupies the damaged Pareto tier for its key.
+    pub damaged: bool,
+    /// True once a healthy cell with the same `key` arrives at `<= frames`,
+    /// strictly Pareto-dominating this damaged cell (skipped in selection).
+    pub dominated: bool,
+    /// Coin count (exact for `key_coin_pareto`, or `Stage.coins` bucket when present, else 0).
+    pub coins: i16,
+    /// Interned index into `Archive::star_sets` (exact 120-star bitmask `[u8; 26]`).
+    pub star_set: u32,
+    /// Cap switch unlock bits (`save_flags & 0x0E`: Wing/Metal/Vanish).
+    pub caps: u8,
+    /// `gTTCSpeedSetting` (`0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED`) for TTC anchor matching.
+    pub ttc_speed: u8,
+    /// Current course act number (`St::act`) for cross-ROM human-guide phase matching.
+    pub act: u8,
+    /// `gRandomSeed16` at this cell's state (for soft `RngLens` stitch matching).
+    pub rng_seed: u16,
+    /// Coarse `gGlobalTimer / 15` phase at this cell's state (for soft-funnel Pareto novelty).
+    pub gt_phase: u16,
 }
 
 impl Cell {
@@ -61,19 +121,56 @@ impl Cell {
     }
 }
 
+/// A discrete milestone lane inside a Stage group (e.g. `PostPound.extra=2`,
+/// `RedCoins=5`, `Bowser.held=1`, `Mips.held=1`, `Door50.side=1`), grouping
+/// spatial buckets that share the same non-spatial Facet signature so rare
+/// multi-step progress states never get drowned out by thousands of walking cells.
+pub struct Lane {
+    pub prog: i32,
+    pub sub_prog: i32,
+    pub cells: Vec<u32>,
+    pub visits: f32,
+    pub succ: f32,
+}
+
+impl Lane {
+    fn new(prog: i32, sub_prog: i32) -> Lane {
+        Lane { prog, sub_prog, cells: Vec::new(), visits: 0.0, succ: 0.0 }
+    }
+
+    fn sample(&self, rng: &mut impl Rng) -> f32 {
+        let base = Beta::new(1.0 + self.succ, (1.0 + self.visits - self.succ).max(1e-3)).unwrap().sample(rng);
+        // Inverse-size rarity bonus so newly discovered milestone states (few cells)
+        // immediately receive focused expansions!
+        let rarity = 0.25 / (1.0 + (self.cells.len() as f32).ln().max(0.0));
+        base + rarity
+    }
+}
+
 /// A sampling group: the cells of one stage of the route. Cells compete only
 /// within their group; groups compete by how often expanding from them reaches
 /// new ground (a new cell in the group, or in a later one).
 pub struct Group {
     pub cells: Vec<u32>,
+    pub lanes: Vec<Lane>,
+    lane_map: HashMap<u64, u32>,
     pub visits: f32,
     pub succ: f32,
     pub best_frames: u32,
+    pub max_prog: i32,
 }
 
 impl Group {
     fn new() -> Group {
-        Group { cells: Vec::new(), visits: 0.0, succ: 0.0, best_frames: u32::MAX }
+        Group {
+            cells: Vec::new(),
+            lanes: Vec::new(),
+            lane_map: HashMap::new(),
+            visits: 0.0,
+            succ: 0.0,
+            best_frames: u32::MAX,
+            max_prog: i32::MIN,
+        }
     }
 
     /// Thompson draw of its progress rate, from a uniform Beta(1, 1) prior.
@@ -86,7 +183,7 @@ impl Group {
 /// `start..start + len`). `base` is the nearest ancestor-or-self holding a
 /// save and `replay` the frames from it; `users` counts the nodes rebuilt from
 /// this one's save. `zone` is level * 256 + area at its end; `entry` the node
-/// where the path entered that zone.
+/// where the path entered that zone; `frames` the absolute Frame-0 time at its end.
 pub struct Node {
     pub parent: i32,
     start: u64,
@@ -96,10 +193,15 @@ pub struct Node {
     pub users: u32,
     pub zone: u32,
     pub entry: u32,
+    pub frames: u32,
+    pub coin_sig: u16,
+    pub area_mask: u8,
+    pub coins_at_end: i16,
 }
 
 /// A state worth keeping, `t + 1` frames into a rollout; `entered` if the zone
 /// changed since the previous one (or the rollout's start).
+#[derive(Default)]
 pub struct Found {
     pub key: Vec<Entry>,
     pub t: usize,
@@ -111,6 +213,25 @@ pub struct Found {
     pub entered: bool,
     /// Mario's position there.
     pub pos: [i16; 3],
+    /// Mario's health wedges (`0..=8`) there.
+    pub wedges: u8,
+    /// Whether Mario is mid-`ACT_LAVA_BOOST` (`0x0102_08B7`) there.
+    pub lava_boost: bool,
+    pub coin_sig: u16,
+    pub area_mask: u8,
+    pub coins: i16,
+    /// Exact 120-star bitmask (`St::collected()`).
+    pub star_bits: [u8; 26],
+    /// Cap switch unlock bits (`save_flags & 0x0E`).
+    pub caps: u8,
+    /// `gTTCSpeedSetting` (`0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED`).
+    pub ttc_speed: u8,
+    /// Current course act number (`St::act`).
+    pub act: u8,
+    /// `gRandomSeed16` at this state.
+    pub rng_seed: u16,
+    /// Coarse `gGlobalTimer / 15` phase at this state.
+    pub gt_phase: u16,
 }
 
 /// Inputs played from cell `src`, whose state was node `node` at `frames`;
@@ -151,6 +272,105 @@ enum Slot {
     Many(Vec<u32>),
 }
 
+/// A checkpoint's packed save stored inside [`Archive::save_arena`], with how
+/// recently and often it was restored from (for budgeted eviction: [`Archive::evict_to`]).
+struct SaveEntry {
+    off: u64,
+    len: u32,
+    /// Restores that started from this save (1 at creation).
+    hits: AtomicU32,
+    /// Last restore (or creation), in deciseconds since the archive was made.
+    last: AtomicU32,
+}
+
+/// Bounded Tier-0 priority-state cache: keeps up to `cap` exact post-replay
+/// `Arc<SaveState>` snapshots for hot nodes restored repeatedly (`hits >= 2`),
+/// so hot frontier / closest-bucket-snap / shared-parent restores take ~170 µs
+/// with 0 LZ4 decode, 0 page XOR, and 0 ancestor replay frames.
+struct PriorityCache {
+    cap: usize,
+    /// `(node, state, last_ds)` — tiny (`<= 16`), so linear scan under read lock
+    /// is ~20 ns and uncontended across Rayon worker threads.
+    entries: RwLock<Vec<(u32, Arc<SaveState>, u32)>>,
+    seen: Mutex<HashMap<u32, u16>>,
+    hits: AtomicU64,
+    misses: AtomicU64,
+}
+
+impl PriorityCache {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            entries: RwLock::new(Vec::with_capacity(cap)),
+            seen: Mutex::new(HashMap::new()),
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+        }
+    }
+
+    fn get(&self, node: u32) -> Option<Arc<SaveState>> {
+        if self.cap == 0 {
+            return None;
+        }
+        let g = self.entries.read().unwrap();
+        if let Some((_, s, _)) = g.iter().find(|(n, _, _)| *n == node) {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Some(s.clone());
+        }
+        self.misses.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+
+    /// Promotes `node` into the hot cache on its 2nd+ restore.
+    fn maybe_promote(&self, node: u32, now_ds: u32, make_state: impl FnOnce() -> SaveState) {
+        if self.cap == 0 {
+            return;
+        }
+        let count = {
+            let Ok(mut s) = self.seen.try_lock() else { return };
+            if s.len() >= 65_536 {
+                s.clear();
+            }
+            let c = s.entry(node).or_insert(0);
+            *c = c.saturating_add(1);
+            *c
+        };
+        if count < 2 {
+            return;
+        }
+        // Snapshot outside the write lock so other workers keep reading freely.
+        let state = Arc::new(make_state());
+        let Ok(mut g) = self.entries.try_write() else { return };
+        if let Some(slot) = g.iter_mut().find(|(n, _, _)| *n == node) {
+            slot.2 = now_ds;
+            return;
+        }
+        if g.len() < self.cap {
+            g.push((node, state, now_ds));
+        } else if let Some((oldest_i, _)) = g.iter().enumerate().min_by_key(|(_, e)| e.2) {
+            g[oldest_i] = (node, state, now_ds);
+        }
+    }
+
+    fn len_and_bytes(&self) -> (usize, usize) {
+        let g = self.entries.read().unwrap();
+        (g.len(), g.iter().map(|(_, s, _)| s.as_bytes().len()).sum())
+    }
+}
+
+/// Seconds for an unused save's heat to halve, and the age under which a
+/// new save is never evicted (it has had no chance to be used yet).
+const SAVE_HALF_LIFE_S: f64 = 120.0;
+const SAVE_GRACE_DS: u32 = 300;
+/// Default `--save-budget-mb` (2048 MB = 2 GB): transparent for small/medium
+/// runs while preventing OOM on 500k-cell 120★ explores. Set `0` for unbounded.
+pub const DEFAULT_SAVE_BUDGET_MB: usize = 2048;
+/// Tier-0 priority-state exact-node cache size (formerly `OSS_HOT_STATES`; off).
+const HOT_STATES: usize = 0;
+/// With a budget, a restore that replays more than this re-saves the node it
+/// rebuilt (formerly `OSS_REMAT_FRAMES`).
+const REMAT_FRAMES: u32 = 512;
+
 fn key_hash(key: &[Entry]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut h);
@@ -162,8 +382,31 @@ pub struct Archive {
     index: HashMap<u64, Slot>,
     pub nodes: Vec<Node>,
     inputs: Vec<GamePad>,
-    saves: HashMap<u32, Box<[u8]>>,
+    saves: HashMap<u32, SaveEntry>,
+    /// Contiguous packed-save arena (compacted in priority order on eviction so
+    /// hot saves pack densely at offset 0 with ~0 heap fragmentation).
+    save_arena: Vec<u8>,
     save_bytes: usize,
+    /// Tier-0 priority-state exact-node cache ([`HOT_STATES`], off).
+    hot: PriorityCache,
+    /// `--save-budget-mb`: bytes of saves (references included) kept at
+    /// most, by evicting the least useful checkpoints (default 2048 MB; `0` =
+    /// unbounded, never evict). Evicted nodes are rebuilt from a further ancestor.
+    pub save_budget: usize,
+    /// [`REMAT_FRAMES`]: with a budget, a restore that replays more than
+    /// this re-saves the node it rebuilt (hot cells regain a near save).
+    pub remat_frames: u32,
+    /// Saves younger than this (deciseconds) are never evicted.
+    pub save_grace_ds: u32,
+    /// Never evict the bases of the frontier (see [`Archive::evict_to`]).
+    pub pin_frontier: bool,
+    remat: Mutex<Vec<(u32, Box<[u8]>)>>,
+    born: Instant,
+    /// Saves evicted / re-materialized, restores, and frames they replayed.
+    pub evicted: u64,
+    pub rematerialized: u64,
+    restores: AtomicU64,
+    restore_frames: AtomicU64,
     /// Nodes replaced during the current batch: their saves are freed once the
     /// batch is merged, if nothing is rebuilt from them.
     pending_free: Vec<u32>,
@@ -176,6 +419,45 @@ pub struct Archive {
     /// Sampling groups by objective id, and the route order of each.
     pub groups: Vec<Group>,
     rank: Vec<u16>,
+    /// Per-Facet bitmask of discrete milestone fields (non-spatial/non-distance)
+    /// used to partition each Stage into Milestone Lanes for 3-level selection.
+    milestone_masks: Vec<u32>,
+    /// Per-Facet flag: true iff this Facet is a `StarCollect` facet (so states
+    /// standing right next to an uncollected spawned star get a dedicated
+    /// high-priority Near-Star Milestone Lane).
+    star_collect_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Boss` facet (so lower boss HP
+    /// and spawned Bowser Keys / Grand Star strictly outrank tail-holding).
+    boss_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `PurpleSwitchPress` facet (so
+    /// pressed temporary-staircase switches get a high-priority Milestone Lane).
+    switch_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Stage` facet (so per-Stage
+    /// star-gated `red_coins` field 4 contributes to `rc_bonus`).
+    stage_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Lens` facet (field 4 = `payoff`).
+    lens_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Busy` facet (field 0 = `7` is `ACT_IN_CANNON`,
+    /// which gets its own high-priority Milestone Lane so cannon entries immediately trigger `Cannon::Fire`).
+    busy_ids: Vec<bool>,
+    /// Per-Facet optional field index for `held` / `carrying` (local holding).
+    held_fields: Vec<Option<u8>>,
+    /// Per-Facet optional `max_count` for `ObjectCount` facets (field 0 = remaining count -> `(max_count - count) * 10`).
+    object_count_max: Vec<Option<i32>>,
+    /// Per-Facet optional `max_hp` for field-0 HP boss facets (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
+    hp_boss_max: Vec<Option<i32>>,
+    /// Per-Stage optional explicit frontier progression bonus from the Atlas.
+    stage_bonuses: Vec<Option<i32>>,
+    /// Per-Stage optional declarative intra-stage progress & Milestone Lane partitioning.
+    stage_progresses: Vec<Option<StageProgress>>,
+    /// Per-Stage optional cumulative Frame-0 time barrier (`frames > max_frames` pruned).
+    stage_max_frames: Vec<Option<u32>>,
+    /// Per-Stage optional per-zone duration barrier (`frames - entry_frames > max_zone_frames` pruned).
+    stage_max_zone_frames: Vec<Option<u32>>,
+    /// Whether per-Stage time barriers (`stage_max_frames` / `stage_max_zone_frames`)
+    /// are enforced (default `true`; temporarily disabled while explicitly seeding
+    /// a user-provided `.m64` / `--pipe` route so seeding a slower baseline is never blocked).
+    pub enforce_stage_barriers: bool,
     /// Sample a group first, then a cell in it (else all cells at once).
     pub grouped: bool,
     /// Fewest frames of a cell with an entry from each objective id.
@@ -183,32 +465,74 @@ pub struct Archive {
     /// Zone entry nodes, by zone (for input sharing).
     entries: HashMap<u32, Vec<u32>>,
     packer: Packer,
-    /// Speed mode (`OSS_CORRIDOR`): states outside it aren't kept.
+    /// Speed mode (`--corridor`): states outside it aren't kept.
     pub corridor: Option<crate::speed::Corridor>,
     /// Speed mode: each node's child nodes (for propagation; None = not kept).
     kids: Option<Vec<Vec<u32>>>,
     /// Speed mode: log replacements (cell, its old node) in `log`.
     pub track: bool,
     pub log: Vec<(u32, u32)>,
+    /// Leading-progress `busy` cells (star dances, key dances, save menus,
+    /// Bowser 3 ending) queued for immediate 1-shot `PressThrough`!
+    pending_busy: Vec<u32>,
+    global_max_prog: i32,
+    /// Optional Branch-and-Bound time-trial window & target (`--trial-from` / `--trial-goal`).
+    pub trial_from: u32,
+    pub trial_goal: Option<crate::config::TrialGoal>,
+    pub trial_cap: u32,
+    pub trial_best: Option<usize>,
+    /// Interned 120-star bitsets (`St::collected()`) referenced by `Cell::star_set`.
+    star_sets: Vec<[u8; 26]>,
+    star_set_map: HashMap<[u8; 26], u32>,
 }
 
 impl Archive {
     /// Node 0 and cell 0 are the power-on state, with no inputs. Saves are
     /// stored as their differences from `reference`.
     pub fn new(power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
+        // The budget is set by `with_save_budget_mb` (`--save-budget-mb`).
+        let save_budget = DEFAULT_SAVE_BUDGET_MB << 20;
+        let hot_cap = HOT_STATES;
         let mut a = Archive {
             cells: Vec::new(),
             index: HashMap::new(),
             nodes: Vec::new(),
             inputs: Vec::new(),
             saves: HashMap::new(),
+            save_arena: Vec::new(),
             save_bytes: 0,
+            hot: PriorityCache::new(hot_cap),
+            save_budget,
+            remat_frames: REMAT_FRAMES,
+            save_grace_ds: SAVE_GRACE_DS,
+            pin_frontier: true,
+            remat: Mutex::new(Vec::new()),
+            born: Instant::now(),
+            evicted: 0,
+            rematerialized: 0,
+            restores: AtomicU64::new(0),
+            restore_frames: AtomicU64::new(0),
             pending_free: Vec::new(),
             replaced: 0,
-            drop_stale: std::env::var("OSS_KEEP_STALE").is_err(),
+            drop_stale: true,
             stale: 0,
             groups: vec![Group::new()],
             rank: vec![0],
+            milestone_masks: Vec::new(),
+            star_collect_ids: Vec::new(),
+            boss_ids: Vec::new(),
+            switch_ids: Vec::new(),
+            stage_ids: Vec::new(),
+            lens_ids: Vec::new(),
+            busy_ids: Vec::new(),
+            held_fields: Vec::new(),
+            object_count_max: Vec::new(),
+            hp_boss_max: Vec::new(),
+            stage_bonuses: Vec::new(),
+            stage_progresses: Vec::new(),
+            stage_max_frames: Vec::new(),
+            stage_max_zone_frames: Vec::new(),
+            enforce_stage_barriers: true,
             grouped: true,
             best: Vec::new(),
             entries: HashMap::new(),
@@ -217,13 +541,36 @@ impl Archive {
             kids: None,
             track: false,
             log: Vec::new(),
+            pending_busy: Vec::new(),
+            global_max_prog: i32::MIN,
+            trial_from: 0,
+            trial_goal: None,
+            trial_cap: u32::MAX,
+            trial_best: None,
+            star_sets: vec![[0u8; 26]],
+            star_set_map: HashMap::from([([0u8; 26], 0u32)]),
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
-        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0 });
+        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0, coin_sig: 0, area_mask: 0, coins_at_end: 0 });
         a.entries.entry(zone).or_default().push(0);
-        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3]);
+        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false, 0, 0, 0, 0, 0, 0);
         a
+    }
+
+    pub fn intern_star_bits(&mut self, bits: [u8; 26]) -> u32 {
+        if let Some(&id) = self.star_set_map.get(&bits) {
+            return id;
+        }
+        let id = self.star_sets.len() as u32;
+        self.star_sets.push(bits);
+        self.star_set_map.insert(bits, id);
+        id
+    }
+
+    #[inline]
+    pub fn cell_star_bits(&self, c: &Cell) -> [u8; 26] {
+        self.star_sets.get(c.star_set as usize).copied().unwrap_or([0u8; 26])
     }
 
     /// Sets the sampling groups: `rank` is the route order by objective id (see
@@ -243,6 +590,175 @@ impl Archive {
         self
     }
 
+    #[allow(clippy::too_many_arguments)]
+    pub fn with_milestone_masks(
+        mut self,
+        masks: Vec<u32>,
+        star_collect_ids: Vec<bool>,
+        boss_ids: Vec<bool>,
+        switch_ids: Vec<bool>,
+        stage_ids: Vec<bool>,
+        lens_ids: Vec<bool>,
+        held_fields: Vec<Option<u8>>,
+        stage_bonuses: Vec<Option<i32>>,
+    ) -> Archive {
+        self.milestone_masks = masks;
+        self.star_collect_ids = star_collect_ids;
+        self.boss_ids = boss_ids;
+        self.switch_ids = switch_ids;
+        self.stage_ids = stage_ids;
+        self.lens_ids = lens_ids;
+        self.held_fields = held_fields;
+        self.stage_bonuses = stage_bonuses;
+        self
+    }
+
+    /// Sets per-Facet `Busy` flags so `ACT_IN_CANNON` (`Busy=7`) cells get their own
+    /// Milestone Lane and immediately trigger `Cannon::Fire`.
+    pub fn with_busy_ids(mut self, busy_ids: Vec<bool>) -> Archive {
+        self.busy_ids = busy_ids;
+        self
+    }
+
+    /// Sets opt-in per-Stage time barriers indexed by objective id
+    /// (`Tree::group_max_frames` / `Tree::group_max_zone_frames`).
+    pub fn with_stage_barriers(
+        mut self,
+        max_frames: Vec<Option<u32>>,
+        max_zone_frames: Vec<Option<u32>>,
+    ) -> Archive {
+        self.stage_max_frames = max_frames;
+        self.stage_max_zone_frames = max_zone_frames;
+        self
+    }
+
+    /// Sets declarative per-Stage intra-stage progress & lane partitioning configs
+    /// indexed by objective id (`Tree::stage_progresses`).
+    pub fn with_stage_progresses(mut self, progresses: Vec<Option<StageProgress>>) -> Archive {
+        self.stage_progresses = progresses;
+        self
+    }
+
+    /// Sets countdown `sub_prog` bonuses for `ObjectCount` (remaining objects) and
+    /// non-Bowser field-0 HP boss facets (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
+    pub fn with_countdown_bonuses(
+        mut self,
+        object_count_max: Vec<Option<i32>>,
+        hp_boss_max: Vec<Option<i32>>,
+    ) -> Archive {
+        self.object_count_max = object_count_max;
+        self.hp_boss_max = hp_boss_max;
+        self
+    }
+
+    /// The save-state RAM cap in MB (`--save-budget-mb`; 0 = unbounded).
+    pub fn with_save_budget_mb(mut self, mb: usize) -> Archive {
+        self.save_budget = mb << 20;
+        self
+    }
+
+    /// Creates a brand-new empty `Archive` inheriting this archive's exact
+    /// Atlas metadata (groups, rank, milestone masks, stage barriers, trial config) —
+    /// used by Full-Auto Speedup to refresh cleanly onto a newly improved route between
+    /// epochs without reallocating emulator instances.
+    pub fn fresh_like(&self, power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
+        let mut a = Archive::new(power_on, reference, key, zone)
+            .with_save_budget_mb(self.save_budget >> 20)
+            .with_groups(self.rank.clone(), self.grouped)
+            .with_milestone_masks(
+                self.milestone_masks.clone(),
+                self.star_collect_ids.clone(),
+                self.boss_ids.clone(),
+                self.switch_ids.clone(),
+                self.stage_ids.clone(),
+                self.lens_ids.clone(),
+                self.held_fields.clone(),
+                self.stage_bonuses.clone(),
+            )
+            .with_busy_ids(self.busy_ids.clone())
+            .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone())
+            .with_stage_progresses(self.stage_progresses.clone())
+            .with_countdown_bonuses(self.object_count_max.clone(), self.hp_boss_max.clone());
+        a.enforce_stage_barriers = self.enforce_stage_barriers;
+        a.trial_from = self.trial_from;
+        a.trial_goal = self.trial_goal;
+        a.save_budget = self.save_budget;
+        a.remat_frames = self.remat_frames;
+        a.save_grace_ds = self.save_grace_ds;
+        a.pin_frontier = self.pin_frontier;
+        a
+    }
+
+    fn is_coin_pareto_entry(&self, e: Entry) -> bool {
+        e.1 == 9 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false)
+    }
+
+    fn coin_pareto_val(&self, key: &[Entry]) -> Option<i16> {
+        key.iter()
+            .find(|&&e| self.is_coin_pareto_entry(e))
+            .map(|e| e.2.clamp(0, i16::MAX as i32) as i16)
+    }
+
+    fn key_coins(&self, key: &[Entry]) -> i16 {
+        if let Some(c) = self.coin_pareto_val(key) {
+            return c;
+        }
+        key.iter()
+            .find(|&&e| e.1 == 5 && self.stage_ids.get(e.0 as usize).copied().unwrap_or(false))
+            .map_or(0, |e| e.2.clamp(0, i16::MAX as i32) as i16)
+    }
+
+    fn base_key_eq(&self, a: &[Entry], b: &[Entry]) -> bool {
+        let mut ia = a.iter().copied().filter(|&e| !self.is_coin_pareto_entry(e));
+        let mut ib = b.iter().copied().filter(|&e| !self.is_coin_pareto_entry(e));
+        loop {
+            match (ia.next(), ib.next()) {
+                (Some(x), Some(y)) if x == y => {}
+                (None, None) => return true,
+                _ => return false,
+            }
+        }
+    }
+
+    fn key_hash_bucket(&self, key: &[Entry]) -> u64 {
+        if self.coin_pareto_val(key).is_none() {
+            return key_hash(key);
+        }
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        let count = key.iter().filter(|&&e| !self.is_coin_pareto_entry(e)).count();
+        count.hash(&mut h);
+        for &e in key {
+            if !self.is_coin_pareto_entry(e) {
+                e.hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
+    fn lane_sig(&self, key: &[Entry]) -> u64 {
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        for &(oid, fld, val) in key {
+            if self.is_coin_pareto_entry((oid, fld, val)) {
+                (oid, fld, (val / 5).clamp(0, 20)).hash(&mut h);
+                continue;
+            }
+            let mask = self.milestone_masks.get(oid as usize).copied().unwrap_or(0);
+            if fld < 32 && (mask & (1u32 << fld)) != 0 {
+                (oid, fld, val).hash(&mut h);
+            }
+            if fld == 1 && val <= 2 && self.star_collect_ids.get(oid as usize).copied().unwrap_or(false) {
+                (oid, 99u8, 1i32).hash(&mut h);
+            }
+            if fld == 10 && val > 0 && self.boss_ids.get(oid as usize).copied().unwrap_or(false) {
+                (oid, 98u8, 1i32).hash(&mut h);
+            }
+            if fld == 0 && val == 7 && self.busy_ids.get(oid as usize).copied().unwrap_or(false) {
+                (oid, 97u8, 1i32).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
     // ---------- saves ----------
 
     /// `s` packed against the reference of its area `zone`.
@@ -250,13 +766,75 @@ impl Archive {
         self.packer.pack(s, zone)
     }
 
+    /// [`Archive::pack`] of `game.save_state()`, without allocating the state.
+    pub fn pack_game(&self, game: &SM64Game, zone: u32) -> Box<[u8]> {
+        self.packer.pack_game(game, zone)
+    }
+
     pub fn unpack(&self, save: &[u8]) -> Result<SaveState> {
         self.packer.unpack(save)
     }
 
+    /// Makes `game` the state packed in `save` (from [`Archive::pack`] /
+    /// [`Archive::pack_game`]) without materialising it.
+    pub fn load_packed(&self, game: &mut SM64Game, save: &[u8]) -> Result<()> {
+        self.packer.restore_into(game, save)
+    }
+
+    fn now_ds(&self) -> u32 {
+        (self.born.elapsed().as_millis() / 100) as u32
+    }
+
     fn put_save(&mut self, node: u32, save: Box<[u8]>) {
-        self.save_bytes += save.len();
-        self.saves.insert(node, save);
+        let off = self.save_arena.len() as u64;
+        let len = save.len() as u32;
+        self.save_arena.extend_from_slice(&save);
+        self.save_bytes += len as usize;
+        let e = SaveEntry { off, len, hits: AtomicU32::new(1), last: AtomicU32::new(self.now_ds()) };
+        if let Some(old) = self.saves.insert(node, e) {
+            self.save_bytes -= old.len as usize;
+        }
+    }
+
+    #[inline]
+    fn save_slice(&self, e: &SaveEntry) -> &[u8] {
+        let s = e.off as usize;
+        &self.save_arena[s..s + e.len as usize]
+    }
+
+    /// Rebuilds [`Archive::save_arena`] tightly containing only surviving saves,
+    /// optionally placing priority nodes first (`priority_order`, highest-utility
+    /// first) for TLB & L3 locality and zero allocator fragmentation.
+    fn compact_saves(&mut self, priority_order: Option<&[u32]>) {
+        let mut new_arena = Vec::with_capacity(self.save_bytes);
+        if let Some(order) = priority_order {
+            let mut moved = std::collections::HashSet::with_capacity(self.saves.len());
+            for &n in order {
+                if let Some(e) = self.saves.get_mut(&n) {
+                    let s = e.off as usize;
+                    let l = e.len as usize;
+                    e.off = new_arena.len() as u64;
+                    new_arena.extend_from_slice(&self.save_arena[s..s + l]);
+                    moved.insert(n);
+                }
+            }
+            for (&n, e) in self.saves.iter_mut() {
+                if !moved.contains(&n) {
+                    let s = e.off as usize;
+                    let l = e.len as usize;
+                    e.off = new_arena.len() as u64;
+                    new_arena.extend_from_slice(&self.save_arena[s..s + l]);
+                }
+            }
+        } else {
+            for e in self.saves.values_mut() {
+                let s = e.off as usize;
+                let l = e.len as usize;
+                e.off = new_arena.len() as u64;
+                new_arena.extend_from_slice(&self.save_arena[s..s + l]);
+            }
+        }
+        self.save_arena = new_arena;
     }
 
     /// Nodes that hold a save.
@@ -274,36 +852,268 @@ impl Archive {
         self.packer.references()
     }
 
+    /// Estimated bytes held by each part of the archive (capacities, not just
+    /// lengths), for `stats.json`'s `mem` (`docs/SAVESTATE_CELL_OPTIMIZATION.md`).
+    pub fn mem_breakdown(&self) -> serde_json::Value {
+        use std::mem::size_of;
+        let keys: usize = self.cells.iter().map(|c| c.key.len() * size_of::<Entry>() + 16).sum();
+        let index = self.index.capacity() * (size_of::<u64>() + size_of::<Slot>() + 1)
+            + self.index.values().map(|s| if let Slot::Many(v) = s { v.capacity() * 4 } else { 0 }).sum::<usize>();
+        let lanes: usize = self
+            .groups
+            .iter()
+            .map(|g| g.cells.capacity() * 4 + g.lanes.capacity() * size_of::<Lane>() + g.lanes.iter().map(|l| l.cells.capacity() * 4).sum::<usize>() + g.lane_map.capacity() * 13)
+            .sum();
+        let kids = self.kids.as_ref().map_or(0, |k| k.capacity() * size_of::<Vec<u32>>() + k.iter().map(|v| v.capacity() * 4).sum::<usize>());
+        let entries: usize = self.entries.values().map(|v| v.capacity() * 4 + 32).sum();
+        let saves_meta = self.saves.capacity() * (size_of::<u32>() + size_of::<SaveEntry>() + 1);
+        let restores = self.restores.load(Ordering::Relaxed);
+        let (hot_states, hot_bytes) = self.hot.len_and_bytes();
+        serde_json::json!({
+            "saves_payload": self.save_bytes,
+            "arena_cap": self.save_arena.capacity(),
+            "arena_dead_bytes": self.save_arena.len().saturating_sub(self.save_bytes),
+            "saves_meta": saves_meta,
+            "saves_count": self.saves.len(),
+            "save_budget": self.save_budget,
+            "evicted": self.evicted,
+            "rematerialized": self.rematerialized,
+            "hot_states": hot_states,
+            "hot_bytes": hot_bytes,
+            "hot_hits": self.hot.hits.load(Ordering::Relaxed),
+            "hot_misses": self.hot.misses.load(Ordering::Relaxed),
+            "restores": restores,
+            "restore_replay_avg": self.restore_frames.load(Ordering::Relaxed) as f64 / restores.max(1) as f64,
+            "references": self.packer.references().1,
+            "cells_vec": self.cells.capacity() * size_of::<Cell>(),
+            "cell_keys": keys,
+            "index": index,
+            "nodes_vec": self.nodes.capacity() * size_of::<Node>(),
+            "inputs_arena": self.inputs.capacity() * size_of::<GamePad>(),
+            "lanes": lanes,
+            "kids": kids,
+            "entries": entries,
+        })
+    }
+
     /// Frees the saves of the nodes replaced since the last call that nothing
     /// is rebuilt from. Called once a batch of rollouts is merged: a rollout of
     /// the batch may have started from such a node and rebuild its new nodes
-    /// from it.
+    /// from it. Then, with a budget, adds the saves re-materialized by long
+    /// restores and evicts down to 90% of the budget.
     pub fn free_pending(&mut self) {
         for node in std::mem::take(&mut self.pending_free) {
             if self.nodes[node as usize].users == 0
                 && let Some(s) = self.saves.remove(&node)
             {
-                self.save_bytes -= s.len();
+                self.save_bytes -= s.len as usize;
+            }
+        }
+        let remat = std::mem::take(&mut *self.remat.lock().unwrap());
+        for (node, data) in remat {
+            if (node as usize) < self.nodes.len() && !self.saves.contains_key(&node) {
+                self.put_save(node, data);
+                self.rematerialized += 1;
+            }
+        }
+        let dead = self.save_arena.len().saturating_sub(self.save_bytes);
+        if dead > self.save_bytes.max(64 << 20) {
+            self.compact_saves(None);
+        }
+        if self.save_budget == 0 {
+            return;
+        }
+        // Never squeeze checkpoint payload below `references + 64 MB` on real
+        // budgets so a multi-zone run never hits the replay thrash cliff.
+        let floor = if self.save_budget >= (128 << 20) { self.packer.references().1 + (64 << 20) } else { 0 };
+        let eff_budget = self.save_budget.max(floor);
+        if self.save_bytes() > eff_budget {
+            let target = (eff_budget / 10 * 9).max(floor);
+            self.evict_to(target);
+        }
+    }
+
+    /// The nearest strict ancestor of `node` holding a save (node 0 always does).
+    pub(crate) fn saved_ancestor(&self, node: usize) -> usize {
+        let mut a = self.nodes[node].parent;
+        while a > 0 && !self.saves.contains_key(&(a as u32)) {
+            a = self.nodes[a as usize].parent;
+        }
+        a.max(0) as usize
+    }
+
+    /// The nearest ancestor-or-self of `node` holding a save.
+    fn saved_base(&self, node: usize) -> usize {
+        if self.saves.contains_key(&(node as u32)) { node } else { self.saved_ancestor(node) }
+    }
+
+    /// Evicts the least useful saves until save bytes are at most `target`.
+    ///
+    /// Context-aware utility per byte combines:
+    /// - **Replay cost (`back_eff`)**: frames back to the nearest other saved
+    ///   ancestor, discounted below the `restore_into` break-even (~48f) since
+    ///   shallow saves are cheaper to replay than to hold in RAM;
+    /// - **Live kinship branch fan-out (`kin_mult`)**: `1 + ln(1 + live_kin)`
+    ///   counting non-dominated live cells currently rebuilt from this save
+    ///   (shared parents of many kin cells stay pinned; dead/dominated-only
+    ///   saves get a `0.05x` multiplier and go first);
+    /// - **Selection likelihood (`p_mult`, `stage_mult`, `heat_mult`)**: max
+    ///   Thompson posterior `p()` of dependent live cells, active-frontier vs
+    ///   stale stage multiplier, and time-decayed restore heat;
+    /// - **Reroute / RNG anchor bonus (`anchor_mult`)**: `2.0x` on zone-entry
+    ///   saves (where level RNG / object pools initialize and `carry_and_repair`
+    ///   reroutes branch).
+    ///
+    /// Never evicted: power-on (`node 0`) and active global-frontier bases /
+    /// queued busy cells (when `pin_frontier`).
+    pub fn evict_to(&mut self, target: usize) {
+        let now = self.now_ds();
+        let mut pinned: std::collections::HashSet<u32> = std::collections::HashSet::from([0]);
+        if self.pin_frontier {
+            for g in &self.groups {
+                if g.max_prog < self.global_max_prog {
+                    continue;
+                }
+                for l in g.lanes.iter().filter(|l| l.prog >= self.global_max_prog) {
+                    for &c in l.cells.iter().take(256) {
+                        pinned.insert(self.saved_base(self.cells[c as usize].node as usize) as u32);
+                    }
+                }
+            }
+            for &c in &self.pending_busy {
+                pinned.insert(self.saved_base(self.cells[c as usize].node as usize) as u32);
+            }
+        }
+        // Per-save live-cell context: (live_kin_count, max_thompson_p, on_active_stage).
+        let mut ctx: HashMap<u32, (u32, f32, bool)> = HashMap::with_capacity(self.saves.len());
+        for c in &self.cells {
+            if c.dominated {
+                continue;
+            }
+            let b = self.saved_base(c.node as usize) as u32;
+            let active = self.groups.get(c.group as usize).is_some_and(|g| g.max_prog >= self.global_max_prog);
+            let e = ctx.entry(b).or_insert((0, 0.0, false));
+            e.0 += 1;
+            e.1 = e.1.max(c.p());
+            e.2 |= active;
+        }
+        // Pass 1 respects `save_grace_ds`; pass 2 relaxes grace only if still
+        // over budget so strict RAM caps are honored.
+        for respect_grace in [true, false] {
+            if self.save_bytes() <= target {
+                break;
+            }
+            let mut cand: Vec<(f64, u32)> = self
+                .saves
+                .iter()
+                .filter(|&(n, e)| {
+                    !pinned.contains(n)
+                        && (!respect_grace || now.saturating_sub(e.last.load(Ordering::Relaxed)) >= self.save_grace_ds)
+                })
+                .map(|(&n, e)| {
+                    let anc = self.saved_ancestor(n as usize);
+                    let back = self.nodes[n as usize].frames.saturating_sub(self.nodes[anc].frames).max(1) as f64;
+                    // Below the allocation-free restore break-even (~48f), replaying
+                    // from the parent costs less than a single restore_into().
+                    let back_eff = if back <= 48.0 { back * 0.25 } else { back };
+                    let age_s = now.saturating_sub(e.last.load(Ordering::Relaxed)) as f64 / 10.0;
+                    let heat = 1.0 + e.hits.load(Ordering::Relaxed) as f64 * 0.5f64.powf(age_s / SAVE_HALF_LIFE_S);
+                    let (live_kin, max_p, active) = ctx.get(&n).copied().unwrap_or((0, 0.0, false));
+                    let kin = if live_kin > 0 { 1.0 + (1.0 + live_kin as f64).ln() } else { 0.05 };
+                    let p_mult = 0.25 + max_p as f64;
+                    let stage_mult = if active { 2.0 } else { 0.5 };
+                    let anchor_mult = if self.nodes[n as usize].entry == n { 2.0 } else { 1.0 };
+                    let u = heat * kin * p_mult * stage_mult * anchor_mult * back_eff / e.len.max(1) as f64;
+                    (u, n)
+                })
+                .collect();
+            cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut survivors_desc: Vec<u32> = Vec::new();
+            let mut dropped = false;
+            for (_, n) in cand {
+                if self.save_bytes() <= target {
+                    survivors_desc.push(n);
+                    continue;
+                }
+                if let Some(e) = self.saves.remove(&n) {
+                    self.save_bytes -= e.len as usize;
+                    self.evicted += 1;
+                    dropped = true;
+                }
+            }
+            if dropped {
+                // Pack pinned + highest-utility surviving saves contiguously at
+                // offset 0 of `save_arena`, releasing freed arena bytes to the OS.
+                let mut order: Vec<u32> = pinned.iter().copied().collect();
+                survivors_desc.reverse();
+                order.extend(survivors_desc);
+                self.compact_saves(Some(&order));
+                crate::memstats::trim();
             }
         }
     }
 
-    /// Makes `game` the state at the end of `node`: its nearest saved
-    /// ancestor, then the inputs after it.
+    /// Makes `game` the state at the end of `node`: checks the Tier-0 priority
+    /// state cache first (~170 µs, 0 replay), else restores its nearest saved
+    /// ancestor from the contiguous save arena and replays the inputs after it.
     pub fn restore(&self, game: &mut SM64Game, node: usize) -> Result<()> {
-        let base = self.nodes[node].base;
-        let save = self.saves.get(&base).ok_or_else(|| anyhow::anyhow!("node {node}: its base {base} has no save"))?;
-        game.load_state(&self.unpack(save)?)?;
+        if let Some(hot) = self.hot.get(node as u32) {
+            game.load_state(&hot)?;
+            self.restores.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
         let mut chain = Vec::new();
         let mut i = node;
-        while i != base as usize {
+        let e = loop {
+            if let Some(e) = self.saves.get(&(i as u32)) {
+                break e;
+            }
             chain.push(i);
-            i = self.nodes[i].parent as usize;
-        }
+            let p = self.nodes[i].parent;
+            anyhow::ensure!(p >= 0, "node {node}: no saved ancestor");
+            i = p as usize;
+        };
+        let now = self.now_ds();
+        e.hits.fetch_add(1, Ordering::Relaxed);
+        e.last.store(now, Ordering::Relaxed);
+        self.packer.restore_into(game, self.save_slice(e))?;
+        let mut replayed = 0u32;
         for &n in chain.iter().rev() {
             for &pad in self.inputs(n) {
                 game.step_game(pad)?;
             }
+            replayed += self.nodes[n].len;
+        }
+        self.restores.fetch_add(1, Ordering::Relaxed);
+        self.restore_frames.fetch_add(replayed as u64, Ordering::Relaxed);
+        let count = if node != 0 {
+            let mut c = 0u16;
+            if let Ok(mut s) = self.hot.seen.try_lock() {
+                if s.len() >= 65_536 {
+                    s.clear();
+                }
+                let entry = s.entry(node as u32).or_insert(0);
+                *entry = entry.saturating_add(1);
+                c = *entry;
+            }
+            if c >= 2 && self.hot.cap > 0 {
+                self.hot.maybe_promote(node as u32, now, || game.save_state());
+            }
+            c
+        } else {
+            0
+        };
+        // Packed priority promotion (~100 KB, zero 7.74 MB allocation!):
+        // promote either long post-eviction replays (`> remat_frames`) OR
+        // genuinely hot repeated nodes (`count == 2 && replayed >= 48`) so
+        // repeated frontier restores drop to 0 replay frames without L3 thrash!
+        let promote_packed = (self.save_budget > 0 && replayed > self.remat_frames)
+            || (count == 2 && replayed >= 48 && !self.saves.contains_key(&(node as u32)));
+        if promote_packed
+            && let Ok(mut q) = self.remat.try_lock()
+            && q.len() < 64
+        {
+            q.push((node as u32, self.packer.pack_game(game, self.nodes[node].zone)));
         }
         Ok(())
     }
@@ -370,6 +1180,44 @@ impl Archive {
         self.corridor.as_ref().is_none_or(|c| c.admits(st))
     }
 
+    /// Frame at which `node`'s current zone was entered.
+    pub fn entry_frames(&self, node: usize) -> u32 {
+        let entry = self.nodes[node].entry as usize;
+        self.nodes[entry].frames
+    }
+
+    /// Cumulative Frame-0 time barrier configured for `group`, if any.
+    pub fn stage_max_frames(&self, group: u16) -> Option<u32> {
+        self.stage_max_frames.get(group as usize).copied().flatten()
+    }
+
+    /// Per-zone duration barrier configured for `group`, if any.
+    pub fn stage_max_zone_frames(&self, group: u16) -> Option<u32> {
+        self.stage_max_zone_frames.get(group as usize).copied().flatten()
+    }
+
+    /// Whether a state in `group` at absolute `frames` (with current zone
+    /// entered at `entry_frames`) satisfies the Stage's optional `max_frames`
+    /// and `max_zone_frames` barriers. Always `true` when
+    /// `enforce_stage_barriers` is false (e.g. during explicit `--seed` /
+    /// `--load-m64` / `--pipe` loading).
+    pub fn admits_time(&self, group: u16, frames: u32, entry_frames: u32) -> bool {
+        if !self.enforce_stage_barriers {
+            return true;
+        }
+        if let Some(cap) = self.stage_max_frames(group)
+            && frames > cap
+        {
+            return false;
+        }
+        if let Some(zcap) = self.stage_max_zone_frames(group)
+            && frames.saturating_sub(entry_frames) > zcap
+        {
+            return false;
+        }
+        true
+    }
+
     /// Zone entry nodes of `zone`.
     pub fn entries(&self, zone: u32) -> &[u32] {
         self.entries.get(&zone).map_or(&[], |v| v.as_slice())
@@ -377,17 +1225,199 @@ impl Archive {
 
     // ---------- cells ----------
 
-    /// The cell with `key`, if any.
+    /// Collects all cell indices sharing the base bucket of `key` (ignoring
+    /// `Stage.coin_pareto` field 9 when `key_coin_pareto` is active).
+    fn find_pareto_bucket(&self, key: &[Entry]) -> Vec<usize> {
+        let Some(slot) = self.index.get(&self.key_hash_bucket(key)) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        let mut visit = |i: usize| {
+            if self.base_key_eq(&self.cells[i].key, key) {
+                out.push(i);
+            }
+        };
+        match slot {
+            Slot::One(i) => visit(*i as usize),
+            Slot::Many(v) => {
+                for &i in v {
+                    visit(i as usize);
+                }
+            }
+        }
+        out
+    }
+
+    /// Returns `(healthy_cell, damaged_cell)` for `key`, if present.
+    fn find_tiers(&self, key: &[Entry]) -> (Option<usize>, Option<usize>) {
+        let Some(slot) = self.index.get(&key_hash(key)) else {
+            return (None, None);
+        };
+        let (mut healthy, mut damaged) = (None, None);
+        let mut visit = |i: usize| {
+            let c = &self.cells[i];
+            if *c.key == *key {
+                if c.damaged {
+                    damaged = Some(i);
+                } else {
+                    healthy = Some(i);
+                }
+            }
+        };
+        match slot {
+            Slot::One(i) => visit(*i as usize),
+            Slot::Many(v) => {
+                for &i in v {
+                    visit(i as usize);
+                }
+            }
+        }
+        (healthy, damaged)
+    }
+
+    /// The cell with `key` in the requested Pareto tier (`damaged = false` healthy, `true` damaged).
+    /// Fastest non-dominated cell in `key`'s coin-Pareto bucket that has at least `min_coins`.
+    /// Unlike `find`, ignores `key`'s `coin_pareto` entry (if any) and enforces `c.coins >= min_coins`
+    /// even when `key` has field 9 stripped.
+    pub fn find_pareto_min_coins(&self, key: &[Entry], min_coins: i16) -> Option<usize> {
+        let bucket = self.find_pareto_bucket(key);
+        let healthy = bucket
+            .iter()
+            .copied()
+            .filter(|&ci| {
+                let c = &self.cells[ci];
+                !c.dominated && !c.damaged && c.coins >= min_coins
+            })
+            .min_by_key(|&ci| self.cells[ci].frames);
+        healthy.or_else(|| {
+            bucket
+                .iter()
+                .copied()
+                .filter(|&ci| {
+                    let c = &self.cells[ci];
+                    !c.dominated && c.coins >= min_coins
+                })
+                .min_by_key(|&ci| self.cells[ci].frames)
+        })
+    }
+
+    pub fn find_tier(&self, key: &[Entry], damaged: bool) -> Option<usize> {
+        if let Some(req_coins) = self.coin_pareto_val(key) {
+            return self
+                .find_pareto_bucket(key)
+                .into_iter()
+                .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated && self.cells[i].coins >= req_coins)
+                .min_by_key(|&i| (self.cells[i].frames, -self.cells[i].coins));
+        }
+        let (h, d) = self.find_tiers(key);
+        if damaged { d } else { h }
+    }
+
+    /// The fastest non-dominated cell with `key`, if any (prefers healthy on ties).
     pub fn find(&self, key: &[Entry]) -> Option<usize> {
-        match self.index.get(&key_hash(key))? {
-            Slot::One(i) => (*self.cells[*i as usize].key == *key).then_some(*i as usize),
-            Slot::Many(v) => v.iter().map(|&i| i as usize).find(|&i| *self.cells[i].key == *key),
+        if let Some(req_coins) = self.coin_pareto_val(key) {
+            let bucket = self.find_pareto_bucket(key);
+            if let Some(best) = bucket
+                .iter()
+                .copied()
+                .filter(|&i| !self.cells[i].dominated && self.cells[i].coins >= req_coins)
+                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].coins))
+            {
+                return Some(best);
+            }
+            return bucket
+                .into_iter()
+                .filter(|&i| !self.cells[i].dominated)
+                .min_by_key(|&i| (self.cells[i].frames, self.cells[i].damaged, -self.cells[i].coins));
+        }
+        match self.find_tiers(key) {
+            (Some(h), Some(d)) => {
+                if self.cells[d].dominated || self.cells[h].frames <= self.cells[d].frames {
+                    Some(h)
+                } else {
+                    Some(d)
+                }
+            }
+            (Some(h), None) => Some(h),
+            (None, Some(d)) => Some(d),
+            (None, None) => None,
         }
     }
 
-    /// Whether a state with `key` at `frames` would be new or better.
+    /// Whether a state with `key` at `frames` and Pareto tier `damaged` would be new or better:
+    /// - Healthy (`!damaged`): wanted iff no healthy cell exists yet, or `frames < healthy.frames`
+    ///   (or in a `key_coin_pareto` Stage, no non-dominated healthy cell has `coins >= c && frames <= f`).
+    /// - Damaged (`damaged`): rejected if a healthy cell already dominates it;
+    ///   otherwise wanted iff no damaged cell dominates it.
+    pub fn wanted_tier(&self, key: &[Entry], frames: u32, damaged: bool) -> bool {
+        if let Some(coins) = self.coin_pareto_val(key) {
+            let bucket = self.find_pareto_bucket(key);
+            if !damaged {
+                return !bucket.iter().any(|&i| {
+                    let c = &self.cells[i];
+                    !c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                });
+            } else {
+                if bucket.iter().any(|&i| {
+                    let c = &self.cells[i];
+                    !c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                }) {
+                    return false;
+                }
+                return !bucket.iter().any(|&i| {
+                    let c = &self.cells[i];
+                    c.damaged && !c.dominated && c.coins >= coins && c.frames <= frames
+                });
+            }
+        }
+        let (healthy, dam) = self.find_tiers(key);
+        if !damaged {
+            healthy.is_none_or(|h| frames < self.cells[h].frames)
+        } else {
+            if healthy.is_some_and(|h| self.cells[h].frames <= frames) {
+                return false;
+            }
+            dam.is_none_or(|d| frames < self.cells[d].frames)
+        }
+    }
+
+    /// Enforces the bounded Pareto frontier width (`COIN_PARETO_MAX`) among active
+    /// cells of `tier` (`damaged`) in `key`'s base bucket, always preserving the
+    /// `min_frames` and `max_coins` endpoints and thinning interior points with the
+    /// smallest coin gap.
+    fn thin_coin_pareto(&mut self, key: &[Entry], damaged: bool) {
+        let mut active: Vec<usize> = self
+            .find_pareto_bucket(key)
+            .into_iter()
+            .filter(|&i| self.cells[i].damaged == damaged && !self.cells[i].dominated)
+            .collect();
+        if active.len() <= COIN_PARETO_MAX {
+            return;
+        }
+        active.sort_by_key(|&i| (self.cells[i].coins, self.cells[i].frames));
+        while active.len() > COIN_PARETO_MAX {
+            let mut drop_pos = 1usize;
+            let mut min_gap = i32::MAX;
+            for pos in 1..active.len() - 1 {
+                let prev_c = self.cells[active[pos - 1]].coins as i32;
+                let next_c = self.cells[active[pos + 1]].coins as i32;
+                let gap = next_c - prev_c;
+                if gap < min_gap {
+                    min_gap = gap;
+                    drop_pos = pos;
+                }
+            }
+            let victim = active.remove(drop_pos);
+            if !self.cells[victim].dominated {
+                self.cells[victim].dominated = true;
+                self.pending_free.push(self.cells[victim].node);
+            }
+        }
+    }
+
+    /// Whether a healthy state with `key` at `frames` would be new or better.
     pub fn wanted(&self, key: &[Entry], frames: u32) -> bool {
-        self.find(key).is_none_or(|i| frames < self.cells[i].frames)
+        self.wanted_tier(key, frames, false)
     }
 
     /// The fewest frames of a cell with an entry from any objective in `ids`.
@@ -405,9 +1435,42 @@ impl Archive {
         }
     }
 
-    fn add_cell(&mut self, key: Box<[Entry]>, node: u32, frames: u32, a0: f32, b0: f32, group: u16, busy: bool, pos: [i16; 3]) -> usize {
+    #[allow(clippy::too_many_arguments)]
+    fn add_cell(
+        &mut self,
+        key: Box<[Entry]>,
+        node: u32,
+        frames: u32,
+        a0: f32,
+        b0: f32,
+        group: u16,
+        busy: bool,
+        pos: [i16; 3],
+        wedges: u8,
+        lava_boost: bool,
+        star_set: u32,
+        caps: u8,
+        ttc_speed: u8,
+        act: u8,
+        rng_seed: u16,
+        gt_phase: u16,
+    ) -> usize {
         let i = self.cells.len();
-        let h = key_hash(&key);
+        let h = self.key_hash_bucket(&key);
+        let coins = self.key_coins(&key);
+        let damaged = is_damaged_tier(busy, wedges, lava_boost);
+        let group = group.min(self.groups.len() as u16 - 1);
+        let pos_f = [pos[0] as f32, pos[1] as f32, pos[2] as f32];
+        let keys_u8 = key.iter().find(|e| e.0 == 0 && e.1 == 1).map_or(0, |e| e.2.clamp(0, 255) as u8);
+        let (alt_bonus, progress_lane_bin) = self
+            .stage_progresses
+            .get(group as usize)
+            .and_then(|p| p.as_ref())
+            .map_or((0, None), |p| p.eval_with_spline(pos_f, keys_u8, lava_boost, resolve_stage_spline));
+        let mut sig = self.lane_sig(&key);
+        if let Some(bin) = progress_lane_bin {
+            sig ^= (bin as u64).wrapping_add(1).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        }
         self.index
             .entry(h)
             .and_modify(|s| match s {
@@ -415,11 +1478,236 @@ impl Archive {
                 Slot::Many(v) => v.push(i as u32),
             })
             .or_insert(Slot::One(i as u32));
-        let group = group.min(self.groups.len() as u16 - 1);
-        self.cells.push(Cell { key, node, frames, visits: 0.0, succ: 0.0, a0, b0, group, busy, pos });
+        self.cells.push(Cell {
+            key,
+            node,
+            frames,
+            visits: 0.0,
+            succ: 0.0,
+            a0,
+            b0,
+            group,
+            busy,
+            pos,
+            lane: 0,
+            wedges,
+            lava_boost,
+            damaged,
+            dominated: false,
+            coins,
+            star_set,
+            caps,
+            ttc_speed,
+            act,
+            rng_seed,
+            gt_phase,
+        });
+        let (ky, st) = crate::speed::progress(&self.cells[i]);
+        let mut lv_ar = 0i32;
+        let mut rc = 0i32;
+        let mut coins_bucket = 0i32;
+        let mut hold = 0i32;
+        let mut ddd = 0i32;
+        let mut near_star_bonus = 0i32;
+        let mut boss_bonus = 0i32;
+        let mut switch_bonus = 0i32;
+        let mut count_bonus = 0i32;
+        let coin_pareto = self.coin_pareto_val(&self.cells[i].key);
+        let pre_100c = coin_pareto.is_some_and(|c| c < 100);
+        for e in self.cells[i].key.iter() {
+            if e.0 == 0 {
+                match e.1 {
+                    0 => lv_ar = e.2,
+                    4 => rc = e.2,
+                    5 => hold = hold.max(e.2),
+                    6 => ddd = e.2,
+                    _ => {}
+                }
+            } else {
+                if self.held_fields.get(e.0 as usize).copied().flatten() == Some(e.1) && e.2 > 0 {
+                    hold = hold.max(1);
+                }
+                if self.stage_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    match e.1 {
+                        4 => rc = rc.max(e.2),
+                        5 => coins_bucket = coins_bucket.max(e.2),
+                        9 => coins_bucket = coins_bucket.max(e.2 / 10),
+                        _ => {}
+                    }
+                } else if e.1 == 4 && e.2 >= 1 && self.lens_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    // Lens `payoff` field (e.g. BLJ hyperspeed >= 90): top priority Milestone Lane,
+                    // capped to 15 in pre-100c `key_coin_pareto` stages so 0c Lenses don't starve 15c..95c lanes.
+                    switch_bonus = switch_bonus.max(if pre_100c { 15 } else { 55 });
+                } else if e.1 == 1 && e.2 <= 2 && self.star_collect_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    if !pre_100c {
+                        near_star_bonus = near_star_bonus.max(40 - e.2 * 5);
+                    }
+                } else if self.busy_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 0 && e.2 == 7 {
+                    // `ACT_IN_CANNON`: dedicated Milestone Lane priority so Mario immediately fires!
+                    switch_bonus = switch_bonus.max(35);
+                } else if self.switch_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 2 && e.2 >= 1 {
+                    switch_bonus = switch_bonus.max(30);
+                } else if self.boss_ids.get(e.0 as usize).copied().unwrap_or(false) {
+                    if e.1 == 4 {
+                        // Boss HP: 0 (defeated!) > 1 > 2 > 3
+                        match e.2 {
+                            0 => boss_bonus = boss_bonus.max(35),
+                            1 => boss_bonus = boss_bonus.max(16),
+                            2 => boss_bonus = boss_bonus.max(8),
+                            _ => {}
+                        }
+                    } else if e.1 == 10 && e.2 > 0 {
+                        // Bowser Key / Grand Star spawned!
+                        boss_bonus = boss_bonus.max(45);
+                    }
+                } else if e.1 == 0 {
+                    if let Some(max_c) = self.object_count_max.get(e.0 as usize).copied().flatten() {
+                        if !pre_100c {
+                            count_bonus = count_bonus.max((max_c - e.2).clamp(0, max_c) * 10);
+                        }
+                    } else if let Some(max_hp) = self.hp_boss_max.get(e.0 as usize).copied().flatten() {
+                        boss_bonus = boss_bonus.max((max_hp - e.2).clamp(0, max_hp) * 10);
+                    }
+                }
+            }
+        }
+        let lv = lv_ar >> 8;
+        let area = lv_ar & 0xFF;
+        let keys_i = ky.unwrap_or(0) as i32;
+        let stars_i = st.unwrap_or(0) as i32;
+        // Forward-stage tiebreak: prefer explicit `Stage.stage_bonus` from the Atlas!
+        // (For ending-credits bonuses >= 1000, require `busy` so walking out the castle
+        // front door at 16* never mimics the ending cutscene.)
+        let atlas_stage_bonus = self
+            .stage_bonuses
+            .get(group as usize)
+            .copied()
+            .flatten()
+            .map(|b| if b >= 1000 && !busy { 0 } else { b });
+        let route_stage_bonus = if let Some(b) = atlas_stage_bonus {
+            b
+        } else if keys_i >= 2 {
+            let save_bits = self.cells[i].key.iter().find(|e| e.0 == 0 && e.1 == 7).map_or(0, |e| e.2);
+            match (lv, area) {
+                // Only `busy` ending/credits cutscenes on L16 (or L9/L24/L12) after Bowser 3
+                // count as ending; controllable L16 is just walking out the castle front door!
+                (16, _) if stars_i >= 16 && busy => 5000,
+                (34, _) => 14,
+                (21, _) => 10,
+                (6, 2) => 6,
+                (6, 1) if (save_bits & 128) != 0 => 5,
+                (6, 1) => 4,
+                (6, 3) if pos[0] < 300 => 2,
+                (19, _) => 1,
+                _ => 0,
+            }
+        } else if keys_i == 1 && ddd >= 1 {
+            match lv {
+                33 => 8,
+                19 => 4,
+                _ => 0,
+            }
+        } else if keys_i == 1 && stars_i >= 15 && ddd == 0 {
+            match (lv, area) {
+                (23, 2) => 6,
+                (23, 1) => 3,
+                (6, 3) => 1,
+                _ => 0,
+            }
+        } else if keys_i == 1 && stars_i >= 8 && stars_i < 15 {
+            match (lv, area) {
+                (22, 1) | (8, 1) | (7, 1) | (6, 3) => 2,
+                _ => 0,
+            }
+        } else if keys_i == 0 && stars_i >= 9 {
+            let save_bits = self.cells[i].key.iter().find(|e| e.0 == 0 && e.1 == 7).map_or(0, |e| e.2);
+            let dx = pos[0] as f32 + 2652.0;
+            let dz = pos[2] as f32 + 1463.0;
+            let along = -(dx + dz) * 0.7071;
+            let across = (dx - dz) * 0.7071;
+            let in_bitdw_hall = along > 150.0 && across.abs() < 600.0 && pos[1] > 400;
+            match (lv, area) {
+                (30, _) => 14,
+                (17, _) => 10,
+                (6, 1) if in_bitdw_hall => 6,
+                (6, 1) if (save_bits & 16384) != 0 => 3,
+                _ => 0,
+            }
+        } else if keys_i == 0 && stars_i == 0 {
+            let dx = pos[0] as f32 + 2652.0;
+            let dz = pos[2] as f32 + 1463.0;
+            let along = -(dx + dz) * 0.7071;
+            let across = (dx - dz) * 0.7071;
+            let in_bitdw_hall = along > 150.0 && across.abs() < 600.0 && pos[1] > 400;
+            match (lv, area) {
+                (30, _) => 14,
+                (17, _) => 10,
+                (6, 1) if in_bitdw_hall => 6,
+                (9, _) => 4,
+                (6, 1) => 2,
+                _ => 0,
+            }
+        } else {
+            0
+        };
+        let bowser_course = matches!(lv, 17 | 19 | 21);
+        let rc_bonus = if bowser_course && atlas_stage_bonus.is_none() {
+            0
+        } else {
+            rc.clamp(0, 8) * 5
+        };
+        let coins_bonus = match coin_pareto {
+            Some(c) => (c as i32 / 5).clamp(0, 20) * 6,
+            None => coins_bucket.clamp(0, 10) * 4,
+        };
+        let eff_stars = if atlas_stage_bonus.is_none() && keys_i == 1 && ddd == 0 {
+            stars_i.min(15)
+        } else {
+            stars_i
+        };
+        let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
+        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus + alt_bonus;
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
         g.best_frames = g.best_frames.min(frames);
+        // Only controllable (`!busy`) states advance a Stage's frontier progress:
+        // star-dance exit frames inside a course must not let a finished course
+        // outrank the hub (`Lobby`/`Basement`) at `stars + 1`!
+        let eff_prog = if busy { i32::MIN / 2 } else { stage_prog };
+        if !busy && stage_prog > g.max_prog {
+            g.max_prog = stage_prog;
+            // Fresh Beta posterior & novelty at the new star/key milestone so
+            // hub Stages (Lobby_1to7, Basement_Pre15) never freeze from stale
+            // visit counts accumulated at earlier star counts!
+            g.visits = 0.0;
+            g.succ = 0.0;
+        }
+        if !busy && stage_prog > self.global_max_prog {
+            self.global_max_prog = stage_prog;
+        }
+        // Queue any new `busy` cell at or ahead of the frontier (star dance,
+        // save menu, key grab, unlock dialog, door cutscene, Bowser 3 ending)
+        // so PressThrough ALWAYS completes it and never silently drops it!
+        if busy && stage_prog >= self.global_max_prog {
+            if self.pending_busy.len() >= 256 {
+                let cells = &self.cells;
+                self.pending_busy.retain(|&bi| cells[bi as usize].visits == 0.0);
+            }
+            self.pending_busy.push(i as u32);
+        }
+        let lane_id = *g.lane_map.entry(sig).or_insert_with(|| {
+            let id = g.lanes.len() as u32;
+            g.lanes.push(Lane::new(eff_prog, sub_prog));
+            id
+        });
+        g.lanes[lane_id as usize].cells.push(i as u32);
+        if !busy && stage_prog > g.lanes[lane_id as usize].prog {
+            g.lanes[lane_id as usize].prog = stage_prog;
+        }
+        if !busy && sub_prog > g.lanes[lane_id as usize].sub_prog {
+            g.lanes[lane_id as usize].sub_prog = sub_prog;
+        }
+        self.cells[i].lane = lane_id;
         self.note_best(i);
         i
     }
@@ -427,7 +1715,9 @@ impl Archive {
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
-        if !self.wanted(&f.key, frames) {
+        let damaged = is_damaged_tier(f.busy, f.wedges, f.lava_boost);
+        let entry_frames = if entered { frames } else { self.entry_frames(parent) };
+        if !self.admits_time(f.group, frames, entry_frames) || !self.wanted_tier(&f.key, frames, damaged) {
             return None;
         }
         let node = self.nodes.len() as u32;
@@ -445,7 +1735,7 @@ impl Archive {
         };
         let start = self.inputs.len() as u64;
         self.inputs.extend_from_slice(inputs);
-        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry });
+        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry, frames, coin_sig: f.coin_sig, area_mask: f.area_mask, coins_at_end: f.coins });
         if let Some(k) = self.kids.as_mut() {
             k.push(Vec::new());
             k[parent].push(node);
@@ -455,10 +1745,86 @@ impl Archive {
         }
         let m = self.cells[src].p();
         let (a0, b0) = (2.0 * m, 2.0 * (1.0 - m));
-        if let Some(i) = self.find(&f.key) {
+        if let Some(coins) = self.coin_pareto_val(&f.key) {
+            let bucket = self.find_pareto_bucket(&f.key);
+            let mut same_coin_idx = None;
+            for &bi in &bucket {
+                let c = &mut self.cells[bi];
+                if !damaged && c.damaged && c.coins <= coins && c.frames >= frames {
+                    if !c.dominated {
+                        c.dominated = true;
+                        self.pending_free.push(c.node);
+                    }
+                } else if c.damaged == damaged {
+                    if c.coins == coins {
+                        same_coin_idx = Some(bi);
+                    } else if c.coins <= coins && c.frames >= frames && !c.dominated {
+                        c.dominated = true;
+                        self.pending_free.push(c.node);
+                    }
+                }
+            }
+            if let Some(i) = same_coin_idx {
+                let star_set = self.intern_star_bits(f.star_bits);
+                let c = &mut self.cells[i];
+                let old = std::mem::replace(&mut c.node, node);
+                (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
+                (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
+                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+                c.visits *= RESET;
+                c.succ *= RESET;
+                self.pending_free.push(old);
+                self.replaced += 1;
+                if self.track {
+                    self.log.push((i as u32, old));
+                }
+                let g = &mut self.groups[self.cells[i].group as usize];
+                g.best_frames = g.best_frames.min(frames);
+                self.note_best(i);
+                self.thin_coin_pareto(&f.key, damaged);
+                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos[1]))
+                    && frames >= self.trial_from
+                    && frames < self.trial_cap
+                {
+                    self.trial_cap = frames;
+                    self.trial_best = Some(i);
+                }
+                return Some((i, false));
+            }
+            let key_copy = f.key.clone();
+            let star_set = self.intern_star_bits(f.star_bits);
+            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+            self.thin_coin_pareto(&key_copy, damaged);
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos[1]))
+                && frames >= self.trial_from
+                && frames < self.trial_cap
+            {
+                self.trial_cap = frames;
+                self.trial_best = Some(added);
+            }
+            if self.track {
+                self.log.push((added as u32, u32::MAX));
+            }
+            return Some((added, true));
+        }
+        let (healthy_idx, damaged_idx) = self.find_tiers(&f.key);
+        if !damaged
+            && let Some(d) = damaged_idx
+            && self.cells[d].frames >= frames
+            && !self.cells[d].dominated
+        {
+            // A healthy state at `<= damaged.frames` strictly Pareto-dominates the damaged tier.
+            self.cells[d].dominated = true;
+            self.pending_free.push(self.cells[d].node);
+        }
+        let existing = if damaged { damaged_idx } else { healthy_idx };
+        if let Some(i) = existing {
+            let star_set = self.intern_star_bits(f.star_bits);
             let c = &mut self.cells[i];
             let old = std::mem::replace(&mut c.node, node);
             (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
+            (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
+            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
             c.visits *= RESET;
             c.succ *= RESET;
             self.pending_free.push(old);
@@ -469,9 +1835,28 @@ impl Archive {
             let g = &mut self.groups[self.cells[i].group as usize];
             g.best_frames = g.best_frames.min(frames);
             self.note_best(i);
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos[1]))
+                && frames >= self.trial_from
+                && frames < self.trial_cap
+            {
+                self.trial_cap = frames;
+                self.trial_best = Some(i);
+            }
             return Some((i, false));
         }
-        Some((self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos), true))
+        let star_set = self.intern_star_bits(f.star_bits);
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos[1]))
+            && frames >= self.trial_from
+            && frames < self.trial_cap
+        {
+            self.trial_cap = frames;
+            self.trial_best = Some(added);
+        }
+        if self.track {
+            self.log.push((added as u32, u32::MAX));
+        }
+        Some((added, true))
     }
 
     /// Adds a rollout's states, each node chained under the previous one kept,
@@ -503,20 +1888,31 @@ impl Archive {
             return None;
         }
         let (mut parent, mut start, mut entered) = (r.node, 0, false);
+        let mut entry_frames = self.entry_frames(r.node);
         let src_group = self.cells[r.src].group as usize;
         let mut m = Merged::default();
         for f in r.found {
             let (frames, t) = (r.frames + f.t as u32 + 1, f.t);
+            if f.entered {
+                entry_frames = frames;
+            }
             entered |= f.entered;
+            if !self.admits_time(f.group, frames, entry_frames) {
+                continue;
+            }
             if let Some((i, added)) = self.insert(f, frames, parent, &r.inputs[start..=t], r.src, entered) {
                 (parent, start, entered) = (self.nodes.len() - 1, t + 1, false);
-                m.changed += (i != r.src) as usize;
-                if added {
-                    m.added += 1;
-                    let g = self.cells[i].group as usize;
-                    m.advanced |= g == src_group || self.rank[g] > self.rank[src_group];
-                } else {
-                    m.improved += 1;
+                // Zero Thompson novelty credit for damaged-tier insertions so taking
+                // lava damage can never farm `m.added` / `m.changed` / `m.advanced`.
+                if !self.cells[i].damaged {
+                    m.changed += (i != r.src) as usize;
+                    if added {
+                        m.added += 1;
+                        let g = self.cells[i].group as usize;
+                        m.advanced |= g == src_group || self.rank[g] > self.rank[src_group];
+                    } else {
+                        m.improved += 1;
+                    }
                 }
             }
         }
@@ -527,21 +1923,114 @@ impl Archive {
     /// added or improved another cell; its group a success if it advanced.
     pub fn credit(&mut self, src: usize, m: &Merged) {
         let src_group = self.cells[src].group as usize;
+        let src_lane = self.cells[src].lane as usize;
         let c = &mut self.cells[src];
         c.visits += 1.0;
         c.succ += (m.changed > 0) as u8 as f32;
         let g = &mut self.groups[src_group];
         g.visits += 1.0;
         g.succ += m.advanced as u8 as f32;
+        if let Some(l) = g.lanes.get_mut(src_lane) {
+            l.visits += 1.0;
+            l.succ += (m.changed > 0) as u8 as f32;
+        }
+    }
+
+    /// Branch-and-Bound time-trial selector (`--trial-from` / `--trial-goal`):
+    /// restricts expansions strictly to `[trial_from .. trial_cap)` and never
+    /// expands past a goal cell. Before a first goal hit (`trial_cap == MAX`),
+    /// prefers frontier/pending_busy within `[trial_from ..)`; once `trial_cap`
+    /// is finite, spreads 75% of Thompson sampling across ALL active cells in
+    /// `[trial_from .. trial_cap)` so the entire segment tightens continuously!
+    pub fn select_trial(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
+        let lo = self.trial_from;
+        let hi = self.trial_cap;
+        let goal = self.trial_goal;
+        let ok = |c: &Cell| {
+            !c.dominated
+                && c.frames >= lo
+                && c.frames < hi
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos[1]))
+        };
+        // Press through any unvisited busy cell in [lo .. hi).
+        if !self.pending_busy.is_empty() && rng.random_bool(0.35) {
+            let mut best_bi: Option<(usize, i32)> = None;
+            for &bi in self.pending_busy.iter().rev() {
+                let c = &self.cells[bi as usize];
+                if c.visits == 0.0 && ok(c) {
+                    let (ky, st) = crate::speed::progress(c);
+                    let p = ky.unwrap_or(0) as i32 * 1000 + st.unwrap_or(0) as i32 * 20;
+                    if best_bi.is_none_or(|(_, bp)| p > bp) {
+                        best_bi = Some((bi as usize, p));
+                    }
+                }
+            }
+            if let Some((bi, _)) = best_bi {
+                return bi;
+            }
+        }
+        // Once we have a first goal hit, tighten the whole segment [lo .. hi)
+        // by sampling uniformly across active cells in [lo .. hi) with Thompson +
+        // slight preference for less-visited / earlier cells!
+        if hi < u32::MAX && rng.random_bool(0.75) {
+            let mut best: Option<(usize, f32)> = None;
+            let n = self.cells.len();
+            let draws = (k * 2).min(512).max(64);
+            for _ in 0..draws {
+                let i = rng.random_range(0..n);
+                let c = &self.cells[i];
+                if !ok(c) {
+                    continue;
+                }
+                let unvisited_bonus = if c.damaged { 0.0 } else { 0.15 / (1.0 + c.visits) };
+                let s = c.sample(rng) + unvisited_bonus;
+                if best.is_none_or(|(_, bs)| s > bs) {
+                    best = Some((i, s));
+                }
+            }
+            if let Some((i, _)) = best {
+                return i;
+            }
+        }
+        // Otherwise sample via frontier, retrying up to 16 times to land in [lo .. hi).
+        for _ in 0..16 {
+            let i = self.select_with_frontier(rng, k, frontier_bias);
+            if ok(&self.cells[i]) {
+                return i;
+            }
+        }
+        // Fallback: linear scan for any valid cell in [lo .. hi).
+        let mut valid = Vec::new();
+        for (i, c) in self.cells.iter().enumerate() {
+            if ok(c) {
+                valid.push(i);
+            }
+        }
+        if !valid.is_empty() {
+            return valid[rng.random_range(0..valid.len())];
+        }
+        self.cells.len().saturating_sub(1)
     }
 
     /// Thompson sampling: with groups, first over the groups that have cells,
     /// then over `k` random cells of the chosen one; without, over `k` random
     /// cells of all of them.
     pub fn select(&self, rng: &mut impl Rng, k: usize) -> usize {
+        self.select_with_frontier(rng, k, 0.0)
+    }
+
+    /// Frontier-aware Thompson sampling (frontier bias):
+    /// With probability `frontier_bias`, focuses on the leading active Stage
+    /// groups (highest `rank` + highest `(keys, stars)` buckets within them) so
+    /// multi-star campaigns advance steadily instead of stalling in early stages.
+    pub fn select_with_frontier(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
         let mut best = (0, f32::NEG_INFINITY);
-        let mut consider = |i: usize, rng: &mut _| {
-            let s = self.cells[i].sample(rng);
+        let mut consider = |i: usize, bonus: f32, rng: &mut _| {
+            let c = &self.cells[i];
+            if c.dominated {
+                return;
+            }
+            let s = c.sample(rng) + bonus;
             if s > best.1 {
                 best = (i, s);
             }
@@ -549,22 +2038,228 @@ impl Archive {
         if !self.grouped || self.groups.len() <= 1 {
             for _ in 0..k {
                 let i = rng.random_range(0..self.cells.len());
-                consider(i, rng);
+                consider(i, 0.0, rng);
             }
-        } else {
-            let g = (self.groups.iter().enumerate())
-                .filter(|(_, g)| !g.cells.is_empty())
-                .map(|(i, g)| (i, g.sample(rng)))
-                .max_by(|a, b| a.1.total_cmp(&b.1))
-                .unwrap()
-                .0;
-            let cells = &self.groups[g].cells;
-            for _ in 0..k {
-                let i = cells[rng.random_range(0..cells.len())] as usize;
-                consider(i, rng);
+            if best.1 == f32::NEG_INFINITY {
+                return (0..self.cells.len()).find(|&i| !self.cells[i].dominated).unwrap_or(0);
             }
+            return best.0;
+        }
+        let use_frontier = frontier_bias > 0.0 && rng.random_bool(frontier_bias);
+        if use_frontier {
+            // Immediately press through any unvisited frontier busy cell (e.g. star dance,
+            // save menu, key dance, door transition) preferring the highest-progress one!
+            if !self.pending_busy.is_empty() && rng.random_bool(0.50) {
+                let mut best_bi: Option<(usize, i32)> = None;
+                for &bi in self.pending_busy.iter().rev() {
+                    let c = &self.cells[bi as usize];
+                    if c.visits == 0.0 {
+                        let (ky, st) = crate::speed::progress(c);
+                        let p = ky.unwrap_or(0) as i32 * 1000 + st.unwrap_or(0) as i32 * 20;
+                        if best_bi.is_none_or(|(_, bp)| p > bp) {
+                            best_bi = Some((bi as usize, p));
+                        }
+                    }
+                }
+                if let Some((bi, _)) = best_bi {
+                    return bi;
+                }
+            }
+            // Rank active Stage groups by `(stage_max_prog, route_rank)` so once a
+            // course exits back to Lobby/Basement with `stars + 1` or `keys + 1`,
+            // the hub automatically jumps ahead of finished courses, and entering
+            // the next course at `stars + 1` immediately becomes the #1 frontier!
+            let mut active: Vec<(usize, i32, u16)> = (self.groups.iter().enumerate())
+                .filter(|(i, g)| *i > 0 && !g.cells.is_empty())
+                .map(|(i, g)| (i, g.max_prog, self.rank[i]))
+                .collect();
+            if active.is_empty() {
+                active.push((0, self.groups[0].max_prog, self.rank[0]));
+            }
+            active.sort_by(|a, b| (b.1, b.2).cmp(&(a.1, a.2)));
+            let best_prog = active[0].1;
+            let tied_n = active.iter().take_while(|x| x.1 == best_prog).count();
+            let g = if tied_n > 1 {
+                // Multi-stage frontier balancing: with 25% probability sample
+                // uniformly across all tied-progress frontier Stages so no hub
+                // or sibling course can ever be starved; otherwise use Thompson
+                // sampling + visit-decayed novelty + gentle forward-rank prior.
+                if rng.random_bool(0.25) {
+                    active[rng.random_range(0..tied_n)].0
+                } else {
+                    let mut best_g = active[0].0;
+                    let mut best_sc = f32::NEG_INFINITY;
+                    for (pos, &(gi, _, _)) in active[..tied_n].iter().enumerate() {
+                        let gr = &self.groups[gi];
+                        let rank_bonus = 0.02 * (tied_n.saturating_sub(1 + pos)) as f32;
+                        let novelty = 0.35 / (1.0 + (gr.visits / 150.0).sqrt());
+                        let star_ready: f32 = gr
+                            .lanes
+                            .iter()
+                            .filter(|l| l.prog == best_prog && l.sub_prog >= 30)
+                            .map(|l| 0.25 / (1.0 + (l.visits / 30.0).sqrt()))
+                            .fold(0.0, f32::max);
+                        let sc = gr.sample(rng) + rank_bonus + novelty + star_ready;
+                        if sc > best_sc {
+                            best_sc = sc;
+                            best_g = gi;
+                        }
+                    }
+                    best_g
+                }
+            } else {
+                let top_n = active.len().min(3);
+                let pick_idx = if top_n == 1 {
+                    0
+                } else {
+                    let u: f64 = rng.random();
+                    if u < 0.72 {
+                        0
+                    } else if top_n == 2 || u < 0.92 {
+                        1
+                    } else {
+                        2
+                    }
+                };
+                active[pick_idx].0
+            };
+            let grp = &self.groups[g];
+            // Level 2: pick a Milestone Lane inside Stage `g`!
+            // Focus on lanes at `grp.max_prog` (leading keys/stars/ddd_sub), using
+            // Thompson sampling + rarity bonus so rare discrete quest states
+            // (`PostPound.extra=2`, `Mips.held=1`, `Bowser.held=1`, `RedCoins=6`)
+            // compete on EQUAL footing with thousands of plain spatial cells!
+            let pool: &[u32] = if !grp.lanes.is_empty() {
+                let target_prog = grp.max_prog;
+                let max_sub = grp
+                    .lanes
+                    .iter()
+                    .filter(|l| !l.cells.is_empty() && l.prog == target_prog)
+                    .map(|l| l.sub_prog)
+                    .max()
+                    .unwrap_or(0);
+                let top_sub_p = if max_sub >= 30 { 0.85 } else if max_sub > 0 { 0.55 } else { 0.0 };
+                let focus_top_sub = top_sub_p > 0.0 && rng.random_bool(top_sub_p);
+                let best_lane = grp
+                    .lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| {
+                        !l.cells.is_empty()
+                            && l.prog == target_prog
+                            && (!focus_top_sub || l.sub_prog >= max_sub)
+                    })
+                    .max_by(|(_, a), (_, b)| {
+                        let sub_a = if max_sub > 0 {
+                            0.45 * (a.sub_prog as f32 / max_sub as f32) / (1.0 + (a.visits / 50.0).sqrt())
+                        } else {
+                            0.0
+                        };
+                        let sub_b = if max_sub > 0 {
+                            0.45 * (b.sub_prog as f32 / max_sub as f32) / (1.0 + (b.visits / 50.0).sqrt())
+                        } else {
+                            0.0
+                        };
+                        let sa = a.sample(rng) + sub_a;
+                        let sb = b.sample(rng) + sub_b;
+                        sa.total_cmp(&sb)
+                    })
+                    .map(|(idx, _)| idx);
+                match best_lane {
+                    Some(idx) => &grp.lanes[idx].cells,
+                    None => &grp.cells,
+                }
+            } else {
+                &grp.cells
+            };
+            // Level 3: pick a spatial Bucket inside the chosen Milestone Lane.
+            let n_draw = k.min(pool.len().max(1));
+            for _ in 0..n_draw {
+                let i = pool[rng.random_range(0..pool.len())] as usize;
+                let c = &self.cells[i];
+                let bonus = if c.visits == 0.0 && !c.damaged { 0.15 } else { 0.0 };
+                consider(i, bonus, rng);
+            }
+            if best.1 == f32::NEG_INFINITY {
+                return pool
+                    .iter()
+                    .map(|&cid| cid as usize)
+                    .find(|&i| !self.cells[i].dominated)
+                    .unwrap_or_else(|| pool[0] as usize);
+            }
+            return best.0;
+        }
+        let g = (self.groups.iter().enumerate())
+            .filter(|(_, g)| !g.cells.is_empty())
+            .map(|(i, g)| (i, g.sample(rng)))
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .unwrap()
+            .0;
+        let cells = &self.groups[g].cells;
+        for _ in 0..k {
+            let i = cells[rng.random_range(0..cells.len())] as usize;
+            consider(i, 0.0, rng);
+        }
+        if best.1 == f32::NEG_INFINITY {
+            return cells
+                .iter()
+                .map(|&cid| cid as usize)
+                .find(|&i| !self.cells[i].dominated)
+                .unwrap_or_else(|| cells[0] as usize);
         }
         best.0
+    }
+
+    /// A cell's progress, `(in_bowser3_or_credits, keys, stars, ddd_sub, stage_rank)`:
+    /// the ordering of [`Archive::best_progress_cell`] before frames break ties.
+    pub fn progress_key(&self, i: usize) -> (i32, i32, i32, i32, i32) {
+        let c = &self.cells[i];
+        let (ky, st) = crate::speed::progress(c);
+        let ddd = c.key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2);
+        let z = self.nodes[c.node as usize].zone;
+        let lv = z >> 8;
+        let st_val = st.unwrap_or(0) as i32;
+        let endgame = if lv == 25 || (lv == 16 && c.busy && st_val >= 16 && c.pos[1] >= 4000) {
+            3
+        } else if lv == 34 {
+            2
+        } else if lv == 21 {
+            1
+        } else {
+            0
+        };
+        let rank = self.rank.get(c.group as usize).copied().unwrap_or(0) as i32;
+        (endgame, ky.unwrap_or(0) as i32, st_val, ddd, rank)
+    }
+
+    /// [`progress_key`](Self::progress_key) as one number that orders the same way.
+    pub fn progress_rank(&self, i: usize) -> u64 {
+        let (e, k, s, d, r) = self.progress_key(i);
+        let f = |v: i32, bits: u32| (v.max(0) as u64).min((1 << bits) - 1);
+        (f(e, 4) << 40) | (f(k, 8) << 32) | (f(s, 10) << 22) | (f(d, 2) << 20) | f(r, 20)
+    }
+
+    /// Best bucket in the archive ordered by:
+    /// `(in_bowser3_or_credits, keys, stars, ddd_sub, stage_rank, -frames)`.
+    pub fn best_progress_cell(&self) -> usize {
+        let mut best_i = 0usize;
+        let mut best_key = ((0i32, 0i32, 0i32, 0i32, 0i32), i64::MIN);
+        for (i, c) in self.cells.iter().enumerate() {
+            let k = (self.progress_key(i), -(c.frames as i64));
+            if k > best_key {
+                best_key = k;
+                best_i = i;
+            }
+        }
+        best_i
+    }
+
+    /// Writes a standard Mupen64 `.m64` movie file (0x400-byte SM64 header of the running version +
+    /// 4-byte big-endian button + stick frames) for `node` from power-on.
+    pub fn write_m64(&self, node: usize, path: &str) -> Result<usize> {
+        let pads = self.path(node);
+        write_m64_pads(path, &pads)?;
+        Ok(pads.len())
     }
 
     /// Tests: files `ids` under `key`'s hash, as if they collided.
@@ -578,6 +2273,48 @@ impl Archive {
     pub(crate) fn has_save(&self, node: usize) -> bool {
         self.saves.contains_key(&(node as u32))
     }
+}
+
+/// Writes `pads` as a standard Mupen64 `.m64` file with a valid 0x400-byte SM64
+/// header for the running game's version (its ROM CRC and country code: the
+/// movie's version stamp).
+pub fn write_m64_pads(path: &str, pads: &[GamePad]) -> Result<()> {
+    let mut hdr = vec![0u8; 0x400];
+    hdr[0..4].copy_from_slice(b"M64\x1a");
+    hdr[4..8].copy_from_slice(&3u32.to_le_bytes()); // version 3
+    hdr[0x0C..0x10].copy_from_slice(&(pads.len() as u32).to_le_bytes()); // VIs
+    hdr[0x15] = 1; // 1 controller
+    hdr[0x18..0x1C].copy_from_slice(&(pads.len() as u32).to_le_bytes()); // input samples
+    hdr[0x1C] = 2; // start from power-on
+    hdr[0x20..0x24].copy_from_slice(&1u32.to_le_bytes()); // controller 1 present
+    let rom_name = b"SUPER MARIO 64";
+    hdr[0xC4..0xC4 + rom_name.len()].copy_from_slice(rom_name);
+    // The ROM header's CRC1 and country code ('E' US, 'J' JP).
+    let (crc, country) = match obrrt_core::version::current() {
+        obrrt_core::Version::Us => (0x635A2BFFu32, 0x0045u16),
+        obrrt_core::Version::Jp => (0x4EAA3D0Eu32, 0x004Au16),
+    };
+    hdr[0xE4..0xE8].copy_from_slice(&crc.to_le_bytes());
+    hdr[0xE8..0xEA].copy_from_slice(&country.to_le_bytes());
+    if let Some(parent) = std::path::Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = format!("{path}.tmp");
+    let mut f = BufWriter::new(File::create(&tmp)?);
+    f.write_all(&hdr)?;
+    for p in pads {
+        let bb = p.button.to_be_bytes();
+        f.write_all(&[bb[0], bb[1], p.stick_x as u8, p.stick_y as u8])?;
+    }
+    f.flush()?;
+    drop(f);
+    fs::rename(&tmp, path)?;
+    Ok(())
+}
+
+impl Archive {
 
     // ---------- output ----------
 
@@ -618,21 +2355,40 @@ impl Archive {
         let zones: Vec<u32> = self.cells.iter().map(|c| self.nodes[c.node as usize].zone).collect();
 
         let tmp_cells = format!("{dir}/cells.jsonl.tmp");
-        let mut f = BufWriter::new(File::create(&tmp_cells)?);
+        let mut f = BufWriter::with_capacity(256 * 1024, File::create(&tmp_cells)?);
         let mut offsets = Vec::with_capacity(self.cells.len());
+        let mut line = Vec::with_capacity(256);
         let mut at = 0u64;
         for (id, c) in self.cells.iter().enumerate() {
-            let key: Vec<[i32; 3]> = c.key.iter().map(|&(o, f, v)| [o as i32, f as i32, v]).collect();
-            let mut line = serde_json::json!({"id": id, "key": key, "node": c.node, "frames": c.frames,
-                "visits": c.visits, "succ": c.succ, "p": c.p(), "parent": parents[id]});
-            if let Some(m) = extra.and_then(|f| f(id, c)) {
-                line.as_object_mut().unwrap().extend(m);
+            line.clear();
+            let p = c.p();
+            let visits = if c.visits.is_finite() { c.visits } else { 0.0 };
+            let succ = if c.succ.is_finite() { c.succ } else { 0.0 };
+            let p = if p.is_finite() { p } else { 0.0 };
+            write!(&mut line, "{{\"id\":{id},\"key\":[")?;
+            for (ki, &(o, fld, val)) in c.key.iter().enumerate() {
+                if ki > 0 {
+                    line.push(b',');
+                }
+                write!(&mut line, "[{o},{fld},{val}]")?;
             }
-            let line = line.to_string();
+            write!(
+                &mut line,
+                "],\"node\":{},\"frames\":{},\"visits\":{visits},\"succ\":{succ},\"p\":{p},\"parent\":{}",
+                c.node, c.frames, parents[id]
+            )?;
+            if let Some(m) = extra.and_then(|f| f(id, c)) {
+                for (k, v) in m {
+                    line.push(b',');
+                    serde_json::to_writer(&mut line, &k)?;
+                    line.push(b':');
+                    serde_json::to_writer(&mut line, &v)?;
+                }
+            }
+            line.extend_from_slice(b"}\n");
             offsets.push(at);
-            f.write_all(line.as_bytes())?;
-            f.write_all(b"\n")?;
-            at += line.len() as u64 + 1;
+            f.write_all(&line)?;
+            at += line.len() as u64;
         }
         drop(f);
 
@@ -663,15 +2419,19 @@ impl Archive {
         fs::rename(&tmp_cells, format!("{dir}/cells.jsonl"))?;
 
         let tmp = format!("{dir}/tree.bin.tmp");
-        let mut f = BufWriter::new(File::create(&tmp)?);
+        let mut f = BufWriter::with_capacity(256 * 1024, File::create(&tmp)?);
         f.write_all(&(self.nodes.len() as u32).to_le_bytes())?;
+        let mut pad_buf: Vec<u8> = Vec::with_capacity(4096);
         for (i, n) in self.nodes.iter().enumerate() {
             f.write_all(&n.parent.to_le_bytes())?;
             f.write_all(&n.len.to_le_bytes())?;
+            pad_buf.clear();
             for p in self.inputs(i) {
-                f.write_all(&p.button.to_be_bytes())?;
-                f.write_all(&[p.stick_x as u8, p.stick_y as u8])?;
+                pad_buf.extend_from_slice(&p.button.to_be_bytes());
+                pad_buf.push(p.stick_x as u8);
+                pad_buf.push(p.stick_y as u8);
             }
+            f.write_all(&pad_buf)?;
         }
         drop(f);
         fs::rename(&tmp, format!("{dir}/tree.bin"))?;
@@ -755,4 +2515,442 @@ pub fn write_grid(path: &str, jsonl_bytes: u64, zones: &[u32], cells: &[Cell]) -
         f.write_all(&i.to_le_bytes())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rand::SeedableRng;
+    use rand::rngs::SmallRng;
+
+    fn dummy_save() -> SaveState {
+        let mut b = b"SM64SAVE".to_vec();
+        b.extend(1u32.to_le_bytes());
+        b.extend([0u8; 20]);
+        b.extend(0u32.to_le_bytes());
+        b.extend(16u64.to_le_bytes());
+        b.extend([5u8; 16]);
+        SaveState::from_bytes(b).unwrap()
+    }
+
+    fn mk_archive() -> Archive {
+        let s = dummy_save();
+        Archive::new(&s, &s, vec![(0, 0, 0)], 0).with_groups(vec![0, 1], true)
+    }
+
+    fn mk_found(key: Vec<Entry>, t: usize, group: u16, pos: [i16; 3], wedges: u8, lava_boost: bool) -> Found {
+        Found { key, t, group, pos, wedges, lava_boost, ..Default::default() }
+    }
+
+    fn merge_one(a: &mut Archive, f: Found) -> Merged {
+        let n = f.t + 1;
+        let r = Rollout {
+            src: 0,
+            node: 0,
+            frames: 0,
+            p: a.cells[0].p(),
+            inputs: vec![GamePad::new(0, 0, 0); n],
+            found: vec![f],
+        };
+        a.merge(r)
+    }
+
+    #[test]
+    fn pareto_faster_damaged_does_not_evict_healthy_and_slower_healthy_enters_alongside() {
+        let mut a = mk_archive();
+        let k1 = vec![(0, 0, 100)];
+        let k2 = vec![(0, 0, 200)];
+
+        // Part A: Healthy cell enters K1 at frame 100; faster damaged lava-boost arrives at frame 60.
+        let m_h1 = merge_one(&mut a, mk_found(k1.clone(), 99, 1, [0; 3], 8, false));
+        assert_eq!((m_h1.added, m_h1.changed), (1, 1));
+        let h1 = a.find_tier(&k1, false).expect("healthy K1 present");
+        assert_eq!(a.cells[h1].frames, 100);
+
+        // Faster damaged lava-boost arrives at frame 60: must NOT evict healthy K1,
+        // and must NOT earn Thompson novelty credit (`added == 0, changed == 0, !advanced`).
+        let m_d1 = merge_one(&mut a, mk_found(k1.clone(), 59, 1, [0; 3], 5, true));
+        assert_eq!((m_d1.added, m_d1.changed, m_d1.advanced), (0, 0, false));
+        assert_eq!(a.find_tier(&k1, false), Some(h1));
+        assert_eq!(a.cells[h1].frames, 100);
+        assert!(!a.cells[h1].dominated);
+        let d1 = a.find_tier(&k1, true).expect("faster damaged K1 coexists");
+        assert_ne!(d1, h1);
+        assert_eq!(a.cells[d1].frames, 60);
+        assert!(a.cells[d1].damaged);
+        assert!(a.cells[d1].lava_boost);
+        assert!(!a.cells[d1].dominated);
+
+        // Part B: Faster damaged cell claims K2 at frame 50 FIRST; slower healthy cell at frame 90
+        // must STILL be admitted alongside it (breaking the lava-bounce local-minimum trap).
+        let m_d2 = merge_one(&mut a, mk_found(k2.clone(), 49, 1, [0; 3], 5, true));
+        assert_eq!((m_d2.added, m_d2.changed), (0, 0));
+        let d2 = a.find_tier(&k2, true).expect("damaged K2 present");
+        assert_eq!(a.cells[d2].frames, 50);
+
+        assert!(a.wanted_tier(&k2, 90, false));
+        let m_h2 = merge_one(&mut a, mk_found(k2.clone(), 89, 1, [0; 3], 8, false));
+        assert_eq!((m_h2.added, m_h2.changed), (1, 1));
+        let h2 = a.find_tier(&k2, false).expect("slower healthy K2 enters alongside faster damaged");
+        assert_ne!(h2, d2);
+        assert_eq!(a.cells[h2].frames, 90);
+        assert!(!a.cells[h2].damaged);
+        assert!(!a.cells[d2].dominated, "faster damaged K2 is not dominated by slower healthy K2");
+    }
+
+    #[test]
+    fn pareto_faster_healthy_dominates_slower_damaged() {
+        let mut a = mk_archive();
+        let k = vec![(0, 0, 300)];
+
+        // Damaged cell enters K at frame 100.
+        merge_one(&mut a, mk_found(k.clone(), 99, 1, [0; 3], 5, false));
+        let d = a.find_tier(&k, true).expect("damaged K present");
+        assert!(!a.cells[d].dominated);
+
+        // Faster healthy cell arrives at frame 80: dominates the slower damaged cell.
+        let m = merge_one(&mut a, mk_found(k.clone(), 79, 1, [0; 3], 8, false));
+        assert_eq!(m.added, 1);
+        let h = a.find_tier(&k, false).expect("healthy K present");
+        assert_eq!(a.cells[h].frames, 80);
+        assert!(a.cells[d].dominated, "slower damaged cell is strictly dominated");
+        assert_eq!(a.find(&k), Some(h));
+
+        // Subsequent slower damaged state (frame 90 >= 80) is rejected.
+        assert!(!a.wanted_tier(&k, 90, true));
+        assert!(!a.wanted_tier(&k, 80, true));
+        let m_rej = merge_one(&mut a, mk_found(k.clone(), 89, 1, [0; 3], 4, true));
+        assert_eq!((m_rej.added, m_rej.changed), (0, 0));
+        assert_eq!(a.cells[d].frames, 100);
+
+        // Dominated damaged cell is never selected by select_with_frontier.
+        let mut rng = SmallRng::seed_from_u64(42);
+        for _ in 0..200 {
+            let picked = a.select_with_frontier(&mut rng, 8, 1.0);
+            assert_ne!(picked, d, "dominated cell must never be selected");
+        }
+
+        // An even faster damaged state (frame 40 < 80) can re-activate the damaged slot
+        // without evicting the healthy cell at frame 80.
+        assert!(a.wanted_tier(&k, 40, true));
+        merge_one(&mut a, mk_found(k.clone(), 39, 1, [0; 3], 5, true));
+        assert_eq!(a.cells[d].frames, 40);
+        assert!(!a.cells[d].dominated);
+        assert_eq!(a.cells[h].frames, 80);
+    }
+
+    #[test]
+    fn mid_lava_boost_does_not_get_altitude_lane_promotion() {
+        // BitFS configured declaratively via StageProgress::Axis with lane_bin = true.
+        let bitfs_prog = StageProgress::Axis {
+            axis: 'y',
+            offset: 5000.0,
+            step: 512.0,
+            weight: 3,
+            no_lava: true,
+            lane_bin: true,
+        };
+        let mut a_bitfs = mk_archive().with_stage_progresses(vec![None, Some(bitfs_prog)]);
+        let bitfs_lv_ar = (19 << 8) | 1;
+        let k_bitfs = vec![(0, 0, bitfs_lv_ar)];
+        merge_one(&mut a_bitfs, mk_found(k_bitfs.clone(), 19, 1, [0, 2000, 0], 5, true));
+        let d_bitfs = a_bitfs.find_tier(&k_bitfs, true).unwrap();
+        let d_lane = a_bitfs.cells[d_bitfs].lane as usize;
+        assert_eq!(
+            a_bitfs.groups[1].lanes[d_lane].sub_prog, 0,
+            "mid-ACT_LAVA_BOOST in BitFS must not claim altitude lane bonus"
+        );
+
+        // Grounded healthy state at the same height DOES claim BitFS altitude Milestone Lane.
+        merge_one(&mut a_bitfs, mk_found(k_bitfs.clone(), 29, 1, [0, 2000, 0], 8, false));
+        let h_bitfs = a_bitfs.find_tier(&k_bitfs, false).unwrap();
+        let h_lane = a_bitfs.cells[h_bitfs].lane as usize;
+        assert_ne!(h_lane, d_lane, "BitFS grounded altitude lane should be separate from mid-lava-boost");
+        assert_eq!(a_bitfs.groups[1].lanes[h_lane].sub_prog, ((2000 + 5000) / 512) * 3);
+
+        // LLL Volcano configured declaratively via StageProgress::Axis with lane_bin = false.
+        let volc_prog = StageProgress::Axis {
+            axis: 'y',
+            offset: 0.0,
+            step: 400.0,
+            weight: 3,
+            no_lava: true,
+            lane_bin: false,
+        };
+        let mut a_volc = mk_archive().with_stage_progresses(vec![None, Some(volc_prog)]);
+        let volc_lv_ar = (22 << 8) | 2;
+        let k_volc = vec![(0, 0, volc_lv_ar)];
+        merge_one(&mut a_volc, mk_found(k_volc.clone(), 19, 1, [0, 2400, 0], 5, true));
+        let d_volc = a_volc.find_tier(&k_volc, true).unwrap();
+        let d_vlane = a_volc.cells[d_volc].lane as usize;
+        assert_eq!(
+            a_volc.groups[1].lanes[d_vlane].sub_prog, 0,
+            "mid-ACT_LAVA_BOOST in LLL Volcano must not claim altitude lane bonus"
+        );
+
+        // Grounded healthy state at the same height DOES claim Volcano altitude bonus.
+        merge_one(&mut a_volc, mk_found(k_volc.clone(), 29, 1, [0, 2400, 0], 8, false));
+        let h_volc = a_volc.find_tier(&k_volc, false).unwrap();
+        let h_vlane = a_volc.cells[h_volc].lane as usize;
+        assert_eq!(a_volc.groups[1].lanes[h_vlane].sub_prog, (2400 / 400) * 3);
+    }
+
+    #[test]
+    fn declarative_stage_progress_spline_thresholds_and_fresh_like() {
+        use crate::objectives::progress::ProgressThreshold;
+
+        // 1. Spline progress ("bits"): on-path advances bonus + lane; off-path gets 0 bonus.
+        let bits_prog = StageProgress::Spline {
+            name: "bits".to_string(),
+            max_off: 1800.0,
+            step: 1200.0,
+            weight: 4,
+            no_lava: true,
+            lane_bin: true,
+        };
+        let mut a_bits = mk_archive().with_stage_progresses(vec![None, Some(bits_prog)]);
+        let bits_key_a = vec![(0, 0, (21 << 8) | 1), (0, 3, 1)];
+        let bits_key_b = vec![(0, 0, (21 << 8) | 1), (0, 3, 2)];
+        // Near the end of BITS_PATH: [351, 6652, -6030].
+        merge_one(&mut a_bits, mk_found(bits_key_a.clone(), 10, 1, [351, 6652, -6030], 8, false));
+        // Far off-path east tower: [7680, 4864, 0].
+        merge_one(&mut a_bits, mk_found(bits_key_b.clone(), 11, 1, [7680, 4864, 0], 8, false));
+        let ca = a_bits.find(&bits_key_a).unwrap();
+        let cb = a_bits.find(&bits_key_b).unwrap();
+        let la = a_bits.cells[ca].lane as usize;
+        let lb = a_bits.cells[cb].lane as usize;
+        assert_ne!(la, lb, "on-path and off-path BitS cells must occupy separate Milestone Lanes");
+        assert!(a_bits.groups[1].lanes[la].sub_prog >= 40, "near-pipe BitS cell should earn high spline bonus");
+        assert_eq!(a_bits.groups[1].lanes[lb].sub_prog, 0, "off-path BitS tower must earn 0 spline bonus");
+
+        // 2. Thresholds progress (Upstairs_Key2) + fresh_like preservation.
+        let up_prog = StageProgress::Thresholds {
+            steps: vec![
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(4600.0), max_y: None, min_z: None, max_z: Some(-2200.0), min_keys: Some(2), bonus: 60 },
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(3050.0), max_y: None, min_z: None, max_z: Some(3650.0), min_keys: Some(2), bonus: 45 },
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(3050.0), max_y: None, min_z: None, max_z: None, min_keys: Some(2), bonus: 35 },
+                ProgressThreshold { min_x: None, max_x: None, min_y: Some(2150.0), max_y: None, min_z: Some(4950.0), max_z: None, min_keys: Some(2), bonus: 20 },
+            ],
+            no_lava: true,
+            lane_bin: true,
+        };
+        let s = dummy_save();
+        let a_up = mk_archive().with_stage_progresses(vec![None, Some(up_prog)]);
+        let mut a_fresh = a_up.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+        let k_top = vec![(0, 0, (6 << 8) | 2), (0, 1, 2), (0, 3, 1)];
+        let k_low = vec![(0, 0, (6 << 8) | 2), (0, 1, 2), (0, 3, 2)];
+        merge_one(&mut a_fresh, mk_found(k_top.clone(), 10, 1, [0, 4700, -2500], 8, false));
+        merge_one(&mut a_fresh, mk_found(k_low.clone(), 11, 1, [0, 2200, 5100], 8, false));
+        let l_top = a_fresh.cells[a_fresh.find(&k_top).unwrap()].lane as usize;
+        let l_low = a_fresh.cells[a_fresh.find(&k_low).unwrap()].lane as usize;
+        assert_ne!(l_top, l_low);
+        assert_eq!(a_fresh.groups[1].lanes[l_top].sub_prog, 60);
+        assert_eq!(a_fresh.groups[1].lanes[l_low].sub_prog, 20);
+    }
+
+    #[test]
+    fn declarative_stage_bonus_unblocks_120star_caps_and_coins_bonus() {
+        let s = dummy_save();
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(25)],
+            );
+        // BitFS (level 19) at 40 stars, 1 key, ddd=0, 6 red coins, 70 coins (bucket 7).
+        let k = vec![
+            (0, 0, (19 << 8) | 1),
+            (0, 1, 1),
+            (0, 2, 40),
+            (0, 6, 0),
+            (1, 4, 6),
+            (1, 5, 7),
+        ];
+        merge_one(&mut a, mk_found(k.clone(), 10, 1, [0; 3], 8, false));
+        let ci = a.find(&k).unwrap();
+        let li = a.cells[ci].lane as usize;
+        // eff_stars must NOT be capped at 15: 1*1000 + 40*20 + 0 + 25 = 1825.
+        assert_eq!(a.groups[1].lanes[li].prog, 1825);
+        // rc_bonus (6*5=30) + coins_bonus (7*4=28) = 58.
+        assert_eq!(a.groups[1].lanes[li].sub_prog, 58);
+        assert_eq!(a.cells[ci].coins, 7);
+    }
+
+    #[test]
+    fn bounded_coin_pareto_frontier_dominates_and_thins_endpoints() {
+        let s = dummy_save();
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(10)],
+            );
+        let mk_key = |coins: i32| vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
+
+        // Insert 8 strictly non-dominated (coins, frames) pairs: (10,100), (20,120), ..., (80,240).
+        for step in 1..=8i32 {
+            let coins = step * 10;
+            let t = (80 + step * 20 - 1) as usize;
+            merge_one(&mut a, mk_found(mk_key(coins), t, 1, [0; 3], 8, false));
+        }
+        // Strictly dominated point (50 coins at frame 230 — worse than (60,200) and (80,240)? wait: (60,200) has more coins & fewer frames) must be rejected.
+        assert!(!a.wanted_tier(&mk_key(50), 230, false));
+        // Strictly dominating point (90 coins at frame 150) must be accepted and dominate slower/lower-coin cells!
+        assert!(a.wanted_tier(&mk_key(90), 150, false));
+
+        // Active frontier must stay bounded at <= COIN_PARETO_MAX and keep both min_frames (10c@100f) and max_coins (80c@240f).
+        let active: Vec<(i16, u32)> = a
+            .cells
+            .iter()
+            .filter(|c| c.group == 1 && !c.damaged && !c.dominated)
+            .map(|c| (c.coins, c.frames))
+            .collect();
+        assert!(active.len() <= COIN_PARETO_MAX, "frontier len {} exceeds cap", active.len());
+        assert!(active.contains(&(10, 100)), "min_frames endpoint must be preserved: {active:?}");
+        assert!(active.contains(&(80, 240)), "max_coins endpoint must be preserved: {active:?}");
+
+        // Now insert (90 coins, 150 frames): dominates everything with coins <= 90 and frames >= 150!
+        merge_one(&mut a, mk_found(mk_key(90), 149, 1, [0; 3], 8, false));
+        let active2: Vec<(i16, u32)> = a
+            .cells
+            .iter()
+            .filter(|c| c.group == 1 && !c.damaged && !c.dominated)
+            .map(|c| (c.coins, c.frames))
+            .collect();
+        assert!(active2.contains(&(90, 150)));
+        assert!(!active2.iter().any(|&(c, f)| c < 90 && f >= 150));
+    }
+
+    #[test]
+    fn find_pareto_min_coins_queries_stripped_key_and_enforces_threshold() {
+        let s = dummy_save();
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(10)],
+            );
+        let mk_key = |coins: i32| vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
+        merge_one(&mut a, mk_found(mk_key(10), 99, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(mk_key(45), 149, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(mk_key(75), 199, 1, [0; 3], 8, false));
+
+        let stripped = vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345)];
+        // Asking `find` on stripped key returns None (exact `coin_pareto` stripped),
+        // while exact key finds the 10-coin cell!
+        assert_eq!(a.find(&stripped), None);
+        let fastest = a.find(&mk_key(10)).unwrap();
+        assert_eq!(a.cells[fastest].coins, 10);
+
+        // `find_pareto_min_coins` with 40 returns the 45-coin @ 150f cell.
+        let c40 = a.find_pareto_min_coins(&stripped, 40).unwrap();
+        assert_eq!(a.cells[c40].coins, 45);
+        assert_eq!(a.cells[c40].frames, 150);
+
+        // With 70 returns 75-coin @ 200f cell.
+        let c70 = a.find_pareto_min_coins(&stripped, 70).unwrap();
+        assert_eq!(a.cells[c70].coins, 75);
+
+        // With 80 (unavailable) returns None rather than falling back to 10c!
+        assert_eq!(a.find_pareto_min_coins(&stripped, 80), None);
+    }
+
+    #[test]
+    fn coin_pareto_sub_prog_dominates_zero_coin_star_and_lens() {
+        let s = dummy_save();
+        // obj 0 = Root, obj 1 = Stage (coin_pareto), obj 2 = StarCollect, obj 3 = Lens
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1, 1, 1], true)
+            .with_milestone_masks(
+                vec![0, 0, 0, 0],
+                vec![false, false, true, false],
+                vec![false, false, false, false],
+                vec![false, false, false, false],
+                vec![false, true, false, false],
+                vec![false, false, false, true],
+                vec![None, None, None, None],
+                vec![None, Some(50), None, None],
+            );
+        // 0c near regular star (StarCollect field 1 = 0): near_star_bonus must be 0 while coins < 100!
+        let k_star0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 1), (1, 9, 0), (2, 1, 0)];
+        // 0c in a BLJ Lens (Lens field 4 = 1): capped at 15 while coins < 100!
+        let k_lens0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 2), (1, 9, 0), (3, 4, 1)];
+        // 30c normal cell: coins_bonus = (30/5)*6 = 36 > 15 and > 0!
+        let k_c30 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 3), (1, 9, 30)];
+        // 100c near companion star: coins_bonus = 120 + near_star_bonus = 40 -> 160!
+        let k_c100_star = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 4), (1, 9, 100), (2, 1, 0)];
+
+        merge_one(&mut a, mk_found(k_star0.clone(), 50, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(k_lens0.clone(), 60, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(k_c30.clone(), 120, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(k_c100_star.clone(), 300, 1, [0; 3], 8, false));
+
+        let l_star0 = a.cells[a.find(&k_star0).unwrap()].lane as usize;
+        let l_lens0 = a.cells[a.find(&k_lens0).unwrap()].lane as usize;
+        let l_c30 = a.cells[a.find(&k_c30).unwrap()].lane as usize;
+        let l_c100 = a.cells[a.find(&k_c100_star).unwrap()].lane as usize;
+
+        assert_eq!(a.groups[1].lanes[l_star0].sub_prog, 0);
+        assert_eq!(a.groups[1].lanes[l_lens0].sub_prog, 15);
+        assert_eq!(a.groups[1].lanes[l_c30].sub_prog, 36);
+        assert!(a.groups[1].lanes[l_c30].sub_prog > a.groups[1].lanes[l_lens0].sub_prog);
+        assert_eq!(a.groups[1].lanes[l_c100].sub_prog, 160);
+    }
+
+    #[test]
+    fn countdown_object_count_and_hp_boss_drive_sub_prog() {
+        let s = dummy_save();
+        // obj 0 = Root, obj 1 = Stage, obj 2 = ObjectCount(max_count=4), obj 3 = EyerokPunchEye(max_hp=8)
+        let a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1, 1, 1], true)
+            .with_milestone_masks(
+                vec![0, 0, 1, 3],
+                vec![false, false, false, false],
+                vec![false, false, false, false],
+                vec![false, false, false, false],
+                vec![false, true, false, false],
+                vec![false, false, false, false],
+                vec![None, None, None, None],
+                vec![None, Some(50), None, None],
+            )
+            .with_countdown_bonuses(vec![None, None, Some(4), None], vec![None, None, None, Some(8)]);
+        let mut a = a.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+
+        let k_p4 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 1), (2, 0, 4)];
+        let k_p2 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 2), (2, 0, 2)];
+        let k_p0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 3), (2, 0, 0)];
+        let k_eye8 = vec![(0, 0, (8 << 8) | 3), (0, 2, 60), (1, 0, 4), (3, 0, 8)];
+        let k_eye5 = vec![(0, 0, (8 << 8) | 3), (0, 2, 60), (1, 0, 5), (3, 0, 5)];
+        let k_eye0 = vec![(0, 0, (8 << 8) | 3), (0, 2, 60), (1, 0, 6), (3, 0, 0), (3, 1, 2)];
+
+        for (idx, k) in [k_p4.clone(), k_p2.clone(), k_p0.clone(), k_eye8.clone(), k_eye5.clone(), k_eye0.clone()].into_iter().enumerate() {
+            merge_one(&mut a, mk_found(k, 50 + idx * 10, 1, [0; 3], 8, false));
+        }
+
+        let sub = |k: &Vec<Entry>| a.groups[1].lanes[a.cells[a.find(k).unwrap()].lane as usize].sub_prog;
+        assert_eq!(sub(&k_p4), 0);
+        assert_eq!(sub(&k_p2), 20);
+        assert_eq!(sub(&k_p0), 40);
+        assert_eq!(sub(&k_eye8), 0);
+        assert_eq!(sub(&k_eye5), 30);
+        assert_eq!(sub(&k_eye0), 80);
+    }
 }

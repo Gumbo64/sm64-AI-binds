@@ -598,12 +598,31 @@ fn air_actionable(a: u32) -> bool {
     matches!(a, ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_TRIPLE_JUMP | ACT_BACKFLIP | ACT_SIDE_FLIP)
 }
 
+/// Whether `ACT_LEDGE_GRAB` should fire an instant 1-frame `Z_TRIG` cancel
+/// (`let_go_of_ledge`, `mario_actions_automatic.c:509-520`) instead of a 14f climb:
+/// - `dy <= -150.0` (target is below — drop off immediately!), OR
+/// - walkable floor exists within `100.0` below `pos` at `pos - 60 * facing`
+///   (`let_go_of_ledge` 1-frame floor snap!).
+fn ledge_z_cancel(st: &St, ctx: &Ctx) -> bool {
+    if ctx.dy <= -150.0 {
+        return true;
+    }
+    let f = facing_dir(st);
+    let bx = st.pos[0] - 60.0 * f[0];
+    let bz = st.pos[2] - 60.0 * f[1];
+    geom::with_grid(st.zone(), |g| {
+        g.floor_below(bx, bz, st.pos[1] + 5.0)
+            .is_some_and(|fl| st.pos[1] - fl.y <= geom::LEDGE_DROP)
+    })
+    .unwrap_or(false)
+}
+
 fn select(st: &St, key: &MoveKey, ctx: &Ctx) -> MoveKind {
     use GeomClass as G;
     use StartClass as S;
     let a = st.action;
     match key.start {
-        S::LedgeGrab => return if ctx.dy > -150.0 { MoveKind::LedgeClimb } else { MoveKind::Air },
+        S::LedgeGrab => return MoveKind::LedgeClimb,
         S::HitWall => {
             // Kick off unless the target is well below on this side: it
             // turns him around with 52 up (a reversal, or the next wall
@@ -706,6 +725,16 @@ fn select(st: &St, key: &MoveKey, ctx: &Ctx) -> MoveKind {
     match key.geom {
         G::SteepUp if ctx.dy > -50.0 => return MoveKind::UphillKick,
         G::Pit => {
+            // Static-mesh probes cannot see dynamic moving platforms/stairways
+            // (BitFS moving stairs, tilting pyramids, BitS elevators/seesaws).
+            // When standing on a floor object, never freeze with Stop/FallSafe
+            // just because the static floor far below is lava/void!
+            if st.floor_obj.is_some() {
+                if ctx.dy > 50.0 {
+                    return MoveKind::LedgeJump;
+                }
+                return MoveKind::Run;
+            }
             // A drop that would hurt (by the floor below the edge): stop
             // at the edge rather than take it.
             if let Some((edge, depth)) = ctx.ahead.as_ref().and_then(|ah| ah.drop_depth(ctx.base)) {
@@ -815,6 +844,26 @@ fn select(st: &St, key: &MoveKey, ctx: &Ctx) -> MoveKind {
 // ---------------------------------------------------------------------------
 // Pads.
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum UphillStyle {
+    /// A held on the ground (pressed on landing), B tapped on ground
+    /// frames: the user's "hold A, press B whenever you touch the ground".
+    Kick,
+    /// A on landings and even ground frames, B in the air (jump kicks).
+    AirKick,
+    /// Jumps only.
+    Jump,
+}
+
+fn uphill_style() -> UphillStyle {
+    static S: std::sync::OnceLock<UphillStyle> = std::sync::OnceLock::new();
+    *S.get_or_init(|| match std::env::var("OBRRT_MOVES_UPHILL").as_deref() {
+        Ok("jump") => UphillStyle::Jump,
+        Ok("airkick") => UphillStyle::AirKick,
+        _ => UphillStyle::Kick,
+    })
+}
+
 /// The pad for `kind` this frame, for a target to stop at.
 pub fn pad_for(kind: MoveKind, st: &St, target: [f32; 3], frame: usize) -> GamePad {
     pad_for_with(kind, st, target, Arrival::Stop, frame)
@@ -856,20 +905,46 @@ pub fn pad_for_with(kind: MoveKind, st: &St, target: [f32; 3], arrival: Arrival,
     };
     match kind {
         MoveKind::Run => pad(0),
-        MoveKind::Air => pad(short_a),
-        MoveKind::Stop => GamePad::new(0, 0, 0),
-        MoveKind::UphillKick => {
-            if air {
-                pad(rising_a)
-            } else if is_landing(a) && (st.floor_normal[1] >= steep_limit(st.floor_type) || st.forward_vel.abs() > 3.0) {
-                // The jump first: B on a landing frame kicks instead. Only
-                // a stall on a steep floor (a steep jump straight up and
-                // down at 0 speed) takes the kick's hop there.
-                pad(A_BUTTON)
-            } else {
-                pad(A_BUTTON | if even { B_BUTTON } else { 0 })
-            }
+        MoveKind::Air => {
+            // Fall-damage cancel reflex: when falling near terminal speed into
+            // solid non-water ground, press B to air-kick (resets peakHeight)
+            // or air-dive (DIVE_SLIDE never checks fall damage) instead of
+            // eating an 82-frame hard knockback.
+            let h = st.pos[1] - st.floor_y;
+            let fall_cancel = air
+                && air_actionable(a)
+                && st.vel[1] <= -52.0
+                && h > 10.0
+                && h <= 360.0
+                && st.floor_y > -10500.0
+                && st.floor_y > st.water_level as f32 + 40.0;
+            pad(if fall_cancel { B_BUTTON } else { short_a })
         }
+        MoveKind::Stop => GamePad::new(0, 0, 0),
+        MoveKind::UphillKick => match uphill_style() {
+            UphillStyle::Kick => {
+                if air {
+                    pad(rising_a)
+                } else if is_landing(a) && (st.floor_normal[1] >= steep_limit(st.floor_type) || st.forward_vel.abs() > 3.0) {
+                    // The jump first: B on a landing frame kicks instead. Only
+                    // a stall on a steep floor (a steep jump straight up and
+                    // down at 0 speed) takes the kick's hop there.
+                    pad(A_BUTTON)
+                } else {
+                    pad(A_BUTTON | if even { B_BUTTON } else { 0 })
+                }
+            }
+            style => {
+                if air {
+                    let kick = style == UphillStyle::AirKick
+                        && matches!(a, ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL)
+                        && st.forward_vel <= 28.0;
+                    pad(rising_a | if kick { B_BUTTON } else { 0 })
+                } else {
+                    pad(ground_a)
+                }
+            }
+        },
         MoveKind::LedgeJump => pad(if air { short_a } else { ground_a }),
         MoveKind::GapJump => pad(if air { rising_a } else { ground_a }),
         MoveKind::LongJumpChain | MoveKind::GapLongJump => {
@@ -989,7 +1064,14 @@ pub fn pad_for_with(kind: MoveKind, st: &St, target: [f32; 3], arrival: Arrival,
         // Let go of the stick at the edge (decelerates; the GA can still
         // try the drop).
         MoveKind::FallSafe => GamePad::new(0, 0, 0),
-        MoveKind::LedgeClimb => pad(if even { A_BUTTON } else { 0 }),
+        MoveKind::LedgeClimb => {
+            let ctx = Ctx::with(st, target, arrival);
+            if ledge_z_cancel(st, &ctx) {
+                pad(if st.action_timer == 0 || even { Z_TRIG } else { 0 })
+            } else {
+                pad(if even { A_BUTTON } else { 0 })
+            }
+        }
         MoveKind::SlideEscape => pad(if even { A_BUTTON } else { 0 }),
         MoveKind::SlideRide => pad(0),
     }
@@ -1096,10 +1178,18 @@ pub fn install_controller() {
 }
 
 /// [`install_controller`] with the move library steering, and static floor
-/// snapshots on (run/src/main.rs).
+/// snapshots on (`OBRRT_MOVES=1`, run/src/main.rs).
 pub fn install() {
     obrrt_core::geo::want_static_floors();
     library().steer.store(true, Ordering::Relaxed);
+}
+
+/// [`install_controller`] with static floor snapshots for the GA's move
+/// policies (`OBRRT_MOVE_GA=1` without `OBRRT_MOVES=1`): the default
+/// steering stays generic.
+pub fn install_policies() {
+    obrrt_core::geo::want_static_floors();
+    library();
 }
 
 /// Turns the move library's steering off again (labs comparing both).

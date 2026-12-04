@@ -16,6 +16,7 @@ pub const PAINTINGS: &[Painting] = &[
     Painting { name: "thi_tiny", area: 2, dest: LEVEL_THI, pitch: 0.0, yaw: 180.0, corner: [-4598.7842, 1354.752, 3005.44], size: 393.216 },
     Painting { name: "ttm", area: 2, dest: LEVEL_TTM, pitch: 0.0, yaw: 180.0, corner: [-546.816, 1356.8, 3813.376], size: 256.0 },
     Painting { name: "ttc", area: 2, dest: LEVEL_TTC, pitch: 0.0, yaw: 180.0, corner: [0.0, 2713.6, 7232.5122], size: 409.6 },
-    Painting { name: "sl", area: 1, dest: LEVEL_SL, pitch: 0.0, yaw: 0.0, corner: [3179.52, 1408.0, -271.36], size: 716.8 },
+    Painting { name: "sl", area: 2, dest: LEVEL_SL, pitch: 0.0, yaw: 0.0, corner: [3179.52, 1408.0, -271.36], size: 716.8 },
     Painting { name: "thi_huge", area: 2, dest: LEVEL_THI, pitch: 0.0, yaw: 0.0, corner: [-5614.5918, 1510.4, -3292.16], size: 1638.4 },
+    Painting { name: "rr", area: 2, dest: LEVEL_RR, pitch: 270.0, yaw: 0.0, corner: [-3513.0, 2816.0, 5784.0], size: 205.0 },
 ];

@@ -1,0 +1,33 @@
+{
+  "rom": "jp",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/jp120_v057_seed.m64",
+  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_jp_v057.json",
+  "sites_loaded": 25,
+  "zero_f_sites": 25,
+  "slice_frames": 5927,
+  "base_end_rng": "0x5610",
+  "n_targets": 2,
+  "combos_evaluated": 300,
+  "combos_preserved_pos": 230,
+  "distinct_end_rngs_achieved": 88,
+  "mitm_exact_additive_rate": "0/32",
+  "target_hits": 0,
+  "wall_s": 33.81,
+  "eval_rate_combos_per_s": 8.9,
+  "best": {
+    "combo_id": 140,
+    "cost_frames": 0,
+    "n_flips": 3,
+    "choices": {
+      "L22A2_f99305_f100350": 2,
+      "L22A2_f99305_f100430": 1,
+      "L8A1_f102479_f103332": 1
+    },
+    "end_rng": 53860,
+    "end_gt": 104535,
+    "end_dist": 0.0,
+    "hit_target": false,
+    "min_residual": 24781,
+    "ttc_speed": 0
+  }
+}

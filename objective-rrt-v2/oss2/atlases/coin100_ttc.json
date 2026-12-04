@@ -1,0 +1,128 @@
+{
+  "name": "Coin100TTC",
+  "version": "us",
+  "doc": "100-Coin Verification Atlas for TTC (7310M Visit #101, Act 1, 112->114*, gTTCSpeedSetting=2 RANDOM, 35hb switch + S6 Red Coins).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 6.0,
+      "CoinFormation::Sweep": 14.0,
+      "Coins::Milestone": 20.0,
+      "Coins::Reach100": 32.0,
+      "Coins::Spawn100NearStar": 38.0,
+      "Coins::ClusterTour": 32.0,
+      "TwoStar::CoinRun": 32.0,
+      "BlueCoinSwitch::Press": 28.0,
+      "BlueCoinSwitch::Run": 32.0,
+      "HiddenBlueCoin::Collect": 32.0,
+      "RedCoin::Next": 10.0,
+      "RedCoin::Chain2": 10.0,
+      "Object::Break": 2.0,
+      "Platform::Board": 24.0,
+      "Platform::Ride": 24.0,
+      "Pole::Climb": 20.0,
+      "WallKick::Climb": 16.0,
+      "TripleJumpWallKick::Climb": 14.0,
+      "Tech::Blj": 16.0,
+      "Tech::BljRun": 16.0,
+      "Mission::ReachRedCoinStar": 0.0,
+      "Star::Collect": 28.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100TTCAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 520094478,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_TTC",
+        "doc": "Tick Tock Clock (100c + S6 Stop Time for Red Coins, key_ttc_speed: true).",
+        "params": {
+          "level": 14,
+          "min_keys": 1,
+          "min_stars": 112,
+          "max_stars": 114,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_ttc_speed": true,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 5,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 50,
+          "progress": { "kind": "axis", "axis": "y", "offset": 5000.0, "step": 400.0, "weight": 6 },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "RedCoin::Next": 10.0,
+                "Npc::Talk": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 24.0,
+                "Mission::ReachStar": 20.0,
+                "RedCoin::Next": 36.0,
+                "RedCoin::Chain2": 28.0,
+                "Mission::ReachRedCoinStar": 40.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "BlueSwitchFacet", "name": "TTCBlueSwitch", "params": { "level": 14, "area": 1 } },
+          { "kind": "CloneHoldFacet", "name": "TTCBobombClone", "params": { "level": 14, "area": 1, "bhv": "bhvBobomb" } },
+          { "kind": "Lens", "name": "TTCBLJStep", "params": { "center": [505, -4407, -721], "radius": 450, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
+          { "kind": "StarCollect", "name": "TTCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_TTC",
+        "doc": "Exit to Castle Upstairs at 114* after 100c + S6.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 114,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

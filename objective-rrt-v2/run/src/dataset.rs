@@ -29,7 +29,7 @@ use std::sync::Mutex;
 use anyhow::{Result, bail, ensure};
 use obrrt_core::features::{self, Features};
 use obrrt_core::{GamePad, St, read_state};
-use sm64_binds::{SM64Game, SM64GameGenerator};
+use sm64_binds::SM64Game;
 
 const HIST: usize = 4;
 const TAIL: u32 = 64;
@@ -205,7 +205,7 @@ fn tree_shard(rom: &str, records: &[(i32, Vec<GamePad>)], selected: &[(u32, u8)]
         v.sort_unstable();
     }
 
-    let game_gen = SM64GameGenerator::from_file(rom)?;
+    let game_gen = obrrt_core::version::generator(rom)?;
     let mut game = game_gen.create_game()?;
     let mut before = read_state(&game, 0, false);
     let mut frame = 0u32;
@@ -272,7 +272,7 @@ fn tas(rom: &str, movie: &str, dir: &str) -> Result<()> {
 
     let zones = Zones { dir: format!("{dir}/zones"), done: Mutex::new(HashSet::new()) };
     fs::create_dir_all(&zones.dir)?;
-    let game_gen = SM64GameGenerator::from_file(rom)?;
+    let game_gen = obrrt_core::version::generator(rom)?;
     let mut game = game_gen.create_game()?;
     let mut out = Out::new(&format!("{dir}/s0"))?;
     let mut hist = Hist::default();
@@ -308,7 +308,8 @@ fn main() -> Result<()> {
                 "obj_int_cols": features::OBJ_INT_COLS, "obj_flt_cols": features::OBJ_FLT_COLS,
                 "tri_cols": features::TRI_COLS, "events": features::EVENT_NAMES,
                 "max_obj": features::MAX_OBJ, "max_dsurf": features::MAX_DSURF, "hist": HIST,
-                "behaviours": obrrt_core::layout::BEHAVIOURS.iter().map(|b| b.1).collect::<Vec<_>>(),
+                // The embedding vocabulary: the US list (features::bhv_index maps JP scripts onto it by name).
+                "behaviours": obrrt_core::layout::us::ADDRS.behaviours.iter().map(|b| b.1).collect::<Vec<_>>(),
             });
             fs::write(&args[2], serde_json::to_string_pretty(&j)?)?;
         }

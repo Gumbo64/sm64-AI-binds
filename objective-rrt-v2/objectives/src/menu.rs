@@ -42,6 +42,7 @@
 //! `OBRRT_FAST_MODAL=0` restores the old fixed macros: the stick held toward
 //! the option and A every 4th frame.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, START_BUTTON};
 use obrrt_core::layout::{MENU_OPT_CONTINUE_DONT_SAVE, MENU_OPT_SAVE_AND_CONTINUE};
@@ -54,6 +55,19 @@ const LIMIT: usize = 900;
 /// state that takes a press (ingame_menu.c:41-46).
 const DIALOG_STATE_VERTICAL: i8 = 1;
 
+static FAST: AtomicBool = AtomicBool::new(true);
+
+/// Frame-optimal policies (true, the default) or the old every-4th-frame
+/// macros (false) for dialogs and menus.
+pub fn set_fast(on: bool) {
+    FAST.store(on, Ordering::Relaxed);
+    obrrt_core::set_early_dialog_end(on);
+}
+
+pub(crate) fn fast() -> bool {
+    FAST.load(Ordering::Relaxed)
+}
+
 /// A new press of `a` or `b` (whichever the last frame didn't hold).
 pub(crate) fn press(played: &[GamePad], a: u16, b: u16) -> u16 {
     if played.last().is_some_and(|p| p.button & a != 0) { b } else { a }
@@ -64,6 +78,11 @@ pub(crate) fn press(played: &[GamePad], a: u16, b: u16) -> u16 {
 /// cursor once, then only every few frames).
 pub(crate) fn nudge(played: &[GamePad], dir: (i8, i8)) -> (i8, i8) {
     if played.last().is_some_and(|p| (p.stick_x, p.stick_y) == dir) { (0, 0) } else { dir }
+}
+
+/// The stick held at (x, y), A pressed every 4th frame.
+fn press_through(x: i8, y: i8, frames: usize) -> Vec<GamePad> {
+    (0..frames).map(|f| GamePad::new(if f % 4 == 3 { A_BUTTON } else { 0 }, x, y)).collect()
 }
 
 /// ETA while a dialog or menu is still open: a small constant (a press and
@@ -119,6 +138,10 @@ impl Dialog {
 }
 
 impl Objective for Dialog {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): dialogs and menus: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         match self.answer {
             Answer::Read => "Dialog::Read",
@@ -156,6 +179,9 @@ impl Objective for Dialog {
             Answer::Yes => -127,
             Answer::No => 127,
         };
+        if !fast() {
+            return Some(Budget::Macro(press_through(x, 0, LIMIT)));
+        }
         let line = match self.answer {
             Answer::Read => None,
             Answer::Yes => Some(1),
@@ -200,6 +226,10 @@ impl SaveMenu {
 }
 
 impl Objective for SaveMenu {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): dialogs and menus: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         if self.option == MENU_OPT_SAVE_AND_CONTINUE { "Menu::SaveAndContinue" } else { "Menu::ContinueNoSave" }
     }
@@ -223,6 +253,9 @@ impl Objective for SaveMenu {
     fn fixed(&self) -> Option<Budget> {
         // The cursor runs 1 (top) to 3, clamped: up reaches 1, down 3.
         let y = if self.option == MENU_OPT_SAVE_AND_CONTINUE { 127 } else { -127 };
+        if !fast() {
+            return Some(Budget::Macro(press_through(0, y, LIMIT)));
+        }
         let target = self.option as i8;
         let policy = PadPolicy::new(move |traj, played| {
             let s = traj.last().unwrap();
@@ -254,40 +287,46 @@ pub struct SelectAct {
     /// Cursor position (among selectable acts) of `act`, and the right (+)
     /// or left (-) taps from where the cursor starts.
     target: i8,
+    taps: i32,
 }
 
 impl SelectAct {
-    /// The acts worth selecting on the act select screen open in `b`: those
-    /// it can load whose star is missing. The game loads min(selected act,
-    /// first missing act), so that is the first missing act; when only the
-    /// 100-coin star is missing, every act (it can be collected in any).
+    /// The acts worth selecting on the act select screen open in `b`.
+    /// SM64 (`star_select.c:435-439`) loads `min(selected_act, sInitSelectedActNum)`,
+    /// so every selectable act in `1..=b.act_init` loads a distinct act number
+    /// (allowing 120-star routes to legally enter earlier acts like Act 1 after
+    /// collecting later acts, e.g. CCM Act 1 after Act 2/5, WF Act 1 after Act 2,
+    /// TTC Act 1 after Act 2). When all 6 act stars are collected (`acts_done`)
+    /// or 6+ stars give 7 slots (`b.act_init > 6`), every act `1..=6` is offered.
     pub fn options(b: &St) -> Vec<SelectAct> {
         let course = b.course;
         let acts_done = (0..6).all(|i| b.has_star(course, i));
+        // Selectable acts, in cursor order: collected ones and the first
+        // missing one (all six once the acts are done, or with seven slots).
+        let selectable: Vec<u8> = (1..=6u8)
+            .filter(|&a| acts_done || b.act_init > 6 || b.has_star(course, a - 1) || a == b.act_init)
+            .collect();
         let mut acts: Vec<u8> = Vec::new();
         if acts_done {
             if !b.has_star(course, 6) {
                 acts.extend(1..=6);
             }
-        } else if (1..=6).contains(&b.act_init) && !b.has_star(course, b.act_init - 1) {
-            acts.push(b.act_init);
+        } else if (1..=6).contains(&b.act_init) {
+            acts.extend(selectable.iter().copied().filter(|&a| a <= b.act_init));
         } else if b.act_init > 6 {
             // Five act stars and the 100-coin star (six obtained): seven
             // slots show, every one selectable, and the act under the cursor
             // loads (bhv_act_selector_init sets the default to the slot count).
-            acts.extend((1..=6u8).filter(|&a| !b.has_star(course, a - 1)));
+            acts.extend(1..=6);
         }
         if acts.is_empty() {
             // Course done: still leave the screen (the first missing act or 1).
             acts.push(b.act_init.clamp(1, 6));
         }
-        // Selectable acts, in cursor order: collected ones and the first
-        // missing one (all six once the acts are done, or with seven slots).
-        let selectable: Vec<u8> = (1..=6u8).filter(|&a| acts_done || b.act_init > 6 || b.has_star(course, a - 1) || a == b.act_init).collect();
         acts.into_iter()
             .map(|act| {
                 let target = selectable.iter().position(|&a| a == act).unwrap_or(0) as i32;
-                SelectAct { course, act, target: target as i8 }
+                SelectAct { course, act, target: target as i8, taps: target - b.act_cursor as i32 }
             })
             .collect()
     }
@@ -302,6 +341,10 @@ impl SelectAct {
 }
 
 impl Objective for SelectAct {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): dialogs and menus: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "Menu::SelectAct"
     }
@@ -312,9 +355,9 @@ impl Objective for SelectAct {
         1.0
     }
     fn base_criteria(&self, s: &St) -> bool {
-        // Only while this act is still an option here (the pool keeps
+        // Fast: only while this act is still an option here (the pool keeps
         // the options of earlier screens, whose act may be done by now).
-        s.act_select && s.course == self.course && self.target_in(s).is_some()
+        s.act_select && s.course == self.course && (!fast() || self.target_in(s).is_some())
     }
     /// v1 ranked dialog and menu starts by frame (`frame / 30`): the
     /// earliest first (the same dialog or menu, reached soonest).
@@ -324,31 +367,73 @@ impl Objective for SelectAct {
     fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         // The act loaded is the one under the cursor (it is at most the
         // first missing act, so the game doesn't lower it).
-        let target = self.target_in(start).unwrap_or(-1);
+        let target = if fast() { self.target_in(start).unwrap_or(-1) } else { self.target };
         closed_on(mem, s.act_select, s.act_cursor, Some(target))
     }
     fn fixed(&self) -> Option<Budget> {
-        let (course, act) = (self.course, self.act);
-        let policy = PadPolicy::new(move |traj, played| {
-            let s = traj.last().unwrap();
-            // The cursor position of the act on this screen.
-            let target = SelectAct { course, act, target: 0 }.target_in(&traj[0]).unwrap_or(0);
-            if s.act_cursor != target {
-                let dir = (if target > s.act_cursor { 127 } else { -127 }, 0);
-                let (sx, sy) = nudge(played, dir);
-                return GamePad::new(0, sx, sy);
-            }
-            // The stick stays centred: the cursor moves after the press
-            // check of the same frame.
-            let button = if s.menu_timer >= 11 { press(played, A_BUTTON, B_BUTTON) } else { 0 };
-            GamePad::new(button, 0, 0)
-        });
-        Some(Budget::Policy { limit: LIMIT, policy })
+        if fast() {
+            let (course, act) = (self.course, self.act);
+            let policy = PadPolicy::new(move |traj, played| {
+                let s = traj.last().unwrap();
+                // The cursor position of the act on this screen.
+                let target = SelectAct { course, act, target: 0, taps: 0 }.target_in(&traj[0]).unwrap_or(0);
+                if s.act_cursor != target {
+                    let dir = (if target > s.act_cursor { 127 } else { -127 }, 0);
+                    let (sx, sy) = nudge(played, dir);
+                    return GamePad::new(0, sx, sy);
+                }
+                // The stick stays centred: the cursor moves after the press
+                // check of the same frame.
+                let button = if s.menu_timer >= 11 { press(played, A_BUTTON, B_BUTTON) } else { 0 };
+                GamePad::new(button, 0, 0)
+            });
+            return Some(Budget::Policy { limit: LIMIT, policy });
+        }
+        // Wait for the screen to accept input (11 frames), tap the stick one
+        // act at a time, then A.
+        let mut pads = vec![GamePad::new(0, 0, 0); 14];
+        let x = if self.taps > 0 { 127 } else { -127 };
+        for _ in 0..self.taps.unsigned_abs() {
+            pads.push(GamePad::new(0, x, 0));
+            pads.push(GamePad::new(0, 0, 0));
+            pads.push(GamePad::new(0, 0, 0));
+        }
+        pads.extend(press_through(0, 0, LIMIT));
+        Some(Budget::Macro(pads))
     }
     fn modal(&self) -> bool {
         true
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn select_act_allows_earlier_acts_up_to_act_init() {
+        let mut b = St::default();
+        b.act_select = true;
+        b.course = 4; // CCM
+        // Acts 1, 2, 5 collected; Act 3 is first missing (`act_init = 3`).
+        b.course_stars[3] = (1 << 0) | (1 << 1) | (1 << 4);
+        b.act_init = 3;
+        b.act_cursor = 2;
+        let opts = SelectAct::options(&b);
+        let acts: Vec<u8> = opts.iter().map(|o| o.act).collect();
+        assert_eq!(acts, vec![1, 2, 3], "must allow earlier acts 1..=act_init");
+        assert_eq!(opts[0].target, 0);
+        assert_eq!(opts[1].target, 1);
+        assert_eq!(opts[2].target, 2);
+
+        // 7-slot screen (act_init > 6): all 6 acts selectable.
+        b.course_stars[3] = 0b101_1111; // 5 act stars + 100-coin star
+        b.act_init = 7;
+        let opts7 = SelectAct::options(&b);
+        let acts7: Vec<u8> = opts7.iter().map(|o| o.act).collect();
+        assert_eq!(acts7, vec![1, 2, 3, 4, 5, 6]);
     }
 }

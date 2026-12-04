@@ -12,6 +12,7 @@ wheels/
 runs
 plots
 baserom.us.z64
+baserom.jp.z64
 curiosity_scoring.pkl
 # Backbone: datasets, checkpoints and experiment tracking (regenerated, far too large)
 backbone/data/
@@ -37,4 +38,7 @@ backbone/run/rlv2/
 objective-rrt-v2/agent/sessions/
 backbone/rlv2/dataset_v2
 backbone/rlv2/lib/*.so
+backbone/taswm/ckpt/
+backbone/taswm/data/
+backbone/taswm/mlruns/
 .claude/

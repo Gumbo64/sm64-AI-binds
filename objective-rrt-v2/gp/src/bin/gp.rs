@@ -104,6 +104,7 @@ fn pruned(pb: &Problem, game: &mut SM64Game, prog: &Prog) -> Result<Prog> {
 fn main() -> Result<()> {
     // The Lakitu skip's Hill mode exists only with this on.
     unsafe {
+        std::env::set_var("OBRRT_LAKITU_ARC", "1");
         std::env::set_var("OBRRT_GROUNDS_FIX", "1");
     }
     obrrt_objectives::moves::install_controller();
@@ -111,7 +112,7 @@ fn main() -> Result<()> {
     if args.len() < 4 {
         bail!("usage: gp <rom> <problem> <info|baseline|eval|evolve> ...");
     }
-    let gen_gen = SM64GameGenerator::from_file(&args[1])?;
+    let gen_gen = obrrt_core::version::generator(&args[1])?;
     let skip_test = args.iter().any(|a| a == "--skip-test");
     let mut pb = load(&args[2], ".", &gen_gen, skip_test)?;
     // Reports play to the horizon; only the evolution stops stalled plays.

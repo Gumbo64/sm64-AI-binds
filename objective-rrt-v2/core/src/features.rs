@@ -97,8 +97,6 @@ impl Mem<'_> {
     }
 }
 
-const MARIO: usize = ADDR_gMarioStates as usize;
-const POOL: usize = ADDR_gObjectPool as usize;
 
 /// Behaviours that only cost tokens: particles, dust, sparkles, ambient
 /// animals and decorations (sm64_AI_backbone.md 2.4). Matched by name.
@@ -114,46 +112,60 @@ pub fn cosmetic(name: &str) -> bool {
     name == "bhvMario" || !KEEP.contains(&name) && PARTS.iter().any(|p| name.contains(p))
 }
 
-/// Index of a behaviour in [`BEHAVIOURS`] (the model's embedding row), or
-/// `BEHAVIOURS.len()` for an unknown script.
+/// Index of a behaviour in the US behaviour list (`layout::us::ADDRS.behaviours`,
+/// the model's embedding rows), or its length for an unknown script. On JP the
+/// script is matched to the US row by name, so the embedding means the same.
 pub fn bhv_index(addr: u32) -> i32 {
-    BEHAVIOURS.binary_search_by_key(&addr, |&(a, _)| a).map_or(BEHAVIOURS.len() as i32, |i| i as i32)
+    let us = crate::layout::us::ADDRS.behaviours;
+    match crate::version::current() {
+        crate::Version::Us => us.binary_search_by_key(&addr, |&(a, _)| a).map_or(us.len() as i32, |i| i as i32),
+        v => {
+            static ROWS: std::sync::OnceLock<std::collections::HashMap<u32, i32>> = std::sync::OnceLock::new();
+            let rows = ROWS.get_or_init(|| {
+                let by_name: std::collections::HashMap<&str, i32> = us.iter().enumerate().map(|(i, &(_, n))| (n, i as i32)).collect();
+                crate::layout::of(v).behaviours.iter().filter_map(|&(a, n)| Some((a, *by_name.get(n)?))).collect()
+            });
+            rows.get(&addr).copied().unwrap_or(us.len() as i32)
+        }
+    }
 }
 
 /// Reads `st`'s features from memory `m` (`st` read from the same frame,
 /// with objects).
 pub fn read_features(m: &[u8], st: &St) -> Features {
+    let a = addrs();
+    let (mario, pool) = (a.gMarioStates as usize, a.gObjectPool as usize);
     let mem = Mem(m);
     let mut f = Features::default();
-    let mario_obj = mem.u32(MARIO + MARIO_marioObj) as usize;
-    let floor = mem.u32(MARIO + MARIO_floor) as usize;
+    let mario_obj = mem.u32(mario + MARIO_marioObj) as usize;
+    let floor = mem.u32(mario + MARIO_floor) as usize;
     let floor_owner = if floor != 0 { mem.u32(floor + SURFACE_object) as usize } else { 0 };
-    let cam = mem.u32(ADDR_gCamera as usize) as usize;
+    let cam = mem.u32(a.gCamera as usize) as usize;
     let (cam_mode, cam_cut) = if cam != 0 { (mem.u8(cam + CAMERA_mode) as i32, mem.u8(cam + CAMERA_cutscene) as i32) } else { (-1, -1) };
 
     let i = &mut f.ints;
     i.push(st.action as i32);
-    i.push(mem.u32(MARIO + MARIO_prevAction) as i32);
-    i.push(mem.u16(MARIO + MARIO_actionState) as i32);
-    i.push(mem.u32(MARIO + MARIO_actionArg) as i32);
+    i.push(mem.u32(mario + MARIO_prevAction) as i32);
+    i.push(mem.u16(mario + MARIO_actionState) as i32);
+    i.push(mem.u32(mario + MARIO_actionArg) as i32);
     i.push(st.action_timer as i32);
     i.push(st.mario_flags as i32);
     i.push(st.health as i32);
-    i.push(mem.u16(MARIO + MARIO_capTimer) as i32);
-    i.push(mem.i16(MARIO + MARIO_invincTimer) as i32);
-    i.push(mem.u8(MARIO + MARIO_squishTimer) as i32);
-    i.push(mem.u8(MARIO + MARIO_hurtCounter) as i32);
-    i.push(mem.u8(MARIO + MARIO_healCounter) as i32);
-    i.push(mem.u8(MARIO + MARIO_wallKickTimer) as i32);
-    i.push(mem.u8(MARIO + MARIO_doubleJumpTimer) as i32);
-    i.push(mem.u8(MARIO + MARIO_framesSinceA) as i32);
-    i.push(mem.u8(MARIO + MARIO_framesSinceB) as i32);
+    i.push(mem.u16(mario + MARIO_capTimer) as i32);
+    i.push(mem.i16(mario + MARIO_invincTimer) as i32);
+    i.push(mem.u8(mario + MARIO_squishTimer) as i32);
+    i.push(mem.u8(mario + MARIO_hurtCounter) as i32);
+    i.push(mem.u8(mario + MARIO_healCounter) as i32);
+    i.push(mem.u8(mario + MARIO_wallKickTimer) as i32);
+    i.push(mem.u8(mario + MARIO_doubleJumpTimer) as i32);
+    i.push(mem.u8(mario + MARIO_framesSinceA) as i32);
+    i.push(mem.u8(mario + MARIO_framesSinceB) as i32);
     i.push(st.yaw as i32);
     i.push(st.pitch as i32);
     i.extend(st.angle_vel.map(|v| v as i32));
-    i.push(mem.i16(MARIO + MARIO_twirlYaw) as i32);
-    i.push(mem.i16(MARIO + MARIO_slideYaw) as i32);
-    i.push(mem.i16(MARIO + MARIO_intendedYaw) as i32);
+    i.push(mem.i16(mario + MARIO_twirlYaw) as i32);
+    i.push(mem.i16(mario + MARIO_slideYaw) as i32);
+    i.push(mem.i16(mario + MARIO_intendedYaw) as i32);
     i.push(st.holding as i32);
     i.push(st.held_slot.map_or(-1, |s| s as i32));
     i.push(st.floor_type as i32);
@@ -163,9 +175,9 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
     i.push(st.cam_yaw as i32);
     i.push(cam_mode);
     i.push(cam_cut);
-    i.push(mem.u16(ADDR_sSelectionFlags as usize) as i32);
-    i.push(mem.u16(ADDR_gCameraMovementFlags as usize) as i32);
-    i.push(mem.i16(ADDR_sCSideButtonYaw as usize) as i32);
+    i.push(mem.u16(a.sSelectionFlags as usize) as i32);
+    i.push(mem.u16(a.gCameraMovementFlags as usize) as i32);
+    i.push(mem.i16(a.sCSideButtonYaw as usize) as i32);
     i.push(st.level as i32);
     i.push(st.area as i32);
     i.push(st.act as i32);
@@ -188,11 +200,11 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
     i.push(st.act_init as i32);
     i.push(st.act_cursor as i32);
     i.push(st.menu_timer);
-    i.push(mem.u16(ADDR_gRandomSeed16 as usize) as i32);
-    i.push(mem.u32(ADDR_gGlobalTimer as usize) as i32);
+    i.push(mem.u16(a.gRandomSeed16 as usize) as i32);
+    i.push(mem.u32(a.gGlobalTimer as usize) as i32);
     i.push(st.level_changes() as i32);
     i.push(st.wip() as i32);
-    i.push(mem.u32(MARIO + MARIO_collidedObjInteractTypes) as i32);
+    i.push(mem.u32(mario + MARIO_collidedObjInteractTypes) as i32);
     i.push(st.controllable() as i32);
     i.extend(st.course_stars.map(|c| c as i32));
     debug_assert_eq!(i.len(), INT_COLS.len());
@@ -201,11 +213,11 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
     x.extend(st.pos);
     x.extend(st.vel);
     x.push(st.forward_vel);
-    x.push(mem.f32(MARIO + MARIO_slideVelX));
-    x.push(mem.f32(MARIO + MARIO_slideVelZ));
-    x.push(mem.f32(MARIO + MARIO_peakHeight));
-    x.push(mem.f32(MARIO + MARIO_quicksandDepth));
-    x.push(mem.f32(MARIO + MARIO_intendedMag));
+    x.push(mem.f32(mario + MARIO_slideVelX));
+    x.push(mem.f32(mario + MARIO_slideVelZ));
+    x.push(mem.f32(mario + MARIO_peakHeight));
+    x.push(mem.f32(mario + MARIO_quicksandDepth));
+    x.push(mem.f32(mario + MARIO_intendedMag));
     x.push(st.floor_y);
     x.push(st.ceil_y);
     x.extend(st.floor_normal);
@@ -231,7 +243,7 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
     // Objects: active, not Mario, not cosmetic; nearest MAX_OBJ.
     let mut objs: Vec<(f32, usize)> = (0..OBJECT_POOL_CAPACITY as usize)
         .filter_map(|s| {
-            let o = POOL + s * OBJECT_SIZE;
+            let o = pool + s * OBJECT_SIZE;
             let active = mem.u16(o + OBJ_activeFlags) as u32;
             if active & ACTIVE_FLAG_ACTIVE == 0 || o == mario_obj {
                 return None;
@@ -246,7 +258,7 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
     objs.sort_by(|a, b| a.0.total_cmp(&b.0));
     objs.truncate(MAX_OBJ);
     for &(_, s) in &objs {
-        let o = POOL + s * OBJECT_SIZE;
+        let o = pool + s * OBJECT_SIZE;
         f.obj_ints.extend([
             s as i32,
             bhv_index(mem.u32(o + OBJ_behavior)),
@@ -292,7 +304,7 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
     f.n_obj = objs.len();
 
     // Object-owned collision near Mario, from the dynamic partition.
-    let mut tris = partition_tris(m, ADDR_gDynamicSurfacePartition as usize);
+    let mut tris = partition_tris(m, a.gDynamicSurfacePartition as usize);
     let cd = |t: &[f32; 18]| {
         let c = [(t[0] + t[3] + t[6]) / 3.0, (t[1] + t[4] + t[7]) / 3.0, (t[2] + t[5] + t[8]) / 3.0];
         crate::dist(c, st.pos)
@@ -309,6 +321,7 @@ pub fn read_features(m: &[u8], st: &St) -> Features {
 /// Every triangle of a spatial partition (static or dynamic), deduplicated,
 /// as [`TRI_COLS`] rows.
 pub fn partition_tris(m: &[u8], partition: usize) -> Vec<[f32; 18]> {
+    let pool = addrs().gObjectPool as usize;
     let mem = Mem(m);
     let mut seen = std::collections::HashSet::new();
     let mut out = Vec::new();
@@ -327,8 +340,8 @@ pub fn partition_tris(m: &[u8], partition: usize) -> Vec<[f32; 18]> {
                 }
                 let v = |k: usize| mem.i16(s + 0x0A + k) as f32;
                 let owner = mem.u32(s + SURFACE_object) as usize;
-                let (slot, ov) = if owner >= POOL && owner < POOL + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize {
-                    (((owner - POOL) / OBJECT_SIZE) as f32, [mem.f32(owner + OBJ_oVelX), mem.f32(owner + OBJ_oVelY), mem.f32(owner + OBJ_oVelZ)])
+                let (slot, ov) = if owner >= pool && owner < pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize {
+                    (((owner - pool) / OBJECT_SIZE) as f32, [mem.f32(owner + OBJ_oVelX), mem.f32(owner + OBJ_oVelY), mem.f32(owner + OBJ_oVelZ)])
                 } else {
                     (-1.0, [0.0; 3])
                 };
@@ -347,10 +360,12 @@ pub fn partition_tris(m: &[u8], partition: usize) -> Vec<[f32; 18]> {
 /// is surely this area's (Mario in control on a static floor in it; the
 /// same test as [`geo::observe_floors`]).
 pub fn zone_geometry(m: &[u8], st: &St) -> Option<Vec<[f32; 18]>> {
+    let a = addrs();
+    let mario = a.gMarioStates as usize;
     if !st.controllable() || st.floor_obj.is_some() {
         return None;
     }
-    let floor = Mem(m).u32(MARIO + MARIO_floor);
+    let floor = Mem(m).u32(mario + MARIO_floor);
     if floor == 0 {
         return None;
     }
@@ -358,7 +373,7 @@ pub fn zone_geometry(m: &[u8], st: &St) -> Option<Vec<[f32; 18]>> {
     if !seen.contains(&floor) {
         return None;
     }
-    Some(partition_tris(m, ADDR_gStaticSurfacePartition as usize))
+    Some(partition_tris(m, a.gStaticSurfacePartition as usize))
 }
 
 /// Per-frame event bits (sm64_AI_backbone.md 4, events head), from two
@@ -513,13 +528,13 @@ fn zone_cache() -> &'static std::sync::RwLock<std::collections::HashMap<(u16, u8
 pub fn preload_zones(dirs: &[&str]) -> usize {
     let mut c = zone_cache().write().unwrap();
     for d in dirs {
-        let Ok(rd) = crate::sys::fs::read_dir(format!("{d}/zones")) else { continue };
+        let Ok(rd) = std::fs::read_dir(format!("{d}/zones")) else { continue };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
             let Some(stem) = name.strip_suffix(".f32") else { continue };
             let Some((lv, ar)) = stem.split_once('_') else { continue };
             let (Ok(lv), Ok(ar)) = (lv.parse::<u16>(), ar.parse::<u8>()) else { continue };
-            let Ok(bytes) = crate::sys::fs::read(e.path()) else { continue };
+            let Ok(bytes) = std::fs::read(e.path()) else { continue };
             let rows: Vec<[f32; TRI_LEN]> = bytes
                 .chunks_exact(4 * TRI_LEN)
                 .map(|r| std::array::from_fn(|k| f32::from_le_bytes(r[4 * k..4 * k + 4].try_into().unwrap())))

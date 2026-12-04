@@ -12,33 +12,34 @@
 //!   the power-on cell, so the route's keys become cells holding their route
 //!   frames ([`Route`]). Its milestones are recorded: each star and key
 //!   count's first frame and each zone entry (zone, stars, keys).
-//! - **Corridor** (`OSS_CORRIDOR=<units>`): a state is kept only if it is
+//! - **Corridor** (`--corridor <units>`): a state is kept only if it is
 //!   within that distance of a route state of the same phase: zone, stars,
 //!   keys and act ([`Corridor`], a grid of the route's positions per phase).
-//! - **Route selection** (`OSS_SELECT=route`): see [`Speed::select`].
-//! - **Beat-the-record GA** (`OSS_GA_TARGET=route`): GA expansions aim at a
+//! - **Route selection** (`--select route`): see [`Speed::select`].
+//! - **Beat-the-record GA** (`--ga-target route`): GA expansions aim at a
 //!   route state Δ ∈ [30, 300] frames ahead of the base cell's place on the
 //!   route ([`ReachRoute`], [`expand_route`]).
-//! - **Propagation** (`OSS_PROP=<share of frames>`): when a cell is replaced
+//! - **Propagation** (`--prop <share of frames>`): when a cell is replaced
 //!   by a faster state, the inputs of each child node of its old node are
 //!   replayed from the faster state and merged (first-or-faster); a child
 //!   cell reached sooner is replaced in turn, which queues its own children,
 //!   so the saving cascades down the subtree (as obrrt's reroute grafts).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use obrrt_core::{Eta, GaBudget, Mem, Objective, Precision, St, frames_for, read_state};
 use rand::Rng;
 use rand::rngs::SmallRng;
 use serde_json::{Value, json};
-use sm64_binds::GamePad;
+use sm64_binds::{GamePad, SaveState};
 
 use crate::archive::{Archive, Cell, Entry};
 use crate::config::Config;
 use crate::ga::GaOut;
 use crate::inputs::{Operator, plan};
-use crate::objective::Tree;
+use crate::objective::{RngMatch, Tree};
 use crate::search::{Worker, play_on};
 
 /// Where on the route a state is: (zone, stars, keys, act).
@@ -52,62 +53,154 @@ fn dist(a: [f32; 3], b: [f32; 3]) -> f32 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
+/// Rotate the stick of `p` by the camera-yaw difference `d` (SM64 s16 angle units)
+/// so replaying downstream route inputs after a shortcut compensates for camera rotation!
+pub fn turned(p: GamePad, d: i32) -> GamePad {
+    let d = d as i16;
+    if d == 0 || (p.stick_x == 0 && p.stick_y == 0) {
+        return p;
+    }
+    let (x, y) = (p.stick_x as f32, p.stick_y as f32);
+    let a = x.atan2(-y) + d as f32 * std::f32::consts::TAU / 65536.0;
+    let r = x.hypot(y);
+    GamePad::new(
+        p.button,
+        (r * a.sin()).round().clamp(-127.0, 127.0) as i8,
+        (-r * a.cos()).round().clamp(-127.0, 127.0) as i8,
+    )
+}
+
+/// Unified adaptive search regime driven automatically by live search state
+/// (no manual `--mode explore` / `--mode speedup` split!).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AdaptiveRegime {
+    /// No solved route yet: high frontier/directive exploration (~88%) +
+    /// light subtree propagation (~12%), `dominated()` pruning OFF.
+    Explore,
+    /// Cross-ROM or human `--guide-m64` attached (unsolved): blends explore +
+    /// lazy guide-grafting + propagation, `dominated()` pruning OFF.
+    Guide,
+    /// Solved route loaded (`--load-m64` / `--pipe`) or goal/ending reached live:
+    /// ~55% ReachRoute GA + ~25% Off-Route Explore + ~20% Propagation/Anchor
+    /// Cascades, `dominated()` pruning ON for solved zones.
+    Solved,
+}
+
+impl AdaptiveRegime {
+    pub fn name(self) -> &'static str {
+        match self {
+            AdaptiveRegime::Explore => "explore",
+            AdaptiveRegime::Guide => "guide",
+            AdaptiveRegime::Solved => "solved",
+        }
+    }
+}
+
 /// The speed switches (see the module doc and README.md).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpeedConfig {
-    /// `OSS_CORRIDOR=<units>`.
+    /// `--corridor <units>`.
     pub corridor: Option<f32>,
-    /// `OSS_SELECT=route`.
+    /// `--select route`.
     pub select_route: bool,
-    /// `OSS_GA_TARGET=route`.
+    /// `--ga-target route` or `hybrid`.
     pub ga_route: bool,
-    /// `OSS_GA_SEED=0|1` (1): seed the route GA's first generation with the
+    /// `--ga-target hybrid`: mix `ReachRoute` beat-the-record GA with full
+    /// `Directive` registry GA so speedup discovers both global route shortcuts
+    /// and local frame shaves.
+    pub ga_hybrid: bool,
+    /// (always on): seed the route GA's first generation with the
     /// route's own inputs from the anchor to the target (`attempt_seeded`:
     /// the seed, and copies with frames or a chunk dropped).
     pub ga_seed: bool,
-    /// `OSS_PROP=<share>`: propagation's share of all frames (0 = off).
+    /// `--prop <share>`: propagation's share of all frames (0 = off).
     pub prop: f64,
+    /// `--speed-from <frame>`: restrict speedup sampling to route frames >= this
+    /// (for rapid tail-segment optimization right after exploring a new stage!).
+    pub from_frame: u32,
+    /// `--speed-to <frame>`: optional upper bound on route frames sampled (0 = end).
+    pub to_frame: u32,
+    /// `--speed-explore <share>`: always-on off-route Directive exploration
+    /// share inside speedup (0..=1), discovering fresh topologies (e.g. Owlless,
+    /// clean climbs) alongside local route tightening.
+    pub explore: f64,
+    /// Whether the caller explicitly set each switch (via CLI flag)
+    /// so adaptive regime transitions preserve explicit overrides.
+    pub select_explicit: bool,
+    pub ga_target_explicit: bool,
+    pub prop_explicit: bool,
+    pub explore_explicit: bool,
 }
 
 impl SpeedConfig {
-    pub fn from_env() -> Result<SpeedConfig> {
-        let mut c = SpeedConfig { ga_seed: true, ..Default::default() };
-        if let Ok(v) = std::env::var("OSS_CORRIDOR") {
-            let d: f32 = v.parse().context("OSS_CORRIDOR: a distance in units")?;
-            ensure!(d > 0.0, "OSS_CORRIDOR: a positive distance");
-            c.corridor = Some(d);
+    /// `--policy-seed`: every route-GA attempt first rolls out the active policies of the inventory
+    /// (OBRRT_POLICY_INV, default policy/runs/inventory; OBRRT_POLICY_SEED_EXTRA more plans as extra
+    /// gen-0 individuals) and adds the plans that finish ReachRoute next to the route-input seed, which
+    /// stays the fallback when no policy finishes. Their emulator frames count in the attempt.
+    pub fn install_policy_seed() -> Result<()> {
+        #[cfg(feature = "policy-seed")]
+        {
+            let mut p = obrrt_policy::seed::SeedCfg::from_env();
+            p.done_only = true;
+            let n = obrrt_policy::seed::install(p);
+            obrrt_search::ga::set_policy_seed(Some(true));
+            eprintln!("oss2: policy seeds on ({n} active policies)");
+            Ok(())
         }
-        c.select_route = std::env::var("OSS_SELECT").is_ok_and(|v| v == "route");
-        match std::env::var("OSS_GA_TARGET").as_deref() {
-            Err(_) | Ok("registry") => {}
-            Ok("route") => c.ga_route = true,
-            Ok(v) => bail!("OSS_GA_TARGET: route or registry, not {v}"),
-        }
-        if let Ok(v) = std::env::var("OSS_GA_SEED") {
-            c.ga_seed = v != "0";
-        }
-        if let Ok(v) = std::env::var("OSS_PROP") {
-            let p: f64 = v.parse()?;
-            ensure!((0.0..=1.0).contains(&p), "OSS_PROP: a share in 0..=1, not {v}");
-            c.prop = p;
-        }
-        // OSS_POLICY_SEED=1: every route-GA attempt first rolls out the active policies of the inventory
-        // (OBRRT_POLICY_INV, default policy/runs/inventory; OBRRT_POLICY_SEED_EXTRA more plans as extra
-        // gen-0 individuals) and adds the plans that finish ReachRoute next to the route-input seed, which
-        // stays the fallback when no policy finishes. Their emulator frames count in the attempt.
-        if std::env::var("OSS_POLICY_SEED").is_ok_and(|v| v == "1") {
-            #[cfg(feature = "policy-seed")]
-            {
-                let mut p = obrrt_policy::seed::SeedCfg::from_env();
-                p.done_only = true;
-                let n = obrrt_policy::seed::install(p);
-                obrrt_search::ga::set_policy_seed(Some(true));
-                eprintln!("oss2: policy seeds on ({n} active policies)");
+        #[cfg(not(feature = "policy-seed"))]
+        anyhow::bail!("--policy-seed needs a build with --features policy-seed")
+    }
+
+    /// Apply unified adaptive defaults for `regime`, preserving any explicit
+    /// CLI flag set by the caller.
+    pub fn apply_regime_defaults(&mut self, regime: AdaptiveRegime) {
+        match regime {
+            AdaptiveRegime::Explore => {
+                if !self.select_explicit {
+                    self.select_route = false;
+                }
+                if !self.ga_target_explicit {
+                    self.ga_route = false;
+                    self.ga_hybrid = false;
+                }
+                if !self.prop_explicit {
+                    self.prop = 0.12;
+                }
+                if !self.explore_explicit {
+                    self.explore = 0.0;
+                }
             }
-            #[cfg(not(feature = "policy-seed"))]
-            bail!("OSS_POLICY_SEED=1 needs a build with --features policy-seed");
+            AdaptiveRegime::Guide => {
+                if !self.select_explicit {
+                    self.select_route = true;
+                }
+                if !self.ga_target_explicit {
+                    self.ga_route = true;
+                    self.ga_hybrid = true;
+                }
+                if !self.prop_explicit {
+                    self.prop = 0.15;
+                }
+                if !self.explore_explicit {
+                    self.explore = 0.40;
+                }
+            }
+            AdaptiveRegime::Solved => {
+                if !self.select_explicit {
+                    self.select_route = true;
+                }
+                if !self.ga_target_explicit {
+                    self.ga_route = true;
+                    self.ga_hybrid = true;
+                }
+                if !self.prop_explicit {
+                    self.prop = 0.20;
+                }
+                if !self.explore_explicit {
+                    self.explore = 0.25;
+                }
+            }
         }
-        Ok(c)
     }
 
     /// Whether any switch needs a piped route.
@@ -118,11 +211,62 @@ impl SpeedConfig {
 
 // ---------- the route ----------
 
+/// Map an SM64 level ID to its index in `St::collected()` (`[u8; 26]`).
+/// Indices `0..25` are `course_stars[0..25]` (Course 1 BoB = 0 .. Course 25 Cake = 24),
+/// and index `25` is castle secret stars (`(save_flags >> 24) & 0x7f`).
+#[inline]
+pub fn course_of_level(level: u16) -> Option<usize> {
+    match level {
+        9 => Some(0),   // BoB
+        24 => Some(1),  // WF
+        12 => Some(2),  // JRB
+        5 => Some(3),   // CCM
+        4 => Some(4),   // BBH
+        7 => Some(5),   // HMC
+        22 => Some(6),  // LLL
+        8 => Some(7),   // SSL
+        23 => Some(8),  // DDD
+        10 => Some(9),  // SL
+        11 => Some(10), // WDW
+        36 => Some(11), // TTM
+        13 => Some(12), // THI
+        14 => Some(13), // TTC
+        15 => Some(14), // RR
+        17 => Some(15), // BitDW
+        19 => Some(16), // BitFS
+        21 => Some(17), // BitS
+        27 => Some(18), // PSS
+        28 => Some(19), // CotMC
+        29 => Some(20), // TotWC
+        18 => Some(21), // VCutM
+        31 => Some(22), // WMotR
+        20 => Some(23), // SA
+        25 => Some(24), // Cake/Ending
+        6 | 16 | 26 => Some(25), // Castle Inside / Grounds / Courtyard
+        _ => None,
+    }
+}
+
+/// Star bitmask for `zone`'s course from an exact 26-byte `St::collected()` array.
+#[inline]
+pub fn zone_course_star_bits(zone: u32, star_bits: &[u8; 26]) -> u8 {
+    course_of_level((zone / 256) as u16).map_or(0, |i| star_bits[i])
+}
+
 /// A route state: the one after input `t`, at frame `t + 1`.
 pub struct RoutePt {
     pub frame: u32,
     pub phase: Phase,
+    pub red_coins: u8,
+    pub coins: i16,
+    pub coin_pareto: bool,
+    pub supply_sig: u16,
+    pub suffix_cluster_coins: [u8; 16],
     pub pos: [f32; 3],
+    pub vel: [f32; 3],
+    pub cam_yaw: i16,
+    pub course_star_bits: u8,
+    pub controllable: bool,
     pub key: Box<[Entry]>,
 }
 
@@ -134,10 +278,119 @@ pub enum MKind {
     Zone(u32, i16, u8),
 }
 
+/// `ACT_JUMBO_STAR_CUTSCENE`: Mario has grabbed the Grand Star.
+pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
+
+/// The end of a 120-star run: the Grand Star grabbed in Bowser's final arena.
+pub fn is_grand_star(s: &St) -> bool {
+    s.level == 34 && s.action == ACT_JUMBO_STAR_CUTSCENE
+}
+
+/// The frame (`St::frame`) of the first state that is [`is_grand_star`]. A run
+/// that stops at the entry to the fight (the route's last milestone) has none.
+pub fn grand_star_frame(sts: &[St]) -> Option<u32> {
+    sts.iter().find(|s| is_grand_star(s)).map(|s| s.frame)
+}
+
 pub struct Milestone {
     pub name: String,
     pub frame: u32,
     pub kind: MKind,
+    pub ddd_sub: i32,
+}
+
+/// Exact 120-star bitmask (`St::collected()`: 25 course bytes × 7 bits + castle secret stars).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StarBits(pub [u8; 26]);
+
+impl StarBits {
+    #[inline]
+    pub fn from_st(s: &St) -> Self {
+        StarBits(s.collected())
+    }
+
+    /// Bits present in `self` that are NOT yet present in `owned`.
+    #[inline]
+    pub fn diff(self, owned: StarBits) -> StarBits {
+        let mut out = [0u8; 26];
+        for i in 0..26 {
+            out[i] = self.0[i] & !owned.0[i];
+        }
+        StarBits(out)
+    }
+
+    #[inline]
+    pub fn is_subset_of(self, owned: StarBits) -> bool {
+        (0..26).all(|i| (self.0[i] & !owned.0[i]) == 0)
+    }
+
+    #[inline]
+    pub fn count(self) -> u16 {
+        self.0.iter().map(|b| b.count_ones() as u16).sum()
+    }
+
+    #[inline]
+    pub fn is_empty(self) -> bool {
+        self.0.iter().all(|&b| b == 0)
+    }
+}
+
+/// Kind of unified [`Anchor`] indexed along a piped [`Route`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AnchorKind {
+    /// Deterministic spawn / zone-entry anchor (tight funnel, `bridge_frames: 0..8`).
+    ZoneEntry,
+    /// Declarative soft mid-zone anchor (e.g. `RngLens` with `stitch: {...}`);
+    /// strictly optional — never a hard barrier or dominance ceiling.
+    SoftFacet {
+        facet_id: u16,
+        bridge_frames: u32,
+        rng_match: RngMatch,
+    },
+}
+
+impl AnchorKind {
+    #[inline]
+    pub fn is_zone_entry(self) -> bool {
+        matches!(self, AnchorKind::ZoneEntry)
+    }
+}
+
+/// A unified stitch anchor indexed along a [`Route`]: either a built-in
+/// deterministic zone-entry funnel or a declarative soft mid-zone facet anchor
+/// (`RngLens`, etc.), carrying exact per-segment and suffix star-mask metadata
+/// for optional-star skip-ahead, redundant-visit skip, and star-mask disjointness.
+pub struct Anchor {
+    pub id: usize,
+    pub idx: usize,
+    pub kind: AnchorKind,
+    pub name: String,
+    pub zone: u32,
+    pub stars: i16,
+    pub keys: u8,
+    pub caps: u8,
+    /// `gTTCSpeedSetting` (`0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED`); enforced on TTC (`level == 14`) anchors!
+    pub ttc_speed: u8,
+    pub ddd_sub: i32,
+    pub pos: [f32; 3],
+    pub match_radius: f32,
+    pub busy: bool,
+    pub coins: i16,
+    pub rng_seed: u16,
+    pub rng_bucket: i32,
+    pub gt_phase: u16,
+    /// Exact star bitmask collected on the reference route at this anchor.
+    pub star_bits: StarBits,
+    /// Stars collected during the upcoming segment/excursion starting at this anchor.
+    pub segment_stars: StarBits,
+    /// Monotonic flags reached by the end of the upcoming segment/excursion.
+    pub segment_end_keys: u8,
+    pub segment_end_caps: u8,
+    pub segment_end_ddd_sub: i32,
+    /// Stars collected from this anchor to the end of the reference route.
+    pub suffix_stars: StarBits,
+    /// `route_final_stars - stars` fallback for synthetic tests without `course_stars` bits.
+    pub suffix_star_delta: i16,
 }
 
 /// The piped route.
@@ -150,11 +403,44 @@ pub struct Route {
     /// The first controllable state (the boot before it is fixed): selection
     /// and targets start here.
     pub start: usize,
-    /// First route state with each key.
+    /// First route state with each key (`Stage.coin_pareto` field 9 stripped).
     by_key: HashMap<Box<[Entry]>, u32>,
+    stage_ids: Vec<bool>,
     /// Route states by (zone, stars, keys), for anchoring off-route cells.
     by_place: HashMap<(u32, i16, u8), Vec<u32>>,
     pub milestones: Vec<Milestone>,
+    /// The frame the route's last input takes Mario to the end of the run (the
+    /// Grand Star grabbed), if it gets there: the route's milestones stop at the
+    /// entry to the final fight, and a run that stops there is not a completion.
+    pub end_frame: Option<u32>,
+    /// Unified stitch anchors (both built-in `ZoneEntry` and declarative `SoftFacet` anchors)
+    /// in chronological route order.
+    pub anchors: Vec<Anchor>,
+    /// Final star count and exact star bitmask at the end of the reference route.
+    pub route_final_stars: i16,
+    pub route_final_star_bits: StarBits,
+    /// Anchor ids grouped by `zone` (enabling skip-ahead across compatible later anchors
+    /// in the same hub/zone even when optional stars or intermediate zones were bypassed!).
+    anchors_by_zone: HashMap<u32, Vec<usize>>,
+    /// `ZoneEntry`-only anchor ids by `(zone, stars, keys)` + next `ZoneEntry` id,
+    /// used strictly for safe Branch-and-Bound `max_exit_frame` dominance checks.
+    zone_anchor_by_place: HashMap<(u32, i16, u8), Vec<usize>>,
+    next_zone_anchor: Vec<Option<usize>>,
+    /// Per-frame dawdle/loop score (0 for cutscenes/fast straights, high for
+    /// slow walking, jumping in place, or looping back near an earlier spot).
+    pub dawdle: Vec<f32>,
+    /// True when built from an external human guide (`--guide-m64` / `--guide-rom`,
+    /// possibly from another ROM version or global star/frame offset): archive cells
+    /// match by `(zone, act, relative_course_star_bits)` rather than global stars/keys/frames!
+    pub guide_mode: bool,
+    pub guide_from: u32,
+    pub guide_to: u32,
+    /// Per-zone bitmask of course star bits that change during the human guide.
+    guide_gained_mask: HashMap<u32, u8>,
+    /// Guide indices grouped by `(zone, act, course_star_bits & guide_gained_mask[zone])`.
+    by_guide_place: HashMap<(u32, u8, u8), Vec<u32>>,
+    /// Guide indices grouped by `zone` (fallback when act/bits differ).
+    by_guide_zone: HashMap<u32, Vec<u32>>,
 }
 
 /// The inputs from power-on to `node` of obrrt run `dir` (default: the
@@ -181,6 +467,7 @@ pub fn load_pipe(dir: &str, node: Option<u32>) -> Result<(Vec<GamePad>, u32, u32
         }
     };
     // nodepath's walk: record 0 is the boot, node n is record n + 1.
+    obrrt_core::version::check_dir(dir)?;
     let records = obrrt_search::route::read_tree_bin(&format!("{dir}/tree.bin"))?;
     ensure!((pick.0 as usize) + 1 < records.len(), "node {} is not in tree.bin", pick.0);
     let mut chain = vec![pick.0 as usize + 1];
@@ -197,55 +484,568 @@ pub fn load_pipe(dir: &str, node: Option<u32>) -> Result<(Vec<GamePad>, u32, u32
     Ok((inputs, pick.0, pick.2, pick.1))
 }
 
+fn strip_coin_pareto(key: &[Entry], stage_ids: &[bool]) -> Box<[Entry]> {
+    key.iter()
+        .copied()
+        .filter(|&(oid, fld, _)| !(fld == 9 && stage_ids.get(oid as usize).copied().unwrap_or(false)))
+        .collect::<Vec<_>>()
+        .into_boxed_slice()
+}
+
+fn has_coin_pareto_entry(key: &[Entry], stage_ids: &[bool]) -> bool {
+    key.iter()
+        .any(|&(oid, fld, _)| fld == 9 && stage_ids.get(oid as usize).copied().unwrap_or(false))
+}
+
+fn overlap_loss(cur_sig: u16, target_sig: u16, suffix_cluster_coins: &[u8; 16]) -> i16 {
+    let depleted_before = cur_sig & !target_sig;
+    if depleted_before == 0 {
+        return 0;
+    }
+    let mut loss = 0i16;
+    for (b, &coins) in suffix_cluster_coins.iter().enumerate() {
+        if (depleted_before & (1u16 << b)) != 0 {
+            loss = loss.saturating_add(coins as i16);
+        }
+    }
+    loss
+}
+
+fn find_route_cell(a: &Archive, rp: &RoutePt) -> Option<usize> {
+    if rp.coin_pareto && rp.coins > 0 {
+        a.find_pareto_min_coins(&rp.key, rp.coins)
+    } else {
+        a.find(&rp.key)
+    }
+}
+
 impl Route {
     /// Builds the route from its states, one per input (`sts[t]` after input t).
     pub fn new(source: String, node: u32, inputs: Vec<GamePad>, sts: &[St], tree: &Tree) -> Route {
         let start = sts.iter().position(|s| s.controllable()).unwrap_or(0);
+        let stage_ids: Vec<bool> = tree.insts.iter().map(|i| i.kind == "Stage").collect();
         let mut pts = Vec::with_capacity(sts.len());
         let (mut by_key, mut by_place) = (HashMap::new(), HashMap::<_, Vec<u32>>::new());
         let mut milestones = Vec::new();
+        let mut anchors: Vec<Anchor> = Vec::new();
+        let mut anchors_by_zone: HashMap<u32, Vec<usize>> = HashMap::new();
+        let mut zone_anchor_by_place: HashMap<(u32, i16, u8), Vec<usize>> = HashMap::new();
+        let mut last_entry_place: Option<(u32, i16, u8, i32, bool)> = None;
+        let mut active_soft: HashSet<u16> = HashSet::new();
+        let mut last_soft_idx: HashMap<u16, usize> = HashMap::new();
         let (mut stars, mut keys, mut zone) = (i16::MAX, u8::MAX, u32::MAX);
         let mut seen_zone = HashSet::new();
+        let mut prev_level = sts.first().map_or(0, |s| s.level);
+        let mut coin_sig = 0u16;
+        let mut area_mask = 0u8;
         for (t, s) in sts.iter().enumerate() {
-            let key: Box<[Entry]> = tree.key(s).into();
-            by_key.entry(key.clone()).or_insert(t as u32);
+            let (nsig, namask) =
+                objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, s);
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = s.level;
+            let mut raw_key = tree.key(s);
+            if coin_sig != 0 && tree.tracks_coins(s) {
+                crate::search::or_supply_sig_in_key(&mut raw_key, tree, coin_sig);
+            }
+            let coin_pareto = has_coin_pareto_entry(&raw_key, &stage_ids);
+            let key: Box<[Entry]> = raw_key.into();
+            let ddd = key_ddd_sub(&key);
+            let lookup_key = if coin_pareto {
+                strip_coin_pareto(&key, &stage_ids)
+            } else {
+                key.clone()
+            };
+            by_key.entry(lookup_key).or_insert(t as u32);
             let ph = phase(s);
             if t >= start {
                 by_place.entry((ph.0, ph.1, ph.2)).or_default().push(t as u32);
+                let is_ending_busy = s.has_key_2() && s.level == 16 && !s.controllable();
+                let caps = (s.save_flags & 0x0E) as u8;
+                let sbits = StarBits::from_st(s);
+                let gt_phase = (s.global_timer / 15) as u16;
+                if s.controllable() || is_ending_busy {
+                    let place = (ph.0, s.stars, s.keys, ddd, is_ending_busy);
+                    if last_entry_place != Some(place) {
+                        let aid = anchors.len();
+                        let name = format!(
+                            "zone:{}.{}@{}*{}k#{}",
+                            s.level,
+                            s.area,
+                            s.stars,
+                            s.keys,
+                            aid
+                        );
+                        anchors.push(Anchor {
+                            id: aid,
+                            idx: t,
+                            kind: AnchorKind::ZoneEntry,
+                            name,
+                            zone: ph.0,
+                            stars: s.stars,
+                            keys: s.keys,
+                            caps,
+                            ttc_speed: s.ttc_speed,
+                            ddd_sub: ddd,
+                            pos: s.pos,
+                            match_radius: 220.0,
+                            busy: is_ending_busy,
+                            coins: s.coins,
+                            rng_seed: s.rng_seed,
+                            rng_bucket: 0,
+                            gt_phase,
+                            star_bits: sbits,
+                            segment_stars: StarBits::default(),
+                            segment_end_keys: s.keys,
+                            segment_end_caps: caps,
+                            segment_end_ddd_sub: ddd,
+                            suffix_stars: StarBits::default(),
+                            suffix_star_delta: 0,
+                        });
+                        anchors_by_zone.entry(ph.0).or_default().push(aid);
+                        zone_anchor_by_place.entry((ph.0, s.stars, s.keys)).or_default().push(aid);
+                        last_entry_place = Some(place);
+                        active_soft.clear();
+                    }
+                }
+                // Declarative soft mid-zone anchors (e.g. `RngLens` with `stitch: {...}`):
+                // emit one entry anchor per contiguous pass through the facet!
+                if s.controllable() && !s.modal() && !tree.stitch_ids.is_empty() {
+                    let cur_soft = tree.stitch_facets(s);
+                    let cur_ids: HashSet<u16> = cur_soft.iter().map(|&(fid, _)| fid).collect();
+                    active_soft.retain(|fid| cur_ids.contains(fid));
+                    for (fid, spec) in cur_soft {
+                        let newly_entered = active_soft.insert(fid);
+                        let cooled = last_soft_idx.get(&fid).is_none_or(|&prev_t| t.saturating_sub(prev_t) >= 60);
+                        if newly_entered && cooled {
+                            let aid = anchors.len();
+                            let fname = tree
+                                .insts
+                                .get(fid as usize)
+                                .and_then(|i| i.name.as_deref())
+                                .unwrap_or("SoftFacet");
+                            let rng_bucket = key
+                                .iter()
+                                .find(|e| e.0 == fid && e.1 == 0)
+                                .map_or((s.rng_seed % 16) as i32, |e| e.2);
+                            anchors.push(Anchor {
+                                id: aid,
+                                idx: t,
+                                kind: AnchorKind::SoftFacet {
+                                    facet_id: fid,
+                                    bridge_frames: spec.bridge_frames,
+                                    rng_match: spec.rng_match,
+                                },
+                                name: format!("{fname}@{t}"),
+                                zone: ph.0,
+                                stars: s.stars,
+                                keys: s.keys,
+                                caps,
+                                ttc_speed: s.ttc_speed,
+                                ddd_sub: ddd,
+                                pos: s.pos,
+                                match_radius: spec.radius.unwrap_or(450.0),
+                                busy: false,
+                                coins: s.coins,
+                                rng_seed: s.rng_seed,
+                                rng_bucket,
+                                gt_phase,
+                                star_bits: sbits,
+                                segment_stars: StarBits::default(),
+                                segment_end_keys: s.keys,
+                                segment_end_caps: caps,
+                                segment_end_ddd_sub: ddd,
+                                suffix_stars: StarBits::default(),
+                                suffix_star_delta: 0,
+                            });
+                            anchors_by_zone.entry(ph.0).or_default().push(aid);
+                            last_soft_idx.insert(fid, t);
+                        }
+                    }
+                } else {
+                    active_soft.clear();
+                }
                 if stars == i16::MAX {
                     (stars, keys, zone) = (s.stars, s.keys, ph.0);
                 }
                 for n in stars + 1..=s.stars {
-                    milestones.push(Milestone { name: format!("star {n}"), frame: s.frame, kind: MKind::Stars(n) });
+                    milestones.push(Milestone { name: format!("star {n}"), frame: s.frame, kind: MKind::Stars(n), ddd_sub: ddd });
                 }
                 for n in keys.saturating_add(1)..=s.keys {
-                    milestones.push(Milestone { name: format!("key {n}"), frame: s.frame, kind: MKind::Keys(n) });
+                    milestones.push(Milestone { name: format!("key {n}"), frame: s.frame, kind: MKind::Keys(n), ddd_sub: ddd });
                 }
                 (stars, keys) = (stars.max(s.stars), keys.max(s.keys));
                 // A zone entry is a milestone only the first time the route is
-                // in that zone with those stars and keys at all (a star got
-                // in a zone isn't an entry when the route comes back).
-                let new = seen_zone.insert((ph.0, s.stars, s.keys));
+                // in that zone with those stars, keys, and ddd_sub flag at all.
+                let new = seen_zone.insert((ph.0, s.stars, s.keys, ddd));
                 if ph.0 != zone && new {
                     let name = format!("zone {}.{} ({}*{})", s.level, s.area, s.stars, if s.keys > 0 { format!(" {}k", s.keys) } else { String::new() });
-                    milestones.push(Milestone { name, frame: s.frame, kind: MKind::Zone(ph.0, s.stars, s.keys) });
+                    milestones.push(Milestone { name, frame: s.frame, kind: MKind::Zone(ph.0, s.stars, s.keys), ddd_sub: ddd });
                 }
                 zone = ph.0;
             }
-            pts.push(RoutePt { frame: s.frame, phase: ph, pos: s.pos, key });
+            let sbits = s.collected();
+            pts.push(RoutePt {
+                frame: s.frame,
+                phase: ph,
+                red_coins: s.red_coins.clamp(0, 8) as u8,
+                coins: s.coins,
+                coin_pareto,
+                supply_sig: coin_sig,
+                suffix_cluster_coins: [0; 16],
+                pos: s.pos,
+                vel: s.vel,
+                cam_yaw: s.cam_yaw,
+                course_star_bits: zone_course_star_bits(ph.0, &sbits),
+                controllable: s.controllable() && !s.modal(),
+                key,
+            });
         }
-        Route { source, node, inputs, pts, start, by_key, by_place, milestones }
+        // Post-pass over `anchors`: compute per-anchor `segment_stars`, `suffix_stars`,
+        // monotonic segment end flags, and `next_zone_anchor` for Branch-and-Bound dominance.
+        let route_final_stars = sts.last().map_or(0, |s| s.stars);
+        let route_final_star_bits = sts.last().map_or_else(StarBits::default, StarBits::from_st);
+        let route_final_keys = sts.last().map_or(0, |s| s.keys);
+        let route_final_caps = sts.last().map_or(0, |s| (s.save_flags & 0x0E) as u8);
+        let route_final_ddd = pts.last().map_or(0, |p| key_ddd_sub(&p.key));
+        let mut next_zone_anchor = vec![None; anchors.len()];
+        let mut last_ze: Option<usize> = None;
+        for i in (0..anchors.len()).rev() {
+            if anchors[i].kind.is_zone_entry() {
+                next_zone_anchor[i] = last_ze;
+                last_ze = Some(i);
+            }
+        }
+        for i in 0..anchors.len() {
+            let a_bits = anchors[i].star_bits;
+            let a_keys = anchors[i].keys;
+            let a_caps = anchors[i].caps;
+            let a_ddd = anchors[i].ddd_sub;
+            anchors[i].suffix_stars = route_final_star_bits.diff(a_bits);
+            anchors[i].suffix_star_delta = (route_final_stars - anchors[i].stars).max(0);
+            // Upcoming segment/excursion ends at the first later anchor where monotonic
+            // progress `(star_bits, keys, caps, ddd_sub)` strictly advances (or route end).
+            if let Some(j) = (i + 1..anchors.len()).find(|&k| {
+                anchors[k].star_bits != a_bits
+                    || anchors[k].keys > a_keys
+                    || (anchors[k].caps & !a_caps) != 0
+                    || anchors[k].ddd_sub > a_ddd
+            }) {
+                anchors[i].segment_stars = anchors[j].star_bits.diff(a_bits);
+                anchors[i].segment_end_keys = anchors[j].keys;
+                anchors[i].segment_end_caps = anchors[j].caps;
+                anchors[i].segment_end_ddd_sub = anchors[j].ddd_sub;
+            } else {
+                anchors[i].segment_stars = route_final_star_bits.diff(a_bits);
+                anchors[i].segment_end_keys = route_final_keys;
+                anchors[i].segment_end_caps = route_final_caps;
+                anchors[i].segment_end_ddd_sub = route_final_ddd;
+            }
+        }
+        // Reverse pass: attribute suffix coin gains within each course to macro clusters
+        // so `ReachRoute::eta` knows how much `overlap_loss` an early cluster depletion costs.
+        let n = sts.len();
+        let mut cur_suffix = [0u8; 16];
+        for t in (0..n).rev() {
+            if t + 1 < n {
+                if sts[t].course != sts[t + 1].course || has_100c_star(&sts[t]) != has_100c_star(&sts[t + 1]) {
+                    cur_suffix = [0u8; 16];
+                } else if !has_100c_star(&sts[t]) && sts[t + 1].coins > sts[t].coins {
+                    let delta = (sts[t + 1].coins - sts[t].coins).clamp(0, 255) as u8;
+                    if let Some(bit) = objective_scattershot::objectives::coin_clusters::nearest_cluster_bit(
+                        sts[t + 1].course,
+                        sts[t + 1].area,
+                        sts[t + 1].pos,
+                    ) && bit < 16
+                    {
+                        cur_suffix[bit] = cur_suffix[bit].saturating_add(delta);
+                    }
+                }
+            }
+            pts[t].suffix_cluster_coins = cur_suffix;
+        }
+        // Compute dawdle/loop density per route frame so Speed::select immediately
+        // focuses on the slowest, loopiest controllable segments first!
+        let mut dawdle = vec![0.0f32; n];
+        for t in start..n {
+            if !sts[t].controllable() || sts[t].modal() {
+                continue;
+            }
+            let ph = pts[t].phase;
+            let rc = pts[t].red_coins;
+            let coins = pts[t].coins;
+            let mut lo = t;
+            let lo_min = t.saturating_sub(64).max(start);
+            while lo > lo_min && pts[lo - 1].phase == ph {
+                lo -= 1;
+            }
+            let mut hi = t;
+            let hi_max = (t + 64).min(n - 1);
+            while hi < hi_max && pts[hi + 1].phase == ph {
+                hi += 1;
+            }
+            let span = hi.saturating_sub(lo);
+            if span >= 20 {
+                let v = dist(pts[lo].pos, pts[hi].pos) / span as f32;
+                let mut score = (32.0 - v).max(0.0);
+                // Bonus if Mario returns near this position 60..360f later in the same phase,
+                // same red_coins count, and same coin count (true loop, not a coin circuit!).
+                let mut k = t + 60;
+                let k_max = (t + 360).min(n);
+                while k < k_max
+                    && pts[k].phase == ph
+                    && pts[k].red_coins == rc
+                    && pts[k].coins == coins
+                    && pts[k].supply_sig == pts[t].supply_sig
+                {
+                    if dist(pts[t].pos, pts[k].pos) < 350.0 {
+                        score += 24.0;
+                        break;
+                    }
+                    k += 12;
+                }
+                dawdle[t] = score;
+            }
+        }
+        let end_frame = grand_star_frame(sts);
+        Route {
+            source,
+            node,
+            end_frame,
+            inputs,
+            pts,
+            start,
+            by_key,
+            stage_ids,
+            by_place,
+            milestones,
+            anchors,
+            route_final_stars,
+            route_final_star_bits,
+            anchors_by_zone,
+            zone_anchor_by_place,
+            next_zone_anchor,
+            dawdle,
+            guide_mode: false,
+            guide_from: 0,
+            guide_to: 0,
+            guide_gained_mask: HashMap::new(),
+            by_guide_place: HashMap::new(),
+            by_guide_zone: HashMap::new(),
+        }
     }
 
-    /// The first route state with `key`.
+    /// Build a cross-ROM / cross-offset human guide [`Route`] from `--guide-m64`
+    /// (`inputs` and `sts` sliced to `[guide_from..guide_to]`). Never relies on
+    /// matching global star count, global key count, or absolute frame numbers!
+    pub fn from_guide(
+        source: String,
+        inputs: Vec<GamePad>,
+        sts: &[St],
+        tree: &Tree,
+        guide_from: u32,
+        guide_to: u32,
+    ) -> Route {
+        let start = sts.iter().position(|s| s.controllable() && !s.modal()).unwrap_or(0);
+        let stage_ids: Vec<bool> = tree.insts.iter().map(|i| i.kind == "Stage").collect();
+        let mut pts = Vec::with_capacity(sts.len());
+        let mut first_zone_bits: HashMap<u32, u8> = HashMap::new();
+        let mut guide_gained_mask: HashMap<u32, u8> = HashMap::new();
+        let mut prev_level = sts.first().map_or(0, |s| s.level);
+        let mut coin_sig = 0u16;
+        let mut area_mask = 0u8;
+
+        for s in sts {
+            let (nsig, namask) =
+                objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, s);
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = s.level;
+            let ph = phase(s);
+            let sbits = s.collected();
+            let cbits = zone_course_star_bits(ph.0, &sbits);
+            let base_bits = *first_zone_bits.entry(ph.0).or_insert(cbits);
+            let changed = cbits ^ base_bits;
+            if changed != 0 {
+                *guide_gained_mask.entry(ph.0).or_insert(0) |= changed;
+            }
+            pts.push(RoutePt {
+                frame: s.frame,
+                phase: ph,
+                red_coins: s.red_coins.clamp(0, 8) as u8,
+                coins: s.coins,
+                coin_pareto: false,
+                supply_sig: coin_sig,
+                suffix_cluster_coins: [0; 16],
+                pos: s.pos,
+                vel: s.vel,
+                cam_yaw: s.cam_yaw,
+                course_star_bits: cbits,
+                controllable: s.controllable() && !s.modal(),
+                key: Box::new([]),
+            });
+        }
+
+        // Reverse pass for suffix cluster coins so coin-feasibility overlap math works cleanly.
+        let n = sts.len();
+        let mut cur_suffix = [0u8; 16];
+        for t in (0..n).rev() {
+            if t + 1 < n {
+                if sts[t].course != sts[t + 1].course || has_100c_star(&sts[t]) != has_100c_star(&sts[t + 1]) {
+                    cur_suffix = [0u8; 16];
+                } else if !has_100c_star(&sts[t]) && sts[t + 1].coins > sts[t].coins {
+                    let delta = (sts[t + 1].coins - sts[t].coins).clamp(0, 255) as u8;
+                    if let Some(bit) = objective_scattershot::objectives::coin_clusters::nearest_cluster_bit(
+                        sts[t + 1].course,
+                        sts[t + 1].area,
+                        sts[t + 1].pos,
+                    ) && bit < 16
+                    {
+                        cur_suffix[bit] = cur_suffix[bit].saturating_add(delta);
+                    }
+                }
+            }
+            pts[t].suffix_cluster_coins = cur_suffix;
+        }
+
+        let mut by_guide_place: HashMap<(u32, u8, u8), Vec<u32>> = HashMap::new();
+        let mut by_guide_zone: HashMap<u32, Vec<u32>> = HashMap::new();
+        for (t, pt) in pts.iter().enumerate() {
+            if t < start {
+                continue;
+            }
+            let z = pt.phase.0;
+            let gmask = guide_gained_mask.get(&z).copied().unwrap_or(0);
+            let rel_bits = pt.course_star_bits & gmask;
+            by_guide_place.entry((z, pt.phase.3, rel_bits)).or_default().push(t as u32);
+            by_guide_zone.entry(z).or_default().push(t as u32);
+        }
+
+        let end_frame = grand_star_frame(sts);
+        Route {
+            source,
+            node: 0,
+            end_frame,
+            inputs,
+            pts,
+            start,
+            by_key: HashMap::new(),
+            stage_ids,
+            by_place: HashMap::new(),
+            milestones: Vec::new(),
+            anchors: Vec::new(),
+            route_final_stars: 0,
+            route_final_star_bits: StarBits::default(),
+            anchors_by_zone: HashMap::new(),
+            zone_anchor_by_place: HashMap::new(),
+            next_zone_anchor: Vec::new(),
+            dawdle: vec![0.0; n],
+            guide_mode: true,
+            guide_from,
+            guide_to,
+            guide_gained_mask,
+            by_guide_place,
+            by_guide_zone,
+        }
+    }
+
+    /// Whether the human guide visits `zone`.
+    pub fn has_guide_zone(&self, zone: u32) -> bool {
+        self.by_guide_zone.contains_key(&zone)
+    }
+
+    /// Cross-ROM / cross-offset anchor on a human guide: matches `(zone, act, rel_course_star_bits)`
+    /// (falling back to `zone`) and picks the nearest guide point in space + coin progress.
+    /// Returns `(guide_idx, spatial_dist)`.
+    pub fn guide_anchor(&self, a: &Archive, c: &Cell) -> Option<(usize, f32)> {
+        if !self.guide_mode || self.pts.is_empty() {
+            return None;
+        }
+        let zone = a.nodes[c.node as usize].zone;
+        let cbits = zone_course_star_bits(zone, &a.cell_star_bits(c));
+        let gmask = self.guide_gained_mask.get(&zone).copied().unwrap_or(0);
+        let rel_bits = cbits & gmask;
+        let cands = self
+            .by_guide_place
+            .get(&(zone, c.act, rel_bits))
+            .or_else(|| self.by_guide_place.get(&(zone, 0, rel_bits)))
+            .or_else(|| self.by_guide_zone.get(&zone))?;
+        if cands.is_empty() {
+            return None;
+        }
+        let pos = c.pos.map(|v| v as f32);
+        let score_at = |t: u32| -> (f32, f32) {
+            let pt = &self.pts[t as usize];
+            let d = dist(pt.pos, pos);
+            let coin_pen = if pt.coins > 0 || c.coins > 0 {
+                12.0 * (pt.coins - c.coins).abs() as f32
+            } else {
+                0.0
+            };
+            (d + coin_pen, d)
+        };
+        if cands.len() <= 512 {
+            let mut best: Option<(f32, u32, f32)> = None;
+            for &t in cands {
+                let (sc, d) = score_at(t);
+                if best.is_none_or(|(bs, bt, _)| sc < bs || (sc == bs && t < bt)) {
+                    best = Some((sc, t, d));
+                }
+            }
+            return best.map(|(_, t, d)| (t as usize, d));
+        }
+        // Coarse stride-4 scan + local +-6 refinement for large guides (sub-microsecond).
+        let mut best_pos = 0usize;
+        let mut best_sc = f32::INFINITY;
+        let mut idx = 0usize;
+        while idx < cands.len() {
+            let (sc, _) = score_at(cands[idx]);
+            if sc < best_sc {
+                best_sc = sc;
+                best_pos = idx;
+            }
+            idx += 4;
+        }
+        let lo = best_pos.saturating_sub(6);
+        let hi = (best_pos + 6).min(cands.len() - 1);
+        let mut best: Option<(f32, u32, f32)> = None;
+        for &t in &cands[lo..=hi] {
+            let (sc, d) = score_at(t);
+            if best.is_none_or(|(bs, bt, _)| sc < bs || (sc == bs && t < bt)) {
+                best = Some((sc, t, d));
+            }
+        }
+        best.map(|(_, t, d)| (t as usize, d))
+    }
+
+    /// Whether the route ever visits `(zone, stars, keys)`.
+    pub fn has_place(&self, zone: u32, stars: i16, keys: u8) -> bool {
+        self.by_place.contains_key(&(zone, stars, keys))
+    }
+
+    /// Whether the route ever visits `zone` (at any star/key count).
+    pub fn has_zone(&self, zone: u32) -> bool {
+        self.anchors_by_zone.contains_key(&zone)
+    }
+
+    /// The first route state with `key` (ignoring `Stage.coin_pareto` field 9).
     pub fn index_of(&self, key: &[Entry]) -> Option<usize> {
-        self.by_key.get(key).map(|&t| t as usize)
+        if has_coin_pareto_entry(key, &self.stage_ids) {
+            let stripped = strip_coin_pareto(key, &self.stage_ids);
+            self.by_key.get(&stripped).map(|&t| t as usize)
+        } else {
+            self.by_key.get(key).map(|&t| t as usize)
+        }
     }
 
-    /// Where cell `c` is on the route: its key's first route state, else the
+    /// Where cell `c` is on the route: in `guide_mode`, delegates to cross-ROM
+    /// [`Route::guide_anchor`]; otherwise its key's first route state, else the
     /// nearest route state in its zone with its stars and keys (the earliest
     /// of equals). None if neither (or before the route's start).
     pub fn anchor(&self, a: &Archive, c: &Cell) -> Option<usize> {
+        if self.guide_mode {
+            return self.guide_anchor(a, c).map(|(t, _)| t);
+        }
         if let Some(t) = self.index_of(&c.key).filter(|&t| t >= self.start) {
             return Some(t);
         }
@@ -264,12 +1064,19 @@ pub fn progress(c: &Cell) -> (Option<u8>, Option<i16>) {
     (get(1).map(|v| v as u8), get(2).map(|v| v as i16))
 }
 
+/// A key's `ddd_sub` flag from Root field 6 (0 when absent or `key_ddd_sub: false`).
+pub fn key_ddd_sub(key: &[Entry]) -> i32 {
+    key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2)
+}
+
 // ---------- the corridor ----------
 
-/// The route's positions per phase, in a grid of the corridor's width.
+/// The route's positions per phase (or per zone in cross-ROM `guide_mode`), in a grid of the corridor's width.
 pub struct Corridor {
     pub width: f32,
+    pub guide_mode: bool,
     grid: HashMap<(Phase, [i32; 3]), Vec<[f32; 3]>>,
+    zone_grid: HashMap<(u32, [i32; 3]), Vec<[f32; 3]>>,
 }
 
 impl Corridor {
@@ -283,17 +1090,45 @@ impl Corridor {
                 v.push(p.pos);
             }
         }
-        Corridor { width, grid }
+        Corridor { width, guide_mode: false, grid, zone_grid: HashMap::new() }
+    }
+
+    /// Cross-ROM guide corridor: indexes by `(zone, bucket)` ignoring global stars/keys/act.
+    pub fn new_guide(width: f32, pts: &[RoutePt]) -> Corridor {
+        let mut zone_grid: HashMap<(u32, [i32; 3]), Vec<[f32; 3]>> = HashMap::new();
+        let thin = width / 8.0;
+        for p in pts {
+            let v = zone_grid.entry((p.phase.0, Self::bucket(width, p.pos))).or_default();
+            if v.last().is_none_or(|&q| dist(q, p.pos) > thin) {
+                v.push(p.pos);
+            }
+        }
+        Corridor { width, guide_mode: true, grid: HashMap::new(), zone_grid }
     }
 
     fn bucket(w: f32, p: [f32; 3]) -> [i32; 3] {
         p.map(|v| (v / w).floor() as i32)
     }
 
-    /// Whether `st` is within the width of a route state of its phase.
+    /// Whether `st` is within the width of a route state of its phase (or zone in `guide_mode`).
     pub fn admits(&self, st: &St) -> bool {
-        let ph = phase(st);
         let b = Self::bucket(self.width, st.pos);
+        if self.guide_mode {
+            let z = crate::search::zone(st);
+            for dx in -1..=1 {
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        if let Some(v) = self.zone_grid.get(&(z, [b[0] + dx, b[1] + dy, b[2] + dz]))
+                            && v.iter().any(|&q| dist(q, st.pos) <= self.width)
+                        {
+                            return true;
+                        }
+                    }
+                }
+            }
+            return false;
+        }
+        let ph = phase(st);
         for dx in -1..=1 {
             for dy in -1..=1 {
                 for dz in -1..=1 {
@@ -316,9 +1151,6 @@ impl Corridor {
 pub const DONE_DIST: f32 = 150.0;
 /// The key is compared only this close (cheap: most frames are further).
 const KEY_DIST: f32 = 2000.0;
-/// Optimism: a state is Lost once frame + OPT × ETA can't beat the record.
-pub const OPT: f64 = 0.7;
-
 /// Reach a route state sooner than the record for its key.
 ///
 /// - ETA: in the target's phase, `frames_for(distance to it)`; in an earlier
@@ -328,42 +1160,183 @@ pub const OPT: f64 = 0.7;
 /// - Done: in the target's phase, the schema key equal to the target's, or
 ///   within [`DONE_DIST`] of it (keys can differ in fields that don't matter
 ///   to the route, so equality alone is too strict).
-/// - Lost once `s.frame ≥ record` or `s.frame + OPT × eta ≥ record`.
+/// - Lost ONLY on strict, zero-velocity-assumption bounds: `s.frame ≥ record`,
+///   death/life loss, or leaving the route's phase sequence (never kills wind-up
+///   strategies like BLJs, wall-kick setups, or long jumps by forcing a pace!).
+/// Whether `s`'s current main course already has its 100-coin star (bit 6).
+#[inline]
+fn has_100c_star(s: &St) -> bool {
+    (1..=15).contains(&s.course) && s.has_star(s.course, 6)
+}
+
 pub struct ReachRoute<'a> {
     tree: &'a Tree,
     pub frame: u32,
     pub record: u32,
     pos: [f32; 3],
     phase: Phase,
+    guide_mode: bool,
+    target_zone: u32,
+    target_act: u8,
+    gained_course_bits: u8,
+    anchor_red_coins: u8,
+    anchor_coins: i16,
+    target_red_coins: u8,
+    target_coins: i16,
+    target_level: u16,
+    anchor_supply_sig: u16,
+    target_supply_sig: u16,
+    suffix_cluster_coins: [u8; 16],
+    target_final_coins: i16,
     key: &'a [Entry],
-    /// Earlier phases: where the route leaves each, and when.
-    legs: Vec<(Phase, [f32; 3], u32)>,
+    /// Earlier phases (or earlier red-coin counts): where the route leaves each, and when.
+    legs: Vec<(Phase, u8, [f32; 3], u32)>,
+    /// Cross-ROM guide legs: `(zone, act, gained_bits_in_zone, red_coins, pos, frame)`.
+    guide_legs: Vec<(u32, u8, u8, u8, [f32; 3], u32)>,
     budget: GaBudget,
 }
 
 impl<'a> ReachRoute<'a> {
     pub fn new(tree: &'a Tree, route: &'a Route, anchor: usize, target: usize, record: u32) -> ReachRoute<'a> {
         let t = &route.pts[target];
+        let a_pt = &route.pts[anchor];
         let mut legs = Vec::new();
-        for i in anchor..target {
-            if route.pts[i].phase != route.pts[i + 1].phase {
-                legs.push((route.pts[i].phase, route.pts[i].pos, route.pts[i].frame));
+        let mut guide_legs = Vec::new();
+        let mut first_zone_bits: HashMap<u32, u8> = HashMap::new();
+        if route.guide_mode {
+            for i in anchor..=target {
+                first_zone_bits.entry(route.pts[i].phase.0).or_insert(route.pts[i].course_star_bits);
+            }
+            for i in anchor..target {
+                let cur = &route.pts[i];
+                let nxt = &route.pts[i + 1];
+                if cur.phase.0 != nxt.phase.0
+                    || cur.phase.3 != nxt.phase.3
+                    || cur.course_star_bits != nxt.course_star_bits
+                    || cur.red_coins != nxt.red_coins
+                {
+                    let base = first_zone_bits.get(&cur.phase.0).copied().unwrap_or(0);
+                    let gained = cur.course_star_bits & !base;
+                    guide_legs.push((cur.phase.0, cur.phase.3, gained, cur.red_coins, cur.pos, cur.frame));
+                }
+            }
+        } else {
+            for i in anchor..target {
+                if route.pts[i].phase != route.pts[i + 1].phase
+                    || route.pts[i].red_coins != route.pts[i + 1].red_coins
+                {
+                    legs.push((route.pts[i].phase, route.pts[i].red_coins, route.pts[i].pos, route.pts[i].frame));
+                }
             }
         }
-        let h = target - anchor + 60;
-        ReachRoute { tree, frame: t.frame, record, pos: t.pos, phase: t.phase, key: &t.key, legs, budget: GaBudget { population: 16, generations: 5, horizon: h } }
+        let target_base_bits = first_zone_bits.get(&t.phase.0).copied().unwrap_or(t.course_star_bits);
+        let gained_course_bits = if route.guide_mode {
+            t.course_star_bits & !target_base_bits
+        } else {
+            0
+        };
+        let target_level = (t.phase.0 / 256) as u16;
+        let mut target_final_coins = t.coins;
+        for pt in &route.pts[target..] {
+            if (pt.phase.0 / 256) as u16 != target_level {
+                break;
+            }
+            target_final_coins = target_final_coins.max(pt.coins);
+        }
+        let span = target.saturating_sub(anchor);
+        let h = (span + 40).min(360);
+        let (pop, gens) = if span <= 96 { (20, 8) } else { (24, 10) };
+        ReachRoute {
+            tree,
+            frame: t.frame,
+            record,
+            pos: t.pos,
+            phase: t.phase,
+            guide_mode: route.guide_mode,
+            target_zone: t.phase.0,
+            target_act: t.phase.3,
+            gained_course_bits,
+            anchor_red_coins: a_pt.red_coins,
+            anchor_coins: a_pt.coins,
+            target_red_coins: t.red_coins,
+            target_coins: t.coins,
+            target_level,
+            anchor_supply_sig: a_pt.supply_sig,
+            target_supply_sig: t.supply_sig,
+            suffix_cluster_coins: t.suffix_cluster_coins,
+            target_final_coins,
+            key: &t.key,
+            legs,
+            guide_legs,
+            budget: GaBudget { population: pop, generations: gens, horizon: h },
+        }
+    }
+
+    /// Tighten the GA horizon for spatial loop-skips (where the straight-line
+    /// distance is much shorter than `target - anchor`).
+    pub fn with_horizon(mut self, h: usize) -> Self {
+        self.budget.horizon = h.max(24).min(self.budget.horizon);
+        self
     }
 
     /// The point to head for from `s` and the frames after it, if `s` is in
     /// a phase on the way.
     fn locate(&self, s: &St) -> Option<([f32; 3], f64)> {
+        let rc = s.red_coins.clamp(0, 8) as u8;
+        if self.guide_mode {
+            let z = crate::search::zone(s);
+            let cur_cbits = zone_course_star_bits(z, &s.collected());
+            let act_ok = |ta: u8| ta == 0 || s.act == 0 || s.act == ta;
+            if z == self.target_zone
+                && act_ok(self.target_act)
+                && (cur_cbits & self.gained_course_bits) == self.gained_course_bits
+                && rc >= self.target_red_coins
+            {
+                return Some((self.pos, frames_for(dist(s.pos, self.pos))));
+            }
+            let exact = (self.guide_legs.iter())
+                .filter(|l| l.0 == z && act_ok(l.1) && (cur_cbits & l.2) == l.2 && l.3 == rc)
+                .map(|l| (l.4, frames_for(dist(s.pos, l.4)) + self.frame.saturating_sub(l.5) as f64))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if exact.is_some() {
+                return exact;
+            }
+            let ge_rc = (self.guide_legs.iter())
+                .filter(|l| l.0 == z && act_ok(l.1) && (cur_cbits & l.2) == l.2 && rc >= l.3)
+                .map(|l| (l.4, frames_for(dist(s.pos, l.4)) + self.frame.saturating_sub(l.5) as f64))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if ge_rc.is_some() {
+                return ge_rc;
+            }
+            // Cross-ROM bridge tolerance: if Mario is in the target zone (or a leg zone)
+            // with fewer red coins than the human guide (bridging onto the path), still steer
+            // smoothly toward the next leg / target instead of returning Lost!
+            let any_leg = (self.guide_legs.iter())
+                .filter(|l| l.0 == z && act_ok(l.1))
+                .map(|l| (l.4, frames_for(dist(s.pos, l.4)) + self.frame.saturating_sub(l.5) as f64))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if any_leg.is_some() {
+                return any_leg;
+            }
+            if z == self.target_zone {
+                return Some((self.pos, frames_for(dist(s.pos, self.pos))));
+            }
+            return None;
+        }
         let ph = phase(s);
-        if ph == self.phase {
+        if ph == self.phase && rc >= self.target_red_coins {
             return Some((self.pos, frames_for(dist(s.pos, self.pos))));
         }
+        let exact = (self.legs.iter())
+            .filter(|l| l.0 == ph && l.1 == rc)
+            .map(|l| (l.2, frames_for(dist(s.pos, l.2)) + (self.frame - l.3) as f64))
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+        if exact.is_some() {
+            return exact;
+        }
         (self.legs.iter())
-            .filter(|l| l.0 == ph)
-            .map(|l| (l.1, frames_for(dist(s.pos, l.1)) + (self.frame - l.2) as f64))
+            .filter(|l| l.0 == ph && rc >= l.1)
+            .map(|l| (l.2, frames_for(dist(s.pos, l.2)) + (self.frame - l.3) as f64))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -381,19 +1354,77 @@ impl Objective for ReachRoute<'_> {
     fn base_criteria(&self, _: &St) -> bool {
         true
     }
-    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
-        if s.frame >= self.record {
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        let cap_switch_gained = ((s.save_flags & 0x0E) & !(start.save_flags & 0x0E)) != 0;
+        let death_exit_ok = s.lives >= 1 && (s.stars > start.stars || cap_switch_gained);
+        if s.frame >= self.record
+            || (start.level != 1
+                && !death_exit_ok
+                && (!s.alive() || s.lives < start.lives || crate::search::is_death_action(s.action)))
+        {
             return Eta::Lost;
         }
-        if phase(s) == self.phase {
+        if self.guide_mode {
+            let z = crate::search::zone(s);
+            let cur_rc = s.red_coins.clamp(0, 8) as u8;
+            let start_rc = start.red_coins.clamp(0, 8) as u8;
+            let needed_rc_gain = self.target_red_coins.saturating_sub(self.anchor_red_coins);
+            let rc_ok = cur_rc >= start_rc.saturating_add(needed_rc_gain).min(self.target_red_coins);
+            let needed_coin_gain = (self.target_coins - self.anchor_coins).max(0);
+            let coins_ok = self.target_coins <= 0
+                || needed_coin_gain == 0
+                || s.coins >= 100
+                || has_100c_star(s)
+                || s.coins >= (start.coins + needed_coin_gain).min(self.target_coins);
+            let cur_cbits = zone_course_star_bits(z, &s.collected());
+            let act_ok = self.target_act == 0 || s.act == 0 || s.act == self.target_act;
+            if z == self.target_zone
+                && act_ok
+                && (cur_cbits & self.gained_course_bits) == self.gained_course_bits
+                && rc_ok
+                && coins_ok
+                && dist(s.pos, self.pos) <= DONE_DIST
+            {
+                return Eta::Done;
+            }
+            return match self.locate(s) {
+                Some((_, e)) => Eta::Frames(e),
+                None => Eta::Lost,
+            };
+        }
+        let cur_sig = if s.level == self.target_level {
+            self.anchor_supply_sig
+                | objective_scattershot::objectives::coin_clusters::area_supply_sig(s)
+        } else {
+            objective_scattershot::objectives::coin_clusters::area_supply_sig(s)
+        };
+        if self.tree.tracks_coins(s)
+            && !has_100c_star(s)
+            && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(s, cur_sig)
+        {
+            return Eta::Lost;
+        }
+        let overlap = overlap_loss(cur_sig, self.target_supply_sig, &self.suffix_cluster_coins);
+        let rem_max = ((self.target_final_coins - self.target_coins) - overlap).max(0);
+        let coins_ok = self.target_coins <= 0
+            || s.coins >= 100
+            || has_100c_star(s)
+            || (s.coins >= self.target_coins + overlap
+                && (self.target_final_coins < 100
+                    || !self.tree.tracks_coins(s)
+                    || s.coins + rem_max >= 100));
+        if phase(s) == self.phase
+            && (s.red_coins.clamp(0, 8) as u8) >= self.target_red_coins
+            && coins_ok
+        {
             let d = dist(s.pos, self.pos);
             if d <= DONE_DIST || (d <= KEY_DIST && *self.tree.key(s) == *self.key) {
                 return Eta::Done;
             }
         }
         match self.locate(s) {
-            Some((_, e)) if (s.frame as f64 + OPT * e) < self.record as f64 => Eta::Frames(e),
-            _ => Eta::Lost,
+            Some((_, e)) => Eta::Frames(e),
+            None => Eta::Lost,
         }
     }
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -410,7 +1441,7 @@ impl Objective for ReachRoute<'_> {
     }
 }
 
-/// One beat-the-record GA expansion of cell `src` (`OSS_GA_TARGET=route`):
+/// One beat-the-record GA expansion of cell `src` (`--ga-target route`):
 /// 1. anchor the cell on the route ([`Route::anchor`]);
 /// 2. draw Δ ∈ [30, 300] and take the route state Δ after the anchor (the
 ///    last one if that is past the end); the record is the fewer of its
@@ -418,24 +1449,377 @@ impl Objective for ReachRoute<'_> {
 ///    cell can still beat (cell frames < record);
 /// 3. run v2's GA (`attempt_full`, budget 16 / 5 / Δ + 60 at scale 1, so 5
 ///    generations; seeded with the route's inputs anchor → target unless
-///    `OSS_GA_SEED=0`) towards [`ReachRoute`];
+///    off) towards [`ReachRoute`];
 /// 4. replay the winner's inputs from the cell and merge every state
 ///    (first-or-faster), as a `winner` harvest.
 ///
 /// A cell with no anchor, at the route's end, already behind every record
 /// drawn, or in a modal state (where ReachRoute can't start) gets a pellet
 /// instead (a GA `fallback`).
+/// Camera-compensated carry + up to 2 fast `ReachRoute` divergence-repair bridges
+/// from the end of `head` (currently loaded in `w.ga.tmp` at frame `start_frame`,
+/// standing for route index `start_j`), continuing up to `carry_end`.
+/// Returns `(full_pads, extra_emulated_frames)`.
+#[allow(clippy::too_many_arguments)]
+fn carry_and_repair(
+    w: &mut Worker,
+    tree: &Tree,
+    route: &Route,
+    cfg: &Config,
+    head: Vec<GamePad>,
+    start_frame: u32,
+    start_j: usize,
+    carry_end: usize,
+    rng: &mut SmallRng,
+) -> Result<(Vec<GamePad>, u64)> {
+    let mut pads = head;
+    let mut j = start_j;
+    let mut frame = start_frame;
+    let mut extra_frames = 0u64;
+    let mut repairs = 0usize;
+    let last = carry_end.min(route.inputs.len().saturating_sub(1));
+
+    'outer: loop {
+        let mut cur_st = read_state(&w.ga.tmp, frame, false);
+        let mut cam = cur_st.cam_yaw;
+        let lives0 = cur_st.lives;
+        let stars0 = cur_st.stars;
+        let save_flags0 = cur_st.save_flags;
+        let mut off = 0u32;
+        let mut zone_off = 0u32;
+        let mut good_j = j;
+        let mut good_len = pads.len();
+        let mut good_frame = frame;
+        let mut good_save = w.ga.tmp.save_state();
+
+        let mut early_pivot: Option<usize> = None;
+        let mut diverged = false;
+        let mut sync_hold = 0u32;
+        let off_dist = if route.guide_mode { 260.0 } else { 180.0 };
+        let off_max = if route.guide_mode { 14 } else { 8 };
+        let good_dist = if route.guide_mode { 140.0 } else { 96.0 };
+        while j < last {
+            let cur_ctrl = cur_st.controllable() && !cur_st.modal();
+            if route.guide_mode {
+                let rp_cur = &route.pts[j];
+                // Cross-ROM dialog/load auto-sync:
+                // 1) If JP regained control while the US guide is still in dialog/load, skip
+                //    forward up to 45 frames to the human guide's first controllable frame in this zone!
+                if cur_ctrl && !rp_cur.controllable {
+                    let cz = crate::search::zone(&cur_st);
+                    let scan_hi = (j + 45).min(last);
+                    if let Some(k) = (j + 1..=scan_hi).find(|&k| {
+                        route.pts[k].controllable && route.pts[k].phase.0 == cz
+                    }) {
+                        j = k;
+                        sync_hold = 0;
+                    }
+                } else if !cur_ctrl && rp_cur.controllable && sync_hold < 30 {
+                    // 2) If JP is still in dialog/load for 1-2 extra frames after US became controllable,
+                    //    hold `j` while mashing A/B on dialog or neutral on fade-in!
+                    let pad = if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                        if (frame & 1) == 0 {
+                            GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
+                        } else {
+                            GamePad::new(0, 0, 0)
+                        }
+                    } else {
+                        GamePad::new(0, 0, 0)
+                    };
+                    w.ga.tmp.step_game(pad)?;
+                    pads.push(pad);
+                    extra_frames += 1;
+                    frame += 1;
+                    sync_hold += 1;
+                    cur_st = read_state(&w.ga.tmp, frame, false);
+                    cam = cur_st.cam_yaw;
+                    continue;
+                } else {
+                    sync_hold = 0;
+                }
+            }
+            if j >= last {
+                break;
+            }
+            let next_j = j + 1;
+            let raw = route.inputs[next_j];
+            let pad = turned(raw, route.pts[j].cam_yaw as i32 - cam as i32);
+            w.ga.tmp.step_game(pad)?;
+            pads.push(pad);
+            extra_frames += 1;
+            frame += 1;
+            j = next_j;
+            cur_st = read_state(&w.ga.tmp, frame, false);
+            cam = cur_st.cam_yaw;
+            let rp = &route.pts[j];
+            // Early-100c pivot: if Mario already hit 100 coins or collected the 100c star
+            // ahead of schedule while the reference route still collects more coins, skip
+            // straight to the route's 100c completion / exit anchor!
+            if rp.coins > 0
+                && rp.coins < 100
+                && (cur_st.coins >= 100 || has_100c_star(&cur_st))
+                && cur_st.controllable()
+                && !cur_st.modal()
+            {
+                let cur_lvl = (rp.phase.0 / 256) as u16;
+                if let Some(rel) = route.pts[j + 1..=last].iter().position(|p| {
+                    (p.phase.0 / 256) as u16 == cur_lvl
+                        && (p.coins >= 100
+                            || if route.guide_mode {
+                                (p.course_star_bits & 0x40) != 0
+                            } else {
+                                p.phase.1 > rp.phase.1
+                            })
+                }) {
+                    let pj = j + 1 + rel;
+                    if pj > j + 24 {
+                        early_pivot = Some(pj);
+                        diverged = true;
+                        break;
+                    }
+                }
+            }
+            let z = crate::search::zone(&cur_st);
+            let cap_switch_gained = ((cur_st.save_flags & 0x0E) & !(save_flags0 & 0x0E)) != 0;
+            let death_exit_ok = cur_st.lives >= 1 && (cur_st.stars > stars0 || cap_switch_gained);
+            if !death_exit_ok
+                && (!cur_st.alive() || cur_st.lives < lives0 || crate::search::is_death_action(cur_st.action))
+            {
+                diverged = true;
+                break;
+            }
+            if z != rp.phase.0 {
+                zone_off += 1;
+                if zone_off > 45 {
+                    diverged = true;
+                    break;
+                }
+            } else {
+                zone_off = 0;
+                let d = dist(cur_st.pos, rp.pos);
+                if d > off_dist {
+                    off += 1;
+                    if off > off_max {
+                        diverged = true;
+                        break;
+                    }
+                } else {
+                    off = 0;
+                    if d <= good_dist && cur_st.controllable() && !cur_st.modal() {
+                        good_j = j;
+                        good_len = pads.len();
+                        good_frame = frame;
+                        good_save = w.ga.tmp.save_state();
+                    }
+                }
+            }
+        }
+        if !diverged {
+            break 'outer;
+        }
+        // Truncate back to last good on-track point!
+        pads.truncate(good_len);
+        // Micro-wait realignment [1, 2, 4]f at `good_save` when RNG/moving-platform cycles
+        // drifted by a frame or two — zero GA cost and recovers moving cycles cleanly.
+        if early_pivot.is_none() && (route.guide_mode || good_frame + 5 < route.pts[good_j].frame) {
+            let probe_end = (j + 24).min(last);
+            if probe_end > good_j + 4 {
+                for &w_idle in &[1usize, 2, 4] {
+                    if !route.guide_mode && good_frame + (w_idle as u32) >= route.pts[good_j].frame {
+                        continue;
+                    }
+                    w.ga.tmp.load_state(&good_save)?;
+                    let mut w_pads = Vec::with_capacity(w_idle + (probe_end - good_j));
+                    let mut w_frame = good_frame;
+                    for _ in 0..w_idle {
+                        let idle = GamePad::new(0, 0, 0);
+                        w.ga.tmp.step_game(idle)?;
+                        w_pads.push(idle);
+                        w_frame += 1;
+                        extra_frames += 1;
+                    }
+                    let mut w_cam = read_state(&w.ga.tmp, w_frame, false).cam_yaw;
+                    let mut ok_wait = true;
+                    for kj in good_j..probe_end {
+                        let pad = turned(route.inputs[kj + 1], route.pts[kj].cam_yaw as i32 - w_cam as i32);
+                        w.ga.tmp.step_game(pad)?;
+                        w_pads.push(pad);
+                        w_frame += 1;
+                        extra_frames += 1;
+                        let wst = read_state(&w.ga.tmp, w_frame, false);
+                        w_cam = wst.cam_yaw;
+                        if dist(wst.pos, route.pts[kj + 1].pos) > off_dist {
+                            ok_wait = false;
+                            break;
+                        }
+                    }
+                    if ok_wait {
+                        pads.extend_from_slice(&w_pads);
+                        frame = w_frame;
+                        j = probe_end;
+                        continue 'outer;
+                    }
+                }
+            }
+        }
+        // Only attempt repair if we still have a real lead and repair budget remains.
+        if repairs >= 2 || (!route.guide_mode && good_frame + 1 >= route.pts[good_j].frame) {
+            break 'outer;
+        }
+        repairs += 1;
+        let mut repaired = false;
+        let spans: [usize; 2] = if let Some(pj) = early_pivot {
+            [pj.saturating_sub(j), pj.saturating_sub(j).saturating_add(48)]
+        } else {
+            [80usize, 180usize]
+        };
+        for &span in &spans {
+            let gate = (j + span).min(last);
+            if gate <= good_j + 8 {
+                continue;
+            }
+            let record = if route.guide_mode {
+                good_frame + (gate - good_j) as u32 + 35
+            } else {
+                route.pts[gate].frame
+            };
+            if good_frame >= record {
+                continue;
+            }
+            w.ga.base.load_state(&good_save)?;
+            let from_st = read_state(&w.ga.base, good_frame, true);
+            if from_st.modal() {
+                break;
+            }
+            let mut obj = ReachRoute::new(tree, route, good_j, gate, record);
+            obj.budget = GaBudget { population: 20, generations: 8, horizon: (gate - good_j + 30).min(300) };
+            if !obj.eta(&from_st, &from_st, &mut Mem::default()).frames().is_finite() {
+                continue;
+            }
+            // Build closed-loop camera-turned seed for the repair bridge.
+            w.ga.tmp.load_state(&good_save)?;
+            let mut rseed = Vec::with_capacity(gate - good_j);
+            let mut rcam = from_st.cam_yaw;
+            let mut rfr = good_frame;
+            for k in good_j..gate {
+                let q = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - rcam as i32);
+                w.ga.tmp.step_game(q)?;
+                rfr += 1;
+                rcam = read_state(&w.ga.tmp, rfr, false).cam_yaw;
+                rseed.push(q);
+            }
+            extra_frames += rseed.len() as u64;
+            let params = obrrt_search::ga::GaParams { scale: 1.0, ..cfg.ga.params };
+            let att = w.ga.attempt_full(&[&obj], &from_st, None, rng, params, Some(&rseed), None)?;
+            extra_frames += att.frames;
+            if att.segments.first().is_some_and(|s| s.success) {
+                let bridge: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+                if !bridge.is_empty() && good_frame + (bridge.len() as u32) < record {
+                    w.ga.tmp.load_state(&good_save)?;
+                    for &p in &bridge {
+                        w.ga.tmp.step_game(p)?;
+                    }
+                    extra_frames += bridge.len() as u64;
+                    pads.extend_from_slice(&bridge);
+                    frame = good_frame + bridge.len() as u32;
+                    j = gate;
+                    repaired = true;
+                    break;
+                }
+            }
+        }
+        if !repaired {
+            break 'outer;
+        }
+    }
+    Ok((pads, extra_frames))
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, route: &Route, src: usize, mut rng: SmallRng) -> Result<GaOut> {
     let cell = &archive.cells[src];
     let p = cell.p();
     let last = route.pts.len() - 1;
+    let carry_end = if !route.guide_mode && cfg.speed.to_frame > 0 {
+        (cfg.speed.to_frame as usize + 1200).min(last)
+    } else {
+        last
+    };
     let mut pick = None;
-    if let Some(a) = route.anchor(archive, cell).filter(|&a| a < last) {
+    let mut long_shortcut = false;
+    if route.guide_mode {
+        if let Some((a, a_dist)) = route.guide_anchor(archive, cell).filter(|&(a, _)| a < last) {
+            // 15% zero-GA cross-game human segment graft when already aligned near the human path!
+            if a_dist <= 220.0 && rng.random_bool(0.15) && a + 16 < last {
+                let n = [0usize, 1, 2, 4][rng.random_range(0..4)];
+                archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+                let st0 = read_state(&w.ga.tmp, cell.frames, false);
+                if st0.controllable() && !st0.modal() {
+                    let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell.frames, (a + n).min(last), carry_end, &mut rng)?;
+                    if !full_pads.is_empty() {
+                        archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+                        let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
+                        let frames = extra + r.inputs.len() as u64;
+                        return Ok(GaOut { src, p, op: Operator::Ga, parts: vec![r], kind: Some("Speed::GuideGraft"), met: true, eligible: 1, frames });
+                    }
+                }
+            }
+            let lens = [30usize, 48, 80, 128, 200, 300];
+            let dl = lens[rng.random_range(0..lens.len())];
+            let t = (a + dl).min(last);
+            let human_dt = (t - a) as u32;
+            let bridge_margin = if a_dist <= 220.0 {
+                20u32
+            } else {
+                (a_dist / 25.0).min(180.0) as u32 + 45
+            };
+            let record = cell.frames.saturating_add(human_dt).saturating_add(bridge_margin);
+            pick = Some((a, t, record));
+        }
+    } else if let Some(a) = route.anchor(archive, cell).filter(|&a| a < last) {
+        // 10% zero-GA fast frame trim: delete 1, 2, 4, or 8 frames at `a` and camera-carry!
+        if rng.random_bool(0.10) && a + 16 < last {
+            let n = [1usize, 2, 4, 8][rng.random_range(0..4)];
+            archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+            let st0 = read_state(&w.ga.tmp, cell.frames, false);
+            if st0.controllable() && !st0.modal() && cell.frames < route.pts[a + n].frame {
+                let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell.frames, a + n, carry_end, &mut rng)?;
+                if !full_pads.is_empty() {
+                    archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+                    let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
+                    let frames = extra + r.inputs.len() as u64;
+                    return Ok(GaOut { src, p, op: Operator::Ga, parts: vec![r], kind: Some("Speed::Trim"), met: true, eligible: 1, frames });
+                }
+            }
+        }
+        let a_phase = route.pts[a].phase;
+        let a_rc = route.pts[a].red_coins;
+        let a_coins = route.pts[a].coins.max(cell.coins);
+        // Find end of current `(zone, stars, keys, act, red_coins, coins)` phase (up to 1800f ahead) so
+        // long-range unseeded Move-Library GA jumps straight over 300..1800f loops without skipping coins!
+        let mut phase_end = a;
+        let max_scan = (a + 1800).min(last);
+        while phase_end < max_scan
+            && route.pts[phase_end + 1].phase == a_phase
+            && route.pts[phase_end + 1].red_coins == a_rc
+            && route.pts[phase_end + 1].coins <= a_coins
+        {
+            phase_end += 1;
+        }
+        let try_long = phase_end > a + 300 && rng.random_bool(0.45);
         for _ in 0..4 {
-            let t = (a + rng.random_range(30..=300)).min(last);
+            let t = if try_long {
+                long_shortcut = true;
+                let lo_t = (a + 250).min(phase_end);
+                rng.random_range(lo_t..=phase_end)
+            } else {
+                long_shortcut = false;
+                let lens = [32usize, 64, 128, 256, 512];
+                let dl = lens[rng.random_range(0..lens.len())];
+                (a + dl).min(last)
+            };
             let rp = &route.pts[t];
-            let record = archive.find(&rp.key).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
+            let record = find_route_cell(archive, rp).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
             if cell.frames < record {
                 pick = Some((a, t, record));
                 break;
@@ -455,20 +1839,290 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
     if st.modal() || !obj.eta(&st, &st, &mut Mem::default()).frames().is_finite() {
         return fallback(w, &mut rng);
     }
-    let seed = cfg.speed.ga_seed.then(|| &route.inputs[a + 1..=t]);
+    let mut frames = 0u64;
+    // Local windows: 80% seeded with closed-loop camera-turned route inputs (so GA starts at
+    // 100% valid completion and immediately optimizes Long Jumps / Dive Rollouts / corners!).
+    // Long-range shortcuts: unseeded Move-Library GA to jump right over multi-hundred-frame loops!
+    let use_seed = cfg.speed.ga_seed && !long_shortcut && rng.random_bool(0.80);
+    let turned_seed: Option<Vec<GamePad>> = if use_seed {
+        w.ga.tmp.sync_from(&w.ga.base)?;
+        let mut s = Vec::with_capacity(t - a);
+        let mut cam = st.cam_yaw;
+        let mut fr = cell.frames;
+        for k in a..t {
+            let pad = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32);
+            w.ga.tmp.step_game(pad)?;
+            fr += 1;
+            cam = read_state(&w.ga.tmp, fr, false).cam_yaw;
+            s.push(pad);
+        }
+        frames += s.len() as u64;
+        Some(s)
+    } else {
+        None
+    };
     let params = obrrt_search::ga::GaParams { scale: 1.0, ..cfg.ga.params };
-    let att = w.ga.attempt_full(&[&obj], &st, None, &mut rng, params, seed, None)?;
+    let att = w.ga.attempt_full(&[&obj], &st, None, &mut rng, params, turned_seed.as_deref(), None)?;
     let met = att.segments.first().is_some_and(|s| s.success);
-    let mut frames = att.frames;
+    frames += att.frames;
     let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
     let mut parts = Vec::new();
     if !winner.is_empty() {
-        let g = &mut w.ga;
-        g.tmp.sync_from(&g.base)?;
-        frames += winner.len() as u64;
-        parts.push(play_on(&mut g.tmp, archive, tree, cfg, src, winner, false, true)?);
+        let win_end_frame = cell.frames + winner.len() as u32;
+        let full_pads = if met && win_end_frame < record && t < carry_end {
+            // Immediately camera-carry + repair downstream right on this parallel worker!
+            w.ga.tmp.sync_from(&w.ga.base)?;
+            for &pad in &winner {
+                w.ga.tmp.step_game(pad)?;
+            }
+            frames += winner.len() as u64;
+            let (carried, extra) = carry_and_repair(w, tree, route, cfg, winner, win_end_frame, t, carry_end, &mut rng)?;
+            frames += extra;
+            carried
+        } else {
+            winner
+        };
+        // Always restore the exact true `cell.node` state before `play_on`, because
+        // `carry_and_repair` uses `w.ga.base` as scratch during repair bridges!
+        archive.restore(&mut w.ga.tmp, cell.node as usize)?;
+        frames += full_pads.len() as u64;
+        parts.push(play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?);
     }
     Ok(GaOut { src, p, op: Operator::Ga, parts, kind: Some("Speed::ReachRoute"), met, eligible: 1, frames })
+}
+
+/// Find reachable spatial loop-shortcuts ahead of `a` in the same `(zone, stars, keys, act, red_coins)`
+/// phase where straight-line travel time is much shorter than the route's duration `k - a`,
+/// never silently skipping coins or overlapping depleted coin clusters (`supply_sig`).
+fn find_spatial_shortcut(
+    route: &Route,
+    a: usize,
+    last: usize,
+    cell_coins: i16,
+    cell_supply_sig: u16,
+    rng: &mut SmallRng,
+) -> Option<(usize, usize)> {
+    let a_phase = route.pts[a].phase;
+    let a_rc = route.pts[a].red_coins;
+    let a_coins = route.pts[a].coins;
+    let a_sig = route.pts[a].supply_sig;
+    let a_pos = route.pts[a].pos;
+    let max_scan = (a + 1800).min(last);
+    let mut phase_end = a;
+    while phase_end < max_scan
+        && route.pts[phase_end + 1].phase == a_phase
+        && route.pts[phase_end + 1].red_coins == a_rc
+    {
+        phase_end += 1;
+    }
+    if phase_end <= a + 80 {
+        return None;
+    }
+    let mut cands: Vec<(usize, f64, usize)> = Vec::new();
+    let mut k = a + 80;
+    while k <= phase_end {
+        let overlap = overlap_loss(cell_supply_sig, route.pts[k].supply_sig, &route.pts[k].suffix_cluster_coins);
+        let coin_ok = (route.pts[k].coins <= a_coins && route.pts[k].supply_sig == a_sig && overlap == 0)
+            || (cell_coins >= route.pts[k].coins + overlap && (cell_coins >= 100 || overlap == 0));
+        if coin_ok {
+            let dt = (k - a) as f64;
+            let min_f = frames_for(dist(a_pos, route.pts[k].pos));
+            if min_f <= 180.0 && min_f * 1.35 + 24.0 < dt {
+                let saving = dt - min_f;
+                let h = ((min_f * 1.65) as usize + 45).min((k - a).saturating_sub(1)).min(300);
+                cands.push((k, saving, h));
+            }
+        }
+        k += 16;
+    }
+    if cands.is_empty() {
+        return None;
+    }
+    // Weight candidates by potential frame saving so big loops & corner cuts win!
+    let total: f64 = cands.iter().map(|c| c.1).sum();
+    let mut pick = rng.random::<f64>() * total;
+    for &(t, w, h) in &cands {
+        if pick < w {
+            return Some((t, h));
+        }
+        pick -= w;
+    }
+    cands.last().map(|&(t, _, h)| (t, h))
+}
+
+/// Self-contained route speedup job planned on the coordinator (reading
+/// `&Archive`) and executed 100% lock-free on an async worker thread.
+pub(crate) enum RoutePlan {
+    Trim { a_next: usize, carry_end: usize },
+    Reach { anchor: usize, target: usize, record: u32, long_shortcut: bool, horizon_cap: Option<usize>, carry_end: usize },
+}
+
+/// Coordinator-side planner for async route speedup jobs.
+pub(crate) fn plan_route_job(
+    archive: &Archive,
+    cfg: &Config,
+    route: &Route,
+    src: usize,
+    rng: &mut SmallRng,
+) -> Option<RoutePlan> {
+    let cell = &archive.cells[src];
+    let last = route.pts.len().saturating_sub(1);
+    let carry_end = if !route.guide_mode && cfg.speed.to_frame > 0 {
+        (cfg.speed.to_frame as usize + 600).min(last)
+    } else {
+        last
+    };
+    if route.guide_mode {
+        let (a, a_dist) = route.guide_anchor(archive, cell).filter(|&(a, _)| a < last)?;
+        // 15% zero-GA direct human segment graft when cell is already aligned near human path!
+        if a_dist <= 220.0 && rng.random_bool(0.15) && a + 16 < last {
+            let n = [0usize, 1, 2, 4][rng.random_range(0..4)];
+            return Some(RoutePlan::Trim { a_next: (a + n).min(last), carry_end });
+        }
+        let lens = [30usize, 48, 80, 128, 200, 300];
+        let dl = lens[rng.random_range(0..lens.len())];
+        let t = (a + dl).min(last);
+        let human_dt = (t - a) as u32;
+        let bridge_margin = if a_dist <= 220.0 {
+            20u32
+        } else {
+            (a_dist / 25.0).min(180.0) as u32 + 45
+        };
+        let record = cell.frames.saturating_add(human_dt).saturating_add(bridge_margin);
+        return Some(RoutePlan::Reach {
+            anchor: a,
+            target: t,
+            record,
+            long_shortcut: false,
+            horizon_cap: None,
+            carry_end,
+        });
+    }
+    let a = route.anchor(archive, cell).filter(|&a| a < last)?;
+    // 12% zero-GA fast frame trim: delete 1, 2, 4, 8, or 16 frames at `a` and camera-carry!
+    if rng.random_bool(0.12) && a + 20 < last {
+        let n = [1usize, 2, 4, 8, 16][rng.random_range(0..5)];
+        if cell.frames < route.pts[a + n].frame {
+            return Some(RoutePlan::Trim { a_next: a + n, carry_end });
+        }
+    }
+    // 50% spatial loop-skip when a genuinely reachable big shortcut exists ahead of `a`!
+    let cell_sig = archive.nodes[cell.node as usize].coin_sig;
+    if rng.random_bool(0.50)
+        && let Some((t, h)) = find_spatial_shortcut(route, a, last, cell.coins, cell_sig, rng)
+    {
+        let rp = &route.pts[t];
+        let record = find_route_cell(archive, rp).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
+        if cell.frames < record {
+            return Some(RoutePlan::Reach {
+                anchor: a,
+                target: t,
+                record,
+                long_shortcut: true,
+                horizon_cap: Some(h),
+                carry_end,
+            });
+        }
+    }
+    for _ in 0..4 {
+        let lens = [24usize, 48, 96, 160, 256];
+        let dl = lens[rng.random_range(0..lens.len())];
+        let t = (a + dl).min(last);
+        let rp = &route.pts[t];
+        let record = find_route_cell(archive, rp).map_or(rp.frame, |i| archive.cells[i].frames.min(rp.frame));
+        if cell.frames < record {
+            return Some(RoutePlan::Reach {
+                anchor: a,
+                target: t,
+                record,
+                long_shortcut: false,
+                horizon_cap: None,
+                carry_end,
+            });
+        }
+    }
+    None
+}
+
+/// Lock-free worker execution of a [`RoutePlan`] starting from `save` at
+/// `cell_frames`. Returns `(runs, kind, met, sim_frames)`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_route_job(
+    w: &mut Worker,
+    tree: &Tree,
+    cfg: &Config,
+    route: &Route,
+    save: &SaveState,
+    cell_frames: u32,
+    plan: RoutePlan,
+    mut rng: SmallRng,
+) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
+    match plan {
+        RoutePlan::Trim { a_next, carry_end } => {
+            let kind = if route.guide_mode { "Speed::GuideGraft" } else { "Speed::Trim" };
+            w.ga.tmp.load_state(save)?;
+            let st0 = read_state(&w.ga.tmp, cell_frames, false);
+            if !st0.controllable() || st0.modal() {
+                return Ok((Vec::new(), kind, false, 0));
+            }
+            let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell_frames, a_next, carry_end, &mut rng)?;
+            let met = !full_pads.is_empty();
+            let runs = if met { vec![(full_pads, true)] } else { Vec::new() };
+            Ok((runs, kind, met, extra))
+        }
+        RoutePlan::Reach { anchor: a, target: t, record, long_shortcut, horizon_cap, carry_end } => {
+            w.ga.base.load_state(save)?;
+            let st = read_state(&w.ga.base, cell_frames, true);
+            let mut obj = ReachRoute::new(tree, route, a, t, record);
+            if let Some(h) = horizon_cap {
+                obj = obj.with_horizon(h);
+            }
+            if st.modal() || !obj.eta(&st, &st, &mut Mem::default()).frames().is_finite() {
+                return Ok((Vec::new(), "Speed::ReachRoute", false, 0));
+            }
+            let mut frames = 0u64;
+            let use_seed = cfg.speed.ga_seed && !long_shortcut && rng.random_bool(0.80);
+            let turned_seed: Option<Vec<GamePad>> = if use_seed {
+                w.ga.tmp.sync_from(&w.ga.base)?;
+                let mut s = Vec::with_capacity(t - a);
+                let mut cam = st.cam_yaw;
+                let mut fr = cell_frames;
+                for k in a..t {
+                    let pad = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32);
+                    w.ga.tmp.step_game(pad)?;
+                    fr += 1;
+                    cam = read_state(&w.ga.tmp, fr, false).cam_yaw;
+                    s.push(pad);
+                }
+                frames += s.len() as u64;
+                Some(s)
+            } else {
+                None
+            };
+            let params = obrrt_search::ga::GaParams { scale: 1.0, ..cfg.ga.params };
+            let att = w.ga.attempt_full(&[&obj], &st, None, &mut rng, params, turned_seed.as_deref(), None)?;
+            let met = att.segments.first().is_some_and(|s| s.success);
+            frames += att.frames;
+            let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+            if winner.is_empty() {
+                return Ok((Vec::new(), "Speed::ReachRoute", met, frames));
+            }
+            let win_end_frame = cell_frames + winner.len() as u32;
+            let full_pads = if met && win_end_frame < record && t < carry_end {
+                w.ga.tmp.sync_from(&w.ga.base)?;
+                for &pad in &winner {
+                    w.ga.tmp.step_game(pad)?;
+                }
+                frames += winner.len() as u64;
+                let (carried, extra) = carry_and_repair(w, tree, route, cfg, winner, win_end_frame, t, carry_end, &mut rng)?;
+                frames += extra;
+                carried
+            } else {
+                winner
+            };
+            Ok((vec![(full_pads, true)], "Speed::ReachRoute", met, frames))
+        }
+    }
 }
 
 // ---------- selection, propagation, stats ----------
@@ -490,10 +2144,82 @@ pub struct PropStats {
     /// Cells the replays replaced by a faster state, and added.
     pub improved: u64,
     pub added: u64,
+    /// Dead soft-funnel arrivals skipped by empirical bandit cooling (0 sim frames).
+    pub cooled_skips: u64,
+    /// Successful soft-funnel GA bridges (`bridge_frames > 0`).
+    pub soft_bridges: u64,
+    /// Automatic cross-game human segment grafts (`--guide-m64`).
+    pub guide_grafts_tried: u64,
+    pub guide_grafts_hit: u64,
+    pub guide_graft_max_span: u32,
+    pub guide_graft_cells: u64,
+}
+
+/// Diagnostic summary of how closely the archive tracks an external human guide.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct HumanAdherence {
+    pub total_cells: usize,
+    pub matched_cells: usize,
+    pub within_500u: usize,
+    pub pct_within_500u: f64,
+    pub median_dist: f64,
+    pub max_human_frame: u32,
+    pub guide_from: u32,
+    pub guide_to: u32,
+}
+
+/// Per-anchor 2-Stage Soft-Funnel Gate & Empirical Bandit state.
+#[derive(Clone, Debug)]
+pub struct AnchorState {
+    pub best_frame: u32,
+    /// Stage 1 Pareto/Novelty map at soft anchors: `(rng_bucket, gt_phase % 8, coins / 5) -> best_frame`.
+    pub novelty: HashMap<(i32, u8, i16), u32>,
+    /// Stage 2 Empirical Bandit counters.
+    pub tries: u64,
+    pub survivals: u64,
+    pub frames_saved: i64,
+    pub sim_frames: u64,
+}
+
+impl AnchorState {
+    fn new(route_frame: u32) -> Self {
+        Self {
+            best_frame: route_frame,
+            novelty: HashMap::new(),
+            tries: 0,
+            survivals: 0,
+            frames_saved: 0,
+            sim_frames: 0,
+        }
+    }
+
+    /// Empirical yield score used by the per-anchor bandit (higher = hotter funnel).
+    pub fn bandit_score(&self, is_zone_entry: bool) -> f64 {
+        let prior_s = if is_zone_entry { 2.0 } else { 1.0 };
+        let prior_f = 1.0;
+        let surv_rate = (self.survivals as f64 + prior_s) / (self.tries as f64 + prior_s + prior_f);
+        let save_bonus = if self.survivals > 0 {
+            (self.frames_saved.max(0) as f64 / self.survivals as f64).min(300.0) / 300.0
+        } else {
+            0.2
+        };
+        surv_rate * (0.5 + save_bonus)
+    }
+
+    /// Auto-cooling acceptance probability for soft funnels with `>= 4` failed tries
+    /// and 0 survivals: decays smoothly as `1 / (1 + tries)^2` (~0% CPU when dead).
+    pub fn soft_keep_prob(&self) -> f64 {
+        if self.tries >= 4 && self.survivals == 0 {
+            let d = 1.0 + self.tries as f64;
+            1.0 / (d * d)
+        } else {
+            1.0
+        }
+    }
 }
 
 pub struct Speed {
-    pub route: Route,
+    pub route: Arc<Route>,
     /// Recently improved cells, newest last.
     recent: VecDeque<u32>,
     /// Grafts: (improved cell, child node of its old node).
@@ -501,6 +2227,22 @@ pub struct Speed {
     /// The queued pairs (only those: a pair is forgotten when taken or
     /// dropped, so this is bounded by the queue; cf. the reroute.rs leak).
     seen: HashSet<(u32, u32)>,
+    /// Per-anchor best frame, Pareto novelty map, and empirical bandit state.
+    pub anchor_states: Vec<AnchorState>,
+    /// Pending unified anchor cascades `(cell_id, anchor_id)`.
+    anchor_queue: VecDeque<(u32, usize)>,
+    anchor_seen: HashSet<(u32, usize)>,
+    /// Automatic cross-game human segment grafting (`--guide-m64`):
+    /// whenever a cell lands near human `RoutePt[t]`, queue `(cell_id, t)` for
+    /// immediate camera-compensated downstream human input replay!
+    guide_graft_best: HashMap<usize, (u32, f32)>,
+    guide_graft_queue: VecDeque<(u32, usize)>,
+    guide_graft_seen: HashSet<(u32, usize)>,
+    /// Newly added or faster `busy` cells (star dances, key dances, save menus,
+    /// Grand Star cutscene) queued for immediate 1-shot `PressThrough` so faster
+    /// stars/keys ALWAYS exit cleanly to the hub and trigger anchor cascades!
+    busy_queue: VecDeque<u32>,
+    busy_seen: HashSet<u32>,
     pub prop: PropStats,
     /// Times each cell's best was replaced (by cell id).
     pub imp: Vec<u16>,
@@ -508,7 +2250,314 @@ pub struct Speed {
 
 impl Speed {
     pub fn new(route: Route) -> Speed {
-        Speed { route, recent: VecDeque::new(), queue: VecDeque::new(), seen: HashSet::new(), prop: PropStats::default(), imp: Vec::new() }
+        let anchor_states = route
+            .anchors
+            .iter()
+            .map(|a| AnchorState::new(route.pts[a.idx].frame))
+            .collect();
+        Speed {
+            route: Arc::new(route),
+            recent: VecDeque::new(),
+            queue: VecDeque::new(),
+            seen: HashSet::new(),
+            anchor_states,
+            anchor_queue: VecDeque::new(),
+            anchor_seen: HashSet::new(),
+            guide_graft_best: HashMap::new(),
+            guide_graft_queue: VecDeque::new(),
+            guide_graft_seen: HashSet::new(),
+            busy_queue: VecDeque::new(),
+            busy_seen: HashSet::new(),
+            prop: PropStats::default(),
+            imp: Vec::new(),
+        }
+    }
+
+    /// Automatic cross-game segment grafting gate (`--guide-m64`): when a
+    /// non-busy cell lands within `240u` of a human `RoutePt[t]` (matching zone,
+    /// act, and relative course star bits) and is either faster OR tighter-aligned
+    /// than the best previous graft at 16-frame guide bucket `t / 16`, queue
+    /// `(cell, t)` for immediate camera-compensated human downstream replay!
+    pub fn check_guide_graft(&mut self, a: &Archive, cell: u32, from_frame: u32, to_frame: u32) {
+        if !self.route.guide_mode || self.route.pts.len() < 20 {
+            return;
+        }
+        let c = &a.cells[cell as usize];
+        if c.busy || c.frames < from_frame || (to_frame > 0 && c.frames > to_frame) {
+            return;
+        }
+        let Some((t, d)) = self.route.guide_anchor(a, c) else { return };
+        if d > 240.0 || t + 16 >= self.route.pts.len() {
+            return;
+        }
+        let bucket = t / 16;
+        let accept = match self.guide_graft_best.get(&bucket) {
+            None => true,
+            Some(&(bf, bd)) => c.frames < bf || d + 35.0 < bd,
+        };
+        if accept && self.guide_graft_queue.len() < 256 && self.guide_graft_seen.insert((cell, bucket)) {
+            let prev = self.guide_graft_best.entry(bucket).or_insert((c.frames, d));
+            prev.0 = prev.0.min(c.frames);
+            prev.1 = prev.1.min(d);
+            self.guide_graft_queue.push_back((cell, t));
+        }
+    }
+
+    pub fn pop_guide_graft(&mut self) -> Option<(u32, usize)> {
+        let item = self.guide_graft_queue.pop_front()?;
+        self.guide_graft_seen.remove(&(item.0, item.1 / 16));
+        Some(item)
+    }
+
+    pub fn guide_graft_queue_len(&self) -> usize {
+        self.guide_graft_queue.len()
+    }
+
+    pub fn push_busy(&mut self, cell: u32) {
+        if self.busy_queue.len() < 512 && self.busy_seen.insert(cell) {
+            self.busy_queue.push_back(cell);
+        }
+    }
+
+    pub fn pop_busy(&mut self) -> Option<u32> {
+        let c = self.busy_queue.pop_front()?;
+        self.busy_seen.remove(&c);
+        Some(c)
+    }
+
+    /// Branch-and-Bound zone-exit dominance ceiling: the maximum `best_frame`
+    /// across ALL route next-zone exits (`ZoneEntry` only — never soft optional
+    /// anchors!) from `(zone, stars, keys, ddd_sub)`. Any bucket in that place
+    /// with `frames >= max_exit` can never beat any downstream exit of that place.
+    pub fn max_exit_frame(&self, zone: u32, stars: i16, keys: u8, ddd_sub: i32, ttc_speed: u8) -> Option<u32> {
+        let aids = self.route.zone_anchor_by_place.get(&(zone, stars, keys))?;
+        let mut max_f = 0u32;
+        let mut any = false;
+        for &aid in aids {
+            let an = &self.route.anchors[aid];
+            if an.ddd_sub != ddd_sub || (zone / 256 == 14 && an.ttc_speed != ttc_speed) {
+                continue;
+            }
+            if let Some(next_aid) = self.route.next_zone_anchor.get(aid).copied().flatten() {
+                max_f = max_f.max(self.anchor_states[next_aid].best_frame);
+                any = true;
+            }
+        }
+        any.then_some(max_f)
+    }
+
+    /// Whether cell `c` is strictly dominated by all known exits of its
+    /// `(zone, stars, keys, ddd_sub)` place on the route.
+    pub fn dominated(&self, a: &Archive, c: &Cell) -> bool {
+        if c.dominated || self.route.guide_mode {
+            return c.dominated;
+        }
+        let (Some(keys), Some(stars)) = progress(c) else { return false };
+        let z = a.nodes[c.node as usize].zone;
+        let ddd = key_ddd_sub(&c.key);
+        self.max_exit_frame(z, stars, keys, ddd, c.ttc_speed).is_some_and(|cap| c.frames >= cap)
+    }
+
+    /// Non-spatial progression compatibility of an arrival `(arr_stars, arr_keys,
+    /// arr_caps, arr_ddd, arr_bits)` against anchor `aid`, enforcing monotonic
+    /// flag requirements and star-mask disjointness (`arr_stars + uncollected_in(suffix_stars) >= route_final_stars`).
+    #[allow(clippy::too_many_arguments)]
+    fn anchor_progress_ok(
+        &self,
+        aid: usize,
+        arr_busy: bool,
+        arr_stars: i16,
+        arr_keys: u8,
+        arr_caps: u8,
+        arr_ttc_speed: u8,
+        arr_ddd: i32,
+        arr_bits: StarBits,
+    ) -> bool {
+        let e = &self.route.anchors[aid];
+        if arr_busy != e.busy {
+            return false;
+        }
+        if e.zone / 256 == 14 && arr_ttc_speed != e.ttc_speed {
+            return false;
+        }
+        if arr_keys < e.keys || (arr_caps & e.caps) != e.caps || arr_ddd < e.ddd_sub {
+            return false;
+        }
+        if self.route.route_final_star_bits.is_empty() {
+            // Synthetic routes without per-course star bits preserve exact star-count match.
+            arr_stars == e.stars
+        } else {
+            if arr_stars < e.stars {
+                return false;
+            }
+            let uncollected = e.suffix_stars.diff(arr_bits).count() as i16;
+            arr_stars.saturating_add(uncollected) >= self.route.route_final_stars
+        }
+    }
+
+    /// Whether anchor `aid`'s upcoming segment stars/keys/caps/ddd_sub are already
+    /// completely owned by the arrival.
+    fn segment_already_owned(
+        &self,
+        aid: usize,
+        arr_keys: u8,
+        arr_caps: u8,
+        arr_ddd: i32,
+        arr_bits: StarBits,
+    ) -> bool {
+        let e = &self.route.anchors[aid];
+        let seg_has_progress = !e.segment_stars.is_empty()
+            || e.segment_end_keys > e.keys
+            || (e.segment_end_caps & !e.caps) != 0
+            || e.segment_end_ddd_sub > e.ddd_sub;
+        seg_has_progress
+            && e.segment_stars.is_subset_of(arr_bits)
+            && arr_keys >= e.segment_end_keys
+            && (arr_caps & e.segment_end_caps) == e.segment_end_caps
+            && arr_ddd >= e.segment_end_ddd_sub
+    }
+
+    /// Check if `cell` reached any compatible route [`Anchor`] (built-in `ZoneEntry`
+    /// OR declarative soft `SoftFacet`), applying:
+    /// 1. Optional-star skip-ahead & star-mask disjointness guard;
+    /// 2. Redundant-visit skip (skipping any anchor whose segment is already owned
+    ///    when a later compatible anchor exists in the same zone);
+    /// 3. Stage 1 Pareto/Novelty gate (`best_frame` OR novel `(rng_bucket, gt_phase, coins)`).
+    pub fn check_anchors(&mut self, a: &Archive, cell: u32, min_aid: usize) {
+        if self.route.guide_mode {
+            return;
+        }
+        let c = &a.cells[cell as usize];
+        let (Some(arr_keys), Some(arr_stars)) = progress(c) else { return };
+        let z = a.nodes[c.node as usize].zone;
+        let arr_ddd = key_ddd_sub(&c.key);
+        let arr_bits = StarBits(a.cell_star_bits(c));
+        let arr_caps = c.caps;
+        let cpos = c.pos.map(|v| v as f32);
+        let Some(aids) = self.route.anchors_by_zone.get(&z) else { return };
+
+        // Collect candidate anchor indices without holding an immutable borrow on `self`.
+        let n_zone = aids.len();
+        for pos_i in 0..n_zone {
+            let aid = self.route.anchors_by_zone[&z][pos_i];
+            if aid < min_aid {
+                continue;
+            }
+            if !self.anchor_progress_ok(aid, c.busy, arr_stars, arr_keys, arr_caps, c.ttc_speed, arr_ddd, arr_bits) {
+                continue;
+            }
+            // Redundant-visit skip: if this anchor's upcoming segment is ALREADY owned
+            // and a later compatible anchor exists in the same zone, skip straight ahead!
+            if !self.route.route_final_star_bits.is_empty()
+                && self.segment_already_owned(aid, arr_keys, arr_caps, arr_ddd, arr_bits)
+            {
+                let has_later_compat = (pos_i + 1..n_zone).any(|k| {
+                    let later_aid = self.route.anchors_by_zone[&z][k];
+                    self.anchor_progress_ok(later_aid, c.busy, arr_stars, arr_keys, arr_caps, c.ttc_speed, arr_ddd, arr_bits)
+                });
+                if has_later_compat {
+                    continue;
+                }
+            }
+
+            let e = &self.route.anchors[aid];
+            if !e.busy && dist(cpos, e.pos) > e.match_radius {
+                continue;
+            }
+            let route_frame = self.route.pts[e.idx].frame;
+            match e.kind {
+                AnchorKind::ZoneEntry => {
+                    let st = &mut self.anchor_states[aid];
+                    if c.frames < st.best_frame {
+                        st.best_frame = c.frames;
+                        if self.anchor_seen.insert((cell, aid)) {
+                            self.anchor_queue.push_back((cell, aid));
+                        }
+                    }
+                }
+                AnchorKind::SoftFacet { facet_id, rng_match, .. } => {
+                    let cell_rng_bucket = c
+                        .key
+                        .iter()
+                        .find(|en| en.0 == facet_id && en.1 == 0)
+                        .map_or((c.rng_seed % 16) as i32, |en| en.2);
+                    let rng_ok = match rng_match {
+                        RngMatch::Any => true,
+                        RngMatch::Bucket => cell_rng_bucket == e.rng_bucket,
+                        RngMatch::Exact => c.rng_seed == e.rng_seed,
+                    };
+                    if !rng_ok {
+                        continue;
+                    }
+                    let st = &mut self.anchor_states[aid];
+                    let nkey = (cell_rng_bucket, (c.gt_phase % 8) as u8, c.coins / 5);
+                    let beats_best = c.frames < st.best_frame;
+                    let is_novel = c.frames < route_frame
+                        && match st.novelty.get(&nkey) {
+                            Some(&bf) => c.frames < bf,
+                            None => st.novelty.len() < 64,
+                        };
+                    if beats_best || is_novel {
+                        st.best_frame = st.best_frame.min(c.frames);
+                        st.novelty
+                            .entry(nkey)
+                            .and_modify(|bf| *bf = (*bf).min(c.frames))
+                            .or_insert(c.frames);
+                        if self.anchor_seen.insert((cell, aid)) {
+                            self.anchor_queue.push_back((cell, aid));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stage 2 Per-Anchor Empirical Bandit pop: prioritizes `ZoneEntry` funnels
+    /// and high empirical-yield anchors `(survivals, frames_saved)`, while smoothly
+    /// auto-cooling dead soft funnels (`tries >= 4 && survivals == 0`) toward ~0% CPU.
+    pub fn pop_anchor(&mut self, rng: &mut impl Rng) -> Option<(u32, usize)> {
+        while !self.anchor_queue.is_empty() {
+            let scan = self.anchor_queue.len().min(16);
+            let mut best_idx = 0usize;
+            let mut best_key = (false, f64::NEG_INFINITY);
+            for i in 0..scan {
+                let &(_, aid) = &self.anchor_queue[i];
+                let is_ze = self.route.anchors[aid].kind.is_zone_entry();
+                let score = self.anchor_states[aid].bandit_score(is_ze);
+                if (is_ze, score) > best_key {
+                    best_key = (is_ze, score);
+                    best_idx = i;
+                }
+            }
+            let item = self.anchor_queue.remove(best_idx)?;
+            self.anchor_seen.remove(&item);
+            let (_, aid) = item;
+            if !self.route.anchors[aid].kind.is_zone_entry() {
+                let keep_p = self.anchor_states[aid].soft_keep_prob();
+                if keep_p < 1.0 && !rng.random_bool(keep_p) {
+                    self.prop.cooled_skips += 1;
+                    continue;
+                }
+            }
+            return Some(item);
+        }
+        None
+    }
+
+    /// Records the empirical outcome of attempting a suffix cascade from `aid`.
+    pub fn record_anchor_outcome(&mut self, aid: usize, survived: bool, frames_saved: i64, sim_frames: u64) {
+        if let Some(st) = self.anchor_states.get_mut(aid) {
+            st.tries += 1;
+            st.sim_frames += sim_frames;
+            if survived {
+                st.survivals += 1;
+                st.frames_saved += frames_saved.max(0);
+            }
+        }
+    }
+
+    pub fn anchor_queue_len(&self) -> usize {
+        self.anchor_queue.len()
     }
 
     /// Cell `i` was replaced by a faster state.
@@ -552,7 +2601,7 @@ impl Speed {
     pub fn lead(&self, a: &Archive, t: usize) -> i64 {
         let r = &self.route;
         let first = r.index_of(&r.pts[t].key).unwrap_or(t);
-        a.find(&r.pts[t].key).map_or(0, |i| (r.pts[first].frame as i64 - a.cells[i].frames as i64).max(0))
+        find_route_cell(a, &r.pts[t]).map_or(0, |i| (r.pts[first].frame as i64 - a.cells[i].frames as i64).max(0))
     }
 
     /// How much of the lead at route state `t` is lost by [`GAP`] frames
@@ -561,7 +2610,7 @@ impl Speed {
         self.lead(a, t) - self.lead(a, (t + GAP).min(self.route.pts.len() - 1))
     }
 
-    /// `OSS_SELECT=route`: the base cell of an expansion.
+    /// `--select route`: the base cell of an expansion.
     /// - 1/2: the route state with the largest [`Speed::gap`] of 4 drawn
     ///   uniformly from the route's start to its end (the first of equals),
     ///   and the cell holding its key: uniform while nothing is saved, then
@@ -573,24 +2622,253 @@ impl Speed {
     ///   corridor, every cell is a corridor cell).
     ///
     /// Deterministic: draws only from the run's rng.
-    pub fn select(&self, a: &Archive, rng: &mut impl Rng) -> usize {
-        let r: f64 = rng.random();
-        if r < 0.5 {
-            let mut best = (i64::MIN, 0);
-            for _ in 0..4 {
-                let t = rng.random_range(self.route.start..self.route.pts.len());
-                let g = self.gap(a, t);
-                if g > best.0 {
-                    best = (g, t);
+    pub fn select(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> usize {
+        let in_win = |f: u32| f >= from_frame && (to_frame == 0 || f <= to_frame);
+        if self.route.guide_mode {
+            let r: f64 = rng.random();
+            if r < 0.55 {
+                // Human-guide tracking: score archive cells closest to & furthest along
+                // the human path, favoring faster JP frames and less-visited frontier cells!
+                let mut best: Option<(f64, usize)> = None;
+                for _ in 0..24 {
+                    let c = rng.random_range(0..a.cells.len());
+                    let cell = &a.cells[c];
+                    if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
+                        continue;
+                    }
+                    if let Some((t, d)) = self.route.guide_anchor(a, cell) {
+                        let score = 0.35 * (t as f64)
+                            - 0.015 * (d as f64)
+                            - 2.0 * (cell.visits as f64)
+                            - 0.02 * (cell.frames.saturating_sub(from_frame) as f64);
+                        if best.is_none_or(|(bs, _)| score > bs) {
+                            best = Some((score, c));
+                        }
+                    }
+                }
+                if let Some((_, c)) = best {
+                    return c;
+                }
+            } else if r < 0.75 && !self.recent.is_empty() {
+                for _ in 0..12 {
+                    let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
+                    if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
+                        return c;
+                    }
+                }
+            } else if r < 0.90 {
+                let mut active_groups: Vec<usize> = Vec::new();
+                for (gi, g) in a.groups.iter().enumerate() {
+                    if g.cells.is_empty() || g.lanes.len() <= 1 {
+                        continue;
+                    }
+                    if g.lanes.iter().any(|l| l.sub_prog > 0) && in_win(g.best_frames) {
+                        active_groups.push(gi);
+                    }
+                }
+                if !active_groups.is_empty() {
+                    let gi = active_groups[rng.random_range(0..active_groups.len())];
+                    let g = &a.groups[gi];
+                    let prog_lanes: Vec<usize> = g
+                        .lanes
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, l)| l.sub_prog > 0 && !l.cells.is_empty())
+                        .map(|(li, _)| li)
+                        .collect();
+                    if !prog_lanes.is_empty() {
+                        let li = prog_lanes[rng.random_range(0..prog_lanes.len())];
+                        let lane = &g.lanes[li];
+                        let mut best: Option<(u32, usize)> = None;
+                        for _ in 0..12 {
+                            let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
+                            let cell = &a.cells[cid];
+                            if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) && best.is_none_or(|(bf, _)| cell.frames < bf) {
+                                best = Some((cell.frames, cid));
+                            }
+                        }
+                        if let Some((_, cid)) = best {
+                            return cid;
+                        }
+                    }
                 }
             }
-            if let Some(i) = a.find(&self.route.pts[best.1].key) {
+            let mut fallback = None;
+            for _ in 0..64 {
+                let c = rng.random_range(0..a.cells.len());
+                let cell = &a.cells[c];
+                if in_win(cell.frames) && !self.dominated(a, cell) {
+                    if !cell.busy {
+                        return c;
+                    }
+                    fallback = Some(c);
+                }
+            }
+            if let Some(c) = fallback {
+                return c;
+            }
+            return rng.random_range(0..a.cells.len());
+        }
+        let hi = if to_frame > 0 { (to_frame as usize).min(self.route.pts.len()) } else { self.route.pts.len() };
+        let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
+        let r: f64 = rng.random();
+        if r < 0.5 && lo < hi {
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..8 {
+                let t = rng.random_range(lo..hi);
+                if let Some(i) = find_route_cell(a, &self.route.pts[t])
+                    && !self.dominated(a, &a.cells[i])
+                {
+                    let score = self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
+                    if best.is_none_or(|(bs, _)| score > bs) {
+                        best = Some((score, i));
+                    }
+                }
+            }
+            if let Some((_, i)) = best {
                 return i;
             }
         } else if r < 0.75 && !self.recent.is_empty() {
-            return self.recent[rng.random_range(0..self.recent.len())] as usize;
+            for _ in 0..12 {
+                let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
+                if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
+                    return c;
+                }
+            }
+        } else if r < 0.90 {
+            // Focus on high-progress Milestone Lanes (Boss HP, Whomp King,
+            // Big Bully, Key/Grand Star spawned, Red Coins, NearStar, MIPS)
+            // inside the active window so shifted bosses/stars immediately
+            // finish cleanly and cascade downstream!
+            let mut active_groups: Vec<usize> = Vec::new();
+            for (gi, g) in a.groups.iter().enumerate() {
+                if g.cells.is_empty() || g.lanes.len() <= 1 {
+                    continue;
+                }
+                if g.lanes.iter().any(|l| l.sub_prog > 0) && in_win(g.best_frames) {
+                    active_groups.push(gi);
+                }
+            }
+            if !active_groups.is_empty() {
+                let gi = active_groups[rng.random_range(0..active_groups.len())];
+                let g = &a.groups[gi];
+                let prog_lanes: Vec<usize> = g
+                    .lanes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, l)| l.sub_prog > 0 && !l.cells.is_empty())
+                    .map(|(li, _)| li)
+                    .collect();
+                if !prog_lanes.is_empty() {
+                    let li = prog_lanes[rng.random_range(0..prog_lanes.len())];
+                    let lane = &g.lanes[li];
+                    let mut best: Option<(u32, usize)> = None;
+                    for _ in 0..12 {
+                        let cid = lane.cells[rng.random_range(0..lane.cells.len())] as usize;
+                        let cell = &a.cells[cid];
+                        if !cell.busy && in_win(cell.frames) && !self.dominated(a, cell) && best.is_none_or(|(bf, _)| cell.frames < bf) {
+                            best = Some((cell.frames, cid));
+                        }
+                    }
+                    if let Some((_, cid)) = best {
+                        return cid;
+                    }
+                }
+            }
+        }
+        if from_frame > 0 || to_frame > 0 {
+            let mut fallback = None;
+            for _ in 0..64 {
+                let c = rng.random_range(0..a.cells.len());
+                let cell = &a.cells[c];
+                if in_win(cell.frames) && !self.dominated(a, cell) {
+                    if !cell.busy {
+                        return c;
+                    }
+                    fallback = Some(c);
+                }
+            }
+            if let Some(c) = fallback {
+                return c;
+            }
+            if let Some(i) = a.find(&self.route.pts[lo].key) {
+                return i;
+            }
         }
         rng.random_range(0..a.cells.len())
+    }
+
+    /// Always-on exploration selector inside speedup (`--speed-explore`):
+    /// - 50%: picks the least-visited non-dominated cell in the active window
+    ///   (strongly preferring off-route frontier cells so newly discovered
+    ///   alternative topologies keep growing instead of snapping back to the
+    ///   old route).
+    /// - 50%: picks an early/high-dawdle stage cell in the active window so
+    ///   convoluted/loopy stages automatically spawn fresh alternative branches
+    ///   without comparing against any external reference run.
+    pub fn select_explore(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> usize {
+        let in_win = |f: u32| f >= from_frame && (to_frame == 0 || f <= to_frame);
+        if self.route.guide_mode {
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..24 {
+                let c = rng.random_range(0..a.cells.len());
+                let cell = &a.cells[c];
+                if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
+                    continue;
+                }
+                let near_bonus = self.route.guide_anchor(a, cell).map_or(3.0, |(_, d)| (d as f64 / 500.0).min(3.0));
+                let score = cell.visits as f64 + near_bonus;
+                if best.is_none_or(|(bs, _)| score < bs) {
+                    best = Some((score, c));
+                }
+            }
+            if let Some((_, c)) = best {
+                return c;
+            }
+            return self.select(a, rng, from_frame, to_frame);
+        }
+        let hi = if to_frame > 0 { (to_frame as usize).min(self.route.pts.len()) } else { self.route.pts.len() };
+        let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
+        if rng.random_bool(0.5) {
+            // Least-visited frontier cell in the active window (bonus for off-route cells!).
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..24 {
+                let c = rng.random_range(0..a.cells.len());
+                let cell = &a.cells[c];
+                if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
+                    continue;
+                }
+                let on_route = self.route.index_of(&cell.key).is_some();
+                let score = cell.visits as f64 + if on_route { 2.5 } else { 0.0 };
+                if best.is_none_or(|(bs, _)| score < bs) {
+                    best = Some((score, c));
+                }
+            }
+            if let Some((_, c)) = best {
+                return c;
+            }
+        }
+        // High-dawdle / stage-entry anchor in the active window for fresh topology discovery.
+        if lo < hi {
+            let mut best: Option<(f64, usize)> = None;
+            for _ in 0..12 {
+                let t = rng.random_range(lo..hi);
+                if let Some(i) = a.find(&self.route.pts[t].key)
+                    && !a.cells[i].busy
+                    && !self.dominated(a, &a.cells[i])
+                {
+                    let dw = self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
+                    let score = dw - 0.5 * a.cells[i].visits as f64;
+                    if best.is_none_or(|(bs, _)| score > bs) {
+                        best = Some((score, i));
+                    }
+                }
+            }
+            if let Some((_, i)) = best {
+                return i;
+            }
+        }
+        self.select(a, rng, from_frame, to_frame)
     }
 
     /// The fewest frames of a cell that reached milestone `m`, and that cell.
@@ -598,6 +2876,10 @@ impl Speed {
         (a.cells.iter().enumerate())
             .filter(|(_, c)| {
                 let (keys, stars) = progress(c);
+                let ddd = key_ddd_sub(&c.key);
+                if ddd < m.ddd_sub {
+                    return false;
+                }
                 match m.kind {
                     MKind::Stars(n) => stars.is_some_and(|s| s >= n),
                     MKind::Keys(n) => keys.is_some_and(|k| k >= n),
@@ -606,6 +2888,46 @@ impl Speed {
             })
             .map(|(i, c)| (c.frames, i))
             .min()
+    }
+
+    /// Compute `human_path_adherence` diagnostic over active archive cells when
+    /// tracking an external `--guide-m64` human path.
+    pub fn human_adherence(&self, a: &Archive, from_frame: u32, to_frame: u32) -> HumanAdherence {
+        let mut h = HumanAdherence {
+            guide_from: self.route.guide_from,
+            guide_to: self.route.guide_to,
+            ..Default::default()
+        };
+        if !self.route.guide_mode || self.route.pts.is_empty() || a.cells.is_empty() {
+            return h;
+        }
+        let stride = (a.cells.len() / 4096).max(1);
+        let mut dists: Vec<f32> = Vec::new();
+        let mut max_hf_near = 0u32;
+        let mut max_hf_any = 0u32;
+        for c in a.cells.iter().step_by(stride) {
+            if c.busy || c.frames < from_frame || (to_frame > 0 && c.frames > to_frame) {
+                continue;
+            }
+            h.total_cells += 1;
+            if let Some((t, d)) = self.route.guide_anchor(a, c) {
+                h.matched_cells += 1;
+                dists.push(d);
+                let hf = self.route.pts[t].frame;
+                max_hf_any = max_hf_any.max(hf);
+                if d <= 500.0 {
+                    h.within_500u += 1;
+                    max_hf_near = max_hf_near.max(hf);
+                }
+            }
+        }
+        if !dists.is_empty() {
+            dists.sort_unstable_by(|x, y| x.total_cmp(y));
+            h.median_dist = dists[dists.len() / 2] as f64;
+            h.pct_within_500u = 100.0 * (h.within_500u as f64) / (dists.len() as f64);
+            h.max_human_frame = if max_hf_near > 0 { max_hf_near } else { max_hf_any };
+        }
+        h
     }
 
     /// The milestone table and totals for stats.json.
@@ -634,8 +2956,68 @@ impl Speed {
             }
         }
         let p = &self.prop;
+        let zone_cnt = r.anchors.iter().filter(|an| an.kind.is_zone_entry()).count();
+        let soft_cnt = r.anchors.len().saturating_sub(zone_cnt);
+        let mut active_anchors: Vec<usize> = self
+            .anchor_states
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.tries > 0)
+            .map(|(i, _)| i)
+            .collect();
+        active_anchors.sort_by(|&a_i, &b_i| {
+            let sa = &self.anchor_states[a_i];
+            let sb = &self.anchor_states[b_i];
+            sb.frames_saved.cmp(&sa.frames_saved).then(sb.tries.cmp(&sa.tries))
+        });
+        let top_anchors: Vec<Value> = active_anchors
+            .into_iter()
+            .take(32)
+            .map(|i| {
+                let an = &r.anchors[i];
+                let st = &self.anchor_states[i];
+                let kind = match an.kind {
+                    AnchorKind::ZoneEntry => "zone_entry",
+                    AnchorKind::SoftFacet { .. } => "soft_facet",
+                };
+                json!({
+                    "id": i,
+                    "name": an.name,
+                    "kind": kind,
+                    "zone": format!("{}.{}", an.zone / 256, an.zone % 256),
+                    "route_frame": r.pts[an.idx].frame,
+                    "best_frame": st.best_frame,
+                    "tries": st.tries,
+                    "survivals": st.survivals,
+                    "frames_saved": st.frames_saved,
+                    "sim_frames": st.sim_frames,
+                    "cooled": !an.kind.is_zone_entry() && st.soft_keep_prob() < 1.0,
+                })
+            })
+            .collect();
+        let adh = if r.guide_mode {
+            let h = self.human_adherence(a, cfg.from_frame, cfg.to_frame);
+            Some(json!({
+                "guide_from": h.guide_from,
+                "guide_to": h.guide_to,
+                "total_cells": h.total_cells,
+                "matched_cells": h.matched_cells,
+                "within_500u": h.within_500u,
+                "within_500u_pct": (h.pct_within_500u * 10.0).round() / 10.0,
+                "median_dist": (h.median_dist * 10.0).round() / 10.0,
+                "max_human_frame": h.max_human_frame,
+                "grafts_tried": p.guide_grafts_tried,
+                "grafts_hit": p.guide_grafts_hit,
+                "graft_max_span": p.guide_graft_max_span,
+                "graft_cells": p.guide_graft_cells,
+            }))
+        } else {
+            None
+        };
         json!({
             "pipe": r.source, "node": r.node, "route_frames": r.inputs.len(), "route_start": r.start,
+            "guide_mode": r.guide_mode, "guide_from": r.guide_from, "guide_to": r.guide_to,
+            "human_path_adherence": adh,
             "corridor": cfg.corridor, "select": if cfg.select_route { "route" } else { "default" }, "ga_target": if cfg.ga_route { "route" } else { "registry" },
             "ga_seed": cfg.ga_seed, "prop_share": cfg.prop,
             "milestones": ms,
@@ -645,32 +3027,119 @@ impl Speed {
             "route_keys": n, "route_keys_faster": faster, "route_keys_saved_frames": saved,
             "improvements_per_mframe": if frames == 0 { 0.0 } else { a.replaced as f64 * 1e6 / frames as f64 },
             "prop": {"queued": p.queued, "dropped": p.dropped, "tried": p.tried, "frames": p.frames, "improved": p.improved, "added": p.added,
+                     "cooled_skips": p.cooled_skips, "soft_bridges": p.soft_bridges,
+                     "guide_grafts_tried": p.guide_grafts_tried, "guide_grafts_hit": p.guide_grafts_hit,
+                     "guide_graft_max_span": p.guide_graft_max_span, "guide_graft_cells": p.guide_graft_cells,
                      "queue": self.queue.len(), "seen": self.seen.len()},
+            "anchors": {
+                "total": r.anchors.len(),
+                "zone_entries": zone_cnt,
+                "soft_facets": soft_cnt,
+                "queue": self.anchor_queue.len(),
+                "top": top_anchors,
+            },
         })
     }
 
-    /// One log line: milestones' saved frames.
+    /// One log line: milestones' saved frames (or human-guide adherence summary).
     pub fn line(&self, a: &Archive) -> String {
+        if self.route.guide_mode {
+            let h = self.human_adherence(a, 0, 0);
+            let p = &self.prop;
+            return format!(
+                "guide[{}..{}] adhere={:.1}% med={:.0}u max_hf={}/{} grafts={}/{}(max={}f,+{})",
+                h.guide_from,
+                h.guide_to,
+                h.pct_within_500u,
+                h.median_dist,
+                h.max_human_frame,
+                h.guide_to,
+                p.guide_grafts_hit,
+                p.guide_grafts_tried,
+                p.guide_graft_max_span,
+                p.guide_graft_cells,
+            );
+        }
         (self.route.milestones.iter())
             .filter(|m| !matches!(m.kind, MKind::Zone(..)))
             .map(|m| format!("{}:{}", m.name, self.best(a, m).map_or("-".into(), |b| format!("{}({:+})", b.0, m.frame as i64 - b.0 as i64))))
             .collect::<Vec<_>>()
             .join(" ")
     }
+
+    /// Last controllable frame index of the route (skips trailing unskippable
+    /// Ending/Credits cutscenes so auto-focus windows spend 100% of compute on
+    /// active gameplay).
+    pub fn active_end(&self) -> usize {
+        self.route
+            .dawdle
+            .iter()
+            .rposition(|&d| d > 0.0)
+            .map(|i| (i + 120).min(self.route.pts.len().saturating_sub(1)))
+            .unwrap_or_else(|| self.route.pts.len().saturating_sub(1))
+    }
+
+    /// Partition `[route.start .. active_end]` into overlapping ~8,000f active
+    /// focus windows scored by total controllable dawdle (highest fat first),
+    /// for 100% hands-off Full-Auto Speedup!
+    pub fn auto_windows(&self) -> Vec<(u32, u32, f32)> {
+        let lo = self.route.start;
+        let hi = self.active_end();
+        if hi <= lo + 2000 {
+            return vec![(lo as u32, hi as u32, 1.0)];
+        }
+        let span = 8000usize;
+        let step = 6000usize;
+        let mut wins = Vec::new();
+        let mut s = lo;
+        while s < hi {
+            let e = (s + span).min(hi);
+            let dawdle_sum: f32 = self.route.dawdle[s..=e].iter().sum();
+            wins.push((s as u32, e as u32, dawdle_sum));
+            if e >= hi {
+                break;
+            }
+            s += step;
+        }
+        wins.sort_by(|a, b| b.2.total_cmp(&a.2));
+        wins
+    }
+
+    /// Best `(frames, cell)` reaching the route's final milestone.
+    pub fn final_best(&self, a: &Archive) -> Option<(u32, usize)> {
+        self.route.milestones.last().and_then(|m| self.best(a, m))
+    }
+
+    /// Furthest active (pre-credits) milestone that leads the current full-run
+    /// saving (`final_saved`) by at least `min_save` frames: returns
+    /// `(name, route_frame, best_frame, extra_lead, cell)`.
+    pub fn best_lead_milestone(&self, a: &Archive, final_saved: i64, min_save: i64) -> Option<(String, u32, u32, i64, usize)> {
+        let n = self.route.milestones.len();
+        if n <= 1 {
+            return None;
+        }
+        let active_end = self.active_end() as u32;
+        for m in self.route.milestones[..n - 1].iter().rev() {
+            if m.frame > active_end {
+                continue;
+            }
+            if let Some((bf, cell)) = self.best(a, m) {
+                let saved = m.frame as i64 - bf as i64;
+                let extra = saved - final_saved;
+                if extra >= min_save && bf < active_end {
+                    return Some((m.name.clone(), m.frame, bf, extra, cell));
+                }
+            }
+        }
+        None
+    }
 }
 
-/// Inputs as a raw .m64 (no header: 4 bytes a frame, buttons big-endian,
-/// stick x, stick y), as obrrt2's writer and tree.bin store them; oss2's
-/// `load_m64` and nodepath read it.
+/// Writes `inputs` as a standard Mupen64 `.m64` movie file (0x400-byte SM64
+/// header of the running version + 4-byte big-endian button + stick frames),
+/// delegating to [`crate::archive::write_m64_pads`].
 pub fn write_m64(path: &str, inputs: &[GamePad]) -> Result<()> {
-    let mut b = Vec::with_capacity(inputs.len() * 4);
-    for p in inputs {
-        b.extend_from_slice(&p.button.to_be_bytes());
-        b.extend_from_slice(&[p.stick_x as u8, p.stick_y as u8]);
-    }
-    std::fs::write(format!("{path}.tmp"), &b)?;
-    std::fs::rename(format!("{path}.tmp"), path)?;
-    Ok(())
+    crate::archive::write_m64_pads(path, inputs)
 }
 
 #[cfg(test)]
@@ -685,6 +3154,23 @@ mod tests {
         let mut s = st([x, 0.0, 0.0], 0.0, level, 1, 0);
         (s.frame, s.stars) = (f, stars);
         s
+    }
+
+    #[test]
+    fn a_run_that_stops_at_the_fights_entry_is_not_a_completion() {
+        // Walk in the grounds, enter Bowser's arena (level 34) at 120 stars, fight.
+        let mut sts: Vec<St> = (1..=10).map(|f| at(f, 0.0, 16, 120)).collect();
+        sts.extend((11..=40).map(|f| at(f, 0.0, 34, 120)));
+        assert_eq!(grand_star_frame(&sts), None, "entry to the fight is not the end");
+        // The Grand Star grabbed at frame 41: that is the end, and only that frame.
+        let mut gs = at(41, 0.0, 34, 120);
+        gs.action = ACT_JUMBO_STAR_CUTSCENE;
+        sts.push(gs.clone());
+        sts.extend((42..=60).map(|f| at(f, 0.0, 16, 120)));
+        assert_eq!(grand_star_frame(&sts), Some(41));
+        // The same action in another level is not it.
+        gs.level = 16;
+        assert!(!is_grand_star(&gs));
     }
 
     /// Boot (2 frames, not controllable), 10 frames in the grounds, a BoB
@@ -755,15 +3241,17 @@ mod tests {
         // In the grounds: to the route's exit (x 1200, frame 12), then 6 frames.
         let e = o.eta(&s0, &s0, m).frames();
         assert!((e - (700.0 / 30.0 + 6.0)).abs() < 1e-6, "{e}");
-        // With a record of 18, frame 5 + 0.7 × 29.3 ≥ 18: Lost.
-        assert_eq!(ReachRoute::new(&tree, &r, 4, 17, 18).eta(&s0, &s0, m), Eta::Lost);
+        // Strict frame bound only (no velocity-bound Lost): frame 5 < record 13 is still alive,
+        // while frame 13 >= record 13 is Lost.
+        assert!(matches!(ReachRoute::new(&tree, &r, 4, 17, 13).eta(&s0, &s0, m), Eta::Frames(_)));
+        assert_eq!(ReachRoute::new(&tree, &r, 4, 17, 5).eta(&s0, &s0, m), Eta::Lost);
         assert_eq!(o.eta(&at(14, 400.0, 9, 0), &s0, m), Eta::Done, "within 150 units");
         assert_eq!(o.eta(&at(14, 900.0, 9, 0), &s0, m), Eta::Done, "the same key (1024-unit cube)");
         assert!(matches!(o.eta(&at(14, 1100.0, 9, 0), &s0, m), Eta::Frames(_)));
         assert_eq!(o.eta(&at(40, 500.0, 9, 0), &s0, m), Eta::Lost, "not sooner than the record");
         assert_eq!(o.eta(&at(14, 500.0, 9, 1), &s0, m), Eta::Lost, "a phase not on the way");
         assert_eq!(o.steer_target(&s0), Some([1200.0, 0.0, 0.0]));
-        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 60);
+        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 40);
     }
 
     #[test]
@@ -792,5 +3280,757 @@ mod tests {
         assert_eq!(sp.recent.len(), RECENT);
         assert_eq!(sp.recent.back(), Some(&29));
         assert_eq!(sp.imp[5], 2);
+    }
+
+    #[test]
+    fn reach_route_and_spatial_shortcut_preserve_red_coins() {
+        use rand::SeedableRng;
+
+        let tree = Tree::load(ROOT).unwrap();
+        // Compact LLL red-coin loop: 200 frames in level 22 area 1 where red_coins
+        // increments from 1 -> 6 while Mario stays on a compact 400u puzzle and ends
+        // right next to frame 10's position (only 20u away!).
+        let mut sts = Vec::new();
+        for f in 1..=200u32 {
+            let rc = (1 + ((f - 1) / 35)).min(6) as i16;
+            let x = if f <= 35 || f >= 180 { 0.0 } else { 400.0 };
+            let mut s = at(f, x, 22, 10);
+            s.red_coins = rc;
+            sts.push(s);
+        }
+        let inputs = vec![GamePad::new(0, 0, 0); sts.len()];
+        let r = Route::new("test-rc".into(), 0, inputs, &sts, &tree);
+
+        // 1. find_spatial_shortcut must NOT bridge from rc=1 (idx 5) across red_coins increments to rc=6 (idx 190).
+        let mut rng = SmallRng::seed_from_u64(42);
+        for _ in 0..32 {
+            let sc = find_spatial_shortcut(&r, 5, r.pts.len() - 1, 0, 0, &mut rng);
+            assert!(
+                sc.is_none(),
+                "spatial shortcut must not cross red_coins changes (got {sc:?})"
+            );
+        }
+
+        // 2. ReachRoute targeting idx 190 (pos=[0,0,0], rc=6) from idx 5 (rc=1):
+        let o = ReachRoute::new(&tree, &r, 5, 190, 220);
+        let m = &mut Mem::default();
+        let mut s_start = at(6, 0.0, 22, 10);
+        s_start.red_coins = 1;
+        // Standing right on top of target pos (dist=0 <= DONE_DIST) with rc=1 must NOT be Done!
+        let e_low = o.eta(&s_start, &s_start, m);
+        assert!(
+            matches!(e_low, Eta::Frames(_)),
+            "ReachRoute must not return Done when s.red_coins (1) < target_red_coins (6), got {e_low:?}"
+        );
+        // Reaching target pos with rc=6 IS Done.
+        let mut s_done = at(120, 10.0, 22, 10);
+        s_done.red_coins = 6;
+        assert_eq!(o.eta(&s_done, &s_start, m), Eta::Done);
+        // Reaching target pos with extra red coins (rc=7 >= 6) IS also Done.
+        let mut s_extra = at(120, 10.0, 22, 10);
+        s_extra.red_coins = 7;
+        assert_eq!(o.eta(&s_extra, &s_start, m), Eta::Done);
+    }
+
+    #[test]
+    fn reach_route_and_spatial_shortcut_preserve_coins_and_allow_death_exit() {
+        use rand::SeedableRng;
+
+        let tree = Tree::load(ROOT).unwrap();
+        let mut sts = Vec::new();
+        for f in 1..=200u32 {
+            let coins = (10 + ((f - 1) / 4)) as i16; // 10 -> 59 coins
+            let x = if f <= 20 || f >= 180 { 0.0 } else { 500.0 };
+            let mut s = at(f, x, 9, 20);
+            s.course = 1;
+            s.coins = coins;
+            sts.push(s);
+        }
+        let inputs = vec![GamePad::new(0, 0, 0); sts.len()];
+        let r = Route::new("test-coins".into(), 0, inputs, &sts, &tree);
+
+        // 1. find_spatial_shortcut must NOT jump from 11c (idx 5) to 57c (idx 190) when cell has 11c,
+        //    but MAY jump if a duped/faster cell already has >= 60c!
+        let mut rng = SmallRng::seed_from_u64(7);
+        for _ in 0..32 {
+            assert!(find_spatial_shortcut(&r, 5, r.pts.len() - 1, 11, 0, &mut rng).is_none());
+        }
+        let mut saw_jump = false;
+        for _ in 0..32 {
+            if find_spatial_shortcut(&r, 5, r.pts.len() - 1, 60, 0, &mut rng).is_some() {
+                saw_jump = true;
+                break;
+            }
+        }
+        assert!(saw_jump, "duped/surplus coin cell must be allowed to take spatial shortcut");
+
+        // 2. ReachRoute targeting idx 190 (pos=[0,0,0], coins=57):
+        let o = ReachRoute::new(&tree, &r, 5, 190, 220);
+        let m = &mut Mem::default();
+        let mut start = at(6, 0.0, 9, 20);
+        start.course = 1;
+        start.coins = 11;
+        // Standing on target with only 20c (< 57c) is NOT Done.
+        let mut low_c = at(100, 0.0, 9, 20);
+        low_c.course = 1;
+        low_c.coins = 20;
+        assert!(!o.eta(&low_c, &start, m).done());
+        // Reaching target with 57c or 70c (coin substitution / dupe) IS Done.
+        let mut ok_c = low_c.clone();
+        ok_c.coins = 57;
+        assert_eq!(o.eta(&ok_c, &start, m), Eta::Done);
+        ok_c.coins = 70;
+        assert_eq!(o.eta(&ok_c, &start, m), Eta::Done);
+        // Once 100c star (bit 6) is owned, coin count no longer blocks Done.
+        let mut done_100c = low_c.clone();
+        done_100c.course_stars[0] |= 1 << 6;
+        assert_eq!(o.eta(&done_100c, &start, m), Eta::Done);
+
+        // 3. Death-exit unblocked in ReachRoute::eta after gaining a star or cap switch (with lives >= 1).
+        let mut dead_no_prog = at(100, 100.0, 9, 20);
+        dead_no_prog.lives = 3;
+        dead_no_prog.health = 0;
+        assert_eq!(o.eta(&dead_no_prog, &start, m), Eta::Lost);
+
+        let mut dead_after_star = at(18, 0.0, 9, 21);
+        dead_after_star.lives = 3;
+        dead_after_star.health = 0;
+        dead_after_star.coins = 57;
+        // Not Lost on death check (phase differs here, so check with matching star phase).
+        let mut sts_de = Vec::new();
+        for f in 1..=20u32 {
+            let mut s = at(f, 0.0, 9, if f >= 10 { 21 } else { 20 });
+            s.lives = if f >= 15 { 3 } else { 4 };
+            sts_de.push(s);
+        }
+        let r_de = Route::new("test-de".into(), 0, vec![GamePad::new(0, 0, 0); 20], &sts_de, &tree);
+        let o_de = ReachRoute::new(&tree, &r_de, 2, 18, 25);
+        let start_de = at(3, 0.0, 9, 20);
+        assert_eq!(o_de.eta(&dead_after_star, &start_de, m), Eta::Done);
+
+        // Cap-switch death exit (e.g. CotMC / TotWC / VCutM switch pressed + death exit).
+        let mut dead_after_cap = at(100, 0.0, 9, 20);
+        dead_after_cap.lives = 3;
+        dead_after_cap.health = 0;
+        dead_after_cap.save_flags = 0x04; // metal cap switch gained
+        dead_after_cap.coins = 57;
+        assert_eq!(o.eta(&dead_after_cap, &start, m), Eta::Done);
+    }
+
+    #[test]
+    fn write_m64_emits_valid_mupen_header() {
+        let dir = std::env::temp_dir().join(format!("oss2_speed_m64_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("route.m64");
+        let pads = vec![GamePad::new(0xA000, 12, -34), GamePad::new(0x2000, 0, 127)];
+        write_m64(path.to_str().unwrap(), &pads).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(bytes.len(), 0x400 + pads.len() * 4);
+        assert_eq!(&bytes[0..4], b"M64\x1a");
+        assert_eq!(u32::from_le_bytes(bytes[0x0C..0x10].try_into().unwrap()), pads.len() as u32);
+        assert_eq!(u32::from_le_bytes(bytes[0x18..0x1C].try_into().unwrap()), pads.len() as u32);
+        let (expected_crc, expected_country) = match obrrt_core::version::current() {
+            obrrt_core::Version::Us => (0x635A2BFFu32, 0x0045u16),
+            obrrt_core::Version::Jp => (0x4EAA3D0Eu32, 0x004Au16),
+        };
+        assert_eq!(u32::from_le_bytes(bytes[0xE4..0xE8].try_into().unwrap()), expected_crc);
+        assert_eq!(u16::from_le_bytes(bytes[0xE8..0xEA].try_into().unwrap()), expected_country);
+        assert_eq!(crate::util::parse_m64(&bytes), pads);
+    }
+
+    #[test]
+    fn route_pareto_lookup_suffix_clusters_and_overlap_loss_eta() {
+        let pareto_schema = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "Stage",
+                "name": "WF",
+                "params": { "level": 24, "grid_log2": 8, "key_coin_pareto": true }
+            }]
+        }"#;
+        let tree = Tree::load(pareto_schema).unwrap();
+        let mut sts = Vec::new();
+        for f in 1..=30u32 {
+            let mut s = at(f, 2400.0, 24, 1);
+            s.course = 2; // WF
+            s.area = 1;
+            s.pos = [2400.0, 300.0, 4800.0]; // WF cluster 0 center
+            s.coins = if f >= 20 { 100 } else if f >= 10 { 60 } else { 40 };
+            sts.push(s);
+        }
+        let inputs = vec![GamePad::new(0, 0, 0); sts.len()];
+        let r = Route::new("test-pareto".into(), 0, inputs, &sts, &tree);
+
+        // `Route::index_of` matches keys regardless of differing `coin_pareto` (field 9)!
+        let mut q_st = at(5, 2400.0, 24, 1);
+        q_st.course = 2;
+        q_st.area = 1;
+        q_st.pos = [2400.0, 300.0, 4800.0];
+        q_st.coins = 77;
+        assert!(r.index_of(&tree.key(&q_st)).is_some());
+
+        // `suffix_cluster_coins` attributed the +20c (at f=10) +40c (at f=20) = +60c gain to WF cluster 0!
+        assert_eq!(r.pts[4].suffix_cluster_coins[0], 60);
+
+        // Build ReachRoute from anchor=2 (coins=40) to target=12 (coins=60, target_final_coins=100).
+        let o = ReachRoute::new(&tree, &r, 2, 12, 50);
+        assert_eq!(o.target_final_coins, 100);
+        // Simulate cur_sig depleting cluster 0 (bit 0) early while `target_supply_sig == 0` -> overlap_loss = 40 (suffix after idx 12).
+        assert_eq!(r.pts[12].suffix_cluster_coins[0], 40);
+        assert_eq!(overlap_loss(1u16 << 0, 0, &o.suffix_cluster_coins), 40);
+
+        // `find_route_cell` ignores 0-coin / < rp.coins cells when `rp.coin_pareto && rp.coins > 0`!
+        let mut p_bytes = b"SM64SAVE".to_vec();
+        p_bytes.extend(1u32.to_le_bytes());
+        p_bytes.extend([0u8; 20]);
+        p_bytes.extend(0u32.to_le_bytes());
+        p_bytes.extend(16u64.to_le_bytes());
+        p_bytes.extend([5u8; 16]);
+        let sv = SaveState::from_bytes(p_bytes).unwrap();
+        let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(10)],
+            );
+        let mk_key = |coins: i32| vec![(0, 0, (24 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
+        let f_low = crate::archive::Found {
+            key: mk_key(10),
+            t: 0,
+            group: 1,
+            zone: (24 << 8) | 1,
+            wedges: 8,
+            coins: 10,
+            ..Default::default()
+        };
+        a.merge(crate::archive::Rollout {
+            src: 0,
+            node: 0,
+            frames: 5,
+            p: 0.5,
+            inputs: vec![GamePad::new(0, 0, 0)],
+            found: vec![f_low],
+        });
+        let rp_need_60 = RoutePt {
+            frame: 30,
+            phase: ((24 << 8) | 1, 1, 0, 0),
+            red_coins: 0,
+            coins: 60,
+            coin_pareto: true,
+            supply_sig: 0,
+            suffix_cluster_coins: [0; 16],
+            pos: [0.0; 3],
+            vel: [0.0; 3],
+            cam_yaw: 0,
+            course_star_bits: 0,
+            controllable: true,
+            key: mk_key(60).into_boxed_slice(),
+        };
+        // Only a 10-coin cell is in archive -> must return None rather than matching 10c!
+        assert_eq!(find_route_cell(&a, &rp_need_60), None);
+    }
+
+    fn dummy_save() -> SaveState {
+        let mut p_bytes = b"SM64SAVE".to_vec();
+        p_bytes.extend(1u32.to_le_bytes());
+        p_bytes.extend([0u8; 20]);
+        p_bytes.extend(0u32.to_le_bytes());
+        p_bytes.extend(16u64.to_le_bytes());
+        p_bytes.extend([5u8; 16]);
+        SaveState::from_bytes(p_bytes).unwrap()
+    }
+
+    #[test]
+    fn soft_rng_lens_anchor_indexing_pareto_gate_and_rng_match() {
+        let schema = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "Stage",
+                "name": "TTC",
+                "params": { "level": 14, "grid_log2": 8 },
+                "children": [
+                    {
+                        "kind": "RngLens",
+                        "name": "SoftAny",
+                        "params": {
+                            "level": 14, "area": 1,
+                            "center": [1000.0, 0.0, 0.0], "radius": 300.0,
+                            "rng_buckets": 16,
+                            "stitch": { "bridge_frames": 24, "rng_match": "any" }
+                        }
+                    },
+                    {
+                        "kind": "RngLens",
+                        "name": "SoftExact",
+                        "params": {
+                            "level": 14, "area": 1,
+                            "center": [3000.0, 0.0, 0.0], "radius": 300.0,
+                            "rng_buckets": 16,
+                            "stitch": { "bridge_frames": 16, "rng_match": "exact" }
+                        }
+                    }
+                ]
+            }]
+        }"#;
+        let tree = Tree::load(schema).unwrap();
+        assert_eq!(tree.stitch_ids.len(), 2);
+
+        // Route walks through SoftAny (frames 10..25) and SoftExact (frames 40..50).
+        let mut sts = Vec::new();
+        for f in 1..=60u32 {
+            let x = if (10..=25).contains(&f) {
+                1000.0
+            } else if (40..=50).contains(&f) {
+                3000.0
+            } else if f < 10 {
+                0.0
+            } else if f < 40 {
+                2000.0
+            } else {
+                4000.0
+            };
+            let mut s = at(f, x, 14, 0);
+            s.rng_seed = 0xBEEF;
+            s.global_timer = f;
+            sts.push(s);
+        }
+        let r = Route::new("soft-test".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree);
+        let softs: Vec<&Anchor> = r.anchors.iter().filter(|a| !a.kind.is_zone_entry()).collect();
+        assert_eq!(softs.len(), 2, "each contiguous lens traversal must emit exactly 1 soft anchor");
+        assert!(softs[0].name.starts_with("SoftAny@"));
+        assert!(softs[1].name.starts_with("SoftExact@"));
+        let aid_any = softs[0].id;
+        let aid_exact = softs[1].id;
+
+        // Soft anchors must NOT create a Branch-and-Bound dominance ceiling!
+        let mut sp = Speed::new(r);
+        assert_eq!(sp.max_exit_frame((14 << 8) | 1, 0, 0, 0, 0), None);
+
+        let sv = dummy_save();
+        let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0).with_groups(tree.rank(), true);
+        let mk_cell = |a: &mut Archive, frames: u32, x: i16, rng_seed: u16, gt_phase: u16, coins: i16, tag: i32| -> u32 {
+            let f = crate::archive::Found {
+                key: vec![(0, 0, (14 << 8) | 1), (0, 1, 0), (0, 2, 0), (1, 0, tag)],
+                t: frames.saturating_sub(1) as usize,
+                group: 1,
+                zone: (14 << 8) | 1,
+                pos: [x, 0, 0],
+                wedges: 8,
+                coins,
+                rng_seed,
+                gt_phase,
+                ..Default::default()
+            };
+            a.merge(crate::archive::Rollout {
+                src: 0,
+                node: 0,
+                frames: 0,
+                p: 0.5,
+                inputs: vec![GamePad::new(0, 0, 0); frames as usize],
+                found: vec![f],
+            });
+            (a.cells.len() - 1) as u32
+        };
+
+        // 1. Slower than route frame (10) -> rejected.
+        let c_slow = mk_cell(&mut a, 12, 1000, 0x1111, 1, 0, 1);
+        sp.check_anchors(&a, c_slow, 0);
+        assert_eq!(sp.anchor_queue_len(), 0);
+
+        // 2. Faster than route frame (frame 6 < 10) -> accepted, updates best_frame to 6.
+        let c_fast = mk_cell(&mut a, 6, 1000, 0x1111, 1, 0, 2);
+        sp.check_anchors(&a, c_fast, 0);
+        assert_eq!(sp.anchor_queue_len(), 1);
+        assert_eq!(sp.anchor_states[aid_any].best_frame, 6);
+
+        // 3. Slightly slower than best_frame (frame 8 < route 10) with SAME (rng, gt, coins) -> rejected.
+        let c_dup = mk_cell(&mut a, 8, 1000, 0x1111, 1, 0, 3);
+        sp.check_anchors(&a, c_dup, 0);
+        assert_eq!(sp.anchor_queue_len(), 1);
+
+        // 4. Slightly slower than best_frame (frame 8 < route 10) with NOVEL rng_seed -> accepted via Pareto novelty gate!
+        let c_novel = mk_cell(&mut a, 8, 1000, 0x2222, 1, 0, 4);
+        sp.check_anchors(&a, c_novel, 0);
+        assert_eq!(sp.anchor_queue_len(), 2);
+
+        // 5. SoftExact (rng_match="exact"): mismatched seed 0x1234 rejected; exact seed 0xBEEF accepted!
+        let c_bad_rng = mk_cell(&mut a, 30, 3000, 0x1234, 2, 0, 5);
+        sp.check_anchors(&a, c_bad_rng, 0);
+        assert_eq!(sp.anchor_queue_len(), 2);
+        let c_ok_rng = mk_cell(&mut a, 30, 3000, 0xBEEF, 2, 0, 6);
+        sp.check_anchors(&a, c_ok_rng, 0);
+        assert_eq!(sp.anchor_queue_len(), 3);
+        assert_eq!(sp.anchor_states[aid_exact].best_frame, 30);
+    }
+
+    #[test]
+    fn anchor_empirical_bandit_prefers_hot_and_cools_dead_soft_funnels() {
+        use rand::SeedableRng;
+
+        let schema = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "Stage",
+                "name": "TTC",
+                "params": { "level": 14, "grid_log2": 8 },
+                "children": [
+                    {
+                        "kind": "RngLens",
+                        "name": "DeadSoft",
+                        "params": {
+                            "level": 14, "area": 1,
+                            "center": [1000.0, 0.0, 0.0], "radius": 300.0,
+                            "stitch": { "bridge_frames": 24, "rng_match": "any" }
+                        }
+                    },
+                    {
+                        "kind": "RngLens",
+                        "name": "HotSoft",
+                        "params": {
+                            "level": 14, "area": 1,
+                            "center": [3000.0, 0.0, 0.0], "radius": 300.0,
+                            "stitch": { "bridge_frames": 24, "rng_match": "any" }
+                        }
+                    }
+                ]
+            }]
+        }"#;
+        let tree = Tree::load(schema).unwrap();
+        let mut sts = Vec::new();
+        for f in 1..=50u32 {
+            let x = if (10..=15).contains(&f) {
+                1000.0
+            } else if (30..=35).contains(&f) {
+                3000.0
+            } else {
+                0.0
+            };
+            sts.push(at(f, x, 14, 0));
+        }
+        let r = Route::new("bandit-test".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree);
+        let ze_id = r.anchors.iter().find(|a| a.kind.is_zone_entry()).unwrap().id;
+        let dead_id = r.anchors.iter().find(|a| a.name.starts_with("DeadSoft")).unwrap().id;
+        let hot_id = r.anchors.iter().find(|a| a.name.starts_with("HotSoft")).unwrap().id;
+
+        let mut sp = Speed::new(r);
+        // Train bandit: DeadSoft fails 6/6 times; HotSoft succeeds 4/4 times saving 400f.
+        for _ in 0..6 {
+            sp.record_anchor_outcome(dead_id, false, 0, 120);
+        }
+        for _ in 0..4 {
+            sp.record_anchor_outcome(hot_id, true, 100, 120);
+        }
+        assert!(sp.anchor_states[hot_id].bandit_score(false) > sp.anchor_states[dead_id].bandit_score(false));
+        assert!(sp.anchor_states[dead_id].soft_keep_prob() < 0.03);
+        assert_eq!(sp.anchor_states[hot_id].soft_keep_prob(), 1.0);
+
+        // Priority ordering: ZoneEntry pops first, then HotSoft ahead of DeadSoft.
+        let mut rng = SmallRng::seed_from_u64(123);
+        sp.anchor_queue.push_back((1, dead_id));
+        sp.anchor_queue.push_back((2, hot_id));
+        sp.anchor_queue.push_back((3, ze_id));
+        assert_eq!(sp.pop_anchor(&mut rng), Some((3, ze_id)));
+        assert_eq!(sp.pop_anchor(&mut rng), Some((2, hot_id)));
+
+        // Auto-cooling: pushing 200 DeadSoft arrivals drops >90% at zero sim cost!
+        sp.anchor_queue.clear();
+        sp.anchor_seen.clear();
+        let before_skips = sp.prop.cooled_skips;
+        for cid in 0..200u32 {
+            sp.anchor_queue.push_back((cid, dead_id));
+        }
+        let mut popped = 0usize;
+        while sp.pop_anchor(&mut rng).is_some() {
+            popped += 1;
+        }
+        assert!(popped < 20, "dead soft funnel should auto-cool to near-0% CPU (popped {popped}/200)");
+        assert!(sp.prop.cooled_skips - before_skips > 180);
+    }
+
+    #[test]
+    fn optional_star_skip_ahead_redundant_visit_skip_and_star_mask_disjointness() {
+        let tree = Tree::load(ROOT).unwrap();
+        let mk_st = |f: u32, level: u16, stars: i16, bits: &[(usize, u8)]| -> St {
+            let mut s = at(f, 0.0, level, stars);
+            for &(ci, mask) in bits {
+                s.course_stars[ci] |= mask;
+            }
+            s
+        };
+        // Route collects 3 stars from Lobby (L6):
+        //  f 1..10 : Lobby (0*)
+        //  f11..20 : BoB   (0* -> 1* S1 = course 0 bit 0)
+        //  f21..30 : Lobby (1* {S1})
+        //  f31..40 : WF    (1* -> 2* S2 = course 1 bit 0)
+        //  f41..50 : Lobby (2* {S1,S2})
+        //  f51..60 : CCM   (2* -> 3* S3 = course 3 bit 0)
+        //  f61..70 : Lobby (3* {S1,S2,S3})
+        let mut sts = Vec::new();
+        for f in 1..=70u32 {
+            let s = match f {
+                1..=10 => mk_st(f, 6, 0, &[]),
+                11..=15 => mk_st(f, 9, 0, &[]),
+                16..=20 => mk_st(f, 9, 1, &[(0, 1)]),
+                21..=30 => mk_st(f, 6, 1, &[(0, 1)]),
+                31..=35 => mk_st(f, 24, 1, &[(0, 1)]),
+                36..=40 => mk_st(f, 24, 2, &[(0, 1), (1, 1)]),
+                41..=50 => mk_st(f, 6, 2, &[(0, 1), (1, 1)]),
+                51..=55 => mk_st(f, 5, 2, &[(0, 1), (1, 1)]),
+                56..=60 => mk_st(f, 5, 3, &[(0, 1), (1, 1), (3, 1)]),
+                _ => mk_st(f, 6, 3, &[(0, 1), (1, 1), (3, 1)]),
+            };
+            sts.push(s);
+        }
+        let r = Route::new("opt-stars".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree);
+        assert_eq!(r.route_final_stars, 3);
+        let lobby_aids: Vec<usize> = r
+            .anchors
+            .iter()
+            .filter(|a| a.zone == ((6 << 8) | 1))
+            .map(|a| a.id)
+            .collect();
+        assert_eq!(lobby_aids.len(), 4, "expected 4 Lobby anchors (0*, 1*, 2*, 3*)");
+        let (a_lob0, a_lob1, a_lob2, a_lob3) = (lobby_aids[0], lobby_aids[1], lobby_aids[2], lobby_aids[3]);
+        assert_eq!(r.anchors[a_lob0].segment_stars.count(), 1);
+        assert_eq!(r.anchors[a_lob1].segment_stars.count(), 1);
+        assert_eq!(r.anchors[a_lob2].segment_stars.count(), 1);
+        assert_eq!(r.anchors[a_lob3].segment_stars.count(), 0);
+
+        let sv = dummy_save();
+        let mk_lobby_cell = |a: &mut Archive, frames: u32, stars: i16, bits: &[(usize, u8)], tag: i32| -> u32 {
+            let mut sb = [0u8; 26];
+            for &(ci, mask) in bits {
+                sb[ci] |= mask;
+            }
+            let f = crate::archive::Found {
+                key: vec![(0, 0, (6 << 8) | 1), (0, 1, 0), (0, 2, stars as i32), (0, 9, tag)],
+                t: frames as usize,
+                zone: (6 << 8) | 1,
+                pos: [0, 0, 0],
+                wedges: 8,
+                star_bits: sb,
+                ..Default::default()
+            };
+            a.merge(crate::archive::Rollout {
+                src: 0,
+                node: 0,
+                frames: 0,
+                p: 0.5,
+                inputs: vec![GamePad::new(0, 0, 0); frames as usize + 1],
+                found: vec![f],
+            });
+            (a.cells.len() - 1) as u32
+        };
+
+        // Case 1 (Star-mask disjointness): Arrival at Lobby with 1* {S2} (did WF first!).
+        // Cannot stitch Lobby1 (suffix={S2,S3}, uncollected={S3}=1 -> 1+1 < 3)!
+        // CAN stitch Lobby0 (suffix={S1,S2,S3}, uncollected={S1,S3}=2 -> 1+2 >= 3)!
+        {
+            let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0);
+            let mut sp = Speed::new(Route::new("c1".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree));
+            sp.anchor_states[a_lob0].best_frame = 50; // allow frame 15 to beat it
+            let cid = mk_lobby_cell(&mut a, 15, 1, &[(1, 1)], 1);
+            sp.check_anchors(&a, cid, 0);
+            let queued: Vec<usize> = sp.anchor_queue.iter().map(|&(_, aid)| aid).collect();
+            assert!(queued.contains(&a_lob0), "Lobby0 should be admissible when S1 is still uncollected");
+            assert!(!queued.contains(&a_lob1), "Lobby1 must be blocked by star-mask disjointness (S2 already owned)");
+        }
+
+        // Case 2 (Redundant-visit skip in same hub): Arrival at Lobby with 2* {S1,S2} at frame 10!
+        // Lobby0 (seg={S1} owned) and Lobby1 (seg={S2} owned) MUST be skipped -> stitches straight to Lobby2!
+        {
+            let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0);
+            let mut sp = Speed::new(Route::new("c2".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree));
+            sp.anchor_states[a_lob0].best_frame = 50;
+            let cid = mk_lobby_cell(&mut a, 10, 2, &[(0, 1), (1, 1)], 2);
+            sp.check_anchors(&a, cid, 0);
+            let queued: Vec<usize> = sp.anchor_queue.iter().map(|&(_, aid)| aid).collect();
+            assert_eq!(queued, vec![a_lob2], "must skip redundant Lobby0 & Lobby1 and jump straight to Lobby2");
+        }
+
+        // Case 3 (Optional-star substitution / skip-ahead): Arrival at Lobby with 1* {S_alt} (course 4 bit 0)
+        // instead of S1 (BoB) at frame 15 -> stitches directly to Lobby1 (suffix={S2,S3}, 1+2 >= 3)!
+        {
+            let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0);
+            let mut sp = Speed::new(Route::new("c3".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree));
+            let cid = mk_lobby_cell(&mut a, 15, 1, &[(4, 1)], 3);
+            sp.check_anchors(&a, cid, 0);
+            let queued: Vec<usize> = sp.anchor_queue.iter().map(|&(_, aid)| aid).collect();
+            assert!(queued.contains(&a_lob1), "optional-star substitution must allow skip-ahead to Lobby1");
+        }
+    }
+
+    #[test]
+    fn ttc_anchor_enforces_exact_ttc_speed_match() {
+        let tree = Tree::load(ROOT).unwrap();
+        // Route enters TTC (L14) on RANDOM (ttc_speed = 2) at frame 20!
+        let mut sts = Vec::new();
+        for f in 1..=35u32 {
+            let mut s = if f < 20 { at(f, 0.0, 6, 100) } else { at(f, 0.0, 14, 100) };
+            s.ttc_speed = if f < 20 { 0 } else { 2 }; // RANDOM = 2
+            sts.push(s);
+        }
+        let r = Route::new("ttc-speed".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree);
+        let ttc_aid = r.anchors.iter().find(|a| a.zone == ((14 << 8) | 1)).unwrap().id;
+        assert_eq!(r.anchors[ttc_aid].ttc_speed, 2);
+
+        let sv = dummy_save();
+        let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0);
+        let mut sp = Speed::new(r);
+        let mk_ttc = |a: &mut Archive, frames: u32, speed: u8, tag: i32| -> u32 {
+            let f = crate::archive::Found {
+                key: vec![(0, 0, (14 << 8) | 1), (0, 1, 0), (0, 2, 100), (0, 9, tag)],
+                t: frames.saturating_sub(1) as usize,
+                zone: (14 << 8) | 1,
+                pos: [0, 0, 0],
+                wedges: 8,
+                ttc_speed: speed,
+                ..Default::default()
+            };
+            a.merge(crate::archive::Rollout {
+                src: 0,
+                node: 0,
+                frames: 0,
+                p: 0.5,
+                inputs: vec![GamePad::new(0, 0, 0); frames as usize],
+                found: vec![f],
+            });
+            (a.cells.len() - 1) as u32
+        };
+
+        // SLOW (0), FAST (1), STOPPED (3) faster arrivals MUST NOT stitch onto RANDOM (2) TTC anchor!
+        for (i, &spd) in [0u8, 1, 3].iter().enumerate() {
+            let c = mk_ttc(&mut a, 12, spd, i as i32 + 1);
+            sp.check_anchors(&a, c, 0);
+            assert_eq!(sp.anchor_queue_len(), 0, "ttc_speed={spd} must not stitch onto RANDOM(2) anchor");
+        }
+        // Matching RANDOM (2) faster arrival DOES stitch!
+        let c_ok = mk_ttc(&mut a, 12, 2, 99);
+        sp.check_anchors(&a, c_ok, 0);
+        assert_eq!(sp.anchor_queue_len(), 1);
+        assert_eq!(sp.anchor_states[ttc_aid].best_frame, 12);
+    }
+
+    #[test]
+    fn human_guide_cross_rom_matching_reach_route_and_adherence() {
+        use rand::SeedableRng;
+
+        let tree = Tree::load(ROOT).unwrap();
+        // Simulated US human guide slice [10000..10100] in BoB (L9A1, act=2, US global stars=18):
+        // Mario starts at x=0 with BoB:S1 (bit 0) and collects BoB:100c (bit 6) at idx 60 (frame 10061).
+        let mut g_sts = Vec::new();
+        for i in 0..100u32 {
+            let mut s = at(10001 + i, 50.0 * i as f32, 9, if i >= 60 { 19 } else { 18 });
+            s.course = 1;
+            s.act = 2;
+            s.coins = (40 + i).min(100) as i16;
+            s.course_stars[0] = if i >= 60 { 0x41 } else { 0x01 }; // S1 + 100c at i=60
+            g_sts.push(s);
+        }
+        let g_inputs = vec![GamePad::new(0, 0, 127); g_sts.len()];
+        let r = Route::from_guide("us_7310m".into(), g_inputs, &g_sts, &tree, 10000, 10100);
+        assert!(r.guide_mode);
+        assert_eq!((r.guide_from, r.guide_to), (10000, 10100));
+
+        // 1. Cross-ROM Corridor ignores global stars/keys/act and filters by zone + distance!
+        let corr = Corridor::new_guide(400.0, &r.pts);
+        let mut jp_near = at(25000, 1000.0, 9, 42); // totally different global stars=42, frame=25000!
+        jp_near.act = 2;
+        assert!(corr.admits(&jp_near));
+        let mut jp_far = jp_near.clone();
+        jp_far.pos[2] = 900.0;
+        assert!(!corr.admits(&jp_far));
+
+        // 2. Archive with JP cells at totally different frame offset (25000f) and different pre-existing BoB stars (S1+S3 = 0x05)!
+        let sv = dummy_save();
+        let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0);
+        let mut mk_jp = |frames: u32, x: i16, coins: i16, bob_bits: u8, tag: i32| -> u32 {
+            let mut sb = [0u8; 26];
+            sb[0] = bob_bits;
+            let f = crate::archive::Found {
+                key: vec![(0, 0, (9 << 8) | 1), (0, 1, 1), (0, 2, 42), (0, 9, tag)],
+                t: 0,
+                zone: (9 << 8) | 1,
+                pos: [x, 0, 0],
+                wedges: 8,
+                coins,
+                star_bits: sb,
+                act: 2,
+                ..Default::default()
+            };
+            a.merge(crate::archive::Rollout {
+                src: 0,
+                node: 0,
+                frames: frames.saturating_sub(1),
+                p: 0.5,
+                inputs: vec![GamePad::new(0, 0, 0)],
+                found: vec![f],
+            });
+            (a.cells.len() - 1) as u32
+        };
+        // Cell at x=1000 (guide idx ~20), pre-100c (0x05 = S1+S3, bit 6 NOT set!)
+        let c_on = mk_jp(25020, 1000, 60, 0x05, 1);
+        // Cell far off-route at x=1000, z=0 -> wait x=2000 but post-100c (0x45 = S1+S3+100c)
+        let c_post = mk_jp(25080, 3500, 100, 0x45, 2);
+        // Cell far away from human path (y=3000)
+        let c_far = mk_jp(25050, 1000, 60, 0x05, 3);
+        a.cells[c_far as usize].pos[1] = 2000;
+
+        let (t_on, d_on) = r.guide_anchor(&a, &a.cells[c_on as usize]).expect("must match pre-100c despite S3 difference");
+        assert!((t_on as isize - 20).abs() <= 1, "expected ~20, got {t_on}");
+        assert!(d_on <= 50.0, "expected <=50u, got {d_on}");
+
+        let (t_post, d_post) = r.guide_anchor(&a, &a.cells[c_post as usize]).expect("must match post-100c");
+        assert!(t_post >= 60 && (t_post as isize - 70).abs() <= 1, "expected ~70, got {t_post}");
+        assert!(d_post <= 50.0);
+
+        // 3. ReachRoute in guide_mode: matches (zone, act, gained_course_bits) & relative JP frame record!
+        let obj = ReachRoute::new(&tree, &r, 20, 70, 25120);
+        let m = &mut Mem::default();
+        let mut s_start = at(25020, 1000.0, 9, 42);
+        s_start.course = 1;
+        s_start.act = 2;
+        s_start.coins = 60;
+        s_start.course_stars[0] = 0x05;
+        // Standing on target pos (x=3500) BEFORE collecting 100c (bit 6) -> NOT Done!
+        let mut s_no_100c = at(25070, 3500.0, 9, 42);
+        s_no_100c.course = 1;
+        s_no_100c.act = 2;
+        s_no_100c.coins = 100;
+        s_no_100c.course_stars[0] = 0x05;
+        assert!(!obj.eta(&s_no_100c, &s_start, m).done(), "must require gained 100c star bit 6");
+        // Collecting 100c (bit 6) at JP frame 25070 (< JP record 25120, even though US frame was 10071!) -> Done!
+        let mut s_done = s_no_100c.clone();
+        s_done.stars = 43;
+        s_done.course_stars[0] = 0x45;
+        assert_eq!(obj.eta(&s_done, &s_start, m), Eta::Done);
+
+        // 4. Automatic cross-game graft gate queues aligned cells and skips far cells!
+        let mut sp = Speed::new(r);
+        sp.check_guide_graft(&a, c_on, 25000, 26000);
+        sp.check_guide_graft(&a, c_far, 25000, 26000);
+        assert_eq!(sp.guide_graft_queue_len(), 1);
+        assert_eq!(sp.pop_guide_graft().map(|(c, _)| c), Some(c_on));
+
+        // 5. Speed::select prefers advancing aligned cells & HumanAdherence reports accurate stats!
+        let adh = sp.human_adherence(&a, 25000, 26000);
+        assert_eq!(adh.matched_cells, 3);
+        assert_eq!(adh.within_500u, 2);
+        assert!(adh.pct_within_500u > 60.0 && adh.pct_within_500u < 70.0);
+        assert!(adh.median_dist <= 50.0);
+        assert!(adh.max_human_frame >= 10070);
+        let mut rng = SmallRng::seed_from_u64(99);
+        let picked = sp.select(&a, &mut rng, 25000, 26000);
+        assert!(picked < a.cells.len());
     }
 }

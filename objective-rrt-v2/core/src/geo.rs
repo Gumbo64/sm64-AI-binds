@@ -61,10 +61,28 @@ const SIDE: i32 = 2 * HALF + 1;
 // 696, SL: 37 k frames/s, planning 60% of the time, 5 of 16 cores busy; step 695: 222 k).
 const FIELD_BYTES: usize = 1 << 30;
 
-/// Whether geodesic distances are on (`OBRRT_GEO`, the running config's); off, [`St::path_dist`] is the
+static ENABLED: AtomicBool = AtomicBool::new(false);
+
+/// Turns geodesic distances on (`OBRRT_GEO`); off, [`St::path_dist`] is the
 /// straight distance and nothing is built.
+pub fn set_enabled(on: bool) {
+    ENABLED.store(on, Ordering::Relaxed);
+}
+
 pub fn enabled() -> bool {
-    crate::config::current().objectives.geo
+    ENABLED.load(Ordering::Relaxed)
+}
+
+static STEER: AtomicBool = AtomicBool::new(false);
+
+/// Whether ground steering heads for the next waypoint along the field
+/// (`OBRRT_GEO_STEER`).
+pub fn set_steer(on: bool) {
+    STEER.store(on, Ordering::Relaxed);
+}
+
+pub fn steer_enabled() -> bool {
+    enabled() && STEER.load(Ordering::Relaxed)
 }
 
 #[derive(Clone, Copy)]
@@ -353,7 +371,7 @@ impl Mesh {
                 }
             }
         }
-        if crate::sys::env::var("GEO_GAP").is_ok() {
+        if std::env::var("GEO_GAP").is_ok() {
             // The closest pairs (forward-reachable, reaching t).
             let mut pairs = Vec::new();
             for (a, _) in seen.iter().enumerate().filter(|x| *x.1) {
@@ -587,7 +605,11 @@ impl St {
 // ---------------------------------------------------------------------------
 // Reading the floors from memory.
 
-const PARTITION: usize = crate::layout::ADDR_gStaticSurfacePartition as usize;
+/// gStaticSurfacePartition (the running game's version).
+#[inline]
+fn partition() -> usize {
+    crate::layout::addrs().gStaticSurfacePartition as usize
+}
 /// 16x16 cells of 3 list heads (floors, ceilings, walls) of 8 bytes.
 const CELLS: usize = 16;
 const MARIO_FLOOR: usize = 0x68;
@@ -623,7 +645,7 @@ fn read_list(m: &[u8], list: usize) -> (Vec<Tri>, HashSet<u32>) {
     let mut seen = HashSet::new();
     let mut tris = Vec::new();
     for cell in 0..CELLS * CELLS {
-        let head = PARTITION + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
+        let head = partition() + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
         let mut node = rd_u32(m, head).unwrap_or(0);
         let mut guard = 0;
         while node != 0 && guard < 100_000 {
@@ -681,7 +703,7 @@ fn cell_of(x: i32, z: i32) -> Option<usize> {
 /// lateral test's sign.
 fn first_in_list(m: &[u8], cell: usize, list: u32, x: i32, y: i32, z: i32, floor: bool) -> Option<SurfHit> {
     use crate::layout::*;
-    let head = PARTITION + cell * SPATIAL_PARTITION_CELL_SIZE + list as usize * SURFACE_NODE_SIZE;
+    let head = partition() + cell * SPATIAL_PARTITION_CELL_SIZE + list as usize * SURFACE_NODE_SIZE;
     let mut node = rd_u32(m, head)?;
     let mut guard = 0;
     while node != 0 && guard < 100_000 {
@@ -757,17 +779,6 @@ fn building() -> &'static Mutex<HashSet<Zone>> {
 /// Builds the mesh of `st`'s zone from memory `m` if it isn't built yet and
 /// the partition is surely this area's: Mario is in control and standing on
 /// a static floor that is in it. Cheap when the zone is known.
-/// Whether [`observe`] would read anything for `st` (cheap: no memory needed). The browser
-/// build asks first, since handing it all of memory there means copying it.
-pub fn observe_wanted(st: &St) -> bool {
-    enabled() && st.controllable() && with_mesh(st.zone(), |_| ()).is_none() && !building().lock().unwrap().contains(&st.zone())
-}
-
-/// Whether [`observe_floors`] would read anything for `st` (see [`observe_wanted`]).
-pub fn observe_floors_wanted(st: &St) -> bool {
-    WANT_FLOORS.load(Ordering::Relaxed) && st.controllable() && !floor_cache().read().unwrap().contains_key(&st.zone())
-}
-
 pub fn observe(m: &[u8], st: &St) {
     if !enabled() {
         return;
@@ -776,7 +787,7 @@ pub fn observe(m: &[u8], st: &St) {
     if with_mesh(zone, |_| ()).is_some() || !st.controllable() {
         return;
     }
-    let mario = crate::layout::ADDR_gMarioStates as usize;
+    let mario = crate::layout::addrs().gMarioStates as usize;
     let Some(floor) = rd_u32(m, mario + MARIO_FLOOR).filter(|&f| f != 0) else { return };
     if rd_u32(m, floor as usize + SURFACE_OBJECT) != Some(0) {
         return;
@@ -786,7 +797,18 @@ pub fn observe(m: &[u8], st: &St) {
     }
     let (tris, seen) = read_floors(m);
     if seen.contains(&floor) {
+        let t0 = std::time::Instant::now();
         let mesh = Mesh::build_rooms(&tris, zone.0 as u32 == crate::layout::LEVEL_BBH);
+        if std::env::var("OBRRT_GEO_LOG").is_ok() {
+            eprintln!(
+                "geo: zone {:?}: {} floors, {} nodes, {} edges, built in {:.1} ms",
+                zone,
+                tris.len(),
+                mesh.len(),
+                mesh.edges(),
+                t0.elapsed().as_secs_f64() * 1e3
+            );
+        }
         insert(zone, mesh);
         if zone.0 as u32 == crate::layout::LEVEL_BBH {
             insert(climb_zone(zone), Mesh::build_rooms_jump(&tris, true, LEDGE_JUMP));
@@ -847,7 +869,7 @@ pub fn observe_floors(m: &[u8], st: &St) {
     if floor_cache().read().unwrap().contains_key(&zone) {
         return;
     }
-    let mario = crate::layout::ADDR_gMarioStates as usize;
+    let mario = crate::layout::addrs().gMarioStates as usize;
     let Some(floor) = rd_u32(m, mario + MARIO_FLOOR).filter(|&f| f != 0) else { return };
     if rd_u32(m, floor as usize + SURFACE_OBJECT) != Some(0) {
         return;
@@ -893,7 +915,7 @@ impl EnvBox {
 /// The current area's environment boxes, in the game's order (the first
 /// water box containing (x, z) gives find_water_level's answer).
 pub fn read_water(m: &[u8]) -> Vec<EnvBox> {
-    let Some(p) = rd_u32(m, crate::layout::ADDR_gEnvironmentRegions as usize).filter(|&p| p != 0) else {
+    let Some(p) = rd_u32(m, crate::layout::addrs().gEnvironmentRegions as usize).filter(|&p| p != 0) else {
         return Vec::new();
     };
     let p = p as usize;
@@ -971,8 +993,8 @@ mod tests {
     /// (cell (8, 8)), in the layout of surface_load.c.
     fn fake_partition() -> Vec<u8> {
         use crate::layout::*;
-        let mut m = vec![0u8; PARTITION + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x1000];
-        let base = PARTITION + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x100;
+        let mut m = vec![0u8; partition() + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x1000];
+        let base = partition() + 16 * 16 * SPATIAL_PARTITION_CELL_SIZE + 0x100;
         let put32 = |m: &mut Vec<u8>, a: usize, v: u32| m[a..a + 4].copy_from_slice(&v.to_le_bytes());
         let put16 = |m: &mut Vec<u8>, a: usize, v: i16| m[a..a + 2].copy_from_slice(&v.to_le_bytes());
         let surf = |m: &mut Vec<u8>, at: usize, kind: i16, y: i16, verts: [[i16; 2]; 3], ny: f32| {
@@ -997,7 +1019,7 @@ mod tests {
         put32(&mut m, nf + 4, floor as u32);
         put32(&mut m, nc + 4, ceil as u32);
         let cell = 8 * 16 + 8;
-        let head = PARTITION + cell * SPATIAL_PARTITION_CELL_SIZE;
+        let head = partition() + cell * SPATIAL_PARTITION_CELL_SIZE;
         put32(&mut m, head + SPATIAL_PARTITION_FLOORS as usize * SURFACE_NODE_SIZE, nf as u32);
         put32(&mut m, head + SPATIAL_PARTITION_CEILS as usize * SURFACE_NODE_SIZE, nc as u32);
         m

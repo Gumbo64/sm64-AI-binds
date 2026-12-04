@@ -1,0 +1,2830 @@
+{
+  "0": {
+    "visit_idx": 0,
+    "hub_before": "L16A1",
+    "sf_before": 0,
+    "lives_before": 4,
+    "caps_used": 2,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C22.S1"
+    ],
+    "sf_after": 9,
+    "sf_gained": 9,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L18A1",
+    "lives_after": 4,
+    "health_after": 2176
+  },
+  "1": {
+    "visit_idx": 1,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 4,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C4.S1"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L5A1",
+    "lives_after": 4,
+    "health_after": 2176
+  },
+  "2": {
+    "visit_idx": 2,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 4,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 2,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C4.S100c",
+      "C4.S3"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L5A2",
+    "lives_after": 4,
+    "health_after": 2176
+  },
+  "3": {
+    "visit_idx": 3,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C4.S2"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L5A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "4": {
+    "visit_idx": 4,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C4.S4"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L5A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "5": {
+    "visit_idx": 5,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 4,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C4.S5"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L5A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "6": {
+    "visit_idx": 6,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C4.S6"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L5A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "7": {
+    "visit_idx": 7,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C19.S1"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L27A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "8": {
+    "visit_idx": 8,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 28,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C16.S1"
+    ],
+    "sf_after": 9,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0xc400201",
+    "end_lv": "L17A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "9": {
+    "visit_idx": 9,
+    "hub_before": "L6A1",
+    "sf_before": 9,
+    "lives_before": 6,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 26,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C21.S1"
+    ],
+    "sf_after": 11,
+    "sf_gained": 2,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L29A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "10": {
+    "visit_idx": 10,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C19.S2"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L27A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "11": {
+    "visit_idx": 11,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C2.S1"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L24A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "12": {
+    "visit_idx": 12,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C2.S2"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L24A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "13": {
+    "visit_idx": 13,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C2.S3"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L24A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "14": {
+    "visit_idx": 14,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C2.S100c",
+      "C2.S4"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L24A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "15": {
+    "visit_idx": 15,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 8,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C2.S5"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L24A1",
+    "lives_after": 8,
+    "health_after": 2176
+  },
+  "16": {
+    "visit_idx": 16,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 8,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C2.S6"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L24A1",
+    "lives_after": 8,
+    "health_after": 2176
+  },
+  "17": {
+    "visit_idx": 17,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 8,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C1.S6"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1904",
+    "end_lv": "L9A1",
+    "lives_after": 8,
+    "health_after": 2176
+  },
+  "18": {
+    "visit_idx": 18,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 7,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C1.S1"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L9A1",
+    "lives_after": 7,
+    "health_after": 2176
+  },
+  "19": {
+    "visit_idx": 19,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 7,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 6,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C1.S100c",
+      "C1.S2"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L9A1",
+    "lives_after": 7,
+    "health_after": 2176
+  },
+  "20": {
+    "visit_idx": 20,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C1.S3"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L9A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "21": {
+    "visit_idx": 21,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 18,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C1.S4"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L9A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "22": {
+    "visit_idx": 22,
+    "hub_before": "L6A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 10,
+    "max_rc": 1,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C1.S5"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L9A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "23": {
+    "visit_idx": 23,
+    "hub_before": "L26A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 4,
+    "max_rc": 2,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C5.S1"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L4A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "24": {
+    "visit_idx": 24,
+    "hub_before": "L26A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C5.S4"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L4A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "25": {
+    "visit_idx": 25,
+    "hub_before": "L26A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C5.S3"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L4A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "26": {
+    "visit_idx": 26,
+    "hub_before": "L26A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 2,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C5.S6"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L4A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "27": {
+    "visit_idx": 27,
+    "hub_before": "L26A1",
+    "sf_before": 11,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 100,
+    "max_rc": 5,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C5.S100c",
+      "C5.S2"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L4A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "28": {
+    "visit_idx": 28,
+    "hub_before": "L26A1",
+    "sf_before": 11,
+    "lives_before": 11,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C5.S5"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L4A1",
+    "lives_after": 11,
+    "health_after": 2176
+  },
+  "29": {
+    "visit_idx": 29,
+    "hub_before": "L16A1",
+    "sf_before": 11,
+    "lives_before": 4,
+    "caps_used": 2,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x300022c2",
+    "end_lv": "L18A1",
+    "lives_after": 4,
+    "health_after": 2172
+  },
+  "30": {
+    "visit_idx": 30,
+    "hub_before": "L6A3",
+    "sf_before": 11,
+    "lives_before": 4,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C9.S100c",
+      "C9.S3"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L23A2",
+    "lives_after": 4,
+    "health_after": 2176
+  },
+  "31": {
+    "visit_idx": 31,
+    "hub_before": "L6A3",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C9.S2"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L23A1",
+    "lives_after": 6,
+    "health_after": 1557
+  },
+  "32": {
+    "visit_idx": 32,
+    "hub_before": "L6A3",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C9.S4"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L23A2",
+    "lives_after": 6,
+    "health_after": 2167
+  },
+  "33": {
+    "visit_idx": 33,
+    "hub_before": "L6A3",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C9.S6"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L23A2",
+    "lives_after": 6,
+    "health_after": 2039
+  },
+  "34": {
+    "visit_idx": 34,
+    "hub_before": "L6A3",
+    "sf_before": 11,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C9.S1"
+    ],
+    "sf_after": 11,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L23A2",
+    "lives_after": 6,
+    "health_after": 1722
+  },
+  "35": {
+    "visit_idx": 35,
+    "hub_before": "L6A3",
+    "sf_before": 267,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C9.S5"
+    ],
+    "sf_after": 267,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L23A1",
+    "lives_after": 6,
+    "health_after": 2146
+  },
+  "36": {
+    "visit_idx": 36,
+    "hub_before": "L6A3",
+    "sf_before": 267,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 20,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C17.S1"
+    ],
+    "sf_after": 267,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L19A1",
+    "lives_after": 7,
+    "health_after": 1920
+  },
+  "37": {
+    "visit_idx": 37,
+    "hub_before": "L19A1",
+    "sf_before": 267,
+    "lives_before": 7,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 20,
+    "max_rc": 0,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [],
+    "sf_after": 299,
+    "sf_gained": 32,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L33A1",
+    "lives_after": 7,
+    "health_after": 1920
+  },
+  "38": {
+    "visit_idx": 38,
+    "hub_before": "L33A1",
+    "sf_before": 299,
+    "lives_before": 7,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 20,
+    "max_rc": 0,
+    "areas_visited": [
+      3
+    ],
+    "star_order": [
+      "MIPS1",
+      "Toad1"
+    ],
+    "sf_after": 150995243,
+    "sf_gained": 150994944,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L6A3",
+    "lives_after": 7,
+    "health_after": 2176
+  },
+  "39": {
+    "visit_idx": 39,
+    "hub_before": "L6A3",
+    "sf_before": 150995243,
+    "lives_before": 7,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [],
+    "sf_after": 150995243,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L7A1",
+    "lives_after": 7,
+    "health_after": 2176
+  },
+  "40": {
+    "visit_idx": 40,
+    "hub_before": "L7A1",
+    "sf_before": 150995243,
+    "lives_before": 7,
+    "caps_used": 4,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 22,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C20.S1"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 4,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L28A1",
+    "lives_after": 8,
+    "health_after": 2176
+  },
+  "41": {
+    "visit_idx": 41,
+    "hub_before": "L6A3",
+    "sf_before": 150995247,
+    "lives_before": 8,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C6.S100c",
+      "C6.S2"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L7A1",
+    "lives_after": 8,
+    "health_after": 2176
+  },
+  "42": {
+    "visit_idx": 42,
+    "hub_before": "L6A3",
+    "sf_before": 150995247,
+    "lives_before": 10,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C6.S1"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L7A1",
+    "lives_after": 10,
+    "health_after": 2176
+  },
+  "43": {
+    "visit_idx": 43,
+    "hub_before": "L6A3",
+    "sf_before": 150995247,
+    "lives_before": 10,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C6.S3"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1904",
+    "end_lv": "L7A1",
+    "lives_after": 10,
+    "health_after": 1408
+  },
+  "44": {
+    "visit_idx": 44,
+    "hub_before": "L6A3",
+    "sf_before": 150995247,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C6.S4"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1904",
+    "end_lv": "L7A1",
+    "lives_after": 9,
+    "health_after": 1664
+  },
+  "45": {
+    "visit_idx": 45,
+    "hub_before": "L6A3",
+    "sf_before": 150995247,
+    "lives_before": 8,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C6.S5"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1904",
+    "end_lv": "L7A1",
+    "lives_after": 8,
+    "health_after": 1664
+  },
+  "46": {
+    "visit_idx": 46,
+    "hub_before": "L6A3",
+    "sf_before": 150995247,
+    "lives_before": 7,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C6.S6"
+    ],
+    "sf_after": 150995247,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1904",
+    "end_lv": "L7A1",
+    "lives_after": 7,
+    "health_after": 1664
+  },
+  "47": {
+    "visit_idx": 47,
+    "hub_before": "L7A1",
+    "sf_before": 150995247,
+    "lives_before": 7,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      3
+    ],
+    "star_order": [
+      "MIPS2"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 268435456,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L6A3",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "48": {
+    "visit_idx": 48,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C7.S3"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L22A1",
+    "lives_after": 6,
+    "health_after": 2176
+  },
+  "49": {
+    "visit_idx": 49,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C7.S6"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L22A2",
+    "lives_after": 6,
+    "health_after": 640
+  },
+  "50": {
+    "visit_idx": 50,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C7.S4"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L22A1",
+    "lives_after": 6,
+    "health_after": 1408
+  },
+  "51": {
+    "visit_idx": 51,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C7.S1"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L22A1",
+    "lives_after": 6,
+    "health_after": 640
+  },
+  "52": {
+    "visit_idx": 52,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C7.S2"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L22A1",
+    "lives_after": 6,
+    "health_after": 1920
+  },
+  "53": {
+    "visit_idx": 53,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 6,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": true,
+    "used_blj": false,
+    "max_coins": 100,
+    "max_rc": 7,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C7.S100c",
+      "C7.S5"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L22A2",
+    "lives_after": 7,
+    "health_after": 1920
+  },
+  "54": {
+    "visit_idx": 54,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 5,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C8.S1"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L8A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "55": {
+    "visit_idx": 55,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 9,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C8.S5"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L8A1",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "56": {
+    "visit_idx": 56,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 9,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C8.S3"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L8A2",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "57": {
+    "visit_idx": 57,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 9,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 7,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C8.S100c",
+      "C8.S6"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L8A2",
+    "lives_after": 9,
+    "health_after": 2176
+  },
+  "58": {
+    "visit_idx": 58,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 11,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C8.S2"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L8A1",
+    "lives_after": 11,
+    "health_after": 2176
+  },
+  "59": {
+    "visit_idx": 59,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 11,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2,
+      3
+    ],
+    "star_order": [
+      "C8.S4"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L8A3",
+    "lives_after": 11,
+    "health_after": 1664
+  },
+  "60": {
+    "visit_idx": 60,
+    "hub_before": "L6A3",
+    "sf_before": 419430703,
+    "lives_before": 11,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0xc400201",
+    "end_lv": "L8A1",
+    "lives_after": 11,
+    "health_after": 2176
+  },
+  "61": {
+    "visit_idx": 61,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 11,
+    "caps_used": 4,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C3.S1"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L12A2",
+    "lives_after": 11,
+    "health_after": 2122
+  },
+  "62": {
+    "visit_idx": 62,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 11,
+    "caps_used": 4,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C3.S100c",
+      "C3.S4"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L12A1",
+    "lives_after": 11,
+    "health_after": 2176
+  },
+  "63": {
+    "visit_idx": 63,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 13,
+    "caps_used": 4,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C3.S2"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L12A1",
+    "lives_after": 13,
+    "health_after": 2176
+  },
+  "64": {
+    "visit_idx": 64,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 13,
+    "caps_used": 4,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C3.S3"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L12A1",
+    "lives_after": 13,
+    "health_after": 2176
+  },
+  "65": {
+    "visit_idx": 65,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 13,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C3.S5"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L12A1",
+    "lives_after": 13,
+    "health_after": 2176
+  },
+  "66": {
+    "visit_idx": 66,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 13,
+    "caps_used": 4,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C3.S6"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L12A1",
+    "lives_after": 13,
+    "health_after": 2176
+  },
+  "67": {
+    "visit_idx": 67,
+    "hub_before": "L6A1",
+    "sf_before": 419430703,
+    "lives_before": 13,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 24,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C24.S1"
+    ],
+    "sf_after": 419430703,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L20A1",
+    "lives_after": 13,
+    "health_after": 2065
+  },
+  "68": {
+    "visit_idx": 68,
+    "hub_before": "L6A2",
+    "sf_before": 419430799,
+    "lives_before": 13,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C12.S1"
+    ],
+    "sf_after": 419430799,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L36A1",
+    "lives_after": 13,
+    "health_after": 2176
+  },
+  "69": {
+    "visit_idx": 69,
+    "hub_before": "L6A2",
+    "sf_before": 419430799,
+    "lives_before": 13,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C12.S2"
+    ],
+    "sf_after": 419430799,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1904",
+    "end_lv": "L36A1",
+    "lives_after": 13,
+    "health_after": 2176
+  },
+  "70": {
+    "visit_idx": 70,
+    "hub_before": "L6A2",
+    "sf_before": 419430799,
+    "lives_before": 12,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "star_order": [
+      "C12.S100c",
+      "C12.S3"
+    ],
+    "sf_after": 419430799,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L36A1",
+    "lives_after": 12,
+    "health_after": 2176
+  },
+  "71": {
+    "visit_idx": 71,
+    "hub_before": "L6A2",
+    "sf_before": 419430799,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C12.S4"
+    ],
+    "sf_after": 419430799,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L36A1",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "72": {
+    "visit_idx": 72,
+    "hub_before": "L6A2",
+    "sf_before": 419430799,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C12.S5"
+    ],
+    "sf_after": 419430799,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L36A1",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "73": {
+    "visit_idx": 73,
+    "hub_before": "L6A2",
+    "sf_before": 419430799,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C12.S6"
+    ],
+    "sf_after": 419430799,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L36A1",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "74": {
+    "visit_idx": 74,
+    "hub_before": "L36A1",
+    "sf_before": 419430799,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      2
+    ],
+    "star_order": [
+      "Toad2"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 33554432,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L6A2",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "75": {
+    "visit_idx": 75,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C13.S2"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L13A1",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "76": {
+    "visit_idx": 76,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C13.S1"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L13A1",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "77": {
+    "visit_idx": 77,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 14,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": true,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 7,
+    "areas_visited": [
+      1,
+      2,
+      3
+    ],
+    "star_order": [
+      "C13.S100c",
+      "C13.S3"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L13A1",
+    "lives_after": 14,
+    "health_after": 2176
+  },
+  "78": {
+    "visit_idx": 78,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 16,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      2
+    ],
+    "star_order": [
+      "C13.S4"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L13A2",
+    "lives_after": 16,
+    "health_after": 1984
+  },
+  "79": {
+    "visit_idx": 79,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 16,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2,
+      3
+    ],
+    "star_order": [
+      "C13.S5"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L13A3",
+    "lives_after": 16,
+    "health_after": 2176
+  },
+  "80": {
+    "visit_idx": 80,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 16,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2,
+      3
+    ],
+    "star_order": [
+      "C13.S6"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L13A3",
+    "lives_after": 16,
+    "health_after": 2136
+  },
+  "81": {
+    "visit_idx": 81,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 16,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": true,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C10.S100c",
+      "C10.S5"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L10A1",
+    "lives_after": 16,
+    "health_after": 2176
+  },
+  "82": {
+    "visit_idx": 82,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C10.S6"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L10A2",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "83": {
+    "visit_idx": 83,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C10.S1"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L10A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "84": {
+    "visit_idx": 84,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C10.S2"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L10A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "85": {
+    "visit_idx": 85,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C10.S3"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L10A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "86": {
+    "visit_idx": 86,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C10.S4"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L10A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "87": {
+    "visit_idx": 87,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C11.S3"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L11A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "88": {
+    "visit_idx": 88,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C11.S1"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L11A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "89": {
+    "visit_idx": 89,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C11.S4"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L11A1",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "90": {
+    "visit_idx": 90,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C11.S6"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1303",
+    "end_lv": "L11A2",
+    "lives_after": 18,
+    "health_after": 1664
+  },
+  "91": {
+    "visit_idx": 91,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 18,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C11.S100c",
+      "C11.S5"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L11A2",
+    "lives_after": 18,
+    "health_after": 2176
+  },
+  "92": {
+    "visit_idx": 92,
+    "hub_before": "L6A2",
+    "sf_before": 452985231,
+    "lives_before": 20,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C11.S2"
+    ],
+    "sf_after": 452985231,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L11A1",
+    "lives_after": 20,
+    "health_after": 2176
+  },
+  "93": {
+    "visit_idx": 93,
+    "hub_before": "L11A1",
+    "sf_before": 452985231,
+    "lives_before": 20,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      2
+    ],
+    "star_order": [
+      "Toad3"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 67108864,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L6A2",
+    "lives_after": 20,
+    "health_after": 2176
+  },
+  "94": {
+    "visit_idx": 94,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 20,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 7,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C15.S100c",
+      "C15.S6"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L15A1",
+    "lives_after": 20,
+    "health_after": 2176
+  },
+  "95": {
+    "visit_idx": 95,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 2,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C15.S2"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L15A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "96": {
+    "visit_idx": 96,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C15.S4"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L15A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "97": {
+    "visit_idx": 97,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 1,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C15.S1"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L15A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "98": {
+    "visit_idx": 98,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 19,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C15.S3"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L15A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "99": {
+    "visit_idx": 99,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C15.S5"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L15A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "100": {
+    "visit_idx": 100,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": false,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C14.S3"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L14A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "101": {
+    "visit_idx": 101,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 22,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 100,
+    "max_rc": 8,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C14.S100c",
+      "C14.S6"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L14A1",
+    "lives_after": 22,
+    "health_after": 2176
+  },
+  "102": {
+    "visit_idx": 102,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C14.S4"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L14A1",
+    "lives_after": 24,
+    "health_after": 2176
+  },
+  "103": {
+    "visit_idx": 103,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C14.S1"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L14A1",
+    "lives_after": 24,
+    "health_after": 2176
+  },
+  "104": {
+    "visit_idx": 104,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C14.S2"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L14A1",
+    "lives_after": 24,
+    "health_after": 2176
+  },
+  "105": {
+    "visit_idx": 105,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 0,
+    "max_rc": 0,
+    "areas_visited": [
+      1,
+      2
+    ],
+    "star_order": [
+      "C14.S5"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L14A1",
+    "lives_after": 24,
+    "health_after": 2176
+  },
+  "106": {
+    "visit_idx": 106,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 16,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C23.S1"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1302",
+    "end_lv": "L31A1",
+    "lives_after": 24,
+    "health_after": 2176
+  },
+  "107": {
+    "visit_idx": 107,
+    "hub_before": "L6A2",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 0,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 19,
+    "max_rc": 8,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [
+      "C18.S1"
+    ],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1300",
+    "end_lv": "L21A1",
+    "lives_after": 24,
+    "health_after": 2176
+  },
+  "108": {
+    "visit_idx": 108,
+    "hub_before": "L21A1",
+    "sf_before": 520094095,
+    "lives_before": 24,
+    "caps_used": 8,
+    "used_cannon": false,
+    "used_shell": false,
+    "used_blj": true,
+    "max_coins": 19,
+    "max_rc": 0,
+    "areas_visited": [
+      1
+    ],
+    "star_order": [],
+    "sf_after": 520094095,
+    "sf_gained": 0,
+    "cannons_opened": [],
+    "end_act": "0x1909",
+    "end_lv": "L34A1",
+    "lives_after": 24,
+    "health_after": 2176
+  }
+}

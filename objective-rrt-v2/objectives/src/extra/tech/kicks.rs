@@ -36,7 +36,9 @@
 //! Steering hints only make the buttons available on alternate frames
 //! (`steer_button`); the GA does the timing.
 //!
-//! Fixes from the TAS catalogue (ref/tas/techniques/CATALOGUE.md), always on:
+//! Fixes from the TAS catalogue (ref/tas/techniques/CATALOGUE.md), each on
+//! by default and off with `OBRRT_KICKS_OFF` (a comma list of `jk`, `hop`,
+//! `high`, `boost`, or `all`; see [`fix`]):
 //!
 //! - `jk` (G15): the landing-frame kick needs A *down but not newly pressed*
 //!   and B pressed on the LAND_STOP frame, stick neutral (act_punching exits
@@ -53,11 +55,32 @@
 //!   60 frames.
 //! - `hop`, `high`: dive-rollout variants, travel.rs.
 
+use std::sync::OnceLock;
 
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_MOVING};
 use obrrt_core::{Eta, GamePad, Mem, Objective, PadOverlay, St, buttons, frames_for};
 
-use super::travel::{ACT_CROUCH_SLIDE, ACT_DIVE, ACT_DIVE_SLIDE, ACT_FORWARD_ROLLOUT, ACT_FREEFALL, ACT_LONG_JUMP, can_start, timed_eta_with, unit};
+use super::travel::{ACT_CROUCH_SLIDE, ACT_DIVE, ACT_DIVE_SLIDE, ACT_FORWARD_ROLLOUT, ACT_FREEFALL, ACT_LONG_JUMP, StartKind, aim_key, aim_weight, can_start, timed_eta_with, unit};
+
+/// Whether the catalogue fix `name` (`jk`, `hop`, `high`, `boost`) is on:
+/// all are unless `OBRRT_KICKS_OFF` lists it (or `all`). With all off the
+/// techniques behave exactly as before the fixes.
+pub(super) fn fix(name: &str) -> bool {
+    static OFF: OnceLock<Vec<String>> = OnceLock::new();
+    let off = OFF.get_or_init(|| {
+        let v: Vec<String> = std::env::var("OBRRT_KICKS_OFF")
+            .unwrap_or_default()
+            .split(',')
+            .map(|w| w.trim().to_string())
+            .filter(|w| !w.is_empty())
+            .collect();
+        for w in &v {
+            assert!(["all", "jk", "hop", "high", "boost"].contains(&w.as_str()), "OBRRT_KICKS_OFF: unknown fix {w:?}");
+        }
+        v
+    });
+    !off.iter().any(|w| w == name || w == "all")
+}
 
 /// The objective weight of a movement technique (diverollout, ljchain and
 /// their variants, jumpkick, slidekick, flipheight, the wall-kick modes)
@@ -65,7 +88,10 @@ use super::travel::{ACT_CROUCH_SLIDE, ACT_DIVE, ACT_DIVE_SLIDE, ACT_FORWARD_ROLL
 /// the 0.5 ones weigh `x` (at 1 or more, their progress-only attempts are
 /// kept as nodes); unset, `w` is unchanged.
 pub(super) fn move_weight(w: f64) -> f64 {
-    w * obrrt_core::config::current().objectives.move_weight.map_or(1.0, |x| x / 0.5)
+    static SCALE: OnceLock<f64> = OnceLock::new();
+    w * SCALE.get_or_init(|| {
+        std::env::var("OBRRT_MOVE_WEIGHT").map_or(1.0, |v| v.parse::<f64>().expect("OBRRT_MOVE_WEIGHT: a number") / 0.5)
+    })
 }
 
 /// Actions (include/sm64.h).
@@ -101,14 +127,19 @@ fn land_stop(action: u32) -> bool {
 /// the latter (BoB f21918: A held, then A | B with raw stick (0, 54) at 90).
 /// Those frames are key (the GA mutates their stick). Elsewhere the
 /// genome's pad.
+///
+/// OBRRT_FREE_SETUP=1: A is forced only on the falling frames just before
+/// the landing ([`landing_soon`]: the frame whose A_DOWN the landing-stop
+/// frame needs and one before it), not the whole descent.
 fn landing_kick_overlay() -> PadOverlay {
     use buttons::{A_BUTTON, B_BUTTON};
+    let free = super::freesetup::on();
     PadOverlay::keyed(move |traj, played, genome| {
         let s = traj.last().unwrap();
         let prev = played.last();
         let held = |b: u16| prev.is_some_and(|p| p.button & b != 0);
         match s.action {
-            ACT_FORWARD_ROLLOUT | ACT_BACKWARD_ROLLOUT | ACT_LONG_JUMP if s.vel[1] < 0.0 => {
+            ACT_FORWARD_ROLLOUT | ACT_BACKWARD_ROLLOUT | ACT_LONG_JUMP if s.vel[1] < 0.0 && (!free || landing_soon(s)) => {
                 (GamePad::new((genome.button | A_BUTTON) & !B_BUTTON, genome.stick_x, genome.stick_y), false)
             }
             a if land_stop(a) && held(A_BUTTON) && !held(B_BUTTON) => {
@@ -119,6 +150,12 @@ fn landing_kick_overlay() -> PadOverlay {
             _ => (genome, false),
         }
     })
+}
+
+/// Falling to the floor within 2 frames (gravity 4 for a rollout, 2 for a
+/// long jump: the 4 is the safe side).
+fn landing_soon(s: &St) -> bool {
+    s.pos[1] + 2.0 * s.vel[1] - 4.0 <= s.floor_y + 1.0
 }
 
 /// Horizontal speed.
@@ -328,6 +365,8 @@ pub struct KickRun {
     zone: (u16, u8),
     /// The slope-boost variant (`boost`), half the time from a b on a slope.
     boost: Option<Boost>,
+    /// Aimed at a route goal `p` (`OBRRT_TRAVEL_AIM`, travel.rs `generate_aim`).
+    aim: bool,
 }
 
 impl KickRun {
@@ -350,12 +389,24 @@ impl KickRun {
             unit(b, s, 2) * std::f32::consts::TAU
         };
         let p = [b.pos[0] + r * a.sin(), b.pos[1] + dy, b.pos[2] + r * a.cos()];
-        let boost = (kick == Kick::Slide && Boost::eligible(b) && unit(b, s, 5) < 0.5).then(|| Boost::new(b, s));
-        KickRun { kick, p, speed, downhill, zone: b.zone(), boost }
+        let boost = (kick == Kick::Slide && fix("boost") && Boost::eligible(b) && unit(b, s, 5) < 0.5).then(|| Boost::new(b, s));
+        KickRun { kick, p, speed, downhill, zone: b.zone(), boost, aim: false }
     }
 
     pub fn applies(b: &St) -> bool {
         can_start(b)
+    }
+
+    /// Aimed at the route goal `p`: a slide kick at 40 when `p` is 250+
+    /// below b (and the start must stay above it), else 27; a jump kick 28.
+    pub fn aimed(b: &St, kick: Kick, p: [f32; 3]) -> KickRun {
+        let downhill = kick == Kick::Slide && p[1] < b.pos[1] - 250.0;
+        let speed = match kick {
+            Kick::Slide if downhill => 40.0,
+            Kick::Slide => 27.0,
+            Kick::Jump => 28.0,
+        };
+        KickRun { kick, p, speed, downhill, zone: b.zone(), boost: None, aim: true }
     }
 
     /// Frames a start at distance `d` has to arrive in.
@@ -365,6 +416,10 @@ impl KickRun {
 }
 
 impl Objective for KickRun {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 1, air: true }
+    }
     fn kind(&self) -> &'static str {
         self.kick.kind()
     }
@@ -372,11 +427,14 @@ impl Objective for KickRun {
         if let Some(bo) = &self.boost {
             return bo.key(self.kick.kind(), self.zone);
         }
+        if self.aim {
+            return aim_key(if self.downhill { "Tech::SlideKick down" } else { self.kick.kind() }, self.zone, self.p);
+        }
         let c = |v: f32| (v / 400.0).round() as i32;
         format!("{} {:?} {},{},{}", self.kick.kind(), self.zone, c(self.p[0]), c(self.p[1]), c(self.p[2]))
     }
     fn obj_weight(&self, _b: &St) -> f64 {
-        move_weight(0.5)
+        if self.aim { aim_weight() } else { move_weight(0.5) }
     }
     fn base_criteria(&self, s: &St) -> bool {
         if let Some(bo) = &self.boost {
@@ -399,7 +457,11 @@ impl Objective for KickRun {
             return bo.eta(s, start, mem, self.zone);
         }
         let limit = self.limit(start.dist(self.p));
-        timed_eta_with(s, mem, self.zone, self.p, limit, 1, |prev, s| self.kick.started(prev, s))
+        let free = super::freesetup::on().then_some(match self.kick {
+            Kick::Slide => StartKind::SlideKick,
+            Kick::Jump => StartKind::JumpKick,
+        });
+        timed_eta_with(s, mem, self.zone, self.p, limit, self.aim, 1, |prev, s| self.kick.started(prev, s), free)
     }
     fn start_bias(&self, s: &St) -> f64 {
         // v1: a running start ranks ahead (not for boosts).
@@ -412,7 +474,7 @@ impl Objective for KickRun {
         if self.boost.is_some() {
             return Some(Boost::overlay());
         }
-        (self.kick == Kick::Jump).then(landing_kick_overlay)
+        (self.kick == Kick::Jump && fix("jk")).then(landing_kick_overlay)
     }
     fn steer_button(&self, s: &St) -> u16 {
         use buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
@@ -433,8 +495,8 @@ impl Objective for KickRun {
                 ACT_FREEFALL_LAND_STOP | ACT_JUMP_LAND_STOP | ACT_DOUBLE_JUMP_LAND_STOP
                 | ACT_SIDE_FLIP_LAND_STOP | ACT_LONG_JUMP_LAND_STOP => {
                     // A held + B (G15; the overlay keeps A held and the
-                    // stick neutral).
-                    A_BUTTON | B_BUTTON
+                    // stick neutral); before the fix B alone.
+                    if fix("jk") { A_BUTTON | B_BUTTON } else { B_BUTTON }
                 }
                 ACT_PUNCHING | ACT_MOVE_PUNCHING => A_BUTTON,
                 ACT_DIVE_SLIDE => A_BUTTON,
@@ -442,7 +504,7 @@ impl Objective for KickRun {
                 // Hold A coming down from a rollout or long jump, for the
                 // landing frame's punch-to-kick.
                 ACT_FORWARD_ROLLOUT | ACT_LONG_JUMP if s.vel[1] < 0.0 => A_BUTTON,
-                _ if air && s.forward_vel <= 28.0 => B_BUTTON,
+                _ if air && s.vel[1] <= 4.0 && s.forward_vel <= 28.0 => B_BUTTON,
                 _ if moving && !air && s.forward_vel >= 29.0 => B_BUTTON,
                 _ => 0,
             },

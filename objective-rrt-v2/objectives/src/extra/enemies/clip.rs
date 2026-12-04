@@ -34,7 +34,7 @@
 //! star. The success rule and `star_blocked`'s softening (`clip_setup`)
 //! are GateClip's own, as before.
 
-use obrrt_core::{Eta, Mem, Obj, Objective, PadOverlay, St, dist};
+use obrrt_core::{Eta, Mem, Obj, Objective, PadOverlay, St, dist, frames_for};
 
 use crate::extra::tech::bombclip::{self, Wall};
 
@@ -130,23 +130,53 @@ pub fn clip_setup(s: &St) -> bool {
     g.behind(s.pos) || (holding_bobomb(s) && s.dist(g.pos) < SETUP_RADIUS)
 }
 
+/// OBRRT_DEATHFADE=1: GateClip succeeds on star 6 only (see `done`).
+fn death_fade() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_DEATHFADE").is_ok_and(|v| v == "1"))
+}
+
 pub struct GateClip {
     zone: (u16, u8),
     wall: Wall,
+    /// OBRRT_FREE_SETUP=1: the setup variant (index into [`GATE_OFFSETS`]).
+    fs: u8,
 }
+
+/// OBRRT_FREE_SETUP=1: GateClip's setup variants, the release point along
+/// the gate's line (units off its centre, along the plane): the carry and
+/// release aim there (the wall point the rule and the ETA's carry use), so
+/// the pool keeps a straight-in setup and one each side. Success is the
+/// same for all (behind the bars anywhere, or star 6): the cage is 512
+/// either side of the gate (`Gate::behind`), the TAS's clip came in at
+/// lateral 441.
+pub const GATE_OFFSETS: [f32; 3] = [0.0, -200.0, 200.0];
 
 impl GateClip {
     /// Offered in BoB while the gate stands, star 6 isn't had, and a
     /// bob-omb is loaded.
     pub fn new(b: &St) -> Option<GateClip> {
         let g = Gate::find(b)?;
-        (!b.has_star(COURSE, INDEX) && b.objects().iter().any(is_bobomb)).then_some(GateClip { zone: b.zone(), wall: g.wall() })
+        (!b.has_star(COURSE, INDEX) && b.objects().iter().any(is_bobomb)).then_some(GateClip { zone: b.zone(), wall: g.wall(), fs: 0 })
+    }
+
+    /// OBRRT_FREE_SETUP=1: this objective's setup variants ([`GATE_OFFSETS`]).
+    pub fn free_variants(self) -> Vec<GateClip> {
+        let w = self.wall;
+        let t = [w.n[1], -w.n[0]];
+        (0..GATE_OFFSETS.len())
+            .map(|i| {
+                let o = GATE_OFFSETS[i];
+                let p = [w.p[0] + o * t[0], w.p[1], w.p[2] + o * t[1]];
+                GateClip { zone: self.zone, wall: Wall { p, n: w.n }, fs: i as u8 }
+            })
+            .collect()
     }
 
     /// Star 6 (not any star) or Mario behind the gate; base_criteria
     /// excludes states that already meet either.
     ///
-    /// (Catalogue G13, the star-6-only variant, was tested and dropped.) The TAS enters
+    /// With OBRRT_DEATHFADE=1 (catalogue G13), star 6 only. The TAS enters
     /// the cage through an out-of-bounds frame at the gate rock (f22059-60,
     /// a 108-unit shove: no floor, so update_mario_geometry_inputs queues
     /// WARP_OP_DEATH, 48 frames), falls in and grabs the star at
@@ -164,11 +194,15 @@ impl GateClip {
     /// from the doomed nodes), so this stays off.
     fn done(&self, s: &St) -> bool {
         s.has_star(COURSE, INDEX)
-            || (s.zone() == self.zone && Gate::find(s).is_some_and(|g| g.behind(s.pos)))
+            || (!death_fade() && s.zone() == self.zone && Gate::find(s).is_some_and(|g| g.behind(s.pos)))
     }
 }
 
 impl Objective for GateClip {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -176,7 +210,8 @@ impl Objective for GateClip {
         "Bobomb::GateClip"
     }
     fn key(&self) -> String {
-        format!("Bobomb::GateClip {:?}", self.zone)
+        let k = format!("Bobomb::GateClip {:?}", self.zone);
+        if crate::extra::tech::freesetup::on() { k + &crate::extra::tech::freesetup::tag(self.fs as usize) } else { k }
     }
     fn obj_weight(&self, b: &St) -> f64 {
         // More with a fresh bob-omb at hand near the gate (the clip saves
@@ -187,7 +222,9 @@ impl Objective for GateClip {
             Some(o) => o.action != 3,
             None => nearest_bobomb(b).is_some_and(|o| o.action == 0 || o.action == 2),
         };
-        if self.base_criteria(b) && fresh { 12.0 } else { 4.0 }
+        let w = if self.base_criteria(b) && fresh { 12.0 } else { 4.0 };
+        // OBRRT_FREE_SETUP: the variants share it.
+        if crate::extra::tech::freesetup::on() { w / GATE_OFFSETS.len() as f64 } else { w }
     }
     fn base_criteria(&self, s: &St) -> bool {
         if s.zone() != self.zone || !s.alive() || s.has_star(COURSE, INDEX) {
@@ -218,6 +255,13 @@ impl Objective for GateClip {
     fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
         if self.done(s) {
             return Eta::Done;
+        }
+        // OBRRT_DEATHFADE=1: behind the bars (doomed) the star is what's left.
+        if s.zone() == self.zone
+            && let Some(g) = Gate::find(s)
+            && g.behind(s.pos)
+        {
+            return Eta::Frames(frames_for(dist(s.pos, g.star)));
         }
         // The general bomb clip's phases through the gate.
         bombclip::eta(&self.wall, self.zone, s, mem)

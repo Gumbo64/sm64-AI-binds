@@ -53,7 +53,7 @@ pub fn fork(s: &Session, pos: &[String], f: &HashMap<String, String>) -> Result<
     if s.serve_pid().is_some() {
         eprintln!("note: the daemon is running; forks share the CPU with it (`ar pause` first to give them all of it)");
     }
-    let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+    let gg = obrrt_core::version::generator(&s.cfg.rom)?;
     let mut game = gg.create_game()?;
     let mut ck = ckpt::Store::open(&s.dir)?;
     let st0 = s.load_at(&mut ck, &mut game, &s.head()?, None)?;
@@ -107,11 +107,19 @@ pub fn fork(s: &Session, pos: &[String], f: &HashMap<String, String>) -> Result<
 }
 
 const OBRRT2_ENV: &[(&str, &str)] = &[
+    ("OBRRT_SOFT_DEDUP", "1"),
     ("OBRRT_MEM_MB", "2500"),
     ("OBRRT_ROUND", "64"),
     ("OBRRT_TECH", "all"),
     ("OBRRT_NEW_ELIGIBLE", "1"),
+    ("OBRRT_STARSET_KEY", "1"),
+    ("OBRRT_PICK_BY_B", "0"),
+    ("OBRRT_SWIM_HOLD", "1"),
+    ("OBRRT_GP_CATCH", "1"),
+    ("OBRRT_KEEP_WIP", "1"),
     ("OBRRT_MOVE_WEIGHT", "0.75"),
+    ("OBRRT_CHAIN", "route"),
+    ("OBRRT_SAMPLER", "rate"),
     ("OBRRT_BOOT_NOWAIT", "1"),
 ];
 
@@ -215,7 +223,7 @@ fn import(s: &Session, run: &str, node: u32) -> Result<()> {
     if pads.len() < ours.len() || pads[..ours.len()] != ours[..] {
         bail!("node {node}'s inputs don't extend this session's path (they must start from its end, as `ar explore` runs do)");
     }
-    let gg = sm64_binds::SM64GameGenerator::from_file(&s.cfg.rom)?;
+    let gg = obrrt_core::version::generator(&s.cfg.rom)?;
     let mut game = gg.create_game()?;
     let mut ck = ckpt::Store::open(&s.dir)?;
     s.load_at(&mut ck, &mut game, &head, None)?;

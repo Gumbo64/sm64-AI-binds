@@ -4,26 +4,27 @@
 //!
 //! Neither side depends on the other; both depend on this crate only.
 
-pub mod config;
 pub mod dyngeo;
 pub mod features;
 pub mod geo;
 pub mod king;
 pub mod layout;
 pub mod mover;
-pub mod posgoal;
 mod read;
 pub mod records;
-pub mod runtime;
-pub mod sys;
+pub mod state_hash;
+pub mod version;
 
 use std::sync::Arc;
 
-pub use read::{bhv_addr, bhv_name, check_layout, read_state};
+pub use read::{bhv_addr, bhv_name, check_layout, read_state, read_state_for_version};
+pub use state_hash::{CourseProfile, StateHashInfo, read_state_hash, state_hash_u64};
 /// "Earliest arrival near a point": the records hook ([`records`]).
 pub use records::earliest_near;
+pub use version::Version;
 pub use sm64_binds::{GamePad, buttons};
 
+static EARLY_DIALOG_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Extra work under way that [`St::wip`] adds, set by the objectives crate
 /// (domain knowledge stays there; e.g. `OBRRT_TWOSTAR`'s coin count toward
@@ -33,6 +34,13 @@ static WIP_EXTRA: std::sync::OnceLock<fn(&St) -> i64> = std::sync::OnceLock::new
 /// Installs the [`St::wip`] extra (first call wins).
 pub fn set_wip_extra(f: fn(&St) -> i64) {
     let _ = WIP_EXTRA.set(f);
+}
+
+/// Whether a closing dialog stops counting as a dialog once Mario plays
+/// again ([`St::dialog_released`]); on by default, off for the old
+/// behaviour (`OBRRT_FAST_MODAL=0`).
+pub fn set_early_dialog_end(on: bool) {
+    EARLY_DIALOG_END.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// An object's identity across states and replays: its behaviour and its
@@ -102,13 +110,16 @@ impl Obj {
 
 /// A snapshot of the game after a frame: Mario, progress, and (when asked
 /// for) the loaded objects.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct St {
     /// Frames since power-on.
     pub frame: u32,
     pub pos: [f32; 3],
     pub vel: [f32; 3],
     pub forward_vel: f32,
+    /// `slideVelX`, `slideVelZ` (`gMarioStates + 0x58/0x5c`): conserved across water
+    /// plunges and level warps (e.g. VCutM SBLJ -> Castle Grounds moat bank Z-exit).
+    pub slide_vel: [f32; 2],
     pub yaw: i16,
     /// Mario's pitch (`faceAngle[0]`): positive is nose up. Swimming, flying
     /// and the cannon steer it; on the ground it stays 0.
@@ -204,6 +215,12 @@ pub struct St {
     /// The save file's flags word (`SaveFile.flags`): caps unlocked, keys,
     /// doors opened, and similar one-way unlocks.
     pub save_flags: u32,
+    /// Tick Tock Clock speed setting (`gTTCSpeedSetting`): 0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED.
+    pub ttc_speed: u8,
+    /// Current 16-bit PRNG state (`gRandomSeed16`).
+    pub rng_seed: u16,
+    /// Current global frame counter (`gGlobalTimer`).
+    pub global_timer: u32,
     pub objects: Option<Arc<Vec<Obj>>>,
 }
 
@@ -247,6 +264,16 @@ impl St {
 
     pub fn zone(&self) -> (u16, u8) {
         (self.level, self.area)
+    }
+
+    /// Conserved slide speed `hypot(slideVelX, slideVelZ)` (survives water plunges and level warps).
+    pub fn stored_speed(&self) -> f32 {
+        self.slide_vel[0].hypot(self.slide_vel[1])
+    }
+
+    /// Whether Mario is outside the Main Universe `[-8192, 8192]^2` (in a Parallel Universe).
+    pub fn in_pu(&self) -> bool {
+        self.pos[0].abs() > 8192.0 || self.pos[2].abs() > 8192.0
     }
 
     pub fn action_has(&self, flag: u32) -> bool {
@@ -331,7 +358,8 @@ impl St {
         std::hash::Hasher::finish(&h)
     }
 
-    /// In a dialog that still holds Mario. A dialog that is closing while Mario already plays
+    /// In a dialog that still holds Mario. With [`set_early_dialog_end`] on
+    /// (the default), a dialog that is closing while Mario already plays
     /// ([`St::dialog_released`]) no longer counts.
     pub fn in_dialog(&self) -> bool {
         self.dialog >= 0 && !self.dialog_released()
@@ -342,9 +370,11 @@ impl St {
     /// `level_set_transition(-1)` freeze, ingame_menu.c:1768-1777) and an
     /// action outside the cutscene group (the dialog actions wait for
     /// gDialogID to clear). gDialogID itself stays set for ~8 more frames.
+    /// Always false with [`set_early_dialog_end`] off.
     pub fn dialog_released(&self) -> bool {
         use crate::layout::{ACT_GROUP_CUTSCENE, ACT_GROUP_MASK};
-        self.dialog >= 0
+        EARLY_DIALOG_END.load(std::sync::atomic::Ordering::Relaxed)
+            && self.dialog >= 0
             && self.dialog_state == 3
             && self.play_mode == 0
             && self.action != 0
@@ -367,6 +397,16 @@ impl St {
     /// so a search's press-A-until-in-control tail stops here instead of counting the run as lost.
     pub fn ending(&self) -> bool {
         self.level == 16 && matches!(self.action, 0x1918 | 0x1319 | 0x131A)
+    }
+
+    /// Whether Key 1 (Basement key) is held or the Basement key door is already unlocked.
+    pub fn has_key_1(&self) -> bool {
+        self.save_flags & (layout::SAVE_FLAG_HAVE_KEY_1 | layout::SAVE_FLAG_UNLOCKED_BASEMENT_DOOR) != 0
+    }
+
+    /// Whether Key 2 (Upstairs key) is held or the Upstairs key door is already unlocked.
+    pub fn has_key_2(&self) -> bool {
+        self.save_flags & (layout::SAVE_FLAG_HAVE_KEY_2 | layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) != 0
     }
 
     /// Whether star `index` (0-5 acts, 6 the 100-coin star) of `course` is
@@ -468,13 +508,17 @@ pub enum Precision {
     Precise,
 }
 
-/// Compatibility only: the search no longer thins dense adds per objective, so nothing reads
-/// [`Objective::dense_keep`] any more. It stays for the SM64Coin miner's objective wrapper
-/// (miner/src/rrt/child.rs), which forwards it; drop both together at the next dependency bump.
+/// Which states along an attempt's winning rollout become dense nodes
+/// (`OBRRT_ADD=winner_all|all` with `OBRRT_DENSE_EVERY=obj`), chosen by the
+/// objective each stretch of the rollout was working on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DenseKeep {
+    /// The search's default (`OBRRT_DENSE_EVERY=obj:<n>`, `OBRRT_DENSE_AIR`).
     Global,
+    /// None between the rollout's end and its met goals.
     EndOnly,
+    /// Every `n`-th frame (1 = all), and mid-air states only with `air`
+    /// (else just take-off frames).
     Every { n: u32, air: bool },
 }
 
@@ -603,6 +647,9 @@ impl Eta {
 /// Reference pace (units per frame) distances are turned into frames by.
 pub const PACE: f64 = 30.0;
 
+/// Mario's lava-boost action (`ACT_LAVA_BOOST`, `sm64.h`: launches Mario at `vy = 84`).
+pub const ACT_LAVA_BOOST: u32 = 0x0102_08B7;
+
 /// Default start softmax temperature in ETA frames: a start 60 frames
 /// further away is e times less likely.
 pub const START_TEMPERATURE: f64 = 60.0;
@@ -719,7 +766,8 @@ pub trait Objective: Send + Sync {
     fn kinship(&self) -> u32 {
         6
     }
-    /// Unused (see [`DenseKeep`]).
+    /// Dense adds with `OBRRT_DENSE_EVERY=obj`: which of the states its
+    /// stretch of a winning rollout passes through become nodes.
     fn dense_keep(&self) -> DenseKeep {
         DenseKeep::Global
     }
@@ -800,6 +848,19 @@ pub trait Objective: Send + Sync {
     /// object exists); the pool drops objectives that are dead everywhere.
     fn exists_in(&self, _s: &St) -> bool {
         true
+    }
+    /// The game versions this objective applies to; empty (the default) =
+    /// every version. Tag only objectives that rely on version-specific game
+    /// behaviour; generators drop the ones tagged for other versions
+    /// ([`version::applies`]).
+    fn versions(&self) -> &[Version] {
+        &[]
+    }
+    /// Whether this objective intentionally uses `ACT_LAVA_BOOST` / non-fatal damage
+    /// (e.g. `Lll::VolcanoShortcut`). When `false` (default), GA rollouts penalize
+    /// non-fatal damage / lava boosts and avoid cutting segments mid-lava-boost.
+    fn allows_lava_boost(&self) -> bool {
+        false
     }
 }
 

@@ -1,0 +1,76 @@
+{
+  "tag": "A_raw_random2",
+  "dt": 47.0,
+  "frames": 2712870,
+  "cells": 7510,
+  "ttc_cells": 1209,
+  "max_stars": 98,
+  "max_coins_bin": 0,
+  "max_rc": 2,
+  "star_sets_gt98": 0,
+  "bsw_states": {},
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 0,
+    "TTCLowerRng": 24,
+    "TTCMidChokeRng": 0,
+    "TTCUpperCogRng": 0
+  },
+  "best_m64": null,
+  "ga": {
+    "Coins::ClusterTour": {
+      "added": 25,
+      "frames": 16391,
+      "improved": 2,
+      "met": 2,
+      "rate": 0.6900000000000001,
+      "succ": 3,
+      "tried": 3
+    },
+    "Mission::ReachStar": {
+      "added": 39,
+      "frames": 223611,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.1590909090909091,
+      "succ": 5,
+      "tried": 9
+    },
+    "RedCoin::Next": {
+      "added": 123,
+      "frames": 92070,
+      "improved": 5,
+      "met": 4,
+      "rate": 0.605,
+      "succ": 7,
+      "tried": 8
+    },
+    "Rng::Toggle": {
+      "added": 0,
+      "frames": 899,
+      "improved": 0,
+      "met": 1,
+      "rate": 0.6666666666666666,
+      "succ": 0,
+      "tried": 1
+    },
+    "Star::Collect": {
+      "added": 984,
+      "frames": 2379311,
+      "improved": 27,
+      "met": 0,
+      "rate": 0.07792792792792791,
+      "succ": 51,
+      "tried": 109
+    },
+    "Tech::SafeLand": {
+      "added": 0,
+      "frames": 460,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    }
+  }
+}

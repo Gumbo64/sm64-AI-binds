@@ -35,7 +35,12 @@ mod triggers;
 /// object within range of `b`; `b` is never a dialog or menu state).
 pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
     match o.bhv_name() {
-        "bhvBlueCoinSwitch" if o.action == blue::BLUE_COIN_SWITCH_ACT_IDLE => out.push(Arc::new(blue::Press::new(b, o))),
+        "bhvBlueCoinSwitch" if o.action == blue::BLUE_COIN_SWITCH_ACT_IDLE => {
+            out.push(Arc::new(blue::Press::new(b, o)));
+            if let Some(ch) = blue::Chain::new(b, o) {
+                out.push(Arc::new(ch));
+            }
+        }
         "bhvHiddenBlueCoin" if o.action == blue::HIDDEN_BLUE_COIN_ACT_ACTIVE => {
             out.push(Arc::new(blue::Collect::new(b, o)))
         }
@@ -67,14 +72,34 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if let Some(h) = ddd_pole::Hop::new(b) {
         out.push(Arc::new(h));
         if b.red_coins < 4 {
-            if let Some(r) = coins::RedNext::new(b) {
+            for r in coins::RedNext::portfolio(b) {
                 out.push(Arc::new(r));
             }
+            if let Some(c2) = coins::RedChain2::new(b) {
+                out.push(Arc::new(c2));
+            }
         }
-    } else if let Some(r) = coins::RedNext::new(b) {
-        out.push(Arc::new(r));
+    } else {
+        for r in coins::RedNext::portfolio(b) {
+            out.push(Arc::new(r));
+        }
+        if let Some(c2) = coins::RedChain2::new(b) {
+            out.push(Arc::new(c2));
+        }
+    }
+    if let Some(w) = coins::WingRed::new(b) {
+        out.push(Arc::new(w));
     }
     if let Some(r) = coins::RedRide::new(b) {
         out.push(Arc::new(r));
+    }
+    if let Some(ct) = coins::ClusterTour::new(b) {
+        out.push(Arc::new(ct));
+    }
+    if let Some(sp) = coins::Spawn100NearStar::new(b) {
+        out.push(Arc::new(sp));
+    }
+    if let Some(mb) = coins::MoneybagDupeOscillate::new(b) {
+        out.push(Arc::new(mb));
     }
 }

@@ -1,0 +1,631 @@
+[
+  {
+    "name": "v017_bob_s6_death",
+    "batch": "A",
+    "visit_idx": 17,
+    "stages": [
+      "Course_BoB",
+      "Lobby_0to33"
+    ],
+    "goal": "stars:20@6.1",
+    "doc": "BoB S6 Behind Chain Chomp's Gate + Death-Exit (stars 19->20@6.1, 0 lives lost).",
+    "entry_frame": 21672,
+    "exit_frame": 22109,
+    "duration": 438,
+    "stars_before": 19,
+    "stars_after": 20,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v017_bob_s6_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v017_bob_s6_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v017_bob_s6_death.json"
+  },
+  {
+    "name": "v043_hmc_s3_death",
+    "batch": "A",
+    "visit_idx": 43,
+    "stages": [
+      "Course_HMC",
+      "Basement_33to74"
+    ],
+    "goal": "stars:48@6.3",
+    "doc": "HMC S3 Metal-Head Mario Can Move + Pit Death-Exit (stars 47->48@6.3).",
+    "entry_frame": 58687,
+    "exit_frame": 59203,
+    "duration": 517,
+    "stars_before": 47,
+    "stars_after": 48,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v043_hmc_s3_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v043_hmc_s3_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v043_hmc_s3_death.json"
+  },
+  {
+    "name": "v044_hmc_s4_death",
+    "batch": "A",
+    "visit_idx": 44,
+    "stages": [
+      "Course_HMC",
+      "Basement_33to74"
+    ],
+    "goal": "stars:49@6.3",
+    "doc": "HMC S4 Navigating the Toxic Maze + Death-Exit (stars 48->49@6.3).",
+    "entry_frame": 59427,
+    "exit_frame": 59935,
+    "duration": 509,
+    "stars_before": 48,
+    "stars_after": 49,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v044_hmc_s4_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v044_hmc_s4_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v044_hmc_s4_death.json"
+  },
+  {
+    "name": "v045_hmc_s5_death",
+    "batch": "A",
+    "visit_idx": 45,
+    "stages": [
+      "Course_HMC",
+      "Basement_33to74"
+    ],
+    "goal": "stars:50@6.3",
+    "doc": "HMC S5 A-Maze-Ing Emergency Exit + Death-Exit (stars 49->50@6.3).",
+    "entry_frame": 60159,
+    "exit_frame": 60667,
+    "duration": 509,
+    "stars_before": 49,
+    "stars_after": 50,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v045_hmc_s5_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v045_hmc_s5_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v045_hmc_s5_death.json"
+  },
+  {
+    "name": "v046_hmc_s6_death",
+    "batch": "A",
+    "visit_idx": 46,
+    "stages": [
+      "Course_HMC",
+      "Basement_33to74"
+    ],
+    "goal": "stars:51@6.3",
+    "doc": "HMC S6 Watch for Rolling Rocks + Death-Exit (stars 50->51@6.3).",
+    "entry_frame": 60891,
+    "exit_frame": 61399,
+    "duration": 509,
+    "stars_before": 50,
+    "stars_after": 51,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v046_hmc_s6_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v046_hmc_s6_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v046_hmc_s6_death.json"
+  },
+  {
+    "name": "v069_ttm_s2_death",
+    "batch": "A",
+    "visit_idx": 69,
+    "stages": [
+      "Course_TTM",
+      "Course_TTM_Slide",
+      "Course_TTM_A3",
+      "Course_TTM_A4",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:76@6.2",
+    "doc": "TTM S2 Mystery of the Monkey Cage (Ukiki hold + Wind Pit Death-Exit, 75->76@6.2).",
+    "entry_frame": 86389,
+    "exit_frame": 87321,
+    "duration": 933,
+    "stars_before": 75,
+    "stars_after": 76,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v069_ttm_s2_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v069_ttm_s2_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v069_ttm_s2_death.json"
+  },
+  {
+    "name": "v029_vcutm_sblj",
+    "batch": "A",
+    "visit_idx": 29,
+    "stages": [
+      "VCutM_SBLJ",
+      "Basement_33to74",
+      "Lobby_0to33"
+    ],
+    "goal": "zone:6.3",
+    "doc": "VCutM Exit SBLJ at 33* ([1466,-1720,-6002]) -> Castle Basement 6.3.",
+    "entry_frame": 39238,
+    "exit_frame": 39624,
+    "duration": 387,
+    "stars_before": 33,
+    "stars_after": 33,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v029_vcutm_sblj.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v029_vcutm_sblj.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v029_vcutm_sblj.json"
+  },
+  {
+    "name": "v018_bob_s1_kbb",
+    "batch": "B",
+    "visit_idx": 18,
+    "stages": [
+      "Course_BoB",
+      "Lobby_0to33"
+    ],
+    "goal": "stars:21@6.1",
+    "doc": "BoB S1 Big Bob-omb on the Summit (KBB boss throws + dialog, 20->21@6.1).",
+    "entry_frame": 22314,
+    "exit_frame": 23404,
+    "duration": 1091,
+    "stars_before": 20,
+    "stars_after": 21,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v018_bob_s1_kbb.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v018_bob_s1_kbb.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v018_bob_s1_kbb.json"
+  },
+  {
+    "name": "v037_bowser2",
+    "batch": "B",
+    "visit_idx": 37,
+    "stages": [
+      "Bowser2",
+      "Basement_33to74"
+    ],
+    "goal": "keys:1@6.3",
+    "doc": "Bowser in the Fire Sea boss fight -> Key 2 (SAVE_FLAG_HAVE_KEY_2) -> Basement 6.3.",
+    "entry_frame": 51251,
+    "exit_frame": 52306,
+    "duration": 1056,
+    "stars_before": 41,
+    "stars_after": 41,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v037_bowser2.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v037_bowser2.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v037_bowser2.json"
+  },
+  {
+    "name": "v040_cotmc",
+    "batch": "B",
+    "visit_idx": 40,
+    "stages": [
+      "Course_CotMC",
+      "Course_HMC",
+      "Basement_33to74"
+    ],
+    "goal": "stars:44",
+    "doc": "Cavern of the Metal Cap: Switch cutscene skip + 8 red coins (43->44).",
+    "entry_frame": 54070,
+    "exit_frame": 54771,
+    "duration": 702,
+    "stars_before": 43,
+    "stars_after": 44,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v040_cotmc.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v040_cotmc.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v040_cotmc.json"
+  },
+  {
+    "name": "v059_ssl_eyerok",
+    "batch": "B",
+    "visit_idx": 59,
+    "stages": [
+      "Course_SSL",
+      "Course_SSL_Pyramid",
+      "Course_SSL_Eyerok",
+      "Basement_33to74"
+    ],
+    "goal": "stars:66@6.3",
+    "doc": "SSL S4 Stand Tall on the Four Pillars -> Pyramid -> Eyerok boss (65->66@6.3).",
+    "entry_frame": 74376,
+    "exit_frame": 75884,
+    "duration": 1509,
+    "stars_before": 65,
+    "stars_after": 66,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v059_ssl_eyerok.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v059_ssl_eyerok.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v059_ssl_eyerok.json"
+  },
+  {
+    "name": "v080_thi_wiggler",
+    "batch": "B",
+    "visit_idx": 80,
+    "stages": [
+      "Course_THI_Huge",
+      "Course_THI_Tiny",
+      "Course_THI_Cave",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:89@6.2",
+    "doc": "THI S6 Make Wiggler Squirm: Huge/Tiny drain -> Cave Wiggler boss (88->89@6.2).",
+    "entry_frame": 99260,
+    "exit_frame": 100625,
+    "duration": 1366,
+    "stars_before": 88,
+    "stars_after": 89,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v080_thi_wiggler.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v080_thi_wiggler.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v080_thi_wiggler.json"
+  },
+  {
+    "name": "v030_ddd_100c_s3",
+    "batch": "C",
+    "visit_idx": 30,
+    "stages": [
+      "Course_DDD",
+      "Course_DDD_Sub",
+      "Basement_33to74"
+    ],
+    "goal": "stars:35@6.3",
+    "doc": "DDD 100c + S3 (multi-area tunnel + submarine/rings/red coins, 33->35@6.3).",
+    "entry_frame": 40393,
+    "exit_frame": 43149,
+    "duration": 2757,
+    "stars_before": 33,
+    "stars_after": 35,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v030_ddd_100c_s3.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v030_ddd_100c_s3.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v030_ddd_100c_s3.json"
+  },
+  {
+    "name": "v091_wdw_100c_s5",
+    "batch": "C",
+    "visit_idx": 91,
+    "stages": [
+      "Course_WDW",
+      "Course_WDW_Town",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:102@6.2",
+    "doc": "WDW 100c + S5 Downtown (water height + Downtown cannon/BLJ, 100->102@6.2).",
+    "entry_frame": 109607,
+    "exit_frame": 111443,
+    "duration": 1837,
+    "stars_before": 100,
+    "stars_after": 102,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v091_wdw_100c_s5.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v091_wdw_100c_s5.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v091_wdw_100c_s5.json"
+  },
+  {
+    "name": "v094_rr_100c_s6",
+    "batch": "C",
+    "visit_idx": 94,
+    "stages": [
+      "Course_RR",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:106@6.2",
+    "doc": "RR 100c + S6 The Big House in the Sky (carpet rides/poles/wallkick, 104->106@6.2).",
+    "entry_frame": 112958,
+    "exit_frame": 115071,
+    "duration": 2114,
+    "stars_before": 104,
+    "stars_after": 106,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v094_rr_100c_s6.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v094_rr_100c_s6.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v094_rr_100c_s6.json"
+  },
+  {
+    "name": "v101_ttc_100c_s6",
+    "batch": "C",
+    "visit_idx": 101,
+    "stages": [
+      "Course_TTC",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:114@6.2",
+    "doc": "TTC 100c + S6 Stop Time for Red Coins (gTTCSpeedSetting=2 RANDOM + 35hb switch + Bob-omb clone, 112->114@6.2).",
+    "extra_root_params": {
+      "key_course_stars": true
+    },
+    "entry_frame": 120306,
+    "exit_frame": 121776,
+    "duration": 1471,
+    "stars_before": 112,
+    "stars_after": 114,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v101_ttc_100c_s6.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v101_ttc_100c_s6.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v101_ttc_100c_s6.json"
+  },
+  {
+    "name": "v038_mips1",
+    "batch": "C",
+    "visit_idx": 38,
+    "stages": [
+      "Basement_33to74"
+    ],
+    "goal": "stars:42",
+    "doc": "Castle Basement MIPS 1 catch + dialog (41->42).",
+    "entry_frame": 52307,
+    "exit_frame": 53589,
+    "duration": 1283,
+    "stars_before": 41,
+    "stars_after": 43,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v038_mips1.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v038_mips1.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v038_mips1.json"
+  },
+  {
+    "name": "v047_mips2",
+    "batch": "C",
+    "visit_idx": 47,
+    "stages": [
+      "Basement_33to74"
+    ],
+    "goal": "stars:52",
+    "doc": "Castle Basement MIPS 2 catch + dialog (51->52).",
+    "entry_frame": 61400,
+    "exit_frame": 62138,
+    "duration": 739,
+    "stars_before": 51,
+    "stars_after": 52,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v047_mips2.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v047_mips2.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v047_mips2.json"
+  },
+  {
+    "name": "v081_sl_100c_s5",
+    "batch": "D",
+    "visit_idx": 81,
+    "stages": [
+      "Course_SL",
+      "Course_SL_Igloo",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:91@6.2",
+    "doc": "SL 100c + S5 Shell Shreddin' (Moneybag 60-coin dupe at [-2553,1154,-3882], 89->91@6.2).",
+    "entry_frame": 100968,
+    "exit_frame": 102380,
+    "duration": 1413,
+    "stars_before": 89,
+    "stars_after": 91,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v081_sl_100c_s5.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v081_sl_100c_s5.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v081_sl_100c_s5.json"
+  },
+  {
+    "name": "v106_wmotr",
+    "batch": "D",
+    "visit_idx": 106,
+    "stages": [
+      "Course_WMotR",
+      "Upstairs_118to120"
+    ],
+    "goal": "stars:119@6.2",
+    "doc": "WMotR 8 Wing Cap Red Coins (118->119@6.2).",
+    "entry_frame": 124582,
+    "exit_frame": 125807,
+    "duration": 1226,
+    "stars_before": 118,
+    "stars_after": 119,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v106_wmotr.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v106_wmotr.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v106_wmotr.json"
+  },
+  {
+    "name": "v107_bits",
+    "batch": "D",
+    "visit_idx": 107,
+    "stages": [
+      "Course_BitS",
+      "Bowser3"
+    ],
+    "goal": "stars:120@34.1",
+    "doc": "BitS 8 Red Coins + Pipe to Bowser 3 (119->120@34.1).",
+    "entry_frame": 126232,
+    "exit_frame": 127699,
+    "duration": 1468,
+    "stars_before": 119,
+    "stars_after": 120,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v107_bits.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v107_bits.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v107_bits.json"
+  },
+  {
+    "name": "v000_vcutm",
+    "batch": "E",
+    "visit_idx": 0,
+    "stages": [
+      "Course_VCutM",
+      "CastleGrounds"
+    ],
+    "goal": "stars:1",
+    "doc": "VCutM Vanish Cap Switch CutsceneSkip + 8 Red Coins (0->1).",
+    "entry_frame": 1852,
+    "exit_frame": 2683,
+    "duration": 832,
+    "stars_before": 0,
+    "stars_after": 1,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v000_vcutm.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v000_vcutm.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v000_vcutm.json"
+  },
+  {
+    "name": "v009_totwc",
+    "batch": "E",
+    "visit_idx": 9,
+    "stages": [
+      "Course_TotWC",
+      "Lobby_0to33"
+    ],
+    "goal": "stars:11",
+    "doc": "TotWC Wing Cap Switch CutsceneSkip + 8 Wing Red Coins (10->11).",
+    "entry_frame": 13759,
+    "exit_frame": 14441,
+    "duration": 683,
+    "stars_before": 10,
+    "stars_after": 11,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v009_totwc.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v009_totwc.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v009_totwc.json"
+  },
+  {
+    "name": "v016_wf_s6_cless",
+    "batch": "E",
+    "visit_idx": 16,
+    "stages": [
+      "Course_WF",
+      "Lobby_0to33"
+    ],
+    "goal": "stars:19@6.1",
+    "doc": "WF S6 Blast Away the Wall / Cannonless (Wf::ClessBelow + Wf::Cless, 18->19@6.1).",
+    "entry_frame": 20921,
+    "exit_frame": 21239,
+    "duration": 319,
+    "stars_before": 18,
+    "stars_after": 19,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v016_wf_s6_cless.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v016_wf_s6_cless.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v016_wf_s6_cless.json"
+  },
+  {
+    "name": "v015_wf_s5_owlless",
+    "batch": "E",
+    "visit_idx": 15,
+    "stages": [
+      "Course_WF",
+      "Lobby_0to33"
+    ],
+    "goal": "stars:18@6.1",
+    "doc": "WF S5 Fall onto the Caged Island / Owlless (17->18@6.1).",
+    "entry_frame": 20247,
+    "exit_frame": 20668,
+    "duration": 422,
+    "stars_before": 17,
+    "stars_after": 18,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v015_wf_s5_owlless.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v015_wf_s5_owlless.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v015_wf_s5_owlless.json"
+  },
+  {
+    "name": "v036_bitfs",
+    "batch": "E",
+    "visit_idx": 36,
+    "stages": [
+      "Course_BitFS",
+      "Bowser2"
+    ],
+    "goal": "stars:41@33.1",
+    "doc": "BitFS 8 Red Coins + Pipe to Bowser 2 (40->41@33.1).",
+    "entry_frame": 49640,
+    "exit_frame": 51250,
+    "duration": 1611,
+    "stars_before": 40,
+    "stars_after": 41,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v036_bitfs.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v036_bitfs.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v036_bitfs.json"
+  },
+  {
+    "name": "v049_lll_s6_volcano",
+    "batch": "E",
+    "visit_idx": 49,
+    "stages": [
+      "Course_LLL",
+      "Course_LLL_Volcano",
+      "Basement_33to74"
+    ],
+    "goal": "stars:54@6.3",
+    "doc": "LLL S6 Elevator Tour in the Volcano / Volcano Shortcut (53->54@6.3).",
+    "entry_frame": 62944,
+    "exit_frame": 63585,
+    "duration": 642,
+    "stars_before": 53,
+    "stars_after": 54,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v049_lll_s6_volcano.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v049_lll_s6_volcano.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v049_lll_s6_volcano.json"
+  },
+  {
+    "name": "v070_ttm_100c_s3",
+    "batch": "E",
+    "visit_idx": 70,
+    "stages": [
+      "Course_TTM",
+      "Course_TTM_Slide",
+      "Course_TTM_A3",
+      "Course_TTM_A4",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:78@6.2",
+    "doc": "TTM 4-Area 100c + S3 + Bob-omb Clone (76->78@6.2).",
+    "entry_frame": 87522,
+    "exit_frame": 90115,
+    "duration": 2594,
+    "stars_before": 76,
+    "stars_after": 78,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v070_ttm_100c_s3.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v070_ttm_100c_s3.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v070_ttm_100c_s3.json"
+  },
+  {
+    "name": "v100_ttc_clock_entry",
+    "batch": "E",
+    "visit_idx": 100,
+    "entry_offset": -120,
+    "stages": [
+      "Upstairs_74to118",
+      "Course_TTC"
+    ],
+    "goal": "zone:14.1",
+    "doc": "Castle Upstairs 6.2 -> ClockHand facet + TtcClock::EnterAt -> TTC 14.1.",
+    "entry_frame": 119607,
+    "exit_frame": 120038,
+    "duration": 312,
+    "stars_before": 111,
+    "stars_after": 112,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v100_ttc_clock_entry.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v100_ttc_clock_entry.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v100_ttc_clock_entry.json"
+  },
+  {
+    "name": "v059_ssl_eyerok_arena",
+    "batch": "E",
+    "visit_idx": 59,
+    "entry_offset": 452,
+    "stages": [
+      "Course_SSL_Eyerok",
+      "Basement_33to74"
+    ],
+    "goal": "stars:66@6.3",
+    "doc": "SSL S4 Eyerok arena (8.3) direct boss capability check (Eyerok::Wake + Eyerok::PunchEye, 65->66@6.3).",
+    "entry_frame": 74828,
+    "exit_frame": 75884,
+    "duration": 1509,
+    "stars_before": 65,
+    "stars_after": 66,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v059_ssl_eyerok_arena.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v059_ssl_eyerok_arena.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v059_ssl_eyerok_arena.json"
+  },
+  {
+    "name": "v080_thi_wiggler_cave",
+    "batch": "E",
+    "visit_idx": 80,
+    "entry_offset": 428,
+    "stages": [
+      "Course_THI_Cave",
+      "Upstairs_74to118"
+    ],
+    "goal": "stars:89@6.2",
+    "doc": "THI S6 Wiggler Cave (13.3) direct boss capability check (Wiggler::Stomp + WIGGLER_SHRINK + Star::Collect, 88->89@6.2).",
+    "entry_frame": 99688,
+    "exit_frame": 100625,
+    "duration": 1366,
+    "stars_before": 88,
+    "stars_after": 89,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v080_thi_wiggler_cave.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v080_thi_wiggler_cave.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v080_thi_wiggler_cave.json"
+  },
+  {
+    "name": "v108_bowser3_ending",
+    "batch": "E",
+    "visit_idx": 108,
+    "entry_offset": 250,
+    "stages": [
+      "Bowser3",
+      "Ending"
+    ],
+    "goal": "stars:120@16.1",
+    "doc": "Bowser 3 (120*) -> 3 Bomb Throws -> Grand Star Ending -> Castle Grounds 16.1.",
+    "entry_frame": 127950,
+    "exit_frame": 128808,
+    "duration": 1109,
+    "stars_before": 120,
+    "stars_after": 120,
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v108_bowser3_ending.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v108_bowser3_ending.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v108_bowser3_ending.json"
+  }
+]

@@ -9,6 +9,11 @@ pub struct Break {
     zone: (u16, u8),
     weight: f64,
     exclamation: bool,
+    /// For cap `!` boxes (`(beh_params >> 16) & 0xFF` in `0..=2`): the Mario cap flag
+    /// (`0x08` Wing, `0x04` Metal, `0x02` Vanish) and spawned cap behavior name.
+    /// `Eta::Done` waits until Mario actually equips the cap so `CapState` changes
+    /// and the post-break cell isn't dominated by the pre-break cell at the same voxel.
+    cap: Option<(u32, &'static str)>,
 }
 
 /// What a `!` box holds, from its second behaviour-parameter byte
@@ -19,22 +24,51 @@ pub struct Break {
 pub fn exclamation_weight(o: &Obj) -> f64 {
     match (o.beh_params >> 16) & 0xFF {
         8 | 10..=14 => 30.0,
-        0..=2 => 3.0,
+        0..=2 => 12.0,
         _ => 2.0,
+    }
+}
+
+fn cap_box_info(o: &Obj) -> Option<(u32, &'static str)> {
+    if o.bhv_name() != "bhvExclamationBox" {
+        return None;
+    }
+    match (o.beh_params >> 16) & 0xFF {
+        0 => Some((0x08, "bhvWingCap")),
+        1 => Some((0x04, "bhvMetalCap")),
+        2 => Some((0x02, "bhvVanishCap")),
+        _ => None,
     }
 }
 
 impl Break {
     pub fn new(b: &St, o: &Obj, weight: f64) -> Break {
-        Break { id: o.id, zone: b.zone(), weight, exclamation: o.bhv_name() == "bhvExclamationBox" }
+        Break {
+            id: o.id,
+            zone: b.zone(),
+            weight,
+            exclamation: o.bhv_name() == "bhvExclamationBox",
+            cap: cap_box_info(o),
+        }
     }
 
     fn obj<'a>(&self, s: &'a St) -> Option<&'a Obj> {
         s.find(self.id)
     }
+
+    fn nearest_cap<'a>(&self, s: &'a St, bhv: &str) -> Option<&'a Obj> {
+        s.objects()
+            .iter()
+            .filter(|o| o.bhv_name() == bhv)
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+    }
 }
 
 impl Objective for Break {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn kind(&self) -> &'static str {
         "Object::Break"
     }
@@ -47,10 +81,17 @@ impl Objective for Break {
     fn base_criteria(&self, s: &St) -> bool {
         // A ! box is only breakable while solid (action 2); action 1 is the
         // outline before its cap switch is pressed, 5 hidden until it respawns.
+        // Skip cap ! boxes if Mario is already wearing that cap.
+        if let Some((flag, _)) = self.cap
+            && (s.mario_flags & flag) != 0
+        {
+            return false;
+        }
         s.zone() == self.zone && self.obj(s).is_some_and(|o| !self.exclamation || o.action == 2)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
-        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 150 })
+        let horizon = if self.cap.is_some() { 200 } else { 150 };
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon })
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
         // v1 judged the break against the box's action at the start.
@@ -58,11 +99,33 @@ impl Objective for Break {
         if s.zone() != self.zone {
             return Eta::Lost;
         }
-        // Gone, or (for ! boxes, which stay as an empty shell) its action
-        // moved past its first two.
+        if let Some((flag, bhv)) = self.cap {
+            if (s.mario_flags & flag) != 0 {
+                return Eta::Done;
+            }
+            let broken = match self.obj(s) {
+                None => true,
+                Some(o) => o.action != a0 && o.action >= 3,
+            };
+            if broken {
+                if let Some(cap) = self.nearest_cap(s, bhv) {
+                    return Eta::Frames(frames_for(dist(s.pos, cap.pos)));
+                }
+                // Shaking (action 3..4) before cap spawns: stay right by the box.
+                let target = self.obj(s).or_else(|| self.obj(start)).map_or(s.pos, |o| o.pos);
+                return Eta::Frames(frames_for(dist(s.pos, target)) + 10.0);
+            }
+            return match self.obj(s) {
+                Some(o) => Eta::Frames(frames_for(dist(s.pos, o.pos)) + 25.0),
+                None => Eta::Lost,
+            };
+        }
+        // Gone, or (for ! boxes, which shake during action 3 and spawn their
+        // star/contents during action 4 before entering action 5) wait until
+        // action >= 5 so the spawned star actually exists in the archive state!
         match self.obj(s) {
             None => Eta::Done,
-            Some(o) if o.action != a0 && o.action >= 3 => Eta::Done,
+            Some(o) if o.action != a0 && ((self.exclamation && o.action >= 5) || (!self.exclamation && o.action >= 3)) => Eta::Done,
             Some(o) => Eta::Frames(frames_for(dist(s.pos, o.pos))),
         }
     }
@@ -73,9 +136,51 @@ impl Objective for Break {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        if let Some((_, bhv)) = self.cap
+            && self.obj(s).is_none_or(|o| o.action >= 3)
+            && let Some(cap) = self.nearest_cap(s, bhv)
+        {
+            return Some(cap.pos);
+        }
         self.obj(s).map(|o| o.pos)
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::testkit::{obj, st};
+    use obrrt_core::layout::LEVEL_WMOTR;
+
+    #[test]
+    fn cap_exclamation_box_waits_for_cap_pickup_and_skips_when_worn() {
+        let mut bx = obj("bhvExclamationBox", 1, [0.0, 200.0, 0.0], 2, 0);
+        bx.beh_params = 0 << 16; // Wing Cap box
+        assert_eq!(exclamation_weight(&bx), 12.0);
+        let start = st(LEVEL_WMOTR, [100.0, 0.0, 0.0], vec![bx.clone()]);
+        let brk = Break::new(&start, &bx, exclamation_weight(&bx));
+        assert!(brk.base_criteria(&start));
+
+        // After box enters action 5 and spawns bhvWingCap, still NOT Done until mario_flags & 0x08!
+        let mut bx_broken = bx.clone();
+        bx_broken.action = 5;
+        let cap = obj("bhvWingCap", 2, [30.0, 100.0, 0.0], 0, 0);
+        let after_break = st(LEVEL_WMOTR, [0.0, 0.0, 0.0], vec![bx_broken.clone(), cap]);
+        assert!(matches!(brk.eta(&after_break, &start, &mut Mem::default()), Eta::Frames(_)));
+        assert_eq!(brk.steer_target(&after_break), Some([30.0, 100.0, 0.0]));
+        let e0 = brk.eta(&start, &start, &mut Mem::default()).frames();
+        let e1 = brk.eta(&after_break, &start, &mut Mem::default()).frames();
+        assert!(e1 < e0, "breaking cap box should reduce ETA toward spawned cap: {e0} -> {e1}");
+
+        // Wearing Wing Cap -> Done, and base_criteria is false so it isn't re-targeted.
+        let mut worn = after_break;
+        worn.mario_flags = 0x08;
+        assert_eq!(brk.eta(&worn, &start, &mut Mem::default()), Eta::Done);
+        let mut worn_solid = start.clone();
+        worn_solid.mario_flags = 0x08;
+        assert!(!brk.base_criteria(&worn_solid));
     }
 }

@@ -108,6 +108,55 @@ pub fn in_box(p: [f32; 3], min: [f32; 3], max: [f32; 3]) -> bool {
     (0..3).all(|i| min[i] <= p[i] && p[i] <= max[i])
 }
 
+/// Behaviour names resolved lazily per active ROM version (`US` / `JP`),
+/// so schemas loaded before the ROM version is set never freeze US addresses
+/// onto a JP run.
+#[derive(Default)]
+pub struct BhvSet {
+    names: Vec<String>,
+    addrs: [std::sync::OnceLock<Vec<u32>>; 2],
+}
+
+impl BhvSet {
+    /// Validates every name against the behaviour table (so schema typos still
+    /// fail fast at `Tree::load`), without freezing addresses to one ROM version.
+    pub fn validated(names: Vec<String>) -> anyhow::Result<Self> {
+        for n in &names {
+            if obrrt_core::bhv_addr(n).is_none() {
+                anyhow::bail!("unknown behaviour {n}");
+            }
+        }
+        Ok(Self { names, addrs: [std::sync::OnceLock::new(), std::sync::OnceLock::new()] })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    #[inline]
+    pub fn addrs(&self) -> &[u32] {
+        let v = obrrt_core::version::current() as usize;
+        self.addrs[v].get_or_init(|| self.names.iter().filter_map(|n| obrrt_core::bhv_addr(n)).collect())
+    }
+
+    #[inline]
+    pub fn contains(&self, bhv: u32) -> bool {
+        self.addrs().contains(&bhv)
+    }
+
+    /// Resolves this set for an explicit ROM version (used by version-aware
+    /// checks and unit tests).
+    pub fn addrs_for(&self, v: obrrt_core::Version) -> &[u32] {
+        let table = obrrt_core::layout::of(v).behaviours;
+        self.addrs[v as usize].get_or_init(|| {
+            self.names
+                .iter()
+                .filter_map(|n| table.iter().find(|&&(_, name)| name == n.as_str()).map(|&(a, _)| a))
+                .collect()
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -179,5 +228,25 @@ mod tests {
         assert_eq!(yaw_sector(0, 16), 0);
         assert_eq!(yaw_sector(-1, 16), 15);
         assert_eq!(yaw_sector(i16::MIN, 16), 8);
+    }
+
+    #[test]
+    fn bhv_set_resolves_us_and_jp_distinctly() {
+        assert!(BhvSet::validated(vec!["bhvDefinitelyNotARealBehavior".into()]).is_err());
+        let set = BhvSet::validated(vec![
+            "bhvStar".into(),
+            "bhvSpawnedStarNoLevelExit".into(),
+            "bhvFloorSwitchGrills".into(),
+            "bhvBlueCoinSwitch".into(),
+        ])
+        .unwrap();
+        let us = set.addrs_for(obrrt_core::Version::Us);
+        let jp = set.addrs_for(obrrt_core::Version::Jp);
+        assert_eq!(us.len(), 4);
+        assert_eq!(jp.len(), 4);
+        // US and JP ROMs have different behaviour script addresses; BhvSet must
+        // keep separate caches per ROM version so Tree::load before JP ROM load
+        // never freezes US addresses.
+        assert_ne!(us, jp);
     }
 }

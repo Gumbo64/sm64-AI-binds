@@ -9,12 +9,49 @@
 //! Writing nothing means the objective is inactive. A child is evaluated
 //! only when its parent calls [`Cx::child`].
 
+use std::collections::BTreeMap;
+
 use anyhow::{Result, bail};
 use obrrt_core::St;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub type Key = Vec<(u16, u8, i32)>;
+
+/// Optional RNG matching strictness on a declarative soft stitch anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RngMatch {
+    #[default]
+    Any,
+    Bucket,
+    Exact,
+}
+
+fn default_stitch_bridge_frames() -> u32 {
+    24
+}
+
+/// Optional declarative soft mid-zone stitch configuration on a facet (e.g. `RngLens`).
+/// Strictly optional — never a hard barrier or dominance ceiling.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StitchSpec {
+    /// Maximum GA bridge horizon (frames) when direct camera-carry fails to align at this anchor.
+    #[serde(default = "default_stitch_bridge_frames")]
+    pub bridge_frames: u32,
+    /// Optional RNG matching policy (`"any"`, `"bucket"`, or `"exact"`).
+    #[serde(default)]
+    pub rng_match: RngMatch,
+    /// Optional explicit arrival match radius in world units (defaults to facet's own region radius / 450u).
+    #[serde(default)]
+    pub radius: Option<f32>,
+}
+
+impl Default for StitchSpec {
+    fn default() -> Self {
+        Self { bridge_frames: default_stitch_bridge_frames(), rng_match: RngMatch::Any, radius: None }
+    }
+}
 
 pub trait Objective: Send + Sync {
     fn fields(&self) -> &[&'static str];
@@ -41,6 +78,84 @@ pub trait Objective: Send + Sync {
     /// or menu. Rollouts from such a state press through (see `Tree::busy`)
     /// instead of using random inputs.
     fn busy(&self, _st: &St) -> bool {
+        false
+    }
+    /// Whether this facet tracks red coins for `st` (e.g. a stage pursuing a
+    /// red-coin star). Used to gate red-coin directives so non-red-coin stages
+    /// never chase stray red coins.
+    fn tracks_red_coins(&self, _st: &St) -> bool {
+        false
+    }
+    /// Whether this facet tracks regular coins for `st` (100-coin stars).
+    fn tracks_coins(&self, _st: &St) -> bool {
+        false
+    }
+    /// Whether this facet can track regular coins on any stage.
+    fn tracks_coins_anywhere(&self) -> bool {
+        false
+    }
+    /// Whether this Stage enforces strict 100-coin-star-first ordering (blocking
+    /// course-exiting regular stars until `has_star(course, 6)` is collected).
+    fn require_100c_first(&self, _st: &St) -> bool {
+        false
+    }
+    /// Optional 8-red-coin DAG prerequisite bitmasks (`red_prereqs[i]`).
+    fn red_prereqs(&self, _st: &St) -> Option<[u8; 8]> {
+        None
+    }
+    /// Declarative per-stage directive weight override for `(st, kind)`.
+    /// `Some(0.0)` excludes the directive; `Some(w)` sets its stage weight multiplier.
+    fn directive_weight(&self, _st: &St, _kind: &str) -> Option<f64> {
+        None
+    }
+    /// Optional default `OBRRT_TECH` spec declared on Root (`speedup` vs explore).
+    fn tech_spec(&self, _speedup: bool) -> Option<&str> {
+        None
+    }
+    /// Optional global directive kind exclusions declared on Root.
+    fn exclude_directives(&self) -> &[String] {
+        &[]
+    }
+    /// Optional `[max_eta, weight]` near-star boost declared on Root.
+    fn near_star_boost(&self) -> Option<(f64, f64)> {
+        None
+    }
+    /// Optional speedup `ReachRoute` vs Directive GA share declared on Stage.
+    fn route_share(&self, _st: &St) -> Option<f64> {
+        None
+    }
+    /// Optional explicit frontier stage progression bonus declared on Stage.
+    fn stage_bonus(&self, _st: &St) -> Option<i32> {
+        None
+    }
+    /// Optional cumulative Frame-0 time barrier declared on Stage (`frames > max_frames` pruned).
+    fn stage_max_frames(&self) -> Option<u32> {
+        None
+    }
+    /// Optional per-zone duration barrier declared on Stage (`frames - entry_frames > max_zone_frames` pruned).
+    fn stage_max_zone_frames(&self) -> Option<u32> {
+        None
+    }
+    /// Optional declarative intra-stage progress & Milestone Lane partitioning config on Stage.
+    fn stage_progress(&self) -> Option<&crate::objectives::progress::StageProgress> {
+        None
+    }
+    /// The game versions this facet applies to (empty, the default: every
+    /// version); on another version it is never evaluated (writes nothing).
+    fn versions(&self) -> &[obrrt_core::Version] {
+        &[]
+    }
+    /// Optional declarative soft mid-zone stitch configuration (e.g. `RngLens` with `stitch: {...}`).
+    fn stitch_spec(&self) -> Option<StitchSpec> {
+        None
+    }
+    /// Whether `st` currently activates this soft stitch facet (inside its 3D choke + conditions).
+    fn stitch_active(&self, _st: &St) -> bool {
+        false
+    }
+    /// Whether `st` is inside or within `margin` world units of an active `RngLens` choke point
+    /// (used to spatially scope `Rng::Toggle` GA rollouts).
+    fn rng_lens_near(&self, _st: &St, _margin: f32) -> bool {
         false
     }
 }
@@ -76,21 +191,92 @@ pub struct Inst {
     pub obj: Box<dyn Objective>,
 }
 
+/// Top-level run-type directive/tech config separated from the bucketing `atlas`.
+#[derive(Serialize, Deserialize, Clone, Default)]
+pub struct RunConfig {
+    #[serde(default)]
+    pub tech: Option<String>,
+    #[serde(default)]
+    pub tech_explore: Option<String>,
+    #[serde(default)]
+    pub exclude_directives: Vec<String>,
+    #[serde(default)]
+    pub near_star_boost: Option<[f64; 2]>,
+    #[serde(default)]
+    pub directive_weights: BTreeMap<String, f64>,
+    #[serde(default)]
+    pub trick_pool: Option<String>,
+    #[serde(default)]
+    pub tricks: Option<crate::trick_pool::TrickFilter>,
+}
+
+/// Optional split file wrapper: `{"name": "...", "doc": "...", "version": "us", "config": {...}, "atlas": {...}}`.
+#[derive(Deserialize)]
+struct AtlasFile {
+    /// The game version the atlas was made for ("us"/"jp"; missing = US).
+    #[serde(default)]
+    version: Option<String>,
+    #[serde(default)]
+    config: RunConfig,
+    atlas: Spec,
+}
+
+fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
+    if map.is_empty() {
+        return None;
+    }
+    if let Some(&w) = map.get(kind) {
+        return Some(w);
+    }
+    for (pat, &w) in map {
+        if let Some(prefix) = pat.strip_suffix('*')
+            && !prefix.is_empty()
+            && kind.starts_with(prefix)
+        {
+            return Some(w);
+        }
+    }
+    map.get("*").copied()
+}
+
 pub struct Tree {
     pub insts: Vec<Inst>,
     pub objects: bool,
     /// Ids of the group objectives, in route (pre-order) order.
     pub groups: Vec<usize>,
+    /// Precomputed ids of facets declaring declarative soft `stitch` anchors.
+    pub stitch_ids: Vec<(usize, StitchSpec)>,
+    /// Precomputed ids of `RngLens` facets for O(1) spatial scoping of `Rng::Toggle`.
+    pub rng_lens_ids: Vec<usize>,
+    /// Top-level run config (populated from `"config"` when using split atlas files).
+    pub config: RunConfig,
+    /// The atlas file's `"version"` (None: unstamped, US).
+    pub version: Option<String>,
 }
 
 impl Tree {
+    pub fn from_atlas_file(path: impl AsRef<std::path::Path>) -> Result<Tree> {
+        let json = std::fs::read_to_string(path)?;
+        Tree::load(&json)
+    }
+
     pub fn load(json: &str) -> Result<Tree> {
-        let spec: Spec = serde_json::from_str(json)?;
+        let raw: Value = serde_json::from_str(json)?;
+        let (config, mut spec, version): (RunConfig, Spec, Option<String>) = if raw.get("atlas").is_some() {
+            let f: AtlasFile = serde_json::from_value(raw)?;
+            (f.config, f.atlas, f.version)
+        } else {
+            (RunConfig::default(), serde_json::from_value(raw)?, None)
+        };
+        crate::trick_pool::attach_tricks_to_atlas(&config, &mut spec, version.as_deref())
+            .map_err(|e| anyhow::anyhow!("trick pool attachment failed: {e}"))?;
         let mut insts = Vec::new();
         add(&spec, &mut insts)?;
         let objects = insts.iter().any(|i| i.obj.needs_objects());
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
-        Ok(Tree { insts, objects, groups })
+        let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
+        let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
+        Ok(Tree { insts, objects, groups, stitch_ids, rng_lens_ids, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -104,6 +290,162 @@ impl Tree {
         self.insts.iter().any(|i| i.obj.busy(st))
     }
 
+    /// Whether any active facet in the atlas tracks red coins for `st`.
+    pub fn tracks_red_coins(&self, st: &St) -> bool {
+        self.insts.iter().any(|i| i.obj.tracks_red_coins(st))
+    }
+
+    /// Whether any active facet in the atlas tracks regular coins for `st`.
+    pub fn tracks_coins(&self, st: &St) -> bool {
+        self.insts.iter().any(|i| i.obj.tracks_coins(st))
+    }
+
+    /// Whether any facet in the atlas tracks coins on any stage (100c / coin pareto / supply_sig).
+    pub fn tracks_coins_anywhere(&self) -> bool {
+        self.insts.iter().any(|i| i.obj.tracks_coins_anywhere())
+    }
+
+    /// Whether the active Stage for `st` enforces strict 100-coin-star-first ordering.
+    pub fn require_100c_first(&self, st: &St) -> bool {
+        let g = self.group(st) as usize;
+        g > 0 && self.insts[g].obj.require_100c_first(st)
+    }
+
+    /// Optional active red-coin DAG prerequisites (`red_prereqs[i]`) for `st`.
+    pub fn red_prereqs(&self, st: &St) -> Option<[u8; 8]> {
+        self.insts.iter().find_map(|i| i.obj.red_prereqs(st))
+    }
+
+    /// Declarative per-stage directive weight override from the active Stage ONLY
+    /// (excluding top-level `config.directive_weights` / Root fallback).
+    pub fn stage_directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.directive_weight(st, kind)
+        } else {
+            None
+        }
+    }
+
+    /// Declarative per-stage directive weight override from the active Stage,
+    /// falling back to top-level `config.directive_weights` (or legacy Root params).
+    pub fn directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
+        if let Some(w) = self.stage_directive_weight(st, kind) {
+            return Some(w);
+        }
+        lookup_weight(&self.config.directive_weights, kind).or_else(|| self.insts[0].obj.directive_weight(st, kind))
+    }
+
+    /// Default `OBRRT_TECH` spec declared on top-level `config` (or legacy Root params).
+    pub fn tech_spec(&self, speedup: bool) -> Option<&str> {
+        let cfg = if speedup {
+            self.config.tech.as_deref()
+        } else {
+            self.config.tech_explore.as_deref().or(self.config.tech.as_deref())
+        };
+        cfg.or_else(|| self.insts[0].obj.tech_spec(speedup))
+    }
+
+    /// Global directive kind exclusions declared on top-level `config` (or legacy Root params).
+    pub fn exclude_directives(&self) -> &[String] {
+        if !self.config.exclude_directives.is_empty() {
+            &self.config.exclude_directives
+        } else {
+            self.insts[0].obj.exclude_directives()
+        }
+    }
+
+    /// Optional near-star `(max_eta, weight)` boost declared on top-level `config` (or legacy Root params).
+    pub fn near_star_boost(&self) -> Option<(f64, f64)> {
+        self.config
+            .near_star_boost
+            .map(|[e, w]| (e, w))
+            .or_else(|| self.insts[0].obj.near_star_boost())
+    }
+
+    /// Speedup `ReachRoute` share for `st`: explicit Stage `route_share`, else
+    /// auto-detected `0.25` for any Stage containing a `Boss` child facet.
+    pub fn route_share(&self, st: &St) -> Option<f64> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            if let Some(p) = self.insts[g].obj.route_share(st) {
+                return Some(p);
+            }
+            let end = self.insts[g].end;
+            if self.insts[g..end].iter().any(|i| i.kind == "Boss") {
+                return Some(0.25);
+            }
+        }
+        self.insts[0].obj.route_share(st)
+    }
+
+    /// Explicit frontier stage progression bonus for `st` (from active Stage).
+    pub fn stage_bonus(&self, st: &St) -> Option<i32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_bonus(st)
+        } else {
+            None
+        }
+    }
+
+    /// Static stage progression bonus configured on group id `group` (for key-only callers).
+    pub fn group_stage_bonus(&self, group: usize) -> Option<i32> {
+        self.insts.get(group).and_then(|inst| inst.params.get("stage_bonus").and_then(|v| v.as_i64()).map(|v| v as i32))
+    }
+
+    /// Cumulative Frame-0 time barrier for `st` (from active Stage).
+    pub fn stage_max_frames(&self, st: &St) -> Option<u32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_max_frames()
+        } else {
+            None
+        }
+    }
+
+    /// Per-zone duration barrier for `st` (from active Stage).
+    pub fn stage_max_zone_frames(&self, st: &St) -> Option<u32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_max_zone_frames()
+        } else {
+            None
+        }
+    }
+
+    /// Static cumulative Frame-0 time barrier configured on group id `group`.
+    pub fn group_max_frames(&self, group: usize) -> Option<u32> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_max_frames())
+    }
+
+    /// Static per-zone duration barrier configured on group id `group`.
+    pub fn group_max_zone_frames(&self, group: usize) -> Option<u32> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_max_zone_frames())
+    }
+
+    /// Static intra-stage progress config configured on group id `group`.
+    pub fn stage_progress(&self, group: usize) -> Option<&crate::objectives::progress::StageProgress> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_progress())
+    }
+
+    /// Per-objective intra-stage progress configs indexed by objective id (for `Archive`).
+    pub fn stage_progresses(&self) -> Vec<Option<crate::objectives::progress::StageProgress>> {
+        self.insts.iter().map(|inst| inst.obj.stage_progress().cloned()).collect()
+    }
+
+    /// Whether group id `group` has a `Boss` child facet or explicit `route_share`.
+    pub fn group_route_share(&self, group: usize) -> Option<f64> {
+        let inst = self.insts.get(group)?;
+        if let Some(p) = inst.params.get("route_share").and_then(|v| v.as_f64()) {
+            return Some(p);
+        }
+        if group > 0 && self.insts[group..inst.end].iter().any(|i| i.kind == "Boss") {
+            return Some(0.25);
+        }
+        None
+    }
+
     /// Route order by objective id: 0 for the root and anything not a group,
     /// 1.. for the groups in order.
     pub fn rank(&self) -> Vec<u16> {
@@ -114,8 +456,58 @@ impl Tree {
         rank
     }
 
+    /// Active declarative soft stitch facets for `st` (only checks facets that
+    /// opted into `stitch`, restricted to the active Stage subtree or Root).
+    pub fn stitch_facets(&self, st: &St) -> Vec<(u16, StitchSpec)> {
+        if self.stitch_ids.is_empty() {
+            return Vec::new();
+        }
+        let g = self.group(st) as usize;
+        let g_end = self.insts.get(g).map_or(0, |i| i.end);
+        let mut out = Vec::new();
+        for &(id, spec) in &self.stitch_ids {
+            let in_active_group = g == 0 || (id >= g && id < g_end);
+            if in_active_group && self.insts[id].obj.stitch_active(st) {
+                out.push((id as u16, spec));
+            }
+        }
+        out
+    }
+
+    /// Whether the atlas declares any `RngLens` facet anywhere.
+    pub fn has_any_rng_lens(&self) -> bool {
+        !self.rng_lens_ids.is_empty()
+    }
+
+    /// Whether Stage `group` declares at least one `RngLens` child facet.
+    pub fn stage_has_rng_lens(&self, group: usize) -> bool {
+        let Some(inst) = self.insts.get(group) else { return false };
+        let end = inst.end;
+        self.rng_lens_ids.iter().any(|&id| id >= group && id < end)
+    }
+
+    /// Whether `st` is inside or within `margin` world units of any active `RngLens`
+    /// in the active Stage (or Root).
+    pub fn near_rng_lens(&self, st: &St, margin: f32) -> bool {
+        if self.rng_lens_ids.is_empty() {
+            return false;
+        }
+        let g = self.group(st) as usize;
+        let g_end = self.insts.get(g).map_or(0, |i| i.end);
+        self.rng_lens_ids.iter().any(|&id| {
+            let in_scope = g == 0 || (id >= g && id < g_end);
+            in_scope && self.insts[id].obj.rng_lens_near(st, margin)
+        })
+    }
+
     pub fn key(&self, st: &St) -> Key {
-        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false };
+        self.key_with_zone_frames(st, None)
+    }
+
+    /// Computes the key for `st` with an optional per-zone elapsed frame count
+    /// (`frames - entry_frames`) exposed to phase-aware lenses via [`Cx::zone_frames`].
+    pub fn key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
+        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false, zone_frames };
         self.insts[0].obj.eval(st, &mut cx);
         cx.key
     }
@@ -161,9 +553,15 @@ pub struct Cx<'a> {
     key: Key,
     /// Set by [`Cx::absorb`]: nothing more is written.
     absorbed: bool,
+    /// Optional elapsed frames in the current zone (`frames - entry_frames`).
+    pub zone_frames: Option<u32>,
 }
 
 impl Cx<'_> {
+    /// Elapsed frames since entering the current zone, if supplied by the caller.
+    pub fn zone_frames(&self) -> Option<u32> {
+        self.zone_frames
+    }
     /// Writes `field` (an index into `fields()`) of the current objective.
     pub fn put(&mut self, field: usize, v: i32) {
         if !self.absorbed {
@@ -195,7 +593,9 @@ impl Cx<'_> {
         let insts = self.insts;
         let (parent, st) = (self.cur, self.st);
         self.cur = insts[parent].children[i];
-        insts[self.cur].obj.eval(st, self);
+        if obrrt_core::version::applies(insts[self.cur].obj.versions()) {
+            insts[self.cur].obj.eval(st, self);
+        }
         self.cur = parent;
     }
 

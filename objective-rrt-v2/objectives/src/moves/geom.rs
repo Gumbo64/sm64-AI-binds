@@ -8,7 +8,7 @@
 //! `None` and moves fall back to state-only rules.
 
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, OnceLock, RwLock};
 
 use obrrt_core::St;
 use obrrt_core::geo::Tri;
@@ -170,6 +170,41 @@ impl Grid {
         best
     }
 
+    /// Whether a wall whose horizontal normal points along `dir`
+    /// (`wall_normal · dir > 0.5`) lies near `p` within `radius` horizontally
+    /// and vertically around the drop lip (`p[1] - 120 .. p[1] + 40`).
+    pub fn has_forward_wall_near(&self, p: [f32; 3], dir: [f32; 2], radius: f32) -> bool {
+        let c0 = cell(p[0] - radius, p[2] - radius);
+        let c1 = cell(p[0] + radius, p[2] + radius);
+        for cx in c0.0..=c1.0 {
+            for cz in c0.1..=c1.1 {
+                let Some(ids) = self.wall_cells.get(&(cx, cz)) else { continue };
+                for &i in ids {
+                    let w = &self.walls[i as usize];
+                    let n = w.n;
+                    if n[0] * dir[0] + n[2] * dir[1] <= 0.5 {
+                        continue;
+                    }
+                    let mut y_min = f32::MAX;
+                    let mut y_max = f32::MIN;
+                    for v in &w.v {
+                        y_min = y_min.min(v[1]);
+                        y_max = y_max.max(v[1]);
+                    }
+                    if y_max < p[1] - 120.0 || y_min > p[1] + 40.0 {
+                        continue;
+                    }
+                    let o = -(n[0] * w.v[0][0] + n[1] * w.v[0][1] + n[2] * w.v[0][2]);
+                    let d = (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] + o).abs();
+                    if d <= radius {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// The highest floor under (x, z) at most `y_max` high.
     pub fn floor_below(&self, x: f32, z: f32, y_max: f32) -> Option<Floor> {
         let ids = self.cells.get(&cell(x, z))?;
@@ -194,12 +229,9 @@ impl Grid {
 
 type Zone = (u16, u8);
 
-#[derive(Default)]
-struct Grids(RwLock<HashMap<Zone, Option<Arc<Grid>>>>);
-
-/// This thread's runtime's grids (the engine's own inside its threads).
-fn grids() -> Arc<Grids> {
-    obrrt_core::runtime::current().ext::<Grids>()
+fn grids() -> &'static RwLock<HashMap<Zone, Option<Arc<Grid>>>> {
+    static G: OnceLock<RwLock<HashMap<Zone, Option<Arc<Grid>>>>> = OnceLock::new();
+    G.get_or_init(|| RwLock::new(HashMap::new()))
 }
 
 /// Installs a grid for a zone (tests).
@@ -209,7 +241,7 @@ pub fn insert(zone: Zone, tris: &[Tri]) {
 
 /// Installs a grid with walls for a zone (tests).
 pub fn insert_with_walls(zone: Zone, tris: &[Tri], walls: &[Tri]) {
-    grids().0.write().unwrap().insert(zone, Some(Arc::new(Grid::build(tris, walls))));
+    grids().write().unwrap().insert(zone, Some(Arc::new(Grid::build(tris, walls))));
     obrrt_core::mover::publish_zone(zone);
 }
 
@@ -217,10 +249,9 @@ pub fn insert_with_walls(zone: Zone, tris: &[Tri], walls: &[Tri]) {
 /// first time one is there.
 pub fn with_grid<R>(zone: Zone, f: impl FnOnce(&Grid) -> R) -> Option<R> {
     thread_local! {
-        static LAST: std::cell::RefCell<Option<(usize, Zone, Arc<Grid>)>> = const { std::cell::RefCell::new(None) };
+        static LAST: std::cell::RefCell<Option<(Zone, Arc<Grid>)>> = const { std::cell::RefCell::new(None) };
     }
-    let rt = obrrt_core::runtime::with(|rt| rt.id());
-    let hit = LAST.with(|l| l.borrow().as_ref().filter(|(r, z, _)| *r == rt && *z == zone).map(|(_, _, g)| g.clone()));
+    let hit = LAST.with(|l| l.borrow().as_ref().filter(|(z, _)| *z == zone).map(|(_, g)| g.clone()));
     let g = match hit {
         Some(g) => g,
         None => {
@@ -230,18 +261,17 @@ pub fn with_grid<R>(zone: Zone, f: impl FnOnce(&Grid) -> R) -> Option<R> {
             if !obrrt_core::mover::published(zone) {
                 return None;
             }
-            let grids = grids();
-            let known = grids.0.read().unwrap().get(&zone).cloned().flatten();
+            let known = grids().read().unwrap().get(&zone).cloned().flatten();
             let g = match known {
                 Some(g) => g,
                 None => {
                     let tris = obrrt_core::geo::static_floors(zone)?;
                     let walls = obrrt_core::geo::static_walls(zone).unwrap_or_else(|| Vec::new().into());
                     let g = Arc::new(Grid::build(&tris, &walls));
-                    grids.0.write().unwrap().entry(zone).or_insert_with(|| Some(g.clone())).clone().unwrap_or(g)
+                    grids().write().unwrap().entry(zone).or_insert_with(|| Some(g.clone())).clone().unwrap_or(g)
                 }
             };
-            LAST.with(|l| *l.borrow_mut() = Some((rt, zone, g.clone())));
+            LAST.with(|l| *l.borrow_mut() = Some((zone, g.clone())));
             g
         }
     };
@@ -265,6 +295,10 @@ pub struct Ahead {
     /// would run into along the probe, within its reach.
     pub wall: Option<f32>,
 }
+
+/// SM64's exact ground-step ledge-drop threshold (`mario_step.c:290`:
+/// `nextPos[1] > floorHeight + 100.0f` returns `GROUND_STEP_LEFT_GROUND`).
+pub const LEDGE_DROP: f32 = 100.0;
 
 /// Highest step a jump can reach (a triple / side flip about 350).
 pub const STEP_REACH: f32 = 350.0;
@@ -315,12 +349,12 @@ impl Ahead {
         Some((edge, far))
     }
 
-    /// The first drop of more than 150 below `base` (a gap's edge, as
-    /// [`Ahead::gap`]): (distance of the last sample before it, how far
-    /// down the floor under it is; infinite over no floor).
+    /// The first drop of more than [`LEDGE_DROP`] (100.0, SM64 `mario_step.c:290`)
+    /// below `base` (a gap's edge, as [`Ahead::gap`]): (distance of the last sample
+    /// before it, how far down the floor under it is; infinite over no floor).
     pub fn drop_depth(&self, base: f32) -> Option<(f32, f32)> {
         let i = self.low.iter().zip(&self.high).position(|((_, f), (_, h))| {
-            f.is_none_or(|f| f.y < base - 150.0) && h.is_none_or(|h| h < base - 150.0)
+            f.is_none_or(|f| f.y < base - LEDGE_DROP) && h.is_none_or(|h| h < base - LEDGE_DROP)
         })?;
         let edge = if i == 0 { 0.0 } else { self.low[i - 1].0 };
         Some((edge, self.low[i].1.map_or(f32::INFINITY, |f| base - f.y)))
@@ -415,6 +449,21 @@ pub fn tall_wall_ahead(st: &St, dir: [f32; 2], len: f32, base: f32, min_cos: f32
     let d = wall_ahead(st, dir, len, base, min_cos)?;
     let top = with_grid(st.zone(), |g| g.wall_hit([st.pos[0], base + 250.0, st.pos[2]], dir, len + 60.0, min_cos)).flatten()?;
     ((top - d).abs() <= 60.0).then_some(d)
+}
+
+/// Cheap check for a forward-facing wall (`wall_normal · dir > 0.5`) near
+/// a ledge drop (`> 100.0` below `base`) along `dir`.
+pub fn forward_wall_at_drop(st: &St, dir: [f32; 2], ahead: &Ahead, base: f32) -> bool {
+    if let Some(n) = st.wall_normal {
+        if n[0] * dir[0] + n[2] * dir[1] > 0.5 {
+            return true;
+        }
+    }
+    let Some((edge, _)) = ahead.drop_depth(base) else {
+        return false;
+    };
+    let drop_p = [st.pos[0] + dir[0] * (edge + 25.0), base - 30.0, st.pos[2] + dir[1] * (edge + 25.0)];
+    with_grid(st.zone(), |g| g.has_forward_wall_near(drop_p, dir, 90.0)).unwrap_or(false)
 }
 
 /// The static floor under (x, z) at most 100 above `y`, if the zone's

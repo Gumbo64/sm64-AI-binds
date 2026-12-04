@@ -177,6 +177,8 @@ pub struct RhController {
     best_pads: Vec<GamePad>,
     best_dones: Vec<usize>,
     best_eta: f64,
+    /// Persistent 1/f pink-noise generators per population slot for incremental refills.
+    pink_refill: Vec<crate::noise::PinkGen>,
 }
 
 impl RhController {
@@ -223,6 +225,7 @@ impl RhController {
             best_pads: Vec::new(),
             best_dones: Vec::new(),
             best_eta: f64::INFINITY,
+            pink_refill: Vec::new(),
         })
     }
 
@@ -291,6 +294,7 @@ impl RhController {
         self.best_eta = f64::INFINITY;
         if fresh {
             self.pop.clear();
+            self.pink_refill.clear();
         } else {
             for g in &mut self.pop {
                 g.eval = None;
@@ -444,7 +448,8 @@ impl RhController {
 
     fn rng(&self, j: usize) -> SmallRng {
         let f = self.ctx.last().frame as u64;
-        SmallRng::seed_from_u64(mix(self.cfg.seed ^ mix(self.cfg.salt ^ mix(f ^ mix(j as u64 + 1)))))
+        let n = self.n as u64;
+        SmallRng::seed_from_u64(mix(self.cfg.seed ^ mix(self.cfg.salt ^ mix(f ^ mix(n ^ mix(j as u64 + 1))))))
     }
 
     /// Plays every plan not yet evaluated for `len` frames from the base.
@@ -464,7 +469,7 @@ impl RhController {
                         let l = if pl.full { pl.pads.len().max(len) } else { len };
                         w.tmp.sync_from(&w.cur)?;
                         let src = Src::Plan { pads: &pl.pads, raw: pl.raw, steer: pl.steer, policy: pl.policy.as_ref() };
-                        let e = play(&mut w.tmp, stages, start, ctx, src, l, false, rh)?;
+                        let e = play(&mut w.tmp, &mut None, stages, start, ctx, src, l, false, rh)?;
                         out.push((i, e));
                     }
                     Ok(out)
@@ -597,16 +602,25 @@ impl RhController {
                 }
                 p.len()
             }
-            _ => 1,
+            _ => self.rh.k.max(1),
         };
         self.n += adv;
         let n = self.n;
         let len = n + h;
         let mut rng_fill = self.rng(0x5eed);
-        for g in &mut self.pop {
+        if self.cfg.refill_pink {
+            while self.pink_refill.len() < self.pop.len() {
+                self.pink_refill.push(crate::noise::PinkGen::new(&mut rng_fill));
+            }
+        }
+        for (idx, g) in self.pop.iter_mut().enumerate() {
             if g.pads.len() < len && g.steer.is_none() && g.policy.is_none() {
                 let k = len - g.pads.len();
-                g.pads.extend(crate::noise::pink_inputs(&mut rng_fill, k));
+                if self.cfg.refill_pink {
+                    g.pads.extend(self.pink_refill[idx].take(&mut rng_fill, k));
+                } else {
+                    g.pads.extend(random_inputs(&mut rng_fill, k));
+                }
                 g.eval = None;
             }
         }
@@ -624,6 +638,18 @@ impl RhController {
                 gens.push(self.population());
             }
             if gi + 1 < self.rh.g {
+                // Refresh best_pads / best_dones from the current generation before anchoring.
+                if let Some(bi) = (0..self.pop.len())
+                    .filter(|&i| self.pop[i].eval.is_some())
+                    .max_by(|&a, &b| rank(self.pop[a].eval.as_ref().unwrap(), self.pop[b].eval.as_ref().unwrap()))
+                {
+                    let best = self.pop[bi].eval.as_ref().unwrap();
+                    self.best_pads = best.pads.clone();
+                    if self.best_pads.len() < self.pop[bi].pads.len() {
+                        self.best_pads.extend_from_slice(&self.pop[bi].pads[best.pads.len()..]);
+                    }
+                    self.best_dones = best.dones.iter().copied().filter(|&d| d <= n).collect();
+                }
                 let mut rng = self.rng(gi + 1);
                 let b = breed_ctl(self);
                 let ok = self.ok.clone();
@@ -693,7 +719,7 @@ impl RhController {
         let rh_c = self.rh;
         let (e0, others): (Result<Eval>, Vec<Result<()>>) = self.pool.install(|| {
             rayon::join(
-                || play(&mut first[0].cur, stages, start, ctx, Src::Replay(&pads), pads.len(), true, &rh_c),
+                || play(&mut first[0].cur, &mut None, stages, start, ctx, Src::Replay(&pads), pads.len(), true, &rh_c),
                 || {
                     rest.par_iter_mut()
                         .map(|w| {
@@ -723,13 +749,15 @@ impl RhController {
         self.best_pads.drain(..c);
         self.best_dones = self.best_dones.iter().filter(|&&d| d > c).map(|&d| d - c).collect();
         for g in &mut self.pop {
-            let k = c.min(g.pads.len());
+            let had = g.pads.len();
+            let k = c.min(had);
             g.pads.drain(..k);
             g.raw = g.raw.saturating_sub(c);
             g.eval = None;
             g.full = false;
-            g.policy = None;
-            g.steer = None;
+            if had < c {
+                g.policy = None;
+            }
         }
         out.frames = self.frames - f0;
         Ok(out)

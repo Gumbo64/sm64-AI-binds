@@ -1,0 +1,125 @@
+{
+  "name": "Coin100JRB",
+  "version": "us",
+  "doc": "100-Coin Verification Atlas for JRB (7310M Visit #62, Act 2, 67->69*, 104 total slack + mandatory 30hb blue switch + Metal Cap BLJ + S4).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 16.0,
+      "CoinFormation::Sweep": 14.0,
+      "Coins::Milestone": 20.0,
+      "Coins::Reach100": 32.0,
+      "Coins::Spawn100NearStar": 38.0,
+      "Coins::ClusterTour": 32.0,
+      "TwoStar::CoinRun": 32.0,
+      "BlueCoinSwitch::Press": 28.0,
+      "BlueCoinSwitch::Run": 32.0,
+      "HiddenBlueCoin::Collect": 32.0,
+      "RedCoin::Next": 10.0,
+      "RedCoin::Chain2": 12.0,
+      "Mission::ReachRedCoinStar": 0.0,
+      "Mission::ReachBox": 0.0,
+      "Jrb::PillarCannonless": 0.0,
+      "Object::Break": 10.0,
+      "Cap::Collect": 18.0,
+      "Cap::*": 14.0,
+      "Star::Collect": 28.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100JRBAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 520094478,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_JRB",
+        "doc": "Jolly Roger Bay exterior (100c + S4 Red Coins on the Ship Afloat).",
+        "params": {
+          "level": 12,
+          "area": 1,
+          "min_keys": 1,
+          "min_stars": 67,
+          "max_stars": 69,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 50,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Mission::ReachBox": 0.0,
+                "Jrb::PillarCannonless": 0.0,
+                "RedCoin::Next": 10.0,
+                "Npc::Talk": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 4.0,
+                "Mission::ReachStar": 0.0,
+                "RedCoin::Next": 36.0,
+                "RedCoin::Chain2": 28.0,
+                "Mission::ReachRedCoinStar": 40.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "BlueSwitchFacet", "name": "JRBBlueSwitch", "params": { "level": 12, "area": 1 } },
+          { "kind": "CapState", "name": "JRBCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "JRBStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_JRB",
+        "doc": "Exit to Castle Lobby at 69* after 100c + S4.",
+        "params": {
+          "level": 6,
+          "area": 1,
+          "min_stars": 69,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

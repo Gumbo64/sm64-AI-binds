@@ -19,11 +19,15 @@ pub struct Painting {
 
 impl Painting {
     /// The painting's centre: its corner plus half its size along its width
-    /// and height.
+    /// and height (horizontal XZ plane for `pitch == 270.0` floor pools/warps like HMC & RR).
     pub fn centre(&self) -> [f32; 3] {
         let yaw = self.yaw.to_radians();
         let half = self.size / 2.0;
-        [self.corner[0] + half * yaw.cos(), self.corner[1] + half, self.corner[2] - half * yaw.sin()]
+        if (self.pitch - 270.0).abs() < 1.0 {
+            [self.corner[0] + half * yaw.cos(), self.corner[1], self.corner[2] + half * yaw.cos()]
+        } else {
+            [self.corner[0] + half * yaw.cos(), self.corner[1] + half, self.corner[2] - half * yaw.sin()]
+        }
     }
 }
 
@@ -41,7 +45,44 @@ fn stars_needed(name: &str) -> i16 {
     }
 }
 
-/// Faster painting (re-)entries:
+/// OBRRT_PAINT_FRONT=1: Painting::Enter starts only in front of the
+/// painting (a painting is entered head-on from the room it faces), and a
+/// painting behind a star door with a known [`room`] starts only in its room
+/// or at its door: the door is `StarDoor::Enter`'s job (one attempt can't
+/// do door, cutscene and room within the horizon: 0 / ~100 such attempts
+/// succeeded in the v46 trees). A start deep in the room needs no stars (a
+/// 0-star BLJ / HyperWalk through the door). Without the switch the
+/// straight-line heuristic ranked states behind the painting's wall or in
+/// the next corridor (x ~ -766 by the WF room) first.
+pub fn paint_front() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_PAINT_FRONT").is_ok_and(|v| v == "1"))
+}
+
+/// The room in front of a painting behind a star door, from its centre
+/// along its facing and across it: (depth of the room plus the door's
+/// approach, depth of the room past the door, half width, top y). WF: the 1-star
+/// door at (235, 0, -960) (Mario unlocks it at z -905..-960), 3545 in
+/// front of the painting; the room runs x ~ -500..1000 to the painting,
+/// beside a corridor at x ~ -766..-886 (1022+ across) that ends at its wall,
+/// with its floor at y -306..0, under the stair landing (y 512) and the
+/// hallway past the PSS 1-star door (y 614) above it.
+fn room(name: &str) -> Option<(f32, f32, f32, f32)> {
+    match name {
+        "wf" => Some((3900.0, 3300.0, 900.0, 450.0)),
+        _ => None,
+    }
+}
+
+/// (Distance in front of the painting's plane, distance across it) of `p`.
+fn facing(painting: &Painting, centre: [f32; 3], p: [f32; 3]) -> (f32, f32) {
+    let yaw = painting.yaw.to_radians();
+    let (nx, nz) = (yaw.sin(), yaw.cos());
+    let (rx, rz) = (p[0] - centre[0], p[2] - centre[2]);
+    (rx * nx + rz * nz, (rx * nz - rz * nx).abs())
+}
+
+/// OBRRT_PAINTING_FAST=1 (off by default): faster painting (re-)entries.
 /// - Staged castle navigation: a painting behind a door ([`gate`]) is
 ///   steered to in two stages, the door first (as `Door::Enter` would:
 ///   Arrival::Door), then the painting; progress counts the stage, then the
@@ -57,7 +98,11 @@ fn stars_needed(name: &str) -> i16 {
 ///   at most 2 queueings per key per run) tries the painting from the first
 ///   post-exit state every time, not just after the first two exits, and
 ///   failures at earlier levels don't decay it.
-/// - Mario::GoToCastle has no post-star boost (mario/exit.rs).
+/// - Mario::GoToCastle loses its post-star boost (mario/exit.rs).
+pub fn painting_fast() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_PAINTING_FAST").is_ok_and(|v| v == "1"))
+}
 
 /// A door between the lobby and a painting's room (levels/castle_inside/
 /// areas/1/collision.inc.c special objects: the 0-star door to BoB's room,
@@ -118,21 +163,22 @@ pub struct Enter {
 
 impl Enter {
     pub fn new(b: &St, p: &'static Painting) -> Enter {
-        // A wall painting is aimed at 150 above its
+        let fast = painting_fast();
+        // OBRRT_PAINTING_FAST: a wall painting is aimed at 150 above its
         // bottom edge, not its centre: the warp floor is touched anywhere
         // in the painting's plane above it (the routes' triggers: BoB's at
         // y 446-566, bottom 410, centre 716; WF's at -177..174, bottom
         // -205), and the centre of a 614-high painting hung 200 above the
         // floor is a double jump up.
         let mut centre = p.centre();
-        if p.pitch == 0.0 {
+        if fast && p.pitch == 0.0 {
             centre[1] = centre[1].min(p.corner[1] + 150.0);
         }
         Enter {
             painting: p,
             centre,
-            gate: if p.area == 1 { gate(p.name) } else { None },
-            others: if p.area == 1 {
+            gate: if fast && p.area == 1 { gate(p.name) } else { None },
+            others: if fast && p.area == 1 {
                 crate::painting_table::PAINTINGS
                     .iter()
                     .filter(|q| q.area == 1 && q.name != p.name)
@@ -141,7 +187,7 @@ impl Enter {
             } else {
                 Vec::new()
             },
-            progress: Some(b.progress_set()),
+            progress: fast.then(|| b.progress_set()),
         }
     }
 
@@ -190,6 +236,10 @@ impl Enter {
 }
 
 impl Objective for Enter {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): paintings: only the end matters.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "Painting::Enter"
     }
@@ -216,7 +266,33 @@ impl Objective for Enter {
         if self.progress.is_some_and(|p| p != s.progress_set()) {
             return false;
         }
-        s.stars >= stars_needed(self.painting.name)
+        let behind_jrb_door3 = self.painting.name == "jrb"
+            && s.level as u32 == LEVEL_CASTLE
+            && s.area == 1
+            && s.pos[0] > 1075.0
+            && s.pos[2] > -1700.0
+            && s.pos[2] < 1300.0;
+        let star_ok = s.stars >= stars_needed(self.painting.name)
+            || behind_jrb_door3
+            || (self.painting.name == "ddd" && crate::extra::tech::enabled("star16") && crate::extra::tech::star16::behind_door30(s));
+        if !paint_front() {
+            return star_ok;
+        }
+        // In front: ahead of the wall, within a cone widening from the
+        // painting's own width.
+        let (front, across) = facing(self.painting, self.centre, s.pos);
+        if front < -50.0 || across > self.painting.size + 1.5 * front {
+            return false;
+        }
+        match room(self.painting.name) {
+            Some((approach, depth, half, top)) => {
+                across < half
+                    && front < approach
+                    && s.pos[1] < top
+                    && (front < depth || star_ok)
+            }
+            None => star_ok,
+        }
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
         if s.level as u32 == self.painting.dest {
@@ -251,5 +327,52 @@ impl Objective for Enter {
     }
     fn kinship(&self) -> u32 {
         10
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::{ACT_WALKING, st};
+
+    #[test]
+    fn jrb_painting_allowed_at_zero_stars_behind_door3() {
+        let jrb = crate::painting_table::PAINTINGS
+            .iter()
+            .find(|p| p.name == "jrb")
+            .unwrap();
+        let lobby = st(LEVEL_CASTLE, 1, [600.0, 120.0, -229.0], ACT_WALKING);
+        let behind = st(LEVEL_CASTLE, 1, [1200.0, 205.0, -229.0], ACT_WALKING);
+        let obj = Enter::new(&behind, jrb);
+        assert!(!obj.base_criteria(&lobby), "lobby at 0 stars must not allow JRB");
+        assert!(obj.base_criteria(&behind), "behind JRB 3-star door at 0 stars must allow JRB");
+    }
+
+    #[test]
+    fn sl_painting_fires_in_castle_upstairs_area2() {
+        let sl = crate::painting_table::PAINTINGS
+            .iter()
+            .find(|p| p.name == "sl")
+            .unwrap();
+        assert_eq!(sl.area, 2, "Snowman's Land painting hangs in Castle Upstairs (area 2)");
+        let mut upstairs = st(LEVEL_CASTLE, 2, [3321.0, 1408.0, -221.0], ACT_WALKING);
+        upstairs.stars = 80;
+        upstairs.keys = 2;
+        let obj = Enter::new(&upstairs, sl);
+        assert!(obj.base_criteria(&upstairs), "Painting::Enter(sl) must fire in Castle Upstairs (6.2)");
+        let mut lobby = st(LEVEL_CASTLE, 1, [3321.0, 1408.0, -221.0], ACT_WALKING);
+        lobby.stars = 80;
+        lobby.keys = 2;
+        assert!(!obj.base_criteria(&lobby), "Painting::Enter(sl) must NOT fire in Lobby (6.1)");
+
+        let rr = crate::painting_table::PAINTINGS
+            .iter()
+            .find(|p| p.name == "rr")
+            .expect("rr painting must exist in PAINTINGS");
+        assert_eq!(rr.area, 2);
+        let mut rr_room = st(LEVEL_CASTLE, 2, [-3410.0, 2816.0, 5886.0], ACT_WALKING);
+        rr_room.stars = 90;
+        rr_room.keys = 2;
+        assert!(Enter::new(&rr_room, rr).base_criteria(&rr_room), "Painting::Enter(rr) must fire in 6.2");
     }
 }

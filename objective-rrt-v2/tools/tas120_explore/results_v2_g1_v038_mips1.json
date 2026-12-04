@@ -1,0 +1,77 @@
+[
+  {
+    "name": "v038_mips1",
+    "batch": "C",
+    "trial_from": 52307,
+    "goal": "stars:42",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 2749,
+      "frames": 52307,
+      "stars": 41,
+      "keys": 1
+    },
+    "post_cells": 287,
+    "total_cells": 3036,
+    "max_stars": 41,
+    "target_stars": 43,
+    "max_keys": 1,
+    "zones": [
+      "19.1",
+      "23.1",
+      "23.2",
+      "6.3"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v038_mips1_Atlas:2575/3/0% Basement_33to74:456/1406/7%",
+    "last_milestones": "BT_v038_mips1_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Basement_33to74:39817 BasementMips:- BasementToad1:- BasementStar:- BasementStarDoor30:40193",
+    "top_ga": [
+      {
+        "kind": "Npc::Talk",
+        "frames_m": 6.47,
+        "tried": 899,
+        "met": 0,
+        "added": 96
+      },
+      {
+        "kind": "Door::Enter",
+        "frames_m": 2.85,
+        "tried": 556,
+        "met": 474,
+        "added": 104
+      },
+      {
+        "kind": "Mips::Catch",
+        "frames_m": 0.21,
+        "tried": 5,
+        "met": 0,
+        "added": 7
+      },
+      {
+        "kind": "Mario::PosDist",
+        "frames_m": 0.01,
+        "tried": 2,
+        "met": 0,
+        "added": 0
+      }
+    ],
+    "iterations": null,
+    "frames_total": 9792674,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v038_mips1_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 46.8,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v038_mips1.m64: loaded 2746 Atlas buckets",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "trial (Stars { n: 42, zone: None } from=52307): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v038_mips1_v2/best.m64: cell=2749 frames=52307 stars=41 keys=1"
+    ]
+  }
+]

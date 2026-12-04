@@ -45,17 +45,22 @@ impl GoToCastle {
 }
 
 impl Objective for GoToCastle {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): a menu macro: nothing to start from along the way.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::EndOnly
+    }
     fn kind(&self) -> &'static str {
         "Mario::GoToCastle"
     }
     fn key(&self) -> String {
         format!("GoToCastle {}", self.level)
     }
-    fn obj_weight(&self, _b: &St) -> f64 {
-        // Not boosted after a course gave a star (8 of 10 no-star course visits in the hy/dn/mg routes
+    fn obj_weight(&self, b: &St) -> f64 {
+        // Worth most right after a course gave a star. OBRRT_PAINTING_FAST:
+        // not boosted (8 of 10 no-star course visits in the hy/dn/mg routes
         // were pass-throughs: re-enter the same painting, exit, 179-234 f,
         // no faster than walking to the next painting).
-        0.5
+        if b.stars > 0 && !crate::painting::painting_fast() { 2.0 } else { 0.5 }
     }
     fn base_criteria(&self, s: &St) -> bool {
         s.level == self.level && s.action_has(ACT_FLAG_PAUSE_EXIT)
@@ -71,7 +76,20 @@ impl Objective for GoToCastle {
         -(s.stars as f64 * STAR_BIAS_FRAMES + s.coins as f64 * COIN_BIAS_FRAMES)
     }
     fn fixed(&self) -> Option<Budget> {
-        Some(fast_exit())
+        if crate::menu::fast() {
+            return Some(fast_exit());
+        }
+        let n = GamePad::new(0, 0, 0);
+        let mut pads = vec![GamePad::new(START_BUTTON, 0, 0)];
+        pads.extend(std::iter::repeat_n(n, 20));
+        pads.extend(std::iter::repeat_n(GamePad::new(0, 0, -100), 3));
+        pads.extend(std::iter::repeat_n(n, 10));
+        pads.push(GamePad::new(A_BUTTON, 0, 0));
+        // Then A every few frames through the fade and the castle's dialog.
+        for i in 0..240 {
+            pads.push(if i % 6 == 0 { GamePad::new(A_BUTTON, 0, 0) } else { n });
+        }
+        Some(Budget::Macro(pads))
     }
     fn temperature(&self) -> f64 {
         EXIT_TEMPERATURE

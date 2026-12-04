@@ -1,0 +1,442 @@
+{
+ "name": "Coin100TTMJP",
+ "version": "jp",
+ "doc": "100-coin route-free atlas for JP TTM V068 (76->78 stars: 100c star FIRST + Ukiki cage star), all four TTM areas, exit to castle upstairs.",
+ "config": {
+  "tech": "all,-moatwarp",
+  "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+  "exclude_directives": [
+   "Sign::Read",
+   "OneUp::Collect",
+   "OneUpTrigger::Touch",
+   "Mario::Wait"
+  ],
+  "near_star_boost": [
+   24.0,
+   28.0
+  ],
+  "directive_weights": {
+   "Coin::Collect": 60.0,
+   "CoinFormation::Sweep": 62.0,
+   "Coins::Milestone": 22.0,
+   "Coins::Reach100": 42.0,
+   "Coins::Spawn100NearStar": 30.0,
+   "Coins::ClusterTour": 60.0,
+   "TwoStar::CoinRun": 14.0,
+   "BlueCoinSwitch::Pound": 75.0,
+   "BlueCoinSwitch::Press": 75.0,
+   "BlueCoinSwitch::Run": 75.0,
+   "HiddenBlueCoin::Collect": 75.0,
+   "Enemy::Defeat": 75.0,
+   "Object::Break": 12.0,
+   "Pipe::*": 6.0,
+   "WarpPipe::*": 6.0,
+   "WarpHole::Enter": 6.0,
+   "Warp::*": 6.0,
+   "Platform::Board": 16.0,
+   "Platform::Ride": 16.0,
+   "Pole::Climb": 18.0,
+   "Star::Collect": 95.0,
+   "Mission::ReachStar": 65.0,
+   "Mission::*": 24.0,
+   "SecretTrigger::Touch": 0.0,
+   "Secrets::Tour": 0.0,
+   "Wiggler::*": 0.0,
+   "Chuckya::*": 0.0,
+   "IslandTop::*": 0.0,
+   "Post::*": 0.0,
+   "Npc::Talk": 0.0,
+   "Tech::FastExit": 0.0
+  }
+ },
+ "atlas": {
+  "kind": "Root",
+  "name": "Coin100THIJPAtlas",
+  "params": {
+   "grid_log2": 10,
+   "key_red_coins": false,
+   "key_holding": false,
+   "key_ddd_sub": true,
+   "key_save_mask": 521207758,
+   "key_course_stars": true
+  },
+  "children": [
+   {
+    "kind": "Busy",
+    "name": "Busy",
+    "params": {}
+   },
+   {
+    "kind": "DialogOption",
+    "name": "Dialog",
+    "params": {}
+   },
+   {
+    "kind": "SaveMenuOption",
+    "name": "SaveMenu",
+    "params": {}
+   },
+   {
+    "kind": "ActSelectOption",
+    "name": "ActSelect",
+    "params": {}
+   },
+   {
+    "kind": "Stage",
+    "name": "Course_TTM",
+    "doc": "Phase 3 (Visits #68-73): Tall, Tall Mountain exterior (100c+S3, S2 DeathExit, Ukiki).",
+    "params": {
+     "level": 36,
+     "area": 1,
+     "grid_log2": 8,
+     "y_grid_log2": 8,
+     "key_red_coins": true,
+     "key_red_coin_mask": true,
+     "red_coin_star": 2,
+     "key_coins": true,
+     "coin_step": 10,
+     "key_coin_pareto": true,
+     "key_supply_sig": true,
+     "stage_bonus": 56,
+     "directive_weights": {
+      "Tech::FastExit": 18.0,
+      "Star::Collect": 24.0
+     },
+     "directive_rules": [
+      {
+       "has_100c": false,
+       "min_coins": 100,
+       "weights": {
+        "Star::Collect": 40.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0
+       }
+      },
+      {
+       "has_100c": false,
+       "min_coins": 20,
+       "max_coins": 99,
+       "weights": {
+        "Star::Collect": 0.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0,
+        "Coins::ClusterTour": 32.0,
+        "Coins::Reach100": 32.0,
+        "Coins::Milestone": 20.0,
+        "TwoStar::CoinRun": 32.0,
+        "TwoStar::WingRing": 32.0,
+        "BlueCoinSwitch::Press": 24.0,
+        "BlueCoinSwitch::Run": 28.0,
+        "HiddenBlueCoin::Collect": 28.0,
+        "Coins::Spawn100NearStar": 36.0
+       }
+      },
+      {
+       "has_100c": true,
+       "weights": {
+        "Star::Collect": 28.0,
+        "Mission::ReachStar": 24.0,
+        "Mission::ReachRedCoinStar": 24.0,
+        "RedCoin::Next": 20.0,
+        "RedCoin::Chain2": 12.0
+       }
+      },
+      {
+       "has_100c": false,
+       "max_coins": 99,
+       "weights": {
+        "Rng::Toggle": 5.0
+       }
+      }
+     ],
+     "min_stars": 76,
+     "max_stars": 78,
+     "require_100c_first": true
+    },
+    "children": [
+     {
+      "kind": "UkikiToCage",
+      "name": "TTMUkiki",
+      "params": {}
+     },
+     {
+      "kind": "CloneHoldFacet",
+      "name": "TTMCloneHold",
+      "params": {
+       "level": 36,
+       "area": 1,
+       "bhv": "bhvBobomb"
+      }
+     },
+     {
+      "kind": "StarCollect",
+      "name": "TTMStar",
+      "params": {
+       "step": 600,
+       "max_dist": 1200,
+       "emit_pos": false
+      }
+     },
+     {
+      "kind": "RngLens",
+      "name": "TTMShroomSlideRng",
+      "doc": "Mid-mountain shroom climb / pre-slide Monty Mole & FlyGuy scatter on V070 100c.",
+      "params": {
+       "level": 36,
+       "area": 1,
+       "center": [
+        -1870.0,
+        -800.0,
+        -3270.0
+       ],
+       "radius": 750.0,
+       "grid_log2": 0,
+       "rng_buckets": 16,
+       "gt_mod": 0,
+       "min_coins": 10,
+       "max_coins": 95,
+       "stitch": {
+        "bridge_frames": 24,
+        "rng_match": "any"
+       }
+      }
+     },
+     {
+      "kind": "UkikiCatch",
+      "name": "TTMUkikiCatch",
+      "params": {
+       "max_dist": 1200
+      }
+     },
+     {
+      "kind": "CannonFire",
+      "name": "TTMCannonFire",
+      "params": {
+       "yaw_sectors": 64,
+       "pitch_sectors": 16,
+       "miss_step": 250.0
+      }
+     },
+     {
+      "kind": "CannonFlight",
+      "name": "TTMCannonFlight",
+      "params": {
+       "flight_step": 500.0
+      }
+     }
+    ]
+   },
+   {
+    "kind": "Stage",
+    "name": "Course_TTM_Slide",
+    "doc": "Phase 3: Tall, Tall Mountain Slide (Areas 2-4 coin routing & S4).",
+    "params": {
+     "level": 36,
+     "area": 2,
+     "grid_log2": 8,
+     "y_grid_log2": 8,
+     "key_coins": true,
+     "coin_step": 10,
+     "key_coin_pareto": true,
+     "stage_bonus": 57,
+     "directive_rules": [
+      {
+       "has_100c": false,
+       "min_coins": 100,
+       "weights": {
+        "Star::Collect": 40.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0
+       }
+      },
+      {
+       "has_100c": false,
+       "min_coins": 20,
+       "max_coins": 99,
+       "weights": {
+        "Star::Collect": 0.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0,
+        "Coins::ClusterTour": 32.0,
+        "Coins::Reach100": 32.0,
+        "Coins::Milestone": 20.0,
+        "TwoStar::CoinRun": 32.0,
+        "TwoStar::WingRing": 32.0,
+        "BlueCoinSwitch::Press": 24.0,
+        "BlueCoinSwitch::Run": 28.0,
+        "HiddenBlueCoin::Collect": 28.0,
+        "Coins::Spawn100NearStar": 36.0
+       }
+      },
+      {
+       "has_100c": true,
+       "weights": {
+        "Star::Collect": 28.0,
+        "Mission::ReachStar": 24.0,
+        "Mission::ReachRedCoinStar": 24.0,
+        "RedCoin::Next": 20.0,
+        "RedCoin::Chain2": 12.0
+       }
+      }
+     ],
+     "key_supply_sig": true,
+     "min_stars": 76,
+     "max_stars": 78,
+     "require_100c_first": true
+    },
+    "children": [
+     {
+      "kind": "StarCollect",
+      "name": "TTMSlideStar",
+      "params": {
+       "step": 600,
+       "max_dist": 1200,
+       "emit_pos": false
+      }
+     }
+    ]
+   },
+   {
+    "kind": "Stage",
+    "name": "Course_TTM_A3",
+    "doc": "Phase 3: Tall, Tall Mountain Slide Area 3.",
+    "params": {
+     "level": 36,
+     "area": 3,
+     "grid_log2": 8,
+     "y_grid_log2": 8,
+     "key_coins": true,
+     "coin_step": 10,
+     "key_coin_pareto": true,
+     "stage_bonus": 57,
+     "directive_rules": [
+      {
+       "has_100c": false,
+       "min_coins": 100,
+       "weights": {
+        "Star::Collect": 40.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0
+       }
+      },
+      {
+       "has_100c": false,
+       "min_coins": 20,
+       "max_coins": 99,
+       "weights": {
+        "Star::Collect": 0.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0,
+        "Coins::ClusterTour": 32.0,
+        "Coins::Reach100": 32.0,
+        "Coins::Milestone": 20.0,
+        "TwoStar::CoinRun": 32.0,
+        "TwoStar::WingRing": 32.0,
+        "BlueCoinSwitch::Press": 24.0,
+        "BlueCoinSwitch::Run": 28.0,
+        "HiddenBlueCoin::Collect": 28.0,
+        "Coins::Spawn100NearStar": 36.0
+       }
+      },
+      {
+       "has_100c": true,
+       "weights": {
+        "Star::Collect": 28.0,
+        "Mission::ReachStar": 24.0,
+        "Mission::ReachRedCoinStar": 24.0,
+        "RedCoin::Next": 20.0,
+        "RedCoin::Chain2": 12.0
+       }
+      }
+     ],
+     "key_supply_sig": true,
+     "min_stars": 76,
+     "max_stars": 78,
+     "require_100c_first": true
+    },
+    "children": []
+   },
+   {
+    "kind": "Stage",
+    "name": "Course_TTM_A4",
+    "doc": "Phase 3: Tall, Tall Mountain Slide Area 4.",
+    "params": {
+     "level": 36,
+     "area": 4,
+     "grid_log2": 8,
+     "y_grid_log2": 8,
+     "key_coins": true,
+     "coin_step": 10,
+     "key_coin_pareto": true,
+     "stage_bonus": 57,
+     "directive_rules": [
+      {
+       "has_100c": false,
+       "min_coins": 100,
+       "weights": {
+        "Star::Collect": 40.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0
+       }
+      },
+      {
+       "has_100c": false,
+       "min_coins": 20,
+       "max_coins": 99,
+       "weights": {
+        "Star::Collect": 0.0,
+        "Mission::ReachStar": 0.0,
+        "Mission::ReachRedCoinStar": 0.0,
+        "Coins::ClusterTour": 32.0,
+        "Coins::Reach100": 32.0,
+        "Coins::Milestone": 20.0,
+        "TwoStar::CoinRun": 32.0,
+        "TwoStar::WingRing": 32.0,
+        "BlueCoinSwitch::Press": 24.0,
+        "BlueCoinSwitch::Run": 28.0,
+        "HiddenBlueCoin::Collect": 28.0,
+        "Coins::Spawn100NearStar": 36.0
+       }
+      },
+      {
+       "has_100c": true,
+       "weights": {
+        "Star::Collect": 28.0,
+        "Mission::ReachStar": 24.0,
+        "Mission::ReachRedCoinStar": 24.0,
+        "RedCoin::Next": 20.0,
+        "RedCoin::Chain2": 12.0
+       }
+      }
+     ],
+     "key_supply_sig": true,
+     "min_stars": 76,
+     "max_stars": 78,
+     "require_100c_first": true
+    },
+    "children": [
+     {
+      "kind": "StarCollect",
+      "name": "TTMSlideEndStar",
+      "params": {
+       "step": 600,
+       "max_dist": 1200,
+       "emit_pos": false
+      }
+     }
+    ]
+   },
+   {
+    "kind": "Stage",
+    "name": "Hub_Exit_TTM",
+    "params": {
+     "level": 6,
+     "area": 2,
+     "min_stars": 78,
+     "grid_log2": 9,
+     "stage_bonus": 100
+    }
+   }
+  ]
+ }
+}

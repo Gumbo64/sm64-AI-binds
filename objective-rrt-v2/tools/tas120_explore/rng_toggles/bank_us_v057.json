@@ -1,0 +1,60 @@
+{
+  "rom": "us",
+  "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
+  "target_visit": 57,
+  "target_frame": 71268,
+  "window_start_frame": 67668,
+  "base_rng": 14510,
+  "base_rng_hex": "0x38ae",
+  "base_rng_idx": 39390,
+  "base_gt": 71269,
+  "stats": {
+    "total_sites": 1,
+    "zero_frame_sites": 1,
+    "delay_sites": 0,
+    "unique_0f_deltas": 1,
+    "pairwise_tested": 0,
+    "pairwise_phys_preserved": 0,
+    "pairwise_exact_additive": 0,
+    "zero_frame_by_kind": {
+      "stick_wiggle_2f": 1
+    },
+    "elapsed_sec": 51.7
+  },
+  "pairwise_samples": [],
+  "sites": [
+    {
+      "site_id": "L6A3_f70298_f70455",
+      "visit_idx": 52,
+      "segment": "L6A3_f70298",
+      "frame": 70455,
+      "action": "0x4000440",
+      "kind": "stick_wiggle_2f",
+      "options": [
+        {
+          "label": "wiggle2_+0_+24",
+          "cost_frames": 0,
+          "delta_rng": 144,
+          "delta_rng_local": 65110,
+          "amplified": true,
+          "start_frame": 70455,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              0,
+              -29,
+              96
+            ],
+            [
+              0,
+              -29,
+              48
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,436 @@
+{
+  "benchmarks": {
+    "gpu_available": true,
+    "rng_bit_exact_65536": true,
+    "ttc_gpu": {
+      "backend": "triton_cuda_rtx4080",
+      "n_timelines": 65536,
+      "horizon": 310,
+      "total_frames": 20316160,
+      "elapsed_s": 0.0007711959769949317,
+      "fps": 26343705888.047596
+    },
+    "ttc_cpu": {
+      "backend": "numpy_cpu",
+      "n_timelines": 4096,
+      "horizon": 310,
+      "total_frames": 1269760,
+      "elapsed_s": 0.05903897399548441,
+      "fps": 21507148.821676973
+    },
+    "mario_gpu": {
+      "backend": "triton_cuda_rtx4080",
+      "n_trajectories": 262144,
+      "horizon": 180,
+      "total_frames": 47185920,
+      "elapsed_s": 0.00045643397606909275,
+      "fps": 103379508261.79782,
+      "bytes_per_state": 64
+    },
+    "mario_cpu": {
+      "backend": "numpy_cpu",
+      "n_trajectories": 8192,
+      "horizon": 180,
+      "total_frames": 1474560,
+      "elapsed_s": 0.05467543797567487,
+      "fps": 26969331.286491614,
+      "bytes_per_state": 64
+    },
+    "wasm_exact": {
+      "wasm_1t_fps": 18252.3,
+      "wasm_4t_fps": 50860.9,
+      "threads": 4,
+      "frames_per_thread": 6000
+    }
+  },
+  "e2e_lll_jp": {
+    "matrix_summary": {
+      "course": "LLL",
+      "total_cells": 51,
+      "verified_cells": 6,
+      "unique_start_hashes": 6,
+      "unique_end_hashes": 6,
+      "targets": [
+        "S1",
+        "S2",
+        "S3",
+        "S4",
+        "S6"
+      ],
+      "cache_hits": 0,
+      "evals": 51
+    },
+    "bank_summary": {
+      "course": "LLL",
+      "unique_hashes": 32,
+      "raw_attempts": 56,
+      "dedup_hits": 24,
+      "overlap_ratio": 1.75
+    },
+    "fixed_plan": {
+      "course": "LLL",
+      "feasible": true,
+      "total_frames": 3816,
+      "total_visit_frames": 2836,
+      "total_bridge_frames": 980,
+      "init_hub_frames": 0,
+      "star_order": [
+        "S3",
+        "S6",
+        "S4",
+        "S1",
+        "S2"
+      ],
+      "steps": [
+        {
+          "step_idx": 0,
+          "target": "S3",
+          "stars_gained": [
+            "S3"
+          ],
+          "start_hash": "LLL:fc3ada29d370d7b3",
+          "end_hash": "LLL:ade9c558941d32f5",
+          "visit_frames": 569,
+          "bridge_frames_before": 0,
+          "cumulative_frames": 569
+        },
+        {
+          "step_idx": 1,
+          "target": "S6",
+          "stars_gained": [
+            "S6"
+          ],
+          "start_hash": "LLL:96fd73f1857a3cf6",
+          "end_hash": "LLL:f72ddb593590cfea",
+          "visit_frames": 642,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 1456
+        },
+        {
+          "step_idx": 2,
+          "target": "S4",
+          "stars_gained": [
+            "S4"
+          ],
+          "start_hash": "LLL:fc06eab588314df0",
+          "end_hash": "LLL:b1427503c26c1673",
+          "visit_frames": 370,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 2071
+        },
+        {
+          "step_idx": 3,
+          "target": "S1",
+          "stars_gained": [
+            "S1"
+          ],
+          "start_hash": "LLL:3860c700cd84ecd4",
+          "end_hash": "LLL:d0094c98821bd6d1",
+          "visit_frames": 569,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 2885
+        },
+        {
+          "step_idx": 4,
+          "target": "S2",
+          "stars_gained": [
+            "S2"
+          ],
+          "start_hash": "LLL:c7e77c30b1ffda65",
+          "end_hash": "LLL:592337f51bd5038a",
+          "visit_frames": 686,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 3816
+        }
+      ],
+      "states_explored": 17,
+      "optimal_note": "Exact global optimum via bitmask Dijkstra DP."
+    },
+    "optimal_plan": {
+      "course": "LLL",
+      "feasible": true,
+      "total_frames": 3816,
+      "total_visit_frames": 2836,
+      "total_bridge_frames": 980,
+      "init_hub_frames": 0,
+      "star_order": [
+        "S3",
+        "S6",
+        "S4",
+        "S1",
+        "S2"
+      ],
+      "steps": [
+        {
+          "step_idx": 0,
+          "target": "S3",
+          "stars_gained": [
+            "S3"
+          ],
+          "start_hash": "LLL:fc3ada29d370d7b3",
+          "end_hash": "LLL:ade9c558941d32f5",
+          "visit_frames": 569,
+          "bridge_frames_before": 0,
+          "cumulative_frames": 569
+        },
+        {
+          "step_idx": 1,
+          "target": "S6",
+          "stars_gained": [
+            "S6"
+          ],
+          "start_hash": "LLL:96fd73f1857a3cf6",
+          "end_hash": "LLL:f72ddb593590cfea",
+          "visit_frames": 642,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 1456
+        },
+        {
+          "step_idx": 2,
+          "target": "S4",
+          "stars_gained": [
+            "S4"
+          ],
+          "start_hash": "LLL:fc06eab588314df0",
+          "end_hash": "LLL:b1427503c26c1673",
+          "visit_frames": 370,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 2071
+        },
+        {
+          "step_idx": 3,
+          "target": "S1",
+          "stars_gained": [
+            "S1"
+          ],
+          "start_hash": "LLL:3860c700cd84ecd4",
+          "end_hash": "LLL:d0094c98821bd6d1",
+          "visit_frames": 569,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 2885
+        },
+        {
+          "step_idx": 4,
+          "target": "S2",
+          "stars_gained": [
+            "S2"
+          ],
+          "start_hash": "LLL:c7e77c30b1ffda65",
+          "end_hash": "LLL:592337f51bd5038a",
+          "visit_frames": 686,
+          "bridge_frames_before": 245,
+          "cumulative_frames": 3816
+        }
+      ],
+      "states_explored": 43,
+      "optimal_note": "Exact global optimum via bitmask Dijkstra DP."
+    },
+    "saved_frames": 0
+  },
+  "e2e_ttc_90hash": {
+    "gpu_screen_perf": {
+      "backend": "triton_cuda_rtx4080",
+      "n_timelines": 65536,
+      "horizon": 310,
+      "total_frames": 20316160,
+      "elapsed_s": 0.000756987021304667,
+      "fps": 26838188011.447147
+    },
+    "matrix_summary": {
+      "course": "TTC",
+      "total_cells": 450,
+      "verified_cells": 450,
+      "unique_start_hashes": 90,
+      "unique_end_hashes": 438,
+      "targets": [
+        "100c+S6",
+        "PatP",
+        "RitC",
+        "SoTT",
+        "TJoMB"
+      ],
+      "cache_hits": 0,
+      "evals": 450
+    },
+    "bank_summary": {
+      "course": "TTC",
+      "unique_hashes": 90,
+      "raw_attempts": 223,
+      "dedup_hits": 133,
+      "overlap_ratio": 2.478
+    },
+    "dp_solve_ms": 101.197,
+    "fixed_plan": {
+      "course": "TTC",
+      "feasible": true,
+      "total_frames": 1164,
+      "total_visit_frames": 1151,
+      "total_bridge_frames": 11,
+      "init_hub_frames": 2,
+      "star_order": [
+        "100c+S6",
+        "TJoMB",
+        "RitC",
+        "PatP",
+        "SoTT"
+      ],
+      "steps": [
+        {
+          "step_idx": 0,
+          "target": "100c+S6",
+          "stars_gained": [
+            "100c",
+            "S6"
+          ],
+          "start_hash": "TTC:2677c75ba96fff3a",
+          "end_hash": "TTC:86ab5183d6dcfc5e",
+          "visit_frames": 279,
+          "bridge_frames_before": 2,
+          "cumulative_frames": 281
+        },
+        {
+          "step_idx": 1,
+          "target": "TJoMB",
+          "stars_gained": [
+            "S4"
+          ],
+          "start_hash": "TTC:5d2de97a7602c23e",
+          "end_hash": "TTC:53b9556fee2ea4b6",
+          "visit_frames": 215,
+          "bridge_frames_before": 1,
+          "cumulative_frames": 497
+        },
+        {
+          "step_idx": 2,
+          "target": "RitC",
+          "stars_gained": [
+            "S1"
+          ],
+          "start_hash": "TTC:cb31b8d4d18f534c",
+          "end_hash": "TTC:7eea1c2ef277acf3",
+          "visit_frames": 170,
+          "bridge_frames_before": 2,
+          "cumulative_frames": 669
+        },
+        {
+          "step_idx": 3,
+          "target": "PatP",
+          "stars_gained": [
+            "S2"
+          ],
+          "start_hash": "TTC:c38aeac66b81639a",
+          "end_hash": "TTC:089ce479917d003a",
+          "visit_frames": 189,
+          "bridge_frames_before": 2,
+          "cumulative_frames": 860
+        },
+        {
+          "step_idx": 4,
+          "target": "SoTT",
+          "stars_gained": [
+            "S5"
+          ],
+          "start_hash": "TTC:ee1db4349b8a75cc",
+          "end_hash": "TTC:641a963c85bc0b5d",
+          "visit_frames": 298,
+          "bridge_frames_before": 6,
+          "cumulative_frames": 1164
+        }
+      ],
+      "states_explored": 811,
+      "optimal_note": "Exact global optimum via bitmask Dijkstra DP."
+    },
+    "optimal_plan": {
+      "course": "TTC",
+      "feasible": true,
+      "total_frames": 1162,
+      "total_visit_frames": 1149,
+      "total_bridge_frames": 6,
+      "init_hub_frames": 7,
+      "star_order": [
+        "SoTT",
+        "100c+S6",
+        "TJoMB",
+        "PatP",
+        "RitC"
+      ],
+      "steps": [
+        {
+          "step_idx": 0,
+          "target": "SoTT",
+          "stars_gained": [
+            "S5"
+          ],
+          "start_hash": "TTC:ada568423fa38a11",
+          "end_hash": "TTC:ea86e766e8e2e148",
+          "visit_frames": 300,
+          "bridge_frames_before": 7,
+          "cumulative_frames": 307
+        },
+        {
+          "step_idx": 1,
+          "target": "100c+S6",
+          "stars_gained": [
+            "100c",
+            "S6"
+          ],
+          "start_hash": "TTC:9a287bb75676a8ea",
+          "end_hash": "TTC:969ec3359ed76d43",
+          "visit_frames": 275,
+          "bridge_frames_before": 1,
+          "cumulative_frames": 583
+        },
+        {
+          "step_idx": 2,
+          "target": "TJoMB",
+          "stars_gained": [
+            "S4"
+          ],
+          "start_hash": "TTC:ce993907518dc4f7",
+          "end_hash": "TTC:fc270e2fe1e72ef5",
+          "visit_frames": 215,
+          "bridge_frames_before": 2,
+          "cumulative_frames": 800
+        },
+        {
+          "step_idx": 3,
+          "target": "PatP",
+          "stars_gained": [
+            "S2"
+          ],
+          "start_hash": "TTC:7cd0b9b464f93fc5",
+          "end_hash": "TTC:d828e18eb3806060",
+          "visit_frames": 189,
+          "bridge_frames_before": 1,
+          "cumulative_frames": 990
+        },
+        {
+          "step_idx": 4,
+          "target": "RitC",
+          "stars_gained": [
+            "S1"
+          ],
+          "start_hash": "TTC:b2eba14da3fe51e0",
+          "end_hash": "TTC:9a2c17c5f2bd1971",
+          "visit_frames": 170,
+          "bridge_frames_before": 2,
+          "cumulative_frames": 1162
+        }
+      ],
+      "states_explored": 9457,
+      "optimal_note": "Exact global optimum via bitmask Dijkstra DP."
+    },
+    "saved_frames": 2
+  },
+  "unit_tests": {
+    "passed": true,
+    "dp_frames": 732,
+    "brute_force_frames": 732,
+    "order": [
+      "S1",
+      "100c+S2",
+      "S3"
+    ]
+  },
+  "total_wall_s": 11.96
+}

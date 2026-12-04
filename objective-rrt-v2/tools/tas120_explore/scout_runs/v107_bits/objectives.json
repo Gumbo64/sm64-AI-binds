@@ -1,0 +1,241 @@
+[
+  {
+    "id": 0,
+    "kind": "Root",
+    "name": "Star120JPAtlas",
+    "doc": null,
+    "params": {
+      "grid_log2": 10,
+      "key_course_stars": true,
+      "key_ddd_sub": true,
+      "key_holding": false,
+      "key_red_coins": false,
+      "key_save_mask": 521207758
+    },
+    "children": [
+      1,
+      6
+    ],
+    "fields": [
+      "level",
+      "keys",
+      "stars",
+      "pos",
+      "red_coins",
+      "holding",
+      "ddd_sub",
+      "save_bits",
+      "star_set"
+    ]
+  },
+  {
+    "id": 1,
+    "kind": "Stage",
+    "name": "Course_BitS",
+    "doc": "Phase 4 (Visit #107): Bowser in the Sky (8r -> Star 120 + Pipe to Bowser 3) with declarative Spline progress.",
+    "params": {
+      "directive_weights": {
+        "Mission::BowserCourse": 22.0,
+        "Mission::ReachRedCoinStar": 24.0,
+        "Pipe::Enter": 22.0,
+        "PurpleSwitch::Press": 16.0,
+        "RedCoin::Next": 22.0,
+        "Star::Collect": 24.0
+      },
+      "grid_log2": 8,
+      "key_red_coin_mask": true,
+      "key_red_coins": true,
+      "level": 21,
+      "max_stars": 120,
+      "min_stars": 0,
+      "progress": {
+        "kind": "spline",
+        "name": "bits"
+      },
+      "red_coin_star": 0,
+      "stage_bonus": 90,
+      "y_grid_log2": 8
+    },
+    "children": [
+      2,
+      3,
+      4,
+      5
+    ],
+    "fields": [
+      "pos",
+      "vy_dir",
+      "yaw_q",
+      "health",
+      "red_coins",
+      "coins",
+      "red_coin_mask",
+      "ttc_speed",
+      "water_level",
+      "coin_pareto",
+      "supply_sig"
+    ]
+  },
+  {
+    "id": 2,
+    "kind": "PhaseLens",
+    "name": "BitSMovingPlats",
+    "doc": null,
+    "params": {
+      "center": [
+        350,
+        2600,
+        0
+      ],
+      "grid_log2": 6,
+      "phase_bins": 8,
+      "phase_step": 30,
+      "radius": 1000
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "hspeed",
+      "yaw",
+      "action",
+      "payoff",
+      "vspeed",
+      "caught",
+      "phase"
+    ]
+  },
+  {
+    "id": 3,
+    "kind": "PurpleSwitchPress",
+    "name": "BitSPurpleSwitch",
+    "doc": null,
+    "params": {
+      "grid_log2": 7,
+      "max_dist": 1200,
+      "step": 600
+    },
+    "children": [],
+    "fields": [
+      "dist",
+      "state",
+      "done",
+      "act",
+      "ang",
+      "tpos",
+      "extra"
+    ]
+  },
+  {
+    "id": 4,
+    "kind": "StarCollect",
+    "name": "BitSRedStar",
+    "doc": null,
+    "params": {
+      "emit_pos": false,
+      "grid_log2": 8,
+      "max_dist": 1200,
+      "step": 600
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "dist",
+      "spawning"
+    ]
+  },
+  {
+    "id": 5,
+    "kind": "Lens",
+    "name": "BitSPipe",
+    "doc": null,
+    "params": {
+      "actions": [],
+      "center": [
+        351,
+        6652,
+        -6030
+      ],
+      "grid_log2": 7,
+      "radius": 600,
+      "speed_step": 0,
+      "yaw_sectors": 4
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "hspeed",
+      "yaw",
+      "action",
+      "payoff",
+      "vspeed",
+      "caught",
+      "phase"
+    ]
+  },
+  {
+    "id": 6,
+    "kind": "Stage",
+    "name": "Bowser3",
+    "doc": "Phase 4 (Visit #108): Final Bowser fight at 120 stars.",
+    "params": {
+      "directive_weights": {
+        "Bowser::*": 24.0,
+        "Dialog::Read": 24.0,
+        "Object::Grab": 0.0,
+        "Star::Collect": 28.0
+      },
+      "grid_log2": 8,
+      "level": 34,
+      "max_stars": 120,
+      "min_stars": 0,
+      "stage_bonus": 96,
+      "y_grid_log2": 8
+    },
+    "children": [
+      7
+    ],
+    "fields": [
+      "pos",
+      "vy_dir",
+      "yaw_q",
+      "health",
+      "red_coins",
+      "coins",
+      "red_coin_mask",
+      "ttc_speed",
+      "water_level",
+      "coin_pareto",
+      "supply_sig"
+    ]
+  },
+  {
+    "id": 7,
+    "kind": "Boss",
+    "name": "Bowser3Fight",
+    "doc": null,
+    "params": {
+      "bhv": "bhvBowser",
+      "boss_grid_log2": 8,
+      "dy_step": 0,
+      "grid_log2": 8,
+      "sectors": 8,
+      "spin_step": 1024,
+      "step": 200
+    },
+    "children": [],
+    "fields": [
+      "pos",
+      "held",
+      "dist",
+      "boss_pos",
+      "health",
+      "boss_action",
+      "boss_yaw",
+      "dy",
+      "yaw",
+      "spin",
+      "key_y",
+      "rel_angle"
+    ]
+  }
+]

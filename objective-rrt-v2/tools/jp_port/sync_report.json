@@ -1,0 +1,4088 @@
+{
+  "source_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
+  "jp_boot_frames": 1579,
+  "us_boot_frames": 1646,
+  "boot_savings_frames": -67,
+  "continuous_stage12": {
+    "m64_path": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/7310M-120star-jp-stage12.m64",
+    "jp_total_frames": 4172,
+    "boot_frames": 1579,
+    "visits_passed_continuous": 2,
+    "stars_reached_continuous": 2,
+    "stage2_recovered_continuous": [],
+    "stopped_at": {
+      "visit_idx": 2,
+      "level": "CCM",
+      "stars_before": 2,
+      "us_stars_end": 4,
+      "jp_stars_end": 2,
+      "end_dist": 2738.06
+    },
+    "passed_visits": [
+      {
+        "visit_idx": 0,
+        "level": "VCutM",
+        "stage": 1,
+        "us_frame": 2685,
+        "jp_frame": 2620,
+        "delta": -65,
+        "stars": 1,
+        "dist": 0.0
+      },
+      {
+        "visit_idx": 1,
+        "level": "CCM",
+        "stage": 1,
+        "us_frame": 4237,
+        "jp_frame": 4172,
+        "delta": -65,
+        "stars": 2,
+        "dist": 0.0
+      }
+    ],
+    "elapsed_sec": 48.67
+  },
+  "per_visit_audit_summary": {
+    "total_visits": 109,
+    "total_stars": 120,
+    "stage1_passed_visits": 65,
+    "stage1_passed_stars": 63,
+    "stage2_recovered_visits": 10,
+    "stage2_recovered_stars": 10,
+    "combined_passed_visits": 75,
+    "combined_passed_stars": 73,
+    "remaining_failed_visits": 34,
+    "remaining_failed_stars": 47,
+    "remaining_failed_frame_budget_sum": 46766,
+    "elapsed_sec": 208.58
+  },
+  "per_visit_audit": [
+    {
+      "visit_idx": 0,
+      "level": 18,
+      "level_name": "VCutM",
+      "act": 0,
+      "entry_frame": 1852,
+      "exit_frame": 2683,
+      "us_duration": 832,
+      "stars_before": 0,
+      "stars_after": 1,
+      "star_gain": 1,
+      "stars_collected": [
+        "VCutM:S1"
+      ],
+      "dialogs_in_visit": [
+        129
+      ],
+      "gt_delta_at_entry": -67,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 2,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 1891,
+          "us_id": 129,
+          "jp_id": 129,
+          "us_dur": 25,
+          "jp_dur": 27,
+          "delta": 2,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 1,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "entry_frame": 3393,
+      "exit_frame": 4235,
+      "us_duration": 843,
+      "stars_before": 1,
+      "stars_after": 2,
+      "star_gain": 1,
+      "stars_collected": [
+        "CCM:S1"
+      ],
+      "dialogs_in_visit": [
+        48
+      ],
+      "gt_delta_at_entry": -65,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 3476,
+          "us_id": 48,
+          "jp_id": 48,
+          "us_dur": 16,
+          "jp_dur": 16,
+          "delta": 0,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 2,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 2,
+      "entry_frame": 4488,
+      "exit_frame": 6797,
+      "us_duration": 2310,
+      "stars_before": 2,
+      "stars_after": 4,
+      "star_gain": 2,
+      "stars_collected": [
+        "CCM:100c",
+        "CCM:S3"
+      ],
+      "dialogs_in_visit": [
+        55,
+        13,
+        142,
+        56
+      ],
+      "gt_delta_at_entry": -65,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 721,
+      "stage1_end_dist": 2738.06,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 4951,
+        "rel_frame": 463,
+        "dist": 21.79,
+        "us_act": "0x400044a",
+        "jp_act": "0x400044a",
+        "us_pos": [
+          -425.6,
+          3471.0,
+          -1142.3
+        ],
+        "jp_pos": [
+          -439.4,
+          3471.0,
+          -1159.2
+        ]
+      },
+      "root_cause": "CCM baby penguin RNG push + 100c coin scatter",
+      "frame_budget": 2310,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/002_CCM_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/002_CCM_s100c.bin"
+    },
+    {
+      "visit_idx": 3,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "entry_frame": 7050,
+      "exit_frame": 7689,
+      "us_duration": 640,
+      "stars_before": 4,
+      "stars_after": 5,
+      "star_gain": 1,
+      "stars_collected": [
+        "CCM:S2"
+      ],
+      "dialogs_in_visit": [
+        58
+      ],
+      "gt_delta_at_entry": -65,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 245,
+      "stage1_end_dist": 3451.05,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 7197,
+        "rel_frame": 147,
+        "dist": 26.19,
+        "us_act": "0x4000440",
+        "jp_act": "0x4000440",
+        "us_pos": [
+          -611.0,
+          3471.0,
+          -1030.3
+        ],
+        "jp_pos": [
+          -598.8,
+          3471.0,
+          -1053.5
+        ]
+      },
+      "root_cause": "CCM Tuxie's Mother JP star spawn coords (3500 vs 3167)",
+      "frame_budget": 640,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/003_CCM_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/003_CCM_sS2.bin"
+    },
+    {
+      "visit_idx": 4,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "entry_frame": 7942,
+      "exit_frame": 9016,
+      "us_duration": 1075,
+      "stars_before": 5,
+      "stars_after": 6,
+      "star_gain": 1,
+      "stars_collected": [
+        "CCM:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -65,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 5,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 5,
+      "entry_frame": 9269,
+      "exit_frame": 10480,
+      "us_duration": 1212,
+      "stars_before": 6,
+      "stars_after": 7,
+      "star_gain": 1,
+      "stars_collected": [
+        "CCM:S5"
+      ],
+      "dialogs_in_visit": [
+        110,
+        111
+      ],
+      "gt_delta_at_entry": -65,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 33,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 9463,
+          "us_id": 110,
+          "jp_id": 110,
+          "us_dur": 21,
+          "jp_dur": 43,
+          "delta": 22,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 10194,
+          "us_id": 111,
+          "jp_id": 111,
+          "us_dur": 21,
+          "jp_dur": 32,
+          "delta": 11,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 6,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "entry_frame": 10733,
+      "exit_frame": 11053,
+      "us_duration": 321,
+      "stars_before": 7,
+      "stars_after": 8,
+      "star_gain": 1,
+      "stars_collected": [
+        "CCM:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -32,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 7,
+      "level": 27,
+      "level_name": "PSS",
+      "act": 1,
+      "entry_frame": 11450,
+      "exit_frame": 12287,
+      "us_duration": 838,
+      "stars_before": 8,
+      "stars_after": 9,
+      "star_gain": 1,
+      "stars_collected": [
+        "PSS:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -32,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 8,
+      "level": 17,
+      "level_name": "BitDW",
+      "act": 1,
+      "entry_frame": 12587,
+      "exit_frame": 13697,
+      "us_duration": 1111,
+      "stars_before": 9,
+      "stars_after": 10,
+      "star_gain": 1,
+      "stars_collected": [
+        "BitDW:S1"
+      ],
+      "dialogs_in_visit": [
+        90,
+        14
+      ],
+      "gt_delta_at_entry": -32,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 2,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 12626,
+          "us_id": 90,
+          "jp_id": 90,
+          "us_dur": 16,
+          "jp_dur": 16,
+          "delta": 0,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 13617,
+          "us_id": 14,
+          "jp_id": 14,
+          "us_dur": 30,
+          "jp_dur": 32,
+          "delta": 2,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 9,
+      "level": 29,
+      "level_name": "TotWC",
+      "act": 1,
+      "entry_frame": 13759,
+      "exit_frame": 14441,
+      "us_duration": 683,
+      "stars_before": 10,
+      "stars_after": 11,
+      "star_gain": 1,
+      "stars_collected": [
+        "TotWC:S1"
+      ],
+      "dialogs_in_visit": [
+        131
+      ],
+      "gt_delta_at_entry": -30,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": -5,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 13801,
+          "us_id": 131,
+          "jp_id": 131,
+          "us_dur": 43,
+          "jp_dur": 38,
+          "delta": -5,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 10,
+      "level": 27,
+      "level_name": "PSS",
+      "act": 1,
+      "entry_frame": 14743,
+      "exit_frame": 15454,
+      "us_duration": 712,
+      "stars_before": 11,
+      "stars_after": 12,
+      "star_gain": 1,
+      "stars_collected": [
+        "PSS:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 11,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "entry_frame": 15795,
+      "exit_frame": 16814,
+      "us_duration": 1020,
+      "stars_before": 12,
+      "stars_after": 13,
+      "star_gain": 1,
+      "stars_collected": [
+        "WF:S1"
+      ],
+      "dialogs_in_visit": [
+        30,
+        114,
+        115
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 164,
+      "stage1_end_dist": 6355.8,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 15878,
+          "us_id": 30,
+          "jp_id": 30,
+          "us_dur": 43,
+          "jp_dur": 38,
+          "delta": -5,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 16142,
+          "us_id": 114,
+          "jp_id": 114,
+          "us_dur": 39,
+          "jp_dur": 54,
+          "delta": 15,
+          "post_dist": 32.97
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 16122,
+        "rel_frame": 327,
+        "dist": 32.97,
+        "us_act": "0x20001306",
+        "jp_act": "0x4000445",
+        "us_pos": [
+          561.4,
+          3584.0,
+          41.4
+        ],
+        "jp_pos": [
+          528.4,
+          3584.0,
+          41.4
+        ]
+      },
+      "root_cause": "WF Whomp King BUGFIX_DIALOG_TIME_STOP (+1f stop pos)",
+      "frame_budget": 1020,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/011_WF_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/011_WF_sS1.bin"
+    },
+    {
+      "visit_idx": 12,
+      "level": 24,
+      "level_name": "WF",
+      "act": 2,
+      "entry_frame": 17067,
+      "exit_frame": 17528,
+      "us_duration": 462,
+      "stars_before": 13,
+      "stars_after": 14,
+      "star_gain": 1,
+      "stars_collected": [
+        "WF:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 13,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "entry_frame": 17781,
+      "exit_frame": 18159,
+      "us_duration": 379,
+      "stars_before": 14,
+      "stars_after": 15,
+      "star_gain": 1,
+      "stars_collected": [
+        "WF:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 14,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "entry_frame": 18412,
+      "exit_frame": 19994,
+      "us_duration": 1583,
+      "stars_before": 15,
+      "stars_after": 17,
+      "star_gain": 2,
+      "stars_collected": [
+        "WF:100c",
+        "WF:S4"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 153,
+      "stage1_end_dist": 6486.09,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 19689,
+        "rel_frame": 1277,
+        "dist": 127.84,
+        "us_act": "0x800034b",
+        "jp_act": "0x100088c",
+        "us_pos": [
+          1290.3,
+          2560.0,
+          1383.6
+        ],
+        "jp_pos": [
+          1337.7,
+          2448.0,
+          1422.9
+        ]
+      },
+      "root_cause": "WF 100-coin scatter / enemy RNG",
+      "frame_budget": 1583,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/014_WF_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/014_WF_s100c.bin"
+    },
+    {
+      "visit_idx": 15,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "entry_frame": 20247,
+      "exit_frame": 20668,
+      "us_duration": 422,
+      "stars_before": 17,
+      "stars_after": 18,
+      "star_gain": 1,
+      "stars_collected": [
+        "WF:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 16,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "entry_frame": 20921,
+      "exit_frame": 21239,
+      "us_duration": 319,
+      "stars_before": 18,
+      "stars_after": 19,
+      "star_gain": 1,
+      "stars_collected": [
+        "WF:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 17,
+      "level": 9,
+      "level_name": "BoB",
+      "act": 1,
+      "entry_frame": 21672,
+      "exit_frame": 22109,
+      "us_duration": 438,
+      "stars_before": 19,
+      "stars_after": 20,
+      "star_gain": 1,
+      "stars_collected": [
+        "BoB:S6"
+      ],
+      "dialogs_in_visit": [
+        0
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 31,
+      "stage1_end_dist": 6484.07,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 21755,
+          "us_id": 0,
+          "jp_id": 0,
+          "us_dur": 34,
+          "jp_dur": 38,
+          "delta": 4,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 21889,
+        "rel_frame": 217,
+        "dist": 115.6,
+        "us_act": "0x4808459",
+        "jp_act": "0x20464",
+        "us_pos": [
+          -2491.0,
+          178.3,
+          5939.0
+        ],
+        "jp_pos": [
+          -2590.5,
+          164.9,
+          5996.2
+        ]
+      },
+      "stage2_method": "rng_jitter",
+      "stage2_wait_frames": 0,
+      "stage2_rng_steps": 1,
+      "stage2_delta_frames": 4,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 18,
+      "level": 9,
+      "level_name": "BoB",
+      "act": 1,
+      "entry_frame": 22314,
+      "exit_frame": 23404,
+      "us_duration": 1091,
+      "stars_before": 20,
+      "stars_after": 21,
+      "star_gain": 1,
+      "stars_collected": [
+        "BoB:S1"
+      ],
+      "dialogs_in_visit": [
+        17,
+        116
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 293,
+      "stage1_end_dist": 8663.2,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 22696,
+          "us_id": 17,
+          "jp_id": 17,
+          "us_dur": 66,
+          "jp_dur": 43,
+          "delta": -23,
+          "post_dist": 47.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 22677,
+        "rel_frame": 363,
+        "dist": 47.0,
+        "us_act": "0x20001306",
+        "jp_act": "0x20001306",
+        "us_pos": [
+          1972.8,
+          4293.0,
+          -5868.8
+        ],
+        "jp_pos": [
+          1929.4,
+          4293.0,
+          -5850.8
+        ]
+      },
+      "root_cause": "BoB King Bob-omb BUGFIX_DIALOG_TIME_STOP / throw timing",
+      "frame_budget": 1091,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/018_BoB_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/018_BoB_sS1.bin"
+    },
+    {
+      "visit_idx": 19,
+      "level": 9,
+      "level_name": "BoB",
+      "act": 2,
+      "entry_frame": 23657,
+      "exit_frame": 26173,
+      "us_duration": 2517,
+      "stars_before": 21,
+      "stars_after": 23,
+      "star_gain": 2,
+      "stars_collected": [
+        "BoB:100c",
+        "BoB:S2"
+      ],
+      "dialogs_in_visit": [
+        5,
+        7,
+        13
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 279,
+      "stage1_end_dist": 8542.29,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 23822,
+          "us_id": 5,
+          "jp_id": 5,
+          "us_dur": 66,
+          "jp_dur": 65,
+          "delta": -1,
+          "post_dist": 49.65
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 23803,
+        "rel_frame": 146,
+        "dist": 49.65,
+        "us_act": "0x20001306",
+        "jp_act": "0x20001306",
+        "us_pos": [
+          -4191.8,
+          -0.0,
+          5523.7
+        ],
+        "jp_pos": [
+          -4146.0,
+          -0.0,
+          5504.5
+        ]
+      },
+      "root_cause": "BoB 100-coin scatter / enemy RNG",
+      "frame_budget": 2517,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/019_BoB_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/019_BoB_s100c.bin"
+    },
+    {
+      "visit_idx": 20,
+      "level": 9,
+      "level_name": "BoB",
+      "act": 3,
+      "entry_frame": 26426,
+      "exit_frame": 27007,
+      "us_duration": 582,
+      "stars_before": 23,
+      "stars_after": 24,
+      "star_gain": 1,
+      "stars_collected": [
+        "BoB:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 27,
+      "stage1_end_dist": 7318.32,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 26608,
+        "rel_frame": 182,
+        "dist": 108.5,
+        "us_act": "0xc000232",
+        "jp_act": "0x10208b0",
+        "us_pos": [
+          -2504.6,
+          175.3,
+          5958.7
+        ],
+        "jp_pos": [
+          -2606.9,
+          173.3,
+          5994.6
+        ]
+      },
+      "stage2_method": "rng_jitter",
+      "stage2_wait_frames": 0,
+      "stage2_rng_steps": 1,
+      "stage2_delta_frames": 0,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 21,
+      "level": 9,
+      "level_name": "BoB",
+      "act": 1,
+      "entry_frame": 27260,
+      "exit_frame": 28266,
+      "us_duration": 1007,
+      "stars_before": 24,
+      "stars_after": 25,
+      "star_gain": 1,
+      "stars_collected": [
+        "BoB:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 22,
+      "level": 9,
+      "level_name": "BoB",
+      "act": 3,
+      "entry_frame": 28519,
+      "exit_frame": 29314,
+      "us_duration": 796,
+      "stars_before": 25,
+      "stars_after": 26,
+      "star_gain": 1,
+      "stars_collected": [
+        "BoB:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 23,
+      "level": 4,
+      "level_name": "BBH",
+      "act": 1,
+      "entry_frame": 29904,
+      "exit_frame": 31156,
+      "us_duration": 1253,
+      "stars_before": 26,
+      "stars_after": 27,
+      "star_gain": 1,
+      "stars_collected": [
+        "BBH:S1"
+      ],
+      "dialogs_in_visit": [
+        98,
+        107,
+        107,
+        108
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 432,
+      "stage1_end_dist": 1525.77,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 29987,
+          "us_id": 98,
+          "jp_id": 98,
+          "us_dur": 16,
+          "jp_dur": 16,
+          "delta": 0,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 30331,
+          "us_id": 107,
+          "jp_id": 107,
+          "us_dur": 30,
+          "jp_dur": 21,
+          "delta": -9,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 30379,
+        "rel_frame": 475,
+        "dist": 2.93,
+        "us_act": "0x4000440",
+        "jp_act": "0x4000440",
+        "us_pos": [
+          -640.3,
+          512.0,
+          102.9
+        ],
+        "jp_pos": [
+          -639.8,
+          512.0,
+          100.0
+        ]
+      },
+      "root_cause": "BBH hyperspeed / BLJ or object phase/RNG",
+      "frame_budget": 1253,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/023_BBH_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/023_BBH_sS1.bin"
+    },
+    {
+      "visit_idx": 24,
+      "level": 4,
+      "level_name": "BBH",
+      "act": 2,
+      "entry_frame": 31532,
+      "exit_frame": 32544,
+      "us_duration": 1013,
+      "stars_before": 27,
+      "stars_after": 28,
+      "star_gain": 1,
+      "stars_collected": [
+        "BBH:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 27,
+      "stage1_end_dist": 1377.34,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 31971,
+        "rel_frame": 439,
+        "dist": 5.77,
+        "us_act": "0x479",
+        "jp_act": "0x479",
+        "us_pos": [
+          2703.5,
+          819.0,
+          -682.6
+        ],
+        "jp_pos": [
+          2698.1,
+          819.0,
+          -684.6
+        ]
+      },
+      "stage2_method": "entry_wait",
+      "stage2_wait_frames": 35,
+      "stage2_rng_steps": 0,
+      "stage2_delta_frames": 35,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 25,
+      "level": 4,
+      "level_name": "BBH",
+      "act": 2,
+      "entry_frame": 32920,
+      "exit_frame": 33394,
+      "us_duration": 475,
+      "stars_before": 28,
+      "stars_after": 29,
+      "star_gain": 1,
+      "stars_collected": [
+        "BBH:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 26,
+      "level": 4,
+      "level_name": "BBH",
+      "act": 2,
+      "entry_frame": 33770,
+      "exit_frame": 34683,
+      "us_duration": 914,
+      "stars_before": 29,
+      "stars_after": 30,
+      "star_gain": 1,
+      "stars_collected": [
+        "BBH:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 27,
+      "stage1_end_dist": 1740.64,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 34378,
+        "rel_frame": 608,
+        "dist": 40.69,
+        "us_act": "0x10008a6",
+        "jp_act": "0x10008a6",
+        "us_pos": [
+          129.1,
+          1867.0,
+          -339.4
+        ],
+        "jp_pos": [
+          129.1,
+          1907.7,
+          -339.4
+        ]
+      },
+      "stage2_method": "rng_jitter",
+      "stage2_wait_frames": 0,
+      "stage2_rng_steps": 2,
+      "stage2_delta_frames": 0,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 27,
+      "level": 4,
+      "level_name": "BBH",
+      "act": 2,
+      "entry_frame": 35123,
+      "exit_frame": 37557,
+      "us_duration": 2435,
+      "stars_before": 30,
+      "stars_after": 32,
+      "star_gain": 2,
+      "stars_collected": [
+        "BBH:100c",
+        "BBH:S2"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 126,
+      "stage1_end_dist": 1096.62,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 35747,
+        "rel_frame": 624,
+        "dist": 7.4,
+        "us_act": "0x4000440",
+        "jp_act": "0x20465",
+        "us_pos": [
+          432.8,
+          -0.0,
+          -359.6
+        ],
+        "jp_pos": [
+          433.8,
+          -0.0,
+          -367.0
+        ]
+      },
+      "root_cause": "BBH 100-coin scatter / enemy RNG",
+      "frame_budget": 2435,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/027_BBH_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/027_BBH_s100c.bin"
+    },
+    {
+      "visit_idx": 28,
+      "level": 4,
+      "level_name": "BBH",
+      "act": 2,
+      "entry_frame": 37933,
+      "exit_frame": 38750,
+      "us_duration": 818,
+      "stars_before": 32,
+      "stars_after": 33,
+      "star_gain": 1,
+      "stars_collected": [
+        "BBH:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 29,
+      "level": 18,
+      "level_name": "VCutM",
+      "act": 2,
+      "entry_frame": 39238,
+      "exit_frame": 39624,
+      "us_duration": 387,
+      "stars_before": 33,
+      "stars_after": 33,
+      "star_gain": 0,
+      "stars_collected": [],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 59,
+      "stage1_end_dist": 6778.91,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 39481,
+        "rel_frame": 243,
+        "dist": 7355.19,
+        "us_act": "0x400044a",
+        "jp_act": "0xc400201",
+        "us_pos": [
+          1422.7,
+          -1749.0,
+          -6008.0
+        ],
+        "jp_pos": [
+          -1024.0,
+          -50.0,
+          717.0
+        ]
+      },
+      "root_cause": "VCutM hyperspeed / BLJ or object phase/RNG",
+      "frame_budget": 387,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/029_VCutM_snostar.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/029_VCutM_snostar.bin"
+    },
+    {
+      "visit_idx": 30,
+      "level": 23,
+      "level_name": "DDD",
+      "act": 1,
+      "entry_frame": 40393,
+      "exit_frame": 43149,
+      "us_duration": 2757,
+      "stars_before": 33,
+      "stars_after": 35,
+      "star_gain": 2,
+      "stars_collected": [
+        "DDD:100c",
+        "DDD:S3"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -35,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 11,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 42908,
+          "us_id": 13,
+          "jp_id": 13,
+          "us_dur": 21,
+          "jp_dur": 32,
+          "delta": 11,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 31,
+      "level": 23,
+      "level_name": "DDD",
+      "act": 1,
+      "entry_frame": 43408,
+      "exit_frame": 44353,
+      "us_duration": 946,
+      "stars_before": 35,
+      "stars_after": 36,
+      "star_gain": 1,
+      "stars_collected": [
+        "DDD:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -24,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 32,
+      "level": 23,
+      "level_name": "DDD",
+      "act": 1,
+      "entry_frame": 44612,
+      "exit_frame": 45745,
+      "us_duration": 1134,
+      "stars_before": 36,
+      "stars_after": 37,
+      "star_gain": 1,
+      "stars_collected": [
+        "DDD:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -24,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 33,
+      "level": 23,
+      "level_name": "DDD",
+      "act": 1,
+      "entry_frame": 46004,
+      "exit_frame": 47250,
+      "us_duration": 1247,
+      "stars_before": 37,
+      "stars_after": 38,
+      "star_gain": 1,
+      "stars_collected": [
+        "DDD:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -24,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 34,
+      "level": 23,
+      "level_name": "DDD",
+      "act": 1,
+      "entry_frame": 47509,
+      "exit_frame": 48545,
+      "us_duration": 1037,
+      "stars_before": 38,
+      "stars_after": 39,
+      "star_gain": 1,
+      "stars_collected": [
+        "DDD:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -24,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 35,
+      "level": 23,
+      "level_name": "DDD",
+      "act": 5,
+      "entry_frame": 48846,
+      "exit_frame": 49416,
+      "us_duration": 571,
+      "stars_before": 39,
+      "stars_after": 40,
+      "star_gain": 1,
+      "stars_collected": [
+        "DDD:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -24,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 36,
+      "level": 19,
+      "level_name": "BitFS",
+      "act": 5,
+      "entry_frame": 49640,
+      "exit_frame": 51250,
+      "us_duration": 1611,
+      "stars_before": 40,
+      "stars_after": 41,
+      "star_gain": 1,
+      "stars_collected": [
+        "BitFS:S1"
+      ],
+      "dialogs_in_visit": [
+        14
+      ],
+      "gt_delta_at_entry": -24,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 2,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 51061,
+          "us_id": 14,
+          "jp_id": 14,
+          "us_dur": 30,
+          "jp_dur": 32,
+          "delta": 2,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 37,
+      "level": 33,
+      "level_name": "Bowser2",
+      "act": 5,
+      "entry_frame": 51251,
+      "exit_frame": 52306,
+      "us_duration": 1056,
+      "stars_before": 41,
+      "stars_after": 41,
+      "star_gain": 0,
+      "stars_collected": [],
+      "dialogs_in_visit": [
+        92,
+        120
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 36,
+      "stage1_end_dist": 4847.98,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 51431,
+          "us_id": 92,
+          "jp_id": 92,
+          "us_dur": 30,
+          "jp_dur": 43,
+          "delta": 13,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 51930,
+          "us_id": 120,
+          "jp_id": 120,
+          "us_dur": 48,
+          "jp_dur": 43,
+          "delta": -5,
+          "post_dist": 9.81
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 51922,
+        "rel_frame": 671,
+        "dist": 9.81,
+        "us_act": "0x20001306",
+        "jp_act": "0x20001306",
+        "us_pos": [
+          138.1,
+          1229.0,
+          107.4
+        ],
+        "jp_pos": [
+          147.8,
+          1229.0,
+          106.0
+        ]
+      },
+      "root_cause": "Bowser2 Bowser AI RNG / bomb throw timing",
+      "frame_budget": 1056,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/037_Bowser2_snostar.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/037_Bowser2_snostar.bin"
+    },
+    {
+      "visit_idx": 38,
+      "level": 6,
+      "level_name": "Castle",
+      "act": 5,
+      "entry_frame": 52307,
+      "exit_frame": 53589,
+      "us_duration": 1283,
+      "stars_before": 41,
+      "stars_after": 43,
+      "star_gain": 2,
+      "stars_collected": [
+        "Castle:MIPS1",
+        "Castle:Toad1"
+      ],
+      "dialogs_in_visit": [
+        84,
+        14,
+        82,
+        14
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 1086,
+      "stage1_end_dist": 6908.8,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 52518,
+        "rel_frame": 211,
+        "dist": 2.37,
+        "us_act": "0x4000440",
+        "jp_act": "0x4000440",
+        "us_pos": [
+          3378.8,
+          -1074.0,
+          1991.2
+        ],
+        "jp_pos": [
+          3377.9,
+          -1074.0,
+          1989.0
+        ]
+      },
+      "root_cause": "MIPS JP speed / rabbit RNG & pathing",
+      "frame_budget": 1283,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/038_Castle_sMIPS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/038_Castle_sMIPS1.bin"
+    },
+    {
+      "visit_idx": 39,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 1,
+      "entry_frame": 53590,
+      "exit_frame": 54069,
+      "us_duration": 480,
+      "stars_before": 43,
+      "stars_after": 43,
+      "star_gain": 0,
+      "stars_collected": [],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 40,
+      "level": 28,
+      "level_name": "CotMC",
+      "act": 1,
+      "entry_frame": 54070,
+      "exit_frame": 54771,
+      "us_duration": 702,
+      "stars_before": 43,
+      "stars_after": 44,
+      "star_gain": 1,
+      "stars_collected": [
+        "CotMC:S1"
+      ],
+      "dialogs_in_visit": [
+        130
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 29,
+      "stage1_end_dist": 3271.01,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 54109,
+          "us_id": 130,
+          "jp_id": 130,
+          "us_dur": 25,
+          "jp_dur": 27,
+          "delta": 2,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 54531,
+        "rel_frame": 461,
+        "dist": 21.42,
+        "us_act": "0x44f2",
+        "jp_act": "0x44f2",
+        "us_pos": [
+          -194.5,
+          -397.7,
+          -6663.9
+        ],
+        "jp_pos": [
+          -184.0,
+          -400.6,
+          -6682.4
+        ]
+      },
+      "root_cause": "CotMC dialog ([130]) time-stop / post-dialog phase",
+      "frame_budget": 702,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/040_CotMC_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/040_CotMC_sS1.bin"
+    },
+    {
+      "visit_idx": 41,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 1,
+      "entry_frame": 55039,
+      "exit_frame": 57706,
+      "us_duration": 2668,
+      "stars_before": 44,
+      "stars_after": 46,
+      "star_gain": 2,
+      "stars_collected": [
+        "HMC:100c",
+        "HMC:S2"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 153,
+      "stage1_end_dist": 6976.45,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 56380,
+        "rel_frame": 1341,
+        "dist": 4.94,
+        "us_act": "0x4000470",
+        "jp_act": "0x4000470",
+        "us_pos": [
+          2232.7,
+          205.0,
+          234.7
+        ],
+        "jp_pos": [
+          2234.6,
+          205.0,
+          239.2
+        ]
+      },
+      "root_cause": "HMC 100-coin scatter / enemy RNG",
+      "frame_budget": 2668,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/041_HMC_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/041_HMC_s100c.bin"
+    },
+    {
+      "visit_idx": 42,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 1,
+      "entry_frame": 57974,
+      "exit_frame": 58419,
+      "us_duration": 446,
+      "stars_before": 46,
+      "stars_after": 47,
+      "star_gain": 1,
+      "stars_collected": [
+        "HMC:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 43,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 3,
+      "entry_frame": 58687,
+      "exit_frame": 59203,
+      "us_duration": 517,
+      "stars_before": 47,
+      "stars_after": 48,
+      "star_gain": 1,
+      "stars_collected": [
+        "HMC:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 44,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 4,
+      "entry_frame": 59427,
+      "exit_frame": 59935,
+      "us_duration": 509,
+      "stars_before": 48,
+      "stars_after": 49,
+      "star_gain": 1,
+      "stars_collected": [
+        "HMC:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 45,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 5,
+      "entry_frame": 60159,
+      "exit_frame": 60667,
+      "us_duration": 509,
+      "stars_before": 49,
+      "stars_after": 50,
+      "star_gain": 1,
+      "stars_collected": [
+        "HMC:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 46,
+      "level": 7,
+      "level_name": "HMC",
+      "act": 6,
+      "entry_frame": 60891,
+      "exit_frame": 61399,
+      "us_duration": 509,
+      "stars_before": 50,
+      "stars_after": 51,
+      "star_gain": 1,
+      "stars_collected": [
+        "HMC:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 47,
+      "level": 6,
+      "level_name": "Castle",
+      "act": 6,
+      "entry_frame": 61400,
+      "exit_frame": 62138,
+      "us_duration": 739,
+      "stars_before": 51,
+      "stars_after": 52,
+      "star_gain": 1,
+      "stars_collected": [
+        "Castle:MIPS2"
+      ],
+      "dialogs_in_visit": [
+        162,
+        14,
+        145
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 612,
+      "stage1_end_dist": 5136.48,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 61522,
+        "rel_frame": 122,
+        "dist": 2.81,
+        "us_act": "0x4000440",
+        "jp_act": "0x4000440",
+        "us_pos": [
+          3361.4,
+          -1279.0,
+          -2633.5
+        ],
+        "jp_pos": [
+          3358.6,
+          -1279.0,
+          -2633.8
+        ]
+      },
+      "root_cause": "MIPS JP speed / rabbit RNG & pathing",
+      "frame_budget": 739,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/047_Castle_sMIPS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/047_Castle_sMIPS2.bin"
+    },
+    {
+      "visit_idx": 48,
+      "level": 22,
+      "level_name": "LLL",
+      "act": 1,
+      "entry_frame": 62139,
+      "exit_frame": 62698,
+      "us_duration": 560,
+      "stars_before": 52,
+      "stars_after": 53,
+      "star_gain": 1,
+      "stars_collected": [
+        "LLL:S3"
+      ],
+      "dialogs_in_visit": [
+        97
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 573.47,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 62222,
+          "us_id": 97,
+          "jp_id": 97,
+          "us_dur": 16,
+          "jp_dur": 16,
+          "delta": 0,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 62336,
+        "rel_frame": 197,
+        "dist": 24.2,
+        "us_act": "0xc000232",
+        "jp_act": "0xc000232",
+        "us_pos": [
+          -2081.2,
+          402.3,
+          3836.8
+        ],
+        "jp_pos": [
+          -2081.2,
+          378.1,
+          3836.8
+        ]
+      },
+      "stage2_method": "entry_wait",
+      "stage2_wait_frames": 22,
+      "stage2_rng_steps": 0,
+      "stage2_delta_frames": 22,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 49,
+      "level": 22,
+      "level_name": "LLL",
+      "act": 1,
+      "entry_frame": 62944,
+      "exit_frame": 63585,
+      "us_duration": 642,
+      "stars_before": 53,
+      "stars_after": 54,
+      "star_gain": 1,
+      "stars_collected": [
+        "LLL:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 1,
+      "stage1_end_dist": 472.18,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 63156,
+        "rel_frame": 212,
+        "dist": 0.14,
+        "us_act": "0x479",
+        "jp_act": "0x3000888",
+        "us_pos": [
+          -2286.0,
+          333.6,
+          3840.0
+        ],
+        "jp_pos": [
+          -2286.0,
+          333.5,
+          3840.0
+        ]
+      },
+      "stage2_method": "entry_wait",
+      "stage2_wait_frames": 22,
+      "stage2_rng_steps": 0,
+      "stage2_delta_frames": 22,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 50,
+      "level": 22,
+      "level_name": "LLL",
+      "act": 1,
+      "entry_frame": 63831,
+      "exit_frame": 64200,
+      "us_duration": 370,
+      "stars_before": 54,
+      "stars_after": 55,
+      "star_gain": 1,
+      "stars_collected": [
+        "LLL:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 64013,
+        "rel_frame": 182,
+        "dist": 35.87,
+        "us_act": "0x4808459",
+        "jp_act": "0x4808459",
+        "us_pos": [
+          -2397.1,
+          318.9,
+          3786.9
+        ],
+        "jp_pos": [
+          -2396.9,
+          343.6,
+          3812.9
+        ]
+      },
+      "stage2_method": "entry_wait",
+      "stage2_wait_frames": 22,
+      "stage2_rng_steps": 0,
+      "stage2_delta_frames": 22,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 51,
+      "level": 22,
+      "level_name": "LLL",
+      "act": 1,
+      "entry_frame": 64446,
+      "exit_frame": 65014,
+      "us_duration": 569,
+      "stars_before": 55,
+      "stars_after": 56,
+      "star_gain": 1,
+      "stars_collected": [
+        "LLL:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 573.47,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 64659,
+        "rel_frame": 213,
+        "dist": 14.7,
+        "us_act": "0x479",
+        "jp_act": "0x479",
+        "us_pos": [
+          -2260.0,
+          329.0,
+          3839.1
+        ],
+        "jp_pos": [
+          -2260.0,
+          343.7,
+          3839.1
+        ]
+      },
+      "stage2_method": "entry_wait",
+      "stage2_wait_frames": 22,
+      "stage2_rng_steps": 0,
+      "stage2_delta_frames": 22,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 52,
+      "level": 22,
+      "level_name": "LLL",
+      "act": 2,
+      "entry_frame": 65260,
+      "exit_frame": 65945,
+      "us_duration": 686,
+      "stars_before": 56,
+      "stars_after": 57,
+      "star_gain": 1,
+      "stars_collected": [
+        "LLL:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 499.02,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 65473,
+        "rel_frame": 213,
+        "dist": 14.91,
+        "us_act": "0x479",
+        "jp_act": "0x479",
+        "us_pos": [
+          -2262.0,
+          314.0,
+          3840.0
+        ],
+        "jp_pos": [
+          -2262.0,
+          328.9,
+          3840.0
+        ]
+      },
+      "stage2_method": "entry_wait",
+      "stage2_wait_frames": 22,
+      "stage2_rng_steps": 0,
+      "stage2_delta_frames": 22,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 53,
+      "level": 22,
+      "level_name": "LLL",
+      "act": 5,
+      "entry_frame": 66191,
+      "exit_frame": 68178,
+      "us_duration": 1988,
+      "stars_before": 57,
+      "stars_after": 59,
+      "star_gain": 2,
+      "stars_collected": [
+        "LLL:100c",
+        "LLL:S5"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 172,
+      "stage1_end_dist": 992.94,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 66517,
+        "rel_frame": 326,
+        "dist": 60.09,
+        "us_act": "0x281089a",
+        "jp_act": "0x281089a",
+        "us_pos": [
+          -2345.2,
+          160.1,
+          3278.0
+        ],
+        "jp_pos": [
+          -2285.2,
+          160.1,
+          3281.4
+        ]
+      },
+      "root_cause": "LLL drawbridge / volcano / globalTimer phase",
+      "frame_budget": 1988,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/053_LLL_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/053_LLL_s100c.bin"
+    },
+    {
+      "visit_idx": 54,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 1,
+      "entry_frame": 68494,
+      "exit_frame": 69042,
+      "us_duration": 549,
+      "stars_before": 59,
+      "stars_after": 60,
+      "star_gain": 1,
+      "stars_collected": [
+        "SSL:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 55,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 2,
+      "entry_frame": 69290,
+      "exit_frame": 70297,
+      "us_duration": 1008,
+      "stars_before": 60,
+      "stars_after": 61,
+      "star_gain": 1,
+      "stars_collected": [
+        "SSL:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 56,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 2,
+      "entry_frame": 70545,
+      "exit_frame": 71020,
+      "us_duration": 476,
+      "stars_before": 61,
+      "stars_after": 62,
+      "star_gain": 1,
+      "stars_collected": [
+        "SSL:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 57,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 2,
+      "entry_frame": 71268,
+      "exit_frame": 73556,
+      "us_duration": 2289,
+      "stars_before": 62,
+      "stars_after": 64,
+      "star_gain": 2,
+      "stars_collected": [
+        "SSL:100c",
+        "SSL:S6"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 153,
+      "stage1_end_dist": 5518.28,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 73259,
+        "rel_frame": 1991,
+        "dist": 22.99,
+        "us_act": "0x3000880",
+        "jp_act": "0x4000471",
+        "us_pos": [
+          -1788.9,
+          1249.4,
+          2349.1
+        ],
+        "jp_pos": [
+          -1798.8,
+          1229.0,
+          2352.8
+        ]
+      },
+      "root_cause": "SSL 100-coin scatter / enemy RNG",
+      "frame_budget": 2289,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/057_SSL_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/057_SSL_s100c.bin"
+    },
+    {
+      "visit_idx": 58,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 2,
+      "entry_frame": 73804,
+      "exit_frame": 74128,
+      "us_duration": 325,
+      "stars_before": 64,
+      "stars_after": 65,
+      "star_gain": 1,
+      "stars_collected": [
+        "SSL:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 59,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 2,
+      "entry_frame": 74376,
+      "exit_frame": 75884,
+      "us_duration": 1509,
+      "stars_before": 65,
+      "stars_after": 66,
+      "star_gain": 1,
+      "stars_collected": [
+        "SSL:S4"
+      ],
+      "dialogs_in_visit": [
+        117,
+        118
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 138,
+      "stage1_end_dist": 4556.42,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 74972,
+          "us_id": 117,
+          "jp_id": 117,
+          "us_dur": 102,
+          "jp_dur": 32,
+          "delta": -70,
+          "post_dist": 19.3
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 74953,
+        "rel_frame": 577,
+        "dist": 19.3,
+        "us_act": "0x20001306",
+        "jp_act": "0x20001306",
+        "us_pos": [
+          120.4,
+          -1534.0,
+          -3187.5
+        ],
+        "jp_pos": [
+          101.1,
+          -1534.0,
+          -3187.4
+        ]
+      },
+      "root_cause": "SSL Eyerok boss RNG / dialog phase",
+      "frame_budget": 1509,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/059_SSL_sS4.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/059_SSL_sS4.bin"
+    },
+    {
+      "visit_idx": 60,
+      "level": 8,
+      "level_name": "SSL",
+      "act": 2,
+      "entry_frame": 76132,
+      "exit_frame": 76250,
+      "us_duration": 119,
+      "stars_before": 66,
+      "stars_after": 66,
+      "star_gain": 0,
+      "stars_collected": [],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 61,
+      "level": 12,
+      "level_name": "JRB",
+      "act": 1,
+      "entry_frame": 76432,
+      "exit_frame": 77470,
+      "us_duration": 1039,
+      "stars_before": 66,
+      "stars_after": 67,
+      "star_gain": 1,
+      "stars_collected": [
+        "JRB:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 62,
+      "level": 12,
+      "level_name": "JRB",
+      "act": 2,
+      "entry_frame": 77723,
+      "exit_frame": 80003,
+      "us_duration": 2281,
+      "stars_before": 67,
+      "stars_after": 69,
+      "star_gain": 2,
+      "stars_collected": [
+        "JRB:100c",
+        "JRB:S4"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 153,
+      "stage1_end_dist": 2623.92,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 79528,
+        "rel_frame": 1805,
+        "dist": 39.33,
+        "us_act": "0x1000887",
+        "jp_act": "0x1000887",
+        "us_pos": [
+          4494.5,
+          2155.3,
+          1184.5
+        ],
+        "jp_pos": [
+          4488.8,
+          2193.3,
+          1176.1
+        ]
+      },
+      "root_cause": "JRB sliding box / ship / Metal Cap timing",
+      "frame_budget": 2281,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/062_JRB_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/062_JRB_s100c.bin"
+    },
+    {
+      "visit_idx": 63,
+      "level": 12,
+      "level_name": "JRB",
+      "act": 2,
+      "entry_frame": 80256,
+      "exit_frame": 81133,
+      "us_duration": 878,
+      "stars_before": 69,
+      "stars_after": 70,
+      "star_gain": 1,
+      "stars_collected": [
+        "JRB:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 27,
+      "stage1_end_dist": 3848.79,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 80540,
+        "rel_frame": 284,
+        "dist": 276.69,
+        "us_act": "0x42f4",
+        "jp_act": "0x42f4",
+        "us_pos": [
+          4347.7,
+          527.3,
+          2352.4
+        ],
+        "jp_pos": [
+          4347.7,
+          804.0,
+          2352.4
+        ]
+      },
+      "root_cause": "JRB sliding box / ship / Metal Cap timing",
+      "frame_budget": 878,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/063_JRB_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/063_JRB_sS2.bin"
+    },
+    {
+      "visit_idx": 64,
+      "level": 12,
+      "level_name": "JRB",
+      "act": 1,
+      "entry_frame": 81432,
+      "exit_frame": 82115,
+      "us_duration": 684,
+      "stars_before": 70,
+      "stars_after": 71,
+      "star_gain": 1,
+      "stars_collected": [
+        "JRB:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 65,
+      "level": 12,
+      "level_name": "JRB",
+      "act": 1,
+      "entry_frame": 82368,
+      "exit_frame": 82832,
+      "us_duration": 465,
+      "stars_before": 71,
+      "stars_after": 72,
+      "star_gain": 1,
+      "stars_collected": [
+        "JRB:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -22,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 9,
+      "stage1_end_dist": 631.27,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 82605,
+        "rel_frame": 237,
+        "dist": 6.0,
+        "us_act": "0x10008ad",
+        "jp_act": "0x1904",
+        "us_pos": [
+          1479.0,
+          2066.0,
+          2162.6
+        ],
+        "jp_pos": [
+          1479.0,
+          2072.0,
+          2162.6
+        ]
+      }
+    },
+    {
+      "visit_idx": 66,
+      "level": 12,
+      "level_name": "JRB",
+      "act": 2,
+      "entry_frame": 83085,
+      "exit_frame": 83497,
+      "us_duration": 413,
+      "stars_before": 72,
+      "stars_after": 73,
+      "star_gain": 1,
+      "stars_collected": [
+        "JRB:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 67,
+      "level": 20,
+      "level_name": "SA",
+      "act": 2,
+      "entry_frame": 83745,
+      "exit_frame": 85045,
+      "us_duration": 1301,
+      "stars_before": 73,
+      "stars_after": 74,
+      "star_gain": 1,
+      "stars_collected": [
+        "SA:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 68,
+      "level": 36,
+      "level_name": "TTM",
+      "act": 1,
+      "entry_frame": 85675,
+      "exit_frame": 86140,
+      "us_duration": 466,
+      "stars_before": 74,
+      "stars_after": 75,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTM:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 69,
+      "level": 36,
+      "level_name": "TTM",
+      "act": 2,
+      "entry_frame": 86389,
+      "exit_frame": 87321,
+      "us_duration": 933,
+      "stars_before": 75,
+      "stars_after": 76,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTM:S2"
+      ],
+      "dialogs_in_visit": [
+        79,
+        80
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 122,
+      "stage1_end_dist": 96.75,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 86761,
+          "us_id": 79,
+          "jp_id": 79,
+          "us_dur": 39,
+          "jp_dur": 32,
+          "delta": -7,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 86811,
+        "rel_frame": 422,
+        "dist": 3.08,
+        "us_act": "0x10008a1",
+        "jp_act": "0x10008a1",
+        "us_pos": [
+          312.4,
+          2341.3,
+          193.1
+        ],
+        "jp_pos": [
+          313.5,
+          2341.3,
+          190.2
+        ]
+      },
+      "root_cause": "TTM dialog ([79, 80]) time-stop / post-dialog phase",
+      "frame_budget": 933,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/069_TTM_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/069_TTM_sS2.bin"
+    },
+    {
+      "visit_idx": 70,
+      "level": 36,
+      "level_name": "TTM",
+      "act": 3,
+      "entry_frame": 87522,
+      "exit_frame": 90115,
+      "us_duration": 2594,
+      "stars_before": 76,
+      "stars_after": 78,
+      "star_gain": 2,
+      "stars_collected": [
+        "TTM:100c",
+        "TTM:S3"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 126,
+      "stage1_end_dist": 389.49,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 89883,
+        "rel_frame": 2361,
+        "dist": 43.71,
+        "us_act": "0x30008a0",
+        "jp_act": "0x442",
+        "us_pos": [
+          -1597.4,
+          -1696.5,
+          -2658.0
+        ],
+        "jp_pos": [
+          -1595.6,
+          -1740.0,
+          -2654.0
+        ]
+      },
+      "root_cause": "TTM 100-coin scatter / enemy RNG",
+      "frame_budget": 2594,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/070_TTM_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/070_TTM_s100c.bin"
+    },
+    {
+      "visit_idx": 71,
+      "level": 36,
+      "level_name": "TTM",
+      "act": 4,
+      "entry_frame": 90364,
+      "exit_frame": 90680,
+      "us_duration": 317,
+      "stars_before": 78,
+      "stars_after": 79,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTM:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 72,
+      "level": 36,
+      "level_name": "TTM",
+      "act": 5,
+      "entry_frame": 90929,
+      "exit_frame": 91362,
+      "us_duration": 434,
+      "stars_before": 79,
+      "stars_after": 80,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTM:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 73,
+      "level": 36,
+      "level_name": "TTM",
+      "act": 6,
+      "entry_frame": 91611,
+      "exit_frame": 91923,
+      "us_duration": 313,
+      "stars_before": 80,
+      "stars_after": 81,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTM:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 74,
+      "level": 6,
+      "level_name": "Castle",
+      "act": 6,
+      "entry_frame": 91924,
+      "exit_frame": 92659,
+      "us_duration": 736,
+      "stars_before": 81,
+      "stars_after": 82,
+      "star_gain": 1,
+      "stars_collected": [
+        "Castle:Toad2"
+      ],
+      "dialogs_in_visit": [
+        76,
+        14
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 378,
+      "stage1_end_dist": 8395.57,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 92082,
+        "rel_frame": 158,
+        "dist": 26.3,
+        "us_act": "0x18008aa",
+        "jp_act": "0x800457",
+        "us_pos": [
+          -687.4,
+          1215.0,
+          3472.5
+        ],
+        "jp_pos": [
+          -681.1,
+          1203.0,
+          3495.0
+        ]
+      },
+      "root_cause": "Castle hub BLJ / Toad approach alignment",
+      "frame_budget": 736,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/074_Castle_sToad2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/074_Castle_sToad2.bin"
+    },
+    {
+      "visit_idx": 75,
+      "level": 13,
+      "level_name": "THI",
+      "act": 1,
+      "entry_frame": 92660,
+      "exit_frame": 93180,
+      "us_duration": 521,
+      "stars_before": 82,
+      "stars_after": 83,
+      "star_gain": 1,
+      "stars_collected": [
+        "THI:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": true,
+      "status": "stage2_recovered",
+      "stage1_delta_frames": 27,
+      "stage1_end_dist": 6334.71,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 92770,
+        "rel_frame": 110,
+        "dist": 58.67,
+        "us_act": "0x10008a6",
+        "jp_act": "0x10208b0",
+        "us_pos": [
+          -6721.5,
+          -2849.0,
+          7113.8
+        ],
+        "jp_pos": [
+          -6779.2,
+          -2849.0,
+          7124.3
+        ]
+      },
+      "stage2_method": "rng_jitter",
+      "stage2_wait_frames": 0,
+      "stage2_rng_steps": 6,
+      "stage2_delta_frames": 0,
+      "stage2_end_dist": 0.0
+    },
+    {
+      "visit_idx": 76,
+      "level": 13,
+      "level_name": "THI",
+      "act": 1,
+      "entry_frame": 93445,
+      "exit_frame": 94299,
+      "us_duration": 855,
+      "stars_before": 83,
+      "stars_after": 84,
+      "star_gain": 1,
+      "stars_collected": [
+        "THI:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 77,
+      "level": 13,
+      "level_name": "THI",
+      "act": 3,
+      "entry_frame": 94629,
+      "exit_frame": 96894,
+      "us_duration": 2266,
+      "stars_before": 84,
+      "stars_after": 86,
+      "star_gain": 2,
+      "stars_collected": [
+        "THI:100c",
+        "THI:S3"
+      ],
+      "dialogs_in_visit": [
+        9,
+        31,
+        13
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 563,
+      "stage1_end_dist": 10879.98,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 95114,
+        "rel_frame": 485,
+        "dist": 0.0,
+        "us_act": "0x20810446",
+        "jp_act": "0x4000440",
+        "us_pos": [
+          -628.0,
+          -2522.9,
+          3385.4
+        ],
+        "jp_pos": [
+          -628.0,
+          -2522.9,
+          3385.4
+        ]
+      },
+      "root_cause": "THI 100-coin scatter / enemy RNG",
+      "frame_budget": 2266,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/077_THI_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/077_THI_s100c.bin"
+    },
+    {
+      "visit_idx": 78,
+      "level": 13,
+      "level_name": "THI",
+      "act": 2,
+      "entry_frame": 97159,
+      "exit_frame": 97804,
+      "us_duration": 646,
+      "stars_before": 86,
+      "stars_after": 87,
+      "star_gain": 1,
+      "stars_collected": [
+        "THI:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 79,
+      "level": 13,
+      "level_name": "THI",
+      "act": 2,
+      "entry_frame": 98134,
+      "exit_frame": 98995,
+      "us_duration": 862,
+      "stars_before": 87,
+      "stars_after": 88,
+      "star_gain": 1,
+      "stars_collected": [
+        "THI:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 80,
+      "level": 13,
+      "level_name": "THI",
+      "act": 2,
+      "entry_frame": 99260,
+      "exit_frame": 100625,
+      "us_duration": 1366,
+      "stars_before": 88,
+      "stars_after": 89,
+      "star_gain": 1,
+      "stars_collected": [
+        "THI:S6"
+      ],
+      "dialogs_in_visit": [
+        150,
+        151,
+        168,
+        152
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 603,
+      "stage1_end_dist": 4257.4,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 99741,
+          "us_id": 150,
+          "jp_id": 150,
+          "us_dur": 39,
+          "jp_dur": 21,
+          "delta": -18,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 99840,
+        "rel_frame": 580,
+        "dist": 173.67,
+        "us_act": "0x3000880",
+        "jp_act": "0x3000880",
+        "us_pos": [
+          -89.5,
+          2073.0,
+          486.1
+        ],
+        "jp_pos": [
+          -89.5,
+          1899.3,
+          486.1
+        ]
+      },
+      "root_cause": "THI Wiggler boss dialog / bounce timing",
+      "frame_budget": 1366,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/080_THI_sS6.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/080_THI_sS6.bin"
+    },
+    {
+      "visit_idx": 81,
+      "level": 10,
+      "level_name": "SL",
+      "act": 1,
+      "entry_frame": 100968,
+      "exit_frame": 102380,
+      "us_duration": 1413,
+      "stars_before": 89,
+      "stars_after": 91,
+      "star_gain": 2,
+      "stars_collected": [
+        "SL:100c",
+        "SL:S5"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 153,
+      "stage1_end_dist": 2139.86,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 102045,
+        "rel_frame": 1077,
+        "dist": 79.82,
+        "us_act": "0x3000881",
+        "jp_act": "0x4000471",
+        "us_pos": [
+          4355.7,
+          1132.7,
+          -5095.1
+        ],
+        "jp_pos": [
+          4399.2,
+          1066.5,
+          -5105.0
+        ]
+      },
+      "root_cause": "SL 100-coin scatter / enemy RNG",
+      "frame_budget": 1413,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/081_SL_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/081_SL_s100c.bin"
+    },
+    {
+      "visit_idx": 82,
+      "level": 10,
+      "level_name": "SL",
+      "act": 1,
+      "entry_frame": 102633,
+      "exit_frame": 103098,
+      "us_duration": 466,
+      "stars_before": 91,
+      "stars_after": 92,
+      "star_gain": 1,
+      "stars_collected": [
+        "SL:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 83,
+      "level": 10,
+      "level_name": "SL",
+      "act": 1,
+      "entry_frame": 103351,
+      "exit_frame": 103735,
+      "us_duration": 385,
+      "stars_before": 92,
+      "stars_after": 93,
+      "star_gain": 1,
+      "stars_collected": [
+        "SL:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 84,
+      "level": 10,
+      "level_name": "SL",
+      "act": 2,
+      "entry_frame": 103988,
+      "exit_frame": 104491,
+      "us_duration": 504,
+      "stars_before": 93,
+      "stars_after": 94,
+      "star_gain": 1,
+      "stars_collected": [
+        "SL:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 85,
+      "level": 10,
+      "level_name": "SL",
+      "act": 3,
+      "entry_frame": 104744,
+      "exit_frame": 105058,
+      "us_duration": 315,
+      "stars_before": 94,
+      "stars_after": 95,
+      "star_gain": 1,
+      "stars_collected": [
+        "SL:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 86,
+      "level": 10,
+      "level_name": "SL",
+      "act": 4,
+      "entry_frame": 105311,
+      "exit_frame": 105827,
+      "us_duration": 517,
+      "stars_before": 95,
+      "stars_after": 96,
+      "star_gain": 1,
+      "stars_collected": [
+        "SL:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 87,
+      "level": 11,
+      "level_name": "WDW",
+      "act": 1,
+      "entry_frame": 106258,
+      "exit_frame": 107176,
+      "us_duration": 919,
+      "stars_before": 96,
+      "stars_after": 97,
+      "star_gain": 1,
+      "stars_collected": [
+        "WDW:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 88,
+      "level": 11,
+      "level_name": "WDW",
+      "act": 1,
+      "entry_frame": 107428,
+      "exit_frame": 107930,
+      "us_duration": 503,
+      "stars_before": 97,
+      "stars_after": 98,
+      "star_gain": 1,
+      "stars_collected": [
+        "WDW:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 89,
+      "level": 11,
+      "level_name": "WDW",
+      "act": 2,
+      "entry_frame": 108183,
+      "exit_frame": 108553,
+      "us_duration": 371,
+      "stars_before": 98,
+      "stars_after": 99,
+      "star_gain": 1,
+      "stars_collected": [
+        "WDW:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 90,
+      "level": 11,
+      "level_name": "WDW",
+      "act": 2,
+      "entry_frame": 108806,
+      "exit_frame": 109354,
+      "us_duration": 549,
+      "stars_before": 99,
+      "stars_after": 100,
+      "star_gain": 1,
+      "stars_collected": [
+        "WDW:S6"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 91,
+      "level": 11,
+      "level_name": "WDW",
+      "act": 2,
+      "entry_frame": 109607,
+      "exit_frame": 111443,
+      "us_duration": 1837,
+      "stars_before": 100,
+      "stars_after": 102,
+      "star_gain": 2,
+      "stars_collected": [
+        "WDW:100c",
+        "WDW:S5"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 153,
+      "stage1_end_dist": 4976.23,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 111185,
+        "rel_frame": 1578,
+        "dist": 44.36,
+        "us_act": "0x1000887",
+        "jp_act": "0x1000887",
+        "us_pos": [
+          -575.0,
+          -1863.0,
+          2822.3
+        ],
+        "jp_pos": [
+          -589.3,
+          -1905.0,
+          2822.2
+        ]
+      },
+      "root_cause": "WDW 100-coin scatter / enemy RNG",
+      "frame_budget": 1837,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/091_WDW_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/091_WDW_s100c.bin"
+    },
+    {
+      "visit_idx": 92,
+      "level": 11,
+      "level_name": "WDW",
+      "act": 2,
+      "entry_frame": 111695,
+      "exit_frame": 112213,
+      "us_duration": 519,
+      "stars_before": 102,
+      "stars_after": 103,
+      "star_gain": 1,
+      "stars_collected": [
+        "WDW:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 93,
+      "level": 6,
+      "level_name": "Castle",
+      "act": 2,
+      "entry_frame": 112214,
+      "exit_frame": 112957,
+      "us_duration": 744,
+      "stars_before": 103,
+      "stars_after": 104,
+      "star_gain": 1,
+      "stars_collected": [
+        "Castle:Toad3"
+      ],
+      "dialogs_in_visit": [
+        83,
+        14
+      ],
+      "gt_delta_at_entry": -13,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 14,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 112529,
+          "us_id": 83,
+          "jp_id": 83,
+          "us_dur": 21,
+          "jp_dur": 32,
+          "delta": 11,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 112767,
+          "us_id": 14,
+          "jp_id": 14,
+          "us_dur": 30,
+          "jp_dur": 32,
+          "delta": 2,
+          "post_dist": 0.0
+        }
+      ],
+      "stage1_a_to_b_swaps": [
+        {
+          "us_frame": 112508,
+          "level": 6,
+          "action": "0x130a"
+        }
+      ],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 94,
+      "level": 15,
+      "level_name": "RR",
+      "act": 1,
+      "entry_frame": 112958,
+      "exit_frame": 115071,
+      "us_duration": 2114,
+      "stars_before": 104,
+      "stars_after": 106,
+      "star_gain": 2,
+      "stars_collected": [
+        "RR:100c",
+        "RR:S6"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 129,
+      "stage1_end_dist": 4754.29,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 113336,
+        "rel_frame": 378,
+        "dist": 101.28,
+        "us_act": "0x18008ac",
+        "jp_act": "0x10208b1",
+        "us_pos": [
+          922.7,
+          -3082.8,
+          4963.2
+        ],
+        "jp_pos": [
+          998.6,
+          -3082.8,
+          4896.0
+        ]
+      },
+      "root_cause": "RR 100-coin scatter / enemy RNG",
+      "frame_budget": 2114,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/094_RR_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/094_RR_s100c.bin"
+    },
+    {
+      "visit_idx": 95,
+      "level": 15,
+      "level_name": "RR",
+      "act": 1,
+      "entry_frame": 115345,
+      "exit_frame": 116129,
+      "us_duration": 785,
+      "stars_before": 106,
+      "stars_after": 107,
+      "star_gain": 1,
+      "stars_collected": [
+        "RR:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 96,
+      "level": 15,
+      "level_name": "RR",
+      "act": 1,
+      "entry_frame": 116403,
+      "exit_frame": 116874,
+      "us_duration": 472,
+      "stars_before": 107,
+      "stars_after": 108,
+      "star_gain": 1,
+      "stars_collected": [
+        "RR:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 847.25,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 116612,
+        "rel_frame": 209,
+        "dist": 12.43,
+        "us_act": "0x3000881",
+        "jp_act": "0x3000881",
+        "us_pos": [
+          357.0,
+          -1051.2,
+          3929.0
+        ],
+        "jp_pos": [
+          357.0,
+          -1063.6,
+          3929.0
+        ]
+      },
+      "root_cause": "RR object RNG / globalTimer phase",
+      "frame_budget": 472,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/096_RR_sS4.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/096_RR_sS4.bin"
+    },
+    {
+      "visit_idx": 97,
+      "level": 15,
+      "level_name": "RR",
+      "act": 1,
+      "entry_frame": 117148,
+      "exit_frame": 117735,
+      "us_duration": 588,
+      "stars_before": 108,
+      "stars_after": 109,
+      "star_gain": 1,
+      "stars_collected": [
+        "RR:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 98,
+      "level": 15,
+      "level_name": "RR",
+      "act": 3,
+      "entry_frame": 118009,
+      "exit_frame": 118727,
+      "us_duration": 719,
+      "stars_before": 109,
+      "stars_after": 110,
+      "star_gain": 1,
+      "stars_collected": [
+        "RR:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 99,
+      "level": 15,
+      "level_name": "RR",
+      "act": 5,
+      "entry_frame": 119001,
+      "exit_frame": 119405,
+      "us_duration": 405,
+      "stars_before": 110,
+      "stars_after": 111,
+      "star_gain": 1,
+      "stars_collected": [
+        "RR:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 100,
+      "level": 14,
+      "level_name": "TTC",
+      "act": 1,
+      "entry_frame": 119727,
+      "exit_frame": 120038,
+      "us_duration": 312,
+      "stars_before": 111,
+      "stars_after": 112,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTC:S3"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 101,
+      "level": 14,
+      "level_name": "TTC",
+      "act": 1,
+      "entry_frame": 120306,
+      "exit_frame": 121776,
+      "us_duration": 1471,
+      "stars_before": 112,
+      "stars_after": 114,
+      "star_gain": 2,
+      "stars_collected": [
+        "TTC:100c",
+        "TTC:S6"
+      ],
+      "dialogs_in_visit": [
+        13
+      ],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 126,
+      "stage1_end_dist": 1447.48,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 120421,
+        "rel_frame": 115,
+        "dist": 66.06,
+        "us_act": "0x880456",
+        "jp_act": "0x188088a",
+        "us_pos": [
+          761.0,
+          -4524.6,
+          -855.9
+        ],
+        "jp_pos": [
+          739.0,
+          -4584.8,
+          -872.0
+        ]
+      },
+      "root_cause": "TTC clock-hand / globalTimer phase & RNG",
+      "frame_budget": 1471,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/101_TTC_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/101_TTC_s100c.bin"
+    },
+    {
+      "visit_idx": 102,
+      "level": 14,
+      "level_name": "TTC",
+      "act": 1,
+      "entry_frame": 122044,
+      "exit_frame": 122489,
+      "us_duration": 446,
+      "stars_before": 114,
+      "stars_after": 115,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTC:S4"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 895.67,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 122159,
+        "rel_frame": 115,
+        "dist": 89.1,
+        "us_act": "0x880456",
+        "jp_act": "0x188088a",
+        "us_pos": [
+          763.4,
+          -4525.8,
+          -854.5
+        ],
+        "jp_pos": [
+          740.1,
+          -4610.0,
+          -872.0
+        ]
+      },
+      "root_cause": "TTC clock-hand / globalTimer phase & RNG",
+      "frame_budget": 446,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/102_TTC_sS4.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/102_TTC_sS4.bin"
+    },
+    {
+      "visit_idx": 103,
+      "level": 14,
+      "level_name": "TTC",
+      "act": 1,
+      "entry_frame": 122757,
+      "exit_frame": 123078,
+      "us_duration": 322,
+      "stars_before": 115,
+      "stars_after": 116,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTC:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 895.67,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 122871,
+        "rel_frame": 114,
+        "dist": 44.59,
+        "us_act": "0x20339",
+        "jp_act": "0x188088a",
+        "us_pos": [
+          740.3,
+          -4509.2,
+          -841.1
+        ],
+        "jp_pos": [
+          708.4,
+          -4524.8,
+          -868.1
+        ]
+      },
+      "root_cause": "TTC clock-hand / globalTimer phase & RNG",
+      "frame_budget": 322,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/103_TTC_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/103_TTC_sS1.bin"
+    },
+    {
+      "visit_idx": 104,
+      "level": 14,
+      "level_name": "TTC",
+      "act": 2,
+      "entry_frame": 123346,
+      "exit_frame": 123680,
+      "us_duration": 335,
+      "stars_before": 116,
+      "stars_after": 117,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTC:S2"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 895.67,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 123461,
+        "rel_frame": 115,
+        "dist": 22.36,
+        "us_act": "0x188088a",
+        "jp_act": "0x10208b0",
+        "us_pos": [
+          683.2,
+          -4369.4,
+          -758.1
+        ],
+        "jp_pos": [
+          699.0,
+          -4369.4,
+          -742.3
+        ]
+      },
+      "root_cause": "TTC clock-hand / globalTimer phase & RNG",
+      "frame_budget": 335,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/104_TTC_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/104_TTC_sS2.bin"
+    },
+    {
+      "visit_idx": 105,
+      "level": 14,
+      "level_name": "TTC",
+      "act": 1,
+      "entry_frame": 123948,
+      "exit_frame": 124311,
+      "us_duration": 364,
+      "stars_before": 117,
+      "stars_after": 118,
+      "star_gain": 1,
+      "stars_collected": [
+        "TTC:S5"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 3,
+      "stage1_end_dist": 895.67,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 124063,
+        "rel_frame": 115,
+        "dist": 35.18,
+        "us_act": "0x188088a",
+        "jp_act": "0x10208b0",
+        "us_pos": [
+          689.2,
+          -4369.4,
+          -759.3
+        ],
+        "jp_pos": [
+          714.0,
+          -4369.4,
+          -734.4
+        ]
+      },
+      "root_cause": "TTC clock-hand / globalTimer phase & RNG",
+      "frame_budget": 364,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/105_TTC_sS5.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/105_TTC_sS5.bin"
+    },
+    {
+      "visit_idx": 106,
+      "level": 31,
+      "level_name": "WMotR",
+      "act": 1,
+      "entry_frame": 124582,
+      "exit_frame": 125807,
+      "us_duration": 1226,
+      "stars_before": 118,
+      "stars_after": 119,
+      "star_gain": 1,
+      "stars_collected": [
+        "WMotR:S1"
+      ],
+      "dialogs_in_visit": [],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 0,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": null
+    },
+    {
+      "visit_idx": 107,
+      "level": 21,
+      "level_name": "BitS",
+      "act": 1,
+      "entry_frame": 126232,
+      "exit_frame": 127699,
+      "us_duration": 1468,
+      "stars_before": 119,
+      "stars_after": 120,
+      "star_gain": 1,
+      "stars_collected": [
+        "BitS:S1"
+      ],
+      "dialogs_in_visit": [
+        14
+      ],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": false,
+      "stage2_pass": false,
+      "status": "needs_repair",
+      "stage1_delta_frames": 213,
+      "stage1_end_dist": 4221.17,
+      "stage1_dialogs_synced": [],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 126772,
+        "rel_frame": 540,
+        "dist": 134.52,
+        "us_act": "0x8a7",
+        "jp_act": "0x10208b0",
+        "us_pos": [
+          -4201.1,
+          -1118.5,
+          -600.0
+        ],
+        "jp_pos": [
+          -4300.0,
+          -1118.5,
+          -691.2
+        ]
+      },
+      "root_cause": "BitS hyperspeed / BLJ or object phase/RNG",
+      "frame_budget": 1468,
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/107_BitS_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/107_BitS_sS1.bin"
+    },
+    {
+      "visit_idx": 108,
+      "level": 34,
+      "level_name": "Bowser3",
+      "act": 1,
+      "entry_frame": 127700,
+      "exit_frame": 128808,
+      "us_duration": 1109,
+      "stars_before": 120,
+      "stars_after": 120,
+      "star_gain": 0,
+      "stars_collected": [],
+      "dialogs_in_visit": [
+        93,
+        163
+      ],
+      "gt_delta_at_entry": 1,
+      "stage1_pass": true,
+      "stage2_pass": false,
+      "status": "stage1_pass",
+      "stage1_delta_frames": 13,
+      "stage1_end_dist": 0.0,
+      "stage1_dialogs_synced": [
+        {
+          "us_frame": 127880,
+          "us_id": 93,
+          "jp_id": 93,
+          "us_dur": 39,
+          "jp_dur": 43,
+          "delta": 4,
+          "post_dist": 0.0
+        },
+        {
+          "us_frame": 128522,
+          "us_id": 163,
+          "jp_id": 163,
+          "us_dur": 57,
+          "jp_dur": 65,
+          "delta": 8,
+          "post_dist": 86.99
+        }
+      ],
+      "stage1_a_to_b_swaps": [],
+      "stage1_first_diff": {
+        "us_frame": 128514,
+        "rel_frame": 814,
+        "dist": 86.99,
+        "us_act": "0x20001306",
+        "jp_act": "0x20001306",
+        "us_pos": [
+          -226.0,
+          307.0,
+          -110.0
+        ],
+        "jp_pos": [
+          -167.9,
+          307.0,
+          -45.3
+        ]
+      }
+    }
+  ]
+}

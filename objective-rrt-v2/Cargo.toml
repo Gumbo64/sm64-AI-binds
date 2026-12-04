@@ -1,11 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["env", "core", "search", "objectives", "run", "oss2", "spec", "gp", "policy", "agent"]
+members = ["core", "search", "objectives", "run", "oss2", "p2p", "spec", "gp", "policy", "agent"]
 # oss2 (scattershot v2) is built with `-p oss2`; plain `cargo build` leaves it out.
+# p2p (oss2 over iroh, p2p/README.md) is built with `-p oss2-p2p`.
 # spec (declarative JSON objectives, OBRRT_SPEC; tools/spec/) is built with `-p obrrt-spec`.
 # agent (`ar`, agent-driven routes; agent/README.md) is built with `-p obrrt-agent`.
 # pyenv/ (the sm64env Python extension) is parked: not a member, not committed.
-default-members = ["env", "core", "search", "objectives", "run"]
+default-members = ["core", "search", "objectives", "run"]
 
 [workspace.package]
 version = "0.1.0"
@@ -17,9 +18,9 @@ rand = "0.9.2"
 rayon = "1.11.0"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1"
-sm64-binds = { version = "2.0.0", default-features = false }
+# RomVersion (JP support) needs sm64-binds 2.4.0.
+sm64-binds = "2.4.0"
 lz4_flex = "0.14.0"
-obrrt-env = { path = "env" }
 obrrt-core = { path = "core" }
 obrrt-search = { path = "search" }
 obrrt-objectives = { path = "objectives" }

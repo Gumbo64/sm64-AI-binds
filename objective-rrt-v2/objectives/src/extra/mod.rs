@@ -90,6 +90,7 @@ pub(crate) mod testkit {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -132,6 +133,7 @@ pub(crate) mod testkit {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(objs)),
         }
     }

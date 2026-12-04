@@ -1,0 +1,1745 @@
+#!/usr/bin/env python3
+"""oss2_cli.py -- one turnkey CLI for verifying, inspecting, diffing and auditing SM64 .m64 replays.
+
+Wraps the existing jp_core / sm64_binds WASM engine (JP + US) and the oss2 `atlas_audit` binary.
+No pip installs needed: if `sm64_binds` is not importable, the script re-executes itself under the
+project venv automatically.
+
+Frame convention used by EVERY subcommand:
+    "frame F" = the game state AFTER the first F inputs have been stepped.
+    frame 0   = power-on (no input stepped yet).  A movie with N inputs ends at frame N.
+
+Quick start (copy-paste):
+    python3 tools/oss2_cli.py doctor                      # preflight: stale binaries, disk, zombies, GPU sidecar
+    python3 tools/oss2_cli.py status --visit V019         # orientation: incumbent .m64s, live PIDs, visit US frames
+    python3 tools/oss2_cli.py run oss2/atlases/coin100_bob_koopa_jp.json 10 --seed runs/jp120_pass2/anchor_21star_v018_fast.m64 \
+        --trial-from 23478 --trial-goal stars:23@6.1 --out runs/x --expect-stars 23 \
+        -- --guide-m64 /workspaces/sm64-combined/sm64-binds-jp/tas/tasvideos-7310M-120star.m64 --guide-from 23657 --guide-to 26173
+    python3 tools/oss2_cli.py verify runs/jp120_m1_star33.m64 --expect-stars 33
+    python3 tools/oss2_cli.py verify runs/pass2_compile/master_pass2_120star_jp.m64 --expect-grand-star
+    python3 tools/oss2_cli.py fix-header my.m64 --rom jp
+    python3 tools/oss2_cli.py invariance my.m64 --at 133074 --trials 20 --mode both
+    python3 tools/oss2_cli.py diff a.m64 b.m64 --from-a 1000 --from-b 1000 --max-frames 5000
+    python3 tools/oss2_cli.py inspect my.m64 --frames 100,200 --objects
+    python3 tools/oss2_cli.py viewer-url my.m64 --start 133000
+    python3 tools/oss2_cli.py audit-atlas oss2/atlases/star120_jp.json runs/jp120_m1_star33.m64
+    python3 tools/oss2_cli.py export runs/<atlas_search_run_dir> --stars 17 --out s17.m64
+
+Exit codes: 0 = pass / ok, 1 = check failed (e.g. expected stars not reached), 2 = usage or input error.
+Every subcommand accepts --json for machine-readable output (a single JSON object on stdout).
+"""
+import os
+import sys
+
+# ---------------------------------------------------------------------------------------------
+# Self-bootstrap: re-exec under a venv that has sm64_binds (system python3 does NOT have it).
+# ---------------------------------------------------------------------------------------------
+_VENVS = [
+    "/workspaces/sm64-combined/sm64-binds-jp/python/.venv/bin/python3",
+    "/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python3",
+]
+try:
+    import sm64_binds  # noqa: F401
+except ImportError:
+    if os.environ.get("OSS2_CLI_REEXEC") != "1":
+        for _py in _VENVS:
+            if os.path.exists(_py):
+                os.environ["OSS2_CLI_REEXEC"] = "1"
+                os.execv(_py, [_py, os.path.abspath(__file__)] + sys.argv[1:])
+    sys.stderr.write(
+        "ERROR: python module `sm64_binds` not found and no project venv exists.\n"
+        "FIX: run with /workspaces/sm64-combined/sm64-binds-jp/python/.venv/bin/python3 tools/oss2_cli.py ...\n"
+    )
+    sys.exit(2)
+
+import argparse
+import ctypes
+import signal
+import json
+import math
+import random
+import re
+import shlex
+import shutil
+import socket
+import struct
+import subprocess
+import time
+
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .../objective-rrt-v2
+sys.path.insert(0, os.path.join(BASE_DIR, "tools", "jp_port"))
+import jp_core as jc  # noqa: E402
+from sm64_binds import SM64GameGenerator, GamePad  # noqa: E402
+
+# ---------------------------------------------------------------------------------------------
+# Constants
+# ---------------------------------------------------------------------------------------------
+WASM = {
+    "jp": "/workspaces/sm64-combined/sm64-binds-jp/WASM/sm64_headless.jp.wasm",
+    "us": "/workspaces/sm64-combined/sm64-binds/WASM/sm64_headless.us.wasm",
+}
+ROM_FILE = {"jp": jc.JP_ROM, "us": jc.US_ROM}
+ADDR = {"jp": jc.JP, "us": jc.US}
+# Header CRC1 / country conventions. "canonical" = what this project (and oss2 archive.rs) writes.
+# The viewer and this CLI also accept the byte-swapped variant (tasvideos US movies use it).
+HDR_CANON = {"jp": (0x4EAA3D0E, 0x004A), "us": (0x635A2BFF, 0x0045)}
+HDR_ALT_CRC = {"jp": 0x0E3DAA4E, "us": 0xFF2B5A63}
+COUNTRY_TO_ROM = {0x4A: "jp", 0x45: "us"}
+M64_DATA_OFFSET = 0x400
+
+COURSES = [  # index = course number (1-based); 0 = castle secret stars (stored in save flags)
+    "CASTLE", "BOB", "WF", "JRB", "CCM", "BBH", "HMC", "LLL", "SSL", "DDD", "SL", "WDW", "TTM",
+    "THI", "TTC", "RR", "BITDW", "BITFS", "BITS", "PSS", "COTMC", "TOTWC", "VCUTM", "WMOTR", "SA",
+]
+SAVE_FLAG_BITS = {
+    0x2: "WING_CAP", 0x4: "METAL_CAP", 0x8: "VANISH_CAP", 0x10: "KEY_1", 0x20: "KEY_2",
+    0x40: "BASEMENT_DOOR", 0x80: "UPSTAIRS_DOOR", 0x100: "DDD_MOVED_BACK", 0x200: "MOAT_DRAINED",
+    0x400: "PSS_DOOR", 0x800: "WF_DOOR", 0x1000: "CCM_DOOR", 0x2000: "JRB_DOOR",
+    0x4000: "BITDW_DOOR", 0x8000: "BITFS_DOOR", 0x100000: "50_STAR_DOOR",
+    0x1000000: "TOAD_STAR_1", 0x2000000: "TOAD_STAR_2", 0x4000000: "TOAD_STAR_3",
+    0x8000000: "MIPS_STAR_1", 0x10000000: "MIPS_STAR_2",
+}
+ACT_NAMES = {
+    0x0C400201: "IDLE", 0x04000440: "WALKING", 0x03000880: "JUMP", 0x03000881: "DOUBLE_JUMP",
+    0x01000882: "TRIPLE_JUMP", 0x03000888: "LONG_JUMP", 0x0188088A: "DIVE", 0x008008A9: "GROUND_POUND",
+    0x00001302: "STAR_DANCE_EXIT", 0x00001307: "STAR_DANCE_NO_EXIT", 0x00001909: "JUMBO_STAR_CUTSCENE",
+    0x20001306: "READING_NPC_DIALOG", 0x20001305: "READING_AUTOMATIC_DIALOG", 0x00001308: "READING_SIGN",
+    0x00001300: "DISAPPEARED", 0x00001904: "FALL_AFTER_STAR_GRAB",
+}
+ACT_GRAND_STAR = jc.ACT_JUMBO_STAR_CUTSCENE  # 0x1909, L34 (Bowser 3 jumbo star cutscene)
+
+
+class CliError(Exception):
+    """Usage / input problem -> exit code 2 with an actionable message."""
+
+
+# ---------------------------------------------------------------------------------------------
+# M64 header helpers
+# ---------------------------------------------------------------------------------------------
+def read_m64(path):
+    if not os.path.isfile(path):
+        raise CliError(f"file not found: {path}\nFIX: pass a path to an existing .m64 (relative to cwd or absolute).")
+    raw = open(path, "rb").read()
+    if len(raw) < M64_DATA_OFFSET:
+        raise CliError(f"{path} is only {len(raw)} bytes; a v3 .m64 needs a 0x400-byte header.")
+    hdr = raw[:M64_DATA_OFFSET]
+    body = raw[M64_DATA_OFFSET:]
+    if len(body) % 4:
+        body = body[: len(body) - len(body) % 4]
+    pads = [struct.unpack_from(">Hbb", body, i * 4) for i in range(len(body) // 4)]
+    return hdr, pads
+
+
+def header_info(hdr, n_inputs):
+    magic = hdr[:4]
+    version = struct.unpack_from("<I", hdr, 4)[0]
+    vis = struct.unpack_from("<I", hdr, 0x0C)[0]
+    samples = struct.unpack_from("<I", hdr, 0x18)[0]
+    start_type = hdr[0x1C]
+    controllers = hdr[0x15]
+    crc = struct.unpack_from("<I", hdr, 0xE4)[0]
+    country = struct.unpack_from("<H", hdr, 0xE8)[0]
+    rom_name = hdr[0xC4:0xC4 + 32].split(b"\0")[0].decode("ascii", "replace")
+    rom_by_country = COUNTRY_TO_ROM.get(country & 0xFF)
+    rom_by_crc = None
+    for r in ("jp", "us"):
+        if crc in (HDR_CANON[r][0], HDR_ALT_CRC[r]):
+            rom_by_crc = r
+    return {
+        "magic_ok": magic == b"M64\x1a",
+        "version": version,
+        "vi_count": vis,
+        "input_samples": samples,
+        "input_count_in_file": n_inputs,
+        "samples_match_file": samples == n_inputs,
+        "start_type": start_type,
+        "start_from_power_on": start_type == 2,
+        "controllers": controllers,
+        "crc1": f"{crc:#010x}",
+        "country": f"{country:#06x}",
+        "rom_name": rom_name,
+        "rom_by_country": rom_by_country,
+        "rom_by_crc": rom_by_crc,
+    }
+
+
+def detect_rom(hdr, n_inputs, forced=None):
+    """Return (rom, info, problems). `forced` ('jp'/'us') wins over the header."""
+    info = header_info(hdr, n_inputs)
+    problems = []
+    if not info["magic_ok"]:
+        problems.append("bad magic (expected 'M64\\x1a')")
+    if info["version"] != 3:
+        problems.append(f"m64 version {info['version']} (expected 3 -> inputs start at 0x400)")
+    if not info["start_from_power_on"]:
+        problems.append(f"start_type={info['start_type']} (expected 2 = power-on; savestate movies are NOT supported)")
+    if info["rom_by_country"] and info["rom_by_crc"] and info["rom_by_country"] != info["rom_by_crc"]:
+        problems.append(f"header country says {info['rom_by_country']} but CRC says {info['rom_by_crc']}")
+    rom = forced or info["rom_by_crc"] or info["rom_by_country"]
+    if not info["magic_ok"] and hdr[:4] != b"M64\x1a":
+        raise CliError("no 'M64\\x1a' magic: this looks like a headerless input dump (or not an .m64 at all).\n"
+                       "FIX: oss2_cli.py fix-header <file> --rom jp|us --raw   (prepends a 0x400 header; inputs untouched)")
+    if rom is None:
+        raise CliError("cannot tell JP vs US from the header (unknown CRC/country).\nFIX: pass --rom jp or --rom us "
+                       "(and consider `oss2_cli.py fix-header <m64> --rom jp|us`).")
+    if forced and (info["rom_by_crc"] or info["rom_by_country"]) not in (None, forced):
+        problems.append(f"--rom {forced} overrides a header that says {info['rom_by_crc'] or info['rom_by_country']}")
+    canon_crc, canon_cc = HDR_CANON[rom]
+    crc = int(info["crc1"], 16)
+    cc = int(info["country"], 16)
+    info["header_canonical_for_rom"] = (crc == canon_crc and cc == canon_cc)
+    if crc not in (canon_crc, HDR_ALT_CRC[rom]) or (cc & 0xFF) != canon_cc:
+        problems.append(f"header crc1/country {info['crc1']}/{info['country']} != {rom.upper()} "
+                        f"({canon_crc:#010x}/{canon_cc:#06x}); FIX: oss2_cli.py fix-header <m64> --rom {rom}")
+    if not info["samples_match_file"]:
+        problems.append(f"header input_samples={info['input_samples']} but file holds {n_inputs} inputs "
+                        f"(FIX: fix-header rewrites the count)")
+    return rom, info, problems
+
+
+def build_header(old_hdr, n_inputs, rom):
+    hdr = bytearray(old_hdr[:M64_DATA_OFFSET]) if old_hdr and len(old_hdr) >= M64_DATA_OFFSET else bytearray(M64_DATA_OFFSET)
+    hdr[0:4] = b"M64\x1a"
+    struct.pack_into("<I", hdr, 4, 3)
+    struct.pack_into("<I", hdr, 0x0C, n_inputs * 2)  # VI count (2 VIs per input frame for SM64 @30fps)
+    hdr[0x15] = 1
+    struct.pack_into("<I", hdr, 0x18, n_inputs)
+    hdr[0x1C] = 2
+    struct.pack_into("<I", hdr, 0x20, 1)
+    if not hdr[0xC4:0xC4 + 14].startswith(b"SUPER MARIO 64"):
+        hdr[0xC4:0xC4 + 32] = b"SUPER MARIO 64".ljust(32, b"\0")
+    crc, cc = HDR_CANON[rom]
+    struct.pack_into("<I", hdr, 0xE4, crc)
+    struct.pack_into("<H", hdr, 0xE8, cc)
+    return bytes(hdr)
+
+
+# ---------------------------------------------------------------------------------------------
+# Emulator wrapper
+# ---------------------------------------------------------------------------------------------
+_GEN_CACHE = {}
+
+
+class Emu:
+    def __init__(self, rom):
+        if rom not in WASM:
+            raise CliError(f"unknown rom {rom!r} (use jp or us)")
+        if not os.path.exists(WASM[rom]):
+            raise CliError(f"WASM core missing: {WASM[rom]}")
+        if rom not in _GEN_CACHE:
+            _GEN_CACHE[rom] = SM64GameGenerator(open(WASM[rom], "rb").read())
+        self.rom = rom
+        self.gen = _GEN_CACHE[rom]
+        self.game = self.gen.create_game()
+        self.A = ADDR[rom]
+        self.st = jc.FastState(self.game, self.A)
+        self.frame = 0
+        self.mlen = self.game.memory.data_len(self.game.store)
+
+    @property
+    def b(self):
+        return self.st.base
+
+    def step(self, pad):
+        self.game.step_game(GamePad(int(pad[0]) & 0xFFFF, int(pad[1]), int(pad[2])))
+        self.frame += 1
+
+    def run_to(self, pads, frame):
+        if frame > len(pads):
+            raise CliError(f"frame {frame} is past the end of the movie ({len(pads)} inputs)")
+        while self.frame < frame:
+            self.step(pads[self.frame])
+
+    def snapshot(self):
+        return (ctypes.string_at(self.b, self.mlen), self.frame)
+
+    def restore(self, snap):
+        ctypes.memmove(self.b, snap[0], self.mlen)
+        self.frame = snap[1]
+
+    # --- state readers ---
+    def save_base(self):
+        sf = max(1, jc.read_i16(self.b, self.A["gCurrSaveFileNum"])) - 1
+        return self.A["gSaveBuffer"] + sf * jc.SAVE_FILE_STRIDE
+
+    def course_masks(self):
+        sb = self.save_base()
+        flags = jc.read_u32(self.b, sb + jc.SAVE_FILE_FLAGS)
+        masks = {"CASTLE": (flags >> 24) & 0x7F}
+        for c in range(1, 25):
+            masks[COURSES[c]] = ctypes.c_uint8.from_address(self.b + sb + jc.SAVE_FILE_COURSE_STARS + c - 1).value & 0x7F
+        return masks
+
+    def save_flags(self):
+        return jc.read_u32(self.b, self.save_base() + jc.SAVE_FILE_FLAGS)
+
+    def state(self):
+        st = self.st
+        act = st.action
+        return {
+            "frame": self.frame,
+            "level": st.level,
+            "area": st.area,
+            "act_num": st.act,
+            "action": f"{act:#010x}",
+            "action_name": ACT_NAMES.get(act, ""),
+            "pos": [round(v, 3) for v in st.pos],
+            "vel": [round(v, 3) for v in st.vel],
+            "fvel": round(st.fvel, 3),
+            "yaw": st.yaw,
+            "coins": st.coins,
+            "stars": st.stars,
+            "health": st.health,
+            "rng": f"{st.rng:#06x}",
+            "gt": st.gt,
+            "dialog": st.dialog,
+            "in_save_menu": st.in_save_menu(),
+            "busy": bool(st.busy()),
+        }
+
+    def objects(self, near=None, radius=None, bhv=None):
+        out = []
+        pool = self.A["gObjectPool"]
+        for i in range(240):
+            off = pool + i * jc.OBJECT_SIZE
+            if jc.read_i16(self.b, off + jc.OBJ_activeFlags) == 0:
+                continue
+            beh = jc.read_u32(self.b, off + jc.OBJ_behavior)
+            if bhv is not None and (beh & 0xFFFFFF) != (bhv & 0xFFFFFF):
+                continue
+            p = [jc.read_f32(self.b, off + jc.OBJ_oPosX + 4 * k) for k in range(3)]
+            if near is not None and radius is not None and math.dist(p, near) > radius:
+                continue
+            out.append({
+                "slot": i,
+                "bhv": f"{beh:#010x}",
+                "interact": f"{jc.read_u32(self.b, off + jc.OBJ_oInteractType):#x}",
+                "pos": [round(v, 1) for v in p],
+                "action": jc.read_i32(self.b, off + jc.OBJ_oAction),
+                "beh_params": f"{jc.read_u32(self.b, off + jc.OBJ_oBehParams):#010x}",
+                "dist": round(math.dist(p, near), 1) if near is not None else None,
+            })
+        if near is not None:
+            out.sort(key=lambda o: o["dist"])
+        return out
+
+
+def total_stars(masks):
+    return sum(bin(v).count("1") for v in masks.values())
+
+
+def emit(args, obj, text_lines):
+    if getattr(args, "json", False):
+        print(json.dumps(obj, indent=2, default=str))
+    else:
+        print("\n".join(text_lines))
+
+
+# ---------------------------------------------------------------------------------------------
+# verify
+# ---------------------------------------------------------------------------------------------
+def cmd_verify(args):
+    hdr, pads = read_m64(args.m64)
+    rom, info, problems = detect_rom(hdr, len(pads), args.rom)
+    emu = Emu(rom)
+    n = len(pads) if args.until_frame is None else min(args.until_frame, len(pads))
+    star_events = []
+    first_stars = None
+    first_grand = None
+    prev_stars = emu.st.stars
+    prev_masks = emu.course_masks()
+    prev_level = emu.st.level
+    level_changes = 0
+    for f in range(n):
+        emu.step(pads[f])
+        stars = emu.st.stars
+        if stars != prev_stars:
+            masks = emu.course_masks()
+            changed = {k: f"{prev_masks[k]:#04x}->{masks[k]:#04x}" for k in masks if masks[k] != prev_masks[k]}
+            star_events.append({"frame": emu.frame, "level": emu.st.level, "stars": f"{prev_stars}->{stars}", "masks": changed})
+            prev_masks = masks
+            prev_stars = stars
+            if args.expect_stars is not None and first_stars is None and stars >= args.expect_stars:
+                first_stars = emu.state()
+        if first_grand is None and emu.st.action == ACT_GRAND_STAR:
+            first_grand = emu.state()
+        lv = emu.st.level
+        if lv != prev_level:
+            level_changes += 1
+            prev_level = lv
+    end = emu.state()
+    masks = emu.course_masks()
+    flags = emu.save_flags()
+    result = {
+        "file": args.m64,
+        "rom": rom,
+        "header": info,
+        "header_problems": problems,
+        "inputs": len(pads),
+        "replayed_frames": n,
+        "end_state": end,
+        "save_stars_total": total_stars(masks),
+        "course_masks": {k: f"{v:#04x}" for k, v in masks.items()},
+        "courses_7of7": [k for k in COURSES[1:16] if masks[k] == 0x7F],
+        "save_flags": f"{flags:#010x}",
+        "save_flags_set": [nm for bit, nm in SAVE_FLAG_BITS.items() if flags & bit],
+        "star_events": star_events if args.events else len(star_events),
+        "level_changes": level_changes,
+        "checks": {},
+        "zero_ram_edits": True,
+    }
+    ok = True
+    if args.expect_stars is not None:
+        hit = first_stars is not None or end["stars"] >= args.expect_stars
+        result["checks"]["expect_stars"] = {"want": args.expect_stars, "got_end": end["stars"], "pass": hit,
+                                            "first_hit": first_stars,
+                                            "trailing_frames_after_first_hit": (n - first_stars["frame"]) if first_stars else None}
+        ok &= hit
+    if args.expect_grand_star:
+        result["checks"]["expect_grand_star"] = {"pass": first_grand is not None, "first_hit": first_grand,
+                                                 "trailing_frames_after_first_hit": (n - first_grand["frame"]) if first_grand else None}
+        ok &= first_grand is not None
+    if args.strict_header and problems:
+        result["checks"]["strict_header"] = {"pass": False, "problems": problems}
+        ok = False
+    result["pass"] = bool(ok)
+
+    lines = [
+        f"FILE   {args.m64}  ({len(pads)} inputs, rom={rom.upper()})",
+        f"HEADER crc1={info['crc1']} country={info['country']} v{info['version']} samples={info['input_samples']} "
+        f"start_type={info['start_type']} canonical={info.get('header_canonical_for_rom')}",
+    ]
+    for p in problems:
+        lines.append(f"  WARN  {p}")
+    lines += [
+        f"REPLAY frames 0..{n} from power-on, ZERO RAM edits",
+        f"END    L{end['level']}A{end['area']} action={end['action']} {end['action_name']} pos={end['pos']} "
+        f"stars={end['stars']} (save bits={result['save_stars_total']}) coins={end['coins']} rng={end['rng']} gt={end['gt']} "
+        f"in_save_menu={end['in_save_menu']}",
+        f"COURSES 7/7: {len(result['courses_7of7'])}/15 {' '.join(result['courses_7of7'])}",
+        "MASKS  " + " ".join(f"{k}={v}" for k, v in result["course_masks"].items() if int(v, 16)),
+        f"FLAGS  {result['save_flags']} {' '.join(result['save_flags_set'])}",
+        f"STARS  {len(star_events)} star events" + ("" if not args.events else ":"),
+    ]
+    if args.events:
+        for e in star_events:
+            lines.append(f"   f={e['frame']:>7} L{e['level']:<2} {e['stars']:>8} {e['masks']}")
+    for name, chk in result["checks"].items():
+        fh = chk.get("first_hit")
+        extra = f" first_hit@frame {fh['frame']} (L{fh['level']} {fh['action']} pos={fh['pos']}, " \
+                f"trailing={chk['trailing_frames_after_first_hit']}f)" if fh else ""
+        lines.append(f"CHECK  {name}: {'PASS' if chk['pass'] else 'FAIL'}{extra}")
+    lines.append(f"RESULT {'PASS' if ok else 'FAIL'}")
+    emit(args, result, lines)
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------------------------
+# fix-header
+# ---------------------------------------------------------------------------------------------
+def cmd_fix_header(args):
+    if args.raw:
+        if not os.path.isfile(args.m64):
+            raise CliError(f"file not found: {args.m64}")
+        body = open(args.m64, "rb").read()
+        if body[:4] == b"M64\x1a":
+            raise CliError(f"{args.m64} already starts with an M64 header; drop --raw.")
+        if len(body) % 4:
+            raise CliError(f"{args.m64} is {len(body)} bytes, not a multiple of 4 -> not a raw input dump.")
+        out = args.out or args.m64
+        n = len(body) // 4
+        result = {"file": args.m64, "out": out, "rom": args.rom, "raw_inputs": n, "dry_run": args.dry_run, "backup": None}
+        if not args.dry_run:
+            if out == args.m64 and not args.no_backup:
+                open(args.m64 + ".bak", "wb").write(body)
+                result["backup"] = args.m64 + ".bak"
+            with open(out, "wb") as fp:
+                fp.write(build_header(None, n, args.rom))
+                fp.write(body)
+        emit(args, result, [f"RAW    {args.m64}: {n} headerless inputs -> {out} with a {args.rom.upper()} 0x400 header"
+                            + (" (dry run)" if args.dry_run else "")])
+        return 0
+    hdr, pads = read_m64(args.m64)
+    before = header_info(hdr, len(pads))
+    new_hdr = build_header(hdr, len(pads), args.rom)
+    after = header_info(new_hdr, len(pads))
+    out = args.out or args.m64
+    changed = new_hdr != hdr
+    result = {"file": args.m64, "out": out, "rom": args.rom, "changed": changed, "before": before, "after": after,
+              "backup": None, "dry_run": args.dry_run}
+    if changed and not args.dry_run:
+        raw = open(args.m64, "rb").read()
+        if out == args.m64 and not args.no_backup:
+            bak = args.m64 + ".bak"
+            open(bak, "wb").write(raw)
+            result["backup"] = bak
+        with open(out, "wb") as fp:
+            fp.write(new_hdr)
+            fp.write(raw[M64_DATA_OFFSET:M64_DATA_OFFSET + 4 * len(pads)])
+    lines = [
+        f"FILE   {args.m64} -> {out}  ({len(pads)} inputs)",
+        f"BEFORE crc1={before['crc1']} country={before['country']} v{before['version']} samples={before['input_samples']} start_type={before['start_type']}",
+        f"AFTER  crc1={after['crc1']} country={after['country']} v{after['version']} samples={after['input_samples']} start_type={after['start_type']}",
+        ("NOCHANGE header already canonical" if not changed else
+         ("DRYRUN  nothing written" if args.dry_run else f"WROTE  {out}" + (f" (backup {result['backup']})" if result['backup'] else ""))),
+        "NOTE   inputs are untouched; only the 0x400-byte header is rewritten.",
+    ]
+    emit(args, result, lines)
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+# invariance (#211)
+# ---------------------------------------------------------------------------------------------
+def outcome(emu):
+    m = emu.course_masks()
+    return {"stars": emu.st.stars, "level": emu.st.level, "masks": m, "grand": emu.st.action == ACT_GRAND_STAR}
+
+
+def cmd_invariance(args):
+    hdr, pads = read_m64(args.m64)
+    rom, _, problems = detect_rom(hdr, len(pads), args.rom)
+    until = len(pads) if args.until is None else min(args.until, len(pads))
+    if not (0 <= args.at < until):
+        raise CliError(f"--at {args.at} must be in [0, {until}) (movie has {len(pads)} inputs)")
+    emu = Emu(rom)
+    emu.run_to(pads, args.at)
+    snap = emu.snapshot()
+    rng0, gt0 = emu.st.rng, emu.st.gt
+
+    def run_tail(seed=None, gt_off=0):
+        emu.restore(snap)
+        if seed is not None:
+            ctypes.c_uint16.from_address(emu.b + emu.A["gRandomSeed16"]).value = seed & 0xFFFF
+        if gt_off:
+            ctypes.c_uint32.from_address(emu.b + emu.A["gGlobalTimer"]).value = (gt0 + gt_off) & 0xFFFFFFFF
+        hit = None
+        for f in range(args.at, until):
+            emu.step(pads[f])
+            if hit is None and args.expect_stars is not None and emu.st.stars >= args.expect_stars:
+                hit = emu.frame
+            if hit is None and args.expect_grand_star and emu.st.action == ACT_GRAND_STAR:
+                hit = emu.frame
+        return outcome(emu), hit
+
+    base, base_hit = run_tail()
+    rnd = random.Random(args.seed)
+    trials = []
+    modes = {"rng": ["rng"], "gt": ["gt"], "both": ["rng", "gt"]}[args.mode]
+    for t in range(args.trials):
+        seed = rnd.randrange(0x10000) if "rng" in modes else None
+        if seed == rng0:
+            seed = (seed + 1) & 0xFFFF
+        gt_off = rnd.choice([1, 2, 3, 5, 7, 11, 13, 29, 53, 97, 149, 251, 509]) if "gt" in modes else 0
+        out, hit = run_tail(seed, gt_off)
+        if args.expect_stars is not None or args.expect_grand_star:
+            ok = hit is not None
+        else:
+            ok = (out["stars"] == base["stars"] and out["masks"] == base["masks"] and out["level"] == base["level"])
+        trials.append({"trial": t, "rng": f"{seed:#06x}" if seed is not None else None, "gt_offset": gt_off,
+                       "pass": ok, "stars": out["stars"], "level": out["level"], "first_hit": hit})
+    n_pass = sum(1 for t in trials if t["pass"])
+    min_pass = args.min_pass if args.min_pass is not None else args.trials
+    ok_all = n_pass >= min_pass
+    crit = (f"stars>={args.expect_stars}" if args.expect_stars is not None else
+            ("grand star" if args.expect_grand_star else "same end stars+masks+level as the unperturbed replay"))
+    result = {"file": args.m64, "rom": rom, "at": args.at, "until": until, "mode": args.mode, "criterion": crit,
+              "baseline": {"rng_at": f"{rng0:#06x}", "gt_at": gt0, "stars": base["stars"], "level": base["level"],
+                           "first_hit": base_hit},
+              "passes": n_pass, "trials": args.trials, "min_pass": min_pass, "pass": ok_all, "results": trials,
+              "header_problems": problems,
+              "note": "TEST-ONLY RAM perturbation of gRandomSeed16/gGlobalTimer at --at; never ship such edits."}
+    lines = [
+        f"FILE   {args.m64} rom={rom.upper()} perturb@frame {args.at} (rng={rng0:#06x} gt={gt0}) replay to {until}",
+        f"CRIT   {crit}",
+        f"BASE   stars={base['stars']} L{base['level']} first_hit={base_hit}",
+    ]
+    for t in trials:
+        lines.append(f"  #{t['trial']:<3} rng={t['rng'] or '-':>7} gt+{t['gt_offset']:<4} -> "
+                     f"{'PASS' if t['pass'] else 'FAIL'} stars={t['stars']} L{t['level']} first_hit={t['first_hit']}")
+    lines.append(f"RESULT {n_pass}/{args.trials} {args.mode.upper()} invariant -> {'PASS' if ok_all else 'FAIL'} (need {min_pass})")
+    emit(args, result, lines)
+    return 0 if ok_all else 1
+
+
+# ---------------------------------------------------------------------------------------------
+# diff
+# ---------------------------------------------------------------------------------------------
+DIFF_FIELDS = ["input", "level", "area", "action", "pos", "vel", "fvel", "yaw", "coins", "stars", "rng", "gt"]
+
+
+def cmd_diff(args):
+    hdr_a, pads_a = read_m64(args.a)
+    hdr_b, pads_b = read_m64(args.b)
+    rom_a, _, _ = detect_rom(hdr_a, len(pads_a), args.rom_a)
+    rom_b, _, _ = detect_rom(hdr_b, len(pads_b), args.rom_b)
+    fields = args.fields.split(",") if args.fields else [f for f in DIFF_FIELDS if not (rom_a != rom_b and f in ("rng", "gt"))]
+    bad = [f for f in fields if f not in DIFF_FIELDS]
+    if bad:
+        raise CliError(f"unknown --fields {bad}; choose from {DIFF_FIELDS}")
+    ea, eb = Emu(rom_a), Emu(rom_b)
+    ea.run_to(pads_a, args.from_a)
+    eb.run_to(pads_b, args.from_b)
+    n = min(len(pads_a) - args.from_a, len(pads_b) - args.from_b)
+    if args.max_frames is not None:
+        n = min(n, args.max_frames)
+    first = {}
+
+    def snapshot_fields(e, pads, idx):
+        st = e.st
+        return {
+            "input": tuple(pads[idx]) if idx < len(pads) else None,
+            "level": st.level, "area": st.area, "action": st.action, "pos": st.pos, "vel": st.vel,
+            "fvel": st.fvel, "yaw": st.yaw, "coins": st.coins, "stars": st.stars, "rng": st.rng, "gt": st.gt,
+        }
+
+    def differs(f, va, vb):
+        if f in ("pos", "vel"):
+            return math.dist(va, vb) > args.tol
+        if f == "fvel":
+            return abs(va - vb) > args.tol
+        return va != vb
+
+    for k in range(n + 1):
+        sa = snapshot_fields(ea, pads_a, args.from_a + k)
+        sb = snapshot_fields(eb, pads_b, args.from_b + k)
+        for f in fields:
+            if f not in first and differs(f, sa[f], sb[f]):
+                fmt = (lambda v: [round(x, 3) for x in v]) if f in ("pos", "vel") else (
+                    lambda v: f"{v:#010x}" if f == "action" else (f"{v:#06x}" if f == "rng" else v))
+                first[f] = {"offset": k, "frame_a": args.from_a + k, "frame_b": args.from_b + k,
+                            "a": fmt(sa[f]), "b": fmt(sb[f])}
+        if len(first) == len(fields) or k == n:
+            break
+        ea.step(pads_a[args.from_a + k])
+        eb.step(pads_b[args.from_b + k])
+    state_fields = [f for f in fields if f != "input"]
+    first_state = min((first[f]["offset"] for f in state_fields if f in first), default=None)
+    result = {"a": args.a, "b": args.b, "rom_a": rom_a, "rom_b": rom_b, "from_a": args.from_a, "from_b": args.from_b,
+              "compared_frames": k, "fields": fields, "first_divergence": first,
+              "first_state_divergence_offset": first_state, "identical": not first}
+    lines = [f"A {args.a} ({rom_a.upper()}, from {args.from_a})", f"B {args.b} ({rom_b.upper()}, from {args.from_b})",
+             f"compared {k} frames on fields {','.join(fields)} (pos/vel tol={args.tol})"
+             + (" -- stopped early: every field had diverged" if first and len(first) == len(fields) and k < n else "")]
+    if not first:
+        lines.append("IDENTICAL on all compared fields")
+    else:
+        for f in sorted(first, key=lambda x: first[x]["offset"]):
+            d = first[f]
+            lines.append(f"  {f:<7} first differs at +{d['offset']} (A f={d['frame_a']}, B f={d['frame_b']}): A={d['a']} B={d['b']}")
+        if first_state is not None:
+            lines.append(f"FIRST STATE DIVERGENCE at +{first_state}")
+    emit(args, result, lines)
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+# inspect
+# ---------------------------------------------------------------------------------------------
+def parse_frames(args, n):
+    frames = []
+    if args.frames:
+        frames = [int(x) for x in args.frames.split(",") if x.strip()]
+    if args.range:
+        try:
+            a, b = args.range.split(":")
+            a, b = int(a), int(b)
+        except ValueError:
+            raise CliError("--range must look like START:END (inclusive), e.g. --range 1000:1100")
+        frames += list(range(a, b + 1, max(1, args.every)))
+    if not frames:
+        frames = [n]
+    frames = sorted(set(frames))
+    for f in frames:
+        if f < 0 or f > n:
+            raise CliError(f"frame {f} out of range [0, {n}]")
+    return frames
+
+
+def cmd_inspect(args):
+    hdr, pads = read_m64(args.m64)
+    rom, _, problems = detect_rom(hdr, len(pads), args.rom)
+    frames = parse_frames(args, len(pads))
+    emu = Emu(rom)
+    rows = []
+    lines = [f"FILE {args.m64} rom={rom.upper()} inputs={len(pads)}"]
+    bhv = int(args.bhv, 16) if args.bhv else None
+    for f in frames:
+        emu.run_to(pads, f)
+        s = emu.state()
+        s["next_input"] = list(pads[f]) if f < len(pads) else None
+        if args.objects:
+            s["objects"] = emu.objects(near=emu.st.pos if args.radius else None, radius=args.radius, bhv=bhv)
+        rows.append(s)
+        lines.append(f"f={f:>7} L{s['level']}A{s['area']} {s['action']} {s['action_name']:<14} pos={s['pos']} fv={s['fvel']} "
+                     f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} next_in={s['next_input']}")
+        if args.objects:
+            for o in s["objects"]:
+                lines.append(f"     obj[{o['slot']:>3}] bhv={o['bhv']} it={o['interact']:<10} act={o['action']:<3} "
+                             f"bp={o['beh_params']} pos={o['pos']}" + (f" d={o['dist']}" if o["dist"] is not None else ""))
+    emit(args, {"file": args.m64, "rom": rom, "header_problems": problems, "frames": rows}, lines)
+    return 0
+
+
+# ---------------------------------------------------------------------------------------------
+# viewer-url
+# ---------------------------------------------------------------------------------------------
+# The viewer (vite :5173) proxies /oss/* to the file server on :8091, whose document root is this
+# objective-rrt-v2 directory (verified: GET :8091/runs/<file>.m64 -> 200). Files outside it get a symlink.
+SERVE_ROOT = BASE_DIR
+PUBLISH_DIR = os.path.join(BASE_DIR, "runs", "_cli_viewer")
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+def http_ok(url):
+    import urllib.request
+    try:
+        with urllib.request.urlopen(url, timeout=2) as r:
+            r.read(16)
+            return r.status == 200
+    except Exception:
+        return False
+
+
+def cmd_viewer_url(args):
+    path = os.path.abspath(args.m64)
+    hdr, pads = read_m64(path)
+    rom, _, problems = detect_rom(hdr, len(pads), args.rom)
+    published = None
+    if path.startswith(SERVE_ROOT + os.sep):
+        rel = os.path.relpath(path, SERVE_ROOT)
+    elif args.no_publish:
+        raise CliError(f"{path} is outside {SERVE_ROOT}, the only tree the viewer's /oss proxy (:8091) serves.\n"
+                       "FIX: drop --no-publish (a symlink is created under runs/_cli_viewer/) or copy the file there.")
+    else:
+        os.makedirs(PUBLISH_DIR, exist_ok=True)
+        name = args.name or os.path.basename(path)
+        link = os.path.join(PUBLISH_DIR, name)
+        if (os.path.islink(link) or os.path.exists(link)) and os.path.realpath(link) != path:
+            os.remove(link)
+        if not os.path.exists(link):
+            os.symlink(path, link)
+        published = link
+        rel = os.path.relpath(link, SERVE_ROOT)
+    from urllib.parse import quote
+    url = f"http://localhost:5173/sm64-viewer/?m64={quote('/oss/' + rel)}&version={rom}"
+    if args.start:
+        url += f"&start={args.start}"
+    if args.title:
+        url += f"&title={quote(args.title)}"
+    up = {"viewer_5173": port_open(5173), "file_server_8091": port_open(8091)}
+    reachable = http_ok("http://127.0.0.1:8091/" + quote(rel)) if up["file_server_8091"] else False
+    result = {"file": path, "rom": rom, "url": url, "published_symlink": published, "servers_up": up,
+              "file_reachable_via_8091": reachable, "header_problems": problems}
+    lines = [url]
+    if published:
+        lines.append(f"(symlinked {published} -> {path})")
+    for k, v in up.items():
+        if not v:
+            lines.append(f"WARN {k} is not listening; ask its owner to start it (this CLI never starts/stops servers).")
+    if up["file_server_8091"] and not reachable:
+        lines.append(f"WARN :8091 did not serve /{rel}; the viewer will fail to load it.")
+    emit(args, result, lines)
+    return 0 if (reachable or not up["file_server_8091"]) else 1
+
+
+# ---------------------------------------------------------------------------------------------
+# audit-atlas
+# ---------------------------------------------------------------------------------------------
+ATLAS_AUDIT = os.path.join(BASE_DIR, "target", "release", "atlas_audit")
+
+
+def cmd_audit_atlas(args):
+    if not os.path.isfile(args.atlas):
+        raise CliError(f"atlas not found: {args.atlas}")
+    try:
+        json.load(open(args.atlas))
+    except json.JSONDecodeError as e:
+        raise CliError(f"atlas JSON syntax error: {e}\nFIX: fix the JSON (trailing commas / missing quotes are the usual cause).")
+    hdr, pads = read_m64(args.ref_m64)
+    rom, _, problems = detect_rom(hdr, len(pads), args.rom)
+    if not os.path.exists(ATLAS_AUDIT):
+        raise CliError(f"{ATLAS_AUDIT} missing; ask @oss2-engine (sole cargo owner) to build it. Never run cargo yourself.")
+    validate = None
+    if not args.no_validate:
+        vp = subprocess.run([ATLAS_AUDIT, "validate", "--atlas", args.atlas], capture_output=True, text=True)
+        vout = (vp.stdout + vp.stderr).strip()
+        if "unknown subcommand" in vout:
+            validate = {"skipped": "this atlas_audit build has no `validate` subcommand"}
+        else:
+            validate = {"returncode": vp.returncode, "pass": vp.returncode == 0, "output": vout}
+            if vp.returncode != 0:
+                if args.json:
+                    print(json.dumps({"atlas": args.atlas, "validate": validate, "pass": False}, indent=2))
+                else:
+                    print(vout)
+                    print("RESULT FAIL (atlas_audit validate found errors; fix them before auditing loops)")
+                return 1
+    cmd = [ATLAS_AUDIT, "tas", "--atlas", args.atlas, "--m64", args.ref_m64, "--max-loops", str(args.max_loops)]
+    if args.from_frame0:
+        cmd.append("--from-frame0")
+    cmd += args.extra
+    env = dict(os.environ)
+    env["OSS_ROM"] = ROM_FILE[rom]
+    env.setdefault("RAYON_NUM_THREADS", str(args.threads))
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+    out = proc.stdout + (("\n" + proc.stderr) if proc.stderr.strip() else "")
+    metrics = {}
+    import re
+    pats = {
+        "root_fallthrough_frames": (r"ROOT FALLTHROUGH:\s*([\d,]+)f", int),
+        "controllable_loops": (r"CONTROLLABLE LOOPS:\s*([\d,]+)", int),
+        "controllable_loop_pct": (r"CONTROLLABLE LOOPS:\s*[\d,]+\s*\(([\d.]+)%\)", float),
+        "controllable_loops_verdict": (r"CONTROLLABLE LOOPS:[^\n]*\)\s*(\w+)", str),
+        "all_frame_loops": (r"ALL-FRAME LOOPS:\s*([\d,]+)", int),
+        "distinct_buckets": (r"Buckets visited:\s*([\d,]+) distinct", int),
+        "compression_x": (r"([\d.]+)x compression", float),
+        "dwell_p95_frames": (r"p95=([\d.]+)f", float),
+        "facets": (r"\((\d+) Facets\)", int),
+    }
+    for key, (pat, conv) in pats.items():
+        m = re.search(pat, out)
+        if m:
+            metrics[key] = conv(m.group(1).replace(",", "")) if conv is not str else m.group(1)
+    ok = proc.returncode == 0
+    gates = {}
+    if args.max_root_frames is not None:
+        gates["max_root_frames"] = metrics.get("root_fallthrough_frames", 10**9) <= args.max_root_frames
+    if args.max_loop_pct is not None:
+        gates["max_loop_pct"] = metrics.get("controllable_loop_pct", 100.0) <= args.max_loop_pct
+    ok = ok and all(gates.values())
+    result = {"atlas": args.atlas, "ref_m64": args.ref_m64, "rom": rom, "command": " ".join(cmd),
+              "OSS_ROM": env["OSS_ROM"], "returncode": proc.returncode, "parsed_metrics": metrics, "gates": gates,
+              "validate": validate,
+              "pass": bool(ok), "output": out if args.json else None, "header_problems": problems}
+    if args.json:
+        print(json.dumps(result, indent=2))
+    else:
+        if validate and "output" in validate:
+            print(validate["output"].splitlines()[0] if validate["output"] else "validate: (no output)")
+        print(f"$ OSS_ROM={env['OSS_ROM']} {' '.join(cmd)}")
+        print(out.rstrip())
+        print(f"PARSED {metrics}" if metrics else "PARSED (no metrics recognised; read the raw output above)")
+        if gates:
+            print(f"GATES  {gates}")
+        print(f"RESULT {'PASS' if ok else 'FAIL'} (atlas_audit exit {proc.returncode})")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------------------------
+# export (atlas_search run directory -> Frame-0 .m64)
+# ---------------------------------------------------------------------------------------------
+def load_cells(run_dir):
+    path = os.path.join(run_dir, "cells.jsonl")
+    if not os.path.isfile(path):
+        raise CliError(f"{path} not found.\nFIX: pass an atlas_search run directory (it contains cells.jsonl + tree.bin), "
+                       "e.g. runs/<name>/ as given by --out.")
+    cells = []
+    with open(path) as fp:
+        for idx, line in enumerate(fp):
+            if not line.strip():
+                continue
+            c = json.loads(line)
+            lv_ar = keys = stars = 0
+            for e in c.get("key", []):
+                if e[0] == 0:
+                    if e[1] == 0:
+                        lv_ar = e[2]
+                    elif e[1] == 1:
+                        keys = e[2]
+                    elif e[1] == 2:
+                        stars = e[2]
+            cells.append({"cell": idx, "id": c.get("id", idx), "node": c.get("node", -1), "frames": c.get("frames", 0),
+                          "level": lv_ar >> 8, "area": lv_ar & 0xFF, "stars": stars, "keys": keys,
+                          "busy": bool(c.get("busy", False))})
+    return cells
+
+
+def tree_lineage(run_dir, node):
+    path = os.path.join(run_dir, "tree.bin")
+    if not os.path.isfile(path):
+        raise CliError(f"{path} not found (the run did not save its input tree).")
+    bin_ = open(path, "rb").read()
+    n = struct.unpack_from("<I", bin_, 0)[0]
+    offs = []
+    i = 4
+    for _ in range(n):
+        offs.append(i)
+        ln = struct.unpack_from("<I", bin_, i + 4)[0]
+        i += 8 + 4 * ln
+    if not (0 <= node < n):
+        raise CliError(f"node {node} not in tree.bin (has {n} nodes)")
+    parts = []
+    while node >= 0:
+        o = offs[node]
+        parent, ln = struct.unpack_from("<iI", bin_, o)
+        parts.append(bin_[o + 8:o + 8 + 4 * ln])
+        node = parent
+    return b"".join(reversed(parts))
+
+
+def cmd_export(args):
+    run_dir = args.run_dir.rstrip("/")
+    cells = load_cells(run_dir)
+    if not cells:
+        raise CliError(f"{run_dir}/cells.jsonl is empty")
+    pool = cells
+    if args.level is not None:
+        pool = [c for c in pool if c["level"] == args.level and (args.area is None or c["area"] == args.area)]
+    if args.list:
+        rows = sorted(pool, key=lambda c: (-c["stars"], -c["keys"], c["busy"], c["frames"]))[:args.list]
+        lines = [f"{'cell':>7} {'node':>7} {'frames':>8} {'lvl':>4} {'area':>4} {'stars':>5} {'keys':>4} busy"]
+        lines += [f"{c['cell']:>7} {c['node']:>7} {c['frames']:>8} {c['level']:>4} {c['area']:>4} {c['stars']:>5} {c['keys']:>4} {c['busy']}" for c in rows]
+        emit(args, {"run_dir": run_dir, "cells": len(cells), "top": rows}, lines)
+        return 0
+    if args.cell is not None:
+        sel = [c for c in cells if c["cell"] == args.cell]
+        how = f"cell {args.cell}"
+    elif args.node is not None:
+        sel = [c for c in cells if c["node"] == args.node] or [{"cell": None, "node": args.node, "frames": None, "level": None,
+                                                                  "area": None, "stars": None, "keys": None, "busy": None}]
+        how = f"node {args.node}"
+    elif args.stars is not None:
+        cand = [c for c in pool if c["stars"] >= args.stars and not c["busy"]] or [c for c in pool if c["stars"] >= args.stars]
+        sel = sorted(cand, key=lambda c: c["frames"])[:1]
+        how = f"fastest cell with stars >= {args.stars}" + (f" in L{args.level}" if args.level is not None else "")
+    else:
+        sel = sorted(pool, key=lambda c: (-c["keys"], -c["stars"], c["busy"], c["frames"]))[:1]
+        how = "best cell (most keys, then stars, non-busy, fewest frames)" + (f" in L{args.level}" if args.level is not None else "")
+    if not sel:
+        raise CliError(f"no cell matches ({how}). FIX: run `oss2_cli.py export {run_dir} --list 20` to see what the run reached.")
+    c = sel[0]
+    raw = tree_lineage(run_dir, c["node"])
+    n_in = len(raw) // 4
+    rom = args.rom
+    if rom is None:
+        gv = os.path.join(run_dir, "game_version")
+        if os.path.isfile(gv):
+            rom = open(gv).read().strip().lower()
+        else:
+            try:
+                rom = json.load(open(os.path.join(run_dir, "stats.json"))).get("version", "us")
+            except Exception:
+                rom = "us"
+    if rom not in ("jp", "us"):
+        raise CliError(f"cannot tell the run's ROM (got {rom!r}); pass --rom jp|us")
+    out = args.out or os.path.join(run_dir, f"export_cell{c['cell'] if c['cell'] is not None else 'n' + str(c['node'])}.m64")
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    with open(out, "wb") as fp:
+        fp.write(build_header(None, n_in, rom))
+        fp.write(raw)
+    warn = []
+    if c["frames"] is not None and c["frames"] != n_in:
+        warn.append(f"lineage has {n_in} inputs but the cell says frames={c['frames']}")
+    result = {"run_dir": run_dir, "selected": c, "how": how, "out": out, "inputs": n_in, "rom": rom, "warnings": warn}
+    lines = [f"RUN    {run_dir} ({len(cells)} cells)  select: {how}",
+             f"CELL   cell={c['cell']} node={c['node']} frames={c['frames']} L{c['level']}A{c['area']} stars={c['stars']} keys={c['keys']} busy={c['busy']}",
+             f"WROTE  {out} ({n_in} inputs, {rom.upper()} 0x400 header)"] + [f"WARN   {w}" for w in warn]
+    rc = 0
+    if not args.no_verify:
+        vargs = argparse.Namespace(m64=out, rom=rom, expect_stars=(c["stars"] or None), expect_grand_star=False,
+                                   until_frame=None, events=False, strict_header=False, json=True)
+        import io
+        import contextlib
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = cmd_verify(vargs)
+        v = json.loads(buf.getvalue())
+        result["verify"] = {"pass": v["pass"], "end_state": v["end_state"], "checks": v["checks"]}
+        es = v["end_state"]
+        lines.append(f"VERIFY {'PASS' if v['pass'] else 'FAIL'}: Frame-0 replay ends L{es['level']}A{es['area']} stars={es['stars']} "
+                     f"action={es['action']} pos={es['pos']}")
+        chk = v["checks"].get("expect_stars")
+        if chk and chk.get("first_hit"):
+            lines.append(f"       first_hit(stars>={c['stars']}) @ frame {chk['first_hit']['frame']}")
+    lines.append(f"NEXT   python3 tools/oss2_cli.py viewer-url {out}")
+    emit(args, result, lines)
+    return rc
+
+
+# ---------------------------------------------------------------------------------------------
+# argparse
+# ---------------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------------
+# Idiot-proofing helpers: source freshness, preflight doctor, safe search launcher
+# ---------------------------------------------------------------------------------------------
+_BIN_CRATE_DEPS = {  # keep in sync with CRATES in oss2/src/build_guard.rs
+    "atlas_search": ["core", "search", "objectives", "scattershot", "spec", "oss2"],
+    "atlas_audit": ["core", "search", "objectives", "scattershot", "spec", "oss2"],
+    "oss2-p2p": ["core", "search", "objectives", "scattershot", "spec", "oss2", "p2p"],
+}
+
+
+def _newest_source(crates):
+    """Return (mtime, relpath) of the newest .rs / Cargo.toml in the given crates."""
+    best_m, best_p = 0.0, None
+    for c in crates:
+        root = os.path.join(BASE_DIR, c)
+        if not os.path.isdir(root):
+            continue
+        for dp, dns, fns in os.walk(root):
+            dns[:] = [d for d in dns if d not in ("target", ".git", "__pycache__")]
+            for fn in fns:
+                if fn.endswith(".rs") or fn == "Cargo.toml":
+                    fp = os.path.join(dp, fn)
+                    m = os.path.getmtime(fp)
+                    if m > best_m:
+                        best_m, best_p = m, os.path.relpath(fp, BASE_DIR)
+    return best_m, best_p
+
+
+def check_binary_freshness(bin_name):
+    """Return dict describing whether target/release/<bin_name> exists and is newer than its sources."""
+    bp = os.path.join(BASE_DIR, "target", "release", bin_name)
+    crates = _BIN_CRATE_DEPS.get(bin_name, ["oss2"])
+    src_m, src_p = _newest_source(crates)
+    if not os.path.isfile(bp):
+        return {"bin": bin_name, "path": bp, "exists": False, "stale": True,
+                "newest_src": src_p, "delta_s": None}
+    bm = os.path.getmtime(bp)
+    stale = src_m > bm + 1.0
+    return {"bin": bin_name, "path": bp, "exists": True, "stale": stale,
+            "bin_mtime": bm, "newest_src": src_p, "delta_s": round(src_m - bm, 1) if stale else 0.0}
+
+
+def rebuild_release_bins(bins):
+    pkgs = []
+    if any(b in ("atlas_search", "atlas_audit") for b in bins):
+        pkgs += ["-p", "oss2"]
+    if "oss2-p2p" in bins:
+        pkgs += ["-p", "oss2-p2p"]
+    cmd = ["cargo", "build", "--release", "-j", "4"] + pkgs
+    for b in bins:
+        cmd += ["--bin", b]
+    sys.stderr.write(f"[oss2_cli] Rebuilding stale release binaries: {' '.join(cmd)}\n")
+    rc = subprocess.call(cmd, cwd=BASE_DIR)
+    if rc != 0:
+        raise CliError(f"cargo build failed (exit {rc}) while rebuilding {bins}")
+
+
+def _list_running_searches():
+    """List live atlas_search / oss2-p2p processes (never using pgrep -f)."""
+    out = []
+    try:
+        ps = subprocess.check_output(
+            ["ps", "-eo", "pid=,etime=,pcpu=,rss=,args="], text=True
+        )
+    except Exception:
+        return out
+    for line in ps.splitlines():
+        parts = line.strip().split(None, 4)
+        if len(parts) < 5:
+            continue
+        pid, etime, pcpu, rss_kb, cmd = parts
+        exe = cmd.split()[0] if cmd else ""
+        if os.path.basename(exe) in ("atlas_search", "oss2-p2p"):
+            out.append({
+                "pid": int(pid), "etime": etime, "pcpu": pcpu,
+                "rss_mb": round(int(rss_kb) / 1024.0, 1), "cmd": cmd[:180],
+            })
+    return out
+
+
+def _gpu_sidecar_alive(host="127.0.0.1", port=18099):
+    try:
+        with socket.create_connection((host, port), timeout=0.5):
+            return True
+    except OSError:
+        return False
+
+
+AI_BINDS_DIR = os.path.dirname(BASE_DIR)          # .../sm64-AI-binds (its own git repo)
+COMBINED_DIR = os.path.dirname(AI_BINDS_DIR)      # .../sm64-combined
+
+
+def agents_md_drift():
+    """Problems with the two AGENTS.md copies (sm64-combined/ and sm64-AI-binds/, separate git
+    repos): they must be byte-identical and each dir's CLAUDE.md must be a symlink to AGENTS.md."""
+    problems = []
+    a = os.path.join(COMBINED_DIR, "AGENTS.md")
+    b = os.path.join(AI_BINDS_DIR, "AGENTS.md")
+    if not os.path.isfile(a) or not os.path.isfile(b):
+        return [f"AGENTS.md missing: {a if not os.path.isfile(a) else b}"]
+    with open(a, "rb") as fa, open(b, "rb") as fb:
+        if fa.read() != fb.read():
+            problems.append(f"AGENTS.md DRIFT: {b} differs from {a}. Edit {a} only, then `cp {a} {b}`.")
+    for d in (COMBINED_DIR, AI_BINDS_DIR):
+        c = os.path.join(d, "CLAUDE.md")
+        if not (os.path.islink(c) and os.readlink(c) == "AGENTS.md"):
+            problems.append(f"{c} must be a symlink to AGENTS.md (`ln -sf AGENTS.md {c}`).")
+    return problems
+
+
+def cmd_doctor(args):
+    bins = [check_binary_freshness(b) for b in ("atlas_search", "atlas_audit", "oss2-p2p")]
+    stale_bins = [b["bin"] for b in bins if b["stale"]]
+    if args.fix and stale_bins:
+        rebuild_release_bins(stale_bins)
+        bins = [check_binary_freshness(b) for b in ("atlas_search", "atlas_audit", "oss2-p2p")]
+        stale_bins = [b["bin"] for b in bins if b["stale"]]
+
+    du = shutil.disk_usage(BASE_DIR)
+    free_gb = round(du.free / (1024 ** 3), 1)
+    used_pct = round(100.0 * du.used / du.total, 1)
+    procs = _list_running_searches()
+    gpu_up = _gpu_sidecar_alive()
+    roms = {k: os.path.isfile(v) for k, v in ROM_FILE.items()}
+    wasms = {k: os.path.isfile(v) for k, v in WASM.items()}
+
+    issues = []
+    warnings = []
+    for b in bins:
+        if not b["exists"]:
+            issues.append(f"MISSING binary target/release/{b['bin']} (run `oss2_cli.py doctor --fix`)")
+        elif b["stale"]:
+            issues.append(
+                f"STALE binary target/release/{b['bin']} (source {b['newest_src']} is {b['delta_s']}s newer! "
+                f"Run `oss2_cli.py doctor --fix` BEFORE searching)"
+            )
+    if free_gb < 10.0:
+        issues.append(f"DISK CRITICAL: only {free_gb} GB free ({used_pct}% used). Delete old runs/*/run dirs first.")
+    elif free_gb < 30.0:
+        warnings.append(f"Disk tight: {free_gb} GB free ({used_pct}% used).")
+    if not roms.get("jp"):
+        issues.append(f"Missing JP ROM at {ROM_FILE['jp']}")
+    if not wasms.get("jp"):
+        issues.append(f"Missing JP WASM at {WASM['jp']}")
+    if procs:
+        warnings.append(f"{len(procs)} search/p2p process(es) currently running (avoid piling up competing runs).")
+    agents = agents_md_drift()
+    issues += agents
+    leaked = [k for k in os.environ
+              if k.startswith(("OSS_", "OBRRT_")) and k not in CHILD_ENV_ALLOW]
+    if leaked:
+        warnings.append(f"shell exports search env var(s) {', '.join(sorted(leaked))}: `run` strips them; "
+                        "search parameters are flags (`unset` them).")
+    if not gpu_up:
+        warnings.append(
+            "GPU sidecar 127.0.0.1:18099 is down "
+            "(start if needed: /workspaces/sm64-combined/sm64-AI-binds/backbone/.venv/bin/python "
+            "oss2/tools/oss2_gpu_sidecar.py --host 127.0.0.1 --port 18099)"
+        )
+
+    ok = len(issues) == 0
+    res = {
+        "pass": ok, "binaries": bins, "disk_free_gb": free_gb, "disk_used_pct": used_pct,
+        "running_processes": procs, "gpu_sidecar_18099": gpu_up,
+        "roms": roms, "wasms": wasms, "agents_md_in_sync": not agents, "issues": issues, "warnings": warnings,
+    }
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0 if ok else 1
+
+    print(f"OSS2 DOCTOR: {'PASS' if ok else 'FAIL'}")
+    for b in bins:
+        st = "MISSING" if not b["exists"] else (f"STALE (+{b['delta_s']}s vs {b['newest_src']})" if b["stale"] else "fresh")
+        print(f"  bin  {b['bin']:14s} {st}")
+    print(f"  disk {free_gb} GB free ({used_pct}% used)")
+    print(f"  docs AGENTS.md copies {'in sync' if not agents else 'DRIFT'}")
+    print(f"  roms jp={'ok' if roms['jp'] else 'MISSING'} us={'ok' if roms['us'] else 'missing'} | gpu:18099={'up' if gpu_up else 'down'}")
+    if procs:
+        print(f"  live processes ({len(procs)}):")
+        for p in procs:
+            print(f"    pid={p['pid']} etime={p['etime']} cpu={p['pcpu']}% rss={p['rss_mb']}MB :: {p['cmd']}")
+    for w in warnings:
+        print(f"  WARN:  {w}")
+    for i in issues:
+        print(f"  ERROR: {i}")
+    return 0 if ok else 1
+
+
+# ---------------------------------------------------------------------------------------------
+# status: instant read-only orientation (incumbents, live searches, visit lookup)
+# ---------------------------------------------------------------------------------------------
+INCUMBENTS = [
+    # (label, path relative to BASE_DIR or absolute, note)
+    ("JP 120* master (verified incumbent)", "runs/pass2_compile/master_pass2_120star_jp_2fv7.m64",
+     "full JP 120-star run; compare every candidate against this"),
+    ("JP M1 fast prefix (to V040)", "runs/jp120_pass2/m1_to_v040_fast.m64",
+     "faster first-half prefix used as --seed for later visits"),
+    ("US 7310M reference (guide)", "/workspaces/sm64-combined/sm64-binds-jp/tas/tasvideos-7310M-120star.m64",
+     "US ROM; use as --guide-m64 (guide-from/to are US frames)"),
+]
+VISIT_MATRIX = os.path.join("docs", "JP120_VISIT_MATRIX.md")
+
+
+def _m64_inputs(path):
+    try:
+        return max(0, (os.path.getsize(path) - 0x400) // 4)
+    except OSError:
+        return None
+
+
+def _visit_rows(visit):
+    """Return (header_cells, row_cells, extra_mentions) for a visit id like V019 from the visit matrix."""
+    path = os.path.join(BASE_DIR, VISIT_MATRIX)
+    if not os.path.isfile(path):
+        raise CliError(f"visit matrix not found: {path}")
+    header, row, mentions = None, None, []
+    pat = re.compile(r"\b" + re.escape(visit) + r"\b")
+    for ln, line in enumerate(open(path, encoding="utf-8", errors="replace"), 1):
+        s = line.rstrip("\n")
+        if s.startswith("| Visit |") and header is None:
+            header = [c.strip() for c in s.strip("|").split("|")]
+        if s.startswith(f"| {visit} |") and row is None:
+            row = [c.strip() for c in s.strip("|").split("|")]
+        elif pat.search(s):
+            mentions.append((ln, s.strip()))
+    return header, row, mentions
+
+
+def cmd_status(args):
+    res = {"incumbents": [], "running_processes": _list_running_searches()}
+    for label, rel, note in INCUMBENTS:
+        p = rel if os.path.isabs(rel) else os.path.join(BASE_DIR, rel)
+        res["incumbents"].append({"label": label, "path": rel, "exists": os.path.isfile(p),
+                                  "inputs": _m64_inputs(p), "note": note})
+    if args.visit:
+        v = args.visit.upper()
+        if v.isdigit():
+            v = "V" + v
+        if re.fullmatch(r"V\d{1,3}", v):
+            v = "V%03d" % int(v[1:])
+        else:
+            raise CliError(f"--visit expects an id like V019, got {args.visit}")
+        header, row, mentions = _visit_rows(v)
+        if row is None:
+            raise CliError(f"{v} not found in {VISIT_MATRIX} (valid ids: V000..V108)")
+        info = dict(zip(header, row)) if header and len(header) == len(row) else {"row": row}
+        m = re.match(r"(\d+)\.\.(\d+)", info.get("US Frames", ""))
+        if m:
+            info["guide_from"], info["guide_to"] = int(m.group(1)), int(m.group(2))
+        res["visit"] = {"id": v, **info, "other_mentions": [{"line": l, "text": t[:240]} for l, t in mentions[:args.max_mentions]]}
+
+    if args.json:
+        print(json.dumps(res, indent=2))
+        return 0
+    print("OSS2 STATUS (read-only)")
+    for inc in res["incumbents"]:
+        n = inc["inputs"]
+        size = f"{n:,} inputs" if n is not None else "MISSING"
+        print(f"  {inc['label']:38s} {size:>16s}  {inc['path']}")
+        print(f"  {'':38s} {'':>16s}  ({inc['note']})")
+    print("  NOTE: input counts are raw file lengths; quote `verify` first_hit for split times.")
+    procs = res["running_processes"]
+    if procs:
+        print(f"  live searches ({len(procs)}) -- do NOT kill others' runs; kill your own by PID from search.pid:")
+        for p in procs:
+            print(f"    pid={p['pid']} etime={p['etime']} cpu={p['pcpu']}% rss={p['rss_mb']}MB :: {p['cmd']}")
+    else:
+        print("  live searches: none")
+    if "visit" in res:
+        vi = res["visit"]
+        print(f"\n  VISIT {vi['id']} ({VISIT_MATRIX})")
+        for k, val in vi.items():
+            if k in ("id", "other_mentions", "guide_from", "guide_to"):
+                continue
+            print(f"    {k:20s} {val}")
+        if "guide_from" in vi:
+            print(f"    guide slice          -- --guide-m64 <7310M> --guide-from {vi['guide_from']} --guide-to {vi['guide_to']}"
+                  "   (US frames)")
+        if vi["other_mentions"]:
+            print("    other mentions:")
+            for mm in vi["other_mentions"]:
+                print(f"      L{mm['line']}: {mm['text'][:200]}")
+    return 0
+
+
+# Hub levels where Mario stands BEFORE entering a painting (castle inside / grounds / courtyard).
+# Course entry RNG is decided here, not inside the course.
+HUB_LEVELS = {6, 16, 26}
+BLIND_RUN_CAP_MIN = 15  # keep in sync with AGENTS.md ("NEVER run >15 minutes blind")
+_TRIAL_GOAL_RE = re.compile(r"^(stars:\d+(@\d+\.\d+)?|keys:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|ending|credits)$")
+
+
+def _scan_atlas_rng_lens_levels(atlas_path):
+    """Return a list of (name, level, n_target_seeds) for every RngLens in an atlas JSON."""
+    try:
+        data = json.load(open(atlas_path))
+    except Exception:
+        return []
+    out = []
+
+    def walk(node):
+        if isinstance(node, dict):
+            if node.get("kind") == "RngLens":
+                pr = node.get("params") or {}
+                out.append((node.get("name", "?"), pr.get("level"), len(pr.get("target_seeds") or [])))
+            for v in node.values():
+                walk(v)
+        elif isinstance(node, list):
+            for v in node:
+                walk(v)
+    walk(data)
+    return out
+
+
+def _parse_rng_targets(spec):
+    """'0x89a8,27748' -> canonical '0x89a8,0x6c64' (validates every seed is a u16)."""
+    vals = []
+    for tok in spec.split(","):
+        t = tok.strip()
+        if not t:
+            continue
+        try:
+            v = int(t, 16) if t.lower().startswith("0x") else int(t)
+        except ValueError:
+            raise CliError(f"--rng-targets: '{t}' is not a hex (0x89a8) or decimal seed")
+        if not 0 <= v <= 0xFFFF:
+            raise CliError(f"--rng-targets: {t} is outside the 16-bit gRandomSeed16 range 0..0xffff")
+        vals.append(v)
+    if not vals:
+        raise CliError("--rng-targets: empty list")
+    return ",".join(f"0x{v:04x}" for v in vals)
+
+
+# Host/container settings the search may inherit; every other OSS_* / OSS2_* / OBRRT_* is stripped.
+CHILD_ENV_ALLOW = ("OSS_ROM", "OSS2_ALLOW_STALE", "RAYON_NUM_THREADS", "OSS_GPU_SIDECAR")
+# atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
+WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
+                       "--export-m64", "--seed", "--load-m64", "--load-run", "--trial-from", "--trial-goal",
+                       "--speed-from", "--rng-targets")
+
+
+def child_env_for_search(environ):
+    """(env for atlas_search, sorted list of stripped knob names): allow-list only, no leaks."""
+    env, stripped = {}, []
+    for k, v in environ.items():
+        if k.startswith(("OSS_", "OSS2_", "OBRRT_")) and k not in CHILD_ENV_ALLOW:
+            if k != "OSS2_CLI_REEXEC":
+                stripped.append(k)
+            continue
+        env[k] = v
+    return env, sorted(stripped)
+
+
+def cmd_run(args):
+    """Idiot-proof atlas_search launcher: freshness check, atlas lint, ROM match, duration guard, auto-verify."""
+    atlas = args.atlas
+    if not os.path.isfile(atlas):
+        raise CliError(f"atlas not found: {atlas}")
+    mins = args.minutes
+    if mins <= 0:
+        raise CliError("minutes must be > 0")
+    if mins > BLIND_RUN_CAP_MIN and not args.allow_long:
+        raise CliError(
+            f"Refusing blind {mins}m run without --allow-long (cap is {BLIND_RUN_CAP_MIN}m, see AGENTS.md).\n"
+            f"WHY: Unattended >{BLIND_RUN_CAP_MIN}m runs burn hours on broken configs/unreached goals.\n"
+            "FIX: Run 5-15m first, inspect the result (best=-? 0f saved? -> diagnose, don't relaunch),\n"
+            "     then pass --allow-long only once progress is proven."
+        )
+
+    # 0. Search parameters become NATIVE atlas_search flags (never env vars: env vars swallow
+    #    typos, leak across shells and hide from --help).
+    native = []
+    if args.trial_from is not None:
+        if args.trial_from < 0:
+            raise CliError("--trial-from must be a frame >= 0")
+        native += ["--trial-from", str(args.trial_from)]
+    if args.trial_goal is not None:
+        if not _TRIAL_GOAL_RE.match(args.trial_goal):
+            raise CliError(
+                f"--trial-goal '{args.trial_goal}' is invalid.\n"
+                "FIX: use stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+                "(e.g. stars:23@6.1 = 23 stars and back in castle level 6 area 1)"
+            )
+        native += ["--trial-goal", args.trial_goal]
+    if args.speed_from is not None:
+        if args.speed_from < 0:
+            raise CliError("--speed-from must be a frame >= 0")
+        if not (args.load_m64 or args.load_run):
+            sys.stderr.write("[oss2_cli] WARN: --speed-from only matters when optimizing a loaded route "
+                             "(--load-m64 / --load-run).\n")
+        native += ["--speed-from", str(args.speed_from)]
+    if args.rng_targets is not None:
+        native += ["--rng-targets", _parse_rng_targets(args.rng_targets)]
+    if args.seed and not args.load_m64 and not args.load_run and not args.trial_goal:
+        sys.stderr.write(
+            "[oss2_cli] WARN: --seed without --trial-goal: the search has no explicit finish line for this\n"
+            "  segment. For a single visit pass e.g. --trial-from <seed_len> --trial-goal stars:<N>@6.1.\n"
+        )
+
+    du = shutil.disk_usage(BASE_DIR)
+    free_gb = du.free / (1024 ** 3)
+    if free_gb < 15.0:
+        raise CliError(f"Only {free_gb:.1f} GB disk free (<15 GB guard). Clean old runs/*/run dirs first.")
+
+    # 1. Binary freshness guard (auto-rebuild unless --no-rebuild)
+    stale = [b for b in ("atlas_search", "atlas_audit") if check_binary_freshness(b)["stale"]]
+    if stale:
+        if args.no_rebuild:
+            raise CliError(f"Stale release binaries {stale}. Run `oss2_cli.py doctor --fix` or drop --no-rebuild.")
+        rebuild_release_bins(stale)
+
+    # 2. Validate atlas before burning CPU
+    audit_bin = os.path.join(BASE_DIR, "target", "release", "atlas_audit")
+    val = subprocess.run([audit_bin, "validate", atlas], cwd=BASE_DIR, capture_output=True, text=True)
+    if val.returncode != 0:
+        raise CliError(f"Atlas validation FAILED for {atlas}:\n{val.stdout}\n{val.stderr}")
+
+    # 3. Warn on active competing searches & empty RngLens target_seeds
+    procs = _list_running_searches()
+    if procs:
+        sys.stderr.write(f"[oss2_cli] WARN: {len(procs)} atlas_search/oss2-p2p process(es) already running:\n")
+        for p in procs:
+            sys.stderr.write(f"  pid={p['pid']} cpu={p['pcpu']}% rss={p['rss_mb']}MB :: {p['cmd'][:110]}\n")
+
+    lenses = _scan_atlas_rng_lens_levels(atlas)
+    if lenses:
+        hub = [l for l in lenses if l[1] in HUB_LEVELS]
+        in_level = [l for l in lenses if l[1] not in HUB_LEVELS]
+        targeted = [l for l in lenses if l[2] > 0]
+        if not targeted:
+            sys.stderr.write(
+                f"[oss2_cli] WARN: {atlas} has {len(lenses)} RngLens facets "
+                f"({len(hub)} pre-painting/hub, {len(in_level)} in-level) and ALL have empty target_seeds.\n"
+                "  Course ENTRY RNG (e.g. BoB 100c 0x89a8, HMC 100c 0x6c64) is decided in the hub BEFORE the\n"
+                "  painting; in-level lenses cannot pin it. For RNG-pinned visits put target_seeds on a hub\n"
+                "  (level 6/16/26) RngLens in front of the painting (docs/RNG_LENS_GUIDE.md).\n"
+                "  NOTE: --rng-targets only drives the Rng::Toggle directive; it does\n"
+                "  NOT fill RngLens target_seeds (those live in the atlas JSON).\n"
+            )
+        elif not any(l[1] in HUB_LEVELS for l in targeted):
+            sys.stderr.write(
+                f"[oss2_cli] WARN: target_seeds are only set on in-level RngLens "
+                f"({', '.join(l[0] for l in targeted)}); entry RNG is decided in the hub before the painting.\n"
+            )
+
+    # 4. Assemble atlas_search command with ROM auto-detection (including cross-ROM --guide-rom!)
+    rom_tag = args.rom
+    rom_path = ROM_FILE[rom_tag]
+    extra = list(args.extra)
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+    owned = sorted(f for f in WRAPPER_OWNED_FLAGS if f in extra)
+    if owned:
+        raise CliError(
+            f"{', '.join(owned)} after the bare `--` would duplicate a flag this wrapper already passes.\n"
+            f"FIX: pass {', '.join(owned)} as oss2_cli.py run options (before `--`), e.g. --trial-from 23478."
+        )
+
+    # Inspect --guide-m64 inside extra to auto-add --guide-rom if cross-ROM and user forgot it!
+    if "--guide-m64" in extra and "--guide-rom" not in extra:
+        gi = extra.index("--guide-m64")
+        if gi + 1 < len(extra) and os.path.isfile(extra[gi + 1]):
+            ghdr, gpads = read_m64(extra[gi + 1])
+            ginfo = header_info(ghdr, len(gpads))
+            grom = ginfo.get("rom_by_crc") or ginfo.get("rom_by_country")
+            if grom and grom != rom_tag and os.path.isfile(ROM_FILE[grom]):
+                sys.stderr.write(
+                    f"[oss2_cli] Auto-adding --guide-rom {ROM_FILE[grom]} "
+                    f"(guide is {grom.upper()}, target is {rom_tag.upper()}).\n"
+                )
+                extra += ["--guide-rom", ROM_FILE[grom]]
+
+    out_dir = args.out
+    export_m64 = args.export_m64 or os.path.join(out_dir, "best.m64")
+
+    search_bin = os.path.join(BASE_DIR, "target", "release", "atlas_search")
+    cmd = [
+        search_bin, atlas, "--minutes", str(mins), "--rng-seed", str(args.rng_seed),
+        "--rom", rom_path,
+        "--threads", str(args.threads),
+        "--save-budget-mb", str(args.save_budget_mb),
+        "--out", os.path.join(out_dir, "run"),
+        "--export-m64", export_m64,
+    ]
+    if args.seed:
+        cmd += ["--seed", args.seed]
+    if args.load_m64:
+        cmd += ["--load-m64", args.load_m64]
+    if args.load_run:
+        cmd += ["--load-run", args.load_run]
+    cmd += native
+    cmd += extra
+
+    # Child env: strip every inherited OSS_* / OSS2_* / OBRRT_* knob except the host settings in
+    # CHILD_ENV_ALLOW, so a stale `export OSS_CORRIDOR=...` from an earlier shell can never leak in.
+    child_env, stripped = child_env_for_search(os.environ)
+    if stripped:
+        sys.stderr.write(
+            f"[oss2_cli] WARN: stripped inherited env var(s) {', '.join(stripped)} from the search.\n"
+            "  Search parameters are native flags now (see `atlas_search --help`, pass them after `--`).\n"
+        )
+    knob_keys = sorted(k for k in child_env if k in CHILD_ENV_ALLOW)
+    env_prefix = " ".join(f"{k}={shlex.quote(child_env[k])}" for k in knob_keys)
+    cmd_line = (env_prefix + " " if env_prefix else "") + " ".join(shlex.quote(c) for c in cmd)
+
+    if args.dry_run:
+        print("DRY RUN (all checks passed; nothing launched):")
+        print(cmd_line)
+        return 0
+
+    if os.path.exists(os.path.join(out_dir, "run")) and not args.load_run:
+        raise CliError(
+            f"{out_dir}/run already exists. Refusing to mix two searches in one directory.\n"
+            f"FIX: pick a new --out, or resume it with --load-run {out_dir}/run --out <new_dir>."
+        )
+    os.makedirs(out_dir, exist_ok=True)
+    with open(os.path.join(out_dir, "cmd.txt"), "w") as f:
+        f.write(cmd_line + "\n")
+
+    log_path = os.path.join(out_dir, "search.log")
+    pid_path = os.path.join(out_dir, "search.pid")
+    sys.stderr.write(f"[oss2_cli] Running ({mins}m, {args.threads}t, rom={rom_tag}): {cmd_line}\n")
+    sys.stderr.write(f"[oss2_cli] Log: {log_path} | PID file: {pid_path}\n")
+
+    with open(log_path, "wb") as lf:
+        # --background: own session so closing the calling shell (SIGHUP) cannot kill the search.
+        proc = subprocess.Popen(cmd, cwd=BASE_DIR, stdout=lf, stderr=subprocess.STDOUT, env=child_env,
+                                start_new_session=bool(args.background))
+        with open(pid_path, "w") as pf:
+            pf.write(f"{proc.pid}\n")
+        if args.background:
+            print(f"LAUNCHED pid={proc.pid} log={log_path} export={export_m64}")
+            return 0
+        rc = proc.wait()
+
+    if rc != 0:
+        tail = open(log_path, errors="replace").read()[-1200:]
+        raise CliError(f"atlas_search exited with code {rc}!\n--- log tail ---\n{tail}")
+
+    # 5. Auto-verify exported .m64 from Frame 0
+    if os.path.isfile(export_m64):
+        v_args = [sys.executable, os.path.abspath(__file__), "verify", export_m64, "--rom", rom_tag]
+        if args.expect_stars is not None:
+            v_args += ["--expect-stars", str(args.expect_stars)]
+        if args.expect_grand_star:
+            v_args += ["--expect-grand-star"]
+        sys.stderr.write(f"[oss2_cli] Verifying export from Frame 0: {export_m64}\n")
+        return subprocess.call(v_args, cwd=BASE_DIR)
+    sys.stderr.write(f"[oss2_cli] Finished cleanly, but no export written at {export_m64} (goal not reached).\n")
+    return 1
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(
+        prog="oss2_cli.py",
+        description=__doc__.split("\n\n")[0] + "  Frame F = state after F inputs (frame 0 = power-on).",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="Run `oss2_cli.py <command> --help` for the recipes of each command.",
+    )
+    sub = p.add_subparsers(dest="cmd", metavar="<command>")
+
+    def add(name, fn, help_, epilog):
+        sp = sub.add_parser(name, help=help_, description=help_, epilog=epilog,
+                            formatter_class=argparse.RawDescriptionHelpFormatter)
+        sp.set_defaults(fn=fn)
+        sp.add_argument("--json", action="store_true", help="print one JSON object instead of text")
+        return sp
+
+    sp = add("doctor", cmd_doctor, "Preflight health check: stale binaries, disk space, zombie searches, ROMs, GPU sidecar.",
+             "examples:\n  oss2_cli.py doctor          # report issues (exit 1 if binaries stale or disk critical)\n"
+             "  oss2_cli.py doctor --fix    # auto-rebuild any stale release binaries")
+    sp.add_argument("--fix", action="store_true", help="rebuild stale release binaries automatically")
+
+    sp = add("run", cmd_run, "Idiot-proof atlas_search launcher: checks binary freshness, lints atlas, auto-sets --guide-rom, verifies export.",
+             "examples:\n"
+             "  # 1) single visit from a verified prefix, guided by the US 7310M slice (look up frames with\n"
+             "  #    `oss2_cli.py status --visit V019`):\n"
+             "  oss2_cli.py run oss2/atlases/coin100_bob_koopa_jp.json 10 \\\n"
+             "      --seed runs/jp120_pass2/anchor_21star_v018_fast.m64 --trial-from 23478 --trial-goal stars:23@6.1 \\\n"
+             "      --out runs/v019_try --expect-stars 23 \\\n"
+             "      -- --guide-m64 /workspaces/sm64-combined/sm64-binds-jp/tas/tasvideos-7310M-120star.m64 \\\n"
+             "         --guide-from 23657 --guide-to 26173\n"
+             "  # 2) optimize an existing verified route from frame 50000 on:\n"
+             "  oss2_cli.py run oss2/atlases/star120_jp.json 15 --load-m64 best.m64 --speed-from 50000 --out runs/s1 -- --corridor off\n"
+             "\n"
+             "pass-through: everything after a bare `--` is forwarded VERBATIM to atlas_search (e.g. --guide-m64,\n"
+             "  --guide-from, --guide-to, --corridor, --only-kinds, --prop). See `./target/release/atlas_search --help`\n"
+             "  for that list (read it, but launch only through this wrapper).\n"
+             "--guide-from/--guide-to are frame numbers in the GUIDE movie (e.g. US 7310M frames), NOT target-ROM\n"
+             "  frames. --guide-rom is added automatically when the guide is a different ROM.\n"
+             f"enforces <={BLIND_RUN_CAP_MIN}m unless --allow-long is passed so broken configs fail fast instead of burning 2 hours.\n"
+             "--dry-run prints the exact command (also written to <out>/cmd.txt on a real launch).\n"
+             "env: inherited OSS_*/OSS2_*/OBRRT_* vars are STRIPPED (only OSS_ROM, OSS2_ALLOW_STALE,\n"
+             "  RAYON_NUM_THREADS, OSS_GPU_SIDECAR pass through); search parameters are flags.")
+    sp.add_argument("atlas", help="path to atlas JSON (oss2/atlases/*.json)")
+    sp.add_argument("minutes", type=float, help=f"wall-clock minutes (max {BLIND_RUN_CAP_MIN} unless --allow-long)")
+    sp.add_argument("--rng-seed", type=int, default=1,
+                    help="search-engine RNG seed (default 1). NOT the game RNG and NOT the .m64 --seed prefix")
+    sp.add_argument("--rom", choices=["jp", "us"], default="jp")
+    sp.add_argument("--threads", type=int, default=4)
+    sp.add_argument("--save-budget-mb", type=int, default=2000)
+    sp.add_argument("--seed", help="prefix .m64 to start the search from (verified Frame-0 movie)")
+    sp.add_argument("--load-m64", help="baseline route .m64 to optimize (auto-promotes to speedup)")
+    sp.add_argument("--load-run", help="previous run directory (<out>/run) to resume")
+    sp.add_argument("--trial-from", type=int, metavar="FRAME",
+                    help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
+    sp.add_argument("--trial-goal", metavar="SPEC",
+                    help="stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+                         "(e.g. stars:23@6.1)")
+    sp.add_argument("--speed-from", type=int, metavar="FRAME",
+                    help="only optimize the loaded route from this frame on (atlas_search --speed-from)")
+    sp.add_argument("--rng-targets", metavar="HEX_LIST",
+                    help="gRandomSeed16 targets (e.g. 0x89a8,0x6c64) for the Rng::Toggle directive (atlas_search --rng-targets). "
+                         "RngLens target_seeds must still be set in the atlas JSON")
+    sp.add_argument("--out", required=True, help="output work directory (writes run/, search.log, search.pid, cmd.txt)")
+    sp.add_argument("--export-m64", help="export path (default <out>/best.m64)")
+    sp.add_argument("--expect-stars", type=int, help="auto-verify exported .m64 has at least N stars")
+    sp.add_argument("--expect-grand-star", action="store_true", help="auto-verify exported .m64 grabs the Grand Star")
+    sp.add_argument("--allow-long", action="store_true",
+                    help=f"allow >{BLIND_RUN_CAP_MIN}m run (only after a short run showed progress)")
+    sp.add_argument("--no-rebuild", action="store_true", help="fail instead of auto-rebuilding stale release binaries")
+    sp.add_argument("--background", action="store_true", help="launch detached and return immediately with PID")
+    sp.add_argument("--dry-run", action="store_true", help="run every check and print the atlas_search command, launch nothing")
+    # Everything after a bare `--` is forwarded verbatim to atlas_search (split off in main()).
+
+    sp = add("status", cmd_status, "Read-only orientation: incumbent .m64s, live searches, and visit lookup (US frames + notes).",
+             "examples:\n  oss2_cli.py status                 # incumbents + live atlas_search/oss2-p2p PIDs\n"
+             "  oss2_cli.py status --visit V019     # US 7310M frame range (= --guide-from/--guide-to), axis, notes\n"
+             "  oss2_cli.py status --visit 19 --json")
+    sp.add_argument("--visit", help="visit id from docs/JP120_VISIT_MATRIX.md (V000..V108, or just 19)")
+    sp.add_argument("--max-mentions", type=int, default=8, help="max other doc lines mentioning the visit (default 8)")
+
+    sp = add("verify", cmd_verify, "Replay an .m64 from power-on (zero RAM edits) and report header, stars, masks, end state.",
+             "examples:\n  oss2_cli.py verify runs/jp120_m1_star33.m64 --expect-stars 33\n"
+             "  oss2_cli.py verify master.m64 --expect-grand-star --events\n"
+             "  oss2_cli.py verify us.m64 --rom us --until-frame 50000\n"
+             "notes: first_hit = first frame the expectation is met; frames after it are 'trailing' (the raw\n"
+             "file length is NOT the split time -- always quote first_hit).")
+    sp.add_argument("m64")
+    sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header CRC/country)")
+    sp.add_argument("--expect-stars", type=int, help="fail unless the star count reaches N")
+    sp.add_argument("--expect-grand-star", action="store_true", help="fail unless ACT_JUMBO_STAR_CUTSCENE (0x1909) is reached")
+    sp.add_argument("--until-frame", type=int, help="stop replaying at this frame")
+    sp.add_argument("--events", action="store_true", help="list every star event with frame + mask change")
+    sp.add_argument("--strict-header", action="store_true", help="also fail on header warnings")
+
+    sp = add("fix-header", cmd_fix_header, "Rewrite the 0x400-byte .m64 header for JP or US (inputs untouched).",
+             "examples:\n  oss2_cli.py fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"
+             "  oss2_cli.py fix-header in.m64 --rom us --out us.m64\n  oss2_cli.py fix-header in.m64 --rom jp --dry-run\n"
+             "writes: magic M64\\x1a, version 3, VI=2*N, samples=N, 1 controller, power-on start, CRC1+country\n"
+             "(JP 0x4eaa3d0e/0x004a, US 0x635a2bff/0x0045 -- the oss2 archive.rs convention).")
+    sp.add_argument("m64")
+    sp.add_argument("--rom", choices=["jp", "us"], required=True)
+    sp.add_argument("--out", help="write here instead of in place")
+    sp.add_argument("--dry-run", action="store_true")
+    sp.add_argument("--no-backup", action="store_true", help="do not write <m64>.bak when editing in place")
+    sp.add_argument("--raw", action="store_true", help="the file is a headerless input dump (4 bytes/frame): prepend a header")
+
+    sp = add("invariance", cmd_invariance, "#211 audit: perturb RNG and/or global timer at --at and re-check the outcome.",
+             "examples:\n  oss2_cli.py invariance v077.m64 --at 133074 --trials 20 --mode both --expect-stars 81\n"
+             "  oss2_cli.py invariance seg.m64 --at 5000 --mode rng            # compare to unperturbed end state\n"
+             "pass criterion: --expect-stars/--expect-grand-star if given, else identical end stars+masks+level.\n"
+             "the perturbation is a TEST-ONLY RAM write; never ship movies built that way.")
+    sp.add_argument("m64")
+    sp.add_argument("--at", type=int, required=True, help="frame at which to perturb (usually the course entry)")
+    sp.add_argument("--until", type=int, help="replay the tail only up to this frame (default: end of file)")
+    sp.add_argument("--trials", type=int, default=20)
+    sp.add_argument("--mode", choices=["rng", "gt", "both"], default="both")
+    sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--expect-stars", type=int)
+    sp.add_argument("--expect-grand-star", action="store_true")
+    sp.add_argument("--min-pass", type=int, help="pass threshold (default: all trials)")
+    sp.add_argument("--seed", type=int, default=211, help="seed for choosing perturbations (reproducible)")
+
+    sp = add("diff", cmd_diff, "Find the first frame where two replays diverge (input/pos/vel/action/rng/gt/coins/stars). Works cross-ROM.",
+             "examples:\n  oss2_cli.py diff a.m64 b.m64\n"
+             "  oss2_cli.py diff us.m64 jp.m64 --rom-a us --rom-b jp --from-a 1646 --from-b 1579 --max-frames 3000\n"
+             "  oss2_cli.py diff a.m64 b.m64 --fields pos,action --tol 0.01\n"
+             "cross-ROM runs skip rng/gt by default (they differ by construction); pass --fields to include them.")
+    sp.add_argument("a")
+    sp.add_argument("b")
+    sp.add_argument("--rom-a", choices=["jp", "us"])
+    sp.add_argument("--rom-b", choices=["jp", "us"])
+    sp.add_argument("--from-a", type=int, default=0)
+    sp.add_argument("--from-b", type=int, default=0)
+    sp.add_argument("--max-frames", type=int)
+    sp.add_argument("--fields", help=f"comma list from {','.join(DIFF_FIELDS)}")
+    sp.add_argument("--tol", type=float, default=0.0, help="tolerance for pos/vel/fvel (default exact)")
+
+    sp = add("inspect", cmd_inspect, "Print Mario/game state (and optionally live objects) at chosen frames.",
+             "examples:\n  oss2_cli.py inspect my.m64 --frames 0,1579,40944\n"
+             "  oss2_cli.py inspect my.m64 --range 133074:133200 --every 10\n"
+             "  oss2_cli.py inspect my.m64 --frames 135000 --objects --radius 1500\n"
+             "  oss2_cli.py inspect my.m64 --frames 135000 --objects --bhv 0x7f9420   # only this behaviour\n"
+             "default (no --frames/--range): the last frame.")
+    sp.add_argument("m64")
+    sp.add_argument("--frames", help="comma list, e.g. 100,200")
+    sp.add_argument("--range", help="START:END inclusive")
+    sp.add_argument("--every", type=int, default=1)
+    sp.add_argument("--objects", action="store_true", help="also list active objects (slot, behaviour, interact, pos)")
+    sp.add_argument("--radius", type=float, help="with --objects: only objects within R units of Mario (sorted by distance)")
+    sp.add_argument("--bhv", help="with --objects: only this behaviour address (hex)")
+    sp.add_argument("--rom", choices=["jp", "us"])
+
+    sp = add("viewer-url", cmd_viewer_url, "Print a sm64-viewer URL (localhost:5173) that plays the .m64.",
+             "examples:\n  oss2_cli.py viewer-url runs/jp120_m1_star33.m64 --start 40000 --title M1\n"
+             "the viewer's /oss proxy (:8091) serves the objective-rrt-v2/ tree; files outside it are symlinked into\n"
+             "runs/_cli_viewer/. The URL is checked against :8091. Servers are never started or stopped here.")
+    sp.add_argument("m64")
+    sp.add_argument("--start", type=int, default=0)
+    sp.add_argument("--title")
+    sp.add_argument("--name", help="published file name (default: basename)")
+    sp.add_argument("--no-publish", action="store_true")
+    sp.add_argument("--rom", choices=["jp", "us"])
+
+    sp = add("export", cmd_export, "Export a cell of an atlas_search run directory as a Frame-0 .m64 (then verify it).",
+             "examples:\n  oss2_cli.py export runs/my_run --list 20                 # what did the run reach?\n"
+             "  oss2_cli.py export runs/my_run --out best.m64             # best cell (keys, stars, non-busy, fewest frames)\n"
+             "  oss2_cli.py export runs/my_run --stars 17 --out s17.m64   # fastest cell that has >= 17 stars\n"
+             "  oss2_cli.py export runs/my_run --level 24 --stars 17      # ... restricted to level 24\n"
+             "  oss2_cli.py export runs/my_run --cell 1234                # exact line index of cells.jsonl\n"
+             "the .m64 gets the run's ROM header (game_version / stats.json, or --rom) and is replayed from frame 0.")
+    sp.add_argument("run_dir")
+    sp.add_argument("--out", help="output .m64 (default: <run_dir>/export_cell<N>.m64)")
+    sp.add_argument("--cell", type=int, help="cells.jsonl line index")
+    sp.add_argument("--node", type=int, help="tree.bin node id")
+    sp.add_argument("--stars", type=int, help="fastest cell with at least this many stars")
+    sp.add_argument("--level", type=int, help="restrict selection to this level number")
+    sp.add_argument("--area", type=int, help="with --level: restrict to this area")
+    sp.add_argument("--list", type=int, help="print the top K cells and exit")
+    sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--no-verify", action="store_true")
+
+    sp = add("audit-atlas", cmd_audit_atlas, "Run `atlas_audit tas` on a reference replay (loops / root fallthrough), ROM auto-selected.",
+             "examples:\n  oss2_cli.py audit-atlas oss2/atlases/star120_jp.json runs/jp120_m1_star33.m64\n"
+             "  oss2_cli.py audit-atlas oss2/atlases/coin100_wf.json ref.m64 --rom us --max-root-frames 0 --max-loop-pct 1.0\n"
+             "  oss2_cli.py audit-atlas atlas.json ref.m64 -- --dump 1000..1100     # extra args go to atlas_audit\n"
+             "healthy atlas: 0f root fallthrough, controllable loops < ~1% of controllable frames. atlas_audit prints\n"
+             "its own stricter FAIL/PASS word next to CONTROLLABLE LOOPS; it is reported but only --max-loop-pct gates.")
+    sp.add_argument("atlas")
+    sp.add_argument("ref_m64")
+    sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--max-loops", type=int, default=30)
+    sp.add_argument("--from-frame0", action="store_true", help="audit from frame 0 instead of the default course-entry start")
+    sp.add_argument("--max-root-frames", type=int, help="fail if ROOT FALLTHROUGH frames exceed this (healthy: 0)")
+    sp.add_argument("--max-loop-pct", type=float, help="fail if CONTROLLABLE LOOPS %% exceeds this (swarm bar: 1.0)")
+    sp.add_argument("--threads", type=int, default=2, help="RAYON_NUM_THREADS if not already set (default 2)")
+    sp.add_argument("--no-validate", action="store_true", help="skip the `atlas_audit validate` lint that runs first")
+    sp.add_argument("extra", nargs="*", help="extra args after `--` are passed to atlas_audit")
+
+    # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
+    # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken
+    # for this CLI's own options or positionals.
+    argv = list(sys.argv[1:] if argv is None else argv)
+    passthru = []
+    if "--" in argv:
+        i = argv.index("--")
+        argv, passthru = argv[:i], argv[i + 1:]
+    args = p.parse_args(argv)
+    args.extra = list(getattr(args, "extra", None) or []) + passthru
+    if not getattr(args, "fn", None):
+        p.print_help()
+        return 2
+    try:
+        return args.fn(args)
+    except CliError as e:
+        if getattr(args, "json", False):
+            print(json.dumps({"error": str(e), "pass": False}))
+        else:
+            sys.stderr.write(f"ERROR: {e}\n")
+        return 2
+
+
+if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `| head` must not print a BrokenPipe traceback
+    sys.exit(main())

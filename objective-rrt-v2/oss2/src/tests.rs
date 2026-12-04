@@ -10,13 +10,13 @@ use crate::objective::{Cx, Inst, Key, Objective, Tree};
 
 fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
     St {
-        frame: 0, pos, vel: [0.0; 3], forward_vel: fv, yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
+        frame: 0, pos, vel: [0.0; 3], forward_vel: fv, slide_vel: [0.0; 2], yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
         cam_yaw: 0, action: 0x0400_0440, mario_flags: 0, holding: false, held_slot: None, red_coins: 0, level, area,
         act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, objects: None,
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, objects: None,
     }
 }
 
@@ -83,7 +83,7 @@ fn headers_owned_by_core() {
         id, kind: "After".into(), name: None, doc: None, params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![] };
+    let t = Tree { insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }
@@ -114,7 +114,7 @@ fn archive() -> Archive {
 
 fn rollout(src: usize, a: &Archive, keys: &[i32]) -> Rollout {
     let c = &a.cells[src];
-    let found = keys.iter().enumerate().map(|(t, &v)| Found { key: vec![(0, 0, v)], t, save: None, group: 0, busy: false, zone: 0, entered: false, pos: [0; 3] }).collect();
+    let found = keys.iter().enumerate().map(|(t, &v)| Found { key: vec![(0, 0, v)], t, wedges: 8, ..Default::default() }).collect();
     let inputs = vec![sm64_binds::GamePad::new(0, 0, 0); keys.len()];
     Rollout { src, node: c.node as usize, frames: c.frames, p: c.p(), inputs, found }
 }
@@ -176,7 +176,7 @@ fn replacement_resets_evidence() {
 #[test]
 fn zone_entries() {
     let mut a = archive();
-    let found = |v, t, zone, entered| Found { key: vec![(0, 0, v)], t, save: Some(vec![1].into()), group: 0, busy: false, zone, entered, pos: [0; 3] };
+    let found = |v, t, zone, entered| Found { key: vec![(0, 0, v)], t, save: Some(vec![1].into()), zone, entered, wedges: 8, ..Default::default() };
     let mut r = rollout(0, &a, &[]);
     r.inputs = vec![sm64_binds::GamePad::new(0, 0, 0); 10];
     r.found = vec![found(1, 2, 5, true), found(2, 4, 5, false)];
@@ -346,7 +346,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3] });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_phase: 0 });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -377,7 +377,7 @@ fn selection_is_two_level() {
 #[test]
 fn group_reward_needs_new_ground() {
     let mut a = archive().with_groups(vec![0, 1, 2], true);
-    let found = |key: i32, group: u16, t: usize| Found { key: vec![(0, 0, key)], t, save: None, group, busy: false, zone: 0, entered: false, pos: [0; 3] };
+    let found = |key: i32, group: u16, t: usize| Found { key: vec![(0, 0, key)], t, group, wedges: 8, ..Default::default() };
     let roll = |a: &Archive, src: usize, found: Vec<Found>| {
         let c = &a.cells[src];
         let n = found.last().map_or(1, |f| f.t + 1);
@@ -488,7 +488,7 @@ fn roll_from(a: &Archive, src: usize, found: &[(i32, usize, bool)]) -> Rollout {
     let n = found.iter().map(|f| f.1 + 1).max().unwrap_or(1);
     let found = found
         .iter()
-        .map(|&(v, t, save)| Found { key: vec![(0, 0, v)], t, save: save.then(|| vec![7u8].into()), group: 0, busy: false, zone: 0, entered: false, pos: [0; 3] })
+        .map(|&(v, t, save)| Found { key: vec![(0, 0, v)], t, save: save.then(|| vec![7u8].into()), wedges: 8, ..Default::default() })
         .collect();
     Rollout { src, node: c.node as usize, frames: c.frames, p: c.p(), inputs: vec![sm64_binds::GamePad::new(0, 0, 0); n], found }
 }
@@ -546,6 +546,77 @@ fn an_unused_replaced_save_is_freed_after_the_batch() {
 }
 
 #[test]
+fn budgeted_eviction_drops_the_cheapest_to_rebuild_saves_first() {
+    let mut a = archive();
+    a.save_grace_ds = 0;
+    a.pin_frontier = false;
+    // n1 50 frames after power-on; from it, n2 30 frames on and n3 200 on: all checkpoints.
+    a.merge(roll_from(&a, 0, &[(1, 49, true)]));
+    a.free_pending();
+    a.merge(roll_from(&a, 1, &[(2, 29, true)]));
+    a.merge(roll_from(&a, 1, &[(3, 199, true)]));
+    a.free_pending();
+    let node = |a: &Archive, v: i32| a.cells[a.find(&[(0, 0, v)]).unwrap()].node as usize;
+    let (n1, n2, n3) = (node(&a, 1), node(&a, 2), node(&a, 3));
+    assert_eq!(a.checkpoints(), 4);
+    // Default budget (2048 MB) leaves small runs untouched; explicit 0 is unbounded.
+    assert_eq!(a.save_budget, crate::archive::DEFAULT_SAVE_BUDGET_MB << 20);
+    a.save_budget = 0;
+    a.free_pending();
+    assert_eq!(a.checkpoints(), 4);
+    // Evicting one save (1 byte each here): the one with the least replay
+    // behind it (n2: 30 frames back to n1) goes first ...
+    a.evict_to(a.save_bytes() - 1);
+    assert!(!a.has_save(n2) && a.has_save(n1) && a.has_save(n3));
+    // ... then n1 (50 frames back to power-on) rather than n3 (200 back).
+    a.evict_to(a.save_bytes() - 1);
+    assert!(!a.has_save(n1) && a.has_save(n3));
+    assert_eq!(a.saved_ancestor(n2), 0, "n2 now rebuilds from power-on");
+    // Power-on is never evicted.
+    a.evict_to(0);
+    assert!(a.has_save(0));
+    assert_eq!(a.evicted, 3);
+}
+
+#[test]
+fn dominated_cell_frees_save_and_eviction_prefers_shared_kin_parent() {
+    let mut a = archive();
+    a.save_grace_ds = 0;
+    a.pin_frontier = false;
+    // A damaged checkpoint cell is dominated by a faster healthy cell -> save freed!
+    let mut r_dmg = roll_from(&a, 0, &[(1, 49, true)]);
+    r_dmg.found[0].wedges = 3;
+    a.merge(r_dmg);
+    a.free_pending();
+    let dmg_node = a.cells[1].node as usize;
+    assert!(a.cells[1].damaged && a.has_save(dmg_node));
+    a.merge(roll_from(&a, 0, &[(1, 29, false)]));
+    a.free_pending();
+    assert!(a.cells[1].dominated);
+    assert!(!a.has_save(dmg_node), "dominated damaged cell frees its unused checkpoint save");
+
+    // Kinship fanout: two checkpoints at equal depth (100f), one with 5 live kin
+    // cells rebuilt from it and one leaf with 0 extra kin -> leaf evicted first!
+    a.merge(roll_from(&a, 0, &[(10, 99, true)]));
+    a.merge(roll_from(&a, 0, &[(20, 99, true)]));
+    a.free_pending();
+    let c_shared = a.find(&[(0, 0, 10)]).unwrap();
+    let n_shared = a.cells[c_shared].node as usize;
+    let c_leaf = a.find(&[(0, 0, 20)]).unwrap();
+    let n_leaf = a.cells[c_leaf].node as usize;
+    for k in 101..=105 {
+        a.merge(roll_from(&a, c_shared, &[(k, 5, false)]));
+    }
+    a.free_pending();
+    a.evict_to(a.save_bytes() - 1);
+    assert!(!a.has_save(n_leaf), "leaf checkpoint evicted before shared-parent checkpoint");
+    assert!(a.has_save(n_shared), "shared-parent checkpoint with 5 live kin retained");
+    // Arena compaction packed only surviving saves tightly with 0 dead bytes.
+    let m = a.mem_breakdown();
+    assert_eq!(m["arena_dead_bytes"].as_u64(), Some(0));
+}
+
+#[test]
 fn keys_sharing_a_hash_slot_are_told_apart() {
     let mut a = archive();
     a.merge(roll_from(&a, 0, &[(1, 0, false), (2, 1, false)]));
@@ -568,7 +639,7 @@ fn best_frames_per_objective_match_a_full_scan() {
         let found: Vec<Found> = (0..n)
             .map(|t| {
                 let key = (0..rng.random_range(1..4)).map(|o| (o as u16, 0u8, rng.random_range(0..20))).collect();
-                Found { key, t, save: None, group: 0, busy: false, zone: 0, entered: false, pos: [0; 3] }
+                Found { key, t, wedges: 8, ..Default::default() }
             })
             .collect();
         let r = Rollout { src, node: c.node as usize, frames: c.frames, p: c.p(), inputs: vec![sm64_binds::GamePad::new(0, 0, 0); n], found };
@@ -701,16 +772,10 @@ fn merge_in_parts_credits_once() {
 fn coarsen_moves_grids_and_sets_params() {
     let schema = LOBBY;
     // Off: the schema as is.
-    assert_eq!(crate::run::coarsen(schema).unwrap(), schema);
-    unsafe {
-        std::env::set_var("OSS_GRID_ADD", "2");
-        std::env::set_var("OSS_PARAMS", r#"{"Lens": {"speed_step": 0, "yaw_sectors": 4}}"#);
-    }
-    let out = crate::run::coarsen(schema);
-    unsafe {
-        std::env::remove_var("OSS_GRID_ADD");
-        std::env::remove_var("OSS_PARAMS");
-    }
+    assert_eq!(crate::run::coarsen(schema, 0, None).unwrap(), schema);
+    let params: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(r#"{"Lens": {"speed_step": 0, "yaw_sectors": 4}}"#).unwrap();
+    let out = crate::run::coarsen(schema, 2, Some(&params));
     let t = Tree::load(&out.unwrap()).unwrap();
     let grids: Vec<Option<u32>> = t.insts.iter().map(|i| i.obj.pos_grid()).collect();
     // Root 10, Stage Lobby 8, Lens (default 6), Side, Side, Stage BitDW (none).
@@ -724,7 +789,761 @@ fn coarsen_moves_grids_and_sets_params() {
 
 #[test]
 fn kind_rate_is_a_posterior_mean() {
-    let k = crate::ga::KindStats { tried: 8, succ: 2, ..Default::default() };
+    let k = crate::ga::KindStats { tried: 8, met: 2, ..Default::default() };
     assert!((k.rate() - 0.3).abs() < 1e-12);
     assert_eq!(crate::ga::KindStats::default().rate(), 0.5);
+}
+
+#[test]
+fn stage_max_frames_prunes_over_budget_states() {
+    let schema = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            { "kind": "Stage", "name": "Capped", "params": { "level": 6, "area": 1, "max_frames": 10 } },
+            { "kind": "Stage", "name": "Unbounded", "params": { "level": 17, "area": 1 } }
+        ]
+    }"#;
+    let t = Tree::load(schema).unwrap();
+    assert_eq!(t.group_max_frames(0), None);
+    assert_eq!(t.group_max_frames(1), Some(10));
+    assert_eq!(t.group_max_frames(2), None);
+    assert_eq!(t.group_max_zone_frames(1), None);
+    assert_eq!(t.group_max_zone_frames(2), None);
+
+    let max_f: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_frames(i)).collect();
+    let max_zf: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_zone_frames(i)).collect();
+    let mut a = archive().with_groups(t.rank(), true).with_stage_barriers(max_f, max_zf);
+
+    let mk = |k: i32, t: usize, group: u16, zone: u32, entered: bool| Found {
+        key: vec![(0, 0, k)],
+        t,
+        group,
+        zone,
+        entered,
+        wedges: 8,
+        ..Default::default()
+    };
+    let r = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 25],
+        found: vec![
+            mk(1, 4, 1, 1, true),   // frames = 5 <= 10 (admitted)
+            mk(2, 9, 1, 1, false),  // frames = 10 <= 10 (admitted)
+            mk(3, 10, 1, 1, false), // frames = 11 > 10 (pruned)
+            mk(4, 19, 1, 1, false), // frames = 20 > 10 (pruned)
+            mk(5, 24, 2, 2, true),  // frames = 25 in unbounded Stage 2 (admitted)
+        ],
+    };
+    let m = a.merge(r);
+    assert_eq!(m.added, 3);
+    assert!(a.find(&[(0, 0, 1)]).is_some());
+    assert!(a.find(&[(0, 0, 2)]).is_some());
+    assert!(a.find(&[(0, 0, 3)]).is_none());
+    assert!(a.find(&[(0, 0, 4)]).is_none());
+    assert!(a.find(&[(0, 0, 5)]).is_some());
+
+    // Disabling enforcement (as explicit --seed / --load-m64 / --pipe does) admits over-budget states.
+    a.enforce_stage_barriers = false;
+    let r_seed = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 12],
+        found: vec![mk(3, 10, 1, 1, true)], // frames = 11 > 10, admitted while disabled
+    };
+    assert_eq!(a.merge(r_seed).added, 1);
+    assert!(a.find(&[(0, 0, 3)]).is_some());
+
+    // Re-enabling enforcement resumes pruning.
+    a.enforce_stage_barriers = true;
+    let r_after = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 13],
+        found: vec![mk(6, 11, 1, 1, true)], // frames = 12 > 10, pruned
+    };
+    assert_eq!(a.merge(r_after).added, 0);
+    assert!(a.find(&[(0, 0, 6)]).is_none());
+}
+
+#[test]
+fn stage_max_zone_frames_prunes_per_zone_duration() {
+    let schema = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            { "kind": "Stage", "name": "ZoneA", "params": { "level": 6, "area": 1, "max_zone_frames": 5 } },
+            { "kind": "Stage", "name": "ZoneB", "params": { "level": 9, "area": 1, "max_zone_frames": 3 } }
+        ]
+    }"#;
+    let t = Tree::load(schema).unwrap();
+    assert_eq!(t.group_max_zone_frames(1), Some(5));
+    assert_eq!(t.group_max_zone_frames(2), Some(3));
+
+    let max_f: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_frames(i)).collect();
+    let max_zf: Vec<Option<u32>> = (0..t.insts.len()).map(|i| t.group_max_zone_frames(i)).collect();
+    let mut a = archive().with_groups(t.rank(), true).with_stage_barriers(max_f, max_zf);
+
+    let mk = |k: i32, t: usize, group: u16, zone: u32, entered: bool| Found {
+        key: vec![(0, 0, k)],
+        t,
+        group,
+        zone,
+        entered,
+        wedges: 8,
+        ..Default::default()
+    };
+
+    // Enter zone 1 at frame 10; frame 15 (zone_frames = 5) is admitted, frame 16 (zone_frames = 6) is pruned.
+    let r1 = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 16],
+        found: vec![
+            mk(10, 9, 1, 1, true),   // frames = 10, entry = 10, zone_frames = 0 <= 5
+            mk(15, 14, 1, 1, false), // frames = 15, entry = 10, zone_frames = 5 <= 5
+            mk(16, 15, 1, 1, false), // frames = 16, entry = 10, zone_frames = 6 > 5 (pruned)
+        ],
+    };
+    assert_eq!(a.merge(r1).added, 2);
+    let c15 = a.find(&[(0, 0, 15)]).expect("frame 15 admitted");
+    assert!(a.find(&[(0, 0, 16)]).is_none());
+    assert_eq!(a.entry_frames(a.cells[c15].node as usize), 10);
+
+    // Rollout from frame-15 cell: staying in zone 1 at frame 16 is pruned, while
+    // entering zone 2 at frame 17 resets entry_frames to 17 (zone 2 cap = 3).
+    let r2 = Rollout {
+        src: c15,
+        node: a.cells[c15].node as usize,
+        frames: a.cells[c15].frames,
+        p: a.cells[c15].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 6],
+        found: vec![
+            mk(16, 0, 1, 1, false), // frames = 16, entry = 10, zone_frames = 6 > 5 (pruned)
+            mk(17, 1, 2, 2, true),  // frames = 17, entry = 17, zone_frames = 0 <= 3 (admitted)
+            mk(20, 4, 2, 2, false), // frames = 20, entry = 17, zone_frames = 3 <= 3 (admitted)
+            mk(21, 5, 2, 2, false), // frames = 21, entry = 17, zone_frames = 4 > 3 (pruned)
+        ],
+    };
+    assert_eq!(a.merge(r2).added, 2);
+    assert!(a.find(&[(0, 0, 16)]).is_none());
+    assert!(a.find(&[(0, 0, 17)]).is_some());
+    assert!(a.find(&[(0, 0, 20)]).is_some());
+    assert!(a.find(&[(0, 0, 21)]).is_none());
+
+    // Even when the zone-entry Found state itself is skipped (already in archive faster),
+    // merge_part still tracks entry_frames from it and prunes over-budget follow-ups.
+    let r3 = Rollout {
+        src: 0,
+        node: 0,
+        frames: 0,
+        p: a.cells[0].p(),
+        inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 18],
+        found: vec![
+            mk(10, 11, 1, 1, true),  // frames = 12 (slower than existing frame 10 -> skipped!)
+            mk(170, 16, 1, 1, false), // frames = 17, entry = 12, zone_frames = 5 <= 5 (admitted)
+            mk(180, 17, 1, 1, false), // frames = 18, entry = 12, zone_frames = 6 > 5 (pruned)
+        ],
+    };
+    assert_eq!(a.merge(r3).added, 1);
+    assert!(a.find(&[(0, 0, 170)]).is_some());
+    assert!(a.find(&[(0, 0, 180)]).is_none());
+}
+
+#[test]
+fn fresh_like_preserves_stage_barriers() {
+    let mut b = b"SM64SAVE".to_vec();
+    b.extend(1u32.to_le_bytes());
+    b.extend([0u8; 20]);
+    b.extend(0u32.to_le_bytes());
+    b.extend(16u64.to_le_bytes());
+    b.extend([5u8; 16]);
+    let s = SaveState::from_bytes(b).unwrap();
+
+    let a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+        .with_groups(vec![0, 1], true)
+        .with_stage_barriers(vec![None, Some(500)], vec![None, Some(120)]);
+    let a2 = a.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+    assert_eq!(a2.stage_max_frames(1), Some(500));
+    assert_eq!(a2.stage_max_zone_frames(1), Some(120));
+    assert!(a2.enforce_stage_barriers);
+    assert!(a2.admits_time(1, 500, 380));
+    assert!(!a2.admits_time(1, 501, 380));
+    assert!(!a2.admits_time(1, 500, 379));
+}
+
+#[test]
+fn star16_crackhex_atlas_loads_barriers_and_tech_specs() {
+    let raw = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star16_crackhex.json")).unwrap();
+    let t = Tree::load(&raw).unwrap();
+    for speedup in [false, true] {
+        let spec = t.tech_spec(speedup).expect("tech spec present");
+        let parsed = obrrt_objectives::extra::tech::parse(spec).unwrap();
+        assert!(parsed.contains("moatwarp"), "speedup={speedup} spec={spec}");
+        assert!(spec.split(',').map(str::trim).any(|w| w == "moatwarp"));
+        assert!(!spec.split(',').map(str::trim).any(|w| w == "-moatwarp"));
+    }
+    let stages: Vec<_> = t.insts.iter().enumerate().filter(|(_, inst)| inst.kind == "Stage").collect();
+    assert_eq!(stages.len(), 26);
+    for (idx, inst) in stages {
+        let name = inst.name.as_deref().unwrap_or("<unnamed>");
+        assert!(t.group_max_frames(idx).is_some(), "Stage {name} missing max_frames");
+        if name != "EndingCredits" {
+            assert!(t.group_max_zone_frames(idx).is_some(), "Stage {name} missing max_zone_frames");
+        }
+    }
+}
+
+#[test]
+fn updated_atlases_load_declarative_stage_progress() {
+    let files = [
+        "star16.json",
+        "star0.json",
+        "star16_1trip.json",
+        "star16_proven_1trip.json",
+        "star16_lblj.json",
+        "star16_basement.json",
+        "star16_bob_1trip.json",
+    ];
+    for fname in files {
+        let path = format!("{}/atlases/{fname}", env!("CARGO_MANIFEST_DIR"));
+        let raw = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {path}: {e}"));
+        let t = Tree::load(&raw).unwrap_or_else(|e| panic!("Tree::load {fname}: {e}"));
+        let progresses = t.stage_progresses();
+        assert_eq!(progresses.len(), t.insts.len());
+        let with_prog: Vec<&str> = t
+            .insts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, inst)| progresses[i].as_ref().and(inst.name.as_deref()))
+            .collect();
+        assert!(with_prog.contains(&"BitFS"), "{fname}: BitFS missing declarative progress");
+        assert!(with_prog.contains(&"BitS"), "{fname}: BitS missing declarative progress");
+        assert!(with_prog.contains(&"Upstairs_Key2"), "{fname}: Upstairs_Key2 missing declarative progress");
+    }
+}
+
+#[test]
+fn star120_jp_atlas_loads_and_covers_all_phases() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star120_jp.json");
+    let raw = std::fs::read_to_string(path).unwrap();
+    let t = Tree::load(&raw).unwrap();
+
+    assert_eq!(t.version.as_deref(), Some("jp"));
+    assert!(t.objects, "star120_jp.json must request objects for ClockHand/ObjectCount/red_coin_mask");
+    assert_eq!(t.insts[0].params["key_save_mask"].as_u64(), Some(521207758));
+    assert_eq!(t.insts[0].params["key_course_stars"].as_bool(), Some(true));
+    assert_eq!(t.insts[0].params["key_ddd_sub"].as_bool(), Some(true));
+
+    // Unique names across the entire tree.
+    let mut names = std::collections::HashSet::new();
+    for inst in &t.insts {
+        if let Some(n) = &inst.name {
+            assert!(names.insert(n.clone()), "duplicate facet name in star120_jp.json: {n}");
+        }
+    }
+
+    // Verify all 3 new 120-star facets + PhaseLens + Boss are present.
+    assert!(t.insts.iter().any(|i| i.kind == "ClockHand"));
+    assert!(t.insts.iter().any(|i| i.kind == "CapState"));
+    assert!(t.insts.iter().any(|i| i.kind == "ObjectCount"));
+    assert!(t.insts.iter().any(|i| i.kind == "PhaseLens"));
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "Boss").count(), 3);
+
+    // Every Stage must declare an explicit stage_bonus and match its own state.
+    let stages: Vec<_> = t.insts.iter().filter(|i| i.kind == "Stage").collect();
+    assert!(stages.len() >= 40, "expected >=40 Stages in star120_jp.json, got {}", stages.len());
+    for s in &stages {
+        let name = s.name.as_deref().unwrap_or("<unnamed>");
+        assert!(
+            t.group_stage_bonus(s.id).is_some(),
+            "Stage {name} must declare explicit stage_bonus so legacy 16-star rules never run"
+        );
+        let level = s.params["level"].as_u64().unwrap() as u16;
+        let area = s.params.get("area").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
+        let min_stars = s.params.get("min_stars").and_then(|v| v.as_i64()).unwrap_or(0) as i16;
+        let max_keys = s.params.get("max_keys").and_then(|v| v.as_u64()).unwrap_or(1) as u8;
+        let min_keys = s.params.get("min_keys").and_then(|v| v.as_u64()).unwrap_or(0) as u8;
+        let mut state = st([0.0, 0.0, 0.0], 0.0, level, area, min_keys.min(max_keys));
+        state.stars = min_stars;
+        assert_eq!(
+            t.group(&state) as usize,
+            s.id,
+            "Stage {name} (L{level} A{area} {min_stars}*) did not match itself"
+        );
+        let _ = t.key(&state);
+    }
+
+    // Spot-check key 120-star Stage features: BitFS/BitS splines, WDW water_level, TTC speed, Ending 5000.
+    let find_stage = |n: &str| t.insts.iter().find(|i| i.name.as_deref() == Some(n)).expect(n).id;
+    assert!(t.stage_progress(find_stage("Course_BitFS")).is_some());
+    assert!(t.stage_progress(find_stage("Course_BitS")).is_some());
+    assert_eq!(t.group_stage_bonus(find_stage("Ending")), Some(5000));
+
+    let mut s_wdw = st([0.0, 0.0, 0.0], 0.0, 11, 1, 1);
+    s_wdw.stars = 98;
+    s_wdw.water_level = 1024;
+    let wdw_id = find_stage("Course_WDW") as u16;
+    assert_eq!(t.key(&s_wdw).iter().find(|e| e.0 == wdw_id && e.1 == 8).map(|e| e.2), Some(2));
+
+    let mut s_ttc = st([0.0, 0.0, 0.0], 0.0, 14, 1, 1);
+    s_ttc.stars = 112;
+    s_ttc.ttc_speed = 3;
+    let ttc_id = find_stage("Course_TTC") as u16;
+    assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
+
+    // Verify all 28 mid-level RngLens choke points + 25 declarative stitch anchors + rnggrind + Rng::Toggle rules are wired cleanly.
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 28);
+    assert_eq!(t.stitch_ids.len(), 25);
+    assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
+    assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "bljany"));
+    assert_eq!(t.directive_weight(&s_ttc, "Rng::Toggle"), Some(10.0));
+    let mut s_ssl = st([0.0, 2400.0, 0.0], 0.0, 8, 1, 1);
+    s_ssl.stars = 50;
+    s_ssl.coins = 50;
+    s_ssl.rng_seed = 0x1234;
+    assert_eq!(t.directive_weight(&s_ssl, "Rng::Toggle"), Some(6.0));
+    let ssl_lens_id = find_stage("SSLPreTopHoleRng") as u16;
+    assert!(t.key(&s_ssl).iter().any(|e| e.0 == ssl_lens_id && e.1 == 0), "SSLPreTopHoleRng should emit rng bucket inside choke");
+    s_ssl.coins = 10;
+    assert!(!t.key(&s_ssl).iter().any(|e| e.0 == ssl_lens_id), "SSLPreTopHoleRng should stay silent outside coin window");
+    let mut s_ccm = st([0.0, 0.0, 0.0], 0.0, 5, 1, 0);
+    s_ccm.stars = 5;
+    assert_eq!(t.directive_weight(&s_ccm, "Rng::Toggle"), Some(0.15));
+
+    // Course_BitS directive rules: block BowserStage::Enter before 120*, boost at 120*.
+    let mut s_bits = st([0.0, 0.0, 0.0], 0.0, 21, 1, 2);
+    s_bits.stars = 119;
+    assert_eq!(t.directive_weight(&s_bits, "BowserStage::Enter"), Some(0.0));
+    s_bits.stars = 120;
+    assert_eq!(t.directive_weight(&s_bits, "BowserStage::Enter"), Some(36.0));
+
+    // Out-of-order Pass-1 cleanup at 99* must match HMC, SSL Pyramid, JRB, BitS, Basement, Lobby!
+    for (name, lv, ar) in [
+        ("Course_HMC", 7u16, 1u8),
+        ("Course_SSL_Pyramid", 8, 2),
+        ("Course_JRB", 12, 1),
+        ("Course_BitS", 21, 1),
+        ("Basement_33to74", 6, 3),
+        ("Lobby_33to74", 6, 1),
+    ] {
+        let mut s99 = st([0.0, 0.0, 0.0], 0.0, lv, ar, 2);
+        s99.stars = 99;
+        assert_eq!(t.group(&s99) as usize, find_stage(name), "{name} must match at 99*");
+    }
+}
+
+#[test]
+fn rng_toggle_spatially_scoped_to_rng_lens() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star120_jp.json");
+    let raw = std::fs::read_to_string(path).unwrap();
+    let t = Tree::load(&raw).unwrap();
+
+    // 1. Inside WFPreBlueSwitchRng ([-2500, 480, -250], r=600, coins 10..90) -> allowed!
+    let mut s_wf = st([-2500.0, 480.0, -250.0], 0.0, 24, 1, 0);
+    s_wf.stars = 15;
+    s_wf.coins = 30;
+    assert!(crate::ga::rng_toggle_allowed(Some(&t), &s_wf));
+
+    // 2. Approaching WFPreBlueSwitchRng within 600u margin (dist = 850 < 600 + 600) -> allowed!
+    s_wf.pos = [-1650.0, 480.0, -250.0];
+    assert!(crate::ga::rng_toggle_allowed(Some(&t), &s_wf));
+
+    // 3. Far away from both WF lenses (top of tower) -> suppressed!
+    s_wf.pos = [4000.0, 3000.0, -4000.0];
+    assert!(!crate::ga::rng_toggle_allowed(Some(&t), &s_wf));
+
+    // 4. Inside WFPreBlueSwitchRng but outside its coin window (0 coins < min_coins 10) -> suppressed!
+    s_wf.pos = [-2500.0, 480.0, -250.0];
+    s_wf.coins = 0;
+    assert!(!crate::ga::rng_toggle_allowed(Some(&t), &s_wf));
+
+    // 5. Non-RNG Stage (Course_CCM) in an RngLens-equipped atlas -> suppressed!
+    let mut s_ccm = st([0.0, 0.0, 0.0], 0.0, 5, 1, 0);
+    s_ccm.stars = 5;
+    assert!(!crate::ga::rng_toggle_allowed(Some(&t), &s_ccm));
+
+    // 6. Minimal atlas with no RngLens anywhere -> allowed!
+    let plain = Tree::load(r#"{"kind": "Root", "params": {"grid_log2": 10}}"#).unwrap();
+    assert!(crate::ga::rng_toggle_allowed(Some(&plain), &s_ccm));
+}
+
+#[test]
+fn ending_export_trial_goal_and_cannon_busy7_lane() {
+    use crate::config::TrialGoal;
+    // 1. TrialGoal::Stars@16.1 and TrialGoal::Ending accept busy=true Peach Ending (pos_y >= 4000)
+    //    and LEVEL_ENDING (25), while rejecting Castle front door (pos_y=900) and JRB (lv=12)!
+    let ending_key = vec![(0, 0, (16 << 8) | 1), (0, 1, 2), (0, 2, 120)];
+    let jrb_key = vec![(0, 0, (12 << 8) | 1), (0, 1, 2), (0, 2, 16)];
+    let cake_key = vec![(0, 0, (25 << 8) | 1), (0, 1, 2), (0, 2, 16)];
+    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, 8000));
+    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, 900));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, 8000));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, 900));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, 8000));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, 0));
+    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, 0));
+    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, 0));
+
+    // 2. best_progress_cell ranks Peach Ending (16.1 busy, y=8000) ABOVE Bowser 3 (34.1),
+    //    and NEVER picks Castle front door (16.1 busy, y=900) or JRB (12.1)!
+    let mut a = archive()
+        .with_groups(vec![0, 1, 2], true)
+        .with_busy_ids(vec![false, true, false]);
+    let f_door = Found {
+        key: vec![(0, 0, (16 << 8) | 1), (0, 1, 2), (0, 2, 120), (1, 0, 1)],
+        t: 5,
+        group: 2,
+        busy: true,
+        zone: (16 << 8) | 1,
+        pos: [0, 900, 0],
+        wedges: 8,
+        ..Default::default()
+    };
+    let f_jrb = Found {
+        key: vec![(0, 0, (12 << 8) | 1), (0, 1, 2), (0, 2, 120)],
+        t: 7,
+        group: 2,
+        zone: (12 << 8) | 1,
+        wedges: 8,
+        ..Default::default()
+    };
+    let f_b3 = Found {
+        key: vec![(0, 0, (34 << 8) | 1), (0, 1, 2), (0, 2, 120)],
+        t: 10,
+        group: 2,
+        zone: (34 << 8) | 1,
+        wedges: 8,
+        ..Default::default()
+    };
+    let f_end = Found {
+        key: ending_key,
+        t: 20,
+        group: 2,
+        busy: true,
+        zone: (16 << 8) | 1,
+        pos: [0, 8000, 0],
+        wedges: 8,
+        ..Default::default()
+    };
+    a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 25], found: vec![f_door, f_jrb, f_b3, f_end] });
+    let best = a.best_progress_cell();
+    // The number the peers send as a claim orders the cells as the export does.
+    for i in 0..a.cells.len() {
+        assert!(a.progress_rank(best) >= a.progress_rank(i), "cell {i} outranks the best");
+        assert_eq!(a.progress_rank(i) > a.progress_rank(best), false);
+    }
+    assert!(a.progress_rank(best) > a.progress_rank(1), "ending above the JRB/door cells");
+    assert_eq!(a.nodes[a.cells[best].node as usize].zone, (16 << 8) | 1, "Peach Ending must outrank Bowser 3");
+    assert_eq!(a.cells[best].pos[1], 8000, "Must pick Peach Ending (y=8000), NOT Castle front door (y=900) or JRB");
+
+    // 3. Busy=7 (ACT_IN_CANNON) gets its own Milestone Lane distinct from normal walking cells!
+    let f_walk = Found {
+        key: vec![(0, 0, (31 << 8) | 1), (0, 1, 2), (0, 2, 118)],
+        t: 5,
+        group: 2,
+        zone: (31 << 8) | 1,
+        wedges: 8,
+        ..Default::default()
+    };
+    let f_can = Found {
+        key: vec![(0, 0, (31 << 8) | 1), (0, 1, 2), (0, 2, 118), (1, 0, 7)],
+        t: 6,
+        group: 2,
+        zone: (31 << 8) | 1,
+        wedges: 8,
+        ..Default::default()
+    };
+    a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 10], found: vec![f_walk, f_can] });
+    let c_walk = a.find(&[(0, 0, (31 << 8) | 1), (0, 1, 2), (0, 2, 118)]).unwrap();
+    let c_can = a.find(&[(0, 0, (31 << 8) | 1), (0, 1, 2), (0, 2, 118), (1, 0, 7)]).unwrap();
+    assert_ne!(a.cells[c_walk].lane, a.cells[c_can].lane, "ACT_IN_CANNON (Busy=7) must get its own lane");
+}
+
+#[test]
+fn cli_args_parse_backwards_compat_and_new_flags() {
+    use crate::run::Args;
+    // 1. Legacy positional invocation still works identically.
+    let legacy = Args::parse(
+        ["atlas_search", "oss2/atlases/star120_jp.json", "15", "42", "--rom", "baserom.jp.z64"]
+            .into_iter()
+            .map(String::from),
+    )
+    .unwrap();
+    assert_eq!(legacy.schema, "oss2/atlases/star120_jp.json");
+    assert_eq!(legacy.minutes, 15.0);
+    assert_eq!(legacy.seed, 42);
+    assert_eq!(legacy.rom.as_deref(), Some("baserom.jp.z64"));
+    assert!(!legacy.validate_atlas);
+
+    // 2. All new DevEx flags parse cleanly without `--mode`, and `--mode` is rejected with a clear hint.
+    let modern = Args::parse(
+        [
+            "atlas_search",
+            "--atlas",
+            "oss2/atlases/star120_jp.json",
+            "--corridor",
+            "off",
+            "--only-kinds",
+            "Star::Collect,Coins::ClusterTour",
+            "--save-budget-mb",
+            "1024",
+            "--threads",
+            "4",
+            "--prop",
+            "0.2",
+            "--speed-explore",
+            "0.1",
+            "--validate-atlas",
+            "--json",
+        ]
+        .into_iter()
+        .map(String::from),
+    )
+    .unwrap();
+    assert!(modern.validate_atlas);
+    assert!(modern.json);
+    assert_eq!(modern.corridor, None);
+    assert_eq!(modern.only_kinds, Some(vec!["Star::Collect".to_string(), "Coins::ClusterTour".to_string()]));
+    assert_eq!(modern.save_budget_mb, Some(1024));
+    assert_eq!(modern.threads, Some(4));
+    assert_eq!(modern.prop, Some(0.2));
+    assert_eq!(modern.speed_explore, Some(0.1));
+    let mode_err = Args::parse(
+        ["atlas_search", "a.json", "--mode", "speedup"].into_iter().map(String::from),
+    )
+    .err()
+    .expect("--mode must be rejected");
+    assert!(mode_err.to_string().contains("unified adaptive"), "unexpected error: {mode_err}");
+
+    // 3. Adaptive regime defaults & explicit override preservation.
+    use crate::speed::{AdaptiveRegime, SpeedConfig};
+    let mut sc = SpeedConfig::default();
+    sc.apply_regime_defaults(AdaptiveRegime::Explore);
+    assert!(!sc.select_route && !sc.ga_route && (sc.prop - 0.12).abs() < 1e-9 && sc.explore == 0.0);
+    sc.apply_regime_defaults(AdaptiveRegime::Guide);
+    assert!(sc.select_route && sc.ga_route && sc.ga_hybrid && (sc.prop - 0.15).abs() < 1e-9 && (sc.explore - 0.40).abs() < 1e-9);
+    sc.prop = 0.05;
+    sc.prop_explicit = true;
+    sc.apply_regime_defaults(AdaptiveRegime::Solved);
+    assert!(sc.select_route && sc.ga_route && sc.ga_hybrid && (sc.prop - 0.05).abs() < 1e-9 && (sc.explore - 0.25).abs() < 1e-9);
+
+    // 4. Invalid bounds rejected with actionable errors.
+    assert!(Args::parse(["atlas_search", "a.json", "--threads", "0"].into_iter().map(String::from)).is_err());
+    assert!(Args::parse(["atlas_search", "a.json", "--prop", "1.5"].into_iter().map(String::from)).is_err());
+    assert!(Args::parse(["atlas_search", "a.json", "--speed-explore", "-0.1"].into_iter().map(String::from)).is_err());
+}
+
+fn cli(v: &[&str]) -> anyhow::Result<crate::run::Args> {
+    crate::run::Args::parse(std::iter::once("atlas_search").chain(v.iter().copied()).map(String::from))
+}
+
+#[test]
+fn cli_native_search_flags_parse_into_typed_config() {
+    use crate::config::{GaTarget, Select, TrialGoal};
+    let a = cli(&[
+        "a.json", "--minutes", "10", "--rng-seed", "7",
+        "--trial-from", "23478", "--trial-goal", "stars:23@6.1",
+        "--speed-from", "50000", "--speed-to", "60000",
+        "--select", "route", "--ga-target", "hybrid", "--no-auto-speed",
+        "--max-save-mb", "512", "--grid-add", "2", "--params", r#"{"Lens": {"yaw_sectors": 4}}"#,
+        "--rng-targets", "0x89a8, 27748", "--corridor", "600", "--policy-seed",
+    ])
+    .unwrap();
+    assert_eq!((a.minutes, a.seed), (10.0, 7));
+    assert_eq!(a.trial_from, Some(23478));
+    assert_eq!(a.trial_goal, Some(TrialGoal::Stars { n: 23, zone: Some((6, 1)) }));
+    assert_eq!((a.speed_from, a.speed_to), (Some(50000), Some(60000)));
+    assert_eq!((a.select, a.ga_target), (Some(Select::Route), Some(GaTarget::Hybrid)));
+    assert!(a.no_auto_speed && a.policy_seed);
+    assert_eq!((a.max_save_mb, a.grid_add), (Some(512), 2));
+    assert_eq!(a.params.as_ref().unwrap()["Lens"]["yaw_sectors"], 4);
+    assert_eq!(a.rng_targets, Some(vec![0x89a8, 0x6c64]));
+    assert_eq!(a.corridor, Some(600.0));
+
+    // Flags populate Config directly; no env is read (get_env always None).
+    let (c, w) = crate::run::config_from_args(&a, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(c.trial_from, 23478);
+    assert_eq!((c.speed.from_frame, c.speed.to_frame), (50000, 60000));
+    assert!(c.speed.select_route && c.speed.select_explicit);
+    assert!(c.speed.ga_route && c.speed.ga_hybrid && c.speed.ga_target_explicit);
+    assert_eq!(c.speed.corridor, Some(600.0));
+    // Unified defaults that used to be forced through OSS_* env vars.
+    assert_eq!((c.ga.share, c.ga.by_frames, c.frontier_bias, c.async_workers), (0.95, true, 0.98, true));
+    assert_eq!(c.save_budget_mb, crate::archive::DEFAULT_SAVE_BUDGET_MB);
+
+    let flat = cli(&["a.json", "--select", "flat"]).unwrap();
+    let (c, _) = crate::run::config_from_args(&flat, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert!(!c.grouped && !c.speed.select_route && c.speed.select_explicit);
+
+    // Typos in enum/number flags are errors, not silent fallbacks.
+    assert!(cli(&["a.json", "--select", "rout"]).is_err());
+    assert!(cli(&["a.json", "--ga-target", "hybird"]).is_err());
+    assert!(cli(&["a.json", "--trial-goal", "star:23"]).is_err());
+    assert!(cli(&["a.json", "--trial-goal", ""]).is_err());
+    assert!(cli(&["a.json", "--trial-from", "12k"]).is_err());
+    assert!(cli(&["a.json", "--rng-targets", "0x89a8,0xZZ"]).is_err());
+    assert!(cli(&["a.json", "--corridor", "-5"]).is_err());
+    assert!(cli(&["a.json", "--params", "{not json"]).is_err());
+    assert!(cli(&["a.json", "--speed-from", "9", "--speed-to", "5"]).is_err());
+    assert!(cli(&["a.json", "--trial-from", "1", "--trial-from", "2"]).is_err(), "duplicate flag must be rejected");
+}
+
+#[test]
+fn cli_minutes_and_rng_seed_never_clobber_positionals() {
+    // Positional form still works; named form works.
+    let a = cli(&["a.json", "15", "42"]).unwrap();
+    assert_eq!((a.minutes, a.seed), (15.0, 42));
+    let a = cli(&["a.json", "--minutes", "5"]).unwrap();
+    assert_eq!((a.minutes, a.seed), (5.0, 0));
+    let a = cli(&["--atlas", "a.json", "--minutes", "5", "--rng-seed", "3"]).unwrap();
+    assert_eq!((a.schema.as_str(), a.minutes, a.seed), ("a.json", 5.0, 3));
+    let a = cli(&["a.json"]).unwrap();
+    assert_eq!((a.minutes, a.seed), (60.0, 0));
+    // Old bug: `a.json 10 --minutes 5` silently became minutes=10, seed=5.
+    let e = cli(&["a.json", "10", "--minutes", "5"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("minutes given twice"), "{e}");
+    let e = cli(&["a.json", "10", "4", "--rng-seed", "5"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("rng seed given twice"), "{e}");
+    // Extra positionals are an error, not silently dropped.
+    assert!(cli(&["a.json", "10", "4", "prefix.m64"]).is_err());
+    // A positional seed that is not an integer gets a hint about --seed.
+    let e = cli(&["a.json", "10", "prefix.m64"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("--seed"), "{e}");
+    // `--seed 42` (a number, not a file) is the RNG-seed confusion: point at --rng-seed.
+    let e = cli(&["a.json", "--seed", "42"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("--rng-seed"), "{e}");
+    assert!(cli(&["a.json", "--minutes", "0"]).is_err());
+    assert!(cli(&["a.json", "--minutes", "ten"]).is_err());
+}
+
+#[test]
+fn strict_bool_and_number_parsing() {
+    use crate::config::parse_bool;
+    for t in ["1", "true", "TRUE", "yes", "on"] {
+        assert!(parse_bool("X", t).unwrap(), "{t}");
+    }
+    for f in ["0", "false", "False", "no", "off"] {
+        assert!(!parse_bool("X", f).unwrap(), "{f}");
+    }
+    // The old `v != "0"` parse made "false"/"off" mean ON; garbage is an error now.
+    for bad in ["", "2", "ture", "enable"] {
+        assert!(parse_bool("X", bad).is_err(), "{bad:?}");
+    }
+    // Deprecated env still read for one cycle, strictly, with a warning; a flag wins.
+    let a = cli(&["a.json"]).unwrap();
+    let pink = sm64_ai::noise::Variant::named("pink").unwrap();
+    let env = |k: &str| match k {
+        "OSS_TRIAL_FROM" => Some("1234".to_string()),
+        "OSS_TRIAL_GOAL" => Some("stars:5".to_string()),
+        "OSS_SAVE_BUDGET_MB" => Some("512".to_string()),
+        "OSS_SPEED_FROM" => Some("99".to_string()),
+        _ => None,
+    };
+    let (c, w) = crate::run::config_from_args(&a, pink, &env).unwrap();
+    assert_eq!((c.trial_from, c.save_budget_mb, c.speed.from_frame), (1234, 512, 99));
+    assert_eq!(c.trial_goal, Some(crate::config::TrialGoal::Stars { n: 5, zone: None }));
+    assert_eq!(w.len(), 4);
+    assert!(w.iter().all(|x| x.contains("DEPRECATED")), "{w:?}");
+    let a = cli(&["a.json", "--trial-from", "7"]).unwrap();
+    let (c, w) = crate::run::config_from_args(&a, pink, &env).unwrap();
+    assert_eq!(c.trial_from, 7, "the flag must win over the deprecated env var");
+    assert!(w.iter().any(|x| x.contains("OSS_TRIAL_FROM") && x.contains("IGNORED")), "{w:?}");
+    // Garbage in a deprecated env var is an error, not a silent default.
+    let bad = |k: &str| (k == "OSS_SAVE_BUDGET_MB").then(|| "2GB".to_string());
+    assert!(crate::run::config_from_args(&cli(&["a.json"]).unwrap(), pink, &bad).is_err());
+}
+
+#[test]
+fn unknown_and_retired_oss_env_vars_are_reported() {
+    use crate::config::env_warnings;
+    let vars = |v: &[(&str, &str)]| v.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect::<Vec<_>>();
+    // Host settings: silent.
+    assert!(env_warnings(vars(&[("OSS_ROM", "/r.z64"), ("OSS_GPU_SIDECAR", "h:1"), ("RAYON_NUM_THREADS", "4"), ("HOME", "/h")])).is_empty());
+    // Deprecated: reported by config_from_args instead (no double warning).
+    assert!(env_warnings(vars(&[("OSS_TRIAL_FROM", "1")])).is_empty());
+    // Typo: loud.
+    let w = env_warnings(vars(&[("OSS_TRIAL_GOALS", "stars:5")]));
+    assert_eq!(w.len(), 1);
+    assert!(w[0].contains("unknown") && w[0].contains("OSS_TRIAL_GOALS"), "{w:?}");
+    // Retired-to-flag: loud, with the flag to use.
+    let w = env_warnings(vars(&[("OSS_CORRIDOR", "0"), ("OBRRT_RNG_TARGETS", "0x89a8"), ("OSS_GA", "0.5")]));
+    assert_eq!(w.len(), 3, "{w:?}");
+    assert!(w.iter().any(|x| x.contains("OSS_CORRIDOR") && x.contains("--corridor")));
+    assert!(w.iter().any(|x| x.contains("OBRRT_RNG_TARGETS") && x.contains("--rng-targets")));
+    assert!(w.iter().any(|x| x.contains("OSS_GA=") && x.contains("unknown")));
+    // Other OBRRT_* (sibling-crate feature flags) are out of scope: silent.
+    assert!(env_warnings(vars(&[("OBRRT_TECH", "all")])).is_empty());
+}
+
+#[test]
+fn validate_atlas_lints_real_and_broken_schemas() {
+    use crate::validate::{Severity, validate_atlas_file, validate_atlas_str};
+
+    // 1. Real star120_jp.json passes cleanly with zero errors and zero warnings.
+    let p = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star120_jp.json");
+    let rep = validate_atlas_file(p).unwrap();
+    assert!(rep.ok, "star120_jp.json failed validation: {:?}", rep.findings);
+    assert_eq!(rep.errors, 0);
+    assert_eq!(rep.warnings, 0, "unexpected warnings on star120_jp.json: {:?}", rep.findings);
+
+    // 2. Catches shadowed stages, impossible star ranges, mixed stage_bonus, and directive typos.
+    let broken = r#"{
+      "version": "jp",
+      "atlas": {
+        "kind": "Root",
+        "name": "BadAtlas",
+        "params": {},
+        "children": [
+          {
+            "kind": "Stage",
+            "name": "BroadLobby",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "stage_bonus": 10,
+              "Star::Collect": 99.0,
+              "directive_weights": { "Stars::Collect": 20.0 }
+            }
+          },
+          {
+            "kind": "Stage",
+            "name": "ShadowedLobby",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "min_stars": 50,
+              "max_stars": 40
+            }
+          }
+        ]
+      }
+    }"#;
+    let bad = validate_atlas_str("broken.json", broken);
+    assert!(!bad.ok);
+    let codes: Vec<&str> = bad.findings.iter().map(|f| f.code).collect();
+    assert!(codes.contains(&"stage_shadowed"), "expected stage_shadowed in {codes:?}");
+    assert!(codes.contains(&"stage_impossible_range"), "expected stage_impossible_range in {codes:?}");
+    assert!(codes.contains(&"stage_bonus_mixed"), "expected stage_bonus_mixed in {codes:?}");
+    assert!(codes.contains(&"unknown_stage_param"), "expected unknown_stage_param in {codes:?}");
+    assert!(codes.contains(&"unknown_directive_prefix"), "expected unknown_directive_prefix in {codes:?}");
+    let typo = bad.findings.iter().find(|f| f.code == "unknown_directive_prefix").unwrap();
+    assert!(typo.hint.contains("Star::Collect"), "expected suggestion Star::Collect, got {}", typo.hint);
+
+    // 3. Catches malformed JSON cleanly without panicking.
+    let syntax = validate_atlas_str("syntax.json", "{ broken json");
+    assert!(!syntax.ok);
+    assert_eq!(syntax.findings[0].severity, Severity::Error);
+    assert_eq!(syntax.findings[0].code, "json_syntax");
 }

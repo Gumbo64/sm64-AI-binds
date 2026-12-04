@@ -1,0 +1,58 @@
+{
+  "window2_hub_wait": {
+    "base_rng": "0x80f7",
+    "entry_frame": 142667,
+    "idle_frames": 50,
+    "single_hits": 171,
+    "distinct_deltas": 31,
+    "sample_deltas": [
+      1,
+      4,
+      5,
+      10,
+      12,
+      13,
+      14,
+      17,
+      22,
+      23,
+      26,
+      27,
+      31,
+      41,
+      42,
+      47,
+      49,
+      50,
+      54,
+      68,
+      71,
+      72,
+      78,
+      80,
+      65066
+    ],
+    "by_kind": {
+      "btn": 60,
+      "stick": 50,
+      "punch": 18,
+      "jump": 43
+    },
+    "pairs_tested": 30,
+    "pairs_ok": 9,
+    "pairs_additive": 0
+  },
+  "window1_end_of_star": {
+    "grab_frame": 142118,
+    "base_hub_rng": "0xc8f8",
+    "pre_grab_hits": 18,
+    "pre_grab_distinct_deltas": 2,
+    "pre_grab_sample_deltas": [
+      2,
+      65113
+    ],
+    "dance_exit_hits": 0,
+    "dance_exit_distinct_deltas": 0,
+    "dance_exit_sample_deltas": []
+  }
+}

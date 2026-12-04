@@ -31,6 +31,14 @@ path = "src/nodepath.rs"
 name = "obrrt-route"
 path = "src/route.rs"
 
+[[bin]]
+name = "steertest"
+path = "src/steertest.rs"
+
+
+[[bin]]
+name = "modalbench"
+path = "src/modalbench.rs"
 
 [[bin]]
 name = "tasplay"
@@ -45,12 +53,9 @@ name = "dataset"
 path = "src/dataset.rs"
 
 [[bin]]
+name = "goalbench"
+path = "src/goalbench.rs"
+
+[[bin]]
 name = "funnel"
 path = "src/funnel.rs"
-
-# Native: sm64-binds' default backend (wasmer sys); the browser (wasm32): wasmer's JS backend.
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-sm64-binds = { workspace = true, features = ["default"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-sm64-binds = { workspace = true, features = ["wasm_js"] }

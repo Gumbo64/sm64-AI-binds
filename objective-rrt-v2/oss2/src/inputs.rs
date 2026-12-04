@@ -7,7 +7,7 @@
 //!   cell, then sampled, so the new inputs carry on from the old ones.
 //! - **Noise**: a fresh generator.
 //!
-//! - **Ga** (oss2, `OSS_GA`): objective-rrt-v2's open-loop GA with the
+//! - **Ga** (oss2, GA share): objective-rrt-v2's open-loop GA with the
 //!   discounted ETA fitness, towards one generated objective (see `ga`). Its
 //!   inputs aren't planned here: the worker makes them from the cell's state.
 //!
@@ -15,7 +15,7 @@
 
 use rand::Rng;
 use rand::rngs::SmallRng;
-use objective_scattershot::noise::Slot;
+use sm64_ai::noise::Slot;
 use sm64_binds::GamePad;
 
 use crate::archive::Archive;
@@ -53,12 +53,25 @@ pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> 
     let cell = &archive.cells[src];
     if cell.busy {
         let x = [0, -127, 127][rng.random_range(0..3)];
-        return (Operator::PressThrough, press_through(x, 0, len));
+        let (ky, _) = crate::speed::progress(cell);
+        let lv = cell.key.iter().find(|e| e.0 == 0 && e.1 == 0).map_or(0, |e| e.2 >> 8);
+        let blen = if ky.unwrap_or(0) >= 2 && lv == 16 {
+            // Post-Bowser-3 Peach + Credits cutscene: play straight through L9/L24/L12 credits!
+            4500
+        } else if ky.unwrap_or(0) >= 2 && lv == 34 {
+            // Bowser 3 Grand Star flight -> Peach ending cutscene (~400f).
+            500
+        } else {
+            len.max(260)
+        };
+        let pads = press_through(x, 0, blen);
+        return (Operator::PressThrough, pads);
     }
     let (op, mut slot) = if rng.random_bool(cfg.fit_prob) {
         (Operator::Fitted, Slot::fit(rng, cfg.variant, &archive.tail(cell.node as usize, cfg.fit_frames)))
     } else {
         (Operator::Noise, Slot::new(rng, cfg.variant))
     };
-    (op, (0..len).map(|_| slot.next(rng)).collect())
+    let pads: Vec<GamePad> = (0..len).map(|_| slot.next(rng)).collect();
+    (op, pads)
 }

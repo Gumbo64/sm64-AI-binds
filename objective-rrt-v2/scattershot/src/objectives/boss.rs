@@ -25,8 +25,22 @@ pub struct Boss {
     /// Mario's height above the boss per bucket.
     #[serde(default = "dy_step")]
     pub dy_step: f32,
+    /// Whether to emit Mario's `pos` (field 0); atlases that already key Mario's
+    /// position in a parent Stage can set `false` to omit duplicate `Boss.pos`.
+    #[serde(default = "default_true")]
+    pub emit_pos: bool,
+    /// Optional coarser grid for `boss_pos` (field 3); defaults to `grid_log2`.
+    #[serde(default)]
+    pub boss_grid_log2: Option<u32>,
+    /// Optional relative angle sectors around the boss (`atan2(m.x - b.x, m.z - b.z) - b.yaw`)
+    /// when not held; 0 (default) omits field 11 (`rel_angle`) for backward compatibility.
+    #[serde(default)]
+    pub rel_sectors: u32,
 }
 
+fn default_true() -> bool {
+    true
+}
 fn sectors() -> u32 {
     16
 }
@@ -44,16 +58,32 @@ fn eight() -> u32 {
     8
 }
 
+/// Bowser spin tier separating the exact `0xF12` (2.5x super-throw) threshold
+/// from weaker `0xC00..=0xF11` throws, signed by spin direction.
+fn bowser_spin_tier(av: i16) -> i32 {
+    let av = av as i32;
+    let tier = match av.abs() {
+        0..=0x3FF => 0,
+        0x400..=0x7FF => 1,
+        0x800..=0xBFF => 2,
+        0xC00..=0xF11 => 3,
+        _ => 4,
+    };
+    tier * av.signum()
+}
+
 impl Objective for Boss {
     /// pos, held, dist: Mario and the boss. boss_pos, health, boss_action,
     /// boss_yaw: the boss (-1 when it isn't loaded). dy: Mario's height above
     /// it. yaw, spin: Mario's facing and spin rate, only while he holds it.
+    /// key_y: monotonic key/Grand Star phase. rel_angle: Mario's angle around
+    /// the boss relative to its facing (when `rel_sectors > 0`).
     fn fields(&self) -> &[&'static str] {
-        &["pos", "held", "dist", "boss_pos", "health", "boss_action", "boss_yaw", "dy", "yaw", "spin"]
+        &["pos", "held", "dist", "boss_pos", "health", "boss_action", "boss_yaw", "dy", "yaw", "spin", "key_y", "rel_angle"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        Some(if self.emit_pos { self.grid_log2 } else { self.boss_grid_log2.unwrap_or(self.grid_log2) })
     }
 
     fn needs_objects(&self) -> bool {
@@ -61,7 +91,10 @@ impl Objective for Boss {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        cx.put(0, pack_pos(st.pos, self.grid_log2));
+        if self.emit_pos {
+            cx.put(0, pack_pos(st.pos, self.grid_log2));
+        }
+        let boss_grid = self.boss_grid_log2.unwrap_or(self.grid_log2);
         let bhv = bhv_addr(&self.bhv);
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
         let mut bosses = objs.iter().filter(|o| Some(o.bhv) == bhv);
@@ -70,23 +103,227 @@ impl Objective for Boss {
         let boss = held.or_else(|| bosses.by_ref().min_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos))));
         cx.put(1, held.is_some() as i32);
         match boss {
+            Some(b) if b.health <= 0 => {
+                // Boss is defeated (exploding / spawning key or star): avoid keying oscillating
+                // corpse height/dist/yaw; instead track monotonic horizontal distance to the key.
+                cx.put(4, 0);
+                cx.put(5, b.action);
+            }
             Some(b) => {
-                cx.put(2, bucket(dist(b.pos, st.pos), self.step));
-                cx.put(3, pack_pos(b.pos, self.grid_log2));
+                if held.is_none() {
+                    cx.put(2, bucket(dist(b.pos, st.pos), self.step));
+                    cx.put(3, pack_pos(b.pos, boss_grid));
+                    cx.put(6, yaw_sector(b.yaw as i16, self.sectors));
+                    if self.dy_step > 0.0 {
+                        cx.put(7, bucket(st.pos[1] - b.pos[1], self.dy_step));
+                    }
+                    if self.rel_sectors > 0 {
+                        let to_mario = ((st.pos[0] - b.pos[0]).atan2(st.pos[2] - b.pos[2]) * 65536.0 / std::f32::consts::TAU) as i32;
+                        let rel = to_mario.wrapping_sub(b.yaw) as i16;
+                        cx.put(11, yaw_sector(rel, self.rel_sectors));
+                    }
+                }
                 cx.put(4, b.health);
                 cx.put(5, b.action);
-                cx.put(6, yaw_sector(b.yaw as i16, self.sectors));
-                cx.put(7, bucket(st.pos[1] - b.pos[1], self.dy_step));
             }
             None => (2..8).for_each(|f| cx.put(f, -1)),
         }
         if held.is_some() {
             cx.put(8, yaw_sector(st.yaw, self.sectors));
-            cx.put(9, bucket(st.angle_vel[1] as f32, self.spin_step));
+            let av = st.angle_vel[1];
+            let spin = if self.spin_step >= 1024.0 {
+                bowser_spin_tier(av)
+            } else if self.bhv == "bhvBowser" && (av as i32).abs() >= 0xF12 {
+                // Keep fine spin_step bucketing below 0xF12, and isolate >= 0xF12
+                // into its own super-throw bucket on both signs.
+                if av >= 0 {
+                    bucket(0xF11 as f32, self.spin_step) + 1
+                } else {
+                    bucket(-0xF11 as f32, self.spin_step) - 1
+                }
+            } else {
+                bucket(av as f32, self.spin_step)
+            };
+            cx.put(9, spin);
         } else {
             cx.put(8, -1);
             cx.put(9, 0);
         }
+        let key_bhv = bhv_addr("bhvBowserKey");
+        let grand_bhv = bhv_addr("bhvGrandStar");
+        if let Some(ko) = objs.iter().find(|o| Some(o.bhv) == key_bhv || Some(o.bhv) == grand_bhv) {
+            let landing = if Some(ko.bhv) == grand_bhv { [0.0, 0.0, 0.0] } else { ko.pos };
+            let hdist_to_landing = ((st.pos[0] - landing[0]).powi(2) + (st.pos[2] - landing[2]).powi(2)).sqrt();
+            // Monotonic key/star state: never key oscillating ko.pos[1] across bounces/arcs.
+            cx.put(10, 1 + ko.action * 64 + bucket(hdist_to_landing, 200.0).min(31));
+        }
         cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use obrrt_core::{Obj, ObjId, St, bhv_addr};
+
+    use crate::objective::Tree;
+
+    fn mk_obj(bhv_name: &str, slot: u16, pos: [f32; 3], action: i32, health: i32) -> Obj {
+        let bhv = bhv_addr(bhv_name).unwrap_or_else(|| panic!("unknown bhv {bhv_name}"));
+        Obj {
+            id: ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+            slot,
+            bhv,
+            pos,
+            home: pos,
+            interact_type: 0,
+            interact_status: 0,
+            action,
+            health,
+            value: 0,
+            loot_coins: 0,
+            beh_params: 0,
+            held_state: 0,
+            intangible_timer: 0,
+            yaw: 0,
+            raw_1ac: [0; 4],
+        }
+    }
+
+    fn mk_st(pos: [f32; 3], held_slot: Option<u16>, av: i16, objs: Vec<Obj>) -> St {
+        let mut s = St::default();
+        s.pos = pos;
+        s.level = 30;
+        s.area = 1;
+        s.health = 0x880;
+        s.holding = held_slot.is_some();
+        s.held_slot = held_slot;
+        s.angle_vel[1] = av;
+        s.objects = Some(Arc::new(objs));
+        s
+    }
+
+    fn field(key: &[(u16, u8, i32)], id: u16, f: u8) -> Option<i32> {
+        key.iter().find(|e| e.0 == id && e.1 == f).map(|e| e.2)
+    }
+
+    #[test]
+    fn key_y_monotonic_across_bounces_and_grand_star_arc() {
+        let tree = Tree::load(
+            r#"{"kind": "Root", "children": [
+                {"kind": "Boss", "params": {"bhv": "bhvBowser", "emit_pos": false, "boss_grid_log2": 9}}
+            ]}"#,
+        )
+        .unwrap();
+
+        // Bowser Key bouncing up and down during action 0 must keep the exact same key_y,
+        // then advance monotonically once it lands (action 1).
+        let k_hi = tree.key(&mk_st([500.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvBowser", 1, [500.0, 307.0, 0.0], 4, 0),
+            mk_obj("bhvBowserKey", 2, [500.0, 900.0, 0.0], 0, 0),
+        ]));
+        let k_lo = tree.key(&mk_st([500.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvBowser", 1, [500.0, 307.0, 0.0], 4, 0),
+            mk_obj("bhvBowserKey", 2, [500.0, 340.0, 0.0], 0, 0),
+        ]));
+        let k_bounce = tree.key(&mk_st([500.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvBowser", 1, [500.0, 307.0, 0.0], 4, 0),
+            mk_obj("bhvBowserKey", 2, [500.0, 620.0, 0.0], 0, 0),
+        ]));
+        let k_landed = tree.key(&mk_st([500.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvBowser", 1, [500.0, 307.0, 0.0], 4, 0),
+            mk_obj("bhvBowserKey", 2, [500.0, 307.0, 0.0], 1, 0),
+        ]));
+        assert_eq!(field(&k_hi, 1, 0), None, "emit_pos=false omits Boss.pos");
+        assert_eq!(field(&k_hi, 1, 10), Some(1));
+        assert_eq!(field(&k_lo, 1, 10), Some(1));
+        assert_eq!(field(&k_bounce, 1, 10), Some(1));
+        assert_eq!(field(&k_landed, 1, 10), Some(65));
+
+        // Grand Star uses [0, 0, 0] as landing target regardless of ko.pos during its arc.
+        let g0 = tree.key(&mk_st([50.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvGrandStar", 3, [1200.0, 400.0, 800.0], 0, 0),
+        ]));
+        let g1_arc = tree.key(&mk_st([50.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvGrandStar", 3, [600.0, 950.0, 200.0], 1, 0),
+        ]));
+        let g2_hover = tree.key(&mk_st([50.0, 307.0, 0.0], None, 0, vec![
+            mk_obj("bhvGrandStar", 3, [0.0, 507.0, 0.0], 2, 0),
+        ]));
+        assert_eq!(field(&g0, 1, 10), Some(1));
+        assert_eq!(field(&g1_arc, 1, 10), Some(65));
+        assert_eq!(field(&g2_hover, 1, 10), Some(129));
+    }
+
+    #[test]
+    fn bowser_spin_tier_separates_super_throw_0xf12() {
+        let coarse = Tree::load(
+            r#"{"kind": "Root", "children": [{"kind": "Boss", "params": {"bhv": "bhvBowser", "spin_step": 1024}}]}"#,
+        )
+        .unwrap();
+        let spin_of = |t: &Tree, av: i16| {
+            let k = t.key(&mk_st([0.0, 307.0, 0.0], Some(1), av, vec![
+                mk_obj("bhvBowser", 1, [0.0, 307.0, 0.0], 0, 3),
+            ]));
+            field(&k, 1, 9).unwrap()
+        };
+        // Explicit 0xF12 super-throw tier for spin_step >= 1024.
+        assert_eq!(spin_of(&coarse, 0), 0);
+        assert_eq!(spin_of(&coarse, 0x3FF), 0);
+        assert_eq!(spin_of(&coarse, 0x400), 1);
+        assert_eq!(spin_of(&coarse, 0x7FF), 1);
+        assert_eq!(spin_of(&coarse, 0x800), 2);
+        assert_eq!(spin_of(&coarse, 0xBFF), 2);
+        assert_eq!(spin_of(&coarse, 0xC00), 3);
+        assert_eq!(spin_of(&coarse, 0xF11), 3);
+        assert_eq!(spin_of(&coarse, 0xF12), 4);
+        assert_eq!(spin_of(&coarse, 0x1000), 4);
+        assert_eq!(spin_of(&coarse, -0xF11), -3);
+        assert_eq!(spin_of(&coarse, -0xF12), -4);
+        assert_ne!(spin_of(&coarse, 0xC00), spin_of(&coarse, 0xF12));
+
+        // Default fine spin_step (256) also separates 0xF11 from 0xF12 on both signs.
+        let fine = Tree::load(
+            r#"{"kind": "Root", "children": [{"kind": "Boss", "params": {"bhv": "bhvBowser"}}]}"#,
+        )
+        .unwrap();
+        assert_eq!(spin_of(&fine, 1024), 4);
+        assert_ne!(spin_of(&fine, 0xF11), spin_of(&fine, 0xF12));
+        assert_ne!(spin_of(&fine, -0xF11), spin_of(&fine, -0xF12));
+    }
+
+    #[test]
+    fn rel_sectors_separates_front_flank_and_behind_at_same_dist() {
+        let with_rel = Tree::load(
+            r#"{"kind": "Root", "children": [{"kind": "Boss", "params": {"bhv": "bhvBowser", "step": 400, "rel_sectors": 8}}]}"#,
+        )
+        .unwrap();
+        let without_rel = Tree::load(
+            r#"{"kind": "Root", "children": [{"kind": "Boss", "params": {"bhv": "bhvBowser", "step": 400}}]}"#,
+        )
+        .unwrap();
+
+        let eval_rel = |t: &Tree, mpos: [f32; 3], byaw: i32| {
+            let mut b = mk_obj("bhvBowser", 1, [0.0, 307.0, 0.0], 0, 3);
+            b.yaw = byaw;
+            let k = t.key(&mk_st(mpos, None, 0, vec![b]));
+            (field(&k, 1, 2), field(&k, 1, 11))
+        };
+
+        // Default rel_sectors = 0 omits field 11 for backward compatibility.
+        assert_eq!(eval_rel(&without_rel, [0.0, 307.0, 240.0], 0), (Some(0), None));
+
+        // At 240u (all in dist = 0), front / right flank / behind / left flank get distinct rel_angle bins.
+        let (d_front, r_front) = eval_rel(&with_rel, [0.0, 307.0, 240.0], 0);
+        let (d_right, r_right) = eval_rel(&with_rel, [240.0, 307.0, 0.0], 0);
+        let (d_back, r_back) = eval_rel(&with_rel, [0.0, 307.0, -240.0], 0);
+        let (d_left, r_left) = eval_rel(&with_rel, [-240.0, 307.0, 0.0], 0);
+        assert_eq!([d_front, d_right, d_back, d_left], [Some(0); 4]);
+        assert_eq!([r_front, r_right, r_back, r_left], [Some(0), Some(2), Some(4), Some(6)]);
+
+        // Rotation invariant: Bowser facing +x (0x4000) with Mario at +x is front (0), at -x is behind (4).
+        assert_eq!(eval_rel(&with_rel, [240.0, 307.0, 0.0], 0x4000).1, Some(0));
+        assert_eq!(eval_rel(&with_rel, [-240.0, 307.0, 0.0], 0x4000).1, Some(4));
     }
 }

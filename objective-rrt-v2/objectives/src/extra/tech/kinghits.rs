@@ -50,6 +50,15 @@ const KING_ACT_DEFEATED: i32 = 7;
 /// Thrown more than this below his home, he takes no damage.
 const OFF_HILL: f32 = -100.0;
 const ACT_GRABBED: u32 = 0x0002_0370;
+const ACT_PICKING_UP: u32 = 0x0000_0383;
+const ACT_FREEFALL: u32 = 0x0100_088C;
+const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+/// BoB summit western rim (`x ≈ 1298..1300, y = 4293`): 1-frame `INPUT_OFF_FLOOR`
+/// drop cancel during `ACT_PICKING_UP` (`ast=1, held=1`) drops KBB (`HELD_DROPPED == HELD_THROWN`,
+/// `vy=20, fv=46` inward!) and chains `B_BUTTON -> ACT_DIVE_SLIDE` saving 49f/throw!
+const WEST_RIM_X: f32 = 1298.0;
+const SUMMIT_CENTER: [f32; 3] = [1636.0, 4293.0, -5567.0];
+const SUMMIT_RIM_RADIUS: f32 = 380.0;
 /// Starts within this (straight line) of him.
 const START_RADIUS: f32 = 2500.0;
 /// The point behind him the approach aims at.
@@ -122,9 +131,27 @@ impl GrabRelease {
         }
         let approach = || frames_for(dist(s.pos, k.behind(BEHIND))) + GRAB_FRAMES + RELEASE_FRAMES + FLIGHT_FRAMES;
         if self.holding(s) {
+            if mem.flags & HELD == 0 {
+                mem.f[1] = 1.0;
+            } else {
+                mem.f[1] += 1.0;
+            }
             mem.flags |= HELD;
             mem.flags &= !RELEASED;
-            return Eta::Frames(RELEASE_FRAMES + FLIGHT_FRAMES);
+            // Reward 1-frame summit-rim drop cancel (`ACT_PICKING_UP` nudging off west rim
+            // `x <= 1298` or summit edge) over a 13-frame heavy throw!
+            let dist_to_rim = if s.pos[0] < 1650.0 {
+                (s.pos[0] - WEST_RIM_X).max(0.0)
+            } else {
+                let r = ((s.pos[0] - SUMMIT_CENTER[0]).powi(2) + (s.pos[2] - SUMMIT_CENTER[2]).powi(2)).sqrt();
+                (SUMMIT_RIM_RADIUS - r).max(0.0)
+            };
+            let rel_eta = if s.action == ACT_PICKING_UP && dist_to_rim <= 35.0 {
+                1.0 + (dist_to_rim as f64) / 20.0
+            } else {
+                (2.0 + (dist_to_rim as f64) / 25.0).min(RELEASE_FRAMES)
+            };
+            return Eta::Frames(rel_eta + FLIGHT_FRAMES);
         }
         if mem.flags & HELD != 0 && k.action == KING_ACT_THROWN {
             if k.pos[1] - k.home[1] < OFF_HILL {
@@ -137,13 +164,22 @@ impl GrabRelease {
             } else {
                 mem.f[0] += 1.0;
             }
-            return Eta::Frames((FLIGHT_FRAMES - mem.f[0]).max(1.0));
+            let fast_bonus = if mem.f[1] <= 3.0 {
+                4.0 + if s.action == ACT_DIVE_SLIDE { 1.0 } else { 0.0 }
+            } else {
+                0.0
+            };
+            return Eta::Frames((FLIGHT_FRAMES - mem.f[0] - fast_bonus).max(1.0));
         }
         Eta::Frames(approach())
     }
 }
 
 impl Objective for GrabRelease {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 1, air: true }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -187,17 +223,29 @@ impl Objective for GrabRelease {
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let k = self.king(s)?;
-        if self.holding(s) || dist(s.pos, k.behind(BEHIND)) < 120.0 {
+        if self.holding(s) {
+            // Near summit western rim: nudge off the edge (`x = 1296`) for 1-frame
+            // `INPUT_OFF_FLOOR` drop while facing inward; elsewhere aim inward so KBB lands on summit!
+            if s.pos[0] <= 1550.0 && s.pos[1] >= 4250.0 {
+                return Some([WEST_RIM_X - 2.0, s.pos[1], s.pos[2].clamp(-5650.0, -5200.0)]);
+            }
+            return Some(SUMMIT_CENTER);
+        }
+        if dist(s.pos, k.behind(BEHIND)) < 120.0 {
             Some(k.pos)
         } else {
             Some(k.behind(BEHIND))
         }
     }
     fn steer_button(&self, s: &St) -> u16 {
-        // Punch-grab when close behind him; B again once holding him (the
-        // heavy throw, which drops him).
+        // Punch-grab when close behind him; on the western rim press B on ACT_FREEFALL
+        // to dive-slide recover back onto the summit; away from the rim press B while holding.
         match self.king(s) {
-            Some(k) if self.holding(s) || dist(s.pos, k.pos) < 200.0 => B_BUTTON,
+            Some(_) if self.holding(s) => {
+                if s.pos[0] <= 1320.0 && s.pos[1] >= 4250.0 { 0 } else { B_BUTTON }
+            }
+            Some(_) if s.action == ACT_FREEFALL && s.pos[0] <= 1330.0 && s.pos[1] >= 4250.0 => B_BUTTON,
+            Some(k) if dist(s.pos, k.pos) < 200.0 => B_BUTTON,
             _ => 0,
         }
     }
@@ -248,6 +296,7 @@ mod tests {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -290,6 +339,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(vec![k])),
         }
     }
@@ -315,5 +365,23 @@ mod tests {
         }
         // The start is an approach, not Done.
         assert!(!obrrt_core::start_eta(&obj, &traj[0]).is_nan() && obrrt_core::start_eta(&obj, &traj[0]) > 0.0);
+    }
+
+    #[test]
+    fn rim_drop_cancel_rewards_fast_release_and_dive_recovery() {
+        let id = ObjId { bhv: 1, home: [1636, 4293, -5567] };
+        let obj = GrabRelease { id, zone: (LEVEL_BOB as u16, 1) };
+        let kp = [1312.0, 4293.0, -5250.0];
+        let mut s_rim = st([1299.0, 4293.0, -5250.0], king(id, kp, KING_ACT_WALK, 3), true);
+        s_rim.action = ACT_PICKING_UP;
+        let mut s_mid = st([1600.0, 4293.0, -5567.0], king(id, kp, KING_ACT_WALK, 3), true);
+        s_mid.action = ACT_PICKING_UP;
+        let e_rim = obj.eta(&s_rim, &s_rim, &mut Mem::default()).frames();
+        let e_mid = obj.eta(&s_mid, &s_mid, &mut Mem::default()).frames();
+        assert!(e_rim < e_mid, "west-rim ACT_PICKING_UP must beat mid-summit ETA: {e_rim} vs {e_mid}");
+        assert_eq!(obj.steer_button(&s_rim), 0, "on west rim let off-floor drop fire without B heavy-throw delay");
+        let mut s_ff = st([1298.0, 4293.0, -5250.0], king(id, kp, KING_ACT_THROWN, 3), false);
+        s_ff.action = ACT_FREEFALL;
+        assert_eq!(obj.steer_button(&s_ff), B_BUTTON, "freefall on rim must press B for ACT_DIVE_SLIDE recovery");
     }
 }

@@ -1,13 +1,98 @@
-//! Search settings in one place. Defaults can be overridden by environment
-//! variables (kept from objective-scattershot, so scripts still work):
-//! `OSS_REPLAY_MAX`, `OSS_FIT`, `OSS_SELECT=flat`, `OSS_K`; and oss2's GA
-//! switches (see [`GaConfig`] and README.md): `OSS_GA`, `OSS_GA_BY`,
-//! `OSS_GA_HARVEST`, `OSS_GA_LEARN`, plus obrrt2's own GA knobs
-//! `OBRRT_GA_SCALE`, `OBRRT_GA_NEW`, `OBRRT_PINK`, `OBRRT_GA_BUDGET`
-//! (read as obrrt2 and goalbench read them, same defaults).
+//! Search settings in one place. Search PARAMETERS come from typed CLI flags
+//! (`run::Args` -> `run::config_from_args`), never from `OSS_*` env vars: env
+//! vars silently swallow typos, leak across shells and hide from `--help`.
+//! Only host/container settings stay env ([`ENV_KEEP`], plus `RAYON_NUM_THREADS`,
+//! `OSS2_ALLOW_STALE`, `SM64_ROM`); [`env_warnings`] flags everything else.
+//! obrrt2's own GA knobs (`OBRRT_GA_SCALE`, `OBRRT_GA_NEW`, `OBRRT_PINK`,
+//! `OBRRT_GA_BUDGET`) are still read as the sibling crates read them.
 
-use obrrt_search::ga::GaParams;
-use objective_scattershot::noise::Variant;
+use crate::archive::Entry;
+use obrrt_search::ga::{Fitness, GaParams};
+use sm64_ai::noise::Variant;
+
+/// Optional Branch-and-Bound time-trial goal (`--trial-goal`):
+/// once any rollout hits this goal at frame `F`, `trial_cap` tightens to `F`
+/// and every subsequent rollout is pruned at `frames >= trial_cap` while all
+/// workers hammer `[trial_from .. trial_cap)` to drive `F` as low as possible!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialGoal {
+    Stars { n: i16, zone: Option<(u16, u8)> },
+    Keys { n: u8, zone: Option<(u16, u8)> },
+    Zone { level: u16, area: u8 },
+    DddSub,
+    Ending,
+    Credits,
+}
+
+impl TrialGoal {
+    pub fn parse(s: &str) -> anyhow::Result<TrialGoal> {
+        let parse_zone = |z: &str| -> anyhow::Result<(u16, u8)> {
+            let (l, a) = z.split_once('.').ok_or_else(|| anyhow::anyhow!("zone needs L.A, got {z}"))?;
+            Ok((l.parse()?, a.parse()?))
+        };
+        if s == "ddd" {
+            return Ok(TrialGoal::DddSub);
+        }
+        if s == "ending" {
+            return Ok(TrialGoal::Ending);
+        }
+        if s == "credits" {
+            return Ok(TrialGoal::Credits);
+        }
+        if let Some(rest) = s.strip_prefix("stars:") {
+            let (n, zone) = match rest.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (rest.parse()?, None),
+            };
+            return Ok(TrialGoal::Stars { n, zone });
+        }
+        if let Some(rest) = s.strip_prefix("keys:") {
+            let (n, zone) = match rest.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (rest.parse()?, None),
+            };
+            return Ok(TrialGoal::Keys { n, zone });
+        }
+        if let Some(rest) = s.strip_prefix("zone:") {
+            let (level, area) = parse_zone(rest)?;
+            return Ok(TrialGoal::Zone { level, area });
+        }
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
+    }
+
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos_y: i16) -> bool {
+        let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
+        for &(o, f, v) in key {
+            if o == 0 {
+                match f {
+                    0 => la = v,
+                    1 => keys = v,
+                    2 => stars = v,
+                    6 => ddd = v,
+                    _ => {}
+                }
+            }
+        }
+        let (lv, ar) = ((la >> 8) as u16, (la & 0xFF) as u8);
+        let is_peach_ending = lv == 16 && ar == 1 && busy && pos_y >= 4000;
+        let is_credits = lv == 25;
+        match self {
+            TrialGoal::Stars { n, zone } => {
+                stars >= n as i32
+                    && zone.is_none_or(|(zl, za)| {
+                        lv == zl && ar == za && (!busy || (zl == 16 && za == 1 && n >= 16 && pos_y >= 4000))
+                    })
+            }
+            TrialGoal::Keys { n, zone } => {
+                keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+            }
+            TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
+            TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
+            TrialGoal::Ending => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
+            TrialGoal::Credits => keys >= 1 && stars >= 16 && is_credits,
+        }
+    }
+}
 
 /// Which states of a GA expansion are offered to the archive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,17 +120,17 @@ impl Harvest {
 /// The GA expansion's settings.
 #[derive(Clone, Copy, Debug)]
 pub struct GaConfig {
-    /// `OSS_GA=<p>` (0): the share of expansions made by the GA; the rest are
+    /// GA share (0; `atlas_search`: 0.95): the share of expansions made by the GA; the rest are
     /// pellets as in objective-scattershot. Decided per batch (all of a
     /// batch's expansions are GA or none are), so the threads stay balanced: a
     /// GA expansion plays ~200x a pellet's frames.
     pub share: f64,
-    /// `OSS_GA_BY=frames`: `share` is the share of emulated frames instead
+    /// by frames: `share` is the share of emulated frames instead
     /// (a GA batch whenever GA frames so far < share x all frames).
     pub by_frames: bool,
-    /// `OSS_GA_HARVEST=winner|ends|all` (winner).
+    /// winner|ends|all (winner).
     pub harvest: Harvest,
-    /// `OSS_GA_LEARN=0|1` (1): weight objectives by `obj_weight` x their
+    /// (always on): weight objectives by `obj_weight` x their
     /// kind's success rate in this run, (successes + 1) / (expansions + 2),
     /// a success being an expansion that added or improved another cell.
     pub learn: bool,
@@ -71,13 +156,26 @@ pub struct Config {
     pub candidates: usize,
     /// Two-level selection: a stage group first, then a cell in it.
     pub grouped: bool,
+    /// frontier bias (0.0; `atlas_search`: 0.98): probability of biasing Stage & Bucket selection
+    /// toward the leading frontier (highest `(keys, stars, stage_rank)` buckets)
+    /// so long multi-star campaigns push forward instead of farming early levels.
+    pub frontier_bias: f64,
     /// Rollout length range, in frames.
     pub min_len: usize,
     pub max_len: usize,
     pub ga: GaConfig,
-    /// Speed mode's switches (`OSS_CORRIDOR`, `OSS_SELECT=route`,
-    /// `OSS_GA_TARGET`, `OSS_GA_SEED`, `OSS_PROP`; see `speed`). All off by default.
+    /// Speed mode's switches (`--corridor`, `--select route`, `--ga-target`,
+    /// `--prop`, `--speed-from/-to`, `--speed-explore`; see `speed`).
     pub speed: crate::speed::SpeedConfig,
+    /// `--trial-from <frame>`: only sample cells with `frames >= trial_from`.
+    pub trial_from: u32,
+    /// `--trial-goal <spec>`: Branch-and-Bound time-trial target.
+    pub trial_goal: Option<TrialGoal>,
+    /// A3C-style asynchronous worker streaming (no per-batch straggler
+    /// barrier; coordinator merges & re-feeds each worker immediately).
+    pub async_workers: bool,
+    /// `--save-budget-mb <MB>`: save-state RAM cap (0 = unbounded).
+    pub save_budget_mb: usize,
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -87,7 +185,14 @@ fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
 /// obrrt2's GA parameters: `Config::default` in search/src/engine.rs with
 /// run/src/main.rs's environment switches (as run/src/goalbench.rs reads them).
 pub fn obrrt2_ga_params() -> GaParams {
-    GaParams { scale: 3.0, pink: env("OBRRT_PINK").unwrap_or(0.0) }
+    let get = |k: &str| std::env::var(k).ok();
+    GaParams {
+        scale: env("OBRRT_GA_SCALE").unwrap_or(3.0),
+        fitness: Fitness::Steps,
+        new_ops: get("OBRRT_GA_NEW").is_none_or(|v| v == "1"),
+        pink: env("OBRRT_PINK").unwrap_or(0.0),
+        per_objective_budget: get("OBRRT_GA_BUDGET").is_some_and(|v| v == "1"),
+    }
 }
 
 impl Config {
@@ -99,48 +204,164 @@ impl Config {
             fit_frames: 256,
             candidates: 256,
             grouped: true,
+            frontier_bias: 0.0,
             min_len: 60,
             max_len: 200,
             ga: GaConfig { share: 0.0, by_frames: false, harvest: Harvest::Winner, learn: true, params: obrrt2_ga_params() },
             speed: crate::speed::SpeedConfig { ga_seed: true, ..Default::default() },
+            trial_from: 0,
+            trial_goal: None,
+            async_workers: false,
+            save_budget_mb: crate::archive::DEFAULT_SAVE_BUDGET_MB,
         }
     }
 
-    /// [`Config::new`] with the `OSS_*` environment overrides applied.
-    pub fn from_env(variant: Variant) -> anyhow::Result<Config> {
+    /// `atlas_search`'s unified adaptive defaults (formerly forced through
+    /// `OSS_GA=0.95 OSS_GA_BY=frames OSS_GA_HARVEST=winner OSS_FRONTIER=0.98
+    /// OSS_ASYNC=1 OSS_CORRIDOR=0` env defaults). Search parameters are then
+    /// overridden by typed CLI flags (see `run::config_from_args`), never by env.
+    pub fn unified(variant: Variant) -> Config {
         let mut c = Config::new(variant);
-        if let Some(v) = env("OSS_REPLAY_MAX") {
-            c.replay_max = v;
-        }
-        if let Some(v) = env("OSS_FIT") {
-            c.fit_prob = v;
-        }
-        if let Some(v) = env("OSS_K") {
-            c.candidates = v;
-        }
-        if std::env::var("OSS_SELECT").is_ok_and(|v| v == "flat") {
-            c.grouped = false;
-        }
-        if let Ok(v) = std::env::var("OSS_GA") {
-            let p: f64 = v.parse()?;
-            anyhow::ensure!((0.0..=1.0).contains(&p), "OSS_GA: a share in 0..=1, not {v}");
-            c.ga.share = p;
-        }
-        match std::env::var("OSS_GA_BY").as_deref() {
-            Err(_) | Ok("expansions") => {}
-            Ok("frames") => c.ga.by_frames = true,
-            Ok(v) => anyhow::bail!("OSS_GA_BY: expansions or frames, not {v}"),
-        }
-        c.ga.harvest = match std::env::var("OSS_GA_HARVEST").as_deref() {
-            Err(_) | Ok("winner") => Harvest::Winner,
-            Ok("ends") => Harvest::Ends,
-            Ok("all") => Harvest::All,
-            Ok(v) => anyhow::bail!("OSS_GA_HARVEST: winner, ends or all, not {v}"),
-        };
-        if let Ok(v) = std::env::var("OSS_GA_LEARN") {
-            c.ga.learn = v != "0";
-        }
-        c.speed = crate::speed::SpeedConfig::from_env()?;
-        Ok(c)
+        c.frontier_bias = 0.98;
+        c.ga.share = 0.95;
+        c.ga.by_frames = true;
+        c.ga.harvest = Harvest::Winner;
+        c.async_workers = true;
+        c
     }
+}
+
+/// `--select route|registry|flat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Select {
+    /// Speedup samples along the loaded route.
+    Route,
+    /// The normal grouped Thompson selection (explicitly, so regime changes keep it).
+    Registry,
+    /// Ungrouped (flat) cell selection.
+    Flat,
+}
+
+impl Select {
+    pub fn parse(s: &str) -> anyhow::Result<Select> {
+        match s {
+            "route" => Ok(Select::Route),
+            "registry" => Ok(Select::Registry),
+            "flat" => Ok(Select::Flat),
+            _ => anyhow::bail!("--select: route, registry or flat, not {s:?}"),
+        }
+    }
+}
+
+/// `--ga-target route|hybrid|registry`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaTarget {
+    Route,
+    Hybrid,
+    Registry,
+}
+
+impl GaTarget {
+    pub fn parse(s: &str) -> anyhow::Result<GaTarget> {
+        match s {
+            "route" => Ok(GaTarget::Route),
+            "hybrid" => Ok(GaTarget::Hybrid),
+            "registry" => Ok(GaTarget::Registry),
+            _ => anyhow::bail!("--ga-target: route, hybrid or registry, not {s:?}"),
+        }
+    }
+}
+
+/// Strict boolean: `1/true/yes/on` or `0/false/no/off` (case-insensitive);
+/// anything else is an error (no more `v != "0"` turning `false` into true).
+pub fn parse_bool(name: &str, v: &str) -> anyhow::Result<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => anyhow::bail!("{name}: expected 1/true/yes/on or 0/false/no/off, not {v:?}"),
+    }
+}
+
+/// Strict numeric/env read: `Ok(None)` when unset or empty, an error (never a
+/// silent default) when set to something that does not parse.
+pub fn env_parse<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>>
+where
+    T::Err: std::fmt::Display,
+{
+    match std::env::var(name) {
+        Ok(v) if !v.trim().is_empty() => {
+            v.trim().parse().map(Some).map_err(|e| anyhow::anyhow!("{name}={v:?}: {e}"))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Strict boolean env read (see [`parse_bool`]); `Ok(None)` when unset or empty.
+pub fn env_bool(name: &str) -> anyhow::Result<Option<bool>> {
+    match std::env::var(name) {
+        Ok(v) if !v.trim().is_empty() => parse_bool(name, &v).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Environment variables `atlas_search` still honours (host/container settings).
+pub const ENV_KEEP: &[&str] = &[
+    "OSS_ROM",
+    "OSS_GPU_SIDECAR",
+    "OSS_GPU_N_TRAJ",
+    "OSS_GPU_HORIZON",
+    "OSS_GPU_TOP_K",
+    "OSS_MATRIX_SECS_PER_CELL",
+    "OSS_INSPECT_STRIDE",
+    "OSS_ROOT",
+    "OSS_RARE",
+];
+
+/// Deprecated parameter env vars still read for ONE cycle with a loud warning
+/// (a CLI flag always wins): `(env, flag)`.
+pub const ENV_DEPRECATED: &[(&str, &str)] = &[
+    ("OSS_TRIAL_FROM", "--trial-from"),
+    ("OSS_TRIAL_GOAL", "--trial-goal"),
+    ("OSS_SPEED_FROM", "--speed-from"),
+    ("OSS_SAVE_BUDGET_MB", "--save-budget-mb"),
+];
+
+/// Former parameter env vars that are now IGNORED (promoted to flags): `(env, flag)`.
+pub const ENV_RETIRED: &[(&str, &str)] = &[
+    ("OSS_SPEED_TO", "--speed-to"),
+    ("OSS_CORRIDOR", "--corridor"),
+    ("OSS_PROP", "--prop"),
+    ("OSS_SPEED_EXPLORE", "--speed-explore"),
+    ("OSS_SELECT", "--select"),
+    ("OSS_GA_TARGET", "--ga-target"),
+    ("OSS_ONLY_KINDS", "--only-kinds"),
+    ("OSS_AUTO_SPEED", "--no-auto-speed"),
+    ("OSS_MAX_SAVE_MB", "--max-save-mb"),
+    ("OSS_GRID_ADD", "--grid-add"),
+    ("OSS_PARAMS", "--params"),
+    ("OSS_POLICY_SEED", "--policy-seed"),
+    ("OBRRT_RNG_TARGETS", "--rng-targets"),
+    ("OBRRT_SPEC", "--directives"),
+];
+
+/// Warnings for every `OSS_*` variable (plus the retired `OBRRT_*` ones above)
+/// in `vars` that `atlas_search` will not use as the caller probably expects:
+/// retired (ignored, use the flag) or unknown (a typo like `OSS_TRIAL_GOALS`, or a deleted knob). Pure, for tests.
+pub fn env_warnings<I: IntoIterator<Item = (String, String)>>(vars: I) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut keys: Vec<(String, String)> = vars.into_iter().collect();
+    keys.sort();
+    for (k, v) in keys {
+        if ENV_DEPRECATED.iter().any(|(e, _)| *e == k) {
+            // Reported (with whether it was used) by `run::config_from_args`.
+            continue;
+        } else if let Some((_, flag)) = ENV_RETIRED.iter().find(|(e, _)| *e == k) {
+            out.push(format!("WARNING: {k}={v} is IGNORED (no longer read); pass {flag} instead"));
+        } else if k.starts_with("OSS_") && !ENV_KEEP.contains(&k.as_str()) {
+            out.push(format!(
+                "WARNING: unknown env var {k}={v} is IGNORED (typo or removed knob). Search parameters are CLI flags: see atlas_search --help"
+            ));
+        }
+    }
+    out
 }

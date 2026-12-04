@@ -16,8 +16,11 @@
 use std::sync::Arc;
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
-use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_ON_POLE, INTERACT_POLE, LEVEL_BBH, LEVEL_BOB, LEVEL_CASTLE, LEVEL_CASTLE_GROUNDS, LEVEL_SSL, LEVEL_THI};
-use obrrt_core::{Eta, Mem, Obj, ObjId, Objective, St, dist, frames_for};
+use obrrt_core::layout::{
+    ACT_FLAG_AIR, ACT_FLAG_ON_POLE, INTERACT_POLE, LEVEL_BBH, LEVEL_BOB, LEVEL_CASTLE, LEVEL_CASTLE_GROUNDS,
+    LEVEL_COTMC, LEVEL_SSL, LEVEL_THI, LEVEL_TOTWC, LEVEL_VCUTM,
+};
+use obrrt_core::{Eta, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, St, dist, frames_for};
 
 // Mario actions, from include/sm64.h.
 const ACT_GROUND_POUND: u32 = 0x008008A9;
@@ -339,6 +342,10 @@ impl Switch {
 }
 
 impl Objective for Switch {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         if matches!(self.kind(), "Post::Pound" | "Pillar::Pound" | "IslandTop::Pound" | "BlueCoinSwitch::Pound") { obrrt_core::Precision::Precise } else { obrrt_core::Precision::Explore }
     }
@@ -488,6 +495,148 @@ impl Objective for Switch {
     }
 }
 
+/// Save-file cap flag bit (`save_file.h`) for each cap-switch course:
+/// TOTWC (29) -> Wing `0x02`, COTMC (28) -> Metal `0x04`, VCUTM (18) -> Vanish `0x08`.
+pub(crate) fn cap_switch_flag(level: u16) -> u32 {
+    match level as u32 {
+        LEVEL_TOTWC => 0x02,
+        LEVEL_COTMC => 0x04,
+        LEVEL_VCUTM => 0x08,
+        _ => 0,
+    }
+}
+
+/// `CapSwitch::CutsceneSkip`: in cap switch courses (`LEVEL_TOTWC`, `LEVEL_COTMC`,
+/// `LEVEL_VCUTM`), guides Mario to ground-pound onto an unpressed `bhvCapSwitch`
+/// (`oAction` 0/1, cap flag unset in `save_flags & 0x0E`) and cleanly advance/skip
+/// the cap switch dialog/save flow (or preserve red-coin/star combo state).
+pub struct CapCutsceneSkip {
+    tgt: Tgt,
+    zone: (u16, u8),
+    cap_bit: u32,
+}
+
+impl CapCutsceneSkip {
+    pub fn new(b: &St, o: &Obj) -> Option<CapCutsceneSkip> {
+        let cap_bit = cap_switch_flag(b.level);
+        if cap_bit == 0 || (b.save_flags & cap_bit) != 0 || !matches!(o.action, 0 | 1) {
+            return None;
+        }
+        Some(CapCutsceneSkip { tgt: Tgt::of(o), zone: b.zone(), cap_bit })
+    }
+}
+
+impl Objective for CapCutsceneSkip {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
+    fn precision(&self) -> obrrt_core::Precision {
+        obrrt_core::Precision::Precise
+    }
+    fn kind(&self) -> &'static str {
+        "CapSwitch::CutsceneSkip"
+    }
+    fn key(&self) -> String {
+        format!("CapSwitch::CutsceneSkip {:?} {}", self.zone, self.tgt.key())
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        if super::warps::goal_wide() { 26.0 } else { 12.0 }
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.zone() == self.zone
+            && (s.save_flags & self.cap_bit) == 0
+            && self.tgt.find(s).is_some_and(|o| matches!(o.action, 0 | 1))
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 20, generations: 5, horizon: 300 })
+    }
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
+        const PRESSED: u32 = 1;
+        let flag_set = (s.save_flags & self.cap_bit) != 0;
+        if s.zone() != self.zone {
+            return if flag_set && s.alive() { Eta::Done } else { Eta::Lost };
+        }
+        let o = self.tgt.find(s);
+        let pressed = flag_set || o.is_some_and(|o| o.action >= 2);
+        if pressed {
+            let cleared = o.is_none_or(|o| o.action >= 3) && !s.in_dialog() && !s.in_save_menu() && s.controllable();
+            if flag_set && (cleared || s.stars > start.stars) {
+                return Eta::Done;
+            }
+            mem.f[0] = if mem.flags & PRESSED == 0 { 0.0 } else { mem.f[0] + 1.0 };
+            mem.flags |= PRESSED;
+            return Eta::Frames((35.0 - mem.f[0] * 0.25).max(0.5));
+        }
+        let Some(o) = o else {
+            return match self.tgt.find(start) {
+                Some(o0) if s.objects.is_none() => Eta::Frames(Switch::pound_eta(s, add(o0.pos, 60.0)) + 36.0),
+                _ => Eta::Lost,
+            };
+        };
+        Eta::Frames(Switch::pound_eta(s, add(o.pos, 60.0)) + 36.0)
+    }
+    fn success_value(&self) -> f64 {
+        12.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn arrival(&self, _s: &St) -> obrrt_core::Arrival {
+        obrrt_core::Arrival::Stop
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        self.tgt.find(s).map(|o| add(o.pos, 60.0))
+    }
+    fn steer_button(&self, s: &St) -> u16 {
+        if s.in_dialog() || s.in_save_menu() {
+            return A_BUTTON;
+        }
+        let Some(o) = self.tgt.find(s) else { return 0 };
+        if (s.save_flags & self.cap_bit) != 0 || o.action >= 2 {
+            return 0;
+        }
+        let hd = hdist(s.pos, o.pos);
+        match (airborne(s), s.action == ACT_GROUND_POUND_LAND) {
+            (_, true) => 0,
+            (true, _) if hd < 85.0 && s.pos[1] >= o.pos[1] + 20.0 => Z_TRIG,
+            (false, _) if hd < 140.0 => A_BUTTON,
+            _ => 0,
+        }
+    }
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        let tgt = self.tgt;
+        let cap_bit = self.cap_bit;
+        Some(PadOverlay::keyed(move |traj, played, g| {
+            let s = traj.last().unwrap();
+            let last_btn = played.last().map_or(0, |p| p.button);
+            // Cleanly advance/skip the cap switch dialog / save prompt on every eligible frame.
+            if s.in_dialog() || s.in_save_menu() || (s.dialog >= 0 && !s.controllable()) {
+                let btn = if last_btn & A_BUTTON != 0 { B_BUTTON } else { A_BUTTON };
+                return (GamePad::new(btn, 0, 0), false);
+            }
+            if (s.save_flags & cap_bit) == 0 {
+                if let Some(o) = tgt.find(s) {
+                    if matches!(o.action, 0 | 1)
+                        && airborne(s)
+                        && s.action != ACT_GROUND_POUND
+                        && hdist(s.pos, o.pos) < 85.0
+                        && s.pos[1] >= o.pos[1] + 20.0
+                    {
+                        return (GamePad::new(Z_TRIG, 0, 0), true);
+                    }
+                }
+            }
+            (g, false)
+        }))
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        self.base_criteria(s)
+    }
+    fn kinship(&self) -> u32 {
+        10
+    }
+}
+
 /// Objectives `o` offers, seen from base state `b` (called for every
 /// object within range of `b`; `b` is never a dialog or menu state).
 pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
@@ -496,7 +645,10 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
         // Hidden-box switches reveal stairs of boxes (WDW, DDD, BitDW, TTM,
         // JRB, THI); grills open the cages in BoB and HMC; animating ones
         // raise BitDW / BITS / RR platforms.
-        "bhvFloorSwitchHiddenObjects" | "bhvFloorSwitchAnimatesObject" => Some((K::Purple, 4.0, None)),
+        "bhvFloorSwitchHiddenObjects" => Some((K::Purple, 4.0, None)),
+        // Animating switches (BitDW / BitS / RR): gate to within 1800u so BitS
+        // doesn't burn dead rollouts trying to press the mid-course switch from y=-4812.
+        "bhvFloorSwitchAnimatesObject" if b.dist(o.pos) <= 1800.0 => Some((K::Purple, 4.0, None)),
         "bhvFloorSwitchGrills" => Some((K::Purple, 3.0, None)),
         "bhvFloorSwitchHardcodedModel" => Some((K::Purple, 2.0, None)),
         // Wing (TOTWC), metal (COTMC), vanish (VCUTM): they turn the course
@@ -535,6 +687,11 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
         }
         _ => None,
     };
+    if o.bhv_name() == "bhvCapSwitch" {
+        if let Some(cs) = CapCutsceneSkip::new(b, o) {
+            out.push(Arc::new(cs));
+        }
+    }
     let Some((k, w, star)) = made else { return };
     // SSL's pillars also open the pyramid's top hole (`pyramid::TopHole`, the way down to "Pyramid Puzzle", star
     // 5), so they count while that star is missing even once "Stand Tall on the Four Pillars" is had.
@@ -581,6 +738,7 @@ mod tests {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -623,6 +781,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(vec![post])),
         }
     }
@@ -736,9 +895,49 @@ mod restored_tests {
         let f: Vec<f64> = etas.iter().map(|e| e.frames()).collect();
         assert!(f.windows(2).all(|w| w[1] < w[0]), "ETA not decreasing: {f:?}");
     }
+
+    #[test]
+    fn cap_switch_cutscene_skip_triggers_and_completes() {
+        let cap = |action: i32| obj("bhvCapSwitch", 3, [0.0, 100.0, 0.0], action, 0);
+        let at = |level: u32, p: [f32; 3], a: u32, sw_act: i32, flags: u32, dialog: i16| {
+            let mut s = with(st(level, 1, p, a), vec![cap(sw_act)]);
+            s.save_flags = flags;
+            s.dialog = dialog;
+            s
+        };
+        let s0 = at(LEVEL_TOTWC, [600.0, 100.0, 0.0], ACT_WALKING, 1, 0, -1);
+        let cs = CapCutsceneSkip::new(&s0, &s0.objects()[0]).expect("triggers in TOTWC when unpressed");
+        assert_eq!(cs.kind(), "CapSwitch::CutsceneSkip");
+        // Also triggers when action == 0 (first frame).
+        let s_act0 = at(LEVEL_VCUTM, [600.0, 100.0, 0.0], ACT_WALKING, 0, 0, -1);
+        assert!(CapCutsceneSkip::new(&s_act0, &s_act0.objects()[0]).is_some());
+        // Does NOT trigger when cap flag already set.
+        let s_done = at(LEVEL_TOTWC, [600.0, 100.0, 0.0], ACT_WALKING, 1, 0x02, -1);
+        assert!(CapCutsceneSkip::new(&s_done, &s_done.objects()[0]).is_none());
+
+        let traj = vec![
+            s0.clone(),
+            at(LEVEL_TOTWC, [200.0, 100.0, 0.0], ACT_WALKING, 1, 0, -1),
+            at(LEVEL_TOTWC, [0.0, 260.0, 0.0], ACT_GROUND_POUND, 1, 0, -1),
+            at(LEVEL_TOTWC, [0.0, 160.0, 0.0], ACT_GROUND_POUND_LAND, 2, 0x02, -1),
+            at(LEVEL_TOTWC, [0.0, 160.0, 0.0], ACT_WALKING, 2, 0x02, 10),
+            at(LEVEL_TOTWC, [0.0, 160.0, 0.0], ACT_WALKING, 3, 0x02, -1),
+        ];
+        let (met, etas) = fold(&cs, &traj);
+        assert_eq!(met, Some(5), "{etas:?}");
+        let f: Vec<f64> = etas[..5].iter().map(|e| e.frames()).collect();
+        assert!(f.windows(2).all(|w| w[1] < w[0]), "ETA not decreasing: {f:?}");
+        // Overlay mashes A/B during cap switch dialog.
+        let ov = cs.pad_overlay().unwrap();
+        let pad_dlg = ov.pad(&[traj[4].clone()], &[], GamePad::new(0, 0, 0));
+        assert_eq!(pad_dlg.button, A_BUTTON);
+    }
 }
 
 /// The campaign's moat step is on: OBRRT_STOP_FLAG includes SAVE_FLAG_MOAT_DRAINED (0x200).
 fn moat_step() -> bool {
-    obrrt_core::config::current().stop.flag & 0x200 != 0
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        std::env::var("OBRRT_STOP_FLAG").ok().and_then(|v| u32::from_str_radix(v.trim_start_matches("0x"), 16).ok()).is_some_and(|f| f & 0x200 != 0)
+    })
 }

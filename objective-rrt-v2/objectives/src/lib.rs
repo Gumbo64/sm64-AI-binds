@@ -21,6 +21,7 @@ mod painting;
 mod painting_table;
 pub mod setup;
 mod star;
+pub mod tricks;
 pub mod walk;
 
 use std::sync::Arc;
@@ -30,6 +31,7 @@ use obrrt_core::{Generator, Objective, St, dist};
 use rand::Rng;
 use rand::rngs::SmallRng;
 
+pub use menu::set_fast as set_fast_modal;
 pub use painting::Painting;
 
 /// Every castle painting (painting_table.rs), for labs.
@@ -42,11 +44,46 @@ const OBJECT_RADIUS: f32 = 5000.0;
 
 /// NPCs worth talking to, and how much: Bob-omb Buddies open cannons
 /// (bhvBobombBuddyOpensCannon), Toads give stars.
+/// OBRRT_TALK_NIL=1: no `Npc::Talk` for NPCs whose talk is known to give
+/// nothing: Toads with a plain dialog (the castle's 1st-floor Toads, 133-135,
+/// never give a star), star Toads whose star is had (save flags 24-26,
+/// mario_misc.c), and plain Bob-omb Buddies. Their dialog (~80 frames) is
+/// pure loss, yet the talk sat on travel paths as a waypoint (lobby -> WF).
+pub fn talk_nil() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_TALK_NIL").is_ok_and(|v| v == "1"))
+}
+
 fn npc_weight(b: &St, o: &obrrt_core::Obj) -> Option<f64> {
+    if talk_nil() {
+        let toad_star = match o.beh_params >> 24 {
+            82 => Some(24),
+            76 => Some(25),
+            83 => Some(26),
+            _ => None,
+        };
+        match o.bhv_name() {
+            "bhvToadMessage" if toad_star.is_none_or(|bit| b.save_flags & (1 << bit) != 0) => return None,
+            "bhvBobombBuddy" => return None,
+            _ => {}
+        }
+    }
     match o.bhv_name() {
-        // WDW's buddy opens the cannon into the downtown tunnel (extra/warps.rs wdw_town_missing): a goal while a
-        // downtown star is missing and the cannon's lid is still shut.
-        "bhvBobombBuddyOpensCannon" if extra::warps::wdw_town_missing(b) && b.objects().iter().any(|x| x.bhv_name() == "bhvCannonClosed") => {
+        // WDW's cannon buddy sits on an unreachable high slab (y=3200): suppress Npc::Talk
+        // below the slab so it doesn't poison bandit rate before WdwWater::Slab lands Mario!
+        "bhvBobombBuddyOpensCannon"
+            if b.level as u32 == obrrt_core::layout::LEVEL_WDW && b.pos[1] < 3050.0 && b.dist(o.pos) > 500.0 =>
+        {
+            None
+        }
+        // WDW / RR / WMotR / JRB cannon buddies open essential star-gating cannons while the lid is still shut.
+        "bhvBobombBuddyOpensCannon"
+            if (extra::warps::wdw_town_missing(b)
+                || (b.level as u32 == obrrt_core::layout::LEVEL_RR && !b.has_star(15, 5))
+                || (b.level as u32 == obrrt_core::layout::LEVEL_WMOTR && !b.has_star(23, 0))
+                || (b.level as u32 == obrrt_core::layout::LEVEL_JRB && (!b.has_star(3, 3) || !b.has_star(3, 4))))
+                && b.objects().iter().any(|x| x.bhv_name() == "bhvCannonClosed") =>
+        {
             Some(30.0)
         }
         "bhvBobombBuddyOpensCannon" => Some(8.0),
@@ -56,7 +93,14 @@ fn npc_weight(b: &St, o: &obrrt_core::Obj) -> Option<f64> {
         "bhvToadMessage" if matches!(o.beh_params >> 24, 82 | 76 | 83) => Some(15.0),
         "bhvToadMessage" => Some(1.0),
         // Koopa the Quick: bhvKoopa with 2nd behaviour byte 2 (BoB) or 3 (THI).
-        "bhvKoopa" if matches!((o.beh_params >> 16) & 0xFF, 2 | 3) => Some(10.0),
+        // Weight >= 24 while ready to race & star missing so THI Huge (>5000u from spawn) isn't dropped!
+        "bhvKoopa" if matches!((o.beh_params >> 16) & 0xFF, 2 | 3) => {
+            if o.action == 1 && !b.has_star(b.course, (o.beh_params >> 24) as u8) {
+                Some(24.0)
+            } else {
+                Some(10.0)
+            }
+        }
         _ => None,
     }
 }
@@ -83,13 +127,15 @@ fn near_point(b: &St, rng: &mut SmallRng) -> [f32; 3] {
 pub struct Registry;
 
 impl Generator for Registry {
-    /// PosTime near b reads the records.
+    /// PosTime near b reads the records (`OBRRT_POSTIME=near`, default).
     fn wants_records(&self) -> bool {
-        true
+        !mario::postime_self()
     }
-    /// OBRRT_BLJ_SPOTS: the `blj_spots` block.
+    /// OBRRT_BLJ_SCAN=1: the `blj_scan` block (bljany::scan's diagnostics).
     fn summary_blocks(&self) -> Vec<(String, String)> {
-        extra::tech::bljany::spots::summary_block().into_iter().collect()
+        let mut v: Vec<(String, String)> = extra::tech::bljany::scan::summary_block().into_iter().collect();
+        v.extend(extra::tech::bljany::spots::summary_block());
+        v
     }
     /// OBRRT_BLJ_SPOTS: blj_spots.jsonl, blj_misses.jsonl, blj_zones.json.
     fn report(&self, out_dir: &str) {
@@ -122,12 +168,13 @@ impl Generator for Registry {
             }
         }
         // Faster routes to places already reached: near b, before the
-        // tree's record there (candidates drawn like PosDist's, kept only
-        // where a node of b's context has been), or to b itself (no records kept).
-        if !obrrt_core::records::installed() {
+        // tree's record there (OBRRT_POSTIME=near, default; candidates
+        // drawn like PosDist's, kept only where a node of b's context has
+        // been), or to b itself (OBRRT_POSTIME=self, or no records kept).
+        if mario::postime_self() || !obrrt_core::records::installed() {
             out.push(Arc::new(mario::PosTime::new(b)));
         } else {
-            for _ in 0..mario::POSTIME_N {
+            for _ in 0..mario::postime_n() {
                 let p = near_point(b, rng);
                 if let Some(o) = mario::PosTime::sample(b, p) {
                     out.push(Arc::new(o));
@@ -140,7 +187,8 @@ impl Generator for Registry {
         }
         if mario::GoToCastle::applies(b) {
             // OBRRT_ZONE_LOCK: a per-zone tree doesn't leave by the pause menu.
-            if !obrrt_core::config::current().zone.lock {
+            static LOCK: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+            if !*LOCK.get_or_init(|| std::env::var("OBRRT_ZONE_LOCK").is_ok_and(|v| v == "1")) {
                 out.push(Arc::new(mario::GoToCastle::new(b)));
             }
         }
@@ -154,8 +202,10 @@ impl Generator for Registry {
             // so Boss::Hit never entered the pool and nothing drew the tree up
             // the mountain; the audit (STAR120-AUDIT.md) lists eight more such
             // goals far from their course's entry.
-            let wide = obrrt_core::config::current().goal_focus.wide;
-            let goal_min = 20.0;
+            static WIDE: std::sync::OnceLock<(bool, f64)> = std::sync::OnceLock::new();
+            let (wide, goal_min) = *WIDE.get_or_init(|| {
+                (std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1"), std::env::var("OBRRT_GOAL_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(20.0))
+            });
             let far = dist(o.pos, b.pos).min(dist(star::rest_pos(o), b.pos)) > OBJECT_RADIUS;
             if far && !wide {
                 continue;
@@ -176,18 +226,27 @@ impl Generator for Registry {
                 INTERACT_COIN if o.bhv_name() == "bhvHiddenBlueCoin" => {}
                 INTERACT_COIN => out.push(Arc::new(coin::Collect::new(b, o))),
                 INTERACT_STAR_OR_KEY => out.push(Arc::new(star::Collect::new(b, o))),
-                // A spawned star in its spawn cutscene has no star hitbox yet
-                // (bhvSpawnedStar sets it in action 3); target it from the
-                // spawn on (star.rs).
-                _ if star::spawned_star(o) => out.push(Arc::new(star::Collect::new(b, o))),
+                // A spawned star in its spawn cutscene (or a Bowser key falling
+                // during oAction == 0) has no star/key hitbox yet; target it
+                // immediately so Mario pre-positions under the landing spot.
+                _ if star::spawned_star(o) || star::bowser_key(o) => {
+                    out.push(Arc::new(star::Collect::new(b, o)))
+                }
                 INTERACT_WARP_DOOR | INTERACT_DOOR => out.push(Arc::new(door::Enter::new(b, o))),
                 INTERACT_GRABBABLE => {
-                    let boss = BOSSES.contains(&o.bhv_name());
-                    // A boss whose star is already collected needn't be beaten.
-                    if boss && boss::boss_star(o.bhv_name()).is_some_and(|(c, i)| b.has_star(c, i)) {
-                        continue;
+                    // Bowser has dedicated tail-grab / throw objectives in
+                    // extra/bosses.rs; raw Object::Grab targets his front origin
+                    // and walks Mario straight into his body hurtbox.
+                    // IMPORTANT: do NOT `continue` the outer object loop here,
+                    // or `extra::generate(b, o, &mut out)` below gets skipped!
+                    if o.bhv_name() != "bhvBowser" {
+                        let boss = BOSSES.contains(&o.bhv_name());
+                        // A boss whose star is already collected needn't be beaten.
+                        if boss && boss::boss_star(o.bhv_name()).is_some_and(|(c, i)| b.has_star(c, i)) {
+                            continue;
+                        }
+                        out.push(Arc::new(grab::Grab::new(b, o, if boss { 20.0 } else { 1.0 }, boss)));
                     }
-                    out.push(Arc::new(grab::Grab::new(b, o, if boss { 20.0 } else { 1.0 }, boss)));
                 }
                 _ if npc_weight(b, o).is_some() => out.push(Arc::new(npc::Talk::new(b, o, npc_weight(b, o).unwrap()))),
                 // Enemies that never disappear when beaten (they respawn,
@@ -211,13 +270,33 @@ impl Generator for Registry {
             near_len(&mut out);
         }
         extra::generate_level(b, &mut out);
+        tricks::generate_level(b, &mut out);
         if b.level as u32 == LEVEL_CASTLE {
             for p in painting_table::PAINTINGS.iter().filter(|p| p.area == b.area) {
                 out.push(Arc::new(painting::Enter::new(b, p)));
             }
         }
+        // OBRRT_EXCLUDE_KINDS: comma-separated objective kind names to drop
+        // (e.g. "Sign::Read,OneUp::Collect,OneUpTrigger::Touch,Mario::Wait,Coin::Collect,Coins::Milestone,CoinFormation::Sweep").
+        let excl = excluded_kinds();
+        if !excl.is_empty() {
+            out.retain(|o| !excl.iter().any(|k| k == o.kind()));
+        }
+        // Objectives tagged for another game version (Objective::versions).
+        out.retain(|o| obrrt_core::version::applies(o.versions()));
         out
     }
+}
+
+/// `OBRRT_EXCLUDE_KINDS=<k1,k2,...>`: exact objective `kind()` names suppressed
+/// from `Registry::generate`. Empty when unset.
+pub fn excluded_kinds() -> &'static [String] {
+    static S: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    S.get_or_init(|| {
+        std::env::var("OBRRT_EXCLUDE_KINDS").map_or(Vec::new(), |v| {
+            v.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect()
+        })
+    })
 }
 
 /// `OBRRT_EXIT_SKIP=<levels>` (search/src/tree.rs): courses whose entry is not
@@ -225,5 +304,6 @@ impl Generator for Registry {
 /// ways in weigh next to nothing (extra/warps.rs `dest_worth`). Empty when
 /// unset.
 pub fn exit_skip() -> &'static [u32] {
-    &obrrt_core::config::current().stop.exit_skip
+    static S: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
+    S.get_or_init(|| std::env::var("OBRRT_EXIT_SKIP").map_or(Vec::new(), |v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()))
 }

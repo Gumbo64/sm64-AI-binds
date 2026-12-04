@@ -26,7 +26,7 @@
 //!   dense collector (obrrt2: extra dense candidates).
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 
 use obrrt_core::{GamePad, St};
 use rand::Rng;
@@ -44,21 +44,22 @@ pub struct Qd {
 }
 
 pub fn settings() -> Option<&'static Qd> {
-    obrrt_core::per_config!(Option<Qd>, |cfg| {
-        if !cfg.research.qd {
+    static S: OnceLock<Option<Qd>> = OnceLock::new();
+    S.get_or_init(|| {
+        if !std::env::var("OBRRT_GA_QD").is_ok_and(|v| v == "1") {
             return None;
         }
-        let f = |k: &str, d: f64| obrrt_core::sys::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
-        let primary = cfg.ga.gamma;
+        let f = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let primary = f("OBRRT_GA_GAMMA", 0.99);
         let mut gammas = vec![primary];
-        if let Some(v) = &cfg.research.qd_gammas {
+        if let Ok(v) = std::env::var("OBRRT_GA_GAMMAS") {
             for g in v.split(',').filter_map(|x| x.trim().parse::<f64>().ok()) {
                 if !gammas.iter().any(|x| (x - g).abs() < 1e-12) {
                     gammas.push(g);
                 }
             }
         }
-        let fields = obrrt_core::sys::env::var("OBRRT_GA_QD_FIELDS")
+        let fields = std::env::var("OBRRT_GA_QD_FIELDS")
             .unwrap_or_else(|_| "pos,yaw,speed,action,done".into())
             .split(',')
             .map(|s| s.trim().to_string())
@@ -68,7 +69,7 @@ pub fn settings() -> Option<&'static Qd> {
             grid: f("OBRRT_GA_QD_GRID", 128.0) as f32,
             uniform: f("OBRRT_GA_QD_UNIFORM", 0.5),
             k: f("OBRRT_GA_QD_K", 4.0) as usize,
-            add: obrrt_core::sys::env::var("OBRRT_GA_QD_ADD").is_ok_and(|v| v == "1"),
+            add: std::env::var("OBRRT_GA_QD_ADD").is_ok_and(|v| v == "1"),
             fields,
             gammas,
         })
@@ -275,14 +276,13 @@ struct Stats {
     met_bins_by_gamma: Vec<u64>,
 }
 
-/// This thread's runtime's tallies (the engine's own inside its threads).
-fn stats() -> std::sync::Arc<Mutex<Stats>> {
-    obrrt_core::runtime::current().ext::<Mutex<Stats>>()
+fn stats() -> &'static Mutex<Stats> {
+    static S: OnceLock<Mutex<Stats>> = OnceLock::new();
+    S.get_or_init(Default::default)
 }
 
 pub fn note(out: &Out, uniform: u64, elite: u64, added: u64) {
-    let stats = stats();
-    let mut s = stats.lock().unwrap();
+    let mut s = stats().lock().unwrap();
     s.attempts += 1;
     s.bins += out.bins as u64;
     s.picks += out.picks.len() as u64;
@@ -301,8 +301,7 @@ pub fn note(out: &Out, uniform: u64, elite: u64, added: u64) {
 /// summary.json's `ga_qd` block (None when off).
 pub fn summary() -> Option<serde_json::Value> {
     let q = settings()?;
-    let stats = stats();
-    let s = stats.lock().unwrap();
+    let s = stats().lock().unwrap();
     let n = s.attempts.max(1) as f64;
     Some(serde_json::json!({
         "grid": q.grid, "uniform": q.uniform, "k": q.k, "add": q.add, "fields": q.fields, "gammas": q.gammas,

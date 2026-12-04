@@ -18,7 +18,6 @@ use std::hash::{Hash, Hasher};
 use anyhow::{Context, Result, bail};
 use obrrt_core::{Eta, Mem, St, read_state};
 use serde_json::{Value, json};
-use sm64_binds::SM64GameGenerator;
 
 struct Args {
     spec: String,
@@ -35,7 +34,7 @@ struct Args {
 }
 
 fn parse_args() -> Result<Args> {
-    let a: Vec<String> = obrrt_core::sys::env::args().collect();
+    let a: Vec<String> = std::env::args().collect();
     if a.len() < 3 {
         bail!("usage: spec-validate <spec.json|dir> <run_dir> [--node ID] [--schema FILE] [--from F] [--to F] [--jump X] [--json OUT] [--rom FILE] [--trace N]");
     }
@@ -49,7 +48,7 @@ fn parse_args() -> Result<Args> {
         jump: 30.0,
         json: None,
         trace: 0,
-        rom: format!("{}/../../baserom.us.z64", env!("CARGO_MANIFEST_DIR")),
+        rom: obrrt_core::version::default_rom(),
     };
     let mut i = 3;
     while i < a.len() {
@@ -78,7 +77,7 @@ struct Row {
 }
 
 fn read_nodes(run: &str) -> Result<HashMap<u32, Row>> {
-    let csv = obrrt_core::sys::fs::read_to_string(format!("{run}/nodes.csv")).with_context(|| format!("{run}/nodes.csv"))?;
+    let csv = std::fs::read_to_string(format!("{run}/nodes.csv")).with_context(|| format!("{run}/nodes.csv"))?;
     let mut out = HashMap::new();
     for l in csv.lines().skip(1) {
         let c: Vec<&str> = l.split(',').collect();
@@ -132,6 +131,7 @@ fn r3(x: f64) -> Value {
 fn main() -> Result<()> {
     let args = parse_args()?;
     let specs = obrrt_spec::load(&args.spec, Some(&args.run))?;
+    obrrt_core::version::check_dir(&args.run)?;
     let records = obrrt_search::route::read_tree_bin(&format!("{}/tree.bin", args.run))?;
     let rows = read_nodes(&args.run)?;
     // Default node: the earliest of those with the most stars.
@@ -153,11 +153,11 @@ fn main() -> Result<()> {
     }
     chain.reverse();
     let schema = match &args.schema {
-        Some(f) => Some(objective_scattershot::objective::Tree::load(&obrrt_core::sys::fs::read_to_string(f)?)?),
+        Some(f) => Some(objective_scattershot::objective::Tree::load(&std::fs::read_to_string(f)?)?),
         None => None,
     };
 
-    let game_gen = SM64GameGenerator::from_file(&args.rom)?;
+    let game_gen = obrrt_core::version::generator(&args.rom)?;
     let mut game = game_gen.create_game()?;
     let mut frame = 0u32;
     for p in &records[0].1 {
@@ -466,7 +466,7 @@ fn main() -> Result<()> {
         let stem = std::path::Path::new(&args.run).file_name().map_or("run".into(), |s| s.to_string_lossy().into_owned());
         format!("{stem}-validate.json")
     });
-    obrrt_core::sys::fs::write(&path, serde_json::to_string_pretty(&report)?)?;
+    std::fs::write(&path, serde_json::to_string_pretty(&report)?)?;
     println!("\njson: {path}");
     Ok(())
 }

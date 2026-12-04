@@ -237,13 +237,15 @@ const JRB_STAR: u8 = 4;
 const BOX_ABOVE_FLOOR: f32 = 214.0;
 const PLATFORM_REACH: f32 = 1100.0;
 
-/// The star's ! box in JRB (`bhvExclamationBox`, behaviour byte 0 = 4), if the
-/// state is in JRB area 1, star 5 is not had, Mario is alive and not in the cannon.
+/// The pillar star's ! box (US: `bhvExclamationBox`) or bare star (JP: `bhvStar`),
+/// behaviour byte 0 = 4, if in JRB area 1, star 5 is not had, Mario is alive and not in cannon.
 fn jrb_box(st: &St) -> Option<[f32; 3]> {
     if st.course != JRB_COURSE || st.area != JRB_AREA || has_star(st, JRB_COURSE, JRB_STAR) || !st.alive() || in_cannon(st) {
         return None;
     }
-    find_param(st, "bhvExclamationBox", 24, JRB_STAR as u32).map(|o| o.pos)
+    find_param(st, "bhvExclamationBox", 24, JRB_STAR as u32)
+        .or_else(|| find_param(st, "bhvStar", 24, JRB_STAR as u32))
+        .map(|o| o.pos)
 }
 
 /// jrbcless.rs `on_platform`: standing on the stone platform that the box floats over.
@@ -293,10 +295,16 @@ pub struct JrbPillarCannonless {
     pub grid_log2: u32,
 }
 
+/// Both US (`bhvExclamationBox`) and JP (bare `bhvStar` at the same pillar coords).
+const JRB_BOX_VERSIONS: &[obrrt_core::Version] = &[];
+
 /// jrbcless.rs `SHIP_STERN`: (height above, z offset) from the ship's origin.
 const SHIP_STERN: [f32; 2] = [1536.0, -1840.0];
 
 impl Objective for JrbPillarCannonless {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        JRB_BOX_VERSIONS
+    }
     fn fields(&self) -> &[&'static str] {
         &["pos", "action", "launch", "done"]
     }
@@ -407,6 +415,9 @@ pub struct JrbPillarHyper {
 }
 
 impl Objective for JrbPillarHyper {
+    fn versions(&self) -> &[obrrt_core::Version] {
+        JRB_BOX_VERSIONS
+    }
     fn fields(&self) -> &[&'static str] {
         &["phase", "pos", "hspeed", "action", "done"]
     }

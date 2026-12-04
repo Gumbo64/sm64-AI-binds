@@ -73,6 +73,10 @@ const ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
 const ACT_BACKWARD_AIR_KB: u32 = 0x0102_08B0;
 const ACT_STANDING_AGAINST_WALL: u32 = 0x0C40_0209;
 const ACT_PANTING: u32 = 0x0C40_0205;
+const ACT_FLYING: u32 = 0x1088_0899;
+const ACT_FLYING_TRIPLE_JUMP: u32 = 0x0300_0894;
+const ACT_FREEFALL_LAND_STOP: u32 = 0x0C00_0232;
+const MARIO_WING_CAP: u32 = 0x08;
 
 /// The extra policies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -91,12 +95,17 @@ pub enum Extra {
     WallChain,
     HyperWalk,
     HyperLaunch,
+    SafeLand,
+    AirKick,
+    ForwardSideFlip,
+    HyperFly,
 }
 
 /// `OBRRT_MOVES_EXTRA=1`: the policies are offered (`legs` sets it unless
 /// told otherwise).
 pub fn extra_on() -> bool {
-    obrrt_core::config::current().objectives.moves_extra
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("OBRRT_MOVES_EXTRA").is_ok_and(|v| v == "1"))
 }
 
 /// Landing lag, in frames (`LandingAction.numFrames`).
@@ -261,8 +270,24 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             ACT_FREEFALL => Some(at(st, target, B_BUTTON)),
             ACT_DIVE | ACT_FORWARD_ROLLOUT => Some(at(st, target, 0)),
             _ if dive_slides(a) => {
-                let edge = ctx.ahead.as_ref().and_then(|ah| ah.drop_depth(ctx.base)).is_some_and(|(e, _)| e <= (fv.abs() * 3.0).max(60.0));
-                Some(if fv >= 45.0 || !edge { at(st, target, rollout_press(frame)) } else { along(st, target) })
+                // Trigger at 100u drops (geom::LEDGE_DROP) and on dynamic object platforms.
+                // Never press B_BUTTON on ACT_DIVE_SLIDE so B is cleanly released for the
+                // next ACT_FREEFALL edge-dive; when descending (`dy < -150`) near a drop,
+                // hold 0 buttons for a 1-frame ACT_DIVE_SLIDE -> ACT_FREEFALL edge-graze
+                // preserving full horizontal speed without dive-roll recovery!
+                let edge = st.floor_obj.is_some()
+                    || ctx
+                        .ahead
+                        .as_ref()
+                        .and_then(|ah| ah.drop_depth(ctx.base))
+                        .is_some_and(|(e, _)| e <= (fv.abs() * 3.0).max(60.0));
+                if edge && (ctx.dy < -150.0 || fv < 45.0) {
+                    Some(along(st, target))
+                } else if above_slide(st) {
+                    Some(along(st, target))
+                } else {
+                    Some(at(st, target, if even { A_BUTTON } else { 0 }))
+                }
             }
             _ if !air && !is_sliding(a) => Some(at(st, target, 0)),
             _ => None,
@@ -368,6 +393,107 @@ pub fn extra_pad(k: Extra, st: &St, target: [f32; 3], arrival: Arrival, frame: u
             _ if a == ACT_CROUCH_SLIDE || a == ACT_SLIDE_KICK_SLIDE || a == ACT_BUTT_SLIDE => Some(at(st, target, A_BUTTON)),
             _ => None,
         },
+        Extra::SafeLand => match a {
+            // Roll out cleanly from a fall-canceling dive slide (with A_BUTTON only so B is
+            // cleanly released), or perform a 1-frame ACT_DIVE_SLIDE -> ACT_FREEFALL edge-graze
+            // when near a 100u drop / object platform with target still below (`dy < -150`).
+            _ if dive_slides(a) => {
+                let edge = st.floor_obj.is_some()
+                    || ctx
+                        .ahead
+                        .as_ref()
+                        .and_then(|ah| ah.drop_depth(ctx.base))
+                        .is_some_and(|(e, _)| e <= (fv.abs() * 3.0).max(60.0));
+                if (ctx.dy < -150.0 && edge) || above_slide(st) {
+                    Some(along(st, target))
+                } else {
+                    Some(at(st, target, if even { A_BUTTON } else { 0 }))
+                }
+            }
+            ACT_DIVE | ACT_FORWARD_ROLLOUT | ACT_JUMP_KICK => Some(at(st, target, 0)),
+            ACT_AIR_HIT_WALL => Some(at(st, target, A_BUTTON)),
+            _ if air && air_actionable(a) => {
+                let h = st.pos[1] - st.floor_y;
+                let solid = st.floor_y > -10500.0 && st.floor_y > st.water_level as f32 + 40.0;
+                // Late air-kick (fv <= 28 resets peakHeight) or air-dive (fv > 28 / FREEFALL -> DIVE_SLIDE, 0 fall damage).
+                let cancel = solid
+                    && ((a == ACT_FREEFALL && st.vel[1] <= -48.0 && h <= 650.0)
+                        || (st.vel[1] <= -40.0 && h <= 380.0));
+                if cancel {
+                    Some(at(st, target, B_BUTTON))
+                } else if st.vel[1] <= -28.0 {
+                    Some(at(st, target, 0))
+                } else {
+                    None
+                }
+            }
+            _ => None,
+        },
+        Extra::AirKick => match a {
+            // Hold A while rising for full jump height, then press B once near
+            // apex/descent (fv <= 28 so it kicks for +20 vy instead of diving).
+            ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_SIDE_FLIP | ACT_BACKFLIP | ACT_WALL_KICK_AIR => {
+                if st.vel[1] > 4.0 {
+                    Some(at(st, target, A_BUTTON))
+                } else if fv <= 28.0 {
+                    Some(at(st, target, B_BUTTON))
+                } else {
+                    Some(at(st, target, 0))
+                }
+            }
+            ACT_JUMP_KICK => Some(at(st, target, 0)),
+            _ if is_land(a) || land_stop(a) => Some(at(st, target, A_BUTTON)),
+            _ if walks(a) || stationary(a) => Some(at(st, target, if even { A_BUTTON } else { 0 })),
+            _ => None,
+        },
+        Extra::ForwardSideFlip => match a {
+            // Stateless 1-frame turnaround while running toward target (fv >= 16):
+            // flick stick opposite facing (`yaw + 0x8000`) with button = 0 to enter
+            // ACT_TURNING_AROUND on the next frame.
+            ACT_WALKING if fv >= 16.0 && ctx.yaw_err <= 0x471C => {
+                let back_yaw = (st.yaw as u16).wrapping_add(0x8000) as i16;
+                let (bx, by) = stick_dir(st, back_yaw as f32 * TAU / 65536.0);
+                Some(GamePad::new(0, bx, by))
+            }
+            ACT_WALKING if fv >= 16.0 => Some(at(st, target, 0)),
+            // Turnaround frame: snap stick straight toward target + fresh A -> ACT_SIDE_FLIP.
+            ACT_TURNING_AROUND | ACT_FINISH_TURNING_AROUND => Some(at(st, target, A_BUTTON)),
+            // Side flip: hold stick toward target with button = 0 so ACT_AIR_HIT_WALL
+            // immediately gets a fresh A press for WALL_KICK_AIR.
+            ACT_SIDE_FLIP => Some(at(st, target, 0)),
+            ACT_AIR_HIT_WALL => Some(at(st, target, A_BUTTON)),
+            ACT_SOFT_BONK | ACT_BACKWARD_AIR_KB => Some(at(st, target, if even { A_BUTTON } else { 0 })),
+            // Ground build-up (fv < 16.0 or idle/landing): run straight toward target.
+            _ if !air && !is_sliding(a) => Some(at(st, target, 0)),
+            _ => None,
+        },
+        Extra::HyperFly => {
+            if st.mario_flags & MARIO_WING_CAP == 0 {
+                return None;
+            }
+            match a {
+                ACT_FLYING => {
+                    if ctx.hd < (fv * 0.5).max(80.0) && ctx.dy < -100.0 {
+                        Some(GamePad::new(Z_TRIG, 0, 0))
+                    } else {
+                        let (cx, cy) = super::water_air::fly_pd(st, target, true);
+                        Some(super::modes::pad(0, cx, cy))
+                    }
+                }
+                ACT_FLYING_TRIPLE_JUMP => Some(at(st, target, if fv >= 50.0 { 0 } else { rising })),
+                ACT_DOUBLE_JUMP_LAND => Some(at(st, target, A_BUTTON)),
+                ACT_DOUBLE_JUMP => Some(at(st, target, 0)),
+                ACT_DIVE_SLIDE => Some(if above_slide(st) { along(st, target) } else { at(st, target, if even { A_BUTTON } else { 0 }) }),
+                ACT_BRAKING => Some(at(st, target, A_BUTTON | B_BUTTON)),
+                ACT_FREEFALL_LAND | ACT_JUMP_LAND => Some(at(st, target, A_BUTTON)),
+                ACT_JUMP_KICK => Some(at(st, target, 0)),
+                ACT_WALKING | ACT_DECELERATING | ACT_CROUCH_SLIDE | ACT_FREEFALL_LAND_STOP | ACT_IDLE | ACT_SLIDE_KICK_SLIDE => {
+                    let press = if fv >= 100.0 && a == ACT_WALKING { A_BUTTON | B_BUTTON } else { A_BUTTON };
+                    Some(at(st, target, if even { press } else { 0 }))
+                }
+                _ => None,
+            }
+        }
     }
 }
 
@@ -396,7 +522,13 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
             let steep = floor_too_steep(st, ctx) || ctx.ahead.as_ref().is_some_and(|ah| ah.steepest(ctx.dir, ctx.hd.clamp(60.0, 800.0)) > STEEP_GRADE);
             (ctx.dy > 50.0 || steep) && !(ground && above_slide(st))
         }
-        Extra::EdgeHop => away && (a == ACT_FREEFALL || !ctx.air && !is_sliding(a)) && (ctx.hd > 800.0 || ctx.ahead.as_ref().is_none_or(|ah| ah.drop_depth(ctx.base).is_some())),
+        Extra::EdgeHop => {
+            away
+                && (a == ACT_FREEFALL || dive_slides(a) || (!ctx.air && !is_sliding(a)))
+                && (st.floor_obj.is_some()
+                    || ctx.hd > 800.0
+                    || ctx.ahead.as_ref().is_none_or(|ah| ah.drop_depth(ctx.base).is_some()))
+        }
         Extra::JumpDive => away && ctx.dy < 1500.0 && st.ceil_y - st.pos[1] > 300.0,
         Extra::TurnDive => matches!(a, ACT_TURNING_AROUND | ACT_FINISH_TURNING_AROUND | ACT_SIDE_FLIP) || ground && ctx.yaw_err > 0x471C && ctx.fv >= 16.0,
         Extra::ButtBoost => away && (matches!(a, ACT_BUTT_SLIDE | ACT_BEGIN_SLIDING) || speed_floor(st, ctx)),
@@ -411,5 +543,27 @@ pub fn plausible(k: Extra, st: &St, ctx: &Ctx) -> bool {
         }
         Extra::HyperWalk => ctx.fv <= -50.0 && !is_sliding(a),
         Extra::HyperLaunch => ctx.fv >= 100.0 && ctx.dy > 100.0,
+        Extra::SafeLand => (ctx.air && st.vel[1] <= -28.0) || ctx.dy < -300.0 || dive_slides(a),
+        Extra::AirKick => {
+            matches!(a, ACT_JUMP | ACT_DOUBLE_JUMP | ACT_FREEFALL | ACT_SIDE_FLIP | ACT_BACKFLIP | ACT_WALL_KICK_AIR | ACT_JUMP_KICK)
+                || (ground && !is_sliding(a) && st.ceil_y - st.pos[1] > 180.0 && (pass || ctx.dy > 40.0 || ctx.hd > 120.0))
+        }
+        Extra::ForwardSideFlip => {
+            let wall = st.wall_normal.is_some() || wall_along(st, ctx, ctx.dir, 700.0);
+            let step = ctx.ahead.as_ref().is_some_and(|ah| {
+                ah.step_up(ctx.base, 120.0).is_some_and(|(d, h)| d <= 550.0 && h >= 120.0)
+            });
+            let tall = ctx.dy > 140.0 || step || (wall && ctx.dy > 100.0);
+            let state_ok = ground || matches!(a, ACT_SIDE_FLIP | ACT_AIR_HIT_WALL | ACT_SOFT_BONK);
+            ctx.yaw_err <= 0x5500 && tall && st.ceil_y - st.pos[1] > 260.0 && state_ok
+        }
+        Extra::HyperFly => {
+            (st.mario_flags & MARIO_WING_CAP != 0)
+                && (a == ACT_FLYING
+                    || a == ACT_FLYING_TRIPLE_JUMP
+                    || st.forward_vel >= 60.0
+                    || a == ACT_DIVE_SLIDE
+                    || matches!(a, ACT_DOUBLE_JUMP | ACT_DOUBLE_JUMP_LAND))
+        }
     }
 }

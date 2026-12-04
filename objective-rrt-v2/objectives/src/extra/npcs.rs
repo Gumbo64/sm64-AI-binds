@@ -113,6 +113,8 @@ enum Aim {
     Point([f32; 3]),
     /// This far from the object, on Mario's side (it hurts to touch).
     Near(f32),
+    /// Intercept lead ahead of a fleeing NPC along its facing yaw (e.g. MIPS at ~42 u/f).
+    Lead(f32),
 }
 
 struct Spec {
@@ -175,6 +177,17 @@ impl Approach {
                     [o.pos[0] + d * fx, o.pos[1], o.pos[2] + d * fz]
                 }
             }
+            Aim::Lead(d) => {
+                // Lead a moving target (MIPS fleeing at ~42 u/f) along its facing yaw when > 200u away.
+                let cur_d = s.dist(o.pos);
+                if cur_d <= 200.0 || o.action == MIPS_ACT_IDLE {
+                    o.pos
+                } else {
+                    let lead = d.min(cur_d * 0.45);
+                    let a = o.yaw as f32 * TAU / 65536.0;
+                    [o.pos[0] + lead * a.sin(), o.pos[1], o.pos[2] + lead * a.cos()]
+                }
+            }
         }
     }
 
@@ -204,6 +217,10 @@ impl Approach {
 }
 
 impl Objective for Approach {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         if matches!(self.kind(), "KoopaRace::Claim" | "PenguinRace::Claim" | "Mips::Catch" | "Ukiki::Catch") { obrrt_core::Precision::Precise } else { obrrt_core::Precision::Explore }
     }
@@ -243,8 +260,17 @@ impl Objective for Approach {
         let t = self.target(s, o);
         // An aim beside a thing that hurts to touch (`Near`) is the goal
         // itself: its done conditions trigger from there.
-        let on = if matches!(self.spec.aim, Aim::Near(_)) { 0.0 } else { dist(t, o.pos) };
-        Eta::Frames(frames_for(Self::walk(s, t) + on))
+        let on = if matches!(self.spec.aim, Aim::Near(_) | Aim::Lead(_)) { 0.0 } else { dist(t, o.pos) };
+        let fast_dive_bonus = if self.spec.kind == "Mips::Catch"
+            && s.dist(o.pos) < 350.0
+            && s.forward_vel >= 35.0
+            && matches!(s.action, 0x0188_088A | 0x0088_0456 | 0x0180_08AA | 0x0080_045A)
+        {
+            3.0
+        } else {
+            0.0
+        };
+        Eta::Frames((frames_for(Self::walk(s, t) + on) - fast_dive_bonus).max(1.0))
     }
     fn success_value(&self) -> f64 {
         self.spec.value
@@ -352,9 +378,9 @@ static MIPS_CATCH: Spec = Spec {
     // him (Done::Held) is controllable and idle, nothing then leads on to the dialog (mips-new, 2026-11-14: 69 of 97
     // catches, none went on; the held state's next 40 frames are the dialog, then `Dialog::Read` takes over).
     done: &[Done::DialogNear(400.0)],
-    aim: Aim::At,
+    aim: Aim::Lead(240.0),
     button: B_BUTTON,
-    button_radius: 250.0,
+    button_radius: 300.0,
     budget: (24, 6, 240),
 };
 
@@ -631,6 +657,10 @@ impl Race {
 }
 
 impl Objective for Race {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -687,7 +717,19 @@ impl Objective for Race {
             }
             // On the slide: the length left along the penguin's own path (the walkable mesh doesn't
             // cover the steep slide floors, so the walking distance gave 54 frames of progress).
-            if self.both(s).is_some_and(|(r, _)| self.racing(r)) {
+            if let Some((r, _)) = self.both(s).filter(|(r, _)| self.racing(r)) {
+                // Behind the penguin counts: once he is at the bottom unbeaten the race is lost, and every unit Mario
+                // trails him is paid (t1 step 838: 0 wins in 213; its best 'ETA 15' state had the penguin 47 past
+                // the finish line, MarioWon 0, and the tree kept building on lost races).
+                let pp = super::slides::ccm().progress(r.pos);
+                let pr = super::slides::ccm().progress(s.pos);
+                if pp.remaining < PENGUIN_WIN_RADIUS && !penguin_won(r) {
+                    return Eta::Lost;
+                }
+                let behind = (pr.remaining - pp.remaining).max(0.0);
+                return Eta::Frames((((pr.remaining - PENGUIN_WIN_RADIUS).max(0.0) + 2.0 * pr.off + behind) / PENGUIN_SLIDE_SPEED) as f64);
+            }
+            if false {
                 // Always the path, never the walking distance: at the top plateau farther than
                 // 1500 units (the old reach) from the path's start (x -6298) the geodesic gave ETA 423 against 1000 a few
                 // steps east (and 580 for a state halfway down the slide), so the best-ETA bases were idle states at
@@ -976,6 +1018,10 @@ impl ReturnBaby {
 }
 
 impl Objective for ReturnBaby {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }
@@ -1095,6 +1141,10 @@ impl LeadBody {
 }
 
 impl Objective for LeadBody {
+    /// Dense adds (`OBRRT_DENSE_EVERY=obj`): collecting and fighting: a state every 15 frames, none mid-arc.
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 15, air: false }
+    }
     fn precision(&self) -> obrrt_core::Precision {
         obrrt_core::Precision::Precise
     }

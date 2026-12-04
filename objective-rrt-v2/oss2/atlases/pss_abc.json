@@ -1,0 +1,63 @@
+{
+  "kind": "Root",
+  "name": "PssAbcAtlas",
+  "doc": "Princess's Secret Slide (PSS) A Button Challenge Atlas: partitions the slide descent with speed/yaw lenses on the bottom bounce corridor and box room so atlas_search preserves high-speed butt-slide, butt-bounce, high-Y post-bounce, and freefall-over-box states.",
+  "params": {
+    "grid_log2": 9,
+    "key_red_coins": false,
+    "key_holding": false
+  },
+  "children": [
+    { "kind": "Busy", "name": "Busy", "params": {} },
+    { "kind": "DialogOption", "name": "Dialog", "params": {} },
+    { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+    {
+      "kind": "Stage",
+      "name": "PSS_Slide",
+      "params": { "level": 27, "area": 1, "grid_log2": 8, "y_grid_log2": 7 },
+      "children": [
+        {
+          "kind": "Lens",
+          "name": "PSS_HsgPillarLens",
+          "params": {
+            "center": [1480, -1829, -1644],
+            "radius": 1100,
+            "grid_log2": 7,
+            "speed_step": 25,
+            "yaw_sectors": 8,
+            "payoff_speed": 65
+          }
+        },
+        {
+          "kind": "Lens",
+          "name": "PSS_BottomBounceLens",
+          "params": {
+            "center": [-6357, -4350, 3400],
+            "radius": 2200,
+            "grid_log2": 7,
+            "speed_step": 25,
+            "yaw_sectors": 8,
+            "payoff_speed": 60
+          }
+        },
+        {
+          "kind": "Lens",
+          "name": "PSS_BoxRoomLens",
+          "params": {
+            "center": [-6385, -4200, 5400],
+            "radius": 1800,
+            "grid_log2": 6,
+            "speed_step": 20,
+            "yaw_sectors": 8,
+            "payoff_speed": 40
+          }
+        },
+        {
+          "kind": "StarCollect",
+          "name": "PSS_BoxStar",
+          "params": { "step": 400 }
+        }
+      ]
+    }
+  ]
+}

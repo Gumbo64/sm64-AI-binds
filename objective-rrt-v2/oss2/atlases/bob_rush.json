@@ -1,0 +1,75 @@
+{
+  "name": "BobRush",
+  "version": "us",
+  "doc": "Simple early-game BoB star rush atlas (CastleGrounds -> Lobby_0Star -> Course_BoB). High Frame-0 overlap with star16.json (Grounds + Lobby + BoB) and early overlap with star0.json (Grounds + Lobby only). Designed for fast P2P positive-sharing tests without needing late-game runs.",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,safeland,-moatwarp",
+    "exclude_directives": [
+      "Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait",
+      "Coin::Collect", "Coins::Milestone", "CoinFormation::Sweep",
+      "BlueCoinSwitch::Press", "BlueCoinSwitch::Pound", "CrazyBox::Bounce"
+    ],
+    "near_star_boost": [28.0, 12.0],
+    "directive_weights": {
+      "Painting::Enter": 12.0,
+      "Door::Enter": 6.0,
+      "Star::*": 16.0,
+      "Boss::*": 12.0,
+      "Post::Pound": 16.0,
+      "Tech::LakituSkip": 16.0,
+      "Coin::Collect": 0.05
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "BobRushAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": false
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "CastleGrounds",
+        "params": {
+          "level": 16, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_rules": [
+            { "min_z": -1200.0, "weights": { "Tech::LakituSkip": 24.0, "Lakitu::Intro": 0.0, "Door::Enter": 0.0, "*": 0.05 } }
+          ],
+          "directive_weights": { "Door::Enter": 24.0, "*": 0.05 }
+        },
+        "children": [
+          { "kind": "Side", "name": "CastleDoor", "params": { "point": [0, 803, -3155], "normal": [0, 0, -1], "radius": 1200 } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_0Star",
+        "params": {
+          "level": 6, "area": 1, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "Painting::Enter": 24.0, "Door::Enter": 12.0, "*": 0.05 }
+        },
+        "children": []
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BoB",
+        "params": {
+          "level": 9, "max_keys": 0, "max_stars": 6, "grid_log2": 8, "y_grid_log2": 8,
+          "directive_weights": { "Post::Pound": 20.0, "Star::Collect": 24.0, "Boss::*": 16.0 }
+        },
+        "children": [
+          { "kind": "PostPound", "name": "BoBChompPost", "params": { "level": 9, "max_dist": 1400 } },
+          { "kind": "StarCollect", "name": "BoBStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      }
+    ]
+  }
+}

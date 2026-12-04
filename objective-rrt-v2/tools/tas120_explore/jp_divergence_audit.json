@@ -1,0 +1,2099 @@
+{
+  "counts": {
+    "TRUE_JP_US_DIFF": 40,
+    "PASS_UPGRADED_LOCKSTEP": 1
+  },
+  "results": [
+    {
+      "visit_idx": 14,
+      "level_name": "WF",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "WF:100c",
+        "WF:S4"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=24A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=24A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=24A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=24A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 17,
+      "level_name": "BoB",
+      "act": 1,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "BoB:S6"
+      ],
+      "dialogs": [
+        0
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=3)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=3)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=3)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=3)"
+      }
+    },
+    {
+      "visit_idx": 18,
+      "level_name": "BoB",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "BoB:S1"
+      ],
+      "dialogs": [
+        17,
+        116
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 19,
+      "level_name": "BoB",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "BoB:100c",
+        "BoB:S2"
+      ],
+      "dialogs": [
+        5,
+        7,
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 20,
+      "level_name": "BoB",
+      "act": 3,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "BoB:S3"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=9A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 23,
+      "level_name": "BBH",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "BBH:S1"
+      ],
+      "dialogs": [
+        98,
+        107,
+        107,
+        108
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=3)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=3)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=3)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=3)"
+      }
+    },
+    {
+      "visit_idx": 24,
+      "level_name": "BBH",
+      "act": 2,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "BBH:S4"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 26,
+      "level_name": "BBH",
+      "act": 2,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "BBH:S6"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 27,
+      "level_name": "BBH",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "BBH:100c",
+        "BBH:S2"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=4A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 29,
+      "level_name": "VCutM",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "16.1",
+        "us_lv": "18.1",
+        "jp_stars": 0,
+        "us_stars": 0,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": null
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "16.1",
+        "us_lv": "18.1",
+        "jp_stars": 0,
+        "us_stars": 0,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": null
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "16.1",
+        "us_lv": "18.1",
+        "jp_stars": 0,
+        "us_stars": 0,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": null
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "16.1",
+        "us_lv": "18.1",
+        "jp_stars": 0,
+        "us_stars": 0,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": null
+      }
+    },
+    {
+      "visit_idx": 37,
+      "level_name": "Bowser2",
+      "act": 5,
+      "old_status": "needs_repair",
+      "stars": [],
+      "dialogs": [
+        92,
+        120
+      ],
+      "category": "PASS_UPGRADED_LOCKSTEP",
+      "shifted": {
+        "pass": true,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "33.1",
+        "jp_stars": 0,
+        "us_stars": 0,
+        "jp_coins": 0,
+        "us_coins": 20,
+        "dlgs": 2,
+        "first_diff": {
+          "rel": 1,
+          "u_f": 51252,
+          "dist": 0.0,
+          "u_act": "0x1924",
+          "j_act": "0x1924",
+          "u_c": 20,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            0.0,
+            2225.0,
+            -4.0
+          ],
+          "j_pos": [
+            0.0,
+            2225.0,
+            -4.0
+          ],
+          "u_rng": "0xfeea",
+          "j_rng": "0x4806"
+        }
+      },
+      "match_rng": null,
+      "match_gt": null,
+      "match_all": null
+    },
+    {
+      "visit_idx": 38,
+      "level_name": "Castle",
+      "act": 5,
+      "old_status": "needs_repair",
+      "stars": [
+        "Castle:MIPS1",
+        "Castle:Toad1"
+      ],
+      "dialogs": [
+        84,
+        14,
+        82,
+        14
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "7.2",
+        "jp_stars": 0,
+        "us_stars": 2,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 1,
+          "u_f": 52308,
+          "dist": 0.0,
+          "u_act": "0x192b",
+          "j_act": "0x192b",
+          "u_c": 20,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "j_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "u_rng": "0xdb27",
+          "j_rng": "0x811b"
+        }
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "7.2",
+        "jp_stars": 0,
+        "us_stars": 2,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 1,
+          "u_f": 52308,
+          "dist": 0.0,
+          "u_act": "0x192b",
+          "j_act": "0x192b",
+          "u_c": 20,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "j_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "u_rng": "0xdb27",
+          "j_rng": "0xdb27"
+        }
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "7.2",
+        "jp_stars": 0,
+        "us_stars": 2,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 1,
+          "u_f": 52308,
+          "dist": 0.0,
+          "u_act": "0x192b",
+          "j_act": "0x192b",
+          "u_c": 20,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "j_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "u_rng": "0xdb27",
+          "j_rng": "0x811b"
+        }
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "7.2",
+        "jp_stars": 0,
+        "us_stars": 2,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 1,
+          "u_f": 52308,
+          "dist": 0.0,
+          "u_act": "0x192b",
+          "j_act": "0x192b",
+          "u_c": 20,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "j_pos": [
+            4147.0,
+            -1100.0,
+            1997.0
+          ],
+          "u_rng": "0xdb27",
+          "j_rng": "0xdb27"
+        }
+      }
+    },
+    {
+      "visit_idx": 40,
+      "level_name": "CotMC",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "CotMC:S1"
+      ],
+      "dialogs": [
+        130
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "28.1",
+        "us_lv": "6.3",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 26,
+        "us_coins": 22,
+        "dlgs": 1,
+        "first_diff": {
+          "rel": 329,
+          "u_f": 54399,
+          "dist": 0.0,
+          "u_act": "0x188088a",
+          "j_act": "0x188088a",
+          "u_c": 13,
+          "j_c": 13,
+          "u_rc": 4,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x42",
+          "u_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "j_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "u_rng": "0x7c4d",
+          "j_rng": "0x9dd8"
+        }
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "28.1",
+        "us_lv": "6.3",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 26,
+        "us_coins": 22,
+        "dlgs": 1,
+        "first_diff": {
+          "rel": 329,
+          "u_f": 54399,
+          "dist": 0.0,
+          "u_act": "0x188088a",
+          "j_act": "0x188088a",
+          "u_c": 13,
+          "j_c": 13,
+          "u_rc": 4,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x42",
+          "u_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "j_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "u_rng": "0x7c4d",
+          "j_rng": "0xd1ef"
+        }
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "28.1",
+        "us_lv": "6.3",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 26,
+        "us_coins": 22,
+        "dlgs": 1,
+        "first_diff": {
+          "rel": 329,
+          "u_f": 54399,
+          "dist": 0.0,
+          "u_act": "0x188088a",
+          "j_act": "0x188088a",
+          "u_c": 13,
+          "j_c": 13,
+          "u_rc": 4,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x42",
+          "u_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "j_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "u_rng": "0x7c4d",
+          "j_rng": "0x9dd8"
+        }
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "28.1",
+        "us_lv": "6.3",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 26,
+        "us_coins": 22,
+        "dlgs": 1,
+        "first_diff": {
+          "rel": 329,
+          "u_f": 54399,
+          "dist": 0.0,
+          "u_act": "0x188088a",
+          "j_act": "0x188088a",
+          "u_c": 13,
+          "j_c": 13,
+          "u_rc": 4,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x42",
+          "u_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "j_pos": [
+            302.0,
+            463.0,
+            -6348.0
+          ],
+          "u_rng": "0x7c4d",
+          "j_rng": "0xd1ef"
+        }
+      }
+    },
+    {
+      "visit_idx": 41,
+      "level_name": "HMC",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "HMC:100c",
+        "HMC:S2"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=7A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=7A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=7A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=7A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 47,
+      "level_name": "Castle",
+      "act": 6,
+      "old_status": "needs_repair",
+      "stars": [
+        "Castle:MIPS2"
+      ],
+      "dialogs": [
+        162,
+        14,
+        145
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "22.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 134,
+          "u_f": 61534,
+          "dist": 2.27,
+          "u_act": "0x3000888",
+          "j_act": "0x3000888",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            3304.0,
+            -1059.0,
+            -2442.4
+          ],
+          "j_pos": [
+            3302.5,
+            -1059.0,
+            -2444.1
+          ],
+          "u_rng": "0xa4c7",
+          "j_rng": "0x19ea"
+        }
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "22.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 134,
+          "u_f": 61534,
+          "dist": 2.27,
+          "u_act": "0x3000888",
+          "j_act": "0x3000888",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            3304.0,
+            -1059.0,
+            -2442.4
+          ],
+          "j_pos": [
+            3302.5,
+            -1059.0,
+            -2444.1
+          ],
+          "u_rng": "0xa4c7",
+          "j_rng": "0xa4c7"
+        }
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "22.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 134,
+          "u_f": 61534,
+          "dist": 2.27,
+          "u_act": "0x3000888",
+          "j_act": "0x3000888",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            3304.0,
+            -1059.0,
+            -2442.4
+          ],
+          "j_pos": [
+            3302.5,
+            -1059.0,
+            -2444.1
+          ],
+          "u_rng": "0xa4c7",
+          "j_rng": "0x19ea"
+        }
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.3",
+        "us_lv": "22.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 134,
+          "u_f": 61534,
+          "dist": 2.27,
+          "u_act": "0x3000888",
+          "j_act": "0x3000888",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            3304.0,
+            -1059.0,
+            -2442.4
+          ],
+          "j_pos": [
+            3302.5,
+            -1059.0,
+            -2444.1
+          ],
+          "u_rng": "0xa4c7",
+          "j_rng": "0xa4c7"
+        }
+      }
+    },
+    {
+      "visit_idx": 48,
+      "level_name": "LLL",
+      "act": 1,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "LLL:S3"
+      ],
+      "dialogs": [
+        97
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=3)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=3)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=3)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=3)"
+      }
+    },
+    {
+      "visit_idx": 49,
+      "level_name": "LLL",
+      "act": 1,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "LLL:S6"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 50,
+      "level_name": "LLL",
+      "act": 1,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "LLL:S4"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 51,
+      "level_name": "LLL",
+      "act": 1,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "LLL:S1"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 52,
+      "level_name": "LLL",
+      "act": 2,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "LLL:S2"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 53,
+      "level_name": "LLL",
+      "act": 5,
+      "old_status": "needs_repair",
+      "stars": [
+        "LLL:100c",
+        "LLL:S5"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=22A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 57,
+      "level_name": "SSL",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "SSL:100c",
+        "SSL:S6"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 59,
+      "level_name": "SSL",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "SSL:S4"
+      ],
+      "dialogs": [
+        117,
+        118
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=8A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 62,
+      "level_name": "JRB",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "JRB:100c",
+        "JRB:S4"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 63,
+      "level_name": "JRB",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "JRB:S2"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=12A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 69,
+      "level_name": "TTM",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTM:S2"
+      ],
+      "dialogs": [
+        79,
+        80
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 70,
+      "level_name": "TTM",
+      "act": 3,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTM:100c",
+        "TTM:S3"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=36A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 74,
+      "level_name": "Castle",
+      "act": 6,
+      "old_status": "needs_repair",
+      "stars": [
+        "Castle:Toad2"
+      ],
+      "dialogs": [
+        76,
+        14
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "13.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 158,
+          "u_f": 92082,
+          "dist": 26.08,
+          "u_act": "0x18008aa",
+          "j_act": "0x800457",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -687.4,
+            1215.0,
+            3472.5
+          ],
+          "j_pos": [
+            -681.7,
+            1203.0,
+            3494.9
+          ],
+          "u_rng": "0x4ac",
+          "j_rng": "0x3db7"
+        }
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "13.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 158,
+          "u_f": 92082,
+          "dist": 26.08,
+          "u_act": "0x18008aa",
+          "j_act": "0x800457",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -687.4,
+            1215.0,
+            3472.5
+          ],
+          "j_pos": [
+            -681.7,
+            1203.0,
+            3494.9
+          ],
+          "u_rng": "0x4ac",
+          "j_rng": "0xc214"
+        }
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "13.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 158,
+          "u_f": 92082,
+          "dist": 26.08,
+          "u_act": "0x18008aa",
+          "j_act": "0x800457",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -687.4,
+            1215.0,
+            3472.5
+          ],
+          "j_pos": [
+            -681.7,
+            1203.0,
+            3494.9
+          ],
+          "u_rng": "0x4ac",
+          "j_rng": "0x3db7"
+        }
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "13.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 158,
+          "u_f": 92082,
+          "dist": 26.08,
+          "u_act": "0x18008aa",
+          "j_act": "0x800457",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -687.4,
+            1215.0,
+            3472.5
+          ],
+          "j_pos": [
+            -681.7,
+            1203.0,
+            3494.9
+          ],
+          "u_rng": "0x4ac",
+          "j_rng": "0xc214"
+        }
+      }
+    },
+    {
+      "visit_idx": 75,
+      "level_name": "THI",
+      "act": 1,
+      "old_status": "stage2_recovered",
+      "stars": [
+        "THI:S2"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 77,
+      "level_name": "THI",
+      "act": 3,
+      "old_status": "needs_repair",
+      "stars": [
+        "THI:100c",
+        "THI:S3"
+      ],
+      "dialogs": [
+        9,
+        31,
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=13A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 80,
+      "level_name": "THI",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "THI:S6"
+      ],
+      "dialogs": [
+        150,
+        151,
+        168,
+        152
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 3441.14,
+        "end_dist": -1.0,
+        "jp_lv": "13.2",
+        "us_lv": "6.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 44,
+          "u_f": 99304,
+          "dist": 921.08,
+          "u_act": "0x1924",
+          "j_act": "0x3000880",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -2210.0,
+            110.0,
+            2210.3
+          ],
+          "j_pos": [
+            -2187.0,
+            -810.0,
+            2172.1
+          ],
+          "u_rng": "0x988f",
+          "j_rng": "0xe59"
+        }
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 3441.14,
+        "end_dist": -1.0,
+        "jp_lv": "13.2",
+        "us_lv": "6.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 44,
+          "u_f": 99304,
+          "dist": 921.08,
+          "u_act": "0x1924",
+          "j_act": "0x3000880",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -2210.0,
+            110.0,
+            2210.3
+          ],
+          "j_pos": [
+            -2187.0,
+            -810.0,
+            2172.1
+          ],
+          "u_rng": "0x988f",
+          "j_rng": "0x8b3f"
+        }
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 3441.14,
+        "end_dist": -1.0,
+        "jp_lv": "13.2",
+        "us_lv": "6.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 44,
+          "u_f": 99304,
+          "dist": 921.08,
+          "u_act": "0x1924",
+          "j_act": "0x3000880",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -2210.0,
+            110.0,
+            2210.3
+          ],
+          "j_pos": [
+            -2187.0,
+            -810.0,
+            2172.1
+          ],
+          "u_rng": "0x988f",
+          "j_rng": "0xe59"
+        }
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 3441.14,
+        "end_dist": -1.0,
+        "jp_lv": "13.2",
+        "us_lv": "6.2",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 0,
+        "us_coins": 0,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 44,
+          "u_f": 99304,
+          "dist": 921.08,
+          "u_act": "0x1924",
+          "j_act": "0x3000880",
+          "u_c": 0,
+          "j_c": 0,
+          "u_rc": 0,
+          "j_rc": 0,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -2210.0,
+            110.0,
+            2210.3
+          ],
+          "j_pos": [
+            -2187.0,
+            -810.0,
+            2172.1
+          ],
+          "u_rng": "0x988f",
+          "j_rng": "0x8b3f"
+        }
+      }
+    },
+    {
+      "visit_idx": 81,
+      "level_name": "SL",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "SL:100c",
+        "SL:S5"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=10A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=10A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=10A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=10A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 91,
+      "level_name": "WDW",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "WDW:100c",
+        "WDW:S5"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=11A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=11A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=11A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=11A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 94,
+      "level_name": "RR",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "RR:100c",
+        "RR:S6"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 96,
+      "level_name": "RR",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "RR:S4"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=15A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 101,
+      "level_name": "TTC",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTC:100c",
+        "TTC:S6"
+      ],
+      "dialogs": [
+        13
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 102,
+      "level_name": "TTC",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTC:S4"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 103,
+      "level_name": "TTC",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTC:S1"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 104,
+      "level_name": "TTC",
+      "act": 2,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTC:S2"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 105,
+      "level_name": "TTC",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "TTC:S5"
+      ],
+      "dialogs": [],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_rng": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_gt": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      },
+      "match_all": {
+        "pass": false,
+        "err": "warp_failed(jp_lv=14A1 pm=0)"
+      }
+    },
+    {
+      "visit_idx": 107,
+      "level_name": "BitS",
+      "act": 1,
+      "old_status": "needs_repair",
+      "stars": [
+        "BitS:S1"
+      ],
+      "dialogs": [
+        14
+      ],
+      "category": "TRUE_JP_US_DIFF",
+      "shifted": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "21.1",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 9,
+        "us_coins": 19,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 540,
+          "u_f": 126772,
+          "dist": 134.52,
+          "u_act": "0x8a7",
+          "j_act": "0x10208b0",
+          "u_c": 7,
+          "j_c": 7,
+          "u_rc": 3,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -4201.1,
+            -1118.5,
+            -600.0
+          ],
+          "j_pos": [
+            -4300.0,
+            -1118.5,
+            -691.2
+          ],
+          "u_rng": "0xbc7",
+          "j_rng": "0x352"
+        }
+      },
+      "match_rng": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "21.1",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 9,
+        "us_coins": 19,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 540,
+          "u_f": 126772,
+          "dist": 134.52,
+          "u_act": "0x8a7",
+          "j_act": "0x10208b0",
+          "u_c": 7,
+          "j_c": 7,
+          "u_rc": 3,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -4201.1,
+            -1118.5,
+            -600.0
+          ],
+          "j_pos": [
+            -4300.0,
+            -1118.5,
+            -691.2
+          ],
+          "u_rng": "0xbc7",
+          "j_rng": "0xbc7"
+        }
+      },
+      "match_gt": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "21.1",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 9,
+        "us_coins": 19,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 540,
+          "u_f": 126772,
+          "dist": 134.52,
+          "u_act": "0x8a7",
+          "j_act": "0x10208b0",
+          "u_c": 7,
+          "j_c": 7,
+          "u_rc": 3,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -4201.1,
+            -1118.5,
+            -600.0
+          ],
+          "j_pos": [
+            -4300.0,
+            -1118.5,
+            -691.2
+          ],
+          "u_rng": "0xbc7",
+          "j_rng": "0x352"
+        }
+      },
+      "match_all": {
+        "pass": false,
+        "entry_dist": 0.0,
+        "end_dist": -1.0,
+        "jp_lv": "6.2",
+        "us_lv": "21.1",
+        "jp_stars": 0,
+        "us_stars": 1,
+        "jp_coins": 9,
+        "us_coins": 19,
+        "dlgs": 0,
+        "first_diff": {
+          "rel": 540,
+          "u_f": 126772,
+          "dist": 134.52,
+          "u_act": "0x8a7",
+          "j_act": "0x10208b0",
+          "u_c": 7,
+          "j_c": 7,
+          "u_rc": 3,
+          "j_rc": 3,
+          "u_dlg": -1,
+          "j_dlg": -1,
+          "u_ts": "0x0",
+          "j_ts": "0x0",
+          "u_pos": [
+            -4201.1,
+            -1118.5,
+            -600.0
+          ],
+          "j_pos": [
+            -4300.0,
+            -1118.5,
+            -691.2
+          ],
+          "u_rng": "0xbc7",
+          "j_rng": "0xbc7"
+        }
+      }
+    }
+  ]
+}

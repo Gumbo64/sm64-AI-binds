@@ -27,7 +27,6 @@
 use anyhow::{Result, bail};
 use obrrt_core::layout::*;
 use obrrt_core::{GamePad, read_state};
-use sm64_binds::SM64GameGenerator;
 use std::collections::HashMap;
 use std::io::Write;
 
@@ -103,7 +102,7 @@ fn main() -> Result<()> {
     let names = action_names();
     let lakitu_bhv = obrrt_core::bhv_addr("bhvCameraLakitu");
 
-    let gg = SM64GameGenerator::from_file(&args[1])?;
+    let gg = obrrt_core::version::generator(&args[1])?;
     let mut game = gg.create_game()?;
     let mut out = std::io::BufWriter::new(std::fs::File::create(&args[3])?);
     writeln!(
@@ -115,7 +114,7 @@ fn main() -> Result<()> {
         game.step_game(*p)?;
         let f = k + 1;
         let want = f >= from;
-        let grounds = want && game.with_memory(|m| i16::from_le_bytes([m[ADDR_gCurrLevelNum as usize], m[ADDR_gCurrLevelNum as usize + 1]])) == 16;
+        let grounds = want && game.with_memory(|m| i16::from_le_bytes([m[obrrt_core::layout::addrs().gCurrLevelNum as usize], m[obrrt_core::layout::addrs().gCurrLevelNum as usize + 1]])) == 16;
         let s = read_state(&game, f as u32, grounds);
         let air = s.action & ACT_FLAG_AIR != 0;
         peak = if air { peak.max(s.pos[1]) } else { s.pos[1] };
@@ -142,7 +141,7 @@ fn main() -> Result<()> {
         let in_box = s.pos[0] > -544.0 && s.pos[0] < 545.0 && s.pos[1] > 800.0 && s.pos[2] > -2000.0 && s.pos[2] < -177.0;
         let name = names.get(&s.action).cloned().unwrap_or_else(|| format!("{:#x}", s.action));
         let hs = (s.vel[0] * s.vel[0] + s.vel[2] * s.vel[2]).sqrt();
-        let ms = ADDR_gMarioStates as usize;
+        let ms = obrrt_core::layout::addrs().gMarioStates as usize;
         let (input, prev, astate, aarg, imag, iyaw) = game.with_memory(|m| {
             let u16_ = |a: usize| u16::from_le_bytes([m[a], m[a + 1]]);
             let u32_ = |a: usize| u32::from_le_bytes(m[a..a + 4].try_into().unwrap());

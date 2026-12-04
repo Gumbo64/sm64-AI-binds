@@ -1,0 +1,72 @@
+{
+  "tag": "B1_s6_slow0",
+  "dt": 39.6,
+  "frames": 2474753,
+  "ttc_cells": 382,
+  "max_stars": 98,
+  "max_coins_bin": 0,
+  "max_rc": 4,
+  "star_sets_gt98": 0,
+  "bsw_states": {},
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 0
+  },
+  "best_m64": null,
+  "ga": {
+    "BlueCoinSwitch::Pound": {
+      "added": 0,
+      "frames": 9125,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "Platform::Board": {
+      "added": 0,
+      "frames": 3816,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "Platform::Ride": {
+      "added": 9,
+      "frames": 4823,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3833333333333333,
+      "succ": 1,
+      "tried": 1
+    },
+    "RedCoin::Chain2": {
+      "added": 30,
+      "frames": 336222,
+      "improved": 2,
+      "met": 0,
+      "rate": 0.10357142857142856,
+      "succ": 3,
+      "tried": 12
+    },
+    "RedCoin::Next": {
+      "added": 172,
+      "frames": 1486953,
+      "improved": 25,
+      "met": 30,
+      "rate": 0.349,
+      "succ": 26,
+      "tried": 98
+    },
+    "Star::Collect": {
+      "added": 86,
+      "frames": 633106,
+      "improved": 1,
+      "met": 0,
+      "rate": 0.078125,
+      "succ": 10,
+      "tried": 30
+    }
+  }
+}

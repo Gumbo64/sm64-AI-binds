@@ -55,6 +55,12 @@ pub struct Lens {
     /// `action` is 1 + the index of the first group Mario's action is in.
     #[serde(default = "default_actions")]
     pub actions: Vec<ActionGroup>,
+    /// Time-phase quantization step in frames; 0 (the default) leaves `phase` out of the key.
+    #[serde(default)]
+    pub phase_step: u32,
+    /// Optional modulo bin count for `phase`; 0 keeps the raw `t / phase_step` bucket unbounded.
+    #[serde(default)]
+    pub phase_bins: u32,
 }
 
 fn forty_five() -> f32 {
@@ -65,6 +71,15 @@ fn seven() -> u32 {
 }
 fn three() -> u32 {
     3
+}
+fn thirty() -> u32 {
+    30
+}
+fn eight() -> u32 {
+    8
+}
+fn four_u32() -> u32 {
+    4
 }
 
 fn default_actions() -> Vec<ActionGroup> {
@@ -79,6 +94,73 @@ fn four() -> f32 {
 }
 fn sixteen() -> u32 {
     16
+}
+
+/// Passive time-phase preset over [`Lens`]: partitions states inside a region
+/// by `(zone_frames / phase_step) % phase_bins` (falling back to `st.frame`)
+/// with `speed_step: 0`, `payoff_speed: None`, `yaw_sectors: 4`, `actions: []`,
+/// so `sub_prog == 0` and it never hijacks frontier selection.
+#[derive(Deserialize)]
+pub struct PhaseLens {
+    pub center: Option<[f32; 3]>,
+    pub radius: Option<f32>,
+    pub min: Option<[f32; 3]>,
+    pub max: Option<[f32; 3]>,
+    #[serde(default = "six")]
+    pub grid_log2: u32,
+    #[serde(default)]
+    pub speed_step: f32,
+    #[serde(default)]
+    pub vspeed_step: f32,
+    #[serde(default = "four_u32")]
+    pub yaw_sectors: u32,
+    #[serde(default)]
+    pub payoff_speed: Option<f32>,
+    pub while_object: Option<String>,
+    pub while_param2: Option<u32>,
+    #[serde(default)]
+    pub caught_actions: Vec<ActionGroup>,
+    pub caught_dialog: Option<i16>,
+    pub yaw_toward: Option<[f32; 2]>,
+    #[serde(default = "forty_five")]
+    pub yaw_fine_deg: f32,
+    #[serde(default = "seven")]
+    pub yaw_fine_sectors: u32,
+    #[serde(default = "three")]
+    pub yaw_coarse_sectors: u32,
+    #[serde(default)]
+    pub actions: Vec<ActionGroup>,
+    #[serde(default = "thirty")]
+    pub phase_step: u32,
+    #[serde(default = "eight")]
+    pub phase_bins: u32,
+}
+
+impl From<PhaseLens> for Lens {
+    fn from(p: PhaseLens) -> Lens {
+        Lens {
+            center: p.center,
+            radius: p.radius,
+            min: p.min,
+            max: p.max,
+            grid_log2: p.grid_log2,
+            speed_step: p.speed_step,
+            vspeed_step: p.vspeed_step,
+            yaw_sectors: p.yaw_sectors,
+            payoff_speed: p.payoff_speed.filter(|&v| v > 0.0),
+            while_object: p.while_object,
+            while_param2: p.while_param2,
+            caught_actions: p.caught_actions,
+            caught_dialog: p.caught_dialog,
+            yaw_toward: p.yaw_toward,
+            yaw_fine_deg: p.yaw_fine_deg,
+            yaw_fine_sectors: p.yaw_fine_sectors,
+            yaw_coarse_sectors: p.yaw_coarse_sectors,
+            actions: p.actions,
+            phase_step: p.phase_step,
+            phase_bins: p.phase_bins,
+        }
+    }
 }
 
 impl Lens {
@@ -105,7 +187,7 @@ impl Lens {
 
 impl Objective for Lens {
     fn fields(&self) -> &[&'static str] {
-        &["pos", "hspeed", "yaw", "action", "payoff", "vspeed", "caught"]
+        &["pos", "hspeed", "yaw", "action", "payoff", "vspeed", "caught", "phase"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -142,8 +224,14 @@ impl Objective for Lens {
                 None => yaw_sector(st.yaw, self.yaw_sectors),
             });
             cx.put(3, action_class(st.action, &self.actions));
+            if self.phase_step > 0 {
+                let t = cx.zone_frames().unwrap_or(st.frame);
+                let raw = t / self.phase_step;
+                let bin = if self.phase_bins > 0 { (raw % self.phase_bins) as i32 } else { raw as i32 };
+                cx.put(7, bin);
+            }
             cx.all_children();
-        } else if self.payoff_speed.is_some_and(|v| st.forward_vel.abs() > v) {
+        } else if self.payoff_speed.is_some_and(|v| v > 0.0 && st.forward_vel.abs() > v) {
             cx.put(4, 1);
             cx.put(1, bucket(st.forward_vel, if self.speed_step > 0.0 { self.speed_step } else { 4.0 }));
         }
@@ -168,5 +256,273 @@ impl Objective for Side {
         if dist(st.pos, self.point) < self.radius {
             cx.put(0, side(st.pos, self.point, self.normal));
         }
+    }
+}
+
+fn one_u32() -> u32 {
+    1
+}
+
+/// Generalized mid-stage RNG / `gGlobalTimer` choke-point lens: usable anywhere
+/// in a Stage (mid-TTC, mid-100c, pre-visit hub, or any 3D region/condition) to
+/// keep `rng_buckets` distinct `gRandomSeed16` values (plus optional `gt_mod`
+/// phase and exact `target_seeds` priority lane) alive side-by-side without
+/// overwriting each other (`m * n -> m + n`, `x * y * z -> x + y + z + c`).
+#[derive(Deserialize)]
+pub struct RngLens {
+    pub level: Option<u16>,
+    pub area: Option<u8>,
+    pub center: Option<[f32; 3]>,
+    pub radius: Option<f32>,
+    pub min: Option<[f32; 3]>,
+    pub max: Option<[f32; 3]>,
+    /// Optional coarse position grid (`0` omits `pos`, collapsing the choke
+    /// box onto pure `(rng, gt)` buckets).
+    #[serde(default)]
+    pub grid_log2: u32,
+    /// Number of RNG buckets (`1..=65536`, default `16`). Values `< 65536` hash
+    /// `st.rng_seed` uniformly via 32-bit FNV-1a; `>= 65536` keys exact `rng_seed`.
+    #[serde(default = "sixteen")]
+    pub rng_buckets: u32,
+    /// Optional exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds):
+    /// matching emits `hit = 1` (dedicated Milestone Lane) and exact `rng_seed`.
+    #[serde(default)]
+    pub target_seeds: Vec<u16>,
+    /// Optional `gGlobalTimer` modulo (`0` omits `gt`).
+    #[serde(default)]
+    pub gt_mod: u32,
+    /// Divisor applied to `gGlobalTimer` before `gt_mod` (default `1`).
+    #[serde(default = "one_u32")]
+    pub gt_step: u32,
+    pub while_object: Option<String>,
+    pub while_param2: Option<u32>,
+    pub min_coins: Option<i16>,
+    pub max_coins: Option<i16>,
+    /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
+    #[serde(default)]
+    pub stitch: Option<crate::objective::StitchSpec>,
+}
+
+impl RngLens {
+    fn conditions_met(&self, st: &St) -> bool {
+        if let Some(l) = self.level && st.level != l {
+            return false;
+        }
+        if let Some(a) = self.area && st.area != a {
+            return false;
+        }
+        if let Some(mc) = self.min_coins && (st.coins as i16) < mc {
+            return false;
+        }
+        if let Some(mc) = self.max_coins && (st.coins as i16) > mc {
+            return false;
+        }
+        if let Some(name) = &self.while_object {
+            let Some(bhv) = bhv_addr(name) else { return false };
+            let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+            if !objs.iter().any(|o| o.bhv == bhv && self.while_param2.is_none_or(|p| (o.beh_params >> 16) & 0xFF == p)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn in_region(&self, pos: [f32; 3], margin: f32) -> bool {
+        let has_region = (self.center.is_some() && self.radius.is_some()) || (self.min.is_some() && self.max.is_some());
+        if !has_region {
+            return true;
+        }
+        let sphere = match (self.center, self.radius) {
+            (Some(c), Some(r)) => dist(pos, c) < r + margin,
+            _ => false,
+        };
+        let boxed = match (self.min, self.max) {
+            (Some(lo), Some(hi)) => in_box(
+                pos,
+                [lo[0] - margin, lo[1] - margin, lo[2] - margin],
+                [hi[0] + margin, hi[1] + margin, hi[2] + margin],
+            ),
+            _ => false,
+        };
+        sphere || boxed
+    }
+
+    fn active(&self, st: &St) -> bool {
+        self.conditions_met(st) && self.in_region(st.pos, 0.0)
+    }
+}
+
+impl Objective for RngLens {
+    fn fields(&self) -> &[&'static str] {
+        &["rng", "gt", "hit", "pos"]
+    }
+
+    fn pos_grid(&self) -> Option<u32> {
+        (self.grid_log2 > 0).then_some(self.grid_log2)
+    }
+
+    fn needs_objects(&self) -> bool {
+        self.while_object.is_some()
+    }
+
+    fn stitch_spec(&self) -> Option<crate::objective::StitchSpec> {
+        self.stitch.map(|mut s| {
+            if s.radius.is_none() {
+                s.radius = Some(self.radius.map(|r| r.clamp(220.0, 650.0)).unwrap_or(450.0));
+            }
+            s
+        })
+    }
+
+    fn stitch_active(&self, st: &St) -> bool {
+        self.stitch.is_some() && self.active(st)
+    }
+
+    fn rng_lens_near(&self, st: &St, margin: f32) -> bool {
+        self.conditions_met(st) && self.in_region(st.pos, margin)
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if !self.active(st) {
+            return;
+        }
+        let is_hit = !self.target_seeds.is_empty() && self.target_seeds.contains(&st.rng_seed);
+        let rng_val = if is_hit || self.rng_buckets >= 65_536 {
+            i32::from(st.rng_seed)
+        } else if self.rng_buckets > 0 {
+            let h = obrrt_core::state_hash::fnv1a_32_step(
+                obrrt_core::state_hash::FNV32_OFFSET,
+                &st.rng_seed.to_le_bytes(),
+            );
+            (h % self.rng_buckets) as i32
+        } else {
+            0
+        };
+        cx.put(0, rng_val);
+        if self.gt_mod > 0 {
+            let step = self.gt_step.max(1);
+            cx.put(1, ((st.global_timer / step) % self.gt_mod) as i32);
+        }
+        if is_hit {
+            cx.put(2, 1);
+        }
+        if self.grid_log2 > 0 {
+            cx.put(3, pack_pos(st.pos, self.grid_log2));
+        }
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::objective::Tree;
+    use crate::testutil::st;
+
+    #[test]
+    fn phase_lens_emits_wrapped_phase_inside_and_nothing_outside() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "PhaseLens",
+                    "name": "MovingPlatformTiming",
+                    "params": { "center": [1000.0, 200.0, -500.0], "radius": 300.0 }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert_eq!(tree.insts[1].kind, "PhaseLens");
+        assert_eq!(tree.insts[1].fields[7], "phase");
+
+        let mut inside = st([1050.0, 200.0, -480.0], 45.0, 19, 1, 1);
+        inside.frame = 9999; // zone_frames should override st.frame when supplied
+
+        // Defaults: phase_step = 30, phase_bins = 8, speed_step = 0, payoff_speed = None.
+        let k0 = tree.key_with_zone_frames(&inside, Some(0));
+        let k1 = tree.key_with_zone_frames(&inside, Some(30));
+        let k7 = tree.key_with_zone_frames(&inside, Some(210));
+        let k8 = tree.key_with_zone_frames(&inside, Some(240)); // wraps 8 % 8 == 0
+
+        let phase_of = |k: &[(u16, u8, i32)]| k.iter().find(|e| e.0 == 1 && e.1 == 7).map(|e| e.2);
+        assert_eq!(phase_of(&k0), Some(0));
+        assert_eq!(phase_of(&k1), Some(1));
+        assert_eq!(phase_of(&k7), Some(7));
+        assert_eq!(phase_of(&k8), Some(0), "phase bin must wrap cleanly modulo phase_bins");
+        assert_ne!(k0, k1);
+        assert_eq!(k0, k8);
+
+        // Passive: no hspeed (field 1) and no payoff (field 4) emitted.
+        assert!(!k0.iter().any(|e| e.0 == 1 && e.1 == 1));
+        assert!(!k0.iter().any(|e| e.0 == 1 && e.1 == 4));
+
+        // Without zone_frames, falls back to st.frame: 9999 / 30 = 333, 333 % 8 = 5.
+        let kf = tree.key(&inside);
+        assert_eq!(phase_of(&kf), Some(5));
+
+        // Outside radius, even at very high forward_vel, PhaseLens emits nothing (0 payoff!).
+        let outside = st([5000.0, 200.0, -500.0], 120.0, 19, 1, 1);
+        let k_out = tree.key_with_zone_frames(&outside, Some(45));
+        assert!(
+            !k_out.iter().any(|e| e.0 == 1),
+            "PhaseLens outside radius must emit nothing (and never emit payoff)"
+        );
+    }
+
+    #[test]
+    fn lens_optional_phase_step_and_unbounded_bins() {
+        let json = r#"{
+            "kind": "Lens",
+            "params": { "center": [0.0, 0.0, 0.0], "radius": 100.0, "phase_step": 15, "phase_bins": 0, "payoff_speed": 0 }
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let s_in = st([0.0, 0.0, 0.0], 10.0, 19, 1, 1);
+        let k = tree.key_with_zone_frames(&s_in, Some(150));
+        assert_eq!(k.iter().find(|e| e.0 == 0 && e.1 == 7).map(|e| e.2), Some(10));
+
+        // payoff_speed: 0 must not trigger payoff outside the lens.
+        let s_out = st([500.0, 0.0, 0.0], 80.0, 19, 1, 1);
+        let k_out = tree.key_with_zone_frames(&s_out, Some(150));
+        assert!(k_out.is_empty());
+    }
+
+    #[test]
+    fn rng_lens_separates_mid_stage_rng_buckets_and_highlights_target_seeds() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "TTCMidChoke",
+                "params": {
+                    "level": 14,
+                    "min": [-500.0, 1000.0, -500.0],
+                    "max": [500.0, 2000.0, 500.0],
+                    "rng_buckets": 16,
+                    "target_seeds": [4660],
+                    "gt_mod": 8,
+                    "gt_step": 10
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut s_a = st([0.0, 1500.0, 0.0], 20.0, 14, 1, 1);
+        s_a.rng_seed = 0x0001;
+        s_a.global_timer = 30; // 30 / 10 % 8 = 3
+        let mut s_b = s_a.clone();
+        s_b.rng_seed = 0x1234; // 4660 -> exact target hit!
+
+        let ka = tree.key(&s_a);
+        let kb = tree.key(&s_b);
+        assert_ne!(ka, kb, "distinct RNG seeds at same choke point survive side-by-side");
+        assert_eq!(ka.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2), Some(3));
+        assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(4660));
+        assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 2).map(|e| e.2), Some(1));
+        assert!(ka.iter().find(|e| e.0 == 1 && e.1 == 2).is_none());
+
+        // Outside box -> silent.
+        let mut s_out = s_b.clone();
+        s_out.pos[1] = 200.0;
+        assert!(!tree.key(&s_out).iter().any(|e| e.0 == 1));
     }
 }

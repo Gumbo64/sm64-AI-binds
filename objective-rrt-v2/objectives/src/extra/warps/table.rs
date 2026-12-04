@@ -157,8 +157,20 @@ pub const CANNON_TARGETS: &[(u32, u8, &str, [f32; 3], (i16, u8))] = &[
     // levels/wf/script.c: bhvStar 0x05 behind the wall ("Blast Away the
     // Wall", star index 5).
     (LEVEL_WF, 1, "wf_wall", [590.0, 2450.0, 2650.0], (2, 5)),
-    // levels/rr/areas/1/macro.inc.c: macro_box_star_6 (star index 5).
-    (LEVEL_RR, 1, "rr_box_6", [5000.0, 4100.0, 4440.0], (15, 5)),
+    // levels/ccm/areas/1/macro.inc.c & script.c: wall-kicks cliff ledge (star 6, index 5)
+    // and Snowman's Head (star 5, index 4).
+    (LEVEL_CCM, 1, "ccm_wallkicks", [-3120.0, -1200.0, -2080.0], (4, 5)),
+    (LEVEL_CCM, 1, "ccm_head", [-4230.0, -1169.0, 1813.0], (4, 4)),
+    // levels/jrb/script.c: raised ship deck (Red Coins on the Ship Afloat, star 4, index 3)
+    // and stone pillar (Blast to the Stone Pillar, star 5, index 4).
+    (LEVEL_JRB, 1, "jrb_ship", [4900.0, 2400.0, 800.0], (3, 3)),
+    (LEVEL_JRB, 1, "jrb_pillar", [1540.0, 2160.0, 2130.0], (3, 4)),
+    // levels/ssl/script.c: pyramid top (star 2, index 1) and sky red-coin pillars (star 5, index 4).
+    (LEVEL_SSL, 1, "ssl_pyramid", [-2047.0, 1536.0, -1023.0], (8, 1)),
+    (LEVEL_SSL, 1, "ssl_sky", [0.0, 1400.0, 0.0], (8, 4)),
+    // levels/sl/script.c & macro.inc.c: igloo warp (star 6, index 5) and pond island star box (star 4, index 3).
+    (LEVEL_SL, 1, "sl_igloo", [569.0, 2150.0, 1336.0], (10, 5)),
+    (LEVEL_SL, 1, "sl_island", [-4700.0, 1300.0, 5850.0], (10, 3)),
     // levels/wdw/areas/1/collision.inc.c: the way into the downtown tunnel is a walled, open-topped room in the
     // map's north-east corner (walls x 3482..3584 and z -2815..-2713 up to y 3072, the level's edge on the other two
     // sides) around an octagonal shaft (x 3623..4569, z -3800..-2854, a hole in the pool floor) that leads down into
@@ -167,6 +179,25 @@ pub const CANNON_TARGETS: &[(u32, u8, &str, [f32; 3], (i16, u8))] = &[
     // and a shot at ~133 degrees and 25-30 degrees up (gravity 1 a frame, 100 a frame forward) clears the fence at
     // ~3050-3200 and drops into the room. Stars 5 (index 4) and 6 (index 5) are the downtown's.
     (LEVEL_WDW, 1, "wdw_town", [4090.0, 3000.0, -3330.0], (11, 4)),
+    // levels/wdw/script.c: cage/elevator star ("Express Elevator--Hurry Up!", star 4, index 3).
+    (LEVEL_WDW, 1, "wdw_cage", [890.0, 3400.0, -2040.0], (11, 3)),
+    // levels/ttm/script.c: lonely mushroom ("Blast to the Lonely Mushroom", star 6, index 5)
+    // and mountain island (star 5, index 4).
+    (LEVEL_TTM, 1, "ttm_mushroom", [7300.0, -3100.0, 1300.0], (12, 5)),
+    (LEVEL_TTM, 1, "ttm_island", [1800.0, 1200.0, 1050.0], (12, 4)),
+    // levels/thi/areas/1/macro.inc.c: macro_box_star_2 atop the huge island ("The Tip Top of the Huge Island", index 1).
+    (LEVEL_THI, 1, "thi_island", [2600.0, 3500.0, -2400.0], (13, 1)),
+    // levels/rr/areas/1/macro.inc.c & script.c: macro_box_star_6 (star 6, index 5),
+    // Cruiser Crossing the Rainbow (star 1, index 0), and Big House in the Sky (star 2, index 1).
+    (LEVEL_RR, 1, "rr_box_6", [5000.0, 4100.0, 4440.0], (15, 5)),
+    (LEVEL_RR, 1, "rr_cruiser", [1450.0, 3400.0, -2352.0], (15, 0)),
+    (LEVEL_RR, 1, "rr_house", [-4200.0, 6700.0, -4450.0], (15, 1)),
+    // levels/wmotr/script.c: bhvHiddenRedCoinStar center cloud island, high NW cloud (Cannon B),
+    // and south red/cap clouds (Cannon A) (course 23, index 0).
+    (LEVEL_WMOTR, 1, "wmotr_center", [-160.0, 1950.0, -470.0], (23, 0)),
+    (LEVEL_WMOTR, 1, "wmotr_high", [-2700.0, 4800.0, -4400.0], (23, 0)),
+    (LEVEL_WMOTR, 1, "wmotr_south_red", [-600.0, -1360.0, 5040.0], (23, 0)),
+    (LEVEL_WMOTR, 1, "wmotr_south_cap", [-240.0, -1080.0, 4520.0], (23, 0)),
 ];
 
 /// The floor that warps to the Tower of the Wing Cap when Mario looks up at
