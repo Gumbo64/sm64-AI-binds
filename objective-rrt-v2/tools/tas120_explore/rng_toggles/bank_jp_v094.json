@@ -1,0 +1,2056 @@
+{
+  "rom": "jp",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain_v58/stuck_v094_seed.m64",
+  "target_visit": 94,
+  "target_frame": 138286,
+  "window_start_frame": 129786,
+  "base_rng": 38259,
+  "base_rng_hex": "0x9573",
+  "base_rng_idx": 23031,
+  "base_gt": 138287,
+  "stats": {
+    "total_sites": 47,
+    "zero_frame_sites": 42,
+    "delay_sites": 5,
+    "unique_0f_deltas": 10,
+    "pairwise_tested": 32,
+    "pairwise_phys_preserved": 25,
+    "pairwise_exact_additive": 0,
+    "zero_frame_by_kind": {
+      "stick_wiggle": 30,
+      "cam_toggle": 9,
+      "stick_wiggle_2f": 3
+    },
+    "elapsed_sec": 100.3
+  },
+  "pairwise_samples": [
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L13A3_f129786_f130231",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 139,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L13A3_f129786_f130279",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 139,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L10A1_f131776_f131989",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 0,
+      "expected_dr": 65100,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L10A1_f132413_f132474",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 65100,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130231",
+      "b": "L10A1_f131058_f131231",
+      "ok": false,
+      "ed": 9999.0,
+      "actual_dr": null,
+      "expected_dr": 143,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130231",
+      "b": "L10A1_f132413_f132458",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65110,
+      "expected_dr": 145,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130255",
+      "b": "L10A1_f131058_f131231",
+      "ok": false,
+      "ed": 9999.0,
+      "actual_dr": null,
+      "expected_dr": 143,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130255",
+      "b": "L10A1_f132413_f132458",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65110,
+      "expected_dr": 145,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L13A3_f129786_f130255",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 139,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L10A1_f131058_f131223",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65110,
+      "expected_dr": 65100,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L10A1_f131776_f131997",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 149,
+      "expected_dr": 65094,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130231",
+      "b": "L13A3_f129786_f130271",
+      "ok": false,
+      "ed": 9999.0,
+      "actual_dr": null,
+      "expected_dr": 298,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130231",
+      "b": "L10A1_f131776_f131821",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 141,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130231",
+      "b": "L10A1_f132413_f132466",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65110,
+      "expected_dr": 145,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130255",
+      "b": "L10A1_f131776_f131821",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 141,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130255",
+      "b": "L10A1_f132413_f132466",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65110,
+      "expected_dr": 145,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L13A3_f129786_f130263",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 139,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L10A1_f131058_f131231",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65104,
+      "expected_dr": 65098,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130031",
+      "b": "L10A1_f132413_f132458",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 65108,
+      "expected_dr": 65100,
+      "additive": false
+    },
+    {
+      "a": "L13A3_f129786_f130231",
+      "b": "L13A3_f129786_f130279",
+      "ok": false,
+      "ed": 9999.0,
+      "actual_dr": null,
+      "expected_dr": 298,
+      "additive": false
+    }
+  ],
+  "sites": [
+    {
+      "site_id": "L13A3_f129786_f129951",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 129951,
+      "action": "0x4000440",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 61977,
+          "delta_rng_local": 65111,
+          "amplified": true,
+          "start_frame": 129951,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              8,
+              35
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L13A3_f129786_f130031",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 130031,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+18_+0",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 130031,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              61,
+              44
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L13A3_f129786_f130231",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 130231,
+      "action": "0x3000881",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 149,
+          "delta_rng_local": 25,
+          "amplified": true,
+          "start_frame": 130231,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              -41,
+              -120
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L13A3_f129786_f130255",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 130255,
+      "action": "0x3000880",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 149,
+          "delta_rng_local": 25,
+          "amplified": true,
+          "start_frame": 130255,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              -61,
+              -111
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L13A3_f129786_f130263",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 130263,
+      "action": "0x3000880",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 149,
+          "delta_rng_local": 25,
+          "amplified": true,
+          "start_frame": 130263,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              -69,
+              -107
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "btn_B",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 130263,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16384,
+              -69,
+              -107
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L13A3_f129786_f130271",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 130271,
+      "action": "0x3000881",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 149,
+          "delta_rng_local": 25,
+          "amplified": true,
+          "start_frame": 130271,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              -79,
+              -100
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L13A3_f129786_f130279",
+      "visit_idx": 62,
+      "segment": "L13A3_f129786",
+      "frame": 130279,
+      "action": "0x3000881",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 149,
+          "delta_rng_local": 25,
+          "amplified": true,
+          "start_frame": 130279,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              -87,
+              -92
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "btn_Z",
+          "cost_frames": 0,
+          "delta_rng": 142,
+          "delta_rng_local": 80,
+          "amplified": true,
+          "start_frame": 130279,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              8192,
+              -87,
+              -92
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f131058_f131223",
+      "visit_idx": 65,
+      "segment": "L10A1_f131058",
+      "frame": 131223,
+      "action": "0x1300",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 10,
+          "amplified": true,
+          "start_frame": 131223,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              -128,
+              98
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f131058_f131231",
+      "visit_idx": 65,
+      "segment": "L10A1_f131058",
+      "frame": 131231,
+      "action": "0x1300",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_CL",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 131231,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              2,
+              -128,
+              98
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A2_f131244_f131361",
+      "visit_idx": 66,
+      "segment": "L10A2_f131244",
+      "frame": 131361,
+      "action": "0x1904",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 61978,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 131361,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A2_f131244_f131385",
+      "visit_idx": 66,
+      "segment": "L10A2_f131244",
+      "frame": 131385,
+      "action": "0x1302",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 61978,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 131385,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A2_f131244_f131409",
+      "visit_idx": 66,
+      "segment": "L10A2_f131244",
+      "frame": 131409,
+      "action": "0x1302",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 61978,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 131409,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A2_f131244_f131433",
+      "visit_idx": 66,
+      "segment": "L10A2_f131244",
+      "frame": 131433,
+      "action": "0x1302",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 61978,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 131433,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f131776_f131821",
+      "visit_idx": 69,
+      "segment": "L10A1_f131776",
+      "frame": 131821,
+      "action": "0x3000888",
+      "kind": "stick_wiggle_2f",
+      "options": [
+        {
+          "label": "wiggle2_+0_+24",
+          "cost_frames": 0,
+          "delta_rng": 65106,
+          "delta_rng_local": 5,
+          "amplified": true,
+          "start_frame": 131821,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              40960,
+              -8,
+              114
+            ],
+            [
+              40960,
+              -8,
+              100
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f131776_f131989",
+      "visit_idx": 69,
+      "segment": "L10A1_f131776",
+      "frame": 131989,
+      "action": "0x188088a",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 1,
+          "amplified": true,
+          "start_frame": 131989,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              49152,
+              127,
+              -64
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "wiggle2_+24_+0",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 2,
+          "amplified": true,
+          "start_frame": 131989,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              49152,
+              127,
+              -46
+            ],
+            [
+              49152,
+              101,
+              -40
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 297,
+          "delta_rng_local": 73,
+          "amplified": true,
+          "start_frame": 131989,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              49152,
+              127,
+              -46
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f131776_f131997",
+      "visit_idx": 69,
+      "segment": "L10A1_f131776",
+      "frame": 131997,
+      "action": "0x188088a",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65111,
+          "amplified": true,
+          "start_frame": 131997,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              49152,
+              82,
+              11
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+18_+0",
+          "cost_frames": 0,
+          "delta_rng": 65106,
+          "delta_rng_local": 6,
+          "amplified": true,
+          "start_frame": 131997,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              49152,
+              94,
+              11
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 131997,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              49152,
+              76,
+              -7
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132458",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132458,
+      "action": "0x3000888",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 132458,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -3,
+              98
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 136,
+          "delta_rng_local": 7,
+          "amplified": true,
+          "start_frame": 132458,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -9,
+              80
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132466",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132466,
+      "action": "0x3000888",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 132466,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -3,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65080,
+          "amplified": true,
+          "start_frame": 132466,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -9,
+              88
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132474",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132474,
+      "action": "0x3000888",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 132474,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              8192,
+              -3,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 15,
+          "amplified": true,
+          "start_frame": 132474,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              8192,
+              -15,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132482",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132482,
+      "action": "0x3000888",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 136,
+          "delta_rng_local": 11,
+          "amplified": true,
+          "start_frame": 132482,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              40960,
+              -3,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 6,
+          "amplified": true,
+          "start_frame": 132482,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              40960,
+              -15,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132498",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132498,
+      "action": "0x188088a",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 10,
+          "amplified": true,
+          "start_frame": 132498,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -15,
+              112
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65105,
+          "amplified": true,
+          "start_frame": 132498,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -15,
+              88
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "wiggle2_+0_+24",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 7,
+          "amplified": true,
+          "start_frame": 132498,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              0,
+              -15,
+              127
+            ],
+            [
+              32768,
+              -14,
+              82
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132506",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132506,
+      "action": "0x10008a6",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 65110,
+          "amplified": true,
+          "start_frame": 132506,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -19,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 10,
+          "amplified": true,
+          "start_frame": 132506,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -13,
+              112
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "wiggle2_+0_+24",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 1,
+          "amplified": true,
+          "start_frame": 132506,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              32768,
+              -13,
+              127
+            ],
+            [
+              32768,
+              -42,
+              -128
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132554",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132554,
+      "action": "0x10008a6",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 6,
+          "amplified": true,
+          "start_frame": 132554,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              2,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132562",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132562,
+      "action": "0x10008a6",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 10,
+          "amplified": true,
+          "start_frame": 132562,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              8192,
+              -13,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132578",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132578,
+      "action": "0x300088e",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 132578,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              74,
+              112
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "wiggle2_+24_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 2,
+          "amplified": true,
+          "start_frame": 132578,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              0,
+              98,
+              106
+            ],
+            [
+              49152,
+              50,
+              106
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132594",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132594,
+      "action": "0x840452",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 132594,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              49152,
+              -23,
+              -114
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132602",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132602,
+      "action": "0x18008ac",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 1,
+          "amplified": true,
+          "start_frame": 132602,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -117,
+              20
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "wiggle2_+24_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 2,
+          "amplified": true,
+          "start_frame": 132602,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              32768,
+              -99,
+              20
+            ],
+            [
+              32768,
+              -128,
+              20
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132610",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132610,
+      "action": "0x18008ac",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 2,
+          "amplified": true,
+          "start_frame": 132610,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -122,
+              45
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132618",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132618,
+      "action": "0x18008ac",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 132618,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -121,
+              68
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 132618,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32784,
+              -127,
+              68
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132626",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132626,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 132626,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              14,
+              -8
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f132413_f132634",
+      "visit_idx": 72,
+      "segment": "L10A1_f132413",
+      "frame": 132634,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 65111,
+          "amplified": true,
+          "start_frame": 132634,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              14,
+              -8
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 132634,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              2,
+              -8
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133169_f133262",
+      "visit_idx": 75,
+      "segment": "L10A1_f133169",
+      "frame": 133262,
+      "action": "0x10008a6",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 4,
+          "amplified": true,
+          "start_frame": 133262,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16392,
+              34,
+              95
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133169_f133310",
+      "visit_idx": 75,
+      "segment": "L10A1_f133169",
+      "frame": 133310,
+      "action": "0x188088a",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 65113,
+          "amplified": true,
+          "start_frame": 133310,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16384,
+              120,
+              -41
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133169_f133318",
+      "visit_idx": 75,
+      "segment": "L10A1_f133169",
+      "frame": 133318,
+      "action": "0x10208b0",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_CR",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 133318,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16385,
+              -87,
+              -127
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 49,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 133318,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              16384,
+              -87,
+              -127
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L6A2_f133440_f133597",
+      "visit_idx": 76,
+      "segment": "L6A2_f133440",
+      "frame": 133597,
+      "action": "0xc400201",
+      "kind": "stick_wiggle_2f",
+      "options": [
+        {
+          "label": "wiggle2_+0_+24",
+          "cost_frames": 0,
+          "delta_rng": 65108,
+          "delta_rng_local": 65110,
+          "amplified": true,
+          "start_frame": 133597,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              0,
+              -32,
+              102
+            ],
+            [
+              0,
+              -32,
+              54
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133736_f133957",
+      "visit_idx": 78,
+      "segment": "L10A1_f133736",
+      "frame": 133957,
+      "action": "0x3000881",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 133957,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              32768,
+              -82,
+              75
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133736_f133981",
+      "visit_idx": 78,
+      "segment": "L10A1_f133736",
+      "frame": 133981,
+      "action": "0x3000880",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65113,
+          "amplified": true,
+          "start_frame": 133981,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -55,
+              -126
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65106,
+          "delta_rng_local": 65109,
+          "amplified": true,
+          "start_frame": 133981,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -61,
+              -120
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 3,
+          "amplified": true,
+          "start_frame": 133981,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -61,
+              -128
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133736_f134085",
+      "visit_idx": 78,
+      "segment": "L10A1_f133736",
+      "frame": 134085,
+      "action": "0x8008a9",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+18_+0",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 2,
+          "amplified": true,
+          "start_frame": 134085,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              18,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "wiggle2_+24_+0",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65112,
+          "amplified": true,
+          "start_frame": 134085,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              0,
+              24,
+              0
+            ],
+            [
+              0,
+              -24,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 149,
+          "delta_rng_local": 34,
+          "amplified": true,
+          "start_frame": 134085,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L10A1_f133736_f134093",
+      "visit_idx": 78,
+      "segment": "L10A1_f133736",
+      "frame": 134093,
+      "action": "0x1904",
+      "kind": "cam_toggle",
+      "options": [
+        {
+          "label": "btn_CR",
+          "cost_frames": 0,
+          "delta_rng": 65104,
+          "delta_rng_local": 65113,
+          "amplified": true,
+          "start_frame": 134093,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              1,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "btn_R",
+          "cost_frames": 0,
+          "delta_rng": 136,
+          "delta_rng_local": 45,
+          "amplified": true,
+          "start_frame": 134093,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              16,
+              0,
+              0
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L6A2_f134209_f134534",
+      "visit_idx": 79,
+      "segment": "L6A2_f134209",
+      "frame": 134534,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_+6",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 8,
+          "amplified": true,
+          "start_frame": 134534,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -121,
+              42
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L11A1_f134874_f135055",
+      "visit_idx": 81,
+      "segment": "L11A1_f134874",
+      "frame": 135055,
+      "action": "0x4808459",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 140,
+          "delta_rng_local": 128,
+          "amplified": true,
+          "start_frame": 135055,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              40960,
+              -73,
+              61
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L11A1_f134874_f135087",
+      "visit_idx": 81,
+      "segment": "L11A1_f134874",
+      "frame": 135087,
+      "action": "0x3000886",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 140,
+          "delta_rng_local": 128,
+          "amplified": true,
+          "start_frame": 135087,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              40960,
+              -81,
+              9
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L11A1_f134874_f135095",
+      "visit_idx": 81,
+      "segment": "L11A1_f134874",
+      "frame": 135095,
+      "action": "0x3000886",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 140,
+          "delta_rng_local": 128,
+          "amplified": true,
+          "start_frame": 135095,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              40960,
+              -23,
+              67
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L11A1_f134874_f135103",
+      "visit_idx": 81,
+      "segment": "L11A1_f134874",
+      "frame": 135103,
+      "action": "0x3000886",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 140,
+          "delta_rng_local": 128,
+          "amplified": true,
+          "start_frame": 135103,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              8192,
+              -78,
+              -125
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        },
+        {
+          "label": "btn_CL",
+          "cost_frames": 0,
+          "delta_rng": 65110,
+          "delta_rng_local": 2,
+          "amplified": true,
+          "start_frame": 135103,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              8194,
+              -72,
+              -125
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L6A2_f135956_f136117",
+      "visit_idx": 85,
+      "segment": "L6A2_f135956",
+      "frame": 136117,
+      "action": "0x4000440",
+      "kind": "stick_wiggle_2f",
+      "options": [
+        {
+          "label": "wiggle2_+0_+24",
+          "cost_frames": 0,
+          "delta_rng": 12,
+          "delta_rng_local": 65110,
+          "amplified": true,
+          "start_frame": 136117,
+          "replace_len": 2,
+          "new_pads": [
+            [
+              0,
+              -30,
+              95
+            ],
+            [
+              0,
+              -30,
+              47
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L6A2_f137527_f137732",
+      "visit_idx": 92,
+      "segment": "L6A2_f137527",
+      "frame": 137732,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 4,
+          "delta_rng_local": 4,
+          "amplified": false,
+          "start_frame": 137732,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              11,
+              -75
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    },
+    {
+      "site_id": "L6A2_f137527_f137804",
+      "visit_idx": 92,
+      "segment": "L6A2_f137527",
+      "frame": 137804,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+6_+0",
+          "cost_frames": 0,
+          "delta_rng": 4,
+          "delta_rng_local": 4,
+          "amplified": false,
+          "start_frame": 137804,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              58,
+              -40
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    }
+  ]
+}

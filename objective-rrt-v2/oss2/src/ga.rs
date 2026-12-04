@@ -104,7 +104,21 @@ pub struct GaOut {
     pub frames: u64,
 }
 
-fn frontier_kind_mult(kind: &str) -> f64 {
+fn frontier_kind_mult(kind: &str, allow_coins: bool) -> f64 {
+    if allow_coins
+        && matches!(
+            kind,
+            "Coins::ClusterTour"
+                | "Coins::Spawn100NearStar"
+                | "Coins::Reach100"
+                | "Coins::Milestone"
+                | "CoinFormation::Sweep"
+                | "TwoStar::CoinRun"
+                | "TwoStar::WingRing"
+        )
+    {
+        return 2.5;
+    }
     if matches!(
         kind,
         "Coin::Collect"
@@ -116,8 +130,6 @@ fn frontier_kind_mult(kind: &str) -> f64 {
             | "Heart::Spin"
             | "Mario::PosDist"
             | "Mario::Settle"
-            | "Secrets::Tour"
-            | "Cannon::Enter"
             | "Post::Circle"
             | "Pole::Climb"
             | "Sign::Read"
@@ -145,6 +157,8 @@ fn frontier_kind_mult(kind: &str) -> f64 {
         || kind.starts_with("Zone::")
         || kind.starts_with("Bowser::")
         || kind.starts_with("Mips::")
+        || kind.starts_with("KoopaRace::")
+        || kind.starts_with("WdwWater::")
         || matches!(
             kind,
             "Mission::BowserCourse"
@@ -163,6 +177,9 @@ fn frontier_kind_mult(kind: &str) -> f64 {
                 | "WingRed::Next"
                 | "Tech::ToadHmcKnockback"
                 | "Tech::FastExit"
+                | "Tech::ThiBlj"
+                | "Tech::VcutmBasementSblj"
+                | "Bobomb::GateClip"
         )
     {
         return 8.0;
@@ -192,7 +209,10 @@ fn frontier_kind_mult(kind: &str) -> f64 {
         || kind.starts_with("PenguinRace::")
         || kind.starts_with("RedCoin::")
         || kind.starts_with("Mission::")
-        || matches!(kind, "Post::Pound" | "Tech::Lblj" | "Tech::WfClimb")
+        || matches!(
+            kind,
+            "Post::Pound" | "Tech::Lblj" | "Tech::WfClimb" | "Cap::Collect" | "Fly::Start"
+        )
     {
         return 4.5;
     }
@@ -202,6 +222,29 @@ fn frontier_kind_mult(kind: &str) -> f64 {
 /// The objectives that may start from `st`, with their pick weights.
 pub fn eligible(st: &St, rng: &mut SmallRng, kinds: Option<&BTreeMap<&'static str, KindStats>>) -> Vec<(Arc<dyn Objective>, f64)> {
     eligible_focused(st, rng, kinds, None, false, true, true)
+}
+
+/// Approach margin (world units) around an active `RngLens` choke point within which
+/// `Rng::Toggle` GA rollouts are offered (~15-20 frames of approach at run/LJ speed).
+pub(crate) const RNG_LENS_APPROACH_MARGIN: f32 = 600.0;
+
+/// Spatial scoping of `Rng::Toggle`:
+/// - When the active Stage declares `RngLens` facet(s), ONLY offer `Rng::Toggle` when
+///   Mario is inside or approaching (`<= RNG_LENS_APPROACH_MARGIN`) an active `RngLens`
+///   choke point (respecting its coin/level/area/object gates).
+/// - When the Stage has no `RngLens` facets, offer `Rng::Toggle` only if the Stage
+///   explicitly sets a positive `Rng::Toggle` weight (or the atlas declares no `RngLens`
+///   facets at all).
+pub(crate) fn rng_toggle_allowed(tree: Option<&Tree>, st: &St) -> bool {
+    let Some(t) = tree else { return true };
+    let g = t.group(st) as usize;
+    if g > 0 && t.stage_has_rng_lens(g) {
+        return t.near_rng_lens(st, RNG_LENS_APPROACH_MARGIN);
+    }
+    if t.stage_directive_weight(st, "Rng::Toggle").is_some_and(|w| w > 0.0) {
+        return true;
+    }
+    !t.has_any_rng_lens()
 }
 
 pub fn eligible_focused(
@@ -221,14 +264,27 @@ pub fn eligible_focused(
         .ok()
         .filter(|s| !s.trim().is_empty())
         .map(|s| s.split(',').map(|x| x.trim().to_string()).collect());
+    let require_100c = tree.is_some_and(|t| t.require_100c_first(st));
+    let pre_100c_course = (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
     // OBRRT_SPEC: plus the declarative objectives (none when unset).
     (obrrt_objectives::Registry.generate(st, rng).into_iter().chain(obrrt_spec::extra(st)))
         .filter_map(|o| {
             let okind = o.kind();
+            let is_100c_star = okind == "Star::Collect" && o.key().starts_with("Star100c ");
+            if pre_100c_course
+                && okind == "Star::Collect"
+                && !is_100c_star
+                && (require_100c || (allow_coins && st.coins >= 100))
+            {
+                // Strict 100c-first ordering: never target a course-exiting regular star
+                // before obtaining the course's 100-coin star!
+                return None;
+            }
             if !allow_red_coins
                 && matches!(
                     okind,
                     "RedCoin::Next"
+                        | "RedCoin::Chain2"
                         | "RedCoin::Ride"
                         | "RedCoins::CollectNext"
                         | "WingRed::Next"
@@ -242,11 +298,18 @@ pub fn eligible_focused(
                     okind,
                     "Coins::Reach100"
                         | "Coins::Milestone"
+                        | "Coins::ClusterTour"
+                        | "Coins::Spawn100NearStar"
                         | "CoinFormation::Sweep"
+                        | "BlueCoinSwitch::Chain"
+                        | "Moneybag::DupeOscillate"
                         | "TwoStar::CoinRun"
                         | "TwoStar::WingRing"
                 )
             {
+                return None;
+            }
+            if okind == "Rng::Toggle" && !rng_toggle_allowed(tree, st) {
                 return None;
             }
             if let Some(t) = tree
@@ -269,14 +332,20 @@ pub fn eligible_focused(
             let raw_m = kinds.map_or(1.0, |k| k.get(o.kind()).copied().unwrap_or_default().rate());
             // Declarative per-Stage directive weights declared in the Atlas JSON take precedence
             // (0.0 cleanly disables a directive in that Stage; works in both explore and speedup).
-            let atlas_w = tree.and_then(|t| t.directive_weight(st, okind));
+            // Never let a generic `Star::Collect: 0.0` rule accidentally suppress the spawned 100c star itself!
+            let raw_atlas_w = tree.and_then(|t| t.directive_weight(st, okind));
+            let atlas_w = if pre_100c_course && is_100c_star && raw_atlas_w.is_some_and(|w| w <= 0.0) {
+                Some(40.0)
+            } else {
+                raw_atlas_w
+            };
             if atlas_w.is_some_and(|w| w <= 0.0) {
                 return None;
             }
             let stage_declarative = tree.is_some_and(|t| {
                 t.stage_bonus(st).is_some() || t.stage_directive_weight(st, okind).is_some()
             });
-            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus { frontier_kind_mult(okind) } else { 1.0 });
+            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
             // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
             // that do not declare per-Stage `stage_bonus` or `directive_weights`, preserving
             // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
@@ -506,15 +575,22 @@ pub fn eligible_focused(
             }
             // Optional near-star boost declared on the Atlas Root (`near_star_boost: [max_eta, weight]`).
             let near_star = tree.and_then(|t| t.near_star_boost());
+            let dead_kind = kinds
+                .and_then(|k| k.get(o.kind()))
+                .is_some_and(|ks| ks.tried >= 8 && ks.met == 0);
+            let star_far_or_pre100c =
+                o.kind() == "Star::Collect" && ((allow_coins && st.coins < 100 && !is_100c_star) || eta0 > 200.0);
+            let floor_ok = !dead_kind && !star_far_or_pre100c;
             let (fm, m) = if frontier_focus
                 && o.kind() == "Star::Collect"
                 && near_star.is_some_and(|(max_e, _)| eta0 < max_e)
                 && atlas_w != Some(0.0)
+                && !(allow_coins && st.coins < 100 && !is_100c_star)
             {
                 (near_star.unwrap().1, raw_m.max(0.35))
-            } else if frontier_focus && fm >= 6.0 {
+            } else if frontier_focus && floor_ok && fm >= 6.0 {
                 (fm, raw_m.max(0.55))
-            } else if frontier_focus && fm >= 4.0 {
+            } else if frontier_focus && floor_ok && fm >= 4.0 {
                 (fm, raw_m.max(0.15))
             } else {
                 (fm, raw_m)
@@ -564,15 +640,35 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
     // Directives like `RedCoin::Next`, `Tech::MipsClip`, `Bowser::ThrowAtBomb`!) that is
     // physically closest to the Directive's steer target (with a visit penalty).
     if cfg.frontier_bias > 0.0
-        && !matches!(obj.kind(), "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj")
+        && !matches!(
+            obj.kind(),
+            "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+        )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
     {
         let grp = &archive.groups[cell.group as usize];
+        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
         let stay_in_lane = matches!(
             obj.kind(),
-            "RedCoin::Next" | "Tech::MipsDoor1Clip" | "Tech::MipsClip" | "Bowser::ThrowAtBomb" | "Tuxie::ReturnBaby"
-        ) || st.holding;
+            "RedCoin::Next"
+                | "RedCoin::Chain2"
+                | "RedCoin::Ride"
+                | "WingRed::Next"
+                | "Hmc::DriveCoin"
+                | "Mission::ReachRedCoinStar"
+                | "Secrets::Tour"
+                | "SecretTrigger::Touch"
+                | "Mission::ReachHiddenStar"
+                | "Pyramid::TopHole"
+                | "PyramidPillar::Touch"
+                | "Tech::MipsDoor1Clip"
+                | "Tech::MipsClip"
+                | "Bowser::ThrowAtBomb"
+                | "Tuxie::ReturnBaby"
+        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
+            || st.holding
+            || keep_coins;
         let pool: &[u32] = if stay_in_lane {
             grp.lanes
                 .get(cell.lane as usize)
@@ -602,12 +698,17 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
         for &cid in pool {
             let i = cid as usize;
             let c = &archive.cells[i];
-            if c.busy || c.dominated || (!stay_in_lane && crate::speed::progress(c) != my_prog) {
+            if c.busy
+                || c.dominated
+                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
+                || (keep_coins && c.coins < cell.coins)
+            {
                 continue;
             }
             let score = if let Some(sp) = path_guide {
                 let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
-                if pr.off > 2400.0 {
+                let max_off = if st.level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
+                if pr.off > max_off {
                     continue;
                 }
                 pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
@@ -629,7 +730,9 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
             archive.restore(&mut w.ga.tmp, c2.node as usize)?;
             let st2 = read_state(&w.ga.tmp, c2.frames, true);
             if !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj.as_ref(), &st2).is_finite() {
-                w.ga.base.sync_from(&w.ga.tmp)?;
+                // `copy_from` (NOT `sync_from`) so `w.ga.base` never installs a
+                // userfaultfd DirtyTracker that traps on subsequent `restore()` writes.
+                w.ga.base.copy_from(&w.ga.tmp)?;
                 src = best_i;
                 cell = c2;
                 p = cell.p();
@@ -719,15 +822,35 @@ pub(crate) fn plan_directive_job(
     let eligible = cands.len();
 
     if cfg.frontier_bias > 0.0
-        && !matches!(obj.kind(), "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj")
+        && !matches!(
+            obj.kind(),
+            "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+        )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
     {
         let grp = &archive.groups[cell.group as usize];
+        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
         let stay_in_lane = matches!(
             obj.kind(),
-            "RedCoin::Next" | "Tech::MipsDoor1Clip" | "Tech::MipsClip" | "Bowser::ThrowAtBomb" | "Tuxie::ReturnBaby"
-        ) || st.holding;
+            "RedCoin::Next"
+                | "RedCoin::Chain2"
+                | "RedCoin::Ride"
+                | "WingRed::Next"
+                | "Hmc::DriveCoin"
+                | "Mission::ReachRedCoinStar"
+                | "Secrets::Tour"
+                | "SecretTrigger::Touch"
+                | "Mission::ReachHiddenStar"
+                | "Pyramid::TopHole"
+                | "PyramidPillar::Touch"
+                | "Tech::MipsDoor1Clip"
+                | "Tech::MipsClip"
+                | "Bowser::ThrowAtBomb"
+                | "Tuxie::ReturnBaby"
+        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
+            || st.holding
+            || keep_coins;
         let pool: &[u32] = if stay_in_lane {
             grp.lanes
                 .get(cell.lane as usize)
@@ -757,12 +880,17 @@ pub(crate) fn plan_directive_job(
         for &cid in pool {
             let i = cid as usize;
             let c = &archive.cells[i];
-            if c.busy || c.dominated || (!stay_in_lane && crate::speed::progress(c) != my_prog) {
+            if c.busy
+                || c.dominated
+                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
+                || (keep_coins && c.coins < cell.coins)
+            {
                 continue;
             }
             let score = if let Some(sp) = path_guide {
                 let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
-                if pr.off > 2400.0 {
+                let max_off = if st.level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
+                if pr.off > max_off {
                     continue;
                 }
                 pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)

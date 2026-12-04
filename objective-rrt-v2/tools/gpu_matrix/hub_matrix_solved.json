@@ -1,0 +1,832 @@
+{
+  "generated_at": "2026-12-03T12:20:58Z",
+  "manifest_total_edges": 30,
+  "solved_unique_edges": 30,
+  "total_verified_variants": 34,
+  "edges": {
+    "1f_bob_to_wf": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/1f_bob_to_wf.m64",
+        "start_m64": "tools/jp_port/chain/v022.m64",
+        "target_zone": "24.1",
+        "dur_f": 891,
+        "act_select_f": 847,
+        "ttc_speed": 0,
+        "exit_rng": "0x092e",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/1f_bob_to_wf.m64",
+          "start_m64": "tools/jp_port/chain/v022.m64",
+          "target_zone": "24.1",
+          "dur_f": 891,
+          "act_select_f": 847,
+          "ttc_speed": 0,
+          "exit_rng": "0x092e",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "1f_ccm_to_bob": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/1f_ccm_to_bob.m64",
+        "start_m64": "tools/jp_port/chain/v006.m64",
+        "target_zone": "9.1",
+        "dur_f": 992,
+        "act_select_f": 941,
+        "ttc_speed": 0,
+        "exit_rng": "0x7e80",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/1f_ccm_to_bob.m64",
+          "start_m64": "tools/jp_port/chain/v006.m64",
+          "target_zone": "9.1",
+          "dur_f": 992,
+          "act_select_f": 941,
+          "ttc_speed": 0,
+          "exit_rng": "0x7e80",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "1f_ccm_to_wf": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/1f_ccm_to_wf.m64",
+        "start_m64": "tools/jp_port/chain/v006.m64",
+        "target_zone": "24.1",
+        "dur_f": 1226,
+        "act_select_f": 1182,
+        "ttc_speed": 0,
+        "exit_rng": "0x5564",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/1f_ccm_to_wf.m64",
+          "start_m64": "tools/jp_port/chain/v006.m64",
+          "target_zone": "24.1",
+          "dur_f": 1226,
+          "act_select_f": 1182,
+          "ttc_speed": 0,
+          "exit_rng": "0x5564",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "1f_jrb_to_2f_ttm": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/1f_jrb_to_2f_ttm.m64",
+        "start_m64": "tools/jp_port/chain/v066.m64",
+        "target_zone": "36.1",
+        "dur_f": 1320,
+        "act_select_f": 1276,
+        "ttc_speed": 0,
+        "exit_rng": "0x81ae",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/1f_jrb_to_2f_ttm.m64",
+          "start_m64": "tools/jp_port/chain/v066.m64",
+          "target_zone": "36.1",
+          "dur_f": 1320,
+          "act_select_f": 1276,
+          "ttc_speed": 0,
+          "exit_rng": "0x81ae",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "1f_wf_to_bbh": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/1f_wf_to_bbh.m64",
+        "start_m64": "tools/jp_port/chain/v016.m64",
+        "target_zone": "4.1",
+        "dur_f": 1107,
+        "act_select_f": 1062,
+        "ttc_speed": 0,
+        "exit_rng": "0x651a",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/1f_wf_to_bbh.m64",
+          "start_m64": "tools/jp_port/chain/v016.m64",
+          "target_zone": "4.1",
+          "dur_f": 1107,
+          "act_select_f": 1062,
+          "ttc_speed": 0,
+          "exit_rng": "0x651a",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_sl_to_3f_stairs": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/2f_sl_to_3f_stairs.m64",
+        "start_m64": "tools/jp_port/chain/v086.m64",
+        "target_zone": "15.1",
+        "dur_f": 1140,
+        "act_select_f": 1096,
+        "ttc_speed": 0,
+        "exit_rng": "0x4aab",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/2f_sl_to_3f_stairs.m64",
+          "start_m64": "tools/jp_port/chain/v086.m64",
+          "target_zone": "15.1",
+          "dur_f": 1140,
+          "act_select_f": 1096,
+          "ttc_speed": 0,
+          "exit_rng": "0x4aab",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_sl_to_thi": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/2f_sl_to_thi.m64",
+        "start_m64": "tools/jp_port/chain/v086.m64",
+        "target_zone": "13.1",
+        "dur_f": 837,
+        "act_select_f": 792,
+        "ttc_speed": 0,
+        "exit_rng": "0x7d5a",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/2f_sl_to_thi.m64",
+          "start_m64": "tools/jp_port/chain/v086.m64",
+          "target_zone": "13.1",
+          "dur_f": 837,
+          "act_select_f": 792,
+          "ttc_speed": 0,
+          "exit_rng": "0x7d5a",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_sl_to_ttm": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/2f_sl_to_ttm.m64",
+        "start_m64": "tools/jp_port/chain/v086.m64",
+        "target_zone": "36.1",
+        "dur_f": 523,
+        "act_select_f": 478,
+        "ttc_speed": 0,
+        "exit_rng": "0xc8d3",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/2f_sl_to_ttm.m64",
+          "start_m64": "tools/jp_port/chain/v086.m64",
+          "target_zone": "36.1",
+          "dur_f": 523,
+          "act_select_f": 478,
+          "ttc_speed": 0,
+          "exit_rng": "0xc8d3",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_thi_to_ttm": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/gpu-matrix/2f_thi_to_ttm/best.m64",
+        "start_m64": "tools/jp_port/chain/v080.m64",
+        "target_zone": "36.1",
+        "dur_f": 627,
+        "act_select_f": 537,
+        "ttc_speed": 0,
+        "exit_rng": "0x05ff",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/gpu-matrix/2f_thi_to_ttm/best.m64",
+          "start_m64": "tools/jp_port/chain/v080.m64",
+          "target_zone": "36.1",
+          "dur_f": 627,
+          "act_select_f": 537,
+          "ttc_speed": 0,
+          "exit_rng": "0x05ff",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_thi_to_wdw": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/2f_thi_to_wdw.m64",
+        "start_m64": "tools/jp_port/chain/v080.m64",
+        "target_zone": "11.1",
+        "dur_f": 514,
+        "act_select_f": 470,
+        "ttc_speed": 0,
+        "exit_rng": "0x2e5e",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/2f_thi_to_wdw.m64",
+          "start_m64": "tools/jp_port/chain/v080.m64",
+          "target_zone": "11.1",
+          "dur_f": 514,
+          "act_select_f": 470,
+          "ttc_speed": 0,
+          "exit_rng": "0x2e5e",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_ttm_to_sl": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/gpu-matrix/2f_ttm_to_sl/best.m64",
+        "start_m64": "tools/jp_port/chain/v073.m64",
+        "target_zone": "10.1",
+        "dur_f": 542,
+        "act_select_f": 494,
+        "ttc_speed": 0,
+        "exit_rng": "0x0d02",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/gpu-matrix/2f_ttm_to_sl/best.m64",
+          "start_m64": "tools/jp_port/chain/v073.m64",
+          "target_zone": "10.1",
+          "dur_f": 542,
+          "act_select_f": 494,
+          "ttc_speed": 0,
+          "exit_rng": "0x0d02",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_ttm_to_wdw": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/gpu-matrix/2f_ttm_to_wdw/best.m64",
+        "start_m64": "tools/jp_port/chain/v073.m64",
+        "target_zone": "11.1",
+        "dur_f": 407,
+        "act_select_f": 363,
+        "ttc_speed": 0,
+        "exit_rng": "0x4139",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/gpu-matrix/2f_ttm_to_wdw/best.m64",
+          "start_m64": "tools/jp_port/chain/v073.m64",
+          "target_zone": "11.1",
+          "dur_f": 407,
+          "act_select_f": 363,
+          "ttc_speed": 0,
+          "exit_rng": "0x4139",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_wdw_to_sl": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/gpu-matrix/2f_wdw_to_sl/best.m64",
+        "start_m64": "tools/jp_port/chain/v092.m64",
+        "target_zone": "10.1",
+        "dur_f": 587,
+        "act_select_f": 541,
+        "ttc_speed": 0,
+        "exit_rng": "0x78ae",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/gpu-matrix/2f_wdw_to_sl/best.m64",
+          "start_m64": "tools/jp_port/chain/v092.m64",
+          "target_zone": "10.1",
+          "dur_f": 587,
+          "act_select_f": 541,
+          "ttc_speed": 0,
+          "exit_rng": "0x78ae",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "2f_wdw_to_thi": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/2f_wdw_to_thi.m64",
+        "start_m64": "tools/jp_port/chain/v092.m64",
+        "target_zone": "13.1",
+        "dur_f": 566,
+        "act_select_f": 522,
+        "ttc_speed": 0,
+        "exit_rng": "0xe366",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/2f_wdw_to_thi.m64",
+          "start_m64": "tools/jp_port/chain/v092.m64",
+          "target_zone": "13.1",
+          "dur_f": 566,
+          "act_select_f": 522,
+          "ttc_speed": 0,
+          "exit_rng": "0xe366",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_rr_to_bits": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/3f_rr_to_bits.m64",
+        "start_m64": "tools/jp_port/chain/v099.m64",
+        "target_zone": "21.1",
+        "dur_f": 560,
+        "act_select_f": null,
+        "ttc_speed": 0,
+        "exit_rng": "0xdb7b",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/3f_rr_to_bits.m64",
+          "start_m64": "tools/jp_port/chain/v099.m64",
+          "target_zone": "21.1",
+          "dur_f": 560,
+          "act_select_f": null,
+          "ttc_speed": 0,
+          "exit_rng": "0xdb7b",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_rr_to_ttc_fast": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/3f_rr_to_ttc.m64",
+        "start_m64": "tools/jp_port/chain/v097.m64",
+        "target_zone": "14.1",
+        "dur_f": 388,
+        "act_select_f": 360,
+        "ttc_speed": 1,
+        "exit_rng": "0x0ada",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/3f_rr_to_ttc.m64",
+          "start_m64": "tools/jp_port/chain/v097.m64",
+          "target_zone": "14.1",
+          "dur_f": 388,
+          "act_select_f": 360,
+          "ttc_speed": 1,
+          "exit_rng": "0x0ada",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_rr_to_wmotr": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/3f_rr_to_wmotr/best.m64",
+        "start_m64": "tools/jp_port/chain/v099.m64",
+        "target_zone": "31.1",
+        "dur_f": 385,
+        "act_select_f": null,
+        "ttc_speed": null,
+        "exit_rng": null,
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/3f_rr_to_wmotr/best.m64",
+          "start_m64": "tools/jp_port/chain/v099.m64",
+          "target_zone": "31.1",
+          "dur_f": 385,
+          "act_select_f": null,
+          "ttc_speed": null,
+          "exit_rng": null,
+          "verified_frame0": true
+        },
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/3f_rr_to_wmotr.m64",
+          "start_m64": "tools/jp_port/chain/v097.m64",
+          "target_zone": "31.1",
+          "dur_f": 419,
+          "act_select_f": null,
+          "ttc_speed": null,
+          "exit_rng": "0xf85b",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_ttc_to_bits": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/3f_ttc_to_bits/best.m64",
+        "start_m64": "tools/jp_port/chain/v100.m64",
+        "target_zone": "21.1",
+        "dur_f": 886,
+        "act_select_f": null,
+        "ttc_speed": null,
+        "exit_rng": null,
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/3f_ttc_to_bits/best.m64",
+          "start_m64": "tools/jp_port/chain/v100.m64",
+          "target_zone": "21.1",
+          "dur_f": 886,
+          "act_select_f": null,
+          "ttc_speed": null,
+          "exit_rng": null,
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_ttc_to_rr": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/3f_ttc_to_rr.m64",
+        "start_m64": "tools/jp_port/chain/v100.m64",
+        "target_zone": "15.1",
+        "dur_f": 464,
+        "act_select_f": 436,
+        "ttc_speed": null,
+        "exit_rng": "0xa804",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/3f_ttc_to_rr.m64",
+          "start_m64": "tools/jp_port/chain/v100.m64",
+          "target_zone": "15.1",
+          "dur_f": 464,
+          "act_select_f": 436,
+          "ttc_speed": null,
+          "exit_rng": "0xa804",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_ttc_to_wmotr": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/3f_ttc_to_wmotr.m64",
+        "start_m64": "tools/jp_port/chain/v100.m64",
+        "target_zone": "31.1",
+        "dur_f": 269,
+        "act_select_f": null,
+        "ttc_speed": null,
+        "exit_rng": "0x7e5e",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/3f_ttc_to_wmotr.m64",
+          "start_m64": "tools/jp_port/chain/v100.m64",
+          "target_zone": "31.1",
+          "dur_f": 269,
+          "act_select_f": null,
+          "ttc_speed": null,
+          "exit_rng": "0x7e5e",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_wmotr_to_rr": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/3f_wmotr_to_rr.m64",
+        "start_m64": "tools/jp_port/chain/v106.m64",
+        "target_zone": "15.1",
+        "dur_f": 535,
+        "act_select_f": 507,
+        "ttc_speed": null,
+        "exit_rng": "0xb66b",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/3f_wmotr_to_rr.m64",
+          "start_m64": "tools/jp_port/chain/v106.m64",
+          "target_zone": "15.1",
+          "dur_f": 535,
+          "act_select_f": 507,
+          "ttc_speed": null,
+          "exit_rng": "0xb66b",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "3f_wmotr_to_ttc_fast": {
+      "best": {
+        "owner": "gpu-matrix",
+        "m64": "runs/hub_matrix/3f_wmotr_to_ttc_fast/best_fast1.m64",
+        "start_m64": "runs/hub_matrix/demo1_3f_reorg/step1_wmotr.m64",
+        "target_zone": "14.1",
+        "dur_f": 427,
+        "act_select_f": null,
+        "ttc_speed": 0,
+        "exit_rng": null,
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/3f_wmotr_to_ttc_fast/best_fast1.m64",
+          "start_m64": "runs/hub_matrix/demo1_3f_reorg/step1_wmotr.m64",
+          "target_zone": "14.1",
+          "dur_f": 427,
+          "act_select_f": null,
+          "ttc_speed": 0,
+          "exit_rng": null,
+          "verified_frame0": true
+        },
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/3f_wmotr_to_ttc.m64",
+          "start_m64": "tools/jp_port/chain/v106.m64",
+          "target_zone": "14.1",
+          "dur_f": 457,
+          "act_select_f": 428,
+          "ttc_speed": 0,
+          "exit_rng": "0x2338",
+          "verified_frame0": true
+        },
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/demo1_3f_reorg/step2_wmotr_to_ttc_fast1.m64",
+          "start_m64": "runs/hub_matrix/demo1_3f_reorg/step1_wmotr.m64",
+          "target_zone": "14.1",
+          "dur_f": 510,
+          "act_select_f": 466,
+          "ttc_speed": 1,
+          "exit_rng": null,
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_hmc_de_pause_lobby": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/basement_hmc_de_pause_lobby.m64",
+        "start_m64": "tools/jp_port/chain/v046.m64",
+        "target_zone": "6.1",
+        "dur_f": 344,
+        "act_select_f": null,
+        "ttc_speed": 0,
+        "exit_rng": "0x7bdb",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/basement_hmc_de_pause_lobby.m64",
+          "start_m64": "tools/jp_port/chain/v046.m64",
+          "target_zone": "6.1",
+          "dur_f": 344,
+          "act_select_f": null,
+          "ttc_speed": 0,
+          "exit_rng": "0x7bdb",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_hmc_de_to_lll": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/basement_hmc_de_to_lll.m64",
+        "start_m64": "tools/jp_port/chain/v046.m64",
+        "target_zone": "22.1",
+        "dur_f": 478,
+        "act_select_f": 434,
+        "ttc_speed": 0,
+        "exit_rng": "0x8aca",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/basement_hmc_de_to_lll.m64",
+          "start_m64": "tools/jp_port/chain/v046.m64",
+          "target_zone": "22.1",
+          "dur_f": 478,
+          "act_select_f": 434,
+          "ttc_speed": 0,
+          "exit_rng": "0x8aca",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_hmc_to_lll": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/bsmt_hmc_to_lll.m64",
+        "start_m64": "tools/jp_port/chain/v045.m64",
+        "target_zone": "22.1",
+        "dur_f": 531,
+        "act_select_f": 503,
+        "ttc_speed": null,
+        "exit_rng": "0x05ed",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/bsmt_hmc_to_lll.m64",
+          "start_m64": "tools/jp_port/chain/v045.m64",
+          "target_zone": "22.1",
+          "dur_f": 531,
+          "act_select_f": 503,
+          "ttc_speed": null,
+          "exit_rng": "0x05ed",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_hmc_to_ssl": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/bsmt_hmc_to_ssl.m64",
+        "start_m64": "tools/jp_port/chain/v045.m64",
+        "target_zone": "8.1",
+        "dur_f": 622,
+        "act_select_f": 594,
+        "ttc_speed": null,
+        "exit_rng": "0x3927",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/bsmt_hmc_to_ssl.m64",
+          "start_m64": "tools/jp_port/chain/v045.m64",
+          "target_zone": "8.1",
+          "dur_f": 622,
+          "act_select_f": 594,
+          "ttc_speed": null,
+          "exit_rng": "0x3927",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_lll_to_hmc": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/bsmt_lll_to_hmc.m64",
+        "start_m64": "tools/jp_port/chain/v052.m64",
+        "target_zone": "7.1",
+        "dur_f": 672,
+        "act_select_f": 643,
+        "ttc_speed": null,
+        "exit_rng": "0xf096",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/bsmt_lll_to_hmc.m64",
+          "start_m64": "tools/jp_port/chain/v052.m64",
+          "target_zone": "7.1",
+          "dur_f": 672,
+          "act_select_f": 643,
+          "ttc_speed": null,
+          "exit_rng": "0xf096",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_lll_to_lobby": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/bsmt_lll_to_lobby.m64",
+        "start_m64": "tools/jp_port/chain/v052.m64",
+        "target_zone": "6.1",
+        "dur_f": 375,
+        "act_select_f": null,
+        "ttc_speed": null,
+        "exit_rng": "0x5a12",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/bsmt_lll_to_lobby.m64",
+          "start_m64": "tools/jp_port/chain/v052.m64",
+          "target_zone": "6.1",
+          "dur_f": 375,
+          "act_select_f": null,
+          "ttc_speed": null,
+          "exit_rng": "0x5a12",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_ssl_to_hmc": {
+      "best": {
+        "owner": "scout-3",
+        "m64": "runs/hub_matrix/scout-3/basement_ssl_to_hmc.m64",
+        "start_m64": "tools/jp_port/chain/v059.m64",
+        "target_zone": "7.1",
+        "dur_f": 548,
+        "act_select_f": 504,
+        "ttc_speed": 0,
+        "exit_rng": "0x5147",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "scout-3",
+          "m64": "runs/hub_matrix/scout-3/basement_ssl_to_hmc.m64",
+          "start_m64": "tools/jp_port/chain/v059.m64",
+          "target_zone": "7.1",
+          "dur_f": 548,
+          "act_select_f": 504,
+          "ttc_speed": 0,
+          "exit_rng": "0x5147",
+          "verified_frame0": true
+        }
+      ]
+    },
+    "basement_ssl_to_lll": {
+      "best": {
+        "owner": "tas120-explorer",
+        "m64": "runs/hub_matrix/tas120-explorer/bsmt_ssl_to_lll.m64",
+        "start_m64": "tools/jp_port/chain/v058.m64",
+        "target_zone": "22.1",
+        "dur_f": 455,
+        "act_select_f": 426,
+        "ttc_speed": null,
+        "exit_rng": "0x96d2",
+        "verified_frame0": true
+      },
+      "variants": [
+        {
+          "owner": "tas120-explorer",
+          "m64": "runs/hub_matrix/tas120-explorer/bsmt_ssl_to_lll.m64",
+          "start_m64": "tools/jp_port/chain/v058.m64",
+          "target_zone": "22.1",
+          "dur_f": 455,
+          "act_select_f": 426,
+          "ttc_speed": null,
+          "exit_rng": "0x96d2",
+          "verified_frame0": true
+        },
+        {
+          "owner": "gpu-matrix",
+          "m64": "runs/hub_matrix/basement_ssl_to_lll/best.m64",
+          "start_m64": "tools/jp_port/chain/v059.m64",
+          "target_zone": "22.1",
+          "dur_f": 479,
+          "act_select_f": 347,
+          "ttc_speed": null,
+          "exit_rng": null,
+          "verified_frame0": true
+        }
+      ]
+    }
+  }
+}

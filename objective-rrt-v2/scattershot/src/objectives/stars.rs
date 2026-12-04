@@ -44,11 +44,11 @@
 //! ```
 
 use anyhow::{Result, bail};
-use obrrt_core::{Obj, St, bhv_addr};
+use obrrt_core::{Obj, St};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::util::{bucket, dist, pack_pos};
+use super::util::{BhvSet, bucket, dist, pack_pos};
 use crate::objective::{Cx, Objective};
 
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
@@ -136,7 +136,7 @@ fn speed_step() -> f32 {
 
 pub struct Collect {
     kind: Kind,
-    bhvs: Vec<u32>,
+    bhvs: BhvSet,
     p: Params,
     cap_flag: u32,
     fields: &'static [&'static str],
@@ -180,13 +180,7 @@ impl Collect {
             OneOrMany::One(s) => vec![s.clone()],
             OneOrMany::Many(v) => v.clone(),
         };
-        let mut bhvs = Vec::new();
-        for n in &names {
-            match bhv_addr(n) {
-                Some(a) => bhvs.push(a),
-                None => bail!("unknown behaviour {n}"),
-            }
-        }
+        let bhvs = BhvSet::validated(names)?;
         let cap_flag = match (kind, p.cap.as_deref()) {
             (Kind::Cap, Some("wing")) => MARIO_WING_CAP,
             (Kind::Cap, Some("metal")) => MARIO_METAL_CAP,
@@ -242,7 +236,8 @@ impl Collect {
     }
 
     fn candidates<'a>(&self, st: &'a St) -> Vec<&'a Obj> {
-        objs(st).iter().filter(|o| self.bhvs.contains(&o.bhv) && self.wanted(st, o)).collect()
+        let addrs = self.bhvs.addrs();
+        objs(st).iter().filter(|o| addrs.contains(&o.bhv) && self.wanted(st, o)).collect()
     }
 }
 

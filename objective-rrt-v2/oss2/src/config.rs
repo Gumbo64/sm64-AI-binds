@@ -20,6 +20,7 @@ pub enum TrialGoal {
     Keys { n: u8, zone: Option<(u16, u8)> },
     Zone { level: u16, area: u8 },
     DddSub,
+    Ending,
     Credits,
 }
 
@@ -31,6 +32,9 @@ impl TrialGoal {
         };
         if s == "ddd" {
             return Ok(TrialGoal::DddSub);
+        }
+        if s == "ending" {
+            return Ok(TrialGoal::Ending);
         }
         if s == "credits" {
             return Ok(TrialGoal::Credits);
@@ -53,10 +57,10 @@ impl TrialGoal {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area });
         }
-        anyhow::bail!("OSS_TRIAL_GOAL: expected stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | credits, got {s}")
+        anyhow::bail!("OSS_TRIAL_GOAL: expected stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
     }
 
-    pub fn met_cell(self, key: &[Entry], busy: bool) -> bool {
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos_y: i16) -> bool {
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {
             if o == 0 {
@@ -70,16 +74,22 @@ impl TrialGoal {
             }
         }
         let (lv, ar) = ((la >> 8) as u16, (la & 0xFF) as u8);
+        let is_peach_ending = lv == 16 && ar == 1 && busy && pos_y >= 4000;
+        let is_credits = lv == 25;
         match self {
             TrialGoal::Stars { n, zone } => {
-                stars >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+                stars >= n as i32
+                    && zone.is_none_or(|(zl, za)| {
+                        lv == zl && ar == za && (!busy || (zl == 16 && za == 1 && n >= 16 && pos_y >= 4000))
+                    })
             }
             TrialGoal::Keys { n, zone } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
             }
             TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
             TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
-            TrialGoal::Credits => keys >= 1 && stars >= 16 && lv == 12,
+            TrialGoal::Ending => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
+            TrialGoal::Credits => keys >= 1 && stars >= 16 && is_credits,
         }
     }
 }

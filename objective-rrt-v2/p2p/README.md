@@ -146,10 +146,10 @@ peer is charged for it like any other replay. A replay that enters the zone
 sooner than we do, or a zone we haven't reached, is played whole: its way in
 is the news.
 
-### Speed mode
+### Solved-route optimization
 
-`--mode speedup --load-m64 route.m64` runs the hook too. Speed mode's epochs
-may start a fresh archive (`Search::reset_for_speedup`); the bridge notices
+`--load-m64 route.m64` runs the hook too (OSS2's unified adaptive loop auto-promotes
+to solved-route optimization). Persistent-tree epochs may start a fresh archive (`Search::reset_for_speedup`); the bridge notices
 (fewer nodes or replacements than at its last step) and starts over from it.
 
 Each round also publishes, ahead of everything else, the replay to every

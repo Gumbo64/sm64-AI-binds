@@ -49,7 +49,8 @@ def _finish_visit_tail(sess, visit, exp_next, req_sb, req_sf, jp_cs0, jp_sf0, ma
 
 def run_lockstep_eval(us_gen, jp_gen, cu, cj, u_chunks, j_chunks, u_idx0, u_target,
                       us_pads, visit, exp_next, us_cs0, us_sf0, jp_cs0, jp_sf0,
-                      prefix_tuples=None, prev_btn0=0, max_hub_dist=None, pos_diff_thresh=2.5, pd_gain=None):
+                      prefix_tuples=None, prev_btn0=0, max_hub_dist=None, pos_diff_thresh=2.5, pd_gain=None,
+                      exp_next_area=None):
     """Replay optional prefix_tuples on JP (while stepping US appropriately? No: prefix is applied BEFORE lockstep OR in place),
     then run LockstepSession from u_idx0 to u_target.
     Returns dict with passed, jp_tuples, delta, end_dist, first_diff, progress_rel, etc.
@@ -156,6 +157,7 @@ def run_lockstep_eval(us_gen, jp_gen, cu, cj, u_chunks, j_chunks, u_idx0, u_targ
     passed = C.check_visit_passed(
         visit, su, sj, us_cs0, us_sf0, jp_cs0, jp_sf0,
         expected_next_level=exp_next, max_hub_dist=max_hub_dist,
+        expected_next_area=exp_next_area,
     )
     end_dist = su.pos_dist(sj) if su.level == sj.level else 99999.0
     return {
@@ -192,6 +194,7 @@ def _worker_batch_prefix_trials(job):
     u_target = job["u_target"]
     visit = job["visit"]
     exp_next = job["exp_next"]
+    exp_next_area = job.get("exp_next_area")
     us_cs0 = job["us_cs0"]
     us_sf0 = job["us_sf0"]
     jp_cs0 = job["jp_cs0"]
@@ -282,6 +285,7 @@ def _worker_batch_prefix_trials(job):
         passed = C.check_visit_passed(
             visit, su, sj, us_cs0, us_sf0, jp_cs0, jp_sf0,
             expected_next_level=exp_next, max_hub_dist=max_hub_dist,
+            expected_next_area=exp_next_area,
         )
         end_dist = su.pos_dist(sj) if su.level == sj.level else 99999.0
 
@@ -323,6 +327,7 @@ def _worker_eval_splice_batch(job):
     us_goal = job["us_goal"]  # dict: pos, vel, yaw, action, coins, rc, stars, level, area
     visit = job["visit"]
     exp_next = job["exp_next"]
+    exp_next_area = job.get("exp_next_area")
     req_sb = job["req_sb"]
     req_sf = job["req_sf"]
     jp_cs0 = job["jp_cs0"]
@@ -356,7 +361,7 @@ def _worker_eval_splice_batch(job):
             actual_len = idx + 1
             if sj.held_obj != 0:
                 ever_held = True
-            if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next):
+            if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next, expected_next_area=exp_next_area):
                 early_win = True
                 break
             if want_mstop and (sj.time_stop & 0x08) != 0 and sj.coins >= gcoins and sj.red_coins >= grc:
@@ -396,6 +401,9 @@ def _worker_eval_splice_batch(job):
         if sj.health < 0x100:
             loss += 10000.0
         loss += 0.25 * abs(actual_len - job["base_len"])
+        max_extra_len = job.get("max_extra_len")
+        if max_extra_len is not None and actual_len > job["base_len"] + max_extra_len:
+            loss += 80.0 * (actual_len - (job["base_len"] + max_extra_len))
 
         if early_win:
             loss = -10000.0 + actual_len
@@ -456,6 +464,7 @@ def _worker_eval_tail_batch(job):
     j_chunks = job["j_chunks"]
     visit = job["visit"]
     exp_next = job["exp_next"]
+    exp_next_area = job.get("exp_next_area")
     req_sb = job["req_sb"]
     req_sf = job["req_sf"]
     jp_cs0 = job["jp_cs0"]
@@ -465,9 +474,15 @@ def _worker_eval_tail_batch(job):
     need_coins = job.get("need_coins", 0)
     need_rc = job.get("need_rc", 0)
 
+    global _W_CJ
     results = []
     for cid, seq in job["candidates"]:
-        C.restore_mutable(_W_JP_GEN, _W_CJ, j_chunks)
+        trapped = False
+        try:
+            C.restore_mutable(_W_JP_GEN, _W_CJ, j_chunks)
+        except Exception:
+            _W_CJ = _W_JP_GEN.create_game()
+            C.restore_mutable(_W_JP_GEN, _W_CJ, j_chunks)
         sj = C.FastState(_W_CJ, C.JP)
         min_dist = 1e9
         got_goal = False
@@ -484,15 +499,20 @@ def _worker_eval_tail_batch(job):
             dlg_guard = 0
             while (sj.in_blocking_dialog() or sj.in_save_menu()) and dlg_guard < 160:
                 mp = C.save_menu_mash_pad(sj, prev_btn)
-                _W_CJ.step_game(mp)
+                try:
+                    _W_CJ.step_game(mp)
+                except Exception:
+                    trapped = True
+                    _W_CJ = _W_JP_GEN.create_game()
+                    break
                 extra_pads.append((mp.button, mp.stick_x, mp.stick_y))
                 prev_btn = mp.button
                 jp_out_len += 1
                 dlg_guard += 1
-                if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next) and not sj.busy():
+                if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next, expected_next_area=exp_next_area) and not sj.busy():
                     passed = True
                     break
-            if passed:
+            if passed or trapped:
                 break
             if b == -1:
                 # 3-Priority Dynamic Camera-Relative Homing:
@@ -540,7 +560,12 @@ def _worker_eval_tail_batch(job):
                 b, sx, sy = db, dsx, dsy
             else:
                 p = GamePad(b, sx, sy)
-            _W_CJ.step_game(p)
+            try:
+                _W_CJ.step_game(p)
+            except Exception:
+                trapped = True
+                _W_CJ = _W_JP_GEN.create_game()
+                break
             extra_pads.append((b, sx, sy))
             prev_btn = b
             jp_out_len += 1
@@ -557,17 +582,22 @@ def _worker_eval_tail_batch(job):
                 if not got_goal:
                     got_goal = True
                     goal_frame = jp_out_len
-                if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next):
+                if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next, expected_next_area=exp_next_area):
                     passed = True
                     break
                 # Once goal collected, auto-mash until we exit to exp_next!
                 for _ in range(180):
                     mp = C.save_menu_mash_pad(sj, prev_btn)
-                    _W_CJ.step_game(mp)
+                    try:
+                        _W_CJ.step_game(mp)
+                    except Exception:
+                        trapped = True
+                        _W_CJ = _W_JP_GEN.create_game()
+                        break
                     extra_pads.append((mp.button, mp.stick_x, mp.stick_y))
                     prev_btn = mp.button
                     jp_out_len += 1
-                    if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next) and not sj.busy():
+                    if C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next, expected_next_area=exp_next_area) and not sj.busy():
                         passed = True
                         break
                 break
@@ -590,7 +620,9 @@ def _worker_eval_tail_batch(job):
                     min_dist = d
 
         # Score
-        if passed:
+        if trapped:
+            loss = 1e8
+        elif passed:
             loss = -100000.0 + jp_out_len
         elif got_goal:
             loss = -50000.0 + goal_frame
@@ -850,7 +882,7 @@ def crossover_seq(rng, s1, s2):
 # Main Parallel Splicer Engine
 # ---------------------------------------------------------------------------
 class SplicerPool:
-    def __init__(self, workers=14):
+    def __init__(self, workers=4):
         self.workers = workers
         self.pool = concurrent.futures.ProcessPoolExecutor(
             max_workers=workers, initializer=_init_worker
@@ -872,7 +904,7 @@ class SplicerPool:
     def run_strategy2_waits_and_rng(
         self, u_chunks, j_chunks, u_idx0, u_target, visit, exp_next,
         us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0,
-        max_wait=48, include_hub_rng=True, max_hub_dist=None,
+        max_wait=48, include_hub_rng=True, max_hub_dist=None, exp_next_area=None,
     ):
         cands = []
         # 2A: Pure waits 1..max_wait
@@ -898,7 +930,7 @@ class SplicerPool:
         jobs = [{
             "u_chunks": u_chunks, "j_chunks": j_chunks,
             "u_idx0": u_idx0, "u_target": u_target,
-            "visit": visit, "exp_next": exp_next,
+            "visit": visit, "exp_next": exp_next, "exp_next_area": exp_next_area,
             "us_cs0": us_cs0, "us_sf0": us_sf0,
             "jp_cs0": jp_cs0, "jp_sf0": jp_sf0,
             "prev_btn0": prev_btn0, "max_hub_dist": max_hub_dist,
@@ -921,6 +953,7 @@ class SplicerPool:
     def run_strategy2c_micro_nudges(
         self, u_chunks, j_chunks, u_idx0, u_target, us_pads, visit, exp_next,
         us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0, window_len=24, n_cands=112, seed=42, max_hub_dist=None,
+        exp_next_area=None,
     ):
         """Try n_cands tiny in-level perturbations over [u_idx0 .. u_idx0 + window_len] then full Lockstep."""
         rng = random.Random(seed)
@@ -950,7 +983,7 @@ class SplicerPool:
         jobs = [{
             "u_chunks": u_chunks, "j_chunks": j_chunks,
             "u_idx0": u_idx0, "u_target": u_target,
-            "visit": visit, "exp_next": exp_next,
+            "visit": visit, "exp_next": exp_next, "exp_next_area": exp_next_area,
             "us_cs0": us_cs0, "us_sf0": us_sf0,
             "jp_cs0": jp_cs0, "jp_sf0": jp_sf0,
             "prev_btn0": prev_btn0, "max_hub_dist": max_hub_dist,
@@ -978,6 +1011,7 @@ class SplicerPool:
         u_chunks, j_chunks, u_idx0, u_target, us_pads, visit, exp_next,
         us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0,
         window_len=60, pop_size=56, generations=14, seed=100, time_budget=15.0, max_hub_dist=None,
+        exp_next_area=None, max_extra_len=None,
     ):
         """Evolve a local splice over W frames to match US state at u_idx0 + W,
         periodically testing full Lockstep suffix replay on the top 14 elites!
@@ -1066,7 +1100,8 @@ class SplicerPool:
             batches = self._split_batches(indexed)
             jobs = [{
                 "j_chunks": j_chunks, "us_goal": us_goal, "base_len": W,
-                "visit": visit, "exp_next": exp_next,
+                "max_extra_len": max_extra_len,
+                "visit": visit, "exp_next": exp_next, "exp_next_area": exp_next_area,
                 "req_sb": req_sb, "req_sf": req_sf,
                 "jp_cs0": jp_cs0, "jp_sf0": jp_sf0,
                 "candidates": b,
@@ -1110,7 +1145,7 @@ class SplicerPool:
                 vjobs = [{
                     "u_chunks": u_chunks, "j_chunks": j_chunks,
                     "u_idx0": u_idx0, "u_target": u_target,
-                    "visit": visit, "exp_next": exp_next,
+                    "visit": visit, "exp_next": exp_next, "exp_next_area": exp_next_area,
                     "us_cs0": us_cs0, "us_sf0": us_sf0,
                     "jp_cs0": jp_cs0, "jp_sf0": jp_sf0,
                     "prev_btn0": prev_btn0, "max_hub_dist": max_hub_dist,
@@ -1159,7 +1194,7 @@ class SplicerPool:
         self, j_chunks, base_tail_tuples, visit, exp_next,
         req_sb, req_sf, jp_cs0, jp_sf0, fallback_target,
         target_bhvs=None, need_coins=0, need_rc=0,
-        pop_size=56, generations=22, seed=777, time_budget=25.0,
+        pop_size=56, generations=22, seed=777, time_budget=25.0, exp_next_area=None,
     ):
         t_start = time.time()
         rng = random.Random(seed)
@@ -1190,7 +1225,7 @@ class SplicerPool:
             indexed = list(enumerate(pop))
             batches = self._split_batches(indexed)
             jobs = [{
-                "j_chunks": j_chunks, "visit": visit, "exp_next": exp_next,
+                "j_chunks": j_chunks, "visit": visit, "exp_next": exp_next, "exp_next_area": exp_next_area,
                 "req_sb": req_sb, "req_sf": req_sf,
                 "jp_cs0": jp_cs0, "jp_sf0": jp_sf0,
                 "fallback_target": fallback_target,

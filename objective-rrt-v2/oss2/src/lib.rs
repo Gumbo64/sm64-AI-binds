@@ -23,12 +23,16 @@ pub use objective_scattershot::{objective, objectives, util};
 pub mod archive;
 pub mod config;
 pub mod ga;
+pub mod gpu_seed;
 pub mod inputs;
+pub mod matrix;
+pub mod memstats;
 pub mod run;
 pub mod search;
 pub mod share;
 pub mod speed;
 pub mod store;
+pub mod validate;
 
 #[cfg(test)]
 pub mod testutil;

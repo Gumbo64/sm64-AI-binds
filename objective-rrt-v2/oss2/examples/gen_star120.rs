@@ -32,9 +32,16 @@ const BOWSER_KINDS: &[&str] = &["BowserGrabTail", "BowserThrowAtBomb"];
 /// has any of these placed behaviours.
 const COMPANIONS: &[(&str, &[&str])] = &[
     ("KoopaRaceReachFlag", &["bhvKoopaRaceEndpoint"]),
+    ("PenguinRaceTalk", &["bhvRacingPenguin"]),
     ("PenguinRaceWin", &["bhvRacingPenguin"]),
+    ("PenguinRaceClaim", &["bhvRacingPenguin"]),
     ("SnowmanLeadBody", &["bhvSnowmansBottom"]),
     ("EyerokPunchEye", &["bhvEyerokBoss"]),
+    ("BossGrabRelease", &["bhvKingBobomb"]),
+    ("PyramidPillarTouch", &["bhvPyramidPillarTouchDetector"]),
+    ("SecretTriggerTouch", &["bhvHiddenStarTrigger"]),
+    ("MrICircle", &["bhvMrI"]),
+    ("PoleClimb", &["bhvPoleGrabbing", "bhvGiantPole", "bhvDDDPole"]),
     ("ShellRide", &["bhvKoopa", "bhvKoopaShellUnderwater"]),
     ("WaterRingSwimThrough", &["bhvMantaRay", "bhvJetStreamRingSpawner"]),
     ("CannonFire", &["bhvCannon", "bhvWaterBombCannon", "bhvCannonClosed", "bhvBobombBuddyOpensCannon"]),
@@ -72,13 +79,13 @@ fn variants() -> Vec<(i16, u8, i16, i32)> {
 
 fn state(level: u16, area: u8, course: i16, pos: [f32; 3]) -> St {
     St {
-        frame: 0, pos, vel: [0.0; 3], forward_vel: 0.0, yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
+        frame: 0, pos, vel: [0.0; 3], forward_vel: 0.0, slide_vel: [0.0; 2], yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
         cam_yaw: 0, action: 0x0C40_0201, mario_flags: 0, holding: false, held_slot: None, red_coins: 0, level, area,
         act: 1, course, stars: 0, keys: 0, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: pos[1], ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, objects: Some(Arc::new(Vec::new())),
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, objects: Some(Arc::new(Vec::new())),
     }
 }
 
@@ -123,6 +130,122 @@ fn writes(tree: &Tree, s: &St) -> bool {
 
 fn camel(dir: &str) -> String {
     dir.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect()
+}
+
+/// Verified mid-level `RngLens` choke points keyed by `(level, area)` (kept in
+/// sync with `oss2/atlases/star120_jp.json` and `tools/tas120_explore/rng_chokepoints_star120.json`).
+fn rng_chokepoint_lenses(level: u16, area: u8) -> Vec<Value> {
+    let sphere = |name: &str, doc: &str, c: [f64; 3], r: f64, rng: u32, gt_mod: u32, gt_step: u32, coins: Option<(i16, i16)>| {
+        let mut p = json!({
+            "level": level, "area": area,
+            "center": c, "radius": r,
+            "grid_log2": 0, "rng_buckets": rng, "gt_mod": gt_mod,
+        });
+        if gt_mod > 0 {
+            p["gt_step"] = gt_step.into();
+        }
+        if let Some((lo, hi)) = coins {
+            p["min_coins"] = lo.into();
+            p["max_coins"] = hi.into();
+        }
+        if level != 6 {
+            p["stitch"] = json!({"bridge_frames": 24, "rng_match": "any"});
+        }
+        json!({"kind": "RngLens", "name": name, "doc": doc, "params": p})
+    };
+    let boxed = |name: &str, doc: &str, lo: [f64; 3], hi: [f64; 3], rng: u32, coins: Option<(i16, i16)>| {
+        let mut p = json!({
+            "level": level, "area": area,
+            "min": lo, "max": hi,
+            "grid_log2": 0, "rng_buckets": rng, "gt_mod": 0,
+        });
+        if let Some((c_lo, c_hi)) = coins {
+            p["min_coins"] = c_lo.into();
+            p["max_coins"] = c_hi.into();
+        }
+        if level != 6 {
+            p["stitch"] = json!({"bridge_frames": 24, "rng_match": "any"});
+        }
+        json!({"kind": "RngLens", "name": name, "doc": doc, "params": p})
+    };
+    match (level, area) {
+        (24, 1) => vec![
+            sphere("WFPreBlueSwitchRng", "Exact bhvBlueCoinSwitch (-2500, 384, -250) approach on V014 100c.", [-2500.0, 480.0, -250.0], 600.0, 12, 0, 1, Some((10, 90))),
+            sphere("WFMidRampRng", "Mid-ramp before Piranha/Thwomp coin scatter (~20c in 7310M).", [1412.0, 922.0, 2645.0], 600.0, 12, 0, 1, Some((10, 85))),
+        ],
+        (4, 1) => vec![
+            sphere("BBHFoyerRng", "Mansion foyer pre-Boo swarm & moving-platform gt phase (V024 Pure_GT, V026/V027 Pure_RNG).", [231.0, 100.0, -734.0], 650.0, 8, 8, 15, Some((0, 95))),
+            sphere("BBH2FBlueSwitchRng", "Exact 2F bhvBlueCoinSwitch (640, 1741, 760) on V027 100c.", [640.0, 1741.0, 760.0], 550.0, 12, 0, 1, Some((15, 95))),
+        ],
+        (7, 1) => vec![
+            sphere("HMCPreBlueSwitchRng", "Exact bhvBlueCoinSwitch (5145, -767, -2954) + Rolling Rocks/Eye timing on V041 100c.", [5145.0, -767.0, -2954.0], 650.0, 8, 8, 15, Some((15, 95))),
+            sphere("HMCToxicDorrieRng", "Toxic Maze / Dorrie cavern transit (~40-60c in 7310M, Both_RNG_and_GT).", [2100.0, -900.0, -4300.0], 750.0, 8, 8, 15, Some((20, 95))),
+        ],
+        (22, 1) => vec![
+            sphere("LLLEntryPhaseRng", "LLL spawn platform gGlobalTimer bully/tilting-platform cycle (V048..V052 Pure_GT + V053).", [-3837.0, 150.0, 6272.0], 750.0, 8, 8, 15, Some((0, 95))),
+        ],
+        (22, 2) => vec![
+            sphere("LLLVolcanoEntryRng", "Volcano entry L22 A2 (-955, 1103, -1029) right before final 100c/S5 climb.", [-955.0, 1103.0, -1029.0], 700.0, 8, 8, 15, Some((40, 99))),
+        ],
+        (8, 1) => vec![
+            boxed("SSLPreTopHoleRng", "A1 pre-Top-Hole 1-way Pyramid drop at 45..65c (decouples Pokey/FlyGuy A1 scatter from Pyramid A2).", [-1200.0, 1800.0, -1200.0], [1200.0, 3600.0, 1200.0], 16, Some((40, 75))),
+        ],
+        (8, 2) => vec![
+            sphere("SSLPyramidBlueSwitchRng", "Exact Pyramid L8 A2 bhvBlueCoinSwitch (-719, 0, 4772) + mid-climb choke.", [-719.0, 100.0, 4772.0], 750.0, 16, 0, 1, Some((45, 95))),
+        ],
+        (12, 1) => vec![
+            sphere("JRBPreBlueSwitchRng", "Exact JRB bhvBlueCoinSwitch (6011, -2966, -5511) & Clam/Unagi gt phase (+4c tightest slack).", [6011.0, -2966.0, -5511.0], 750.0, 8, 8, 15, Some((15, 95))),
+            sphere("JRBShipDeckRng", "Sunken/raised ship deck approach (~75-95c in 7310M) before final red coins.", [3147.0, 1536.0, 5762.0], 750.0, 8, 8, 15, Some((50, 99))),
+        ],
+        (36, 1) => vec![
+            sphere("TTMShroomSlideRng", "Mid-mountain shroom climb / pre-slide Monty Mole & FlyGuy scatter on V070 100c.", [-1870.0, -800.0, -3270.0], 750.0, 16, 0, 1, Some((10, 95))),
+        ],
+        (13, 1) => vec![
+            sphere("THIHugePipeRng", "Exact Huge Island bhvWarpPipe (-3072, 512, -3840) linking Huge <-> Tiny.", [-3072.0, 512.0, -3840.0], 700.0, 12, 0, 1, Some((0, 95))),
+            sphere("THIPreWigglerHoleRng", "Huge Island summit Top Hole (0, 3277, 0) right before Wiggler Cave L13 A3.", [0.0, 3277.0, 0.0], 650.0, 12, 0, 1, Some((0, 95))),
+        ],
+        (13, 2) => vec![
+            sphere("THITinyPipeRng", "Exact Tiny Island bhvWarpPipe (-922, 154, -1152) linking Tiny <-> Huge.", [-922.0, 154.0, -1152.0], 550.0, 12, 0, 1, Some((0, 95))),
+        ],
+        (10, 1) => vec![
+            sphere("SLMoneybagMeadowRng", "Exact bhvMoneybagHidden (-2400, 1177, -4200) meadow & post-Igloo exit (Both_RNG_and_GT).", [-2400.0, 1177.0, -4200.0], 750.0, 8, 8, 15, Some((10, 95))),
+        ],
+        (11, 1) => vec![
+            sphere("WDWPreTownRng", "Pre-Downtown cannon (-2688, 3328, 3198) / rim transition into 1-way Downtown L11 A2.", [-2688.0, 3328.0, 3198.0], 750.0, 16, 0, 1, Some((25, 90))),
+        ],
+        (11, 2) => vec![
+            sphere("WDWTownBlueSwitchRng", "Downtown L11 A2 plaza & Blue Coin Switch before final reds + 100c.", [-861.0, -2200.0, 583.0], 800.0, 16, 0, 1, Some((45, 99))),
+        ],
+        (15, 1) => vec![
+            sphere("RRPreBlueShaftRng", "Exact RR bhvBlueCoinSwitch (-6930, -1791, 521) wall-kick shaft on V094 100c.", [-6930.0, -1791.0, 521.0], 700.0, 16, 0, 1, Some((25, 95))),
+            sphere("RRMazeCruiserSplitRng", "Central Maze / Cruiser split hub (matches RRCarpetHub).", [1100.0, 920.0, -160.0], 750.0, 16, 0, 1, Some((15, 95))),
+        ],
+        (14, 1) => vec![
+            boxed("TTCLowerRng", "Lower cog/pendulum choke — proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds.", [-1200.0, -4800.0, -1200.0], [1800.0, -3000.0, 1600.0], 24, Some((0, 100))),
+            boxed("TTCMidChokeRng", "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109).", [-1600.0, -2500.0, -1600.0], [1600.0, 1200.0, 1600.0], 24, Some((0, 100))),
+            boxed("TTCUpperCogRng", "Upper Thwomp / Moving Bars / Spinner cog choke.", [-1600.0, 1400.0, -1600.0], [1600.0, 3800.0, 1600.0], 16, Some((0, 100))),
+        ],
+        (6, 3) => vec![
+            sphere("PreSSLPaintingRng", "Pre-SSL wall painting entry sphere (feeds multi-seed entry bank into V057 SSL 100c).", [-2923.0, -1177.0, -1124.0], 450.0, 16, 0, 1, None),
+        ],
+        (6, 2) => vec![
+            sphere("PreRRPaintingRng", "Pre-RR 3F entry sphere (feeds multi-seed entry bank into V094 RR 100c).", [-3431.0, 2816.0, 5834.0], 450.0, 16, 0, 1, None),
+            sphere("PreTTCPaintingRng", "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC).", [-359.0, 2611.0, 7282.0], 450.0, 24, 0, 1, None),
+        ],
+        _ => Vec::new(),
+    }
+}
+
+/// Optional `Rng::Toggle` directive rule for RNG/GT-coupled course Stages.
+fn rng_toggle_rule(level: u16, area: u8) -> Option<Value> {
+    let w = match (level, area) {
+        (14, 1) => return Some(json!({"weights": {"Rng::Toggle": 10.0}})),
+        (7, 1) | (8, 1) | (8, 2) | (10, 1) | (15, 1) => 6.0,
+        (24, 1) | (4, 1) | (22, 1) | (22, 2) | (12, 1) | (36, 1) | (13, 1) | (11, 1) | (11, 2) => 5.0,
+        (13, 2) => 4.0,
+        _ => return None,
+    };
+    Some(json!({"has_100c": false, "max_coins": 99, "weights": {"Rng::Toggle": w}}))
 }
 
 fn main() -> Result<()> {
@@ -267,6 +390,8 @@ fn main() -> Result<()> {
         if [30, 33, 34].contains(&a.level) {
             children.push(json!({"kind": "Boss", "name": format!("{}Boss", camel(&a.dir)), "doc": "Bowser: held, distance, his position, hp, action, facing; Mario's facing and spin while holding.", "params": {"bhv": "bhvBowser"}}));
         }
+        // Verified mid-level RngLens choke points & Rng::Toggle rules for RNG/GT-coupled areas.
+        children.extend(rng_chokepoint_lenses(a.level, a.area));
         let mut name = format!("{}{}", camel(&a.dir), if a.areas_in_level > 1 { a.area.to_string() } else { String::new() });
         while !names.insert(name.clone()) {
             name.push('_');
@@ -274,6 +399,9 @@ fn main() -> Result<()> {
         let mut params = json!({"level": a.level, "grid_log2": 8});
         if a.areas_in_level > 1 {
             params["area"] = a.area.into();
+        }
+        if let Some(rule) = rng_toggle_rule(a.level, a.area) {
+            params["directive_rules"] = json!([rule]);
         }
         stages.push(json!({"kind": "Stage", "name": name, "doc": format!("Level {} ({}) area {}: {} objectives from its objects.", a.level, a.dir, a.area, children.len()), "params": params, "children": children}));
     }

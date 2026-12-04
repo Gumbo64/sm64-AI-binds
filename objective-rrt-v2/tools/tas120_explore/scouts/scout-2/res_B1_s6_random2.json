@@ -1,0 +1,57 @@
+{
+  "tag": "B1_s6_random2",
+  "dt": 41.2,
+  "frames": 1862369,
+  "ttc_cells": 404,
+  "max_stars": 98,
+  "max_coins_bin": 0,
+  "max_rc": 2,
+  "star_sets_gt98": 0,
+  "bsw_states": {},
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 0,
+    "TTCLowerRng": 24,
+    "TTCMidChokeRng": 0,
+    "TTCUpperCogRng": 0
+  },
+  "best_m64": null,
+  "ga": {
+    "Object::Break": {
+      "added": 0,
+      "frames": 1627,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "RedCoin::Chain2": {
+      "added": 10,
+      "frames": 257891,
+      "improved": 1,
+      "met": 0,
+      "rate": 0.145,
+      "succ": 3,
+      "tried": 8
+    },
+    "RedCoin::Next": {
+      "added": 156,
+      "frames": 1183845,
+      "improved": 13,
+      "met": 17,
+      "rate": 0.35172413793103446,
+      "succ": 16,
+      "tried": 56
+    },
+    "Star::Collect": {
+      "added": 114,
+      "frames": 401810,
+      "improved": 2,
+      "met": 0,
+      "rate": 0.11904761904761904,
+      "succ": 10,
+      "tried": 19
+    }
+  }
+}

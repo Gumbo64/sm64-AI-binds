@@ -81,7 +81,12 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
             out.push(Arc::new(CannonFire::far(b, o)));
             if let Some(aim) = cannon_aim_yaw(o) {
                 for &(level, area, name, target, star) in CANNON_TARGETS {
-                    if (level, area) == (b.level as u32, b.area) && !b.has_star(star.0, star.1) {
+                    let needed = if name == "wdw_town" {
+                        wdw_town_missing(b) || !b.has_star(11, 6)
+                    } else {
+                        !b.has_star(star.0, star.1)
+                    };
+                    if (level, area) == (b.level as u32, b.area) && needed {
                         if let Some(f) = CannonFire::aimed(b, o, aim, name, target, star) {
                             out.push(Arc::new(f));
                         }
@@ -971,6 +976,10 @@ impl Objective for CannonEnter {
         if wdw_town_missing(b) {
             return 30.0;
         }
+        // WMotR's cannons reach the high/south clouds for the 8 airborne red coins.
+        if b.level as u32 == obrrt_core::layout::LEVEL_WMOTR && !b.has_star(23, 0) {
+            return 30.0;
+        }
         if c != 0 && b.course_done(c) { 1.0 } else { 8.0 }
     }
     fn base_criteria(&self, s: &St) -> bool {
@@ -1040,7 +1049,7 @@ fn flight_miss(cannon: [f32; 3], yaw: i32, pitch: i32, target: [f32; 3]) -> f32 
         pos[2] += fv * y.cos();
         vy = (vy - 1.0).max(-75.0);
         best = best.min(dist(pos, target));
-        if pos[1] < target[1] - 3000.0 {
+        if vy < 0.0 && pos[1] < target[1] - 3000.0 {
             break;
         }
     }
@@ -1406,5 +1415,25 @@ impl Objective for SunLookUp {
     }
     fn temperature(&self) -> f64 {
         0.5
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flight_miss_handles_high_targets_like_wmotr_high() {
+        let cannon_b = [-4456.0f32, 827.0, 191.0];
+        let target = [-2700.0f32, 4800.0, -4400.0];
+        // Aim yaw directly toward target, search pitch over cannon range 0..=0x38E3.
+        let dx = target[0] - cannon_b[0];
+        let dz = target[2] - cannon_b[2];
+        let yaw = (dx.atan2(dz) / std::f32::consts::TAU * 65536.0).round() as i32;
+        let mut best = f32::MAX;
+        for p in (0..=0x38E3).step_by(0x40) {
+            best = best.min(flight_miss(cannon_b, yaw, p, target));
+        }
+        assert!(best < 50.0, "wmotr_high flight_miss must not break on rising arc (got {best:.1})");
     }
 }

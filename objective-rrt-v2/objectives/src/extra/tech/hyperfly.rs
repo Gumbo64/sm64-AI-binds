@@ -138,9 +138,9 @@ impl HyperFly {
             out.push(Arc::new(HyperFly { zone, goal: Goal::DiveGain { target_fv }, deadline: 170 }));
         }
 
-        // Mode 3: Targeted hyperspeed flight toward high-value sky/level goals.
+        // Mode 3: Targeted wing-cap flight (`WingCap::RingSwoop` / `HyperFly`) toward high-value sky/level goals.
         let target_ready =
-            (b.action == ACT_FLYING && b.forward_vel >= 60.0) || b.action == ACT_SHOT_FROM_CANNON || (b.forward_vel >= 100.0 && launchable(b));
+            (b.action == ACT_FLYING && b.forward_vel >= 35.0) || b.action == ACT_SHOT_FROM_CANNON || (b.forward_vel >= 100.0 && launchable(b));
         if !target_ready {
             return;
         }
@@ -158,8 +158,14 @@ impl HyperFly {
                 cands.push((0, crate::star::rest_pos(o), 200.0));
             } else if name == "bhvRedCoin" {
                 cands.push((1, o.pos, 180.0));
-            } else if name == "bhvCoinFormation" && o.value > 0 {
+            } else if name == "bhvHiddenStarTrigger" {
+                // 5-coin sky rings (BoB S5 / 100c) and airborne secrets!
+                cands.push((1, o.pos, 220.0));
+            } else if name == "bhvCoinFormation" && (o.value > 0 || o.pos[1] > b.floor_y + 180.0) {
                 cands.push((2, o.pos, 250.0));
+            } else if zone.0 as u32 == LEVEL_SSL && zone.1 == 1 && matches!(name, "bhvPokey" | "bhvFlyGuy") {
+                // SSL A1 oasis blue/5-coin kills on Wing Cap approach before TopHole!
+                cands.push((2, o.pos, 220.0));
             } else if matches!(name, "bhvExclamationBox" | "bhvKingBobomb") {
                 cands.push((2, o.pos, 220.0));
             }
@@ -235,7 +241,7 @@ impl Objective for HyperFly {
             Goal::DiveGain { target_fv } => s.action == ACT_FLYING && s.forward_vel < target_fv && (s.pos[1] - s.floor_y) > 700.0,
             Goal::Target { pos, radius } => {
                 dist(s.pos, pos) >= radius
-                    && ((s.action == ACT_FLYING && s.forward_vel >= 60.0)
+                    && ((s.action == ACT_FLYING && s.forward_vel >= 35.0)
                         || s.action == ACT_SHOT_FROM_CANNON
                         || (s.forward_vel >= 100.0 && launchable(s)))
             }
@@ -256,7 +262,7 @@ impl Objective for HyperFly {
         if !s.alive() || s.zone() != self.zone || !has_wing_cap(s) || elapsed > self.deadline as f64 {
             return Eta::Lost;
         }
-        if s.action == ACT_FLYING && s.forward_vel < 40.0 && !matches!(self.goal, Goal::DiveGain { .. }) {
+        if s.action == ACT_FLYING && s.forward_vel < 25.0 && !matches!(self.goal, Goal::DiveGain { .. }) {
             return Eta::Lost;
         }
 
@@ -283,16 +289,23 @@ impl Objective for HyperFly {
                 let d = dist(s.pos, pos);
                 if s.stars > start.stars
                     || s.red_coins > start.red_coins
+                    || s.coins >= start.coins + 5
                     || (d < radius && (s.action == ACT_FLYING || grounded(s) || s.action == ACT_GROUND_POUND))
                 {
                     return Eta::Done;
                 }
                 let lf = launch_frames(s);
-                let flight = (d / s.forward_vel.max(60.0)) as f64;
+                let flight = (d / s.forward_vel.max(45.0)) as f64;
                 let yaw_to_tgt = ((pos[0] - s.pos[0]).atan2(pos[2] - s.pos[2]) * 32768.0 / std::f32::consts::PI) as i32;
                 let yaw_err = ((yaw_to_tgt - s.yaw as i32) as i16).unsigned_abs() as f64;
                 let turn_f = if s.hdist(pos) > 300.0 { yaw_err / 550.0 } else { 0.0 };
-                Eta::Frames(lf + flight + turn_f)
+                // 2-phase energy-aware climb cost: if slow while target is high above, reward diving to fv >= 58 first!
+                let energy_pen = if s.action == ACT_FLYING && pos[1] > s.pos[1] + 150.0 && s.forward_vel < 48.0 {
+                    ((58.0 - s.forward_vel).max(0.0) * 0.6) as f64
+                } else {
+                    0.0
+                };
+                Eta::Frames(lf + flight + turn_f + energy_pen)
             }
         }
     }
@@ -390,8 +403,13 @@ impl Objective for HyperFly {
                 Goal::Launch => (project_ahead(s.pos, traj[0].yaw, 2000.0, 0.0), false, false),
                 Goal::DiveGain { .. } => (project_ahead(s.pos, s.yaw, 2000.0, -1500.0), true, false),
                 Goal::Target { pos, .. } => {
-                    let near_above = s.hdist(pos) < 400.0 && pos[1] < s.pos[1] - 50.0;
-                    (pos, false, near_above)
+                    let need_dive = s.forward_vel < 48.0 && pos[1] > s.pos[1] + 150.0 && (s.pos[1] - s.floor_y) > 350.0;
+                    if need_dive {
+                        (project_ahead(s.pos, s.yaw, 1500.0, -1000.0), true, false)
+                    } else {
+                        let near_above = s.hdist(pos) < 400.0 && pos[1] < s.pos[1] - 50.0;
+                        (pos, false, near_above)
+                    }
                 }
             };
             let (cx_pd, cy_pd) = fly_pd(s, aim, is_dive_gain);
@@ -484,9 +502,11 @@ mod tests {
         lost_cap.mario_flags = 0;
         assert_eq!(obj.eta(&lost_cap, &s0, &mut Mem::default()), Eta::Lost);
 
-        // Lost: flying too slow (< 40) on non-DiveGain goal.
+        // Lost: flying too slow (< 25) on non-DiveGain goal; normal Wing Cap climb at fv=35 stays alive!
         let mut slow_fly = s6.clone();
         slow_fly.forward_vel = 35.0;
+        assert!(matches!(obj.eta(&slow_fly, &s0, &mut Mem::default()), Eta::Frames(_)));
+        slow_fly.forward_vel = 20.0;
         assert_eq!(obj.eta(&slow_fly, &s0, &mut Mem::default()), Eta::Lost);
 
         // Lost: past deadline.

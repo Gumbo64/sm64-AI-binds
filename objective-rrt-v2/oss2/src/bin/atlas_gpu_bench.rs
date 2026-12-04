@@ -872,7 +872,7 @@ fn play_and_record(
         {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
-            let save = (replay > cfg.replay_max).then(|| archive.pack(&game.save_state(), z));
+            let save = (replay > cfg.replay_max).then(|| archive.pack_game(game, z));
             if save.is_some() {
                 replay = 0;
             }
@@ -888,6 +888,15 @@ fn play_and_record(
                 pos,
                 wedges: st_wedges,
                 lava_boost: st_lava,
+                coin_sig: 0,
+                area_mask: 0,
+                coins: st.coins as i16,
+                star_bits: st.collected(),
+                caps: (st.save_flags & 0x0E) as u8,
+                ttc_speed: st.ttc_speed,
+                act: st.act,
+                rng_seed: st.rng_seed,
+                gt_phase: (st.global_timer / 15) as u16,
             });
             entered = false;
         }
@@ -1044,10 +1053,10 @@ fn cmd_explore(
     }
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
 
+    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
     let tree = Tree::load(&schema)?;
     let cfg = Config::from_env(Variant::named("pink").unwrap())?;
-    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
 
     // Prepare seed inputs (either boot skip_menu_pads or prefix of seed_m64!)
     let seed_pads: Vec<GamePad> = if let Some(p) = seed_m64 {
@@ -1543,10 +1552,10 @@ fn cmd_speedup(
     }
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
 
+    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
     let tree = Tree::load(&schema)?;
     let cfg = Config::from_env(Variant::named("pink").unwrap())?;
-    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let pads = load_m64(m64_path)?;
 
     let mut search = Search::new(&ggen, tree, cfg, seed)?;
@@ -1658,10 +1667,10 @@ fn cmd_repair_bench(
     configure_atlas_env(true);
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
 
+    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
     let tree = Tree::load(&schema)?;
     let cfg = Config::from_env(Variant::named("pink").unwrap())?;
-    let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let pads = load_m64(m64_path)?;
 
     // Replay m64 and capture Route + SaveStates at anchor points

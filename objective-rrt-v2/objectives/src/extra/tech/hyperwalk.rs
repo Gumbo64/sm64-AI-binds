@@ -183,6 +183,7 @@ pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
             INTERACT_WARP | INTERACT_WARP_DOOR | INTERACT_DOOR | INTERACT_BBH_ENTRANCE => (Goal::Entry, o.pos),
             INTERACT_GRABBABLE => (Goal::Holdable, o.pos),
             INTERACT_COIN if o.bhv_name() == "bhvRedCoin" => (Goal::Place, o.pos),
+            _ if matches!(o.bhv_name(), "bhvKoopaFlag" | "bhvKoopa") => (Goal::Place, o.pos),
             _ => continue,
         };
         typed.push(g);

@@ -10,13 +10,13 @@ use crate::objective::{Cx, Inst, Key, Objective, Tree};
 
 fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
     St {
-        frame: 0, pos, vel: [0.0; 3], forward_vel: fv, yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
+        frame: 0, pos, vel: [0.0; 3], forward_vel: fv, slide_vel: [0.0; 2], yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
         cam_yaw: 0, action: 0x0400_0440, mario_flags: 0, holding: false, held_slot: None, red_coins: 0, level, area,
         act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, objects: None,
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, objects: None,
     }
 }
 
@@ -83,7 +83,7 @@ fn headers_owned_by_core() {
         id, kind: "After".into(), name: None, doc: None, params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], config: Default::default(), version: None };
+    let t = Tree { insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }

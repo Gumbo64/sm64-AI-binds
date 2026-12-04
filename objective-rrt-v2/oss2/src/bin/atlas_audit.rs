@@ -28,12 +28,81 @@ fn fmt_key(tree: &Tree, key: &[Entry]) -> String {
     parts.join(" ")
 }
 
-fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_menu: bool, dump: Option<(usize, usize)>) -> Result<()> {
+fn atlas_audit_help() -> &'static str {
+    concat!(
+        "atlas_audit — OSS2 Atlas Linter, Reference-Replay Loop Auditor & Run Inspector\n\n",
+        "USAGE:\n",
+        "  atlas_audit validate --atlas <atlas.json> [--json]\n",
+        "  atlas_audit tas      --atlas <atlas.json> --m64 <tas.m64> [OPTIONS]\n",
+        "  atlas_audit run      --dir <run_dir> [OPTIONS]\n\n",
+        "SUBCOMMANDS:\n",
+        "  validate   Static linter for Atlas JSON (syntax, facet kinds, directive typos,\n",
+        "             stage filters, shadowed stages, mixed stage_bonus). Exits non-zero on error.\n",
+        "    --atlas <file>             Atlas JSON path (required)\n",
+        "    --json                     Emit machine-readable JSON report\n\n",
+        "  tas        Replay a reference .m64 through an Atlas to measure stage coverage,\n",
+        "             root fallthrough, compression, dwell fidelity, and controllable loops.\n",
+        "    --atlas <file>             Atlas JSON path (required)\n",
+        "    --m64 <file>               Reference .m64 replay path (required)\n",
+        "    --rom <rom.z64>            SM64 ROM (overrides OSS_ROM / SM64_ROM)\n",
+        "    --max-loops <N>            Max controllable loops printed (default: 30)\n",
+        "    --from-frame0              Start auditing at frame 0 (default: after menu)\n",
+        "    --dump <START..END>        Print per-frame state trace for frame range\n",
+        "    --max-root-frames <N>      Fail (exit != 0) if root fallthrough frames > N\n",
+        "    --max-loop-pct <F>         Fail (exit != 0) if controllable loop % > F\n",
+        "    --json                     Emit machine-readable JSON audit summary\n\n",
+        "  run        Audit an atlas_search run directory and optionally export/verify .m64.\n",
+        "    --dir <run_dir>            Run directory containing stats.json & cells.jsonl\n",
+        "    --export-m64 <out.m64>     Export best bucket lineage to Frame-0 .m64\n",
+        "    --verify                   Frame-0 power-on replay verification\n",
+        "    --rom <rom.z64>            SM64 ROM for --verify (overrides OSS_ROM / SM64_ROM)\n",
+        "    --cell <id>                Export/verify a specific cell index\n",
+        "    --json                     Emit machine-readable JSON summary\n\n",
+        "COPY-PASTE RECIPES:\n",
+        "  1) Lint an atlas before launching search:\n",
+        "     ./target/release/atlas_audit validate --atlas oss2/atlases/star120_jp.json\n\n",
+        "  2) Gate an atlas in CI / agent loop against a reference .m64 (1 command!):\n",
+        "     ./target/release/atlas_audit tas --atlas oss2/atlases/star120_jp.json \\\n",
+        "       --m64 runs/pass2_compile/master_pass2_120star_jp.m64 \\\n",
+        "       --rom ../baserom.jp.z64 --max-root-frames 0 --max-loop-pct 1.5 --json\n\n",
+        "  3) Inspect a run and export Frame-0 verified .m64:\n",
+        "     ./target/release/atlas_audit run --dir runs/star16_wr_jp_mw8 \\\n",
+        "       --rom ../baserom.jp.z64 --export-m64 best.m64 --verify\n"
+    )
+}
+
+struct TasAuditOpts<'a> {
+    atlas_path: &'a str,
+    m64_path: &'a str,
+    rom_path: Option<&'a str>,
+    max_loops: usize,
+    start_after_menu: bool,
+    dump: Option<(usize, usize)>,
+    json: bool,
+    max_root_frames: Option<usize>,
+    max_loop_pct: Option<f64>,
+}
+
+fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
+    let TasAuditOpts {
+        atlas_path,
+        m64_path,
+        rom_path,
+        max_loops,
+        start_after_menu,
+        dump,
+        json,
+        max_root_frames,
+        max_loop_pct,
+    } = opts;
+    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom_at(rom_path)?)?;
+    let rom_version = obrrt_core::version::current().to_string();
     let schema = std::fs::read_to_string(atlas_path).with_context(|| format!("reading {atlas_path}"))?;
     let tree = Tree::load(&schema)?;
     let pads = load_m64(m64_path).with_context(|| format!("reading {m64_path}"))?;
-    let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
     let mut game = game_gen.create_game()?;
+    let root_name = tree.insts[0].name.clone().unwrap_or_else(|| format!("{}#0", tree.insts[0].kind));
+    let mut root_fallthrough_frames = 0usize;
 
     let mut last_seen: HashMap<Box<[Entry]>, (usize, usize)> = HashMap::new(); // key -> (first_f, last_f)
     let mut cur_key: Option<Box<[Entry]>> = None;
@@ -47,6 +116,7 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
     let mut active_frames = 0usize;
     let mut ctrl_frames = 0usize;
     let mut started = !start_after_menu;
+    let mut visited_bowser3 = false;
     let mut max_stars = 0i16;
     let mut max_keys = 0u8;
     let mut prev_cs = [0u8; 25];
@@ -101,13 +171,19 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
                 continue;
             }
         }
-        // Stop once Bowser 3 credits begin (after Key 2 && level==34 is left into credits sequence).
-        if st.has_key_2() && matches!(st.level, 16 | 15 | 24 | 12 | 9) && st.play_mode == 0 && !st.controllable() && f > 22200 {
+        if st.level == 34 {
+            visited_bowser3 = true;
+        }
+        // Stop once Bowser 3 credits scenes begin (after level==34 is left into credits roll).
+        if visited_bowser3 && matches!(st.level, 15 | 24 | 12 | 9) && st.play_mode == 0 && !st.controllable() {
             continue;
         }
         active_frames += 1;
         let key: Box<[Entry]> = tree.key(&st).into();
         let grp = tree.group(&st) as usize;
+        if grp == 0 {
+            root_fallthrough_frames += 1;
+        }
         let gname = tree.insts[grp].name.clone().unwrap_or_else(|| format!("{}#{grp}", tree.insts[grp].kind));
         let e = per_stage.entry(gname).or_insert_with(|| (0, HashSet::new()));
         e.0 += 1;
@@ -156,14 +232,95 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
     let p95 = dwells.get((dwells.len() * 95) / 100).copied().unwrap_or(0);
     let pmax = dwells.last().copied().unwrap_or(0);
     let comp = if distinct > 0 { active_frames as f64 / distinct as f64 } else { 0.0 };
+    let ctrl_loop_pct = if ctrl_frames > 0 {
+        100.0 * ctrl_loops.len() as f64 / ctrl_frames as f64
+    } else {
+        0.0
+    };
+    let mut gate_failures: Vec<String> = Vec::new();
+    if let Some(lim) = max_root_frames
+        && root_fallthrough_frames > lim
+    {
+        gate_failures.push(format!(
+            "root fallthrough ({root_name}) = {root_fallthrough_frames} frames > --max-root-frames {lim}"
+        ));
+    }
+    if let Some(lim) = max_loop_pct
+        && ctrl_loop_pct > lim
+    {
+        gate_failures.push(format!(
+            "controllable loops = {ctrl_loop_pct:.3}% ({}/{ctrl_frames}) > --max-loop-pct {lim:.3}%",
+            ctrl_loops.len()
+        ));
+    }
+    let pass = gate_failures.is_empty();
+
+    if json {
+        let stages_json: BTreeMap<&String, serde_json::Value> = per_stage
+            .iter()
+            .map(|(name, (fr, set))| {
+                (
+                    name,
+                    serde_json::json!({
+                        "frames": fr,
+                        "distinct_buckets": set.len(),
+                        "compression": *fr as f64 / set.len().max(1) as f64,
+                    }),
+                )
+            })
+            .collect();
+        let mut by_loc: BTreeMap<String, usize> = BTreeMap::new();
+        for &(_, _, _, lv, ar, st, ky, _, _, _, _) in &ctrl_loops {
+            *by_loc.entry(format!("L{lv}A{ar}_{st}s_{ky}k")).or_default() += 1;
+        }
+        let report = serde_json::json!({
+            "atlas": atlas_path,
+            "facets": tree.insts.len(),
+            "m64": m64_path,
+            "rom_version": rom_version,
+            "total_frames": pads.len(),
+            "active_frames": active_frames,
+            "controllable_frames": ctrl_frames,
+            "stars": max_stars,
+            "keys": max_keys,
+            "distinct_buckets": distinct,
+            "controllable_buckets": ctrl_seen.len(),
+            "transitions": dwells.len(),
+            "compression": comp,
+            "dwell": {"mean": mean_dwell, "p50": p50, "p95": p95, "max": pmax},
+            "controllable_loops": ctrl_loops.len(),
+            "controllable_loop_pct": ctrl_loop_pct,
+            "all_frame_loops": loops.len(),
+            "root_stage_name": root_name,
+            "root_fallthrough_frames": root_fallthrough_frames,
+            "long_jump_frames": long_jump_frames,
+            "dive_frames": dive_frames,
+            "deaths": death_log.len(),
+            "stages_visited": per_stage.len(),
+            "per_stage": stages_json,
+            "loops_by_location": by_loc,
+            "pass": pass,
+            "failures": gate_failures,
+        });
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        if !pass {
+            bail!("atlas_audit tas gate failed: {}", gate_failures.join("; "));
+        }
+        return Ok(());
+    }
 
     println!("=== ATLAS TAS NON-LOOPING AUDIT ===");
     println!("Atlas:             {atlas_path} ({} Facets)", tree.insts.len());
     println!("TAS:               {m64_path} ({} total, {active_frames} active, {ctrl_frames} controllable, stars={max_stars}, keys={max_keys})", pads.len());
     println!("Buckets visited:   {distinct} distinct ({} controllable, {} transitions, {:.2}x compression)", ctrl_seen.len(), dwells.len(), comp);
     println!("Dwell fidelity:    mean={mean_dwell:.2}f | p50={p50}f | p95={p95}f | max={pmax}f");
-    println!("CONTROLLABLE LOOPS: {} {}", ctrl_loops.len(), if ctrl_loops.is_empty() { "PASS (STRICTLY NON-LOOPING!)" } else { "FAIL" });
+    println!(
+        "CONTROLLABLE LOOPS: {} ({ctrl_loop_pct:.2}%) {}",
+        ctrl_loops.len(),
+        if ctrl_loops.is_empty() { "PASS (STRICTLY NON-LOOPING!)" } else { "FAIL" }
+    );
     println!("ALL-FRAME LOOPS:    {} (includes cutscenes/menus)", loops.len());
+    println!("ROOT FALLTHROUGH:   {root_fallthrough_frames}f ({root_name})");
     println!("Movement tech:      long_jump={long_jump_frames}f | dive={dive_frames}f");
 
     if !star_log.is_empty() {
@@ -204,6 +361,13 @@ fn audit_tas(atlas_path: &str, m64_path: &str, max_loops: usize, start_after_men
             println!("  L{lv:2} A{ar} {st:2}* {ky}k : {cnt} loops");
         }
     }
+    if !pass {
+        eprintln!("\nGATE FAILED:");
+        for msg in &gate_failures {
+            eprintln!("  - {msg}");
+        }
+        bail!("atlas_audit tas gate failed: {}", gate_failures.join("; "));
+    }
     Ok(())
 }
 
@@ -224,62 +388,71 @@ fn read_tree_bin(path: &str) -> Result<Vec<(i32, Vec<GamePad>)>> {
     Ok(records)
 }
 
-fn audit_run(dir: &str, export_m64: Option<&str>, verify: bool, force_cell: Option<usize>) -> Result<()> {
+fn audit_run(
+    dir: &str,
+    export_m64: Option<&str>,
+    verify: bool,
+    rom_path: Option<&str>,
+    force_cell: Option<usize>,
+    json: bool,
+) -> Result<()> {
     let stats: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(format!("{dir}/stats.json"))?)?;
-    println!("=== ATLAS-DIRECTIVE RUN AUDIT: {dir} ===");
-    println!(
-        "Buckets: {} | Frames: {} | Replaced: {} | Elapsed: {:.1}s",
-        stats["cells"], stats["frames"], stats["replaced"], stats["elapsed_s"].as_f64().unwrap_or(0.0)
-    );
-    if let Some(groups) = stats["groups"].as_array() {
-        println!("\nStage Groups (cells / visits / succ / best_f):");
-        for g in groups {
-            let v = g["visits"].as_f64().unwrap_or(0.0);
-            let s = g["succ"].as_f64().unwrap_or(0.0);
-            let pct = if v > 0.0 { 100.0 * s / v } else { 0.0 };
-            println!(
-                "  {:24}: cells={:6} visits={:7.0} succ={:5.1}% best_f={}",
-                g["name"].as_str().unwrap_or("?"),
-                g["cells"],
-                v,
-                pct,
-                g["best_frames"]
-            );
-        }
-    }
-    if let Some(kinds) = stats["ga"]["kinds"].as_object() {
-        let mut rows: Vec<(&String, u64, u64, u64, u64, u64)> = kinds
-            .iter()
-            .map(|(k, v)| {
-                (
-                    k,
-                    v["tried"].as_u64().unwrap_or(0),
-                    v["met"].as_u64().unwrap_or(0),
-                    v["succ"].as_u64().unwrap_or(0),
-                    v["added"].as_u64().unwrap_or(0),
-                    v["improved"].as_u64().unwrap_or(0),
-                )
-            })
-            .collect();
-        rows.sort_by(|a, b| b.1.cmp(&a.1));
-        println!("\nTop Directives (tried | met | succ | +added | ^improved):");
-        for (k, tr, mt, su, ad, im) in rows.iter().take(25) {
-            println!("  {:32}: tried={:5} met={:4} succ={:4} +{:<5} ^{}", k, tr, mt, su, ad, im);
-        }
-    }
-    if let Some(sp) = stats.get("speed")
-        && !sp.is_null()
-    {
-        println!("\nSpeedup Milestones:");
-        if let Some(ms) = sp["milestones"].as_array() {
-            for m in ms {
+    if !json {
+        println!("=== ATLAS-DIRECTIVE RUN AUDIT: {dir} ===");
+        println!(
+            "Buckets: {} | Frames: {} | Replaced: {} | Elapsed: {:.1}s",
+            stats["cells"], stats["frames"], stats["replaced"], stats["elapsed_s"].as_f64().unwrap_or(0.0)
+        );
+        if let Some(groups) = stats["groups"].as_array() {
+            println!("\nStage Groups (cells / visits / succ / best_f):");
+            for g in groups {
+                let v = g["visits"].as_f64().unwrap_or(0.0);
+                let s = g["succ"].as_f64().unwrap_or(0.0);
+                let pct = if v > 0.0 { 100.0 * s / v } else { 0.0 };
                 println!(
-                    "  {:20}: route={} best={} saved={}",
-                    m["name"].as_str().unwrap_or("?"),
-                    m["route_frame"],
-                    m["best_frame"],
-                    m["saved_frames"]
+                    "  {:24}: cells={:6} visits={:7.0} succ={:5.1}% best_f={}",
+                    g["name"].as_str().unwrap_or("?"),
+                    g["cells"],
+                    v,
+                    pct,
+                    g["best_frames"]
                 );
+            }
+        }
+        if let Some(kinds) = stats["ga"]["kinds"].as_object() {
+            let mut rows: Vec<(&String, u64, u64, u64, u64, u64)> = kinds
+                .iter()
+                .map(|(k, v)| {
+                    (
+                        k,
+                        v["tried"].as_u64().unwrap_or(0),
+                        v["met"].as_u64().unwrap_or(0),
+                        v["succ"].as_u64().unwrap_or(0),
+                        v["added"].as_u64().unwrap_or(0),
+                        v["improved"].as_u64().unwrap_or(0),
+                    )
+                })
+                .collect();
+            rows.sort_by(|a, b| b.1.cmp(&a.1));
+            println!("\nTop Directives (tried | met | succ | +added | ^improved):");
+            for (k, tr, mt, su, ad, im) in rows.iter().take(25) {
+                println!("  {:32}: tried={:5} met={:4} succ={:4} +{:<5} ^{}", k, tr, mt, su, ad, im);
+            }
+        }
+        if let Some(sp) = stats.get("speed")
+            && !sp.is_null()
+        {
+            println!("\nSpeedup Milestones:");
+            if let Some(ms) = sp["milestones"].as_array() {
+                for m in ms {
+                    println!(
+                        "  {:20}: route={} best={} saved={}",
+                        m["name"].as_str().unwrap_or("?"),
+                        m["route_frame"],
+                        m["best_frame"],
+                        m["saved_frames"]
+                    );
+                }
             }
         }
     }
@@ -344,9 +517,14 @@ fn audit_run(dir: &str, export_m64: Option<&str>, verify: bool, force_cell: Opti
             best_cell = Some(cand);
         }
     }
-    println!("\nArchive Progress: max_stars={max_stars}, max_keys={max_keys}, levels={:?}", levels_seen.keys().collect::<Vec<_>>());
+    let mut verify_json = serde_json::Value::Null;
+    if !json {
+        println!("\nArchive Progress: max_stars={max_stars}, max_keys={max_keys}, levels={:?}", levels_seen.keys().collect::<Vec<_>>());
+    }
     if let Some((ky, st, ddd, eg, _, _, cid, node, fr)) = best_cell {
-        println!("Best Bucket: cell={cid} node={node} frames={fr} stars={st} keys={ky} ddd_sub={ddd} endgame={eg}");
+        if !json {
+            println!("Best Bucket: cell={cid} node={node} frames={fr} stars={st} keys={ky} ddd_sub={ddd} endgame={eg}");
+        }
         if export_m64.is_some() || verify {
             let records = read_tree_bin(&format!("{dir}/tree.bin"))?;
             let mut n = node as i32;
@@ -356,12 +534,27 @@ fn audit_run(dir: &str, export_m64: Option<&str>, verify: bool, force_cell: Opti
                 n = records[n as usize].0;
             }
             let pads: Vec<GamePad> = parts.into_iter().rev().flatten().copied().collect();
+            let game_gen = if verify {
+                Some(obrrt_core::version::generator_from_bytes(oss2::run::rom_at(rom_path)?)?)
+            } else {
+                // Adopt the run's recorded ROM version so `write_m64_pads` emits the
+                // matching US/JP Mupen64 header even without `--verify`.
+                let saved_ver = std::fs::read_to_string(format!("{dir}/game_version"))
+                    .ok()
+                    .map(|s| s.trim().to_string())
+                    .or_else(|| stats["version"].as_str().map(str::to_string));
+                if let Ok(v) = obrrt_core::Version::from_saved(saved_ver.as_deref()) {
+                    let _ = obrrt_core::version::try_set(v);
+                }
+                None
+            };
             if let Some(out) = export_m64 {
                 write_m64_pads(out, &pads)?;
-                println!("Exported verified lineage to {out} ({} frames)", pads.len());
+                if !json {
+                    println!("Exported verified lineage to {out} ({} frames)", pads.len());
+                }
             }
-            if verify {
-                let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
+            if let Some(game_gen) = game_gen {
                 let mut game = game_gen.create_game()?;
                 let mut seen_lv = HashSet::new();
                 for (t, &pad) in pads.iter().enumerate() {
@@ -373,62 +566,135 @@ fn audit_run(dir: &str, export_m64: Option<&str>, verify: bool, force_cell: Opti
                 }
                 let end = read_state(&game, pads.len() as u32, false);
                 let credits = [9u16, 24, 12].iter().all(|l| seen_lv.contains(l));
-                println!(
-                    "FRAME-0 POWER-ON AUDIT: frames={} level={} area={} stars={} keys={} save=0x{:x} credits={credits}",
-                    pads.len(), end.level, end.area, end.stars, end.keys, end.save_flags
-                );
+                verify_json = serde_json::json!({
+                    "frames": pads.len(),
+                    "level": end.level,
+                    "area": end.area,
+                    "stars": end.stars,
+                    "keys": end.keys,
+                    "save_flags": format!("0x{:x}", end.save_flags),
+                    "credits": credits,
+                });
+                if !json {
+                    println!(
+                        "FRAME-0 POWER-ON AUDIT: frames={} level={} area={} stars={} keys={} save=0x{:x} credits={credits}",
+                        pads.len(), end.level, end.area, end.stars, end.keys, end.save_flags
+                    );
+                }
             }
         }
+    }
+    if json {
+        let best_json = best_cell.map(|(ky, st, ddd, eg, _, _, cid, node, fr)| {
+            serde_json::json!({
+                "cell": cid, "node": node, "frames": fr, "stars": st, "keys": ky, "ddd_sub": ddd, "endgame": eg
+            })
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "dir": dir,
+                "buckets": stats["cells"],
+                "frames": stats["frames"],
+                "replaced": stats["replaced"],
+                "elapsed_s": stats["elapsed_s"],
+                "max_stars": max_stars,
+                "max_keys": max_keys,
+                "levels": levels_seen.keys().collect::<Vec<_>>(),
+                "best_bucket": best_json,
+                "verify": verify_json,
+            }))?
+        );
     }
     Ok(())
 }
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.iter().skip(1).any(|a| a == "-h" || a == "--help") {
+        print!("{}", atlas_audit_help());
+        return Ok(());
+    }
     let Some(cmd) = args.get(1).map(String::as_str) else {
-        bail!("usage:\n  atlas_audit tas --atlas <atlas.json> --m64 <tas.m64> [--max-loops 30] [--from-frame0]\n  atlas_audit run --dir <run_dir> [--export-m64 <out.m64>] [--verify]");
+        print!("{}", atlas_audit_help());
+        bail!("missing subcommand (expected validate, tas, or run)");
     };
     match cmd {
+        "validate" => {
+            let (mut atlas, mut json) = (None, false);
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--atlas" | "--schema" => { atlas = args.get(i + 1).cloned(); i += 2; }
+                    "--json" => { json = true; i += 1; }
+                    s if !s.starts_with("--") && atlas.is_none() => { atlas = Some(s.to_string()); i += 1; }
+                    other => bail!("unknown flag {other} (run `atlas_audit --help`)"),
+                }
+            }
+            let rep = oss2::validate::validate_atlas_file(&atlas.context("missing --atlas <atlas.json>")?)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                rep.print_human();
+            }
+            if !rep.ok {
+                bail!("atlas validation failed with {} error(s)", rep.errors);
+            }
+            Ok(())
+        }
         "tas" => {
-            let (mut atlas, mut m64, mut max_loops, mut from_f0, mut dump) = (None, None, 30usize, false, None);
+            let (mut atlas, mut m64, mut rom, mut max_loops, mut from_f0, mut dump) =
+                (None, None, None, 30usize, false, None);
+            let (mut json, mut max_root_frames, mut max_loop_pct) = (false, None, None);
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
                     "--atlas" => { atlas = args.get(i + 1).cloned(); i += 2; }
                     "--m64" => { m64 = args.get(i + 1).cloned(); i += 2; }
-                    "--max-loops" => { max_loops = args[i + 1].parse()?; i += 2; }
+                    "--rom" => { rom = args.get(i + 1).cloned(); i += 2; }
+                    "--max-loops" => { max_loops = args.get(i + 1).context("missing --max-loops N")?.parse()?; i += 2; }
                     "--from-frame0" => { from_f0 = true; i += 1; }
+                    "--json" => { json = true; i += 1; }
+                    "--max-root-frames" => { max_root_frames = Some(args.get(i + 1).context("missing --max-root-frames N")?.parse()?); i += 2; }
+                    "--max-loop-pct" => { max_loop_pct = Some(args.get(i + 1).context("missing --max-loop-pct F")?.parse()?); i += 2; }
                     "--dump" => {
                         let spec = args.get(i + 1).context("missing --dump START..END")?;
                         let (a, b) = spec.split_once("..").context("expected START..END")?;
                         dump = Some((a.parse()?, b.parse()?));
                         i += 2;
                     }
-                    other => bail!("unknown flag {other}"),
+                    other => bail!("unknown flag {other} (run `atlas_audit --help`)"),
                 }
             }
-            audit_tas(
-                &atlas.context("missing --atlas")?,
-                &m64.context("missing --m64")?,
+            audit_tas(TasAuditOpts {
+                atlas_path: &atlas.context("missing --atlas")?,
+                m64_path: &m64.context("missing --m64")?,
+                rom_path: rom.as_deref(),
                 max_loops,
-                !from_f0,
+                start_after_menu: !from_f0,
                 dump,
-            )
+                json,
+                max_root_frames,
+                max_loop_pct,
+            })
         }
         "run" => {
-            let (mut dir, mut export, mut verify, mut cell) = (None, None, false, None);
+            let (mut dir, mut export, mut verify, mut rom, mut cell, mut json) =
+                (None, None, false, None, None, false);
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
                     "--dir" => { dir = args.get(i + 1).cloned(); i += 2; }
                     "--export-m64" => { export = args.get(i + 1).cloned(); i += 2; }
                     "--verify" => { verify = true; i += 1; }
-                    "--cell" => { cell = Some(args[i + 1].parse()?); i += 2; }
-                    other => bail!("unknown flag {other}"),
+                    "--rom" => { rom = args.get(i + 1).cloned(); i += 2; }
+                    "--cell" => { cell = Some(args.get(i + 1).context("missing --cell ID")?.parse()?); i += 2; }
+                    "--json" => { json = true; i += 1; }
+                    other => bail!("unknown flag {other} (run `atlas_audit --help`)"),
                 }
             }
-            audit_run(&dir.context("missing --dir")?, export.as_deref(), verify, cell)
+            audit_run(&dir.context("missing --dir")?, export.as_deref(), verify, rom.as_deref(), cell, json)
         }
-        other => bail!("unknown subcommand {other} (expected tas or run)"),
+        other => bail!("unknown subcommand {other} (expected validate, tas, or run; run `atlas_audit --help`)"),
     }
 }

@@ -321,6 +321,13 @@ pub struct DirectiveRule {
     pub min_stars: Option<i16>,
     #[serde(default)]
     pub max_stars: Option<i16>,
+    /// Match whether the current main course (`1..=15`) already owns its 100-coin star (index 6).
+    #[serde(default)]
+    pub has_100c: Option<bool>,
+    #[serde(default)]
+    pub min_coins: Option<i16>,
+    #[serde(default)]
+    pub max_coins: Option<i16>,
     #[serde(default)]
     pub weights: BTreeMap<String, f64>,
 }
@@ -336,6 +343,12 @@ impl DirectiveRule {
             && self.holding.is_none_or(|h| st.holding == h)
             && self.min_stars.is_none_or(|s| st.stars >= s)
             && self.max_stars.is_none_or(|s| st.stars <= s)
+            && self.has_100c.is_none_or(|want| {
+                let got = (1..=15).contains(&st.course) && st.has_star(st.course, 6);
+                got == want
+            })
+            && self.min_coins.is_none_or(|c| st.coins >= c)
+            && self.max_coins.is_none_or(|c| st.coins <= c)
     }
 }
 
@@ -380,10 +393,14 @@ pub struct Stage {
     #[serde(default = "default_true")]
     pub key_red_coin_mask: bool,
     /// Red-coin subset keying mode: `"unordered"` (default when `key_red_coin_mask`
-    /// is true — keys remaining subset) or `"ordered"` (collapses to `st.red_coins`
-    /// count only, omitting field 6).
+    /// is true — keys remaining subset), `"ordered"` (collapses to `st.red_coins`
+    /// count only, omitting field 6), or `"dag"` (canonical `u8` mask + `red_prereqs`).
     #[serde(default)]
     pub red_coin_mode: Option<String>,
+    /// Optional per-coin DAG prerequisite bitmasks (`red_prereqs[i]` is bitmask of
+    /// canonical coin indices `0..8` that precede coin `i`).
+    #[serde(default)]
+    pub red_prereqs: [u8; 8],
     /// 0-based star index in `st.course` for the red-coin star (e.g. `2` for LLL
     /// Star 3). When set, red coins stop keying as soon as that star is owned.
     #[serde(default)]
@@ -400,6 +417,15 @@ pub struct Stage {
     /// course's 100-coin star is uncollected).
     #[serde(default)]
     pub key_coin_pareto: bool,
+    /// When true, emits field 10 (`supply_sig`: `u16` macro coin-cluster depletion
+    /// bitmask) and enables `objects` reading for live area coin supply tracking.
+    #[serde(default)]
+    pub key_supply_sig: bool,
+    /// When true, enforces strict 100-coin-star-first ordering in this Stage:
+    /// while `!has_star(course, 6)`, suppresses non-100c `Star::Collect` and truncates
+    /// rollouts that accidentally collect a course-exiting regular star before 100c.
+    #[serde(default)]
+    pub require_100c_first: bool,
     /// Optional quantization step for `key_coins` (default 1).
     #[serde(default)]
     pub coin_step: Option<i16>,
@@ -535,6 +561,7 @@ impl Objective for Stage {
             "ttc_speed",
             "water_level",
             "coin_pareto",
+            "supply_sig",
         ]
     }
 
@@ -544,10 +571,26 @@ impl Objective for Stage {
 
     fn needs_objects(&self) -> bool {
         (self.key_red_coins && self.wants_red_coin_mask())
+            || self.key_supply_sig
             || self
                 .attached_tricks
                 .iter()
                 .any(|t| !t.requires.require_objects.is_empty())
+    }
+
+    fn tracks_coins_anywhere(&self) -> bool {
+        self.key_coins || self.key_coin_pareto || self.key_supply_sig
+    }
+
+    fn red_prereqs(&self, st: &St) -> Option<[u8; 8]> {
+        if self.red_coin_mode.as_deref() == Some("dag")
+            && self.red_prereqs != [0; 8]
+            && self.wants_red_coins(st)
+        {
+            Some(self.red_prereqs)
+        } else {
+            None
+        }
     }
 
     fn tracks_red_coins(&self, st: &St) -> bool {
@@ -556,6 +599,10 @@ impl Objective for Stage {
 
     fn tracks_coins(&self, st: &St) -> bool {
         self.inside(st) && self.wants_coins(st)
+    }
+
+    fn require_100c_first(&self, st: &St) -> bool {
+        self.require_100c_first && self.inside(st)
     }
 
     fn directive_weight(&self, st: &St, kind: &str) -> Option<f64> {
@@ -632,21 +679,42 @@ impl Objective for Stage {
         if self.key_health {
             cx.put(3, (st.health >> 8) as i32);
         }
-        if self.wants_red_coins(st) && st.red_coins > 0 {
-            cx.put(4, st.red_coins as i32);
-            if self.wants_red_coin_mask()
-                && st.red_coins < 8
-                && let Some(mask) = hash_red_coin_subset(st)
-            {
-                cx.put(6, mask);
+        if self.wants_red_coins(st) {
+            if self.wants_red_coin_mask() {
+                warm_red_coin_homes(st);
+            }
+            if st.red_coins > 0 {
+                cx.put(4, st.red_coins as i32);
+                if self.wants_red_coin_mask() && st.red_coins < 8 {
+                    let mask = if self.red_coin_mode.as_deref() == Some("dag") {
+                        canonical_red_coin_mask(st)
+                            .map(|m| m as i32)
+                            .or_else(|| hash_red_coin_subset(st))
+                    } else {
+                        canonical_red_coin_mask(st)
+                            .map(|m| m as i32)
+                            .or_else(|| hash_red_coin_subset(st))
+                    };
+                    if let Some(mask) = mask {
+                        cx.put(6, mask);
+                    }
+                }
             }
         }
-        if self.wants_coins(st) && st.coins > 0 {
-            if self.key_coin_pareto {
-                cx.put(9, st.coins as i32);
-            } else {
-                let step = self.coin_step.unwrap_or(1).max(1) as i32;
-                cx.put(5, st.coins as i32 / step);
+        if self.wants_coins(st) {
+            if st.coins > 0 {
+                if self.key_coin_pareto {
+                    cx.put(9, st.coins as i32);
+                } else {
+                    let step = self.coin_step.unwrap_or(1).max(1) as i32;
+                    cx.put(5, st.coins as i32 / step);
+                }
+            }
+            if self.key_supply_sig || self.key_coin_pareto {
+                let sig = crate::objectives::coin_clusters::area_supply_sig(st);
+                if sig != 0 {
+                    cx.put(10, sig as i32);
+                }
             }
         }
         if self.key_ttc_speed {
@@ -714,6 +782,47 @@ mod tests {
         w20.course_stars[1] |= 1 << 6;
         assert_eq!(tree.key(&w10), tree.key(&w20));
         assert!(!tree.tracks_coins(&w10));
+    }
+
+    #[test]
+    fn directive_rules_coin_phases_and_require_100c_first() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "WF100",
+                    "params": {
+                        "level": 24,
+                        "grid_log2": 8,
+                        "key_coin_pareto": true,
+                        "require_100c_first": true,
+                        "directive_rules": [
+                            { "has_100c": false, "max_coins": 99, "weights": { "Star::Collect": 0.0, "Coins::ClusterTour": 32.0 } },
+                            { "has_100c": false, "min_coins": 100, "weights": { "Star::Collect": 40.0 } },
+                            { "has_100c": true, "weights": { "Star::Collect": 28.0, "Mission::ReachRedCoinStar": 24.0 } }
+                        ]
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut s = st([100.0, 0.0, 100.0], 0.0, 24, 1, 0);
+        s.course = 2;
+        s.coins = 50;
+        assert!(tree.require_100c_first(&s));
+        assert_eq!(tree.directive_weight(&s, "Star::Collect"), Some(0.0));
+        assert_eq!(tree.directive_weight(&s, "Coins::ClusterTour"), Some(32.0));
+
+        // At 100 coins before grabbing the 100c star: phase 2 fires!
+        s.coins = 100;
+        assert_eq!(tree.directive_weight(&s, "Star::Collect"), Some(40.0));
+
+        // After collecting the 100c star (course 2, index 6): phase 3 fires!
+        s.course_stars[1] |= 1 << 6;
+        assert_eq!(tree.directive_weight(&s, "Star::Collect"), Some(28.0));
+        assert_eq!(tree.directive_weight(&s, "Mission::ReachRedCoinStar"), Some(24.0));
     }
 
     #[test]
@@ -1113,4 +1222,125 @@ mod tests {
         wdw.water_level = -11000;
         assert!(!tree.key(&wdw).iter().any(|e| e.0 == 2 && e.1 == 8));
     }
+
+    #[test]
+    fn stage_canonical_red_mask_dag_and_supply_sig() {
+        use crate::testutil::{obj, with_objects};
+
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "WF",
+                    "params": {
+                        "level": 24, "grid_log2": 8,
+                        "key_red_coins": true,
+                        "red_coin_mode": "dag",
+                        "red_prereqs": [0, 1, 2, 0, 0, 0, 0, 0],
+                        "key_coin_pareto": true,
+                        "key_supply_sig": true
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects);
+        assert!(tree.tracks_coins_anywhere());
+
+        let homes = [
+            [100.0, 0.0, 0.0],
+            [200.0, 0.0, 0.0],
+            [300.0, 0.0, 0.0],
+            [400.0, 0.0, 0.0],
+            [500.0, 0.0, 0.0],
+            [600.0, 0.0, 0.0],
+            [700.0, 0.0, 0.0],
+            [800.0, 0.0, 0.0],
+        ];
+        let mk_rc = |p: [f32; 3]| {
+            let mut o = obj("bhvRedCoin", 0, p);
+            o.home = p;
+            o
+        };
+        let all8: Vec<_> = homes.iter().copied().map(mk_rc).collect();
+        let mut s0 = st([0.0; 3], 0.0, 24, 1, 1);
+        s0.course = 2;
+        assert_eq!(tree.red_prereqs(&s0), Some([0, 1, 2, 0, 0, 0, 0, 0]));
+        let s0 = with_objects(s0, all8);
+        // Warm cache at red_coins=0, verify field 10 supply_sig is also emitted (all non-repeatable WF clusters empty except red coins!).
+        let k0 = tree.key(&s0);
+        assert!(!k0.iter().any(|e| e.0 == 1 && e.1 == 6));
+        assert!(k0.iter().any(|e| e.0 == 1 && e.1 == 10));
+
+        // Collect coin 0 and coin 2 -> remaining canonical u8 mask is 0b1111_1010 = 0xFA (250).
+        let rem6: Vec<_> = homes
+            .iter()
+            .enumerate()
+            .filter(|&(i, _)| i != 0 && i != 2)
+            .map(|(_, &p)| mk_rc(p))
+            .collect();
+        let mut s2 = st([0.0; 3], 0.0, 24, 1, 1);
+        s2.course = 2;
+        s2.red_coins = 2;
+        let s2 = with_objects(s2, rem6);
+        let k2 = tree.key(&s2);
+        assert_eq!(k2.iter().find(|e| e.0 == 1 && e.1 == 6).map(|e| e.2), Some(0xFA));
+    }
+}
+
+fn red_coin_homes_cache() -> &'static std::sync::Mutex<std::collections::HashMap<(u16, u8), Vec<[i32; 3]>>> {
+    static CACHE: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<(u16, u8), Vec<[i32; 3]>>>,
+    > = std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn quant_red_coin_homes(st: &St) -> Vec<[i32; 3]> {
+    let Some(objs) = st.objects.as_deref() else {
+        return Vec::new();
+    };
+    let rc_bhv = obrrt_core::bhv_addr("bhvRedCoin");
+    let mut homes: Vec<[i32; 3]> = objs
+        .iter()
+        .filter(|o| Some(o.bhv) == rc_bhv)
+        .map(|o| {
+            let p = if o.home != [0.0; 3] { o.home } else { o.pos };
+            [p[0].round() as i32, p[1].round() as i32, p[2].round() as i32]
+        })
+        .collect();
+    homes.sort_unstable();
+    homes.dedup();
+    homes
+}
+
+fn warm_red_coin_homes(st: &St) {
+    let homes = quant_red_coin_homes(st);
+    if homes.len() == 8 {
+        if let Ok(mut g) = red_coin_homes_cache().lock() {
+            g.entry((st.level, st.area)).or_insert(homes);
+        }
+    }
+}
+
+pub fn canonical_red_coin_mask(st: &St) -> Option<u8> {
+    let homes = quant_red_coin_homes(st);
+    if homes.is_empty() {
+        return None;
+    }
+    let guard = red_coin_homes_cache().lock().ok()?;
+    let canon = guard.get(&(st.level, st.area))?;
+    if canon.len() != 8 {
+        return None;
+    }
+    let mut mask = 0u8;
+    for h in &homes {
+        if let Ok(idx) = canon.binary_search(h) {
+            mask |= 1u8 << idx;
+        } else {
+            return None;
+        }
+    }
+    Some(mask)
 }

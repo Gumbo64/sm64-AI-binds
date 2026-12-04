@@ -3,7 +3,13 @@
   "doc": "Pure-oss2 1-Trip 0-Star LBLJ 16-Star Run Config + Hierarchical Bucketing Atlas: CastleGrounds (LakituSkip) -> Lobby 0* LBLJ -> BitDW 8 Red Coins (#1) -> Bowser 1 (Key 1) -> Lobby ONCE (WF x3 fast: Cannonless, Owlless, Wild Blue = #2-#4) -> Basement ONCE (SSL x3 + LLL x4 + HMC x3 + Toad = #5-#15) -> MIPS Clip -> DDD Sub (#16) -> BitFS -> Bowser 2 (Key 2) -> Upstairs BLJs -> BitS -> Bowser 3 -> Ending/Credits.",
   "config": {
     "tech": "all,-moatwarp",
-    "tech_explore": "all,-movement,hyperwalk,blj,lblj,safeland,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,bljany,bljkinds,lblj,wfcless,wfclessbelow,owlless,bombclip,safeland,lllvolcano,wallkick,tjwk,wksideflip,wkredirect,wkchain,cupbraking,hyperclimb,jumpkick,-moatwarp",
+    "trick_pool": "builtin",
+    "tricks": {
+      "auto_attach": false,
+      "include_tags": ["star16"],
+      "exclude_tags": ["abc", "moatwarp", "low_star", "sblj"]
+    },
     "exclude_directives": [
       "Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait",
       "Coin::Collect", "Coins::Milestone", "CoinFormation::Sweep",
@@ -26,7 +32,7 @@
       "Star::*": 4.5, "Boss::*": 4.5, "WhompKing::*": 4.5, "BigBully::*": 4.5, "Bully::*": 4.5, "Klepto::*": 4.5,
       "Hmc::*": 4.5, "Pyramid::*": 4.5, "PyramidPillar::*": 4.5, "Pillar::*": 4.5, "SecretTrigger::*": 4.5, "Secrets::*": 4.5,
       "StarDoor::*": 4.5, "Painting::*": 4.5, "Warp::*": 4.5, "RedCoin::*": 4.5, "Mission::*": 4.5,
-      "Wf::Cless": 8.0, "Owlless::Cage": 8.0
+      "Wf::Cless": 20.0, "Wf::ClessBelow": 32.0, "Owlless::Cage": 20.0, "Lll::VolcanoShortcut": 24.0
     }
   },
   "atlas": {
@@ -75,26 +81,10 @@
         "kind": "Stage",
         "name": "BitDW_0Star",
         "params": {
-          "level": 17, "max_keys": 0, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 5,
-          "key_red_coins": true, "red_coin_star": 0,
+          "level": 17, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 5,
           "directive_weights": {
-            "RedCoin::Next": 32.0, "Star::Collect": 40.0, "PurpleSwitch::Press": 20.0, "Pole::Climb": 14.0,
-            "Platform::Board": 2.0, "Platform::Ride": 2.0, "Mission::BowserCourse": 2.0, "Pipe::Enter": 0.0
-          },
-          "progress": { "kind": "spline", "name": "bitdw" }
-        },
-        "children": [
-          { "kind": "StarCollect", "name": "BitDWRedStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
-        ]
-      },
-      {
-        "kind": "Stage",
-        "name": "BitDW_1Star",
-        "params": {
-          "level": 17, "max_keys": 0, "min_stars": 1, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 6,
-          "directive_weights": {
-            "Pipe::Enter": 32.0, "Mission::BowserCourse": 24.0, "PurpleSwitch::Press": 14.0, "Pole::Climb": 14.0,
-            "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.0
+            "Pipe::Enter": 32.0, "Mission::BowserCourse": 24.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 14.0,
+            "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.0, "Bully::PushOff": 0.05, "Object::Break": 0.05
           },
           "progress": { "kind": "spline", "name": "bitdw" }
         },
@@ -105,28 +95,55 @@
       {
         "kind": "Stage",
         "name": "Bowser1",
-        "params": { "level": 30, "min_stars": 1, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 7 },
+        "params": {
+          "level": 30, "max_keys": 0, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 7,
+          "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+        },
         "children": [
-          { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+          { "kind": "Boss", "name": "Bowser1Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
         ]
       },
       {
         "kind": "Stage",
         "name": "BitDW_ExitKey1",
         "params": {
-          "level": 17, "min_keys": 1, "max_keys": 1, "max_stars": 1, "grid_log2": 9, "y_grid_log2": 9, "stage_bonus": 1,
+          "level": 17, "min_keys": 1, "max_keys": 1, "max_stars": 0, "grid_log2": 9, "y_grid_log2": 9, "stage_bonus": 1,
           "directive_weights": { "Mario::GoToCastle": 32.0, "Mario::Settle": 1.0, "*": 0.05 }
         },
         "children": []
       },
       {
         "kind": "Stage",
+        "name": "Lobby_Key1_BoB",
+        "params": {
+          "level": 6, "area": 1, "min_keys": 1, "max_keys": 1, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 2,
+          "directive_weights": {
+            "Painting::Enter": 32.0, "Door::Enter": 24.0,
+            "KeyDoor::Enter": 0.0, "StarDoor::Enter": 0.0, "BowserStage::Enter": 0.0, "SecretEntrance::Enter": 0.0, "Tech::Lblj": 0.0
+          }
+        },
+        "children": []
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BoB_Fast",
+        "params": {
+          "level": 9, "min_keys": 1, "max_keys": 1, "max_stars": 0, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 3,
+          "directive_weights": { "Star::Collect": 48.0, "Post::Pound": 32.0, "Bobomb::GateClip": 24.0, "Tech::BombClip": 24.0, "Mission::ReachStar": 24.0, "Boss::Hit": 0.0 }
+        },
+        "children": [
+          { "kind": "PostPound", "name": "BoBChompPost", "params": { "level": 9, "max_dist": 1400 } },
+          { "kind": "StarCollect", "name": "BoBStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
         "name": "Lobby_Key1_WF",
         "params": {
           "level": 6, "area": 1, "min_keys": 1, "max_keys": 1, "min_stars": 1, "max_stars": 3, "grid_log2": 8, "y_grid_log2": 8,
-          "stage_bonus": 2,
+          "stage_bonus": 3,
           "directive_weights": {
-            "Painting::Enter": 28.0, "StarDoor::Enter": 18.0, "Door::Enter": 8.0,
+            "Painting::Enter": 32.0, "StarDoor::Enter": 24.0, "Door::Enter": 2.0,
             "KeyDoor::Enter": 0.0, "BowserStage::Enter": 0.0, "SecretEntrance::Enter": 0.0, "Tech::Lblj": 0.0
           }
         },
@@ -138,10 +155,11 @@
         "kind": "Stage",
         "name": "Course_WF_Fast",
         "params": {
-          "level": 24, "min_keys": 1, "max_keys": 1, "max_stars": 4, "grid_log2": 8, "y_grid_log2": 8,
+          "level": 24, "min_keys": 1, "max_keys": 1, "min_stars": 1, "max_stars": 3, "grid_log2": 8, "y_grid_log2": 8,
           "stage_bonus": 4,
           "directive_weights": {
-            "Wf::Cless": 28.0, "Owlless::Cage": 28.0, "Star::Collect": 28.0, "Mission::ReachStar": 20.0,
+            "Wf::ClessBelow": 36.0, "Wf::Cless": 28.0, "Owlless::Cage": 28.0, "Tech::WfClimb": 20.0,
+            "Star::Collect": 28.0, "Mission::ReachStar": 20.0,
             "Boss::WhompFast": 0.0, "Wf::TopKick": 0.0, "Hoot::Wake": 0.0, "Hoot::Fly": 0.0
           }
         },
@@ -153,7 +171,7 @@
         "kind": "Stage",
         "name": "Course_BoB_Skip",
         "params": {
-          "level": 9, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 9, "y_grid_log2": 9, "stage_bonus": 0,
+          "level": 9, "min_keys": 1, "max_keys": 1, "min_stars": 1, "max_stars": 14, "grid_log2": 9, "y_grid_log2": 9, "stage_bonus": 0,
           "directive_weights": { "Mario::GoToCastle": 32.0, "*": 0.0 }
         },
         "children": []
@@ -259,7 +277,7 @@
         "name": "Course_LLL_Volcano",
         "params": {
           "level": 22, "area": 2, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 6,
-          "directive_weights": { "Star::Collect": 32.0, "Mission::ReachStar": 24.0, "Platform::Ride": 14.0, "Platform::Board": 14.0 },
+          "directive_weights": { "Lll::VolcanoShortcut": 32.0, "Star::Collect": 32.0, "Mission::ReachStar": 24.0, "Platform::Ride": 10.0, "Platform::Board": 10.0 },
           "progress": { "kind": "axis", "axis": "y", "offset": 0.0, "step": 400.0, "weight": 3 }
         },
         "children": [
@@ -270,8 +288,11 @@
         "kind": "Stage",
         "name": "Course_HMC",
         "params": {
-          "level": 7, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 5, "key_red_coins": true, "red_coin_star": 1,
-          "directive_weights": { "Star::Collect": 28.0, "Mission::ReachStar": 24.0, "RedCoin::Next": 10.0, "Hmc::*": 18.0, "SecretEntrance::Enter": 0.0 }
+          "level": 7, "min_keys": 1, "max_keys": 1, "max_stars": 14, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 5,
+          "directive_weights": {
+            "Hmc::DriveCoin": 0.0, "Hmc::MetalSwitch": 0.0, "RedCoin::Ride": 0.0, "RedCoin::Next": 0.0,
+            "Star::Collect": 28.0, "Mission::ReachStar": 24.0, "Hmc::*": 18.0, "WallKick::*": 12.0, "Tech::SafeLand": 12.0, "SecretEntrance::Enter": 0.0
+          }
         },
         "children": [
           { "kind": "StarCollect", "name": "HMCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
@@ -335,7 +356,7 @@
         "name": "BitFS",
         "params": {
           "level": 19, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 4, "key_health": false,
-          "directive_weights": { "Pipe::Enter": 22.0, "Mission::BowserCourse": 22.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.05, "Bully::PushOff": 0.05, "Object::Break": 0.05, "BowserStage::Enter": 0.05 },
+          "directive_weights": { "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0, "Trick::BljFlight::bitfs_elevator_blj": 24.0, "Tech::BljAny": 16.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.05, "Bully::PushOff": 0.05, "Object::Break": 0.05, "BowserStage::Enter": 0.05 },
           "progress": { "kind": "axis", "axis": "y", "offset": 5000.0, "step": 512.0, "weight": 3, "lane_bin": true }
         },
         "children": [
@@ -345,9 +366,12 @@
       {
         "kind": "Stage",
         "name": "Bowser2",
-        "params": { "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 8 },
+        "params": {
+          "level": 33, "max_keys": 1, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 8,
+          "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+        },
         "children": [
-          { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+          { "kind": "Boss", "name": "Bowser2Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
         ]
       },
       {
@@ -378,7 +402,7 @@
         "name": "Lobby_Key2",
         "params": {
           "level": 6, "area": 1, "min_keys": 2, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 4,
-          "directive_weights": { "KeyDoor::Enter": 18.0, "*": 0.05 }
+          "directive_weights": { "KeyDoor::Enter": 24.0, "Door::Enter": 0.0, "*": 0.05 }
         },
         "children": [
           { "kind": "Side", "name": "UpstairsKeyDoor", "params": { "point": [-1023, 512, -1074], "normal": [0, 0, 1], "radius": 1500 } }
@@ -406,10 +430,18 @@
         "name": "BitS",
         "params": {
           "level": 21, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 10,
-          "directive_weights": { "Pipe::Enter": 22.0, "Mission::BowserCourse": 22.0, "PurpleSwitch::Press": 16.0, "Pole::Climb": 16.0, "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.05, "Bully::PushOff": 0.05, "Object::Break": 0.05, "BowserStage::Enter": 0.05 },
+          "directive_weights": {
+            "BowserStage::Enter": 24.0, "Pipe::Enter": 24.0, "Mission::BowserCourse": 22.0,
+            "Trick::BljFlight::bits_ferris1_blj": 28.0, "Trick::BljFlight::bits_ferris2_blj": 28.0,
+            "Tech::BljAny": 20.0, "Tech::HyperWalk": 16.0, "Tech::HyperClimb": 16.0,
+            "PurpleSwitch::Press": 12.0, "Pole::Climb": 12.0, "Seesaw::Board": 6.0,
+            "Platform::Board": 1.0, "Platform::Ride": 1.0, "RedCoin::Next": 0.05, "Bully::PushOff": 0.05, "Object::Break": 0.05
+          },
           "progress": { "kind": "spline", "name": "bits" }
         },
         "children": [
+          { "kind": "Lens", "name": "BitSFerrisBLJ1", "params": { "center": [-1233, -1085, -629], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 140 } },
+          { "kind": "Lens", "name": "BitSFerrisBLJ2", "params": { "center": [2595, 5441, -921], "radius": 800, "grid_log2": 7, "speed_step": 40, "yaw_sectors": 4, "payoff_speed": 140 } },
           { "kind": "PurpleSwitchPress", "name": "BitSPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },
           { "kind": "Lens", "name": "BitSPipe", "params": { "center": [351, 6652, -6030], "radius": 600, "grid_log2": 7, "speed_step": 0, "yaw_sectors": 4, "actions": [] } }
         ]
@@ -417,9 +449,12 @@
       {
         "kind": "Stage",
         "name": "Bowser3",
-        "params": { "level": 34, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 14 },
+        "params": {
+          "level": 34, "grid_log2": 8, "y_grid_log2": 8, "stage_bonus": 14,
+          "directive_weights": { "Bowser::*": 24.0, "Star::Collect": 28.0, "Dialog::Read": 24.0, "Object::Grab": 0.0 }
+        },
         "children": [
-          { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 400, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
+          { "kind": "Boss", "name": "Bowser3Fight", "params": { "bhv": "bhvBowser", "step": 200, "sectors": 8, "spin_step": 1024, "dy_step": 0 } }
         ]
       },
       {

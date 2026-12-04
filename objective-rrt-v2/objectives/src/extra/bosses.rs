@@ -259,7 +259,10 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
             out.push(Arc::new(BigBooHit { f: Fight::new(b, o, star) }))
         }
         "bhvWigglerHead" if wiggler_fighting(o) => out.push(Arc::new(WigglerStomp { f: Fight::new(b, o, star) })),
-        "bhvEyerokHand" if eyerok_hand_fighting(o) => {
+        "bhvEyerokHand"
+            if eyerok_hand_fighting(o)
+                && !b.objects().iter().any(|ob| ob.bhv_name() == "bhvEyerokBoss" && ob.action < 3) =>
+        {
             // The hands don't carry the star's params; it's the boss's 0x03
             // (levels/ssl/script.c: bhvEyerokBoss behParam 0x03000000).
             let star = (b.course == 8).then_some((8, 3));
@@ -588,7 +591,13 @@ impl Objective for BigBooHit {
         30.0
     }
     fn base_criteria(&self, s: &St) -> bool {
-        self.f.base(s).is_some_and(|o| o.action != BIG_BOO_DEAD && !(o.action == BIG_BOO_HURT && o.health <= 1) && !waiting_for_minions(s, o))
+        self.f.base(s).is_some_and(|o| {
+            o.action != BIG_BOO_DEAD
+                && !(o.action == BIG_BOO_HURT && o.health <= 1)
+                && !waiting_for_minions(s, o)
+                // Vertical floor gate in BBH: stops dead 1F -> 3F rollouts targeting Balcony Big Boo through ceilings!
+                && (!super::enemies::mansion::in_bbh(s) || (s.pos[1] - o.pos[1]).abs() < 450.0)
+        })
     }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget { population: 24, generations: 6, horizon: 240 })
@@ -602,9 +611,14 @@ impl Objective for BigBooHit {
         if waiting_for_minions(s, o) {
             return Eta::Lost;
         }
-        // Tangible only while visible; not yet active before its fight.
-        let wait = if o.interact_type == 0 { BOO_INVISIBLE_FRAMES } else { 0.0 }
-            + if o.action == BIG_BOO_INACTIVE { BOO_ACTIVATE_FRAMES } else { 0.0 };
+        // Tangible only while visible; reward facing-away bait (`|yaw_diff| > 0x4000`) when intangible
+        // so Big Boo materializes faster for an instant turn + B jump-kick/dive!
+        let facing_away = yaw_diff(s.yaw as i32, yaw_between(s.pos, o.pos)).abs() > 0x4000;
+        let wait = if o.interact_type == 0 {
+            if facing_away { BOO_INVISIBLE_FRAMES * 0.5 } else { BOO_INVISIBLE_FRAMES }
+        } else {
+            0.0
+        } + if o.action == BIG_BOO_INACTIVE { BOO_ACTIVATE_FRAMES } else { 0.0 };
         // It dies at 0 (boo.inc.c); before activation oHealth isn't set yet
         // (big_boo_act_0 sets 3): v1's hits_left.
         let rest = self.f.rest(start, |o0| if (1..=3).contains(&o0.health) { o0.health - 1 } else { 2 }, BOO_HIT_CYCLE_FRAMES);
@@ -625,13 +639,16 @@ impl Objective for BigBooHit {
         if super::enemies::mansion::in_bbh(s) && s.hdist(o.pos) > 700.0 {
             return Some(super::enemies::mansion::waypoint(s, o.pos, 600.0));
         }
-        // Come in from its side (it vanishes if Mario faces it head-on), then
-        // straight at it.
+        // When intangible and close, briefly face away to bait Boo solid; once solid, attack straight in!
+        if o.interact_type == 0 && s.hdist(o.pos) < 350.0 {
+            let away_yaw = yaw_between(o.pos, s.pos);
+            return Some(offset(s.pos, away_yaw, 250.0, 0.0, 0.0));
+        }
         if s.hdist(o.pos) > 260.0 { Some(offset(o.pos, o.yaw, 0.0, 220.0, 0.0)) } else { Some(o.pos) }
     }
     fn steer_button(&self, s: &St) -> u16 {
         match self.f.get(s) {
-            Some(o) if s.hdist(o.pos) < 230.0 && o.interact_type != 0 => B_BUTTON,
+            Some(o) if s.hdist(o.pos) < 280.0 && o.interact_type != 0 => B_BUTTON,
             _ => 0,
         }
     }
@@ -724,6 +741,7 @@ impl Objective for EyerokPunchEye {
     }
     fn base_criteria(&self, s: &St) -> bool {
         self.f.base(s).is_some_and(eyerok_hand_fighting)
+            && !s.objects().iter().any(|ob| ob.bhv_name() == "bhvEyerokBoss" && ob.action < 3)
     }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget { population: 24, generations: 6, horizon: 300 })
@@ -781,7 +799,7 @@ impl Objective for EyerokWake {
         self.f.key("EyerokWake")
     }
     fn obj_weight(&self, _b: &St) -> f64 {
-        5.0
+        25.0
     }
     fn base_criteria(&self, s: &St) -> bool {
         self.f.base(s).is_some_and(|o| matches!(o.action, EYEROK_BOSS_ACT_SLEEP | EYEROK_BOSS_ACT_WAKE_UP))

@@ -1,0 +1,128 @@
+{
+  "tag": "B3_mid_y0_slow0",
+  "dt": 39.2,
+  "frames": 4088784,
+  "ttc_cells": 355,
+  "max_stars": 99,
+  "max_coins_bin": 0,
+  "max_rc": 8,
+  "star_sets_gt98": 1,
+  "bsw_states": {
+    "(1, 0)": 1
+  },
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 24
+  },
+  "best_m64": {
+    "delta_f": 382,
+    "level": 6,
+    "area": 2,
+    "stars": 99,
+    "coins": 30,
+    "rc": 0,
+    "ttc_spd": 0,
+    "ttc_stars": [
+      "S2",
+      "S3"
+    ],
+    "max_y": 916.0,
+    "end_pos": [
+      -205.0,
+      2253.0,
+      6700.0
+    ]
+  },
+  "ga": {
+    "BlueCoinSwitch::Pound": {
+      "added": 0,
+      "frames": 16857,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "BlueCoinSwitch::Press": {
+      "added": 43,
+      "frames": 30625,
+      "improved": 0,
+      "met": 2,
+      "rate": 0.36666666666666664,
+      "succ": 2,
+      "tried": 7
+    },
+    "CoinFormation::Sweep": {
+      "added": 6,
+      "frames": 4583,
+      "improved": 0,
+      "met": 1,
+      "rate": 0.7166666666666667,
+      "succ": 1,
+      "tried": 1
+    },
+    "Coins::Milestone": {
+      "added": 0,
+      "frames": 7519,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "Mission::ReachRedCoinStar": {
+      "added": 0,
+      "frames": 63646,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.25,
+      "succ": 0,
+      "tried": 2
+    },
+    "Mission::ReachStar": {
+      "added": 220,
+      "frames": 3283612,
+      "improved": 45,
+      "met": 4,
+      "rate": 0.07878787878787878,
+      "succ": 36,
+      "tried": 130
+    },
+    "Object::Break": {
+      "added": 0,
+      "frames": 10804,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "Platform::Board": {
+      "added": 5,
+      "frames": 7520,
+      "improved": 0,
+      "met": 2,
+      "rate": 0.825,
+      "succ": 2,
+      "tried": 2
+    },
+    "Platform::Ride": {
+      "added": 4,
+      "frames": 14906,
+      "improved": 0,
+      "met": 2,
+      "rate": 0.5750000000000001,
+      "succ": 3,
+      "tried": 4
+    },
+    "Star::Collect": {
+      "added": 25,
+      "frames": 592797,
+      "improved": 7,
+      "met": 0,
+      "rate": 0.11578947368421054,
+      "succ": 8,
+      "tried": 17
+    }
+  }
+}

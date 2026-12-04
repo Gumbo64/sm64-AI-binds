@@ -121,6 +121,58 @@ def safe_run_dir(run_name: str):
     return path
 
 
+def get_run_version(run_name: str, parsed=None) -> str:
+    """Resolve 'us' or 'jp' for an oss2 run from stats.json, game_version, or schema.json."""
+    if parsed is not None:
+        st = getattr(parsed, "stats", None)
+        if isinstance(st, dict) and st.get("version"):
+            v = str(st["version"]).strip().lower()
+            if v in ("us", "jp"):
+                return v
+    run_dir = safe_run_dir(run_name) if run_name else None
+    if run_dir:
+        st = safe_json(os.path.join(run_dir, "stats.json"))
+        if isinstance(st, dict) and st.get("version"):
+            v = str(st["version"]).strip().lower()
+            if v in ("us", "jp"):
+                return v
+        gv_p = os.path.join(run_dir, "game_version")
+        try:
+            with open(gv_p, "r", encoding="utf-8") as f:
+                v = f.read().strip().lower()
+            if v in ("us", "jp"):
+                return v
+        except OSError:
+            pass
+        sc = safe_json(os.path.join(run_dir, "schema.json"))
+        if isinstance(sc, dict):
+            v = sc.get("version") or (sc.get("params") or {}).get("version")
+            if isinstance(v, str) and v.strip().lower() in ("us", "jp"):
+                return v.strip().lower()
+    return "us"
+
+
+def build_m64_header(n_frames: int, version: str = "us") -> bytes:
+    """Build a 0x400-byte Mupen64 .m64 header matching oss2/src/archive.rs::write_m64_pads."""
+    hdr = bytearray(0x400)
+    hdr[0:4] = b"M64\x1a"
+    struct.pack_into("<I", hdr, 4, 3)  # version 3
+    struct.pack_into("<I", hdr, 0x0C, n_frames)  # VIs
+    hdr[0x15] = 1  # 1 controller
+    struct.pack_into("<I", hdr, 0x18, n_frames)  # input samples
+    hdr[0x1C] = 2  # start from power-on
+    struct.pack_into("<I", hdr, 0x20, 1)  # controller 1 present
+    rom_name = b"SUPER MARIO 64"
+    hdr[0xC4 : 0xC4 + len(rom_name)] = rom_name
+    if str(version).strip().lower() == "jp":
+        crc, country = 0x4EAA3D0E, 0x004A  # 'J'
+    else:
+        crc, country = 0x635A2BFF, 0x0045  # 'E'
+    struct.pack_into("<I", hdr, 0xE4, crc)
+    struct.pack_into("<H", hdr, 0xE8, country)
+    return bytes(hdr)
+
+
 def read_cells_meta_count(run_dir: str):
     p = os.path.join(run_dir, "cells.meta")
     try:
@@ -188,16 +240,78 @@ def build_depth_and_stage_maps(objs, by_id):
 # LRU cache for parsed runs, keyed by run_name -> (stamp, ParsedRun)
 _run_cache = OrderedDict()
 _run_cache_lock = threading.Lock()
-MAX_CACHED_RUNS = 10
+MAX_CACHED_RUNS = 4
+
+# Per-run single-flight locks so concurrent requests never double-parse cells.jsonl
+_run_build_locks = {}
+_run_build_locks_guard = threading.Lock()
+
+
+def _get_run_lock(run_name: str) -> threading.Lock:
+    with _run_build_locks_guard:
+        lk = _run_build_locks.get(run_name)
+        if lk is None:
+            lk = threading.Lock()
+            _run_build_locks[run_name] = lk
+        return lk
+
+
+# LRU cache for pre-serialized JSON / gzipped response bodies:
+# cache_key -> (etag, raw_bytes, gz_bytes_or_None)
+_resp_cache = OrderedDict()
+_resp_cache_lock = threading.Lock()
+MAX_CACHED_RESPS = 48
+
+# Cache for list_atlases() keyed by tuple of (filename, mtime_ns, size)
+_atlases_cache = {"stamp": None, "data": []}
+_atlases_cache_lock = threading.Lock()
 
 # LRU cache for indexed tree.bin files, keyed by run_name -> (stamp, TreeBinIndex)
 _tree_cache = OrderedDict()
 _tree_cache_lock = threading.Lock()
-MAX_CACHED_TREES = 6
+MAX_CACHED_TREES = 4
 
 # Lightweight metadata cache for /api/oss2/runs, keyed by run_name -> (stamp, meta_dict)
 _run_meta_cache = {}
 _run_meta_lock = threading.Lock()
+
+
+def read_cell_raw_key(run_dir: str, cell_id: int):
+    """O(1) lookup of a single cell's raw_key via cells.meta byte offset (with scan fallback)."""
+    cells_p = os.path.join(run_dir, "cells.jsonl")
+    meta_p = os.path.join(run_dir, "cells.meta")
+    try:
+        if os.path.isfile(meta_p):
+            with open(meta_p, "rb") as mf:
+                hdr = mf.read(24)
+                if len(hdr) == 24 and hdr[:4] == b"OSSM":
+                    n = struct.unpack_from("<Q", hdr, 8)[0]
+                    if 0 <= cell_id < n:
+                        mf.seek(24 + cell_id * 8)
+                        off_b = mf.read(8)
+                        if len(off_b) == 8:
+                            off = struct.unpack("<Q", off_b)[0]
+                            with open(cells_p, "rb") as cf:
+                                cf.seek(off)
+                                line = cf.readline()
+                            raw = json.loads(line)
+                            if raw.get("id", cell_id) == cell_id:
+                                return raw.get("key") or []
+    except (OSError, ValueError):
+        pass
+    # Fallback scan if cells.meta missing/stale
+    try:
+        with open(cells_p, "r", encoding="utf-8", errors="replace") as cf:
+            for idx, line in enumerate(cf):
+                if not line or line[0] != "{":
+                    continue
+                if idx == cell_id or f'"id":{cell_id},' in line or f'"id":{cell_id}}}' in line:
+                    raw = json.loads(line)
+                    if raw.get("id", idx) == cell_id:
+                        return raw.get("key") or []
+    except (OSError, ValueError):
+        pass
+    return []
 
 
 class TreeBinIndex:
@@ -289,6 +403,9 @@ class ParsedRun:
         busy_ids = set()
         modal_ids = set()
         stage_ids = set()
+        lens_ids = set()
+        side_ids = set()
+        prio_facet_ids = set()
         root_grid = 10
         if 0 in self.by_id:
             root_grid = int((self.by_id[0].get("params") or {}).get("grid_log2", 10))
@@ -303,6 +420,12 @@ class ParsedRun:
                 modal_ids.add(oid)
             if kind == "Stage":
                 stage_ids.add(oid)
+            if kind == "Lens":
+                lens_ids.add(oid)
+            if kind == "Side":
+                side_ids.add(oid)
+            if kind not in ("Root", "Stage", "Busy"):
+                prio_facet_ids.add(oid)
             gl = params.get("grid_log2")
             ygl = params.get("y_grid_log2")
             for fidx, fname in enumerate(fields):
@@ -314,9 +437,31 @@ class ParsedRun:
                         pos_meta[(oid, fidx)] = (int(fgl), int(ygl) if (ygl is not None and fname == "pos") else int(fgl))
 
         # Per-node stats accumulators
-        node_stats = {}
+        def new_replay_slots():
+            return {
+                "best_cell": None,
+                "enter_cell": None,
+                "leave_cell": None,
+                "side0_cell": None,
+                "side1_cell": None,
+                "cross_0_to_1_cell": None,
+                "cross_1_to_0_cell": None,
+                "payoff_cell": None,
+            }
+
+        stage_rank = {}
+        _rank_counter = 0
         for o in self.objs:
-            node_stats[o["id"]] = {
+            if o.get("kind") == "Stage":
+                _rank_counter += 1
+                stage_rank[o["id"]] = _rank_counter
+
+        node_stats = {}
+        archive_acc = {}
+        best_acc = {}
+        for o in self.objs:
+            oid = o["id"]
+            node_stats[oid] = {
                 "cells": 0,
                 "visits": 0.0,
                 "succ": 0.0,
@@ -333,10 +478,18 @@ class ParsedRun:
                 "max_z": -math.inf,
                 "levels": {},
             }
+            archive_acc[oid] = new_replay_slots()
+            best_acc[oid] = new_replay_slots()
 
         zones_info = {}  # zone -> summary dict
-        cells_by_zone = {}  # zone -> list of decoded cell dicts
-        all_cells_by_id = {}  # cell_id -> compact tuple/dict for lineage walk
+        cells_by_zone = {}  # zone -> list of compact decoded cell dicts (NO raw_key)
+        # Compact tuples for lineage & replay lookup:
+        # cid -> (id, node, parent, frames, x, y, z, stars, keys, red_coins, zone)
+        all_cells_by_id = {}
+        # Bitmask per cell for fast O(1) parent enter/leave transitions
+        cell_member_mask = {}
+        cell_payoff_mask = {}
+        cell_side_vals = {}
         milestones = []
         seen_stars = set()
         seen_keys = set()
@@ -345,29 +498,51 @@ class ParsedRun:
         max_stars = 0
         max_keys = 0
         best_progress_frames = 0
-        best_progress_tuple = (-1, -1, 0)  # (keys, stars, -frames)
+        best_progress_cid = None
+        # Matches Archive::best_progress_cell: (endgame, keys, stars, ddd_sub, stage_rank, -frames)
+        best_progress_tuple = (-1, -1, -1, -1, -1, -math.inf)
         total_cells = 0
+
+        def make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best_run=None):
+            ref = {
+                "id": cid,
+                "node": node_id,
+                "frames": frames,
+                "stars": stars_val,
+                "keys": keys_val,
+                "zone": zone,
+            }
+            if on_best_run is not None:
+                ref["on_best_run"] = bool(on_best_run)
+            return ref
+
+        loads = json.loads
+        depth_get = self.depth_of.get
+        pm_get = pos_meta.get
+        ns_get = node_stats.get
 
         cells_path = os.path.join(run_dir, "cells.jsonl")
         if os.path.isfile(cells_path):
             try:
                 with open(cells_path, "r", encoding="utf-8", errors="replace") as f:
                     for line in f:
-                        line = line.strip()
-                        if not line:
-                            continue
+                        if not line or line[0] != "{":
+                            line = line.strip()
+                            if not line:
+                                continue
                         try:
-                            raw = json.loads(line)
+                            raw = loads(line)
                         except ValueError:
                             continue
                         total_cells += 1
                         cid = raw.get("id", total_cells - 1)
+                        node_id = int(raw.get("node", cid))
                         parent = raw.get("parent", -1)
                         frames = int(raw.get("frames", 0))
                         visits = float(raw.get("visits", 0.0))
                         succ = float(raw.get("succ", 0.0))
                         prob = float(raw.get("p", 0.0))
-                        key = raw.get("key") or []
+                        key = raw.get("key") or ()
 
                         zone = 0
                         keys_val = 0
@@ -378,12 +553,16 @@ class ParsedRun:
                         health = None
                         coins = None
                         busy = False
+                        is_prio_facet = False
 
                         best_pos_grid = 999
                         best_pos_val = None
                         best_pos_ygrid = 999
 
-                        facet_set = set()
+                        facet_mask = 0
+                        member_mask = 0
+                        payoff_mask = 0
+                        svals = None
                         stage_id = None
                         deepest_id = 0
                         deepest_depth = -1
@@ -392,8 +571,10 @@ class ParsedRun:
                             if len(entry) < 3:
                                 continue
                             oid, fidx, val = entry[0], entry[1], entry[2]
-                            facet_set.add(oid)
+                            bit = 1 << oid
+                            facet_mask |= bit
                             if oid == 0:
+                                member_mask |= bit
                                 if fidx == 0:
                                     zone = int(val)
                                 elif fidx == 1:
@@ -401,25 +582,41 @@ class ParsedRun:
                                 elif fidx == 2:
                                     stars_val = int(val)
                                 elif fidx == 4:
-                                    red_coins = max(red_coins, int(val))
+                                    if val > red_coins:
+                                        red_coins = int(val)
                                 elif fidx == 5:
                                     holding = bool(val)
                                 elif fidx == 6:
                                     ddd_sub = bool(val)
-                            elif oid in busy_ids and fidx == 0 and val != 0:
-                                busy = True
-                            elif oid in modal_ids:
-                                busy = True
-                            elif oid in stage_ids:
-                                stage_id = oid
-                                if fidx == 3:
-                                    health = int(val)
-                                elif fidx == 4:
-                                    red_coins = max(red_coins, int(val))
-                                elif fidx == 5:
-                                    coins = int(val)
+                            else:
+                                if oid in lens_ids:
+                                    if fidx == 0:
+                                        member_mask |= bit
+                                    elif fidx == 4 and val:
+                                        payoff_mask |= bit
+                                else:
+                                    member_mask |= bit
+                                if oid in side_ids and fidx == 0:
+                                    if svals is None:
+                                        svals = {}
+                                    svals[oid] = int(val)
+                                if oid in prio_facet_ids:
+                                    is_prio_facet = True
+                                if oid in busy_ids and fidx == 0 and val != 0:
+                                    busy = True
+                                elif oid in modal_ids:
+                                    busy = True
+                                elif oid in stage_ids:
+                                    stage_id = oid
+                                    if fidx == 3:
+                                        health = int(val)
+                                    elif fidx == 4:
+                                        if val > red_coins:
+                                            red_coins = int(val)
+                                    elif fidx == 5:
+                                        coins = int(val)
 
-                            pm = pos_meta.get((oid, fidx))
+                            pm = pm_get((oid, fidx))
                             if pm is not None:
                                 gl, ygl = pm
                                 if gl < best_pos_grid:
@@ -427,7 +624,7 @@ class ParsedRun:
                                     best_pos_ygrid = ygl
                                     best_pos_val = int(val)
 
-                            d = self.depth_of.get(oid, 0)
+                            d = depth_get(oid, 0)
                             if d > deepest_depth or (d == deepest_depth and oid > deepest_id):
                                 deepest_depth = d
                                 deepest_id = oid
@@ -444,10 +641,15 @@ class ParsedRun:
                         if keys_val > max_keys:
                             max_keys = keys_val
 
-                        prog_t = (keys_val, stars_val, -frames)
+                        lv = zone >> 8
+                        endgame = 2 if lv == 34 else (1 if lv == 21 else 0)
+                        ddd_i = 1 if ddd_sub else 0
+                        rank_i = stage_rank.get(stage_id, 0) if stage_id is not None else 0
+                        prog_t = (endgame, keys_val, stars_val, ddd_i, rank_i, -frames)
                         if prog_t > best_progress_tuple:
                             best_progress_tuple = prog_t
                             best_progress_frames = frames
+                            best_progress_cid = cid
 
                         # Milestones tracking
                         if stars_val > 0 and stars_val not in seen_stars:
@@ -488,18 +690,23 @@ class ParsedRun:
                                 "cell_id": cid,
                             })
 
-                        facet_ids = sorted(facet_set)
-                        # Accumulate per-node stats
-                        for oid in facet_ids:
-                            ns = node_stats.get(oid)
+                        # Accumulate per-node stats by iterating set bits of facet_mask
+                        fm = facet_mask
+                        has_pos = best_pos_val is not None
+                        while fm:
+                            lsb = fm & -fm
+                            oid = lsb.bit_length() - 1
+                            fm ^= lsb
+                            ns = ns_get(oid)
                             if ns is None:
                                 continue
                             ns["cells"] += 1
                             ns["visits"] += visits
                             ns["succ"] += succ
-                            if ns["best_frames"] is None or frames < ns["best_frames"]:
+                            bf = ns["best_frames"]
+                            if bf is None or frames < bf:
                                 ns["best_frames"] = frames
-                            if best_pos_val is not None:
+                            if has_pos:
                                 ns["sum_x"] += x
                                 ns["sum_y"] += y
                                 ns["sum_z"] += z
@@ -516,7 +723,8 @@ class ParsedRun:
                                     ns["max_y"] = y
                                 if z > ns["max_z"]:
                                     ns["max_z"] = z
-                            ns["levels"][zone] = ns["levels"].get(zone, 0) + 1
+                            lv = ns["levels"]
+                            lv[zone] = lv.get(zone, 0) + 1
 
                         # Zone summary
                         zi = zones_info.get(zone)
@@ -545,14 +753,18 @@ class ParsedRun:
                         if stage_id is not None:
                             zi["stage_ids"].add(stage_id)
 
+                        rx = round(x, 1)
+                        ry = round(y, 1)
+                        rz = round(z, 1)
+                        # Compact cell dict (raw_key fetched lazily via /api/oss2/cell!)
                         cell_rec = {
                             "id": cid,
-                            "node": int(raw.get("node", cid)),
+                            "node": node_id,
                             "parent": parent,
                             "frames": frames,
-                            "x": round(x, 1),
-                            "y": round(y, 1),
-                            "z": round(z, 1),
+                            "x": rx,
+                            "y": ry,
+                            "z": rz,
                             "grid": grid_u,
                             "stars": stars_val,
                             "keys": keys_val,
@@ -565,117 +777,153 @@ class ParsedRun:
                             "visits": round(visits, 2),
                             "succ": round(succ, 2),
                             "p": round(prob, 4),
-                            "facet_ids": facet_ids,
                             "stage_id": stage_id,
                             "deepest_id": deepest_id,
                             "zone": zone,
-                            "raw_key": key,
+                            "_prio": is_prio_facet or red_coins > 0,
                         }
-                        cells_by_zone.setdefault(zone, []).append(cell_rec)
-                        all_cells_by_id[cid] = cell_rec
+                        zb = cells_by_zone.get(zone)
+                        if zb is None:
+                            cells_by_zone[zone] = [cell_rec]
+                        else:
+                            zb.append(cell_rec)
+                        all_cells_by_id[cid] = (cid, node_id, parent, frames, rx, ry, rz, stars_val, keys_val, red_coins, zone)
+                        cell_member_mask[cid] = member_mask
+                        if payoff_mask:
+                            cell_payoff_mask[cid] = payoff_mask
+                        if svals is not None:
+                            cell_side_vals[cid] = svals
             except OSError:
                 pass
 
-        # Compute per-facet replay transition cells (enter, leave, best, Side 0/1 & crossings, Lens payoff)
-        lens_ids = {o["id"] for o in self.objs if o.get("kind") == "Lens"}
-        side_ids = {o["id"] for o in self.objs if o.get("kind") == "Side"}
-        replay_acc = {}
-        for o in self.objs:
-            oid = o["id"]
-            replay_acc[oid] = {
-                "best_cell": None,
-                "enter_cell": None,
-                "leave_cell": None,
-                "side0_cell": None,
-                "side1_cell": None,
-                "cross_0_to_1_cell": None,
-                "cross_1_to_0_cell": None,
-                "payoff_cell": None,
-            }
+        # Walk best_progress_cid -> parent -> ... to obtain the current best-run lineage
+        best_run_chain = []
+        if best_progress_cid is not None:
+            cur_id = best_progress_cid
+            seen_best = set()
+            while cur_id is not None and cur_id >= 0 and cur_id not in seen_best:
+                tup = all_cells_by_id.get(cur_id)
+                if tup is None:
+                    break
+                seen_best.add(cur_id)
+                best_run_chain.append(cur_id)
+                pid = tup[2]
+                cur_id = pid if (pid is not None and pid >= 0) else None
+            best_run_chain.reverse()
+        best_run_ids = set(best_run_chain)
+        self.best_progress_cid = best_progress_cid
+        self.best_run_ids = best_run_ids
 
-        def cell_ref(c):
-            return {
-                "id": c["id"],
-                "node": c["node"],
-                "frames": c["frames"],
-                "stars": c["stars"],
-                "keys": c["keys"],
-                "zone": c["zone"],
-            }
+        def record_cell_replays(acc, cid, tup, on_best):
+            _, node_id, pid, frames, _, _, _, stars_val, keys_val, _, zone = tup
+            mm = cell_member_mask[cid]
+            pmm = cell_member_mask.get(pid, 0) if (pid is not None and pid >= 0) else 0
+            acc_get = acc.get
 
-        def pick_faster(cur_ref, c):
-            if cur_ref is None or c["frames"] < cur_ref["frames"]:
-                return cell_ref(c)
-            return cur_ref
+            # best_cell for active facets
+            m = mm
+            while m:
+                lsb = m & -m
+                oid = lsb.bit_length() - 1
+                m ^= lsb
+                ra = acc_get(oid)
+                if ra is not None:
+                    cur = ra["best_cell"]
+                    if cur is None or frames < cur["frames"]:
+                        ra["best_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-        # Build per-cell membership sets & side/payoff maps once for O(1) parent transition lookup
-        cell_member_sets = {}
-        cell_side_vals = {}
-        for cid, c in all_cells_by_id.items():
-            mset = set()
-            svals = {}
-            for entry in c["raw_key"]:
-                if len(entry) < 3:
-                    continue
-                oid, fidx, val = entry[0], entry[1], entry[2]
-                if oid in lens_ids:
-                    if fidx == 0:
-                        mset.add(oid)
-                    elif fidx == 4 and val:
-                        ra = replay_acc.get(oid)
-                        if ra is not None:
-                            ra["payoff_cell"] = pick_faster(ra["payoff_cell"], c)
-                else:
-                    mset.add(oid)
-                if oid in side_ids and fidx == 0:
-                    svals[oid] = int(val)
-            cell_member_sets[cid] = mset
-            if svals:
-                cell_side_vals[cid] = svals
+            # entered facets: in child but not parent
+            entered = mm & ~pmm
+            while entered:
+                lsb = entered & -entered
+                oid = lsb.bit_length() - 1
+                entered ^= lsb
+                ra = acc_get(oid)
+                if ra is not None:
+                    cur = ra["enter_cell"]
+                    if cur is None or frames < cur["frames"]:
+                        ra["enter_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-        for cid, c in all_cells_by_id.items():
-            mset = cell_member_sets[cid]
-            pid = c["parent"]
-            pmset = cell_member_sets.get(pid) if pid is not None and pid >= 0 else None
+            # left facets: in parent but not child
+            if pmm:
+                left = pmm & ~mm
+                while left:
+                    lsb = left & -left
+                    oid = lsb.bit_length() - 1
+                    left ^= lsb
+                    ra = acc_get(oid)
+                    if ra is not None:
+                        cur = ra["leave_cell"]
+                        if cur is None or frames < cur["frames"]:
+                            ra["leave_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-            # Cells currently inside facet oid
-            for oid in mset:
-                ra = replay_acc.get(oid)
-                if ra is None:
-                    continue
-                ra["best_cell"] = pick_faster(ra["best_cell"], c)
-                if pmset is None or oid not in pmset:
-                    ra["enter_cell"] = pick_faster(ra["enter_cell"], c)
-
-            # Cells leaving facet oid (parent was inside, child is outside)
-            if pmset is not None:
-                for oid in pmset:
-                    if oid not in mset:
-                        ra = replay_acc.get(oid)
-                        if ra is not None:
-                            ra["leave_cell"] = pick_faster(ra["leave_cell"], c)
+            # Lens speed payoff hits
+            pmask = cell_payoff_mask.get(cid, 0)
+            while pmask:
+                lsb = pmask & -pmask
+                oid = lsb.bit_length() - 1
+                pmask ^= lsb
+                ra = acc_get(oid)
+                if ra is not None:
+                    cur = ra["payoff_cell"]
+                    if cur is None or frames < cur["frames"]:
+                        ra["payoff_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
             # Side plane states & crossings (0 <-> 1)
             svals = cell_side_vals.get(cid)
             if svals:
-                psvals = cell_side_vals.get(pid) if pid is not None and pid >= 0 else None
+                psvals = cell_side_vals.get(pid) if (pid is not None and pid >= 0) else None
                 for oid, sval in svals.items():
-                    ra = replay_acc.get(oid)
+                    ra = acc_get(oid)
                     if ra is None:
                         continue
                     if sval == 0:
-                        ra["side0_cell"] = pick_faster(ra["side0_cell"], c)
+                        cur = ra["side0_cell"]
+                        if cur is None or frames < cur["frames"]:
+                            ra["side0_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
                         if psvals is not None and psvals.get(oid) == 1:
-                            ra["cross_1_to_0_cell"] = pick_faster(ra["cross_1_to_0_cell"], c)
+                            cur = ra["cross_1_to_0_cell"]
+                            if cur is None or frames < cur["frames"]:
+                                ra["cross_1_to_0_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
                     elif sval == 1:
-                        ra["side1_cell"] = pick_faster(ra["side1_cell"], c)
+                        cur = ra["side1_cell"]
+                        if cur is None or frames < cur["frames"]:
+                            ra["side1_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
                         if psvals is not None and psvals.get(oid) == 0:
-                            ra["cross_0_to_1_cell"] = pick_faster(ra["cross_0_to_1_cell"], c)
+                            cur = ra["cross_0_to_1_cell"]
+                            if cur is None or frames < cur["frames"]:
+                                ra["cross_0_to_1_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-        # Fallback: if enter_cell is None but best_cell exists, use best_cell
-        for oid, ra in replay_acc.items():
-            if ra["enter_cell"] is None and ra["best_cell"] is not None:
-                ra["enter_cell"] = ra["best_cell"]
+        # Pass 1: full archive replays (fallback when a facet is not visited on best run)
+        for cid, tup in all_cells_by_id.items():
+            record_cell_replays(archive_acc, cid, tup, False)
+
+        # Pass 2: current best-run lineage replays (preferred whenever visited on best run)
+        for cid in best_run_chain:
+            tup = all_cells_by_id.get(cid)
+            if tup is not None:
+                record_cell_replays(best_acc, cid, tup, True)
+
+        replay_keys = (
+            "best_cell",
+            "enter_cell",
+            "leave_cell",
+            "side0_cell",
+            "side1_cell",
+            "cross_0_to_1_cell",
+            "cross_1_to_0_cell",
+            "payoff_cell",
+        )
+        replay_acc = {}
+        for oid in archive_acc:
+            ba = best_acc[oid]
+            aa = archive_acc[oid]
+            visited_on_best = any(ba[k] is not None for k in replay_keys)
+            chosen = dict(ba if visited_on_best else aa)
+            if chosen["enter_cell"] is None and chosen["best_cell"] is not None:
+                chosen["enter_cell"] = chosen["best_cell"]
+            chosen["on_best_run"] = visited_on_best
+            replay_acc[oid] = chosen
 
         self.facet_replays = replay_acc
 
@@ -749,13 +997,23 @@ def get_parsed_run(run_name: str):
         if hit and hit[0] == stamp:
             _run_cache.move_to_end(run_name)
             return hit[1]
-    parsed = ParsedRun(run_name, run_dir)
-    with _run_cache_lock:
-        _run_cache[run_name] = (stamp, parsed)
-        _run_cache.move_to_end(run_name)
-        while len(_run_cache) > MAX_CACHED_RUNS:
-            _run_cache.popitem(last=False)
-    return parsed
+    # Single-flight lock per run so concurrent requests never double-parse cells.jsonl
+    with _get_run_lock(run_name):
+        stamp = (file_stamp(cells_p), file_stamp(obj_p), file_stamp(stats_p))
+        with _run_cache_lock:
+            hit = _run_cache.get(run_name)
+            if hit and hit[0] == stamp:
+                _run_cache.move_to_end(run_name)
+                return hit[1]
+        parsed = ParsedRun(run_name, run_dir)
+        parsed.stamp = stamp
+        parsed.etag = f'"{run_name}:{stamp[0]}:{stamp[2]}"'
+        with _run_cache_lock:
+            _run_cache[run_name] = (stamp, parsed)
+            _run_cache.move_to_end(run_name)
+            while len(_run_cache) > MAX_CACHED_RUNS:
+                _run_cache.popitem(last=False)
+        return parsed
 
 
 def quick_scan_run_progress(cells_path: str):
@@ -873,13 +1131,9 @@ def list_runs():
             max_stars = parsed.max_stars
             max_keys = parsed.max_keys
             best_frames = parsed.best_frames
-        elif has_cells and idx < 25 and size < 35_000_000:
-            # Fast scan for the 25 newest runs (cached by mtime+size)
-            c_cnt, ms, mk, bf = quick_scan_run_progress(os.path.join(run_dir, "cells.jsonl"))
-            cells_count = c_cnt or cells_count
-            max_stars = ms
-            max_keys = mk
-            best_frames = bf
+        # NOTE: Never full-scan cells.jsonl inside list_runs() — on 20-60MB runs
+        # that made /api/oss2/runs take 10+ seconds on every refresh! Use summary/stats/
+        # cells.meta (and cached ParsedRun when already loaded) for instant <15ms listing.
 
         item = {
             "name": name,
@@ -909,10 +1163,21 @@ def list_runs():
 def list_atlases():
     if not os.path.isdir(ATLASES_DIR):
         return []
-    out = []
+    entries = []
     for fname in sorted(os.listdir(ATLASES_DIR)):
         if not fname.endswith(".json"):
             continue
+        p = os.path.join(ATLASES_DIR, fname)
+        st = file_stamp(p)
+        if st is not None:
+            entries.append((fname, st[0], st[1]))
+    stamp = tuple(entries)
+    with _atlases_cache_lock:
+        if _atlases_cache["stamp"] == stamp:
+            return _atlases_cache["data"]
+
+    out = []
+    for fname, mtime_ns, _ in entries:
         p = os.path.join(ATLASES_DIR, fname)
         data = safe_json(p)
         if not isinstance(data, dict):
@@ -928,7 +1193,7 @@ def list_atlases():
             for ch in node.get("children") or []:
                 walk(ch)
 
-        walk(data)
+        walk(data.get("atlas") if isinstance(data.get("atlas"), dict) else data)
         out.append({
             "filename": fname,
             "name": data.get("name", fname),
@@ -936,8 +1201,11 @@ def list_atlases():
             "params": data.get("params") or {},
             "stages_count": stages,
             "facets_count": facets,
-            "mtime": os.path.getmtime(p),
+            "mtime": mtime_ns / 1e9,
         })
+    with _atlases_cache_lock:
+        _atlases_cache["stamp"] = stamp
+        _atlases_cache["data"] = out
     return out
 
 
@@ -1204,31 +1472,31 @@ def get_run_data_payload(run_name: str, level=None, area=None, max_cells: int = 
             zone_cells,
             key=lambda c: (c["keys"], c["stars"], c["red_coins"], -c["frames"]),
         )
-        cur = best_cell
+        cur = parsed.all_cells_by_id.get(best_cell["id"])
         visited = set()
         chain = []
-        while cur is not None and cur["id"] not in visited and len(chain) < 5000:
-            visited.add(cur["id"])
-            if cur["zone"] == target_zone:
+        while cur is not None and cur[0] not in visited and len(chain) < 5000:
+            cid, _node_id, pid, frames, cx, cy, cz, stars_val, keys_val, red_coins, czone = cur
+            visited.add(cid)
+            if czone == target_zone:
                 chain.append({
-                    "id": cur["id"],
-                    "x": cur["x"],
-                    "y": cur["y"],
-                    "z": cur["z"],
-                    "frames": cur["frames"],
-                    "stars": cur["stars"],
-                    "keys": cur["keys"],
-                    "red_coins": cur["red_coins"],
+                    "id": cid,
+                    "x": cx,
+                    "y": cy,
+                    "z": cz,
+                    "frames": frames,
+                    "stars": stars_val,
+                    "keys": keys_val,
+                    "red_coins": red_coins,
                 })
-                lineage_ids.add(cur["id"])
-            pid = cur["parent"]
+                lineage_ids.add(cid)
             if pid is None or pid < 0:
                 break
             nxt = parsed.all_cells_by_id.get(pid)
             if nxt is None:
                 break
             # Stop if we walked back out of this zone into an earlier visit
-            if nxt["zone"] != target_zone and len(chain) > 1:
+            if nxt[10] != target_zone and len(chain) > 1:
                 break
             cur = nxt
         lineage = list(reversed(chain))
@@ -1240,15 +1508,7 @@ def get_run_data_payload(run_name: str, level=None, area=None, max_cells: int = 
         priority = []
         normal = []
         for c in zone_cells:
-            is_prio = (
-                c["id"] in lineage_ids
-                or c["red_coins"] > 0
-                or any(
-                    (parsed.by_id.get(fid) or {}).get("kind") not in ("Root", "Stage", "Busy")
-                    for fid in c["facet_ids"]
-                )
-            )
-            if is_prio:
+            if c["_prio"] or c["id"] in lineage_ids:
                 priority.append(c)
             else:
                 normal.append(c)
@@ -1310,18 +1570,74 @@ class Oss2VizHandler(BaseHTTPRequestHandler):
         # Quiet unless debugging
         pass
 
-    def send_json(self, code: int, obj, allow_gz: bool = True):
+    def send_json(self, code: int, obj, allow_gz: bool = True, etag: str = None):
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Expose-Headers", "ETag")
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
         body = json.dumps(obj, separators=(",", ":")).encode("utf-8")
         gz = allow_gz and len(body) > 2048 and "gzip" in self.headers.get("Accept-Encoding", "")
         if gz:
-            body = gzip.compress(body, compresslevel=2)
+            body = gzip.compress(body, compresslevel=1)
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+        self.send_header("Access-Control-Expose-Headers", "ETag")
+        self.send_header("Cache-Control", "no-cache")
+        if etag:
+            self.send_header("ETag", etag)
         if gz:
+            self.send_header("Content-Encoding", "gzip")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def send_cached_json(self, cache_key, etag: str, builder):
+        if etag and self.headers.get("If-None-Match") == etag:
+            self.send_response(304)
+            self.send_header("Access-Control-Allow-Origin", "*")
+            self.send_header("Access-Control-Expose-Headers", "ETag")
+            self.send_header("ETag", etag)
+            self.send_header("Cache-Control", "no-cache")
+            self.end_headers()
+            return
+        want_gz = "gzip" in self.headers.get("Accept-Encoding", "")
+        entry = None
+        with _resp_cache_lock:
+            hit = _resp_cache.get(cache_key)
+            if hit and hit[0] == etag:
+                _resp_cache.move_to_end(cache_key)
+                entry = hit
+        if entry is None:
+            payload = builder()
+            code = 404 if isinstance(payload, dict) and "error" in payload else 200
+            raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+            gz_bytes = gzip.compress(raw, compresslevel=1) if len(raw) > 2048 else None
+            entry = (etag, code, raw, gz_bytes)
+            with _resp_cache_lock:
+                _resp_cache[cache_key] = entry
+                _resp_cache.move_to_end(cache_key)
+                while len(_resp_cache) > MAX_CACHED_RESPS:
+                    _resp_cache.popitem(last=False)
+        _, code, raw, gz_bytes = entry
+        use_gz = want_gz and gz_bytes is not None
+        body = gz_bytes if use_gz else raw
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+        self.send_header("Access-Control-Expose-Headers", "ETag")
+        self.send_header("Cache-Control", "no-cache")
+        if etag:
+            self.send_header("ETag", etag)
+        if use_gz:
             self.send_header("Content-Encoding", "gzip")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -1332,8 +1648,8 @@ class Oss2VizHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
-        self.send_header("Access-Control-Expose-Headers", "X-Replay-Frames, X-Replay-Cell, X-Replay-Node")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
+        self.send_header("Access-Control-Expose-Headers", "X-Replay-Frames, X-Replay-Cell, X-Replay-Node, X-Replay-Version, ETag")
         self.send_header("Cache-Control", "no-store")
         for k, v in (extra_headers or {}).items():
             self.send_header(k, str(v))
@@ -1345,7 +1661,7 @@ class Oss2VizHandler(BaseHTTPRequestHandler):
         self.send_response(204)
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, If-None-Match")
         self.end_headers()
 
     def do_GET(self):
@@ -1366,9 +1682,31 @@ class Oss2VizHandler(BaseHTTPRequestHandler):
             if path == "/api/oss2/atlas":
                 run_name = q.get("run", [""])[0] or None
                 atlas_file = q.get("atlas", [""])[0] or None
+                if run_name:
+                    run_dir = safe_run_dir(run_name)
+                    if not run_dir:
+                        return self.send_json(404, {"error": f"Run not found: {run_name}"})
+                    st = (
+                        file_stamp(os.path.join(run_dir, "cells.jsonl")),
+                        file_stamp(os.path.join(run_dir, "objectives.json")),
+                        file_stamp(os.path.join(run_dir, "stats.json")),
+                    )
+                    etag = f'"atlas:{run_name}:{st[0]}:{st[2]}"'
+                    return self.send_cached_json(("atlas", run_name), etag, lambda: get_atlas_payload(run_name, atlas_file))
                 payload = get_atlas_payload(run_name, atlas_file)
                 code = 404 if "error" in payload else 200
                 return self.send_json(code, payload)
+
+            if path == "/api/oss2/cell":
+                run_name = q.get("run", [""])[0]
+                cid_s = q.get("id", [None])[0]
+                if not run_name or cid_s is None:
+                    return self.send_json(400, {"error": "Missing required query params: run, id"})
+                run_dir = safe_run_dir(run_name)
+                if not run_dir:
+                    return self.send_json(404, {"error": f"Run not found: {run_name}"})
+                raw_key = read_cell_raw_key(run_dir, int(cid_s))
+                return self.send_json(200, {"run": run_name, "id": int(cid_s), "raw_key": raw_key})
 
             if path == "/api/oss2/facet_replays":
                 run_name = q.get("run", [""])[0]
@@ -1400,6 +1738,7 @@ class Oss2VizHandler(BaseHTTPRequestHandler):
                 tree = get_tree_bin(run_name)
                 if tree is None:
                     return self.send_json(404, {"error": f"tree.bin not found for run {run_name}"})
+                parsed_ref = None
                 cell_id = None
                 if node_s not in (None, ""):
                     node_id = int(node_s)
@@ -1410,38 +1749,52 @@ class Oss2VizHandler(BaseHTTPRequestHandler):
                     parsed = get_parsed_run(run_name)
                     if parsed is None:
                         return self.send_json(404, {"error": f"Run not found: {run_name}"})
+                    parsed_ref = parsed
                     cell = parsed.all_cells_by_id.get(cell_id)
                     if cell is None:
                         return self.send_json(404, {"error": f"Cell {cell_id} not found in run {run_name}"})
-                    node_id = int(cell["node"])
+                    node_id = int(cell[1])
                 try:
                     raw_pads = tree.build_replay(node_id)
                 except IndexError as ie:
                     return self.send_json(404, {"error": str(ie)})
                 frames = len(raw_pads) // 4
+                ver = get_run_version(run_name, parsed=parsed_ref)
+                m64_bytes = build_m64_header(frames, ver) + raw_pads
                 extra = {
                     "X-Replay-Frames": frames,
                     "X-Replay-Node": node_id,
+                    "X-Replay-Version": ver,
                 }
                 if cell_id is not None:
                     extra["X-Replay-Cell"] = cell_id
                 if q.get("download", ["0"])[0] not in ("", "0", "false"):
                     fname = f"{os.path.basename(run_name)}-cell-{cell_id if cell_id is not None else f'n{node_id}'}.m64"
                     extra["Content-Disposition"] = f'attachment; filename="{fname}"'
-                return self.send_bytes(200, raw_pads, "application/octet-stream", extra_headers=extra)
+                return self.send_bytes(200, m64_bytes, "application/octet-stream", extra_headers=extra)
 
             if path == "/api/oss2/run_data":
                 run_name = q.get("run", [""])[0]
                 if not run_name:
                     return self.send_json(400, {"error": "Missing required query param: run"})
+                run_dir = safe_run_dir(run_name)
+                if not run_dir:
+                    return self.send_json(404, {"error": f"Run not found: {run_name}"})
                 level_s = q.get("level", [None])[0]
                 area_s = q.get("area", [None])[0]
-                max_cells = max(500, min(50000, int(q.get("max_cells", ["12000"])[0])))
+                max_cells = max(500, min(50000, int(q.get("max_cells", ["6000"])[0])))
                 level = int(level_s) if level_s not in (None, "") else None
                 area = int(area_s) if area_s not in (None, "") else None
-                payload = get_run_data_payload(run_name, level=level, area=area, max_cells=max_cells)
-                code = 404 if "error" in payload else 200
-                return self.send_json(code, payload)
+                st = (
+                    file_stamp(os.path.join(run_dir, "cells.jsonl")),
+                    file_stamp(os.path.join(run_dir, "stats.json")),
+                )
+                etag = f'"rd:{run_name}:{level}:{area}:{max_cells}:{st[0]}:{st[1]}"'
+                return self.send_cached_json(
+                    ("rd", run_name, level, area, max_cells),
+                    etag,
+                    lambda: get_run_data_payload(run_name, level=level, area=area, max_cells=max_cells),
+                )
 
             return self.send_json(404, {"error": f"Unknown endpoint: {path}"})
         except Exception as e:

@@ -1,0 +1,256 @@
+{
+  "name": "BT_v036_bitfs_v2",
+  "version": "us",
+  "doc": "BitFS 8 Red Coins + Pipe to Bowser 2 (40->41@33.1).",
+  "config": {
+    "tech": "all",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [
+      28.0,
+      12.0
+    ],
+    "directive_weights": {
+      "Coin::Collect": 0.12,
+      "CoinFormation::Sweep": 0.4,
+      "Coins::Milestone": 0.8,
+      "Coins::Reach100": 1.2,
+      "TwoStar::CoinRun": 1.8,
+      "TwoStar::WingRing": 2.4,
+      "OneUp::Collect": 0.08,
+      "OneUpTrigger::Touch": 0.08,
+      "Heart::Spin": 0.08,
+      "Mario::PosDist": 0.08,
+      "Mario::Settle": 0.08,
+      "Cannon::Enter": 0.35,
+      "Post::Circle": 0.08,
+      "Pole::Climb": 0.25,
+      "Sign::Read": 0.08,
+      "Teleporter::Enter": 0.25,
+      "TripleJumpWallKick::Climb": 0.15,
+      "WallKick::Climb": 0.15,
+      "WallKick::SideFlip": 0.15,
+      "WallKick::Chain": 0.15,
+      "Enemy::Defeat": 0.35,
+      "Object::Grab": 0.35,
+      "Bobomb::Throw": 0.35,
+      "Door::Enter": 0.6,
+      "Platform::Ride": 0.9,
+      "Platform::Board": 0.9,
+      "SecretEntrance::*": 8.0,
+      "BowserStage::*": 8.0,
+      "Pipe::*": 8.0,
+      "KeyDoor::*": 8.0,
+      "Zone::*": 8.0,
+      "Bowser::*": 8.0,
+      "Mips::*": 8.0,
+      "CapSwitch::*": 10.0,
+      "TtcClock::*": 10.0,
+      "WingRed::*": 8.0,
+      "Tech::ToadHmcKnockback": 8.0,
+      "Tech::FastExit": 8.0,
+      "Mission::BowserCourse": 8.0,
+      "Mission::DddSubBoard": 8.0,
+      "PurpleSwitch::Press": 8.0,
+      "Npc::Talk": 8.0,
+      "Tech::Door30Blj": 8.0,
+      "Tech::MipsDoor1Clip": 8.0,
+      "Tech::MipsClip": 8.0,
+      "Tech::Door50Blj": 8.0,
+      "Tech::Climb3F": 8.0,
+      "Tech::EndlessStairsBlj": 8.0,
+      "WarpFloor::*": 3.5,
+      "WarpHole::*": 1.5,
+      "Star::*": 4.5,
+      "Boss::*": 4.5,
+      "WhompKing::*": 4.5,
+      "BigBully::*": 4.5,
+      "Bully::*": 4.5,
+      "Klepto::*": 4.5,
+      "Hmc::*": 4.5,
+      "Pyramid::*": 4.5,
+      "PyramidPillar::*": 4.5,
+      "Pillar::*": 4.5,
+      "SecretTrigger::*": 4.5,
+      "Secrets::*": 4.5,
+      "StarDoor::*": 4.5,
+      "Painting::*": 4.5,
+      "Warp::*": 4.5,
+      "Tuxie::*": 4.5,
+      "PenguinRace::*": 4.5,
+      "RedCoin::*": 4.5,
+      "Mission::*": 4.5,
+      "Post::Pound": 4.5,
+      "Tech::Lblj": 4.5,
+      "Tech::WfClimb": 4.5
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "BT_v036_bitfs_Atlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      {
+        "kind": "Busy",
+        "name": "Busy",
+        "params": {}
+      },
+      {
+        "kind": "DialogOption",
+        "name": "Dialog",
+        "params": {}
+      },
+      {
+        "kind": "SaveMenuOption",
+        "name": "SaveMenu",
+        "params": {}
+      },
+      {
+        "kind": "ActSelectOption",
+        "name": "ActSelect",
+        "params": {}
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitFS",
+        "doc": "Phase 2 (Visit #36): BitFS 8 Red Coins + pipe to Bowser 2 with declarative Spline progress.",
+        "params": {
+          "level": 19,
+          "min_stars": 33,
+          "max_stars": 74,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 32,
+          "directive_weights": {
+            "RedCoin::Next": 22.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0,
+            "Pipe::Enter": 22.0,
+            "Mission::BowserCourse": 20.0
+          },
+          "progress": {
+            "kind": "spline",
+            "name": "bitfs"
+          },
+          "directive_rules": [
+            {
+              "max_stars": 40,
+              "weights": {
+                "RedCoin::Next": 28.0,
+                "RedCoin::Chain2": 10.0,
+                "Mission::ReachRedCoinStar": 28.0,
+                "Mission::BowserCourse": 18.0,
+                "Star::Collect": 32.0,
+                "Pipe::Enter": 0.0,
+                "BowserStage::Enter": 0.0
+              }
+            },
+            {
+              "min_stars": 41,
+              "weights": {
+                "Pipe::Enter": 36.0,
+                "Mission::BowserCourse": 32.0,
+                "BowserStage::Enter": 32.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "BitFSMovingPlats",
+            "params": {
+              "center": [
+                1200,
+                -1800,
+                0
+              ],
+              "radius": 1000,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BitFSRedStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BitFSPipe",
+            "params": {
+              "center": [
+                6735,
+                3681,
+                99
+              ],
+              "radius": 600,
+              "grid_log2": 7,
+              "speed_step": 0,
+              "yaw_sectors": 4,
+              "actions": []
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser2",
+        "doc": "Phase 2 (Visit #37): Bowser in the Fire Sea fight for Upstairs Key.",
+        "params": {
+          "level": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 20,
+          "directive_weights": {
+            "Bowser::*": 24.0,
+            "Star::Collect": 28.0,
+            "Dialog::Read": 24.0,
+            "Object::Grab": 0.0
+          },
+          "directive_rules": [
+            {
+              "max_stars": 40,
+              "weights": {
+                "*": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "Boss",
+            "name": "Bowser2Fight",
+            "params": {
+              "bhv": "bhvBowser",
+              "boss_grid_log2": 8,
+              "step": 200,
+              "sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -18,6 +18,41 @@ use serde_json::Value;
 
 pub type Key = Vec<(u16, u8, i32)>;
 
+/// Optional RNG matching strictness on a declarative soft stitch anchor.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RngMatch {
+    #[default]
+    Any,
+    Bucket,
+    Exact,
+}
+
+fn default_stitch_bridge_frames() -> u32 {
+    24
+}
+
+/// Optional declarative soft mid-zone stitch configuration on a facet (e.g. `RngLens`).
+/// Strictly optional — never a hard barrier or dominance ceiling.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct StitchSpec {
+    /// Maximum GA bridge horizon (frames) when direct camera-carry fails to align at this anchor.
+    #[serde(default = "default_stitch_bridge_frames")]
+    pub bridge_frames: u32,
+    /// Optional RNG matching policy (`"any"`, `"bucket"`, or `"exact"`).
+    #[serde(default)]
+    pub rng_match: RngMatch,
+    /// Optional explicit arrival match radius in world units (defaults to facet's own region radius / 450u).
+    #[serde(default)]
+    pub radius: Option<f32>,
+}
+
+impl Default for StitchSpec {
+    fn default() -> Self {
+        Self { bridge_frames: default_stitch_bridge_frames(), rng_match: RngMatch::Any, radius: None }
+    }
+}
+
 pub trait Objective: Send + Sync {
     fn fields(&self) -> &[&'static str];
     fn eval(&self, st: &St, cx: &mut Cx);
@@ -54,6 +89,19 @@ pub trait Objective: Send + Sync {
     /// Whether this facet tracks regular coins for `st` (100-coin stars).
     fn tracks_coins(&self, _st: &St) -> bool {
         false
+    }
+    /// Whether this facet can track regular coins on any stage.
+    fn tracks_coins_anywhere(&self) -> bool {
+        false
+    }
+    /// Whether this Stage enforces strict 100-coin-star-first ordering (blocking
+    /// course-exiting regular stars until `has_star(course, 6)` is collected).
+    fn require_100c_first(&self, _st: &St) -> bool {
+        false
+    }
+    /// Optional 8-red-coin DAG prerequisite bitmasks (`red_prereqs[i]`).
+    fn red_prereqs(&self, _st: &St) -> Option<[u8; 8]> {
+        None
     }
     /// Declarative per-stage directive weight override for `(st, kind)`.
     /// `Some(0.0)` excludes the directive; `Some(w)` sets its stage weight multiplier.
@@ -96,6 +144,19 @@ pub trait Objective: Send + Sync {
     /// version); on another version it is never evaluated (writes nothing).
     fn versions(&self) -> &[obrrt_core::Version] {
         &[]
+    }
+    /// Optional declarative soft mid-zone stitch configuration (e.g. `RngLens` with `stitch: {...}`).
+    fn stitch_spec(&self) -> Option<StitchSpec> {
+        None
+    }
+    /// Whether `st` currently activates this soft stitch facet (inside its 3D choke + conditions).
+    fn stitch_active(&self, _st: &St) -> bool {
+        false
+    }
+    /// Whether `st` is inside or within `margin` world units of an active `RngLens` choke point
+    /// (used to spatially scope `Rng::Toggle` GA rollouts).
+    fn rng_lens_near(&self, _st: &St, _margin: f32) -> bool {
+        false
     }
 }
 
@@ -183,6 +244,10 @@ pub struct Tree {
     pub objects: bool,
     /// Ids of the group objectives, in route (pre-order) order.
     pub groups: Vec<usize>,
+    /// Precomputed ids of facets declaring declarative soft `stitch` anchors.
+    pub stitch_ids: Vec<(usize, StitchSpec)>,
+    /// Precomputed ids of `RngLens` facets for O(1) spatial scoping of `Rng::Toggle`.
+    pub rng_lens_ids: Vec<usize>,
     /// Top-level run config (populated from `"config"` when using split atlas files).
     pub config: RunConfig,
     /// The atlas file's `"version"` (None: unstamped, US).
@@ -209,7 +274,9 @@ impl Tree {
         add(&spec, &mut insts)?;
         let objects = insts.iter().any(|i| i.obj.needs_objects());
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
-        Ok(Tree { insts, objects, groups, config, version })
+        let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
+        let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
+        Ok(Tree { insts, objects, groups, stitch_ids, rng_lens_ids, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -231,6 +298,22 @@ impl Tree {
     /// Whether any active facet in the atlas tracks regular coins for `st`.
     pub fn tracks_coins(&self, st: &St) -> bool {
         self.insts.iter().any(|i| i.obj.tracks_coins(st))
+    }
+
+    /// Whether any facet in the atlas tracks coins on any stage (100c / coin pareto / supply_sig).
+    pub fn tracks_coins_anywhere(&self) -> bool {
+        self.insts.iter().any(|i| i.obj.tracks_coins_anywhere())
+    }
+
+    /// Whether the active Stage for `st` enforces strict 100-coin-star-first ordering.
+    pub fn require_100c_first(&self, st: &St) -> bool {
+        let g = self.group(st) as usize;
+        g > 0 && self.insts[g].obj.require_100c_first(st)
+    }
+
+    /// Optional active red-coin DAG prerequisites (`red_prereqs[i]`) for `st`.
+    pub fn red_prereqs(&self, st: &St) -> Option<[u8; 8]> {
+        self.insts.iter().find_map(|i| i.obj.red_prereqs(st))
     }
 
     /// Declarative per-stage directive weight override from the active Stage ONLY
@@ -371,6 +454,50 @@ impl Tree {
             rank[g] = r as u16 + 1;
         }
         rank
+    }
+
+    /// Active declarative soft stitch facets for `st` (only checks facets that
+    /// opted into `stitch`, restricted to the active Stage subtree or Root).
+    pub fn stitch_facets(&self, st: &St) -> Vec<(u16, StitchSpec)> {
+        if self.stitch_ids.is_empty() {
+            return Vec::new();
+        }
+        let g = self.group(st) as usize;
+        let g_end = self.insts.get(g).map_or(0, |i| i.end);
+        let mut out = Vec::new();
+        for &(id, spec) in &self.stitch_ids {
+            let in_active_group = g == 0 || (id >= g && id < g_end);
+            if in_active_group && self.insts[id].obj.stitch_active(st) {
+                out.push((id as u16, spec));
+            }
+        }
+        out
+    }
+
+    /// Whether the atlas declares any `RngLens` facet anywhere.
+    pub fn has_any_rng_lens(&self) -> bool {
+        !self.rng_lens_ids.is_empty()
+    }
+
+    /// Whether Stage `group` declares at least one `RngLens` child facet.
+    pub fn stage_has_rng_lens(&self, group: usize) -> bool {
+        let Some(inst) = self.insts.get(group) else { return false };
+        let end = inst.end;
+        self.rng_lens_ids.iter().any(|&id| id >= group && id < end)
+    }
+
+    /// Whether `st` is inside or within `margin` world units of any active `RngLens`
+    /// in the active Stage (or Root).
+    pub fn near_rng_lens(&self, st: &St, margin: f32) -> bool {
+        if self.rng_lens_ids.is_empty() {
+            return false;
+        }
+        let g = self.group(st) as usize;
+        let g_end = self.insts.get(g).map_or(0, |i| i.end);
+        self.rng_lens_ids.iter().any(|&id| {
+            let in_scope = g == 0 || (id >= g && id < g_end);
+            in_scope && self.insts[id].obj.rng_lens_near(st, margin)
+        })
     }
 
     pub fn key(&self, st: &St) -> Key {

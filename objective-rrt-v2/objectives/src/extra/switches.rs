@@ -645,7 +645,10 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
         // Hidden-box switches reveal stairs of boxes (WDW, DDD, BitDW, TTM,
         // JRB, THI); grills open the cages in BoB and HMC; animating ones
         // raise BitDW / BITS / RR platforms.
-        "bhvFloorSwitchHiddenObjects" | "bhvFloorSwitchAnimatesObject" => Some((K::Purple, 4.0, None)),
+        "bhvFloorSwitchHiddenObjects" => Some((K::Purple, 4.0, None)),
+        // Animating switches (BitDW / BitS / RR): gate to within 1800u so BitS
+        // doesn't burn dead rollouts trying to press the mid-course switch from y=-4812.
+        "bhvFloorSwitchAnimatesObject" if b.dist(o.pos) <= 1800.0 => Some((K::Purple, 4.0, None)),
         "bhvFloorSwitchGrills" => Some((K::Purple, 3.0, None)),
         "bhvFloorSwitchHardcodedModel" => Some((K::Purple, 2.0, None)),
         // Wing (TOTWC), metal (COTMC), vanish (VCUTM): they turn the course
@@ -735,6 +738,7 @@ mod tests {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -777,7 +781,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(vec![post])),
         }
     }

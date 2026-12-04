@@ -161,6 +161,10 @@ pub const CANNON_TARGETS: &[(u32, u8, &str, [f32; 3], (i16, u8))] = &[
     // and Snowman's Head (star 5, index 4).
     (LEVEL_CCM, 1, "ccm_wallkicks", [-3120.0, -1200.0, -2080.0], (4, 5)),
     (LEVEL_CCM, 1, "ccm_head", [-4230.0, -1169.0, 1813.0], (4, 4)),
+    // levels/jrb/script.c: raised ship deck (Red Coins on the Ship Afloat, star 4, index 3)
+    // and stone pillar (Blast to the Stone Pillar, star 5, index 4).
+    (LEVEL_JRB, 1, "jrb_ship", [4900.0, 2400.0, 800.0], (3, 3)),
+    (LEVEL_JRB, 1, "jrb_pillar", [1540.0, 2160.0, 2130.0], (3, 4)),
     // levels/ssl/script.c: pyramid top (star 2, index 1) and sky red-coin pillars (star 5, index 4).
     (LEVEL_SSL, 1, "ssl_pyramid", [-2047.0, 1536.0, -1023.0], (8, 1)),
     (LEVEL_SSL, 1, "ssl_sky", [0.0, 1400.0, 0.0], (8, 4)),
@@ -188,8 +192,12 @@ pub const CANNON_TARGETS: &[(u32, u8, &str, [f32; 3], (i16, u8))] = &[
     (LEVEL_RR, 1, "rr_box_6", [5000.0, 4100.0, 4440.0], (15, 5)),
     (LEVEL_RR, 1, "rr_cruiser", [1450.0, 3400.0, -2352.0], (15, 0)),
     (LEVEL_RR, 1, "rr_house", [-4200.0, 6700.0, -4450.0], (15, 1)),
-    // levels/wmotr/script.c: bhvHiddenRedCoinStar center cloud island (course 23, index 0).
+    // levels/wmotr/script.c: bhvHiddenRedCoinStar center cloud island, high NW cloud (Cannon B),
+    // and south red/cap clouds (Cannon A) (course 23, index 0).
     (LEVEL_WMOTR, 1, "wmotr_center", [-160.0, 1950.0, -470.0], (23, 0)),
+    (LEVEL_WMOTR, 1, "wmotr_high", [-2700.0, 4800.0, -4400.0], (23, 0)),
+    (LEVEL_WMOTR, 1, "wmotr_south_red", [-600.0, -1360.0, 5040.0], (23, 0)),
+    (LEVEL_WMOTR, 1, "wmotr_south_cap", [-240.0, -1080.0, 4520.0], (23, 0)),
 ];
 
 /// The floor that warps to the Tower of the Wing Cap when Mario looks up at

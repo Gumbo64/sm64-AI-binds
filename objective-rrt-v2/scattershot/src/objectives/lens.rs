@@ -259,6 +259,160 @@ impl Objective for Side {
     }
 }
 
+fn one_u32() -> u32 {
+    1
+}
+
+/// Generalized mid-stage RNG / `gGlobalTimer` choke-point lens: usable anywhere
+/// in a Stage (mid-TTC, mid-100c, pre-visit hub, or any 3D region/condition) to
+/// keep `rng_buckets` distinct `gRandomSeed16` values (plus optional `gt_mod`
+/// phase and exact `target_seeds` priority lane) alive side-by-side without
+/// overwriting each other (`m * n -> m + n`, `x * y * z -> x + y + z + c`).
+#[derive(Deserialize)]
+pub struct RngLens {
+    pub level: Option<u16>,
+    pub area: Option<u8>,
+    pub center: Option<[f32; 3]>,
+    pub radius: Option<f32>,
+    pub min: Option<[f32; 3]>,
+    pub max: Option<[f32; 3]>,
+    /// Optional coarse position grid (`0` omits `pos`, collapsing the choke
+    /// box onto pure `(rng, gt)` buckets).
+    #[serde(default)]
+    pub grid_log2: u32,
+    /// Number of RNG buckets (`1..=65536`, default `16`). Values `< 65536` hash
+    /// `st.rng_seed` uniformly via 32-bit FNV-1a; `>= 65536` keys exact `rng_seed`.
+    #[serde(default = "sixteen")]
+    pub rng_buckets: u32,
+    /// Optional exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds):
+    /// matching emits `hit = 1` (dedicated Milestone Lane) and exact `rng_seed`.
+    #[serde(default)]
+    pub target_seeds: Vec<u16>,
+    /// Optional `gGlobalTimer` modulo (`0` omits `gt`).
+    #[serde(default)]
+    pub gt_mod: u32,
+    /// Divisor applied to `gGlobalTimer` before `gt_mod` (default `1`).
+    #[serde(default = "one_u32")]
+    pub gt_step: u32,
+    pub while_object: Option<String>,
+    pub while_param2: Option<u32>,
+    pub min_coins: Option<i16>,
+    pub max_coins: Option<i16>,
+    /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
+    #[serde(default)]
+    pub stitch: Option<crate::objective::StitchSpec>,
+}
+
+impl RngLens {
+    fn conditions_met(&self, st: &St) -> bool {
+        if let Some(l) = self.level && st.level != l {
+            return false;
+        }
+        if let Some(a) = self.area && st.area != a {
+            return false;
+        }
+        if let Some(mc) = self.min_coins && (st.coins as i16) < mc {
+            return false;
+        }
+        if let Some(mc) = self.max_coins && (st.coins as i16) > mc {
+            return false;
+        }
+        if let Some(name) = &self.while_object {
+            let Some(bhv) = bhv_addr(name) else { return false };
+            let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+            if !objs.iter().any(|o| o.bhv == bhv && self.while_param2.is_none_or(|p| (o.beh_params >> 16) & 0xFF == p)) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn in_region(&self, pos: [f32; 3], margin: f32) -> bool {
+        let has_region = (self.center.is_some() && self.radius.is_some()) || (self.min.is_some() && self.max.is_some());
+        if !has_region {
+            return true;
+        }
+        let sphere = match (self.center, self.radius) {
+            (Some(c), Some(r)) => dist(pos, c) < r + margin,
+            _ => false,
+        };
+        let boxed = match (self.min, self.max) {
+            (Some(lo), Some(hi)) => in_box(
+                pos,
+                [lo[0] - margin, lo[1] - margin, lo[2] - margin],
+                [hi[0] + margin, hi[1] + margin, hi[2] + margin],
+            ),
+            _ => false,
+        };
+        sphere || boxed
+    }
+
+    fn active(&self, st: &St) -> bool {
+        self.conditions_met(st) && self.in_region(st.pos, 0.0)
+    }
+}
+
+impl Objective for RngLens {
+    fn fields(&self) -> &[&'static str] {
+        &["rng", "gt", "hit", "pos"]
+    }
+
+    fn pos_grid(&self) -> Option<u32> {
+        (self.grid_log2 > 0).then_some(self.grid_log2)
+    }
+
+    fn needs_objects(&self) -> bool {
+        self.while_object.is_some()
+    }
+
+    fn stitch_spec(&self) -> Option<crate::objective::StitchSpec> {
+        self.stitch.map(|mut s| {
+            if s.radius.is_none() {
+                s.radius = Some(self.radius.map(|r| r.clamp(220.0, 650.0)).unwrap_or(450.0));
+            }
+            s
+        })
+    }
+
+    fn stitch_active(&self, st: &St) -> bool {
+        self.stitch.is_some() && self.active(st)
+    }
+
+    fn rng_lens_near(&self, st: &St, margin: f32) -> bool {
+        self.conditions_met(st) && self.in_region(st.pos, margin)
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if !self.active(st) {
+            return;
+        }
+        let is_hit = !self.target_seeds.is_empty() && self.target_seeds.contains(&st.rng_seed);
+        let rng_val = if is_hit || self.rng_buckets >= 65_536 {
+            i32::from(st.rng_seed)
+        } else if self.rng_buckets > 0 {
+            let h = obrrt_core::state_hash::fnv1a_32_step(
+                obrrt_core::state_hash::FNV32_OFFSET,
+                &st.rng_seed.to_le_bytes(),
+            );
+            (h % self.rng_buckets) as i32
+        } else {
+            0
+        };
+        cx.put(0, rng_val);
+        if self.gt_mod > 0 {
+            let step = self.gt_step.max(1);
+            cx.put(1, ((st.global_timer / step) % self.gt_mod) as i32);
+        }
+        if is_hit {
+            cx.put(2, 1);
+        }
+        if self.grid_log2 > 0 {
+            cx.put(3, pack_pos(st.pos, self.grid_log2));
+        }
+        cx.all_children();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::objective::Tree;
@@ -330,5 +484,45 @@ mod tests {
         let s_out = st([500.0, 0.0, 0.0], 80.0, 19, 1, 1);
         let k_out = tree.key_with_zone_frames(&s_out, Some(150));
         assert!(k_out.is_empty());
+    }
+
+    #[test]
+    fn rng_lens_separates_mid_stage_rng_buckets_and_highlights_target_seeds() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "TTCMidChoke",
+                "params": {
+                    "level": 14,
+                    "min": [-500.0, 1000.0, -500.0],
+                    "max": [500.0, 2000.0, 500.0],
+                    "rng_buckets": 16,
+                    "target_seeds": [4660],
+                    "gt_mod": 8,
+                    "gt_step": 10
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut s_a = st([0.0, 1500.0, 0.0], 20.0, 14, 1, 1);
+        s_a.rng_seed = 0x0001;
+        s_a.global_timer = 30; // 30 / 10 % 8 = 3
+        let mut s_b = s_a.clone();
+        s_b.rng_seed = 0x1234; // 4660 -> exact target hit!
+
+        let ka = tree.key(&s_a);
+        let kb = tree.key(&s_b);
+        assert_ne!(ka, kb, "distinct RNG seeds at same choke point survive side-by-side");
+        assert_eq!(ka.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2), Some(3));
+        assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(4660));
+        assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 2).map(|e| e.2), Some(1));
+        assert!(ka.iter().find(|e| e.0 == 1 && e.1 == 2).is_none());
+
+        // Outside box -> silent.
+        let mut s_out = s_b.clone();
+        s_out.pos[1] = 200.0;
+        assert!(!tree.key(&s_out).iter().any(|e| e.0 == 1));
     }
 }

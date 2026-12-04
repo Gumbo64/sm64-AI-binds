@@ -1,0 +1,448 @@
+{
+  "v019_bob_100c_s2": {
+    "iterations": null,
+    "frames_m": 2.86,
+    "cells": 3091,
+    "seed_frames": 25220,
+    "trial_hit": null,
+    "groups": "groups (cells/expansions/progress%): Star120JPAtlas:1002/1/100% Lobby_0to33:504/0/0% Course_BoB:1513/111/53%",
+    "summary_keys": {},
+    "best_lines": [],
+    "top_ga": [
+      {
+        "kind": "RedCoin::Next",
+        "frames_m": 1.14,
+        "tried": 26,
+        "met": 6,
+        "added": 229
+      },
+      {
+        "kind": "WingRed::Next",
+        "frames_m": 0.46,
+        "tried": 12,
+        "met": 0,
+        "added": 139
+      },
+      {
+        "kind": "Mission::ReachBox",
+        "frames_m": 0.26,
+        "tried": 8,
+        "met": 0,
+        "added": 67
+      },
+      {
+        "kind": "TwoStar::WingRing",
+        "frames_m": 0.21,
+        "tried": 5,
+        "met": 0,
+        "added": 97
+      },
+      {
+        "kind": "Secrets::Tour",
+        "frames_m": 0.19,
+        "tried": 11,
+        "met": 0,
+        "added": 136
+      },
+      {
+        "kind": "RedCoin::Chain2",
+        "frames_m": 0.16,
+        "tried": 3,
+        "met": 0,
+        "added": 2
+      },
+      {
+        "kind": "TwoStar::CoinRun",
+        "frames_m": 0.1,
+        "tried": 4,
+        "met": 0,
+        "added": 1
+      },
+      {
+        "kind": "Coins::ClusterTour",
+        "frames_m": 0.09,
+        "tried": 4,
+        "met": 0,
+        "added": 42
+      },
+      {
+        "kind": "KoopaRace::ReachFlag",
+        "frames_m": 0.07,
+        "tried": 1,
+        "met": 0,
+        "added": 42
+      },
+      {
+        "kind": "SecretTrigger::Touch",
+        "frames_m": 0.07,
+        "tried": 5,
+        "met": 0,
+        "added": 97
+      }
+    ],
+    "all_ga_zero_met": [],
+    "rc": 0,
+    "wall_s": 36.4
+  },
+  "v027_bbh_100c_s2": {
+    "iterations": null,
+    "frames_m": 3.29,
+    "cells": 3172,
+    "seed_frames": 50599,
+    "trial_hit": null,
+    "groups": "groups (cells/expansions/progress%): Star120JPAtlas:1921/1/100% Course_BBH:1238/235/35%",
+    "summary_keys": {},
+    "best_lines": [],
+    "top_ga": [
+      {
+        "kind": "Door::Enter",
+        "frames_m": 1.35,
+        "tried": 114,
+        "met": 22,
+        "added": 146
+      },
+      {
+        "kind": "BigBoo::Hit",
+        "frames_m": 0.46,
+        "tried": 11,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Coins::ClusterTour",
+        "frames_m": 0.31,
+        "tried": 14,
+        "met": 0,
+        "added": 7
+      },
+      {
+        "kind": "Object::Break",
+        "frames_m": 0.27,
+        "tried": 20,
+        "met": 0,
+        "added": 36
+      },
+      {
+        "kind": "Boo::HitFromBehind",
+        "frames_m": 0.18,
+        "tried": 10,
+        "met": 0,
+        "added": 32
+      },
+      {
+        "kind": "MerryGoRound::Enter",
+        "frames_m": 0.18,
+        "tried": 10,
+        "met": 0,
+        "added": 99
+      },
+      {
+        "kind": "TwoStar::CoinRun",
+        "frames_m": 0.18,
+        "tried": 7,
+        "met": 0,
+        "added": 9
+      },
+      {
+        "kind": "BlueCoinSwitch::Press",
+        "frames_m": 0.09,
+        "tried": 8,
+        "met": 0,
+        "added": 2
+      },
+      {
+        "kind": "MrI::Circle",
+        "frames_m": 0.07,
+        "tried": 4,
+        "met": 0,
+        "added": 21
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 0.05,
+        "tried": 5,
+        "met": 0,
+        "added": 8
+      }
+    ],
+    "all_ga_zero_met": [
+      {
+        "kind": "Object::Break",
+        "tried": 20,
+        "added": 36,
+        "frames_m": 0.27
+      }
+    ],
+    "rc": 0,
+    "wall_s": 36.5
+  },
+  "v041_hmc_100c_s2": {
+    "iterations": null,
+    "frames_m": 4.68,
+    "cells": 3601,
+    "seed_frames": 75513,
+    "trial_hit": null,
+    "groups": "groups (cells/expansions/progress%): Star120JPAtlas:2813/1/100% Basement_33to74:371/0/0% Course_HMC:415/180/22%",
+    "summary_keys": {},
+    "best_lines": [],
+    "top_ga": [
+      {
+        "kind": "Star::Collect",
+        "frames_m": 4.32,
+        "tried": 174,
+        "met": 0,
+        "added": 117
+      },
+      {
+        "kind": "Mission::ReachStar",
+        "frames_m": 0.16,
+        "tried": 7,
+        "met": 0,
+        "added": 2
+      },
+      {
+        "kind": "RedCoin::Next",
+        "frames_m": 0.06,
+        "tried": 4,
+        "met": 0,
+        "added": 70
+      },
+      {
+        "kind": "RedCoin::Ride",
+        "frames_m": 0.03,
+        "tried": 3,
+        "met": 0,
+        "added": 11
+      },
+      {
+        "kind": "Coins::ClusterTour",
+        "frames_m": 0.02,
+        "tried": 1,
+        "met": 0,
+        "added": 13
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 0.0,
+        "tried": 1,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Hmc::DriveCoin",
+        "frames_m": 0.0,
+        "tried": 1,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Hmc::MetalSwitch",
+        "frames_m": 0.0,
+        "tried": 2,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "RedCoin::Chain2",
+        "frames_m": 0.0,
+        "tried": 1,
+        "met": 0,
+        "added": 0
+      }
+    ],
+    "all_ga_zero_met": [
+      {
+        "kind": "Star::Collect",
+        "tried": 174,
+        "added": 117,
+        "frames_m": 4.32
+      }
+    ],
+    "rc": 0,
+    "wall_s": 37.1
+  },
+  "v053_lll_100c_s5": {
+    "iterations": null,
+    "frames_m": 2.43,
+    "cells": 5031,
+    "seed_frames": 94660,
+    "trial_hit": null,
+    "groups": "groups (cells/expansions/progress%): Star120JPAtlas:3237/1/100% Basement_33to74:607/0/0% Course_LLL:928/61/7% Course_LLL_Volcano:259/74/0%",
+    "summary_keys": {},
+    "best_lines": [],
+    "top_ga": [
+      {
+        "kind": "Star::Collect",
+        "frames_m": 1.99,
+        "tried": 67,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Coins::ClusterTour",
+        "frames_m": 0.08,
+        "tried": 6,
+        "met": 0,
+        "added": 14
+      },
+      {
+        "kind": "Mission::ReachStar",
+        "frames_m": 0.08,
+        "tried": 3,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Bully::PushOff",
+        "frames_m": 0.06,
+        "tried": 6,
+        "met": 4,
+        "added": 0
+      },
+      {
+        "kind": "Coins::Milestone",
+        "frames_m": 0.06,
+        "tried": 5,
+        "met": 0,
+        "added": 24
+      },
+      {
+        "kind": "WarpHole::Enter",
+        "frames_m": 0.05,
+        "tried": 10,
+        "met": 3,
+        "added": 6
+      },
+      {
+        "kind": "TwoStar::CoinRun",
+        "frames_m": 0.03,
+        "tried": 4,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 0.02,
+        "tried": 3,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "MrI::Circle",
+        "frames_m": 0.01,
+        "tried": 1,
+        "met": 1,
+        "added": 0
+      },
+      {
+        "kind": "Object::Break",
+        "frames_m": 0.01,
+        "tried": 2,
+        "met": 0,
+        "added": 0
+      }
+    ],
+    "all_ga_zero_met": [
+      {
+        "kind": "Star::Collect",
+        "tried": 67,
+        "added": 0,
+        "frames_m": 1.99
+      }
+    ],
+    "rc": 0,
+    "wall_s": 37.9
+  },
+  "v057_ssl_100c_s6": {
+    "iterations": null,
+    "frames_m": 2.61,
+    "cells": 6202,
+    "seed_frames": 104495,
+    "trial_hit": null,
+    "groups": "groups (cells/expansions/progress%): Star120JPAtlas:3555/1/100% Basement_33to74:846/106/23% Course_SSL:1554/242/35% Course_SSL_Pyramid:47/24/25%",
+    "summary_keys": {},
+    "best_lines": [],
+    "top_ga": [
+      {
+        "kind": "Pyramid::TopHole",
+        "frames_m": 0.52,
+        "tried": 43,
+        "met": 0,
+        "added": 78
+      },
+      {
+        "kind": "WarpHole::Enter",
+        "frames_m": 0.45,
+        "tried": 54,
+        "met": 22,
+        "added": 207
+      },
+      {
+        "kind": "Coins::ClusterTour",
+        "frames_m": 0.23,
+        "tried": 19,
+        "met": 10,
+        "added": 159
+      },
+      {
+        "kind": "PyramidPillar::Touch",
+        "frames_m": 0.17,
+        "tried": 16,
+        "met": 5,
+        "added": 58
+      },
+      {
+        "kind": "Mission::ReachStar",
+        "frames_m": 0.16,
+        "tried": 7,
+        "met": 1,
+        "added": 42
+      },
+      {
+        "kind": "Star::Collect",
+        "frames_m": 0.15,
+        "tried": 8,
+        "met": 2,
+        "added": 38
+      },
+      {
+        "kind": "Npc::Talk",
+        "frames_m": 0.14,
+        "tried": 37,
+        "met": 30,
+        "added": 135
+      },
+      {
+        "kind": "StarDoor::Enter",
+        "frames_m": 0.14,
+        "tried": 22,
+        "met": 20,
+        "added": 42
+      },
+      {
+        "kind": "TwoStar::CoinRun",
+        "frames_m": 0.14,
+        "tried": 7,
+        "met": 0,
+        "added": 82
+      },
+      {
+        "kind": "Klepto::Hit",
+        "frames_m": 0.13,
+        "tried": 3,
+        "met": 0,
+        "added": 45
+      }
+    ],
+    "all_ga_zero_met": [
+      {
+        "kind": "Pyramid::TopHole",
+        "tried": 43,
+        "added": 78,
+        "frames_m": 0.52
+      }
+    ],
+    "rc": 0,
+    "wall_s": 38.9
+  }
+}

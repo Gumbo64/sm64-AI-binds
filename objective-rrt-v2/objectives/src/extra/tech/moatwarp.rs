@@ -103,11 +103,12 @@ fn wrap_s16(d: i32) -> i32 {
 }
 
 /// Exact SM64 facing yaw from `pos` on the bank so backwards BLJ movement
-/// (`yaw + 0x8000`) travels dead-center into the castle wall stall
-/// `STALL_HIT = (931.6, 716.8, -111.8)`, clamped within `±0x780` of
-/// `ideal_warp_yaw(STALL)` so Mario can still snap onto `WARP` in 1 walking frame.
+/// (`yaw + 0x8000`) travels squarely into the castle wall pocket
+/// `STALL_HIT = (931.6, 716.8, -50.0)` (~75u south of the north abyss at `z = -125`),
+/// clamped within `±0x780` of `ideal_warp_yaw(STALL)` so Mario can still snap
+/// onto `WARP` in 1 walking frame.
 pub fn aim_yaw_to_stall(pos: [f32; 3]) -> i32 {
-    const STALL_HIT: [f32; 3] = [931.6, 716.8, -111.8];
+    const STALL_HIT: [f32; 3] = [931.6, 716.8, -50.0];
     let dx = pos[0] - STALL_HIT[0];
     let dz = pos[2] - STALL_HIT[2];
     let raw = (dx.atan2(dz) * 32768.0 / std::f32::consts::PI).round() as i32;
@@ -117,9 +118,9 @@ pub fn aim_yaw_to_stall(pos: [f32; 3]) -> i32 {
 }
 
 /// Perpendicular horizontal distance from Mario's backward BLJ ray
-/// `(pos, -sin(yaw), -cos(yaw))` to the wall stall `(931.6, 716.8, -111.8)`.
+/// `(pos, -sin(yaw), -cos(yaw))` to the wall stall `(931.6, 716.8, -50.0)`.
 fn stall_line_miss(pos: [f32; 3], yaw: i32) -> f32 {
-    const STALL_HIT: [f32; 3] = [931.6, 716.8, -111.8];
+    const STALL_HIT: [f32; 3] = [931.6, 716.8, -50.0];
     let rad = (yaw as f32) * std::f32::consts::TAU / 65536.0;
     let bx = -rad.sin();
     let bz = -rad.cos();
@@ -157,6 +158,15 @@ pub struct JumpLanding {
     pub miss_3d: f32,
 }
 
+/// Lock-free cached Castle Grounds static floor triangles (avoids global mutex
+/// contention across worker threads when `best_warp_rung` runs every frame at STALL).
+fn grounds_floors() -> Option<&'static [obrrt_core::geo::Tri]> {
+    static GROUNDS_FLOORS: OnceLock<Option<std::sync::Arc<[obrrt_core::geo::Tri]>>> = OnceLock::new();
+    GROUNDS_FLOORS
+        .get_or_init(|| obrrt_core::geo::static_floors((LEVEL_GROUNDS, 1)))
+        .as_deref()
+}
+
 /// Decomp-exact 4-quarter-step air landing prediction for an `ACT_WALKING` ->
 /// `ACT_JUMP` launch from `pos` with post-walk facing `launch_yaw` and
 /// pre-walk negative forward velocity `fvel <= 0`.
@@ -166,9 +176,7 @@ pub struct JumpLanding {
 /// like `(-2336, -511, -1709)` at `yaw = 11540`), falling back to
 /// `MOAT_FLOOR_Y = -818.0` in headless unit tests.
 pub fn predict_jump_landing(pos: [f32; 3], launch_yaw: i32, fvel: f32) -> JumpLanding {
-    static GROUNDS_FLOORS: OnceLock<Option<std::sync::Arc<[obrrt_core::geo::Tri]>>> = OnceLock::new();
-    let floors = GROUNDS_FLOORS.get_or_init(|| obrrt_core::geo::static_floors((LEVEL_GROUNDS, 1)));
-    predict_jump_landing_with_floors(pos, launch_yaw, fvel, floors.as_deref())
+    predict_jump_landing_with_floors(pos, launch_yaw, fvel, grounds_floors())
 }
 
 fn predict_jump_landing_with_floors(
@@ -200,9 +208,14 @@ fn predict_jump_landing_with_floors(
             .and_then(|tris| obrrt_core::geo::floor_below(tris, px, pz, py + 78.0))
             .unwrap_or(MOAT_FLOOR_Y);
         if q < 4 && py <= fl_y {
-            early_depth = (fl_y - py).max(250.0);
+            let hd_w = ((px - WARP[0]).powi(2) + (pz - WARP[2]).powi(2)).sqrt();
+            // Landing on the moat floor directly INSIDE the VCutM warp cylinder on Q-step 3
+            // (e.g. `s ∈ [8000, 8900]`) triggers the warp cleanly — only penalize misses!
+            if hd_w > WARP_RADIUS - 20.0 || fl_y > WARP_TOP_Y {
+                early_depth = (fl_y - py).max(250.0);
+                early_land = true;
+            }
             py = fl_y;
-            early_land = true;
             break;
         }
         if q == 4 && py < fl_y {
@@ -242,7 +255,7 @@ pub struct WarpRung {
 /// (`k = 0..=18`, `s_k <= 14000`) and 1-frame reachable `ACT_WALKING` yaws
 /// around `ideal_warp_yaw(pos)`, returning the rung minimizing total ETA.
 pub fn best_warp_rung(pos: [f32; 3], yaw: i32, fvel: f32) -> WarpRung {
-    let floors = obrrt_core::geo::static_floors((LEVEL_GROUNDS, 1));
+    let floors = grounds_floors();
     let target_yaw = ideal_warp_yaw(pos);
     let dyaw = wrap_s16(target_yaw - yaw);
     let center_launch = yaw + dyaw.clamp(-WALK_TURN_CAP, WALK_TURN_CAP);
@@ -250,17 +263,17 @@ pub fn best_warp_rung(pos: [f32; 3], yaw: i32, fvel: f32) -> WarpRung {
     // Angle excess past ±0x800 costs extra alignment/re-setup frames.
     let angle_pen = (angle_excess as f64) / 140.0;
 
-    // Candidate 1-frame reachable launch yaws: sweep ±0x380 around ideal_warp_yaw
+    // Candidate 1-frame reachable launch yaws: sweep around ideal_warp_yaw
     // (capped to ±0x800 from current yaw) so Q-step 3 avoids the moat rim at y=-511
     // (e.g. TAS yaw 12201 vs dead-center 11945 vs blocked 11540).
-    let mut yaw_cands = [0i32; 9];
+    let mut yaw_cands = [0i32; 5];
     let mut n_yaws = 0usize;
     if angle_excess > 0 {
         yaw_cands[0] = center_launch;
         n_yaws = 1;
     } else {
         // Order: slightly north-west (+0x100 = ~12201) first, then center, then surrounding offsets.
-        const OFFSETS: [i32; 9] = [0x100, 0x000, 0x180, 0x080, 0x200, -0x080, 0x280, -0x100, 0x300];
+        const OFFSETS: [i32; 5] = [0x100, 0x000, 0x200, -0x080, 0x300];
         for off in OFFSETS {
             let cand_dy = wrap_s16((target_yaw + off) - yaw);
             if cand_dy.abs() <= WALK_TURN_CAP {
@@ -278,8 +291,12 @@ pub fn best_warp_rung(pos: [f32; 3], yaw: i32, fvel: f32) -> WarpRung {
     let mut best: Option<(WarpRung, f64)> = None;
     let mut s = base_s;
     for k in 0..=18u32 {
-        for &ly in &yaw_cands[..n_yaws] {
-            let landing = predict_jump_landing_with_floors(pos, ly, -s, floors.as_deref());
+        // Only spend triangle floor-probe cycles on speeds in the plausible moat-reach band;
+        // far below 4500 u/f Mario cannot reach WARP regardless of floor mesh.
+        let use_floors = if s >= 4500.0 && s <= 11500.0 { floors } else { None };
+        let y_slice = if s >= 4500.0 && s <= 11500.0 { &yaw_cands[..n_yaws] } else { &yaw_cands[..1] };
+        for &ly in y_slice {
+            let landing = predict_jump_landing_with_floors(pos, ly, -s, use_floors);
             // 2 frames per stall pump + 8 frames (6 settle + 1 walk + 1 jump).
             let eta_frames = (2 * k) as f64 + 8.0 + (landing.miss_3d as f64) / 35.0 + angle_pen;
             // Tie-break clean warp hits (`miss_3d == 0`) by horizontal distance to warp center
@@ -301,7 +318,7 @@ pub fn best_warp_rung(pos: [f32; 3], yaw: i32, fvel: f32) -> WarpRung {
 
 fn mid_chain(s: &St) -> bool {
     matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND | ACT_LONG_JUMP_LAND_STOP | ACT_WALKING)
-        && s.forward_vel <= -30.0
+        && s.forward_vel <= -10.0
 }
 
 /// The grounds' east side: the bank, the climb and the stall's terrace.
@@ -314,7 +331,7 @@ fn on_bank(s: &St) -> bool {
 }
 
 fn at_stall(s: &St) -> bool {
-    s.hdist(STALL) < 420.0 && s.pos[1] >= 600.0
+    s.hdist(STALL) < 120.0 && s.pos[1] >= 680.0
 }
 
 /// Chain variants: bank launch yaw offset relative to `STALL_CLIMB_YAW_BASE`
@@ -371,17 +388,20 @@ fn stick_for_yaw(s: &St, world_yaw: i32) -> (i8, i8) {
 ///      `ACT_JUMP` -> 4 air quarter-steps straight into `VCutM`!
 pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
     use obrrt_core::GamePad;
-    use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
+    use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
     obrrt_core::geo::want_static_floors();
     let rule = blj::overlay_exit(BANK, yaw, 0.0, None, stop, true);
     PadOverlay::keyed(move |traj, played, genome| {
         let s = traj.last().unwrap();
         let begun = mid_chain(&traj[0]) || traj.iter().any(|t| t.action == ACT_LONG_JUMP);
 
-        // First forward long-jump arc off the bank: hold stick straight back until landing backwards.
+        // First forward long-jump arc off the bank: steer backwards + slightly north (`+0x7c00`,
+        // downhill along the 71.6° bank normal `nz = -0.316`) so Mario lands deep on the steep
+        // bank (`y ~ -45`, `fv <= -15.5`) and stays grounded into the slope BLJ chain!
         if begun && !mid_chain(&traj[0]) && s.action == ACT_LONG_JUMP && !traj.iter().any(|t| t.action == ACT_LONG_JUMP_LAND) {
-            let b = stick_for_yaw(s, s.yaw as i32 + 0x8000);
-            return (GamePad::new(Z_TRIG, b.0, b.1), false);
+            let arc_yaw = s.yaw as i32 + 0x7c00 + (genome.stick_x as i32 * 0x1000 / 128);
+            let b = stick_for_yaw(s, arc_yaw);
+            return (GamePad::new(Z_TRIG, b.0, b.1), true);
         }
 
         if begun {
@@ -389,7 +409,9 @@ pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
             let held_a = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
             if at_stall(s) && speed >= 500.0 && s.play_mode == 0 {
                 let rung = best_warp_rung(s.pos, s.yaw as i32, s.forward_vel);
-                let ready = speed >= 4500.0 && (rung.pumps == 0 || speed >= stop);
+                // Trust exact quarter-step physics (`miss_3d < 1.0` -> lands inside 600u WARP disc
+                // with `y <= -765.0`: requires >= 6095.6 at y=716.9, or >= 6005.6 at y=694.4!).
+                let ready = speed >= 5500.0 && rung.pumps == 0 && rung.landing.miss_3d < 1.0;
                 // Phase 3: Physics-guided launch once at optimal rung!
                 if ready {
                     if s.action == ACT_WALKING {
@@ -410,14 +432,33 @@ pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
                     }
                 }
                 // Phase 2b (Wall-stall pumps): unbuffered 2-frame wall-pin pumps at STALL!
-                // Pulling straight back (`yaw + 0x8000`) breaks the wall stall and launches Mario
-                // across Castle Grounds; holding sideways into the wall (`yaw + 0x2c00`, matching
-                // TAS f1816-1820 `int_yaw = 24045`) keeps Mario pinned at (931.6, 716.9, -70.8).
+                // If Mario just wedged on the north edge (`z < -85.0`, e.g. `-110.6`),
+                // first steer backwards-south (`yaw - 0x6e70` = `yaw + 0x9190`, matching
+                // TAS f1814-1815 `int_yaw = -15484`) to tuck into the pocket at `z = -70.8`.
+                // Once tucked (`z >= -85.0`), hold sideways into the wall (`yaw + 0x2c00`,
+                // matching TAS f1816-1820 `int_yaw = 24045`) to pump rock-solid to -6098!
                 // On the final `ready` air landing frame (`f1821`), shift to backward-sideways
                 // (`yaw + 0x6200`, matching TAS `int_yaw = -27314`) so air drag is only +1.23 u/f
                 // instead of +3.06 u/f, keeping `|fv| >= 6096` and landing cleanly at `y <= -765.0`!
-                let base_pin = if ready { 0x6200 } else { 0x2c00 };
-                let pin_yaw = s.yaw as i32 + base_pin + (genome.stick_x as i32 * 0x1800 / 128);
+                let (base_pin, pin_span) = if ready {
+                    // Final ready air landing frame (f1821): exact TAS +0x632b (-27314) stays
+                    // pinned at STALL with only +1.23 u/f air drag so |fv| >= 6096 -> y <= -765.0!
+                    (0x6300, 0x300)
+                } else if s.pos[2] < -85.0 {
+                    // North edge tuck (f1814): exact TAS -0x6e70 slides into z = -70.8.
+                    (-0x6e70, 0x1200)
+                } else if s.action == ACT_LONG_JUMP && speed < 2000.0 {
+                    // Low-speed air landing at z = -70.8 (f1815): exact TAS -0x6200.
+                    (-0x6200, 0x1200)
+                } else if speed >= 3500.0 && s.action == ACT_LONG_JUMP_LAND {
+                    // Final pump 4067 -> 6098.1 (f1820): +0x3800 inside [+0x2000, +0x4000] keeps
+                    // |fv| >= 6098.0 so post-walk |fv| >= 6095.6 -> Q-step 4 y <= -765.05 (WARP!).
+                    (0x3800, 0x800)
+                } else {
+                    // Mid-ladder wall pin (f1816-1819, 1815 -> 2718 -> 4067): TAS +0x2c00.
+                    (0x2c00, 0x1400)
+                };
+                let pin_yaw = s.yaw as i32 + base_pin + (genome.stick_x as i32 * pin_span / 128);
                 let (px, py) = stick_for_yaw(s, pin_yaw);
                 if s.action == ACT_LONG_JUMP {
                     return (GamePad::new(Z_TRIG, px, py), true);
@@ -427,11 +468,40 @@ pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
                     return (GamePad::new(btn, px, py), true);
                 }
             }
-            return rule.pad_keyed(traj, played, genome);
+            // On slope climb press frames (`ACT_LONG_JUMP_LAND`, not yet at wall stall):
+            // 1. Bias stick backwards (`yaw + 0x8000 ± 45°` GA steering) instead of neutral `(0,0)`
+            //    so Mario gains the full -1.5x speed per press and stays grounded past the 40° transition.
+            // 2. Quarter-step wall-capture pause-buffer scheduling (in `Auto` mode via `B_BUTTON`):
+            //    - Pause-buffer while `speed in [300, 680]` (building speed before running out of slope),
+            //    - Glide unbuffered around `speed ~ 700..1000` when `dx = pos.x - 931.6 > next_spd * 0.45`
+            //      so Mario glides cleanly up to ~280u east of `x = 931.6`,
+            //    - Pause-buffer on wall impact (`dx <= next_spd * 0.45 && next_spd <= 1450`) so Q-step 1
+            //      wedges Mario dead-on at `x = 931.6` (<= 360u/qstep) instead of teleporting through!
+            let climb_g = if s.action == ACT_LONG_JUMP_LAND && !held_a {
+                let dx = (s.pos[0] - STALL[0]).max(0.0);
+                let next_spd = speed * 1.5;
+                let impact = speed >= 480.0 && next_spd <= 1450.0 && dx <= next_spd * 0.45;
+                // On the wall-capture impact press (`impact`), bias sideways-north (`+0x6980`,
+                // matching TAS f1810) so Mario wedges at `x = 931.61` (the wide 45° stall pocket)
+                // instead of `x = 931.12`!
+                let (base_back, back_span) = if impact { (0x6980, 0x800) } else { (0x8000, 0x2000) };
+                let back_yaw = s.yaw as i32 + base_back + (genome.stick_x as i32 * back_span / 128);
+                let (bx, by) = stick_for_yaw(s, back_yaw);
+                let auto_buf = (speed >= 300.0 && speed < 480.0 && dx > 350.0) || impact;
+                // XOR with genome `B_BUTTON` so default neutral genome hits the exact capture window
+                // while the GA can still explore +/- 1 buffered press!
+                let want_buf = auto_buf ^ (genome.button & B_BUTTON != 0);
+                let btn = if want_buf { genome.button | B_BUTTON } else { genome.button & !B_BUTTON };
+                GamePad::new(btn, bx, by)
+            } else {
+                genome
+            };
+            return rule.pad_keyed(traj, played, climb_g);
         }
 
         // Phase 1: Bank setup — turn & accelerate cleanly toward `target_yaw`
-        // until aligned (`|dyaw| <= 0x380`) AND fast enough (`forward_vel >= 11.0`)
+        // until aligned (`|dyaw| <= 0x380`) AND fast enough (`forward_vel >= 8.0`,
+        // matching TAS f1760 `fv=8.91` -> f1761 `Z` slope-accel `11.75 > 10.0`!)
         // to trigger `ACT_CROUCH_SLIDE`, then `A+Z` into backwards `ACT_LONG_JUMP`!
         let target_yaw = yaw + genome.stick_x as i32 * 0x400 / 128;
         let dyaw = wrap_s16(target_yaw - s.yaw as i32).abs();
@@ -440,12 +510,17 @@ pub fn overlay(yaw: i32, stop: f32) -> PadOverlay {
                 let b = stick_for_yaw(s, s.yaw as i32 + 0x8000);
                 (GamePad::new(A_BUTTON | Z_TRIG, b.0, b.1), false)
             }
-            ACT_WALKING if dyaw <= 0x380 && s.forward_vel >= 11.0 => {
-                let f = stick_for_yaw(s, target_yaw);
-                (GamePad::new(Z_TRIG, f.0, f.1), false)
+            ACT_WALKING if dyaw <= 0x380 && s.forward_vel >= 8.0 => {
+                // Pull backwards on the Z crouch-slide frame (matching TAS f1761)
+                // so Mario stays above the water edge before launching ACT_LONG_JUMP!
+                let b = stick_for_yaw(s, target_yaw + 0x8000);
+                (GamePad::new(Z_TRIG, b.0, b.1), false)
             }
             _ if s.controllable() => {
-                let f = stick_for_yaw(s, target_yaw);
+                // Near the water's edge (`y < -150`), bias walk-in slightly upslope (`-0x200`)
+                // so Mario stays dry (`y > -181.6`) while building `forward_vel >= 8.0`.
+                let walk_yaw = if s.pos[1] < -150.0 { target_yaw - 0x200 } else { target_yaw };
+                let f = stick_for_yaw(s, walk_yaw);
                 (GamePad::new(0, f.0, f.1), traj.len() <= 2)
             }
             _ => (genome, false),

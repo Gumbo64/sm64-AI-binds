@@ -1,0 +1,293 @@
+{
+  "rom": "us",
+  "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
+  "target_visit": 26,
+  "target_frame": 33770,
+  "window_start_frame": 31570,
+  "base_rng": 6039,
+  "base_rng_hex": "0x1797",
+  "base_rng_idx": 13993,
+  "base_gt": 33771,
+  "stats": {
+    "total_sites": 7,
+    "zero_frame_sites": 4,
+    "delay_sites": 3,
+    "unique_0f_deltas": 3,
+    "pairwise_tested": 6,
+    "pairwise_phys_preserved": 6,
+    "pairwise_exact_additive": 5,
+    "zero_frame_by_kind": {
+      "stick_wiggle": 4
+    },
+    "elapsed_sec": 44.5
+  },
+  "pairwise_samples": [
+    {
+      "a": "L4A1_f31576_f31621",
+      "b": "L4A1_f32964_f33009",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 64370,
+      "expected_dr": 64684,
+      "additive": false
+    },
+    {
+      "a": "L4A1_f32964_f33009",
+      "b": "L4A1_f32964_f33241",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 314,
+      "expected_dr": 314,
+      "additive": true
+    },
+    {
+      "a": "L4A1_f31576_f31621",
+      "b": "L4A1_f32964_f33137",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 64378,
+      "expected_dr": 64378,
+      "additive": true
+    },
+    {
+      "a": "L4A1_f32964_f33137",
+      "b": "L4A1_f32964_f33241",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 8,
+      "expected_dr": 8,
+      "additive": true
+    },
+    {
+      "a": "L4A1_f31576_f31621",
+      "b": "L4A1_f32964_f33241",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 64378,
+      "expected_dr": 64378,
+      "additive": true
+    },
+    {
+      "a": "L4A1_f32964_f33009",
+      "b": "L4A1_f32964_f33137",
+      "ok": true,
+      "ed": 0.0,
+      "actual_dr": 314,
+      "expected_dr": 314,
+      "additive": true
+    }
+  ],
+  "sites": [
+    {
+      "site_id": "L4A1_f31576_f31621",
+      "visit_idx": 21,
+      "segment": "L4A1_f31576",
+      "frame": 31621,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 64374,
+          "delta_rng_local": 64374,
+          "amplified": false,
+          "start_frame": 31621,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              52
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L4A1_f31576_f32157",
+      "visit_idx": 21,
+      "segment": "L4A1_f31576",
+      "frame": 32157,
+      "action": "0x4808459",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 5,
+          "delta_rng_local": 5,
+          "amplified": false,
+          "start_frame": 32157,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              40960,
+              -29,
+              85
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    },
+    {
+      "site_id": "L4A1_f31576_f32309",
+      "visit_idx": 21,
+      "segment": "L4A1_f31576",
+      "frame": 32309,
+      "action": "0x4000470",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 1,
+          "delta_rng_local": 1,
+          "amplified": false,
+          "start_frame": 32309,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              0,
+              13,
+              74
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    },
+    {
+      "site_id": "L4A1_f32964_f33009",
+      "visit_idx": 24,
+      "segment": "L4A1_f32964",
+      "frame": 33009,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_+0_-18",
+          "cost_frames": 0,
+          "delta_rng": 310,
+          "delta_rng_local": 310,
+          "amplified": false,
+          "start_frame": 33009,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              52
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": true
+        }
+      ]
+    },
+    {
+      "site_id": "L4A1_f32964_f33137",
+      "visit_idx": 24,
+      "segment": "L4A1_f32964",
+      "frame": 33137,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 4,
+          "delta_rng_local": 4,
+          "amplified": false,
+          "start_frame": 33137,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -68,
+              -28
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    },
+    {
+      "site_id": "L4A1_f32964_f33177",
+      "visit_idx": 24,
+      "segment": "L4A1_f32964",
+      "frame": 33177,
+      "action": "0x10008a6",
+      "kind": "delay_1f",
+      "options": [
+        {
+          "label": "delay_1f",
+          "cost_frames": 1,
+          "delta_rng": 4,
+          "delta_rng_local": 4,
+          "amplified": false,
+          "start_frame": 33177,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              0,
+              0
+            ],
+            [
+              49152,
+              37,
+              71
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    },
+    {
+      "site_id": "L4A1_f32964_f33241",
+      "visit_idx": 24,
+      "segment": "L4A1_f32964",
+      "frame": 33241,
+      "action": "0x4000440",
+      "kind": "stick_wiggle",
+      "options": [
+        {
+          "label": "stick_-6_+0",
+          "cost_frames": 0,
+          "delta_rng": 4,
+          "delta_rng_local": 4,
+          "amplified": false,
+          "start_frame": 33241,
+          "replace_len": 1,
+          "new_pads": [
+            [
+              0,
+              -68,
+              11
+            ]
+          ],
+          "end_dist": 0.0,
+          "nonlinear": false
+        }
+      ]
+    }
+  ]
+}

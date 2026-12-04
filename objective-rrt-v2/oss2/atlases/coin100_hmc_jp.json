@@ -1,0 +1,195 @@
+{
+  "name": "Coin100HMCJP",
+  "version": "jp",
+  "doc": "100-Coin Route-Free Atlas for JP HMC V041 (44->46*, 100c FIRST + any companion HMC star -> 6.3 Basement).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 48.0,
+      "CoinFormation::Sweep": 52.0,
+      "MrI::Circle": 52.0,
+      "MrI::*": 52.0,
+      "Coins::Milestone": 10.0,
+      "Coins::Reach100": 16.0,
+      "Coins::Spawn100NearStar": 8.0,
+      "Coins::ClusterTour": 44.0,
+      "TwoStar::CoinRun": 6.0,
+      "RedCoin::Next": 0.0,
+      "RedCoin::Chain2": 0.0,
+      "RedCoin::Ride": 0.0,
+      "Hmc::DriveCoin": 0.0,
+      "Hmc::MetalSwitch": 0.0,
+      "Hmc::*": 0.0,
+      "BlueCoinSwitch::Press": 24.0,
+      "BlueCoinSwitch::Run": 28.0,
+      "HiddenBlueCoin::Collect": 28.0,
+      "Enemy::Defeat": 42.0,
+      "Object::Break": 28.0,
+      "Door::Enter": 28.0,
+      "Pole::Climb": 16.0,
+      "Platform::Board": 20.0,
+      "Platform::Ride": 22.0,
+      "Cap::Collect": 16.0,
+      "PurpleSwitch::Press": 4.0,
+      "Star::Collect": 28.0,
+      "Mission::*": 0.0,
+      "Mission::ReachStar": 0.0,
+      "Mission::ReachRedCoinStar": 0.0,
+      "SecretEntrance::Enter": 0.0,
+      "Npc::Talk": 0.0,
+      "Tech::FastExit": 0.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100HMCJPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_HMC",
+        "doc": "Hazy Maze Cave 100c (first) + any companion star (S1-S6).",
+        "params": {
+          "level": 7,
+          "min_keys": 0,
+          "max_keys": 2,
+          "min_stars": 44,
+          "max_stars": 46,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "red_coin_star": 1,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 50,
+          "progress": {
+            "kind": "thresholds",
+            "steps": [
+              { "min_y": -2900.0, "bonus": 10 }
+            ]
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "RedCoin::*": 0.0,
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "RedCoin::Ride": 0.0,
+                "Hmc::DriveCoin": 0.0,
+                "SecretEntrance::Enter": 0.0,
+                "Hmc::MetalSwitch": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 60.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "Coins::Milestone": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coin::Collect": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "RedCoin::*": 0.0,
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "RedCoin::Ride": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "Door::Enter": 0.0,
+                "Pole::Climb": 0.0,
+                "Platform::Board": 0.0,
+                "Platform::Ride": 0.0,
+                "Hmc::*": 0.0,
+                "Hmc::DriveCoin": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "SecretEntrance::Enter": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 55.0,
+                "Mission::*": 36.0,
+                "Mission::ReachStar": 44.0,
+                "Mission::ReachRedCoinStar": 44.0,
+                "RedCoin::Next": 28.0,
+                "RedCoin::Chain2": 20.0,
+                "RedCoin::Ride": 32.0,
+                "Hmc::*": 32.0,
+                "Hmc::MetalSwitch": 28.0,
+                "Hmc::DriveCoin": 24.0,
+                "PurpleSwitch::Press": 32.0,
+                "Cap::Collect": 28.0,
+                "Door::Enter": 24.0,
+                "Pole::Climb": 18.0,
+                "Platform::Board": 18.0,
+                "Platform::Ride": 22.0,
+                "Object::Break": 24.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Milestone": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coin::Collect": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "Enemy::Defeat": 0.0,
+                "SecretEntrance::Enter": 0.0,
+                "Npc::Talk": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "CapState", "name": "HMCCap", "params": { "timer_step": 150 } },
+          { "kind": "PurpleSwitchPress", "name": "HMCPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },
+          { "kind": "BlueSwitchFacet", "name": "HMCBlueSwitch", "params": { "level": 7, "area": 1 } },
+          { "kind": "StarCollect", "name": "HMCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_HMC",
+        "doc": "Exit to Castle Basement (6.3) at 46* after 100c + companion HMC star.",
+        "params": {
+          "level": 6,
+          "area": 3,
+          "min_stars": 46,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

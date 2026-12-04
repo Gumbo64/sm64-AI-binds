@@ -184,8 +184,10 @@ fn rising_floor(s: &St, platforms: &[u32]) -> bool {
     objs.iter().any(|o| o.slot == slot && platforms.contains(&o.bhv))
 }
 
-fn platform_addrs() -> Vec<u32> {
-    PLATFORMS.iter().filter_map(|n| bhv_addr(n)).collect()
+fn platform_addrs() -> &'static [u32] {
+    static BY_VER: [std::sync::OnceLock<Vec<u32>>; 2] = [std::sync::OnceLock::new(), std::sync::OnceLock::new()];
+    let v = obrrt_core::version::current() as usize;
+    BY_VER[v].get_or_init(|| PLATFORMS.iter().filter_map(|n| bhv_addr(n)).collect())
 }
 
 fn seven() -> u32 {
@@ -279,16 +281,9 @@ pub struct TechBlj {
     lobby_max_stars: Option<i32>,
     #[serde(skip)]
     lobby_radius: f32,
-    #[serde(skip)]
-    platforms: Vec<u32>,
 }
 
 impl TechBlj {
-    fn finish(mut self) -> Self {
-        self.platforms = platform_addrs();
-        self
-    }
-
     fn inside(&self, p: [f32; 3]) -> bool {
         let sphere = match (self.center, self.radius) {
             (Some(c), Some(r)) => Some(dist(p, c) < r),
@@ -312,7 +307,7 @@ impl TechBlj {
         let ph = phase(st);
         let chain = long_jumping(st) && st.forward_vel < -1.0;
         let bs = if chain { speed_level(-st.forward_vel) } else { 0 };
-        let sup = support_of(st, self.extra_kinds, &self.platforms);
+        let sup = support_of(st, self.extra_kinds, platform_addrs());
         if self.need_setup && sup == 0 && !chain {
             return;
         }
@@ -419,9 +414,7 @@ impl TechBljAny {
             need_setup: a.need_setup,
             lobby_max_stars: None,
             lobby_radius: 0.0,
-            platforms: Vec::new(),
-        }
-        .finish())
+        })
     }
 }
 
@@ -476,9 +469,7 @@ impl TechLblj {
             need_setup: false,
             lobby_max_stars: Some(a.max_stars),
             lobby_radius: a.radius,
-            platforms: Vec::new(),
-        }
-        .finish())
+        })
     }
 }
 
@@ -687,13 +678,238 @@ impl Objective for TechHyperClimb {
     }
 }
 
+/// `Tech::ThiBlj`: Tiny-Huge Island Huge Island (`LEVEL_THI = 13`, `area = 1`)
+/// BLJ sites decoded from `tasvideos-7310M-120star.m64` (US & JP identical):
+/// - Site 1 (`hillside`): beach steep slope + mid-hill grass slope -> Red Coin Cave (`L13A3`),
+///   yaw `-6680`, box `[-3000..-900, -3300..-1800, 2800..5800]`.
+/// - Site 2 (`overhang`): low-ceiling overhang outside Red Coin Cave -> island-wide HyperWalk,
+///   yaw `+13262`, box `[-2700..-2000, -700..-300, 4450..5050]`.
+/// - Site 3 (`koopa-ramp`): east `7°` ramp -> Koopa the Quick Flag,
+///   yaw `-10`, box `[5200..6300, -2200..-1350, -5200..-200]`.
+///
+/// Anti-bloat gate: emits a key ONLY when Mario is actually setting up or chaining a BLJ
+/// (`ACT_CROUCH_SLIDE`, backwards `ACT_LONG_JUMP` / `ACT_LONG_JUMP_LAND`, or post-BLJ
+/// hyperspeed exit `fv <= -80` in a `HyperWalk` action), producing zero extra buckets on
+/// ordinary walking/coin collection in THI.
+///
+/// ```json
+/// {"kind": "TechThiBlj", "name": "THIBljSites", "params": {"grid_log2": 8}}
+/// ```
+#[derive(Deserialize)]
+pub struct TechThiBlj {
+    #[serde(default = "eight")]
+    pub grid_log2: u32,
+    #[serde(default = "hundred")]
+    pub pos_speed: f32,
+}
+
+const LEVEL_THI: u16 = 13;
+
+/// Returns `(site_id 1..=3, target_yaw)` if `p` is inside one of the 3 decoded THI BLJ sites.
+fn thi_blj_site(p: [f32; 3]) -> Option<(i32, i16)> {
+    if in_box(p, [-3000.0, -3300.0, 2800.0], [-900.0, -1800.0, 5800.0]) {
+        Some((1, -6680))
+    } else if in_box(p, [-2700.0, -700.0, 4450.0], [-2000.0, -300.0, 5050.0]) {
+        Some((2, 13262))
+    } else if in_box(p, [5200.0, -2200.0, -5200.0], [6300.0, -1350.0, -200.0]) {
+        Some((3, -10))
+    } else {
+        None
+    }
+}
+
+impl Objective for TechThiBlj {
+    fn fields(&self) -> &[&'static str] {
+        &["site", "phase", "bspeed", "yaw", "pos"]
+    }
+
+    fn pos_grid(&self) -> Option<u32> {
+        Some(self.grid_log2)
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level != LEVEL_THI || st.area != 1 || !controllable(st) || st.holding {
+            return;
+        }
+        let Some((site, target_yaw)) = thi_blj_site(st.pos) else {
+            return;
+        };
+        let chain = long_jumping(st) && st.forward_vel < -1.0;
+        let crouch = st.action == ACT_CROUCH_SLIDE;
+        let hyper_exit = !chain && st.forward_vel <= -80.0 && hyper_action(st.action);
+        if !chain && !crouch && !hyper_exit {
+            return;
+        }
+        let ph = if hyper_exit { 4 } else { phase(st) };
+        let bs = if chain || hyper_exit { speed_level(-st.forward_vel) } else { 0 };
+        // ±35° fine window (5 fine sectors, 3 coarse outside) around the site's BLJ facing.
+        let range = (35.0_f32 / 360.0 * 65536.0) as i32;
+        let yb = yaw_bucket(st.yaw, target_yaw, range, 5, 3);
+        cx.put(0, site);
+        cx.put(1, ph);
+        cx.put(2, bs);
+        cx.put(3, yb);
+        if -st.forward_vel < self.pos_speed {
+            cx.put(4, pack_pos(st.pos, self.grid_log2));
+        }
+        cx.all_children();
+    }
+}
+
+/// `Tech::VcutmBasementSblj`: multi-level facet preserving the VCutM (`L18A1`) SBLJ
+/// `slideVel` conservation ladder (`-16` up to `-15M`, uncapped log1.5 rungs) AND
+/// separating `stored_speed >= 500k` / dry-PU states inside Castle Grounds (`L16A1`)
+/// from ordinary 0-speed VCutM pit exits so the speed-conserved lineage is never evicted!
+///
+/// Anti-bloat gate: silent once the moat is drained (`save_flags & 0x0200 != 0`), silent
+/// on normal walking in `L18A1` away from the SE corner, and 100% silent in `L16A1` unless
+/// `stored_speed >= 500k || |fv| >= 500k || in_pu`.
+///
+/// ```json
+/// {"kind": "TechVcutmBasementSblj", "name": "VCutMBasementSblj", "params": {"grid_log2": 8}}
+/// ```
+#[derive(Deserialize)]
+pub struct TechVcutmBasementSblj {
+    #[serde(default = "eight")]
+    pub grid_log2: u32,
+}
+
+const LEVEL_GROUNDS: u16 = 16;
+const LEVEL_VCUTM: u16 = 18;
+const SAVE_FLAG_MOAT_DRAINED: u32 = 0x0200;
+const STORED_SPEED_MIN: f32 = 500_000.0;
+const ACT_PULLING_DOOR: u32 = 0x0000_1321;
+
+/// High-speed log1.5 rung (`0..=36`, reaching > 30M for SBLJ / PU chains).
+fn sblj_rung(v: f32) -> i32 {
+    if v < 16.0 {
+        0
+    } else {
+        1 + ((v / 16.0).ln() / 1.5_f32.ln()).floor().clamp(0.0, 35.0) as i32
+    }
+}
+
+impl Objective for TechVcutmBasementSblj {
+    fn fields(&self) -> &[&'static str] {
+        &["stage", "rung", "yaw", "pos"]
+    }
+
+    fn pos_grid(&self) -> Option<u32> {
+        Some(self.grid_log2)
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.save_flags & SAVE_FLAG_MOAT_DRAINED != 0 || st.holding {
+            return;
+        }
+        if st.level == LEVEL_VCUTM && st.area == 1 {
+            if !controllable(st) {
+                return;
+            }
+            let stored = st.stored_speed();
+            if st.in_pu() && stored >= STORED_SPEED_MIN {
+                cx.put(0, 5);
+                cx.put(1, sblj_rung(stored));
+                cx.all_children();
+                return;
+            }
+            if !in_box(st.pos, [700.0, -2100.0, -6800.0], [1800.0, -500.0, -5400.0]) {
+                return;
+            }
+            let chain = long_jumping(st) && st.forward_vel < -1.0;
+            let crouch = st.action == ACT_CROUCH_SLIDE;
+            let high = st.forward_vel.abs() >= 100.0 || stored >= STORED_SPEED_MIN;
+            if !chain && !crouch && !high {
+                return;
+            }
+            let stage = if st.forward_vel <= -950_000.0 {
+                4
+            } else if chain {
+                phase(st)
+            } else if crouch {
+                3
+            } else {
+                4
+            };
+            cx.put(0, stage);
+            cx.put(1, sblj_rung(st.forward_vel.abs().max(stored)));
+            cx.put(2, yaw_sector(st.yaw, 16));
+            if st.forward_vel.abs() < 500.0 {
+                cx.put(3, pack_pos(st.pos, self.grid_log2));
+            }
+            cx.all_children();
+        } else if st.level == LEVEL_GROUNDS && st.area == 1 {
+            // Pulling the undrained Basement Moat Door: terminal milestone!
+            if st.action == ACT_PULLING_DOOR && dist(st.pos, [3235.0, -511.0, -2950.0]) < 300.0 {
+                cx.put(0, 9);
+                cx.all_children();
+                return;
+            }
+            if !controllable(st) {
+                return;
+            }
+            let stored = st.stored_speed();
+            let spd = st.forward_vel.abs();
+            if st.in_pu() {
+                // Dead 0-speed PU cells (e.g. after wall bonk) MUST be ignored so they never
+                // drown out live 1.11M cells in the archive!
+                if spd < 200_000.0 && stored < STORED_SPEED_MIN {
+                    return;
+                }
+                let pux = (st.pos[0] / 65536.0).round() as i32;
+                let puz = (st.pos[2] / 65536.0).round() as i32;
+                // Anti-bloat cap: ignore runaway far PUs (> 16 PUs from Main Universe).
+                if pux.abs() > 16 || puz.abs() > 16 {
+                    return;
+                }
+                // Separate dry PU2 (y ≈ -511) from PU1 (y > -475) and key PU coordinates + yaw!
+                let stage = if (-545.0..=-475.0).contains(&st.pos[1]) { 8 } else { 7 };
+                cx.put(0, stage);
+                cx.put(1, sblj_rung(spd.max(stored)));
+                cx.put(2, yaw_sector(st.yaw, 16));
+                cx.put(3, (pux & 0xFFFF) | ((puz & 0xFFFF) << 16));
+            } else {
+                if stored < STORED_SPEED_MIN && spd < STORED_SPEED_MIN {
+                    return;
+                }
+                // Separate:
+                // - stage 60: strictly GROUNDED non-swimming, non-airborne with stored speed
+                //   (never polluted by airborne ACT_WATER_JUMP!).
+                // - stage 61: ACT_WATER_PUNCH (0x3000_24E1) climbing steep NW bank toward y > -161!
+                // - stage 6:  swimming with tightly diagonal (+X,+Z) >= 350k slideVel
+                //   (|vx - vz| < 12k, protected from eviction by off-diagonal VCutM falls!).
+                // - stage 62: swimming with non-diagonal / asymmetric >= 500k slideVel.
+                let diag = st.slide_vel[0] >= 350_000.0
+                    && st.slide_vel[1] >= 350_000.0
+                    && (st.slide_vel[0] - st.slide_vel[1]).abs() < 12_000.0;
+                let stage = if st.action & (ACT_FLAG_SWIMMING | ACT_FLAG_AIR) == 0 {
+                    60
+                } else if st.action == 0x3000_24E1 {
+                    61
+                } else if diag {
+                    6
+                } else {
+                    62
+                };
+                cx.put(0, stage);
+                cx.put(1, sblj_rung(stored.max(spd)));
+                cx.put(2, yaw_sector(st.yaw, if stage == 61 { 16 } else { 8 }));
+                cx.put(3, pack_pos(st.pos, self.grid_log2));
+            }
+            cx.all_children();
+        }
+    }
+}
+
 /// The kinds of this family: `Some(objective)` for a kind name it knows, else `None`.
 pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
     let p = params.clone();
     Some(match kind {
-        "TechBlj" => serde_json::from_value::<TechBlj>(p).map(|b| Box::new(b.finish()) as Box<dyn Objective>).map_err(Into::into),
+        "TechBlj" => serde_json::from_value::<TechBlj>(p).map(|b| Box::new(b) as Box<dyn Objective>).map_err(Into::into),
         "TechBljAny" => TechBljAny::build(p).map(|b| Box::new(b) as Box<dyn Objective>),
         "TechLblj" => TechLblj::build(p).map(|b| Box::new(b) as Box<dyn Objective>),
+        "TechThiBlj" => serde_json::from_value::<TechThiBlj>(p).map(|b| Box::new(b) as Box<dyn Objective>).map_err(Into::into),
+        "TechVcutmBasementSblj" => serde_json::from_value::<TechVcutmBasementSblj>(p).map(|b| Box::new(b) as Box<dyn Objective>).map_err(Into::into),
         "TechHyperWalk" => serde_json::from_value::<TechHyperWalk>(p).map(|b| Box::new(b) as Box<dyn Objective>).map_err(Into::into),
         "TechHyperClimb" => serde_json::from_value::<TechHyperClimb>(p).map(|b| Box::new(b) as Box<dyn Objective>).map_err(Into::into),
         _ => return None,
@@ -891,6 +1107,125 @@ mod tests {
         // Swimming: silent.
         up.action = 0x300022B8;
         assert!(key_of(&j, 0, &up).is_empty());
+    }
+
+    #[test]
+    fn thi_blj_sites_and_anti_bloat_gate() {
+        let j = schema("TechThiBlj", r#"{"grid_log2": 8}"#);
+
+        // Ordinary walking on the beach slope: silent (zero bloat).
+        let walk = st([-2600.0, -3150.0, 5475.0], 32.0, 13, 1, 0);
+        assert!(key_of(&j, 0, &walk).is_empty());
+
+        // Site 1 (hillside): crouch slide setup + backwards LJ chain emits monotonic bspeed rungs.
+        let mut s1 = walk.clone();
+        s1.action = ACT_CROUCH_SLIDE;
+        s1.yaw = -6680;
+        let k_crouch = key_of(&j, 0, &s1);
+        assert_eq!(k_crouch.iter().find(|e| e.0 == 0).unwrap().1, 1);
+        assert_eq!(k_crouch.iter().find(|e| e.0 == 1).unwrap().1, 3);
+
+        let mut s1_lj = walk.clone();
+        s1_lj.action = ACT_LONG_JUMP_LAND;
+        s1_lj.yaw = -6680;
+        s1_lj.forward_vel = -25.0;
+        let k_low = key_of(&j, 0, &s1_lj);
+        s1_lj.forward_vel = -251.0;
+        let k_high = key_of(&j, 0, &s1_lj);
+        assert!(k_high.iter().find(|e| e.0 == 2).unwrap().1 > k_low.iter().find(|e| e.0 == 2).unwrap().1);
+        // Above pos_speed (100), pos field (4) is omitted so hyperspeed doesn't splinter.
+        assert!(k_low.iter().any(|e| e.0 == 4));
+        assert!(!k_high.iter().any(|e| e.0 == 4));
+
+        // Site 2 (overhang): site=2, post-BLJ HyperWalk exit emits phase=4.
+        let mut s2 = st([-2340.0, -511.0, 4745.0], -376.0, 13, 1, 0);
+        s2.action = 0x0400_0440; // ACT_WALKING
+        s2.yaw = 13262;
+        let k2 = key_of(&j, 0, &s2);
+        assert_eq!(k2.iter().find(|e| e.0 == 0).unwrap().1, 2);
+        assert_eq!(k2.iter().find(|e| e.0 == 1).unwrap().1, 4);
+
+        // Site 3 (east ramp): site=3.
+        let mut s3 = st([5735.0, -1800.0, -2500.0], -128.0, 13, 1, 0);
+        s3.action = ACT_LONG_JUMP;
+        s3.yaw = -10;
+        let k3 = key_of(&j, 0, &s3);
+        assert_eq!(k3.iter().find(|e| e.0 == 0).unwrap().1, 3);
+        assert_eq!(k3.iter().find(|e| e.0 == 1).unwrap().1, 1);
+
+        // Wrong area (Tiny Island area 2): silent.
+        let mut tiny = s3.clone();
+        tiny.area = 2;
+        assert!(key_of(&j, 0, &tiny).is_empty());
+    }
+
+    #[test]
+    fn vcutm_basement_sblj_facet_separates_stored_speed_and_pu_stages() {
+        let j = schema("TechVcutmBasementSblj", r#"{"grid_log2": 8}"#);
+
+        // 1. Normal walking in L16A1 (0 stored speed): silent (zero bloat).
+        let mut g0 = st([-3799.0, -1201.0, -5804.0], 0.0, 16, 1, 0);
+        g0.action = 0x3800_22C0; // ACT_WATER_IDLE
+        assert!(key_of(&j, 0, &g0).is_empty());
+
+        // 2. Same L16A1 water position WITH 1.11M diagonal slide_vel: protected stage=6!
+        let mut g1 = g0.clone();
+        g1.slide_vel = [786_552.0, 786_552.0];
+        let k_swim = key_of(&j, 0, &g1);
+        assert_eq!(k_swim.iter().find(|e| e.0 == 0).unwrap().1, 6);
+        assert!(k_swim.iter().find(|e| e.0 == 1).unwrap().1 >= 25);
+
+        // 2b. Non-diagonal / asymmetric (|vx-vz| >= 12k) stored speed goes to stage=62
+        // (cannot evict tightly diagonal stage=6!), ACT_WATER_PUNCH goes to stage=61,
+        // and airborne ACT_WATER_JUMP does NOT pollute stage=60!
+        let mut g_nondiag = g0.clone();
+        g_nondiag.slide_vel = [-7.0, -1_048_375.0];
+        assert_eq!(key_of(&j, 0, &g_nondiag).iter().find(|e| e.0 == 0).unwrap().1, 62);
+
+        let mut g_asym = g0.clone();
+        g_asym.slide_vel = [795_071.0, 776_681.0];
+        assert_eq!(key_of(&j, 0, &g_asym).iter().find(|e| e.0 == 0).unwrap().1, 62);
+
+        let mut g_punch = g1.clone();
+        g_punch.action = 0x3000_24E1; // ACT_WATER_PUNCH
+        assert_eq!(key_of(&j, 0, &g_punch).iter().find(|e| e.0 == 0).unwrap().1, 61);
+
+        let mut g_wj = g1.clone();
+        g_wj.action = 0x0100_0889; // ACT_WATER_JUMP (ACT_FLAG_AIR!)
+        assert_ne!(key_of(&j, 0, &g_wj).iter().find(|e| e.0 == 0).unwrap().1, 60);
+
+        let mut g_ground = g1.clone();
+        g_ground.action = 0x0400_0440; // ACT_WALKING (strictly grounded)
+        assert_eq!(key_of(&j, 0, &g_ground).iter().find(|e| e.0 == 0).unwrap().1, 60);
+
+        // 3. PU1 (y=-70) vs PU2 (y=-511): distinct stages 7 and 8; dead 0-speed PU is silent!
+        let mut dead_pu = st([70005.0, -139.0, 67374.0], 0.0, 16, 1, 0);
+        dead_pu.action = 0x0400_0440;
+        assert!(key_of(&j, 0, &dead_pu).is_empty(), "dead 0-speed PU must produce zero cells");
+
+        let mut pu1 = st([265383.6, -69.9, 263734.2], -1_043_842.0, 16, 1, 0);
+        pu1.action = 0x0400_0440;
+        let k_pu1 = key_of(&j, 0, &pu1);
+        assert_eq!(k_pu1.iter().find(|e| e.0 == 0).unwrap().1, 7);
+
+        let mut pu2 = st([68077.8, -511.0, 195520.5], -835_053.0, 16, 1, 0);
+        pu2.action = 0x0400_0440;
+        let k_pu2 = key_of(&j, 0, &pu2);
+        assert_eq!(k_pu2.iter().find(|e| e.0 == 0).unwrap().1, 8);
+
+        // 4. VCutM L18A1 SBLJ ladder: uncapped high-speed rungs distinguish 10k vs 1.11M!
+        let mut v_mid = st([1287.7, -1300.0, -6503.0], -10_000.0, 18, 1, 0);
+        v_mid.action = ACT_LONG_JUMP_LAND;
+        let mut v_top = v_mid.clone();
+        v_top.forward_vel = -1_112_376.0;
+        let r_mid = key_of(&j, 0, &v_mid).iter().find(|e| e.0 == 1).unwrap().1;
+        let r_top = key_of(&j, 0, &v_top).iter().find(|e| e.0 == 1).unwrap().1;
+        assert!(r_top > r_mid + 8, "r_top={r_top} should exceed r_mid={r_mid}");
+
+        // 5. Silent once moat is drained.
+        let mut drained = g1.clone();
+        drained.save_flags |= SAVE_FLAG_MOAT_DRAINED;
+        assert!(key_of(&j, 0, &drained).is_empty());
     }
 
     #[test]

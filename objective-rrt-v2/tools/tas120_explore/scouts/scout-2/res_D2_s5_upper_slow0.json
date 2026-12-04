@@ -1,0 +1,72 @@
+{
+  "tag": "D2_s5_upper_slow0",
+  "dt": 35.8,
+  "frames": 2788618,
+  "ttc_cells": 258,
+  "max_stars": 98,
+  "max_coins_bin": 0,
+  "max_rc": 8,
+  "star_sets_gt98": 0,
+  "bsw_states": {},
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 0
+  },
+  "best_m64": null,
+  "ga": {
+    "CoinFormation::Sweep": {
+      "added": 6,
+      "frames": 4850,
+      "improved": 0,
+      "met": 1,
+      "rate": 0.7166666666666667,
+      "succ": 1,
+      "tried": 1
+    },
+    "Mission::ReachRedCoinStar": {
+      "added": 34,
+      "frames": 125224,
+      "improved": 3,
+      "met": 0,
+      "rate": 0.26666666666666666,
+      "succ": 4,
+      "tried": 4
+    },
+    "Mission::ReachStar": {
+      "added": 175,
+      "frames": 2136908,
+      "improved": 28,
+      "met": 7,
+      "rate": 0.14011627906976745,
+      "succ": 27,
+      "tried": 84
+    },
+    "Platform::Board": {
+      "added": 0,
+      "frames": 7090,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3333333333333333,
+      "succ": 0,
+      "tried": 1
+    },
+    "Platform::Ride": {
+      "added": 4,
+      "frames": 39844,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.26,
+      "succ": 2,
+      "tried": 3
+    },
+    "Star::Collect": {
+      "added": 25,
+      "frames": 473724,
+      "improved": 2,
+      "met": 0,
+      "rate": 0.1,
+      "succ": 4,
+      "tried": 14
+    }
+  }
+}

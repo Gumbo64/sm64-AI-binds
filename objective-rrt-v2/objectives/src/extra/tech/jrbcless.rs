@@ -90,10 +90,9 @@ const INDEX: u8 = 4;
 const AREA: u8 = 1;
 const BOX: &str = "bhvExclamationBox";
 
-/// US only: the JP version places a bare `bhvStar` on the pillar, no ! box
-/// (levels/jrb/script.c, `#if defined(VERSION_JP) || defined(VERSION_SH)`),
-/// and both objectives here are built around the box.
-const VERSIONS: &[obrrt_core::Version] = &[obrrt_core::Version::Us];
+/// Both US (`bhvExclamationBox` at `[1540, 2160, 2130]`) and JP (bare `bhvStar`
+/// at the exact same pillar coordinates, `levels/jrb/script.c`).
+const VERSIONS: &[obrrt_core::Version] = &[];
 const SHIP: &str = "bhvInSunkenShip3";
 /// The platform's floor is this far below the box (2160 - 1946).
 const BOX_ABOVE_FLOOR: f32 = 214.0;
@@ -102,10 +101,12 @@ const BOX_ABOVE_FLOOR: f32 = 214.0;
 const PLATFORM_REACH: f32 = 1100.0;
 /// Where the TAS leaves the water onto the spire (rikku, frame 7830).
 const SPIRE: [f32; 3] = [127.0, 1100.0, 2779.0];
+/// Where the TAS hits the cliff face for the wall-kick (rikku, frame 7874).
+const CLIFF: [f32; 3] = [443.0, 1324.0, 2380.0];
 /// Where the TAS ledge-grabs the platform (rikku, frame 7894).
 const LEDGE: [f32; 3] = [777.0, 1946.0, 2380.0];
-/// Offered from states this close to the ledge (straight line).
-const OFFER_RADIUS: f32 = 4000.0;
+/// Offered from states this close to the ledge (covers the whole JRB bay from dock spawn!).
+const OFFER_RADIUS: f32 = 8500.0;
 /// The ship's stern deck relative to the ship object (local y, local z).
 const SHIP_STERN: [f32; 2] = [1536.0, -1840.0];
 /// The wall kick off the cliff still to do: v1's kick bonus (250 units) at
@@ -117,10 +118,14 @@ const KICK_FRAMES: f64 = 8.0;
 const CANNONED: u32 = 1;
 /// `mem.flags` of PillarCannonless: a wall kick above the water seen.
 const KICKED: u32 = 2;
+/// `mem.flags` of PillarCannonless: Mario has climbed onto the stone spire above water.
+const SPIRED: u32 = 4;
 
-/// The star's ! box, if loaded (it's gone once broken).
+/// The pillar star's ! box (US) or bare `bhvStar` (JP), if loaded.
 fn star_box(s: &St) -> Option<&Obj> {
-    s.objects().iter().find(|o| o.bhv_name() == BOX && (o.beh_params >> 24) as u8 == INDEX)
+    s.objects()
+        .iter()
+        .find(|o| (o.bhv_name() == BOX || o.bhv_name() == "bhvStar") && (o.beh_params >> 24) as u8 == INDEX)
 }
 
 fn hdist(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -189,7 +194,7 @@ impl Objective for PillarCannonless {
         format!("Jrb::PillarCannonless {:?}", self.zone)
     }
     fn obj_weight(&self, _b: &St) -> f64 {
-        4.0
+        20.0
     }
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone
@@ -200,14 +205,14 @@ impl Objective for PillarCannonless {
             && !on_platform(s, self.boxpos)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
-        Some(obrrt_core::GaBudget { population: 24, generations: 6, horizon: 240 })
+        Some(obrrt_core::GaBudget { population: 28, generations: 8, horizon: 240 })
     }
     /// The cannon entered at any frame of the rollout ([`CANNONED`],
     /// latched): `Lost` from then on. `Done` on v1's success: this star, or
     /// on the platform. The zone left: `Lost`. Else v1's base heuristic in
     /// frames (via the nearest launch spot, or straight at the ledge from
-    /// above the water), plus [`KICK_FRAMES`] until a wall kick above the
-    /// water ([`KICKED`], latched as v1's progress did).
+    /// above the water), plus ballistic height credit and [`KICK_FRAMES`]
+    /// until a wall kick above the water ([`KICKED`], latched as v1's progress did).
     fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
         if cannon(s) {
             mem.flags |= CANNONED;
@@ -221,13 +226,100 @@ impl Objective for PillarCannonless {
         if s.zone() != self.zone {
             return Eta::Lost;
         }
-        if s.action == ACT_WALL_KICK_AIR && s.pos[1] > s.water_level as f32 {
+        const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
+        const ACT_SOFT_BONK: u32 = 0x0102_08B0;
+        const ACT_LEDGE_GRAB: u32 = 0x0800_034B;
+        if s.action == ACT_LEDGE_GRAB && hdist(s.pos, LEDGE) < 500.0 && s.pos[1] > 1800.0 {
+            return Eta::Frames(1.0);
+        }
+        let water = s.water_level as f32;
+        let grounded = s.action & (ACT_FLAG_AIR | ACT_FLAG_SWIMMING) == 0;
+        if grounded && s.pos[1] > water && hdist(s.pos, SPIRE) < 350.0 {
+            mem.flags |= SPIRED;
+        }
+        if s.action == ACT_WALL_KICK_AIR && s.pos[1] > water && hdist(s.pos, LEDGE) < 1200.0 {
             mem.flags |= KICKED;
         }
-        let via = launches(s).iter().map(|l| s.dist(*l) + dist(*l, LEDGE)).fold(f32::MAX, f32::min);
-        let direct = if s.pos[1] > s.water_level as f32 { s.dist(LEDGE) } else { f32::MAX };
-        let kick = if mem.flags & KICKED != 0 { 0.0 } else { KICK_FRAMES };
-        Eta::Frames(frames_for(via.min(direct)) + kick)
+        // Reset SPIRED if Mario falls back into swimming in the bay.
+        if s.action & ACT_FLAG_SWIMMING != 0 {
+            mem.flags &= !SPIRED;
+        }
+
+        // Phase 4: Already wall-kicked above water (or already high above water-jump height
+        // near the ledge, e.g. from the floating ship in Acts 2-6): guide directly to LEDGE
+        // using exact SM64 ballistic apex height (`g = -4 u/f^2`: `vy^2 / 8`).
+        let apex_y = s.pos[1] + if s.vel[1] > 0.0 { s.vel[1] * s.vel[1] / 8.0 } else { 0.0 };
+        if mem.flags & KICKED != 0 || s.pos[1] >= 1350.0 {
+            let dy = (LEDGE[1] - apex_y).max(0.0);
+            let d_ledge = hdist(s.pos, LEDGE).hypot(dy);
+            let kick = if mem.flags & KICKED != 0 { 0.0 } else { KICK_FRAMES };
+            return Eta::Frames(frames_for(d_ledge) + kick);
+        }
+
+        // Phase 3: Hitting the cliff wall (`ACT_AIR_HIT_WALL` / `ACT_SOFT_BONK`) or flying
+        // from the spire toward `CLIFF = (443, 1324, 2380)` with real ballistic height
+        // (strictly excluding useless water-jumps under `LEDGE`, which never reach `apex_y >= 1250`
+        // from the spire).
+        let cliff_to_ledge = dist(CLIFF, LEDGE); // ~706u
+        let on_cliff = (s.action == ACT_AIR_HIT_WALL || s.action == ACT_SOFT_BONK)
+            && hdist(s.pos, CLIFF) < 450.0
+            && s.pos[1] > 1180.0;
+        if on_cliff {
+            let d = cliff_to_ledge + (CLIFF[1] - s.pos[1]).max(0.0);
+            return Eta::Frames(frames_for(d) + KICK_FRAMES * 0.5);
+        }
+        if (mem.flags & SPIRED != 0) && (s.action & ACT_FLAG_AIR != 0) && apex_y >= 1240.0 {
+            let d_cliff = hdist(s.pos, CLIFF).hypot((CLIFF[1] - apex_y).max(0.0));
+            return Eta::Frames(frames_for(cliff_to_ledge + d_cliff) + KICK_FRAMES);
+        }
+
+        // Phase 2: Grounded on the stone spire (`SPIRED` latched, `hdist < 350`):
+        // reward climbing up the steep spire face (`y: 1033 -> 1244`) and then
+        // building speed in `ACT_BUTT_SLIDE` down the spire (`fvel -> 50`) for the launch jump!
+        if grounded && hdist(s.pos, SPIRE) < 350.0 && (s.pos[1] > water || mem.flags & SPIRED != 0) {
+            let spire_dist = if s.action == ACT_BUTT_SLIDE {
+                1450.0 - (s.forward_vel.abs() * 5.0).min(250.0)
+            } else {
+                1450.0 + (1244.0 - s.pos[1]).max(0.0) * 1.4
+            };
+            return Eta::Frames(frames_for(spire_dist) + KICK_FRAMES);
+        }
+
+        // Phase 1: Swim/approach the nearest launch spot (`SPIRE` or floating ship stern).
+        // Using `1800.0` at `SPIRE` ensures climbing onto the spire (`<= 1745`) and launching
+        // to the cliff (`<= 1152`) strictly beat any water-bobbing near the ledge!
+        let mut via = s.dist(SPIRE) + 1800.0;
+        if let Some(o) = s.objects().iter().find(|o| o.bhv_name() == SHIP) {
+            let stern = [o.pos[0], o.pos[1] + SHIP_STERN[0], o.pos[2] + SHIP_STERN[1]];
+            via = via.min(s.dist(stern) + dist(stern, LEDGE));
+        }
+        Eta::Frames(frames_for(via) + KICK_FRAMES)
+    }
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        Some(PadOverlay::keyed(|traj, played, g| {
+            const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
+            const ACT_SOFT_BONK: u32 = 0x0102_08B0;
+            const ACT_LEDGE_GRAB: u32 = 0x0800_034B;
+            let s = traj.last().unwrap();
+            let held_a = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
+            // Instant wall-kick assist on the cliff face (both `ACT_AIR_HIT_WALL` and `ACT_SOFT_BONK`!).
+            if (s.action == ACT_AIR_HIT_WALL || s.action == ACT_SOFT_BONK)
+                && hdist(s.pos, CLIFF) < 500.0
+                && s.pos[1] > 1180.0
+                && !held_a
+            {
+                return (GamePad::new(A_BUTTON, g.stick_x, g.stick_y), true);
+            }
+            // Instant ledge climb once grabbed onto the y=1946 platform.
+            if s.action == ACT_LEDGE_GRAB && hdist(s.pos, LEDGE) < 500.0 && s.pos[1] > 1800.0 && !held_a {
+                return (GamePad::new(A_BUTTON, g.stick_x, g.stick_y), true);
+            }
+            // Ledge-grab window onto the y=1946 platform: suppress B/Z while descending into the ledge!
+            if s.action & ACT_FLAG_AIR != 0 && s.pos[1] >= 1750.0 && s.vel[1] <= 2.0 && hdist(s.pos, LEDGE) < 450.0 {
+                return (GamePad::new(g.button & !(B_BUTTON | Z_TRIG), g.stick_x, g.stick_y), true);
+            }
+            (g, false)
+        }))
     }
     fn success_value(&self) -> f64 {
         10.0
@@ -236,12 +328,16 @@ impl Objective for PillarCannonless {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        // In (or under) the water: the nearest launch spot. Out of it: the
-        // ledge, which runs Mario at the cliff below it.
+        // In (or under) the water: the nearest launch spot (`SPIRE` or ship).
         if s.pos[1] <= s.water_level as f32 + 20.0 || s.action & ACT_FLAG_SWIMMING != 0 {
             return launches(s).into_iter().min_by(|a, b| s.dist(*a).total_cmp(&s.dist(*b)));
         }
-        Some(LEDGE)
+        // After wall-kick (or already high near the ledge): steer to `LEDGE`.
+        if s.action == ACT_WALL_KICK_AIR || s.pos[1] >= 1350.0 {
+            return Some(LEDGE);
+        }
+        // On or jumping off the spire: steer straight into the cliff wall-kick spot!
+        Some(CLIFF)
     }
     fn steer_button(&self, s: &St) -> u16 {
         // A on alternate frames in the air near the cliff, so a kick is tried
@@ -736,5 +832,67 @@ mod tests {
         // A dock start ranks behind a fast one.
         let dock = fastat([-6000.0, 1126.0, 1400.0], ACT_WALKING, 0.0);
         assert!(start_eta(&obj, &dock) > start_eta(&obj, &traj[0]));
+    }
+
+    #[test]
+    fn rikku_spire_wallkick_monotonic_and_no_water_bob_trap() {
+        let obj = PillarCannonless { zone: (LEVEL_JRB as u16, AREA), boxpos: BOXPOS };
+        let with_vel = |p: [f32; 3], a: u32, fv: f32, vy: f32| {
+            let mut s = at(p, a);
+            s.forward_vel = fv;
+            s.vel[1] = vy;
+            s
+        };
+        const ACT_JUMP: u32 = 0x0300_0880;
+        const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
+        const ACT_SOFT_BONK: u32 = 0x0102_08B0;
+        const ACT_LEDGE_GRAB: u32 = 0x0800_034B;
+        let traj = vec![
+            with_vel([-500.0, 1000.0, 2780.0], ACT_SWIMMING, 25.0, 0.0),
+            with_vel([127.0, 1033.0, 2779.0], ACT_WALKING, 25.0, 0.0),
+            with_vel([132.0, 1244.0, 2769.0], ACT_WALKING, 4.5, 0.0),
+            with_vel([135.0, 1145.0, 2767.0], ACT_BUTT_SLIDE, 30.0, 0.0),
+            with_vel([144.0, 934.0, 2763.0], ACT_BUTT_SLIDE, 50.0, 0.0),
+            with_vel([169.0, 989.0, 2732.0], ACT_JUMP, 40.0, 50.5),
+            with_vel([443.0, 1324.0, 2380.0], ACT_AIR_HIT_WALL, 41.0, 6.5),
+            with_vel([455.0, 1324.0, 2391.0], ACT_SOFT_BONK, -16.0, -4.0),
+            with_vel([478.0, 1386.0, 2399.0], ACT_WALL_KICK_AIR, 23.0, 58.0),
+            with_vel([722.0, 1836.0, 2446.0], ACT_WALL_KICK_AIR, 6.3, -2.0),
+            with_vel([777.0, 1946.0, 2380.0], ACT_LEDGE_GRAB, 0.0, 0.0),
+        ];
+        let (met, etas) = fold(&obj, &traj);
+        assert_eq!(met, Some(10), "expected Done at ledge grab: {etas:?}");
+        let f: Vec<f64> = etas.iter().map(|e| e.frames()).collect();
+        // Every milestone improves monotonically (except tiny bonk frame tie).
+        for i in 0..f.len() - 1 {
+            assert!(f[i + 1] <= f[i] + 0.1, "ETA regressed at step {i}->{}: {f:?}", i + 1);
+        }
+        assert!(f[5] < f[4] && f[6] < f[5] && f[8] < f[7] && f[9] < f[8], "key jumps not strictly decreasing: {f:?}");
+        // Water-jumping right under LEDGE must NOT beat standing on SPIRE!
+        let water_bob = with_vel([777.0, 1180.0, 2380.0], ACT_JUMP, 15.0, 10.0);
+        let on_spire = with_vel([127.0, 1100.0, 2779.0], ACT_WALKING, 20.0, 0.0);
+        assert!(
+            start_eta(&obj, &water_bob) > start_eta(&obj, &on_spire),
+            "water bobbing under LEDGE ({}) must rank worse than standing on SPIRE ({})",
+            start_eta(&obj, &water_bob),
+            start_eta(&obj, &on_spire),
+        );
+    }
+
+    #[test]
+    fn jp_bare_star_enables_pillar_cannonless_and_hyper() {
+        let mut jp_star = crate::extra::tech::testkit::obj("bhvStar", 1, BOXPOS, 0, 0);
+        jp_star.beh_params = (INDEX as u32) << 24;
+        let mut s = at([-500.0, 1000.0, 2780.0], ACT_SWIMMING);
+        s.course = COURSE;
+        s.objects = Some(Arc::new(vec![jp_star]));
+        let c = PillarCannonless::new(&s).expect("JP bare bhvStar must enable Jrb::PillarCannonless");
+        assert!(c.versions().is_empty(), "must allow both US and JP");
+        let mut s_dock = at([-6000.0, 1126.0, 1400.0], ACT_WALKING);
+        s_dock.course = COURSE;
+        s_dock.objects = s.objects.clone();
+        let h = PillarHyper::new(&s_dock);
+        assert!(!h.is_empty(), "JP bare bhvStar must enable Jrb::PillarHyper");
+        assert!(h[0].versions().is_empty(), "must allow both US and JP");
     }
 }

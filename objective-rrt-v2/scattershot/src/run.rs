@@ -52,6 +52,8 @@ impl Args {
 }
 
 pub fn run(args: Args, share: bool) -> Result<()> {
+    let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
+    let game_gen = obrrt_core::version::generator(&obrrt_core::version::default_rom())?;
     let stem = std::path::Path::new(&args.schema).file_stem().unwrap().to_string_lossy().to_string();
     let dir = args.out.clone().unwrap_or_else(|| format!("runs/{stem}{}", if share { "-share" } else { "" }));
     std::fs::create_dir_all(&dir)?;
@@ -60,8 +62,6 @@ pub fn run(args: Args, share: bool) -> Result<()> {
     let tree = Tree::load(&schema)?;
     std::fs::write(format!("{dir}/objectives.json"), serde_json::to_string_pretty(&tree.insts)?)?;
 
-    let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
-    let game_gen = obrrt_core::version::generator(&obrrt_core::version::default_rom())?;
     let mut search = Search::new(&game_gen, tree, Config::from_env(variant), args.seed)?;
     search.seed(skip_menu_pads())?;
     for path in &args.seeds {

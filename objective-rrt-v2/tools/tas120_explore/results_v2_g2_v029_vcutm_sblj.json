@@ -1,0 +1,89 @@
+[
+  {
+    "name": "v029_vcutm_sblj",
+    "batch": "A",
+    "trial_from": 39238,
+    "goal": "zone:6.3",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 2408,
+      "frames": 39032,
+      "stars": 33,
+      "keys": 0
+    },
+    "post_cells": 2714,
+    "total_cells": 5183,
+    "max_stars": 33,
+    "target_stars": 33,
+    "max_keys": 0,
+    "zones": [
+      "16.1",
+      "18.1"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v029_vcutm_sblj_Atlas:1797/1/100% VCutM_SBLJ:1536/549/39% Lobby_0to33:611/0/0% CastleGrounds:1074/738/21%",
+    "last_milestones": "BT_v029_vcutm_sblj_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 VCutM_SBLJ:39238 VCutMSBLJCap:39238 VCutMSBLJLens:- Basement_33to74:- BasementMips:- BasementToad1:- BasementStar:- BasementStarDoor30:- Lobby_0to33:3150 LobbyBLJStairs:3294 LobbySBLJ:3294 LobbyWFDoor:11402 LobbyCCMDoor:3239 LobbyPSSDoor:11406 LobbyStarDoor8:3300 CastleGrounds:39032 CastleFrontDoor:- BasementMoatDoor:39422",
+    "top_ga": [
+      {
+        "kind": "Door::Enter",
+        "frames_m": 10.53,
+        "tried": 806,
+        "met": 0,
+        "added": 733
+      },
+      {
+        "kind": "Object::Break",
+        "frames_m": 1.49,
+        "tried": 213,
+        "met": 127,
+        "added": 619
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 0.8,
+        "tried": 137,
+        "met": 87,
+        "added": 325
+      },
+      {
+        "kind": "Tech::SafeLand",
+        "frames_m": 0.19,
+        "tried": 158,
+        "met": 114,
+        "added": 108
+      },
+      {
+        "kind": "Seesaw::Board",
+        "frames_m": 0.06,
+        "tried": 18,
+        "met": 7,
+        "added": 5
+      },
+      {
+        "kind": "Mario::PosDist",
+        "frames_m": 0.03,
+        "tried": 13,
+        "met": 3,
+        "added": 10
+      }
+    ],
+    "iterations": null,
+    "frames_total": 13259441,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v029_vcutm_sblj_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 46.4,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v029_vcutm_sblj.m64: loaded 2460 Atlas buckets",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "trial (Zone { level: 6, area: 3 } from=39238): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v029_vcutm_sblj_v2/best.m64: cell=2408 frames=39032 stars=33 keys=0"
+    ]
+  }
+]

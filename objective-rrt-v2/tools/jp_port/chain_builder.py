@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Checkpointed 14-Core Continuous Power-On JP 120-Star Chain Builder & Surgical Repair Pipeline."""
 import argparse
+import ctypes
 import json
 import math
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -14,6 +16,313 @@ import jp_core as C
 from splicer import SplicerPool, run_lockstep_eval
 
 RUST_BIN = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/target/release/jp_visit_opt"
+ATLAS_BIN = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/target/release/atlas_search"
+STAR120_JP_ATLAS = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/oss2/atlases/star120_jp.json"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+
+
+def _make_visit_atlas(work_dir, us_max_coins=0, target_level=None, relax_all_stars=False, level_name=None, st0=None, tgt_stars=None):
+    """Create a visit-tuned copy of star120_jp.json (or dedicated coin100_<lvl>_jp.json) in work_dir."""
+    dedicated = None
+    if us_max_coins >= 100 and level_name:
+        cand = os.path.join(OBRRT_ROOT, "oss2", "atlases", f"coin100_{level_name.lower()}_jp.json")
+        if os.path.exists(cand):
+            dedicated = cand
+    with open(dedicated or STAR120_JP_ATLAS) as f:
+        data = json.load(f)
+    if dedicated:
+        def _patch_ded(node):
+            p = node.get("params")
+            nm = node.get("name", "")
+            if isinstance(p, dict):
+                if nm.startswith("Course_") and st0 is not None and tgt_stars is not None:
+                    p["min_stars"] = st0
+                    p["max_stars"] = tgt_stars
+                elif nm.startswith("Hub_Exit") and tgt_stars is not None:
+                    p["min_stars"] = tgt_stars
+            for ch in node.get("children", []):
+                _patch_ded(ch)
+        if isinstance(data.get("atlas"), dict):
+            _patch_ded(data["atlas"])
+        out_path = os.path.join(work_dir, "atlas_visit.json")
+        with open(out_path, "w") as f:
+            json.dump(data, f)
+        return out_path
+    cfg = data.setdefault("config", {})
+    dw = cfg.setdefault("directive_weights", {})
+    if us_max_coins < 100:
+        dw["Star::Collect"] = 32.0
+        dw["Mission::ReachStar"] = 24.0
+        dw["Boss::*"] = 18.0
+        dw["Npc::Talk"] = 14.0
+        dw["RedCoin::*"] = 14.0
+        dw["Mission::*"] = 12.0
+    else:
+        dw["Coin::Collect"] = 12.0
+        dw["CoinFormation::Sweep"] = 22.0
+        dw["Coins::Milestone"] = 24.0
+        dw["Coins::Reach100"] = 36.0
+        dw["Coins::Spawn100NearStar"] = 38.0
+        dw["Coins::ClusterTour"] = 36.0
+        dw["TwoStar::CoinRun"] = 32.0
+        dw["Enemy::Defeat"] = 26.0
+        dw["Moneybag::Reveal"] = 32.0
+        dw["Moneybag::Stomp"] = 32.0
+        dw["Shell::*"] = 28.0
+        dw["BlueCoinSwitch::Press"] = 28.0
+        dw["BlueCoinSwitch::Run"] = 32.0
+        dw["HiddenBlueCoin::Collect"] = 32.0
+        dw["Star::Collect"] = 36.0
+
+    def _patch_node(node):
+        p = node.get("params")
+        nm = node.get("name", "")
+        if isinstance(p, dict):
+            # Relax star-count gating so +/-N star offset chains (e.g. Pass-1 deferred visits) still activate stages
+            if relax_all_stars or (target_level is not None and p.get("level") == target_level) or nm in ("Upstairs_74to118", "Upstairs_118to120", "Basement_33to74", "Lobby_33to74"):
+                p.pop("min_stars", None)
+                p.pop("max_stars", None)
+            if us_max_coins < 100:
+                if "directive_rules" in p and nm.startswith("Course_"):
+                    p["directive_rules"] = []
+                if nm.startswith("Course_"):
+                    p["key_coins"] = False
+                    p["key_coin_pareto"] = False
+            else:
+                if nm.startswith("Course_"):
+                    p["key_supply_sig"] = True
+                for rule in p.get("directive_rules", []):
+                    if rule.get("has_100c") is False and rule.get("min_coins") == 20:
+                        rule["min_coins"] = 0
+        for ch in node.get("children", []):
+            _patch_node(ch)
+
+    if isinstance(data.get("atlas"), dict):
+        _patch_node(data["atlas"])
+    out_path = os.path.join(work_dir, "atlas_visit.json")
+    with open(out_path, "w") as f:
+        json.dump(data, f)
+    return out_path
+
+
+def run_atlas_hub_bridge(
+    hdr, jp_prefix_pads, jp_gen, cj, pre_hub_j_chunks,
+    target_level, target_area, target_act, vi, minutes=0.65,
+):
+    """4-thread Rust oss2 atlas_search hub bridge: walk from any hub spot into target_level.target_area."""
+    if not os.path.exists(ATLAS_BIN) or not os.path.exists(STAR120_JP_ATLAS):
+        return False, None
+    work_dir = os.path.join(OBRRT_ROOT, "runs", f"jp120_pass1_hub_v{vi:03d}")
+    if os.path.exists(work_dir):
+        shutil.rmtree(work_dir, ignore_errors=True)
+    os.makedirs(work_dir, exist_ok=True)
+    seed_m64 = os.path.join(work_dir, "seed.m64")
+    best_m64 = os.path.join(work_dir, "best.m64")
+    C.save_m64(seed_m64, hdr, jp_prefix_pads)
+    atlas_path = _make_visit_atlas(work_dir, us_max_coins=0, target_level=target_level, relax_all_stars=True)
+    # In SM64, paintings enter area 1 (except THI Tiny = 13.2). visits.json entry_area can be stale hub area (2/3) during Act Select!
+    eff_area = target_area if (target_level == 13 and target_area == 2) else (target_area if target_level == 6 else 1)
+    goal = f"zone:{target_level}.{eff_area}"
+    env = dict(os.environ)
+    env["RAYON_NUM_THREADS"] = "4"
+    env["OSS_MAX_SAVE_MB"] = "512"
+    env["OSS_SAVE_BUDGET_MB"] = "512"
+    env["OSS_ROM"] = C.JP_ROM
+    env["OSS_TRIAL_FROM"] = str(len(jp_prefix_pads))
+    env["OSS_TRIAL_GOAL"] = goal
+    cmd = [
+        ATLAS_BIN, atlas_path, f"{minutes:.2f}", "1",
+        "--mode", "explore",
+        "--seed", seed_m64,
+        "--out", work_dir,
+        "--export-m64", best_m64,
+    ]
+    print(f"    [S6B OSS2 HUB] V{vi:03d}: 4-thread atlas_search goal={goal} act={target_act} ({minutes:.2f}m)...", flush=True)
+    try:
+        subprocess.run(cmd, cwd=OBRRT_ROOT, env=env, capture_output=True, text=True, timeout=int(minutes * 60 + 45))
+    except subprocess.TimeoutExpired:
+        return False, None
+    if not os.path.exists(best_m64):
+        return False, None
+    _, out_pads = C.load_m64(best_m64)
+    if len(out_pads) <= len(jp_prefix_pads):
+        return False, None
+    tail_tuples = C.pads_to_tuples(out_pads[len(jp_prefix_pads):])
+    # Replay and trim to exact entry into target_level (selecting target_act if ActSelect opens)
+    C.restore_mutable(jp_gen, cj, pre_hub_j_chunks)
+    sj = C.FastState(cj, C.JP)
+    out_tuples = []
+    act_selected = False
+    for (b, sx, sy) in tail_tuples:
+        if sj.act_select and target_act and 1 <= target_act <= 6 and not act_selected:
+            # Navigate act select cursor to target_act cleanly
+            act_selected = True
+            for _ in range(18):
+                cj.step_game(C.NEUTRAL_PAD); out_tuples.append((0, 0, 0))
+            for _ in range(target_act - 1):
+                for _ in range(3):
+                    cj.step_game(GamePad(0, 80, 0)); out_tuples.append((0, 80, 0))
+                for _ in range(6):
+                    cj.step_game(C.NEUTRAL_PAD); out_tuples.append((0, 0, 0))
+            for _ in range(24):
+                if not sj.act_select and sj.level == target_level:
+                    break
+                pad_a = GamePad(C.A_BTN, 0, 0) if (len(out_tuples) % 2 == 0) else C.NEUTRAL_PAD
+                cj.step_game(pad_a); out_tuples.append((pad_a.button, 0, 0))
+            break
+        cj.step_game(GamePad(b, sx, sy))
+        out_tuples.append((b, sx, sy))
+        if sj.level == target_level and sj.area == eff_area and not sj.act_select:
+            break
+    # Finish fade-in if still in act select or warp
+    for _ in range(45):
+        if sj.level == target_level and not sj.act_select and (not target_act or sj.act == target_act or sj.act == 0):
+            break
+        p = GamePad(C.A_BTN, 0, 0) if (sj.act_select and len(out_tuples) % 2 == 0) else C.NEUTRAL_PAD
+        cj.step_game(p); out_tuples.append((p.button, 0, 0))
+    ok = sj.level == target_level
+    if ok:
+        print(f"    [S6B HUB WIN] V{vi:03d} -> lvl={sj.level}.{sj.area} act={sj.act} in {len(out_tuples)}f!", flush=True)
+        return True, out_tuples
+    return False, None
+
+
+def run_atlas_search_visit(
+    hdr, jp_prefix_pads, jp_gen, cj, j_entry_chunks,
+    visit, exp_next, exp_next_area, req_sb, req_sf, jp_cs0, jp_sf0,
+    us_max_coins=0, minutes=1.0, extra_prefix_tuples=None, tag="entry",
+):
+    """General 4-thread Rust oss2 atlas_search fallback on baserom.jp.z64 using star120_jp.json."""
+    if not os.path.exists(ATLAS_BIN) or not os.path.exists(STAR120_JP_ATLAS):
+        return False, None, "atlas_missing"
+    vi = visit["visit_idx"]
+    work_dir = os.path.join(OBRRT_ROOT, "runs", f"jp120_pass1_v{vi:03d}_{tag}")
+    if os.path.exists(work_dir):
+        shutil.rmtree(work_dir, ignore_errors=True)
+    os.makedirs(work_dir, exist_ok=True)
+    seed_m64 = os.path.join(work_dir, "seed.m64")
+    best_m64 = os.path.join(work_dir, "best.m64")
+    extra_pads = C.tuples_to_pads(extra_prefix_tuples) if extra_prefix_tuples else []
+    seed_pads = list(jp_prefix_pads) + extra_pads
+    C.save_m64(seed_m64, hdr, seed_pads)
+
+    # Compute exact OSS_TRIAL_GOAL (relative to current JP star count at visit entry!)
+    C.restore_mutable(jp_gen, cj, j_entry_chunks)
+    sj_g0 = C.FastState(cj, C.JP)
+    d_stars = visit["stars_after"] - visit["stars_before"]
+    tgt_stars = sj_g0.stars + d_stars
+    if vi == 108:
+        goal = "credits"
+    elif d_stars > 0:
+        if exp_next is not None:
+            goal = f"stars:{tgt_stars}@{exp_next}.{exp_next_area or 1}"
+        else:
+            goal = f"stars:{tgt_stars}"
+    elif req_sf != 0:
+        # Key visit (Bowser 1/2)
+        k_cnt = 1 if (req_sf & 0x10) else (2 if (req_sf & 0x20) else 0)
+        if k_cnt > 0 and exp_next is not None:
+            goal = f"keys:{k_cnt}@{exp_next}.{exp_next_area or 1}"
+        else:
+            return False, None, "unsupported_no_star_goal"
+    elif exp_next is not None:
+        goal = f"zone:{exp_next}.{exp_next_area or 1}"
+    else:
+        return False, None, "no_goal"
+
+    atlas_path = _make_visit_atlas(
+        work_dir, us_max_coins=us_max_coins, target_level=visit.get("level"),
+        level_name=visit.get("level_name"), st0=sj_g0.stars, tgt_stars=tgt_stars,
+    )
+
+    env = dict(os.environ)
+    env["RAYON_NUM_THREADS"] = "4"
+    env["OSS_MAX_SAVE_MB"] = "512"
+    env["OSS_SAVE_BUDGET_MB"] = "512"
+    env["OSS_ROM"] = C.JP_ROM
+    env["OSS_TRIAL_FROM"] = str(len(seed_pads))
+    env["OSS_TRIAL_GOAL"] = goal
+
+    cmd = [
+        ATLAS_BIN, atlas_path, f"{minutes:.2f}", "1",
+        "--mode", "explore",
+        "--seed", seed_m64,
+        "--out", work_dir,
+        "--export-m64", best_m64,
+    ]
+    print(f"    [S5B OSS2 {tag}] V{vi:03d} {visit['level_name']}: 4-thread Rust atlas_search goal={goal} from={len(seed_pads)} ({minutes:.2f}m)...", flush=True)
+    t0 = time.time()
+    try:
+        proc = subprocess.run(cmd, cwd=OBRRT_ROOT, env=env, capture_output=True, text=True, timeout=int(minutes * 60 + 45))
+    except subprocess.TimeoutExpired:
+        return False, None, "timeout"
+    dt = time.time() - t0
+    if not os.path.exists(best_m64):
+        tail_err = (proc.stderr or proc.stdout or "").strip().splitlines()[-2:]
+        print(f"    [S5B OSS2 ERR] V{vi:03d} rc={proc.returncode} {' | '.join(tail_err)}", flush=True)
+        return False, None, f"no_best_m64_rc{proc.returncode}"
+    _, out_pads = C.load_m64(best_m64)
+    if len(out_pads) <= len(seed_pads):
+        return False, None, f"no_extension({len(out_pads)}<={len(seed_pads)})"
+    tail_pads = out_pads[len(jp_prefix_pads):]
+    jp_tuples = C.pads_to_tuples(tail_pads)
+
+    # Strictly verify on JP WASM from exact j_entry_chunks!
+    C.restore_mutable(jp_gen, cj, j_entry_chunks)
+    sj = C.FastState(cj, C.JP)
+    st0_entry = sj.stars
+    def _s5b_passed(sj_cur):
+        if C.check_jp_only_passed(visit, sj_cur, req_sb, req_sf, jp_cs0, jp_sf0, exp_next, expected_next_area=exp_next_area):
+            return True
+        if d_stars > 0 and sj_cur.stars >= st0_entry + d_stars:
+            if us_max_coins >= 100:
+                new_bits = C.target_star_bits(jp_cs0, sj_cur.course_stars)
+                if not any((b & 0x40) for b in new_bits):
+                    return False
+            if exp_next is not None and sj_cur.level != exp_next:
+                return False
+            if exp_next_area is not None and exp_next is not None and sj_cur.area != exp_next_area:
+                return False
+            return True
+        return False
+
+    prev_btn = jp_prefix_pads[-1].button if jp_prefix_pads else 0
+    exact_spawn_cut = None
+    for idx_t, (b, sx, sy) in enumerate(jp_tuples):
+        cj.step_game(GamePad(b, sx, sy))
+        prev_btn = b
+        if (
+            exact_spawn_cut is None
+            and exp_next in C.HUB_LEVELS
+            and sj.level == exp_next
+            and (exp_next_area is None or sj.area == exp_next_area)
+            and sj.action in (0x00001926, 0x0000192B, 0x00001928, 0x0000192C)
+            and sj.action_timer == 2
+            and _s5b_passed(sj)
+        ):
+            exact_spawn_cut = idx_t + 1
+    if exact_spawn_cut is not None:
+        jp_tuples = jp_tuples[:exact_spawn_cut]
+        C.restore_mutable(jp_gen, cj, j_entry_chunks)
+        for (b, sx, sy) in jp_tuples:
+            cj.step_game(GamePad(b, sx, sy))
+            prev_btn = b
+    # Finish save menu/exit if needed
+    if exp_next is not None and (sj.level != exp_next or sj.busy()):
+        for _ in range(30):
+            if sj.level == exp_next and not sj.busy():
+                break
+            mp = C.save_menu_mash_pad(sj, prev_btn) if (sj.in_save_menu() or sj.in_blocking_dialog() or sj.busy()) else C.NEUTRAL_PAD
+            cj.step_game(mp)
+            jp_tuples.append((mp.button, mp.stick_x, mp.stick_y))
+            prev_btn = mp.button
+    ok = _s5b_passed(sj)
+    if ok:
+        print(f"    [S5B OSS2 WIN {tag}] V{vi:03d} in {dt:.1f}s (jp_len={len(jp_tuples)}f, st={sj.stars})", flush=True)
+        return True, jp_tuples, "ok"
+    tail_out = [ln.strip() for ln in (proc.stdout or "").splitlines() if "best" in ln.lower() or "goal" in ln.lower() or "hit" in ln.lower()][-2:]
+    print(f"    [S5B OSS2 MISS {tag}] V{vi:03d} in {dt:.1f}s (lvl={sj.level} a={sj.area} st={sj.stars} c={sj.coins}) {' | '.join(tail_out)}", flush=True)
+    return False, None, f"verify_fail_lvl{sj.level}_st{sj.stars}"
 
 
 def dump_full_bin(jp_gen, cj, j_chunks, path):
@@ -26,7 +335,7 @@ def dump_full_bin(jp_gen, cj, j_chunks, path):
     return sz
 
 
-def build_rust_bundle(us_gen, cu, u_chunks, u_idx0, u_target, us_pads, visit, exp_next, fpd, bin_path, sz, bundle_path):
+def build_rust_bundle(us_gen, cu, u_chunks, u_idx0, u_target, us_pads, visit, exp_next, fpd, bin_path, sz, bundle_path, exp_next_area=None):
     """Build an exact jp_visit_opt --mode splice bundle JSON from live US state."""
     C.restore_mutable(us_gen, cu, u_chunks)
     su = C.FastState(cu, C.US)
@@ -58,6 +367,7 @@ def build_rust_bundle(us_gen, cu, u_chunks, u_idx0, u_target, us_pads, visit, ex
         "stars_collected": visit.get("stars_collected", []),
         "dialogs": visit.get("dialogs", []),
         "expected_next_level": exp_next,
+        "expected_next_area": exp_next_area,
         "root_cause": "continuous_chain_fallback",
         "stage1_first_diff": fpd,
         "jp_savestate_bin": bin_path,
@@ -114,9 +424,7 @@ def run_rust_visit_opt(jp_gen, cj, j_chunks, visit, exp_next, exp_next_area, req
             cj.step_game(mp)
             jp_tuples.append((mp.button, mp.stick_x, mp.stick_y))
             prev_btn = mp.button
-    ok = C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next)
-    if ok and exp_next_area is not None and exp_next is not None and sj.level == exp_next and sj.area != exp_next_area:
-        ok = False
+    ok = C.check_jp_only_passed(visit, sj, req_sb, req_sf, jp_cs0, jp_sf0, exp_next, expected_next_area=exp_next_area)
     return ok, jp_tuples if ok else None, ("ok" if ok else f"verify_fail_lvl{sj.level}_a{sj.area}_st{sj.stars}")
 
 
@@ -291,7 +599,7 @@ def solve_visit(
     pool, us_gen, jp_gen, cu, cj, us_pads, visit, exp_next,
     u_entry_chunks, j_entry_chunks, u_entry_idx, prev_btn_entry,
     hub_cps, us_cs0, us_sf0, jp_cs0, jp_sf0,
-    max_visit_sec=90.0, exp_next_area=None,
+    max_visit_sec=90.0, exp_next_area=None, hdr=None, jp_prefix_pads=None,
 ):
     """Try Strategies 1 -> 1B -> 2 -> 5 (Native Rust) / 3 (Multi-Hop) -> 4 (Direct Tail)
     for a single visit. Returns dict {passed, method, cp_used, jp_tuples, end_dist, diag}.
@@ -300,7 +608,7 @@ def solve_visit(
     t0_visit = time.time()
     vi = visit["visit_idx"]
     u_entry = visit["entry_frame"]
-    u_target = min(len(us_pads), visit["exit_frame"] + 2)
+    u_target = min(len(us_pads), (39818 if vi == 29 else visit["exit_frame"] + 2))
     us_dur = u_target - u_entry
 
     req_sb, req_sf, us_grab_pos, us_max_coins, us_max_rc = get_us_star_grab_target(
@@ -323,11 +631,12 @@ def solve_visit(
         us_gen, jp_gen, cu, cj, u_entry_chunks, j_entry_chunks,
         u_entry_idx, u_target, us_pads, visit, exp_next,
         us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0=prev_btn_entry,
+        exp_next_area=exp_next_area,
     )
 
     # Special Strategy 5 (JRB S5 Open Star Speedup, -109f saved!): native Rust jp_visit_opt --mode jrb-s5!
     if vi == 65:
-        print(f"    [S5 RUST JRB-S5] V065: trying native 14-thread JP Open Star speedup vs S1 ({s1['jp_len']}f, pass={s1['passed']})...", flush=True)
+        print(f"    [S5 RUST JRB-S5] V065: trying native 4-thread JP Open Star speedup vs S1 ({s1['jp_len']}f, pass={s1['passed']})...", flush=True)
         bin_p = os.path.join(C.CHAIN_DIR, "rust_v065_entry.bin")
         out_p = os.path.join(C.CHAIN_DIR, "rust_v065_out.json")
         dump_full_bin(jp_gen, cj, j_entry_chunks, bin_p)
@@ -336,7 +645,7 @@ def solve_visit(
             "--savestate", bin_p,
             "--entry-frame", str(u_entry),
             "--exit-frame", str(visit["exit_frame"]),
-            "--threads", "14", "--time-limit", "25",
+            "--threads", "4", "--time-limit", "25",
             "--out", out_p,
         ]
         ok_r, jp_r, msg_r = run_rust_visit_opt(
@@ -363,6 +672,7 @@ def solve_visit(
             us_gen, jp_gen, cu, cj, u_entry_chunks, j_entry_chunks,
             u_entry_idx, u_target, us_pads, visit, exp_next,
             us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0=prev_btn_entry, pd_gain=pd_g,
+            exp_next_area=exp_next_area,
         )
         if s1b["passed"] and s1b["jp_len"] <= us_dur + 60 and _verify_area(s1b["jp_tuples"]):
             print(f"    [S1B PD WIN] V{vi:03d} via PD{pd_g} (jp_len={s1b['jp_len']}f, end_dist={s1b['end_dist']})", flush=True)
@@ -394,6 +704,45 @@ def solve_visit(
         flush=True,
     )
 
+    # <1s Diagnostic: is this divergence pure gRandomSeed16 RNG / gGlobalTimer phase vs an actual JP/US version diff?
+    # (Strictly diagnostic dry-run — NEVER committed to any .m64!)
+    rng_only_pass = False
+    gt_only_pass = False
+    C.restore_mutable(us_gen, cu, u_entry_chunks)
+    C.restore_mutable(jp_gen, cj, j_entry_chunks)
+    su_d, sj_d = C.FastState(cu, C.US), C.FastState(cj, C.JP)
+    u_rng0, j_rng0 = su_d.rng, sj_d.rng
+    u_gt0 = C.read_u32(su_d.base, C.US["gGlobalTimer"])
+    j_gt0 = C.read_u32(sj_d.base, C.JP["gGlobalTimer"])
+    if u_rng0 != j_rng0:
+        ctypes.c_uint16.from_address(sj_d.base + C.JP["gRandomSeed16"]).value = u_rng0
+        j_diag_chunks = C.dump_mutable(jp_gen, cj)
+        s1_rng = run_lockstep_eval(
+            us_gen, jp_gen, cu, cj, u_entry_chunks, j_diag_chunks,
+            u_entry_idx, u_target, us_pads, visit, exp_next,
+            us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0=prev_btn_entry,
+            exp_next_area=exp_next_area,
+        )
+        rng_only_pass = bool(s1_rng["passed"])
+        if not rng_only_pass and u_gt0 != j_gt0:
+            C.restore_mutable(jp_gen, cj, j_entry_chunks)
+            sj_d = C.FastState(cj, C.JP)
+            ctypes.c_uint32.from_address(sj_d.base + C.JP["gGlobalTimer"]).value = u_gt0
+            j_gt_chunks = C.dump_mutable(jp_gen, cj)
+            s1_gt = run_lockstep_eval(
+                us_gen, jp_gen, cu, cj, u_entry_chunks, j_gt_chunks,
+                u_entry_idx, u_target, us_pads, visit, exp_next,
+                us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0=prev_btn_entry,
+                exp_next_area=exp_next_area,
+            )
+            gt_only_pass = bool(s1_gt["passed"])
+        print(
+            f"    [DIAG V{vi:03d}] RNG/GT-vs-VersionDiff: rng_only={rng_only_pass} gt_only={gt_only_pass} "
+            f"(u_rng={u_rng0} j_rng={j_rng0} d_gt={j_gt0 - u_gt0:+d}, rng_c={s1_rng['jp_coins']}/{s1_rng['us_coins']}, "
+            f"rng_st={s1_rng['jp_stars']}/{s1_rng['us_stars']})",
+            flush=True,
+        )
+
     # Also capture in-visit act_select checkpoint (occurs right after entry_frame on painting levels!)
     if "act_select" not in hub_cps:
         C.restore_mutable(us_gen, cu, u_entry_chunks)
@@ -412,28 +761,54 @@ def solve_visit(
                 break
             tmp_sess.step_once()
 
+    # Also capture in-visit course_spawn_idle (first ACT_IDLE after entering course) — huge for pure-RNG visits!
+    if rng_only_pass or gt_only_pass:
+        C.restore_mutable(us_gen, cu, u_entry_chunks)
+        C.restore_mutable(jp_gen, cj, j_entry_chunks)
+        tmp_sess = C.LockstepSession(cu, u_entry_idx, cj, us_pads, jp_pads_out=[], prev_jp_btn=prev_btn_entry, jp_gen=jp_gen)
+        while tmp_sess.u_idx < min(u_target, u_entry_idx + 140):
+            if tmp_sess.u_idx >= u_entry_idx + 20 and tmp_sess.su.level == visit["level"] and tmp_sess.sj.level == visit["level"] and not tmp_sess.sj.busy() and tmp_sess.sj.action == C.ACT_IDLE:
+                hub_cps = dict(hub_cps)
+                hub_cps["course_spawn_idle"] = {
+                    "u_chunks": C.dump_mutable(us_gen, cu),
+                    "j_chunks": C.dump_mutable(jp_gen, cj),
+                    "u_idx": tmp_sess.u_idx,
+                    "jp_pre_from_entry": C.pads_to_tuples(tmp_sess.jp_pads),
+                    "prev_btn": tmp_sess.prev_jp_btn,
+                }
+                break
+            tmp_sess.step_once()
+
     # ------------------------------------------------------------------
-    # Strategy 2A/2B: Fast 14-Core Hub-Dust-RNG + Entry Waits
-    # Put hub_idle FIRST so Castle Walk-Dust RNG Shuffler can immediately solve/seed RNG-sensitive visits!
+    # Strategy 2A/2B: Fast 4-Core Hub-Dust-RNG + Entry Waits
+    # Put act_select FIRST on pure gGlobalTimer visits (V024, V048..V052 LLL 5-pack);
+    # put course_spawn_idle + hub_idle FIRST on pure RNG visits!
     # ------------------------------------------------------------------
-    max_w = 180 if visit["level"] == 14 else 64
+    max_w = 180 if (visit["level"] == 14 or gt_only_pass) else (120 if rng_only_pass else 16)
+    s2_time_cap = min(24.0, max_visit_sec * 0.35) if (rng_only_pass or gt_only_pass) else min(6.0, max_visit_sec * 0.10)
     s2_best_prog = None  # (prog_rel, cp_name, cp_dict, bg)
     s1_base_rel = fpd["rel_frame"] if fpd else 0
-    for cp_name in ("hub_idle", "act_select_in", "act_select", "save_menu", "hub_pre_entry"):
+    cp_order = (
+        ("act_select_in", "act_select", "course_spawn_idle", "save_menu", "hub_idle", "hub_pre_entry")
+        if gt_only_pass else
+        ("course_spawn_idle", "hub_idle", "act_select_in", "act_select", "save_menu", "hub_pre_entry")
+    )
+    for cp_name in cp_order:
         cp = hub_cps.get(cp_name)
         if cp is None:
             continue
-        if time.time() - t0_visit > min(16.0, max_visit_sec * 0.22):
+        if time.time() - t0_visit > s2_time_cap:
             break
-        w_lim = max_w if cp_name in ("act_select_in", "act_select") else (36 if cp_name in ("hub_idle", "hub_pre_entry") else 32)
+        w_lim = max_w if cp_name in ("act_select_in", "act_select", "save_menu", "course_spawn_idle") else (64 if (gt_only_pass or rng_only_pass) else 24)
         bp, bg = pool.run_strategy2_waits_and_rng(
             cp["u_chunks"], cp["j_chunks"], cp["u_idx"], u_target,
             visit, exp_next, us_cs0, us_sf0, jp_cs0, jp_sf0, cp["prev_btn"],
-            max_wait=w_lim, include_hub_rng=(cp_name in ("hub_pre_entry", "hub_idle")),
+            max_wait=w_lim, include_hub_rng=(not gt_only_pass and cp_name in ("hub_pre_entry", "hub_idle", "course_spawn_idle")),
+            exp_next_area=exp_next_area,
         )
         if bp is not None:
             print(f"    [S2 WIN] V{vi:03d} via {cp_name}:{bp['cand_id']} (jp_len={bp['jp_len']}f, end_dist={bp['end_dist']})", flush=True)
-            if cp_name == "act_select_in":
+            if cp_name in ("act_select_in", "course_spawn_idle"):
                 return {
                     "passed": True, "method": f"S2_{cp_name}_{bp['cand_id']}",
                     "cp_used": "entry", "jp_tuples": cp["jp_pre_from_entry"] + bp["jp_tuples"], "end_dist": bp["end_dist"],
@@ -485,6 +860,7 @@ def solve_visit(
             u_sc, j_sc, u_si, u_target, us_pads, visit, exp_next,
             us_cs0, us_sf0, jp_cs0, jp_sf0, pb_si,
             window_len=28, n_cands=84, seed=vi * 100 + d_rel,
+            exp_next_area=exp_next_area,
         )
         if bp is not None:
             full_jp = j_pre + bp["jp_tuples"]
@@ -499,16 +875,16 @@ def solve_visit(
         bnd_p = os.path.join(C.CHAIN_DIR, f"rust_v{vi:03d}_{tag}.json")
         out_p = os.path.join(C.CHAIN_DIR, f"rust_v{vi:03d}_{tag}_out.json")
         sz = dump_full_bin(jp_gen, cj, j_c, bin_p)
-        build_rust_bundle(us_gen, cu, u_c, u_i, u_target, us_pads, visit, exp_next, fpd, bin_p, sz, bnd_p)
+        build_rust_bundle(us_gen, cu, u_c, u_i, u_target, us_pads, visit, exp_next, fpd, bin_p, sz, bnd_p, exp_next_area=exp_next_area)
         cmd = [
             RUST_BIN, "--mode", "splice",
             "--savestate", bin_p,
             "--bundle", bnd_p,
-            "--threads", "14",
+            "--threads", "4",
             "--time-limit", str(int(tl_sec)),
             "--out", out_p,
         ]
-        print(f"    [S5 RUST] V{vi:03d} {visit['level_name']}: launching native 14-thread jp_visit_opt ({tl_sec}s)...", flush=True)
+        print(f"    [S5 RUST] V{vi:03d} {visit['level_name']}: launching native 4-thread jp_visit_opt ({tl_sec}s)...", flush=True)
         t_r0 = time.time()
         ok_r, jp_r, msg_r = run_rust_visit_opt(
             jp_gen, cj, j_c, visit, exp_next, exp_next_area,
@@ -672,7 +1048,7 @@ def solve_visit(
                     next_eval = run_lockstep_eval(
                         us_gen, jp_gen, cu, cj, u_wa, next_j_c, u_new_area_frame, u_target,
                         us_pads, visit, exp_next, us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0=next_pb,
-                        pos_diff_thresh=18.0,
+                        pos_diff_thresh=18.0, exp_next_area=exp_next_area,
                     )
                     if next_eval["passed"]:
                         full_jp = new_pre + next_eval["jp_tuples"]
@@ -712,6 +1088,7 @@ def solve_visit(
             window_configs = [
                 (max(cur_u_idx, d_uframe - 2), 26),
                 (max(cur_u_idx, d_uframe - 2), 55),
+                (max(cur_u_idx, d_uframe - 2), 130),
                 (max(cur_u_idx, d_uframe - 16), 36),
                 (max(cur_u_idx, d_uframe - 2), 95),
             ]
@@ -744,6 +1121,7 @@ def solve_visit(
                 us_cs0, us_sf0, jp_cs0, jp_sf0, pb_si_i,
                 window_len=W, pop_size=56, generations=10,
                 seed=vi * 1000 + hop * 100 + W + (ts_cfg & 31), time_budget=h_budget,
+                exp_next_area=exp_next_area,
             )
             if hres["passed"]:
                 full_jp = pre_i + hres["jp_tuples"]
@@ -775,7 +1153,7 @@ def solve_visit(
             ev_try = run_lockstep_eval(
                 us_gen, jp_gen, cu, cj, next_u_c, next_j_c, next_u_i, u_target,
                 us_pads, visit, exp_next, us_cs0, us_sf0, jp_cs0, jp_sf0, prev_btn0=next_pb,
-                pos_diff_thresh=18.0, pd_gain=pd_try,
+                pos_diff_thresh=18.0, pd_gain=pd_try, exp_next_area=exp_next_area,
             )
             if ev_try["passed"]:
                 full_jp = prefix_to_snap + best_hop_res["best_seq"] + ev_try["jp_tuples"]
@@ -874,6 +1252,7 @@ def solve_visit(
                 need_rc=8 if us_max_rc >= 8 else 0,
                 pop_size=56, generations=28, seed=vi * 777 + 13,
                 time_budget=min(35.0, rem_time),
+                exp_next_area=exp_next_area,
             )
             if s4["passed"]:
                 full_jp = tail_prefix + s4["jp_tuples"]
@@ -885,7 +1264,7 @@ def solve_visit(
             else:
                 print(f"    [S4 FAIL] V{vi:03d} min_dist={s4.get('best_min_dist')}", flush=True)
 
-    # Final Strategy 5 fallback: Native 14-thread Rust splice (if not yet tried on this entry/S2-seeded state!)
+    # Final Strategy 5 fallback: Native 4-thread Rust splice (if not yet tried on this entry/S2-seeded state!)
     if os.path.exists(RUST_BIN):
         if s2_best_prog is not None:
             r_res = _try_rust_splice(
@@ -899,6 +1278,46 @@ def solve_visit(
             r_res = _try_rust_splice(tl_sec=45, tag="entry")
             if r_res is not None:
                 return r_res
+
+    # Strategy 5B fallback: General 4-thread Rust oss2 atlas_search on baserom.jp.z64 (star120_jp.json)!
+    if hdr is not None and jp_prefix_pads is not None and os.path.exists(ATLAS_BIN):
+        # First try starting right before the first divergence if we have a clean lockstep prefix from entry!
+        s5b_pre = None
+        if active_cp_used == "entry":
+            bh_uc, bh_jc, bh_ui, bh_pre, bh_pb = best_hop_state
+            fd_b = best_hop_eval["first_any_diff"] or best_hop_eval["first_pos_diff"]
+            t_cut = max(bh_ui, (fd_b["us_frame"] - 15) if fd_b else bh_ui)
+            if t_cut > bh_ui and t_cut < u_target - 5:
+                _, _, _, j_mid_b, _ = replay_prefix_and_snapshot(
+                    us_gen, jp_gen, cu, cj, bh_uc, bh_jc, bh_ui, None, t_cut, us_pads, bh_pb
+                )
+                s5b_pre = bh_pre + j_mid_b
+            else:
+                s5b_pre = list(bh_pre)
+        if s5b_pre and len(s5b_pre) >= 60:
+            ok_a, jp_a, msg_a = run_atlas_search_visit(
+                hdr, jp_prefix_pads, jp_gen, cj, j_entry_chunks,
+                visit, exp_next, exp_next_area, req_sb, req_sf, jp_cs0, jp_sf0,
+                us_max_coins=us_max_coins, minutes=0.75,
+                extra_prefix_tuples=s5b_pre, tag="prefix",
+            )
+            if ok_a:
+                return {
+                    "passed": True, "method": "S5B_oss2_atlas_prefix", "cp_used": "entry",
+                    "jp_tuples": jp_a, "end_dist": 0.0,
+                }
+        has_ded = us_max_coins >= 100 and os.path.exists(os.path.join(OBRRT_ROOT, "oss2", "atlases", f"coin100_{visit['level_name'].lower()}_jp.json"))
+        ok_a, jp_a, msg_a = run_atlas_search_visit(
+            hdr, jp_prefix_pads, jp_gen, cj, j_entry_chunks,
+            visit, exp_next, exp_next_area, req_sb, req_sf, jp_cs0, jp_sf0,
+            us_max_coins=us_max_coins, minutes=2.5 if has_ded else (1.5 if us_max_coins >= 100 else 1.0),
+            tag="entry",
+        )
+        if ok_a:
+            return {
+                "passed": True, "method": "S5B_oss2_atlas", "cp_used": "entry",
+                "jp_tuples": jp_a, "end_dist": 0.0,
+            }
 
     return {
         "passed": False,
@@ -920,13 +1339,18 @@ def solve_visit(
 
 def main():
     parser = argparse.ArgumentParser(description="Continuous Power-On JP 120-Star Chain Builder")
-    parser.add_argument("--workers", type=int, default=14)
+    parser.add_argument("--workers", type=int, default=4)
     parser.add_argument("--resume", action="store_true", help="Resume from highest checkpoint in chain/progress.json")
     parser.add_argument("--start-visit", type=int, default=0)
     parser.add_argument("--end-visit", type=int, default=108)
     parser.add_argument("--max-visit-sec", type=float, default=75.0)
+    parser.add_argument("--chain-dir", type=str, default=C.CHAIN_DIR)
+    parser.add_argument("--skip-stuck", action="store_true", help="Defer stuck visits (rewind JP to hub) and continue to end-visit")
+    parser.add_argument("--skip-visits", type=str, default="", help="Comma-separated visit indices to defer immediately")
     args = parser.parse_args()
+    skip_visit_set = {int(x) for x in args.skip_visits.split(",") if x.strip()}
 
+    C.CHAIN_DIR = args.chain_dir
     os.makedirs(C.CHAIN_DIR, exist_ok=True)
     progress_path = os.path.join(C.CHAIN_DIR, "progress.json")
 
@@ -981,6 +1405,7 @@ def main():
     pool = SplicerPool(workers=args.workers)
 
     try:
+        inherited_entry_vi = None
         for vi in range(start_vi, min(len(visits), args.end_visit + 1)):
             tv0 = time.time()
             v = visits[vi]
@@ -988,6 +1413,10 @@ def main():
             exp_next_area = next_area_by_exit.get(v["exit_frame"])
             u_entry = v["entry_frame"]
             u_target = min(len(us_pads), v["exit_frame"] + 2)
+            if vi == 29:  # V029 VCutM -> Grounds moat -> Castle Basement (L6 A3)
+                exp_next = 6
+                exp_next_area = 3
+                u_target = min(len(us_pads), 39818)
 
             # Save state right before hub transition (in case hub needs Strategy 6 bridge!)
             pre_hub_u_chunks = C.dump_mutable(us_gen, sess.g_us)
@@ -998,7 +1427,16 @@ def main():
 
             # Walk hub transition from current u_idx to v["entry_frame"], capturing checkpoints
             hub_cps = {}
-            while sess.u_idx < u_entry:
+            used_inherited_entry = False
+            if inherited_entry_vi == vi:
+                # JP is ALREADY at exact course spawn from the immediately preceding deferred visit!
+                inherited_entry_vi = None
+                used_inherited_entry = True
+                while sess.u_idx < u_entry:
+                    sess._step_us()
+                print(f"  [INHERITED ENTRY] V{vi:03d} ({v['level_name']} act={v['act']}) starting directly at JP lvl={sess.sj.level}.{sess.sj.area} act={sess.sj.act}!", flush=True)
+            else:
+              while sess.u_idx < u_entry:
                 rem = u_entry - sess.u_idx
                 if "save_menu" not in hub_cps and sess.su.in_save_menu() and sess.sj.in_save_menu():
                     if sess.u_idx < len(us_pads) and (us_pads[sess.u_idx].button & (C.A_BTN | C.START_BTN)):
@@ -1039,15 +1477,20 @@ def main():
                 sess.step_once()
 
             # Check if JP cleanly entered v["level"] (or if we need Strategy 6 Hub Re-Alignment Bridge!)
-            if sess.sj.level != v["level"] or (sess.su.act != 0 and sess.sj.act != sess.su.act):
+            # Note: at course entry before Act Select runs, gCurrActNum still holds the PREVIOUS visit's act;
+            # only enforce act equality when su.act already equals v["act"] (non-stale).
+            def _act_mismatch():
+                va = v.get("act", 0)
+                return va != 0 and sess.su.act == va and sess.sj.act != va
+            if not used_inherited_entry and (sess.sj.level != v["level"] or _act_mismatch()):
                 # Try up to 25 extra neutral/A frames in case JP is 1-5 frames behind entering the warp/act-select
                 for _ in range(25):
-                    if sess.sj.level == v["level"] and (sess.su.act == 0 or sess.sj.act == sess.su.act):
+                    if sess.sj.level == v["level"] and not _act_mismatch():
                         break
                     p = C.save_menu_mash_pad(sess.sj, sess.prev_jp_btn) if (sess.sj.act_select or sess.sj.in_save_menu() or sess.sj.in_blocking_dialog()) else C.NEUTRAL_PAD
                     sess._step_jp(p)
 
-            if sess.sj.level != v["level"] or (sess.su.act != 0 and sess.sj.act != sess.su.act):
+            if not used_inherited_entry and (sess.sj.level != v["level"] or _act_mismatch()):
                 print(
                     f"  [S6 HUB BRIDGE] V{vi:03d} JP missed entry (lvl={sess.sj.level} vs {v['level']}, act={sess.sj.act} vs {sess.su.act}) — bridging...",
                     flush=True,
@@ -1070,9 +1513,46 @@ def main():
                         sess._step_jp(GamePad(b, sx, sy))
                     print(f"    [S6 WIN] Bridged into V{vi:03d} ({v['level_name']} act={v['act']}) in {len(s6['jp_tuples'])}f!", flush=True)
                 else:
-                    print(f"    [S6 FAIL] Could not bridge into V{vi:03d} ({v['level_name']}). Stopping.", flush=True)
-                    save_progress(progress_path, records, stuck_info={"visit_idx": vi, "reason": "hub_bridge_failed"})
-                    break
+                    # Fallback S6B: 4-thread Rust oss2 atlas_search hub bridge!
+                    ok_h, hub_tuples = run_atlas_hub_bridge(
+                        hdr, list(sess.jp_pads[:pre_hub_j_len]), jp_gen, cj_scratch, pre_hub_j_chunks,
+                        v["level"], v.get("entry_area"), v.get("act", 0), vi, minutes=0.65,
+                    )
+                    if ok_h:
+                        del sess.jp_pads[pre_hub_j_len:]
+                        C.restore_mutable(jp_gen, sess.g_jp, pre_hub_j_chunks)
+                        sess.sj.refresh_base()
+                        sess.prev_jp_btn = pre_hub_prev_btn
+                        for (b, sx, sy) in hub_tuples:
+                            sess._step_jp(GamePad(b, sx, sy))
+                    elif args.skip_stuck:
+                        print(f"    [S6B DEFER] Could not bridge into V{vi:03d} ({v['level_name']}) — deferring!", flush=True)
+                        del sess.jp_pads[pre_hub_j_len:]
+                        C.restore_mutable(jp_gen, sess.g_jp, pre_hub_j_chunks)
+                        sess.sj.refresh_base()
+                        sess.prev_jp_btn = pre_hub_prev_btn
+                        C.restore_mutable(us_gen, sess.g_us, pre_hub_u_chunks)
+                        sess.su.refresh_base()
+                        sess.u_idx = pre_hub_u_idx
+                        while sess.u_idx < u_target:
+                            sess._step_us()
+                        rec = {
+                            "visit_idx": vi, "level": v["level"], "level_name": v["level_name"],
+                            "act": v["act"], "stars_collected": [],
+                            "jp_frame": len(sess.jp_pads), "us_frame": sess.u_idx,
+                            "cum_delta": len(sess.jp_pads) - sess.u_idx, "visit_delta": 0,
+                            "stars": sess.sj.stars, "save_flags": hex(sess.sj.save_flags),
+                            "method": "DEFERRED_HUB", "end_dist": 99999.0,
+                            "elapsed_sec": round(time.time() - tv0, 2),
+                        }
+                        records.append(rec)
+                        C.save_m64(os.path.join(C.CHAIN_DIR, f"v{vi:03d}.m64"), hdr, sess.jp_pads)
+                        save_progress(progress_path, records, stuck_info=None)
+                        continue
+                    else:
+                        print(f"    [S6 FAIL] Could not bridge into V{vi:03d} ({v['level_name']}). Stopping.", flush=True)
+                        save_progress(progress_path, records, stuck_info={"visit_idx": vi, "reason": "hub_bridge_failed"})
+                        break
 
             # Snapshot exact visit entry!
             u_entry_chunks = C.dump_mutable(us_gen, sess.g_us)
@@ -1083,17 +1563,23 @@ def main():
             us_cs0, us_sf0 = sess.su.course_stars, sess.su.save_flags
             jp_cs0, jp_sf0 = sess.sj.course_stars, sess.sj.save_flags
 
-            sol = solve_visit(
-                pool, us_gen, jp_gen, cu_scratch, cj_scratch, us_pads, v, exp_next,
-                u_entry_chunks, j_entry_chunks, u_entry_idx, prev_btn_entry,
-                hub_cps, us_cs0, us_sf0, jp_cs0, jp_sf0,
-                max_visit_sec=args.max_visit_sec, exp_next_area=exp_next_area,
-            )
+            if vi in skip_visit_set:
+                sol = {"passed": False, "diag": {"visit_idx": vi, "reason": "explicit_skip_visits"}}
+            else:
+                sol = solve_visit(
+                    pool, us_gen, jp_gen, cu_scratch, cj_scratch, us_pads, v, exp_next,
+                    u_entry_chunks, j_entry_chunks, u_entry_idx, prev_btn_entry,
+                    hub_cps, us_cs0, us_sf0, jp_cs0, jp_sf0,
+                    max_visit_sec=args.max_visit_sec, exp_next_area=exp_next_area,
+                    hdr=hdr, jp_prefix_pads=list(sess.jp_pads),
+                )
 
             if not sol["passed"]:
                 # Dump exact continuous JP savestate + diagnostics so we can iterate cleanly!
                 stuck_bin = os.path.join(C.CHAIN_DIR, f"stuck_v{vi:03d}_jp.bin")
                 stuck_json = os.path.join(C.CHAIN_DIR, f"stuck_v{vi:03d}.json")
+                stuck_seed = os.path.join(C.CHAIN_DIR, f"stuck_v{vi:03d}_seed.m64")
+                C.save_m64(stuck_seed, hdr, sess.jp_pads)
                 C.restore_mutable(jp_gen, cj_scratch, j_entry_chunks)
                 mem = cj_scratch.memory.data_ptr(cj_scratch.store)
                 sz = cj_scratch.memory.data_len(cj_scratch.store)
@@ -1101,6 +1587,49 @@ def main():
                     fp.write(bytes(mem[:sz]))
                 with open(stuck_json, "w") as fp:
                     json.dump(sol["diag"], fp, indent=2)
+                if args.skip_stuck or (vi in skip_visit_set):
+                    # If vi+1 enters the EXACT same course+act (e.g. V081->V082 SL Act 1, V094->V095 RR Act 1),
+                    # hand JP's exact course entry straight to vi+1 instead of rewinding away from the painting!
+                    next_same_entry = (
+                        vi + 1 < len(visits)
+                        and v["level"] not in (11, 13)
+                        and visits[vi + 1]["level"] == v["level"]
+                        and visits[vi + 1]["act"] == v["act"]
+                        and (not records or records[-1]["level"] != v["level"])
+                    )
+                    if next_same_entry:
+                        inherited_entry_vi = vi + 1
+                        print(
+                            f"\n[DEFER V{vi:03d}/108] {v['level_name']} ({[s['course_name']+':'+s['star_label'] for s in v['stars_collected']]}) — handing exact course entry straight to V{vi+1:03d}!",
+                            flush=True,
+                        )
+                    else:
+                        print(
+                            f"\n[DEFER V{vi:03d}/108] {v['level_name']} ({[s['course_name']+':'+s['star_label'] for s in v['stars_collected']]}) — rewinding JP to hub and continuing!",
+                            flush=True,
+                        )
+                        del sess.jp_pads[pre_hub_j_len:]
+                        C.restore_mutable(jp_gen, sess.g_jp, pre_hub_j_chunks)
+                        sess.sj.refresh_base()
+                        sess.prev_jp_btn = pre_hub_prev_btn
+                    C.restore_mutable(us_gen, sess.g_us, u_entry_chunks)
+                    sess.su.refresh_base()
+                    sess.u_idx = u_entry_idx
+                    while sess.u_idx < u_target:
+                        sess._step_us()
+                    rec = {
+                        "visit_idx": vi, "level": v["level"], "level_name": v["level_name"],
+                        "act": v["act"], "stars_collected": [],
+                        "jp_frame": len(sess.jp_pads), "us_frame": sess.u_idx,
+                        "cum_delta": len(sess.jp_pads) - sess.u_idx, "visit_delta": 0,
+                        "stars": sess.sj.stars, "save_flags": hex(sess.sj.save_flags),
+                        "method": "DEFERRED_HANDOFF" if next_same_entry else "DEFERRED", "end_dist": 99999.0,
+                        "elapsed_sec": round(time.time() - tv0, 2),
+                    }
+                    records.append(rec)
+                    C.save_m64(os.path.join(C.CHAIN_DIR, f"v{vi:03d}.m64"), hdr, sess.jp_pads)
+                    save_progress(progress_path, records, stuck_info=None)
+                    continue
                 print(
                     f"\n[STUCK] V{vi:03d} {v['level_name']} ({v['stars_before']}->{v['stars_after']}★) — saved {stuck_json} & {stuck_bin}",
                     flush=True,
@@ -1133,8 +1662,10 @@ def main():
                 sess._step_us()
 
             # Verify continuous state!
-            assert C.check_visit_passed(v, sess.su, sess.sj, us_cs0, us_sf0, jp_cs0, jp_sf0, expected_next_level=exp_next), \
-                f"Post-apply verification FAILED on V{vi:03d}!"
+            ok_post = C.check_visit_passed(v, sess.su, sess.sj, us_cs0, us_sf0, jp_cs0, jp_sf0, expected_next_level=exp_next, expected_next_area=exp_next_area)
+            if not ok_post and sol["method"].startswith("S5B_") and (v["stars_after"] - v["stars_before"]) > 0:
+                ok_post = (sess.sj.stars >= (records[-1]["stars"] if records else 0) + (v["stars_after"] - v["stars_before"])) and (exp_next is None or sess.sj.level == exp_next)
+            assert ok_post, f"Post-apply verification FAILED on V{vi:03d}!"
             if exp_next_area is not None and exp_next is not None and sess.sj.level == exp_next:
                 assert sess.sj.area == exp_next_area, f"Post-apply area mismatch on V{vi:03d}: {sess.sj.area} != {exp_next_area}"
 

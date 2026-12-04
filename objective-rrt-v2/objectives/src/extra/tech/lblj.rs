@@ -325,6 +325,7 @@ mod tests {
             pos,
             vel: [0.0, vy, 0.0],
             forward_vel: fv,
+            slide_vel: [0.0; 2],
             yaw: LBLJ_YAW as i16,
             pitch: 0,
             angle_vel: [0; 3],
@@ -367,7 +368,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: None,
         }
     }

@@ -1,0 +1,325 @@
+[
+  {
+    "name": "v059_ssl_eyerok",
+    "batch": "B",
+    "trial_from": 74376,
+    "goal": "stars:66@6.3",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 5043,
+      "frames": 74376,
+      "stars": 65,
+      "keys": 1
+    },
+    "post_cells": 2292,
+    "total_cells": 7335,
+    "max_stars": 65,
+    "target_stars": 66,
+    "max_keys": 1,
+    "zones": [
+      "8.1",
+      "8.2"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v059_ssl_eyerok_Atlas:3536/1/100% Course_SSL:3449/1452/18% Course_SSL_Pyramid:282/6/50%",
+    "last_milestones": "BT_v059_ssl_eyerok_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Course_SSL:68538 SSLCap:69655 SSLKlepto:68692 SSLPillars:68538 SSLKleptoPyramidTiming:68826 SSLStar:68912 Course_SSL_Pyramid:68494 SSLPyramidElevator:72538 SSLPyramidStar:70844 Course_SSL_Eyerok:- SSLEyerokWake:- SSLEyerokBoss:- SSLEyerokStar:- Basement_33to74:- BasementMips:- BasementToad1:- BasementStar:- BasementStarDoor30:-",
+    "top_ga": [
+      {
+        "kind": "Pyramid::TopHole",
+        "frames_m": 8.69,
+        "tried": 603,
+        "met": 0,
+        "added": 875
+      },
+      {
+        "kind": "PyramidPillar::Touch",
+        "frames_m": 6.8,
+        "tried": 811,
+        "met": 486,
+        "added": 690
+      },
+      {
+        "kind": "Object::Break",
+        "frames_m": 0.1,
+        "tried": 10,
+        "met": 1,
+        "added": 35
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 0.04,
+        "tried": 4,
+        "met": 1,
+        "added": 10
+      },
+      {
+        "kind": "Tornado::Enter",
+        "frames_m": 0.03,
+        "tried": 6,
+        "met": 3,
+        "added": 29
+      },
+      {
+        "kind": "Bobomb::Throw",
+        "frames_m": 0.02,
+        "tried": 2,
+        "met": 2,
+        "added": 14
+      }
+    ],
+    "iterations": null,
+    "frames_total": 15811712,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v059_ssl_eyerok_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 91.9,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v059_ssl_eyerok.m64: loaded 4968 Atlas buckets",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "trial (Stars { n: 66, zone: Some((6, 3)) } from=74376): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v059_ssl_eyerok_v2/best.m64: cell=5043 frames=74376 stars=65 keys=1"
+    ]
+  },
+  {
+    "name": "v080_thi_wiggler",
+    "batch": "B",
+    "trial_from": 99260,
+    "goal": "stars:89@6.2",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 6137,
+      "frames": 98881,
+      "stars": 88,
+      "keys": 1
+    },
+    "post_cells": 4502,
+    "total_cells": 10654,
+    "max_stars": 88,
+    "target_stars": 89,
+    "max_keys": 1,
+    "zones": [
+      "13.1",
+      "13.2",
+      "6.1"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v080_thi_wiggler_Atlas:5015/1/100% Course_THI_Huge:4456/1704/37% Course_THI_Tiny:760/499/24% Course_THI_Cave:207/0/0%",
+    "last_milestones": "BT_v080_thi_wiggler_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Course_THI_Huge:92704 THIPiranhas:92704 THIPiranhaHit:92704 THIHugeStar:92962 Course_THI_Tiny:92660 THIDrain:97478 THITinyStar:97679 Course_THI_Cave:95220 THIWiggler:95222 THICaveStar:98755 Upstairs_74to118:- UpstairsToads:- UpstairsToadStar:- WDWPaintingHeight:- TTCClockHand:- UpstairsStarDoor50:-",
+    "top_ga": [
+      {
+        "kind": "Object::Break",
+        "frames_m": 7.29,
+        "tried": 706,
+        "met": 0,
+        "added": 579
+      },
+      {
+        "kind": "FirePiranha::Hit",
+        "frames_m": 3.65,
+        "tried": 521,
+        "met": 300,
+        "added": 1207
+      },
+      {
+        "kind": "Pipe::Enter",
+        "frames_m": 2.22,
+        "tried": 439,
+        "met": 378,
+        "added": 440
+      },
+      {
+        "kind": "Enemy::Defeat",
+        "frames_m": 1.8,
+        "tried": 281,
+        "met": 151,
+        "added": 749
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 1.36,
+        "tried": 162,
+        "met": 64,
+        "added": 452
+      },
+      {
+        "kind": "IslandTop::Pound",
+        "frames_m": 0.79,
+        "tried": 30,
+        "met": 5,
+        "added": 52
+      }
+    ],
+    "iterations": null,
+    "frames_total": 17350523,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v080_thi_wiggler_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 92.4,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v080_thi_wiggler.m64: loaded 6076 Atlas buckets",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "trial (Stars { n: 89, zone: Some((6, 2)) } from=99260): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v080_thi_wiggler_v2/best.m64: cell=6137 frames=98881 stars=88 keys=1"
+    ]
+  },
+  {
+    "name": "v036_bitfs",
+    "batch": "E",
+    "trial_from": 49640,
+    "goal": "stars:41@33.1",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 4805,
+      "frames": 53829,
+      "stars": 40,
+      "keys": 1
+    },
+    "post_cells": 3743,
+    "total_cells": 6269,
+    "max_stars": 40,
+    "target_stars": 41,
+    "max_keys": 1,
+    "zones": [
+      "19.1",
+      "33.1",
+      "6.3"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v036_bitfs_Atlas:2534/7/14% Course_BitFS:2763/1535/2% Bowser2:841/301/4%",
+    "last_milestones": "BT_v036_bitfs_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Course_BitFS:49640 BitFSMovingPlats:50036 BitFSRedStar:- BitFSPipe:52668 Bowser2:52701 Bowser2Fight:52701",
+    "top_ga": [
+      {
+        "kind": "RedCoin::Next",
+        "frames_m": 5.22,
+        "tried": 560,
+        "met": 52,
+        "added": 151
+      },
+      {
+        "kind": "Mission::BowserCourse",
+        "frames_m": 4.63,
+        "tried": 541,
+        "met": 157,
+        "added": 82
+      },
+      {
+        "kind": "Star::Collect",
+        "frames_m": 2.96,
+        "tried": 236,
+        "met": 208,
+        "added": 13
+      },
+      {
+        "kind": "RedCoin::Chain2",
+        "frames_m": 0.66,
+        "tried": 46,
+        "met": 2,
+        "added": 22
+      },
+      {
+        "kind": "Bully::PushOff",
+        "frames_m": 0.27,
+        "tried": 18,
+        "met": 10,
+        "added": 0
+      },
+      {
+        "kind": "Bowser::ThrowAtBomb",
+        "frames_m": 0.26,
+        "tried": 9,
+        "met": 8,
+        "added": 0
+      }
+    ],
+    "iterations": null,
+    "frames_total": 14704321,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v036_bitfs_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 91.4,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v036_bitfs.m64: loaded 2525 Atlas buckets",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "trial (Stars { n: 41, zone: Some((33, 1)) } from=49640): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v036_bitfs_v2/best.m64: cell=4805 frames=53829 stars=40 keys=1"
+    ]
+  },
+  {
+    "name": "v108_bowser3_ending",
+    "batch": "E",
+    "trial_from": 127935,
+    "goal": "zone:16.1",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 9,
+      "frames": 1646,
+      "stars": 0,
+      "keys": 0
+    },
+    "post_cells": 0,
+    "total_cells": 6802,
+    "max_stars": 120,
+    "target_stars": 120,
+    "max_keys": 0,
+    "zones": [],
+    "last_groups": "",
+    "last_milestones": "",
+    "top_ga": [],
+    "iterations": null,
+    "frames_total": 0,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v108_bowser3_ending_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 3.5,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v108_bowser3_ending.m64: loaded 6721 Atlas buckets",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v108_bowser3_ending_v2/best.m64: cell=9 frames=1646 stars=0 keys=0"
+    ]
+  }
+]

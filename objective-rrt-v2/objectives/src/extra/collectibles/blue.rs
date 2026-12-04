@@ -249,3 +249,159 @@ impl Objective for Run {
         self.base_criteria(s)
     }
 }
+
+/// `BlueCoinSwitch::Chain`: unified 240-frame Press + greedy TSP sweep of ALL
+/// `bhvHiddenBlueCoin`s revealed by an idle `bhvBlueCoinSwitch`, eliminating the
+/// cold handoff between `BlueCoinSwitch::Press` and `HiddenBlueCoin::Collect`!
+pub struct Chain {
+    id: ObjId,
+    zone: (u16, u8),
+    pos: [f32; 3],
+    n_blues: usize,
+}
+
+fn all_hidden_blues(s: &St) -> Vec<[f32; 3]> {
+    s.objects()
+        .iter()
+        .filter(|o| o.bhv_name() == "bhvHiddenBlueCoin")
+        .map(|o| o.pos)
+        .collect()
+}
+
+fn tsp_dist(mut at: [f32; 3], mut pts: Vec<[f32; 3]>) -> f32 {
+    let mut d = 0.0;
+    while !pts.is_empty() {
+        let i = (0..pts.len())
+            .min_by(|&i, &j| obrrt_core::dist(at, pts[i]).total_cmp(&obrrt_core::dist(at, pts[j])))
+            .unwrap();
+        d += obrrt_core::dist(at, pts[i]);
+        at = pts.swap_remove(i);
+    }
+    d
+}
+
+impl Chain {
+    pub fn new(b: &St, o: &Obj) -> Option<Chain> {
+        if o.action != BLUE_COIN_SWITCH_ACT_IDLE {
+            return None;
+        }
+        if (1..=15).contains(&b.course) && b.has_star(b.course, 6) {
+            return None;
+        }
+        let n_blues = all_hidden_blues(b).len();
+        (n_blues > 0).then_some(Chain { id: o.id, zone: b.zone(), pos: o.pos, n_blues })
+    }
+
+    fn idle<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        find(s, self.zone, self.id).filter(|o| o.action == BLUE_COIN_SWITCH_ACT_IDLE)
+    }
+}
+
+impl Objective for Chain {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 10, air: false }
+    }
+    fn precision(&self) -> obrrt_core::Precision {
+        obrrt_core::Precision::Precise
+    }
+    fn kind(&self) -> &'static str {
+        "BlueCoinSwitch::Chain"
+    }
+    fn key(&self) -> String {
+        format!("BlueChain {:?} {}", self.zone, self.id)
+    }
+    fn obj_weight(&self, b: &St) -> f64 {
+        if crate::extra::missions::twostar::goal_on(b) { 14.0 } else { 9.0 }
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        self.idle(s).is_some()
+    }
+    fn ga_budget(&self) -> Option<GaBudget> {
+        Some(GaBudget { population: 20, generations: 6, horizon: 240 })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.zone() != self.zone || !s.alive() || s.objects.is_none() {
+            return Eta::Lost;
+        }
+        let pressed = gone(s, self.zone, self.id)
+            || find(s, self.zone, self.id).is_some_and(|o| o.action > BLUE_COIN_SWITCH_ACT_IDLE);
+        let gained = (s.coins - start.coins).max(0);
+        if pressed {
+            let active = out_coins(s);
+            if active.is_empty() {
+                return if gained >= 5 * self.n_blues as i16 || s.coins >= 100 {
+                    Eta::Done
+                } else {
+                    Eta::Lost
+                };
+            }
+            let collected = self.n_blues.saturating_sub(active.len());
+            if gained < 5 * collected as i16 && s.coins < 100 {
+                return Eta::Lost;
+            }
+            return Eta::Frames(frames_for(tsp_dist(s.pos, active)));
+        }
+        let blues = all_hidden_blues(s);
+        let sweep_eta = frames_for(tsp_dist(self.pos, blues));
+        if matches!(s.action, ACT_GROUND_POUND | ACT_GROUND_POUND_LAND) && s.hdist(self.pos) < OVER * 1.5 {
+            return Eta::Frames(POUND_FALL_FRAMES + sweep_eta);
+        }
+        Eta::Frames(frames_for(s.dist(self.pos)) + POUND_FRAMES + sweep_eta)
+    }
+    fn success_value(&self) -> f64 {
+        6.0
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        if let Some(sw) = self.idle(s) {
+            return Some(sw.pos);
+        }
+        out_coins(s).into_iter().min_by(|a, b| s.dist(*a).total_cmp(&s.dist(*b)))
+    }
+    fn steer_button(&self, s: &St) -> u16 {
+        let Some(o) = self.idle(s) else { return 0 };
+        if s.hdist(o.pos) > OVER {
+            return 0;
+        }
+        if s.action_has(ACT_FLAG_AIR) {
+            if s.pos[1] > o.pos[1] { Z_TRIG } else { 0 }
+        } else {
+            A_BUTTON
+        }
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        self.base_criteria(s)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::testkit::{obj, st};
+
+    #[test]
+    fn blue_switch_chain_sweeps_press_and_all_hidden_blues() {
+        let sw = obj("bhvBlueCoinSwitch", 1, [100.0, 0.0, 0.0], BLUE_COIN_SWITCH_ACT_IDLE, 0);
+        let b1 = obj("bhvHiddenBlueCoin", 2, [300.0, 0.0, 0.0], 1, 0);
+        let b2 = obj("bhvHiddenBlueCoin", 3, [600.0, 0.0, 0.0], 1, 0);
+        let mut s0 = st(obrrt_core::layout::LEVEL_WF, [0.0, 0.0, 0.0], vec![sw.clone(), b1, b2]);
+        s0.course = 2;
+        let ch = Chain::new(&s0, &sw).expect("chain should build for idle switch + 2 blues");
+        let e0 = ch.eta(&s0, &s0, &mut Mem::default()).frames();
+
+        let sw_act = obj("bhvBlueCoinSwitch", 1, [100.0, 0.0, 0.0], 2, 0);
+        let b1_act = obj("bhvHiddenBlueCoin", 2, [300.0, 0.0, 0.0], HIDDEN_BLUE_COIN_ACT_ACTIVE, 0);
+        let b2_act = obj("bhvHiddenBlueCoin", 3, [600.0, 0.0, 0.0], HIDDEN_BLUE_COIN_ACT_ACTIVE, 0);
+        let mut s1 = st(obrrt_core::layout::LEVEL_WF, [100.0, 0.0, 0.0], vec![sw_act, b1_act, b2_act]);
+        s1.course = 2;
+        let e1 = ch.eta(&s1, &s0, &mut Mem::default()).frames();
+        assert!(e1 < e0, "pressing switch must reduce Chain ETA: {e0} -> {e1}");
+
+        let mut s_done = st(obrrt_core::layout::LEVEL_WF, [600.0, 0.0, 0.0], vec![]);
+        s_done.course = 2;
+        s_done.coins = 10;
+        assert_eq!(ch.eta(&s_done, &s0, &mut Mem::default()), Eta::Done);
+    }
+}

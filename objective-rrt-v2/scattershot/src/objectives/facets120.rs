@@ -267,4 +267,327 @@ mod tests {
         let k_many = tree.key(&s_many);
         assert_eq!(k_many.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(5));
     }
+
+    #[test]
+    fn blue_switch_facet_keys_window_only() {
+        let json = r#"{"kind":"BlueSwitchFacet","params":{"level":4,"area":1}}"#;
+        let tree = crate::objective::Tree::load(json).unwrap();
+        // Inactive switch & hidden coins -> emits nothing.
+        let inactive = with_objects(
+            st([0.0; 3], 0.0, 4, 1, 0),
+            vec![
+                obj("bhvBlueCoinSwitch", 0, [0.0, 0.0, 0.0]),
+                obj("bhvHiddenBlueCoin", 0, [100.0, 0.0, 0.0]),
+            ],
+        );
+        assert!(tree.key(&inactive).is_empty());
+
+        let mk_obj = |bhv: &str, slot: u16, act: i32, pos: [f32; 3]| {
+            let mut o = obj(bhv, slot, pos);
+            o.action = act;
+            o
+        };
+
+        // Active ticking switch with 2 vs 1 visible hidden blue coins -> distinct keys.
+        let active2 = with_objects(
+            st([0.0; 3], 0.0, 4, 1, 0),
+            vec![
+                mk_obj("bhvBlueCoinSwitch", 0, 2, [0.0, 0.0, 0.0]),
+                mk_obj("bhvHiddenBlueCoin", 1, 2, [100.0, 0.0, 0.0]),
+                mk_obj("bhvHiddenBlueCoin", 2, 2, [300.0, 0.0, 200.0]),
+            ],
+        );
+        let active1 = with_objects(
+            st([0.0; 3], 0.0, 4, 1, 0),
+            vec![
+                mk_obj("bhvBlueCoinSwitch", 0, 2, [0.0, 0.0, 0.0]),
+                mk_obj("bhvHiddenBlueCoin", 2, 2, [300.0, 0.0, 200.0]),
+            ],
+        );
+        let k2 = tree.key(&active2);
+        let k1 = tree.key(&active1);
+        assert_eq!(k2.iter().find(|e| e.1 == 0).map(|e| e.2), Some(2));
+        assert_ne!(
+            k2.iter().find(|e| e.1 == 1).map(|e| e.2),
+            k1.iter().find(|e| e.1 == 1).map(|e| e.2),
+        );
+    }
+
+    #[test]
+    fn moneybag_and_corkbox_dupe_facets() {
+        let mb_json = r#"{"kind":"MoneybagDupeFacet","params":{"level":10,"area":1,"pos":[-2550.0,1150.0,-3900.0],"radius":800.0}}"#;
+        let mb_tree = crate::objective::Tree::load(mb_json).unwrap();
+        let far = with_objects(
+            st([0.0, 0.0, 0.0], 0.0, 10, 1, 0),
+            vec![obj("bhvMoneybag", 0, [-2550.0, 1150.0, -3900.0])],
+        );
+        assert!(mb_tree.key(&far).is_empty());
+
+        let mut bag = obj("bhvMoneybag", 0, [-2550.0, 1150.0, -3900.0]);
+        bag.action = 3;
+        let near = with_objects(
+            st([-2500.0, 1150.0, -3850.0], 0.0, 10, 1, 0),
+            vec![bag, obj("bhvYellowCoin", 1, [-2510.0, 1150.0, -3860.0])],
+        );
+        let km = mb_tree.key(&near);
+        assert_eq!(km.iter().find(|e| e.1 == 0).map(|e| e.2), Some(3));
+        assert_eq!(km.iter().find(|e| e.1 == 1).map(|e| e.2), Some(1));
+        assert_eq!(km.iter().find(|e| e.1 == 2).map(|e| e.2), Some(1));
+
+        let cb_json = r#"{"kind":"CorkBoxDupeFacet","params":{"level":12,"area":1}}"#;
+        let cb_tree = crate::objective::Tree::load(cb_json).unwrap();
+        let mut bx = obj("bhvBreakableBox", 7, [10.0, 0.0, 10.0]);
+        bx.action = 1;
+        let mut s_cb = with_objects(
+            st([0.0, 0.0, 0.0], 0.0, 12, 1, 0),
+            vec![bx, obj("bhvYellowCoin", 8, [20.0, 0.0, 20.0])],
+        );
+        s_cb.held_slot = Some(7);
+        let kc = cb_tree.key(&s_cb);
+        assert_eq!(kc.iter().find(|e| e.1 == 0).map(|e| e.2), Some((1 << 3) | 1));
+        assert_eq!(kc.iter().find(|e| e.1 == 1).map(|e| e.2), Some(1));
+    }
+
+    #[test]
+    fn clone_hold_facet_tracks_held_and_clones() {
+        let json = r#"{"kind":"CloneHoldFacet","params":{"level":14,"area":1,"bhv":"bhvBobomb"}}"#;
+        let tree = crate::objective::Tree::load(json).unwrap();
+        let mut b1 = obj("bhvBobomb", 3, [0.0, 0.0, 0.0]);
+        b1.action = 2;
+        let b2 = obj("bhvBobomb", 4, [50.0, 0.0, 0.0]);
+        let mut s = with_objects(st([0.0; 3], 0.0, 14, 1, 0), vec![b1, b2]);
+        s.held_slot = Some(3);
+        let k = tree.key(&s);
+        assert_eq!(k.iter().find(|e| e.1 == 0).map(|e| e.2), Some(1));
+        assert_eq!(k.iter().find(|e| e.1 == 1).map(|e| e.2), Some(2));
+        assert_eq!(k.iter().find(|e| e.1 == 2).map(|e| e.2), Some(2));
+    }
+}
+
+#[inline]
+fn dist_sq_3(a: [f32; 3], b: [f32; 3]) -> f32 {
+    let dx = a[0] - b[0];
+    let dy = a[1] - b[1];
+    let dz = a[2] - b[2];
+    dx * dx + dy * dy + dz * dz
+}
+
+/// Keys the active blue coin switch timer phase and remaining visible blue coins
+/// ONLY during the ~240f switch window (`bhvBlueCoinSwitch.action > 0` or any
+/// `bhvHiddenBlueCoin.action == 2`). Zero key overhead outside the window.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BlueSwitchFacet {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+}
+
+impl Objective for BlueSwitchFacet {
+    fn fields(&self) -> &[&'static str] {
+        &["switch_act", "active_blue_mask"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let sw_bhv = obrrt_core::bhv_addr("bhvBlueCoinSwitch");
+        let coin_bhv = obrrt_core::bhv_addr("bhvHiddenBlueCoin");
+
+        let mut switch_act = 0i32;
+        let mut active_mask = 0u32;
+        let mut any_active_coin = false;
+        for o in objs {
+            if Some(o.bhv) == sw_bhv && o.action > 0 {
+                switch_act = switch_act.max(o.action);
+            } else if Some(o.bhv) == coin_bhv && o.action == 2 {
+                any_active_coin = true;
+                let h = (o.pos[0].round() as i32).wrapping_mul(73856093)
+                    ^ (o.pos[1].round() as i32).wrapping_mul(19349663)
+                    ^ (o.pos[2].round() as i32).wrapping_mul(83492791);
+                let bit = (h as u32) % 24;
+                active_mask |= 1u32 << bit;
+            }
+        }
+        if switch_act > 0 || any_active_coin {
+            cx.put(0, switch_act.clamp(0, 3));
+            cx.put(1, active_mask as i32);
+        }
+    }
+}
+
+/// Keys moneybag dupe phase, remaining live moneybags, and nearby spawned yellow
+/// coins (e.g. SL 100c moneybag dupe).
+#[derive(Debug, Clone, Deserialize)]
+pub struct MoneybagDupeFacet {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default)]
+    pub pos: Option<[f32; 3]>,
+    #[serde(default)]
+    pub radius: Option<f32>,
+}
+
+impl Objective for MoneybagDupeFacet {
+    fn fields(&self) -> &[&'static str] {
+        &["moneybag_phase", "live_bags", "nearby_coins"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        if let (Some(p), Some(r)) = (self.pos, self.radius)
+            && dist_sq_3(st.pos, p) > r * r
+        {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let bag_bhv = obrrt_core::bhv_addr("bhvMoneybag");
+        let hidden_bhv = obrrt_core::bhv_addr("bhvMoneybagHidden");
+        let yc_bhv = obrrt_core::bhv_addr("bhvYellowCoin");
+        let myc_bhv = obrrt_core::bhv_addr("bhvMovingYellowCoin");
+
+        let mut phase = 0i32;
+        let mut live_bags = 0i32;
+        let mut nearby_coins = 0i32;
+        for o in objs {
+            if Some(o.bhv) == bag_bhv || Some(o.bhv) == hidden_bhv {
+                if let (Some(p), Some(r)) = (self.pos, self.radius)
+                    && dist_sq_3(o.pos, p) > (r * 1.5) * (r * 1.5)
+                {
+                    continue;
+                }
+                live_bags += 1;
+                if o.action > 0 {
+                    phase = phase.max(o.action);
+                }
+            } else if (Some(o.bhv) == yc_bhv || Some(o.bhv) == myc_bhv)
+                && dist_sq_3(o.pos, st.pos) <= 600.0 * 600.0
+            {
+                nearby_coins += 1;
+            }
+        }
+        if live_bags > 0 || nearby_coins > 0 {
+            cx.put(0, phase.clamp(0, 7));
+            cx.put(1, live_bags.min(4));
+            cx.put(2, nearby_coins.min(8));
+        }
+    }
+}
+
+/// Keys cork box breakable dupe state (held / action + nearby spawned coins).
+#[derive(Debug, Clone, Deserialize)]
+pub struct CorkBoxDupeFacet {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default)]
+    pub pos: Option<[f32; 3]>,
+    #[serde(default)]
+    pub radius: Option<f32>,
+}
+
+impl Objective for CorkBoxDupeFacet {
+    fn fields(&self) -> &[&'static str] {
+        &["cork_state", "nearby_coins"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        if let (Some(p), Some(r)) = (self.pos, self.radius)
+            && dist_sq_3(st.pos, p) > r * r
+        {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let box_bhv = obrrt_core::bhv_addr("bhvBreakableBox");
+        let small_bhv = obrrt_core::bhv_addr("bhvBreakableBoxSmall");
+        let yc_bhv = obrrt_core::bhv_addr("bhvYellowCoin");
+        let myc_bhv = obrrt_core::bhv_addr("bhvMovingYellowCoin");
+
+        let mut held = false;
+        let mut max_act = 0i32;
+        let mut nearby_coins = 0i32;
+        for o in objs {
+            if Some(o.bhv) == box_bhv || Some(o.bhv) == small_bhv {
+                let is_held = Some(o.slot) == st.held_slot;
+                if is_held || dist_sq_3(o.pos, st.pos) <= 600.0 * 600.0 {
+                    held |= is_held;
+                    max_act = max_act.max(o.action);
+                }
+            } else if (Some(o.bhv) == yc_bhv || Some(o.bhv) == myc_bhv)
+                && dist_sq_3(o.pos, st.pos) <= 600.0 * 600.0
+            {
+                nearby_coins += 1;
+            }
+        }
+        if held || max_act > 0 || nearby_coins > 0 {
+            cx.put(0, ((held as i32) << 3) | (max_act & 7));
+            cx.put(1, nearby_coins.min(8));
+        }
+    }
+}
+
+/// Keys object holding & cloning windows (e.g. Bob-omb cloning in TTC / TTM).
+#[derive(Debug, Clone, Deserialize)]
+pub struct CloneHoldFacet {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default)]
+    pub bhv: Option<String>,
+}
+
+impl Objective for CloneHoldFacet {
+    fn fields(&self) -> &[&'static str] {
+        &["holding", "held_action", "clone_count"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let target_bhv = self.bhv.as_deref().and_then(obrrt_core::bhv_addr);
+        let held_obj = st
+            .held_slot
+            .and_then(|hs| objs.iter().find(|o| o.slot == hs && target_bhv.map_or(true, |b| o.bhv == b)));
+        let count_bhv = target_bhv
+            .or_else(|| held_obj.map(|o| o.bhv))
+            .or_else(|| obrrt_core::bhv_addr("bhvBobomb"));
+        let clone_count = count_bhv
+            .map(|b| objs.iter().filter(|o| o.bhv == b).count() as i32)
+            .unwrap_or(0);
+
+        if held_obj.is_some() || (target_bhv.is_some() && clone_count > 1) {
+            cx.put(0, held_obj.is_some() as i32);
+            cx.put(1, held_obj.map(|o| o.action.clamp(0, 7)).unwrap_or(0));
+            cx.put(2, clone_count.min(8));
+        }
+    }
 }

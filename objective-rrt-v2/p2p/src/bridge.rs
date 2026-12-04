@@ -510,6 +510,7 @@ mod tests {
             zone: 0,
             entered: false,
             pos: [0; 3],
+            ..Default::default()
         };
         assert!(a.insert(found, frames, 0, &pads, 0, false).is_some());
     }

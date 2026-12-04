@@ -38,6 +38,9 @@ pub fn zone(st: &St) -> u32 {
 pub(crate) struct Worker {
     pub(crate) game: SM64Game,
     pub(crate) ga: obrrt_search::ga::Worker,
+    /// Last restored `(node, zone)` for cache-local batch affinity in `iterate()`.
+    pub(crate) last_node: u32,
+    pub(crate) last_zone: u32,
 }
 
 /// Exact SM64 Mario death & death-exit actions (sm64-port/include/sm64.h).
@@ -79,6 +82,29 @@ pub(crate) fn play_on(game: &mut SM64Game, archive: &Archive, tree: &Tree, cfg: 
 /// doesn't stop when Mario dies (as when playing from power-on, where he isn't
 /// alive yet).
 #[allow(clippy::too_many_arguments)]
+pub(crate) fn or_supply_sig_in_key(key: &mut Vec<crate::archive::Entry>, tree: &Tree, coin_sig: u16) {
+    if coin_sig == 0 {
+        return;
+    }
+    for (oid, inst) in tree.insts.iter().enumerate() {
+        if inst.kind != "Stage" {
+            continue;
+        }
+        let oid = oid as u16;
+        if let Some(e) = key.iter_mut().find(|e| e.0 == oid && e.1 == 10) {
+            e.2 |= coin_sig as i32;
+            return;
+        }
+    }
+    for (oid, inst) in tree.insts.iter().enumerate() {
+        if inst.kind == "Stage" && key.iter().any(|e| e.0 == oid as u16) {
+            key.push((oid as u16, 10, coin_sig as i32));
+            key.sort_unstable();
+            return;
+        }
+    }
+}
+
 pub(crate) fn play_on_loaded(
     game: &mut SM64Game,
     archive: &Archive,
@@ -99,25 +125,46 @@ pub(crate) fn play_on_loaded(
     let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let start_lives = start_st.lives;
     let mut entry_frames = archive.entry_frames(node);
+    let start_node = &archive.nodes[node];
+    let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
     let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
     // Frames a state found now would need replayed from its saved ancestor.
     let (mut replay, mut chained) = (archive.nodes[node].replay, 0);
+    let mut last_star_fall = false;
     let n = inputs.len();
     for t in 0..n {
         let next_frames = cell_frames + t as u32 + 1;
         if next_frames >= archive.trial_cap {
             inputs.truncate(t);
+            last_star_fall = false;
             break;
         }
-        game.step_game(inputs[t])?;
+        if game.step_game(inputs[t]).is_err() {
+            inputs.truncate(t);
+            last_star_fall = false;
+            break;
+        }
         if !every && !stay && t + 1 < n {
             continue;
         }
         let frames = next_frames;
         let st = read_state(game, frames, tree.objects);
+        last_star_fall = st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
         let z = zone(&st);
-        let died = start_alive && (!st.alive() || st.lives < start_lives || is_death_action(st.action));
-        if died || (stay && z != start_zone) {
+        let gained_star_or_cap = st.stars > start_st.stars
+            || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
+        let died = start_alive
+            && (!st.alive()
+                || ((st.lives < start_lives || is_death_action(st.action))
+                    && (st.lives < 1 || !gained_star_or_cap)));
+        let early_non_100c = archive.enforce_stage_barriers
+            && deaths
+            && tree.require_100c_first(&start_st)
+            && (1..=15).contains(&start_st.course)
+            && !start_st.has_star(start_st.course, 6)
+            && st.stars > start_st.stars
+            && !st.has_star(start_st.course, 6);
+        if died || early_non_100c || (stay && z != start_zone) {
             inputs.truncate(t);
             break;
         }
@@ -128,7 +175,24 @@ pub(crate) fn play_on_loaded(
             entry_frames = frames;
             prev = z;
         }
-        let key = tree.key(&st);
+        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
+        coin_sig = nsig;
+        area_mask = namask;
+        prev_level = st.level;
+        if archive.enforce_stage_barriers
+            && deaths
+            && st.controllable()
+            && !st.act_select
+            && tree.tracks_coins(&st)
+            && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
+        {
+            inputs.truncate(t);
+            break;
+        }
+        let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
+        if coin_sig != 0 && tree.tracks_coins(&st) {
+            or_supply_sig_in_key(&mut key, tree, coin_sig);
+        }
         let st_busy = tree.busy(&st);
         let group = tree.group(&st);
         let st_wedges = st.wedges().clamp(0, 8) as u8;
@@ -150,7 +214,7 @@ pub(crate) fn play_on_loaded(
         {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
-            let save = (replay > cfg.replay_max).then(|| archive.pack(&game.save_state(), z));
+            let save = (replay > cfg.replay_max).then(|| archive.pack_game(game, z));
             if save.is_some() {
                 replay = 0;
             }
@@ -166,6 +230,15 @@ pub(crate) fn play_on_loaded(
                 pos,
                 wedges: st_wedges,
                 lava_boost: st_lava,
+                coin_sig,
+                area_mask,
+                coins: st.coins as i16,
+                star_bits: st.collected(),
+                caps: (st.save_flags & 0x0E) as u8,
+                ttc_speed: st.ttc_speed,
+                act: st.act,
+                rng_seed: st.rng_seed,
+                gt_phase: (st.global_timer / 15) as u16,
             });
             entered = false;
         }
@@ -175,6 +248,67 @@ pub(crate) fn play_on_loaded(
         if cell_busy && !st_busy {
             inputs.truncate(t + 1);
             break;
+        }
+    }
+    // If a controllable rollout ended mid-air in `ACT_FALL_AFTER_STAR_GRAB` (deterministic
+    // zero-control fall before `ACT_STAR_DANCE_*`), settle neutral frames until landing so
+    // the archive compares grounded/GP-catch/high-jump star grabs on their true dance-start frame!
+    if !cell_busy && last_star_fall && inputs.len() == n {
+        for _ in 0..60 {
+            let t = inputs.len();
+            let frames = cell_frames + t as u32 + 1;
+            if frames >= archive.trial_cap {
+                break;
+            }
+            let pad = GamePad::default();
+            if game.step_game(pad).is_err() {
+                break;
+            }
+            inputs.push(pad);
+            let st = read_state(game, frames, tree.objects);
+            if st.action != obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB {
+                let z = zone(&st);
+                let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
+                if coin_sig != 0 && tree.tracks_coins(&st) {
+                    or_supply_sig_in_key(&mut key, tree, coin_sig);
+                }
+                let st_busy = tree.busy(&st);
+                let group = tree.group(&st);
+                let st_wedges = st.wedges().clamp(0, 8) as u8;
+                let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
+                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+                if archive.admits_time(group, frames, entry_frames)
+                    && archive.wanted_tier(&key, frames, st_damaged)
+                    && archive.admits(&st)
+                    && seen.insert((key.clone(), st_damaged))
+                {
+                    replay += (t + 1 - chained) as u32;
+                    let save = (replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+                    let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+                    found.push(Found {
+                        key,
+                        t,
+                        save,
+                        group,
+                        busy: st_busy,
+                        zone: z,
+                        entered: z != prev,
+                        pos,
+                        wedges: st_wedges,
+                        lava_boost: st_lava,
+                        coin_sig,
+                        area_mask,
+                        coins: st.coins as i16,
+                        star_bits: st.collected(),
+                        caps: (st.save_flags & 0x0E) as u8,
+                        ttc_speed: st.ttc_speed,
+                        act: st.act,
+                        rng_seed: st.rng_seed,
+                        gt_phase: (st.global_timer / 15) as u16,
+                    });
+                }
+                break;
+            }
         }
     }
     Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found })
@@ -264,6 +398,10 @@ pub struct Search {
     pub kinds: BTreeMap<&'static str, KindStats>,
     /// Speed mode's piped route and state (`Search::pipe`).
     pub speed: Option<crate::speed::Speed>,
+    /// Light subtree-propagation queue used in the unsolved `Explore` regime
+    /// before a solved route is attached (~12% frame share, `dominated()` OFF).
+    unsolved_prop_queue: std::collections::VecDeque<(u32, u32)>,
+    unsolved_prop_frames: u64,
     started: Instant,
 }
 
@@ -322,8 +460,12 @@ impl Search {
                             | "body_action"
                             | "busy"
                             | "behind"
+                            | "phase"
+                            | "rng"
+                            | "gt"
                     ) || (inst.kind != "Side" && fname == "side")
-                        || (inst.kind == "Stage" && matches!(fname, "health" | "coins"));
+                        || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto" | "supply_sig"))
+                        || inst.kind == "ClockHand";
                     if !spatial_or_cont {
                         mask |= 1u32 << fi;
                     }
@@ -336,6 +478,7 @@ impl Search {
         let switch_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "PurpleSwitchPress").collect();
         let stage_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Stage").collect();
         let lens_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Lens").collect();
+        let busy_ids: Vec<bool> = tree.insts.iter().map(|inst| inst.kind == "Busy").collect();
         let held_fields: Vec<Option<u8>> = tree
             .insts
             .iter()
@@ -348,16 +491,56 @@ impl Search {
             })
             .collect();
         let stage_bonuses: Vec<Option<i32>> = (0..tree.insts.len()).map(|i| tree.group_stage_bonus(i)).collect();
+        let object_count_max: Vec<Option<i32>> = tree
+            .insts
+            .iter()
+            .map(|inst| {
+                (inst.kind == "ObjectCount").then(|| {
+                    inst.params
+                        .get("max_count")
+                        .and_then(|v| v.as_i64())
+                        .map_or(8, |n| n.clamp(1, 32) as i32)
+                })
+            })
+            .collect();
+        let hp_boss_max: Vec<Option<i32>> = tree
+            .insts
+            .iter()
+            .map(|inst| match inst.kind.as_str() {
+                "EyerokPunchEye" => Some(8),
+                "WigglerStomp" => Some(4),
+                "WhompKingPound" | "BigBooHit" => Some(3),
+                _ => None,
+            })
+            .collect();
         let stage_max_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_frames(i)).collect();
         let stage_max_zone_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_zone_frames(i)).collect();
         let mut archive = Archive::new(&power_on, &game.save_state(), tree.key(&st), zone(&st))
             .with_groups(tree.rank(), cfg.grouped)
             .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
-            .with_stage_barriers(stage_max_frames, stage_max_zone_frames);
+            .with_busy_ids(busy_ids)
+            .with_stage_barriers(stage_max_frames, stage_max_zone_frames)
+            .with_stage_progresses(tree.stage_progresses())
+            .with_countdown_bonuses(object_count_max, hp_boss_max);
+        if tree.tracks_coins_anywhere() {
+            obrrt_objectives::extra::missions::twostar::set_enabled(true);
+            obrrt_objectives::extra::missions::twostar::install();
+        }
         archive.trial_from = cfg.trial_from;
         archive.trial_goal = cfg.trial_goal;
+        if cfg.speed.prop > 0.0 {
+            archive.keep_kids();
+            archive.track = true;
+        }
         let workers = (0..rayon::current_num_threads())
-            .map(|_| Ok(Worker { game: game_gen.create_game()?, ga: obrrt_search::ga::Worker::new(game_gen)? }))
+            .map(|_| {
+                Ok(Worker {
+                    game: game_gen.create_game()?,
+                    ga: obrrt_search::ga::Worker::new(game_gen)?,
+                    last_node: u32::MAX,
+                    last_zone: u32::MAX,
+                })
+            })
             .collect::<Result<_>>()?;
         let coord_game = game_gen.create_game()?;
         Ok(Search {
@@ -374,8 +557,82 @@ impl Search {
             ga: Default::default(),
             kinds: BTreeMap::new(),
             speed: None,
+            unsolved_prop_queue: std::collections::VecDeque::new(),
+            unsolved_prop_frames: 0,
             started: Instant::now(),
         })
+    }
+
+    /// Current adaptive regime driven purely by live search state.
+    pub fn regime(&self) -> crate::speed::AdaptiveRegime {
+        match &self.speed {
+            None => crate::speed::AdaptiveRegime::Explore,
+            Some(sp) if sp.route.guide_mode => crate::speed::AdaptiveRegime::Guide,
+            Some(_) => crate::speed::AdaptiveRegime::Solved,
+        }
+    }
+
+    /// Detect if a live search in `Explore` or `Guide` has reached a goal/ending
+    /// state and automatically promote that winning path into `AdaptiveRegime::Solved`
+    /// (preserving the entire persistent archive tree!).
+    pub fn maybe_promote_live_route(&mut self) -> Result<bool> {
+        use crate::speed::{AdaptiveRegime, Corridor, Route, Speed};
+        if self.regime() == AdaptiveRegime::Solved || self.tree.insts[0].kind != "Root" {
+            return Ok(false);
+        }
+        let winner = self.archive.trial_best.or_else(|| {
+            let best = self.archive.best_progress_cell();
+            let c = &self.archive.cells[best];
+            let lv = (self.archive.nodes[c.node as usize].zone >> 8) as u16;
+            let (ky, st) = crate::speed::progress(c);
+            let stars = st.unwrap_or(0);
+            let keys = ky.unwrap_or(0);
+            let is_ending = (matches!(lv, 16 | 9 | 12 | 24) && keys >= 1 && stars >= 16 && c.busy)
+                || self.tree.group_stage_bonus(c.group as usize).is_some_and(|b| b >= 1000);
+            is_ending.then_some(best)
+        });
+        let Some(cid) = winner else {
+            return Ok(false);
+        };
+        let node = self.archive.cells[cid].node as usize;
+        let inputs = self.archive.path(node);
+        if inputs.is_empty() {
+            return Ok(false);
+        }
+        self.archive.restore(&mut self.coord_game, 0)?;
+        let mut sts = Vec::with_capacity(inputs.len());
+        for (t, &pad) in inputs.iter().enumerate() {
+            self.coord_game.step_game(pad)?;
+            sts.push(read_state(&self.coord_game, t as u32 + 1, self.tree.objects));
+        }
+        let end_stars = sts.last().map_or(0, |s| s.stars);
+        let end_keys = sts.last().map_or(0, |s| s.keys);
+        let route = Route::new("live-promoted".to_string(), cid as u32, inputs, &sts, &self.tree);
+        drop(sts);
+        self.cfg.speed.apply_regime_defaults(AdaptiveRegime::Solved);
+        if self.cfg.speed.prop > 0.0 {
+            self.archive.keep_kids();
+        }
+        if let Some(w) = self.cfg.speed.corridor {
+            self.archive.corridor = Some(Corridor::new(w, &route.pts));
+        }
+        let mut sp = Speed::new(route);
+        if self.cfg.speed.prop > 0.0 {
+            for i in 0..self.archive.cells.len() {
+                sp.check_anchors(&self.archive, i as u32, 0);
+            }
+        }
+        self.archive.log.clear();
+        self.archive.track = true;
+        self.unsolved_prop_queue.clear();
+        println!(
+            ">>> [adaptive] GOAL REACHED LIVE ({}f, {end_stars}* {end_keys}k) -> promoted to solved regime (prop={:.0}% explore={:.0}% dominated=ON)",
+            sp.route.inputs.len(),
+            self.cfg.speed.prop * 100.0,
+            self.cfg.speed.explore * 100.0,
+        );
+        self.speed = Some(sp);
+        Ok(true)
     }
 
     /// Plays `inputs` from cell `src` and merges what they reach, as an
@@ -485,16 +742,22 @@ impl Search {
         }
 
         // Explicit DFS over the pruned tree, stepping every kept edge ONCE!
+        // Branch points keep a packed save (~100 KB), not a 7.7 MB `SaveState`:
+        // a deep tree held hundreds of full states on this stack at once, and
+        // the freed peak stayed resident (3.3 GB free heap after load-run).
         struct Frame {
             kids: Vec<usize>,
             next_k: usize,
-            save: Option<sm64_binds::SaveState>,
+            save: Option<Box<[u8]>>,
             parent_node: usize,
             pending: Vec<GamePad>,
             frames: u32,
             zone: u32,
             entry_frames: u32,
             entered: bool,
+            coin_sig: u16,
+            area_mask: u8,
+            level: u16,
         }
 
         self.archive.restore(&mut self.workers[0].game, 0)?;
@@ -504,7 +767,7 @@ impl Search {
         let mut replayed = 0u64;
 
         let root_kids = std::mem::take(&mut kids[0]);
-        let root_save = (root_kids.len() > 1).then(|| self.workers[0].game.save_state());
+        let root_save = (root_kids.len() > 1).then(|| self.archive.pack_game(&self.workers[0].game, start_zone));
         let mut stack = vec![Frame {
             kids: root_kids,
             next_k: 0,
@@ -515,6 +778,9 @@ impl Search {
             zone: start_zone,
             entry_frames: 0,
             entered: false,
+            coin_sig: 0,
+            area_mask: 0,
+            level: (start_zone / 256) as u16,
         }];
 
         while let Some(top) = stack.last_mut() {
@@ -530,9 +796,12 @@ impl Search {
             let mut cur_zone = top.zone;
             let mut cur_entry_frames = top.entry_frames;
             let mut cur_entered = top.entered;
+            let mut cur_coin_sig = top.coin_sig;
+            let mut cur_area_mask = top.area_mask;
+            let mut cur_level = top.level;
             let mut cur_pending = top.pending.clone();
             if need_restore && let Some(ref sv) = top.save {
-                self.workers[0].game.load_state(sv)?;
+                self.archive.load_packed(&mut self.workers[0].game, sv)?;
             }
 
             let edge = &records[child].1;
@@ -548,7 +817,14 @@ impl Search {
                     cur_entry_frames = cur_frames;
                     cur_zone = z;
                 }
-                let key = self.tree.key(&st);
+                let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(cur_level, cur_coin_sig, cur_area_mask, &st);
+                cur_coin_sig = nsig;
+                cur_area_mask = namask;
+                cur_level = st.level;
+                let mut key = self.tree.key(&st);
+                if cur_coin_sig != 0 && self.tree.tracks_coins(&st) {
+                    or_supply_sig_in_key(&mut key, &self.tree, cur_coin_sig);
+                }
                 let group = self.tree.group(&st);
                 let st_busy = self.tree.busy(&st);
                 let st_wedges = st.wedges().clamp(0, 8) as u8;
@@ -560,7 +836,7 @@ impl Search {
                 {
                     let parent_replay = self.archive.nodes[cur_parent].replay;
                     let save = (parent_replay + cur_pending.len() as u32 > self.cfg.replay_max)
-                        .then(|| self.archive.pack(&self.workers[0].game.save_state(), z));
+                        .then(|| self.archive.pack_game(&self.workers[0].game, z));
                     let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
                     let f = Found {
                         key,
@@ -573,6 +849,15 @@ impl Search {
                         pos,
                         wedges: st_wedges,
                         lava_boost: st_lava,
+                        coin_sig: cur_coin_sig,
+                        area_mask: cur_area_mask,
+                        coins: st.coins as i16,
+                        star_bits: st.collected(),
+                        caps: (st.save_flags & 0x0E) as u8,
+                        ttc_speed: st.ttc_speed,
+                        act: st.act,
+                        rng_seed: st.rng_seed,
+                        gt_phase: (st.global_timer / 15) as u16,
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
                         cur_parent = self.archive.cells[cid].node as usize;
@@ -588,7 +873,7 @@ impl Search {
             }
             let ckids = std::mem::take(&mut kids[child]);
             if !ckids.is_empty() {
-                let csave = (ckids.len() > 1).then(|| self.workers[0].game.save_state());
+                let csave = (ckids.len() > 1).then(|| self.archive.pack_game(&self.workers[0].game, cur_zone));
                 stack.push(Frame {
                     kids: ckids,
                     next_k: 0,
@@ -599,6 +884,9 @@ impl Search {
                     zone: cur_zone,
                     entry_frames: cur_entry_frames,
                     entered: cur_entered,
+                    coin_sig: cur_coin_sig,
+                    area_mask: cur_area_mask,
+                    level: cur_level,
                 });
             }
         }
@@ -629,6 +917,7 @@ impl Search {
         anyhow::ensure!(end == stars, "{source} node {node}: the replay ends with {end} stars, nodes.csv says {stars} (another ROM or boot?)");
         let route = Route::new(source.to_string(), node, inputs.clone(), &sts, &self.tree);
         drop(sts);
+        self.cfg.speed.apply_regime_defaults(crate::speed::AdaptiveRegime::Solved);
         if self.cfg.speed.prop > 0.0 {
             self.archive.keep_kids();
         }
@@ -666,6 +955,7 @@ impl Search {
         let end_keys = sts.last().map_or(0, |s| s.keys);
         let route = Route::new(source.to_string(), 0, inputs.clone(), &sts, &self.tree);
         drop(sts);
+        self.cfg.speed.apply_regime_defaults(crate::speed::AdaptiveRegime::Solved);
         let hotstart = self.archive.cells.len() > 1;
         let pre_cells = self.archive.cells.len();
         let rep_before = self.archive.replaced;
@@ -692,12 +982,12 @@ impl Search {
             let n = self.play_seed_unbounded(inputs)?;
             let improved = self.archive.replaced.saturating_sub(rep_before);
             // Also scan pre-loaded cells in case our tree ALREADY beat any
-            // zone-entry arrival of the target .m64.
+            // anchor arrival of the target .m64.
             if self.cfg.speed.prop > 0.0
                 && let Some(sp) = self.speed.as_mut()
             {
                 for cid in 0..self.archive.cells.len() {
-                    sp.check_zone_entry(&self.archive, cid as u32, 0);
+                    sp.check_anchors(&self.archive, cid as u32, 0);
                 }
             }
             let (q, seen) = self.speed.as_ref().map_or((0, 0), |sp| sp.queue_len());
@@ -712,6 +1002,88 @@ impl Search {
             println!("  loaded {n} Atlas buckets");
         }
         Ok(())
+    }
+
+    /// Attach an external human guide (`--guide-m64` / `--guide-rom`, possibly
+    /// from another ROM version or global star/frame offset) WITHOUT inserting
+    /// any guide states into `self.archive`! Pre-aligned archive cells in the
+    /// active window are immediately queued for automatic cross-game segment grafting.
+    pub fn attach_human_guide(
+        &mut self,
+        source: &str,
+        inputs: Vec<GamePad>,
+        sts: &[St],
+        guide_from: u32,
+        guide_to: u32,
+        guide_version: obrrt_core::Version,
+    ) -> Result<()> {
+        use crate::speed::{Corridor, Route, Speed};
+        anyhow::ensure!(
+            self.tree.insts[0].kind == "Root",
+            "human-guide speedup mode needs an Atlas whose facet 0 is a Root"
+        );
+        anyhow::ensure!(!inputs.is_empty() && inputs.len() == sts.len(), "{source}: empty or mismatched guide slice");
+        let route = Route::from_guide(source.to_string(), inputs, sts, &self.tree, guide_from, guide_to);
+        self.cfg.speed.apply_regime_defaults(crate::speed::AdaptiveRegime::Guide);
+        if self.cfg.speed.prop > 0.0 {
+            self.archive.keep_kids();
+        }
+        if let Some(w) = self.cfg.speed.corridor {
+            self.archive.corridor = Some(Corridor::new_guide(w, &route.pts));
+        }
+        self.archive.log.clear();
+        self.archive.track = true;
+        let mut sp = Speed::new(route);
+        if self.cfg.speed.prop > 0.0 {
+            for cid in 0..self.archive.cells.len() {
+                sp.check_guide_graft(&self.archive, cid as u32, self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+            }
+        }
+        let queued = sp.guide_graft_queue_len();
+        self.speed = Some(sp);
+        if self.cfg.speed.prop > 0.0 && queued > 0 {
+            self.propagate_bounded(8, 0)?;
+        }
+        let sp_ref = self.speed.as_ref().unwrap();
+        let adh = sp_ref.human_adherence(&self.archive, self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+        let p = &sp_ref.prop;
+        println!(
+            "guide-m64 ({guide_version} -> {}): {source} [{guide_from}..{guide_to}] ({}f) | archive={} buckets | initial grafts={}/{queued} (max={}f, +{} cells) | within_500u={:.1}% med={:.0}u max_hf={}/{}",
+            obrrt_core::version::current(),
+            sp_ref.route.pts.len(),
+            self.archive.cells.len(),
+            p.guide_grafts_hit,
+            p.guide_graft_max_span,
+            p.guide_graft_cells,
+            adh.pct_within_500u,
+            adh.median_dist,
+            adh.max_human_frame,
+            guide_to,
+        );
+        Ok(())
+    }
+
+    /// Formatted `human_path_adherence` diagnostic line when `--guide-m64` is active.
+    pub fn human_adherence_line(&self) -> Option<String> {
+        let sp = self.speed.as_ref()?;
+        if !sp.route.guide_mode {
+            return None;
+        }
+        let h = sp.human_adherence(&self.archive, self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+        let p = &sp.prop;
+        Some(format!(
+            "human_path_adherence: within_500u={:.1}% ({}/{}) median_dist={:.1}u max_human_frame={}/{} | auto_grafts={}/{} max_span={}f (+{} cells)",
+            h.pct_within_500u,
+            h.within_500u,
+            h.matched_cells,
+            h.median_dist,
+            h.max_human_frame,
+            h.guide_to,
+            p.guide_grafts_hit,
+            p.guide_grafts_tried,
+            p.guide_graft_max_span,
+            p.guide_graft_cells,
+        ))
     }
 
     /// Resets the archive & route onto `full_pads` (with optional `seed_pads`
@@ -773,12 +1145,35 @@ impl Search {
         self.drain_log_from(0);
     }
 
-    fn drain_log_from(&mut self, min_eid: usize) {
-        let Some(sp) = self.speed.as_mut() else { return };
+    fn drain_log_from(&mut self, min_aid: usize) {
         let prop = self.cfg.speed.prop > 0.0;
+        let Some(sp) = self.speed.as_mut() else {
+            // Unsolved Explore regime: capture single-node child grafts for light
+            // subtree propagation (~10–15% frame budget, dominated() OFF).
+            let entries = std::mem::take(&mut self.archive.log);
+            if prop {
+                for (cell, old) in entries {
+                    if old != u32::MAX {
+                        for &c in self.archive.kids(old as usize) {
+                            if self.unsolved_prop_queue.len() >= 1024 {
+                                self.unsolved_prop_queue.pop_front();
+                            }
+                            self.unsolved_prop_queue.push_back((cell, c));
+                        }
+                    }
+                }
+            }
+            return;
+        };
+        let from_f = self.cfg.speed.from_frame;
+        let to_f = self.cfg.speed.to_frame;
         for (cell, old) in std::mem::take(&mut self.archive.log) {
             if prop {
-                sp.check_zone_entry(&self.archive, cell, min_eid);
+                if sp.route.guide_mode {
+                    sp.check_guide_graft(&self.archive, cell, from_f, to_f);
+                } else {
+                    sp.check_anchors(&self.archive, cell, min_aid);
+                }
                 if self.archive.cells[cell as usize].busy {
                     sp.push_busy(cell);
                 }
@@ -794,11 +1189,13 @@ impl Search {
         }
     }
 
-    /// Replays a route suffix from `cell` (with optional `wait` idle frames
-    /// to align moving-platform / timer parity AND closed-loop camera-yaw
-    /// stick rotation!), stopping early if Mario dies or drifts outside the
-    /// route track for 45 consecutive controllable frames.
-    fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], wait: usize) -> Result<Rollout> {
+    /// Automatic cross-game human segment grafter (`--guide-m64`): replays up to
+    /// `max_frames` downstream human inputs from `src` starting at guide index
+    /// `start_idx` with closed-loop camera-yaw compensation and US/JP dialog/load
+    /// auto-sync so flying/shell/cannon/platform segments splice straight into JP!
+    fn play_guide_graft(&mut self, src: usize, start_idx: usize, wait: usize, max_frames: usize) -> Result<(Rollout, usize)> {
+        let route = self.speed.as_ref().unwrap().route.clone();
+        let last = route.pts.len().saturating_sub(1);
         let cell = &self.archive.cells[src];
         let node = cell.node as usize;
         let start_zone = self.archive.nodes[node].zone;
@@ -809,16 +1206,208 @@ impl Search {
         let start_lives = start_st.lives;
         let mut cam = start_st.cam_yaw;
         let mut entry_frames = self.archive.entry_frames(node);
-        let mut inputs = Vec::with_capacity(wait + suffix.len());
+        let start_node = &self.archive.nodes[node];
+        let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
+        let mut inputs = Vec::with_capacity(wait + max_frames.min(last.saturating_sub(start_idx)));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
         let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0);
+        let mut j = start_idx;
         let mut off_streak = 0usize;
-        let n = wait + suffix.len();
-        for t in 0..n {
+        let mut zone_streak = 0usize;
+        let mut sync_hold = 0u32;
+        let mut cur_st = start_st.clone();
+
+        for t in 0..(wait + max_frames) {
             let pad = if t < wait {
                 GamePad::new(0, 0, 0)
             } else {
-                let si = t - wait;
+                let cur_ctrl = cur_st.controllable() && !cur_st.modal();
+                if cur_ctrl && j < last && !route.pts[j].controllable {
+                    let cz = zone(&cur_st);
+                    let scan_hi = (j + 45).min(last);
+                    if let Some(k) = (j + 1..=scan_hi).find(|&k| route.pts[k].controllable && route.pts[k].phase.0 == cz) {
+                        j = k;
+                        sync_hold = 0;
+                    }
+                } else if !cur_ctrl && j < last && route.pts[j].controllable && sync_hold < 30 {
+                    sync_hold += 1;
+                    let pad = if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                        if ((cell.frames + t as u32) & 1) == 0 {
+                            GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
+                        } else {
+                            GamePad::new(0, 0, 0)
+                        }
+                    } else {
+                        GamePad::new(0, 0, 0)
+                    };
+                    inputs.push(pad);
+                    if game.step_game(pad).is_err() {
+                        inputs.truncate(t);
+                        break;
+                    }
+                    let frames = cell.frames + t as u32 + 1;
+                    cur_st = read_state(game, frames, self.tree.objects);
+                    cam = cur_st.cam_yaw;
+                    continue;
+                } else {
+                    sync_hold = 0;
+                }
+                if j >= last {
+                    break;
+                }
+                let raw = route.inputs[j + 1];
+                let turned_pad = crate::speed::turned(raw, route.pts[j].cam_yaw as i32 - cam as i32);
+                j += 1;
+                turned_pad
+            };
+            inputs.push(pad);
+            if game.step_game(pad).is_err() {
+                inputs.truncate(t);
+                break;
+            }
+            let frames = cell.frames + t as u32 + 1;
+            let st = read_state(game, frames, self.tree.objects);
+            cam = st.cam_yaw;
+            let z = zone(&st);
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = st.level;
+            if self.archive.enforce_stage_barriers
+                && st.controllable()
+                && !st.act_select
+                && self.tree.tracks_coins(&st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
+            {
+                inputs.truncate(t);
+                break;
+            }
+            let gained_star_or_cap = st.stars > start_st.stars
+                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
+            let died = start_alive
+                && (!st.alive()
+                    || ((st.lives < start_lives || is_death_action(st.action))
+                        && (st.lives < 1 || !gained_star_or_cap)));
+            let early_non_100c = self.archive.enforce_stage_barriers
+                && self.tree.require_100c_first(&start_st)
+                && (1..=15).contains(&start_st.course)
+                && !start_st.has_star(start_st.course, 6)
+                && st.stars > start_st.stars
+                && !st.has_star(start_st.course, 6);
+            if died || early_non_100c {
+                inputs.truncate(t);
+                break;
+            }
+            if t >= wait && st.controllable() {
+                let rp = &route.pts[j];
+                if rp.phase.0 != z {
+                    zone_streak += 1;
+                    if zone_streak >= 45 {
+                        inputs.truncate(t);
+                        break;
+                    }
+                } else {
+                    zone_streak = 0;
+                    let dx = st.pos[0] - rp.pos[0];
+                    let dy = st.pos[1] - rp.pos[1];
+                    let dz = st.pos[2] - rp.pos[2];
+                    let is_fast_air = (st.action & 0x01C0) == 0x0080 || (st.mario_flags & 0x02) != 0;
+                    let lim = if is_fast_air { 650.0 } else { 480.0 };
+                    if dx * dx + dy * dy + dz * dz > lim * lim {
+                        off_streak += 1;
+                        if off_streak >= 35 {
+                            inputs.truncate(t);
+                            break;
+                        }
+                    } else {
+                        off_streak = 0;
+                    }
+                }
+            }
+            if z != prev {
+                entered = true;
+                entry_frames = frames;
+                prev = z;
+            }
+            let admitted = self.archive.admits(&st);
+            let mut key = self.tree.key(&st);
+            if coin_sig != 0 && self.tree.tracks_coins(&st) {
+                or_supply_sig_in_key(&mut key, &self.tree, coin_sig);
+            }
+            let group = self.tree.group(&st);
+            let st_busy = self.tree.busy(&st);
+            let st_wedges = st.wedges().clamp(0, 8) as u8;
+            let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
+            let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+            if self.archive.wanted_tier(&key, frames, st_damaged)
+                && admitted
+                && self.archive.admits_time(group, frames, entry_frames)
+                && seen.insert((key.clone(), st_damaged))
+            {
+                replay += (t + 1 - chained) as u32;
+                chained = t + 1;
+                let save = (replay > self.cfg.replay_max).then(|| self.archive.pack_game(game, z));
+                if save.is_some() {
+                    replay = 0;
+                }
+                let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+                found.push(Found {
+                    key,
+                    t,
+                    save,
+                    group,
+                    busy: st_busy,
+                    zone: z,
+                    entered,
+                    pos,
+                    wedges: st_wedges,
+                    lava_boost: st_lava,
+                    coin_sig,
+                    area_mask,
+                    coins: st.coins as i16,
+                    star_bits: st.collected(),
+                    caps: (st.save_flags & 0x0E) as u8,
+                    ttc_speed: st.ttc_speed,
+                    act: st.act,
+                    rng_seed: st.rng_seed,
+                    gt_phase: (st.global_timer / 15) as u16,
+                });
+                entered = false;
+            }
+            cur_st = st;
+        }
+        let span = j.saturating_sub(start_idx);
+        Ok((Rollout { src, node, frames: cell.frames, p: cell.p(), inputs, found }, span))
+    }
+
+    /// Replays a route suffix from `cell` (with optional `prefix` inputs — idle wait
+    /// frames or a short soft-funnel GA bridge — AND closed-loop camera-yaw stick
+    /// rotation!), stopping early if Mario dies or drifts outside the route track
+    /// for 45 consecutive controllable frames.
+    fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad]) -> Result<Rollout> {
+        let cell = &self.archive.cells[src];
+        let node = cell.node as usize;
+        let start_zone = self.archive.nodes[node].zone;
+        let game = &mut self.coord_game;
+        self.archive.restore(game, node)?;
+        let start_st = read_state(game, cell.frames, false);
+        let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
+        let start_lives = start_st.lives;
+        let mut cam = start_st.cam_yaw;
+        let mut entry_frames = self.archive.entry_frames(node);
+        let start_node = &self.archive.nodes[node];
+        let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
+        let pre_len = prefix.len();
+        let mut inputs = Vec::with_capacity(pre_len + suffix.len());
+        let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
+        let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0);
+        let mut off_streak = 0usize;
+        let n = pre_len + suffix.len();
+        for t in 0..n {
+            let pad = if t < pre_len {
+                prefix[t]
+            } else {
+                let si = t - pre_len;
                 let r_idx = e_idx + si;
                 let raw = suffix[si];
                 if let Some(sp) = self.speed.as_ref()
@@ -830,13 +1419,40 @@ impl Search {
                 }
             };
             inputs.push(pad);
-            game.step_game(pad)?;
+            if game.step_game(pad).is_err() {
+                inputs.truncate(t);
+                break;
+            }
             let frames = cell.frames + t as u32 + 1;
             let st = read_state(game, frames, self.tree.objects);
             cam = st.cam_yaw;
             let z = zone(&st);
-            let died = start_alive && (!st.alive() || st.lives < start_lives || is_death_action(st.action));
-            if died {
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = st.level;
+            if self.archive.enforce_stage_barriers
+                && st.controllable()
+                && !st.act_select
+                && self.tree.tracks_coins(&st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
+            {
+                inputs.truncate(t);
+                break;
+            }
+            let gained_star_or_cap = st.stars > start_st.stars
+                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
+            let died = start_alive
+                && (!st.alive()
+                    || ((st.lives < start_lives || is_death_action(st.action))
+                        && (st.lives < 1 || !gained_star_or_cap)));
+            let early_non_100c = self.archive.enforce_stage_barriers
+                && self.tree.require_100c_first(&start_st)
+                && (1..=15).contains(&start_st.course)
+                && !start_st.has_star(start_st.course, 6)
+                && st.stars > start_st.stars
+                && !st.has_star(start_st.course, 6);
+            if died || early_non_100c {
                 inputs.truncate(t);
                 break;
             }
@@ -844,7 +1460,18 @@ impl Search {
             let on_track = if self.archive.corridor.is_some() {
                 admitted
             } else if let Some(sp) = self.speed.as_ref() {
-                sp.route.has_place(z, st.stars, st.keys) || sp.route.index_of(&self.tree.key(&st)).is_some()
+                let near_ref = t >= pre_len
+                    && e_idx + (t - pre_len) + 1 < sp.route.pts.len()
+                    && {
+                        let rp = &sp.route.pts[e_idx + (t - pre_len) + 1];
+                        let dx = st.pos[0] - rp.pos[0];
+                        let dy = st.pos[1] - rp.pos[1];
+                        let dz = st.pos[2] - rp.pos[2];
+                        rp.phase.0 == z && (dx * dx + dy * dy + dz * dz) <= 600.0 * 600.0
+                    };
+                near_ref
+                    || sp.route.has_place(z, st.stars, st.keys)
+                    || sp.route.index_of(&self.tree.key(&st)).is_some()
             } else {
                 true
             };
@@ -864,7 +1491,10 @@ impl Search {
                 entry_frames = frames;
                 prev = z;
             }
-            let key = self.tree.key(&st);
+            let mut key = self.tree.key(&st);
+            if coin_sig != 0 && self.tree.tracks_coins(&st) {
+                or_supply_sig_in_key(&mut key, &self.tree, coin_sig);
+            }
             let group = self.tree.group(&st);
             let st_busy = self.tree.busy(&st);
             let st_wedges = st.wedges().clamp(0, 8) as u8;
@@ -877,7 +1507,7 @@ impl Search {
             {
                 replay += (t + 1 - chained) as u32;
                 chained = t + 1;
-                let save = (replay > self.cfg.replay_max).then(|| self.archive.pack(&game.save_state(), z));
+                let save = (replay > self.cfg.replay_max).then(|| self.archive.pack_game(game, z));
                 if save.is_some() {
                     replay = 0;
                 }
@@ -893,6 +1523,15 @@ impl Search {
                     pos,
                     wedges: st_wedges,
                     lava_boost: st_lava,
+                    coin_sig,
+                    area_mask,
+                    coins: st.coins as i16,
+                    star_bits: st.collected(),
+                    caps: (st.save_flags & 0x0E) as u8,
+                    ttc_speed: st.ttc_speed,
+                    act: st.act,
+                    rng_seed: st.rng_seed,
+                    gt_phase: (st.global_timer / 15) as u16,
                 });
                 entered = false;
             }
@@ -910,6 +1549,32 @@ impl Search {
     fn propagate_bounded(&mut self, mut zone_budget: usize, mut graft_budget: usize) -> Result<()> {
         let share = self.cfg.speed.prop;
         if share <= 0.0 {
+            return Ok(());
+        }
+        if self.speed.is_none() {
+            // Unsolved Explore regime: light subtree propagation of improved cells'
+            // children capped at `share` (~12%) of total frames.
+            let mut budget = graft_budget.min(8);
+            while budget > 0 {
+                if self.unsolved_prop_frames as f64 >= share * self.frames.max(1) as f64 {
+                    break;
+                }
+                let Some((cell, child)) = self.unsolved_prop_queue.pop_front() else { break };
+                budget -= 1;
+                let inputs = self.archive.inputs(child as usize).to_vec();
+                if inputs.is_empty() {
+                    continue;
+                }
+                let node = self.archive.cells[cell as usize].node as usize;
+                self.archive.restore(&mut self.coord_game, node)?;
+                let r = play_on(&mut self.coord_game, &self.archive, &self.tree, &self.cfg, cell as usize, inputs, false, true)?;
+                let n = r.inputs.len() as u64;
+                let _ = self.archive.merge_part(r);
+                self.frames += n;
+                self.unsolved_prop_frames += n;
+                self.drain_log();
+            }
+            self.archive.free_pending();
             return Ok(());
         }
         // Phase 0: Immediate 1-shot `PressThrough` on newly added/faster `busy`
@@ -932,37 +1597,175 @@ impl Search {
             self.count(op, cell_p, &m, n);
             self.drain_log();
         }
-        // Phase 1: Zone-Boundary Suffix Cascades (capped per step so search keeps moving).
+        // Phase 1a (`--guide-m64`): Automatic cross-game human segment grafting!
+        // Whenever any JP cell lands near a human RoutePt, immediately try replaying
+        // the human's downstream inputs (camera-yaw compensated + dialog/load auto-sync)
+        // with micro-wait offsets [0, 1, 2] so flying/shell/cannon segments splice right in!
+        if self.speed.as_ref().is_some_and(|sp| sp.route.guide_mode) {
+            let mut gg_budget = zone_budget.min(6);
+            while gg_budget > 0 {
+                let Some((cell, g_idx)) = self.speed.as_mut().and_then(|sp| sp.pop_guide_graft()) else {
+                    break;
+                };
+                gg_budget -= 1;
+                for &wait in &[0usize, 1, 2] {
+                    let (r, span) = self.play_guide_graft(cell as usize, g_idx, wait, 900)?;
+                    let n = r.inputs.len() as u64;
+                    let m = self.archive.merge_part(r).unwrap_or_default();
+                    self.frames += n;
+                    let p = &mut self.speed.as_mut().unwrap().prop;
+                    p.tried += 1;
+                    p.frames += n;
+                    p.improved += m.improved as u64;
+                    p.added += m.added as u64;
+                    p.guide_grafts_tried += 1;
+                    p.guide_graft_cells += m.changed as u64;
+                    if span as u32 > p.guide_graft_max_span {
+                        p.guide_graft_max_span = span as u32;
+                    }
+                    if span >= 45 || m.changed > 0 {
+                        p.guide_grafts_hit += 1;
+                    }
+                    self.drain_log();
+                    if span >= 180 {
+                        break;
+                    }
+                }
+            }
+        }
+        // Phase 1b: Unified Anchor Suffix Cascades (Zone-Boundary + Declarative Soft Facet
+        // Funnels governed by the 2-Stage Pareto Gate & Per-Anchor Empirical Bandit).
         while zone_budget > 0 {
-            let Some((cell, eid)) = self.speed.as_mut().and_then(|sp| sp.pop_zone()) else { break };
+            let Some((cell, aid)) = self.speed.as_mut().and_then(|sp| sp.pop_anchor(&mut self.rng)) else { break };
             zone_budget -= 1;
-            let (e_idx, e_busy, suffix) = {
+            let (e_idx, e_kind, e_busy, route_frame, suffix) = {
                 let sp = self.speed.as_ref().unwrap();
-                let e = &sp.route.zone_entries[eid];
+                let e = &sp.route.anchors[aid];
                 if e.idx + 1 >= sp.route.inputs.len() {
                     continue;
                 }
-                (e.idx, e.busy, sp.route.inputs[e.idx + 1..].to_vec())
+                (
+                    e.idx,
+                    e.kind,
+                    e.busy,
+                    sp.route.pts[e.idx].frame,
+                    sp.route.inputs[e.idx + 1..].to_vec(),
+                )
             };
-            let waits: &[usize] = if e_busy { &[0, 1] } else { &[0, 1, 2, 3, 6, 10] };
+            let cell_frames = self.archive.cells[cell as usize].frames;
+            let expected_lead = (route_frame as i64 - cell_frames as i64).max(0);
+            let waits: &[usize] = match e_kind {
+                crate::speed::AnchorKind::ZoneEntry => {
+                    if e_busy {
+                        &[0, 1]
+                    } else {
+                        &[0, 1, 2, 3, 6, 10]
+                    }
+                }
+                crate::speed::AnchorKind::SoftFacet { .. } => &[0, 1, 2],
+            };
+            let mut total_sim = 0u64;
+            let mut total_improved = 0usize;
+            let mut max_played = 0usize;
             for &wait in waits {
-                let r = self.play_suffix(cell as usize, e_idx, &suffix, wait)?;
+                let idle = vec![GamePad::new(0, 0, 0); wait];
+                let r = self.play_suffix(cell as usize, e_idx, &suffix, &idle)?;
                 let played = r.inputs.len();
                 let n = played as u64;
                 let m = self.archive.merge_part(r).unwrap_or_default();
                 self.frames += n;
+                total_sim += n;
+                total_improved += m.improved;
+                max_played = max_played.max(played.saturating_sub(wait));
                 let p = &mut self.speed.as_mut().unwrap().prop;
                 p.tried += 1;
                 p.frames += n;
                 p.improved += m.improved as u64;
                 p.added += m.added as u64;
-                self.drain_log_from(eid + 1);
-                // If this replay carried all the way to the end of the route, no need for wait retries!
-                if played >= suffix.len() {
-                    let _ = e_idx;
+                self.drain_log_from(aid + 1);
+                if played >= wait + suffix.len() {
                     break;
                 }
             }
+            // Soft-funnel short GA bridge: if direct carry at a `SoftFacet` anchor drifted
+            // early and `bridge_frames > 0`, run a fast bounded `ReachRoute` bridge across
+            // `bridge_frames` and carry the downstream suffix!
+            if let crate::speed::AnchorKind::SoftFacet { bridge_frames, .. } = e_kind
+                && bridge_frames > 0
+                && max_played < 120
+                && max_played < suffix.len()
+                && !self.workers.is_empty()
+            {
+                let span = (bridge_frames as usize).clamp(8, 48);
+                let (gate, gate_record, gate_suffix, route_arc) = {
+                    let sp = self.speed.as_ref().unwrap();
+                    let last = sp.route.pts.len().saturating_sub(1);
+                    let g = (e_idx + span).min(last);
+                    let rec = sp.route.pts[g].frame;
+                    let gsuf = if g + 1 < sp.route.inputs.len() {
+                        sp.route.inputs[g + 1..].to_vec()
+                    } else {
+                        Vec::new()
+                    };
+                    (g, rec, gsuf, sp.route.clone())
+                };
+                if gate > e_idx + 4 && cell_frames < gate_record {
+                    let node = self.archive.cells[cell as usize].node as usize;
+                    if self.archive.restore(&mut self.workers[0].ga.base, node).is_ok() {
+                        let from_st = read_state(&self.workers[0].ga.base, cell_frames, true);
+                        if !from_st.modal() {
+                            let mut obj = crate::speed::ReachRoute::new(&self.tree, &route_arc, e_idx, gate, gate_record);
+                            obj = obj.with_horizon((span + 16).min(64));
+                            if obrrt_core::Objective::eta(&obj, &from_st, &from_st, &mut obrrt_core::Mem::default())
+                                .frames()
+                                .is_finite()
+                            {
+                                let params = obrrt_search::ga::GaParams { scale: 0.6, ..self.cfg.ga.params };
+                                if let Ok(att) = self.workers[0].ga.attempt_full(
+                                    &[&obj],
+                                    &from_st,
+                                    None,
+                                    &mut self.rng,
+                                    params,
+                                    None,
+                                    None,
+                                ) {
+                                    self.frames += att.frames;
+                                    total_sim += att.frames;
+                                    self.speed.as_mut().unwrap().prop.frames += att.frames;
+                                    if att.segments.first().is_some_and(|s| s.success) {
+                                        let bridge: Vec<GamePad> =
+                                            att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+                                        if !bridge.is_empty() && cell_frames + (bridge.len() as u32) < gate_record {
+                                            let r = self.play_suffix(cell as usize, gate, &gate_suffix, &bridge)?;
+                                            let played = r.inputs.len();
+                                            let n = played as u64;
+                                            let m = self.archive.merge_part(r).unwrap_or_default();
+                                            self.frames += n;
+                                            total_sim += n;
+                                            total_improved += m.improved;
+                                            max_played = max_played.max(played);
+                                            let p = &mut self.speed.as_mut().unwrap().prop;
+                                            p.tried += 1;
+                                            p.frames += n;
+                                            p.improved += m.improved as u64;
+                                            p.added += m.added as u64;
+                                            p.soft_bridges += 1;
+                                            self.drain_log_from(aid + 1);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let survived = total_improved > 0 || max_played >= 120.min(suffix.len());
+            let saved = if survived { expected_lead } else { 0 };
+            self.speed
+                .as_mut()
+                .unwrap()
+                .record_anchor_outcome(aid, survived, saved, total_sim);
         }
         // Phase 2: Single-node grafts.
         while graft_budget > 0 {
@@ -1038,15 +1841,48 @@ impl Search {
                 Job::Pellet { src, op, inputs }
             })
             .collect();
+        // Assign each job to the worker whose last restored `(node, zone)`
+        // matches best (preserving merge order via `orig_idx`), maximizing L2/L3
+        // cache warmth across consecutive batches without changing RNG order.
+        let mut jobs_opt: Vec<Option<(usize, Job)>> = jobs.into_iter().enumerate().map(Some).collect();
+        let mut assigned: Vec<(usize, Job)> = Vec::with_capacity(self.workers.len());
+        let job_node_zone = |j: &Job| -> (u32, u32) {
+            let src = match *j {
+                Job::Pellet { src, .. } | Job::Ga { src, .. } => src,
+            };
+            let n = self.archive.cells[src].node;
+            (n, self.archive.nodes[n as usize].zone)
+        };
+        for w in &self.workers {
+            let best_pos = jobs_opt
+                .iter()
+                .enumerate()
+                .filter_map(|(pos, slot)| {
+                    let (_, j) = slot.as_ref()?;
+                    let (n, z) = job_node_zone(j);
+                    let score = if n == w.last_node { 2u8 } else if z == w.last_zone { 1 } else { 0 };
+                    Some((score, pos))
+                })
+                .max_by_key(|&(s, _)| s)
+                .unwrap()
+                .1;
+            assigned.push(jobs_opt[best_pos].take().unwrap());
+        }
         let (archive, tree, cfg, kinds) = (&self.archive, &self.tree, &self.cfg, &self.kinds);
         let route = self.speed.as_ref().filter(|_| cfg.speed.ga_route).map(|s| s.route.as_ref());
-        let done: Vec<Done> = (self.workers.par_iter_mut().zip(jobs))
-            .map(|(w, job)| {
-                Ok(match job {
+        let mut done: Vec<(usize, Done)> = (self.workers.par_iter_mut().zip(assigned))
+            .map(|(w, (orig_idx, job))| {
+                let src = match &job {
+                    Job::Pellet { src, .. } | Job::Ga { src, .. } => *src,
+                };
+                let n = archive.cells[src].node;
+                w.last_node = n;
+                w.last_zone = archive.nodes[n as usize].zone;
+                let res = match job {
                     Job::Pellet { src, op, inputs } => Done::Pellet(op, w.play(archive, tree, cfg, src, inputs, false)?),
                     Job::Ga { src, mut rng } => {
                         let g = archive.cells[src].group as usize;
-                        let route_p = tree.group_route_share(g).unwrap_or(0.85);
+                        let route_p = tree.group_route_share(g).unwrap_or(0.73);
                         Done::Ga(match route {
                             Some(r) if !cfg.speed.ga_hybrid || rng.random_bool(route_p) => {
                                 crate::speed::expand_route(w, archive, tree, cfg, r, src, rng)?
@@ -1054,10 +1890,12 @@ impl Search {
                             _ => crate::ga::expand(w, archive, tree, cfg, kinds, src, rng)?,
                         })
                     }
-                })
+                };
+                Ok((orig_idx, res))
             })
             .collect::<Result<_>>()?;
-        for d in done {
+        done.sort_unstable_by_key(|(idx, _)| *idx);
+        for (_, d) in done {
             match d {
                 Done::Pellet(op, r) => {
                     let (p, frames) = (r.p, r.inputs.len() as u64);
@@ -1147,7 +1985,7 @@ impl Search {
                     .lanes
                     .get(cell.lane as usize)
                     .map_or(0, |l| l.sub_prog);
-                let route_p = self.tree.group_route_share(cell.group as usize).unwrap_or(if sub_prog > 0 { 0.35 } else { 0.85 });
+                let route_p = self.tree.group_route_share(cell.group as usize).unwrap_or(if sub_prog > 0 { 0.35 } else { 0.73 });
                 let use_route = !explore_step
                     && self.speed.is_some()
                     && self.cfg.speed.ga_route
@@ -1535,7 +2373,20 @@ impl Search {
     /// (RSS: the whole process), groups and operators; then the archive.
     pub fn write(&self, dir: &str) -> Result<()> {
         let a = &self.archive;
-        let rss = std::fs::read_to_string("/proc/self/statm").ok().and_then(|t| t.split_whitespace().nth(1)?.parse::<u64>().ok()).map_or(0, |p| p * 4096);
+        // Hand free heap pages back to the OS (`OSS_TRIM=0`: don't). Cheap
+        // next to a write, and keeps RSS close to what is really in use.
+        if std::env::var("OSS_TRIM").as_deref() != Ok("0") {
+            crate::memstats::trim();
+        }
+        let rss = crate::memstats::rss();
+        let mut mem = a.mem_breakdown();
+        if let Some(h) = crate::memstats::heap() {
+            mem["heap_arena"] = h.arena.into();
+            mem["heap_in_use"] = h.in_use.into();
+            mem["heap_free"] = h.free.into();
+            mem["heap_mmap"] = h.mmap.into();
+        }
+        mem["rss"] = rss.into();
         let ops: serde_json::Map<String, Value> = (Operator::ALL.iter())
             .map(|&op| {
                 let s = self.operators[op.index()];
@@ -1549,7 +2400,7 @@ impl Search {
             "added": g.added, "improved": g.improved, "stale": g.stale, "frames": g.frames, "kinds": kinds});
         let stats = json!({"version": obrrt_core::version::current().as_str(), "elapsed_s": self.elapsed_s(), "frames": self.frames, "rollouts": self.rollouts,
             "cells": a.cells.len(), "nodes": a.nodes.len(), "stale_rollouts": a.stale, "checkpoints": a.checkpoints(), "save_bytes": a.save_bytes(), "references": a.references().0, "rss_bytes": rss,
-            "replaced": a.replaced, "improved_per_mframe": self.improved_per_mframe(),
+            "replaced": a.replaced, "improved_per_mframe": self.improved_per_mframe(), "mem": mem,
             "groups": self.group_stats(), "operators": ops, "ga": ga});
         let mut stats = stats;
         if let Some(sp) = &self.speed {

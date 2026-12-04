@@ -275,7 +275,7 @@ impl TopHole {
     /// Also for the 100-coin star (SSL's index 6) once the outside's coins are used up
     /// (`twostar::outside_used_up`): the pyramid holds the rest of the coins, and has no way back.
     pub fn new(b: &St) -> Option<TopHole> {
-        let wanted = !b.has_star(8, 5) || super::missions::twostar::outside_used_up(b);
+        let wanted = !b.has_star(8, 3) || !b.has_star(8, 5) || super::missions::twostar::outside_used_up(b);
         let ok = b.zone() == OUTSIDE && b.objects.is_some() && wanted && b.objects().iter().any(|o| o.bhv_name() == "bhvPyramidTop" || o.bhv_name() == "bhvPyramidPillarTouchDetector");
         ok.then_some(TopHole)
     }
@@ -353,7 +353,7 @@ impl obrrt_core::Objective for TopHole {
         10
     }
     fn exists_in(&self, s: &St) -> bool {
-        s.zone() == OUTSIDE && (!s.has_star(8, 5) || super::missions::twostar::goal_on(s))
+        s.zone() == OUTSIDE && (!s.has_star(8, 3) || !s.has_star(8, 5) || super::missions::twostar::goal_on(s))
     }
 }
 

@@ -26,26 +26,48 @@
 //!   densest nearby coins (coin-dropping enemies count, by their loot),
 //!   biased toward an act star still missing (the coins along the way).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 
 use obrrt_core::layout::{INTERACT_COIN, LEVEL_CCM, LEVEL_DDD, LEVEL_LLL, LEVEL_SL, LEVEL_SSL, LEVEL_THI, LEVEL_TTM, LEVEL_WDW};
 use obrrt_core::{Eta, Mem, Objective, St, course_of_level, dist, frames_for};
 
-/// `OBRRT_TWOSTAR=1`.
+static ENABLED: AtomicBool = AtomicBool::new(false);
+static ENV_INIT: OnceLock<()> = OnceLock::new();
+
+fn init_env() {
+    ENV_INIT.get_or_init(|| {
+        if std::env::var("OBRRT_TWOSTAR").is_ok_and(|v| v == "1") {
+            ENABLED.store(true, Ordering::Relaxed);
+        }
+    });
+}
+
+/// Enable or disable `twostar` (`Coins::ClusterTour`, `TwoStar::CoinRun`, `TwoStar::WingRing`,
+/// `coins_plan_eta`, `wip_coins`) at runtime — called automatically by `oss2` when an Atlas
+/// declares `key_coin_pareto` or `key_coins`, or via `OBRRT_TWOSTAR=1`.
+pub fn set_enabled(on: bool) {
+    init_env();
+    if on {
+        ENABLED.store(true, Ordering::Relaxed);
+    }
+}
+
+/// `OBRRT_TWOSTAR=1` or auto-enabled by an Atlas with `key_coin_pareto` / `key_coins`.
 pub fn on() -> bool {
-    static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_TWOSTAR").is_ok_and(|v| v == "1"))
+    init_env();
+    ENABLED.load(Ordering::Relaxed)
 }
 
 /// Installs `wip_coins` as the core's wip extra (with the switch on; once).
 pub fn install() {
     static DONE: OnceLock<()> = OnceLock::new();
-    DONE.get_or_init(|| {
-        if on() {
+    if on() {
+        DONE.get_or_init(|| {
             obrrt_core::set_wip_extra(wip_coins);
             obrrt_core::geo::want_static_floors();
-        }
-    });
+        });
+    }
 }
 
 /// From this many coins a state's coins count as work under way.
@@ -154,7 +176,7 @@ fn winged(s: &St) -> bool {
 /// coins. BoB's coin legs stopped at 39-47 coins with five sky rings (40
 /// coins) and three wing cap boxes left (the user: "pretty sure you need wing
 /// cap for the last coin rings", 2026-11-10).
-fn coin_sources(s: &St) -> Vec<([f32; 3], f32)> {
+pub(crate) fn coin_sources(s: &St) -> Vec<([f32; 3], f32)> {
     let mut out = coin_sources_here(s);
     // The coins of the course's other areas: at the way there (a warp or a warp floor), so the coin plan walks to it
     // when this area is used up ([`other_areas`]).
@@ -179,7 +201,7 @@ pub fn outside_used_up(s: &St) -> bool {
 }
 
 /// Coin sources of `s`'s own area (see [`coin_sources`]).
-fn coin_sources_here(s: &St) -> Vec<([f32; 3], f32)> {
+pub(crate) fn coin_sources_here(s: &St) -> Vec<([f32; 3], f32)> {
     let objs = s.objects();
     let air: f32 = objs.iter().filter(|o| o.bhv_name() == "bhvCoinFormation" && o.action == 0 && needs_wings(s, o)).map(|o| o.value.max(0) as f32).sum();
     let want_cap = air > 0.0 && !winged(s) && s.save_flags & 0x2 != 0;
@@ -187,8 +209,9 @@ fn coin_sources_here(s: &St) -> Vec<([f32; 3], f32)> {
     // Blue coins not out yet (action < 2, invisible and intangible) are had by the blue coin switch: ground pound
     // it (blue_coin.inc.c; they last 240 frames after). Each waits on the nearest switch, and is counted there
     // with its 5 coins (DDD's area 2 had six, 30 coins, 5000 units from where t1's coin legs ended at 63).
-    let switches: Vec<&obrrt_core::Obj> = objs.iter().filter(|o| o.bhv_name() == "bhvBlueCoinSwitch" && o.action == 0).collect();
+    let switches: Vec<&obrrt_core::Obj> = objs.iter().filter(|o| o.bhv_name() == "bhvBlueCoinSwitch" && o.action <= 1).collect();
     let mut pending = vec![0.0f32; switches.len()];
+    let mut sl_moneybag_dupe = false;
     for o in objs.iter() {
         let t = (o.beh_params >> 16) & 0xFF;
         match o.bhv_name() {
@@ -207,6 +230,16 @@ fn coin_sources_here(s: &St) -> Vec<([f32; 3], f32)> {
             "bhvHiddenBlueCoin" if o.action < 2 => {
                 if let Some(i) = (0..switches.len()).min_by(|&i, &j| dist(switches[i].pos, o.pos).total_cmp(&dist(switches[j].pos, o.pos))) {
                     pending[i] += 5.0;
+                }
+            }
+            // SL Rapid Moneybag Duplication site ([-2550, 1150, -3900]): each live Moneybag
+            // supports rapid 800u/100u wake-duplication (+5c / 2 frames, effectively infinite coins).
+            "bhvMoneybag" | "bhvMoneybagHidden" if s.level as u32 == LEVEL_SL && s.area == 1 && o.health >= 0 => {
+                if !sl_moneybag_dupe && dist(o.home, [-2550.0, 1150.0, -3900.0]) < 1500.0 {
+                    out.push((o.home, 80.0));
+                    sl_moneybag_dupe = true;
+                } else {
+                    out.push((o.pos, 5.0));
                 }
             }
             // A box's coins (exclamation_box.inc.c sExclamationBoxContents: 4 one, 5 three, 6 ten coins; the box

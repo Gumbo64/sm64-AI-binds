@@ -31,13 +31,56 @@ use anyhow::{Context, Result};
 use oss2_p2p::bridge::{Bridge, Opts};
 use oss2_p2p::node::{self, Config, Node};
 
+fn p2p_help() -> &'static str {
+    concat!(
+        "oss2-p2p — Distributed OSS2 Atlas-Directive Search over Iroh P2P\n\n",
+        "USAGE:\n",
+        "  oss2-p2p [P2P OPTIONS] [atlas_search OPTIONS] [--atlas] <atlas.json> [minutes] [seed]\n\n",
+        "P2P OPTIONS:\n",
+        "  --join <ticket>         Connect to an existing peer (repeatable)\n",
+        "  --topic <name>          Gossip topic (default: sm64-us or sm64-jp from ROM)\n",
+        "  --local                 Skip Iroh relays & DNS (same machine / LAN)\n",
+        "  --port <n>              UDP bind port (default: ephemeral)\n",
+        "  --key <file>            Persistent 32-byte Ed25519 identity key file\n",
+        "  --ticket-file <file>    Write this peer's Iroh ticket to a file\n",
+        "  --budget <f>            Foreign frames allowed per own frame (default: 0.15)\n",
+        "  --warmup <frames>       Extra foreign frame budget at startup (default: 60000)\n",
+        "  --publish-secs <s>      Publish round interval in seconds (default: 20)\n",
+        "  --publish-k <n>         Max replays published per round (default: 8)\n",
+        "  --min-saved <frames>    Minimum frame improvement worth sharing (default: 15)\n",
+        "  --ingest-ms <ms>        Max ms per search step replaying peer inputs (default: 30)\n",
+        "  --explore <f>           Budget share for unmeasured peers (default: 0.20)\n",
+        "  --vs-own <f>            Min peer gain/kf ratio vs own search (default: 0.50)\n",
+        "  --half-life <s>         Peer score decay half-life in seconds (default: 900)\n",
+        "  --probation <frames>    Max replay length accepted from unmeasured peer (default: 20000)\n",
+        "  --no-slices             Always play peer replays from power-on (disable zone slices)\n",
+        "  --quiet                 Suppress per-replay ingest log lines\n\n",
+        "COPY-PASTE LOCAL 2-PEER RECIPE:\n",
+        "  # Peer 1 (prints `p2p: endpoint <id> ticket <ticket>` and writes /tmp/p1.ticket):\n",
+        "  ./target/release/oss2-p2p --local --ticket-file /tmp/p1.ticket \\\n",
+        "    --atlas oss2/atlases/star120_jp.json 10 --rom ../baserom.jp.z64 \\\n",
+        "    --threads 2 --export-m64 runs/p1/best.m64 --out runs/p1\n\n",
+        "  # Peer 2 (joins Peer 1 via ticket, same unified mode-free CLI flags):\n",
+        "  ./target/release/oss2-p2p --local --join \"$(cat /tmp/p1.ticket)\" \\\n",
+        "    --atlas oss2/atlases/star120_jp.json 10 1 --rom ../baserom.jp.z64 \\\n",
+        "    --threads 2 --export-m64 runs/p2/best.m64 --out runs/p2\n\n",
+        "All remaining options (including --export-m64, --load-m64, --guide-m64, --threads, etc.)\n",
+        "are forwarded to `atlas_search`.\n"
+    )
+}
+
 fn main() -> Result<()> {
+    let raw_args: Vec<String> = std::env::args().collect();
+    if raw_args.iter().skip(1).any(|a| a == "-h" || a == "--help") {
+        print!("{}", p2p_help());
+        return Ok(());
+    }
     let mut cfg = Config::default();
     let mut o = Opts::default();
     let mut explicit_topic = false;
     let mut ticket_file = None;
     let mut rest = Vec::new();
-    let mut it = std::env::args();
+    let mut it = raw_args.into_iter();
     rest.push(it.next().unwrap_or_default());
     while let Some(a) = it.next() {
         let mut val = || it.next().with_context(|| format!("{a} needs a value"));

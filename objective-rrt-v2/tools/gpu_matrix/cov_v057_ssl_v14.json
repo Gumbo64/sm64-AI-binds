@@ -1,0 +1,11 @@
+{
+  "m64_path": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/coin100_ssl_jp_v14/best.m64",
+  "course": "SSL",
+  "entry_frame": 104534,
+  "visit_frames": 12186,
+  "seeds_tested": 16,
+  "seeds_passed": 1,
+  "survival_rate": 0.0625,
+  "expected_manip_frames": 15.0,
+  "composite_score_frames": 12201.0
+}

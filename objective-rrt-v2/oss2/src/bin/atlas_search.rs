@@ -1,18 +1,22 @@
-//! `atlas_search`: Unified Atlas-Directive Search CLI (`explore` and `speedup`
-//! sharing the exact same hierarchical `Atlas` of `Facet`s and `Directive`s).
+//! `atlas_search`: Unified Adaptive OSS2 Atlas-Directive Search CLI.
 //!
-//! Sets sensible mode defaults when environment overrides are unset:
-//! - `--mode explore`:
-//!     `OSS_GA=0.80`, `OSS_GA_BY=frames`, `OSS_GA_HARVEST=ends`,
-//!     `OSS_FRONTIER=0.65`, `OBRRT_GA_SCALE=2.0`, `OBRRT_GA_BUDGET=1`
-//! - `--mode speedup`:
-//!     `OSS_GA=0.80`, `OSS_GA_BY=frames`, `OSS_GA_HARVEST=winner`,
-//!     `OSS_SELECT=route`, `OSS_GA_TARGET=hybrid`, `OSS_PROP=0.25`,
-//!     `OSS_CORRIDOR=700`
+//! Runs ONE unified adaptive loop (no `--mode explore` / `--mode speedup` split):
+//! - Unsolved (no route): high frontier/directive exploration (~88%) + light
+//!   subtree propagation (~12%), `dominated()` pruning OFF.
+//! - `--guide-m64` (unsolved): blends exploration + lazy cross-ROM guide
+//!   grafting + propagation (`dominated()` OFF).
+//! - `--load-m64` / `--pipe` OR goal/ending reached live mid-run: automatically
+//!   promotes into adaptive speedup-dominant (~55% ReachRoute GA + ~25%
+//!   Off-Route Explore + ~20% Propagation/Anchor Cascades, `dominated()` ON).
 
 use anyhow::Result;
 
 fn main() -> Result<()> {
-    let args = oss2::run::Args::parse(oss2::run::atlas_args(std::env::args().collect()).into_iter())?;
+    let raw: Vec<String> = std::env::args().collect();
+    if raw.iter().skip(1).any(|a| a == "-h" || a == "--help") {
+        print!("{}", oss2::run::atlas_search_help());
+        return Ok(());
+    }
+    let args = oss2::run::Args::parse(oss2::run::atlas_args(raw).into_iter())?;
     oss2::run::run(args, false)
 }

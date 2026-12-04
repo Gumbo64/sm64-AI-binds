@@ -1,0 +1,29 @@
+{
+  "rom": "us",
+  "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
+  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_us_v026.json",
+  "sites_loaded": 7,
+  "zero_f_sites": 4,
+  "slice_frames": 2149,
+  "base_end_rng": "0x1797",
+  "n_targets": 1,
+  "combos_evaluated": 34,
+  "combos_preserved_pos": 34,
+  "distinct_end_rngs_achieved": 18,
+  "mitm_exact_additive_rate": "1/1",
+  "target_hits": 1,
+  "wall_s": 4.55,
+  "eval_rate_combos_per_s": 7.5,
+  "best": {
+    "combo_id": 0,
+    "cost_frames": 0,
+    "n_flips": 0,
+    "choices": {},
+    "end_rng": 6039,
+    "end_gt": 33771,
+    "end_dist": 0.0,
+    "hit_target": true,
+    "min_residual": 0,
+    "ttc_speed": 0
+  }
+}

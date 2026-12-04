@@ -96,8 +96,17 @@ pub fn check_layout(game: &SM64Game) -> Result<()> {
 
 /// Mario and progress after `frame` frames; with `objects`, also every active
 /// object in the pool.
+/// Reads Mario's state (and optionally loaded objects) from `game` using the
+/// process's active ROM version layout ([`crate::version::current`]).
 pub fn read_state(game: &SM64Game, frame: u32, objects: bool) -> St {
-    let a = addrs();
+    read_state_for_version(game, frame, objects, crate::version::current())
+}
+
+/// Reads Mario's state from `game` using an explicit ROM `version` layout
+/// without touching global [`crate::version::current`] (used e.g. to replay a
+/// US human guide `.m64` inside a JP search process).
+pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, version: crate::Version) -> St {
+    let a = crate::layout::of(version);
     let mario = a.gMarioStates as usize;
     let pool = a.gObjectPool as usize;
     game.with_memory(|m| {
@@ -113,6 +122,7 @@ pub fn read_state(game: &SM64Game, frame: u32, objects: bool) -> St {
             pos: m.vec3(mario + MARIO_pos),
             vel: m.vec3(mario + MARIO_vel),
             forward_vel: m.f32(mario + MARIO_forwardVel),
+            slide_vel: [m.f32(mario + MARIO_slideVelX), m.f32(mario + MARIO_slideVelZ)],
             yaw: m.i16(mario + MARIO_faceAngle + 2),
             pitch: m.i16(mario + MARIO_faceAngle),
             angle_vel: [0, 2, 4].map(|k| m.i16(mario + MARIO_angleVel + k)),
@@ -166,6 +176,8 @@ pub fn read_state(game: &SM64Game, frame: u32, objects: bool) -> St {
             course_stars: m.bytes(a.gSaveBuffer as usize + save_file * SAVE_FILE_STRIDE + SAVE_FILE_COURSE_STARS),
             save_flags: flags,
             ttc_speed: m.i8(a.gTTCSpeedSetting as usize) as u8,
+            rng_seed: m.i16(a.gRandomSeed16 as usize) as u16,
+            global_timer: m.u32(a.gGlobalTimer as usize),
             objects: objects.then(|| Arc::new(read_objects(&m))),
         };
         if objects {

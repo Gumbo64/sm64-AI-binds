@@ -1,0 +1,310 @@
+{
+  "name": "Coin100RRJP",
+  "version": "jp",
+  "doc": "100-Coin Route-Free Atlas for JP RR V094 (93->95*, 100c FIRST + companion star -> 6.2 Castle Upstairs).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [
+      24.0,
+      28.0
+    ],
+    "directive_weights": {
+      "Coin::Collect": 82.0,
+      "CoinFormation::Sweep": 84.0,
+      "Coins::Milestone": 0.0,
+      "Coins::Reach100": 0.0,
+      "Coins::Spawn100NearStar": 40.0,
+      "Coins::ClusterTour": 68.0,
+      "TwoStar::CoinRun": 0.0,
+      "BlueCoinSwitch::Pound": 92.0,
+      "BlueCoinSwitch::Press": 92.0,
+      "BlueCoinSwitch::Run": 92.0,
+      "HiddenBlueCoin::Collect": 92.0,
+      "RedCoin::Next": 55.0,
+      "RedCoin::Chain2": 20.0,
+      "Platform::Board": 52.0,
+      "Platform::Ride": 56.0,
+      "Pole::Climb": 36.0,
+      "WallKick::Climb": 42.0,
+      "Enemy::Defeat": 60.0,
+      "Object::Break": 28.0,
+      "Cannon::*": 0.0,
+      "Star::Collect": 98.0,
+      "Mission::ReachRedCoinStar": 90.0,
+      "Mission::ReachStar": 88.0,
+      "Npc::Talk": 0.0,
+      "Tech::FastExit": 0.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100RRJPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      {
+        "kind": "Busy",
+        "name": "Busy",
+        "params": {}
+      },
+      {
+        "kind": "DialogOption",
+        "name": "Dialog",
+        "params": {}
+      },
+      {
+        "kind": "SaveMenuOption",
+        "name": "SaveMenu",
+        "params": {}
+      },
+      {
+        "kind": "ActSelectOption",
+        "name": "ActSelect",
+        "params": {}
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_RR",
+        "doc": "Rainbow Ride (15.1): Maze 30c Blue Coin Switch + 16c Red Coins + Carpets -> 100c FIRST + companion -> 95*.",
+        "params": {
+          "level": 15,
+          "area": 1,
+          "min_stars": 93,
+          "max_stars": 95,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": false,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 70,
+          "progress": {
+            "kind": "thresholds",
+            "steps": [
+              { "min_y": 3300.0, "bonus": 60 },
+              { "min_y": 2900.0, "bonus": 40 },
+              { "min_y": 2700.0, "bonus": 15 }
+            ]
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 90,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Cannon::*": 0.0,
+                "Npc::Talk": 0.0,
+                "Object::Break": 25.0,
+                "Coin::Collect": 98.0,
+                "CoinFormation::Sweep": 98.0,
+                "RrCarpet::Ride": 80.0,
+                "RrCarpet::*": 80.0,
+                "Platform::Board": 88.0,
+                "Platform::Ride": 88.0,
+                "Pole::Climb": 70.0,
+                "WallKick::Climb": 60.0,
+                "Enemy::Defeat": 82.0,
+                "Coins::ClusterTour": 45.0,
+                "Coins::Spawn100NearStar": 65.0,
+                "RrSwing::Cross": 20.0,
+                "RrTriangles::Climb": 20.0,
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 89,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Cannon::*": 0.0,
+                "Npc::Talk": 0.0,
+                "BlueCoinSwitch::Pound": 95.0,
+                "BlueCoinSwitch::Press": 95.0,
+                "BlueCoinSwitch::Run": 95.0,
+                "HiddenBlueCoin::Collect": 95.0,
+                "RrCarpet::Ride": 32.0,
+                "RrCarpet::*": 32.0,
+                "RrSwing::Cross": 24.0,
+                "RrTriangles::Climb": 24.0,
+                "Coin::Collect": 88.0,
+                "CoinFormation::Sweep": 88.0,
+                "Coins::ClusterTour": 74.0,
+                "Coins::Milestone": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 40.0,
+                "TwoStar::CoinRun": 0.0,
+                "RedCoin::Next": 68.0,
+                "RedCoin::Chain2": 20.0,
+                "Platform::Board": 32.0,
+                "Platform::Ride": 32.0,
+                "Pole::Climb": 24.0,
+                "WallKick::Climb": 45.0,
+                "Enemy::Defeat": 68.0,
+                "Object::Break": 14.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "Coins::Milestone": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coin::Collect": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "Platform::Board": 0.0,
+                "Platform::Ride": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 99.0,
+                "Mission::ReachRedCoinStar": 94.0,
+                "Mission::ReachStar": 90.0,
+                "RedCoin::Next": 88.0,
+                "RedCoin::Chain2": 40.0,
+                "RrCarpet::Ride": 85.0,
+                "RrCarpet::*": 85.0,
+                "RrSwing::Cross": 82.0,
+                "RrTriangles::Climb": 82.0,
+                "Platform::Board": 65.0,
+                "Platform::Ride": 65.0,
+                "Pole::Climb": 45.0,
+                "WallKick::Climb": 50.0,
+                "Object::Break": 35.0,
+                "Coin::Collect": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Milestone": 0.0,
+                "BlueCoinSwitch::*": 0.0,
+                "HiddenBlueCoin::Collect": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "RRCarpetStart",
+            "params": {
+              "center": [
+                4500,
+                -1820,
+                2050
+              ],
+              "radius": 700,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "RRCarpetHub",
+            "params": {
+              "center": [
+                1100,
+                920,
+                -160
+              ],
+              "radius": 800,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "RRCruiser",
+            "params": {
+              "center": [
+                5284,
+                3819,
+                3964
+              ],
+              "radius": 700,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "RRBlueSwitch",
+            "params": {
+              "level": 15,
+              "area": 1
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "RRStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_RR",
+        "doc": "Exit to Castle Upstairs (6.2) at 95* after RR:100c + companion star.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 95,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

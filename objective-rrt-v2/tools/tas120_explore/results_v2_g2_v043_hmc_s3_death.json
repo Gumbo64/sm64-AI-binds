@@ -1,0 +1,89 @@
+[
+  {
+    "name": "v043_hmc_s3_death",
+    "batch": "A",
+    "trial_from": 58687,
+    "goal": "stars:48@6.3",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 3561,
+      "frames": 58304,
+      "stars": 47,
+      "keys": 1
+    },
+    "post_cells": 1284,
+    "total_cells": 4855,
+    "max_stars": 47,
+    "target_stars": 48,
+    "max_keys": 1,
+    "zones": [
+      "7.1",
+      "7.2"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v043_hmc_s3_death_Atlas:2770/1/100% Course_HMC:2049/273/24%",
+    "last_milestones": "BT_v043_hmc_s3_death_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Course_HMC:53590 HMCCap:59997 HMCBlueSwitch:56086 HMCStar:55729 Basement_33to74:- BasementMips:- BasementToad1:- BasementStar:- BasementStarDoor30:-",
+    "top_ga": [
+      {
+        "kind": "Star::Collect",
+        "frames_m": 5.18,
+        "tried": 158,
+        "met": 0,
+        "added": 292
+      },
+      {
+        "kind": "Tech::FastExit",
+        "frames_m": 0.94,
+        "tried": 25,
+        "met": 0,
+        "added": 9
+      },
+      {
+        "kind": "Hmc::MetalSwitch",
+        "frames_m": 0.68,
+        "tried": 33,
+        "met": 2,
+        "added": 63
+      },
+      {
+        "kind": "Mission::ReachStar",
+        "frames_m": 0.49,
+        "tried": 21,
+        "met": 0,
+        "added": 10
+      },
+      {
+        "kind": "Platform::Board",
+        "frames_m": 0.04,
+        "tried": 5,
+        "met": 2,
+        "added": 39
+      },
+      {
+        "kind": "Platform::Ride",
+        "frames_m": 0.04,
+        "tried": 8,
+        "met": 5,
+        "added": 37
+      }
+    ],
+    "iterations": null,
+    "frames_total": 7552493,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v043_hmc_s3_death_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 47.2,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v043_hmc_s3_death.m64: loaded 3568 Atlas buckets",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "trial (Stars { n: 48, zone: Some((6, 3)) } from=58687): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v043_hmc_s3_death_v2/best.m64: cell=3561 frames=58304 stars=47 keys=1"
+    ]
+  }
+]

@@ -1,0 +1,348 @@
+{
+  "name": "BT_v029_vcutm_sblj",
+  "version": "us",
+  "doc": "VCutM Exit SBLJ at 33* ([1466,-1720,-6002]) -> Castle Basement 6.3.",
+  "config": {
+    "tech": "all",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [
+      28.0,
+      12.0
+    ],
+    "directive_weights": {
+      "Coin::Collect": 0.12,
+      "CoinFormation::Sweep": 0.4,
+      "Coins::Milestone": 0.8,
+      "Coins::Reach100": 1.2,
+      "TwoStar::CoinRun": 1.8,
+      "TwoStar::WingRing": 2.4,
+      "OneUp::Collect": 0.08,
+      "OneUpTrigger::Touch": 0.08,
+      "Heart::Spin": 0.08,
+      "Mario::PosDist": 0.08,
+      "Mario::Settle": 0.08,
+      "Cannon::Enter": 0.35,
+      "Post::Circle": 0.08,
+      "Pole::Climb": 0.25,
+      "Sign::Read": 0.08,
+      "Teleporter::Enter": 0.25,
+      "TripleJumpWallKick::Climb": 0.15,
+      "WallKick::Climb": 0.15,
+      "WallKick::SideFlip": 0.15,
+      "WallKick::Chain": 0.15,
+      "Enemy::Defeat": 0.35,
+      "Object::Grab": 0.35,
+      "Bobomb::Throw": 0.35,
+      "Door::Enter": 0.6,
+      "Platform::Ride": 0.9,
+      "Platform::Board": 0.9,
+      "SecretEntrance::*": 8.0,
+      "BowserStage::*": 8.0,
+      "Pipe::*": 8.0,
+      "KeyDoor::*": 8.0,
+      "Zone::*": 8.0,
+      "Bowser::*": 8.0,
+      "Mips::*": 8.0,
+      "CapSwitch::*": 10.0,
+      "TtcClock::*": 10.0,
+      "WingRed::*": 8.0,
+      "Tech::ToadHmcKnockback": 8.0,
+      "Tech::FastExit": 8.0,
+      "Mission::BowserCourse": 8.0,
+      "Mission::DddSubBoard": 8.0,
+      "PurpleSwitch::Press": 8.0,
+      "Npc::Talk": 8.0,
+      "Tech::Door30Blj": 8.0,
+      "Tech::MipsDoor1Clip": 8.0,
+      "Tech::MipsClip": 8.0,
+      "Tech::Door50Blj": 8.0,
+      "Tech::Climb3F": 8.0,
+      "Tech::EndlessStairsBlj": 8.0,
+      "WarpFloor::*": 3.5,
+      "WarpHole::*": 1.5,
+      "Star::*": 4.5,
+      "Boss::*": 4.5,
+      "WhompKing::*": 4.5,
+      "BigBully::*": 4.5,
+      "Bully::*": 4.5,
+      "Klepto::*": 4.5,
+      "Hmc::*": 4.5,
+      "Pyramid::*": 4.5,
+      "PyramidPillar::*": 4.5,
+      "Pillar::*": 4.5,
+      "SecretTrigger::*": 4.5,
+      "Secrets::*": 4.5,
+      "StarDoor::*": 4.5,
+      "Painting::*": 4.5,
+      "Warp::*": 4.5,
+      "Tuxie::*": 4.5,
+      "PenguinRace::*": 4.5,
+      "RedCoin::*": 4.5,
+      "Mission::*": 4.5,
+      "Post::Pound": 4.5,
+      "Tech::Lblj": 4.5,
+      "Tech::WfClimb": 4.5
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "BT_v029_vcutm_sblj_Atlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      {
+        "kind": "Busy",
+        "name": "Busy",
+        "params": {}
+      },
+      {
+        "kind": "DialogOption",
+        "name": "Dialog",
+        "params": {}
+      },
+      {
+        "kind": "SaveMenuOption",
+        "name": "SaveMenu",
+        "params": {}
+      },
+      {
+        "kind": "ActSelectOption",
+        "name": "ActSelect",
+        "params": {}
+      },
+      {
+        "kind": "Stage",
+        "name": "VCutM_SBLJ",
+        "doc": "Phase 1 -> Phase 2 (Visit #29): Return BLJ out of VCutM directly into Basement/DDD (skipping Bowser 1).",
+        "params": {
+          "level": 18,
+          "max_keys": 0,
+          "min_stars": 33,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 22
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "VCutMSBLJCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "VCutMSBLJLens",
+            "params": {
+              "center": [
+                1350,
+                -1400,
+                -6200
+              ],
+              "radius": 1000,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Basement_33to74",
+        "doc": "Phase 2 (33-74*): Castle Basement hub (MIPS 1/2, Toad 1 HMC knockback, DDD, BitFS, HMC, LLL, SSL).",
+        "params": {
+          "level": 6,
+          "area": 3,
+          "min_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 25,
+          "directive_weights": {
+            "Tech::ToadHmcKnockback": 24.0,
+            "Mips::Catch": 18.0,
+            "Npc::Talk": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "MipsCatch",
+            "name": "BasementMips",
+            "params": {
+              "max_dist": 1400,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "BasementToad1",
+            "params": {
+              "bhv": "bhvToadMessage",
+              "step": 350,
+              "max_dist": 900,
+              "skip_if_save_flag": 16777216,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BasementStar",
+            "params": {
+              "step": 400,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "BasementStarDoor30",
+            "params": {
+              "point": [
+                307,
+                -1074,
+                1997
+              ],
+              "normal": [
+                -1,
+                0,
+                0
+              ],
+              "radius": 1800
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_0to33",
+        "doc": "Phase 1 (0-33*): Castle Lobby hub with BLJ/SBLJ lenses for CCM, PSS, BitDW, TotWC, WF, BoB, Courtyard/BBH.",
+        "params": {
+          "level": 6,
+          "area": 1,
+          "max_keys": 0,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 2,
+          "min_stars": 0
+        },
+        "children": [
+          {
+            "kind": "Lens",
+            "name": "LobbyBLJStairs",
+            "params": {
+              "center": [
+                -1024,
+                512,
+                -1650
+              ],
+              "radius": 520,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "LobbySBLJ",
+            "params": {
+              "center": [
+                -1024,
+                0,
+                -250
+              ],
+              "radius": 520,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyWFDoor",
+            "params": {
+              "point": [
+                256,
+                0,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1600
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyCCMDoor",
+            "params": {
+              "point": [
+                -2303,
+                0,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1600
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyPSSDoor",
+            "params": {
+              "point": [
+                640,
+                512,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1500
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyStarDoor8",
+            "params": {
+              "point": [
+                -2652,
+                512,
+                -1463
+              ],
+              "normal": [
+                0.7071,
+                0,
+                0.7071
+              ],
+              "radius": 1800
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

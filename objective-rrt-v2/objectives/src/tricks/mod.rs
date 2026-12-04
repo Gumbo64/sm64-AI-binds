@@ -12,7 +12,6 @@ pub mod qstep;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-use obrrt_core::geo::static_floors;
 use obrrt_core::{DenseKeep, Eta, GaBudget, Mem, Objective, PadOverlay, Precision, St, Version, frames_for};
 use serde_json::Value;
 
@@ -671,14 +670,12 @@ impl Objective for BljClipObj {
             -16.0,
             self.blj.params.v_clip,
         );
-        let floors = static_floors((s.level, s.area));
-        let slice = floors.as_deref().unwrap_or(&[]);
         Eta::Frames(freeform_blj_setup_eta(
             s,
             self.blj.launch.zone_min,
             self.blj.launch.zone_max,
             self.blj.launch.target_yaw,
-            slice,
+            &[],
             chain_at_m16,
         ))
     }
@@ -788,14 +785,12 @@ impl Objective for BljFlightObj {
             -16.0,
             self.blj.params.v_clip,
         );
-        let floors = static_floors((s.level, s.area));
-        let slice = floors.as_deref().unwrap_or(&[]);
         Eta::Frames(freeform_blj_setup_eta(
             s,
             self.blj.launch.zone_min,
             self.blj.launch.zone_max,
             self.blj.launch.target_yaw,
-            slice,
+            &[],
             chain_at_m16,
         ))
     }

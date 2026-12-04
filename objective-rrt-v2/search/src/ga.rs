@@ -900,7 +900,14 @@ fn play(
             _ => pad,
         };
         let pad = if rh.press && !obj.modal() && (!last.controllable() || last.modal()) { GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0) } else { pad };
-        game.step_game(pad)?;
+        if game.step_game(pad).is_err() {
+            if regret > 0 {
+                rec.push((-rh.death, f64::NAN, stage));
+            }
+            death_disc = reward(-rh.death, &mut sums);
+            e.end = End::Died;
+            break;
+        }
         e.stepped += 1;
         let st = read_state(game, start.frame + abs as u32 + 1, objects);
         if !st.alive() || st.lives < start.lives {
@@ -1894,7 +1901,10 @@ impl Worker {
             let mut inputs = genome[played..at].to_vec();
             let committed = inputs.len();
             for p in &inputs {
-                self.tmp.step_game(*p)?;
+                if self.tmp.step_game(*p).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
             }
             frames += (at - played) as u64;
             played = at;
@@ -1911,7 +1921,10 @@ impl Worker {
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
                 let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
-                self.tmp.step_game(pad)?;
+                if self.tmp.step_game(pad).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
                 inputs.push(pad);
                 extra += 1;
                 st = read_state(&self.tmp, start.frame + (played + extra) as u32, false);
@@ -1969,9 +1982,11 @@ impl Worker {
         let mut cands = Vec::with_capacity(want.len());
         let mut played = 0;
         let mut last = None;
-        for (t, k) in want {
+        'dense_want: for (t, k) in want {
             while played < t {
-                self.tmp.step_game(genome[played])?;
+                if self.tmp.step_game(genome[played]).is_err() {
+                    break 'dense_want;
+                }
                 played += 1;
             }
             let st = read_state(&self.tmp, start.frame + t as u32, true);
@@ -2337,7 +2352,24 @@ impl Worker {
                 }
                 _ => pad,
             };
-            self.tmp.step_game(pad)?;
+            if self.tmp.step_game(pad).is_err() {
+                died = true;
+                let r = -rh.death;
+                if regret > 0 {
+                    rec.push((r, f64::NAN, ends.len(), cut_eta, false));
+                }
+                sum += disc * r;
+                if sum > best {
+                    (best, at) = (sum, traj.len());
+                }
+                for i in 0..qx.len() {
+                    qx_sum[i] += qx_disc[i] * r;
+                    if qx_sum[i] > qx_best[i] {
+                        (qx_best[i], qx_at[i]) = (qx_sum[i], traj.len());
+                    }
+                }
+                break;
+            }
             let st = read_state(&self.tmp, start.frame + f as u32 + 1, objects);
             let mut r = 0.0;
             let mut end = false;
@@ -3172,7 +3204,10 @@ impl Worker {
             let mut inputs = best.genome[played..at].to_vec();
             let committed = inputs.len();
             for p in &inputs {
-                self.tmp.step_game(*p)?;
+                if self.tmp.step_game(*p).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
             }
             frames += committed as u64;
             played = at;
@@ -3191,7 +3226,10 @@ impl Worker {
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
                 let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
-                self.tmp.step_game(pad)?;
+                if self.tmp.step_game(pad).is_err() {
+                    segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
+                    return Ok(Attempt { segments, frames, died: true, ga, dense });
+                }
                 inputs.push(pad);
                 extra += 1;
                 st = read_state(&self.tmp, start.frame + (played + extra) as u32, false);

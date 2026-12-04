@@ -1,0 +1,88 @@
+[
+  {
+    "name": "v107_bits",
+    "batch": "D",
+    "trial_from": 126232,
+    "goal": "stars:120@34.1",
+    "goal_hit": false,
+    "trial_best": null,
+    "delta_vs_7310m": null,
+    "exported": {
+      "cell": 6671,
+      "frames": 126232,
+      "stars": 119,
+      "keys": 1
+    },
+    "post_cells": 533,
+    "total_cells": 7204,
+    "max_stars": 119,
+    "target_stars": 120,
+    "max_keys": 1,
+    "zones": [
+      "21.1"
+    ],
+    "last_groups": "groups (cells/expansions/progress%): BT_v107_bits_Atlas:6671/1/100% Course_BitS:512/651/15%",
+    "last_milestones": "BT_v107_bits_Atlas:0 Busy:0 Dialog:236 SaveMenu:2744 ActSelect:3409 Course_BitS:126232 BitSMovingPlats:- BitSPurpleSwitch:- BitSRedStar:- BitSPipe:- Bowser3:- Bowser3Fight:-",
+    "top_ga": [
+      {
+        "kind": "RedCoin::Next",
+        "frames_m": 4.64,
+        "tried": 581,
+        "met": 90,
+        "added": 202
+      },
+      {
+        "kind": "PurpleSwitch::Press",
+        "frames_m": 0.32,
+        "tried": 43,
+        "met": 0,
+        "added": 29
+      },
+      {
+        "kind": "RedCoin::Chain2",
+        "frames_m": 0.11,
+        "tried": 9,
+        "met": 0,
+        "added": 23
+      },
+      {
+        "kind": "Block::Push",
+        "frames_m": 0.03,
+        "tried": 4,
+        "met": 3,
+        "added": 0
+      },
+      {
+        "kind": "Whomp::GroundPound",
+        "frames_m": 0.02,
+        "tried": 2,
+        "met": 0,
+        "added": 0
+      },
+      {
+        "kind": "Coin::Collect",
+        "frames_m": 0.01,
+        "tried": 2,
+        "met": 0,
+        "added": 0
+      }
+    ],
+    "iterations": null,
+    "frames_total": 5194130,
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v107_bits_v2/best.m64",
+    "returncode": 0,
+    "wall_secs": 49.0,
+    "highlights": [
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v107_bits.m64: loaded 6591 Atlas buckets",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "trial (Stars { n: 120, zone: Some((34, 1)) } from=126232): best=-",
+      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v107_bits_v2/best.m64: cell=6671 frames=126232 stars=119 keys=1"
+    ]
+  }
+]

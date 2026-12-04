@@ -1,0 +1,306 @@
+{
+  "name": "Coin100SLJP",
+  "version": "jp",
+  "doc": "100-Coin Route-Free Atlas for JP SL V081 (83->85*, Igloo 38c -> Exterior 62c+ -> 100c FIRST + S5 8 Red Coins -> 6.2 Castle Upstairs).",
+  "config": {
+    "tech": "all,-moatwarp",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,-moatwarp,-fastexit",
+    "exclude_directives": ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait"],
+    "near_star_boost": [24.0, 28.0],
+    "directive_weights": {
+      "Coin::Collect": 60.0,
+      "CoinFormation::Sweep": 64.0,
+      "Coins::Milestone": 14.0,
+      "Coins::Reach100": 28.0,
+      "Coins::Spawn100NearStar": 32.0,
+      "Coins::ClusterTour": 52.0,
+      "TwoStar::CoinRun": 0.0,
+      "Moneybag::Reveal": 75.0,
+      "Moneybag::Stomp": 75.0,
+      "MrBlizzard::Circle": 8.0,
+      "Shell::*": 48.0,
+      "Enemy::Defeat": 70.0,
+      "Object::Break": 55.0,
+      "Cap::*": 40.0,
+      "WarpHole::Enter": 30.0,
+      "Warp::*": 30.0,
+      "RedCoin::Next": 38.0,
+      "RedCoin::Chain2": 28.0,
+      "Mission::ReachRedCoinStar": 0.0,
+      "Mission::ReachBox": 0.0,
+      "BigBully::*": 0.0,
+      "Npc::Talk": 0.0,
+      "Star::Collect": 95.0,
+      "Tech::FastExit": 0.0
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Coin100SLJPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      { "kind": "Busy", "name": "Busy", "params": {} },
+      { "kind": "DialogOption", "name": "Dialog", "params": {} },
+      { "kind": "SaveMenuOption", "name": "SaveMenu", "params": {} },
+      { "kind": "ActSelectOption", "name": "ActSelect", "params": {} },
+      {
+        "kind": "Stage",
+        "name": "Course_SL",
+        "doc": "Snowman's Land exterior (10.1): enter Igloo (<30c) for 38c, then return & collect 62c+ -> 100c FIRST + S5 8 Red Coins -> 85*.",
+        "params": {
+          "level": 10,
+          "area": 1,
+          "min_stars": 83,
+          "max_stars": 85,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": false,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 65,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 29,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "BigBully::*": 0.0,
+                "Npc::Talk": 0.0,
+                "WarpHole::Enter": 95.0,
+                "Warp::*": 95.0,
+                "Shell::*": 36.0,
+                "Object::Break": 24.0,
+                "Coin::Collect": 8.0,
+                "CoinFormation::Sweep": 8.0,
+                "Coins::ClusterTour": 6.0,
+                "Coins::Milestone": 0.0,
+                "Coins::Reach100": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "MrBlizzard::Circle": 0.0,
+                "Enemy::Defeat": 8.0,
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 30,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Mission::ReachBox": 0.0,
+                "Mission::*": 0.0,
+                "BigBully::*": 0.0,
+                "Npc::Talk": 0.0,
+                "RedCoin::Next": 92.0,
+                "RedCoin::Chain2": 75.0,
+                "Coin::Collect": 85.0,
+                "CoinFormation::Sweep": 60.0,
+                "Coins::ClusterTour": 60.0,
+                "Coins::Milestone": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 40.0,
+                "TwoStar::CoinRun": 0.0,
+                "Moneybag::Reveal": 50.0,
+                "Moneybag::Stomp": 50.0,
+                "MrBlizzard::Circle": 12.0,
+                "Shell::*": 45.0,
+                "Enemy::Defeat": 50.0,
+                "Object::Break": 10.0,
+                "WarpHole::Enter": 0.0,
+                "Warp::*": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "Coins::Milestone": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coin::Collect": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "Moneybag::Reveal": 0.0,
+                "Moneybag::Stomp": 0.0,
+                "MrBlizzard::Circle": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "WarpHole::Enter": 0.0,
+                "Warp::*": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Mission::ReachRedCoinStar": 98.0,
+                "RedCoin::Next": 92.0,
+                "RedCoin::Chain2": 80.0,
+                "Mission::ReachStar": 0.0,
+                "Shell::*": 32.0,
+                "Coin::Collect": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Coins::Milestone": 0.0,
+                "Coins::Spawn100NearStar": 0.0,
+                "TwoStar::CoinRun": 0.0,
+                "Moneybag::Reveal": 0.0,
+                "Moneybag::Stomp": 0.0,
+                "MrBlizzard::Circle": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Object::Break": 0.0,
+                "BigBully::*": 0.0,
+                "WarpHole::Enter": 0.0,
+                "Warp::*": 0.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "MoneybagDupeFacet", "name": "SLMoneybagDupeFacet", "params": { "level": 10, "area": 1, "pos": [-2550.0, 1150.0, -3900.0], "radius": 900.0 } },
+          { "kind": "Lens", "name": "SLMoneybagDupe", "params": { "center": [-2550, 1150, -3900], "radius": 900, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
+          { "kind": "StarCollect", "name": "SLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SL_Igloo",
+        "doc": "Snowman's Land Igloo (10.2): sweep 32-38 easy coins, then exit to 10.1 (or finish 100c + S6 if already high coins).",
+        "params": {
+          "level": 10,
+          "area": 2,
+          "min_stars": 83,
+          "max_stars": 85,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "require_100c_first": true,
+          "stage_bonus": 40,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "max_coins": 31,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Coin::Collect": 75.0,
+                "CoinFormation::Sweep": 75.0,
+                "Coins::ClusterTour": 60.0,
+                "Coins::Reach100": 24.0,
+                "Enemy::Defeat": 65.0,
+                "Object::Break": 55.0,
+                "Cap::*": 45.0,
+                "WarpHole::Enter": 4.0,
+                "Warp::*": 4.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 32,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::*": 0.0,
+                "Mission::ReachStar": 0.0,
+                "WarpHole::Enter": 95.0,
+                "Warp::*": 95.0,
+                "Coin::Collect": 24.0,
+                "CoinFormation::Sweep": 24.0,
+                "Enemy::Defeat": 20.0,
+                "Cap::*": 20.0,
+                "Npc::Talk": 0.0,
+                "Tech::FastExit": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Coin::Collect": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Enemy::Defeat": 0.0,
+                "WarpHole::Enter": 0.0,
+                "Warp::*": 0.0,
+                "Mission::*": 0.0,
+                "Npc::Talk": 0.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 98.0,
+                "Cap::*": 75.0,
+                "Object::Break": 65.0,
+                "Mission::ReachStar": 80.0,
+                "WarpHole::Enter": 40.0,
+                "Warp::*": 40.0,
+                "Coin::Collect": 0.0,
+                "CoinFormation::Sweep": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Enemy::Defeat": 0.0,
+                "Npc::Talk": 0.0
+              }
+            }
+          ]
+        },
+        "children": [
+          { "kind": "CapState", "name": "SLIglooCap", "params": { "timer_step": 150 } },
+          { "kind": "StarCollect", "name": "SLIglooStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Hub_Exit_SL",
+        "doc": "Exit to Castle Upstairs (6.2) at 85* after SL:100c + S5/S6.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 85,
+          "grid_log2": 9,
+          "stage_bonus": 100
+        },
+        "children": []
+      }
+    ]
+  }
+}

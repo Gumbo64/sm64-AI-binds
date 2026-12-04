@@ -1,0 +1,1986 @@
+{
+  "summary": {
+    "us_warp_pass": 95,
+    "us_warp_fail_harness_artifact": 14,
+    "isolated_true_jp_diff": 17,
+    "compound_rng_and_jp_diff": 10,
+    "pure_jp_diff_rng_insensitive": 7,
+    "us_inplace_class": {
+      "RNG_GT_Insensitive": 74,
+      "Pure_RNG": 19,
+      "Both_RNG_and_GT": 5,
+      "Pure_GT": 6,
+      "Mild_RNG_or_GT": 5
+    }
+  },
+  "visits": [
+    {
+      "visit_idx": 0,
+      "level_name": "VCutM",
+      "act": 0,
+      "stars": [
+        "VCutM:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 1,
+      "level_name": "CCM",
+      "act": 1,
+      "stars": [
+        "CCM:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 2,
+      "level_name": "CCM",
+      "act": 2,
+      "stars": [
+        "CCM:100c",
+        "CCM:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "1/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 3,
+      "level_name": "CCM",
+      "act": 1,
+      "stars": [
+        "CCM:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Both_RNG_and_GT",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 4,
+      "level_name": "CCM",
+      "act": 1,
+      "stars": [
+        "CCM:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 5,
+      "level_name": "CCM",
+      "act": 5,
+      "stars": [
+        "CCM:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 6,
+      "level_name": "CCM",
+      "act": 1,
+      "stars": [
+        "CCM:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 7,
+      "level_name": "PSS",
+      "act": 1,
+      "stars": [
+        "PSS:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 8,
+      "level_name": "BitDW",
+      "act": 1,
+      "stars": [
+        "BitDW:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 9,
+      "level_name": "TotWC",
+      "act": 1,
+      "stars": [
+        "TotWC:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 10,
+      "level_name": "PSS",
+      "act": 1,
+      "stars": [
+        "PSS:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 11,
+      "level_name": "WF",
+      "act": 1,
+      "stars": [
+        "WF:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 12,
+      "level_name": "WF",
+      "act": 2,
+      "stars": [
+        "WF:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 13,
+      "level_name": "WF",
+      "act": 1,
+      "stars": [
+        "WF:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 14,
+      "level_name": "WF",
+      "act": 1,
+      "stars": [
+        "WF:100c",
+        "WF:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 15,
+      "level_name": "WF",
+      "act": 1,
+      "stars": [
+        "WF:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 16,
+      "level_name": "WF",
+      "act": 1,
+      "stars": [
+        "WF:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 17,
+      "level_name": "BoB",
+      "act": 1,
+      "stars": [
+        "BoB:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 18,
+      "level_name": "BoB",
+      "act": 1,
+      "stars": [
+        "BoB:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "1/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 19,
+      "level_name": "BoB",
+      "act": 2,
+      "stars": [
+        "BoB:100c",
+        "BoB:S2"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 547.96,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 20,
+      "level_name": "BoB",
+      "act": 3,
+      "stars": [
+        "BoB:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 21,
+      "level_name": "BoB",
+      "act": 1,
+      "stars": [
+        "BoB:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 22,
+      "level_name": "BoB",
+      "act": 3,
+      "stars": [
+        "BoB:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 23,
+      "level_name": "BBH",
+      "act": 1,
+      "stars": [
+        "BBH:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 24,
+      "level_name": "BBH",
+      "act": 2,
+      "stars": [
+        "BBH:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Pure_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 25,
+      "level_name": "BBH",
+      "act": 2,
+      "stars": [
+        "BBH:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 26,
+      "level_name": "BBH",
+      "act": 2,
+      "stars": [
+        "BBH:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 27,
+      "level_name": "BBH",
+      "act": 2,
+      "stars": [
+        "BBH:100c",
+        "BBH:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 28,
+      "level_name": "BBH",
+      "act": 2,
+      "stars": [
+        "BBH:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 29,
+      "level_name": "VCutM",
+      "act": 2,
+      "stars": [],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": true,
+      "cross_status": "US_WARP_FAIL_JP_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 30,
+      "level_name": "DDD",
+      "act": 1,
+      "stars": [
+        "DDD:100c",
+        "DDD:S3"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 31,
+      "level_name": "DDD",
+      "act": 1,
+      "stars": [
+        "DDD:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 32,
+      "level_name": "DDD",
+      "act": 1,
+      "stars": [
+        "DDD:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 33,
+      "level_name": "DDD",
+      "act": 1,
+      "stars": [
+        "DDD:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 34,
+      "level_name": "DDD",
+      "act": 1,
+      "stars": [
+        "DDD:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 35,
+      "level_name": "DDD",
+      "act": 5,
+      "stars": [
+        "DDD:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 36,
+      "level_name": "BitFS",
+      "act": 5,
+      "stars": [
+        "BitFS:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "2/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Mild_RNG_or_GT",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 37,
+      "level_name": "Bowser2",
+      "act": 5,
+      "stars": [],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 38,
+      "level_name": "Castle",
+      "act": 5,
+      "stars": [
+        "Castle:MIPS1",
+        "Castle:Toad1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 3
+    },
+    {
+      "visit_idx": 39,
+      "level_name": "HMC",
+      "act": 1,
+      "stars": [],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 40,
+      "level_name": "CotMC",
+      "act": 1,
+      "stars": [
+        "CotMC:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 41,
+      "level_name": "HMC",
+      "act": 1,
+      "stars": [
+        "HMC:100c",
+        "HMC:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Both_RNG_and_GT",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 42,
+      "level_name": "HMC",
+      "act": 1,
+      "stars": [
+        "HMC:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 43,
+      "level_name": "HMC",
+      "act": 3,
+      "stars": [
+        "HMC:S3"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 44,
+      "level_name": "HMC",
+      "act": 4,
+      "stars": [
+        "HMC:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 45,
+      "level_name": "HMC",
+      "act": 5,
+      "stars": [
+        "HMC:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 46,
+      "level_name": "HMC",
+      "act": 6,
+      "stars": [
+        "HMC:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 47,
+      "level_name": "Castle",
+      "act": 6,
+      "stars": [
+        "Castle:MIPS2"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 5440.27,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 48,
+      "level_name": "LLL",
+      "act": 1,
+      "stars": [
+        "LLL:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Pure_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 49,
+      "level_name": "LLL",
+      "act": 1,
+      "stars": [
+        "LLL:S6"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": true,
+      "cross_status": "US_WARP_FAIL_JP_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Pure_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 50,
+      "level_name": "LLL",
+      "act": 1,
+      "stars": [
+        "LLL:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Pure_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 51,
+      "level_name": "LLL",
+      "act": 1,
+      "stars": [
+        "LLL:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Pure_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 52,
+      "level_name": "LLL",
+      "act": 2,
+      "stars": [
+        "LLL:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Pure_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 53,
+      "level_name": "LLL",
+      "act": 5,
+      "stars": [
+        "LLL:100c",
+        "LLL:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Both_RNG_and_GT",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 3
+    },
+    {
+      "visit_idx": 54,
+      "level_name": "SSL",
+      "act": 1,
+      "stars": [
+        "SSL:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 55,
+      "level_name": "SSL",
+      "act": 2,
+      "stars": [
+        "SSL:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 56,
+      "level_name": "SSL",
+      "act": 2,
+      "stars": [
+        "SSL:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 57,
+      "level_name": "SSL",
+      "act": 2,
+      "stars": [
+        "SSL:100c",
+        "SSL:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 58,
+      "level_name": "SSL",
+      "act": 2,
+      "stars": [
+        "SSL:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 59,
+      "level_name": "SSL",
+      "act": 2,
+      "stars": [
+        "SSL:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 60,
+      "level_name": "SSL",
+      "act": 2,
+      "stars": [],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 61,
+      "level_name": "JRB",
+      "act": 1,
+      "stars": [
+        "JRB:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 62,
+      "level_name": "JRB",
+      "act": 2,
+      "stars": [
+        "JRB:100c",
+        "JRB:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Both_RNG_and_GT",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 63,
+      "level_name": "JRB",
+      "act": 2,
+      "stars": [
+        "JRB:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 64,
+      "level_name": "JRB",
+      "act": 1,
+      "stars": [
+        "JRB:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 65,
+      "level_name": "JRB",
+      "act": 1,
+      "stars": [
+        "JRB:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 66,
+      "level_name": "JRB",
+      "act": 2,
+      "stars": [
+        "JRB:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 67,
+      "level_name": "SA",
+      "act": 2,
+      "stars": [
+        "SA:S1"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 2189.92,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 68,
+      "level_name": "TTM",
+      "act": 1,
+      "stars": [
+        "TTM:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 69,
+      "level_name": "TTM",
+      "act": 2,
+      "stars": [
+        "TTM:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 70,
+      "level_name": "TTM",
+      "act": 3,
+      "stars": [
+        "TTM:100c",
+        "TTM:S3"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 71,
+      "level_name": "TTM",
+      "act": 4,
+      "stars": [
+        "TTM:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 72,
+      "level_name": "TTM",
+      "act": 5,
+      "stars": [
+        "TTM:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 73,
+      "level_name": "TTM",
+      "act": 6,
+      "stars": [
+        "TTM:S6"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 8120.34,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 74,
+      "level_name": "Castle",
+      "act": 6,
+      "stars": [
+        "Castle:Toad2"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 8410.82,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 75,
+      "level_name": "THI",
+      "act": 1,
+      "stars": [
+        "THI:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "1/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Mild_RNG_or_GT",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 76,
+      "level_name": "THI",
+      "act": 1,
+      "stars": [
+        "THI:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 77,
+      "level_name": "THI",
+      "act": 3,
+      "stars": [
+        "THI:100c",
+        "THI:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 78,
+      "level_name": "THI",
+      "act": 2,
+      "stars": [
+        "THI:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 79,
+      "level_name": "THI",
+      "act": 2,
+      "stars": [
+        "THI:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 80,
+      "level_name": "THI",
+      "act": 2,
+      "stars": [
+        "THI:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "2/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Mild_RNG_or_GT",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 2
+    },
+    {
+      "visit_idx": 81,
+      "level_name": "SL",
+      "act": 1,
+      "stars": [
+        "SL:100c",
+        "SL:S5"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 4269.74,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": false,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Both_RNG_and_GT",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 82,
+      "level_name": "SL",
+      "act": 1,
+      "stars": [
+        "SL:S6"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": 375.46,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "2/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 83,
+      "level_name": "SL",
+      "act": 1,
+      "stars": [
+        "SL:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 84,
+      "level_name": "SL",
+      "act": 2,
+      "stars": [
+        "SL:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 85,
+      "level_name": "SL",
+      "act": 3,
+      "stars": [
+        "SL:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 86,
+      "level_name": "SL",
+      "act": 4,
+      "stars": [
+        "SL:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 87,
+      "level_name": "WDW",
+      "act": 1,
+      "stars": [
+        "WDW:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "2/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Mild_RNG_or_GT",
+      "jp_final_a1": "Almost Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 88,
+      "level_name": "WDW",
+      "act": 1,
+      "stars": [
+        "WDW:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 89,
+      "level_name": "WDW",
+      "act": 2,
+      "stars": [
+        "WDW:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 90,
+      "level_name": "WDW",
+      "act": 2,
+      "stars": [
+        "WDW:S6"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 91,
+      "level_name": "WDW",
+      "act": 2,
+      "stars": [
+        "WDW:100c",
+        "WDW:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 92,
+      "level_name": "WDW",
+      "act": 2,
+      "stars": [
+        "WDW:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 93,
+      "level_name": "Castle",
+      "act": 2,
+      "stars": [
+        "Castle:Toad3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 94,
+      "level_name": "RR",
+      "act": 1,
+      "stars": [
+        "RR:100c",
+        "RR:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 95,
+      "level_name": "RR",
+      "act": 1,
+      "stars": [
+        "RR:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 96,
+      "level_name": "RR",
+      "act": 1,
+      "stars": [
+        "RR:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "2/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "Mild_RNG_or_GT",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 3
+    },
+    {
+      "visit_idx": 97,
+      "level_name": "RR",
+      "act": 1,
+      "stars": [
+        "RR:S1"
+      ],
+      "us_warp_match_all": false,
+      "us_warp_end_dist": -1.0,
+      "jp_warp_match_all": false,
+      "cross_status": "HARNESS_ARTIFACT_BOTH_FAIL",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 98,
+      "level_name": "RR",
+      "act": 3,
+      "stars": [
+        "RR:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 99,
+      "level_name": "RR",
+      "act": 5,
+      "stars": [
+        "RR:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 100,
+      "level_name": "TTC",
+      "act": 1,
+      "stars": [
+        "TTC:S3"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 101,
+      "level_name": "TTC",
+      "act": 1,
+      "stars": [
+        "TTC:100c",
+        "TTC:S6"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 1
+    },
+    {
+      "visit_idx": 102,
+      "level_name": "TTC",
+      "act": 1,
+      "stars": [
+        "TTC:S4"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 103,
+      "level_name": "TTC",
+      "act": 1,
+      "stars": [
+        "TTC:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 104,
+      "level_name": "TTC",
+      "act": 2,
+      "stars": [
+        "TTC:S2"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 105,
+      "level_name": "TTC",
+      "act": 1,
+      "stars": [
+        "TTC:S5"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "0/3",
+      "us_match_rng": true,
+      "us_match_gt": false,
+      "us_rng_gt_class": "Pure_RNG",
+      "jp_final_a1": "Extreme RNG Manip",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 106,
+      "level_name": "WMotR",
+      "act": 1,
+      "stars": [
+        "WMotR:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 0
+    },
+    {
+      "visit_idx": 107,
+      "level_name": "BitS",
+      "act": 1,
+      "stars": [
+        "BitS:S1"
+      ],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": false,
+      "cross_status": "ISOLATED_JP_DIFF",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Needs Re-search",
+      "jp_final_a2": 3
+    },
+    {
+      "visit_idx": 108,
+      "level_name": "Bowser3",
+      "act": 1,
+      "stars": [],
+      "us_warp_match_all": true,
+      "us_warp_end_dist": 0.0,
+      "jp_warp_match_all": true,
+      "cross_status": "MATCH_ALL_BOTH_PASS",
+      "us_shifted_pass": "3/3",
+      "us_match_rng": true,
+      "us_match_gt": true,
+      "us_rng_gt_class": "RNG_GT_Insensitive",
+      "jp_final_a1": "Trivial",
+      "jp_final_a2": 2
+    }
+  ]
+}

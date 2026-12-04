@@ -1,0 +1,277 @@
+{
+  "visits_done": 14,
+  "target_visits": 29,
+  "stars_done": 15,
+  "jp_total_frames": 18272,
+  "us_total_frames": 18161,
+  "cum_delta": 111,
+  "visits": [
+    {
+      "visit_idx": 0,
+      "level": 18,
+      "level_name": "VCutM",
+      "act": 0,
+      "stars_collected": [
+        "VCutM:S1"
+      ],
+      "jp_frame": 2620,
+      "us_frame": 2685,
+      "cum_delta": -65,
+      "visit_delta": 2,
+      "txt_delta": 2,
+      "play_delta": 0,
+      "stars": 1,
+      "save_flags": "0x9",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 1,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "stars_collected": [
+        "CCM:S1"
+      ],
+      "jp_frame": 4172,
+      "us_frame": 4237,
+      "cum_delta": -65,
+      "visit_delta": 0,
+      "txt_delta": 0,
+      "play_delta": 0,
+      "stars": 2,
+      "save_flags": "0x9",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 2,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 2,
+      "stars_collected": [
+        "CCM:100c",
+        "CCM:S3"
+      ],
+      "jp_frame": 6770,
+      "us_frame": 6799,
+      "cum_delta": -29,
+      "visit_delta": 36,
+      "txt_delta": 11,
+      "play_delta": 25,
+      "stars": 4,
+      "save_flags": "0x9",
+      "method": "S3_wk_fast_gndS3_j3_d1",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 3,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "stars_collected": [
+        "CCM:S2"
+      ],
+      "jp_frame": 7748,
+      "us_frame": 7691,
+      "cum_delta": 57,
+      "visit_delta": 86,
+      "txt_delta": 0,
+      "play_delta": 86,
+      "stars": 5,
+      "save_flags": "0x9",
+      "method": "v003_sync2_s3_h1_pre99_dj",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 4,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "stars_collected": [
+        "CCM:S4"
+      ],
+      "jp_frame": 9076,
+      "us_frame": 9018,
+      "cum_delta": 58,
+      "visit_delta": 1,
+      "txt_delta": 0,
+      "play_delta": 1,
+      "stars": 6,
+      "save_flags": "0x9",
+      "method": "S2_wait_1",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 5,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 5,
+      "stars_collected": [
+        "CCM:S5"
+      ],
+      "jp_frame": 10573,
+      "us_frame": 10482,
+      "cum_delta": 91,
+      "visit_delta": 33,
+      "txt_delta": 33,
+      "play_delta": 0,
+      "stars": 7,
+      "save_flags": "0x9",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 6,
+      "level": 5,
+      "level_name": "CCM",
+      "act": 1,
+      "stars_collected": [
+        "CCM:S6"
+      ],
+      "jp_frame": 11146,
+      "us_frame": 11055,
+      "cum_delta": 91,
+      "visit_delta": 0,
+      "txt_delta": 0,
+      "play_delta": 0,
+      "stars": 8,
+      "save_flags": "0x9",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 7,
+      "level": 27,
+      "level_name": "PSS",
+      "act": 1,
+      "stars_collected": [
+        "PSS:S1"
+      ],
+      "jp_frame": 12380,
+      "us_frame": 12289,
+      "cum_delta": 91,
+      "visit_delta": 0,
+      "txt_delta": 0,
+      "play_delta": 0,
+      "stars": 9,
+      "save_flags": "0x9",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 8,
+      "level": 17,
+      "level_name": "BitDW",
+      "act": 1,
+      "stars_collected": [
+        "BitDW:S1"
+      ],
+      "jp_frame": 13792,
+      "us_frame": 13699,
+      "cum_delta": 93,
+      "visit_delta": 2,
+      "txt_delta": 2,
+      "play_delta": 0,
+      "stars": 10,
+      "save_flags": "0x9",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 9,
+      "level": 29,
+      "level_name": "TotWC",
+      "act": 1,
+      "stars_collected": [
+        "TotWC:S1"
+      ],
+      "jp_frame": 14531,
+      "us_frame": 14443,
+      "cum_delta": 88,
+      "visit_delta": -5,
+      "txt_delta": -5,
+      "play_delta": 0,
+      "stars": 11,
+      "save_flags": "0xb",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 10,
+      "level": 27,
+      "level_name": "PSS",
+      "act": 1,
+      "stars_collected": [
+        "PSS:S2"
+      ],
+      "jp_frame": 15544,
+      "us_frame": 15456,
+      "cum_delta": 88,
+      "visit_delta": 0,
+      "txt_delta": 0,
+      "play_delta": 0,
+      "stars": 12,
+      "save_flags": "0xb",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 11,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "stars_collected": [
+        "WF:S1"
+      ],
+      "jp_frame": 16927,
+      "us_frame": 16816,
+      "cum_delta": 111,
+      "visit_delta": 23,
+      "txt_delta": 21,
+      "play_delta": 2,
+      "stars": 13,
+      "save_flags": "0xb",
+      "method": "S1B_pd_0.15",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 12,
+      "level": 24,
+      "level_name": "WF",
+      "act": 2,
+      "stars_collected": [
+        "WF:S2"
+      ],
+      "jp_frame": 17641,
+      "us_frame": 17530,
+      "cum_delta": 111,
+      "visit_delta": 0,
+      "txt_delta": 0,
+      "play_delta": 0,
+      "stars": 14,
+      "save_flags": "0xb",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    },
+    {
+      "visit_idx": 13,
+      "level": 24,
+      "level_name": "WF",
+      "act": 1,
+      "stars_collected": [
+        "WF:S3"
+      ],
+      "jp_frame": 18272,
+      "us_frame": 18161,
+      "cum_delta": 111,
+      "visit_delta": 0,
+      "txt_delta": 0,
+      "play_delta": 0,
+      "stars": 15,
+      "save_flags": "0xb",
+      "method": "S1_lockstep",
+      "end_dist": 0.0
+    }
+  ]
+}

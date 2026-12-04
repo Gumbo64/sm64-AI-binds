@@ -1,0 +1,110 @@
+{
+  "rung2_v101_0f": {
+    "rom": "jp",
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain_v58/stuck_v101_seed.m64",
+    "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_jp_v101.json",
+    "sites_loaded": 16,
+    "zero_f_sites": 16,
+    "slice_frames": 6384,
+    "base_end_rng": "0xc52e",
+    "n_targets": 200,
+    "combos_evaluated": 600,
+    "combos_preserved_pos": 554,
+    "distinct_end_rngs_achieved": 85,
+    "mitm_exact_additive_rate": "0/2",
+    "target_hits": 0,
+    "wall_s": 43.19,
+    "eval_rate_combos_per_s": 13.9,
+    "best": {
+      "combo_id": 148,
+      "cost_frames": 0,
+      "n_flips": 9,
+      "choices": {
+        "L14A1_f141966_f142107": 1,
+        "L15A1_f138329_f138782": 1,
+        "L15A1_f138329_f138798": 1,
+        "L15A1_f140248_f140613": 1,
+        "L15A1_f138329_f138614": 1,
+        "L14A1_f141966_f142115": 1,
+        "L6A2_f135956_f136117": 1,
+        "L15A1_f140248_f140581": 1,
+        "L6A2_f137527_f137732": 1
+      },
+      "end_rng": 22952,
+      "end_gt": 142502,
+      "end_dist": 0.0,
+      "hit_target": false,
+      "min_residual": 6,
+      "ttc_speed": 2
+    }
+  },
+  "rung2_frame0_verify": null,
+  "rung3_additive_vs_nonlinear": {
+    "US_V014_WF": {
+      "rom": "us",
+      "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
+      "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_us_v014.json",
+      "sites_loaded": 7,
+      "zero_f_sites": 6,
+      "slice_frames": 2107,
+      "base_end_rng": "0xd103",
+      "n_targets": 4,
+      "combos_evaluated": 48,
+      "combos_preserved_pos": 32,
+      "distinct_end_rngs_achieved": 26,
+      "mitm_exact_additive_rate": "0/6",
+      "target_hits": 0,
+      "wall_s": 3.62,
+      "eval_rate_combos_per_s": 13.3,
+      "best": {
+        "combo_id": 32,
+        "cost_frames": 0,
+        "n_flips": 4,
+        "choices": {
+          "L24A1_f16012_f16313": 1,
+          "L24A1_f17825_f17870": 1,
+          "L6A1_f16815_f16976": 1,
+          "L6A1_f17529_f17690": 1
+        },
+        "end_rng": 36373,
+        "end_gt": 18413,
+        "end_dist": 0.0,
+        "hit_target": false,
+        "min_residual": 1,
+        "ttc_speed": 0
+      }
+    },
+    "US_V026_BBH": {
+      "rom": "us",
+      "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
+      "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_us_v026.json",
+      "sites_loaded": 7,
+      "zero_f_sites": 4,
+      "slice_frames": 2149,
+      "base_end_rng": "0x1797",
+      "n_targets": 4,
+      "combos_evaluated": 29,
+      "combos_preserved_pos": 29,
+      "distinct_end_rngs_achieved": 13,
+      "mitm_exact_additive_rate": "2/6",
+      "target_hits": 5,
+      "wall_s": 3.96,
+      "eval_rate_combos_per_s": 7.3,
+      "best": {
+        "combo_id": 0,
+        "cost_frames": 0,
+        "n_flips": 2,
+        "choices": {
+          "L4A1_f31576_f31621": 1,
+          "L4A1_f32964_f33137": 1
+        },
+        "end_rng": 47231,
+        "end_gt": 33771,
+        "end_dist": 0.0,
+        "hit_target": true,
+        "min_residual": 0,
+        "ttc_speed": 0
+      }
+    }
+  }
+}

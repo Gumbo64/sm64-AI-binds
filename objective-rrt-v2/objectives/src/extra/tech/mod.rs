@@ -44,6 +44,7 @@ mod lakituskip;
 mod openers;
 mod wfclimb;
 pub mod blj;
+pub mod thiblj;
 pub mod lblj;
 pub mod star16;
 pub mod star120;
@@ -58,12 +59,14 @@ mod hyperwalk;
 mod hyperfly;
 pub mod bombclip;
 pub mod moatwarp;
+pub mod vcutm_sblj;
 pub mod pausebuf;
 mod fastexit;
 pub mod waterwarp;
 pub mod freesetup;
 pub mod safeland;
 mod lllvolcano;
+pub mod rng_grind;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -102,6 +105,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("pssabc") { pssabc::generate_level(b, out); }
     if enabled("cupbraking") { cupbraking::generate(b, out); }
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
+    if enabled("thiblj") { thiblj::ThiBlj::generate(b, out); }
     if enabled("poleredirect") { poleredirect::PoleRedirect::generate(b, out); }
     if enabled("hyperclimb") { hyperclimb::HyperClimb::generate(b, out); }
     if enabled("hyperfly") { hyperfly::HyperFly::generate(b, out); }
@@ -110,6 +114,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("hyperwalk") { hyperwalk::generate(b, out); }
     if enabled("bombclip") { bombclip::BombClip::generate(b, out); }
     if enabled("moatwarp") { moatwarp::MoatWarpBlj::generate(b, out); }
+    if enabled("vcutmsblj") { vcutm_sblj::VcutmBasementSblj::generate(b, out); }
     if enabled("lakituskip") { lakituskip::generate_level(b, out); }
     if enabled("wfopener") { openers::generate_level(b, openers::Which::Wf, out); }
     if enabled("bobopener") { openers::generate_level(b, openers::Which::Bob, out); }
@@ -118,6 +123,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("jumpkick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Jump))); }
     if enabled("safeland") { safeland::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
+    if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
     waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
@@ -386,6 +392,21 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::HyperFly: Wing Cap hyperspeed flying (Launch via DJ->FTJ 6f A-cut->ACT_FLYING keeping 100% fv, DiveGain speed-building dives when high & slow, and Target flight to stars/red coins/sky places with momentum-aware fly_pd overlay)",
     tags: &[Tag::Movement],
     course: None,
+}, Technique {
+    name: "rnggrind",
+    description: "Rng::Toggle: generalized movement-preserving RNG branching macro (0f-2f dust/skid wiggle, hop dust, water splash) to smoothly branch gRandomSeed16 mid-stage toward RngLens choke points or OBRRT_RNG_TARGETS",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "thiblj",
+    description: "Tech::ThiBlj: Tiny-Huge Island Huge Island (L13A1) BLJs decoded from 7310M (US & JP): two-stage beach/mid-hill slope BLJ -> Red Coin Cave (L13A3), low-ceiling overhang BLJ -> island-wide HyperWalk, and east 7-deg ramp BLJ -> Koopa the Quick Flag",
+    tags: &[Tag::Location, Tag::Star],
+    course: Some(13),
+}, Technique {
+    name: "vcutmsblj",
+    description: "Tech::VcutmBasementSblj: VCutM (L18A1) SE rising-platform SBLJ (~1.11M slideVel conservation across pit warp) -> Castle Grounds (L16A1) shallow moat-bank Z-exit -> analytical 2-hop dry-PU transfer (y=-511) -> 1-frame Q-step into undrained Basement Moat Door -> Basement (L6A3) (US & JP)",
+    tags: &[Tag::Location],
+    course: Some(22),
 }];
 
 static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();
@@ -489,6 +510,7 @@ pub(crate) mod testkit {
             pos,
             vel: [0.0; 3],
             forward_vel: 0.0,
+            slide_vel: [0.0; 2],
             yaw: 0,
             pitch: 0,
             angle_vel: [0; 3],
@@ -531,7 +553,7 @@ pub(crate) mod testkit {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0,
             objects: Some(Arc::new(Vec::new())),
         }
     }

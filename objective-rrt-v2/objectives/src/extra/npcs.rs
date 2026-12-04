@@ -113,6 +113,8 @@ enum Aim {
     Point([f32; 3]),
     /// This far from the object, on Mario's side (it hurts to touch).
     Near(f32),
+    /// Intercept lead ahead of a fleeing NPC along its facing yaw (e.g. MIPS at ~42 u/f).
+    Lead(f32),
 }
 
 struct Spec {
@@ -173,6 +175,17 @@ impl Approach {
                     o.pos
                 } else {
                     [o.pos[0] + d * fx, o.pos[1], o.pos[2] + d * fz]
+                }
+            }
+            Aim::Lead(d) => {
+                // Lead a moving target (MIPS fleeing at ~42 u/f) along its facing yaw when > 200u away.
+                let cur_d = s.dist(o.pos);
+                if cur_d <= 200.0 || o.action == MIPS_ACT_IDLE {
+                    o.pos
+                } else {
+                    let lead = d.min(cur_d * 0.45);
+                    let a = o.yaw as f32 * TAU / 65536.0;
+                    [o.pos[0] + lead * a.sin(), o.pos[1], o.pos[2] + lead * a.cos()]
                 }
             }
         }
@@ -247,8 +260,17 @@ impl Objective for Approach {
         let t = self.target(s, o);
         // An aim beside a thing that hurts to touch (`Near`) is the goal
         // itself: its done conditions trigger from there.
-        let on = if matches!(self.spec.aim, Aim::Near(_)) { 0.0 } else { dist(t, o.pos) };
-        Eta::Frames(frames_for(Self::walk(s, t) + on))
+        let on = if matches!(self.spec.aim, Aim::Near(_) | Aim::Lead(_)) { 0.0 } else { dist(t, o.pos) };
+        let fast_dive_bonus = if self.spec.kind == "Mips::Catch"
+            && s.dist(o.pos) < 350.0
+            && s.forward_vel >= 35.0
+            && matches!(s.action, 0x0188_088A | 0x0088_0456 | 0x0180_08AA | 0x0080_045A)
+        {
+            3.0
+        } else {
+            0.0
+        };
+        Eta::Frames((frames_for(Self::walk(s, t) + on) - fast_dive_bonus).max(1.0))
     }
     fn success_value(&self) -> f64 {
         self.spec.value
@@ -356,9 +378,9 @@ static MIPS_CATCH: Spec = Spec {
     // him (Done::Held) is controllable and idle, nothing then leads on to the dialog (mips-new, 2026-11-14: 69 of 97
     // catches, none went on; the held state's next 40 frames are the dialog, then `Dialog::Read` takes over).
     done: &[Done::DialogNear(400.0)],
-    aim: Aim::At,
+    aim: Aim::Lead(240.0),
     button: B_BUTTON,
-    button_radius: 250.0,
+    button_radius: 300.0,
     budget: (24, 6, 240),
 };
 

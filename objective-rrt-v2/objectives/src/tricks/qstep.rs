@@ -238,6 +238,16 @@ pub fn speed_frames_smooth(v0: f32, need: f32) -> f64 {
     k
 }
 
+/// Closed-form O(1) `ACT_LONG_JUMP` remaining air frames (`g = -2.0 u/f^2`)
+/// above `floor_y` — avoids acquiring `static_floors` / scanning triangles on
+/// every rollout frame while remaining exact & strictly monotone.
+#[inline]
+fn lj_air_frames_o1(y: f32, vy: f32, floor_y: f32) -> f64 {
+    let h = (y - floor_y).max(0.0) as f64;
+    let v = vy as f64;
+    ((v + (v * v + 4.0 * h).max(0.0).sqrt()) * 0.5).clamp(0.0, MAX_LJ_SIM_FRAMES as f64)
+}
+
 /// Plateau-free free-form BLJ setup ETA:
 /// drops continuously through approach to `zone_aabb`, turning onto
 /// `target_yaw`, accelerating to `10.5`, entering `ACT_CROUCH_SLIDE`, and
@@ -247,7 +257,7 @@ pub fn freeform_blj_setup_eta(
     zone_min: [f32; 3],
     zone_max: [f32; 3],
     target_yaw: i32,
-    floors: &[Tri],
+    _floors: &[Tri],
     chain_eta_at_m16: f64,
 ) -> f64 {
     // Already landed in the BLJ chain at or below -16.
@@ -256,47 +266,32 @@ pub fn freeform_blj_setup_eta(
     }
 
     // Mid-air in first long jump (or landing before reaching -16): count exact
-    // remaining air frames via the 4-quarter-step ballistic sim so every air
-    // frame reduces ETA monotonically.
+    // remaining air frames via O(1) parabolic `ACT_LONG_JUMP` gravity (-2 u/f^2)
+    // so every air frame reduces ETA monotonically with zero triangle scans.
     if long_jumping(s) {
         let yaw_pen = yaw_err(s.yaw as i32, target_yaw) as f64 / 1800.0;
         if s.action == ACT_LONG_JUMP_LAND {
             let rev = ((s.forward_vel + 16.0).max(0.0) / 1.5) as f64;
             return rev + yaw_pen + chain_eta_at_m16;
         }
-        let pred = predict_lj_from_state(
-            s.pos,
-            s.vel[1],
-            s.yaw as i32,
-            s.forward_vel,
-            floors,
-            s.floor_y,
-        );
-        let rev_rem = ((pred.land_fv + 16.0).max(0.0) / 1.5) as f64;
-        return pred.air_frames as f64 + rev_rem + yaw_pen + chain_eta_at_m16;
+        let air_frames = lj_air_frames_o1(s.pos[1], s.vel[1], s.floor_y);
+        let land_fv = (s.forward_vel - 1.5 * air_frames as f32).max(-16.0);
+        let rev_rem = ((land_fv + 16.0).max(0.0) / 1.5) as f64;
+        return air_frames + rev_rem + yaw_pen + chain_eta_at_m16;
     }
 
     let zone_d = aabb_dist(s.pos, zone_min, zone_max);
     let approach = frames_for(zone_d);
 
-    // Crouch-slide: 1 frame from pressing A to enter ACT_LONG_JUMP.
+    // Crouch-slide: 1 frame from pressing A to enter ACT_LONG_JUMP (`vy0 = 30, g = -2 -> 30f`).
     if s.action == ACT_CROUCH_SLIDE {
-        let launch_fv = (s.forward_vel * 1.5).clamp(10.0, 48.0);
-        let pred = predict_lj_from_state(
-            s.pos,
-            30.0,
-            s.yaw as i32,
-            launch_fv,
-            floors,
-            s.floor_y,
-        );
         let speed_pen = ((10.5 - s.forward_vel).max(0.0) * 1.5) as f64;
         let yaw_pen = freesetup::yaw_diff(s.yaw as i32, target_yaw) as f64 / freesetup::WALK_TURN;
-        return 1.0 + approach + yaw_pen + speed_pen + pred.air_frames as f64 + chain_eta_at_m16;
+        return 1.0 + approach + yaw_pen + speed_pen + 30.0 + chain_eta_at_m16;
     }
 
     // Ground/approach: distance to zone_aabb + smooth blended turn + smooth
-    // acceleration to 10.5 + Z & A (2f) + predicted first-LJ flight frames.
+    // acceleration to 10.5 + Z & A (2f) + nominal 30f first-LJ flight.
     // Smooth weight w in [0, 1] avoids any cliff at zone_d = 250 or fv = 1.0.
     let w = (zone_d / 250.0).clamp(0.0, 1.0) as f64;
     let turn_near = freesetup::yaw_diff(s.yaw as i32, target_yaw) as f64 / freesetup::WALK_TURN;
@@ -316,10 +311,7 @@ pub fn freeform_blj_setup_eta(
     let along_v = ((1.0 - w as f32) * s.forward_vel * cos_face).max(0.0);
     let accel = speed_frames_smooth(along_v, 10.5);
 
-    let launch_pos = aabb_clamp(s.pos, zone_min, zone_max);
-    let pred = predict_lj_from_state(launch_pos, 30.0, target_yaw, 16.0, floors, launch_pos[1]);
-
-    approach + turn + accel + 2.0 + pred.air_frames as f64 + chain_eta_at_m16
+    approach + turn + accel + 2.0 + 30.0 + chain_eta_at_m16
 }
 
 /// Configuration for [`freeform_blj_overlay`].
@@ -401,18 +393,24 @@ pub fn freeform_blj_overlay(cfg: FreeformBljCfg) -> PadOverlay {
                     || step
                         .or(cfg.riser)
                         .is_none_or(|p| s.hdist(p) <= -s.forward_vel);
+                let ga_wants_a = genome.button & A_BUTTON != 0 || genome.stick_y >= -20;
                 let gated = cfg.riser.is_none()
                     || (s.pos[1] <= base_y + 10.0 && (near || -s.forward_vel > FLAT_GROWS));
-                let press =
-                    s.forward_vel < 0.0 && -s.forward_vel < cfg.stop_speed && !held_a && gated;
+                let press = s.forward_vel < 0.0
+                    && -s.forward_vel < cfg.stop_speed
+                    && !held_a
+                    && gated
+                    && (ga_wants_a || landed_for >= 4 || cfg.elevator_only);
 
                 if press {
-                    return (
-                        GamePad::new(Z_TRIG | A_BUTTON, genome.stick_x, genome.stick_y),
-                        true,
-                    );
+                    // Always bias press stick backwards (`yaw + 0x8000 ± 56°`) so random
+                    // genome forward stick never cancels BLJ velocity, while preserving full
+                    // GA lateral steering (e.g. bending onto the JRB door at the top of the stairs).
+                    let press_yaw = s.yaw as i32 + 0x8000 + (genome.stick_x as i32) * 0x2800 / 127;
+                    let (px, py) = stick_along(s, press_yaw);
+                    return (GamePad::new(Z_TRIG | A_BUTTON, px, py), true);
                 }
-                return (GamePad::new(Z_TRIG, 0, 0), false);
+                return (GamePad::new(Z_TRIG, 0, 0), true);
             }
 
             // 3. Chain ended (speed cap reached or broke out into hyperspeed exit).

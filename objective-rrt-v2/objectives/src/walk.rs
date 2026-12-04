@@ -35,6 +35,12 @@ pub fn dist(s: &St, p: [f32; 3]) -> f32 {
         let via = s.path_dist(SL_LEDGE) + dist_3d(SL_LEDGE, p);
         return d.min(via);
     }
+    // Fall back to straight-line distance when the navmesh reports unreachable (+20000),
+    // e.g. off Chill Bully's water-ringed island in SL heading to the spawned red-coin star.
+    let straight = s.dist(p);
+    if d > straight + 15_000.0 {
+        return straight;
+    }
     d
 }
 

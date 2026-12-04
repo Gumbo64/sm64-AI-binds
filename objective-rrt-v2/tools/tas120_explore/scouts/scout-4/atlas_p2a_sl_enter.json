@@ -1,0 +1,331 @@
+{
+  "name": "Scout4_SL_Enter",
+  "version": "jp",
+  "doc": "120-Star JP Run Config + Route-Aware Hierarchical Bucketing Atlas following tasvideos-7310M-120star across 4 Macro-Phases (0-33*, 33-74*, 74-118*, 118-120* + Ending), skipping Bowser 1 via VCutM SBLJ and exploiting JP-open JRB Star 5.",
+  "config": {
+    "tech": "all",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit,rnggrind",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [
+      28.0,
+      12.0
+    ],
+    "directive_weights": {
+      "Coin::Collect": 0.12,
+      "CoinFormation::Sweep": 0.4,
+      "Coins::Milestone": 0.8,
+      "Coins::Reach100": 1.2,
+      "TwoStar::CoinRun": 1.8,
+      "TwoStar::WingRing": 2.4,
+      "OneUp::Collect": 0.08,
+      "OneUpTrigger::Touch": 0.08,
+      "Heart::Spin": 0.08,
+      "Mario::PosDist": 0.08,
+      "Mario::Settle": 0.08,
+      "Cannon::Enter": 0.35,
+      "Post::Circle": 0.08,
+      "Pole::Climb": 0.25,
+      "Sign::Read": 0.08,
+      "Teleporter::Enter": 0.25,
+      "TripleJumpWallKick::Climb": 0.15,
+      "WallKick::Climb": 0.15,
+      "WallKick::SideFlip": 0.15,
+      "WallKick::Chain": 0.15,
+      "Enemy::Defeat": 0.35,
+      "Object::Grab": 0.35,
+      "Bobomb::Throw": 0.35,
+      "Door::Enter": 0.6,
+      "Platform::Ride": 0.9,
+      "Platform::Board": 0.9,
+      "SecretEntrance::*": 8.0,
+      "BowserStage::*": 8.0,
+      "Pipe::*": 8.0,
+      "KeyDoor::*": 8.0,
+      "Zone::*": 8.0,
+      "Bowser::*": 8.0,
+      "Mips::*": 8.0,
+      "CapSwitch::*": 10.0,
+      "TtcClock::*": 10.0,
+      "WingRed::*": 8.0,
+      "Tech::ToadHmcKnockback": 8.0,
+      "Tech::FastExit": 8.0,
+      "Mission::BowserCourse": 8.0,
+      "Mission::DddSubBoard": 8.0,
+      "PurpleSwitch::Press": 8.0,
+      "Npc::Talk": 8.0,
+      "Tech::Door30Blj": 8.0,
+      "Tech::MipsDoor1Clip": 8.0,
+      "Tech::MipsClip": 8.0,
+      "Tech::Door50Blj": 8.0,
+      "Tech::Climb3F": 8.0,
+      "Tech::EndlessStairsBlj": 8.0,
+      "WarpFloor::*": 3.5,
+      "WarpHole::*": 1.5,
+      "Star::*": 4.5,
+      "Boss::*": 4.5,
+      "WhompKing::*": 4.5,
+      "BigBully::*": 4.5,
+      "Bully::*": 4.5,
+      "Klepto::*": 4.5,
+      "Hmc::*": 4.5,
+      "Pyramid::*": 4.5,
+      "PyramidPillar::*": 4.5,
+      "Pillar::*": 4.5,
+      "SecretTrigger::*": 4.5,
+      "Secrets::*": 4.5,
+      "StarDoor::*": 4.5,
+      "Painting::*": 4.5,
+      "Warp::*": 4.5,
+      "Tuxie::*": 4.5,
+      "PenguinRace::*": 4.5,
+      "RedCoin::*": 4.5,
+      "Mission::*": 4.5,
+      "Post::Pound": 4.5,
+      "Tech::Lblj": 4.5,
+      "Tech::WfClimb": 4.5,
+      "Rng::Toggle": 0.15
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Star120JPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      {
+        "kind": "Busy",
+        "name": "Busy",
+        "params": {}
+      },
+      {
+        "kind": "DialogOption",
+        "name": "Dialog",
+        "params": {}
+      },
+      {
+        "kind": "SaveMenuOption",
+        "name": "SaveMenu",
+        "params": {}
+      },
+      {
+        "kind": "ActSelectOption",
+        "name": "ActSelect",
+        "params": {}
+      },
+      {
+        "kind": "Stage",
+        "name": "Upstairs_74to118",
+        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand facet, TTM, THI, SL, WDW, RR, TTC).",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "max_stars": 120,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 54,
+          "directive_weights": {
+            "Painting::Enter": 50.0,
+            "Door::Enter": 40.0,
+            "StarDoor::Enter": 0.0,
+            "BowserStage::Enter": 0.0,
+            "TtcClock::EnterAt": 0.0,
+            "Npc::Talk": 0.0
+          },
+          "min_stars": 0
+        },
+        "children": [
+          {
+            "kind": "NpcTalk",
+            "name": "UpstairsToads",
+            "params": {
+              "bhv": "bhvToadMessage",
+              "step": 350,
+              "max_dist": 900,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "UpstairsToadStar",
+            "params": {
+              "step": 400,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "WDWPaintingHeight",
+            "doc": "Fine Y-height lens at the WDW painting to separate low/mid/high initial water levels.",
+            "params": {
+              "center": [
+                -660,
+                1612,
+                -143
+              ],
+              "radius": 700,
+              "grid_log2": 6,
+              "speed_step": 0,
+              "vspeed_step": 10.0,
+              "yaw_sectors": 4,
+              "actions": []
+            }
+          },
+          {
+            "kind": "ClockHand",
+            "name": "TTCClockHand",
+            "params": {
+              "center": [
+                -205,
+                2500,
+                7000
+              ],
+              "radius": 1000,
+              "sub_sectors": 8
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "UpstairsStarDoor50",
+            "params": {
+              "point": [
+                -250,
+                2253,
+                4900
+              ],
+              "normal": [
+                0,
+                0,
+                -1
+              ],
+              "radius": 2000
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreRRPaintingRng",
+            "doc": "Pre-RR 3F entry sphere (feeds multi-seed entry bank into V094 RR 100c).",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [
+                -3431.0,
+                2816.0,
+                5834.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreTTCPaintingRng",
+            "doc": "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC).",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [
+                -359.0,
+                2611.0,
+                7282.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 0,
+              "rng_buckets": 24,
+              "gt_mod": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SL",
+        "doc": "Phase 3 (Visits #81-86): Snowman's Land exterior (100c+S5 shell/Moneybag dupe, Chill Bully).",
+        "params": {
+          "level": 10,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 64,
+          "directive_rules": [],
+          "min_stars": 0,
+          "max_stars": 120
+        },
+        "children": [
+          {
+            "kind": "BigBullyPushOff",
+            "name": "SLChillBully",
+            "params": {
+              "max_dist": 1500
+            }
+          },
+          {
+            "kind": "MoneybagDupeFacet",
+            "name": "SLMoneybagDupe",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "pos": [
+                -2550,
+                1150,
+                -3900
+              ],
+              "radius": 900
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "SLStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "SLMoneybagMeadowRng",
+            "doc": "Exact bhvMoneybagHidden (-2400, 1177, -4200) meadow & post-Igloo exit (Both_RNG_and_GT).",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "center": [
+                -2400.0,
+                1177.0,
+                -4200.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 10,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

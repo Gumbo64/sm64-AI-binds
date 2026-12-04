@@ -1,0 +1,944 @@
+{
+  "generated_in_sec": 0.038,
+  "ranked_timesaves": [
+    {
+      "rank": 1,
+      "lever": "Lever 3: Additional Void/Pit/Hazard Death-Exits (13 HIGH .. 21 ALL, 24 spare lives)",
+      "conservative_saving_f": 1200,
+      "full_potential_f": 3007,
+      "high_conf_f": 1899,
+      "vs_7310m": true
+    },
+    {
+      "rank": 2,
+      "lever": "Lever 5: JP Native Text Advantage + Modern Post-7310M Strats (V018 KBB, JRB, GP catches, Bowser)",
+      "conservative_saving_f": 950,
+      "full_potential_f": 1121,
+      "vs_7310m": true
+    },
+    {
+      "rank": 3,
+      "lever": "Lever 1: 3F Clock-Room Reorder (WMotR<->TTC, TTC->BitS, Clock-Phase DP + TTC Death-Exit synergy)",
+      "conservative_saving_f": 96,
+      "full_potential_f": 743,
+      "pass1_det_interleave_f": 96,
+      "pass2_rand_de_f": 244,
+      "vs_7310m": true
+    },
+    {
+      "rank": 4,
+      "lever": "Lever 2: Hub Reordering (HMC:100c->CotMC fusion + V060 death-exit warp + 2F TSP + TTC->BitS)",
+      "conservative_saving_f": 317,
+      "full_potential_f": 398,
+      "vs_7310m": true
+    },
+    {
+      "rank": 5,
+      "lever": "Lever 4: Intra-Course k! Reordering \u00d7 0f Toggles (Free Global (RNG,GT) Dial \u2014 unlocks 0f RANDOM TTC & 100c!)",
+      "conservative_saving_f": 300,
+      "full_potential_f": 600,
+      "pass2_recovery_value_f": "Unlocks ~10,000+f of JP Pass-1 -> 7310M-pace recovery at 0f manip cost (3 exact Op-8 TTC hits at 0f!)",
+      "vs_7310m": true
+    }
+  ],
+  "total_conservative_vs_7310m_f": 2863,
+  "total_aggressive_vs_7310m_f": 5869,
+  "lever1_3f": {
+    "pass1_det_batched_f": 4081,
+    "pass1_det_opt": {
+      "start_loc": "RR",
+      "ttc_speeds": [
+        "FAST",
+        "FAST",
+        "STOPPED",
+        "STOPPED",
+        "STOPPED",
+        "STOPPED"
+      ],
+      "ttc_death_exits_budget": 0,
+      "opt_hub_and_wait_frames": 3985,
+      "opt_sequence": [
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "TTC(STOPPED,+32f)",
+        "WMotR",
+        "TTC(STOPPED,+36f)",
+        "TTC(FAST,+22f)",
+        "TTC(FAST,+22f)",
+        "TTC(STOPPED,+86f)",
+        "TTC(STOPPED,+86f)",
+        "BitS"
+      ]
+    },
+    "pass1_det_with_3_de": {
+      "start_loc": "RR",
+      "ttc_speeds": [
+        "FAST",
+        "FAST",
+        "STOPPED",
+        "STOPPED",
+        "STOPPED",
+        "STOPPED"
+      ],
+      "ttc_death_exits_budget": 3,
+      "opt_hub_and_wait_frames": 3338,
+      "opt_sequence": [
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "TTC(STOPPED,+32f)",
+        "WMotR",
+        "TTC(FAST,+0f)",
+        "TTC(FAST,+22f)",
+        "TTC_DE(STOPPED,+17f,-156f)",
+        "TTC_DE(STOPPED,+17f,-156f)",
+        "TTC_DE(STOPPED,+17f,-156f)",
+        "BitS"
+      ]
+    },
+    "pass2_7310m_rand_base_f": 3715,
+    "pass2_rand_opt": {
+      "start_loc": "RR",
+      "ttc_speeds": [
+        "FAST",
+        "RANDOM",
+        "RANDOM",
+        "RANDOM",
+        "RANDOM",
+        "RANDOM"
+      ],
+      "ttc_death_exits_budget": 0,
+      "opt_hub_and_wait_frames": 3715,
+      "opt_sequence": [
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "TTC(FAST,+0f)",
+        "TTC(RANDOM,+0f)",
+        "TTC(RANDOM,+0f)",
+        "TTC(RANDOM,+0f)",
+        "TTC(RANDOM,+0f)",
+        "TTC(RANDOM,+0f)",
+        "WMotR",
+        "BitS"
+      ]
+    },
+    "pass2_rand_with_4_de": {
+      "start_loc": "RR",
+      "ttc_speeds": [
+        "FAST",
+        "RANDOM",
+        "RANDOM",
+        "RANDOM",
+        "RANDOM",
+        "RANDOM"
+      ],
+      "ttc_death_exits_budget": 4,
+      "opt_hub_and_wait_frames": 3471,
+      "opt_sequence": [
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "RR",
+        "TTC(FAST,+0f)",
+        "TTC(RANDOM,+0f)",
+        "TTC_DE(RANDOM,+95f,-156f)",
+        "TTC_DE(RANDOM,+95f,-156f)",
+        "TTC_DE(RANDOM,+95f,-156f)",
+        "TTC_DE(RANDOM,+95f,-156f)",
+        "WMotR",
+        "BitS"
+      ]
+    }
+  },
+  "lever2_hubs": {
+    "source": "tools/gpu_matrix/hub_matrix_solved.json (30/30 Frame-0 JP WASM verified!)",
+    "floor_2f": {
+      "7310m_order": [
+        "TTM",
+        "THI",
+        "SL",
+        "WDW"
+      ],
+      "7310m_measured_f": 1597,
+      "opt_order": [
+        "TTM",
+        "THI",
+        "SL",
+        "WDW"
+      ],
+      "opt_measured_f": 1597,
+      "saved_f": 0,
+      "top_3_orders": [
+        {
+          "order": [
+            "TTM",
+            "THI",
+            "SL",
+            "WDW"
+          ],
+          "frames": 1597
+        },
+        {
+          "order": [
+            "THI",
+            "SL",
+            "TTM",
+            "WDW"
+          ],
+          "frames": 1822
+        },
+        {
+          "order": [
+            "THI",
+            "SL",
+            "WDW",
+            "TTM"
+          ],
+          "frames": 1922
+        }
+      ]
+    },
+    "basement_tsp": {
+      "7310m_order": [
+        "HMC",
+        "LLL",
+        "SSL"
+      ],
+      "7310m_measured_f": 1299,
+      "opt_order": [
+        "HMC",
+        "LLL",
+        "SSL"
+      ],
+      "opt_measured_f": 1299,
+      "saved_f": 0,
+      "all_orders": [
+        {
+          "order": [
+            "HMC",
+            "LLL",
+            "SSL"
+          ],
+          "frames": 1299
+        },
+        {
+          "order": [
+            "LLL",
+            "SSL",
+            "HMC"
+          ],
+          "frames": 1407
+        },
+        {
+          "order": [
+            "HMC",
+            "SSL",
+            "LLL"
+          ],
+          "frames": 1452
+        },
+        {
+          "order": [
+            "SSL",
+            "HMC",
+            "LLL"
+          ],
+          "frames": 1501
+        },
+        {
+          "order": [
+            "SSL",
+            "LLL",
+            "HMC"
+          ],
+          "frames": 1571
+        },
+        {
+          "order": [
+            "LLL",
+            "HMC",
+            "SSL"
+          ],
+          "frames": 1720
+        }
+      ],
+      "note": "Ending Basement on HMC Death-Exit (`basement_hmc_de_pause_lobby` = 344f) beats V060 SSL (366f) by -22f & LLL (375f) by -31f, AND LLL->HMC unlocks 680 exact 0x6c64 (V041 100c!) RNG dial solutions!"
+    },
+    "basement_v060_warp": {
+      "v060_7310m_cost_f": 366,
+      "hmc_de_pause_lobby_measured_f": 344,
+      "lll_to_lobby_measured_f": 375,
+      "key1_locked_constraint": true,
+      "bowser1_key1_cost_f": 1050,
+      "v060_saving_with_death_exit_f": 22
+    },
+    "hmc_100c_cotmc_fusion": {
+      "7310m_v039_plus_v041_f": 3148,
+      "visit_count_invariant": 7,
+      "est_in_course_saving_f": 180,
+      "range_f": [
+        100,
+        250
+      ],
+      "bonus": "Eliminates V041 Extreme RNG+GT dependency completely"
+    },
+    "floor_3f_measured_edges": {
+      "3f_ttc_to_wmotr": 269,
+      "3f_rr_to_wmotr": 385,
+      "3f_rr_to_ttc_fast": 388,
+      "3f_wmotr_to_ttc_fast": 427,
+      "3f_ttc_to_rr": 464,
+      "3f_wmotr_to_rr": 535,
+      "3f_rr_to_bits": 560,
+      "3f_ttc_to_bits": 886
+    },
+    "floor_1f_measured_edges": {
+      "1f_bob_to_wf": 891,
+      "1f_ccm_to_bob": 992,
+      "1f_wf_to_bbh": 1107,
+      "1f_ccm_to_wf": 1226,
+      "1f_jrb_to_2f_ttm": 1320
+    }
+  },
+  "lever3_death_exits_high": {
+    "spare_lives_budget": 22,
+    "confidence_filter": "HIGH",
+    "selected_count": 13,
+    "total_net_frames_saved": 1899,
+    "selected": [
+      {
+        "visit": "V073",
+        "course": "TTM",
+        "star": "S6",
+        "setup_cost_f": 6,
+        "net_saving_f": 150,
+        "confidence": "HIGH",
+        "mechanism": "Mushroom rim overhang -> TTM bottomless void"
+      },
+      {
+        "visit": "V100",
+        "course": "TTC",
+        "star": "S3",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Clock hand overhang -> TTC void (+shifts L6A2 clock phase)"
+      },
+      {
+        "visit": "V104",
+        "course": "TTC",
+        "star": "S2",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Narrow pendulum ledge -> TTC void"
+      },
+      {
+        "visit": "V013",
+        "course": "WF",
+        "star": "S3",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Outer Wild Blue platform edge -> WF void"
+      },
+      {
+        "visit": "V006",
+        "course": "CCM",
+        "star": "S6",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Wall Kicks narrow ridge -> CCM pit"
+      },
+      {
+        "visit": "V096",
+        "course": "RR",
+        "star": "S4",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Swingin' Breeze platform edge -> RR void"
+      },
+      {
+        "visit": "V099",
+        "course": "RR",
+        "star": "S5",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Tricky Triangles high edge -> RR void"
+      },
+      {
+        "visit": "V105",
+        "course": "TTC",
+        "star": "S5",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Moving Bars edge -> TTC void"
+      },
+      {
+        "visit": "V072",
+        "course": "TTM",
+        "star": "S5",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Waterfall bridge cliff edge -> TTM void"
+      },
+      {
+        "visit": "V016",
+        "course": "WF",
+        "star": "S6",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Blast Away Wall ledge -> WF void"
+      },
+      {
+        "visit": "V097",
+        "course": "RR",
+        "star": "S1",
+        "setup_cost_f": 12,
+        "net_saving_f": 144,
+        "confidence": "HIGH",
+        "mechanism": "Cruiser bow overhang -> RR void"
+      },
+      {
+        "visit": "V095",
+        "course": "RR",
+        "star": "S2",
+        "setup_cost_f": 15,
+        "net_saving_f": 142,
+        "confidence": "HIGH",
+        "mechanism": "Big House balcony edge -> RR void (Carpetless synergy)"
+      },
+      {
+        "visit": "V103",
+        "course": "TTC",
+        "star": "S1",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "HIGH",
+        "mechanism": "Cage outer wall OOB drop -> TTC void"
+      }
+    ]
+  },
+  "lever3_death_exits_all": {
+    "spare_lives_budget": 22,
+    "confidence_filter": "ALL",
+    "selected_count": 21,
+    "total_net_frames_saved": 3007,
+    "selected": [
+      {
+        "visit": "V073",
+        "course": "TTM",
+        "star": "S6",
+        "setup_cost_f": 6,
+        "net_saving_f": 150,
+        "confidence": "HIGH",
+        "mechanism": "Mushroom rim overhang -> TTM bottomless void"
+      },
+      {
+        "visit": "V100",
+        "course": "TTC",
+        "star": "S3",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Clock hand overhang -> TTC void (+shifts L6A2 clock phase)"
+      },
+      {
+        "visit": "V104",
+        "course": "TTC",
+        "star": "S2",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Narrow pendulum ledge -> TTC void"
+      },
+      {
+        "visit": "V013",
+        "course": "WF",
+        "star": "S3",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Outer Wild Blue platform edge -> WF void"
+      },
+      {
+        "visit": "V006",
+        "course": "CCM",
+        "star": "S6",
+        "setup_cost_f": 8,
+        "net_saving_f": 148,
+        "confidence": "HIGH",
+        "mechanism": "Wall Kicks narrow ridge -> CCM pit"
+      },
+      {
+        "visit": "V096",
+        "course": "RR",
+        "star": "S4",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Swingin' Breeze platform edge -> RR void"
+      },
+      {
+        "visit": "V099",
+        "course": "RR",
+        "star": "S5",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Tricky Triangles high edge -> RR void"
+      },
+      {
+        "visit": "V105",
+        "course": "TTC",
+        "star": "S5",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Moving Bars edge -> TTC void"
+      },
+      {
+        "visit": "V072",
+        "course": "TTM",
+        "star": "S5",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Waterfall bridge cliff edge -> TTM void"
+      },
+      {
+        "visit": "V016",
+        "course": "WF",
+        "star": "S6",
+        "setup_cost_f": 10,
+        "net_saving_f": 146,
+        "confidence": "HIGH",
+        "mechanism": "Blast Away Wall ledge -> WF void"
+      },
+      {
+        "visit": "V097",
+        "course": "RR",
+        "star": "S1",
+        "setup_cost_f": 12,
+        "net_saving_f": 144,
+        "confidence": "HIGH",
+        "mechanism": "Cruiser bow overhang -> RR void"
+      },
+      {
+        "visit": "V095",
+        "course": "RR",
+        "star": "S2",
+        "setup_cost_f": 15,
+        "net_saving_f": 142,
+        "confidence": "HIGH",
+        "mechanism": "Big House balcony edge -> RR void (Carpetless synergy)"
+      },
+      {
+        "visit": "V103",
+        "course": "TTC",
+        "star": "S1",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "HIGH",
+        "mechanism": "Cage outer wall OOB drop -> TTC void"
+      },
+      {
+        "visit": "V098",
+        "course": "RR",
+        "star": "S3",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "mechanism": "8-Red Maze edge -> RR void"
+      },
+      {
+        "visit": "V055",
+        "course": "SSL",
+        "star": "S5",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "mechanism": "Perimeter instant quicksand grab"
+      },
+      {
+        "visit": "V058",
+        "course": "SSL",
+        "star": "S2",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "mechanism": "Pyramid top rim / quicksand drop"
+      },
+      {
+        "visit": "V028",
+        "course": "BBH",
+        "star": "S5",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "mechanism": "Balcony roof outer OOB drop"
+      },
+      {
+        "visit": "V089",
+        "course": "WDW",
+        "star": "S4",
+        "setup_cost_f": 15,
+        "net_saving_f": 141,
+        "confidence": "MEDIUM",
+        "mechanism": "Express Elevator cage OOB clip"
+      },
+      {
+        "visit": "V050",
+        "course": "LLL",
+        "star": "S4",
+        "setup_cost_f": 20,
+        "net_saving_f": 136,
+        "confidence": "MEDIUM",
+        "mechanism": "1-HP Lava death right at Log Rolling star"
+      },
+      {
+        "visit": "V051",
+        "course": "LLL",
+        "star": "S1",
+        "setup_cost_f": 20,
+        "net_saving_f": 136,
+        "confidence": "MEDIUM",
+        "mechanism": "1-HP Lava death at Big Bully island"
+      },
+      {
+        "visit": "V048",
+        "course": "LLL",
+        "star": "S3",
+        "setup_cost_f": 25,
+        "net_saving_f": 131,
+        "confidence": "MEDIUM",
+        "mechanism": "1-HP Lava death at 8-Red star"
+      }
+    ]
+  },
+  "lever4_free_rng_dial": {
+    "rtx4080_op8_ms": 15.2,
+    "op8_top90_seeds": 90,
+    "local_0f_toggle_count": 77,
+    "courses": [
+      {
+        "course": "WF",
+        "target_visit": "V014",
+        "siblings_reorderable": 4,
+        "subsets_0f": 16,
+        "distinct_gt_mod64": 16,
+        "combined_0f_rng_states": 1091,
+        "cycle_coverage_pct": 1.68
+      },
+      {
+        "course": "BBH",
+        "target_visit": "V027",
+        "siblings_reorderable": 4,
+        "subsets_0f": 16,
+        "distinct_gt_mod64": 16,
+        "combined_0f_rng_states": 1232,
+        "cycle_coverage_pct": 1.89
+      },
+      {
+        "course": "HMC",
+        "target_visit": "V041",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 16,
+        "combined_0f_rng_states": 1988,
+        "cycle_coverage_pct": 3.05,
+        "target_dial": {
+          "jp_base_rng": "0xda85",
+          "target_rng": "0x6c64",
+          "raw_gap_steps": 35381,
+          "best_prefix": [
+            "V042",
+            "V043",
+            "V044",
+            "V045",
+            "V046"
+          ],
+          "prefix_dgt_mod64": 40,
+          "residual_after_prefix": 11443,
+          "residual_after_prefix_plus_0f_toggles": 11359,
+          "gap_reduction_pct": 67.9
+        }
+      },
+      {
+        "course": "LLL",
+        "target_visit": "V053",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 29,
+        "combined_0f_rng_states": 2454,
+        "cycle_coverage_pct": 3.77
+      },
+      {
+        "course": "SSL",
+        "target_visit": "V057",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 28,
+        "combined_0f_rng_states": 2404,
+        "cycle_coverage_pct": 3.69,
+        "target_dial": {
+          "jp_base_rng": "0x7dca",
+          "target_rng": "0x38ae",
+          "raw_gap_steps": 26020,
+          "best_prefix": [
+            "V054",
+            "V055",
+            "V056",
+            "V058",
+            "V059"
+          ],
+          "prefix_dgt_mod64": 45,
+          "residual_after_prefix": 8002,
+          "residual_after_prefix_plus_0f_toggles": 7918,
+          "gap_reduction_pct": 69.6
+        }
+      },
+      {
+        "course": "JRB",
+        "target_visit": "V062",
+        "siblings_reorderable": 4,
+        "subsets_0f": 16,
+        "distinct_gt_mod64": 16,
+        "combined_0f_rng_states": 1232,
+        "cycle_coverage_pct": 1.89
+      },
+      {
+        "course": "TTM",
+        "target_visit": "V070",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 28,
+        "combined_0f_rng_states": 2464,
+        "cycle_coverage_pct": 3.78
+      },
+      {
+        "course": "THI",
+        "target_visit": "V077",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 25,
+        "combined_0f_rng_states": 1944,
+        "cycle_coverage_pct": 2.99
+      },
+      {
+        "course": "SL",
+        "target_visit": "V081",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 12,
+        "combined_0f_rng_states": 2464,
+        "cycle_coverage_pct": 3.78
+      },
+      {
+        "course": "WDW",
+        "target_visit": "V091",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 26,
+        "combined_0f_rng_states": 2280,
+        "cycle_coverage_pct": 3.5
+      },
+      {
+        "course": "RR",
+        "target_visit": "V094",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 22,
+        "combined_0f_rng_states": 2464,
+        "cycle_coverage_pct": 3.78
+      },
+      {
+        "course": "TTC",
+        "target_visit": "V101",
+        "siblings_reorderable": 5,
+        "subsets_0f": 32,
+        "distinct_gt_mod64": 24,
+        "combined_0f_rng_states": 2198,
+        "cycle_coverage_pct": 3.38,
+        "ttc_op8_0f_hits": [
+          {
+            "prefix": [
+              "V103"
+            ],
+            "local_0f_delta": 47,
+            "hit_rng": "0x78db",
+            "dgt_mod64": 12
+          },
+          {
+            "prefix": [
+              "V103",
+              "V104"
+            ],
+            "local_0f_delta": 43,
+            "hit_rng": "0x4b2b",
+            "dgt_mod64": 37
+          },
+          {
+            "prefix": [
+              "V103",
+              "V104",
+              "V105"
+            ],
+            "local_0f_delta": 59,
+            "hit_rng": "0x16b7",
+            "dgt_mod64": 27
+          }
+        ],
+        "ttc_op8_0f_hit_count": 3
+      }
+    ]
+  },
+  "lever5_100c_and_modern": {
+    "companion_swaps": [
+      {
+        "course": "LLL",
+        "visit": "V053",
+        "us_pair": "100c+S5 (Volcano)",
+        "alt_pair": "100c+S3 (8 Reds, no Volcano)",
+        "jp_pass1_delta_f": 4721,
+        "alt_vs_7310m_f": "+200..+450f (dodges A2=3 shell wall-bonk)",
+        "pass2_verdict": "Keep 100c+S5 human path (92c A1 + 579f verbatim 0.00u A2 Volcano -> ~+50..+150f); use 100c+S3 only as deterministic fallback."
+      },
+      {
+        "course": "THI",
+        "visit": "V077",
+        "us_pair": "100c+S3 (Koopa Race)",
+        "alt_pair": "100c+S5 (Wiggler Reds) or S1 (Piranhas)",
+        "jp_pass1_delta_f": 0,
+        "alt_vs_7310m_f": "-150..+100f (192c pool, eliminates Koopa A2=2 +1f during 100c!)",
+        "pass2_verdict": "Strong Pass-2 candidate: separating S3 Koopa from 100c removes JP Family-A coupling & saves ~0..150f."
+      },
+      {
+        "course": "SL",
+        "visit": "V081",
+        "us_pair": "100c+S5 (Moneybag Dupe)",
+        "alt_pair": "100c+S6 (Into the Igloo, 38c)",
+        "jp_pass1_delta_f": 0,
+        "alt_vs_7310m_f": "+350..+550f vs Moneybag dupe",
+        "pass2_verdict": "Keep Moneybag dupe (100c+S5) for Pass-2 WR pace (Moneybag::DupeOscillate landed in #180!); S6 Igloo is Pass-1 deterministic backup."
+      },
+      {
+        "course": "RR",
+        "visit": "V094",
+        "us_pair": "100c+S6 (Over Rainbow)",
+        "alt_pair": "100c+S3 (Maze 8 Reds + 20hb Blue Switch)",
+        "jp_pass1_delta_f": 0,
+        "alt_vs_7310m_f": "-50..+150f (avoids Cruiser/rainbow detour; S6 solo is fast via cannonless/wallkick)",
+        "pass2_verdict": "Benchmark both with Drop-1 --guide-m64; S3+100c has zero RNG dependency on Lakitu/FlyGuy if Maze+Blue Switch hits 100c."
+      },
+      {
+        "course": "HMC",
+        "visit": "V041",
+        "us_pair": "100c+S2 (Elevator Reds)",
+        "alt_pair": "100c->CotMC (Dorrie warp) or 100c+S1",
+        "jp_pass1_delta_f": 9030,
+        "alt_vs_7310m_f": "-100..-250f (100c->CotMC fuses V039 480f Dorrie transit!)",
+        "pass2_verdict": "Highest-leverage 100c swap: 100c->CotMC saves ~100-250f over V039+V041 AND dodges V041 Extreme RNG+GT."
+      },
+      {
+        "course": "BoB",
+        "visit": "V019",
+        "us_pair": "100c+S2 (Koopa + Wing)",
+        "alt_pair": "100c+S5 (Wing Rings + Cannons)",
+        "jp_pass1_delta_f": 12588,
+        "alt_vs_7310m_f": "+400..+800f vs 7310M cannonless Koopa+Wing",
+        "pass2_verdict": "Keep 100c+S2 human Wing-Cap/Koopa splice via Drop-1 --guide-m64 for Pass-2 WR pace."
+      },
+      {
+        "course": "TTC",
+        "visit": "V101",
+        "us_pair": "100c+S6 (RANDOM=2)",
+        "alt_pair": "100c+S6 (STOPPED=3)",
+        "jp_pass1_delta_f": 6312,
+        "alt_vs_7310m_f": "+200..+450f slower on STOPPED vs RANDOM",
+        "pass2_verdict": "Use Lever-4 0f RNG Dial (3 exact Op-8 top-90 hits at 0f!) to run RANDOM=2 at 7310M pace (1,471f)."
+      }
+    ],
+    "modern_post_7310m_timesaves": [
+      {
+        "name": "JP ROM Native Shorter Text/Dialogs (Baseline Advantage)",
+        "visits": "All dialog visits (Boot, Caps, Toads, Bowsers, KBB, Whomp, Penguins, Wiggler, Eyerok)",
+        "est_saving_f": 550,
+        "range_f": [
+          450,
+          650
+        ],
+        "verified": "Empirical (`chain/progress.json` negative deltas + JP boot `-67f`, `V018` `-23f`, `V047` `-7f`, `V009` `-5f`, `V039` `-11f`)"
+      },
+      {
+        "name": "V018 BoB:S1 1-Frame Summit Rim-Drop KBB Fast Throw + JP DIALOG_017",
+        "visits": "V018",
+        "est_saving_f": 55,
+        "range_f": [
+          40,
+          75
+        ],
+        "verified": "Decoded in `#170`, `Boss::GrabRelease` landed in `#180` (`49f/throw` \u00d7 2-3 throws + `-23f` JP dialog)"
+      },
+      {
+        "name": "JRB Modern Strats (`JRB:S5` Pillar + `JRB:S3` Cave)",
+        "visits": "V064, V065",
+        "est_saving_f": 151,
+        "range_f": [
+          120,
+          180
+        ],
+        "verified": "Modern post-2021 TAS (`JRB:S5 -105f`, `JRB:S3 -46f` via faster metal-cap/clip lines)"
+      },
+      {
+        "name": "No-Bounce Ground-Pound Star Catches & Instant Ledge-Grab Cancels",
+        "visits": "WF, BoB, BBH, SSL, TTM, THI, WDW, RR, TTC (~15-20 stars)",
+        "est_saving_f": 180,
+        "range_f": [
+          120,
+          250
+        ],
+        "verified": "Modern 2021->2026 SM64 120\u2605 TAS micro-optimizations (`6-12f` per applicable airborne star)"
+      },
+      {
+        "name": "Modern BitDW / BitFS / BitS & Bowser Throw Micro-Saves",
+        "visits": "V008, V036, V037, V107, V108",
+        "est_saving_f": 160,
+        "range_f": [
+          100,
+          240
+        ],
+        "verified": "Modern post-7310M Bowser-stage movement + JP faster Bowser dialogs"
+      },
+      {
+        "name": "V055 SSL:S5 & Micro-Visit Beats (`scout-2` `#159` verified)",
+        "visits": "V055 + Lockstep micro-saves",
+        "est_saving_f": 25,
+        "range_f": [
+          15,
+          60
+        ],
+        "verified": "Live JP verified `V055 SSL:S5` `-1f` (`#159`) + Drop-1 `--guide-m64` smoke `-118f` WF window (`#174`)"
+      }
+    ]
+  }
+}

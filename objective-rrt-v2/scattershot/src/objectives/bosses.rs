@@ -353,9 +353,15 @@ impl Objective for WhompKingPound {
         if self.act.is_some_and(|a| a != st.act) {
             return;
         }
-        let fighting = |o: &Obj| (1..=3).contains(&o.health) && o.action < WHOMP_DIE;
-        let Some(o) = nearest(st, &self.bhv.addrs(), fighting) else { return };
+        let active = |o: &Obj| ((1..=3).contains(&o.health) && o.action < WHOMP_DIE) || o.action == WHOMP_DIE;
+        let Some(o) = nearest(st, &self.bhv.addrs(), active) else { return };
         if star_owned(st, o, &self.star) {
+            return;
+        }
+        if o.action == WHOMP_DIE {
+            // Keep the death dialog/explosion as a distinct cell until the star spawns.
+            cx.put(0, 0);
+            cx.put(1, 4);
             return;
         }
         if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
@@ -439,9 +445,14 @@ impl Objective for BigBooHit {
         if self.act.is_some_and(|a| a != st.act) {
             return;
         }
-        let fighting = |o: &Obj| o.action != BIG_BOO_DEAD && !(o.action == BIG_BOO_HURT && o.health <= 1);
-        let Some(o) = nearest(st, &self.bhv.addrs(), fighting) else { return };
+        let Some(o) = nearest(st, &self.bhv.addrs(), |_| true) else { return };
         if star_owned(st, o, &self.star) {
+            return;
+        }
+        if o.action == BIG_BOO_DEAD || (o.action == BIG_BOO_HURT && o.health <= 1) {
+            // Keep final-hit/death frames as a distinct cell until the star spawns.
+            cx.put(0, 0);
+            cx.put(1, 3);
             return;
         }
         if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
@@ -500,11 +511,17 @@ impl Objective for WigglerStomp {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        let fighting = |o: &Obj| {
-            !matches!(o.action, WIGGLER_UNINITIALIZED | WIGGLER_SHRINK | WIGGLER_FALL_THROUGH_FLOOR) && (2..=4).contains(&o.health)
+        let active = |o: &Obj| {
+            !matches!(o.action, WIGGLER_UNINITIALIZED | WIGGLER_FALL_THROUGH_FLOOR) && (1..=4).contains(&o.health)
         };
-        let Some(o) = nearest(st, &self.bhv.addrs(), fighting) else { return };
+        let Some(o) = nearest(st, &self.bhv.addrs(), active) else { return };
         if star_owned(st, o, &self.star) {
+            return;
+        }
+        if o.action == WIGGLER_SHRINK || o.health == 1 {
+            // Protect the ~50f shrinking/dying cutscene after stomp #3 until bhvSpawnedStar appears.
+            cx.put(0, 1);
+            cx.put(1, 2);
             return;
         }
         cx.put(0, o.health);
@@ -555,12 +572,33 @@ impl Objective for EyerokPunchEye {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        let fighting = |o: &Obj| !matches!(o.action, EYEROK_HAND_SLEEP | EYEROK_HAND_DIE) && (2..=4).contains(&o.health);
-        let Some(o) = nearest(st, &self.bhv.addrs(), fighting) else { return };
-        if star_owned(st, o, &self.star) {
+        let addrs = self.bhv.addrs();
+        let hands: Vec<&Obj> = objs(st)
+            .iter()
+            .filter(|o| addrs.contains(&o.bhv) && o.action != EYEROK_HAND_SLEEP && (1..=4).contains(&o.health))
+            .collect();
+        let Some(&first) = hands.first() else { return };
+        if star_owned(st, first, &self.star) {
             return;
         }
-        cx.put(0, o.health);
+        // Sum HP across all active hands so defeating Hand 1 and approaching Hand 2 (hp=4)
+        // never collides with the pre-fight (8 HP) bucket!
+        let total_hp: i32 = hands
+            .iter()
+            .map(|h| if h.action == EYEROK_HAND_DIE { 1 } else { h.health.clamp(1, 4) })
+            .sum();
+        let fighting = hands
+            .iter()
+            .copied()
+            .filter(|h| h.action != EYEROK_HAND_DIE && h.health >= 2)
+            .min_by(|a, b| dist(st.pos, a.pos).total_cmp(&dist(st.pos, b.pos)));
+        let Some(o) = fighting else {
+            // Both hands dying (EYEROK_HAND_DIE / hp==1): keep a protected cell until star spawns.
+            cx.put(0, 0);
+            cx.put(1, 2);
+            return;
+        };
+        cx.put(0, total_hp);
         cx.put(1, (o.action == EYEROK_HAND_SHOW_EYE) as i32);
         cx.put(2, (yaw_diff(yaw_between(o.pos, st.pos), o.yaw).abs() < 0x3000) as i32);
         cx.put(3, cb(dist(st.pos, o.pos), self.step, 20));
@@ -606,7 +644,7 @@ impl Objective for EyerokWake {
             return;
         }
         let asleep = o.action == EYEROK_BOSS_SLEEP;
-        cx.put(0, !asleep as i32);
+        cx.put(0, o.action.clamp(0, 3));
         cx.put(1, if asleep { cb(dist(st.pos, o.pos), self.step, 20) } else { -1 });
     }
 }
@@ -699,11 +737,11 @@ fn holding_bowser(st: &St) -> bool {
 }
 
 /// Bowser alive and its key not yet had (the first key is BITDW's, the
-/// second BITFS's; `keys` counts keys held or used).
+/// second BITFS's; `SAVE_FLAG_HAVE_KEY_2` handles 1-key routes that skip Key 1).
 fn bowser_fighting(st: &St, o: &Obj) -> bool {
     let key_done = match st.level as u32 {
-        LEVEL_BOWSER_1 => st.keys >= 1,
-        LEVEL_BOWSER_2 => st.keys >= 2,
+        LEVEL_BOWSER_1 => st.keys >= 1 || st.has_key_1(),
+        LEVEL_BOWSER_2 => (st.save_flags & obrrt_core::layout::SAVE_FLAG_HAVE_KEY_2) != 0 || st.has_key_2(),
         LEVEL_BOWSER_3 => false,
         _ => return false,
     };
@@ -951,7 +989,7 @@ mod tests {
         w.health = 3;
         assert!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()])).len() == 5);
         w.action = WHOMP_DIE;
-        assert!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()])).is_empty());
+        assert_eq!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()])), vec![(0, 0), (1, 4)]);
         w.action = WHOMP_ON_GROUND;
         // His back is 480 ahead and 200 up; standing on it vs far away.
         let on = k("WhompKingPound", "{}", &at([0.0, 250.0, 480.0], vec![w.clone()]));
@@ -976,11 +1014,11 @@ mod tests {
         assert_eq!(k("BigBooHit", "{}", &at([0.0, 0.0, -200.0], vec![b.clone()]))[4], (4, 4));
         b.action = BIG_BOO_HURT;
         b.health = 1;
-        assert!(k("BigBooHit", "{}", &at([0.0; 3], vec![b.clone()])).is_empty());
+        assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b.clone()])), vec![(0, 0), (1, 3)]);
         b.health = 2;
         assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b.clone()]))[1], (1, 1));
         b.action = BIG_BOO_DEAD;
-        assert!(k("BigBooHit", "{}", &at([0.0; 3], vec![b])).is_empty());
+        assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b])), vec![(0, 0), (1, 3)]);
     }
 
     #[test]
@@ -996,7 +1034,8 @@ mod tests {
         w.action = WIGGLER_JUMPED_ON;
         assert_eq!(k("WigglerStomp", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()]))[1], (1, 1));
         w.action = WIGGLER_SHRINK;
-        assert!(k("WigglerStomp", "{}", &at([0.0; 3], vec![w])).is_empty());
+        w.health = 1;
+        assert_eq!(k("WigglerStomp", "{}", &at([0.0; 3], vec![w])), vec![(0, 1), (1, 2)]);
     }
 
     #[test]
@@ -1006,11 +1045,19 @@ mod tests {
         h.action = 1;
         let closed = k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone()]));
         assert_eq!(closed, vec![(0, 4), (1, 0), (2, 1), (3, 0)]);
+        // Two full hands sum to total_hp = 8; killing one hand drops total_hp so moving to Hand 2 doesn't collide!
+        let mut h2 = obj("bhvEyerokHand", 2, [400.0, 0.0, 0.0]);
+        h2.health = 4;
+        h2.action = 1;
+        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone(), h2.clone()]))[0], (0, 8));
+        let mut h2_dying = h2.clone();
+        h2_dying.action = EYEROK_HAND_DIE;
+        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone(), h2_dying]))[0], (0, 5));
         h.action = EYEROK_HAND_SHOW_EYE;
         assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone()]))[1], (1, 1));
         assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, -200.0], vec![h.clone()]))[2], (2, 0));
         h.action = EYEROK_HAND_DIE;
-        assert!(k("EyerokPunchEye", "{}", &at([0.0; 3], vec![h.clone()])).is_empty());
+        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0; 3], vec![h.clone()])), vec![(0, 0), (1, 2)]);
         // Star (8, 3) owned: silent.
         h.action = 1;
         let mut s = at([0.0; 3], vec![h]);
@@ -1023,10 +1070,12 @@ mod tests {
         assert_eq!(asleep_near, vec![(0, 0), (1, 1)]);
         assert_ne!(asleep_near, asleep_far);
         boss.action = 1;
-        let awake_a = k("EyerokWake", "{}", &at([0.0, 0.0, 400.0], vec![boss.clone()]));
-        let awake_b = k("EyerokWake", "{}", &at([0.0, 0.0, 900.0], vec![boss]));
-        assert_eq!(awake_a, vec![(0, 1), (1, -1)]);
-        assert_eq!(awake_a, awake_b);
+        let wake_a = k("EyerokWake", "{}", &at([0.0, 0.0, 400.0], vec![boss.clone()]));
+        let wake_b = k("EyerokWake", "{}", &at([0.0, 0.0, 900.0], vec![boss.clone()]));
+        assert_eq!(wake_a, vec![(0, 1), (1, -1)]);
+        assert_eq!(wake_a, wake_b);
+        boss.action = 3;
+        assert_eq!(k("EyerokWake", "{}", &at([0.0, 0.0, 400.0], vec![boss])), vec![(0, 3), (1, -1)]);
     }
 
     #[test]
@@ -1062,6 +1111,11 @@ mod tests {
         // Not a Bowser level: silent. Key already had: silent. Dead: silent.
         assert!(k("BowserGrabTail", "{}", &bowser_state([0.0; 3], vec![b.clone()], 9, 0)).is_empty());
         assert!(k("BowserGrabTail", "{}", &bowser_state([0.0; 3], vec![b.clone()], 30, 1)).is_empty());
+        // Bowser 2 (LEVEL_BOWSER_2=33): 1-key route skipping Key 1 has keys=1 when Key 2 is collected.
+        let mut b2_1key = bowser_state([0.0; 3], vec![b.clone()], 33, 1);
+        assert!(!k("BowserGrabTail", "{}", &b2_1key).is_empty(), "Key 1 only must not silence Bowser 2");
+        b2_1key.save_flags |= obrrt_core::layout::SAVE_FLAG_HAVE_KEY_2;
+        assert!(k("BowserGrabTail", "{}", &b2_1key).is_empty(), "SAVE_FLAG_HAVE_KEY_2 must silence Bowser 2 even with keys=1");
         assert!(!k("BowserGrabTail", "{}", &bowser_state([0.0; 3], vec![b.clone()], 34, 3)).is_empty());
         b.action = BOWSER_DEAD;
         assert!(k("BowserGrabTail", "{}", &bowser_state([0.0; 3], vec![b.clone()], 34, 0)).is_empty());

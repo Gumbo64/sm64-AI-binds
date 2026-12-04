@@ -19,11 +19,15 @@ pub struct Painting {
 
 impl Painting {
     /// The painting's centre: its corner plus half its size along its width
-    /// and height.
+    /// and height (horizontal XZ plane for `pitch == 270.0` floor pools/warps like HMC & RR).
     pub fn centre(&self) -> [f32; 3] {
         let yaw = self.yaw.to_radians();
         let half = self.size / 2.0;
-        [self.corner[0] + half * yaw.cos(), self.corner[1] + half, self.corner[2] - half * yaw.sin()]
+        if (self.pitch - 270.0).abs() < 1.0 {
+            [self.corner[0] + half * yaw.cos(), self.corner[1], self.corner[2] + half * yaw.cos()]
+        } else {
+            [self.corner[0] + half * yaw.cos(), self.corner[1] + half, self.corner[2] - half * yaw.sin()]
+        }
     }
 }
 
@@ -342,5 +346,33 @@ mod tests {
         let obj = Enter::new(&behind, jrb);
         assert!(!obj.base_criteria(&lobby), "lobby at 0 stars must not allow JRB");
         assert!(obj.base_criteria(&behind), "behind JRB 3-star door at 0 stars must allow JRB");
+    }
+
+    #[test]
+    fn sl_painting_fires_in_castle_upstairs_area2() {
+        let sl = crate::painting_table::PAINTINGS
+            .iter()
+            .find(|p| p.name == "sl")
+            .unwrap();
+        assert_eq!(sl.area, 2, "Snowman's Land painting hangs in Castle Upstairs (area 2)");
+        let mut upstairs = st(LEVEL_CASTLE, 2, [3321.0, 1408.0, -221.0], ACT_WALKING);
+        upstairs.stars = 80;
+        upstairs.keys = 2;
+        let obj = Enter::new(&upstairs, sl);
+        assert!(obj.base_criteria(&upstairs), "Painting::Enter(sl) must fire in Castle Upstairs (6.2)");
+        let mut lobby = st(LEVEL_CASTLE, 1, [3321.0, 1408.0, -221.0], ACT_WALKING);
+        lobby.stars = 80;
+        lobby.keys = 2;
+        assert!(!obj.base_criteria(&lobby), "Painting::Enter(sl) must NOT fire in Lobby (6.1)");
+
+        let rr = crate::painting_table::PAINTINGS
+            .iter()
+            .find(|p| p.name == "rr")
+            .expect("rr painting must exist in PAINTINGS");
+        assert_eq!(rr.area, 2);
+        let mut rr_room = st(LEVEL_CASTLE, 2, [-3410.0, 2816.0, 5886.0], ACT_WALKING);
+        rr_room.stars = 90;
+        rr_room.keys = 2;
+        assert!(Enter::new(&rr_room, rr).base_criteria(&rr_room), "Painting::Enter(rr) must fire in 6.2");
     }
 }

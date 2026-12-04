@@ -59,11 +59,16 @@ pub fn buddy_need(s: &St) -> Option<i32> {
     s.objects().iter().any(|o| o.bhv_name() == "bhvCannonClosed").then_some(2560)
 }
 
-/// The level a tree in WDW area 1 should bring the water to: the highest of the secrets' ([`wet_need`], while star 2
-/// is missing) and the buddy's slab ([`buddy_need`]).
+/// The level a tree in WDW area 1 should bring the water to: prefer `wet_need`
+/// (e.g. `750` via the easy `y=1024` diamond) while S3 secrets need it instead
+/// of letting `buddy_need` (`2560`) hijack the raise target.
 fn raise_need(s: &St) -> Option<i32> {
-    let secrets = if s.has_star(11, 2) { None } else { wet_need(s) };
-    secrets.max(buddy_need(s))
+    if !s.has_star(11, 2)
+        && let Some(w) = wet_need(s)
+    {
+        return Some(w);
+    }
+    buddy_need(s)
 }
 
 /// The diamond a Mario at `from` should touch to take the level to at least `need` in WDW (idle, target >= `need`,
@@ -190,7 +195,12 @@ impl Lower {
         if b.level as u32 != LEVEL_WDW {
             return;
         }
-        if (b.area == 1 && !b.has_star(11, 3)) || (b.area == 2 && (!b.has_star(11, 4) || !b.has_star(11, 5))) {
+        let s3_needs_dry = b.area == 1
+            && !b.has_star(11, 2)
+            && b.objects().iter().any(|o| o.bhv_name() == "bhvHiddenStarTrigger" && o.pos[1] < 450.0);
+        if (b.area == 1 && (!b.has_star(11, 3) || s3_needs_dry))
+            || (b.area == 2 && (!b.has_star(11, 4) || !b.has_star(11, 5)))
+        {
             out.push(Arc::new(Lower { zone: b.zone(), area: b.area }));
         }
     }

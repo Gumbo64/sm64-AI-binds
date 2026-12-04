@@ -13,6 +13,9 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufWriter, Write};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::Instant;
 
 use anyhow::Result;
 use rand::Rng;
@@ -91,6 +94,18 @@ pub struct Cell {
     pub dominated: bool,
     /// Coin count (exact for `key_coin_pareto`, or `Stage.coins` bucket when present, else 0).
     pub coins: i16,
+    /// Interned index into `Archive::star_sets` (exact 120-star bitmask `[u8; 26]`).
+    pub star_set: u32,
+    /// Cap switch unlock bits (`save_flags & 0x0E`: Wing/Metal/Vanish).
+    pub caps: u8,
+    /// `gTTCSpeedSetting` (`0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED`) for TTC anchor matching.
+    pub ttc_speed: u8,
+    /// Current course act number (`St::act`) for cross-ROM human-guide phase matching.
+    pub act: u8,
+    /// `gRandomSeed16` at this cell's state (for soft `RngLens` stitch matching).
+    pub rng_seed: u16,
+    /// Coarse `gGlobalTimer / 15` phase at this cell's state (for soft-funnel Pareto novelty).
+    pub gt_phase: u16,
 }
 
 impl Cell {
@@ -179,10 +194,14 @@ pub struct Node {
     pub zone: u32,
     pub entry: u32,
     pub frames: u32,
+    pub coin_sig: u16,
+    pub area_mask: u8,
+    pub coins_at_end: i16,
 }
 
 /// A state worth keeping, `t + 1` frames into a rollout; `entered` if the zone
 /// changed since the previous one (or the rollout's start).
+#[derive(Default)]
 pub struct Found {
     pub key: Vec<Entry>,
     pub t: usize,
@@ -198,6 +217,21 @@ pub struct Found {
     pub wedges: u8,
     /// Whether Mario is mid-`ACT_LAVA_BOOST` (`0x0102_08B7`) there.
     pub lava_boost: bool,
+    pub coin_sig: u16,
+    pub area_mask: u8,
+    pub coins: i16,
+    /// Exact 120-star bitmask (`St::collected()`).
+    pub star_bits: [u8; 26],
+    /// Cap switch unlock bits (`save_flags & 0x0E`).
+    pub caps: u8,
+    /// `gTTCSpeedSetting` (`0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED`).
+    pub ttc_speed: u8,
+    /// Current course act number (`St::act`).
+    pub act: u8,
+    /// `gRandomSeed16` at this state.
+    pub rng_seed: u16,
+    /// Coarse `gGlobalTimer / 15` phase at this state.
+    pub gt_phase: u16,
 }
 
 /// Inputs played from cell `src`, whose state was node `node` at `frames`;
@@ -238,6 +272,100 @@ enum Slot {
     Many(Vec<u32>),
 }
 
+/// A checkpoint's packed save stored inside [`Archive::save_arena`], with how
+/// recently and often it was restored from (for budgeted eviction: [`Archive::evict_to`]).
+struct SaveEntry {
+    off: u64,
+    len: u32,
+    /// Restores that started from this save (1 at creation).
+    hits: AtomicU32,
+    /// Last restore (or creation), in deciseconds since the archive was made.
+    last: AtomicU32,
+}
+
+/// Bounded Tier-0 priority-state cache: keeps up to `cap` exact post-replay
+/// `Arc<SaveState>` snapshots for hot nodes restored repeatedly (`hits >= 2`),
+/// so hot frontier / closest-bucket-snap / shared-parent restores take ~170 µs
+/// with 0 LZ4 decode, 0 page XOR, and 0 ancestor replay frames.
+struct PriorityCache {
+    cap: usize,
+    /// `(node, state, last_ds)` — tiny (`<= 16`), so linear scan under read lock
+    /// is ~20 ns and uncontended across Rayon worker threads.
+    entries: RwLock<Vec<(u32, Arc<SaveState>, u32)>>,
+    seen: Mutex<HashMap<u32, u16>>,
+    hits: AtomicU64,
+    misses: AtomicU64,
+}
+
+impl PriorityCache {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            entries: RwLock::new(Vec::with_capacity(cap)),
+            seen: Mutex::new(HashMap::new()),
+            hits: AtomicU64::new(0),
+            misses: AtomicU64::new(0),
+        }
+    }
+
+    fn get(&self, node: u32) -> Option<Arc<SaveState>> {
+        if self.cap == 0 {
+            return None;
+        }
+        let g = self.entries.read().unwrap();
+        if let Some((_, s, _)) = g.iter().find(|(n, _, _)| *n == node) {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+            return Some(s.clone());
+        }
+        self.misses.fetch_add(1, Ordering::Relaxed);
+        None
+    }
+
+    /// Promotes `node` into the hot cache on its 2nd+ restore.
+    fn maybe_promote(&self, node: u32, now_ds: u32, make_state: impl FnOnce() -> SaveState) {
+        if self.cap == 0 {
+            return;
+        }
+        let count = {
+            let Ok(mut s) = self.seen.try_lock() else { return };
+            if s.len() >= 65_536 {
+                s.clear();
+            }
+            let c = s.entry(node).or_insert(0);
+            *c = c.saturating_add(1);
+            *c
+        };
+        if count < 2 {
+            return;
+        }
+        // Snapshot outside the write lock so other workers keep reading freely.
+        let state = Arc::new(make_state());
+        let Ok(mut g) = self.entries.try_write() else { return };
+        if let Some(slot) = g.iter_mut().find(|(n, _, _)| *n == node) {
+            slot.2 = now_ds;
+            return;
+        }
+        if g.len() < self.cap {
+            g.push((node, state, now_ds));
+        } else if let Some((oldest_i, _)) = g.iter().enumerate().min_by_key(|(_, e)| e.2) {
+            g[oldest_i] = (node, state, now_ds);
+        }
+    }
+
+    fn len_and_bytes(&self) -> (usize, usize) {
+        let g = self.entries.read().unwrap();
+        (g.len(), g.iter().map(|(_, s, _)| s.as_bytes().len()).sum())
+    }
+}
+
+/// Seconds for an unused save's heat to halve, and the age under which a
+/// new save is never evicted (it has had no chance to be used yet).
+const SAVE_HALF_LIFE_S: f64 = 120.0;
+const SAVE_GRACE_DS: u32 = 300;
+/// Default `OSS_SAVE_BUDGET_MB` (2048 MB = 2 GB): transparent for small/medium
+/// runs while preventing OOM on 500k-cell 120★ explores. Set `0` for unbounded.
+pub const DEFAULT_SAVE_BUDGET_MB: usize = 2048;
+
 fn key_hash(key: &[Entry]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut h);
@@ -249,8 +377,32 @@ pub struct Archive {
     index: HashMap<u64, Slot>,
     pub nodes: Vec<Node>,
     inputs: Vec<GamePad>,
-    saves: HashMap<u32, Box<[u8]>>,
+    saves: HashMap<u32, SaveEntry>,
+    /// Contiguous packed-save arena (compacted in priority order on eviction so
+    /// hot saves pack densely at offset 0 with ~0 heap fragmentation).
+    save_arena: Vec<u8>,
     save_bytes: usize,
+    /// Tier-0 priority-state exact-node cache (`OSS_HOT_STATES`, default 16,
+    /// auto-capped to `<= budget/6` so tight RAM caps are respected).
+    hot: PriorityCache,
+    /// `OSS_SAVE_BUDGET_MB`: bytes of saves (references included) kept at
+    /// most, by evicting the least useful checkpoints (default 2048 MB; `0` =
+    /// unbounded, never evict). Evicted nodes are rebuilt from a further ancestor.
+    pub save_budget: usize,
+    /// `OSS_REMAT_FRAMES`: with a budget, a restore that replays more than
+    /// this re-saves the node it rebuilt (hot cells regain a near save).
+    pub remat_frames: u32,
+    /// Saves younger than this (deciseconds) are never evicted.
+    pub save_grace_ds: u32,
+    /// Never evict the bases of the frontier (see [`Archive::evict_to`]).
+    pub pin_frontier: bool,
+    remat: Mutex<Vec<(u32, Box<[u8]>)>>,
+    born: Instant,
+    /// Saves evicted / re-materialized, restores, and frames they replayed.
+    pub evicted: u64,
+    pub rematerialized: u64,
+    restores: AtomicU64,
+    restore_frames: AtomicU64,
     /// Nodes replaced during the current batch: their saves are freed once the
     /// batch is merged, if nothing is rebuilt from them.
     pending_free: Vec<u32>,
@@ -281,8 +433,15 @@ pub struct Archive {
     stage_ids: Vec<bool>,
     /// Per-Facet flag: true iff this Facet is a `Lens` facet (field 4 = `payoff`).
     lens_ids: Vec<bool>,
+    /// Per-Facet flag: true iff this Facet is a `Busy` facet (field 0 = `7` is `ACT_IN_CANNON`,
+    /// which gets its own high-priority Milestone Lane so cannon entries immediately trigger `Cannon::Fire`).
+    busy_ids: Vec<bool>,
     /// Per-Facet optional field index for `held` / `carrying` (local holding).
     held_fields: Vec<Option<u8>>,
+    /// Per-Facet optional `max_count` for `ObjectCount` facets (field 0 = remaining count -> `(max_count - count) * 10`).
+    object_count_max: Vec<Option<i32>>,
+    /// Per-Facet optional `max_hp` for field-0 HP boss facets (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
+    hp_boss_max: Vec<Option<i32>>,
     /// Per-Stage optional explicit frontier progression bonus from the Atlas.
     stage_bonuses: Vec<Option<i32>>,
     /// Per-Stage optional declarative intra-stage progress & Milestone Lane partitioning.
@@ -318,19 +477,43 @@ pub struct Archive {
     pub trial_goal: Option<crate::config::TrialGoal>,
     pub trial_cap: u32,
     pub trial_best: Option<usize>,
+    /// Interned 120-star bitsets (`St::collected()`) referenced by `Cell::star_set`.
+    star_sets: Vec<[u8; 26]>,
+    star_set_map: HashMap<[u8; 26], u32>,
 }
 
 impl Archive {
     /// Node 0 and cell 0 are the power-on state, with no inputs. Saves are
     /// stored as their differences from `reference`.
     pub fn new(power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
+        let save_budget = std::env::var("OSS_SAVE_BUDGET_MB")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(DEFAULT_SAVE_BUDGET_MB)
+            << 20;
+        let mut hot_cap = std::env::var("OSS_HOT_STATES").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
+        if save_budget > 0 && hot_cap > 0 {
+            hot_cap = hot_cap.min((save_budget / 6) / (8 << 20));
+        }
         let mut a = Archive {
             cells: Vec::new(),
             index: HashMap::new(),
             nodes: Vec::new(),
             inputs: Vec::new(),
             saves: HashMap::new(),
+            save_arena: Vec::new(),
             save_bytes: 0,
+            hot: PriorityCache::new(hot_cap),
+            save_budget,
+            remat_frames: std::env::var("OSS_REMAT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(512),
+            save_grace_ds: SAVE_GRACE_DS,
+            pin_frontier: true,
+            remat: Mutex::new(Vec::new()),
+            born: Instant::now(),
+            evicted: 0,
+            rematerialized: 0,
+            restores: AtomicU64::new(0),
+            restore_frames: AtomicU64::new(0),
             pending_free: Vec::new(),
             replaced: 0,
             drop_stale: std::env::var("OSS_KEEP_STALE").is_err(),
@@ -343,7 +526,10 @@ impl Archive {
             switch_ids: Vec::new(),
             stage_ids: Vec::new(),
             lens_ids: Vec::new(),
+            busy_ids: Vec::new(),
             held_fields: Vec::new(),
+            object_count_max: Vec::new(),
+            hp_boss_max: Vec::new(),
             stage_bonuses: Vec::new(),
             stage_progresses: Vec::new(),
             stage_max_frames: Vec::new(),
@@ -363,13 +549,30 @@ impl Archive {
             trial_goal: None,
             trial_cap: u32::MAX,
             trial_best: None,
+            star_sets: vec![[0u8; 26]],
+            star_set_map: HashMap::from([([0u8; 26], 0u32)]),
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
-        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0 });
+        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0, coin_sig: 0, area_mask: 0, coins_at_end: 0 });
         a.entries.entry(zone).or_default().push(0);
-        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false);
+        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false, 0, 0, 0, 0, 0, 0);
         a
+    }
+
+    pub fn intern_star_bits(&mut self, bits: [u8; 26]) -> u32 {
+        if let Some(&id) = self.star_set_map.get(&bits) {
+            return id;
+        }
+        let id = self.star_sets.len() as u32;
+        self.star_sets.push(bits);
+        self.star_set_map.insert(bits, id);
+        id
+    }
+
+    #[inline]
+    pub fn cell_star_bits(&self, c: &Cell) -> [u8; 26] {
+        self.star_sets.get(c.star_set as usize).copied().unwrap_or([0u8; 26])
     }
 
     /// Sets the sampling groups: `rank` is the route order by objective id (see
@@ -412,6 +615,13 @@ impl Archive {
         self
     }
 
+    /// Sets per-Facet `Busy` flags so `ACT_IN_CANNON` (`Busy=7`) cells get their own
+    /// Milestone Lane and immediately trigger `Cannon::Fire`.
+    pub fn with_busy_ids(mut self, busy_ids: Vec<bool>) -> Archive {
+        self.busy_ids = busy_ids;
+        self
+    }
+
     /// Sets opt-in per-Stage time barriers indexed by objective id
     /// (`Tree::group_max_frames` / `Tree::group_max_zone_frames`).
     pub fn with_stage_barriers(
@@ -428,6 +638,18 @@ impl Archive {
     /// indexed by objective id (`Tree::stage_progresses`).
     pub fn with_stage_progresses(mut self, progresses: Vec<Option<StageProgress>>) -> Archive {
         self.stage_progresses = progresses;
+        self
+    }
+
+    /// Sets countdown `sub_prog` bonuses for `ObjectCount` (remaining objects) and
+    /// non-Bowser field-0 HP boss facets (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
+    pub fn with_countdown_bonuses(
+        mut self,
+        object_count_max: Vec<Option<i32>>,
+        hp_boss_max: Vec<Option<i32>>,
+    ) -> Archive {
+        self.object_count_max = object_count_max;
+        self.hp_boss_max = hp_boss_max;
         self
     }
 
@@ -448,11 +670,17 @@ impl Archive {
                 self.held_fields.clone(),
                 self.stage_bonuses.clone(),
             )
+            .with_busy_ids(self.busy_ids.clone())
             .with_stage_barriers(self.stage_max_frames.clone(), self.stage_max_zone_frames.clone())
-            .with_stage_progresses(self.stage_progresses.clone());
+            .with_stage_progresses(self.stage_progresses.clone())
+            .with_countdown_bonuses(self.object_count_max.clone(), self.hp_boss_max.clone());
         a.enforce_stage_barriers = self.enforce_stage_barriers;
         a.trial_from = self.trial_from;
         a.trial_goal = self.trial_goal;
+        a.save_budget = self.save_budget;
+        a.remat_frames = self.remat_frames;
+        a.save_grace_ds = self.save_grace_ds;
+        a.pin_frontier = self.pin_frontier;
         a
     }
 
@@ -506,7 +734,7 @@ impl Archive {
         let mut h = std::collections::hash_map::DefaultHasher::new();
         for &(oid, fld, val) in key {
             if self.is_coin_pareto_entry((oid, fld, val)) {
-                (oid, fld, (val / 10).clamp(0, 10)).hash(&mut h);
+                (oid, fld, (val / 5).clamp(0, 20)).hash(&mut h);
                 continue;
             }
             let mask = self.milestone_masks.get(oid as usize).copied().unwrap_or(0);
@@ -519,6 +747,9 @@ impl Archive {
             if fld == 10 && val > 0 && self.boss_ids.get(oid as usize).copied().unwrap_or(false) {
                 (oid, 98u8, 1i32).hash(&mut h);
             }
+            if fld == 0 && val == 7 && self.busy_ids.get(oid as usize).copied().unwrap_or(false) {
+                (oid, 97u8, 1i32).hash(&mut h);
+            }
         }
         h.finish()
     }
@@ -530,13 +761,75 @@ impl Archive {
         self.packer.pack(s, zone)
     }
 
+    /// [`Archive::pack`] of `game.save_state()`, without allocating the state.
+    pub fn pack_game(&self, game: &SM64Game, zone: u32) -> Box<[u8]> {
+        self.packer.pack_game(game, zone)
+    }
+
     pub fn unpack(&self, save: &[u8]) -> Result<SaveState> {
         self.packer.unpack(save)
     }
 
+    /// Makes `game` the state packed in `save` (from [`Archive::pack`] /
+    /// [`Archive::pack_game`]) without materialising it.
+    pub fn load_packed(&self, game: &mut SM64Game, save: &[u8]) -> Result<()> {
+        self.packer.restore_into(game, save)
+    }
+
+    fn now_ds(&self) -> u32 {
+        (self.born.elapsed().as_millis() / 100) as u32
+    }
+
     fn put_save(&mut self, node: u32, save: Box<[u8]>) {
-        self.save_bytes += save.len();
-        self.saves.insert(node, save);
+        let off = self.save_arena.len() as u64;
+        let len = save.len() as u32;
+        self.save_arena.extend_from_slice(&save);
+        self.save_bytes += len as usize;
+        let e = SaveEntry { off, len, hits: AtomicU32::new(1), last: AtomicU32::new(self.now_ds()) };
+        if let Some(old) = self.saves.insert(node, e) {
+            self.save_bytes -= old.len as usize;
+        }
+    }
+
+    #[inline]
+    fn save_slice(&self, e: &SaveEntry) -> &[u8] {
+        let s = e.off as usize;
+        &self.save_arena[s..s + e.len as usize]
+    }
+
+    /// Rebuilds [`Archive::save_arena`] tightly containing only surviving saves,
+    /// optionally placing priority nodes first (`priority_order`, highest-utility
+    /// first) for TLB & L3 locality and zero allocator fragmentation.
+    fn compact_saves(&mut self, priority_order: Option<&[u32]>) {
+        let mut new_arena = Vec::with_capacity(self.save_bytes);
+        if let Some(order) = priority_order {
+            let mut moved = std::collections::HashSet::with_capacity(self.saves.len());
+            for &n in order {
+                if let Some(e) = self.saves.get_mut(&n) {
+                    let s = e.off as usize;
+                    let l = e.len as usize;
+                    e.off = new_arena.len() as u64;
+                    new_arena.extend_from_slice(&self.save_arena[s..s + l]);
+                    moved.insert(n);
+                }
+            }
+            for (&n, e) in self.saves.iter_mut() {
+                if !moved.contains(&n) {
+                    let s = e.off as usize;
+                    let l = e.len as usize;
+                    e.off = new_arena.len() as u64;
+                    new_arena.extend_from_slice(&self.save_arena[s..s + l]);
+                }
+            }
+        } else {
+            for e in self.saves.values_mut() {
+                let s = e.off as usize;
+                let l = e.len as usize;
+                e.off = new_arena.len() as u64;
+                new_arena.extend_from_slice(&self.save_arena[s..s + l]);
+            }
+        }
+        self.save_arena = new_arena;
     }
 
     /// Nodes that hold a save.
@@ -554,36 +847,268 @@ impl Archive {
         self.packer.references()
     }
 
+    /// Estimated bytes held by each part of the archive (capacities, not just
+    /// lengths), for `stats.json`'s `mem` (`docs/SAVESTATE_CELL_OPTIMIZATION.md`).
+    pub fn mem_breakdown(&self) -> serde_json::Value {
+        use std::mem::size_of;
+        let keys: usize = self.cells.iter().map(|c| c.key.len() * size_of::<Entry>() + 16).sum();
+        let index = self.index.capacity() * (size_of::<u64>() + size_of::<Slot>() + 1)
+            + self.index.values().map(|s| if let Slot::Many(v) = s { v.capacity() * 4 } else { 0 }).sum::<usize>();
+        let lanes: usize = self
+            .groups
+            .iter()
+            .map(|g| g.cells.capacity() * 4 + g.lanes.capacity() * size_of::<Lane>() + g.lanes.iter().map(|l| l.cells.capacity() * 4).sum::<usize>() + g.lane_map.capacity() * 13)
+            .sum();
+        let kids = self.kids.as_ref().map_or(0, |k| k.capacity() * size_of::<Vec<u32>>() + k.iter().map(|v| v.capacity() * 4).sum::<usize>());
+        let entries: usize = self.entries.values().map(|v| v.capacity() * 4 + 32).sum();
+        let saves_meta = self.saves.capacity() * (size_of::<u32>() + size_of::<SaveEntry>() + 1);
+        let restores = self.restores.load(Ordering::Relaxed);
+        let (hot_states, hot_bytes) = self.hot.len_and_bytes();
+        serde_json::json!({
+            "saves_payload": self.save_bytes,
+            "arena_cap": self.save_arena.capacity(),
+            "arena_dead_bytes": self.save_arena.len().saturating_sub(self.save_bytes),
+            "saves_meta": saves_meta,
+            "saves_count": self.saves.len(),
+            "save_budget": self.save_budget,
+            "evicted": self.evicted,
+            "rematerialized": self.rematerialized,
+            "hot_states": hot_states,
+            "hot_bytes": hot_bytes,
+            "hot_hits": self.hot.hits.load(Ordering::Relaxed),
+            "hot_misses": self.hot.misses.load(Ordering::Relaxed),
+            "restores": restores,
+            "restore_replay_avg": self.restore_frames.load(Ordering::Relaxed) as f64 / restores.max(1) as f64,
+            "references": self.packer.references().1,
+            "cells_vec": self.cells.capacity() * size_of::<Cell>(),
+            "cell_keys": keys,
+            "index": index,
+            "nodes_vec": self.nodes.capacity() * size_of::<Node>(),
+            "inputs_arena": self.inputs.capacity() * size_of::<GamePad>(),
+            "lanes": lanes,
+            "kids": kids,
+            "entries": entries,
+        })
+    }
+
     /// Frees the saves of the nodes replaced since the last call that nothing
     /// is rebuilt from. Called once a batch of rollouts is merged: a rollout of
     /// the batch may have started from such a node and rebuild its new nodes
-    /// from it.
+    /// from it. Then, with a budget, adds the saves re-materialized by long
+    /// restores and evicts down to 90% of the budget.
     pub fn free_pending(&mut self) {
         for node in std::mem::take(&mut self.pending_free) {
             if self.nodes[node as usize].users == 0
                 && let Some(s) = self.saves.remove(&node)
             {
-                self.save_bytes -= s.len();
+                self.save_bytes -= s.len as usize;
+            }
+        }
+        let remat = std::mem::take(&mut *self.remat.lock().unwrap());
+        for (node, data) in remat {
+            if (node as usize) < self.nodes.len() && !self.saves.contains_key(&node) {
+                self.put_save(node, data);
+                self.rematerialized += 1;
+            }
+        }
+        let dead = self.save_arena.len().saturating_sub(self.save_bytes);
+        if dead > self.save_bytes.max(64 << 20) {
+            self.compact_saves(None);
+        }
+        if self.save_budget == 0 {
+            return;
+        }
+        // Never squeeze checkpoint payload below `references + 64 MB` on real
+        // budgets so a multi-zone run never hits the replay thrash cliff.
+        let floor = if self.save_budget >= (128 << 20) { self.packer.references().1 + (64 << 20) } else { 0 };
+        let eff_budget = self.save_budget.max(floor);
+        if self.save_bytes() > eff_budget {
+            let target = (eff_budget / 10 * 9).max(floor);
+            self.evict_to(target);
+        }
+    }
+
+    /// The nearest strict ancestor of `node` holding a save (node 0 always does).
+    pub(crate) fn saved_ancestor(&self, node: usize) -> usize {
+        let mut a = self.nodes[node].parent;
+        while a > 0 && !self.saves.contains_key(&(a as u32)) {
+            a = self.nodes[a as usize].parent;
+        }
+        a.max(0) as usize
+    }
+
+    /// The nearest ancestor-or-self of `node` holding a save.
+    fn saved_base(&self, node: usize) -> usize {
+        if self.saves.contains_key(&(node as u32)) { node } else { self.saved_ancestor(node) }
+    }
+
+    /// Evicts the least useful saves until save bytes are at most `target`.
+    ///
+    /// Context-aware utility per byte combines:
+    /// - **Replay cost (`back_eff`)**: frames back to the nearest other saved
+    ///   ancestor, discounted below the `restore_into` break-even (~48f) since
+    ///   shallow saves are cheaper to replay than to hold in RAM;
+    /// - **Live kinship branch fan-out (`kin_mult`)**: `1 + ln(1 + live_kin)`
+    ///   counting non-dominated live cells currently rebuilt from this save
+    ///   (shared parents of many kin cells stay pinned; dead/dominated-only
+    ///   saves get a `0.05x` multiplier and go first);
+    /// - **Selection likelihood (`p_mult`, `stage_mult`, `heat_mult`)**: max
+    ///   Thompson posterior `p()` of dependent live cells, active-frontier vs
+    ///   stale stage multiplier, and time-decayed restore heat;
+    /// - **Reroute / RNG anchor bonus (`anchor_mult`)**: `2.0x` on zone-entry
+    ///   saves (where level RNG / object pools initialize and `carry_and_repair`
+    ///   reroutes branch).
+    ///
+    /// Never evicted: power-on (`node 0`) and active global-frontier bases /
+    /// queued busy cells (when `pin_frontier`).
+    pub fn evict_to(&mut self, target: usize) {
+        let now = self.now_ds();
+        let mut pinned: std::collections::HashSet<u32> = std::collections::HashSet::from([0]);
+        if self.pin_frontier {
+            for g in &self.groups {
+                if g.max_prog < self.global_max_prog {
+                    continue;
+                }
+                for l in g.lanes.iter().filter(|l| l.prog >= self.global_max_prog) {
+                    for &c in l.cells.iter().take(256) {
+                        pinned.insert(self.saved_base(self.cells[c as usize].node as usize) as u32);
+                    }
+                }
+            }
+            for &c in &self.pending_busy {
+                pinned.insert(self.saved_base(self.cells[c as usize].node as usize) as u32);
+            }
+        }
+        // Per-save live-cell context: (live_kin_count, max_thompson_p, on_active_stage).
+        let mut ctx: HashMap<u32, (u32, f32, bool)> = HashMap::with_capacity(self.saves.len());
+        for c in &self.cells {
+            if c.dominated {
+                continue;
+            }
+            let b = self.saved_base(c.node as usize) as u32;
+            let active = self.groups.get(c.group as usize).is_some_and(|g| g.max_prog >= self.global_max_prog);
+            let e = ctx.entry(b).or_insert((0, 0.0, false));
+            e.0 += 1;
+            e.1 = e.1.max(c.p());
+            e.2 |= active;
+        }
+        // Pass 1 respects `save_grace_ds`; pass 2 relaxes grace only if still
+        // over budget so strict RAM caps are honored.
+        for respect_grace in [true, false] {
+            if self.save_bytes() <= target {
+                break;
+            }
+            let mut cand: Vec<(f64, u32)> = self
+                .saves
+                .iter()
+                .filter(|&(n, e)| {
+                    !pinned.contains(n)
+                        && (!respect_grace || now.saturating_sub(e.last.load(Ordering::Relaxed)) >= self.save_grace_ds)
+                })
+                .map(|(&n, e)| {
+                    let anc = self.saved_ancestor(n as usize);
+                    let back = self.nodes[n as usize].frames.saturating_sub(self.nodes[anc].frames).max(1) as f64;
+                    // Below the allocation-free restore break-even (~48f), replaying
+                    // from the parent costs less than a single restore_into().
+                    let back_eff = if back <= 48.0 { back * 0.25 } else { back };
+                    let age_s = now.saturating_sub(e.last.load(Ordering::Relaxed)) as f64 / 10.0;
+                    let heat = 1.0 + e.hits.load(Ordering::Relaxed) as f64 * 0.5f64.powf(age_s / SAVE_HALF_LIFE_S);
+                    let (live_kin, max_p, active) = ctx.get(&n).copied().unwrap_or((0, 0.0, false));
+                    let kin = if live_kin > 0 { 1.0 + (1.0 + live_kin as f64).ln() } else { 0.05 };
+                    let p_mult = 0.25 + max_p as f64;
+                    let stage_mult = if active { 2.0 } else { 0.5 };
+                    let anchor_mult = if self.nodes[n as usize].entry == n { 2.0 } else { 1.0 };
+                    let u = heat * kin * p_mult * stage_mult * anchor_mult * back_eff / e.len.max(1) as f64;
+                    (u, n)
+                })
+                .collect();
+            cand.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let mut survivors_desc: Vec<u32> = Vec::new();
+            let mut dropped = false;
+            for (_, n) in cand {
+                if self.save_bytes() <= target {
+                    survivors_desc.push(n);
+                    continue;
+                }
+                if let Some(e) = self.saves.remove(&n) {
+                    self.save_bytes -= e.len as usize;
+                    self.evicted += 1;
+                    dropped = true;
+                }
+            }
+            if dropped {
+                // Pack pinned + highest-utility surviving saves contiguously at
+                // offset 0 of `save_arena`, releasing freed arena bytes to the OS.
+                let mut order: Vec<u32> = pinned.iter().copied().collect();
+                survivors_desc.reverse();
+                order.extend(survivors_desc);
+                self.compact_saves(Some(&order));
+                crate::memstats::trim();
             }
         }
     }
 
-    /// Makes `game` the state at the end of `node`: its nearest saved
-    /// ancestor, then the inputs after it.
+    /// Makes `game` the state at the end of `node`: checks the Tier-0 priority
+    /// state cache first (~170 µs, 0 replay), else restores its nearest saved
+    /// ancestor from the contiguous save arena and replays the inputs after it.
     pub fn restore(&self, game: &mut SM64Game, node: usize) -> Result<()> {
-        let base = self.nodes[node].base;
-        let save = self.saves.get(&base).ok_or_else(|| anyhow::anyhow!("node {node}: its base {base} has no save"))?;
-        game.load_state(&self.unpack(save)?)?;
+        if let Some(hot) = self.hot.get(node as u32) {
+            game.load_state(&hot)?;
+            self.restores.fetch_add(1, Ordering::Relaxed);
+            return Ok(());
+        }
         let mut chain = Vec::new();
         let mut i = node;
-        while i != base as usize {
+        let e = loop {
+            if let Some(e) = self.saves.get(&(i as u32)) {
+                break e;
+            }
             chain.push(i);
-            i = self.nodes[i].parent as usize;
-        }
+            let p = self.nodes[i].parent;
+            anyhow::ensure!(p >= 0, "node {node}: no saved ancestor");
+            i = p as usize;
+        };
+        let now = self.now_ds();
+        e.hits.fetch_add(1, Ordering::Relaxed);
+        e.last.store(now, Ordering::Relaxed);
+        self.packer.restore_into(game, self.save_slice(e))?;
+        let mut replayed = 0u32;
         for &n in chain.iter().rev() {
             for &pad in self.inputs(n) {
                 game.step_game(pad)?;
             }
+            replayed += self.nodes[n].len;
+        }
+        self.restores.fetch_add(1, Ordering::Relaxed);
+        self.restore_frames.fetch_add(replayed as u64, Ordering::Relaxed);
+        let count = if node != 0 {
+            let mut c = 0u16;
+            if let Ok(mut s) = self.hot.seen.try_lock() {
+                if s.len() >= 65_536 {
+                    s.clear();
+                }
+                let entry = s.entry(node as u32).or_insert(0);
+                *entry = entry.saturating_add(1);
+                c = *entry;
+            }
+            if c >= 2 && self.hot.cap > 0 {
+                self.hot.maybe_promote(node as u32, now, || game.save_state());
+            }
+            c
+        } else {
+            0
+        };
+        // Packed priority promotion (~100 KB, zero 7.74 MB allocation!):
+        // promote either long post-eviction replays (`> remat_frames`) OR
+        // genuinely hot repeated nodes (`count == 2 && replayed >= 48`) so
+        // repeated frontier restores drop to 0 replay frames without L3 thrash!
+        let promote_packed = (self.save_budget > 0 && replayed > self.remat_frames)
+            || (count == 2 && replayed >= 48 && !self.saves.contains_key(&(node as u32)));
+        if promote_packed
+            && let Ok(mut q) = self.remat.try_lock()
+            && q.len() < 64
+        {
+            q.push((node as u32, self.packer.pack_game(game, self.nodes[node].zone)));
         }
         Ok(())
     }
@@ -746,6 +1271,31 @@ impl Archive {
     }
 
     /// The cell with `key` in the requested Pareto tier (`damaged = false` healthy, `true` damaged).
+    /// Fastest non-dominated cell in `key`'s coin-Pareto bucket that has at least `min_coins`.
+    /// Unlike `find`, ignores `key`'s `coin_pareto` entry (if any) and enforces `c.coins >= min_coins`
+    /// even when `key` has field 9 stripped.
+    pub fn find_pareto_min_coins(&self, key: &[Entry], min_coins: i16) -> Option<usize> {
+        let bucket = self.find_pareto_bucket(key);
+        let healthy = bucket
+            .iter()
+            .copied()
+            .filter(|&ci| {
+                let c = &self.cells[ci];
+                !c.dominated && !c.damaged && c.coins >= min_coins
+            })
+            .min_by_key(|&ci| self.cells[ci].frames);
+        healthy.or_else(|| {
+            bucket
+                .iter()
+                .copied()
+                .filter(|&ci| {
+                    let c = &self.cells[ci];
+                    !c.dominated && c.coins >= min_coins
+                })
+                .min_by_key(|&ci| self.cells[ci].frames)
+        })
+    }
+
     pub fn find_tier(&self, key: &[Entry], damaged: bool) -> Option<usize> {
         if let Some(req_coins) = self.coin_pareto_val(key) {
             return self
@@ -853,7 +1403,10 @@ impl Archive {
                 }
             }
             let victim = active.remove(drop_pos);
-            self.cells[victim].dominated = true;
+            if !self.cells[victim].dominated {
+                self.cells[victim].dominated = true;
+                self.pending_free.push(self.cells[victim].node);
+            }
         }
     }
 
@@ -890,6 +1443,12 @@ impl Archive {
         pos: [i16; 3],
         wedges: u8,
         lava_boost: bool,
+        star_set: u32,
+        caps: u8,
+        ttc_speed: u8,
+        act: u8,
+        rng_seed: u16,
+        gt_phase: u16,
     ) -> usize {
         let i = self.cells.len();
         let h = self.key_hash_bucket(&key);
@@ -931,6 +1490,12 @@ impl Archive {
             damaged,
             dominated: false,
             coins,
+            star_set,
+            caps,
+            ttc_speed,
+            act,
+            rng_seed,
+            gt_phase,
         });
         let (ky, st) = crate::speed::progress(&self.cells[i]);
         let mut lv_ar = 0i32;
@@ -941,6 +1506,9 @@ impl Archive {
         let mut near_star_bonus = 0i32;
         let mut boss_bonus = 0i32;
         let mut switch_bonus = 0i32;
+        let mut count_bonus = 0i32;
+        let coin_pareto = self.coin_pareto_val(&self.cells[i].key);
+        let pre_100c = coin_pareto.is_some_and(|c| c < 100);
         for e in self.cells[i].key.iter() {
             if e.0 == 0 {
                 match e.1 {
@@ -962,10 +1530,16 @@ impl Archive {
                         _ => {}
                     }
                 } else if e.1 == 4 && e.2 >= 1 && self.lens_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    // Lens `payoff` field (e.g. BLJ hyperspeed >= 90): top priority Milestone Lane!
-                    switch_bonus = switch_bonus.max(55);
+                    // Lens `payoff` field (e.g. BLJ hyperspeed >= 90): top priority Milestone Lane,
+                    // capped to 15 in pre-100c `key_coin_pareto` stages so 0c Lenses don't starve 15c..95c lanes.
+                    switch_bonus = switch_bonus.max(if pre_100c { 15 } else { 55 });
                 } else if e.1 == 1 && e.2 <= 2 && self.star_collect_ids.get(e.0 as usize).copied().unwrap_or(false) {
-                    near_star_bonus = near_star_bonus.max(40 - e.2 * 5);
+                    if !pre_100c {
+                        near_star_bonus = near_star_bonus.max(40 - e.2 * 5);
+                    }
+                } else if self.busy_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 0 && e.2 == 7 {
+                    // `ACT_IN_CANNON`: dedicated Milestone Lane priority so Mario immediately fires!
+                    switch_bonus = switch_bonus.max(35);
                 } else if self.switch_ids.get(e.0 as usize).copied().unwrap_or(false) && e.1 == 2 && e.2 >= 1 {
                     switch_bonus = switch_bonus.max(30);
                 } else if self.boss_ids.get(e.0 as usize).copied().unwrap_or(false) {
@@ -980,6 +1554,14 @@ impl Archive {
                     } else if e.1 == 10 && e.2 > 0 {
                         // Bowser Key / Grand Star spawned!
                         boss_bonus = boss_bonus.max(45);
+                    }
+                } else if e.1 == 0 {
+                    if let Some(max_c) = self.object_count_max.get(e.0 as usize).copied().flatten() {
+                        if !pre_100c {
+                            count_bonus = count_bonus.max((max_c - e.2).clamp(0, max_c) * 10);
+                        }
+                    } else if let Some(max_hp) = self.hp_boss_max.get(e.0 as usize).copied().flatten() {
+                        boss_bonus = boss_bonus.max((max_hp - e.2).clamp(0, max_hp) * 10);
                     }
                 }
             }
@@ -1069,14 +1651,17 @@ impl Archive {
         } else {
             rc.clamp(0, 8) * 5
         };
-        let coins_bonus = coins_bucket.clamp(0, 10) * 4;
+        let coins_bonus = match coin_pareto {
+            Some(c) => (c as i32 / 5).clamp(0, 20) * 6,
+            None => coins_bucket.clamp(0, 10) * 4,
+        };
         let eff_stars = if atlas_stage_bonus.is_none() && keys_i == 1 && ddd == 0 {
             stars_i.min(15)
         } else {
             stars_i
         };
         let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
-        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + alt_bonus;
+        let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus + alt_bonus;
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
         g.best_frames = g.best_frames.min(frames);
@@ -1145,7 +1730,7 @@ impl Archive {
         };
         let start = self.inputs.len() as u64;
         self.inputs.extend_from_slice(inputs);
-        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry, frames });
+        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry, frames, coin_sig: f.coin_sig, area_mask: f.area_mask, coins_at_end: f.coins });
         if let Some(k) = self.kids.as_mut() {
             k.push(Vec::new());
             k[parent].push(node);
@@ -1161,20 +1746,26 @@ impl Archive {
             for &bi in &bucket {
                 let c = &mut self.cells[bi];
                 if !damaged && c.damaged && c.coins <= coins && c.frames >= frames {
-                    c.dominated = true;
+                    if !c.dominated {
+                        c.dominated = true;
+                        self.pending_free.push(c.node);
+                    }
                 } else if c.damaged == damaged {
                     if c.coins == coins {
                         same_coin_idx = Some(bi);
-                    } else if c.coins <= coins && c.frames >= frames {
+                    } else if c.coins <= coins && c.frames >= frames && !c.dominated {
                         c.dominated = true;
+                        self.pending_free.push(c.node);
                     }
                 }
             }
             if let Some(i) = same_coin_idx {
+                let star_set = self.intern_star_bits(f.star_bits);
                 let c = &mut self.cells[i];
                 let old = std::mem::replace(&mut c.node, node);
                 (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
                 (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
+                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
                 c.visits *= RESET;
                 c.succ *= RESET;
                 self.pending_free.push(old);
@@ -1186,7 +1777,8 @@ impl Archive {
                 g.best_frames = g.best_frames.min(frames);
                 self.note_best(i);
                 self.thin_coin_pareto(&f.key, damaged);
-                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy))
+                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos[1]))
+                    && frames >= self.trial_from
                     && frames < self.trial_cap
                 {
                     self.trial_cap = frames;
@@ -1195,9 +1787,11 @@ impl Archive {
                 return Some((i, false));
             }
             let key_copy = f.key.clone();
-            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost);
+            let star_set = self.intern_star_bits(f.star_bits);
+            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
             self.thin_coin_pareto(&key_copy, damaged);
-            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy))
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos[1]))
+                && frames >= self.trial_from
                 && frames < self.trial_cap
             {
                 self.trial_cap = frames;
@@ -1212,16 +1806,20 @@ impl Archive {
         if !damaged
             && let Some(d) = damaged_idx
             && self.cells[d].frames >= frames
+            && !self.cells[d].dominated
         {
             // A healthy state at `<= damaged.frames` strictly Pareto-dominates the damaged tier.
             self.cells[d].dominated = true;
+            self.pending_free.push(self.cells[d].node);
         }
         let existing = if damaged { damaged_idx } else { healthy_idx };
         if let Some(i) = existing {
+            let star_set = self.intern_star_bits(f.star_bits);
             let c = &mut self.cells[i];
             let old = std::mem::replace(&mut c.node, node);
             (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
             (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
+            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
             c.visits *= RESET;
             c.succ *= RESET;
             self.pending_free.push(old);
@@ -1232,7 +1830,8 @@ impl Archive {
             let g = &mut self.groups[self.cells[i].group as usize];
             g.best_frames = g.best_frames.min(frames);
             self.note_best(i);
-            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy))
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos[1]))
+                && frames >= self.trial_from
                 && frames < self.trial_cap
             {
                 self.trial_cap = frames;
@@ -1240,8 +1839,10 @@ impl Archive {
             }
             return Some((i, false));
         }
-        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost);
-        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy))
+        let star_set = self.intern_star_bits(f.star_bits);
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos[1]))
+            && frames >= self.trial_from
             && frames < self.trial_cap
         {
             self.trial_cap = frames;
@@ -1344,7 +1945,7 @@ impl Archive {
             !c.dominated
                 && c.frames >= lo
                 && c.frames < hi
-                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy))
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos[1]))
         };
         // Press through any unvisited busy cell in [lo .. hi).
         if !self.pending_busy.is_empty() && rng.random_bool(0.35) {
@@ -1614,9 +2215,18 @@ impl Archive {
             let ddd = c.key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2);
             let z = self.nodes[c.node as usize].zone;
             let lv = z >> 8;
-            let endgame = if lv == 34 { 2 } else if lv == 21 { 1 } else { 0 };
+            let st_val = st.unwrap_or(0) as i32;
+            let endgame = if lv == 25 || (lv == 16 && c.busy && st_val >= 16 && c.pos[1] >= 4000) {
+                3
+            } else if lv == 34 {
+                2
+            } else if lv == 21 {
+                1
+            } else {
+                0
+            };
             let rank = self.rank.get(c.group as usize).copied().unwrap_or(0) as i32;
-            let k = (endgame, ky.unwrap_or(0) as i32, st.unwrap_or(0) as i32, ddd, rank, -(c.frames as i64));
+            let k = (endgame, ky.unwrap_or(0) as i32, st_val, ddd, rank, -(c.frames as i64));
             if k > best_key {
                 best_key = k;
                 best_i = i;
@@ -1726,21 +2336,40 @@ impl Archive {
         let zones: Vec<u32> = self.cells.iter().map(|c| self.nodes[c.node as usize].zone).collect();
 
         let tmp_cells = format!("{dir}/cells.jsonl.tmp");
-        let mut f = BufWriter::new(File::create(&tmp_cells)?);
+        let mut f = BufWriter::with_capacity(256 * 1024, File::create(&tmp_cells)?);
         let mut offsets = Vec::with_capacity(self.cells.len());
+        let mut line = Vec::with_capacity(256);
         let mut at = 0u64;
         for (id, c) in self.cells.iter().enumerate() {
-            let key: Vec<[i32; 3]> = c.key.iter().map(|&(o, f, v)| [o as i32, f as i32, v]).collect();
-            let mut line = serde_json::json!({"id": id, "key": key, "node": c.node, "frames": c.frames,
-                "visits": c.visits, "succ": c.succ, "p": c.p(), "parent": parents[id]});
-            if let Some(m) = extra.and_then(|f| f(id, c)) {
-                line.as_object_mut().unwrap().extend(m);
+            line.clear();
+            let p = c.p();
+            let visits = if c.visits.is_finite() { c.visits } else { 0.0 };
+            let succ = if c.succ.is_finite() { c.succ } else { 0.0 };
+            let p = if p.is_finite() { p } else { 0.0 };
+            write!(&mut line, "{{\"id\":{id},\"key\":[")?;
+            for (ki, &(o, fld, val)) in c.key.iter().enumerate() {
+                if ki > 0 {
+                    line.push(b',');
+                }
+                write!(&mut line, "[{o},{fld},{val}]")?;
             }
-            let line = line.to_string();
+            write!(
+                &mut line,
+                "],\"node\":{},\"frames\":{},\"visits\":{visits},\"succ\":{succ},\"p\":{p},\"parent\":{}",
+                c.node, c.frames, parents[id]
+            )?;
+            if let Some(m) = extra.and_then(|f| f(id, c)) {
+                for (k, v) in m {
+                    line.push(b',');
+                    serde_json::to_writer(&mut line, &k)?;
+                    line.push(b':');
+                    serde_json::to_writer(&mut line, &v)?;
+                }
+            }
+            line.extend_from_slice(b"}\n");
             offsets.push(at);
-            f.write_all(line.as_bytes())?;
-            f.write_all(b"\n")?;
-            at += line.len() as u64 + 1;
+            f.write_all(&line)?;
+            at += line.len() as u64;
         }
         drop(f);
 
@@ -1771,15 +2400,19 @@ impl Archive {
         fs::rename(&tmp_cells, format!("{dir}/cells.jsonl"))?;
 
         let tmp = format!("{dir}/tree.bin.tmp");
-        let mut f = BufWriter::new(File::create(&tmp)?);
+        let mut f = BufWriter::with_capacity(256 * 1024, File::create(&tmp)?);
         f.write_all(&(self.nodes.len() as u32).to_le_bytes())?;
+        let mut pad_buf: Vec<u8> = Vec::with_capacity(4096);
         for (i, n) in self.nodes.iter().enumerate() {
             f.write_all(&n.parent.to_le_bytes())?;
             f.write_all(&n.len.to_le_bytes())?;
+            pad_buf.clear();
             for p in self.inputs(i) {
-                f.write_all(&p.button.to_be_bytes())?;
-                f.write_all(&[p.stick_x as u8, p.stick_y as u8])?;
+                pad_buf.extend_from_slice(&p.button.to_be_bytes());
+                pad_buf.push(p.stick_x as u8);
+                pad_buf.push(p.stick_y as u8);
             }
+            f.write_all(&pad_buf)?;
         }
         drop(f);
         fs::rename(&tmp, format!("{dir}/tree.bin"))?;
@@ -1887,7 +2520,7 @@ mod tests {
     }
 
     fn mk_found(key: Vec<Entry>, t: usize, group: u16, pos: [i16; 3], wedges: u8, lava_boost: bool) -> Found {
-        Found { key, t, save: None, group, busy: false, zone: 0, entered: false, pos, wedges, lava_boost }
+        Found { key, t, group, pos, wedges, lava_boost, ..Default::default() }
     }
 
     fn merge_one(a: &mut Archive, f: Found) -> Merged {
@@ -2179,5 +2812,126 @@ mod tests {
             .collect();
         assert!(active2.contains(&(90, 150)));
         assert!(!active2.iter().any(|&(c, f)| c < 90 && f >= 150));
+    }
+
+    #[test]
+    fn find_pareto_min_coins_queries_stripped_key_and_enforces_threshold() {
+        let s = dummy_save();
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1], true)
+            .with_milestone_masks(
+                vec![0, 0],
+                vec![false, false],
+                vec![false, false],
+                vec![false, false],
+                vec![false, true],
+                vec![false, false],
+                vec![None, None],
+                vec![None, Some(10)],
+            );
+        let mk_key = |coins: i32| vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345), (1, 9, coins)];
+        merge_one(&mut a, mk_found(mk_key(10), 99, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(mk_key(45), 149, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(mk_key(75), 199, 1, [0; 3], 8, false));
+
+        let stripped = vec![(0, 0, (9 << 8) | 1), (0, 2, 20), (1, 0, 12345)];
+        // Asking `find` on stripped key returns None (exact `coin_pareto` stripped),
+        // while exact key finds the 10-coin cell!
+        assert_eq!(a.find(&stripped), None);
+        let fastest = a.find(&mk_key(10)).unwrap();
+        assert_eq!(a.cells[fastest].coins, 10);
+
+        // `find_pareto_min_coins` with 40 returns the 45-coin @ 150f cell.
+        let c40 = a.find_pareto_min_coins(&stripped, 40).unwrap();
+        assert_eq!(a.cells[c40].coins, 45);
+        assert_eq!(a.cells[c40].frames, 150);
+
+        // With 70 returns 75-coin @ 200f cell.
+        let c70 = a.find_pareto_min_coins(&stripped, 70).unwrap();
+        assert_eq!(a.cells[c70].coins, 75);
+
+        // With 80 (unavailable) returns None rather than falling back to 10c!
+        assert_eq!(a.find_pareto_min_coins(&stripped, 80), None);
+    }
+
+    #[test]
+    fn coin_pareto_sub_prog_dominates_zero_coin_star_and_lens() {
+        let s = dummy_save();
+        // obj 0 = Root, obj 1 = Stage (coin_pareto), obj 2 = StarCollect, obj 3 = Lens
+        let mut a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1, 1, 1], true)
+            .with_milestone_masks(
+                vec![0, 0, 0, 0],
+                vec![false, false, true, false],
+                vec![false, false, false, false],
+                vec![false, false, false, false],
+                vec![false, true, false, false],
+                vec![false, false, false, true],
+                vec![None, None, None, None],
+                vec![None, Some(50), None, None],
+            );
+        // 0c near regular star (StarCollect field 1 = 0): near_star_bonus must be 0 while coins < 100!
+        let k_star0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 1), (1, 9, 0), (2, 1, 0)];
+        // 0c in a BLJ Lens (Lens field 4 = 1): capped at 15 while coins < 100!
+        let k_lens0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 2), (1, 9, 0), (3, 4, 1)];
+        // 30c normal cell: coins_bonus = (30/5)*6 = 36 > 15 and > 0!
+        let k_c30 = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 3), (1, 9, 30)];
+        // 100c near companion star: coins_bonus = 120 + near_star_bonus = 40 -> 160!
+        let k_c100_star = vec![(0, 0, (8 << 8) | 1), (0, 2, 62), (1, 0, 4), (1, 9, 100), (2, 1, 0)];
+
+        merge_one(&mut a, mk_found(k_star0.clone(), 50, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(k_lens0.clone(), 60, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(k_c30.clone(), 120, 1, [0; 3], 8, false));
+        merge_one(&mut a, mk_found(k_c100_star.clone(), 300, 1, [0; 3], 8, false));
+
+        let l_star0 = a.cells[a.find(&k_star0).unwrap()].lane as usize;
+        let l_lens0 = a.cells[a.find(&k_lens0).unwrap()].lane as usize;
+        let l_c30 = a.cells[a.find(&k_c30).unwrap()].lane as usize;
+        let l_c100 = a.cells[a.find(&k_c100_star).unwrap()].lane as usize;
+
+        assert_eq!(a.groups[1].lanes[l_star0].sub_prog, 0);
+        assert_eq!(a.groups[1].lanes[l_lens0].sub_prog, 15);
+        assert_eq!(a.groups[1].lanes[l_c30].sub_prog, 36);
+        assert!(a.groups[1].lanes[l_c30].sub_prog > a.groups[1].lanes[l_lens0].sub_prog);
+        assert_eq!(a.groups[1].lanes[l_c100].sub_prog, 160);
+    }
+
+    #[test]
+    fn countdown_object_count_and_hp_boss_drive_sub_prog() {
+        let s = dummy_save();
+        // obj 0 = Root, obj 1 = Stage, obj 2 = ObjectCount(max_count=4), obj 3 = EyerokPunchEye(max_hp=8)
+        let a = Archive::new(&s, &s, vec![(0, 0, 0)], 0)
+            .with_groups(vec![0, 1, 1, 1], true)
+            .with_milestone_masks(
+                vec![0, 0, 1, 3],
+                vec![false, false, false, false],
+                vec![false, false, false, false],
+                vec![false, false, false, false],
+                vec![false, true, false, false],
+                vec![false, false, false, false],
+                vec![None, None, None, None],
+                vec![None, Some(50), None, None],
+            )
+            .with_countdown_bonuses(vec![None, None, Some(4), None], vec![None, None, None, Some(8)]);
+        let mut a = a.fresh_like(&s, &s, vec![(0, 0, 0)], 0);
+
+        let k_p4 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 1), (2, 0, 4)];
+        let k_p2 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 2), (2, 0, 2)];
+        let k_p0 = vec![(0, 0, (8 << 8) | 1), (0, 2, 60), (1, 0, 3), (2, 0, 0)];
+        let k_eye8 = vec![(0, 0, (8 << 8) | 3), (0, 2, 60), (1, 0, 4), (3, 0, 8)];
+        let k_eye5 = vec![(0, 0, (8 << 8) | 3), (0, 2, 60), (1, 0, 5), (3, 0, 5)];
+        let k_eye0 = vec![(0, 0, (8 << 8) | 3), (0, 2, 60), (1, 0, 6), (3, 0, 0), (3, 1, 2)];
+
+        for (idx, k) in [k_p4.clone(), k_p2.clone(), k_p0.clone(), k_eye8.clone(), k_eye5.clone(), k_eye0.clone()].into_iter().enumerate() {
+            merge_one(&mut a, mk_found(k, 50 + idx * 10, 1, [0; 3], 8, false));
+        }
+
+        let sub = |k: &Vec<Entry>| a.groups[1].lanes[a.cells[a.find(k).unwrap()].lane as usize].sub_prog;
+        assert_eq!(sub(&k_p4), 0);
+        assert_eq!(sub(&k_p2), 20);
+        assert_eq!(sub(&k_p0), 40);
+        assert_eq!(sub(&k_eye8), 0);
+        assert_eq!(sub(&k_eye5), 30);
+        assert_eq!(sub(&k_eye0), 80);
     }
 }

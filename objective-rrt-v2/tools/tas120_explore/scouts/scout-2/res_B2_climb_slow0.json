@@ -1,0 +1,63 @@
+{
+  "tag": "B2_climb_slow0",
+  "dt": 45.3,
+  "frames": 3050047,
+  "ttc_cells": 304,
+  "max_stars": 98,
+  "max_coins_bin": 0,
+  "max_rc": 0,
+  "star_sets_gt98": 0,
+  "bsw_states": {},
+  "rng_buckets": {
+    "PreRRPaintingRng": 0,
+    "PreTTCPaintingRng": 0
+  },
+  "best_m64": null,
+  "ga": {
+    "Mission::ReachStar": {
+      "added": 150,
+      "frames": 2777460,
+      "improved": 32,
+      "met": 0,
+      "rate": 0.046453900709219856,
+      "succ": 37,
+      "tried": 139
+    },
+    "Platform::Board": {
+      "added": 0,
+      "frames": 9660,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.25,
+      "succ": 0,
+      "tried": 2
+    },
+    "Platform::Ride": {
+      "added": 3,
+      "frames": 9244,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.2875,
+      "succ": 1,
+      "tried": 2
+    },
+    "Star::Collect": {
+      "added": 5,
+      "frames": 216386,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.11499999999999999,
+      "succ": 1,
+      "tried": 8
+    },
+    "TwoStar::CoinRun": {
+      "added": 10,
+      "frames": 8437,
+      "improved": 0,
+      "met": 0,
+      "rate": 0.3833333333333333,
+      "succ": 1,
+      "tried": 1
+    }
+  }
+}

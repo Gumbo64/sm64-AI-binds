@@ -12,11 +12,13 @@ pub mod layout;
 pub mod mover;
 mod read;
 pub mod records;
+pub mod state_hash;
 pub mod version;
 
 use std::sync::Arc;
 
-pub use read::{bhv_addr, bhv_name, check_layout, read_state};
+pub use read::{bhv_addr, bhv_name, check_layout, read_state, read_state_for_version};
+pub use state_hash::{CourseProfile, StateHashInfo, read_state_hash, state_hash_u64};
 /// "Earliest arrival near a point": the records hook ([`records`]).
 pub use records::earliest_near;
 pub use version::Version;
@@ -115,6 +117,9 @@ pub struct St {
     pub pos: [f32; 3],
     pub vel: [f32; 3],
     pub forward_vel: f32,
+    /// `slideVelX`, `slideVelZ` (`gMarioStates + 0x58/0x5c`): conserved across water
+    /// plunges and level warps (e.g. VCutM SBLJ -> Castle Grounds moat bank Z-exit).
+    pub slide_vel: [f32; 2],
     pub yaw: i16,
     /// Mario's pitch (`faceAngle[0]`): positive is nose up. Swimming, flying
     /// and the cannon steer it; on the ground it stays 0.
@@ -212,6 +217,10 @@ pub struct St {
     pub save_flags: u32,
     /// Tick Tock Clock speed setting (`gTTCSpeedSetting`): 0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED.
     pub ttc_speed: u8,
+    /// Current 16-bit PRNG state (`gRandomSeed16`).
+    pub rng_seed: u16,
+    /// Current global frame counter (`gGlobalTimer`).
+    pub global_timer: u32,
     pub objects: Option<Arc<Vec<Obj>>>,
 }
 
@@ -255,6 +264,16 @@ impl St {
 
     pub fn zone(&self) -> (u16, u8) {
         (self.level, self.area)
+    }
+
+    /// Conserved slide speed `hypot(slideVelX, slideVelZ)` (survives water plunges and level warps).
+    pub fn stored_speed(&self) -> f32 {
+        self.slide_vel[0].hypot(self.slide_vel[1])
+    }
+
+    /// Whether Mario is outside the Main Universe `[-8192, 8192]^2` (in a Parallel Universe).
+    pub fn in_pu(&self) -> bool {
+        self.pos[0].abs() > 8192.0 || self.pos[2].abs() > 8192.0
     }
 
     pub fn action_has(&self, flag: u32) -> bool {

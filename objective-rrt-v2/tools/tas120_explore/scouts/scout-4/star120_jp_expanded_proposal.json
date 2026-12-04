@@ -1,0 +1,5387 @@
+{
+  "name": "Star120JP",
+  "version": "jp",
+  "doc": "120-Star JP Run Config + Route-Aware Hierarchical Bucketing Atlas following tasvideos-7310M-120star across 4 Macro-Phases (0-33*, 33-74*, 74-118*, 118-120* + Ending), skipping Bowser 1 via VCutM SBLJ and exploiting JP-open JRB Star 5.",
+  "config": {
+    "tech": "all",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit,rnggrind,bljany",
+    "exclude_directives": [
+      "Sign::Read",
+      "OneUp::Collect",
+      "OneUpTrigger::Touch",
+      "Mario::Wait"
+    ],
+    "near_star_boost": [
+      28.0,
+      12.0
+    ],
+    "directive_weights": {
+      "Coin::Collect": 0.12,
+      "CoinFormation::Sweep": 0.4,
+      "Coins::Milestone": 0.8,
+      "Coins::Reach100": 1.2,
+      "TwoStar::CoinRun": 1.8,
+      "TwoStar::WingRing": 2.4,
+      "OneUp::Collect": 0.08,
+      "OneUpTrigger::Touch": 0.08,
+      "Heart::Spin": 0.08,
+      "Mario::PosDist": 0.08,
+      "Mario::Settle": 0.08,
+      "Cannon::Enter": 0.35,
+      "Post::Circle": 0.08,
+      "Pole::Climb": 0.25,
+      "Sign::Read": 0.08,
+      "Teleporter::Enter": 0.25,
+      "TripleJumpWallKick::Climb": 0.15,
+      "WallKick::Climb": 0.15,
+      "WallKick::SideFlip": 0.15,
+      "WallKick::Chain": 0.15,
+      "Enemy::Defeat": 0.35,
+      "Object::Grab": 0.35,
+      "Bobomb::Throw": 0.35,
+      "Door::Enter": 0.6,
+      "Platform::Ride": 0.9,
+      "Platform::Board": 0.9,
+      "SecretEntrance::*": 8.0,
+      "BowserStage::*": 8.0,
+      "Pipe::*": 8.0,
+      "KeyDoor::*": 8.0,
+      "Zone::*": 8.0,
+      "Bowser::*": 8.0,
+      "Mips::*": 8.0,
+      "CapSwitch::*": 10.0,
+      "TtcClock::*": 10.0,
+      "WingRed::*": 8.0,
+      "Tech::ToadHmcKnockback": 8.0,
+      "Tech::FastExit": 8.0,
+      "Mission::BowserCourse": 8.0,
+      "Mission::DddSubBoard": 8.0,
+      "PurpleSwitch::Press": 8.0,
+      "Npc::Talk": 8.0,
+      "Tech::Door30Blj": 8.0,
+      "Tech::MipsDoor1Clip": 8.0,
+      "Tech::MipsClip": 8.0,
+      "Tech::Door50Blj": 8.0,
+      "Tech::Climb3F": 8.0,
+      "Tech::EndlessStairsBlj": 8.0,
+      "WarpFloor::*": 3.5,
+      "WarpHole::*": 1.5,
+      "Star::*": 4.5,
+      "Boss::*": 4.5,
+      "WhompKing::*": 4.5,
+      "BigBully::*": 4.5,
+      "Bully::*": 4.5,
+      "Klepto::*": 4.5,
+      "Hmc::*": 4.5,
+      "Pyramid::*": 4.5,
+      "PyramidPillar::*": 4.5,
+      "Pillar::*": 4.5,
+      "SecretTrigger::*": 4.5,
+      "Secrets::*": 4.5,
+      "StarDoor::*": 4.5,
+      "Painting::*": 4.5,
+      "Warp::*": 4.5,
+      "Tuxie::*": 4.5,
+      "PenguinRace::*": 4.5,
+      "RedCoin::*": 4.5,
+      "Mission::*": 4.5,
+      "Post::Pound": 4.5,
+      "Tech::Lblj": 4.5,
+      "Tech::WfClimb": 4.5,
+      "Rng::Toggle": 0.15
+    }
+  },
+  "atlas": {
+    "kind": "Root",
+    "name": "Star120JPAtlas",
+    "params": {
+      "grid_log2": 10,
+      "key_red_coins": false,
+      "key_holding": false,
+      "key_ddd_sub": true,
+      "key_save_mask": 521207758,
+      "key_course_stars": true
+    },
+    "children": [
+      {
+        "kind": "Busy",
+        "name": "Busy",
+        "params": {}
+      },
+      {
+        "kind": "DialogOption",
+        "name": "Dialog",
+        "params": {}
+      },
+      {
+        "kind": "SaveMenuOption",
+        "name": "SaveMenu",
+        "params": {}
+      },
+      {
+        "kind": "ActSelectOption",
+        "name": "ActSelect",
+        "params": {}
+      },
+      {
+        "kind": "Stage",
+        "name": "CastleGrounds",
+        "doc": "Phase 1 (0-33*): Boot -> LakituSkip -> Castle Door / Moat VCutM entry.",
+        "params": {
+          "level": 16,
+          "area": 1,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 1,
+          "directive_rules": [
+            {
+              "max_stars": 0,
+              "min_z": -1200.0,
+              "weights": {
+                "Tech::LakituSkip": 24.0,
+                "Lakitu::Intro": 0.0,
+                "*": 0.2
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "Side",
+            "name": "CastleFrontDoor",
+            "params": {
+              "point": [
+                0,
+                803,
+                -3155
+              ],
+              "normal": [
+                0,
+                0,
+                -1
+              ],
+              "radius": 1200
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_VCutM",
+        "doc": "Phase 1 Visit #0: Vanish Cap switch + 8 red coins.",
+        "params": {
+          "level": 18,
+          "max_keys": 0,
+          "max_stars": 32,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 4,
+          "directive_weights": {
+            "CapSwitch::CutsceneSkip": 28.0,
+            "CapSwitch::Press": 24.0,
+            "RedCoin::Next": 20.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "VCutMCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "VCutMStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "VCutMSwitchNear",
+            "params": {
+              "bhv": [
+                "bhvCapSwitch"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "CapSwitchPress",
+                "name": "VCutMSwitch",
+                "params": {
+                  "step": 300
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_0to33",
+        "doc": "Phase 1 (0-33*): Castle Lobby hub with BLJ/SBLJ lenses for CCM, PSS, BitDW, TotWC, WF, BoB, Courtyard/BBH.",
+        "params": {
+          "level": 6,
+          "area": 1,
+          "max_keys": 0,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 2
+        },
+        "children": [
+          {
+            "kind": "Lens",
+            "name": "LobbyBLJStairs",
+            "params": {
+              "center": [
+                -1024,
+                512,
+                -1650
+              ],
+              "radius": 520,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "LobbySBLJ",
+            "params": {
+              "center": [
+                -1024,
+                0,
+                -250
+              ],
+              "radius": 520,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyWFDoor",
+            "params": {
+              "point": [
+                256,
+                0,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1600
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyCCMDoor",
+            "params": {
+              "point": [
+                -2303,
+                0,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1600
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyPSSDoor",
+            "params": {
+              "point": [
+                640,
+                512,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1500
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "LobbyStarDoor8",
+            "params": {
+              "point": [
+                -2652,
+                512,
+                -1463
+              ],
+              "normal": [
+                0.7071,
+                0,
+                0.7071
+              ],
+              "radius": 1800
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Courtyard_0to33",
+        "doc": "Phase 1: Castle Courtyard access to Big Boo's Haunt.",
+        "params": {
+          "level": 26,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 6
+        },
+        "children": [
+          {
+            "kind": "BooHitFromBehind",
+            "name": "CourtyardBigBoo",
+            "params": {
+              "max_dist": 1400
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_CCM",
+        "doc": "Phase 1 (Visits #1-6): Cool, Cool Mountain exterior (100c+S3, S1-S6).",
+        "params": {
+          "level": 5,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 8,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "TuxieReturnBaby",
+            "name": "CCMTuxie",
+            "params": {
+              "step": 600,
+              "max_dist": 1400
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "CCMStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "SnowmanWakeBody",
+            "name": "CCMSnowmanWake",
+            "params": {
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "SnowmanLeadBody",
+            "name": "CCMSnowmanLead",
+            "params": {}
+          },
+          {
+            "kind": "SnowmanFinish",
+            "name": "CCMSnowmanFinish",
+            "params": {
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "CCMCannonFire",
+            "params": {
+              "yaw_sectors": 64,
+              "pitch_sectors": 16,
+              "miss_step": 250.0
+            }
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "CCMCannonFlight",
+            "params": {
+              "flight_step": 500.0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_CCM_Slide",
+        "doc": "Phase 1: Cool, Cool Mountain slide (72 yellow coins + race star).",
+        "params": {
+          "level": 5,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 9,
+          "progress": {
+            "kind": "spline",
+            "name": "ccm"
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "CCMSlideStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "PenguinRaceTalk",
+            "name": "CCMPenguinTalk",
+            "params": {
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "PenguinRaceWin",
+            "name": "CCMPenguinRace",
+            "params": {
+              "step": 400
+            }
+          },
+          {
+            "kind": "PenguinRaceClaim",
+            "name": "CCMPenguinClaim",
+            "params": {
+              "max_dist": 1200
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_PSS",
+        "doc": "Phase 1 (Visits #7, #10): Princess's Secret Slide S1 (Box) & S2 (<21s).",
+        "params": {
+          "level": 27,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 10,
+          "progress": {
+            "kind": "spline",
+            "name": "pss"
+          }
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "PSSStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitDW",
+        "doc": "Phase 1 (Visit #8): BitDW 8 Red Coins ONLY (skips Bowser 1 like 7310M).",
+        "params": {
+          "level": 17,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 12,
+          "directive_weights": {
+            "RedCoin::Next": 24.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0,
+            "Pipe::Enter": 0.0
+          },
+          "progress": {
+            "kind": "spline",
+            "name": "bitdw"
+          }
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "BitDWMovingPlats",
+            "params": {
+              "center": [
+                1500,
+                600,
+                0
+              ],
+              "radius": 900,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BitDWRedStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "BitDWSwitchNear",
+            "params": {
+              "bhv": [
+                "bhvFloorSwitchAnimatesObject"
+              ],
+              "radius": 1000.0
+            },
+            "children": [
+              {
+                "kind": "PurpleSwitchPress",
+                "name": "BitDWPurpleSwitch",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TotWC",
+        "doc": "Phase 1 (Visit #9): Tower of the Wing Cap switch + 8 red coins.",
+        "params": {
+          "level": 29,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 14,
+          "directive_weights": {
+            "CapSwitch::CutsceneSkip": 28.0,
+            "CapSwitch::Press": 24.0,
+            "WingRed::Next": 24.0,
+            "RedCoin::Next": 20.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "TotWCCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "TotWCStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "TotWCSwitchNear",
+            "params": {
+              "bhv": [
+                "bhvCapSwitch"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "CapSwitchPress",
+                "name": "TotWCSwitch",
+                "params": {
+                  "step": 300
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WF",
+        "doc": "Phase 1 (Visits #11-16): Whomp's Fortress (100c+S4, Whomp King, Owlless, Cannonless).",
+        "params": {
+          "level": 24,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 16,
+          "directive_weights": {
+            "Owlless::Cage": 20.0,
+            "Wf::Cless": 20.0,
+            "Wf::TopKick": 18.0,
+            "Boss::WhompFast": 20.0,
+            "Star::Collect": 24.0
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "WFBlueSwitch",
+            "params": {
+              "level": 24,
+              "area": 1
+            }
+          },
+          {
+            "kind": "WhompKingPound",
+            "name": "WFWhompKing",
+            "params": {
+              "step": 800,
+              "act": 1,
+              "max_dist": 1500
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "WFStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "WFPreBlueSwitchRng",
+            "doc": "Exact bhvBlueCoinSwitch (-2500, 384, -250) approach on V014 100c.",
+            "params": {
+              "level": 24,
+              "area": 1,
+              "center": [
+                -2500.0,
+                480.0,
+                -250.0
+              ],
+              "radius": 600.0,
+              "grid_log2": 0,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_coins": 10,
+              "max_coins": 90,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "WFMidRampRng",
+            "doc": "Mid-ramp before Piranha/Thwomp coin scatter (~20c in 7310M).",
+            "params": {
+              "level": 24,
+              "area": 1,
+              "center": [
+                1412.0,
+                922.0,
+                2645.0
+              ],
+              "radius": 600.0,
+              "grid_log2": 0,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_coins": 10,
+              "max_coins": 85,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "BossWhompFast",
+            "name": "WFWhompFast",
+            "params": {}
+          },
+          {
+            "kind": "CannonFire",
+            "name": "WFCannonFire",
+            "params": {
+              "yaw_sectors": 64,
+              "pitch_sectors": 16,
+              "miss_step": 250.0
+            }
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "WFCannonFlight",
+            "params": {
+              "flight_step": 500.0
+            }
+          },
+          {
+            "kind": "HootRide",
+            "name": "WFHoot",
+            "params": {
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "WFPoleNear",
+            "params": {
+              "bhv": [
+                "bhvGiantPole"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "WFPole",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BoB",
+        "doc": "Phase 1 (Visits #17-22): Bob-omb Battlefield (100c+S2, S6 DeathExit, Wing/BLJ, 8r).",
+        "params": {
+          "level": 9,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 18,
+          "directive_weights": {
+            "Tech::FastExit": 18.0,
+            "TwoStar::WingRing": 14.0,
+            "Post::Pound": 16.0
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0,
+                "KoopaRace::ReachFlag": 24.0,
+                "KoopaRace::Claim": 28.0,
+                "Npc::Talk": 14.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "BoBCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "BossHit",
+            "name": "BoBKingBobomb",
+            "params": {
+              "max_dist": 1400
+            }
+          },
+          {
+            "kind": "PostPound",
+            "name": "BoBChompPost",
+            "params": {
+              "level": 9,
+              "max_dist": 1400
+            }
+          },
+          {
+            "kind": "KoopaRaceReachFlag",
+            "name": "BoBKoopaRace",
+            "params": {
+              "step": 300
+            }
+          },
+          {
+            "kind": "KoopaRaceClaim",
+            "name": "BoBKoopaClaim",
+            "params": {
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BoBStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "BoBMidFieldRng",
+            "doc": "BoB mid-field pre-mountain choke (V018/V019 Pure_RNG).",
+            "params": {
+              "level": 9,
+              "area": 1,
+              "center": [
+                -1400.0,
+                100.0,
+                1800.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 15,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "BossGrabRelease",
+            "name": "BoBKingGrabRelease",
+            "params": {}
+          },
+          {
+            "kind": "Lens",
+            "name": "BoBKingRimLens",
+            "doc": "Summit west rim (x~1298) for 1-frame ACT_PICKING_UP -> ACT_DIVE_SLIDE King Bob-omb fast throws.",
+            "params": {
+              "center": [
+                1310.0,
+                4293.0,
+                -5250.0
+              ],
+              "radius": 420.0,
+              "grid_log2": 6,
+              "speed_step": 16.0,
+              "yaw_sectors": 8,
+              "while_object": "bhvKingBobomb"
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "BoBSecrets",
+            "params": {
+              "bhv": [
+                "bhvHiddenStarTrigger"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "BoBSecretNear",
+            "params": {
+              "bhv": [
+                "bhvHiddenStarTrigger"
+              ],
+              "radius": 1400.0
+            },
+            "children": [
+              {
+                "kind": "SecretTriggerTouch",
+                "name": "BoBSecretTouch",
+                "params": {
+                  "step": 450
+                }
+              }
+            ]
+          },
+          {
+            "kind": "CannonFire",
+            "name": "BoBCannonFire",
+            "params": {
+              "yaw_sectors": 64,
+              "pitch_sectors": 16,
+              "miss_step": 250.0
+            }
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "BoBCannonFlight",
+            "params": {
+              "flight_step": 500.0
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "BoBKoopaTalk",
+            "params": {
+              "bhv": "bhvKoopa",
+              "param2": [
+                2
+              ],
+              "star_bhv": "self",
+              "max_dist": 1600,
+              "step": 400
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BBH",
+        "doc": "Phase 1 (Visits #23-28): Big Boo's Haunt (100c+S2 with ObjectCount Boos, S1-S6).",
+        "params": {
+          "level": 4,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 20,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0,
+                "Door::Enter": 12.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "BBHCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "BBHBoos",
+            "params": {
+              "bhv": [
+                "bhvGhostHuntBoo",
+                "bhvBoo",
+                "bhvMerryGoRoundBoo"
+              ],
+              "max_count": 14
+            }
+          },
+          {
+            "kind": "BigBooHit",
+            "name": "BBHBigBoo",
+            "params": {
+              "max_dist": 1500
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BBHStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "BBHFoyerRng",
+            "doc": "Mansion foyer pre-Boo swarm & moving-platform gt phase (V024 Pure_GT, V026/V027 Pure_RNG).",
+            "params": {
+              "level": 4,
+              "area": 1,
+              "center": [
+                231.0,
+                100.0,
+                -734.0
+              ],
+              "radius": 650.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 0,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "BBH2FBlueSwitchRng",
+            "doc": "Exact 2F bhvBlueCoinSwitch (640, 1741, 760) on V027 100c.",
+            "params": {
+              "level": 4,
+              "area": 1,
+              "center": [
+                640.0,
+                1741.0,
+                760.0
+              ],
+              "radius": 550.0,
+              "grid_log2": 0,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_coins": 15,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "BBHBlueSwitch",
+            "params": {
+              "level": 4,
+              "area": 1
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "BBHGhostHuntBoos",
+            "params": {
+              "bhv": [
+                "bhvGhostHuntBoo"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "BBHMerryGoRoundBoos",
+            "params": {
+              "bhv": [
+                "bhvMerryGoRoundBoo"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "BBHBooksNear",
+            "params": {
+              "bhv": [
+                "bhvBookSwitch"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "BookPunch",
+                "name": "BBHBook0",
+                "params": {
+                  "index": 0,
+                  "step": 300
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "BBHBooksNear1",
+            "params": {
+              "bhv": [
+                "bhvBookSwitch"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "BookPunch",
+                "name": "BBHBook1",
+                "params": {
+                  "index": 1,
+                  "step": 300
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "BBHBooksNear2",
+            "params": {
+              "bhv": [
+                "bhvBookSwitch"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "BookPunch",
+                "name": "BBHBook2",
+                "params": {
+                  "index": 2,
+                  "step": 300
+                }
+              }
+            ]
+          },
+          {
+            "kind": "MrICircle",
+            "name": "BBHMrI",
+            "params": {}
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "BBHMovingPlats",
+            "params": {
+              "center": [
+                1200.0,
+                750.0,
+                1400.0
+              ],
+              "radius": 1200.0,
+              "grid_log2": 7,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "VCutM_SBLJ",
+        "doc": "Phase 1 -> Phase 2 (Visit #29): Return BLJ out of VCutM directly into Basement/DDD (skipping Bowser 1).",
+        "params": {
+          "level": 18,
+          "max_keys": 0,
+          "min_stars": 33,
+          "max_stars": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 22
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "VCutMSBLJCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "VCutMSBLJLens",
+            "params": {
+              "center": [
+                1350,
+                -1400,
+                -6200
+              ],
+              "radius": 1000,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Basement_33to74",
+        "doc": "Phase 2 (33-74*): Castle Basement hub (MIPS 1/2, Toad 1 HMC knockback, DDD, BitFS, HMC, LLL, SSL).",
+        "params": {
+          "level": 6,
+          "area": 3,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 25,
+          "directive_weights": {
+            "Tech::ToadHmcKnockback": 24.0,
+            "Mips::Catch": 18.0,
+            "Npc::Talk": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "MipsCatch",
+            "name": "BasementMips",
+            "params": {
+              "max_dist": 1400,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "BasementToad1",
+            "params": {
+              "bhv": "bhvToadMessage",
+              "step": 350,
+              "max_dist": 900,
+              "skip_if_save_flag": 16777216,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BasementStar",
+            "params": {
+              "step": 400,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "BasementStarDoor30",
+            "params": {
+              "point": [
+                307,
+                -1074,
+                1997
+              ],
+              "normal": [
+                -1,
+                0,
+                0
+              ],
+              "radius": 1800
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreSSLPaintingRng",
+            "doc": "Pre-SSL wall painting entry sphere (feeds multi-seed entry bank into V057 SSL 100c).",
+            "params": {
+              "level": 6,
+              "area": 3,
+              "center": [
+                -2923.0,
+                -1177.0,
+                -1124.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BasementMipsGrabLens",
+            "doc": "Fine speed/yaw lens in Basement MIPS hallway for fv=-269 slide-grabs (V038/V047).",
+            "params": {
+              "center": [
+                -1300.0,
+                -1100.0,
+                -2200.0
+              ],
+              "radius": 850.0,
+              "grid_log2": 7,
+              "speed_step": 25.0,
+              "yaw_sectors": 8,
+              "while_object": "bhvMips"
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "BasementMoatPillars",
+            "params": {
+              "bhv": [
+                "bhvWaterLevelPillar"
+              ],
+              "max_count": 2
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Lobby_33to74",
+        "doc": "Phase 2 (34-74*): Castle Lobby access for JRB, Secret Aquarium, and Upstairs Key Door.",
+        "params": {
+          "level": 6,
+          "area": 1,
+          "min_stars": 34,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 26
+        },
+        "children": [
+          {
+            "kind": "Side",
+            "name": "Phase2UpstairsKeyDoor",
+            "params": {
+              "point": [
+                -1023,
+                512,
+                -1074
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1500
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "Phase2BasementDoor",
+            "params": {
+              "point": [
+                -1023,
+                -1074,
+                922
+              ],
+              "normal": [
+                0,
+                0,
+                1
+              ],
+              "radius": 1500
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_DDD",
+        "doc": "Phase 2 (Visits #30-35): Dire, Dire Docks Area 1 (100c+S3 tight +6c slack, S1-S6).",
+        "params": {
+          "level": 23,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 28,
+          "progress": {
+            "kind": "axis",
+            "axis": "x",
+            "offset": 3000.0,
+            "step": 500.0,
+            "weight": 3
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "DDDCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "DDDStarA1",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "DDDChestNear",
+            "params": {
+              "bhv": [
+                "bhvTreasureChestBottom"
+              ],
+              "radius": 1200.0
+            },
+            "children": [
+              {
+                "kind": "ChestOpen",
+                "name": "DDDChests",
+                "params": {
+                  "set": "Ddd",
+                  "step": 250
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "DDDMantaNear",
+            "params": {
+              "bhv": [
+                "bhvMantaRayWaterRing"
+              ],
+              "radius": 1200.0
+            },
+            "children": [
+              {
+                "kind": "WaterRingSwimThrough",
+                "name": "DDDMantaRings",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_DDD_Sub",
+        "doc": "Phase 2: Dire, Dire Docks Area 2 (Sub Star 1, Poles 8r + 100c, Chests, Jet Stream).",
+        "params": {
+          "level": 23,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 29,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "DDDBlueSwitch",
+            "params": {
+              "level": 23,
+              "area": 2
+            }
+          },
+          {
+            "kind": "PurpleSwitchPress",
+            "name": "DDDPurpleSwitch",
+            "params": {
+              "step": 600,
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "DDDStarA2",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "DDDJetRingNear",
+            "params": {
+              "bhv": [
+                "bhvJetStreamWaterRing"
+              ],
+              "radius": 1200.0
+            },
+            "children": [
+              {
+                "kind": "WaterRingSwimThrough",
+                "name": "DDDJetRings",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "DDDPoleNear",
+            "params": {
+              "bhv": [
+                "bhvDDDPole"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "DDDPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitFS",
+        "doc": "Phase 2 (Visit #36): BitFS 8 Red Coins + pipe to Bowser 2 with declarative Spline progress.",
+        "params": {
+          "level": 19,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 32,
+          "directive_weights": {
+            "RedCoin::Next": 22.0,
+            "Mission::ReachRedCoinStar": 24.0,
+            "Star::Collect": 24.0,
+            "Pipe::Enter": 22.0,
+            "Mission::BowserCourse": 20.0
+          },
+          "progress": {
+            "kind": "spline",
+            "name": "bitfs"
+          }
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "BitFSMovingPlats",
+            "params": {
+              "center": [
+                1200,
+                -1800,
+                0
+              ],
+              "radius": 1000,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BitFSRedStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BitFSPipe",
+            "params": {
+              "center": [
+                6735,
+                3681,
+                99
+              ],
+              "radius": 600,
+              "grid_log2": 7,
+              "speed_step": 0,
+              "yaw_sectors": 4,
+              "actions": []
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "BitFSPoleNear",
+            "params": {
+              "bhv": [
+                "bhvPoleGrabbing"
+              ],
+              "radius": 800.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "BitFSPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser2",
+        "doc": "Phase 2 (Visit #37): Bowser in the Fire Sea fight for Upstairs Key.",
+        "params": {
+          "level": 33,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 36,
+          "directive_weights": {
+            "Bowser::*": 24.0,
+            "Star::Collect": 28.0,
+            "Dialog::Read": 24.0,
+            "Object::Grab": 0.0
+          }
+        },
+        "children": [
+          {
+            "kind": "Boss",
+            "name": "Bowser2Fight",
+            "params": {
+              "bhv": "bhvBowser",
+              "boss_grid_log2": 8,
+              "step": 200,
+              "sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_CotMC",
+        "doc": "Phase 2 (Visit #40): Cavern of the Metal Cap switch + 8 red coins.",
+        "params": {
+          "level": 28,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 38,
+          "directive_weights": {
+            "CapSwitch::CutsceneSkip": 28.0,
+            "CapSwitch::Press": 24.0,
+            "RedCoin::Next": 20.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "CotMCCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "CotMCStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "CotMCSwitchNear",
+            "params": {
+              "bhv": [
+                "bhvCapSwitch"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "CapSwitchPress",
+                "name": "CotMCSwitch",
+                "params": {
+                  "step": 300
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_HMC",
+        "doc": "Phase 2 (Visits #39, #41-46): Hazy Maze Cave (100c+S2, S3-S6 DeathExit, CotMC entry).",
+        "params": {
+          "level": 7,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 1,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 40,
+          "directive_weights": {
+            "Tech::FastExit": 18.0,
+            "Pole::Climb": 16.0
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 6.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "HMCCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "PurpleSwitchPress",
+            "name": "HMCPurpleSwitch",
+            "params": {
+              "step": 600,
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "HMCBlueSwitch",
+            "params": {
+              "level": 7,
+              "area": 1
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "HMCStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "HMCPreBlueSwitchRng",
+            "doc": "Exact bhvBlueCoinSwitch (5145, -767, -2954) + Rolling Rocks/Eye timing on V041 100c.",
+            "params": {
+              "level": 7,
+              "area": 1,
+              "center": [
+                5145.0,
+                -767.0,
+                -2954.0
+              ],
+              "radius": 650.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 15,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "HMCToxicDorrieRng",
+            "doc": "Toxic Maze / Dorrie cavern transit (~40-60c in 7310M, Both_RNG_and_GT).",
+            "params": {
+              "level": 7,
+              "area": 1,
+              "center": [
+                2100.0,
+                -900.0,
+                -4300.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 20,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "HMCElevatorNear",
+            "params": {
+              "bhv": [
+                "bhvHmcElevatorPlatform"
+              ],
+              "radius": 1100.0
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "HMCElevator",
+                "params": {
+                  "bhv": [
+                    "bhvHmcElevatorPlatform"
+                  ],
+                  "step": 350,
+                  "grid_log2": 8
+                }
+              }
+            ]
+          },
+          {
+            "kind": "MrICircle",
+            "name": "HMCMrI",
+            "params": {}
+          },
+          {
+            "kind": "Near",
+            "name": "HMCPoleNear",
+            "params": {
+              "bhv": [
+                "bhvPoleGrabbing"
+              ],
+              "radius": 800.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "HMCPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "HMCRollingRocks",
+            "params": {
+              "center": [
+                -4200.0,
+                1500.0,
+                -4500.0
+              ],
+              "radius": 1400.0,
+              "grid_log2": 7,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_LLL",
+        "doc": "Phase 2 (Visits #48-53): Lethal Lava Land exterior (100c+S5 shell, 8r, Bullies).",
+        "params": {
+          "level": 22,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 42,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ],
+          "key_supply_sig": true,
+          "directive_weights": {
+            "Shell::Ride": 14.0
+          }
+        },
+        "children": [
+          {
+            "kind": "BigBullyPushOff",
+            "name": "LLLBigBully",
+            "params": {
+              "max_dist": 1500
+            }
+          },
+          {
+            "kind": "BullyPushOff",
+            "name": "LLLBullies",
+            "params": {
+              "max_dist": 1400
+            }
+          },
+          {
+            "kind": "ShellRide",
+            "name": "LLLShell",
+            "params": {
+              "step": 300
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "LLLStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "LLLEntryPhaseRng",
+            "doc": "LLL spawn platform gGlobalTimer bully/tilting-platform cycle (V048..V052 Pure_GT + V053).",
+            "params": {
+              "level": 22,
+              "area": 1,
+              "center": [
+                -3837.0,
+                150.0,
+                6272.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 0,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "MrICircle",
+            "name": "LLLMrI",
+            "params": {}
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "LLLMrICount",
+            "params": {
+              "bhv": [
+                "bhvMrI"
+              ],
+              "max_count": 2
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_LLL_Volcano",
+        "doc": "Phase 2: Lethal Lava Land Volcano interior (S5 + 100c finish, S6).",
+        "params": {
+          "level": 22,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 43,
+          "directive_weights": {
+            "Lll::VolcanoShortcut": 24.0
+          },
+          "progress": {
+            "kind": "axis",
+            "axis": "y",
+            "offset": 0.0,
+            "step": 400.0,
+            "weight": 3
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "LLLVolcanoStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "LLLVolcanoEntryRng",
+            "doc": "Volcano entry L22 A2 (-955, 1103, -1029) right before final 100c/S5 climb.",
+            "params": {
+              "level": 22,
+              "area": 2,
+              "center": [
+                -955.0,
+                1103.0,
+                -1029.0
+              ],
+              "radius": 700.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 40,
+              "max_coins": 99,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "LLLVolcanoPoleNear",
+            "params": {
+              "bhv": [
+                "bhvPoleGrabbing"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "LLLVolcanoPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "LLLVolcanoPlats",
+            "params": {
+              "center": [
+                0.0,
+                1500.0,
+                0.0
+              ],
+              "radius": 1600.0,
+              "grid_log2": 7,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL",
+        "doc": "Phase 2 (Visits #54-60): Shifting Sand Land exterior (100c+S6 wing Pokeys, Klepto, 4 Pillars, 8r).",
+        "params": {
+          "level": 8,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 44,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 10,
+              "max_coins": 52,
+              "weights": {
+                "Pyramid::TopHole": 0.0,
+                "WarpHole::Enter": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 6.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "SSLCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "KleptoHit",
+            "name": "SSLKlepto",
+            "params": {
+              "max_dist": 1400
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "SSLPillars",
+            "params": {
+              "bhv": [
+                "bhvPyramidPillarTouchDetector"
+              ],
+              "max_count": 4
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "SSLKleptoPyramidTiming",
+            "params": {
+              "center": [
+                0,
+                300,
+                -1500
+              ],
+              "radius": 1200,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "SSLStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "SSLPreTopHoleRng",
+            "doc": "A1 pre-Top-Hole 1-way Pyramid drop at 45..65c (decouples Pokey/FlyGuy A1 scatter from Pyramid A2).",
+            "params": {
+              "level": 8,
+              "area": 1,
+              "min": [
+                -1200.0,
+                1800.0,
+                -1200.0
+              ],
+              "max": [
+                1200.0,
+                3600.0,
+                1200.0
+              ],
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 40,
+              "max_coins": 75,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "SSLPillarNear",
+            "params": {
+              "bhv": [
+                "bhvPyramidPillarTouchDetector"
+              ],
+              "radius": 1100.0
+            },
+            "children": [
+              {
+                "kind": "PyramidPillarTouch",
+                "name": "SSLPillarTouch",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "SSLOasisEnemies",
+            "params": {
+              "bhv": [
+                "bhvPokey",
+                "bhvFlyGuy"
+              ],
+              "max_count": 6
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "SSLShellNear",
+            "params": {
+              "bhv": [
+                "bhvKoopaShell"
+              ],
+              "radius": 1000.0
+            },
+            "children": [
+              {
+                "kind": "ShellRide",
+                "name": "SSLShell",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL_Pyramid",
+        "doc": "Phase 2: Shifting Sand Land Pyramid interior (S3, S6+100c, elevator to Eyerok).",
+        "params": {
+          "level": 8,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 45,
+          "progress": {
+            "kind": "axis",
+            "axis": "y",
+            "offset": 0.0,
+            "step": 400.0,
+            "weight": 3
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 6.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "SSLPyramidElevator",
+            "params": {
+              "center": [
+                0,
+                3000,
+                -1000
+              ],
+              "radius": 900,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "SSLPyramidStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "SSLPyramidBlueSwitchRng",
+            "doc": "Exact Pyramid L8 A2 bhvBlueCoinSwitch (-719, 0, 4772) + mid-climb choke.",
+            "params": {
+              "level": 8,
+              "area": 2,
+              "center": [
+                -719.0,
+                100.0,
+                4772.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 45,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "SSLBlueSwitch",
+            "params": {
+              "level": 8,
+              "area": 2
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "SSLSecrets",
+            "params": {
+              "bhv": [
+                "bhvHiddenStarTrigger"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "SecretTriggerTouch",
+            "name": "SSLPyramidSecrets",
+            "params": {
+              "emit_pos": false,
+              "step": 400,
+              "max_left": 5
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SSL_Eyerok",
+        "doc": "Phase 2: Shifting Sand Land Eyerok boss arena (S4).",
+        "params": {
+          "level": 8,
+          "area": 3,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 46
+        },
+        "children": [
+          {
+            "kind": "EyerokWake",
+            "name": "SSLEyerokWake",
+            "params": {}
+          },
+          {
+            "kind": "EyerokPunchEye",
+            "name": "SSLEyerokBoss",
+            "params": {}
+          },
+          {
+            "kind": "StarCollect",
+            "name": "SSLEyerokStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_JRB",
+        "doc": "Phase 2 (Visits #61-66): Jolly Roger Bay (100c+S4 tight +4c slack, Metal-Cap BLJ, JP open JRB Star 5 without cannon box!).",
+        "params": {
+          "level": 12,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 3,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 48,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "JRBBlueSwitch",
+            "params": {
+              "level": 12,
+              "area": 1
+            }
+          },
+          {
+            "kind": "CapState",
+            "name": "JRBCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "JRBStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "JRBPreBlueSwitchRng",
+            "doc": "Exact JRB bhvBlueCoinSwitch (6011, -2966, -5511) & Clam/Unagi gt phase (+4c tightest slack).",
+            "params": {
+              "level": 12,
+              "area": 1,
+              "center": [
+                6011.0,
+                -2966.0,
+                -5511.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 15,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "JRBShipDeckRng",
+            "doc": "Sunken/raised ship deck approach (~75-95c in 7310M) before final red coins.",
+            "params": {
+              "level": 12,
+              "area": 1,
+              "center": [
+                3147.0,
+                1536.0,
+                5762.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 50,
+              "max_coins": 99,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "JRBCannonFire",
+            "params": {
+              "yaw_sectors": 64,
+              "pitch_sectors": 16,
+              "miss_step": 250.0
+            }
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "JRBCannonFlight",
+            "params": {
+              "flight_step": 500.0
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "JRBCaveChestNear",
+            "params": {
+              "bhv": [
+                "bhvTreasureChestBottom"
+              ],
+              "radius": 1100.0
+            },
+            "children": [
+              {
+                "kind": "ChestOpen",
+                "name": "JRBCaveChests",
+                "params": {
+                  "set": "JrbCave",
+                  "step": 250
+                }
+              }
+            ]
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "JRBCannonBuddy",
+            "params": {
+              "bhv": "bhvBobombBuddyOpensCannon",
+              "max_dist": 1000,
+              "step": 350
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_JRB_Ship",
+        "doc": "Phase 2: Jolly Roger Bay Sunken Ship interior (S1).",
+        "params": {
+          "level": 12,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 49,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "JRBShipStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "ChestOpen",
+            "name": "JRBShipChests",
+            "params": {
+              "set": "JrbShip",
+              "step": 250
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SA",
+        "doc": "Phase 2 (Visit #67): Secret Aquarium 8 red coins.",
+        "params": {
+          "level": 20,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 50
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "SAStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Upstairs_74to118",
+        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand facet, TTM, THI, SL, WDW, RR, TTC).",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "max_stars": 117,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 54,
+          "directive_weights": {
+            "TtcClock::EnterAt": 24.0,
+            "Npc::Talk": 16.0,
+            "Star::Collect": 24.0
+          }
+        },
+        "children": [
+          {
+            "kind": "NpcTalk",
+            "name": "UpstairsToads",
+            "params": {
+              "bhv": "bhvToadMessage",
+              "step": 350,
+              "max_dist": 900,
+              "key_holding": false
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "UpstairsToadStar",
+            "params": {
+              "step": 400,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "WDWPaintingHeight",
+            "doc": "Fine Y-height lens at the WDW painting to separate low/mid/high initial water levels.",
+            "params": {
+              "center": [
+                -660,
+                1612,
+                -143
+              ],
+              "radius": 700,
+              "grid_log2": 6,
+              "speed_step": 0,
+              "vspeed_step": 10.0,
+              "yaw_sectors": 4,
+              "actions": []
+            }
+          },
+          {
+            "kind": "ClockHand",
+            "name": "TTCClockHand",
+            "params": {
+              "center": [
+                -205,
+                2500,
+                7000
+              ],
+              "radius": 1000,
+              "sub_sectors": 8
+            }
+          },
+          {
+            "kind": "Side",
+            "name": "UpstairsStarDoor50",
+            "params": {
+              "point": [
+                -250,
+                2253,
+                4900
+              ],
+              "normal": [
+                0,
+                0,
+                -1
+              ],
+              "radius": 2000
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreRRPaintingRng",
+            "doc": "Pre-RR 3F entry sphere (feeds multi-seed entry bank into V094 RR 100c).",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [
+                -3431.0,
+                2816.0,
+                5834.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreTTCPaintingRng",
+            "doc": "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC).",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [
+                -359.0,
+                2611.0,
+                7282.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 0,
+              "rng_buckets": 24,
+              "gt_mod": 0
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "UpstairsStairsBLJ",
+            "doc": "Upstairs stairs BLJ spot (-300, 1357, 2005) used in V074/V093.",
+            "params": {
+              "center": [
+                -300.0,
+                1357.0,
+                2005.0
+              ],
+              "radius": 450.0,
+              "grid_log2": 7,
+              "speed_step": 40.0,
+              "yaw_sectors": 4,
+              "payoff_speed": 90.0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM",
+        "doc": "Phase 3 (Visits #68-73): Tall, Tall Mountain exterior (100c+S3, S2 DeathExit, Ukiki).",
+        "params": {
+          "level": 36,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 56,
+          "directive_weights": {
+            "Tech::FastExit": 18.0,
+            "Star::Collect": 24.0
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "UkikiToCage",
+            "name": "TTMUkiki",
+            "params": {}
+          },
+          {
+            "kind": "CloneHoldFacet",
+            "name": "TTMCloneHold",
+            "params": {
+              "level": 36,
+              "area": 1,
+              "bhv": "bhvBobomb"
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "TTMStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "TTMShroomSlideRng",
+            "doc": "Mid-mountain shroom climb / pre-slide Monty Mole & FlyGuy scatter on V070 100c.",
+            "params": {
+              "level": 36,
+              "area": 1,
+              "center": [
+                -1870.0,
+                -800.0,
+                -3270.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 10,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "UkikiCatch",
+            "name": "TTMUkikiCatch",
+            "params": {
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "TTMCannonFire",
+            "params": {
+              "yaw_sectors": 64,
+              "pitch_sectors": 16,
+              "miss_step": 250.0
+            }
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "TTMCannonFlight",
+            "params": {
+              "flight_step": 500.0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM_Slide",
+        "doc": "Phase 3: Tall, Tall Mountain Slide (Areas 2-4 coin routing & S4).",
+        "params": {
+          "level": 36,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 57,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "TTMSlideStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM_A3",
+        "doc": "Phase 3: Tall, Tall Mountain Slide Area 3.",
+        "params": {
+          "level": 36,
+          "area": 3,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 57,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": []
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTM_A4",
+        "doc": "Phase 3: Tall, Tall Mountain Slide Area 4.",
+        "params": {
+          "level": 36,
+          "area": 4,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 57,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "StarCollect",
+            "name": "TTMSlideEndStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Huge",
+        "doc": "Phase 3 (Visits #75-80): Tiny-Huge Island Huge Island (100c+S3, ObjectCount Piranhas).",
+        "params": {
+          "level": 13,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 60,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "ObjectCount",
+            "name": "THIPiranhas",
+            "params": {
+              "bhv": [
+                "bhvFirePiranhaPlant"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "FirePiranhaHit",
+            "name": "THIPiranhaHit",
+            "params": {}
+          },
+          {
+            "kind": "KoopaRaceReachFlag",
+            "name": "THIKoopaRace",
+            "params": {
+              "step": 300
+            }
+          },
+          {
+            "kind": "KoopaRaceClaim",
+            "name": "THIKoopaClaim",
+            "params": {}
+          },
+          {
+            "kind": "StarCollect",
+            "name": "THIHugeStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "THIHugePipeRng",
+            "doc": "Exact Huge Island bhvWarpPipe (-3072, 512, -3840) linking Huge <-> Tiny.",
+            "params": {
+              "level": 13,
+              "area": 1,
+              "center": [
+                -3072.0,
+                512.0,
+                -3840.0
+              ],
+              "radius": 700.0,
+              "grid_log2": 0,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_coins": 0,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "THIPreWigglerHoleRng",
+            "doc": "Huge Island summit Top Hole (0, 3277, 0) right before Wiggler Cave L13 A3.",
+            "params": {
+              "level": 13,
+              "area": 1,
+              "center": [
+                0.0,
+                3277.0,
+                0.0
+              ],
+              "radius": 650.0,
+              "grid_log2": 0,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_coins": 0,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "THIKoopaTalk",
+            "params": {
+              "bhv": [
+                "bhvKoopa"
+              ],
+              "param2": [
+                3
+              ]
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "THICannonFire",
+            "params": {
+              "yaw_sectors": 64,
+              "pitch_sectors": 16,
+              "miss_step": 250.0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Tiny",
+        "doc": "Phase 3: Tiny-Huge Island Tiny Island (S4 5 Secrets).",
+        "params": {
+          "level": 13,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 61,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 4.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "IslandTopPound",
+            "name": "THIDrain",
+            "params": {
+              "step": 600,
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "THITinyStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "THITinyPipeRng",
+            "doc": "Exact Tiny Island bhvWarpPipe (-922, 154, -1152) linking Tiny <-> Huge.",
+            "params": {
+              "level": 13,
+              "area": 2,
+              "center": [
+                -922.0,
+                154.0,
+                -1152.0
+              ],
+              "radius": 550.0,
+              "grid_log2": 0,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_coins": 0,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "THITinySecrets",
+            "params": {
+              "bhv": [
+                "bhvHiddenStarTrigger"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "THITinySecretNear",
+            "params": {
+              "bhv": [
+                "bhvHiddenStarTrigger"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "SecretTriggerTouch",
+                "name": "THITinySecretTouch",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_THI_Cave",
+        "doc": "Phase 3: Tiny-Huge Island Wiggler Cave (S5 8 Red Coins, S6 Wiggler).",
+        "params": {
+          "level": 13,
+          "area": 3,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 62,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "WigglerStomp",
+            "name": "THIWiggler",
+            "params": {}
+          },
+          {
+            "kind": "StarCollect",
+            "name": "THICaveStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SL",
+        "doc": "Phase 3 (Visits #81-86): Snowman's Land exterior (100c+S5 shell/Moneybag dupe, Chill Bully).",
+        "params": {
+          "level": 10,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 64,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 6.0
+              }
+            }
+          ],
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4
+        },
+        "children": [
+          {
+            "kind": "BigBullyPushOff",
+            "name": "SLChillBully",
+            "params": {
+              "max_dist": 1500
+            }
+          },
+          {
+            "kind": "MoneybagDupeFacet",
+            "name": "SLMoneybagDupe",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "pos": [
+                -2550,
+                1150,
+                -3900
+              ],
+              "radius": 900
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "SLStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "SLMoneybagMeadowRng",
+            "doc": "Exact bhvMoneybagHidden (-2400, 1177, -4200) meadow & post-Igloo exit (Both_RNG_and_GT).",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "center": [
+                -2400.0,
+                1177.0,
+                -4200.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 8,
+              "gt_mod": 8,
+              "gt_step": 15,
+              "min_coins": 10,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "SLShellNear",
+            "params": {
+              "bhv": [
+                "bhvKoopaShell"
+              ],
+              "radius": 1000.0
+            },
+            "children": [
+              {
+                "kind": "ShellRide",
+                "name": "SLShell",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "SLSnowmanBridge",
+            "params": {
+              "center": [
+                700.0,
+                3800.0,
+                690.0
+              ],
+              "radius": 850.0,
+              "grid_log2": 7,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_SL_Igloo",
+        "doc": "Phase 3: Snowman's Land Igloo interior (S6 Vanish Cap).",
+        "params": {
+          "level": 10,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 65,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "SLIglooCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "SLIglooStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WDW",
+        "doc": "Phase 3 (Visits #87-92): Wet-Dry World main area with quantized water level (key_water_step: 512).",
+        "params": {
+          "level": 11,
+          "area": 1,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_water_step": 512,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "stage_bonus": 68,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ],
+          "key_supply_sig": true
+        },
+        "children": [
+          {
+            "kind": "ObjectCount",
+            "name": "WDWBoxes",
+            "params": {
+              "bhv": [
+                "bhvExclamationBox"
+              ],
+              "max_count": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "WDWStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "WDWPreTownRng",
+            "doc": "Pre-Downtown cannon (-2688, 3328, 3198) / rim transition into 1-way Downtown L11 A2.",
+            "params": {
+              "level": 11,
+              "area": 1,
+              "center": [
+                -2688.0,
+                3328.0,
+                3198.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 25,
+              "max_coins": 90,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "WDWSecrets",
+            "params": {
+              "bhv": [
+                "bhvHiddenStarTrigger"
+              ],
+              "max_count": 5
+            }
+          },
+          {
+            "kind": "SecretTriggerTouch",
+            "name": "WDWSecretsTouch",
+            "params": {
+              "emit_pos": false,
+              "step": 400,
+              "max_left": 5
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "WDWCannonBuddy",
+            "params": {
+              "bhv": [
+                "bhvBobombBuddyOpensCannon"
+              ]
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "WDWCannonFire",
+            "params": {}
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "WDWCannonFlight",
+            "params": {}
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "WDWCannonClosed",
+            "params": {
+              "bhv": [
+                "bhvCannonClosed"
+              ],
+              "max_count": 1
+            }
+          },
+          {
+            "kind": "CannonEnter",
+            "name": "WDWCannonEnter",
+            "params": {}
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WDW_Town",
+        "doc": "Phase 3: Wet-Dry World Downtown (100c+S5 8 Red Coins, S6 Vanish Cap).",
+        "params": {
+          "level": 11,
+          "area": 2,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_water_step": 512,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 4,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 69,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 28.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 5.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "WDWTownBlueSwitch",
+            "params": {
+              "level": 11,
+              "area": 2
+            }
+          },
+          {
+            "kind": "CapState",
+            "name": "WDWTownCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "ObjectCount",
+            "name": "WDWTownBoxes",
+            "params": {
+              "bhv": [
+                "bhvExclamationBox"
+              ],
+              "max_count": 8
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "WDWTownStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "WDWTownBlueSwitchRng",
+            "doc": "Downtown L11 A2 plaza & Blue Coin Switch before final reds + 100c.",
+            "params": {
+              "level": 11,
+              "area": 2,
+              "center": [
+                -861.0,
+                -2200.0,
+                583.0
+              ],
+              "radius": 800.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 45,
+              "max_coins": 99,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_RR",
+        "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding).",
+        "params": {
+          "level": 15,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 2,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 72,
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 22.0,
+                "Mission::ReachStar": 24.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0,
+                "RrSwing::Cross": 28.0,
+                "RrCarpet::Ride": 22.0,
+                "RrTriangles::Climb": 22.0,
+                "Cannon::Enter": 22.0,
+                "Cannon::Fire": 35.0,
+                "Object::Break": 20.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 99,
+              "weights": {
+                "Rng::Toggle": 6.0
+              }
+            }
+          ],
+          "directive_weights": {
+            "RrSwing::Cross": 28.0,
+            "RrCarpet::Ride": 22.0,
+            "RrTriangles::Climb": 22.0,
+            "Cannon::Enter": 22.0,
+            "Cannon::Fire": 35.0,
+            "Npc::Talk": 18.0,
+            "Object::Break": 20.0
+          }
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "RRCarpetStart",
+            "params": {
+              "center": [
+                4500,
+                -1820,
+                2050
+              ],
+              "radius": 700,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "RRCarpetHub",
+            "params": {
+              "center": [
+                1100,
+                920,
+                -160
+              ],
+              "radius": 800,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "RRCruiser",
+            "params": {
+              "center": [
+                5284,
+                3819,
+                3964
+              ],
+              "radius": 700,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "RRBlueSwitch",
+            "params": {
+              "level": 15,
+              "area": 1
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "RRStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "RRPreBlueShaftRng",
+            "doc": "Exact RR bhvBlueCoinSwitch (-6930, -1791, 521) wall-kick shaft on V094 100c.",
+            "params": {
+              "level": 15,
+              "area": 1,
+              "center": [
+                -6930.0,
+                -1791.0,
+                521.0
+              ],
+              "radius": 700.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 25,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "RRMazeCruiserSplitRng",
+            "doc": "Central Maze / Cruiser split hub (matches RRCarpetHub).",
+            "params": {
+              "level": 15,
+              "area": 1,
+              "center": [
+                1100.0,
+                920.0,
+                -160.0
+              ],
+              "radius": 750.0,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 15,
+              "max_coins": 95,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "RRSwingPendulum",
+            "params": {
+              "center": [
+                -3557,
+                -1116,
+                4900
+              ],
+              "radius": 1400,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "RRCannonFire",
+            "params": {}
+          },
+          {
+            "kind": "Near",
+            "name": "RRCarpetNear",
+            "params": {
+              "bhv": [
+                "bhvPlatformOnTrack",
+                "bhvSwingPlatform"
+              ],
+              "radius": 900.0
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "RRCarpetRide",
+                "params": {
+                  "bhv": [
+                    "bhvPlatformOnTrack",
+                    "bhvSwingPlatform"
+                  ],
+                  "step": 400,
+                  "grid_log2": 8
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "RRPoleNear",
+            "params": {
+              "bhv": [
+                "bhvPoleGrabbing"
+              ],
+              "radius": 750.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "RRPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "RRCannonFlight",
+            "params": {
+              "flight_step": 500.0
+            }
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "RRCannonBuddy",
+            "params": {
+              "bhv": "bhvBobombBuddyOpensCannon",
+              "max_dist": 1000,
+              "step": 350
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_TTC",
+        "doc": "Phase 3 (Visits #100-105): Tick Tock Clock with key_ttc_speed: true (100c+S6, S1-S5).",
+        "params": {
+          "level": 14,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_ttc_speed": true,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 5,
+          "key_coins": true,
+          "coin_step": 10,
+          "key_coin_pareto": true,
+          "key_supply_sig": true,
+          "stage_bonus": 76,
+          "directive_weights": {
+            "Coins::ClusterTour": 24.0,
+            "Coins::Reach100": 24.0,
+            "RedCoin::Chain2": 14.0,
+            "Tech::Blj": 14.0,
+            "Tech::BljAny": 14.0,
+            "Platform::Board": 16.0,
+            "Platform::Ride": 16.0,
+            "Pole::Climb": 16.0,
+            "WallKick::Climb": 10.0,
+            "BlueCoinSwitch::Press": 18.0,
+            "BlueCoinSwitch::Pound": 18.0,
+            "BlueCoinSwitch::Run": 18.0,
+            "RedCoin::Next": 22.0
+          },
+          "progress": {
+            "kind": "axis",
+            "axis": "y",
+            "offset": 5000.0,
+            "step": 400.0,
+            "weight": 3
+          },
+          "directive_rules": [
+            {
+              "has_100c": false,
+              "min_coins": 100,
+              "weights": {
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0
+              }
+            },
+            {
+              "has_100c": false,
+              "min_coins": 20,
+              "max_coins": 99,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": true,
+              "weights": {
+                "Star::Collect": 8.0,
+                "Mission::ReachStar": 12.0,
+                "Mission::ReachRedCoinStar": 24.0,
+                "RedCoin::Next": 20.0,
+                "RedCoin::Chain2": 12.0,
+                "Platform::Board": 16.0,
+                "Platform::Ride": 16.0,
+                "Pole::Climb": 16.0,
+                "WallKick::Climb": 10.0
+              }
+            },
+            {
+              "weights": {
+                "Rng::Toggle": 10.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "Lens",
+            "name": "TTCBLJLens",
+            "params": {
+              "center": [
+                505,
+                -4407,
+                -721
+              ],
+              "radius": 450,
+              "grid_log2": 7,
+              "speed_step": 32,
+              "yaw_sectors": 8,
+              "payoff_speed": 90
+            }
+          },
+          {
+            "kind": "BlueSwitchFacet",
+            "name": "TTCBlueSwitch",
+            "params": {
+              "level": 14,
+              "area": 1
+            }
+          },
+          {
+            "kind": "CloneHoldFacet",
+            "name": "TTCCloneHold",
+            "params": {
+              "level": 14,
+              "area": 1,
+              "bhv": "bhvBobomb"
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "TTCStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "TTCLowerRng",
+            "doc": "Lower cog/pendulum choke \u2014 proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds.",
+            "params": {
+              "level": 14,
+              "area": 1,
+              "min": [
+                -1200.0,
+                -4800.0,
+                -1200.0
+              ],
+              "max": [
+                1800.0,
+                -3000.0,
+                1600.0
+              ],
+              "grid_log2": 0,
+              "rng_buckets": 24,
+              "gt_mod": 0,
+              "min_coins": 0,
+              "max_coins": 100,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "TTCMidChokeRng",
+            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) \u2014 saturated 24/24 buckets in Rung 4 (#109).",
+            "params": {
+              "level": 14,
+              "area": 1,
+              "min": [
+                -1600.0,
+                -2500.0,
+                -1600.0
+              ],
+              "max": [
+                1600.0,
+                1200.0,
+                1600.0
+              ],
+              "grid_log2": 0,
+              "rng_buckets": 24,
+              "gt_mod": 0,
+              "min_coins": 0,
+              "max_coins": 100,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "TTCUpperCogRng",
+            "doc": "Upper Thwomp / Moving Bars / Spinner cog choke.",
+            "params": {
+              "level": 14,
+              "area": 1,
+              "min": [
+                -1600.0,
+                1400.0,
+                -1600.0
+              ],
+              "max": [
+                1600.0,
+                7400.0,
+                1600.0
+              ],
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 0,
+              "min_coins": 0,
+              "max_coins": 100,
+              "stitch": {
+                "bridge_frames": 24,
+                "rng_match": "any"
+              }
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "TTCThwompNear",
+            "params": {
+              "bhv": [
+                "bhvThwomp2",
+                "bhvTTC2DRotator"
+              ],
+              "radius": 950.0
+            },
+            "children": [
+              {
+                "kind": "PlatformRide",
+                "name": "TTCThwompHand",
+                "params": {
+                  "bhv": [
+                    "bhvThwomp2",
+                    "bhvTTC2DRotator"
+                  ],
+                  "step": 400,
+                  "grid_log2": 8
+                }
+              }
+            ]
+          },
+          {
+            "kind": "Near",
+            "name": "TTCPoleNear",
+            "params": {
+              "bhv": [
+                "bhvPoleGrabbing"
+              ],
+              "radius": 700.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "TTCPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Upstairs_118to120",
+        "doc": "Phase 4 (118-120*): Castle 3F hub -> WMotR (119*) -> BitS (120*) -> Bowser 3.",
+        "params": {
+          "level": 6,
+          "area": 2,
+          "min_stars": 118,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 80,
+          "directive_weights": {
+            "SecretEntrance::Enter": 20.0,
+            "BowserStage::Enter": 24.0,
+            "StarDoor::Enter": 18.0,
+            "Tech::EndlessStairsBlj": 18.0
+          },
+          "progress": {
+            "kind": "thresholds",
+            "steps": [
+              {
+                "min_y": 4600.0,
+                "max_z": -2200.0,
+                "bonus": 60
+              },
+              {
+                "min_y": 3050.0,
+                "max_z": 3650.0,
+                "bonus": 45
+              },
+              {
+                "min_y": 3050.0,
+                "bonus": 35
+              },
+              {
+                "min_y": 2150.0,
+                "min_z": 4950.0,
+                "bonus": 20
+              }
+            ]
+          }
+        },
+        "children": [
+          {
+            "kind": "Lens",
+            "name": "Phase4EndlessStairsBLJ",
+            "params": {
+              "center": [
+                -210,
+                3174,
+                3050
+              ],
+              "radius": 500,
+              "grid_log2": 7,
+              "speed_step": 40,
+              "yaw_sectors": 4,
+              "payoff_speed": 90
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_WMotR",
+        "doc": "Phase 4 (Visit #106): Wing Mario Over the Rainbow (Wing Cap + 8r -> Star 119).",
+        "params": {
+          "level": 31,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 84,
+          "directive_weights": {
+            "WingRed::Next": 24.0,
+            "RedCoin::Next": 20.0,
+            "Star::Collect": 24.0,
+            "Object::Break": 24.0,
+            "Npc::Talk": 24.0,
+            "Cannon::Enter": 28.0,
+            "Cannon::Fire": 45.0
+          }
+        },
+        "children": [
+          {
+            "kind": "CapState",
+            "name": "WMotRCap",
+            "params": {
+              "timer_step": 150
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "WMotRStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "CannonFire",
+            "name": "WMotRCannonFire",
+            "params": {}
+          },
+          {
+            "kind": "CannonFlight",
+            "name": "WMotRCannonFlight",
+            "params": {}
+          },
+          {
+            "kind": "NpcTalk",
+            "name": "WMotRCannonBuddy",
+            "params": {
+              "bhv": "bhvBobombBuddyOpensCannon",
+              "max_dist": 1000,
+              "step": 350
+            }
+          },
+          {
+            "kind": "CannonEnter",
+            "name": "WMotRCannonEnter",
+            "params": {}
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Course_BitS",
+        "doc": "Phase 4 (Visit #107): Bowser in the Sky (8r -> Star 120 + Pipe to Bowser 3) with declarative Spline progress.",
+        "params": {
+          "level": 21,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "key_red_coins": true,
+          "key_red_coin_mask": true,
+          "red_coin_star": 0,
+          "stage_bonus": 90,
+          "directive_weights": {
+            "RedCoin::Next": 28.0,
+            "Mission::ReachRedCoinStar": 26.0,
+            "Star::Collect": 32.0,
+            "Mission::BowserCourse": 16.0,
+            "PurpleSwitch::Press": 18.0
+          },
+          "progress": {
+            "kind": "spline",
+            "name": "bits"
+          },
+          "directive_rules": [
+            {
+              "max_stars": 119,
+              "weights": {
+                "BowserStage::Enter": 0.0,
+                "Pipe::Enter": 0.0,
+                "RedCoin::Next": 32.0,
+                "Mission::ReachRedCoinStar": 28.0,
+                "Star::Collect": 36.0,
+                "Mission::BowserCourse": 14.0,
+                "PurpleSwitch::Press": 18.0
+              }
+            },
+            {
+              "min_stars": 120,
+              "weights": {
+                "BowserStage::Enter": 36.0,
+                "Mission::BowserCourse": 32.0,
+                "Pipe::Enter": 24.0
+              }
+            }
+          ]
+        },
+        "children": [
+          {
+            "kind": "PhaseLens",
+            "name": "BitSMovingPlats",
+            "params": {
+              "center": [
+                350,
+                2600,
+                -1000
+              ],
+              "radius": 1800,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "PurpleSwitchPress",
+            "name": "BitSPurpleSwitch",
+            "params": {
+              "step": 600,
+              "max_dist": 1200
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "BitSRedStar",
+            "params": {
+              "step": 600,
+              "max_dist": 1200,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BitSPipe",
+            "params": {
+              "center": [
+                351,
+                6652,
+                -6030
+              ],
+              "radius": 600,
+              "grid_log2": 7,
+              "speed_step": 0,
+              "yaw_sectors": 4,
+              "actions": []
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "BitSFerrisPlats",
+            "params": {
+              "center": [
+                2700,
+                5150,
+                -1100
+              ],
+              "radius": 1000,
+              "phase_step": 30,
+              "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Near",
+            "name": "BitSPoleNear",
+            "params": {
+              "bhv": [
+                "bhvPoleGrabbing"
+              ],
+              "radius": 800.0
+            },
+            "children": [
+              {
+                "kind": "PoleClimb",
+                "name": "BitSPoles",
+                "params": {
+                  "step": 350
+                }
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Bowser3",
+        "doc": "Phase 4 (Visit #108): Final Bowser fight at 120 stars.",
+        "params": {
+          "level": 34,
+          "grid_log2": 8,
+          "y_grid_log2": 8,
+          "stage_bonus": 96,
+          "directive_weights": {
+            "Bowser::*": 24.0,
+            "Star::Collect": 28.0,
+            "Dialog::Read": 24.0,
+            "Object::Grab": 0.0
+          },
+          "min_stars": 120
+        },
+        "children": [
+          {
+            "kind": "Boss",
+            "name": "Bowser3Fight",
+            "params": {
+              "bhv": "bhvBowser",
+              "boss_grid_log2": 8,
+              "step": 200,
+              "sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
+            }
+          }
+        ]
+      },
+      {
+        "kind": "Stage",
+        "name": "Ending",
+        "doc": "Phase 4: Grand Star Ending / Credits on Castle Grounds (level 16) at 120 stars.",
+        "params": {
+          "level": 16,
+          "min_stars": 120,
+          "grid_log2": 10,
+          "stage_bonus": 5000
+        },
+        "children": []
+      }
+    ]
+  }
+}

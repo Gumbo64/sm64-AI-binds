@@ -254,9 +254,9 @@ def main():
             edits[uf + 1] = (0, -dsx, -dsy)
         cands_hub.append({"id": f"v2_nudge_{i}", "edits": edits, "wait": 0})
 
-    print(f"Testing {len(cands_hub)} candidates on 14 cores...", flush=True)
+    print(f"Testing {len(cands_hub)} candidates on 4 cores...", flush=True)
     t0 = time.time()
-    workers = 14
+    workers = 4
     chunks = [cands_hub[i::workers] for i in range(workers)]
     jobs = []
     for ch in chunks:

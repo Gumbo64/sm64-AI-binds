@@ -872,13 +872,17 @@ impl Objective for BowserCourse {
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
         if s.level as u32 == self.dest_level {
+            if self.level == LEVEL_BITS && s.stars >= 119 && !s.has_star(18, 0) {
+                return Eta::Lost;
+            }
             return Eta::Done;
         }
         if s.level as u32 != self.level || !s.alive() {
             return Eta::Lost;
         }
         let pr = self.path().progress(s.pos);
-        if pr.off > 2800.0 {
+        let max_off = if self.level == LEVEL_BITS { 3800.0 } else { 2800.0 };
+        if pr.off > max_off {
             return Eta::Lost;
         }
         if pr.remaining < 1000.0 {

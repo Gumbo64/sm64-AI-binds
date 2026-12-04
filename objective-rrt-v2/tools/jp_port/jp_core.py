@@ -410,12 +410,25 @@ def load_m64(path):
 
 
 def save_m64(path, template_hdr, pads):
-    hdr = bytearray(template_hdr)
+    if template_hdr and len(template_hdr) >= 1024:
+        hdr = bytearray(template_hdr[:1024])
+    else:
+        hdr = bytearray(1024)
+        hdr[0:4] = b"M64\x1a"
+        struct.pack_into("<I", hdr, 4, 3)
+        hdr[0x15] = 1
+        hdr[0x1C] = 2
+        struct.pack_into("<I", hdr, 0x20, 1)
+        hdr[0xC4:0xC4 + 14] = b"SUPER MARIO 64"
     n = len(pads)
     struct.pack_into("<I", hdr, 0x0C, n * 2)
     struct.pack_into("<I", hdr, 0x18, n)
+    struct.pack_into("<I", hdr, 0xE4, 0x4EAA3D0E)  # JP ROM CRC1 (LE)
+    struct.pack_into("<H", hdr, 0xE8, 0x004A)      # JP country code 'J' (LE)
     body = b"".join(struct.pack(">Hbb", p.button & 0xFFFF, p.stick_x, p.stick_y) for p in pads)
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    parent = os.path.dirname(path)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     with open(path, "wb") as fp:
         fp.write(hdr)
         fp.write(body)
@@ -500,6 +513,7 @@ class LockstepSession:
         self.dialogs_synced = []
         self.busy_adjusts = 0
         self.a_to_b_swaps = []
+        self._pause_snap = None
 
     def _step_jp(self, pad):
         self.g_jp.step_game(pad)
@@ -541,6 +555,23 @@ class LockstepSession:
             elif not u_in_d and not j_in_d:
                 self.in_paired_npc_dlg = False
 
+        # 0B. Unpaired hub/milestone dialog (e.g., 50★/70★ star-door announcement when star count is offset by +/-1):
+        #     flush JP's unpaired DIALOG_ACTS while holding US in place so pos stays 0.00u aligned!
+        if (sj.action in DIALOG_ACTS) and (su.action not in DIALOG_ACTS) and not su.in_blocking_dialog() and su.level in HUB_LEVELS and sj.level == su.level:
+            guard = 0
+            while guard < 180 and ((sj.action in DIALOG_ACTS) or sj.in_blocking_dialog() or (sj.time_stop & 0x48)):
+                self._step_jp(dialog_mash_pad(sj, self.prev_jp_btn))
+                guard += 1
+            self.busy_adjusts += 1
+            return
+        if (su.action in DIALOG_ACTS) and (sj.action not in DIALOG_ACTS) and not sj.in_blocking_dialog() and su.level in HUB_LEVELS and sj.level == su.level:
+            guard = 0
+            while guard < 180 and self.u_idx < len(self.us_pads) and ((su.action in DIALOG_ACTS) or su.in_blocking_dialog() or (su.time_stop & 0x48)):
+                self._step_us()
+                guard += 1
+            self.busy_adjusts += 1
+            return
+
         # 1. Blocking dialog sync
         u_dlg = su.in_blocking_dialog()
         j_dlg = sj.in_blocking_dialog()
@@ -581,10 +612,10 @@ class LockstepSession:
                         self._step_jp(dialog_mash_pad(sj, self.prev_jp_btn))
                         guard += 1
 
-                # Sync post-dialog time_stop, DIALOG_ACTS, ACT_STAR_DANCE_NO_EXIT, and transition
-                for _ in range(20):
-                    u_ts = (su.time_stop & 0x0A) != 0
-                    j_ts = (sj.time_stop & 0x0A) != 0
+                # Sync post-dialog time_stop (incl. TIME_STOP_DIALOG 0x40 for V040 CotMC!), DIALOG_ACTS, ACT_STAR_DANCE_NO_EXIT, and transition
+                for _ in range(25):
+                    u_ts = (su.time_stop & 0x4A) != 0
+                    j_ts = (sj.time_stop & 0x4A) != 0
                     u_da = su.action in DIALOG_ACTS
                     j_da = sj.action in DIALOG_ACTS
                     u_sd = su.action == ACT_STAR_DANCE_NO_EXIT
@@ -686,6 +717,49 @@ class LockstepSession:
                         self.busy_adjusts += 1
                         return
 
+        # 2B. Landing/exit-cutscene sync (ACT_EXIT_LAND_SAVE_DIALOG 0x1327,
+        #     ACT_SPAWN_NO_SPIN_LANDING 0x1325, ACT_SPAWN_SPIN_LANDING 0x1323,
+        #     ACT_EXIT_AIRBORNE 0x1926):
+        #     prevents 1-frame offset on first playable frame after Castle exit or course spawn!
+        if su.level == sj.level and not su.busy() and not sj.busy():
+            if su.action in (0x00001926, 0x0000192B, 0x00001320, 0x00001321) and sj.action == su.action and su.action_timer != sj.action_timer:
+                if sj.action_timer < su.action_timer and (su.action_timer - sj.action_timer) <= 16:
+                    while sj.action == su.action and sj.action_timer < su.action_timer:
+                        self._step_jp(NEUTRAL_PAD)
+                    self.busy_adjusts += 1
+                    return
+                elif su.action_timer < sj.action_timer and (sj.action_timer - su.action_timer) <= 16:
+                    while self.u_idx < len(self.us_pads) and su.action == sj.action and su.action_timer < sj.action_timer:
+                        self._step_us()
+                    self.busy_adjusts += 1
+                    return
+            _LAND_ACTS = (0x00001327, 0x00001325, 0x00001323, 0x00020467)
+            u_land = su.action in _LAND_ACTS
+            j_land = sj.action in _LAND_ACTS
+            if u_land != j_land and su.pos_dist(sj) < 25.0:
+                if j_land and not u_land:
+                    for _ in range(120):
+                        if sj.in_save_menu() or sj.in_blocking_dialog():
+                            p_l = save_menu_mash_pad(sj, self.prev_jp_btn)
+                        elif sj.action == 0x00001327:
+                            p_l = GamePad(A_BTN if not (self.prev_jp_btn & A_BTN) else 0, 0, 0)
+                        else:
+                            p_l = NEUTRAL_PAD
+                        self._step_jp(p_l)
+                        if sj.action not in _LAND_ACTS or (sj.busy() and not sj.in_save_menu() and sj.action != 0x00001327):
+                            break
+                    self.busy_adjusts += 1
+                    return
+                elif u_land and not j_land:
+                    for _ in range(120):
+                        if self.u_idx >= len(self.us_pads):
+                            break
+                        self._step_us()
+                        if su.action not in _LAND_ACTS or su.busy():
+                            break
+                    self.busy_adjusts += 1
+                    return
+
         # 3. Normal 1-frame lockstep with:
         #    (a) Pause-menu accidental Exit-Course protection (fixes V029 VCutM!)
         #    (b) Automatic Toad/NPC A->B swap
@@ -695,6 +769,15 @@ class LockstepSession:
         pad = self.us_pads[self.u_idx]
         prev_u_act = su.action
         both_paused = (su.play_mode == 2 and sj.play_mode == 2)
+        if both_paused and self._pause_snap is None and self.jp_gen is not None:
+            self._pause_snap = (
+                dump_mutable(self.jp_gen, self.g_jp),
+                len(self.jp_pads),
+                self.prev_jp_btn,
+                self.u_idx,
+            )
+        elif su.play_mode == 0 and sj.play_mode == 0:
+            self._pause_snap = None
         jp_pre_chunks = dump_mutable(self.jp_gen, self.g_jp) if (both_paused and self.jp_gen is not None) else None
 
         # Compute camera yaw diff & optional closed-loop PD correction BEFORE stepping!
@@ -707,8 +790,8 @@ class LockstepSession:
             and su.area == sj.area
             and su.action not in DIALOG_ACTS
             and sj.action not in DIALOG_ACTS
-            and (su.time_stop & 0x0A) == 0
-            and (sj.time_stop & 0x0A) == 0
+            and (su.time_stop & 0x08) == 0
+            and (sj.time_stop & 0x08) == 0
         )
         if can_steer:
             if pad.stick_x != 0 or pad.stick_y != 0:
@@ -729,6 +812,9 @@ class LockstepSession:
         self._step_us()
 
         jp_pad = turned_pad(pad, d_cam) if abs(d_cam) >= 16 else pad
+        # Never allow US stick_y on save menu to accidentally move JP cursor onto "Save & Quit"!
+        if sj.in_save_menu() and (jp_pad.stick_x != 0 or jp_pad.stick_y != 0):
+            jp_pad = GamePad(jp_pad.button, 0, 0)
         if pd_corr is not None:
             nsx = max(-127, min(127, int(round(jp_pad.stick_x + pd_corr[0]))))
             nsy = max(-127, min(127, int(round(jp_pad.stick_y + pd_corr[1]))))
@@ -749,14 +835,26 @@ class LockstepSession:
         self._step_jp(jp_pad)
 
         # If we were paused and US did NOT exit course (play_mode != 4) while JP accidentally selected EXIT COURSE (play_mode == 4)!
-        if jp_pre_chunks is not None and su.play_mode != 4 and sj.play_mode == 4:
-            # Roll back JP 1 frame and unpause with START_BTN (or neutral if US still paused)
-            restore_mutable(self.jp_gen, self.g_jp, jp_pre_chunks)
-            sj.refresh_base()
-            self.jp_pads.pop()
-            fix_pad = GamePad(START_BTN, 0, 0) if su.play_mode == 0 else NEUTRAL_PAD
-            self._step_jp(fix_pad)
-            self.busy_adjusts += 1
+        if su.play_mode != 4 and sj.play_mode == 4 and (jp_pre_chunks is not None or self._pause_snap is not None):
+            if self._pause_snap is not None and su.play_mode == 0:
+                snap_chunks, snap_jlen, snap_btn, snap_uidx = self._pause_snap
+                restore_mutable(self.jp_gen, self.g_jp, snap_chunks)
+                sj.refresh_base()
+                del self.jp_pads[snap_jlen:]
+                self.prev_jp_btn = snap_btn
+                steps_elapsed = self.u_idx - snap_uidx
+                for k in range(steps_elapsed):
+                    p_unp = GamePad(START_BTN, 0, 0) if k == steps_elapsed - 2 else NEUTRAL_PAD
+                    self._step_jp(p_unp)
+                self._pause_snap = None
+                self.busy_adjusts += 1
+            elif jp_pre_chunks is not None:
+                restore_mutable(self.jp_gen, self.g_jp, jp_pre_chunks)
+                sj.refresh_base()
+                self.jp_pads.pop()
+                fix_pad = GamePad(START_BTN, 0, 0) if su.play_mode == 0 else NEUTRAL_PAD
+                self._step_jp(fix_pad)
+                self.busy_adjusts += 1
 
 
 # ---------------------------------------------------------------------------
@@ -771,7 +869,7 @@ def target_sf_bits(us_sf0, us_sf1):
 
 
 def check_visit_passed(visit, su, sj, us_start_cs, us_start_sf, jp_start_cs, jp_start_sf,
-                       expected_next_level=None, max_hub_dist=None):
+                       expected_next_level=None, max_hub_dist=None, expected_next_area=None):
     us_sb = target_star_bits(us_start_cs, su.course_stars)
     jp_sb = target_star_bits(jp_start_cs, sj.course_stars)
     if jp_sb != us_sb:
@@ -782,14 +880,18 @@ def check_visit_passed(visit, su, sj, us_start_cs, us_start_sf, jp_start_cs, jp_
 
     if visit["level"] == 34:
         return sj.action in ENDING_ACTS or sj.level == 25
-    if expected_next_level is not None and sj.level != expected_next_level:
-        return False
+    if expected_next_level is not None:
+        if sj.level != expected_next_level:
+            return False
+        if expected_next_area is not None and sj.area != expected_next_area:
+            return False
     if max_hub_dist is not None and su.pos_dist(sj) > max_hub_dist:
         return False
     return True
 
 
-def check_jp_only_passed(visit, sj, req_star_bits, req_sf_bits, jp_start_cs, jp_start_sf, expected_next_level):
+def check_jp_only_passed(visit, sj, req_star_bits, req_sf_bits, jp_start_cs, jp_start_sf,
+                         expected_next_level, expected_next_area=None):
     jp_sb = target_star_bits(jp_start_cs, sj.course_stars)
     if jp_sb != req_star_bits:
         return False
@@ -797,8 +899,11 @@ def check_jp_only_passed(visit, sj, req_star_bits, req_sf_bits, jp_start_cs, jp_
         return False
     if visit["level"] == 34:
         return sj.action in ENDING_ACTS or sj.level == 25
-    if expected_next_level is not None and sj.level != expected_next_level:
-        return False
+    if expected_next_level is not None:
+        if sj.level != expected_next_level:
+            return False
+        if expected_next_area is not None and sj.area != expected_next_area:
+            return False
     return True
 
 
@@ -807,13 +912,57 @@ def angle_diff_u16(a, b):
     return d - 65536 if d >= 32768 else d
 
 
+def _eff_stick(rx, ry):
+    """Exact SM64 adjust_analog_stick(rawStickX, rawStickY) -> (stickX, stickY, stickMag)."""
+    ex = float(rx + 6) if rx <= -8 else (float(rx - 6) if rx >= 8 else 0.0)
+    ey = float(ry + 6) if ry <= -8 else (float(ry - 6) if ry >= 8 else 0.0)
+    mag = math.hypot(ex, ey)
+    if mag > 64.0:
+        scale = 64.0 / mag
+        ex *= scale
+        ey *= scale
+        mag = 64.0
+    return ex, ey, mag
+
+
 def turned_pad(pad, d_u16):
-    """Rotate stick (sx, sy) by d_u16 = us_cam_yaw - jp_cam_yaw (exact SM64 intendedYaw match)."""
+    """Rotate stick (sx, sy) by d_u16 = us_cam_yaw - jp_cam_yaw inverting SM64's exact deadzone."""
     if abs(d_u16) < 16 or (pad.stick_x == 0 and pad.stick_y == 0):
         return pad
-    x, y = float(pad.stick_x), float(pad.stick_y)
-    a = math.atan2(x, -y) + d_u16 * (2.0 * math.pi / 65536.0)
-    r = math.hypot(x, y)
-    nx = max(-127, min(127, int(round(r * math.sin(a)))))
-    ny = max(-127, min(127, int(round(-r * math.cos(a)))))
-    return GamePad(pad.button, nx, ny)
+    ex, ey, emag = _eff_stick(pad.stick_x, pad.stick_y)
+    if emag < 1e-6:
+        return GamePad(pad.button, 0, 0)
+    target_a = math.atan2(ex, -ey) + d_u16 * (2.0 * math.pi / 65536.0)
+    # When US stick is saturated (emag >= 63.99), use a larger radius (100) so near-cardinal
+    # components stay well outside SM64's [-7,+7] deadzone and match exact intendedYaw!
+    r_use = 100.0 if emag >= 63.99 else emag
+    tx = r_use * math.sin(target_a)
+    ty = -r_use * math.cos(target_a)
+
+    def _cands(t):
+        out = []
+        if abs(t) < 2.5:
+            out.extend([0, 8 if t >= 0 else -8])
+        if t >= 1.0:
+            base = max(8, min(127, int(round(t)) + 6))
+            out.extend([base - 1, base, base + 1])
+        elif t <= -1.0:
+            base = min(-8, max(-127, int(round(t)) - 6))
+            out.extend([base - 1, base, base + 1])
+        return sorted(set(max(-127, min(127, c)) for c in out if c == 0 or abs(c) >= 8))
+
+    best = (1e18, pad.stick_x, pad.stick_y)
+    cxs = _cands(tx) or [0]
+    cys = _cands(ty) or [0]
+    for rx in cxs:
+        for ry in cys:
+            cx, cy, cmag = _eff_stick(rx, ry)
+            if cmag < 1e-6:
+                continue
+            ca = math.atan2(cx, -cy)
+            da = abs((ca - target_a + math.pi) % (2.0 * math.pi) - math.pi)
+            dm = abs(cmag - emag)
+            loss = da * 200.0 + dm * 0.5
+            if loss < best[0]:
+                best = (loss, rx, ry)
+    return GamePad(pad.button, best[1], best[2])

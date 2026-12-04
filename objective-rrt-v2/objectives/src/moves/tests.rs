@@ -10,6 +10,7 @@ fn st(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor_n: [f32; 3
         pos,
         vel: [0.0; 3],
         forward_vel: fv,
+        slide_vel: [0.0; 2],
         yaw,
         pitch: 0,
         angle_vel: [0; 3],
@@ -52,7 +53,7 @@ fn st(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor_n: [f32; 3
         wall_normal: None,
         course_stars: [0; 25],
         save_flags: 0,
-        ttc_speed: 0,
+        ttc_speed: 0, rng_seed: 0, global_timer: 0,
         objects: None,
     }
 }

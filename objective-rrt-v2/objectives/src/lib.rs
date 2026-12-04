@@ -69,9 +69,21 @@ fn npc_weight(b: &St, o: &obrrt_core::Obj) -> Option<f64> {
         }
     }
     match o.bhv_name() {
-        // WDW's buddy opens the cannon into the downtown tunnel (extra/warps.rs wdw_town_missing): a goal while a
-        // downtown star is missing and the cannon's lid is still shut.
-        "bhvBobombBuddyOpensCannon" if extra::warps::wdw_town_missing(b) && b.objects().iter().any(|x| x.bhv_name() == "bhvCannonClosed") => {
+        // WDW's cannon buddy sits on an unreachable high slab (y=3200): suppress Npc::Talk
+        // below the slab so it doesn't poison bandit rate before WdwWater::Slab lands Mario!
+        "bhvBobombBuddyOpensCannon"
+            if b.level as u32 == obrrt_core::layout::LEVEL_WDW && b.pos[1] < 3050.0 && b.dist(o.pos) > 500.0 =>
+        {
+            None
+        }
+        // WDW / RR / WMotR / JRB cannon buddies open essential star-gating cannons while the lid is still shut.
+        "bhvBobombBuddyOpensCannon"
+            if (extra::warps::wdw_town_missing(b)
+                || (b.level as u32 == obrrt_core::layout::LEVEL_RR && !b.has_star(15, 5))
+                || (b.level as u32 == obrrt_core::layout::LEVEL_WMOTR && !b.has_star(23, 0))
+                || (b.level as u32 == obrrt_core::layout::LEVEL_JRB && (!b.has_star(3, 3) || !b.has_star(3, 4))))
+                && b.objects().iter().any(|x| x.bhv_name() == "bhvCannonClosed") =>
+        {
             Some(30.0)
         }
         "bhvBobombBuddyOpensCannon" => Some(8.0),
@@ -81,7 +93,14 @@ fn npc_weight(b: &St, o: &obrrt_core::Obj) -> Option<f64> {
         "bhvToadMessage" if matches!(o.beh_params >> 24, 82 | 76 | 83) => Some(15.0),
         "bhvToadMessage" => Some(1.0),
         // Koopa the Quick: bhvKoopa with 2nd behaviour byte 2 (BoB) or 3 (THI).
-        "bhvKoopa" if matches!((o.beh_params >> 16) & 0xFF, 2 | 3) => Some(10.0),
+        // Weight >= 24 while ready to race & star missing so THI Huge (>5000u from spawn) isn't dropped!
+        "bhvKoopa" if matches!((o.beh_params >> 16) & 0xFF, 2 | 3) => {
+            if o.action == 1 && !b.has_star(b.course, (o.beh_params >> 24) as u8) {
+                Some(24.0)
+            } else {
+                Some(10.0)
+            }
+        }
         _ => None,
     }
 }
