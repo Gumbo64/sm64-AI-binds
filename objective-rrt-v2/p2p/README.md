@@ -1,5 +1,55 @@
 # oss2-p2p: oss2 over iroh
 
+## Run on Any Device (30 seconds)
+
+You need two things: your own SM64 ROM (we never ship one) and a ticket from a
+running peer. Everything else is downloaded. Release files are named
+`oss2-p2p-<target>.tar.gz` (`.zip` on Windows) and come with a `.sha256` file;
+`join.sh` checks it and stops on a mismatch.
+
+| Device | Command |
+|---|---|
+| Linux, macOS (Apple silicon), WSL | in the folder with your ROM: `curl -fsSL https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download/join.sh \| bash -s -- <ticket>` |
+| Windows | unzip the release, put the ROM in that folder, then in a terminal there: `.\oss2-p2p.exe --join <ticket> --builtin-atlas star120_jp` |
+| Docker (amd64, arm64) | `docker run --rm -v ./baserom.jp.z64:/rom.z64:ro oss2-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp` |
+| Raspberry Pi, ARM cloud (64-bit Linux) | same as Linux |
+| Android (Termux) | no direct binary: see below |
+
+To read the script first, download it or see `p2p/deploy/join.sh`. The ticket can also be an `https://` URL that serves one as plain text
+(`--join-url <url>`).
+
+- **ROM.** Put it in the current folder, its parent, or your home folder, pass
+  `--rom <file>`, or set `OSS_ROM`. `.z64`, `.v64` and `.n64` all work; the
+  last two are byte-swapped in memory. The default atlas is JP, so use a JP ROM
+  with it. If no ROM is found you get a short `FIX:` message and nothing runs.
+- **Atlas.** `--builtin-atlas star120_jp` (the default in `join.sh`) or `star16_moatwarp_jp` needs no
+  file. Or `--atlas <file.json>` (releases include `atlases/`) or
+  `--atlas-url <url>`.
+- **Being polite to the machine.** By default one core is left free and the
+  process runs at low priority. Change it with `--threads auto|all|N` and
+  `--priority low|normal`. The save-state memory cap is `--save-budget-mb`.
+- **Starting a swarm.** Run without a ticket; the first line prints one. For a
+  ticket that survives restarts, keep the node key and write the ticket out:
+  `oss2-p2p --secret-key seed.key --ticket-out ticket.txt ...`. Publish
+  `ticket.txt` as plain text and others can use `--join-url`. A small always-on
+  box can run `--seed-only --topic sm64-jp` (use the topic your peers use). Keep `seed.key` private and out of git.
+- **No release yet?** Until the first `p2p-v*` release is published the download
+  fails. `join.sh` says so and uses a local `target/release/oss2-p2p` if there
+  is one. Build it with `cargo build --release -p oss2-p2p` in
+  `objective-rrt-v2/`. `OSS2_RELEASE_URL` points the script at another location.
+- **Android (Termux).** The Linux release is built for glibc and does not run
+  on Termux. Either install Debian with `proot-distro` and run `join.sh` there,
+  or build with Termux's own Rust and set `OSS2_BIN`. Neither is tested yet.
+- **Docker image.** Build it from the repository root:
+  `docker buildx build -f objective-rrt-v2/p2p/deploy/Dockerfile -t oss2-p2p .`
+  Add `-v oss2-data:/data` to keep a key and ticket between runs.
+- **Builds.** The release workflow is `.github/workflows/release-p2p.yml`
+  (manual run or a `p2p-v*` tag). It builds Linux x86_64 and aarch64, macOS
+  arm64 and Windows x86_64.
+
+
+## What it does
+
 Every peer runs its own oss2 search: its own atlas, goal and seed. Peers
 publish the replays that gave them something new and play other peers'
 replays through their own archive. No peer's claims are trusted. A replay is
@@ -42,6 +92,8 @@ the rest. `tests/prefix_ingest.rs` checks this against `Search::seed`.
 
 ## Protocol (`src/wire.rs`, `src/node.rs`)
 
+Peers choose the addresses your node connects to, including ones on your own network, so use a firewall or a separate machine for a public swarm.
+
 - **Gossip** (`iroh-gossip`, topic `blake3("oss2-p2p/v1/" + --topic)`): each
   publish round broadcasts one signed `Announce` (its best replay, plus the
   author's address). This is light sampling and discovery. The signature
@@ -76,6 +128,16 @@ peer, up to 60 s for worse ones, 32 s for one not yet measured) and fetching
 more of what's pending from it. Tuning out means dropping its announces and
 not polling it at all. Peers whose feed can't be reached 5 times in a row are
 forgotten; at most 256 peers and 3 referrals per feed are kept.
+
+## Best and refresh replays (`src/best.rs`)
+
+A run loaded at startup is never news in a feed, and a quiet swarm sends nothing. Two small mechanisms cover that.
+
+**Best, once per connection.** When a peer first connects (either direction, any protocol) each side sends `Req::Best`; the reply is at most two signed entries: the fastest replay that completes the atlas's goal and the furthest replay (ranked by `Archive::progress_rank`, the same ordering `--export-m64` uses). Entries are hints: an entry is skipped without a download if its own fields show it cannot beat ours, if its hash is known, or if the author is tuned out. A fetched replay is played through our own archive in slices of about 120 ms (the search keeps running), one in flight at a time, at most one per unproven author per hour, up to `max_frames`, and its whole cost is charged to the author's score. Best replays do not count against the feed's foreign-frame budget; the score is their limit. A replay we played and now hold as our best is served under its original author's signature. Asked again only after a real disconnect and reconnect, at most every 10 minutes. A feed offer longer than the 20,000-frame probation limit from an unproven peer goes through this pipeline instead of being dropped. Our own bests are cached in the run directory (`p2p_best_<rom>-<atlas hash>.bin`, written atomically) and played again on load before they are served.
+
+**Refresh, every `--refresh-every` s (default 60, 0 = off).** Each peer announces (1) one off-route bucket: a random tip of a branch not on its best replay's path, marked as a refresh and never scored (one per author per interval; all refreshes share a fixed budget of 3% of our own frames plus a small warmup), and (2) its best completion again, as an entry only.
+
+`--no-best` turns asking and serving off. `--get-best <out.m64> --join <ticket>` asks, fetches, replays on a ROM if one is found (else the file is written and labelled unverified) and exits. A `--seed-only` peer has no ROM and no search, so it neither asks nor serves; serving bests safely from a seed would need a ROM-backed verifier (or caching only replays verified by a peer it trusts).
 
 ## Scoring (`src/score.rs`)
 

@@ -1,6 +1,7 @@
-//! The command-line run shared by the `oss` and `oss_share` examples:
+//! The command-line run shared by `atlas_search`, `oss2` and `oss2-p2p`:
 //!
-//! `<schema.json> [minutes] [seed] [--seed file.m64]... [--noise NAME] [--iterations N] [--frames N] [--out DIR] [--rom FILE]`
+//! `<atlas.json> [minutes] [rng_seed] [--seed file.m64]... [--minutes M] [--rng-seed N] [--noise NAME] [--iterations N] [--frames N] [--out DIR] [--rom FILE] ...`
+//! (see [`atlas_search_help`] for every flag).
 //!
 //! Writes `runs/<schema stem>[-share]/{schema.json, objectives.json, stats.json,
 //! cells.jsonl, tree.bin}` every 30 s and at the end, and logs every 5 s.
@@ -11,13 +12,15 @@
 //! `OSS_ROM`, else `SM64_ROM`, else `sm64-AI-binds/baserom.us.z64` (US or JP; the
 //! version is detected from the ROM).
 //!
-//! Key coarseness, applied to the schema before it is loaded (the
-//! schema.json written to the run dir is the schema as used):
-//! - `OSS_GRID_ADD=<k>`: every objective with a position grid (Root, Stage with
+//! Search PARAMETERS are typed CLI flags only ([`config_from_args`]); the
+//! process environment is never mutated for them. Key coarseness, applied to
+//! the schema before it is loaded (the schema.json written to the run dir is
+//! the schema as used):
+//! - `--grid-add <k>`: every objective with a position grid (Root, Stage with
 //!   `grid_log2`, Lens, Boss, ...: those whose `pos_grid()` is set, with their
 //!   default if the schema leaves it out) gets `grid_log2 + k` (k > 0 coarser).
-//! - `OSS_PARAMS='{"Lens": {"speed_step": 0, "yaw_sectors": 4}, ...}'`: these
-//!   params set on every node of that kind (after `OSS_GRID_ADD`).
+//! - `--params '{"Lens": {"speed_step": 0, "yaw_sectors": 4}, ...}'`: these
+//!   params set on every node of that kind (after `--grid-add`).
 
 use std::time::Instant;
 
@@ -79,35 +82,65 @@ pub struct Args {
     pub validate_atlas: bool,
     /// `--json`: emit machine-readable JSON (used with `--validate-atlas`).
     pub json: bool,
-    /// `--corridor <units|off>`: mirrors `OSS_CORRIDOR`.
-    pub corridor: Option<String>,
-    /// `--only-kinds <csv>`: mirrors `OSS_ONLY_KINDS`.
-    pub only_kinds: Option<String>,
-    /// `--save-budget-mb <MB>`: mirrors `OSS_SAVE_BUDGET_MB`.
+    /// `--corridor <units|off>`: corridor radius (None = off).
+    pub corridor: Option<f32>,
+    /// `--only-kinds <csv>`: strict allowlist of directive kinds.
+    pub only_kinds: Option<Vec<String>>,
+    /// `--save-budget-mb <MB>`: save-state RAM cap (0 = unbounded).
     pub save_budget_mb: Option<usize>,
-    /// `--threads <N>`: mirrors `RAYON_NUM_THREADS`.
+    /// `--threads <N>`: worker threads (the rayon global pool).
     pub threads: Option<usize>,
-    /// `--prop <0..=1>`: mirrors `OSS_PROP`.
+    /// `--prop <0..=1>`: propagation frame share.
     pub prop: Option<f64>,
-    /// `--speed-explore <0..=1>`: mirrors `OSS_SPEED_EXPLORE`.
+    /// `--speed-explore <0..=1>`: off-route directive exploration share.
     pub speed_explore: Option<f64>,
+    /// `--trial-from <F>`: only sample cells with `frames >= F`.
+    pub trial_from: Option<u32>,
+    /// `--trial-goal <spec>`: branch-and-bound time-trial goal.
+    pub trial_goal: Option<crate::config::TrialGoal>,
+    /// `--speed-from <F>` / `--speed-to <F>`: route frame window for speedup.
+    pub speed_from: Option<u32>,
+    pub speed_to: Option<u32>,
+    /// `--select route|registry|flat`.
+    pub select: Option<crate::config::Select>,
+    /// `--ga-target route|hybrid|registry`.
+    pub ga_target: Option<crate::config::GaTarget>,
+    /// `--no-auto-speed`: never enter the hands-off auto-speedup epochs.
+    pub no_auto_speed: bool,
+    /// `--max-save-mb <MB>`: auto-speedup compacts the archive above this (4096).
+    pub max_save_mb: Option<usize>,
+    /// `--grid-add <k>` / `--params <json>`: schema coarseness (see module doc).
+    pub grid_add: i64,
+    pub params: Option<serde_json::Map<String, serde_json::Value>>,
+    /// `--rng-targets <hex,...>`: target `gRandomSeed16` values for `Rng::Toggle`.
+    pub rng_targets: Option<Vec<u16>>,
+    /// `--directives <spec.json|dir>`: extra declarative directives.
+    pub directives: Option<String>,
+    /// `--policy-seed`: seed route-GA attempts with inventory policies.
+    pub policy_seed: bool,
 }
 
 pub fn atlas_search_help() -> &'static str {
     concat!(
         "atlas_search — Unified Adaptive OSS2 Atlas-Directive Search\n\n",
+        "DO NOT call this binary directly. Launch searches through the wrapper, which rebuilds stale\n",
+        "binaries, validates the atlas, writes PID files + cmd.txt and Frame-0 verifies the export:\n",
+        "  python3 tools/oss2_cli.py run <atlas.json> <minutes> --rom jp [--seed P.m64 --trial-from F --trial-goal G] -- <flags below>\n\n",
         "Runs ONE unified adaptive search loop (no --mode explore/speedup split):\n",
         "  • Unsolved (no route):      ~88% frontier/directive explore + ~12% light subtree prop (dominated OFF)\n",
         "  • --guide-m64 (unsolved):   blends explore + lazy cross-ROM guide grafting + prop (dominated OFF)\n",
         "  • --load-m64 / --pipe OR live goal reached:\n",
         "                              ~55% ReachRoute GA + ~25% off-route explore + ~20% prop/cascades (dominated ON)\n\n",
         "USAGE:\n",
-        "  atlas_search [--atlas] <atlas.json> [minutes] [seed] [OPTIONS]\n",
-        "  atlas_search --validate-atlas [--atlas] <atlas.json> [--json]\n\n",
+        "  atlas_search <atlas.json> --minutes M [--rng-seed N] [OPTIONS]\n",
+        "  atlas_search <atlas.json> [minutes] [rng_seed] [OPTIONS]      (positional form; never mix with the flags)\n",
+        "  atlas_search --validate-atlas <atlas.json> [--json]\n\n",
+        "  NOTE: --rng-seed is the search's RNG seed (an integer). --seed is a PREFIX .m64 file. Different things.\n\n",
         "CORE OPTIONS:\n",
-        "  --atlas, --schema <file>     Atlas JSON schema (also accepted as 1st positional arg)\n",
-        "  --rom <rom.z64>              SM64 ROM (US or JP; overrides OSS_ROM / SM64_ROM)\n",
-        "  --minutes <f64>              Time budget in minutes (also 2nd positional; default 60)\n",
+        "  --atlas, --schema <file>     Atlas JSON (or the 1st positional arg)\n",
+        "  --rom <rom.z64>              SM64 ROM (US or JP; else env OSS_ROM / SM64_ROM)\n",
+        "  --minutes <f64>              Time budget in minutes (default 60)\n",
+        "  --rng-seed <u64>             Search RNG seed (default 0)\n",
         "  --iterations <N>             Stop after N batches (reproducible runs)\n",
         "  --frames <N>                 Stop after N emulated frames\n",
         "  --out <dir>                  Output run directory (default: runs/<atlas_stem>)\n",
@@ -115,132 +148,216 @@ pub fn atlas_search_help() -> &'static str {
         "  --load-m64 <file.m64>        Load a complete route .m64 to optimize (auto-activates solved regime)\n",
         "  --load-run <run_dir>         Import an existing OSS2 run directory (repeatable)\n",
         "  --export-m64 <out.m64>       Export best Frame-0 verified .m64 on exit\n",
-        "  --directives <spec.json>     Extra declarative directives (sets OBRRT_SPEC)\n",
+        "  --directives <spec.json|dir> Extra declarative directives\n",
         "  --noise <name>               Pellet noise variant (default: pink)\n",
         "  --validate-atlas             Lint Atlas JSON & exit (0=PASS, non-zero=FAIL)\n",
         "  --json                       JSON output (with --validate-atlas)\n\n",
+        "SEGMENT / TIME-TRIAL:\n",
+        "  --trial-from <F>             Only sample cells at frame >= F (usually the --seed length)\n",
+        "  --trial-goal <G>             stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits\n",
+        "  --speed-from <F>             Speedup: only optimize the loaded route from frame F on\n",
+        "  --speed-to <F>               Speedup: ... up to frame F (0 = end)\n",
+        "  --rng-targets <hex,...>      gRandomSeed16 targets for the Rng::Toggle directive (e.g. 0x89a8,0x6c64)\n\n",
         "CROSS-ROM GUIDE GRAFTING (automatic when --guide-m64 is provided):\n",
         "  --guide-m64 <human.m64>      External reference movie to track (never merged into archive)\n",
         "  --guide-rom <rom.z64>        ROM for --guide-m64 (e.g. baserom.us.z64 while --rom is JP)\n",
-        "  --guide-from <F>             Start frame slice in --guide-m64\n",
+        "  --guide-from <F>             Start frame slice in --guide-m64 (GUIDE movie frames)\n",
         "  --guide-to <F>               End frame slice in --guide-m64\n\n",
-        "TUNING FLAGS (mirror & override OSS_* / RAYON_* env vars):\n",
-        "  --threads <N>                Worker thread count (RAYON_NUM_THREADS)\n",
-        "  --corridor <units|off>       Corridor radius in SM64 units or 0/off (OSS_CORRIDOR)\n",
-        "  --only-kinds <csv>           Restrict GA to comma-separated Directive kinds (OSS_ONLY_KINDS)\n",
-        "  --save-budget-mb <MB>        Checkpoint save-state RAM budget in MB (OSS_SAVE_BUDGET_MB)\n",
-        "  --prop <0..=1>               Propagation frame share override (OSS_PROP)\n",
-        "  --speed-explore <0..=1>      Off-route directive exploration share override (OSS_SPEED_EXPLORE)\n\n",
-        "COPY-PASTE RECIPES:\n",
-        "  1) Validate an atlas before burning compute:\n",
-        "     ./target/release/atlas_search --validate-atlas oss2/atlases/star120_jp.json\n\n",
-        "  2) Explore a single 100c star from a prefix .m64 on JP (2 threads, 10 min):\n",
-        "     ./target/release/atlas_search --atlas oss2/atlases/coin100_ttc_jp.json 10 \\\n",
-        "       --rom ../baserom.jp.z64 --threads 2 --seed prefix.m64 --out runs/ttc_exp\n\n",
-        "  3) Optimize an existing .m64 route (auto-enters solved regime, corridor off):\n",
-        "     ./target/release/atlas_search --atlas oss2/atlases/star120_jp.json 15 \\\n",
-        "       --rom ../baserom.jp.z64 --threads 4 --corridor off \\\n",
-        "       --load-m64 baseline.m64 --export-m64 fast.m64 --out runs/sp1\n\n",
-        "  4) Cross-ROM guide grafting (JP target guided by US 7310M reference slice):\n",
-        "     ./target/release/atlas_search --atlas oss2/atlases/star120_jp.json 15 \\\n",
-        "       --rom ../baserom.jp.z64 --threads 4 \\\n",
-        "       --seed jp_prefix.m64 --guide-m64 us_7310m.m64 \\\n",
-        "       --guide-rom ../baserom.us.z64 --guide-from 120000 --guide-to 123000 \\\n",
-        "       --out runs/jp_guided\n\n",
-        "  5) Audit an atlas for loops & root fallthrough against a reference replay:\n",
-        "     ./target/release/atlas_audit tas --atlas oss2/atlases/star120_jp.json \\\n",
-        "       --m64 runs/pass2_compile/master_pass2_120star_jp.m64 \\\n",
-        "       --rom ../baserom.jp.z64 --max-root-frames 0 --max-loop-pct 1.5 --json\n\n",
-        "KEY ENV VARS (still supported; CLI flags override them):\n",
-        "  OSS_ROM / SM64_ROM           Default ROM path\n",
-        "  RAYON_NUM_THREADS            Worker thread count (--threads)\n",
-        "  OSS_CORRIDOR                 Corridor radius / 0 (--corridor)\n",
-        "  OSS_ONLY_KINDS               Directive kind allowlist (--only-kinds)\n",
-        "  OSS_SAVE_BUDGET_MB           Save-state RAM cap in MB (--save-budget-mb, default 2048)\n",
-        "  OSS_PROP                     Propagation share override (--prop)\n",
-        "  OSS_SPEED_EXPLORE            Off-route explore share override (--speed-explore)\n",
-        "  OSS_TRIAL_FROM / _GOAL       Time-trial start frame & branch-and-bound goal\n",
-        "  OSS_GRID_ADD / OSS_PARAMS    Coarsen/override atlas grid_log2 & facet params\n"
+        "TUNING:\n",
+        "  --threads <N>                Worker thread count\n",
+        "  --corridor <units|off>       Corridor radius in SM64 units, or 0/off (needs a route)\n",
+        "  --select <route|registry|flat>   Cell selection (route needs a route)\n",
+        "  --ga-target <route|hybrid|registry>  GA target (route/hybrid need a route)\n",
+        "  --prop <0..=1>               Propagation frame share\n",
+        "  --speed-explore <0..=1>      Off-route directive exploration share in speedup\n",
+        "  --only-kinds <csv>           Restrict GA to these Directive kinds\n",
+        "  --save-budget-mb <MB>        Save-state RAM cap in MB (default 2048; 0 = unbounded)\n",
+        "  --max-save-mb <MB>           Auto-speedup archive compaction threshold (default 4096)\n",
+        "  --no-auto-speed              Never enter hands-off auto-speedup epochs with --load-m64\n",
+        "  --grid-add <k>               Coarsen every atlas grid_log2 by k\n",
+        "  --params <json>              Override facet params per kind: '{\"Lens\": {\"yaw_sectors\": 4}}'\n",
+        "  --policy-seed                Seed route GA with inventory policies (build feature policy-seed)\n\n",
+        "RECIPES (all through the wrapper; flags after the bare -- go to atlas_search verbatim):\n",
+        "  1) Lint an atlas + preview the command (launches nothing):\n",
+        "     python3 tools/oss2_cli.py run oss2/atlases/star120_jp.json 10 --rom jp --out runs/x --dry-run\n",
+        "  2) Segment explore from a prefix (10 min):\n",
+        "     python3 tools/oss2_cli.py run oss2/atlases/coin100_ttc_jp.json 10 --rom jp --threads 2 \\\n",
+        "       --seed prefix.m64 --trial-from 41234 --trial-goal stars:57@6.1 --out runs/ttc_exp\n",
+        "  3) Optimize an existing route:\n",
+        "     python3 tools/oss2_cli.py run oss2/atlases/star120_jp.json 15 --rom jp --threads 4 \\\n",
+        "       --load-m64 baseline.m64 --out runs/sp1 -- --corridor off\n",
+        "  4) Cross-ROM guide grafting (JP target guided by a US 7310M slice):\n",
+        "     python3 tools/oss2_cli.py run oss2/atlases/star120_jp.json 15 --rom jp --threads 4 \\\n",
+        "       --seed jp_prefix.m64 --out runs/jp_guided -- --guide-m64 us_7310m.m64 --guide-from 120000 --guide-to 123000\n",
+        "  5) Audit an atlas:      python3 tools/oss2_cli.py audit-atlas oss2/atlases/star120_jp.json ref.m64\n\n",
+        "ENVIRONMENT (host/container settings ONLY; search parameters are never env vars):\n",
+        "  OSS_ROM / SM64_ROM           Default ROM path (--rom wins)\n",
+        "  RAYON_NUM_THREADS            Default thread count (--threads wins)\n",
+        "  OSS_GPU_SIDECAR              GPU sidecar host:port (optional)\n",
+        "  OSS2_ALLOW_STALE=1           Run a stale binary (not recommended)\n",
+        "  Any other OSS_* variable is reported with a WARNING at startup and ignored.\n"
     )
+}
+
+fn parse_share(flag: &str, v: &str) -> Result<f64> {
+    let p: f64 = v.parse().with_context(|| format!("{flag}: a share in 0..=1, not {v:?}"))?;
+    anyhow::ensure!((0.0..=1.0).contains(&p), "{flag} must be in 0..=1, got {p}");
+    Ok(p)
+}
+
+fn parse_num<T: std::str::FromStr>(flag: &str, v: &str) -> Result<T>
+where
+    T::Err: std::fmt::Display,
+{
+    v.trim().parse().map_err(|e| anyhow::anyhow!("{flag}: {v:?} is not valid: {e}"))
+}
+
+/// `--corridor <units|0|off|none>`: None = off.
+pub fn parse_corridor(v: &str) -> Result<Option<f32>> {
+    if matches!(v.trim(), "" | "0" | "off" | "none") {
+        return Ok(None);
+    }
+    let d: f32 = parse_num("--corridor", v)?;
+    anyhow::ensure!(d > 0.0, "--corridor: a positive distance in units (or 0/off), got {v:?}");
+    Ok(Some(d))
 }
 
 impl Args {
     pub fn parse(args: impl Iterator<Item = String>) -> Result<Args> {
+        use crate::config::{GaTarget, Select, TrialGoal};
         let mut it = args.skip(1);
         let (mut pos, mut loads, mut noise, mut iterations, mut out) = (Vec::new(), Vec::new(), "pink".to_string(), None, None);
         let (mut frames, mut rom, mut pipe, mut pipe_node) = (None, None, None, None);
-        let (mut load_m64, mut export_m64, mut atlas_flag, mut matrix_seeds) =
-            (None, None, None, None);
+        let (mut load_m64, mut export_m64, mut atlas_flag, mut matrix_seeds) = (None, None, None, None);
         let (mut guide_m64, mut guide_rom, mut guide_from, mut guide_to) = (None, None, None, None);
         let (mut validate_atlas, mut json) = (false, false);
         let (mut corridor, mut only_kinds, mut save_budget_mb, mut threads, mut prop, mut speed_explore) =
             (None, None, None, None, None, None);
+        let (mut minutes_flag, mut rng_seed_flag): (Option<f64>, Option<u64>) = (None, None);
+        let (mut trial_from, mut trial_goal, mut speed_from, mut speed_to) = (None, None, None, None);
+        let (mut select, mut ga_target, mut no_auto_speed, mut max_save_mb) = (None, None, false, None);
+        let (mut grid_add, mut params, mut rng_targets, mut directives, mut policy_seed) = (None, None, None, None, false);
+        // A flag given twice is a mistake (which one wins?): reject it.
+        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+        const REPEATABLE: &[&str] = &["--seed", "--load-run"];
         while let Some(a) = it.next() {
+            if a.starts_with("--") && !REPEATABLE.contains(&a.as_str()) && !seen.insert(a.clone()) {
+                bail!("{a} given more than once");
+            }
             let mut val = || it.next().with_context(|| format!("{a} needs a value"));
             match a.as_str() {
                 "--atlas" | "--schema" => atlas_flag = Some(val()?),
                 "--matrix-seeds" => matrix_seeds = Some(val()?),
-                "--seed" => loads.push(LoadItem::M64(val()?)),
+                "--seed" => {
+                    let v = val()?;
+                    if v.parse::<u64>().is_ok() && !std::path::Path::new(&v).exists() {
+                        bail!("--seed takes a prefix .m64 FILE, got the number {v}: for the search RNG seed use --rng-seed {v}");
+                    }
+                    loads.push(LoadItem::M64(v))
+                }
                 "--load-m64" => load_m64 = Some(val()?),
                 "--load-run" => loads.push(LoadItem::RunDir(val()?)),
                 "--mode" => bail!(
                     "--mode was removed: OSS2 now runs ONE unified adaptive search loop automatically (omit --mode; pass --seed for unsolved explore, --load-m64/--pipe to optimize a route, or --guide-m64 for cross-ROM guide grafting)"
                 ),
                 "--export-m64" => export_m64 = Some(val()?),
-                "--minutes" => pos.push(val()?),
+                "--minutes" => minutes_flag = Some(parse_num("--minutes", &val()?)?),
+                "--rng-seed" => rng_seed_flag = Some(parse_num("--rng-seed", &val()?)?),
                 "--noise" => noise = val()?,
-                "--iterations" => iterations = Some(val()?.parse()?),
+                "--iterations" => iterations = Some(parse_num("--iterations", &val()?)?),
                 "--out" => out = Some(val()?),
-                "--frames" => frames = Some(val()?.parse()?),
+                "--frames" => frames = Some(parse_num("--frames", &val()?)?),
                 "--rom" => rom = Some(val()?),
                 "--pipe" => pipe = Some(val()?),
-                "--pipe-node" => pipe_node = Some(val()?.parse()?),
+                "--pipe-node" => pipe_node = Some(parse_num("--pipe-node", &val()?)?),
                 "--guide-m64" => guide_m64 = Some(val()?),
                 "--guide-rom" => guide_rom = Some(val()?),
-                "--guide-from" => guide_from = Some(val()?.parse()?),
-                "--guide-to" => guide_to = Some(val()?.parse()?),
+                "--guide-from" => guide_from = Some(parse_num("--guide-from", &val()?)?),
+                "--guide-to" => guide_to = Some(parse_num("--guide-to", &val()?)?),
                 "--validate-atlas" => validate_atlas = true,
                 "--json" => json = true,
-                "--corridor" => corridor = Some(val()?),
-                "--only-kinds" => only_kinds = Some(val()?),
-                "--save-budget-mb" => save_budget_mb = Some(val()?.parse()?),
+                "--corridor" => corridor = Some(parse_corridor(&val()?)?),
+                "--only-kinds" => {
+                    let v: Vec<String> = val()?.split(',').map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+                    anyhow::ensure!(!v.is_empty(), "--only-kinds needs at least one Directive kind");
+                    only_kinds = Some(v);
+                }
+                "--save-budget-mb" => save_budget_mb = Some(parse_num("--save-budget-mb", &val()?)?),
                 "--threads" => {
-                    let n: usize = val()?.parse()?;
+                    let n: usize = parse_num("--threads", &val()?)?;
                     anyhow::ensure!(n >= 1, "--threads must be >= 1, got {n}");
                     threads = Some(n);
                 }
-                "--prop" => {
-                    let p: f64 = val()?.parse()?;
-                    anyhow::ensure!((0.0..=1.0).contains(&p), "--prop must be in 0..=1, got {p}");
-                    prop = Some(p);
+                "--prop" => prop = Some(parse_share("--prop", &val()?)?),
+                "--speed-explore" => speed_explore = Some(parse_share("--speed-explore", &val()?)?),
+                "--trial-from" => trial_from = Some(parse_num("--trial-from", &val()?)?),
+                "--trial-goal" => trial_goal = Some(TrialGoal::parse(&val()?)?),
+                "--speed-from" => speed_from = Some(parse_num("--speed-from", &val()?)?),
+                "--speed-to" => speed_to = Some(parse_num("--speed-to", &val()?)?),
+                "--select" => select = Some(Select::parse(&val()?)?),
+                "--ga-target" => ga_target = Some(GaTarget::parse(&val()?)?),
+                "--no-auto-speed" => no_auto_speed = true,
+                "--max-save-mb" => max_save_mb = Some(parse_num("--max-save-mb", &val()?)?),
+                "--grid-add" => grid_add = Some(parse_num("--grid-add", &val()?)?),
+                "--params" => {
+                    let v = val()?;
+                    let m: serde_json::Map<String, serde_json::Value> =
+                        serde_json::from_str(&v).with_context(|| format!("--params: a JSON object {{kind: {{param: value}}}}, got {v:?}"))?;
+                    params = Some(m);
                 }
-                "--speed-explore" => {
-                    let p: f64 = val()?.parse()?;
-                    anyhow::ensure!((0.0..=1.0).contains(&p), "--speed-explore must be in 0..=1, got {p}");
-                    speed_explore = Some(p);
+                "--rng-targets" => {
+                    let t = obrrt_objectives::extra::tech::rng_grind::parse_rng_targets(&val()?).map_err(anyhow::Error::msg)?;
+                    anyhow::ensure!(!t.is_empty(), "--rng-targets needs at least one seed (e.g. 0x89a8,0x6c64)");
+                    rng_targets = Some(t);
                 }
+                "--directives" => directives = Some(val()?),
+                "--policy-seed" => policy_seed = true,
                 s if s.starts_with("--") => bail!("unknown option {s} (run with --help for usage)"),
+                s if s.starts_with('-') && s.len() > 1 && s.parse::<f64>().is_err() => {
+                    bail!("unknown option {s} (options start with --; run with --help for usage)")
+                }
                 _ => pos.push(a),
             }
         }
-        let (schema, minutes, seed) = if let Some(s) = atlas_flag {
-            let m = pos.first().map_or(Ok(60.0), |v| v.parse())?;
-            let sd = pos.get(1).map_or(Ok(0), |v| v.parse())?;
-            (s, m, sd)
-        } else if matrix_seeds.is_some() {
-            let m = pos.first().map_or(Ok(10.0), |v| v.parse())?;
-            let sd = pos.get(1).map_or(Ok(0), |v| v.parse())?;
-            (String::new(), m, sd)
-        } else {
-            let Some(s) = pos.first().cloned() else {
-                bail!("missing <atlas.json> (run `atlas_search --help` for usage & copy-paste recipes)")
-            };
-            let m = pos.get(1).map_or(Ok(60.0), |v| v.parse())?;
-            let sd = pos.get(2).map_or(Ok(0), |v| v.parse())?;
-            (s, m, sd)
+        // Positionals: [<atlas>] [minutes] [rng_seed]. A named flag and its
+        // positional twin together are a conflict, never a silent pick.
+        let atlas_positional = atlas_flag.is_none() && matrix_seeds.is_none();
+        let mut pos = pos.into_iter();
+        let schema = match (atlas_flag, atlas_positional) {
+            (Some(s), _) => s,
+            (None, true) => pos
+                .next()
+                .with_context(|| "missing <atlas.json> (run `atlas_search --help` for usage & copy-paste recipes)")?,
+            (None, false) => String::new(),
+        };
+        let minutes_pos: Option<f64> = pos.next().map(|v| parse_num("<minutes>", &v)).transpose()?;
+        let seed_pos: Option<u64> = pos
+            .next()
+            .map(|v| {
+                v.parse().map_err(|_| {
+                    anyhow::anyhow!("<rng_seed> must be an integer, got {v:?} (a prefix .m64 goes after --seed)")
+                })
+            })
+            .transpose()?;
+        if let Some(extra) = pos.next() {
+            bail!("unexpected extra argument {extra:?} (usage: <atlas.json> [minutes] [rng_seed] [--flags]; see --help)");
+        }
+        let minutes = match (minutes_flag, minutes_pos) {
+            (Some(f), Some(p)) => bail!("minutes given twice (--minutes {f} and positional {p}): pass only one"),
+            (Some(m), None) | (None, Some(m)) => m,
+            (None, None) => if matrix_seeds.is_some() && schema.is_empty() { 10.0 } else { 60.0 },
+        };
+        anyhow::ensure!(minutes > 0.0 && minutes.is_finite(), "minutes must be a positive number, got {minutes}");
+        let seed = match (rng_seed_flag, seed_pos) {
+            (Some(f), Some(p)) => bail!("rng seed given twice (--rng-seed {f} and positional {p}): pass only one"),
+            (Some(v), None) | (None, Some(v)) => v,
+            (None, None) => 0,
         };
         if guide_m64.is_none() && (guide_rom.is_some() || guide_from.is_some() || guide_to.is_some()) {
             bail!("--guide-rom / --guide-from / --guide-to require --guide-m64");
+        }
+        if speed_to.is_some_and(|t: u32| t > 0) && speed_from.is_some_and(|f: u32| f >= speed_to.unwrap()) {
+            bail!("--speed-from must be < --speed-to");
         }
         Ok(Args {
             schema,
@@ -263,43 +380,116 @@ impl Args {
             guide_to,
             validate_atlas,
             json,
-            corridor,
+            corridor: corridor.flatten(),
             only_kinds,
             save_budget_mb,
             threads,
             prop,
             speed_explore,
+            trial_from,
+            trial_goal,
+            speed_from,
+            speed_to,
+            select,
+            ga_target,
+            no_auto_speed,
+            max_save_mb,
+            grid_add: grid_add.unwrap_or(0),
+            params,
+            rng_targets,
+            directives,
+            policy_seed,
         })
-    }
-
-    /// Apply explicit CLI flag overrides onto environment variables so CLI flags
-    /// take precedence over both inherited env vars and mode defaults.
-    pub fn apply_env_overrides(&self) {
-        if let Some(ref c) = self.corridor {
-            unsafe { std::env::set_var("OSS_CORRIDOR", c) };
-        }
-        if let Some(ref k) = self.only_kinds {
-            unsafe { std::env::set_var("OSS_ONLY_KINDS", k) };
-        }
-        if let Some(mb) = self.save_budget_mb {
-            unsafe { std::env::set_var("OSS_SAVE_BUDGET_MB", mb.to_string()) };
-        }
-        if let Some(t) = self.threads {
-            unsafe { std::env::set_var("RAYON_NUM_THREADS", t.to_string()) };
-        }
-        if let Some(p) = self.prop {
-            unsafe { std::env::set_var("OSS_PROP", p.to_string()) };
-        }
-        if let Some(se) = self.speed_explore {
-            unsafe { std::env::set_var("OSS_SPEED_EXPLORE", se.to_string()) };
-        }
     }
 }
 
-/// The ROM's bytes: `path`, else `OSS_ROM`, else `SM64_ROM`, else sm64-AI-binds/baserom.us.z64.
+/// The typed [`Config`] for `args`: [`Config::unified`] defaults, then the
+/// CLI flags. The only env vars consulted are the four deprecated ones
+/// ([`crate::config::ENV_DEPRECATED`]), through `get_env`, and only when the
+/// matching flag is absent; each use returns a warning. Pure (no process env
+/// access, no mutation), so it is unit-tested directly.
+pub fn config_from_args(
+    args: &Args,
+    variant: Variant,
+    get_env: &dyn Fn(&str) -> Option<String>,
+) -> Result<(Config, Vec<String>)> {
+    use crate::config::{GaTarget, Select, TrialGoal};
+    let mut warnings = Vec::new();
+    let mut legacy = |name: &str, flag: &str, flag_given: bool| -> Option<String> {
+        let v = get_env(name).filter(|v| !v.trim().is_empty())?;
+        if flag_given {
+            warnings.push(format!("WARNING: {name}={v} is DEPRECATED and IGNORED because {flag} was given"));
+            None
+        } else {
+            warnings.push(format!("WARNING: {name}={v} is DEPRECATED and will be removed; pass {flag} {v} instead"));
+            Some(v)
+        }
+    };
+    let env_trial_from = legacy("OSS_TRIAL_FROM", "--trial-from", args.trial_from.is_some());
+    let env_trial_goal = legacy("OSS_TRIAL_GOAL", "--trial-goal", args.trial_goal.is_some());
+    let env_speed_from = legacy("OSS_SPEED_FROM", "--speed-from", args.speed_from.is_some());
+    let env_budget = legacy("OSS_SAVE_BUDGET_MB", "--save-budget-mb", args.save_budget_mb.is_some());
+
+    let mut c = Config::unified(variant);
+    c.trial_from = match (args.trial_from, env_trial_from) {
+        (Some(f), _) => f,
+        (None, Some(v)) => parse_num("OSS_TRIAL_FROM", &v)?,
+        (None, None) => 0,
+    };
+    c.trial_goal = match (args.trial_goal, env_trial_goal) {
+        (Some(g), _) => Some(g),
+        (None, Some(v)) => Some(TrialGoal::parse(&v)?),
+        (None, None) => None,
+    };
+    c.save_budget_mb = match (args.save_budget_mb, env_budget) {
+        (Some(mb), _) => mb,
+        (None, Some(v)) => parse_num("OSS_SAVE_BUDGET_MB", &v)?,
+        (None, None) => crate::archive::DEFAULT_SAVE_BUDGET_MB,
+    };
+    let sp = &mut c.speed;
+    sp.from_frame = match (args.speed_from, env_speed_from) {
+        (Some(f), _) => f,
+        (None, Some(v)) => parse_num("OSS_SPEED_FROM", &v)?,
+        (None, None) => 0,
+    };
+    sp.to_frame = args.speed_to.unwrap_or(0);
+    sp.corridor = args.corridor;
+    if let Some(sel) = args.select {
+        sp.select_explicit = true;
+        sp.select_route = sel == Select::Route;
+        if sel == Select::Flat {
+            c.grouped = false;
+        }
+    }
+    if let Some(t) = args.ga_target {
+        sp.ga_target_explicit = true;
+        sp.ga_route = matches!(t, GaTarget::Route | GaTarget::Hybrid);
+        sp.ga_hybrid = t == GaTarget::Hybrid;
+    }
+    if let Some(p) = args.prop {
+        sp.prop = p;
+        sp.prop_explicit = true;
+    }
+    if let Some(e) = args.speed_explore {
+        sp.explore = e;
+        sp.explore_explicit = true;
+    }
+    Ok((c, warnings))
+}
+
+/// The ROM's bytes (as `.z64`; a `.v64`/`.n64` dump is byte-swapped in memory):
+/// `path`, else `OSS_ROM`, else a ROM [preloaded](crate::rom::preload) by a
+/// discovery, else `SM64_ROM`, else sm64-AI-binds/baserom.us.z64.
 pub fn rom_at(path: Option<&str>) -> Result<Vec<u8>> {
-    let p = path.map(str::to_string).or_else(|| std::env::var("OSS_ROM").ok()).unwrap_or_else(obrrt_core::version::default_rom);
-    std::fs::read(&p).with_context(|| format!("reading the ROM {p}"))
+    let named = crate::rom::named(path, std::env::var("OSS_ROM").ok());
+    if named.is_none()
+        && let Some(b) = crate::rom::preloaded()
+    {
+        return Ok(b.to_vec());
+    }
+    let p = named.unwrap_or_else(obrrt_core::version::default_rom);
+    let raw = std::fs::read(&p).with_context(|| format!("reading the ROM {p}"))?;
+    Ok(crate::rom::to_z64_noting(raw, &p))
 }
 
 /// [`rom_at`] with no path (`OSS_ROM` or the default).
@@ -308,12 +498,7 @@ pub fn rom() -> Result<Vec<u8>> {
 }
 
 /// The schema with the coarseness switches applied (see the module doc).
-pub fn coarsen(schema: &str) -> Result<String> {
-    let add: i64 = std::env::var("OSS_GRID_ADD").ok().map_or(Ok(0), |v| v.parse())?;
-    let params: Option<serde_json::Map<String, serde_json::Value>> = match std::env::var("OSS_PARAMS") {
-        Ok(v) => Some(serde_json::from_str(&v).context("OSS_PARAMS: a JSON object {kind: {param: value}}")?),
-        Err(_) => None,
-    };
+pub fn coarsen(schema: &str, add: i64, params: Option<&serde_json::Map<String, serde_json::Value>>) -> Result<String> {
     if add == 0 && params.is_none() {
         return Ok(schema.to_string());
     }
@@ -340,11 +525,38 @@ pub fn coarsen(schema: &str) -> Result<String> {
         }
     }
     if let Some(atlas) = spec.get_mut("atlas") {
-        walk(atlas, &mut 0, &grids, add, params.as_ref());
+        walk(atlas, &mut 0, &grids, add, params);
     } else {
-        walk(&mut spec, &mut 0, &grids, add, params.as_ref());
+        walk(&mut spec, &mut 0, &grids, add, params);
     }
     Ok(serde_json::to_string_pretty(&spec)?)
+}
+
+/// Seconds per hands-off auto-speedup epoch (formerly `OSS_EPOCH_SECS`).
+const AUTO_SPEED_EPOCH_SECS: f64 = 180.0;
+
+/// Installs the process-wide settings that live outside [`Config`] through
+/// typed setters (never `std::env::set_var`): worker threads, the
+/// `--only-kinds` allowlist, `--rng-targets`, `--directives`, `--policy-seed`.
+fn install_globals(args: &Args) -> Result<()> {
+    if let Some(n) = args.threads
+        && let Err(e) = rayon::ThreadPoolBuilder::new().num_threads(n).build_global()
+    {
+        eprintln!("WARNING: --threads {n} not applied ({e}); running with {} threads", rayon::current_num_threads());
+    }
+    crate::ga::set_only_kinds(args.only_kinds.clone());
+    if let Some(t) = &args.rng_targets {
+        obrrt_objectives::extra::tech::rng_grind::set_rng_targets(t.clone());
+    }
+    // An explicit (possibly empty) path: atlas_search never reads OBRRT_SPEC from env.
+    obrrt_spec::set_path(args.directives.clone().unwrap_or_default());
+    if args.directives.is_some() {
+        obrrt_spec::from_env()?;
+    }
+    if args.policy_seed {
+        crate::speed::SpeedConfig::install_policy_seed()?;
+    }
+    Ok(())
 }
 
 pub fn run(args: Args, share: bool) -> Result<()> {
@@ -366,7 +578,16 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         }
         return Ok(());
     }
-    args.apply_env_overrides();
+    // Env typos / retired parameter env vars are reported loudly, never silently honoured.
+    for w in crate::config::env_warnings(std::env::vars()) {
+        eprintln!("{w}");
+    }
+    let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
+    let (mut cfg, legacy_warnings) = config_from_args(&args, variant, &|k| std::env::var(k).ok())?;
+    for w in &legacy_warnings {
+        eprintln!("{w}");
+    }
+    install_globals(&args)?;
     if let Some(matrix_dir) = &args.matrix_seeds {
         let atlas = (!args.schema.is_empty()).then_some(args.schema.as_str());
         return crate::matrix::run_matrix_seeds(
@@ -378,8 +599,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
             args.minutes,
         );
     }
-    let _gpu_sidecar = crate::gpu_seed::maybe_install_from_env();
-    let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
+    let _gpu_sidecar = crate::gpu_seed::maybe_install_from_env()?;
     // Load the ROM before `coarsen` / `Tree::load` so `obrrt_core::version::current()`
     // is already set to US/JP while constructing objectives.
     let game_gen = obrrt_core::version::generator_from_bytes(rom_at(args.rom.as_deref())?)?;
@@ -387,7 +607,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     let stem = std::path::Path::new(&args.schema).file_stem().unwrap().to_string_lossy().to_string();
     let dir = args.out.clone().unwrap_or_else(|| format!("runs/{stem}{}", if share { "-share" } else { "" }));
     std::fs::create_dir_all(&dir)?;
-    let schema = coarsen(&std::fs::read_to_string(&args.schema)?)?;
+    let schema = coarsen(&std::fs::read_to_string(&args.schema)?, args.grid_add, args.params.as_ref())?;
     std::fs::write(format!("{dir}/schema.json"), &schema)?;
     let tree = Tree::load(&schema)?;
     std::fs::write(format!("{dir}/objectives.json"), serde_json::to_string_pretty(&tree.insts)?)?;
@@ -401,7 +621,6 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         Ok(v) => eprintln!("warning: {} is a {v} atlas{}, and this is the {game_v} game", args.schema, if tree.version.is_none() { " (no \"version\": US)" } else { "" }),
         Err(e) => bail!("{}: {e}", args.schema),
     }
-    let mut cfg = Config::from_env(variant)?;
     let has_solved_route = args.pipe.is_some() || (args.load_m64.is_some() && args.guide_m64.is_none());
     let has_route_src = has_solved_route || args.guide_m64.is_some();
     let initial_regime = if args.guide_m64.is_some() {
@@ -412,7 +631,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         crate::speed::AdaptiveRegime::Explore
     };
     if cfg.speed.needs_route() && !has_route_src {
-        bail!("OSS_CORRIDOR, OSS_SELECT=route and OSS_GA_TARGET=route|hybrid need a route: --load-m64 <run.m64>, --pipe <obrrt run dir>, or --guide-m64 <human.m64>");
+        bail!("--corridor, --select route and --ga-target route|hybrid need a route: --load-m64 <run.m64>, --pipe <obrrt run dir>, or --guide-m64 <human.m64>");
     }
     cfg.speed.apply_regime_defaults(initial_regime);
     if args.pipe_node.is_some() && args.pipe.is_none() {
@@ -421,7 +640,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     if cfg.ga.share > 0.0 {
         // Apply declarative Atlas defaults (`Root.tech`, `Root.tech_explore`,
         // `Root.exclude_directives`) before initializing objectives, unless
-        // explicitly overridden via environment variables.
+        // explicitly overridden via OBRRT_* environment variables (legacy).
         if let Some(spec) = tree.tech_spec(has_solved_route) {
             if std::env::var_os("OBRRT_TECH").is_none() {
                 unsafe { std::env::set_var("OBRRT_TECH", spec) };
@@ -580,13 +799,12 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         && args.iterations.is_none()
         && args.frames.is_none()
         && !share
-        && std::env::var("OSS_AUTO_SPEED").as_deref() != Ok("0");
+        && !args.no_auto_speed;
 
     if auto_speed {
-        let epoch_secs: f64 = std::env::var("OSS_EPOCH_SECS").ok().and_then(|v| v.parse().ok()).unwrap_or(180.0);
-        let max_save_mb: usize = std::env::var("OSS_MAX_SAVE_MB").ok().and_then(|v| v.parse().ok()).unwrap_or(4096);
-        let auto_share = std::env::var("OSS_SHARE").as_deref() != Ok("0");
-        let mut auto_sharer = auto_share.then(|| Sharer::new(args.seed ^ 0x5A17_54A7));
+        let epoch_secs: f64 = AUTO_SPEED_EPOCH_SECS;
+        let max_save_mb: usize = args.max_save_mb.unwrap_or(4096);
+        let mut auto_sharer = Some(Sharer::new(args.seed ^ 0x5A17_54A7));
         let total_secs = args.minutes * 60.0;
         let source_name = args.load_m64.clone().unwrap();
         let mut best_full_pads = search.speed.as_ref().unwrap().route.inputs.clone();
@@ -704,17 +922,18 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
                 }
             }
             // Evaluate epoch outcome: full-run win vs intermediate lead bridge vs next dawdle window!
-            let final_hit = search.speed.as_ref().and_then(|sp| sp.final_best(&search.archive));
-            if let Some((bf, cell)) = final_hit
-                && (bf as usize) < best_full_pads.len()
+            // The whole run to the end (the Grand Star), not the route's last milestone
+            // (the entry to the final fight): a run that stops there is not a record.
+            let full = search.full_run()?;
+            if let Some(full) = full
+                && full.len() < best_full_pads.len()
             {
                 let old_f = best_full_pads.len();
-                let node = search.archive.cells[cell].node as usize;
-                best_full_pads = search.archive.path(node);
+                best_full_pads = full;
                 if let Some(exp_path) = &args.export_m64 {
-                    let _ = search.archive.write_m64(node, exp_path)?;
+                    crate::archive::write_m64_pads(exp_path, &best_full_pads)?;
                 }
-                let _ = search.archive.write_m64(node, &format!("{dir}/fastest.m64"));
+                let _ = crate::archive::write_m64_pads(&format!("{dir}/fastest.m64"), &best_full_pads);
                 println!(
                     ">>> [auto-epoch {epoch}] NEW FULL RECORD: {old_f}f -> {}f (-{}f / -{:.2}s; total -{}f)!! Refreshing route cleanly...",
                     best_full_pads.len(),
@@ -758,11 +977,10 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         search.write(&dir)?;
         if let Some(exp_path) = &args.export_m64 {
             // Ensure exported file always holds the best full run (even if final epoch didn't beat it).
-            if let Some((bf, cell)) = search.speed.as_ref().and_then(|sp| sp.final_best(&search.archive))
-                && (bf as usize) <= best_full_pads.len()
+            if let Some(full) = search.full_run()?
+                && full.len() <= best_full_pads.len()
             {
-                let node = search.archive.cells[cell].node as usize;
-                let _ = search.archive.write_m64(node, exp_path)?;
+                crate::archive::write_m64_pads(exp_path, &full)?;
             }
             println!(
                 "auto-speedup done: {epoch} epochs | {initial_frames}f -> {}f (-{}f / -{:.2}s) | exported {exp_path}",
@@ -846,19 +1064,11 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     }
     search.write(&dir)?;
     if let Some(exp_path) = &args.export_m64 {
-        let best_cell = if let Some(tb) = search.archive.trial_best {
-            tb
-        } else if let Some(sp) = &search.speed
-            && !sp.route.guide_mode
-        {
-            sp.route.milestones.last().and_then(|m| sp.best(&search.archive, m).map(|(_, i)| i)).unwrap_or_else(|| search.archive.best_progress_cell())
-        } else {
-            search.archive.best_progress_cell()
-        };
-        let node = search.archive.cells[best_cell].node as usize;
-        let nf = search.archive.write_m64(node, exp_path)?;
+        let pads = search.export_pads()?;
+        crate::archive::write_m64_pads(exp_path, &pads)?;
+        let best_cell = search.export_cell();
         let (ky, st) = crate::speed::progress(&search.archive.cells[best_cell]);
-        println!("exported {exp_path}: cell={best_cell} frames={nf} stars={} keys={}", st.unwrap_or(0), ky.unwrap_or(0));
+        println!("exported {exp_path}: frames={} stars={} keys={}", pads.len(), st.unwrap_or(0), ky.unwrap_or(0));
     }
     if let Some(adh) = search.human_adherence_line() {
         println!("{adh}");
@@ -885,24 +1095,11 @@ fn set_default(key: &str, val: &str) {
     }
 }
 
-/// `atlas_search`'s arguments with its own (`--directives`) taken out and its
-/// unified adaptive environment defaults set (no `--mode` split).
+/// `atlas_search`'s arguments, unchanged, after installing the obrrt sibling
+/// crates' feature defaults (`OBRRT_*`, read by objectives/search/spec, which
+/// other binaries share; deferred cleanup). All `OSS_*` search parameters are
+/// typed flags now ([`config_from_args`]), so nothing `OSS_*` is set here.
 pub fn atlas_args(raw: Vec<String>) -> Vec<String> {
-    let mut directives: Option<String> = None;
-    let mut forwarded = Vec::with_capacity(raw.len());
-    let mut i = 0;
-    while i < raw.len() {
-        if raw[i] == "--directives" && i + 1 < raw.len() {
-            directives = Some(raw[i + 1].clone());
-            i += 2;
-        } else {
-            forwarded.push(raw[i].clone());
-            i += 1;
-        }
-    }
-    if let Some(d) = directives {
-        unsafe { std::env::set_var("OBRRT_SPEC", d) };
-    }
     set_default("OBRRT_GROUNDS_FIX", "1");
     set_default("OBRRT_MOVES", "1");
     set_default("OBRRT_MOVE_GA", "1");
@@ -912,7 +1109,6 @@ pub fn atlas_args(raw: Vec<String>) -> Vec<String> {
     set_default("OBRRT_MOVES_SEEDED", "1");
     set_default("OBRRT_CALM", "1");
     set_default("OBRRT_GA_GAMMA", "0.995");
-    set_default("OSS_ASYNC", "1");
     // `OBRRT_TECH` and `OBRRT_EXCLUDE_KINDS` are configured declaratively
     // from the loaded Atlas (`Root.params.tech`, `tech_explore`, `exclude_directives`)
     // in `oss2::run`, with env vars overriding if explicitly passed.
@@ -928,15 +1124,11 @@ pub fn atlas_args(raw: Vec<String>) -> Vec<String> {
     set_default("OBRRT_GEO", "1");
     set_default("OBRRT_GEO_STEER", "1");
     set_default("OBRRT_FLY", "1");
-    // Unified adaptive defaults (regime-specific prop/explore/select/ga_target
-    // are applied automatically by `SpeedConfig::apply_regime_defaults`).
-    set_default("OSS_GA", "0.95");
-    set_default("OSS_GA_BY", "frames");
-    set_default("OSS_GA_HARVEST", "winner");
-    set_default("OSS_FRONTIER", "0.98");
+    // The OSS_* unified defaults (GA share/by/harvest, frontier, async, corridor)
+    // live in `Config::unified`; regime-specific prop/explore/select/ga_target are
+    // applied by `SpeedConfig::apply_regime_defaults`.
     set_default("OBRRT_GA_KEEP_SEED", "1");
-    set_default("OSS_CORRIDOR", "0");
     set_default("OBRRT_GA_SCALE", "1.5");
     set_default("OBRRT_GA_BUDGET", "1");
-    forwarded
+    raw
 }

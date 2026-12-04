@@ -4,15 +4,15 @@
 //! merges every state that reaches a key first or faster, in batch order (so a
 //! seed and a thread count give one run).
 //!
-//! With `OSS_GA=<p>` a batch is a GA batch with probability p (or, with
-//! `OSS_GA_BY=frames`, while the GA's share of frames is below p): every
+//! With GA share p a batch is a GA batch with probability p (or, by
+//! frames, while the GA's share of frames is below p): every
 //! expansion in it is a GA attempt (a busy cell still gets a press-through
 //! pellet). Batches aren't mixed because a GA expansion plays ~200x the frames
 //! of a pellet, and a batch waits for its slowest job.
 
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, mpsc};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use obrrt_core::{St, check_layout, read_state};
@@ -394,7 +394,7 @@ pub struct Search {
     /// Expansions and successes by predicted p, in deciles.
     pub calib: [(f32, f32); 10],
     pub ga: GaStats,
-    /// Per objective kind, for `OSS_GA_LEARN` and the stats.
+    /// Per objective kind, for GA learning and the stats.
     pub kinds: BTreeMap<&'static str, KindStats>,
     /// Speed mode's piped route and state (`Search::pipe`).
     pub speed: Option<crate::speed::Speed>,
@@ -403,6 +403,71 @@ pub struct Search {
     unsolved_prop_queue: std::collections::VecDeque<(u32, u32)>,
     unsolved_prop_frames: u64,
     started: Instant,
+    /// While set, [`maybe_promote_live_route`](Self::maybe_promote_live_route)
+    /// waits: a replay from a peer is being played in slices, and a goal seen
+    /// halfway through it is not the goal it reaches.
+    pub hold_promotion: bool,
+    /// The fastest verified completion: the inputs to the Grand Star's frame,
+    /// the whole run (see [`Route::end_frame`](crate::speed::Route::end_frame)).
+    /// A run that stops short of it is never kept here.
+    goal: Option<Vec<GamePad>>,
+    /// The cell whose route tail was last tried (`update_goal`).
+    goal_tried: Option<(u32, u32)>,
+    game_gen: SM64GameGenerator,
+}
+
+/// Plays a replay from power-on in steps, looking for the Grand Star: whether a
+/// run claimed to be a completion really is one, and the frame it ends at.
+pub struct GoalCheck {
+    game: SM64Game,
+    pads: Arc<Vec<GamePad>>,
+    pos: usize,
+}
+
+impl GoalCheck {
+    pub fn new(s: &Search, pads: Arc<Vec<GamePad>>) -> Result<GoalCheck> {
+        Ok(GoalCheck { game: s.new_game()?, pads, pos: 0 })
+    }
+
+    /// Plays on for at most `budget`. `Some(end)` once finished: `end` is the
+    /// Grand Star's frame, or `None` if the replay never gets there.
+    pub fn step(&mut self, budget: Duration) -> Result<Option<Option<u32>>> {
+        let t = Instant::now();
+        while self.pos < self.pads.len() {
+            self.game.step_game(self.pads[self.pos])?;
+            self.pos += 1;
+            if crate::speed::is_grand_star(&read_state(&self.game, self.pos as u32, false)) {
+                return Ok(Some(Some(self.pos as u32)));
+            }
+            if self.pos % 256 == 0 && t.elapsed() >= budget {
+                return Ok(None);
+            }
+        }
+        Ok(Some(None))
+    }
+}
+
+/// Whether the route now held is not the one the workers were started with.
+fn route_replaced<T>(before: Option<*const T>, now: Option<&Arc<T>>) -> bool {
+    before != now.map(Arc::as_ptr)
+}
+
+#[cfg(test)]
+mod route_tests {
+    use super::*;
+
+    #[test]
+    fn workers_restart_whenever_the_route_is_replaced() {
+        let guide = Arc::new(1u32);
+        let solved = Arc::new(1u32); // equal value, another route
+        // none -> solved
+        assert!(route_replaced(None, Some(&solved)));
+        // guide -> solved
+        assert!(route_replaced(Some(Arc::as_ptr(&guide)), Some(&solved)));
+        // unchanged: no restart
+        assert!(!route_replaced(Some(Arc::as_ptr(&guide)), Some(&guide)));
+        assert!(!route_replaced::<u32>(None, None));
+    }
 }
 
 impl Search {
@@ -516,6 +581,7 @@ impl Search {
         let stage_max_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_frames(i)).collect();
         let stage_max_zone_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_zone_frames(i)).collect();
         let mut archive = Archive::new(&power_on, &game.save_state(), tree.key(&st), zone(&st))
+            .with_save_budget_mb(cfg.save_budget_mb)
             .with_groups(tree.rank(), cfg.grouped)
             .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
             .with_busy_ids(busy_ids)
@@ -560,6 +626,10 @@ impl Search {
             unsolved_prop_queue: std::collections::VecDeque::new(),
             unsolved_prop_frames: 0,
             started: Instant::now(),
+            hold_promotion: false,
+            goal: None,
+            goal_tried: None,
+            game_gen: game_gen.clone(),
         })
     }
 
@@ -572,30 +642,149 @@ impl Search {
         }
     }
 
+    /// A new game at power-on, for checks that must not touch the search's own.
+    pub fn new_game(&self) -> Result<SM64Game> {
+        self.game_gen.create_game()
+    }
+
+    /// The fastest verified completion, if there is one.
+    pub fn goal_run(&self) -> Option<&[GamePad]> {
+        self.goal.as_deref()
+    }
+
+    /// Keeps `pads` (which end at the Grand Star's frame, as checked by
+    /// [`GoalCheck`]) if they are faster than the completion held. Returns whether they are.
+    pub fn adopt_goal(&mut self, pads: Vec<GamePad>) -> bool {
+        if self.goal.as_ref().is_some_and(|g| g.len() <= pads.len()) {
+            return false;
+        }
+        self.goal = Some(pads);
+        true
+    }
+
+    /// Brings the held completion up to date: the route's own run to the Grand
+    /// Star is the first one, and a faster way to the route's last milestone
+    /// (the entry to the final fight) followed by the route's remaining inputs
+    /// is another, kept only if replaying it really reaches the Grand Star sooner.
+    pub fn update_goal(&mut self) -> Result<()> {
+        let Some(sp) = &self.speed else { return Ok(()) };
+        if sp.route.guide_mode {
+            return Ok(());
+        }
+        let route = sp.route.clone();
+        let Some(end) = route.end_frame.map(|e| e as usize).filter(|&e| e <= route.inputs.len()) else { return Ok(()) };
+        if self.goal.as_ref().is_none_or(|g| g.len() > end) {
+            self.goal = Some(route.inputs[..end].to_vec());
+        }
+        let Some(m) = route.milestones.last() else { return Ok(()) };
+        let Some((bf, cell)) = sp.final_best(&self.archive) else { return Ok(()) };
+        let from = (m.frame as usize).min(end);
+        let tail = &route.inputs[from..end];
+        let goal_len = self.goal.as_ref().map_or(usize::MAX, |g| g.len());
+        let node = self.archive.cells[cell].node;
+        if bf as usize + tail.len() >= goal_len || self.goal_tried == Some((node, bf)) {
+            return Ok(());
+        }
+        self.goal_tried = Some((node, bf));
+        let mut pads = self.archive.path(node as usize);
+        self.archive.restore(&mut self.coord_game, node as usize)?;
+        for (j, &p) in tail.iter().enumerate() {
+            self.coord_game.step_game(p)?;
+            let st = read_state(&self.coord_game, bf + j as u32 + 1, false);
+            if crate::speed::is_grand_star(&st) {
+                if bf as usize + j + 1 < goal_len {
+                    pads.extend_from_slice(&tail[..=j]);
+                    self.goal = Some(pads);
+                }
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// The replay to export or serve as the run's completion: the verified one
+    /// when the route has an end (the Grand Star), else the fastest to the route's
+    /// final milestone, else the trial's or the furthest.
+    pub fn full_run(&mut self) -> Result<Option<Vec<GamePad>>> {
+        self.update_goal()?;
+        if let Some(g) = &self.goal {
+            return Ok(Some(g.clone()));
+        }
+        if self.speed.as_ref().is_some_and(|sp| sp.route.end_frame.is_some()) {
+            return Ok(None);
+        }
+        Ok(self.goal_cell().map(|c| self.archive.path(self.archive.cells[c].node as usize)))
+    }
+
+    /// What `--export-m64` writes: the trial's best, else the verified
+    /// completion, else the route's final milestone or the furthest cell.
+    pub fn export_pads(&mut self) -> Result<Vec<GamePad>> {
+        if let Some(tb) = self.archive.trial_best {
+            return Ok(self.archive.path(self.archive.cells[tb].node as usize));
+        }
+        if let Some(full) = self.full_run()? {
+            return Ok(full);
+        }
+        Ok(self.archive.path(self.archive.cells[self.export_cell()].node as usize))
+    }
+
+    /// The best-progress cell if it is an ending state (the goal reached in a
+    /// live search): the credits, or a Bowser fight won, or an atlas stage
+    /// worth `stage_bonus >= 1000`.
+    pub fn ending_cell(&self) -> Option<usize> {
+        let best = self.archive.best_progress_cell();
+        let c = &self.archive.cells[best];
+        let lv = (self.archive.nodes[c.node as usize].zone >> 8) as u16;
+        let (ky, st) = crate::speed::progress(c);
+        let (stars, keys) = (st.unwrap_or(0), ky.unwrap_or(0));
+        let is_ending = (matches!(lv, 16 | 9 | 12 | 24) && keys >= 1 && stars >= 16 && c.busy)
+            || self.tree.group_stage_bonus(c.group as usize).is_some_and(|b| b >= 1000);
+        is_ending.then_some(best)
+    }
+
+    /// The cell `--export-m64` writes: the trial's best, else (speed mode with a
+    /// route) the fastest to the route's last milestone, else the furthest.
+    pub fn export_cell(&self) -> usize {
+        if let Some(tb) = self.archive.trial_best {
+            tb
+        } else if let Some(sp) = &self.speed
+            && !sp.route.guide_mode
+        {
+            sp.route.milestones.last().and_then(|m| sp.best(&self.archive, m).map(|(_, i)| i)).unwrap_or_else(|| self.archive.best_progress_cell())
+        } else {
+            self.archive.best_progress_cell()
+        }
+    }
+
+    /// The fastest cell that completes the atlas's goal, if one does.
+    pub fn goal_cell(&self) -> Option<usize> {
+        if let Some(sp) = &self.speed
+            && !sp.route.guide_mode
+            && sp.route.end_frame.is_none()
+            && let Some((_, i)) = sp.final_best(&self.archive)
+        {
+            return Some(i);
+        }
+        self.archive.trial_best.or_else(|| self.ending_cell())
+    }
+
     /// Detect if a live search in `Explore` or `Guide` has reached a goal/ending
     /// state and automatically promote that winning path into `AdaptiveRegime::Solved`
     /// (preserving the entire persistent archive tree!).
     pub fn maybe_promote_live_route(&mut self) -> Result<bool> {
         use crate::speed::{AdaptiveRegime, Corridor, Route, Speed};
-        if self.regime() == AdaptiveRegime::Solved || self.tree.insts[0].kind != "Root" {
+        if self.hold_promotion || self.regime() == AdaptiveRegime::Solved || self.tree.insts[0].kind != "Root" {
             return Ok(false);
         }
-        let winner = self.archive.trial_best.or_else(|| {
-            let best = self.archive.best_progress_cell();
-            let c = &self.archive.cells[best];
-            let lv = (self.archive.nodes[c.node as usize].zone >> 8) as u16;
-            let (ky, st) = crate::speed::progress(c);
-            let stars = st.unwrap_or(0);
-            let keys = ky.unwrap_or(0);
-            let is_ending = (matches!(lv, 16 | 9 | 12 | 24) && keys >= 1 && stars >= 16 && c.busy)
-                || self.tree.group_stage_bonus(c.group as usize).is_some_and(|b| b >= 1000);
-            is_ending.then_some(best)
-        });
+        // A completion we hold (received, or found) is the route; else the
+        // trial's best or an ending cell the search reached.
+        let held = self.goal.clone();
+        let winner = if held.is_some() { Some(self.archive.best_progress_cell()) } else { self.archive.trial_best.or_else(|| self.ending_cell()) };
         let Some(cid) = winner else {
             return Ok(false);
         };
         let node = self.archive.cells[cid].node as usize;
-        let inputs = self.archive.path(node);
+        let inputs = held.unwrap_or_else(|| self.archive.path(node));
         if inputs.is_empty() {
             return Ok(false);
         }
@@ -1539,7 +1728,7 @@ impl Search {
         Ok(Rollout { src, node, frames: cell.frames, p: cell.p(), inputs, found })
     }
 
-    /// `OSS_PROP`: first drains Zone-Boundary Suffix Cascades (instantly
+    /// `--prop`: first drains Zone-Boundary Suffix Cascades (instantly
     /// rippling faster level/star arrivals all the way downstream to Credits!),
     /// then replays single-node grafts while under propagation's frame share.
     fn propagate(&mut self) -> Result<()> {
@@ -1797,7 +1986,7 @@ impl Search {
     }
 
     /// Whether the next batch is a GA batch. Draws from the run's rng only
-    /// when the share is strictly between 0 and 1 (so `OSS_GA=0` is
+    /// when the share is strictly between 0 and 1 (so GA share 0 is
     /// objective-scattershot's run exactly).
     fn ga_batch(&mut self) -> bool {
         let g = &self.cfg.ga;
@@ -2105,6 +2294,32 @@ impl Search {
     where
         F: FnMut(&mut Search) -> Result<bool>,
     {
+        // The workers hold their own copy of the route as it was when they
+        // started: when a live search replaces it (`maybe_promote_live_route`,
+        // from `on_step`: none -> solved, or guide -> solved), stop the workers
+        // and start them again with the new one. Rollouts still in flight at the
+        // stop are merged once (the drain loop in `run_async_once`), none lost.
+        loop {
+            let before = self.speed.as_ref().map(|s| Arc::as_ptr(&s.route));
+            let mut replaced = false;
+            self.run_async_once(|s| {
+                let stop = on_step(s)?;
+                if !stop && route_replaced(before, s.speed.as_ref().map(|x| &x.route)) {
+                    replaced = true;
+                    return Ok(true);
+                }
+                Ok(stop)
+            })?;
+            if !replaced {
+                return Ok(());
+            }
+        }
+    }
+
+    fn run_async_once<F>(&mut self, mut on_step: F) -> Result<()>
+    where
+        F: FnMut(&mut Search) -> Result<bool>,
+    {
         if self.cfg.ga.share <= 0.0 || self.workers.is_empty() {
             loop {
                 self.iterate()?;
@@ -2373,11 +2588,9 @@ impl Search {
     /// (RSS: the whole process), groups and operators; then the archive.
     pub fn write(&self, dir: &str) -> Result<()> {
         let a = &self.archive;
-        // Hand free heap pages back to the OS (`OSS_TRIM=0`: don't). Cheap
-        // next to a write, and keeps RSS close to what is really in use.
-        if std::env::var("OSS_TRIM").as_deref() != Ok("0") {
-            crate::memstats::trim();
-        }
+        // Hand free heap pages back to the OS. Cheap next to a write, and
+        // keeps RSS close to what is really in use.
+        crate::memstats::trim();
         let rss = crate::memstats::rss();
         let mut mem = a.mem_breakdown();
         if let Some(h) = crate::memstats::heap() {
@@ -2413,7 +2626,11 @@ impl Search {
         // (from power-on); and per cell its route frame, frames saved and
         // times improved, for the viewer (`route`, `saved`, `imp`).
         crate::speed::write_m64(&format!("{dir}/route.m64"), &sp.route.inputs)?;
-        if let Some(b) = sp.route.milestones.last().and_then(|m| sp.best(a, m)) {
+        // The fastest completion if there is one (the whole run to the Grand Star:
+        // the route's last milestone is only the entry to the final fight).
+        if let Some(g) = &self.goal {
+            crate::speed::write_m64(&format!("{dir}/fastest.m64"), g)?;
+        } else if let Some(b) = sp.route.milestones.last().and_then(|m| sp.best(a, m)) {
             crate::speed::write_m64(&format!("{dir}/fastest.m64"), &a.path(a.cells[b.1].node as usize))?;
         }
         let extra = |i: usize, c: &crate::archive::Cell| {

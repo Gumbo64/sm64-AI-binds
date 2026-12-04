@@ -772,16 +772,10 @@ fn merge_in_parts_credits_once() {
 fn coarsen_moves_grids_and_sets_params() {
     let schema = LOBBY;
     // Off: the schema as is.
-    assert_eq!(crate::run::coarsen(schema).unwrap(), schema);
-    unsafe {
-        std::env::set_var("OSS_GRID_ADD", "2");
-        std::env::set_var("OSS_PARAMS", r#"{"Lens": {"speed_step": 0, "yaw_sectors": 4}}"#);
-    }
-    let out = crate::run::coarsen(schema);
-    unsafe {
-        std::env::remove_var("OSS_GRID_ADD");
-        std::env::remove_var("OSS_PARAMS");
-    }
+    assert_eq!(crate::run::coarsen(schema, 0, None).unwrap(), schema);
+    let params: serde_json::Map<String, serde_json::Value> =
+        serde_json::from_str(r#"{"Lens": {"speed_step": 0, "yaw_sectors": 4}}"#).unwrap();
+    let out = crate::run::coarsen(schema, 2, Some(&params));
     let t = Tree::load(&out.unwrap()).unwrap();
     let grids: Vec<Option<u32>> = t.insts.iter().map(|i| i.obj.pos_grid()).collect();
     // Root 10, Stage Lobby 8, Lens (default 6), Side, Side, Stage BitDW (none).
@@ -1244,6 +1238,12 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     };
     a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 25], found: vec![f_door, f_jrb, f_b3, f_end] });
     let best = a.best_progress_cell();
+    // The number the peers send as a claim orders the cells as the export does.
+    for i in 0..a.cells.len() {
+        assert!(a.progress_rank(best) >= a.progress_rank(i), "cell {i} outranks the best");
+        assert_eq!(a.progress_rank(i) > a.progress_rank(best), false);
+    }
+    assert!(a.progress_rank(best) > a.progress_rank(1), "ending above the JRB/door cells");
     assert_eq!(a.nodes[a.cells[best].node as usize].zone, (16 << 8) | 1, "Peach Ending must outrank Bowser 3");
     assert_eq!(a.cells[best].pos[1], 8000, "Must pick Peach Ending (y=8000), NOT Castle front door (y=900) or JRB");
 
@@ -1313,8 +1313,8 @@ fn cli_args_parse_backwards_compat_and_new_flags() {
     .unwrap();
     assert!(modern.validate_atlas);
     assert!(modern.json);
-    assert_eq!(modern.corridor.as_deref(), Some("off"));
-    assert_eq!(modern.only_kinds.as_deref(), Some("Star::Collect,Coins::ClusterTour"));
+    assert_eq!(modern.corridor, None);
+    assert_eq!(modern.only_kinds, Some(vec!["Star::Collect".to_string(), "Coins::ClusterTour".to_string()]));
     assert_eq!(modern.save_budget_mb, Some(1024));
     assert_eq!(modern.threads, Some(4));
     assert_eq!(modern.prop, Some(0.2));
@@ -1342,6 +1342,149 @@ fn cli_args_parse_backwards_compat_and_new_flags() {
     assert!(Args::parse(["atlas_search", "a.json", "--threads", "0"].into_iter().map(String::from)).is_err());
     assert!(Args::parse(["atlas_search", "a.json", "--prop", "1.5"].into_iter().map(String::from)).is_err());
     assert!(Args::parse(["atlas_search", "a.json", "--speed-explore", "-0.1"].into_iter().map(String::from)).is_err());
+}
+
+fn cli(v: &[&str]) -> anyhow::Result<crate::run::Args> {
+    crate::run::Args::parse(std::iter::once("atlas_search").chain(v.iter().copied()).map(String::from))
+}
+
+#[test]
+fn cli_native_search_flags_parse_into_typed_config() {
+    use crate::config::{GaTarget, Select, TrialGoal};
+    let a = cli(&[
+        "a.json", "--minutes", "10", "--rng-seed", "7",
+        "--trial-from", "23478", "--trial-goal", "stars:23@6.1",
+        "--speed-from", "50000", "--speed-to", "60000",
+        "--select", "route", "--ga-target", "hybrid", "--no-auto-speed",
+        "--max-save-mb", "512", "--grid-add", "2", "--params", r#"{"Lens": {"yaw_sectors": 4}}"#,
+        "--rng-targets", "0x89a8, 27748", "--corridor", "600", "--policy-seed",
+    ])
+    .unwrap();
+    assert_eq!((a.minutes, a.seed), (10.0, 7));
+    assert_eq!(a.trial_from, Some(23478));
+    assert_eq!(a.trial_goal, Some(TrialGoal::Stars { n: 23, zone: Some((6, 1)) }));
+    assert_eq!((a.speed_from, a.speed_to), (Some(50000), Some(60000)));
+    assert_eq!((a.select, a.ga_target), (Some(Select::Route), Some(GaTarget::Hybrid)));
+    assert!(a.no_auto_speed && a.policy_seed);
+    assert_eq!((a.max_save_mb, a.grid_add), (Some(512), 2));
+    assert_eq!(a.params.as_ref().unwrap()["Lens"]["yaw_sectors"], 4);
+    assert_eq!(a.rng_targets, Some(vec![0x89a8, 0x6c64]));
+    assert_eq!(a.corridor, Some(600.0));
+
+    // Flags populate Config directly; no env is read (get_env always None).
+    let (c, w) = crate::run::config_from_args(&a, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(c.trial_from, 23478);
+    assert_eq!((c.speed.from_frame, c.speed.to_frame), (50000, 60000));
+    assert!(c.speed.select_route && c.speed.select_explicit);
+    assert!(c.speed.ga_route && c.speed.ga_hybrid && c.speed.ga_target_explicit);
+    assert_eq!(c.speed.corridor, Some(600.0));
+    // Unified defaults that used to be forced through OSS_* env vars.
+    assert_eq!((c.ga.share, c.ga.by_frames, c.frontier_bias, c.async_workers), (0.95, true, 0.98, true));
+    assert_eq!(c.save_budget_mb, crate::archive::DEFAULT_SAVE_BUDGET_MB);
+
+    let flat = cli(&["a.json", "--select", "flat"]).unwrap();
+    let (c, _) = crate::run::config_from_args(&flat, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert!(!c.grouped && !c.speed.select_route && c.speed.select_explicit);
+
+    // Typos in enum/number flags are errors, not silent fallbacks.
+    assert!(cli(&["a.json", "--select", "rout"]).is_err());
+    assert!(cli(&["a.json", "--ga-target", "hybird"]).is_err());
+    assert!(cli(&["a.json", "--trial-goal", "star:23"]).is_err());
+    assert!(cli(&["a.json", "--trial-goal", ""]).is_err());
+    assert!(cli(&["a.json", "--trial-from", "12k"]).is_err());
+    assert!(cli(&["a.json", "--rng-targets", "0x89a8,0xZZ"]).is_err());
+    assert!(cli(&["a.json", "--corridor", "-5"]).is_err());
+    assert!(cli(&["a.json", "--params", "{not json"]).is_err());
+    assert!(cli(&["a.json", "--speed-from", "9", "--speed-to", "5"]).is_err());
+    assert!(cli(&["a.json", "--trial-from", "1", "--trial-from", "2"]).is_err(), "duplicate flag must be rejected");
+}
+
+#[test]
+fn cli_minutes_and_rng_seed_never_clobber_positionals() {
+    // Positional form still works; named form works.
+    let a = cli(&["a.json", "15", "42"]).unwrap();
+    assert_eq!((a.minutes, a.seed), (15.0, 42));
+    let a = cli(&["a.json", "--minutes", "5"]).unwrap();
+    assert_eq!((a.minutes, a.seed), (5.0, 0));
+    let a = cli(&["--atlas", "a.json", "--minutes", "5", "--rng-seed", "3"]).unwrap();
+    assert_eq!((a.schema.as_str(), a.minutes, a.seed), ("a.json", 5.0, 3));
+    let a = cli(&["a.json"]).unwrap();
+    assert_eq!((a.minutes, a.seed), (60.0, 0));
+    // Old bug: `a.json 10 --minutes 5` silently became minutes=10, seed=5.
+    let e = cli(&["a.json", "10", "--minutes", "5"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("minutes given twice"), "{e}");
+    let e = cli(&["a.json", "10", "4", "--rng-seed", "5"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("rng seed given twice"), "{e}");
+    // Extra positionals are an error, not silently dropped.
+    assert!(cli(&["a.json", "10", "4", "prefix.m64"]).is_err());
+    // A positional seed that is not an integer gets a hint about --seed.
+    let e = cli(&["a.json", "10", "prefix.m64"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("--seed"), "{e}");
+    // `--seed 42` (a number, not a file) is the RNG-seed confusion: point at --rng-seed.
+    let e = cli(&["a.json", "--seed", "42"]).err().expect("must be rejected").to_string();
+    assert!(e.contains("--rng-seed"), "{e}");
+    assert!(cli(&["a.json", "--minutes", "0"]).is_err());
+    assert!(cli(&["a.json", "--minutes", "ten"]).is_err());
+}
+
+#[test]
+fn strict_bool_and_number_parsing() {
+    use crate::config::parse_bool;
+    for t in ["1", "true", "TRUE", "yes", "on"] {
+        assert!(parse_bool("X", t).unwrap(), "{t}");
+    }
+    for f in ["0", "false", "False", "no", "off"] {
+        assert!(!parse_bool("X", f).unwrap(), "{f}");
+    }
+    // The old `v != "0"` parse made "false"/"off" mean ON; garbage is an error now.
+    for bad in ["", "2", "ture", "enable"] {
+        assert!(parse_bool("X", bad).is_err(), "{bad:?}");
+    }
+    // Deprecated env still read for one cycle, strictly, with a warning; a flag wins.
+    let a = cli(&["a.json"]).unwrap();
+    let pink = sm64_ai::noise::Variant::named("pink").unwrap();
+    let env = |k: &str| match k {
+        "OSS_TRIAL_FROM" => Some("1234".to_string()),
+        "OSS_TRIAL_GOAL" => Some("stars:5".to_string()),
+        "OSS_SAVE_BUDGET_MB" => Some("512".to_string()),
+        "OSS_SPEED_FROM" => Some("99".to_string()),
+        _ => None,
+    };
+    let (c, w) = crate::run::config_from_args(&a, pink, &env).unwrap();
+    assert_eq!((c.trial_from, c.save_budget_mb, c.speed.from_frame), (1234, 512, 99));
+    assert_eq!(c.trial_goal, Some(crate::config::TrialGoal::Stars { n: 5, zone: None }));
+    assert_eq!(w.len(), 4);
+    assert!(w.iter().all(|x| x.contains("DEPRECATED")), "{w:?}");
+    let a = cli(&["a.json", "--trial-from", "7"]).unwrap();
+    let (c, w) = crate::run::config_from_args(&a, pink, &env).unwrap();
+    assert_eq!(c.trial_from, 7, "the flag must win over the deprecated env var");
+    assert!(w.iter().any(|x| x.contains("OSS_TRIAL_FROM") && x.contains("IGNORED")), "{w:?}");
+    // Garbage in a deprecated env var is an error, not a silent default.
+    let bad = |k: &str| (k == "OSS_SAVE_BUDGET_MB").then(|| "2GB".to_string());
+    assert!(crate::run::config_from_args(&cli(&["a.json"]).unwrap(), pink, &bad).is_err());
+}
+
+#[test]
+fn unknown_and_retired_oss_env_vars_are_reported() {
+    use crate::config::env_warnings;
+    let vars = |v: &[(&str, &str)]| v.iter().map(|(k, x)| (k.to_string(), x.to_string())).collect::<Vec<_>>();
+    // Host settings: silent.
+    assert!(env_warnings(vars(&[("OSS_ROM", "/r.z64"), ("OSS_GPU_SIDECAR", "h:1"), ("RAYON_NUM_THREADS", "4"), ("HOME", "/h")])).is_empty());
+    // Deprecated: reported by config_from_args instead (no double warning).
+    assert!(env_warnings(vars(&[("OSS_TRIAL_FROM", "1")])).is_empty());
+    // Typo: loud.
+    let w = env_warnings(vars(&[("OSS_TRIAL_GOALS", "stars:5")]));
+    assert_eq!(w.len(), 1);
+    assert!(w[0].contains("unknown") && w[0].contains("OSS_TRIAL_GOALS"), "{w:?}");
+    // Retired-to-flag: loud, with the flag to use.
+    let w = env_warnings(vars(&[("OSS_CORRIDOR", "0"), ("OBRRT_RNG_TARGETS", "0x89a8"), ("OSS_GA", "0.5")]));
+    assert_eq!(w.len(), 3, "{w:?}");
+    assert!(w.iter().any(|x| x.contains("OSS_CORRIDOR") && x.contains("--corridor")));
+    assert!(w.iter().any(|x| x.contains("OBRRT_RNG_TARGETS") && x.contains("--rng-targets")));
+    assert!(w.iter().any(|x| x.contains("OSS_GA=") && x.contains("unknown")));
+    // Other OBRRT_* (sibling-crate feature flags) are out of scope: silent.
+    assert!(env_warnings(vars(&[("OBRRT_TECH", "all")])).is_empty());
 }
 
 #[test]

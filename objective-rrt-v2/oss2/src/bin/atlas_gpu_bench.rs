@@ -1,5 +1,5 @@
 //! `atlas_gpu_bench`: Strictly isolated A/B benchmark harness comparing:
-//!   - Pure Pink Noise pellets (`OSS_GA=0`)
+//!   - Pure Pink Noise pellets (GA share 0)
 //!   - Neural CVAE Action-Chunk pellets (`Operator::Neural` via `ExploreGoalCVAE`)
 //!   - Pure `oss2` (Pink Noise + Move-Library Directive GA / `ReachRoute` speedup)
 //!   - `oss2` + GPU Neural Mode (`ExploreGoalCVAE` / `WRChunkCVAEv2` Gen-0 seeds
@@ -749,29 +749,14 @@ fn configure_atlas_env(is_speedup: bool) {
     set_def("OBRRT_MOVES_SEEDED", "1");
     set_def("OBRRT_CALM", "1");
     set_def("OBRRT_GA_GAMMA", "0.995");
-    // Use synchronous deterministic batches for apples-to-apples equal-frame A/B comparisons!
-    unsafe { std::env::set_var("OSS_ASYNC", "0") };
     if is_speedup {
         set_def("OBRRT_TECH", "all,-moatwarp");
-        set_def("OSS_GA", "1.0");
-        set_def("OSS_GA_BY", "frames");
-        set_def("OSS_GA_HARVEST", "winner");
-        set_def("OSS_SELECT", "route");
-        set_def("OSS_GA_TARGET", "hybrid");
-        set_def("OSS_PROP", "0.15");
         set_def("OBRRT_GA_KEEP_SEED", "1");
-        set_def("OSS_CORRIDOR", "0");
-        set_def("OBRRT_GA_SCALE", "1.5");
-        set_def("OBRRT_GA_BUDGET", "1");
     } else {
         set_def("OBRRT_TECH", "all,-movement,hyperwalk,blj,-moatwarp");
-        set_def("OSS_GA", "0.95");
-        set_def("OSS_GA_BY", "expansions");
-        set_def("OSS_GA_HARVEST", "winner");
-        set_def("OSS_FRONTIER", "0.98");
-        set_def("OBRRT_GA_SCALE", "1.5");
-        set_def("OBRRT_GA_BUDGET", "1");
     }
+    set_def("OBRRT_GA_SCALE", "1.5");
+    set_def("OBRRT_GA_BUDGET", "1");
     set_def("OBRRT_GOAL_WIDE", "1");
     set_def("OBRRT_SWIM_HOLD", "1");
     set_def("OBRRT_LAKITU_ARC", "1");
@@ -785,6 +770,30 @@ fn configure_atlas_env(is_speedup: bool) {
         "OBRRT_EXCLUDE_KINDS",
         "Sign::Read,OneUp::Collect,OneUpTrigger::Touch,Mario::Wait,Coin::Collect,Coins::Milestone,CoinFormation::Sweep,BlueCoinSwitch::Press,BlueCoinSwitch::Pound,CrazyBox::Bounce",
     );
+}
+
+/// The benchmark's typed search config (formerly forced through `OSS_*` env
+/// vars): synchronous batches for apples-to-apples equal-frame A/B comparisons.
+fn bench_config(is_speedup: bool, ga_share: f64) -> Config {
+    let mut c = Config::new(Variant::named("pink").unwrap());
+    c.async_workers = false;
+    c.ga.share = ga_share;
+    c.ga.harvest = oss2::config::Harvest::Winner;
+    if is_speedup {
+        c.ga.by_frames = true;
+        c.speed.select_route = true;
+        c.speed.select_explicit = true;
+        c.speed.ga_route = true;
+        c.speed.ga_hybrid = true;
+        c.speed.ga_target_explicit = true;
+        c.speed.prop = 0.15;
+        c.speed.prop_explicit = true;
+        c.speed.corridor = None;
+    } else {
+        c.ga.by_frames = false;
+        c.frontier_bias = 0.98;
+    }
+    c
 }
 
 fn summarize_archive(archive: &Archive, tree: &Tree) -> (usize, usize, i16, u8, usize, Vec<String>) {
@@ -1044,19 +1053,13 @@ fn cmd_explore(
 ) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
     configure_atlas_env(false);
-    if mode == "pink" {
-        unsafe { std::env::set_var("OSS_GA", "0.0") };
-    } else if mode == "neural-pellet" {
-        unsafe { std::env::set_var("OSS_GA", "0.0") };
-    } else {
-        unsafe { std::env::set_var("OSS_GA", "0.95") };
-    }
+    let ga_share = if mode == "pink" || mode == "neural-pellet" { 0.0 } else { 0.95 };
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
 
     let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
-    let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
+    let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?, 0, None)?;
     let tree = Tree::load(&schema)?;
-    let cfg = Config::from_env(Variant::named("pink").unwrap())?;
+    let cfg = bench_config(false, ga_share);
 
     // Prepare seed inputs (either boot skip_menu_pads or prefix of seed_m64!)
     let seed_pads: Vec<GamePad> = if let Some(p) = seed_m64 {
@@ -1546,16 +1549,14 @@ fn cmd_speedup(
 ) -> Result<()> {
     std::fs::create_dir_all(out_dir)?;
     configure_atlas_env(true);
-    unsafe {
-        std::env::set_var("OSS_SPEED_FROM", from_frame.to_string());
-        std::env::set_var("OSS_SPEED_TO", to_frame.to_string());
-    }
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
 
     let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
-    let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
+    let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?, 0, None)?;
     let tree = Tree::load(&schema)?;
-    let cfg = Config::from_env(Variant::named("pink").unwrap())?;
+    let mut cfg = bench_config(true, 1.0);
+    cfg.speed.from_frame = from_frame;
+    cfg.speed.to_frame = to_frame;
     let pads = load_m64(m64_path)?;
 
     let mut search = Search::new(&ggen, tree, cfg, seed)?;
@@ -1668,9 +1669,9 @@ fn cmd_repair_bench(
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
 
     let ggen = obrrt_core::version::generator_from_bytes(oss2::run::rom()?)?;
-    let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?)?;
+    let schema = oss2::run::coarsen(&std::fs::read_to_string(atlas_path)?, 0, None)?;
     let tree = Tree::load(&schema)?;
-    let cfg = Config::from_env(Variant::named("pink").unwrap())?;
+    let cfg = bench_config(true, 1.0);
     let pads = load_m64(m64_path)?;
 
     // Replay m64 and capture Route + SaveStates at anchor points

@@ -615,6 +615,7 @@ fn main() -> Result<()> {
         print!("{}", atlas_audit_help());
         return Ok(());
     }
+    oss2::build_guard::enforce("atlas_audit");
     let Some(cmd) = args.get(1).map(String::as_str) else {
         print!("{}", atlas_audit_help());
         bail!("missing subcommand (expected validate, tas, or run)");

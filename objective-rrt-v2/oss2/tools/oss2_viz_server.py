@@ -1231,8 +1231,21 @@ def build_tree_from_objectives(objs, by_id):
     return build(root_obj["id"])
 
 
+def atlas_tree_of(doc):
+    """Root facet node of an atlas/schema JSON: `{name, version, doc, config, atlas: {...}}`
+    files keep it under "atlas" (bare `{kind: Root, children}` trees are returned as-is).
+    The wrapper's doc is carried onto the root when the root has none."""
+    if isinstance(doc, dict) and isinstance(doc.get("atlas"), dict):
+        root = dict(doc["atlas"])
+        if not root.get("doc") and doc.get("doc"):
+            root["doc"] = doc["doc"]
+        return root
+    return doc
+
+
 def assign_ids_to_schema_tree(schema_tree):
     """Assign pre-order IDs matching Rust's Tree::from_schema order for standalone atlas JSONs."""
+    schema_tree = atlas_tree_of(schema_tree)
     counter = [0]
 
     def walk(node):
@@ -1372,7 +1385,7 @@ def get_atlas_payload(run_name: str = None, atlas_file: str = None):
             source = f"runs/{run_name}/objectives.json"
             # Preserve schema doc if objectives root doc is missing
             if tree and not tree.get("doc") and parsed.schema:
-                tree["doc"] = parsed.schema.get("doc")
+                tree["doc"] = (atlas_tree_of(parsed.schema) or {}).get("doc")
         elif parsed.schema:
             tree = assign_ids_to_schema_tree(parsed.schema)
             source = f"runs/{run_name}/schema.json"

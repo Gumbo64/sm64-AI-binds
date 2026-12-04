@@ -93,25 +93,19 @@ All commands assume `cd /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2
 
 ### Step 2 — Discover a New Route (Unsolved Explore -> Auto-Promotes When Solved)
 ```bash
-OSS_TRIAL_FROM=<seed_frame> OSS_TRIAL_GOAL="stars:<N>@<level>.<area>" \
-nice -n 10 ./target/release/atlas_search <atlas.json> 1.5 2 \
-  --rom ../baserom.jp.z64 --threads 2 --save-budget-mb 256 \
-  --seed <prefix.m64> \
-  --out runs/<work_dir> \
-  --export-m64 runs/<work_dir>/proto.m64
+python3 tools/oss2_cli.py run <atlas.json> 10 --rom jp --threads 2 --save-budget-mb 256 \
+  --seed <prefix.m64> --trial-from <seed_frame> --trial-goal "stars:<N>@<level>.<area>" \
+  --out runs/<work_dir> --export-m64 runs/<work_dir>/proto.m64
 ```
 *Tip*: Ship a clean, verified prototype first (even if unpolished); never waste hours micro-tuning before reaching the goal.
 
 ### Step 3 — Tighten an Existing `.m64` (Auto-Solved Regime — No `--mode` Needed)
 ```bash
-OSS_SPEED_FROM=<start_frame> \
-nice -n 10 ./target/release/atlas_search <atlas.json> 2.5 2 \
-  --rom ../baserom.jp.z64 --threads 2 --save-budget-mb 256 --corridor 2400 \
-  --load-m64 runs/<work_dir>/proto.m64 \
-  --out runs/<work_dir>/speed1 \
-  --export-m64 runs/<work_dir>/fast.m64
+python3 tools/oss2_cli.py run <atlas.json> 10 --rom jp --threads 2 --save-budget-mb 256 \
+  --load-m64 runs/<work_dir>/proto.m64 --speed-from <start_frame> \
+  --out runs/<work_dir>/speed1 --export-m64 runs/<work_dir>/fast.m64 -- --corridor 2400
 ```
-*Distributed P2P*: Swap `atlas_search` for `./target/release/oss2-p2p --local --ticket-file /tmp/p1.ticket ...` on Peer 1 and `--join "$(cat /tmp/p1.ticket)"` on Peer 2 to exchange replays automatically over Iroh!
+*Distributed P2P*: Swap `atlas_search` for `./target/release/oss2-p2p --local --ticket-out /tmp/p1.ticket ...` on Peer 1 and `--join "$(cat /tmp/p1.ticket)"` on Peer 2 to exchange replays automatically over Iroh!
 
 ### Step 4 — Verify Frame-0 & Audit `#211` Invariance
 ```bash

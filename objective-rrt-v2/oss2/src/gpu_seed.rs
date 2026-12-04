@@ -234,11 +234,14 @@ pub struct GpuScattershotSeedSource {
 }
 
 impl GpuScattershotSeedSource {
-    pub fn new(addr: impl Into<String>) -> Self {
-        let n_trajectories = std::env::var("OSS_GPU_N_TRAJ").ok().and_then(|v| v.parse().ok()).unwrap_or(65_536);
-        let horizon = std::env::var("OSS_GPU_HORIZON").ok().and_then(|v| v.parse().ok()).unwrap_or(64);
-        let top_k = std::env::var("OSS_GPU_TOP_K").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
-        Self { client: Arc::new(GpuSidecarClient::new(addr)), n_trajectories, horizon, top_k }
+    /// Sidecar tuning from the host env (`OSS_GPU_N_TRAJ`, `OSS_GPU_HORIZON`,
+    /// `OSS_GPU_TOP_K`); a malformed value is an error, never a silent default.
+    pub fn new(addr: impl Into<String>) -> anyhow::Result<Self> {
+        use crate::config::env_parse;
+        let n_trajectories = env_parse("OSS_GPU_N_TRAJ")?.unwrap_or(65_536);
+        let horizon = env_parse("OSS_GPU_HORIZON")?.unwrap_or(64);
+        let top_k = env_parse("OSS_GPU_TOP_K")?.unwrap_or(8);
+        Ok(Self { client: Arc::new(GpuSidecarClient::new(addr)), n_trajectories, horizon, top_k })
     }
 }
 
@@ -279,21 +282,24 @@ impl SeedSource for GpuScattershotSeedSource {
 }
 
 /// Checks `OSS_GPU_SIDECAR=<host:port>` and installs [`GpuScattershotSeedSource`]
-/// into `obrrt_search::ga` if reachable (logs once, never fails a run).
-pub fn maybe_install_from_env() -> Option<Arc<GpuSidecarClient>> {
-    let addr = std::env::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty())?;
-    let src = Arc::new(GpuScattershotSeedSource::new(addr.clone()));
+/// into `obrrt_search::ga` if reachable (logs once; an unreachable sidecar
+/// never fails a run, a malformed `OSS_GPU_*` value does).
+pub fn maybe_install_from_env() -> anyhow::Result<Option<Arc<GpuSidecarClient>>> {
+    let Some(addr) = std::env::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let src = Arc::new(GpuScattershotSeedSource::new(addr.clone())?);
     match src.client.call(OP_INFO, &[]) {
         Ok(_) => {
             let client = src.client.clone();
             obrrt_search::ga::set_seed_source(Some(src));
             obrrt_search::ga::set_policy_seed(Some(true));
             println!("GPU sidecar connected at {addr} (Op 9 Gen-0 SeedSource active)");
-            Some(client)
+            Ok(Some(client))
         }
         Err(e) => {
             eprintln!("warning: OSS_GPU_SIDECAR={addr} unreachable ({e}); running CPU-only");
-            None
+            Ok(None)
         }
     }
 }

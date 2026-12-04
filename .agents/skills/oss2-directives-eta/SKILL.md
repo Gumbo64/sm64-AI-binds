@@ -87,18 +87,16 @@ Use deterministic math for what physics fixes uniquely, and reserve GA genes for
    cd sm64-AI-binds/objective-rrt-v2
    CARGO_BUILD_JOBS=4 cargo test -j 4 -p obrrt-core -p obrrt-objectives -p objective-scattershot -p oss2 --lib -- --test-threads=4
    ```
-2. **Rebuild Release Binaries**:
+2. **Rebuild Release Binaries** (stale binaries refuse to start, exit code 3):
    ```bash
-   CARGO_BUILD_JOBS=4 cargo build --release -j 4 -p oss2 --bin atlas_search --bin atlas_audit
+   python3 tools/oss2_cli.py doctor --fix
    ```
 3. **Targeted Live WASM Smoke Test** (isolate your Directive with `--only-kinds`!):
    ```bash
-   ./target/release/atlas_search \
-     --atlas oss2/atlases/<atlas>.json 2 \
-     --rom ../baserom.jp.z64 --threads 2 \
-     --only-kinds "Tech::YourDirective" \
-     --seed <prefix.m64> --out /tmp/smoke_dir
-   ./target/release/atlas_audit run --dir /tmp/smoke_dir
+   python3 tools/oss2_cli.py run oss2/atlases/<atlas>.json 2 \
+     --rom jp --threads 2 --seed <prefix.m64> --out /tmp/smoke_dir \
+     -- --only-kinds "Tech::YourDirective"
+   ./target/release/atlas_audit run --dir /tmp/smoke_dir/run
    ```
 4. **Read the `atlas_audit run` Directive Table (`tried | met | succ | +added | ^improved`)**:
    - `tried > 20, met == 0, +added == 0` -> check `eta()` shaping, `base_criteria()`, or SM64 action/timer traps.

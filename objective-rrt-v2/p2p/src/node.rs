@@ -22,9 +22,10 @@ use rand::seq::SliceRandom;
 use rand::rngs::SmallRng;
 use tokio::sync::mpsc;
 
-use crate::bridge::{Feedback, Inbound, Round};
+use crate::bridge::{BestOffer, Class, Feedback, Inbound, Round, View};
+use crate::best::{self, Budget, Gate, Slot};
 use crate::score::{Params, Scorer, Weights};
-use crate::wire::{self, ALPN, Announce, Entry, Hash, Req, Resp};
+use crate::wire::{self, ALPN, Announce, Entry, Hash, KIND_COMPLETION, KIND_FRONTIER, KIND_NEW, KIND_REFRESH, Req, Resp};
 
 #[derive(Clone, Debug)]
 pub struct Config {
@@ -47,6 +48,16 @@ pub struct Config {
     /// The bridge's foreign-frame budget (`bridge::Opts`), for the explore share.
     pub budget: f64,
     pub warmup: u64,
+    /// Most inbound connections open at once (all protocols); more are closed
+    /// right after the handshake.
+    pub max_inbound: usize,
+    /// Ask peers for their best replays and serve ours (`--no-best` turns both off).
+    pub best: bool,
+    /// Share one refresh this often, and accept one per author this often (zero: off).
+    pub refresh_every: Duration,
+    /// Where the served bests are kept between runs, and the key (ROM version
+    /// and atlas hash) a cache file is good for.
+    pub cache: Option<(std::path::PathBuf, String)>,
 }
 
 impl Default for Config {
@@ -65,6 +76,10 @@ impl Default for Config {
             verbose: true,
             budget: 0.15,
             warmup: 60_000,
+            max_inbound: 512,
+            best: true,
+            refresh_every: Duration::from_secs(60),
+            cache: None,
         }
     }
 }
@@ -169,6 +184,26 @@ pub struct Stats {
     /// Replays played as zone slices, and their gain.
     pub slices: u64,
     pub slice_gain: f64,
+    /// Best: peers asked, entries received, skipped without a download,
+    /// fetched, played, failed; over-probation feed offers sent this way.
+    pub best_asked: u64,
+    pub best_entries: u64,
+    pub best_skipped: u64,
+    pub best_fetched: u64,
+    pub best_played: u64,
+    pub best_failed: u64,
+    pub best_over_probation: u64,
+    pub best_served: u64,
+    pub slots_built: u64,
+    pub best_reannounced: u64,
+    /// Refresh (off-route replays): sent, dropped without a download, fetched,
+    /// played, those that added something, and the frames they cost.
+    pub refresh_sent: u64,
+    pub refresh_skipped: u64,
+    pub refresh_fetched: u64,
+    pub refresh_played: u64,
+    pub refresh_helped: u64,
+    pub refresh_frames: u64,
 }
 
 struct State {
@@ -195,7 +230,52 @@ struct State {
     /// Groups each peer's replays changed (variety), and all of them.
     touched: HashMap<EndpointId, HashSet<u16>>,
     touched_all: HashSet<u16>,
+    cfg: Arc<Config>,
+    view: View,
+    best: BestState,
 }
+
+/// Best and refresh bookkeeping (see `best`).
+struct BestState {
+    /// What we serve: [completion, frontier].
+    slots: [Option<Slot>; 2],
+    /// Played Best replays from others (signed entry, packed replay), so ones
+    /// our best comes from are served under their author's signature.
+    origins: VecDeque<(Hash, Arc<Vec<u8>>, Arc<Vec<u8>>)>,
+    /// Best replays to fetch, and since when one is being fetched or played.
+    queue: VecDeque<(EndpointId, Offer)>,
+    busy: Option<Instant>,
+    refresh_queue: VecDeque<(EndpointId, Offer)>,
+    refresh_busy: Option<Instant>,
+    budget: Budget,
+    ask: Gate<EndpointId>,
+    serve: Gate<EndpointId>,
+    unproven: Gate<EndpointId>,
+    refresh_in: Gate<EndpointId>,
+}
+
+impl BestState {
+    fn new(cfg: &Config) -> BestState {
+        BestState {
+            slots: [None, None],
+            origins: VecDeque::new(),
+            queue: VecDeque::new(),
+            busy: None,
+            refresh_queue: VecDeque::new(),
+            refresh_busy: None,
+            budget: Budget::default(),
+            ask: Gate::new(best::ASK_EVERY, 4096),
+            serve: Gate::new(best::SERVE_EVERY, 4096),
+            unproven: Gate::new(best::UNPROVEN_EVERY, 4096),
+            refresh_in: Gate::new(cfg.refresh_every.max(Duration::from_secs(1)), 4096),
+        }
+    }
+}
+
+/// A best replay in flight longer than this is given up on (the search may be gone).
+const BEST_TIMEOUT: Duration = Duration::from_secs(600);
+const MAX_BEST_QUEUE: usize = 8;
+const MAX_REFRESH_QUEUE: usize = 4;
 
 const OUTBOX: usize = 512;
 const PENDING: usize = 64;
@@ -203,6 +283,11 @@ const MAX_PEERS: usize = 256;
 const MAX_SEEN: usize = 50_000;
 const MAX_FEED_ITEMS: usize = 32;
 const MAX_REFER: usize = 3;
+/// Feed polls running at once.
+const MAX_POLLS: usize = 8;
+/// The most a feed reply can be: 32 maximum-size announces, 3 referrals of up to
+/// 16 addresses (about 1 KiB each), and framing.
+pub const MAX_FEED_BYTES: usize = MAX_FEED_ITEMS * (wire::MAX_ANNOUNCE_BYTES + 8) + MAX_REFER * 1024 + 1024;
 const FETCH_AHEAD: usize = 8;
 const MAX_POLL_FAILS: u32 = 5;
 /// Frames an unmeasured peer may cost before the explore share applies.
@@ -284,6 +369,13 @@ impl State {
 
     /// A replay authored by `id`, offered by `holder` if it was relayed.
     fn offer(&mut self, id: EndpointId, e: Entry, signed: Arc<Vec<u8>>, holder: Option<EndpointId>, max_frames: u32) {
+        let holders: Vec<EndpointId> = holder.into_iter().filter(|h| *h != id && *h != self.me).collect();
+        match e.kind {
+            KIND_REFRESH => return self.offer_refresh(id, Offer { entry: e, signed, holders }),
+            KIND_COMPLETION | KIND_FRONTIER => return self.offer_best(id, Offer { entry: e, signed, holders }),
+            KIND_NEW => {}
+            _ => return,
+        }
         if e.frames == 0 || e.frames > max_frames || self.seen.contains(&e.hash) || self.scorer.tuned_out(&id) {
             return;
         }
@@ -304,9 +396,55 @@ impl State {
         p.pending.push_back(Offer { entry: e, signed, holders });
     }
 
+    /// A best entry (from a Best reply, the feed or gossip): queued for the
+    /// one-in-flight worker unless it is known, tuned out, over the limit or
+    /// (by its own fields) cannot beat what we have. A lie costs one fetch.
+    fn offer_best(&mut self, id: EndpointId, o: Offer) {
+        let e = &o.entry;
+        let ok = self.cfg.best
+            && id != self.me
+            && e.frames > 0
+            && e.frames <= self.cfg.max_frames
+            && !self.seen.contains(&e.hash)
+            && !self.scorer.tuned_out(&id)
+            && self.peers.contains_key(&id)
+            && (!best::is_best_kind(e.kind) || best::worth_fetching(&self.view.lock().unwrap(), e))
+            && !self.best.queue.iter().any(|(_, x)| x.entry.hash == e.hash);
+        if !ok {
+            self.stats.best_skipped += 1;
+            return;
+        }
+        if self.best.queue.len() >= MAX_BEST_QUEUE {
+            self.best.queue.pop_front();
+        }
+        self.best.queue.push_back((id, o));
+    }
+
+    /// A refresh: at most one per author per interval, all within one small
+    /// frame budget; dropped here, before any download, when known or over.
+    fn offer_refresh(&mut self, id: EndpointId, o: Offer) {
+        let e = &o.entry;
+        let ok = !self.cfg.refresh_every.is_zero()
+            && id != self.me
+            && e.frames > 0
+            && e.frames <= self.cfg.max_frames
+            && !self.seen.contains(&e.hash)
+            && !self.scorer.tuned_out(&id)
+            && self.peers.contains_key(&id)
+            && self.best.budget.allows(self.own_frames)
+            && self.best.refresh_queue.len() < MAX_REFRESH_QUEUE
+            && self.best.refresh_in.allow(&id, Instant::now());
+        if !ok {
+            self.stats.refresh_skipped += 1;
+            return;
+        }
+        self.best.refresh_queue.push_back((id, o));
+    }
+
     /// Adds a signed announce to our feed (its replay must be in the store).
     fn push_outbox(&mut self, hash: Hash, signed: Arc<Vec<u8>>) {
         self.seq += 1;
+        self.outbox.retain(|o| o.1 != hash);
         self.outbox.push_back((self.seq, hash, signed));
         if self.outbox.len() > OUTBOX {
             self.outbox.pop_front();
@@ -426,7 +564,7 @@ impl Shared {
                 let (mut send, mut recv) = conn.open_bi().await?;
                 send.write_all(&req).await?;
                 send.finish()?;
-                let bytes = recv.read_to_end(4 << 20).await?;
+                let bytes = recv.read_to_end(MAX_FEED_BYTES).await?;
                 Ok(postcard::from_bytes(&bytes)?)
             }
         })
@@ -462,6 +600,82 @@ impl Shared {
         Ok(())
     }
 
+    /// A replay from the first of `providers` that has it, checked against its hash and length.
+    async fn fetch_replay(&self, providers: &[EndpointId], e: &Entry, limit: u32) -> Result<(Vec<sm64_binds::GamePad>, Vec<u8>)> {
+        let cap = e.frames.min(limit);
+        ensure!(e.frames <= limit, "replay of {} frames (limit {limit})", e.frames);
+        let mut r = Err(anyhow!("no providers"));
+        for &p in providers {
+            r = self.get_blob(p, e.hash, wire::max_packed(cap)).await.and_then(|z| {
+                let pads = wire::unpack(&e.hash, &z, cap)?;
+                ensure!(pads.len() == e.frames as usize, "replay has {} frames (announced {})", pads.len(), e.frames);
+                Ok((pads, z))
+            });
+            if r.is_ok() {
+                break;
+            }
+        }
+        r
+    }
+
+    /// Asks `id` for its best replays and queues what could beat ours.
+    async fn ask_best(&self, id: EndpointId) -> Result<()> {
+        let resp = self.request(id, &Req::Best).await?;
+        let Resp::Best { completion, frontier } = resp else { return Ok(()) };
+        self.lock().stats.best_asked += 1;
+        for b in [completion, frontier].into_iter().flatten() {
+            if b.len() > wire::MAX_ANNOUNCE_BYTES {
+                continue;
+            }
+            let Ok((author, a)) = wire::verify(&b) else { continue };
+            if !best::is_best_kind(a.entry.kind) {
+                continue;
+            }
+            self.learn(author, Some(a.addr.clone()), 0.0, true);
+            let mut st = self.lock();
+            st.stats.best_entries += 1;
+            st.offer_best(author, Offer { entry: a.entry, signed: Arc::new(b), holders: if author != id { vec![id] } else { Vec::new() } });
+        }
+        Ok(())
+    }
+
+    /// Makes `b` the replay we serve for its slot (a replay passed on keeps
+    /// its author's signature), unless it already is.
+    async fn set_slot(&self, b: BestOffer) -> Result<()> {
+        let idx = (b.kind == KIND_FRONTIER) as usize;
+        let origin = b.origin.and_then(|h| self.lock().best.origins.iter().find(|o| o.0 == h).map(|o| (o.1.clone(), o.2.clone())));
+        let (hash, signed, z) = match origin {
+            Some((signed, z)) => (blake3::hash(&z).into(), signed, z),
+            None => {
+                let (hash, z) = wire::pack(&b.pads);
+                let entry = Entry { seq: 0, hash, frames: b.pads.len() as u32, novelty: 0.0, zone: b.zone, entry_at: b.entry_at, kind: b.kind, rank: b.rank };
+                let signed = wire::sign(self.ep.secret_key(), &Announce { addr: self.ep.addr(), entry, nonce: rand::random() })?;
+                (hash, Arc::new(signed), Arc::new(z))
+            }
+        };
+        let frames = b.pads.len() as u32;
+        if !best::may_replace(b.kind, self.lock().best.slots[idx].as_ref(), frames, &hash) {
+            return Ok(());
+        }
+        let slot = Slot { hash, frames, signed, z };
+        // The slot protects its blob from collection; the temp tag covers the gap.
+        let tag = self.store.add_bytes(slot.z.to_vec()).temp_tag().await?;
+        ensure!(tag.hash().as_bytes() == &hash, "stored under another hash");
+        let slots = {
+            let mut st = self.lock();
+            st.best.slots[idx] = Some(slot);
+            st.stats.slots_built += 1;
+            st.seen.insert(hash);
+            st.best.slots.iter().flatten().cloned().collect::<Vec<_>>()
+        };
+        drop(tag);
+        if let Some((dir, key)) = &self.cfg.cache {
+            let (dir, key) = (dir.clone(), key.clone());
+            let _ = tokio::task::spawn_blocking(move || best::save_cache(&dir, &key, &slots)).await;
+        }
+        Ok(())
+    }
+
     fn forget(&self, id: &EndpointId) {
         for alpn in [ALPN, iroh_blobs::ALPN] {
             if let Some(c) = self.conns.lock().unwrap().remove(&(*id, alpn)) {
@@ -471,13 +685,21 @@ impl Shared {
         self.lookup.remove_endpoint_info(*id);
     }
 
-    fn answer(&self, req: Req) -> Resp {
+    fn answer(&self, from: EndpointId, req: Req) -> Resp {
         let mut st = self.lock();
         st.stats.served += 1;
         match req {
+            Req::Best => {
+                if !self.cfg.best || !st.best.serve.allow(&from, Instant::now()) {
+                    return Resp::Unavailable;
+                }
+                st.stats.best_served += 1;
+                let [c, f] = &st.best.slots;
+                Resp::Best { completion: c.as_ref().map(|x| x.signed.to_vec()), frontier: f.as_ref().map(|x| x.signed.to_vec()) }
+            }
             Req::Feed { since, max } => {
                 let mut items: Vec<&(u64, Hash, Arc<Vec<u8>>)> = st.outbox.iter().filter(|o| o.0 > since).collect();
-                items = items.split_off(items.len().saturating_sub(max.min(256) as usize));
+                items = items.split_off(items.len().saturating_sub((max as usize).min(MAX_FEED_ITEMS)));
                 let next = items.last().map_or(since, |o| o.0);
                 let items = items.into_iter().map(|o| o.2.to_vec()).collect();
                 let refer = st.scorer.top(3).into_iter().filter_map(|k| st.peers.get(&k)?.addr.clone()).collect();
@@ -496,7 +718,7 @@ impl ProtocolHandler for Shared {
                 .map_err(AcceptError::from_err)?
                 .map_err(AcceptError::from_err)?;
             let req: Req = postcard::from_bytes(&bytes).map_err(AcceptError::from_err)?;
-            let resp = postcard::to_stdvec(&self.answer(req)).map_err(AcceptError::from_err)?;
+            let resp = postcard::to_stdvec(&self.answer(conn.remote_id(), req)).map_err(AcceptError::from_err)?;
             tokio::time::timeout(Duration::from_secs(10), send.write_all(&resp))
                 .await
                 .map_err(AcceptError::from_err)?
@@ -514,11 +736,96 @@ pub struct Node {
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
+/// Closes inbound connections beyond a limit, right after the handshake.
+#[derive(Debug)]
+pub struct InboundCap {
+    open: Arc<std::sync::atomic::AtomicUsize>,
+    max: usize,
+}
+
+impl InboundCap {
+    pub fn new(max: usize) -> Self {
+        InboundCap { open: Arc::default(), max }
+    }
+}
+
+impl iroh::endpoint::EndpointHooks for InboundCap {
+    async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> iroh::endpoint::AfterHandshakeOutcome {
+        use std::sync::atomic::Ordering::SeqCst;
+        use iroh::endpoint::AfterHandshakeOutcome as O;
+        if !conn.side().is_server() {
+            return O::Accept;
+        }
+        if self.open.fetch_add(1, SeqCst) >= self.max {
+            self.open.fetch_sub(1, SeqCst);
+            return O::Reject { error_code: 429u32.into(), reason: b"too many connections".to_vec() };
+        }
+        let (open, weak) = (self.open.clone(), conn.weak_handle());
+        tokio::spawn(async move {
+            weak.closed().await;
+            open.fetch_sub(1, SeqCst);
+        });
+        O::Accept
+    }
+}
+
+/// Tells the node when a peer goes from no open connection to one (either
+/// direction, any protocol): the event Best is asked at. Idle connections
+/// that close and reopen are told apart from a real reconnect by the rate limit
+/// (`best::ASK_EVERY`).
+#[derive(Debug)]
+pub struct ConnWatch {
+    open: Arc<Mutex<HashMap<EndpointId, usize>>>,
+    tx: mpsc::UnboundedSender<EndpointId>,
+}
+
+impl iroh::endpoint::EndpointHooks for ConnWatch {
+    async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> iroh::endpoint::AfterHandshakeOutcome {
+        let id = conn.remote_id();
+        let first = {
+            let mut m = self.open.lock().unwrap();
+            let n = m.entry(id).or_insert(0);
+            *n += 1;
+            *n == 1
+        };
+        if first {
+            let _ = self.tx.send(id);
+        }
+        let (open, weak) = (self.open.clone(), conn.weak_handle());
+        tokio::spawn(async move {
+            weak.closed().await;
+            let mut m = open.lock().unwrap();
+            if let Some(n) = m.get_mut(&id) {
+                *n -= 1;
+                if *n == 0 {
+                    m.remove(&id);
+                }
+            }
+        });
+        iroh::endpoint::AfterHandshakeOutcome::Accept
+    }
+}
+
 /// The ends the search thread holds.
 pub struct Ends {
     pub rx: mpsc::Receiver<Inbound>,
     pub fb: mpsc::UnboundedSender<Feedback>,
     pub out: mpsc::UnboundedSender<Round>,
+    /// Best and refresh replays, played in slices (`Bridge::play_side`).
+    pub side: mpsc::Receiver<Inbound>,
+    /// Our best replays, to serve.
+    pub best: mpsc::UnboundedSender<BestOffer>,
+    /// What we have, for skipping downloads that cannot help.
+    pub view: View,
+}
+
+/// A replay fetched by [`Node::get_best`].
+pub struct Found {
+    /// The peer asked, and the author (the signer of the entry, who may be someone else).
+    pub from: EndpointId,
+    pub author: EndpointId,
+    pub entry: Entry,
+    pub pads: Vec<sm64_binds::GamePad>,
 }
 
 pub fn ticket(a: &EndpointAddr) -> String {
@@ -527,9 +834,24 @@ pub fn ticket(a: &EndpointAddr) -> String {
     s
 }
 
+/// A ticket that survives a restart of a node with a fixed key: its id and
+/// relay URLs, not the direct addresses (those change with the port, the
+/// network and the day). Peers find the rest through relay and DNS lookup.
+pub fn stable_ticket(a: &EndpointAddr) -> String {
+    ticket(&EndpointAddr::from_parts(a.id, a.addrs.iter().filter(|t| t.is_relay()).cloned()))
+}
+
+/// A ticket (base32 of the address) or a bare endpoint id (64 hex digits,
+/// found through relay/DNS lookup, so it never goes stale).
 pub fn parse_ticket(s: &str) -> Result<EndpointAddr> {
-    let b = data_encoding::BASE32_NOPAD.decode(s.trim().to_ascii_uppercase().as_bytes()).context("ticket: base32")?;
-    Ok(postcard::from_bytes(&b)?)
+    let s = s.trim();
+    if s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()) {
+        return Ok(EndpointAddr::new(s.parse().context("ticket: endpoint id")?));
+    }
+    let b = data_encoding::BASE32_NOPAD.decode(s.to_ascii_uppercase().as_bytes()).context("ticket: base32")?;
+    let a: EndpointAddr = postcard::from_bytes(&b).context("ticket: not an address")?;
+    anyhow::ensure!(postcard::to_stdvec(&a)? == b, "ticket: trailing bytes");
+    Ok(a)
 }
 
 pub fn topic_id(name: &str) -> TopicId {
@@ -538,6 +860,7 @@ pub fn topic_id(name: &str) -> TopicId {
 
 impl Node {
     pub async fn start(cfg: Config) -> Result<(Node, Ends)> {
+        let (conn_tx, mut conn_rx) = mpsc::unbounded_channel::<EndpointId>();
         let lookup = MemoryLookup::new();
         let bind = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, cfg.port);
         let ep = if cfg.local {
@@ -546,6 +869,8 @@ impl Node {
             Endpoint::builder(presets::N0)
         }
         .secret_key(cfg.key.clone())
+        .hooks(InboundCap::new(cfg.max_inbound))
+        .hooks(ConnWatch { open: Arc::default(), tx: conn_tx })
         .address_lookup(lookup.clone())
         .bind_addr(bind)?
         .bind()
@@ -557,6 +882,8 @@ impl Node {
         // Sequence numbers start at the clock, so a peer restarting with the
         // same key (--key) isn't behind what others already saw from it.
         let seq0 = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as u64);
+        let cfg = Arc::new(cfg);
+        let view: View = Arc::default();
         let st = State {
             me: ep.id(),
             seq: seq0,
@@ -572,13 +899,17 @@ impl Node {
             own_frames: 0,
             touched: HashMap::new(),
             touched_all: HashSet::new(),
+            cfg: cfg.clone(),
+            view: view.clone(),
+            best: BestState::new(&cfg),
         };
-        let cfg = Arc::new(cfg);
         let st = Arc::new(Mutex::new(st));
         // The store keeps the replays in our feed; the rest are collected.
         let held = st.clone();
         let protect: ProtectCb = Arc::new(move |live: &mut HashSet<iroh_blobs::Hash>| {
-            live.extend(held.lock().unwrap().outbox.iter().map(|o| iroh_blobs::Hash::from_bytes(o.1)));
+            let st = held.lock().unwrap();
+            live.extend(st.outbox.iter().map(|o| iroh_blobs::Hash::from_bytes(o.1)));
+            live.extend(st.best.slots.iter().flatten().map(|x| iroh_blobs::Hash::from_bytes(x.hash)));
             Box::pin(async { ProtectOutcome::Continue })
         });
         let store = MemStore::new_with_opts(MemOptions { gc_config: Some(GcConfig { interval: Duration::from_secs(60), add_protected: Some(protect) }) });
@@ -598,6 +929,8 @@ impl Node {
         let (in_tx, rx) = mpsc::channel::<Inbound>(FETCH_AHEAD);
         let (fb, mut fb_rx) = mpsc::unbounded_channel::<Feedback>();
         let (out, mut out_rx) = mpsc::unbounded_channel::<Round>();
+        let (side_tx, side) = mpsc::channel::<Inbound>(4);
+        let (best_tx, mut best_rx) = mpsc::unbounded_channel::<BestOffer>();
 
         let mut tasks = Vec::new();
 
@@ -648,7 +981,7 @@ impl Node {
                         if !st.seen.insert(hash) {
                             continue;
                         }
-                        Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, novelty: p.novelty, zone: p.zone, entry_at: p.entry_at }
+                        Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, novelty: p.novelty, zone: p.zone, entry_at: p.entry_at, ..Default::default() }
                     };
                     let Ok(signed) = wire::sign(s.ep.secret_key(), &Announce { addr: s.ep.addr(), entry, nonce: rand::random() }) else { continue };
                     let signed = Arc::new(signed);
@@ -658,6 +991,43 @@ impl Node {
                     }
                     s.lock().stats.published += 1;
                     best.get_or_insert(signed);
+                }
+                // The refresh: one off-route bucket's replay, marked as such,
+                // in addition to the batch (it never takes its place).
+                if let Some(p) = round.refresh
+                    && !p.pads.is_empty()
+                    && !s.cfg.refresh_every.is_zero()
+                {
+                    let (hash, z) = wire::pack(&p.pads);
+                    let entry = {
+                        let mut st = s.lock();
+                        st.seen.insert(hash).then(|| Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, zone: p.zone, entry_at: p.entry_at, kind: KIND_REFRESH, ..Default::default() })
+                    };
+                    if let Some(entry) = entry
+                        && let Ok(signed) = wire::sign(s.ep.secret_key(), &Announce { addr: s.ep.addr(), entry, nonce: rand::random() })
+                    {
+                        let signed = Arc::new(signed);
+                        if s.hold(hash, z, signed.clone()).await.is_ok() {
+                            s.lock().stats.refresh_sent += 1;
+                            let _ = g.broadcast(signed.to_vec().into()).await;
+                        }
+                    }
+                }
+                // Our best completion (else the frontier) again, as an entry
+                // only: a peer that has it or better drops it unseen.
+                if round.reannounce && s.cfg.best {
+                    let slot = {
+                        let st = s.lock();
+                        st.best.slots[0].clone().or_else(|| st.best.slots[1].clone())
+                    };
+                    if let Some(slot) = slot {
+                        {
+                            let mut st = s.lock();
+                            st.push_outbox(slot.hash, slot.signed.clone());
+                            st.stats.best_reannounced += 1;
+                        }
+                        let _ = g.broadcast(slot.signed.to_vec().into()).await;
+                    }
                 }
                 if let Some(signed) = best {
                     let _ = g.broadcast(signed.to_vec().into()).await;
@@ -682,11 +1052,23 @@ impl Node {
                         let limit = if st.scorer.proven(&id) { s.cfg.max_frames } else { s.cfg.probation_frames };
                         // Newest first: the freshest of a peer's finds is the
                         // least likely to be something we already reached.
+                        let mut over = Vec::new();
                         while let Some(o) = st.peers.get_mut(&id).unwrap().pending.pop_back() {
                             if o.entry.frames > 0 && o.entry.frames <= limit && st.seen.insert(o.entry.hash) {
                                 got = Some((id, o, limit));
                                 break;
                             }
+                            // A record longer than an unproven peer may send in
+                            // the feed is not dropped: it goes to the Best
+                            // pipeline (one in flight, one per peer per hour,
+                            // the whole cost charged to the peer).
+                            if o.entry.frames > limit && o.entry.frames <= s.cfg.max_frames {
+                                over.push(o);
+                            }
+                        }
+                        for o in over {
+                            st.stats.best_over_probation += 1;
+                            st.offer_best(id, o);
                         }
                     }
                     got
@@ -725,7 +1107,7 @@ impl Node {
                                 st.stats.via_relay += (p != id) as u64;
                                 st.inflight.insert(e.hash, (o.signed, z));
                             }
-                            permit.send(Inbound { from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at });
+                            permit.send(Inbound { class: Class::Feed, kind: e.kind, from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at });
                         }
                         Err(err) => {
                             {
@@ -763,13 +1145,18 @@ impl Node {
                     let now = Instant::now();
                     let ids: Vec<EndpointId> = st.peers.keys().copied().collect();
                     let mut due = Vec::new();
+                    let mut room = MAX_POLLS.saturating_sub(st.peers.values().filter(|p| p.polling).count());
                     for id in ids {
+                        if room == 0 {
+                            break;
+                        }
                         let iv = st.scorer.poll_interval(&id);
                         let p = st.peers.get_mut(&id).unwrap();
                         if p.polling || iv.is_none() || p.next_poll.is_some_and(|t| t > now) {
                             continue;
                         }
                         p.polling = true;
+                        room -= 1;
                         due.push((id, p.last_seq));
                     }
                     due
@@ -793,7 +1180,7 @@ impl Node {
                                 }
                                 Some((next, refer))
                             }
-                            Err(_) => None,
+                            _ => None,
                         };
                         {
                             let mut st = s.lock();
@@ -855,6 +1242,33 @@ impl Node {
             while let Some(f) = fb_rx.recv().await {
                 let d = f.delta;
                 let gain = s.cfg.weights.gain(&d);
+                if f.class == Class::Refresh {
+                    // Not a find: no effect on the author's score, and a useless
+                    // one costs the author nothing. The shared budget is charged.
+                    let mut st = s.lock();
+                    st.best.refresh_busy = None;
+                    st.best.budget.used += f.frames;
+                    st.stats.refresh_played += 1;
+                    st.stats.refresh_frames += f.frames;
+                    st.stats.refresh_helped += (d.added_raw > 0 || d.improved > 0 || d.reached > 0) as u64;
+                    st.stats.reached += d.reached as u64;
+                    st.stats.ms_saved += d.ms_saved;
+                    if s.cfg.verbose {
+                        println!("p2p: refresh {} from {}: {}f +{} ^{} stages +{}", hex(&f.hash), f.from.fmt_short(), f.frames, d.added_raw, d.improved, d.reached);
+                    }
+                    continue;
+                }
+                if f.class == Class::Best {
+                    let mut st = s.lock();
+                    st.best.busy = None;
+                    st.stats.best_played += 1;
+                    if let Some((signed, z)) = st.inflight.remove(&f.hash) {
+                        st.best.origins.push_back((f.hash, signed, Arc::new(z)));
+                        while st.best.origins.len() > 4 {
+                            st.best.origins.pop_front();
+                        }
+                    }
+                }
                 let charge = f.frames.max(MIN_CHARGE);
                 // Relay what helped us at least as much per frame as we ask
                 // of a peer: peers like us (who'd poll us) likely want it too.
@@ -908,6 +1322,178 @@ impl Node {
             }
         }));
 
+        // Best, once per connection: when a peer first connects (either way),
+        // ask it for its best replays. Not periodic.
+        let s = sh.clone();
+        tasks.push(tokio::spawn(async move {
+            while let Some(id) = conn_rx.recv().await {
+                if !s.cfg.best || id == s.ep.id() || !s.lock().best.ask.allow(&id, Instant::now()) {
+                    continue;
+                }
+                let s = s.clone();
+                tokio::spawn(async move {
+                    for attempt in 0..5 {
+                        if attempt > 0 {
+                            tokio::time::sleep(Duration::from_secs(2)).await;
+                        }
+                        if s.ask_best(id).await.is_ok() {
+                            break;
+                        }
+                    }
+                });
+            }
+        }));
+
+        // Best worker: one replay in flight (fetched and played) at a time.
+        let s = sh.clone();
+        let tx = side_tx.clone();
+        tasks.push(tokio::spawn(async move {
+            let mut rng = SmallRng::from_os_rng();
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let pick = {
+                    let mut st = s.lock();
+                    if st.best.busy.is_some_and(|t| t.elapsed() < BEST_TIMEOUT) {
+                        None
+                    } else {
+                        st.best.busy = None;
+                        let mut got = None;
+                        while let Some((id, o)) = st.best.queue.pop_front() {
+                            let e = &o.entry;
+                            let still = !st.seen.contains(&e.hash)
+                                && !st.scorer.tuned_out(&id)
+                                && (!best::is_best_kind(e.kind) || best::worth_fetching(&st.view.lock().unwrap(), e));
+                            if !still {
+                                st.stats.best_skipped += 1;
+                                continue;
+                            }
+                            // Unproven peers: one per hour, and within the explore share.
+                            if !st.scorer.proven(&id) && !(st.explore_room(&s.cfg) && st.best.unproven.allow(&id, Instant::now())) {
+                                st.stats.best_skipped += 1;
+                                continue;
+                            }
+                            st.seen.insert(e.hash);
+                            st.best.busy = Some(Instant::now());
+                            got = Some((id, o));
+                            break;
+                        }
+                        got
+                    }
+                };
+                let Some((id, o)) = pick else { continue };
+                let e = o.entry.clone();
+                let mut providers = o.holders.clone();
+                providers.shuffle(&mut rng);
+                providers.truncate(MAX_PROVIDERS - 1);
+                providers.push(id);
+                match s.fetch_replay(&providers, &e, s.cfg.max_frames).await {
+                    Ok((pads, z)) => {
+                        {
+                            let mut st = s.lock();
+                            st.stats.best_fetched += 1;
+                            st.inflight.insert(e.hash, (o.signed, z));
+                        }
+                        if tx.send(Inbound { class: Class::Best, kind: e.kind, from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at }).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(err) => {
+                        let mut st = s.lock();
+                        let charge = (e.frames as u64).max(MIN_CHARGE);
+                        st.stats.best_failed += 1;
+                        st.seen.remove(&e.hash);
+                        st.best.busy = None;
+                        if !st.scorer.proven(&id) {
+                            st.stats.explore_frames += charge;
+                        }
+                        if st.peers.contains_key(&id) {
+                            st.scorer.fail(id, charge);
+                        }
+                        if s.cfg.verbose {
+                            eprintln!("p2p: best from {}: {err}", id.fmt_short());
+                        }
+                    }
+                }
+            }
+        }));
+
+        // Refresh worker: one at a time; a failure costs the author nothing.
+        let s = sh.clone();
+        let tx = side_tx.clone();
+        tasks.push(tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                let pick = {
+                    let mut st = s.lock();
+                    if st.best.refresh_busy.is_some_and(|t| t.elapsed() < BEST_TIMEOUT) {
+                        None
+                    } else {
+                        st.best.refresh_busy = None;
+                        let mut got = None;
+                        while let Some((id, o)) = st.best.refresh_queue.pop_front() {
+                            if st.seen.contains(&o.entry.hash) || !st.best.budget.allows(st.own_frames) {
+                                st.stats.refresh_skipped += 1;
+                                continue;
+                            }
+                            st.seen.insert(o.entry.hash);
+                            st.best.refresh_busy = Some(Instant::now());
+                            got = Some((id, o));
+                            break;
+                        }
+                        got
+                    }
+                };
+                let Some((id, o)) = pick else { continue };
+                let e = o.entry.clone();
+                let limit = if s.lock().scorer.proven(&id) { s.cfg.max_frames } else { s.cfg.probation_frames };
+                let mut providers: Vec<EndpointId> = o.holders.iter().copied().take(MAX_PROVIDERS - 1).collect();
+                providers.push(id);
+                match s.fetch_replay(&providers, &e, limit.min(s.cfg.max_frames)).await {
+                    Ok((pads, _)) => {
+                        s.lock().stats.refresh_fetched += 1;
+                        if tx.send(Inbound { class: Class::Refresh, kind: e.kind, from: id, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at }).await.is_err() {
+                            return;
+                        }
+                    }
+                    Err(_) => {
+                        let mut st = s.lock();
+                        st.best.refresh_busy = None;
+                        st.stats.refresh_skipped += 1;
+                    }
+                }
+            }
+        }));
+
+        // Our best replays, from the search: packed, signed and kept for serving.
+        let s = sh.clone();
+        tasks.push(tokio::spawn(async move {
+            while let Some(b) = best_rx.recv().await {
+                if let Err(e) = s.set_slot(b).await {
+                    eprintln!("p2p: best slot: {e}");
+                }
+            }
+        }));
+
+        // The copy from the last run: played again before it is served.
+        if cfg.best
+            && let Some((dir, key)) = cfg.cache.clone()
+        {
+            let s = sh.clone();
+            let tx = side_tx.clone();
+            tasks.push(tokio::spawn(async move {
+                for (e, slot) in best::load_cache(&dir, &key, s.cfg.max_frames) {
+                    let Ok((author, _)) = wire::verify(&slot.signed) else { continue };
+                    let Ok(pads) = wire::unpack(&e.hash, &slot.z, s.cfg.max_frames) else { continue };
+                    {
+                        let mut st = s.lock();
+                        st.seen.insert(e.hash);
+                        st.inflight.insert(e.hash, (slot.signed.clone(), slot.z.to_vec()));
+                    }
+                    let _ = tx.send(Inbound { class: Class::Best, kind: e.kind, from: author, hash: e.hash, pads, zone: e.zone, entry_at: e.entry_at }).await;
+                }
+            }));
+        }
+
         // Status.
         let s = sh.clone();
         tasks.push(tokio::spawn(async move {
@@ -918,11 +1504,74 @@ impl Node {
         }));
 
         let addr = ep.addr();
-        Ok((Node { router, addr, sh, tasks }, Ends { rx, fb, out }))
+        Ok((Node { router, addr, sh, tasks }, Ends { rx, fb, out, side, best: best_tx, view }))
     }
 
     pub fn status(&self) -> String {
         self.sh.status()
+    }
+
+    /// The one-shot `--get-best`: asks the `--join` peers for their best, picks
+    /// the fastest completion (else the furthest replay) and fetches it. Not
+    /// verified here: that takes a ROM (see the binary).
+    pub async fn get_best(&self, wait: Duration) -> Result<Found> {
+        let s = &self.sh;
+        let deadline = Instant::now() + wait;
+        let mut cands: Vec<(EndpointId, EndpointId, Entry)> = Vec::new();
+        let mut last_err = anyhow!("no peer to ask (give --join)");
+        while Instant::now() < deadline {
+            for a in &s.cfg.join {
+                match s.request(a.id, &Req::Best).await {
+                    Ok(Resp::Best { completion, frontier }) => {
+                        for b in [completion, frontier].into_iter().flatten() {
+                            if b.len() > wire::MAX_ANNOUNCE_BYTES {
+                                continue;
+                            }
+                            if let Ok((author, ann)) = wire::verify(&b)
+                                && best::is_best_kind(ann.entry.kind)
+                                && ann.entry.frames > 0
+                                && ann.entry.frames <= s.cfg.max_frames
+                            {
+                                s.learn(author, Some(ann.addr), 0.0, true);
+                                cands.push((a.id, author, ann.entry));
+                            }
+                        }
+                        if cands.is_empty() {
+                            last_err = anyhow!("{} has no best replay yet", a.id.fmt_short());
+                        }
+                    }
+                    Ok(_) => last_err = anyhow!("{} does not serve best replays (--no-best, a seed, or asked too often)", a.id.fmt_short()),
+                    Err(e) => last_err = e.context(format!("asking {}", a.id.fmt_short())),
+                }
+            }
+            if !cands.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+        if cands.is_empty() {
+            return Err(last_err);
+        }
+        // A completion beats a frontier; among completions the fastest, among
+        // frontiers the furthest (then fastest).
+        cands.sort_by_key(|(_, _, e)| (e.kind != KIND_COMPLETION, if e.kind == KIND_COMPLETION { e.frames as u64 } else { u64::MAX - e.rank }, e.frames));
+        for (from, author, entry) in cands {
+            let mut providers = vec![from];
+            if author != from {
+                providers.push(author);
+            }
+            if let Ok((pads, _)) = s.fetch_replay(&providers, &entry, s.cfg.max_frames).await {
+                return Ok(Found { from, author, entry, pads });
+            }
+        }
+        Err(anyhow!("could not fetch the best replay"))
+    }
+
+    /// A peer's score (mean gain per kiloframe), whether it is tuned out, and
+    /// whether it is measured: for tests and tools.
+    pub fn peer_state(&self, id: &EndpointId) -> Option<(f64, bool, bool)> {
+        let st = self.sh.lock();
+        st.peers.contains_key(id).then(|| (st.scorer.mean(id), st.scorer.tuned_out(id), st.scorer.proven(id)))
     }
 
     pub fn stats(&self) -> Stats {
@@ -985,6 +1634,10 @@ impl Shared {
             t.slices,
             t.slice_gain,
             list.join(" ")
+        ) + &format!(
+            " | best: asked {} entries {} skipped {} fetched {} played {} failed {} over-probation {} served {} slots {} reannounced {} | refresh: sent {} skipped {} fetched {} played {} helped {} frames {} budget-used {}",
+            t.best_asked, t.best_entries, t.best_skipped, t.best_fetched, t.best_played, t.best_failed, t.best_over_probation, t.best_served, t.slots_built, t.best_reannounced,
+            t.refresh_sent, t.refresh_skipped, t.refresh_fetched, t.refresh_played, t.refresh_helped, t.refresh_frames, st.best.budget.used
         )
     }
 }
@@ -1009,7 +1662,23 @@ mod tests {
             own_frames: 0,
             touched: HashMap::new(),
             touched_all: HashSet::new(),
+            cfg: Arc::new(Config::default()),
+            view: Arc::default(),
+            best: BestState::new(&Config::default()),
         }
+    }
+
+    #[test]
+    fn feed_reply_limit_fits_the_largest_legitimate_reply() {
+        use iroh::TransportAddr;
+        let id = SecretKey::generate().public();
+        let mut a = EndpointAddr::new(id);
+        for i in 0..wire::MAX_ENDPOINT_ADDRS {
+            a.addrs.insert(TransportAddr::Ip(std::net::SocketAddr::from(([8, 8, 8, i as u8], 1000 + i as u16))));
+        }
+        let full = Resp::Feed { items: vec![vec![7u8; wire::MAX_ANNOUNCE_BYTES]; MAX_FEED_ITEMS], next: u64::MAX, refer: vec![a; MAX_REFER] };
+        let n = postcard::to_stdvec(&full).unwrap().len();
+        assert!(n <= MAX_FEED_BYTES && MAX_FEED_BYTES < 200_000, "{n} vs {MAX_FEED_BYTES}");
     }
 
     #[test]
@@ -1083,11 +1752,102 @@ mod tests {
         let peer = SecretKey::generate().public();
         st.learn(peer, None, 0.0, false);
         let signed = Arc::new(Vec::new());
-        let mk = |hash: u8, frames: u32| Entry { seq: 1, hash: [hash; 32], frames, novelty: 1.0, zone: 0, entry_at: 0 };
+        let mk = |hash: u8, frames: u32| Entry { seq: 1, hash: [hash; 32], frames, novelty: 1.0, ..Default::default() };
         st.offer(peer, mk(1, 0), signed.clone(), None, 1000);
         st.offer(peer, mk(2, 1001), signed.clone(), None, 1000);
         assert!(st.peers[&peer].pending.is_empty());
         st.offer(peer, mk(3, 1000), signed, None, 1000);
         assert_eq!(st.peers[&peer].pending.len(), 1);
     }
+
+    fn peer(st: &mut State) -> EndpointId {
+        let id = SecretKey::generate().public();
+        st.learn(id, None, 0.0, false);
+        id
+    }
+
+    fn offer_of(kind: u8, hash: u8, frames: u32) -> Offer {
+        Offer { entry: Entry { hash: [hash; 32], frames, kind, ..Default::default() }, signed: Arc::new(Vec::new()), holders: Vec::new() }
+    }
+
+    #[test]
+    fn a_refresh_flood_from_one_author_is_one_per_interval() {
+        let mut st = make_state();
+        let a = peer(&mut st);
+        for i in 0..1000u32 {
+            st.offer_refresh(a, offer_of(KIND_REFRESH, (i % 250) as u8 + 1, 500 + i));
+        }
+        assert_eq!(st.best.refresh_queue.len(), 1);
+        assert_eq!(st.stats.refresh_skipped, 999);
+    }
+
+    #[test]
+    fn a_refresh_flood_from_many_authors_stays_within_the_budget() {
+        let mut st = make_state();
+        st.own_frames = 100_000;
+        let allowance = (best::REFRESH_SHARE * 100_000.0) as u64 + best::REFRESH_WARMUP;
+        let (mut played, mut cost) = (0u64, 0u64);
+        // Each author sends one per interval; the worker plays them one at a time at 2000 frames each.
+        for i in 0..2000u32 {
+            let a = peer(&mut st);
+            st.offer_refresh(a, offer_of(KIND_REFRESH, (i % 250) as u8 + 1, 5000 + i % 7));
+            while let Some((_, o)) = st.best.refresh_queue.pop_front() {
+                if !st.best.budget.allows(st.own_frames) {
+                    continue;
+                }
+                st.seen.insert(o.entry.hash);
+                st.best.budget.used += 2000;
+                played += 1;
+                cost += 2000;
+            }
+        }
+        assert!(cost <= allowance + 2000, "{cost} frames spent, allowance {allowance}");
+        assert!(played >= 1 && played < 20, "{played}");
+        assert!(st.best.refresh_queue.len() <= MAX_REFRESH_QUEUE);
+    }
+
+    #[test]
+    fn refresh_offers_do_not_touch_scores_or_the_normal_queue() {
+        let mut st = make_state();
+        let a = peer(&mut st);
+        let before = (st.scorer.mean(&a), st.scorer.tuned_out(&a));
+        st.offer(a, Entry { hash: [9; 32], frames: 400, kind: KIND_REFRESH, ..Default::default() }, Arc::new(Vec::new()), None, 200_000);
+        st.offer(a, Entry { hash: [8; 32], frames: 400, kind: KIND_NEW, ..Default::default() }, Arc::new(Vec::new()), None, 200_000);
+        assert_eq!(st.peers[&a].pending.len(), 1, "only the normal entry is in the feed queue");
+        assert_eq!(st.best.refresh_queue.len(), 1);
+        assert_eq!(before, (st.scorer.mean(&a), st.scorer.tuned_out(&a)));
+    }
+
+    #[test]
+    fn best_entries_are_skipped_without_a_download_when_known_or_not_better() {
+        let mut st = make_state();
+        let a = peer(&mut st);
+        st.view.lock().unwrap().completion = Some(100_000);
+        st.offer_best(a, offer_of(KIND_COMPLETION, 1, 100_000)); // equal
+        st.offer_best(a, offer_of(KIND_COMPLETION, 2, 120_000)); // slower
+        assert!(st.best.queue.is_empty());
+        st.seen.insert([3; 32]);
+        st.offer_best(a, offer_of(KIND_COMPLETION, 3, 90_000)); // known hash
+        assert!(st.best.queue.is_empty());
+        st.offer_best(a, offer_of(KIND_COMPLETION, 4, 90_000)); // faster
+        st.offer_best(a, offer_of(KIND_COMPLETION, 4, 90_000)); // queued already
+        assert_eq!(st.best.queue.len(), 1);
+        assert_eq!(st.stats.best_skipped, 4);
+        // Over the length limit, or from a stranger: never.
+        st.offer_best(a, offer_of(KIND_COMPLETION, 5, st.cfg.max_frames + 1));
+        st.offer_best(SecretKey::generate().public(), offer_of(KIND_COMPLETION, 6, 80_000));
+        assert_eq!(st.best.queue.len(), 1);
+    }
+
+    #[test]
+    fn best_off_means_no_best_offers_are_taken() {
+        let mut st = make_state();
+        let mut c = Config::default();
+        c.best = false;
+        st.cfg = Arc::new(c);
+        let a = peer(&mut st);
+        st.offer_best(a, offer_of(KIND_COMPLETION, 1, 1000));
+        assert!(st.best.queue.is_empty());
+    }
+
 }

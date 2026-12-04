@@ -65,9 +65,9 @@ Follow this exact 9-step order. **Do not skip Step 5 (`atlas_audit`)** — it ca
         │
 5. Reference-Replay Audit (atlas_audit tas) -> 0f root fallthrough & low loop %
         │
-6. Wire Archive + Bandit / GA Explorer (atlas_search --mode explore)
+6. Wire Archive + Bandit / GA Explorer (the unsolved regime of atlas_search, with --seed)
         │
-7. Add Speedup Corridor + Reference Grafting (--mode speedup / --guide-m64)
+7. Add Speedup Corridor + Reference Grafting (--load-m64 --corridor / --guide-m64)
         │
 8. Add RNG / Timer Invariance Tests + Multi-Solution Portfolio DP Stitching
         │
@@ -109,7 +109,7 @@ Follow this exact 9-step order. **Do not skip Step 5 (`atlas_audit`)** — it ca
    - Use an adaptive bandit over Directives with a **low floor** (avoid high floors like `0.55` that let one easy directive hijack 90% of expansions!).
    - Track `ga tried / met / fallback` and per-group `cells / expansions / progress%` in `stats.json` so stalls are immediately diagnosable.
 7. **Add Speedup Corridor + Reference Grafting (`Day 5–6`)**:
-   - Once you have *any* end-to-end replay, add `--mode speedup`: restrict expansions to a spatial/temporal corridor (`--corridor`) around the incumbent trajectory from `--from-frame` onward, mutating local windows and splicing strictly faster reconvergences.
+   - Once you have *any* end-to-end replay, load it with `--load-m64` (the loop switches to route optimization by itself, no mode flag): restrict expansions to a spatial/temporal corridor (`--corridor`) around the incumbent trajectory from `--speed-from` onward, mutating local windows and splicing strictly faster reconvergences.
    - If a reference replay exists (different version/region or slower human run), add `--guide-m64` / `LockstepSession`: replay reference inputs verbatim while states match, and fire short local recovery bursts (`10–60f`) only when physics/dialogs diverge, snapping back onto the reference trajectory as soon as `(pos, vel, action)` reconverges (**Exact Reconvergence Law**).
 8. **RNG/Timer Invariance & Multi-Solution Portfolio DP (`Week 2`)**:
    - For multi-segment runs coupled by RNG or global timers, never keep only 1 replay per segment.

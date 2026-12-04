@@ -9,7 +9,7 @@
 //! - Short jump / dive-rollout landing dust (`+2..6` RNG ticks)
 //! - Swimming stroke / splash angle jitter (`PARTICLE_WATER_SPLASH`)
 //!
-//! Optional `OBRRT_RNG_TARGETS=<hex,hex,...>` (or decimal) prioritizes hitting
+//! Optional `atlas_search --rng-targets <hex,hex,...>` (or decimal) prioritizes hitting
 //! exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds).
 
 use std::sync::{Arc, OnceLock};
@@ -27,25 +27,34 @@ const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
 const HORIZON: usize = 36;
 const MIN_FORWARD_TRAVEL: f32 = 110.0;
 
+static RNG_TARGETS: OnceLock<Vec<u16>> = OnceLock::new();
+
+/// Parses `0x89a8,0x6c64` (hex or decimal `gRandomSeed16` values). Strict: any
+/// token that is not a u16 is an error (no silent drop of typos).
+pub fn parse_rng_targets(s: &str) -> Result<Vec<u16>, String> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let r = if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+                u16::from_str_radix(hex, 16)
+            } else {
+                t.parse::<u16>()
+            };
+            r.map_err(|e| format!("--rng-targets: {t:?} is not a u16 seed (hex 0x89a8 or decimal): {e}"))
+        })
+        .collect()
+}
+
+/// Installs the `--rng-targets` seeds prioritized by this directive (typed
+/// replacement for the removed `OBRRT_RNG_TARGETS` env var). First call wins;
+/// returns false if targets were already installed.
+pub fn set_rng_targets(targets: Vec<u16>) -> bool {
+    RNG_TARGETS.set(targets).is_ok()
+}
+
 fn rng_targets() -> &'static [u16] {
-    static T: OnceLock<Vec<u16>> = OnceLock::new();
-    T.get_or_init(|| {
-        std::env::var("OBRRT_RNG_TARGETS")
-            .ok()
-            .map(|v| {
-                v.split(',')
-                    .filter_map(|tok| {
-                        let s = tok.trim();
-                        if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-                            u16::from_str_radix(hex, 16).ok()
-                        } else {
-                            s.parse::<u16>().ok()
-                        }
-                    })
-                    .collect()
-            })
-            .unwrap_or_default()
-    })
+    RNG_TARGETS.get().map_or(&[], Vec::as_slice)
 }
 
 #[derive(Clone, Copy, Debug)]

@@ -21,6 +21,17 @@ use std::time::Duration;
 use rand::Rng;
 use rand_distr::{Distribution, Gamma};
 
+impl Delta {
+    pub fn add(&mut self, o: &Delta) {
+        self.added += o.added;
+        self.added_raw += o.added_raw;
+        self.improved += o.improved;
+        self.saved += o.saved;
+        self.reached += o.reached;
+        self.ms_saved += o.ms_saved;
+    }
+}
+
 /// What one replay did to an archive (see `bridge::measure`).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Delta {

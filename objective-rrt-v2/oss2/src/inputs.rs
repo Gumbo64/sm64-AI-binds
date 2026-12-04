@@ -7,7 +7,7 @@
 //!   cell, then sampled, so the new inputs carry on from the old ones.
 //! - **Noise**: a fresh generator.
 //!
-//! - **Ga** (oss2, `OSS_GA`): objective-rrt-v2's open-loop GA with the
+//! - **Ga** (oss2, GA share): objective-rrt-v2's open-loop GA with the
 //!   discounted ETA fitness, towards one generated objective (see `ga`). Its
 //!   inputs aren't planned here: the worker makes them from the cell's state.
 //!
@@ -47,24 +47,6 @@ impl Operator {
     }
 }
 
-/// Optional ABC A-button enforcement (`OSS_ABC_A=hold` for 0.5xA held, `OSS_ABC_A=off` for strict 0xA).
-fn apply_abc_a(pads: &mut [GamePad]) {
-    const A_BUTTON: u16 = 0x8000;
-    match std::env::var("OSS_ABC_A").ok().as_deref() {
-        Some("hold") => {
-            for p in pads {
-                p.button |= A_BUTTON;
-            }
-        }
-        Some("off") => {
-            for p in pads {
-                p.button &= !A_BUTTON;
-            }
-        }
-        _ => {}
-    }
-}
-
 /// The inputs for a rollout from cell `src`, and the operator that made them.
 pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> (Operator, Vec<GamePad>) {
     let len = rng.random_range(cfg.min_len..=cfg.max_len);
@@ -82,8 +64,7 @@ pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> 
         } else {
             len.max(260)
         };
-        let mut pads = press_through(x, 0, blen);
-        apply_abc_a(&mut pads);
+        let pads = press_through(x, 0, blen);
         return (Operator::PressThrough, pads);
     }
     let (op, mut slot) = if rng.random_bool(cfg.fit_prob) {
@@ -91,7 +72,6 @@ pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> 
     } else {
         (Operator::Noise, Slot::new(rng, cfg.variant))
     };
-    let mut pads: Vec<GamePad> = (0..len).map(|_| slot.next(rng)).collect();
-    apply_abc_a(&mut pads);
+    let pads: Vec<GamePad> = (0..len).map(|_| slot.next(rng)).collect();
     (op, pads)
 }

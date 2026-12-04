@@ -162,7 +162,7 @@ pub fn run_matrix_seeds(
         }
     }
     obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
-    let gpu_client = crate::gpu_seed::maybe_install_from_env();
+    let gpu_client = crate::gpu_seed::maybe_install_from_env()?;
 
     let base_profile = profile_by_name(&manifest.course).unwrap_or(CourseProfile {
         name: Box::leak(manifest.course.clone().into_boxed_str()),
@@ -208,9 +208,7 @@ pub fn run_matrix_seeds(
     let m64_dir = dir.join("m64");
     fs::create_dir_all(&m64_dir)?;
 
-    let per_cell_secs: f64 = std::env::var("OSS_MATRIX_SECS_PER_CELL")
-        .ok()
-        .and_then(|v| v.parse().ok())
+    let per_cell_secs: f64 = crate::config::env_parse("OSS_MATRIX_SECS_PER_CELL")?
         .unwrap_or_else(|| {
             let total_pairs = (manifest.seeds.len() * manifest.targets.len()).max(1) as f64;
             ((minutes_budget * 60.0) / total_pairs).clamp(1.0, 30.0)
@@ -257,14 +255,10 @@ pub fn run_matrix_seeds(
             attempted += 1;
 
             let tree = Tree::load(&schema)?;
-            let mut cfg = Config::from_env(variant)?;
-            if std::env::var_os("OSS_GA").is_none() {
-                cfg.ga.share = 0.85;
-                cfg.ga.by_frames = true;
-            }
-            if std::env::var_os("OSS_FRONTIER").is_none() {
-                cfg.frontier_bias = 0.65;
-            }
+            // atlas_search's unified defaults (GA share 0.95 by frames, frontier
+            // 0.98): what matrix mode effectively ran with when they were forced
+            // through env (its old 0.85 / 0.65 fallbacks were unreachable).
+            let mut cfg = Config::unified(variant);
             cfg.replay_max = manifest.horizon_frames.min(256);
             let mut search = Search::new(&game_gen, tree, cfg, seed_rng ^ ((si as u64) << 16) ^ (ti as u64))?;
             search.archive.enforce_stage_barriers = false;

@@ -1,4 +1,4 @@
-//! The GA expansion (`OSS_GA`): objective-rrt-v2's open-loop GA, with its
+//! The GA expansion (GA share): objective-rrt-v2's open-loop GA, with its
 //! discounted-ETA fitness, from a cell's state towards one objective that
 //! obrrt-objectives' `Registry` generates there.
 //!
@@ -8,13 +8,13 @@
 //!    start here: `base_criteria`, `exists_in`, a finite `start_eta`, not
 //!    modal. (A busy cell never gets here: it is a press-through pellet; a
 //!    modal state or one with no objective falls back to a pellet.)
-//! 3. Pick one with probability ∝ `obj_weight` × (with `OSS_GA_LEARN`, on by
+//! 3. Pick one with probability ∝ `obj_weight` × (with GA learning, on by
 //!    default) its kind's success rate in this run, (succ + 1) / (tried + 2),
 //!    from the kind table as of the batch's start (so it is deterministic).
 //! 4. Run `obrrt_search::ga::Worker::attempt_full` from that state with
 //!    obrrt2's `GaParams` (budgets from the objective's `ga_budget`, else
 //!    16 / 5 / 150 with 3x generations: up to 36 000 simulated frames).
-//! 5. Harvest (`OSS_GA_HARVEST`): replay the winner's committed inputs (the
+//! 5. Harvest (winner|ends|all): replay the winner's committed inputs (the
 //!    attempt's segments: up to its fitness maximum, plus the automatic tail)
 //!    from the cell with the pellet's own key/merge code, keying every state;
 //!    with `ends` also each last-generation rollout's end state, with `all`
@@ -247,6 +247,15 @@ pub(crate) fn rng_toggle_allowed(tree: Option<&Tree>, st: &St) -> bool {
     !t.has_any_rng_lens()
 }
 
+/// `--only-kinds`: strict allowlist of directive kinds, installed once at
+/// startup by `run` (None = every kind).
+static ONLY_KINDS: std::sync::OnceLock<Option<Vec<String>>> = std::sync::OnceLock::new();
+
+/// Installs the `--only-kinds` allowlist (first call wins; later calls are ignored).
+pub fn set_only_kinds(kinds: Option<Vec<String>>) {
+    let _ = ONLY_KINDS.set(kinds.filter(|v| !v.is_empty()));
+}
+
 pub fn eligible_focused(
     st: &St,
     rng: &mut SmallRng,
@@ -259,11 +268,8 @@ pub fn eligible_focused(
     if st.modal() {
         return Vec::new();
     }
-    // Optional strict allowlist of directive kinds (e.g. `OSS_ONLY_KINDS=Tech::PssAbcButtBounce,Tech::PssAbcBrakingHs`).
-    let only_kinds: Option<Vec<String>> = std::env::var("OSS_ONLY_KINDS")
-        .ok()
-        .filter(|s| !s.trim().is_empty())
-        .map(|s| s.split(',').map(|x| x.trim().to_string()).collect());
+    // Optional strict allowlist of directive kinds (`--only-kinds Tech::PssAbcButtBounce,Tech::PssAbcBrakingHs`).
+    let only_kinds = ONLY_KINDS.get().and_then(|v| v.as_deref());
     let require_100c = tree.is_some_and(|t| t.require_100c_first(st));
     let pre_100c_course = (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
     // OBRRT_SPEC: plus the declarative objectives (none when unset).
@@ -351,27 +357,7 @@ pub fn eligible_focused(
             // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
             if frontier_focus && !stage_declarative && st.keys == 0 {
                 let k = o.kind();
-                let lblj_mode = std::env::var("OSS_LBLJ").is_ok_and(|v| v == "1");
-                if lblj_mode && st.level == 6 && st.area == 1 && st.stars == 0 {
-                    let behind_8star = obrrt_objectives::extra::tech::lblj::behind_door(st);
-                    if behind_8star {
-                        if k == "BowserStage::Enter" {
-                            fm = 40.0;
-                        } else {
-                            return None;
-                        }
-                    } else if st.forward_vel.abs() >= 100.0 {
-                        if k == "Tech::HyperWalk" && o.key().contains("(-28, 3, -22)") {
-                            fm = 40.0;
-                        } else {
-                            return None;
-                        }
-                    } else if k == "Tech::Lblj" {
-                        fm = 32.0;
-                    } else {
-                        return None;
-                    }
-                } else if st.level == 6 && st.area == 1 && st.stars >= 9 {
+                if st.level == 6 && st.area == 1 && st.stars >= 9 {
                     let behind_8star = obrrt_objectives::extra::tech::lblj::behind_door(st);
                     let in_bob_room = st.pos[0] < -3100.0 && st.pos[2] > -1600.0;
                     let in_ccm_room = st.pos[0] < -1500.0 && st.pos[2] < -1150.0 && st.pos[1] < 350.0;

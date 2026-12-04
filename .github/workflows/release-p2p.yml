@@ -1,0 +1,208 @@
+# Builds standalone oss2-p2p archives and attaches them to a GitHub release.
+# Runs only by hand (workflow_dispatch) or when a tag p2p-v* is pushed.
+#
+# No ROM is used or shipped: the build does not read one, and the packaging
+# step fails if any .z64/.v64/.n64 file ends up in an archive.
+name: release-p2p
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to create or update (for example p2p-v0.1.0)"
+        required: true
+        type: string
+      draft:
+        description: "Create the release as a draft"
+        required: false
+        default: true
+        type: boolean
+  push:
+    tags:
+      - "p2p-v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-p2p-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: never
+
+jobs:
+  build:
+    name: build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-22.04
+            ext: tar.gz
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-22.04-arm
+            ext: tar.gz
+          - target: aarch64-apple-darwin
+            os: macos-14
+            ext: tar.gz
+          - target: x86_64-pc-windows-msvc
+            os: windows-2022
+            ext: zip
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Refuse ROMs in the tree
+        run: |
+          if git ls-files | grep -Ei '\.(z64|v64|n64)$'; then
+            echo "A ROM is tracked in git. Remove it." >&2
+            exit 1
+          fi
+
+      - name: Rust toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --target ${{ matrix.target }}
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Cache cargo
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            objective-rrt-v2/target
+          key: p2p-${{ matrix.target }}-${{ hashFiles('objective-rrt-v2/Cargo.lock') }}
+          restore-keys: p2p-${{ matrix.target }}-
+
+      # The workspace needs only crates.io plus the in-repo path crates
+      # (../rust, core, search, objectives, spec, scattershot, oss2).
+      # Do not add --locked: Cargo.lock lists sm64-binds as a local patch.
+      - name: Build
+        working-directory: objective-rrt-v2
+        run: cargo build --release -p oss2-p2p --target ${{ matrix.target }}
+
+      - name: Smoke test
+        working-directory: objective-rrt-v2
+        run: |
+          exe=target/${{ matrix.target }}/release/oss2-p2p
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" --help >/dev/null
+
+      - name: Package
+        env:
+          TARGET: ${{ matrix.target }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          set -eu
+          out="dist/oss2-p2p"
+          mkdir -p "$out/atlases"
+          exe="objective-rrt-v2/target/$TARGET/release/oss2-p2p"
+          if [ "$EXT" = zip ]; then
+            cp "$exe.exe" "$out/"
+          else
+            cp "$exe" "$out/"
+            cp objective-rrt-v2/p2p/deploy/join.sh "$out/"
+            chmod +x "$out/oss2-p2p" "$out/join.sh"
+            # Also a release file of its own, for `curl ... | bash`.
+            if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then cp objective-rrt-v2/p2p/deploy/join.sh dist/; fi
+          fi
+          cp objective-rrt-v2/oss2/atlases/*.json "$out/atlases/"
+          cp objective-rrt-v2/p2p/README.md "$out/README.md"
+          name="oss2-p2p-$TARGET.$EXT"
+          cd dist
+          if [ "$EXT" = zip ]; then
+            7z a -tzip "$name" oss2-p2p >/dev/null
+            listing=$(7z l -slt "$name" | grep '^Path = ' || true)
+          else
+            tar -czf "$name" oss2-p2p
+            listing=$(tar -tzf "$name")
+          fi
+          if printf '%s\n' "$listing" | grep -Ei '\.(z64|v64|n64|key)$'; then
+            echo "Archive contains a ROM or key file." >&2
+            exit 1
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum "$name" > "$name.sha256"
+          else
+            shasum -a 256 "$name" > "$name.sha256"
+          fi
+          cat "$name.sha256"
+
+      - name: Upload archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: oss2-p2p-${{ matrix.target }}
+          path: |
+            dist/oss2-p2p-${{ matrix.target }}.*
+            dist/join.sh
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: publish release
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum -c ./*.sha256
+
+      - name: Create or update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_DRAFT: ${{ inputs.draft }}
+          EVENT: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -eu
+          if [ "$EVENT" = workflow_dispatch ]; then
+            tag="$INPUT_TAG"
+            case "$tag" in p2p-v*) ;; *) echo "tag must start with p2p-v" >&2; exit 1 ;; esac
+            draft_flag=""
+            [ "$INPUT_DRAFT" = true ] && draft_flag="--draft"
+          else
+            tag="$REF_NAME"
+            draft_flag=""
+          fi
+          # An existing tag must be the commit these binaries were built from.
+          at=$(gh api "repos/$GH_REPO/commits/$tag" --jq .sha 2>/dev/null || true)
+          case "$at" in
+            "$SHA") ;;
+            [0-9a-f]*) echo "tag $tag is at $at, but this run built $SHA" >&2; exit 1 ;;
+          esac
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/* --clobber
+          else
+            gh release create "$tag" dist/* $draft_flag --target "$SHA" \
+              --title "oss2-p2p $tag" \
+              --notes "Standalone oss2-p2p builds. Bring your own SM64 ROM. Each archive has a .sha256 file; join.sh checks it when it downloads. See objective-rrt-v2/p2p/README.md."
+          fi

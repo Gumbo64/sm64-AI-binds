@@ -21,12 +21,14 @@
 pub use objective_scattershot::{objective, objectives, util};
 
 pub mod archive;
+pub mod build_guard;
 pub mod config;
 pub mod ga;
 pub mod gpu_seed;
 pub mod inputs;
 pub mod matrix;
 pub mod memstats;
+pub mod rom;
 pub mod run;
 pub mod search;
 pub mod share;

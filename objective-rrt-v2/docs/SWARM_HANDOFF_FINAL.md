@@ -42,8 +42,8 @@
   - `verify`, `fix-header`, `invariance`, `diff`, `inspect`, `viewer-url`, `audit-atlas` (all with `--help` & `--json`; auto re-execs into `sm64_binds` venv).
 - **Human Docs (`docs/`)**:
   - `docs/FRAMEWORK_OVERVIEW.md` — Master narrative, intuition, Mermaid architecture diagram, workflow cheatsheet & full index.
-  - `docs/HUMAN_TUTORIAL.md` — Full step-by-step human tutorial *(note: written right as `--mode` was being removed in `#405` — do a 1-minute sweep to ensure any `--mode` example reflects the new mode-free CLI + `oss2-p2p` `--ticket-file`!).*
-  - `docs/P2P_MULTI_DEVICE_HANDOFF.md` — Ready-to-run handoff for making `oss2-p2p` 1-click across Windows/Mac/Linux/ARM/Docker/Colab (`--secret-key`, `--join-url`, ROM auto-detect/byteswap, auto CPU/RAM defaults, CI release matrix).
+  - `docs/HUMAN_TUTORIAL.md` — Full step-by-step human tutorial *(swept: no `--mode` examples remain; the p2p ticket flag is `--ticket-out`.)*
+  - `docs/P2P_MULTI_DEVICE_HANDOFF.md` — Ready-to-run handoff for making `oss2-p2p` 1-click across Windows/Mac/Linux/ARM/Docker (`--secret-key`, `--join-url`, ROM auto-detect/byteswap, auto CPU/RAM defaults, CI release matrix).
   - `docs/CONSISTENCY_TRADEOFFS.md` — Live Pareto & exact-RNG ledger (`43` visits, `128` variants in `tools/gpu_matrix/visit_portfolio.json`).
 
 ### All 9 Agent Skills (Synced in BOTH `/workspaces/sm64-combined/.agents/skills/` AND `/workspaces/sm64-combined/sm64-AI-binds/.agents/skills/`)
@@ -83,7 +83,7 @@ Live block deltas in `master_pass2_120star_jp.m64` (`135,062f` vs US `128,808f`)
   ```
 
 ### Track C — Multi-Device 1-Click Iroh P2P
-- Follow `docs/P2P_MULTI_DEVICE_HANDOFF.md` (`--secret-key`, `--join-url`, ROM auto-detect/byteswap, `join.sh`/`join.bat`/`Dockerfile`/`colab_worker.ipynb`).
+- Follow `docs/P2P_MULTI_DEVICE_HANDOFF.md` (`--secret-key`, `--join-url`, ROM auto-detect/byteswap, `join.sh`/`Dockerfile`).
 
 ---
 

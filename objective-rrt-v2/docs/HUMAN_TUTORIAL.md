@@ -116,8 +116,8 @@ Open the printed `http://localhost:5173/sm64-viewer/?m64=...` link. `start` jump
 
 ## Lesson 2: running `atlas_search`
 
-> [!IMPORTANT]
-> The engine owner is replacing the old `--mode explore|speedup` switch with **one adaptive loop** (board #401). The search now explores when it has no route and switches to speed-up once a route is loaded or found. The commands below use the unified CLI. Run `./target/release/atlas_search --help` to see the exact flags of your build.
+> [!NOTE]
+> There is no `--mode` switch. `atlas_search` runs one adaptive loop: it explores while it has no route, and optimizes the route once one is loaded (`--load-m64`) or found. Passing `--mode` is an error. Run `./target/release/atlas_search --help` for the flags of your build.
 
 ### 2.1 Always lint first
 
@@ -300,6 +300,8 @@ Several machines (or several processes on one machine) can share discoveries. Ea
 ```
 - `--local` skips internet relays (same machine/LAN). Drop it to connect across NATs through iroh relays.
 - Every other flag is the same as `atlas_search`.
+- To publish your ticket for others, add `--ticket-out ticket.txt` (writes it on startup); `--join "$(cat ticket.txt)"` on another peer uses it. `--secret-key seed.key` keeps the same ticket across restarts.
+- Running it on other devices (script, Windows, Docker): "Run on Any Device" in `p2p/README.md`.
 - Details of gossip, feeds, relaying and scoring: `p2p/README.md`.
 
 ---

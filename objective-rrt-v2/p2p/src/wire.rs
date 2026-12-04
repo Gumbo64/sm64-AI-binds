@@ -17,7 +17,17 @@ use iroh::{EndpointAddr, PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 use sm64_binds::GamePad;
 
-pub const ALPN: &[u8] = b"oss2-p2p/2";
+pub const ALPN: &[u8] = b"oss2-p2p/3";
+
+/// What an [`Entry`] is. Only `NEW` claims to be news (and is scored as such).
+pub const KIND_NEW: u8 = 0;
+/// A peer's periodic refresh: its fastest replay to one stage, sent again and
+/// again in rotation whether or not anything changed. Not scored.
+pub const KIND_REFRESH: u8 = 1;
+/// In a [`Resp::Best`]: the fastest replay that completes the atlas's goal.
+pub const KIND_COMPLETION: u8 = 2;
+/// In a [`Resp::Best`]: the furthest replay (the ranking `--export-m64` uses).
+pub const KIND_FRONTIER: u8 = 3;
 pub type Hash = [u8; 32];
 /// Hard cap on a serialized signed [`Announce`] (gossip or feed item).
 pub const MAX_ANNOUNCE_BYTES: usize = 4096;
@@ -25,7 +35,7 @@ pub const MAX_ANNOUNCE_BYTES: usize = 4096;
 pub const MAX_ENDPOINT_ADDRS: usize = 16;
 
 /// One published replay.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Entry {
     /// The author's sequence number (increasing).
     pub seq: u64,
@@ -40,6 +50,11 @@ pub struct Entry {
     /// the part from there on (see `bridge::ingest_pads`).
     pub zone: u32,
     pub entry_at: u32,
+    /// `KIND_*`.
+    pub kind: u8,
+    /// A hint, never trusted. Best entries: how far the replay is
+    /// (`Archive::progress_rank`). Refreshes: the atlas group it is the fastest to.
+    pub rank: u64,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -55,6 +70,8 @@ pub enum Req {
     /// Up to `max` of the server's announces after its position `since`,
     /// newest last.
     Feed { since: u64, max: u32 },
+    /// The server's best completion and furthest replay (once per connection).
+    Best,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -63,6 +80,11 @@ pub enum Resp {
     /// relays (it holds those replays too). `next`: the `since` to ask for next.
     /// `refer`: the server's best peers (peer exchange).
     Feed { items: Vec<Vec<u8>>, next: u64, refer: Vec<EndpointAddr> },
+    /// Signed announces (see [`sign`]; the author's own signature if the server
+    /// is passing on a replay it played), `KIND_COMPLETION` and `KIND_FRONTIER`.
+    Best { completion: Option<Vec<u8>>, frontier: Option<Vec<u8>> },
+    /// Best is off, or asked too often.
+    Unavailable,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -145,7 +167,7 @@ mod tests {
     #[test]
     fn announce_signature() {
         let k = SecretKey::generate();
-        let a = Announce { addr: EndpointAddr::new(k.public()), entry: Entry { seq: 3, hash: [1; 32], frames: 9, novelty: 1.0, zone: 0, entry_at: 0 }, nonce: 5 };
+        let a = Announce { addr: EndpointAddr::new(k.public()), entry: Entry { seq: 3, hash: [1; 32], frames: 9, novelty: 1.0, ..Default::default() }, nonce: 5 };
         let b = sign(&k, &a).unwrap();
         assert!(b.len() < 256, "typical signed announce was {} bytes", b.len());
         let (from, got) = verify(&b).unwrap();
@@ -162,7 +184,7 @@ mod tests {
     #[test]
     fn announce_rejects_oversized_trailing_and_many_addrs() {
         let k = SecretKey::generate();
-        let entry = Entry { seq: 1, hash: [2; 32], frames: 100, novelty: 1.0, zone: 0, entry_at: 0 };
+        let entry = Entry { seq: 1, hash: [2; 32], frames: 100, novelty: 1.0, ..Default::default() };
 
         // 16 addresses fits comfortably inside MAX_ANNOUNCE_BYTES and verifies cleanly.
         let mut addr16 = EndpointAddr::new(k.public());

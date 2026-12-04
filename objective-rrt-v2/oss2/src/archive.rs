@@ -362,9 +362,14 @@ impl PriorityCache {
 /// new save is never evicted (it has had no chance to be used yet).
 const SAVE_HALF_LIFE_S: f64 = 120.0;
 const SAVE_GRACE_DS: u32 = 300;
-/// Default `OSS_SAVE_BUDGET_MB` (2048 MB = 2 GB): transparent for small/medium
+/// Default `--save-budget-mb` (2048 MB = 2 GB): transparent for small/medium
 /// runs while preventing OOM on 500k-cell 120★ explores. Set `0` for unbounded.
 pub const DEFAULT_SAVE_BUDGET_MB: usize = 2048;
+/// Tier-0 priority-state exact-node cache size (formerly `OSS_HOT_STATES`; off).
+const HOT_STATES: usize = 0;
+/// With a budget, a restore that replays more than this re-saves the node it
+/// rebuilt (formerly `OSS_REMAT_FRAMES`).
+const REMAT_FRAMES: u32 = 512;
 
 fn key_hash(key: &[Entry]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -382,14 +387,13 @@ pub struct Archive {
     /// hot saves pack densely at offset 0 with ~0 heap fragmentation).
     save_arena: Vec<u8>,
     save_bytes: usize,
-    /// Tier-0 priority-state exact-node cache (`OSS_HOT_STATES`, default 16,
-    /// auto-capped to `<= budget/6` so tight RAM caps are respected).
+    /// Tier-0 priority-state exact-node cache ([`HOT_STATES`], off).
     hot: PriorityCache,
-    /// `OSS_SAVE_BUDGET_MB`: bytes of saves (references included) kept at
+    /// `--save-budget-mb`: bytes of saves (references included) kept at
     /// most, by evicting the least useful checkpoints (default 2048 MB; `0` =
     /// unbounded, never evict). Evicted nodes are rebuilt from a further ancestor.
     pub save_budget: usize,
-    /// `OSS_REMAT_FRAMES`: with a budget, a restore that replays more than
+    /// [`REMAT_FRAMES`]: with a budget, a restore that replays more than
     /// this re-saves the node it rebuilt (hot cells regain a near save).
     pub remat_frames: u32,
     /// Saves younger than this (deciseconds) are never evicted.
@@ -461,7 +465,7 @@ pub struct Archive {
     /// Zone entry nodes, by zone (for input sharing).
     entries: HashMap<u32, Vec<u32>>,
     packer: Packer,
-    /// Speed mode (`OSS_CORRIDOR`): states outside it aren't kept.
+    /// Speed mode (`--corridor`): states outside it aren't kept.
     pub corridor: Option<crate::speed::Corridor>,
     /// Speed mode: each node's child nodes (for propagation; None = not kept).
     kids: Option<Vec<Vec<u32>>>,
@@ -472,7 +476,7 @@ pub struct Archive {
     /// Bowser 3 ending) queued for immediate 1-shot `PressThrough`!
     pending_busy: Vec<u32>,
     global_max_prog: i32,
-    /// Optional Branch-and-Bound time-trial window & target (`OSS_TRIAL_FROM` / `OSS_TRIAL_GOAL`).
+    /// Optional Branch-and-Bound time-trial window & target (`--trial-from` / `--trial-goal`).
     pub trial_from: u32,
     pub trial_goal: Option<crate::config::TrialGoal>,
     pub trial_cap: u32,
@@ -486,15 +490,9 @@ impl Archive {
     /// Node 0 and cell 0 are the power-on state, with no inputs. Saves are
     /// stored as their differences from `reference`.
     pub fn new(power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
-        let save_budget = std::env::var("OSS_SAVE_BUDGET_MB")
-            .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(DEFAULT_SAVE_BUDGET_MB)
-            << 20;
-        let mut hot_cap = std::env::var("OSS_HOT_STATES").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-        if save_budget > 0 && hot_cap > 0 {
-            hot_cap = hot_cap.min((save_budget / 6) / (8 << 20));
-        }
+        // The budget is set by `with_save_budget_mb` (`--save-budget-mb`).
+        let save_budget = DEFAULT_SAVE_BUDGET_MB << 20;
+        let hot_cap = HOT_STATES;
         let mut a = Archive {
             cells: Vec::new(),
             index: HashMap::new(),
@@ -505,7 +503,7 @@ impl Archive {
             save_bytes: 0,
             hot: PriorityCache::new(hot_cap),
             save_budget,
-            remat_frames: std::env::var("OSS_REMAT_FRAMES").ok().and_then(|v| v.parse().ok()).unwrap_or(512),
+            remat_frames: REMAT_FRAMES,
             save_grace_ds: SAVE_GRACE_DS,
             pin_frontier: true,
             remat: Mutex::new(Vec::new()),
@@ -516,7 +514,7 @@ impl Archive {
             restore_frames: AtomicU64::new(0),
             pending_free: Vec::new(),
             replaced: 0,
-            drop_stale: std::env::var("OSS_KEEP_STALE").is_err(),
+            drop_stale: true,
             stale: 0,
             groups: vec![Group::new()],
             rank: vec![0],
@@ -653,12 +651,19 @@ impl Archive {
         self
     }
 
+    /// The save-state RAM cap in MB (`--save-budget-mb`; 0 = unbounded).
+    pub fn with_save_budget_mb(mut self, mb: usize) -> Archive {
+        self.save_budget = mb << 20;
+        self
+    }
+
     /// Creates a brand-new empty `Archive` inheriting this archive's exact
     /// Atlas metadata (groups, rank, milestone masks, stage barriers, trial config) —
     /// used by Full-Auto Speedup to refresh cleanly onto a newly improved route between
     /// epochs without reallocating emulator instances.
     pub fn fresh_like(&self, power_on: &SaveState, reference: &SaveState, key: Vec<Entry>, zone: u32) -> Archive {
         let mut a = Archive::new(power_on, reference, key, zone)
+            .with_save_budget_mb(self.save_budget >> 20)
             .with_groups(self.rank.clone(), self.grouped)
             .with_milestone_masks(
                 self.milestone_masks.clone(),
@@ -1931,7 +1936,7 @@ impl Archive {
         }
     }
 
-    /// Branch-and-Bound time-trial selector (`OSS_TRIAL_FROM` / `OSS_TRIAL_GOAL`):
+    /// Branch-and-Bound time-trial selector (`--trial-from` / `--trial-goal`):
     /// restricts expansions strictly to `[trial_from .. trial_cap)` and never
     /// expands past a goal cell. Before a first goal hit (`trial_cap == MAX`),
     /// prefers frontier/pending_busy within `[trial_from ..)`; once `trial_cap`
@@ -2014,7 +2019,7 @@ impl Archive {
         self.select_with_frontier(rng, k, 0.0)
     }
 
-    /// Frontier-aware Thompson sampling (`OSS_FRONTIER=<p>`):
+    /// Frontier-aware Thompson sampling (frontier bias):
     /// With probability `frontier_bias`, focuses on the leading active Stage
     /// groups (highest `rank` + highest `(keys, stars)` buckets within them) so
     /// multi-star campaigns advance steadily instead of stalling in early stages.
@@ -2205,28 +2210,42 @@ impl Archive {
         best.0
     }
 
+    /// A cell's progress, `(in_bowser3_or_credits, keys, stars, ddd_sub, stage_rank)`:
+    /// the ordering of [`Archive::best_progress_cell`] before frames break ties.
+    pub fn progress_key(&self, i: usize) -> (i32, i32, i32, i32, i32) {
+        let c = &self.cells[i];
+        let (ky, st) = crate::speed::progress(c);
+        let ddd = c.key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2);
+        let z = self.nodes[c.node as usize].zone;
+        let lv = z >> 8;
+        let st_val = st.unwrap_or(0) as i32;
+        let endgame = if lv == 25 || (lv == 16 && c.busy && st_val >= 16 && c.pos[1] >= 4000) {
+            3
+        } else if lv == 34 {
+            2
+        } else if lv == 21 {
+            1
+        } else {
+            0
+        };
+        let rank = self.rank.get(c.group as usize).copied().unwrap_or(0) as i32;
+        (endgame, ky.unwrap_or(0) as i32, st_val, ddd, rank)
+    }
+
+    /// [`progress_key`](Self::progress_key) as one number that orders the same way.
+    pub fn progress_rank(&self, i: usize) -> u64 {
+        let (e, k, s, d, r) = self.progress_key(i);
+        let f = |v: i32, bits: u32| (v.max(0) as u64).min((1 << bits) - 1);
+        (f(e, 4) << 40) | (f(k, 8) << 32) | (f(s, 10) << 22) | (f(d, 2) << 20) | f(r, 20)
+    }
+
     /// Best bucket in the archive ordered by:
     /// `(in_bowser3_or_credits, keys, stars, ddd_sub, stage_rank, -frames)`.
     pub fn best_progress_cell(&self) -> usize {
         let mut best_i = 0usize;
-        let mut best_key = (0i32, 0i32, 0i32, 0i32, 0i32, i64::MIN);
+        let mut best_key = ((0i32, 0i32, 0i32, 0i32, 0i32), i64::MIN);
         for (i, c) in self.cells.iter().enumerate() {
-            let (ky, st) = crate::speed::progress(c);
-            let ddd = c.key.iter().find(|e| e.0 == 0 && e.1 == 6).map_or(0, |e| e.2);
-            let z = self.nodes[c.node as usize].zone;
-            let lv = z >> 8;
-            let st_val = st.unwrap_or(0) as i32;
-            let endgame = if lv == 25 || (lv == 16 && c.busy && st_val >= 16 && c.pos[1] >= 4000) {
-                3
-            } else if lv == 34 {
-                2
-            } else if lv == 21 {
-                1
-            } else {
-                0
-            };
-            let rank = self.rank.get(c.group as usize).copied().unwrap_or(0) as i32;
-            let k = (endgame, ky.unwrap_or(0) as i32, st_val, ddd, rank, -(c.frames as i64));
+            let k = (self.progress_key(i), -(c.frames as i64));
             if k > best_key {
                 best_key = k;
                 best_i = i;

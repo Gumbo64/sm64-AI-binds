@@ -50,12 +50,10 @@ fn net_slope_accel(ny: f32) -> f32 {
     (5.3 * sin_slope - 0.40).max(0.25)
 }
 
+/// The ABC A-press constraint hook (the former `OSS_ABC_A` env knob had no
+/// callers and was removed; inputs pass through unchanged).
 fn apply_abc_constraint(btn: u16) -> u16 {
-    match std::env::var("OSS_ABC_A").ok().as_deref() {
-        Some("hold") => btn | A_BUTTON,
-        Some("off") => btn & !A_BUTTON,
-        _ => btn,
-    }
+    btn
 }
 
 pub struct CUpBrakingHsg {

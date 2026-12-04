@@ -35,8 +35,9 @@ fn dirty_restore_enabled() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     // Direct 7.74 MB memcpy + page XOR (355 µs) beats UFFD_WP_ASYNC + PAGEMAP_SCAN
     // (408–1339 µs across ~100 scattered dirty pages) on x86-64 Linux; keep
-    // DirtyWindow opt-in via `OSS_DIRTY_RESTORE=1` for A/B experiments.
-    *ON.get_or_init(|| std::env::var("OSS_DIRTY_RESTORE").as_deref() == Ok("1"))
+    // DirtyWindow off (flip DIRTY_RESTORE in code for A/B experiments).
+    const DIRTY_RESTORE: bool = false;
+    *ON.get_or_init(|| DIRTY_RESTORE)
 }
 
 // ---------------------------------------------------------------------------

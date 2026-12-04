@@ -12,14 +12,14 @@
 //!   the power-on cell, so the route's keys become cells holding their route
 //!   frames ([`Route`]). Its milestones are recorded: each star and key
 //!   count's first frame and each zone entry (zone, stars, keys).
-//! - **Corridor** (`OSS_CORRIDOR=<units>`): a state is kept only if it is
+//! - **Corridor** (`--corridor <units>`): a state is kept only if it is
 //!   within that distance of a route state of the same phase: zone, stars,
 //!   keys and act ([`Corridor`], a grid of the route's positions per phase).
-//! - **Route selection** (`OSS_SELECT=route`): see [`Speed::select`].
-//! - **Beat-the-record GA** (`OSS_GA_TARGET=route`): GA expansions aim at a
+//! - **Route selection** (`--select route`): see [`Speed::select`].
+//! - **Beat-the-record GA** (`--ga-target route`): GA expansions aim at a
 //!   route state Δ ∈ [30, 300] frames ahead of the base cell's place on the
 //!   route ([`ReachRoute`], [`expand_route`]).
-//! - **Propagation** (`OSS_PROP=<share of frames>`): when a cell is replaced
+//! - **Propagation** (`--prop <share of frames>`): when a cell is replaced
 //!   by a faster state, the inputs of each child node of its old node are
 //!   replayed from the faster state and merged (first-or-faster); a child
 //!   cell reached sooner is replaced in turn, which queues its own children,
@@ -28,7 +28,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use obrrt_core::{Eta, GaBudget, Mem, Objective, Precision, St, frames_for, read_state};
 use rand::Rng;
 use rand::rngs::SmallRng;
@@ -99,32 +99,32 @@ impl AdaptiveRegime {
 /// The speed switches (see the module doc and README.md).
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SpeedConfig {
-    /// `OSS_CORRIDOR=<units>`.
+    /// `--corridor <units>`.
     pub corridor: Option<f32>,
-    /// `OSS_SELECT=route`.
+    /// `--select route`.
     pub select_route: bool,
-    /// `OSS_GA_TARGET=route` or `hybrid`.
+    /// `--ga-target route` or `hybrid`.
     pub ga_route: bool,
-    /// `OSS_GA_TARGET=hybrid`: mix `ReachRoute` beat-the-record GA with full
+    /// `--ga-target hybrid`: mix `ReachRoute` beat-the-record GA with full
     /// `Directive` registry GA so speedup discovers both global route shortcuts
     /// and local frame shaves.
     pub ga_hybrid: bool,
-    /// `OSS_GA_SEED=0|1` (1): seed the route GA's first generation with the
+    /// (always on): seed the route GA's first generation with the
     /// route's own inputs from the anchor to the target (`attempt_seeded`:
     /// the seed, and copies with frames or a chunk dropped).
     pub ga_seed: bool,
-    /// `OSS_PROP=<share>`: propagation's share of all frames (0 = off).
+    /// `--prop <share>`: propagation's share of all frames (0 = off).
     pub prop: f64,
-    /// `OSS_SPEED_FROM=<frame>`: restrict speedup sampling to route frames >= this
+    /// `--speed-from <frame>`: restrict speedup sampling to route frames >= this
     /// (for rapid tail-segment optimization right after exploring a new stage!).
     pub from_frame: u32,
-    /// `OSS_SPEED_TO=<frame>`: optional upper bound on route frames sampled (0 = end).
+    /// `--speed-to <frame>`: optional upper bound on route frames sampled (0 = end).
     pub to_frame: u32,
-    /// `OSS_SPEED_EXPLORE=<share>`: always-on off-route Directive exploration
+    /// `--speed-explore <share>`: always-on off-route Directive exploration
     /// share inside speedup (0..=1), discovering fresh topologies (e.g. Owlless,
     /// clean climbs) alongside local route tightening.
     pub explore: f64,
-    /// Whether the caller explicitly set each switch (via CLI flag or env var)
+    /// Whether the caller explicitly set each switch (via CLI flag)
     /// so adaptive regime transitions preserve explicit overrides.
     pub select_explicit: bool,
     pub ga_target_explicit: bool,
@@ -133,75 +133,26 @@ pub struct SpeedConfig {
 }
 
 impl SpeedConfig {
-    pub fn from_env() -> Result<SpeedConfig> {
-        let mut c = SpeedConfig { ga_seed: true, ..Default::default() };
-        if let Ok(v) = std::env::var("OSS_CORRIDOR") {
-            if !matches!(v.as_str(), "" | "0" | "off" | "none") {
-                let d: f32 = v.parse().context("OSS_CORRIDOR: a distance in units (or 0/off)")?;
-                ensure!(d > 0.0, "OSS_CORRIDOR: a positive distance");
-                c.corridor = Some(d);
-            }
+    /// `--policy-seed`: every route-GA attempt first rolls out the active policies of the inventory
+    /// (OBRRT_POLICY_INV, default policy/runs/inventory; OBRRT_POLICY_SEED_EXTRA more plans as extra
+    /// gen-0 individuals) and adds the plans that finish ReachRoute next to the route-input seed, which
+    /// stays the fallback when no policy finishes. Their emulator frames count in the attempt.
+    pub fn install_policy_seed() -> Result<()> {
+        #[cfg(feature = "policy-seed")]
+        {
+            let mut p = obrrt_policy::seed::SeedCfg::from_env();
+            p.done_only = true;
+            let n = obrrt_policy::seed::install(p);
+            obrrt_search::ga::set_policy_seed(Some(true));
+            eprintln!("oss2: policy seeds on ({n} active policies)");
+            Ok(())
         }
-        if let Ok(v) = std::env::var("OSS_SELECT") {
-            c.select_route = v == "route";
-            c.select_explicit = true;
-        }
-        match std::env::var("OSS_GA_TARGET").as_deref() {
-            Err(_) => {}
-            Ok("registry") => c.ga_target_explicit = true,
-            Ok("route") => {
-                c.ga_route = true;
-                c.ga_target_explicit = true;
-            }
-            Ok("hybrid") => {
-                c.ga_route = true;
-                c.ga_hybrid = true;
-                c.ga_target_explicit = true;
-            }
-            Ok(v) => bail!("OSS_GA_TARGET: route, hybrid or registry, not {v}"),
-        }
-        if let Ok(v) = std::env::var("OSS_GA_SEED") {
-            c.ga_seed = v != "0";
-        }
-        if let Ok(v) = std::env::var("OSS_PROP") {
-            let p: f64 = v.parse()?;
-            ensure!((0.0..=1.0).contains(&p), "OSS_PROP: a share in 0..=1, not {v}");
-            c.prop = p;
-            c.prop_explicit = true;
-        }
-        if let Ok(v) = std::env::var("OSS_SPEED_FROM") {
-            c.from_frame = v.parse().context("OSS_SPEED_FROM: a frame number")?;
-        }
-        if let Ok(v) = std::env::var("OSS_SPEED_TO") {
-            c.to_frame = v.parse().context("OSS_SPEED_TO: a frame number")?;
-        }
-        if let Ok(v) = std::env::var("OSS_SPEED_EXPLORE") {
-            let p: f64 = v.parse()?;
-            ensure!((0.0..=1.0).contains(&p), "OSS_SPEED_EXPLORE: a share in 0..=1, not {v}");
-            c.explore = p;
-            c.explore_explicit = true;
-        }
-        // OSS_POLICY_SEED=1: every route-GA attempt first rolls out the active policies of the inventory
-        // (OBRRT_POLICY_INV, default policy/runs/inventory; OBRRT_POLICY_SEED_EXTRA more plans as extra
-        // gen-0 individuals) and adds the plans that finish ReachRoute next to the route-input seed, which
-        // stays the fallback when no policy finishes. Their emulator frames count in the attempt.
-        if std::env::var("OSS_POLICY_SEED").is_ok_and(|v| v == "1") {
-            #[cfg(feature = "policy-seed")]
-            {
-                let mut p = obrrt_policy::seed::SeedCfg::from_env();
-                p.done_only = true;
-                let n = obrrt_policy::seed::install(p);
-                obrrt_search::ga::set_policy_seed(Some(true));
-                eprintln!("oss2: policy seeds on ({n} active policies)");
-            }
-            #[cfg(not(feature = "policy-seed"))]
-            bail!("OSS_POLICY_SEED=1 needs a build with --features policy-seed");
-        }
-        Ok(c)
+        #[cfg(not(feature = "policy-seed"))]
+        anyhow::bail!("--policy-seed needs a build with --features policy-seed")
     }
 
     /// Apply unified adaptive defaults for `regime`, preserving any explicit
-    /// CLI flag or `OSS_*` env override set by the caller.
+    /// CLI flag set by the caller.
     pub fn apply_regime_defaults(&mut self, regime: AdaptiveRegime) {
         match regime {
             AdaptiveRegime::Explore => {
@@ -327,6 +278,20 @@ pub enum MKind {
     Zone(u32, i16, u8),
 }
 
+/// `ACT_JUMBO_STAR_CUTSCENE`: Mario has grabbed the Grand Star.
+pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
+
+/// The end of a 120-star run: the Grand Star grabbed in Bowser's final arena.
+pub fn is_grand_star(s: &St) -> bool {
+    s.level == 34 && s.action == ACT_JUMBO_STAR_CUTSCENE
+}
+
+/// The frame (`St::frame`) of the first state that is [`is_grand_star`]. A run
+/// that stops at the entry to the fight (the route's last milestone) has none.
+pub fn grand_star_frame(sts: &[St]) -> Option<u32> {
+    sts.iter().find(|s| is_grand_star(s)).map(|s| s.frame)
+}
+
 pub struct Milestone {
     pub name: String,
     pub frame: u32,
@@ -444,6 +409,10 @@ pub struct Route {
     /// Route states by (zone, stars, keys), for anchoring off-route cells.
     by_place: HashMap<(u32, i16, u8), Vec<u32>>,
     pub milestones: Vec<Milestone>,
+    /// The frame the route's last input takes Mario to the end of the run (the
+    /// Grand Star grabbed), if it gets there: the route's milestones stop at the
+    /// entry to the final fight, and a run that stops there is not a completion.
+    pub end_frame: Option<u32>,
     /// Unified stitch anchors (both built-in `ZoneEntry` and declarative `SoftFacet` anchors)
     /// in chronological route order.
     pub anchors: Vec<Anchor>,
@@ -838,9 +807,11 @@ impl Route {
                 dawdle[t] = score;
             }
         }
+        let end_frame = grand_star_frame(sts);
         Route {
             source,
             node,
+            end_frame,
             inputs,
             pts,
             start,
@@ -950,9 +921,11 @@ impl Route {
             by_guide_zone.entry(z).or_default().push(t as u32);
         }
 
+        let end_frame = grand_star_frame(sts);
         Route {
             source,
             node: 0,
+            end_frame,
             inputs,
             pts,
             start,
@@ -1468,7 +1441,7 @@ impl Objective for ReachRoute<'_> {
     }
 }
 
-/// One beat-the-record GA expansion of cell `src` (`OSS_GA_TARGET=route`):
+/// One beat-the-record GA expansion of cell `src` (`--ga-target route`):
 /// 1. anchor the cell on the route ([`Route::anchor`]);
 /// 2. draw Δ ∈ [30, 300] and take the route state Δ after the anchor (the
 ///    last one if that is past the end); the record is the fewer of its
@@ -1476,7 +1449,7 @@ impl Objective for ReachRoute<'_> {
 ///    cell can still beat (cell frames < record);
 /// 3. run v2's GA (`attempt_full`, budget 16 / 5 / Δ + 60 at scale 1, so 5
 ///    generations; seeded with the route's inputs anchor → target unless
-///    `OSS_GA_SEED=0`) towards [`ReachRoute`];
+///    off) towards [`ReachRoute`];
 /// 4. replay the winner's inputs from the cell and merge every state
 ///    (first-or-faster), as a `winner` harvest.
 ///
@@ -2637,7 +2610,7 @@ impl Speed {
         self.lead(a, t) - self.lead(a, (t + GAP).min(self.route.pts.len() - 1))
     }
 
-    /// `OSS_SELECT=route`: the base cell of an expansion.
+    /// `--select route`: the base cell of an expansion.
     /// - 1/2: the route state with the largest [`Speed::gap`] of 4 drawn
     ///   uniformly from the route's start to its end (the first of equals),
     ///   and the cell holding its key: uniform while nothing is saved, then
@@ -2825,7 +2798,7 @@ impl Speed {
         rng.random_range(0..a.cells.len())
     }
 
-    /// Always-on exploration selector inside speedup (`OSS_SPEED_EXPLORE`):
+    /// Always-on exploration selector inside speedup (`--speed-explore`):
     /// - 50%: picks the least-visited non-dominated cell in the active window
     ///   (strongly preferring off-route frontier cells so newly discovered
     ///   alternative topologies keep growing instead of snapping back to the
@@ -3181,6 +3154,23 @@ mod tests {
         let mut s = st([x, 0.0, 0.0], 0.0, level, 1, 0);
         (s.frame, s.stars) = (f, stars);
         s
+    }
+
+    #[test]
+    fn a_run_that_stops_at_the_fights_entry_is_not_a_completion() {
+        // Walk in the grounds, enter Bowser's arena (level 34) at 120 stars, fight.
+        let mut sts: Vec<St> = (1..=10).map(|f| at(f, 0.0, 16, 120)).collect();
+        sts.extend((11..=40).map(|f| at(f, 0.0, 34, 120)));
+        assert_eq!(grand_star_frame(&sts), None, "entry to the fight is not the end");
+        // The Grand Star grabbed at frame 41: that is the end, and only that frame.
+        let mut gs = at(41, 0.0, 34, 120);
+        gs.action = ACT_JUMBO_STAR_CUTSCENE;
+        sts.push(gs.clone());
+        sts.extend((42..=60).map(|f| at(f, 0.0, 16, 120)));
+        assert_eq!(grand_star_frame(&sts), Some(41));
+        // The same action in another level is not it.
+        gs.level = 16;
+        assert!(!is_grand_star(&gs));
     }
 
     /// Boot (2 frames, not controllable), 10 frames in the grounds, a BoB

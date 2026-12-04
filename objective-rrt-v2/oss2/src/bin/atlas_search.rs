@@ -17,6 +17,7 @@ fn main() -> Result<()> {
         print!("{}", oss2::run::atlas_search_help());
         return Ok(());
     }
+    oss2::build_guard::enforce("atlas_search");
     let args = oss2::run::Args::parse(oss2::run::atlas_args(raw).into_iter())?;
     oss2::run::run(args, false)
 }

@@ -53,6 +53,8 @@
   3. **Auto RAM budget**: If `--save-budget-mb` / `OSS_SAVE_BUDGET_MB` is unset, read system available RAM (`/proc/meminfo` on Linux, `sysctl` on macOS, `GlobalMemoryStatusEx` on Windows — or `sysinfo` crate if already in `Cargo.lock`) and default to `clamp(ram_mb / 5, 128, 2048)` MB so 2 GB Raspberry Pis / Termux phones never OOM while 32 GB desktops fly.
 
 ### Task 4 — One-Click Distribution Packaging (Scripts, Docker, Colab, CI)
+> **Dropped (2026-12-04):** `join.bat` (Windows runs `oss2-p2p.exe` directly) and `colab_worker.ipynb` (Colab's rules ban distributed computing workers on the free tier and peer-to-peer file-sharing on every tier). Do not recreate them.
+
 Create a clean `p2p/deploy/` directory containing:
 1. **`p2p/deploy/join.sh`** (Linux / macOS / WSL / Android Termux):
    - Auto-detects `uname -s` / `uname -m` (`linux-x86_64`, `linux-aarch64`, `macos-arm64`), downloads the latest prebuilt `oss2-p2p` binary (configurable `OSS2_RELEASE_URL`) or falls back to local `target/release/oss2-p2p`, validates ROM presence, and runs `oss2-p2p --join ...` (or `--join-url ...`).

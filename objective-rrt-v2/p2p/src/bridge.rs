@@ -17,7 +17,8 @@
 //!   variations of one place. Buckets a peer gave us aren't re-shared (they
 //!   would only echo back to their author).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -27,10 +28,25 @@ use sm64_binds::GamePad;
 use tokio::sync::mpsc;
 
 use crate::score::{Delta, Weights};
-use crate::wire::Hash;
+use crate::wire::{self, Hash};
+
+/// What a replay is for the receiver.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Class {
+    /// A find from a peer's feed or gossip: scored as news, within the foreign budget.
+    Feed,
+    /// A peer's periodic refresh: played within its own small budget, never scored.
+    Refresh,
+    /// A peer's best completion or frontier (asked for once per connection), or
+    /// our own copy from the run directory: played in slices, charged to its sender.
+    Best,
+}
 
 /// A replay fetched from `from`.
 pub struct Inbound {
+    pub class: Class,
+    /// `wire::KIND_*` of the entry it came with.
+    pub kind: u8,
     pub from: iroh::EndpointId,
     pub hash: Hash,
     pub pads: Vec<GamePad>,
@@ -49,6 +65,7 @@ pub struct Feedback {
     pub groups: Vec<u16>,
     /// Played as a zone slice (see [`ingest_zoned`]).
     pub slice: bool,
+    pub class: Class,
 }
 
 pub struct Publish {
@@ -59,11 +76,39 @@ pub struct Publish {
     pub entry_at: u32,
 }
 
+/// What the node is told about our best replays, to serve them (`Req::Best`).
+pub struct BestOffer {
+    /// `wire::KIND_COMPLETION` or `KIND_FRONTIER`.
+    pub kind: u8,
+    pub pads: Vec<GamePad>,
+    pub zone: u32,
+    pub entry_at: u32,
+    pub rank: u64,
+    /// If these inputs are a prefix of a replay a peer gave us and we played,
+    /// its hash: the node then serves that replay with its author's signature.
+    pub origin: Option<Hash>,
+}
+
+/// What the search holds, for the node to skip downloads that cannot help.
+#[derive(Default, Clone, Debug)]
+pub struct LocalView {
+    /// Frames of our fastest completion.
+    pub completion: Option<u32>,
+    /// `(Archive::progress_rank, frames)` of our furthest cell.
+    pub frontier: Option<(u64, u32)>,
+}
+
+pub type View = Arc<Mutex<LocalView>>;
+
 /// One publish round: the replays, and what our own search gained (by the
 /// same weights, peers' contributions taken out) over how many frames, which
 /// is the bar a peer's replays have to clear (`score::Scorer::pick`).
 pub struct Round {
     pub batch: Vec<Publish>,
+    /// The periodic refresh (see [`pick_refresh`]), on top of `batch`.
+    pub refresh: Option<Publish>,
+    /// Announce our best completion (or frontier) again, as an entry only.
+    pub reannounce: bool,
     pub own_gain: f64,
     pub own_frames: u64,
 }
@@ -83,11 +128,17 @@ pub struct Opts {
     pub ingest_time: Duration,
     /// Play replays as zone slices when that pays (see [`ingest_zoned`]).
     pub slices: bool,
+    /// Share one refresh replay this often (zero: never).
+    pub refresh_every: Duration,
+    /// Offer our best replays to the node, to serve (`--no-best` turns it off).
+    pub best: bool,
+    /// Emulation time per search step for a best or refresh replay.
+    pub slice_time: Duration,
 }
 
 impl Default for Opts {
     fn default() -> Self {
-        Opts { budget: 0.15, warmup: 60_000, period: Duration::from_secs(20), k: 8, min_saved: 15, max_frames: 200_000, weights: Weights::default(), ingest_time: Duration::from_millis(30), slices: true }
+        Opts { budget: 0.15, warmup: 60_000, period: Duration::from_secs(20), k: 8, min_saved: 15, max_frames: 200_000, weights: Weights::default(), ingest_time: Duration::from_millis(30), slices: true, refresh_every: Duration::from_secs(60), best: true, slice_time: Duration::from_millis(120) }
     }
 }
 
@@ -189,6 +240,78 @@ pub struct Bridge {
     seen: (usize, u64),
     /// Speed mode: the frames each route milestone was last published at.
     route_best: HashMap<String, u32>,
+    /// Best and refresh replays from the node, and the one being played.
+    pub side_rx: Option<mpsc::Receiver<Inbound>>,
+    job: Option<Job>,
+    pub best_tx: Option<mpsc::UnboundedSender<BestOffer>>,
+    pub view: Option<View>,
+    best_fp: [Option<(u32, u32)>; 2],
+    last_best_check: Instant,
+    played_best: VecDeque<(Hash, Arc<Vec<GamePad>>)>,
+    recent_tips: VecDeque<u32>,
+    rng: rand::rngs::SmallRng,
+    last_refresh: Instant,
+    /// Frames spent on refresh replays (they have their own budget in the node).
+    pub refresh_frames: u64,
+}
+
+/// A best or refresh replay being played a slice per step.
+struct Job {
+    from: iroh::EndpointId,
+    hash: Hash,
+    class: Class,
+    kind: u8,
+    /// A replay claimed to be a completion is checked for the Grand Star after it is played.
+    check: Option<oss2::search::GoalCheck>,
+    pads: Arc<Vec<GamePad>>,
+    /// The next slice plays the first `end` frames (what is already ours is skipped).
+    end: usize,
+    chunk: usize,
+    last_skip: usize,
+    frames: u64,
+    delta: Delta,
+    groups: Vec<u16>,
+    slices: u32,
+    longest: Duration,
+    started: Instant,
+    snap_before: Snap,
+}
+
+/// Tips of off-route branches: cells whose node has no live descendant and is
+/// not `best` or one of its ancestors, so that one replay carries a whole
+/// branch and nothing on the best run's path is sent as a refresh. Root
+/// excluded. Returned as cell indices.
+pub fn offroute_tips(a: &Archive, best: u32) -> Vec<usize> {
+    let live: Vec<u32> = a.cells.iter().map(|c| c.node).collect();
+    let tips: HashSet<u32> = tip_nodes(|n| a.nodes[n as usize].parent, &live, best).into_iter().collect();
+    let mut seen = HashSet::new();
+    a.cells.iter().enumerate().filter(|(_, c)| c.frames > 0 && tips.contains(&c.node) && seen.insert(c.node)).map(|(i, _)| i).collect()
+}
+
+/// The tips among the `live` nodes of a tree (`parent`: -1 at the root, node 0):
+/// live nodes with no live descendant that are not `best` or its ancestors.
+pub fn tip_nodes(parent: impl Fn(u32) -> i32, live: &[u32], best: u32) -> Vec<u32> {
+    let mut on_route: HashSet<u32> = HashSet::new();
+    let mut n = best as i32;
+    while n >= 0 && on_route.insert(n as u32) {
+        n = parent(n as u32);
+    }
+    let mut has_live_desc: HashSet<u32> = HashSet::new();
+    for &l in live {
+        let mut p = parent(l);
+        while p >= 0 && has_live_desc.insert(p as u32) {
+            p = parent(p as u32);
+        }
+    }
+    let mut seen = HashSet::new();
+    live.iter().copied().filter(|&n| n != 0 && !on_route.contains(&n) && !has_live_desc.contains(&n) && seen.insert(n)).collect()
+}
+
+/// One off-route tip, uniformly at random, skipping those over `max_frames`
+/// and the nodes in `recent`. `None` if there is none.
+pub fn pick_offroute(a: &Archive, best: u32, recent: &VecDeque<u32>, max_frames: u32, rng: &mut impl rand::Rng) -> Option<usize> {
+    let tips: Vec<usize> = offroute_tips(a, best).into_iter().filter(|&i| a.cells[i].frames <= max_frames && !recent.contains(&a.cells[i].node)).collect();
+    if tips.is_empty() { None } else { Some(tips[rng.random_range(0..tips.len())]) }
 }
 
 /// The deepest cell on `pads`: a cell whose node's inputs from power-on are a
@@ -271,8 +394,15 @@ pub fn ingest_zoned(s: &mut Search, pads: Vec<GamePad>, zone: u32, entry_at: u32
 }
 
 impl Bridge {
+    /// Connects the node's best, refresh and view ends.
+    pub fn attach(&mut self, side: mpsc::Receiver<Inbound>, best: mpsc::UnboundedSender<BestOffer>, view: View) {
+        self.side_rx = Some(side);
+        self.best_tx = Some(best);
+        self.view = Some(view);
+    }
+
     pub fn new(o: Opts, rx: mpsc::Receiver<Inbound>, fb: mpsc::UnboundedSender<Feedback>, out: mpsc::UnboundedSender<Round>) -> Bridge {
-        Bridge { o, rx, fb, out, initialized: false, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0, kids: false, seen: (0, 0), route_best: HashMap::new() }
+        Bridge { o, rx, fb, out, initialized: false, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0, kids: false, seen: (0, 0), route_best: HashMap::new(), side_rx: None, job: None, best_tx: None, view: None, best_fp: [None; 2], last_best_check: Instant::now(), played_best: VecDeque::new(), recent_tips: VecDeque::new(), rng: rand::SeedableRng::from_os_rng(), last_refresh: Instant::now(), refresh_frames: 0 }
     }
 
     fn sync_baseline(&mut self, a: &Archive, frames: u64, speed: Option<&oss2::speed::Speed>) {
@@ -311,7 +441,7 @@ impl Bridge {
             let own_frames = frames.saturating_sub(std::mem::replace(&mut self.round_frames, frames));
             let mut batch = self.route_leads_of(a, speed);
             batch.extend(self.pick(a));
-            let _ = self.out.send(Round { batch, own_gain, own_frames });
+            let _ = self.out.send(Round { batch, refresh: None, reannounce: false, own_gain, own_frames });
         }
     }
 
@@ -320,6 +450,7 @@ impl Bridge {
         // Steps come as often as the search's rollouts finish (with one worker
         // and long GA jobs, about once a second), so play what's waiting for
         // up to `ingest_ms` each step, not one replay.
+        self.play_side(s);
         let t = Instant::now();
         while (self.foreign_frames as f64) < self.o.budget * s.frames as f64 + self.o.warmup as f64
             && t.elapsed() < self.o.ingest_time
@@ -328,7 +459,222 @@ impl Bridge {
             self.ingest(s, r);
         }
         self.maybe_publish(&s.archive, s.frames, s.speed.as_ref());
+        self.maybe_refresh(s);
+        self.maybe_offer_best(s);
         Ok(())
+    }
+
+    /// Every `refresh_every`: one off-route bucket's replay (see [`pick_offroute`]),
+    /// on top of the round's batch. The best completion's re-announcement is the
+    /// node's (it only needs the hash).
+    fn maybe_refresh(&mut self, s: &Search) {
+        if self.o.refresh_every.is_zero() || self.last_refresh.elapsed() < self.o.refresh_every || !self.initialized {
+            return;
+        }
+        self.last_refresh = Instant::now();
+        let a = &s.archive;
+        let best_cell = s.goal_cell().unwrap_or_else(|| s.export_cell());
+        let Some(best) = a.cells.get(best_cell).map(|c| c.node) else { return };
+        let Some(i) = pick_offroute(a, best, &self.recent_tips, self.o.max_frames, &mut self.rng) else {
+            let _ = self.out.send(Round { batch: Vec::new(), refresh: None, reannounce: self.o.best, own_gain: 0.0, own_frames: 0 });
+            return;
+        };
+        let node = a.cells[i].node;
+        self.recent_tips.push_back(node);
+        while self.recent_tips.len() > 32 {
+            self.recent_tips.pop_front();
+        }
+        let pads = a.path(node as usize);
+        let entry_at = (pads.len() - a.since_entry(node as usize).len()) as u32;
+        let p = Publish { pads, novelty: 0.0, zone: a.nodes[node as usize].zone, entry_at };
+        let _ = self.out.send(Round { batch: Vec::new(), refresh: Some(p), reannounce: self.o.best, own_gain: 0.0, own_frames: 0 });
+    }
+
+    /// Every few seconds: if our best completion or furthest replay is another
+    /// cell than the last time, hand it to the node to serve; and update what
+    /// the node uses to skip downloads.
+    fn maybe_offer_best(&mut self, s: &mut Search) {
+        if self.view.is_none() || self.last_best_check.elapsed() < Duration::from_secs(5) || !self.initialized || s.archive.cells.len() < 2 {
+            return;
+        }
+        self.last_best_check = Instant::now();
+        // The completion is a verified run to the end (see `Search::full_run`),
+        // never one that stops at the route's last milestone.
+        let completion = s.full_run().ok().flatten();
+        let a = &s.archive;
+        let front = s.export_cell();
+        if let Some(v) = &self.view {
+            let mut v = v.lock().unwrap();
+            v.completion = completion.as_ref().map(|c| c.len() as u32);
+            v.frontier = Some((a.progress_rank(front), a.cells[front].frames));
+        }
+        let Some(tx) = (if self.o.best { self.best_tx.as_ref() } else { None }) else { return };
+        let fc = &a.cells[front];
+        let frontier = (fc.frames > 0).then(|| (a.path(fc.node as usize), a.nodes[fc.node as usize].zone, (a.path(fc.node as usize).len() - a.since_entry(fc.node as usize).len()) as u32, (fc.node, fc.frames)));
+        let completion = completion.map(|c| {
+            // A cheap fingerprint of the run: its length and its last inputs.
+            let tail = c.iter().rev().take(256).fold(0u32, |h, p| h.rotate_left(5) ^ p.button as u32 ^ ((p.stick_x as u8 as u32) << 8) ^ ((p.stick_y as u8 as u32) << 16));
+            let fp = (c.len() as u32, tail);
+            (c, 0u32, 0u32, fp)
+        });
+        for (slot, (kind, item)) in [(wire::KIND_COMPLETION, completion), (wire::KIND_FRONTIER, frontier)].into_iter().enumerate() {
+            let Some((pads, zone, entry_at, fp)) = item else { continue };
+            if self.best_fp[slot] == Some(fp) || pads.is_empty() || pads.len() as u32 > self.o.max_frames {
+                continue;
+            }
+            self.best_fp[slot] = Some(fp);
+            let origin = self.played_best.iter().find(|(_, r)| r.len() == pads.len() && r[..] == pads[..]).map(|x| x.0);
+            let _ = tx.send(BestOffer { kind, zone, entry_at, rank: a.progress_rank(front), origin, pads });
+        }
+    }
+
+    /// Plays one slice of the best or refresh replay in progress (or starts the
+    /// next one), at most `slice_time` of emulation: a 135k-frame replay takes
+    /// seconds, and the search must not stand still for them.
+    fn play_side(&mut self, s: &mut Search) {
+        if self.job.is_none()
+            && let Some(rx) = &mut self.side_rx
+            && let Ok(r) = rx.try_recv()
+        {
+            self.job = Some(Job {
+                from: r.from,
+                hash: r.hash,
+                class: r.class,
+                kind: r.kind,
+                check: None,
+                pads: Arc::new(r.pads),
+                end: 3000,
+                chunk: 3000,
+                last_skip: 0,
+                frames: 0,
+                delta: Delta::default(),
+                groups: Vec::new(),
+                slices: 0,
+                longest: Duration::ZERO,
+                started: Instant::now(),
+                snap_before: Snap::default(),
+            });
+        }
+        s.hold_promotion = self.job.is_some();
+        // A claimed completion, played: now check, a slice at a time, that it reaches the Grand Star.
+        if let Some(job) = self.job.as_mut()
+            && let Some(ck) = job.check.as_mut()
+        {
+            let t = Instant::now();
+            let r = ck.step(self.o.slice_time);
+            job.longest = job.longest.max(t.elapsed());
+            let verified = match r {
+                Ok(None) => return,
+                Ok(Some(end)) => end,
+                Err(_) => None,
+            };
+            let job = self.job.take().unwrap();
+            self.finish(s, job, Some(verified));
+            return;
+        }
+        let Some(mut job) = self.job.take() else { return };
+        if !self.kids {
+            s.archive.keep_kids();
+            self.kids = true;
+        }
+        let t = Instant::now();
+        let end = job.end.min(job.pads.len());
+        let before = Snap::of(&s.archive);
+        let res = ingest_pads(s, job.pads[..end].to_vec());
+        let took = t.elapsed();
+        job.slices += 1;
+        job.longest = job.longest.max(took);
+        let mut failed = false;
+        match res {
+            Ok((_, frames, skip)) => {
+                job.frames += frames;
+                let a = &s.archive;
+                job.delta.add(&measure(&before, a, &self.o.weights));
+                for (i, _) in changes(&before, a) {
+                    self.foreign.insert(a.cells[i].node);
+                    job.groups.push(a.cells[i].group);
+                }
+                let (reached, sooner) = milestones(&before, a);
+                self.foreign_groups.extend(reached.into_iter().chain(sooner.into_iter().map(|x| x.0)));
+                // Next slice: about `slice_time` of emulation at the rate just seen.
+                let rate = frames as f64 / took.as_secs_f64().max(0.001);
+                let want = (rate * self.o.slice_time.as_secs_f64()) as usize;
+                job.chunk = want.clamp(1000, 40_000);
+                job.end = end + job.chunk * if skip <= job.last_skip { 2 } else { 1 };
+                job.last_skip = skip;
+            }
+            Err(e) => {
+                eprintln!("p2p: replay {} failed to play: {e}", job.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>());
+                job.frames = job.frames.max(job.pads.len() as u64);
+                failed = true;
+            }
+        }
+        if !failed && end < job.pads.len() {
+            self.job = Some(job);
+            s.hold_promotion = true;
+            return;
+        }
+        if !failed
+            && job.class == Class::Best
+            && job.kind == wire::KIND_COMPLETION
+            && let Ok(ck) = oss2::search::GoalCheck::new(s, job.pads.clone())
+        {
+            job.check = Some(ck);
+            self.job = Some(job);
+            s.hold_promotion = true;
+            return;
+        }
+        self.finish(s, job, None);
+    }
+
+    /// The replay is played (and, if it claimed to be a completion, checked:
+    /// `verified` is `Some(end frame)` if it reaches the Grand Star). Tells the
+    /// node what it cost; a completion that is one becomes ours at its full length.
+    fn finish(&mut self, s: &mut Search, mut job: Job, verified: Option<Option<u32>>) {
+        s.hold_promotion = false;
+        if let Some(end) = verified {
+            match end {
+                Some(e) => {
+                    let full = s.adopt_goal(job.pads[..e as usize].to_vec());
+                    eprintln!("p2p: completion {}: Grand Star at frame {e}{}", job.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>(), if full { " (kept: our best)" } else { "" });
+                }
+                None => {
+                    // Not a completion after all: it stops short. It costs its
+                    // sender the whole replay on top of playing it.
+                    job.frames = job.frames.max(job.pads.len() as u64) * 2;
+                    eprintln!("p2p: replay {} claimed to be a completion and never reaches the Grand Star", job.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>());
+                }
+            }
+        }
+        // Done: tell the node (it charges the sender what it cost).
+        job.groups.sort_unstable();
+        job.groups.dedup();
+        match job.class {
+            Class::Refresh => self.refresh_frames += job.frames,
+            _ => {
+                if job.class == Class::Best {
+                    self.played_best.push_back((job.hash, job.pads.clone()));
+                    while self.played_best.len() > 4 {
+                        self.played_best.pop_front();
+                    }
+                    self.best_fp = [None; 2];
+                    self.last_best_check = Instant::now() - Duration::from_secs(10);
+                }
+                self.foreign_gain += self.o.weights.gain(&job.delta);
+            }
+        }
+        let _ = job.snap_before;
+        eprintln!(
+            "p2p: {} replay {}: {}f played in {} slices (longest {} ms, {:.1}s in all), {} emulated",
+            if job.class == Class::Best { "best" } else { "refresh" },
+            job.hash[..4].iter().map(|b| format!("{b:02x}")).collect::<String>(),
+            job.pads.len(),
+            job.slices,
+            job.longest.as_millis(),
+            job.started.elapsed().as_secs_f64(),
+            job.frames
+        );
+        let _ = self.fb.send(Feedback { from: job.from, hash: job.hash, delta: job.delta, frames: job.frames, groups: job.groups, slice: false, class: job.class });
     }
 
     /// Plays a peer's replay past its shared prefix with our archive. An
@@ -361,7 +707,7 @@ impl Bridge {
         groups.dedup();
         let (reached, sooner) = milestones(&before, a);
         self.foreign_groups.extend(reached.into_iter().chain(sooner.into_iter().map(|x| x.0)));
-        let _ = self.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames, groups, slice });
+        let _ = self.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames, groups, slice, class: Class::Feed });
     }
 
     /// Speed mode: the replays to the route milestones our own search now
@@ -488,6 +834,41 @@ impl Bridge {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn off_route_tips_never_include_the_best_path() {
+        use super::tip_nodes;
+        // 0 - 1 - 2 - 3 - 4   and branches 2 - 5 - 6,  1 - 7,  0 - 8
+        let parent = [-1, 0, 1, 2, 3, 2, 5, 1, 0];
+        let p = |n: u32| parent[n as usize];
+        let live: Vec<u32> = (0..9).collect();
+        let mut t = tip_nodes(p, &live, 4);
+        t.sort();
+        assert_eq!(t, vec![6, 7, 8], "tips of the branches; 5 is carried by 6, and the best path 0-1-2-3-4 is excluded");
+        // The best replay changes to the end of the 5-6 branch: the old best path is a tip now.
+        let mut t = tip_nodes(p, &live, 6);
+        t.sort();
+        assert_eq!(t, vec![4, 7, 8]);
+        for best in 0..9 {
+            let mut on = std::collections::HashSet::new();
+            let mut n = best as i32;
+            while n >= 0 {
+                on.insert(n as u32);
+                n = parent[n as usize];
+            }
+            assert!(tip_nodes(p, &live, best).iter().all(|n| !on.contains(n)));
+        }
+        // A tip carries its whole branch: every live node off the path is on the path from the root to some tip.
+        let on_tip_paths: std::collections::HashSet<u32> = tip_nodes(p, &live, 4).iter().flat_map(|&t| std::iter::successors(Some(t as i32), |&n| Some(parent[n as usize]).filter(|&x| x >= 0)).map(|x| x as u32)).collect();
+        for n in [5u32, 6, 7, 8] {
+            assert!(on_tip_paths.contains(&n));
+        }
+        // Only live nodes count: a dead interior node is no tip, and a live node whose descendants are dead is.
+        assert_eq!(tip_nodes(p, &[1, 3], 4), Vec::<u32>::new());
+        assert_eq!(tip_nodes(p, &[1, 7], 4), vec![7]);
+        // A single line has no off-route tip at all.
+        let line = [-1, 0, 1, 2];
+        assert!(tip_nodes(|n| line[n as usize], &[0, 1, 2, 3], 3).is_empty());
+    }
     use super::*;
     use oss2::archive::Found;
     use sm64_binds::SaveState;

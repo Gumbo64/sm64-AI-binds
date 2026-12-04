@@ -7,9 +7,15 @@
 //! - `wire`: messages, signatures, replay packing.
 //! - `score`: per-peer gain per frame, Thompson sampling, decay.
 //! - `bridge`: the search side (oss2's per-step hook): play in, pick out.
+//! - `keyfile`, `fetch`, `atlas`, `sys`: the stable identity, `--join-url`/`--atlas-url`, built-in atlases, threads/priority/RAM defaults.
 //! - `node`: the iroh side: gossip, feed protocol, replays as iroh-blobs, fetch/poll/relay tasks.
 
 pub mod bridge;
 pub mod node;
 pub mod score;
 pub mod wire;
+pub mod atlas;
+pub mod best;
+pub mod fetch;
+pub mod keyfile;
+pub mod sys;

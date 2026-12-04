@@ -609,12 +609,26 @@ pub fn load(path: &str, run_dir: Option<&str>) -> Result<Vec<Spec>> {
     Ok(out)
 }
 
-/// The specs named by `OBRRT_SPEC` (node targets from `OBRRT_SPEC_RUN`),
-/// loaded once; None when unset.
+static PATH_OVERRIDE: OnceLock<String> = OnceLock::new();
+
+/// Sets the spec path explicitly (`atlas_search --directives <file|dir>`; an
+/// empty string means none), taking precedence over the `OBRRT_SPEC` env var
+/// that legacy binaries still use. Call before the first [`from_env`]/[`extra`];
+/// first call wins (returns false if a path was already set).
+pub fn set_path(path: impl Into<String>) -> bool {
+    PATH_OVERRIDE.set(path.into()).is_ok()
+}
+
+/// The specs named by [`set_path`] or else `OBRRT_SPEC` (node targets from
+/// `OBRRT_SPEC_RUN`), loaded once; None when unset.
 pub fn from_env() -> Result<Option<&'static [Arc<Spec>]>> {
     static SPECS: OnceLock<Option<Vec<Arc<Spec>>>> = OnceLock::new();
     if SPECS.get().is_none() {
-        let v = match std::env::var("OBRRT_SPEC") {
+        let path = match PATH_OVERRIDE.get() {
+            Some(p) => Ok(p.clone()),
+            None => std::env::var("OBRRT_SPEC"),
+        };
+        let v = match path {
             Ok(p) if !p.is_empty() => {
                 let run = std::env::var("OBRRT_SPEC_RUN").ok();
                 let specs = load(&p, run.as_deref())?;

@@ -26,7 +26,7 @@ const ATLAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../oss2/atlases/bob_ru
 
 fn search(games: &SM64GameGenerator) -> Search {
     let tree = Tree::load(&std::fs::read_to_string(ATLAS).unwrap()).unwrap();
-    Search::new(games, tree, Config::from_env(Variant::named("pink").unwrap()).unwrap(), 1).unwrap()
+    Search::new(games, tree, Config::new(Variant::named("pink").unwrap()), 1).unwrap()
 }
 
 /// Every cell's key and frames, in index order.

@@ -1,6 +1,6 @@
 ---
 name: oss2-atlas-design
-description: Designs, lints and validates oss2 Atlas JSON files (facet trees, Stage filters, stage_bonus, directive weights and rules) and tests them for bucket loops and root fallthrough by replaying a reference TAS through atlas_audit. Also covers when to use explore vs speedup mode, the first_hit(end_zone) vs file-length trap, and cross-ROM --guide-m64 recipes. Use before launching any atlas_search run, when a search stalls, loops or ignores a stage, or when writing a new course atlas.
+description: Designs, lints and validates oss2 Atlas JSON files (facet trees, Stage filters, stage_bonus, directive weights and rules) and tests them for bucket loops and root fallthrough by replaying a reference TAS through atlas_audit. Also covers when to search from a seed vs optimize a loaded route, the first_hit(end_zone) vs file-length trap, and cross-ROM --guide-m64 recipes. Use before launching any atlas_search run, when a search stalls, loops or ignores a stage, or when writing a new course atlas.
 ---
 
 # OSS2 Atlas Design & Validation
@@ -99,15 +99,17 @@ The audit replays a known-good movie through the atlas and records the cell for 
 
 Use `--dump START..END` to print per-frame state for a loop window, then decide which variable separates the two visits. Re-run the audit after every change.
 
-## 5. Explore vs speedup, and cross-ROM guides
+## 5. Search vs route optimization, and cross-ROM guides
 
-| Mode | Use when | Recipe |
+There is no `--mode`; the regime follows from the flags you pass.
+
+| Situation | Use when | Recipe |
 |---|---|---|
-| `explore` | No route yet: find *any* way to the goal from a prefix | `./target/release/atlas_search --atlas A.json 10 --rom ../baserom.jp.z64 --threads 2 --seed prefix.m64 --out runs/x_exp` |
-| `route-opt` (`--load-m64`) | You have a working `.m64` and want it faster (unified adaptive loop auto-promotes into solved regime) | `./target/release/atlas_search --atlas A.json 15 --rom ../baserom.jp.z64 --threads 2 --load-m64 base.m64 --export-m64 fast.m64 --out runs/x_sp` |
-| speedup, global | Allow route changes | add `--corridor off` (also raise `--speed-explore`, default 0.15) |
+| search (`--seed`) | No route yet: find *any* way to the goal from a prefix | `python3 tools/oss2_cli.py run A.json 10 --rom jp --threads 2 --seed prefix.m64 --out runs/x_exp` |
+| `route-opt` (`--load-m64`) | You have a working `.m64` and want it faster (unified adaptive loop auto-promotes into solved regime) | `python3 tools/oss2_cli.py run A.json 15 --rom jp --threads 2 --load-m64 base.m64 --out runs/x_sp` (export: `runs/x_sp/best.m64`) |
+| route-opt, global | Allow route changes | add `--corridor off` (also raise `--speed-explore`, default 0.15) |
 | cross-ROM graft | JP target, US human TAS as the guide | add `--guide-m64 us_7310m.m64 --guide-rom ../baserom.us.z64 --guide-from F0 --guide-to F1` (the guide is tracked, never merged) |
-| time trial | Optimise only after frame F toward a goal | `OSS_TRIAL_FROM=<F> OSS_TRIAL_GOAL=stars:81 ...` (branch-and-bound on the goal) |
+| time trial | Optimise only after frame F toward a goal | `oss2_cli.py run ... --trial-from <F> --trial-goal stars:81` (branch-and-bound on the goal) |
 
 Budget rules: always pass `--threads` (2 unless told otherwise) and a minutes value, and use `nice -n 10`. Run 2-10 minutes per iteration, then look at `stats.json`/viewer before going longer. `--save-budget-mb` caps save-state RAM (default 2048).
 
