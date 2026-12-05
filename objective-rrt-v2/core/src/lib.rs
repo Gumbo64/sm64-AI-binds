@@ -145,6 +145,8 @@ pub struct St {
     pub action: u32,
     pub mario_flags: u32,
     pub holding: bool,
+    /// Last rendered held-object position, which can persist through a zone change.
+    pub holp: [f32; 3],
     /// Pool slot of the held object.
     pub held_slot: Option<u16>,
     /// Red coins collected in this course.

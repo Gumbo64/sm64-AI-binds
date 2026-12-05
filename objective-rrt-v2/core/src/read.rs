@@ -117,6 +117,12 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             + (flags & (SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) != 0) as u8;
         let floor = m.surface(mario + MARIO_floor);
         let floor_obj = floor.and_then(|f| m.pool_obj(f + SURFACE_object));
+        let body = m.u32(mario + MARIO_marioBodyState) as usize;
+        let holp = if body == a.gBodyStates as usize {
+            m.vec3(body + BODY_heldObjLastPosition)
+        } else {
+            [f32::NAN; 3]
+        };
         let st = St {
             frame,
             pos: m.vec3(mario + MARIO_pos),
@@ -131,6 +137,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             action: m.u32(mario + MARIO_action),
             mario_flags: m.u32(mario + MARIO_flags),
             holding: m.u32(mario + MARIO_heldObj) != 0,
+            holp,
             held_slot: {
                 let h = m.u32(mario + MARIO_heldObj) as usize;
                 (h >= pool && h < pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize).then(|| ((h - pool) / OBJECT_SIZE) as u16)

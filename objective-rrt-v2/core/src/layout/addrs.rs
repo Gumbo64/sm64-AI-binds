@@ -5,6 +5,7 @@
 /// One game version's global addresses (WASM linear memory) and behaviour scripts.
 #[derive(Debug)]
 pub struct Addrs {
+    pub gBodyStates: u32,
     pub gCamera: u32,
     pub gCameraMovementFlags: u32,
     pub gCourseDoneMenuTimer: u32,

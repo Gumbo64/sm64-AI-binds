@@ -494,7 +494,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 code: "tree_load",
                 path: atlas_path.to_string(),
                 message: format!("failed to build Atlas tree: {e}"),
-                hint: "Check facet `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchFacet, MoneybagDupeFacet, CorkBoxDupeFacet, CloneHoldFacet, Tech*, ...) and parameter types.".into(),
+                hint: "Check facet `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchFacet, MoneybagDupeFacet, CorkBoxDupeFacet, CloneHoldFacet, Tech*, ...) and parameter types.".into(),
             });
             return finish(atlas_path, None, 0, 0, false, findings);
         }

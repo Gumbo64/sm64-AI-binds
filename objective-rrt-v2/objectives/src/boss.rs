@@ -317,7 +317,7 @@ mod tests {
             cam_yaw: 0,
             action: 0x0C400201,
             mario_flags: 0,
-            holding,
+            holding, holp: [0.; 3],
             held_slot: holding.then_some(k.slot),
             red_coins: 0,
             level: LEVEL_BOB as u16,

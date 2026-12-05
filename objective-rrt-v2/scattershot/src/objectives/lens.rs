@@ -432,10 +432,90 @@ impl Objective for RngLens {
     }
 }
 
+/// Keep the release box alive across the visit. Level loads can clear heldObj
+/// while leaving HOLP intact, so distinguish retained HOLP from held and ready.
+#[derive(Deserialize)]
+pub struct HolpLens {
+    pub min_stars: i16,
+    pub max_stars: i16,
+    pub level: u16,
+    pub target_box: ([f32; 3], [f32; 3]),
+}
+
+impl HolpLens {
+    pub(super) fn checked(self) -> anyhow::Result<Self> {
+        let (min, max) = self.target_box;
+        anyhow::ensure!(self.level > 0, "HolpLens requires a level");
+        anyhow::ensure!(
+            0 <= self.min_stars && self.min_stars <= self.max_stars && self.max_stars <= 120,
+            "HolpLens requires ordered star bounds within 0..120"
+        );
+        anyhow::ensure!(
+            (0..3).all(|i| min[i].is_finite() && max[i].is_finite() && min[i] <= max[i]),
+            "HolpLens requires finite ordered target_box bounds"
+        );
+        Ok(self)
+    }
+}
+
+impl Objective for HolpLens {
+    fn fields(&self) -> &[&'static str] {
+        &["holp"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level == self.level
+            && (self.min_stars..=self.max_stars).contains(&st.stars)
+            && in_box(st.holp, self.target_box.0, self.target_box.1)
+        {
+            cx.put(0, if st.holding { 2 } else { 1 });
+            cx.all_children();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::objective::Tree;
     use crate::testutil::st;
+
+    #[test]
+    fn holp_lens_retains_the_release_box_when_a_warp_clears_holding() {
+        use serde_json::json;
+        let facet = |level| json!({"kind":"HolpLens","params":{
+            "level":level, "min_stars":42, "max_stars":43,
+            "target_box":[[1,2,3],[11,12,13]]
+        }});
+        let spec = json!({"kind":"Root","children":[facet(6),facet(16)]});
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        assert!(!tree.objects);
+        let mut s = obrrt_core::St {
+            level: 6, area: 1, stars: 42, holding: true, holp: [1., 12., 3.],
+            ..Default::default()
+        };
+        let lanes = |s: &obrrt_core::St| tree.key(s).into_iter().filter(|&(id, _, _)| id > 0).collect::<Vec<_>>();
+        assert_eq!(lanes(&s), [(1, 0, 2)]);
+        s.level = 16;
+        s.area = 2;
+        s.pos = [3000., 1200., -3000.];
+        s.stars = 43;
+        s.holding = false;
+        assert_eq!(lanes(&s), [(2, 0, 1)]);
+        s.holding = true;
+        assert_eq!(lanes(&s), [(2, 0, 2)]);
+        for bad in [
+            obrrt_core::St { stars: 44, ..s.clone() },
+            obrrt_core::St { stars: 41, ..s.clone() },
+            obrrt_core::St { level: 7, ..s.clone() },
+            obrrt_core::St { holp: [0., 12., 3.], ..s.clone() },
+            obrrt_core::St { holp: [f32::NAN; 3], ..s.clone() },
+        ] {
+            assert!(lanes(&bad).is_empty());
+        }
+        let mut invalid = spec;
+        invalid["children"][0]["params"]["min_stars"] = json!(44);
+        assert!(Tree::load(&invalid.to_string()).is_err());
+    }
 
     #[test]
     fn phase_lens_emits_wrapped_phase_inside_and_nothing_outside() {

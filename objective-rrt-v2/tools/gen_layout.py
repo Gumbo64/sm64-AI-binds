@@ -34,7 +34,7 @@ BUILD = os.path.join(PORT, "build", f"{VERSION}_web_headless")
 MAP = sys.argv[2] if len(sys.argv) > 2 else os.path.join(BUILD, "sm64.map")
 
 GLOBALS = [
-    "gMarioStates", "gObjectPool", "gCurrLevelNum", "gCurrAreaIndex", "gCurrActNum",
+    "gMarioStates", "gBodyStates", "gObjectPool", "gCurrLevelNum", "gCurrAreaIndex", "gCurrActNum",
     "gCurrCourseNum", "gCurrSaveFileNum", "gSaveBuffer", "sCurrPlayMode", "gMenuMode",
     "gDialogID", "sTransitionTimer", "gHudDisplay", "gLakituState", "gRedCoinsCollected",
     "gDialogLineNum", "gLastDialogResponse", "gDialogBoxState", "gLastDialogPageStrPos", "gCourseDoneMenuTimer",
@@ -62,7 +62,7 @@ OBJECT_FIELDS = [
 ]
 
 MARIO_FIELDS = [
-    "flags", "action", "faceAngle", "pos", "vel", "forwardVel", "heldObj", "marioObj",
+    "flags", "action", "faceAngle", "pos", "vel", "forwardVel", "heldObj", "marioObj", "marioBodyState",
     "numCoins", "numStars", "numKeys", "numLives", "health", "capTimer", "floorHeight",
     "angleVel", "waterLevel",
     # Read-only collision context (St::floor_y etc.).
@@ -134,6 +134,7 @@ int main(void) {
     printf("pub const OBJECT_SIZE: usize = %zu;\n", sizeof(struct Object));
     printf("pub const OBJ_activeFlags: usize = %zu;\n", offsetof(struct Object, activeFlags));
     printf("pub const OBJ_behavior: usize = %zu;\n", offsetof(struct Object, behavior));
+    printf("pub const BODY_heldObjLastPosition: usize = %zu;\n", offsetof(struct MarioBodyState, heldObjLastPosition));
     printf("pub const MARIO_STATE_SIZE: usize = %zu;\n", sizeof(struct MarioState));
     printf("pub const SAVE_FILE_STRIDE: usize = %zu;\n", sizeof(((struct SaveBuffer *) 0)->files[0]));
     printf("pub const SAVE_FILE_FLAGS: usize = %zu;\n", offsetof(struct SaveBuffer, files[0][0].flags));

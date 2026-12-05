@@ -80,7 +80,7 @@ fn variants() -> Vec<(i16, u8, i16, i32)> {
 fn state(level: u16, area: u8, course: i16, pos: [f32; 3]) -> St {
     St {
         frame: 0, pos, vel: [0.0; 3], forward_vel: 0.0, slide_vel: [0.0; 2], yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
-        cam_yaw: 0, action: 0x0C40_0201, mario_flags: 0, holding: false, held_slot: None, red_coins: 0, level, area,
+        cam_yaw: 0, action: 0x0C40_0201, mario_flags: 0, holding: false, holp: [0.; 3], held_slot: None, red_coins: 0, level, area,
         act: 1, course, stars: 0, keys: 0, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: pos[1], ceil_y: 20000.0, floor_type: 0,

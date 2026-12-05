@@ -21,6 +21,7 @@ pub(super) fn mk(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor
         action,
         mario_flags: 0,
         holding: false,
+        holp: [0.; 3],
         held_slot: None,
         red_coins: 0,
         level: zone,

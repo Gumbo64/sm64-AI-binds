@@ -5,6 +5,7 @@
 use super::Addrs;
 
 pub static ADDRS: Addrs = Addrs {
+    gBodyStates: 0xa9ef10,
     gCamera: 0xa9e614,
     gCameraMovementFlags: 0xa9e60e,
     gCourseDoneMenuTimer: 0xa9ed40,
