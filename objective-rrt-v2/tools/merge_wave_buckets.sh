@@ -42,7 +42,7 @@ LOAD_ARGS=()
 FOUND_RUNS=()
 
 # Include existing shared archive ONLY while compact (<80 MB) so async flock merges stay <30s!
-if [ -d "$SHARED_OUT/run" ] && [ -f "$SHARED_OUT/run/manifest.json" -o -n "$(ls -A "$SHARED_OUT/run" 2>/dev/null)" ]; then
+if [ -d "$SHARED_OUT/run" ] && [ -f "$SHARED_OUT/run/tree.bin" ]; then
   CUR_MB=$(du -sm "$SHARED_OUT/run" 2>/dev/null | cut -f1 || echo 0)
   if [ "${CUR_MB:-0}" -lt 80 ]; then
     LOAD_ARGS+=(--load-run "$SHARED_OUT/run")

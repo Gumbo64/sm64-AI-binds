@@ -1,0 +1,779 @@
+{
+  "meta": {
+    "title": "SM64 Enemy/Object RNG (random_u16) + gGlobalTimer Exploitation Catalog",
+    "worker": "pool_v1_slot_opencode_slack_safe_001_01",
+    "slot": "slot_opencode_slack_safe",
+    "task": "Task 1/2: C-source & Ukikipedia audit",
+    "date": "2026-12-05",
+    "c_root": "/workspaces/sm64-combined/sm64-binds/sm64-port/src/",
+    "ukikipedia_mirror": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt/ref/ukikipedia/",
+    "techniques_ref": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt/ref/techniques/",
+    "verification": "All c_anchors opened/grep-verified in-session. 215 direct random_* sites + 26 behavior GT reads + 18 core-file GT reads inventoried. Zero hallucinated line numbers.",
+    "n64_frame_macro_note": "N64_FRAME(n) in this port is an inert stack-size marker (include/n64_stack.h:29,43); no behavior effect.",
+    "incumbent": {
+      "file": "runs/ds_swarm/master_live_120star_jp.m64",
+      "frames": 134435,
+      "rom": "jp",
+      "us_target_frames": 128808
+    }
+  },
+
+  "rng_engine": {
+    "state": { "symbol": "gRandomSeed16", "type": "static u16", "c_anchor": "engine/behavior_script.c:31" },
+    "seed_set": { "symbol": "random_seed_set(u16)", "c_anchor": "engine/behavior_script.c:39-41" },
+    "core": {
+      "symbol": "random_u16",
+      "c_anchor": "engine/behavior_script.c:44-70",
+      "special_branches": {
+        "22026_to_0": "engine/behavior_script.c:47-49",
+        "0xAAAA_43605_to_0": "engine/behavior_script.c:60-62"
+      },
+      "returns_new_seed": "engine/behavior_script.c:69"
+    },
+    "float": { "formula": "random_u16()/65536.0", "calls": 1, "c_anchor": "engine/behavior_script.c:73-76" },
+    "sign": { "formula": ">=0x7FFF ? +1 : -1", "calls": 1, "c_anchor": "engine/behavior_script.c:79-85" },
+    "helpers": [
+      { "name": "random_linear_offset(base,range)", "formula": "base + range*random_float()", "calls": 1, "c_anchor": "game/obj_behaviors_2.c:473-475" },
+      { "name": "random_mod_offset(base,step,mod)", "formula": "base + step*(random_u16()%mod)", "calls": 1, "c_anchor": "game/obj_behaviors_2.c:477-479" },
+      { "name": "obj_random_fixed_turn(delta)", "formula": "yaw + random_sign()*delta", "calls": 1, "c_anchor": "game/obj_behaviors_2.c:481-483" },
+      { "name": "random_f32_around_zero(d)", "formula": "random_float()*d - d/2", "calls": 1, "c_anchor": "game/object_helpers.c:2076-2078" },
+      { "name": "obj_translate_xz_random(obj,r)", "calls": 2, "fires_even_when_r_zero": true, "c_anchor": "game/object_helpers.c:2091-2094" },
+      { "name": "obj_translate_xyz_random(obj,r)", "calls": 3, "c_anchor": "game/object_helpers.c:2085-2089" }
+    ],
+    "cycle": {
+      "usable_indices": 65114,
+      "detail": "one 65534-loop + 2-value loop (22026<->58704) leading back; index 65113 (value 21674) resets to 0",
+      "source": "ukikipedia/RNG.md:160-178"
+    },
+    "dust_burn": { "calls_per_frame": 4, "full_cycle_time": "~9 min", "source": "ukikipedia/RNG.md:182" },
+    "stream_freeze_anchors": [
+      { "what": "star spawn cutscene time-stop", "c_anchor": "game/behaviors/spawn_star.inc.c:50-52" },
+      { "what": "pause menu (objects do not update)", "source": "ref/techniques/timing.md:20" },
+      { "what": "J1.0 textbox time stop", "source": "ukikipedia/Time_stop.md:33-41" }
+    ]
+  },
+
+  "coin_scatter_formulas": [
+    {
+      "spawner": "obj_spawn_yellow_coins(obj,n)",
+      "used_by": ["Goomba", "Bob-omb", "Piranha", "Bully minion", "Snowman", "Moneybag x5 (moneybag.inc.c:178)"],
+      "calls_per_coin": 3,
+      "c_anchor": "game/obj_behaviors.c:621-632",
+      "fields": {
+        "oForwardVel": "random_float()*20 (:628)",
+        "oVelY": "random_float()*40+20 (:629)",
+        "oMoveAngleYaw": "random_u16() (:630)"
+      },
+      "note": "ukikipedia/RNG.md:196-224 quotes FV*20 and VelY*40 but says +17; the C source says +20."
+    },
+    {
+      "spawner": "obj_spawn_loot_coins (via obj_spawn_loot_yellow_coins)",
+      "used_by": ["Chuckya x5 (chuckya.inc.c:189)", "Whomp x5 (whomp.inc.c:180)"],
+      "calls_per_coin": 5,
+      "c_anchor": "game/object_helpers.c:1620-1646 + game/behaviors/coin.inc.c:55-62",
+      "fields": {
+        "jitter": "obj_translate_xz_random 2 calls (:1638) even when posJitter==0",
+        "oCoinUnk110": "set at object_helpers.c:1640",
+        "oVelY": "random_float()*10+30+oCoinUnk110 (coin.inc.c:56)",
+        "oForwardVel": "random_float()*10 (coin.inc.c:57)",
+        "oMoveAngleYaw": "random_u16() (coin.inc.c:58)"
+      },
+      "burst_note": "Chuckya/Whomp death = 25 contiguous calls; Moneybag death = 15 (3/coin)."
+    },
+    {
+      "spawner": "spawn_water_droplet",
+      "c_anchor": "game/object_helpers.c:490-528",
+      "calls": "up to 4 (yaw :496, fvel :521, velY :522, scale :524)"
+    },
+    {
+      "spawner": "white puff explosion particles",
+      "c_anchor": "game/object_helpers.c:2138-2153",
+      "calls": "scale :2139, yaw :2144, fvel :2149, velY :2150"
+    }
+  ],
+
+  "global_timer": {
+    "definition": "game/game_init.c:69 (u32)",
+    "increments": ["game/game_init.c:352", "game/game_init.c:414", "game/game_init.c:709"],
+    "increments_while_paused": true,
+    "pause_buffer_cost_frames": "3-4 real frames per shifted game frame (ref/techniques/timing.md:15-37)",
+    "hud_coin_counter_gate": {
+      "c_anchor": "game/level_update.c:900-922",
+      "fact": "gHudDisplay.coins increments only when gGlobalTimer odd (:911-921); display/sound only",
+      "star_trigger_decoupled": "interact_coin spawns the 100c star on the exact collect frame (game/interaction.c:747-765, crossing check :754-756)"
+    },
+    "reads": [
+      { "obj": "LLL drawbridge", "c_anchor": "game/behaviors/drawbridge.inc.c:21", "effect": "movement gated on GT multiples of 8 (techniques/timing.md:49,58)", "ev": "up to +/-7f per LLL visit" },
+      { "obj": "Swoop", "c_anchor": "game/behaviors/swoop.inc.c:89-93", "effect": "yaw coss(4000*GT), roll coss(20000*GT)" },
+      { "obj": "Snufit", "c_anchor": "game/behaviors/snufit.inc.c:158", "effect": "Y bob 8*coss(4000*GT); decomp comment :153-156 says pause-manipulable" },
+      { "obj": "Pokey body parts", "c_anchor": "game/behaviors/pokey.inc.c:85-88", "effect": "orbit idx*0x4000+GT*0x800; comment :85: pausing causes jumps" },
+      { "obj": "Chain Chomp chain", "c_anchor": "game/behaviors/chain_chomp.inc.c:242-244", "effect": "GT%2 flips chain-length sign" },
+      { "obj": "Bowser shockwave", "c_anchor": "game/behaviors/shock_wave.inc.c:18", "effect": "GT%3 opacity" },
+      { "obj": "Bowser flame flicker", "c_anchor": "game/behaviors/bowser_flame.inc.c:73", "effect": "((offset+GT)&0x3F)<<10" },
+      { "obj": "Chuckya far-angle refresh", "c_anchor": "game/behaviors/chuckya.inc.c:56", "effect": "GT%50==0 (sp2C=50, bhv_chuckya_loop :210)" },
+      { "obj": "Haunted chair", "c_anchor": "game/behaviors/haunted_chair.inc.c:117", "effect": "GT%4" },
+      { "obj": "Coffin", "c_anchor": "game/behaviors/coffin.inc.c:135,139", "effect": "GT%4 shake, GT%2 roll +/-200" },
+      { "obj": "Ukiki", "c_anchor": "game/behaviors/ukiki.inc.c:508", "effect": "GT%50<7" },
+      { "obj": "Baby penguin/Tuxie", "c_anchor": "game/behaviors/tuxie.inc.c:273,303", "effect": "cries GT%30, held GT%50" },
+      { "obj": "Water waves/splash", "c_anchor": "game/behaviors/water_splashes_and_waves.inc.c:122, water_objs.inc.c:117, water_wave.inc.c:9, obj_behaviors.c:398", "effect": "GT&1 parity" },
+      { "obj": "Strong wind particle", "c_anchor": "game/behaviors/strong_wind_particle.inc.c:55", "effect": "GT&1 large/small parity" },
+      { "obj": "Mario invincibility blink", "c_anchor": "game/mario.c:1636-1640", "effect": "(invincTimer>=3)&&(GT&1) invisible; pause-buffered hitstun (comment)" },
+      { "obj": "Hoot release/regrab", "c_anchor": "game/interaction.c:340, game/mario_actions_airborne.c:1894, game/interaction.c:1588", "effect": "release time=GT; regrab when GT-release>30" },
+      { "obj": "Wind floor push", "c_anchor": "game/mario_step.c:191-222 (push=3.2+GT%4 at :209)", "effect": "idle push on SURFACE_HORIZONTAL_WIND floors", "levels": "levels/{sl,ttm,ccm,bits,rr,thi} collision.inc.c" },
+      { "obj": "Cloud phase", "c_anchor": "game/behaviors/cloud.inc.c:112,187", "effect": "0x800*GT" },
+      { "obj": "Skeeter wave anim", "c_anchor": "game/behaviors/skeeter.inc.c:169", "effect": "GT/6 (cosmetic)" },
+      { "obj": "HUD/dialog/red-coin icon", "c_anchor": "game/hud.c:296, game/ingame_menu.c:1511,2136, game/area.c:112", "effect": "cosmetic blink parity" }
+    ]
+  },
+
+  "enemies": [
+    {
+      "id": "goomba",
+      "name": "Goomba (regular/huge/tiny, triplet spawner)",
+      "c_file": "game/behaviors/goomba.inc.c",
+      "courses": ["BoB", "THI", "JRB", "CCM", "SL", "WF", "LLL", "BitS", "TTC"],
+      "rng_calls": [
+        { "line": 179, "code": "oGoombaWalkTimer = random_linear_offset(20,30)", "controls": "chase-reset timer" },
+        { "line": 202, "code": "if (random_u16() & 3)", "controls": "75% turn / 25% jump branch" },
+        { "line": 203, "code": "obj_random_fixed_turn(0x2000)", "controls": "turn direction" },
+        { "line": 204, "code": "random_linear_offset(100,100)", "controls": "walk timer" },
+        { "line": 207, "code": "obj_random_fixed_turn(0x6000)", "controls": "jump direction" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "kill_coin_rng": "3 calls via obj_spawn_yellow_coins (obj_behaviors.c:626-631)",
+      "offensive_abuse": [
+        "GPU-mask the 3-call kill-coin triple to launch along travel vector",
+        "Chase Extension (goomba.inc.c:166-172 bug comment; Enemy_Manipulation.md:42) - JRB blue-coin-block bounce",
+        "Goomba Escort (Enemy_Manipulation.md:44-48) - THI mainland without SDC"
+      ],
+      "defensive_hazard": "walk-into damage 1 (huge 2); jump interrupts (goomba_begin_jump :130-135)",
+      "slot_coupling": "idle burn 2-3 calls per 100-200f + 3/kill; huge GP gives blue coin (:60); weak-attack marks-dead bug (:305-314)"
+    },
+    {
+      "id": "bobomb",
+      "name": "Bob-omb / Bob-omb Buddy",
+      "c_file": "game/behaviors/bobomb.inc.c",
+      "courses": ["BoB", "DDD", "RR", "BitS", "LLL", "castle grounds"],
+      "rng_calls": [
+        { "line": 225, "code": "(s16)(random_float()*100.0f)==0", "controls": "blink (1 call/frame when idle; ~0.998%/f)" },
+        { "line": 284, "code": "oPosX += (s32)(random_float()*80.0f)-40", "controls": "fuse smoke jitter" },
+        { "line": 285, "code": "oPosY += (s32)(random_float()*80.0f)+60", "controls": "fuse smoke jitter" },
+        { "line": 286, "code": "oPosZ += (s32)(random_float()*80.0f)-40", "controls": "fuse smoke jitter (3 calls per puff, puffs at fuseTimer%8==0 :272, %2 after 121 :267-273)" },
+        { "line": 431, "code": "curr_obj_random_blink(&oBobombBuddyBlinkTimer)", "controls": "buddy blink via :225" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": [
+        "fuse-lighting = RNG pump (3 calls / 8 frames per bomb) to hit target indices without dust",
+        "explosion coin = 3-call window (bobomb_spawn_coin :22-29)",
+        "kick-launch bombs as chain weapons (bobomb_check_interactions :65-66)"
+      ],
+      "defensive_hazard": "explosion knockback; chase fv=20 (:93); fuse 151 (:144-145,:190-195)",
+      "slot_coupling": "strongest civilian burn: ~1 call/frame per active bomb + smoke bursts; kill-before-fuse deletes the stream; create_respawner keeps slots (corkbox.inc.c:53-61)"
+    },
+    {
+      "id": "koopa",
+      "name": "Koopa / Koopa the Quick",
+      "c_file": "game/behaviors/koopa.inc.c",
+      "courses": ["BoB", "TTM races"],
+      "rng_calls": [
+        { "line": 125, "code": "oKoopaTargetYaw = oMoveAngleYaw + 0x2000*(s16)random_sign()", "controls": "stopped->walk turn" },
+        { "line": 137, "code": "oKoopaCountdown = random_linear_offset(30,100)", "controls": "walk duration" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "race logic is path/distance/timer based with no RNG sites (verified); 0.0 race time via proximity-textbox time-stop trick (Time_stop.md:57)",
+      "defensive_hazard": "unshelled chase steals shell",
+      "slot_coupling": "negligible burn (1 call per few hundred frames); shell-drop coins 3-call scatter (koopa_shell.inc.c:22,30-33)"
+    },
+    {
+      "id": "thwomp",
+      "name": "Thwomp / Grindel",
+      "c_file": "game/behaviors/thwomp.inc.c",
+      "courses": ["BitFS", "BitS", "LLL", "TTC", "WF"],
+      "rng_calls": [
+        { "line": 5, "code": "oThwompRandomTimer = random_float()*10.0f+20.0f", "controls": "ground wait" },
+        { "line": 32, "code": "oThwompRandomTimer = random_float()*30.0f+10.0f", "controls": "rise wait" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "pin the 2-call cycle so the drop lands after you pass; a cycle = clean Delta=2 offset tool",
+      "defensive_hazard": "squish; blocks TTC shaft shortcuts",
+      "slot_coupling": "kill = -2 calls/cycle; shake is distance-gated (:22-25), no RNG"
+    },
+    {
+      "id": "whomp",
+      "name": "Whomp / King Whomp",
+      "c_file": "game/behaviors/whomp.inc.c",
+      "courses": ["WF", "BitS"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "RNG-FREE boss (health 3 :29, GP :145-158); star (180,3880,340) :232; GP on toppled minion = 5 coins = 25-call burst (:179-181)",
+      "defensive_hazard": "squish if under topple (:203)",
+      "slot_coupling": "fixed 25-call loot burst on GP-kill; standing coin :183"
+    },
+    {
+      "id": "pokey",
+      "name": "Pokey",
+      "c_file": "game/behaviors/pokey.inc.c",
+      "courses": ["SSL"],
+      "rng_calls": [],
+      "gt_reads": [{ "line": 86, "code": "offsetAngle = oBehParams2ndByte*0x4000 + gGlobalTimer*0x800", "controls": "body-part orbit (pause = angle jump, comment :85)" }],
+      "rng_free": true,
+      "offensive_abuse": "head-kill -> oNumLootCoins=-1 -> BLUE COIN (:115-118); deterministic drop frame; death cascade order top-down (:126-135)",
+      "defensive_hazard": "5-part chain; GT-locked orbit into your path",
+      "slot_coupling": "pure GT-phase object; blue coin loot = 5 calls via blue loot path"
+    },
+    {
+      "id": "fly_guy",
+      "name": "Fly Guy",
+      "c_file": "game/behaviors/fly_guy.inc.c",
+      "courses": ["BoB", "THI tiny", "LLL", "BitS", "TTC"],
+      "rng_calls": [
+        { "line": 43, "code": "oFlyGuyIdleTimer == (random_u16()&1)+2", "controls": "idle fidget branch" },
+        { "line": 72, "code": "oBehParams2ndByte!=0 && random_u16()%2", "controls": "fire vs lunge" },
+        { "line": 104, "code": "oFlyGuyTargetRoll = 0x1000*(s16)(random_float()*3.0f)-0x1000", "controls": "dive roll, EVERY frame while diving (~1 call/f)" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": [
+        "2-coin bounce scatter (3 calls, tight)",
+        "deterministic fire spit pitch (:152-162); flame adds 2 calls/spawn (flame.inc.c:9-13)",
+        "Fly Guy Manipulation + infinite shrink (Enemy_Manipulation.md:66-70; bug comment :166-171)"
+      ],
+      "defensive_hazard": "fireballs; lunge :77-81",
+      "slot_coupling": "alive diving fly guy = ~60 calls/sec pump; kill mid-dive to stop"
+    },
+    {
+      "id": "moneybag",
+      "name": "Moneybag",
+      "c_file": "game/behaviors/moneybag.inc.c",
+      "courses": ["SL"],
+      "rng_calls": [
+        { "line": 120, "code": "if ((s32)(random_float()*6.0f)==1)", "controls": "walk-around vs re-jump on landing" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "kill mid-jump for tight 5-coin cluster = 15 contiguous calls (obj_spawn_yellow_coins(o,5) :178); JP lacks vanish sound (:153-155)",
+      "defensive_hazard": "disguise coin lures (:218-238)",
+      "slot_coupling": "sparing = 1 call/landing; kill = clean 15-call Delta"
+    },
+    {
+      "id": "scuttlebug",
+      "name": "Scuttlebug + spawner",
+      "c_file": "game/behaviors/scuttlebug.inc.c",
+      "courses": ["HMC", "BBH", "CCM"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": [
+        "Scuttlebug Raising (Enemy_Manipulation.md:54): deactivate mid-lunge (vy=20 :58) -> chain lunges for arbitrary height (WfRR)",
+        "Scuttlebug Transportation (:58-60): Mario-hit moves home to interaction point (BBH/HMC ABC)"
+      ],
+      "defensive_hazard": "lunge chase fv=15 (:62); death hop-back fv=-10 vy=30 (:82-84)",
+      "slot_coupling": "zero RNG burn; spawner re-arms at 500<d<1500 after oTimer>30 (:124-131); coins still cost 3 calls each on kill"
+    },
+    {
+      "id": "snufit",
+      "name": "Snufit + bullets",
+      "c_file": "game/behaviors/snufit.inc.c",
+      "courses": ["HMC", "CotMC"],
+      "rng_calls": [],
+      "gt_reads": [{ "line": 158, "code": "oPosY = oHomeY + 8.0f*coss(4000*gGlobalTimer)", "controls": "Y bob; decomp comment :153-156: pause-manipulable" }],
+      "rng_free": true,
+      "offensive_abuse": "bounce-top = 2 coins, deterministic; bullets are 3-shot fans on oTimer>=3 cadence (:99-115) dodgeable with GT parity",
+      "defensive_hazard": "HMC corridor bullets; metal-bounce (:195-203)",
+      "slot_coupling": "zero-burn filler; cleanest HMC civilian"
+    },
+    {
+      "id": "swoop",
+      "name": "Swoop",
+      "c_file": "game/behaviors/swoop.inc.c",
+      "courses": ["HMC", "BitS"],
+      "rng_calls": [],
+      "gt_reads": [{ "lines": "89-93", "code": "cur_obj_rotate_yaw_toward(targetYaw + 3000*coss(4000*GT), 1200); roll += 1000*coss(20000*GT)", "controls": "wobble" }],
+      "rng_free": true,
+      "offensive_abuse": "deterministic bounce-kill; wobble steered by pause parity",
+      "defensive_hazard": "ceiling ambush",
+      "slot_coupling": "zero-burn filler"
+    },
+    {
+      "id": "boo",
+      "name": "Boo / Big Boo / courtyard triplet / Boo cage",
+      "c_file": "game/behaviors/boo.inc.c (+ boo_cage.inc.c, rng-free)",
+      "courses": ["BBH", "castle courtyard", "BitS basement"],
+      "rng_calls": [
+        { "line": 104, "code": "boo->oMoveAngleYaw = random_u16()", "controls": "courtyard triplet spawn yaw x3 (:93-105)" },
+        { "line": 418, "code": "oBooNegatedAggressiveness = -random_float()*5.0f", "controls": "chase personality (act_1 oTimer==0 :417)" },
+        { "line": 419, "code": "oBooTurningSpeed = (s32)(random_float()*128.0f)", "controls": "chase turn rate" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "bounce chains (Boo Hyperspeed); BBH 100c coin streams on generic 3-call scatter; Big Boo star spawn e.g. (-1600,-2100,205) boo.inc.c:604",
+      "defensive_hazard": "look-at intangibility (:144-149); Big Boo contact damage",
+      "slot_coupling": "2 calls per chase re-entry (act_0<->act_1 ping-pong :395-398) = periodic metronome"
+    },
+    {
+      "id": "mr_i",
+      "name": "Mr. I / Big Mr. I (+ shared piranha particle loop)",
+      "c_file": "game/behaviors/mr_i.inc.c",
+      "courses": ["BBH", "HMC (Lava)" ],
+      "rng_calls": [
+        { "line": 7, "code": "oVelY = 20+20*random_float()" },
+        { "line": 8, "code": "oForwardVel = 20+20*random_float()" },
+        { "line": 9, "code": "oMoveAngleYaw = random_u16()", "controls": "piranha particle triple" },
+        { "line": 178, "code": "oMrIUnk108 = (s32)(random_float()*50+50)", "controls": "act_2 shoot schedule" },
+        { "line": 183, "code": "oMrIUnk108 = (s32)(random_float()*50+50)", "controls": "schedule reset" },
+        { "line": 201, "code": "oMrIUnk108 = random_float()*20.0f", "controls": "act_1 init; PARITY of trunc(rnd*20) sets spin dir +/-256 (:202-205)" },
+        { "line": 220, "code": "oMrIUnk108 = random_float()*80.0f", "controls": "act_1 particle schedule" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "small death -> BLUE COIN (cur_obj_spawn_loot_blue_coin :120); big death -> star (1370,2000,-320) :117; spin-direction pin = 1 call",
+      "defensive_hazard": "homing particles (:42-51)",
+      "slot_coupling": "particle cadence ~1 call/50-80f active; Pupil Adoption target (Object_adoption.md:17-19)"
+    },
+    {
+      "id": "enemy_lakitu",
+      "name": "Enemy Lakitu + Spiny",
+      "c_file": "game/behaviors/enemy_lakitu.inc.c (+ spiny.inc.c)",
+      "courses": ["THI (huge top)", "RR (adoption reference)"],
+      "rng_calls": [
+        { "line": 147, "code": "oEnemyLakituSpinyCooldown = random_linear_offset(100,100)", "controls": "spiny throw cadence" },
+        { "line": "spiny.inc.c:91", "code": "oSpinyTargetYaw = oMoveAngleYaw + (s16)random_sign()*0x2000", "controls": "spiny turn" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "Spiny Adoption (Object_adoption.md:13-15): kill lakitu, reuse slot -> spiny death decrements new parent field 0x1B -> THI giant Goomba becomes size 0 (punchable); RR bob-omb respawner model swap",
+      "defensive_hazard": "thrown spinies on THI top",
+      "slot_coupling": "1 call per ~100-200f"
+    },
+    {
+      "id": "spindrift",
+      "name": "Spindrift",
+      "c_file": "game/behaviors/spindrift.inc.c",
+      "courses": ["SSL", "TTM", "WDW"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "deterministic chase (:22-29); bounce-top 3 coins; reverse-hop on hurt (:30-38)",
+      "defensive_hazard": "contact damage 2",
+      "slot_coupling": "zero-burn filler + bounce platform"
+    },
+    {
+      "id": "heave_ho",
+      "name": "Heave-Ho",
+      "c_file": "game/behaviors/heave_ho.inc.c",
+      "courses": ["LLL volcano", "BitS", "TTC", "WDW"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "throw boost fv=-45 vy=95 (:17-22) - free launch; deterministic chase accel (:43-60)",
+      "defensive_hazard": "grab->throw off route (:101-105)",
+      "slot_coupling": "zero-burn; kill only frees a slot"
+    },
+    {
+      "id": "chuckya",
+      "name": "Chuckya",
+      "c_file": "game/behaviors/chuckya.inc.c",
+      "courses": ["BitFS", "BitS", "RR", "DDD", "castle"],
+      "rng_calls": [{ "line": 146, "code": "oChuckyaUnkFC = random_float()*30.0f+10.0f", "controls": "grab-escape fuse" }],
+      "gt_reads": [{ "line": 56, "code": "if (gGlobalTimer % (s16)sp2C == 0) oAngleToMario = obj_angle_to_object(...)", "controls": "far-target refresh (sp2C=50, bhv_chuckya_loop :210)" }],
+      "rng_free": false,
+      "offensive_abuse": [
+        "throw boost fv=40 vy=40 (common_anchor_mario_behavior :42)",
+        "death burst: obj_spawn_loot_yellow_coins(o,5,20) :189 = 25 contiguous calls",
+        "Chuckya Wrong Throw (Chuckya_Wrong_Throw.md:19-27): anchor = render-time pos; BCA-hide -> thrown at anchor (BitS HOLP teleport)"
+      ],
+      "defensive_hazard": "grabbed mid-line; 10-wiggle escape (:150-163)",
+      "slot_coupling": "1 call/grab; 25-call death burst = prime Delta lever"
+    },
+    {
+      "id": "amp",
+      "name": "Amp (circling/fixed/homing)",
+      "c_file": "game/behaviors/amp.inc.c",
+      "courses": ["HMC", "LLL", "RR", "BitFS"],
+      "rng_calls": [{ "line": 264, "code": "oMoveAngleYaw = random_u16()", "controls": "circling amp circle phase, ONE call at spawn" }],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "entry-seed pin sets ALL amp phases at once (single-call-per-amp mask)",
+      "defensive_hazard": "shock damage on pass-through",
+      "slot_coupling": "zero ongoing burn; phase = f(spawn-frame seed)"
+    },
+    {
+      "id": "skeeter",
+      "name": "Skeeter",
+      "c_file": "game/behaviors/skeeter.inc.c",
+      "courses": ["DDD", "LL water"],
+      "rng_calls": [
+        { "line": 85, "code": "oSkeeterTargetAngle = obj_random_fixed_turn(random_u16()%0x2000)", "controls": "lunge-end target (2 calls)" },
+        { "line": 89, "code": "oSkeeterWaitTime = random_linear_offset(0,30)" },
+        { "line": 112, "code": "oSkeeterWaitTime = random_linear_offset(20,30)" },
+        { "line": 124, "code": "if (random_u16() & 0x0003)", "controls": "walk branch" },
+        { "line": 126, "code": "oSkeeterWaitTime = random_linear_offset(100,100)" },
+        { "line": 129, "code": "oSkeeterWaitTime = random_linear_offset(100,100)" }
+      ],
+      "gt_reads": [{ "line": 169, "code": "oAnimState = gGlobalTimer/6", "controls": "wave anim (cosmetic)" }],
+      "rng_free": false,
+      "offensive_abuse": "bounce-top 3 coins; Transport cloning PUSHER (Transport_cloning.md:15)",
+      "defensive_hazard": "lunge fv=80 (:57) across water paths",
+      "slot_coupling": "2-4 calls per lunge cycle metronome"
+    },
+    {
+      "id": "bully",
+      "name": "Bully / Big Bully / Chill Bully / minions",
+      "c_file": "game/behaviors/bully.inc.c",
+      "courses": ["LLL", "CoolCoolMountain (chill)"],
+      "rng_calls": [{ "line": 196, "code": "coin->oMoveAngleYaw = (oBullyMarioCollisionAngle+0x8000) + random_float()*1024.0f", "controls": "minion lava-death coin yaw (fv=10 vy=100 :193-195)" }],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": [
+        "Bully Battery (Bully_battery.md:21-45): OOB bully + squish cancel -> 3^n speed (ratio 3*73/53); LLL Elevator Tour 0xA",
+        "Big Bully star (0,950,-6800) :212; Chill Bully star (130,1600,-4335) :210; chill dies below y=1030 (:177-180)"
+      ],
+      "defensive_hazard": "knockback interrupts (LLP)",
+      "slot_coupling": "1 call per minion lava-coin; battery setups burn none (deterministic collisions)"
+    },
+    {
+      "id": "bowser",
+      "name": "Bowser 1 (BitDW) / 2 (BitFS) / 3 (BitS)",
+      "c_file": "game/behaviors/bowser.inc.c",
+      "courses": ["BitDW", "BitFS", "BitS"],
+      "rng_calls": [
+        { "line": 321, "code": "f32 rand = random_float()", "controls": "BitDW: reacting <1500 BREATH_FIRE else QUICK_JUMP (:324-329); post-react rand<0.1 DANCE vs WALK (:341-354; JP :350-354)" },
+        { "line": 364, "code": "f32 rand = random_float()", "controls": "BitFS: near<1300 rand<0.5 TELEPORT vs SPIT_FLOOR (:368-373); far 500<d<1500 rand<0.5 BIG_JUMP vs CHARGE (:374-379)" },
+        { "line": 397, "code": "f32 rand = random_float()", "controls": "BitS: near<1000 rand<0.4 SPIT_FLOOR / <0.8 SPIT_SKY / else BREATH (:399-406); far rand<0.5 BIG_JUMP vs CHARGE (:407-410)" },
+        { "line": 845, "code": "oBowserRandSplitFloor = IDO_S16(random_float()*3.0f+1.0f)", "controls": "fire-split duration 1-3; FORCED 3 when health<4 wedges (:842-843)" }
+      ],
+      "gt_reads": [{ "line": "shock_wave.inc.c:18", "code": "if (gGlobalTimer % 3)", "controls": "shockwave opacity" }],
+      "rng_free": false,
+      "offensive_abuse": [
+        "BitFS far-branch -> BIG_JUMP pin (1 call)",
+        "tank to <4 wedges for deterministic split=3",
+        "BitDW 10% dance-skip",
+        "native --trial-goal grandstar (fcd2fdc) targets the grab directly"
+      ],
+      "defensive_hazard": "TELEPORT wastes setup frames; flame carpets block approach",
+      "slot_coupling": "1 call/reaction + flame burn (bowser_flame.inc.c:29,51-53,60,64-65,93,116,143-152,182-188,218-222)"
+    },
+    {
+      "id": "clam",
+      "name": "Clam",
+      "c_file": "game/behaviors/clam.inc.c",
+      "courses": ["DDD"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "timer cycle open at anim frame 25 (:17-23), closes >150 & d<500 (:24-30); deterministic bubble fan (:42-47)",
+      "defensive_hazard": "INTERACT_CLAM_OR_BUBBA shove (hitbox :3-13)",
+      "slot_coupling": "zero-burn phase object"
+    },
+    {
+      "id": "unagi",
+      "name": "Eel (Unagi)",
+      "c_file": "game/behaviors/unagi.inc.c",
+      "courses": ["JRB"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "tail-touch star (6833,-3654,2230) :195 via subobject -4 (:192-197); lunge when oTimer>60 && dist<1000 (:106-108); approach +10/f (:99)",
+      "defensive_hazard": "body hitbox 150 (:3-13)",
+      "slot_coupling": "zero-burn; fully pathed"
+    },
+    {
+      "id": "sushi",
+      "name": "Sushi shark",
+      "c_file": "game/behaviors/sushi.inc.c",
+      "courses": ["JRB"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "circle r=1700 at +0x80/frame (:9-13) - deterministic",
+      "defensive_hazard": "none relevant",
+      "slot_coupling": "zero-burn filler"
+    },
+    {
+      "id": "klepto",
+      "name": "Klepto",
+      "c_file": "game/behaviors/klepto.inc.c",
+      "courses": ["SH", "TTM"],
+      "rng_calls": [
+        { "line": 68, "code": "oKleptoUnk1AE = random_linear_offset(60,60)", "controls": "dive schedule" },
+        { "line": 114, "code": "newTarget = random_u16() % 3", "controls": "target switch when Mario<2000" },
+        { "line": 135, "code": "oKleptoTimeUntilTargetChange = random_linear_offset(300,300)", "controls": "target dwell" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "fixed target points; star-steal form if behParam!=0 (:77-78); deterministic circling (:127-160)",
+      "defensive_hazard": "cap steal mid-line",
+      "slot_coupling": "1-2 calls per 300-600f; %3 discrete pin"
+    },
+    {
+      "id": "mips",
+      "name": "MIPS the rabbit",
+      "c_file": "game/behaviors/mips.inc.c",
+      "courses": ["castle basement"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "jp_us_divergence": "JP gravity 2.5 (:38) + fixed fv 45 (:134); US gravity 15 (:36) + per-encounter oMipsForwardVelocity 40/45 (:18,26,132)",
+      "offensive_abuse": "MIPS Clip (MIPS_Clip.md:9-45): wooden door then 30-star door; star bhv_spawn_star_no_level_exit(behParam+3) (:197-199); classic clone/HOLP anchor",
+      "defensive_hazard": "none",
+      "slot_coupling": "zero-burn"
+    },
+    {
+      "id": "corkbox",
+      "name": "Cork Box (+ explosion bubbles, respawner)",
+      "c_file": "game/behaviors/corkbox.inc.c",
+      "courses": ["SSL", "BoB", "RR", "DDD", "JRB"],
+      "rng_calls": [
+        { "line": 13, "code": "oBobombExpBubGfxExpRateX = (s32)(random_float()*2048.0f)+0x800" },
+        { "line": 14, "code": "oBobombExpBubGfxExpRateY = (s32)(random_float()*2048.0f)+0x800" },
+        { "line": 15, "code": "oTimer = random_float()*10.0f" },
+        { "line": 16, "code": "oVelY = (s32)(random_float()*4.0f)+4", "controls": "underwater explosion bubble graphics (4 calls/bubble)" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "Breaking-Disappearing Cork Box glitch (page :9-25): break+despawn same frame -> 3 coins + respawn -> infinite coins (SSL 100c ABC core)",
+      "defensive_hazard": "none",
+      "slot_coupling": "break = 3 kill-coins + bubble burn underwater"
+    },
+    {
+      "id": "exclamation_box",
+      "name": "Exclamation Box (caps/shell/coins/star)",
+      "c_file": "game/behaviors/exclamation_box.inc.c",
+      "courses": ["many"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "contents spawn with MARIO'S YAW (sp1C->oMoveAngleYaw = gMarioObject->oMoveAngleYaw :116) - deterministic cap placement; box reforms after 300f (:139-142); contents table :15-31",
+      "defensive_hazard": "none",
+      "slot_coupling": "zero-burn"
+    },
+    {
+      "id": "blue_coin",
+      "name": "Hidden Blue Coin + Blue Coin Switch",
+      "c_file": "game/behaviors/blue_coin.inc.c",
+      "courses": ["JRB", "BBH", "THI", "LLL", "SSL", "WDW"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "GP the switch (recede 20/f :72-83), 200f tick + 240f expiry (:48-52,113-125); blue LOOT coins (Mr. I :120, Pokey head pokey.inc.c:118, huge-Goomba GP :60) = 5 calls each via obj_spawn_loot_blue_coins (object_helpers.c:1644-1647)",
+      "defensive_hazard": "expiry mid-line",
+      "slot_coupling": "switch route = zero-burn; loot coins are the pinned windows"
+    },
+    {
+      "id": "snow",
+      "name": "Sliding snow mounds / SL snowman wind / snowfall",
+      "c_files": ["game/behaviors/snow_mound.inc.c", "game/behaviors/sl_snowman_wind.inc.c"],
+      "courses": ["SL", "CCM"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "mounds spawn at oTimer {64,128,192,224,256} (:34-43), move -40/f (:6-8); wind blower is dialog-gated (:43) and pushes Mario (defensive on Snowman's Big Head); wind particles burn RNG (wind.inc.c:24,28-29,37-38) with GT&1 large/small parity (strong_wind_particle.inc.c:55)",
+      "defensive_hazard": "SL bridge wind push; wind-floor idle push 3.2+GT%4 (mario_step.c:209)",
+      "slot_coupling": "mounds zero-burn; wind particles = burn + parity"
+    },
+    {
+      "id": "pendulum",
+      "name": "BBH decorative pendulum / TTC pendulum",
+      "c_files": ["game/behaviors/decorative_pendulum.inc.c", "game/behaviors/ttc_pendulum.inc.c"],
+      "courses": ["castle (decorative)", "TTC"],
+      "rng_calls": [
+        { "line": 63, "file": "ttc_pendulum.inc.c", "code": "if (random_u16() % 3 != 0) accel=13 else 42", "controls": "RANDOM-speed accel pick" },
+        { "line": 70, "file": "ttc_pendulum.inc.c", "code": "if (random_u16() % 2 == 0) delay = random_linear_offset(5,30)", "controls": "RANDOM-speed delay pick" }
+      ],
+      "gt_reads": [],
+      "rng_free": "true except TTC RANDOM setting",
+      "offensive_abuse": "FAST setting = RNG-FREE pendulum (playbook 423c748e FAST=1 Pendulum Rocket, -5900f vs climb, 20/20 RNG-free); decomp bug :53-57 (fast vel oscillates forever)",
+      "defensive_hazard": "RANDOM pendulum swings can block The Pit and the Pendulums line",
+      "slot_coupling": "RANDOM-only 1-2 calls per stop; TTC stage filter gTTCSpeedSetting==FAST unpins everything"
+    },
+    {
+      "id": "seesaw",
+      "name": "Seesaw platforms",
+      "c_file": "game/behaviors/seesaw_platform.inc.c",
+      "courses": ["BoB bridge", "BitDW", "BitS", "RR", "vcutm"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "Mario-driven pitch (:39-52), spring-back (:53-62); collision table :9-13",
+      "defensive_hazard": "tilt throws line",
+      "slot_coupling": "zero-burn"
+    },
+    {
+      "id": "carpet",
+      "name": "RR magic carpets (track platforms)",
+      "c_file": "game/behaviors/platform_on_track.inc.c",
+      "courses": ["RR"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "deterministic waypoint tracks (0 random_* sites verified in file); sparkle side-objects burn RNG",
+      "defensive_hazard": "none",
+      "slot_coupling": "zero-burn movers"
+    },
+    {
+      "id": "clock",
+      "name": "TTC clock arms / entry-speed dial",
+      "c_file": "game/behaviors/clock_arm.inc.c",
+      "courses": ["castle", "TTC"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "hand roll at painting touch sets gTTCSpeedSetting: <0xAAA STOP, <0x6aa4 FAST, <0x954C RANDOM, <0xf546 SLOW, else STOP (:26-40). ENTRY FRAME = PHASE DIAL, no RNG.",
+      "defensive_hazard": "RANDOM setting makes all machines call RNG (see ttc_* sites)",
+      "slot_coupling": "per-setting RNG sites: pendulum :63/:70; ttc_elevator.inc.c:37-38; ttc_2d_rotator.inc.c:70-75; ttc_moving_bar.inc.c:50,53,124; ttc_treadmill.inc.c:54; ttc_cog.inc.c:46 (2 calls, TAV %7 + sign per RNG.md:236-301); ttc_spinner.inc.c:24"
+    },
+    {
+      "id": "wiggler",
+      "name": "Wiggler boss",
+      "c_file": "game/behaviors/wiggler.inc.c",
+      "courses": ["THI tiny top"],
+      "rng_calls": [
+        { "line": 273, "code": "oWigglerWalkAwayFromWallTimer = random_linear_offset(30,30)" },
+        { "line": 280, "code": "oWigglerTargetYaw = oMoveAngleYaw + 0x4000*(s16)random_sign()" },
+        { "line": 281, "code": "oWigglerTimeUntilRandomTurn = random_linear_offset(30,50)" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "enraged (health<4) = pure chase, no RNG (:275-276); Wiggler Hyperspeed (Wiggler_Hyperspeed.md:14) low-ceiling bounces; US one-frame OoB speed bug (:255-258)",
+      "defensive_hazard": "bounce damage; squash immune frames (:294)",
+      "slot_coupling": "1 call per turn while calm; enraged = zero-burn"
+    },
+    {
+      "id": "chain_chomp",
+      "name": "Chain Chomp",
+      "c_file": "game/behaviors/chain_chomp.inc.c",
+      "courses": ["BoB"],
+      "rng_calls": [{ "line": 291, "code": "oMoveAngleYaw = oAngleToMario + random_sign()*0x2000", "controls": "released lunge yaw" }],
+      "gt_reads": [{ "line": 242, "code": "if (gGlobalTimer % 2 != 0) sign flip", "controls": "chain part length" }],
+      "rng_free": false,
+      "offensive_abuse": "GP stake x3 -> gate star cutscene (:255-266); release lunges 5x toward (1450,562) (:272-294)",
+      "defensive_hazard": "lunges during approach",
+      "slot_coupling": "1 call per released lunge; chain GT%2 parity"
+    },
+    {
+      "id": "eyerok",
+      "name": "Eyerok",
+      "c_file": "game/behaviors/eyerok.inc.c",
+      "courses": ["SSL pyramid interior"],
+      "rng_calls": [
+        { "line": 105, "code": "if ((oEyerokBossUnkFC = random_u16() & 0x1) != 0)", "controls": "which-hand push sign" },
+        { "line": 224, "code": "if (eyerok_check_mario_relative_z(400) != 0 || random_u16() % 2 != 0)", "controls": "approach type (target-mario vs fist-push)" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "die -> star (0,-900,-3700) :124; near-approach is deterministic (z<400)",
+      "defensive_hazard": "double pound (:213-221)",
+      "slot_coupling": "1 call per idle cycle when Mario mid-range"
+    },
+    {
+      "id": "king_bobomb",
+      "name": "King Bob-omb",
+      "c_file": "game/behaviors/king_bobomb.inc.c",
+      "courses": ["BoB summit"],
+      "rng_calls": [],
+      "gt_reads": [],
+      "rng_free": true,
+      "offensive_abuse": "RNG-FREE boss (verified 0 sites); throw him off hill x3 (:53-58 checks oY-home<-100); star (2000,4500,-4500) JP :188 vs US cur_obj_spawn_star_at_y_offset :185",
+      "defensive_hazard": "grab->throw (common_anchor_mario_behavior :20)",
+      "slot_coupling": "zero-burn; timers only"
+    },
+    {
+      "id": "monty_mole",
+      "name": "Monty Mole + holes",
+      "c_file": "game/behaviors/monty_mole.inc.c",
+      "courses": ["HMC", "CotMC"],
+      "rng_calls": [
+        { "line": 75, "code": "s32 selectedHole = (s32)(random_float()*numAvailableHoles)", "controls": "hole selection" },
+        { "line": 174, "code": "... || random_sign() < 0", "controls": "emerge branch" }
+      ],
+      "gt_reads": [],
+      "rng_free": false,
+      "offensive_abuse": "hole cooldown layout deterministic; 1-call hole pick is a discrete mask",
+      "defensive_hazard": "emerging moles + thrown rocks on HMC 100c line",
+      "slot_coupling": "1-2 calls per emergence cycle"
+    },
+    {
+      "id": "misc_burners",
+      "name": "Other RNG burners/minors (verified inventory)",
+      "items": [
+        { "obj": "fish", "c_anchor": "fish.inc.c:117-123,165-167,223-225", "note": "roam cadence; per-frame-ish burn in HMC/JRB/TTC aquarium" },
+        { "obj": "bub/bubba", "c_anchor": "bub.inc.c:50-59; bubba.inc.c:139", "note": "DDD fish + big fish chomp RNG" },
+        { "obj": "butterflies", "c_anchor": "butterfly.inc.c:6-7; triplet_butterfly.inc.c:36 (random_u16()%3 selects 1up/coins!)" },
+        { "obj": "bird", "c_anchor": "bird.inc.c:41-42" },
+        { "obj": "bowling-ball spawner", "c_anchor": "bowling_ball.inc.c:204 (rnd*spawnOdds==0),225", "note": "WF/TTM balls" },
+        { "obj": "boulder", "c_anchor": "boulder.inc.c:63,68 (yaw rnd*4096)" },
+        { "obj": "LLL water-bomb cannon", "c_anchor": "water_bomb_cannon.inc.c:68-69" },
+        { "obj": "bomp / sliding platform phases", "c_anchor": "bomp.inc.c:6,62; sliding_platform.inc.c:22 (oTimer=rnd*100 -> ENTRY-SEED phase pin)" },
+        { "obj": "crazy box", "c_anchor": "jumping_box.inc.c:20,25" },
+        { "obj": "tumbling bridge chunks", "c_anchor": "tumbling_bridge.inc.c:21 (random_sign()*0x80)" },
+        { "obj": "bookend side", "c_anchor": "flying_bookend_switch.inc.c:281 (random_u16()&1)" },
+        { "obj": "ukiki", "c_anchor": "ukiki.inc.c:68,73,225,258,302 + GT :508" },
+        { "obj": "yoshi roof home", "c_anchor": "yoshi.inc.c:49 (rnd*3.99) + GT :136" },
+        { "obj": "envfx bubbles/snow", "c_anchor": "envfx_bubbles.c:296; envfx_snow.c:101 (GT)", "note": "cosmetic; RNG.md:194 notes snow calls RNG" }
+      ]
+    }
+  ],
+
+  "gpu_shift_intersection_candidates": [
+    { "event": "Goomba/Bob-omb/Moneybag kill-coin triple on travel vector", "calls": "3/coin", "delta_lever": "spare vs kill bob-ombs (blink 1/f, fuse smoke +3 per 8f)" },
+    { "event": "Chuckya/Whomp 5-coin loot cone", "calls": "25 burst", "delta_lever": "pre-burst spare/kill of any bob-omb or diving fly guy" },
+    { "event": "Fly Guy fire-vs-lunge", "calls": 1, "delta_lever": "kill before branch; dive roll -1/f while alive" },
+    { "event": "Bowser BitFS far BIG_JUMP", "calls": "1/reaction", "delta_lever": "flame burn between reactions" },
+    { "event": "TTC RANDOM pendulum 42-accel window", "calls": "1-2/stop", "delta_lever": "inside TTC RANDOM nothing else calls" },
+    { "event": "Amp circle phase", "calls": "1 at spawn", "delta_lever": "pre-painting RngLens target_seeds (level 6/16/26)" },
+    { "event": "Boo chase personality (BBH 100c)", "calls": "2/chase-entry", "delta_lever": "boo ping-pong metronome; kill between entries" },
+    { "event": "Bowser fire-split=3", "calls": 0, "delta_lever": "deterministic: keep health<4 wedges (bowser.inc.c:842-843)" },
+    { "event": "Triplet-butterfly loot pick (SSL)", "calls": 1, "delta_lever": "approach-frame pin (triplet_butterfly.inc.c:36)" },
+    { "event": "Monty mole hole pick (HMC 100c)", "calls": "1/hole-set", "delta_lever": "hole cooldown layout deterministic" }
+  ],
+
+  "glitches": [
+    { "id": "quarter_step_wall_clip", "name": "Speed/quarter-step wall clip", "category": "Geometry/Collision", "c_source": "mario_step.c 4-substep movement (ref/techniques/glitches.md:18-21)", "ram_signature": "fv/4 substep > wall thickness+50; cell-border wall miss", "oss2_needed": "GA fv>48 axis + Tech::WallClip lens", "ev_120": "already core", "ev_abc": "high", "status": "REF (2026 TAS BLJs, timing.md:30-33)" },
+    { "id": "quantum_tunneling", "name": "Wall-seam quantum tunneling", "category": "Geometry/Collision", "c_source": "surface_collision projection seam (ref/techniques/glitches.md:28-34)", "ram_signature": "float pos on seam fails both wall inequalities", "oss2_needed": "1-D position sweep lens", "ev_120": "~50-200f", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "misalignment", "name": "Misalignment corner snap (78u)", "category": "Geometry/Collision", "c_source": "ukikipedia/Misalignment.md:16-22", "ram_signature": "int floor-detect extends 1x1 past float wall hitbox", "oss2_needed": "Tech::CornerSnap directive", "ev_120": "~10-50f/spot", "ev_abc": "high", "status": "RESEARCH" },
+    { "id": "pedro_spot", "name": "Pedro Spot / Remote Lava Boost", "category": "Geometry/Collision", "c_source": "ukikipedia/Pedro_Spot.md:9-19,27-40", "ram_signature": "floor<=160 under ceiling, 1-2u apart; quarter step cancelled yet landed", "oss2_needed": "BucketPedroSpot facet + lava-boost chain", "ev_120": "0", "ev_abc": "high (BitFS/VCUTM)", "status": "RESEARCH" },
+    { "id": "water_seam", "name": "Water seam stand", "category": "Geometry/Collision", "c_source": "ukikipedia/Water_seam.md:14-16", "ram_signature": "float-exact seam between flush waterboxes; no swim state", "oss2_needed": "position-only lens (JRB/CG)", "ev_120": "~0", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "hangable_upwarp", "name": "Hangable-ceiling upwarp", "category": "Geometry/Collision", "c_source": "ukikipedia/Upwarp.md:16-17", "ram_signature": "jump into ceiling edge under higher hangable ceiling -> hang", "oss2_needed": "Tech::CeilingHang snap", "ev_120": "~0-30f", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "ledge_grab_clip", "name": "Ledge-grab clip", "category": "Geometry/Collision", "c_source": "check_ledge_grab (mario_step.c; ref/techniques/glitches.md:37-40)", "ram_signature": "air step into wall, vy<=0, wall@30 not@150, floor 60u into wall", "oss2_needed": "Tech::LedgeGrab frame-precise lens", "ev_120": "~10-100f", "ev_abc": "high", "status": "REF" },
+    { "id": "n64_overlap_ub", "name": "N64 detect_object_hitbox_overlap v0 UB", "category": "Parity", "c_source": "object_collision.c:22-26 (sOverlapV0 comment)", "ram_signature": "after first hit in a pass, a miss can read stale v0 as hit (N64 only)", "oss2_needed": "parity guard: replicate N64 v0 in WASM or flag enemy-contact invariance", "ev_120": 0, "ev_abc": 0, "status": "PARITY" },
+    { "id": "blj_family", "name": "BLJ / LBLJ / SBLJ", "category": "Actions/Movement", "c_source": "ref/techniques/glitches.md:21 (blj_ok conditions)", "ram_signature": "negative forwardVel compounding per A-press; START every other frame", "oss2_needed": "native GA fv axis + --guide-m64; rephase_master.py for pads", "ev_120": "LBLJ ~600f (Lobby_Backwards_Long_Jump.md:24: skip 2nd BoB visit ~10s)", "ev_abc": "core", "status": "REF" },
+    { "id": "c_up_hyperspeed", "name": "C^ hyperspeed", "category": "Actions/Movement", "c_source": "ukikipedia/C^_Hyperspeed.md:14-18 (slippery 0x13 + C-up)", "ram_signature": "first-person-entry accel while facing 90 deg", "oss2_needed": "SURFACE_0x13 slope facet + C-up directive", "ev_120": "~0-100f", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "10k_glitch", "name": "10k glitch", "category": "Actions/Movement", "c_source": "ukikipedia/10k_glitch.md:19-23 (braking mult .92+(.01+v/10^4)cos(dYaw))", "ram_signature": "braking on slippery slope with v>=20k reflects speed (-8x at 90k)", "oss2_needed": "PU-speed staging facet", "ev_120": "~0", "ev_abc": "situational", "status": "RESEARCH" },
+    { "id": "wind_hyperspeed", "name": "Wind hyperspeed", "category": "Actions/Movement", "c_source": "mario_step.c:191-222 (push 3.2+GT%4 idle; fv-scaled moving)", "ram_signature": "wind-floor push accumulates in idle/braking", "oss2_needed": "Stage filter on wind floors (sl/ttm/ccm/thi/bits/rr) + GT%4 pin", "ev_120": "~0-200f", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "bully_battery", "name": "Bully battery", "category": "Actions/Movement", "c_source": "bully.inc.c + ukikipedia/Bully_battery.md:21-45 (ratio 3*73/53)", "ram_signature": "OOB bully speed x3^n; squish-cancel bypasses knockback cap", "oss2_needed": "object-distance facet + Tech::SquishCancel", "ev_120": "~0", "ev_abc": "high (LLL Elevator Tour 0xA; BitFS theory)", "status": "RESEARCH" },
+    { "id": "wiggler_hyperspeed", "name": "Wiggler hyperspeed", "category": "Actions/Movement", "c_source": "wiggler.inc.c:255-294 + ukikipedia/Wiggler_Hyperspeed.md:14", "ram_signature": "ceiling-pushed bounces grow fv per frame", "oss2_needed": "ceiling-height zone facet", "ev_120": "~0", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "shell_hyperspeed", "name": "Backward/forward shell hyperspeed", "category": "Actions/Movement", "c_source": "ukikipedia/Backward_Shell_Hyperspeed.md:14-24", "ram_signature": "shell on steep slope -> unbounded backward accel", "oss2_needed": "slope facet + shell-ride action guard", "ev_120": "~0-100f", "ev_abc": "high (5 ABC stars)", "status": "REF (RTA-known)" },
+    { "id": "speed_conservation", "name": "Speed conservation / VSC", "category": "Actions/Movement", "c_source": "ukikipedia/Speed_conservation.md; Vertical_Speed_Conservation.md", "ram_signature": "action transitions that skip the zeroing step", "oss2_needed": "Tech::SpeedKeep / Tech::VSC directive pair", "ev_120": "~100-500f cumulative", "ev_abc": "high", "status": "REF" },
+    { "id": "star_bounce_cancel", "name": "Star bounce cancel", "category": "Warps/Star-Overlap", "c_source": "spawn_star.inc.c:42-43 (30-frame linear flight -> 1/30 overshoot), :64-75 flight, :78-89 bounce (vy 20 -> -10, below-home check) + ukikipedia/Star_Bounce_Cancel.md:9-24", "ram_signature": "spawned star ends >600u below target -> first bounce frame fails above-home check -> 41f saved; 300-600u -> 2f early", "oss2_needed": "NEW StarSpawnHeight facet (dY>600 census) + stars:N+COURSE:BIT busy-frame goal", "ev_120": "~40-400f (~10-20 spawnable stars x41f)", "ev_abc": "same", "status": "JP-OK (deterministic, no RNG)" },
+    { "id": "cloning", "name": "Cloning (delayed grab / loading zone)", "category": "Objects/Pool", "c_source": "ukikipedia/Cloning.md:59-123 (2-frame punch window, VS-slot tables), oHeldState slot refs", "ram_signature": "Mario holds a SLOT, not an object; new loads inherit the grab; clones stop updating (stop burning RNG)", "oss2_needed": "BucketSlots facet + grab-frame directive", "ev_120": "~0-100f (coin dup on 100c visits)", "ev_abc": "core (remote star collection :181-187)", "status": "JP-OK" },
+    { "id": "transport_cloning", "name": "Transport cloning", "category": "Objects/Pool", "c_source": "ukikipedia/Transport_cloning.md:11-15 (5 pushers: Goomba/Spiny/Wiggler/moving Koopa/Skeeter)", "ram_signature": "pushee -> HOLP Y + avg XZ; pusher -> avg XZ", "oss2_needed": "HOLP-position facet + pusher proximity directive", "ev_120": "~0", "ev_abc": "high", "status": "RESEARCH" },
+    { "id": "object_adoption", "name": "Object adoption (spiny/pupil)", "category": "Objects/Pool", "c_source": "ukikipedia/Object_adoption.md:11-19 (field 0x1B decrement)", "ram_signature": "spiny death decrements NEW parent's field 0x1B (size/model)", "oss2_needed": "slot-churn facet (THI lakitu zone)", "ev_120": "~0", "ev_abc": "med (THI punchable giant goomba; RR bob-omb model)", "status": "RESEARCH" },
+    { "id": "scuttlebug_raising", "name": "Scuttlebug raising", "category": "Objects/Pool", "c_source": "scuttlebug.inc.c:26-118 (lunge :53-66, spawner :124) + ukikipedia/Enemy_Manipulation.md:54", "ram_signature": "deactivation mid-lunge preserves oVelY; reactivation re-lunges from air", "oss2_needed": "activation-radius zone facet + iterative-height directive", "ev_120": "~0", "ev_abc": "very high (WfRR)", "status": "RESEARCH" },
+    { "id": "scuttlebug_transport", "name": "Scuttlebug transportation", "category": "Objects/Pool", "c_source": "scuttlebug.inc.c + ukikipedia/Enemy_Manipulation.md:58-60", "ram_signature": "Mario-hit sets home to interaction point", "oss2_needed": "hit-frame directive + home tracking", "ev_120": "~0", "ev_abc": "very high (BBH/HMC)", "status": "RESEARCH" },
+    { "id": "goomba_extension", "name": "Goomba chase extension / escort", "category": "Objects/Pool", "c_source": "goomba.inc.c:166-172 (bug comment), :184-193 + ukikipedia/Enemy_Manipulation.md:40-48", "ram_signature": "wall/edge/object collision keeps chase state; target yaw keeps updating", "oss2_needed": "collision-adjacency facet", "ev_120": "~0", "ev_abc": "high (JRB block; THI mainland)", "status": "RESEARCH" },
+    { "id": "fly_guy_size", "name": "Fly Guy size manipulation", "category": "Objects/Pool", "c_source": "fly_guy.inc.c:166-171 (bug comment) + ukikipedia/Enemy_Manipulation.md:68-70", "ram_signature": "repeated out-of-angle resets shrink scale past regrow", "oss2_needed": "angle-window directive", "ev_120": 0, "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "chuckya_wrong_throw", "name": "Chuckya Wrong Throw", "category": "Objects/Pool", "c_source": "chuckya.inc.c:15-43 (anchor throw :42; GT%50 refresh :56) + ukikipedia/Chuckya_Wrong_Throw.md:19-27", "ram_signature": "anchor point = Chuckya render-time pos; thrown Mario spawns at anchor (BCA staging)", "oss2_needed": "camera-visibility facet + GT%50 pin", "ev_120": "~0-200f (BitS HOLP skips)", "ev_abc": "high", "status": "RESEARCH" },
+    { "id": "cork_box_break_disappear", "name": "Breaking-disappearing Cork Box", "category": "Objects/Pool", "c_source": "corkbox.inc.c:42-61 (respawner) + ukikipedia/Breaking-disappearing_Cork_Box_glitch.md:9-25", "ram_signature": "break frame == inactivity-despawn frame -> 3 coins + respawn, no slot bloat", "oss2_needed": "despawn-timer alignment facet", "ev_120": "~0", "ev_abc": "high (SSL 100c core)", "status": "RESEARCH" },
+    { "id": "hat_in_hand", "name": "Hat-in-hand / hands-free", "category": "Objects/Pool", "c_source": "referenced ukikipedia/Breaking-disappearing_Cork_Box_glitch.md:11 + Cloning.md:320 sidebar", "ram_signature": "held-object state persists without object; Z-drops from anywhere", "oss2_needed": "held-state guard facet", "ev_120": "~0", "ev_abc": "high", "status": "RESEARCH (sidebar-verified only)" },
+    { "id": "holp", "name": "HOLP (held-object load position)", "category": "Objects/Pool", "c_source": "usage ukikipedia/Transport_cloning.md:13, Spawning_displacement.md:41; blink trick mario.c:1636-1640", "ram_signature": "held-object spawn coords latch while unrendered (pause-buffered hitstun)", "oss2_needed": "HOLP-latch facet + pause-parity directive", "ev_120": "~0", "ev_abc": "core", "status": "JP-OK" },
+    { "id": "time_stop", "name": "Time stop movement (J1.0)", "category": "Objects/Pool", "c_source": "ukikipedia/Time_stop.md:33-41,57", "ram_signature": "queued textbox sets time-stop flags while Mario airborne/free; objects freeze", "oss2_needed": "dialog-object facet; ROM revision check (0.0 Koopa races work all versions)", "ev_120": "~0-100f", "ev_abc": "high", "status": "JP-ONLY (J1.0) - verify ROM revision" },
+    { "id": "spawning_displacement", "name": "Spawning displacement", "category": "Warps/Death-Exit", "c_source": "ukikipedia/Spawning_displacement.md:9-29 (JP exclusive)", "ram_signature": "1-frame platform displacement at level-exit overwrite -> displaced spawn", "oss2_needed": "exit-while-on-moving-object facet", "ev_120": "~100-300f (TTC re-entry x3, :23-29)", "ev_abc": "core (3 A-presses)", "status": "JP-ONLY - incumbent advantage vs US ref" },
+    { "id": "teleport_displacement", "name": "Teleport / platform-release displacement", "category": "Warps/Death-Exit", "c_source": "ukikipedia/Spawning_displacement.md:33-41", "ram_signature": "cloned teleporter/platform moves during warp -> displaced arrival (vertical PU possible)", "oss2_needed": "clone-staging facet", "ev_120": "~0", "ev_abc": "med (WDW; WF vertical PU)", "status": "RESEARCH" },
+    { "id": "star_dance_clip", "name": "Star Dance Clip (SDC)", "category": "Warps/Death-Exit", "c_source": "ukikipedia/Star_Dance_Clip.md:9-33", "ram_signature": "star-dance action inherits ledge-grab capability", "oss2_needed": "dance-ledge proximity facet", "ev_120": "~100-300f (CCM 100c slide chain :30)", "ev_abc": "core", "status": "REF" },
+    { "id": "death_plane_skip", "name": "Death-plane skip on star fall", "category": "Warps/Death-Exit", "c_source": "ACT_FALL_AFTER_STAR_GRAB (playbook TRICK_DISCOVERY_PLAYBOOK.md:14)", "ram_signature": "star-grab freefall exits past null-floor OOB before death plane", "oss2_needed": "exit-frame facet on star-grab fall", "ev_120": "~0-50f", "ev_abc": "med", "status": "JP-OK" },
+    { "id": "mips_clip", "name": "MIPS Clip (30-star door)", "category": "Warps/Death-Exit", "c_source": "mips.inc.c (JP gravity 2.5 :38, fv 45 :134) + ukikipedia/MIPS_Clip.md:9-45", "ram_signature": "held MIPS clips through door hitbox via punch-grab position", "oss2_needed": "door-clip lens", "ev_120": "0 (>=30 stars anyway)", "ev_abc": "0/1-star cats", "status": "JP-OK" },
+    { "id": "remote_star", "name": "Remote star collection (cloned star)", "category": "Warps/Death-Exit", "c_source": "ukikipedia/Cloning.md:181-187; star time-stop spawn_star.inc.c:50-52", "ram_signature": "spawned star cloned via loading zone; collect at HOLP", "oss2_needed": "star-slot facet + STAR_DANCE_EXIT busy-frame goal", "ev_120": "~0", "ev_abc": "high", "status": "RESEARCH" },
+    { "id": "hundred_coin_overlap", "name": "100-coin star overlap", "category": "Warps/Death-Exit", "c_source": "interaction.c:754-756 (star on collect frame) + spawn_star.inc.c:50-52 (time-stop)", "ram_signature": "star spawn freezes objects; collect frame = trigger frame (HUD lags GT&1)", "oss2_needed": "coin-count facet + RngLens stream pins", "ev_120": "~0-200f (skip dance via exit overlap)", "ev_abc": "med", "status": "JP-OK" },
+    { "id": "pause_buffering", "name": "Pause buffering (GT parity + input insert)", "category": "Camera/Menus", "c_source": "game_init.c:352,414,709 (GT++ while paused) + ref/techniques/timing.md:15-37", "ram_signature": "START-edge inserts non-updating frames; GT parity flips", "oss2_needed": "explicit GT%N parity objective (drawbridge/snufit/hoot)", "ev_120": "~50-200f (LLL drawbridge +/-7f/visit; Hoot regrab)", "ev_abc": "med", "status": "REF (2026 TAS: 1264 START edges, timing.md:30)" },
+    { "id": "menu_timer_storage", "name": "Menu Timer Storage", "category": "Camera/Menus", "c_source": "ukikipedia/Menu_timer_storage.md:9-31 (shared scroll timer, restart-at-8)", "ram_signature": "scroll timer >=10 -> 2-option scroll in 2 frames", "oss2_needed": "menu-frame facet", "ev_120": "~1f/camera-switch + save-screen consistency", "ev_abc": "same", "status": "JP-OK" },
+    { "id": "bca", "name": "Behind Camera Anywhere (BCA)", "category": "Camera/Menus", "c_source": "staging in ukikipedia/Chuckya_Wrong_Throw.md:21", "ram_signature": "object unrendered while still updating", "oss2_needed": "camera-visibility facet", "ev_120": "~0", "ev_abc": "med", "status": "RESEARCH" },
+    { "id": "text_redirection", "name": "Text redirection", "category": "Camera/Menus", "c_source": "ukikipedia/Text_redirection.md:14", "ram_signature": "textbox -> idle action; speed conserved; joystick re-aims instantly", "oss2_needed": "textbox-proximity facet + angle-snap directive", "ev_120": "~0-100f (Secret Aquarium line)", "ev_abc": "med", "status": "JP-OK" },
+    { "id": "double_red_coin_sound", "name": "Double red coin sound (JP)", "category": "Camera/Menus (audio)", "c_source": "ukikipedia/Double_Red_Coin_Sound_Glitch.md:9-13", "ram_signature": "sound-spawner unload same frame sound ends -> restart (JP only, lag-aligned)", "oss2_needed": "lag-frame alignment facet", "ev_120": 0, "ev_abc": 0, "status": "JP-ONLY (cosmetic)" },
+    { "id": "ttc_upwarp", "name": "TTC upwarp (unsolved)", "category": "Geometry/Collision", "c_source": "ukikipedia/Upwarp.md:12-13", "ram_signature": "unknown (Dota_Teabag occurrence)", "oss2_needed": "-", "ev_120": "unknown", "ev_abc": "unknown", "status": "RESEARCH (unsolved)" }
+  ]
+}

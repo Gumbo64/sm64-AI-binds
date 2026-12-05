@@ -201,6 +201,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
                     sys.exit(1)
                 out = Path(flags[flags.index('--out') + 1], 'run')
                 out.mkdir(parents=True)
+                (out / 'tree.bin').write_bytes(b'stub')
                 time.sleep(0.1)
                 for src in inputs:
                     for item in src.iterdir():
@@ -217,12 +218,12 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
 
         results = await asyncio.gather(*(self.pool.finish(directory, "ro") for directory in directories[:2]))
         self.assertEqual([r["merge_rc"] for r in results], [0, 0])
-        self.assertEqual({p.name for p in (self.pool.shared / "run").iterdir()}, {"worker-a", "worker-b"})
+        self.assertEqual({p.name for p in (self.pool.shared / "run").iterdir()}, {"tree.bin", "worker-a", "worker-b"})
         self.assertTrue(all(not (directory / "run").exists() for directory in directories[:2]))
         result = await self.pool.finish(directories[-1], "ro")
         self.assertEqual(result["merge_rc"], 1)
         self.assertTrue((directories[-1] / "run" / "worker-fail").exists())
-        self.assertEqual({p.name for p in (self.pool.shared / "run").iterdir()}, {"worker-a", "worker-b"})
+        self.assertEqual({p.name for p in (self.pool.shared / "run").iterdir()}, {"tree.bin", "worker-a", "worker-b"})
 
     async def test_worktree_commits_and_bundle_staging_leave_base_ref_untouched(self):
         def git(cwd, *args):
