@@ -314,6 +314,9 @@ class FastState:
     def time_stop(self): return read_i32(self.base, self.A["gTimeStopState"])
     @property
     def ttc_speed(self): return read_i16(self.base, self.A["gTTCSpeedSetting"])
+
+    @property
+    def camera_selection_flags(self): return read_u16(self.base, self.A["sSelectionFlags"])
     @property
     def gt(self): return read_u32(self.base, self.A["gGlobalTimer"])
     @property

@@ -300,6 +300,9 @@ class Emu:
             "health": st.health,
             "rng": f"{st.rng:#06x}",
             "gt": st.gt,
+            "cameraSelectionFlags": st.camera_selection_flags,
+            "camera_yaw": st.lakitu_yaw,
+            "ttc_speed": st.ttc_speed,
             "dialog": st.dialog,
             "in_save_menu": st.in_save_menu(),
             "busy": bool(st.busy()),
@@ -811,6 +814,84 @@ def parse_frames(args, n):
     return frames
 
 
+def parse_next_star(spec):
+    course, sep, bit = spec.upper().partition(":")
+    if not sep or course not in COURSES or len(bit) != 1 or bit not in "1234567":
+        raise argparse.ArgumentTypeError("expected COURSE:BIT (1-based), e.g. TTC:6")
+    return {"course": course, "mask": 1 << (int(bit) - 1)}
+
+
+def next_save_bits(before, after):
+    return [
+        {"course": course, "mask": 1 << bit}
+        for course, mask in after.items()
+        for bit in range(7)
+        if mask & ~before.get(course, 0) & (1 << bit)
+    ]
+
+
+def handoff_signature(emu):
+    st = emu.st
+    return {"level": st.level, "area": st.area, "stars": st.stars, "rng": st.rng,
+            "cameraSelectionFlags": st.camera_selection_flags, "ttc_speed": st.ttc_speed,
+            "course_masks": emu.course_masks()}
+
+
+def verify_handoff(candidate, reference, candidate_at, reference_at, rom=None, expected=None):
+    """Replay the reference continuation on both Frame-0 prefixes to its next pickup."""
+    cand_rom, cand_pads, _ = load_power_on_movie(candidate, rom)
+    ref_rom, ref_pads, _ = load_power_on_movie(reference, rom)
+    if cand_rom != ref_rom:
+        raise CliError("handoff requires movies on the same ROM")
+    if not (0 <= candidate_at <= len(cand_pads) and 0 <= reference_at < len(ref_pads)):
+        raise CliError("handoff checkpoints must be in the movies, with a continuation in the reference")
+    cand, ref = Emu(cand_rom), Emu(ref_rom)
+    cand.run_to(cand_pads, candidate_at)
+    ref.run_to(ref_pads, reference_at)
+    cs, rs = handoff_signature(cand), handoff_signature(ref)
+    differences = {key: [cs[key], rs[key]] for key in cs if cs[key] != rs[key]}
+    first_camera_yaw_diff = None
+    candidate_pickup = reference_pickup = None
+    for offset in range(len(ref_pads) - reference_at + 1):
+        if first_camera_yaw_diff is None and cand.st.lakitu_yaw != ref.st.lakitu_yaw:
+            first_camera_yaw_diff = {"offset": offset, "candidate": cand.st.lakitu_yaw,
+                                     "reference": ref.st.lakitu_yaw}
+        if offset:
+            if candidate_pickup is None and cand.st.stars > cs["stars"]:
+                candidate_pickup = {"frame": cand.frame, "bits": next_save_bits(cs["course_masks"], cand.course_masks())}
+            if ref.st.stars > rs["stars"]:
+                reference_pickup = {"frame": ref.frame, "bits": next_save_bits(rs["course_masks"], ref.course_masks())}
+                break
+        if reference_at + offset < len(ref_pads):
+            pad = ref_pads[reference_at + offset]
+            ref.step(pad)
+            cand.step(pad)
+    ref_bits = reference_pickup["bits"] if reference_pickup else []
+    if expected is None and len(ref_bits) == 1:
+        expected = ref_bits[0]
+    passed = (not differences and expected is not None and ref_bits == [expected]
+              and candidate_pickup is not None and candidate_pickup["bits"] == [expected])
+    return {"pass": passed, "candidate_frame": candidate_at, "reference_frame": reference_at,
+            "candidate_signature": cs, "reference_signature": rs, "differences": differences,
+            "expected_next_star": expected, "candidate_pickup": candidate_pickup,
+            "reference_pickup": reference_pickup, "first_camera_yaw_diff": first_camera_yaw_diff}
+
+
+def handoff_lines(result):
+    verdict = "PASS" if result["pass"] else "FAIL"
+    return [f"HANDOFF {verdict} expected={result['expected_next_star']} "
+            f"candidate={result['candidate_pickup']} reference={result['reference_pickup']}",
+            f"        signature differences={result['differences']} "
+            f"first camera yaw difference={result['first_camera_yaw_diff']}"]
+
+
+def cmd_handoff(args):
+    result = verify_handoff(args.candidate, args.reference, args.at, args.ref_at,
+                            args.rom, args.expect_next_star)
+    emit(args, result, handoff_lines(result))
+    return int(not result["pass"])
+
+
 def cmd_inspect(args):
     hdr, pads = read_m64(args.m64)
     rom, _, problems = detect_rom(hdr, len(pads), args.rom)
@@ -819,16 +900,48 @@ def cmd_inspect(args):
     rows = []
     lines = [f"FILE {args.m64} rom={rom.upper()} inputs={len(pads)}"]
     bhv = int(args.bhv, 16) if args.bhv else None
+    pending = []
+    baseline_masks = None
+    baseline_stars = None
+
+    def advance(frame):
+        while pending and emu.frame < frame:
+            emu.step(pads[emu.frame])
+            if emu.st.stars <= baseline_stars:
+                continue
+            bits = next_save_bits(baseline_masks, emu.course_masks())
+            if len(bits) == 1:
+                for row in pending:
+                    row["expected_next_star"] = {**bits[0], "frame": emu.frame}
+            pending.clear()
+
     for f in frames:
+        advance(f)
         emu.run_to(pads, f)
         s = emu.state()
+        expected = args.expect_next_star
+        s["expected_next_star"] = None
+        if expected is not None:
+            s["expected_next_star"] = {**expected, "already_saved": bool(
+                emu.course_masks()[expected["course"]] & expected["mask"])}
+        else:
+            if not pending:
+                baseline_masks, baseline_stars = emu.course_masks(), emu.st.stars
+            pending.append(s)
         s["next_input"] = list(pads[f]) if f < len(pads) else None
         if args.objects:
             s["objects"] = emu.objects(near=emu.st.pos if args.radius else None, radius=args.radius, bhv=bhv)
         rows.append(s)
+    advance(len(pads))
+    for s in rows:
+        f = s["frame"]
         lines.append(f"f={f:>7} L{s['level']}A{s['area']} {s['action']} {s['action_name']:<14} pos={s['pos']} fv={s['fvel']} "
                      f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} "
-                     f"time_stop={s['time_stop']:#x} mario_time_stop={int(s['mario_time_stop'])} next_in={s['next_input']}")
+                     f"cameraSelectionFlags={s['cameraSelectionFlags']:#x} camera_yaw={s['camera_yaw']} "
+                     f"ttc_speed={s['ttc_speed']} time_stop={s['time_stop']:#x} "
+                     f"mario_time_stop={int(s['mario_time_stop'])} next_in={s['next_input']}")
+        if s["expected_next_star"] is not None:
+            lines.append(f"    expected_next_star={s['expected_next_star']}")
         if args.objects:
             for o in s["objects"]:
                 value = f" coin_value={o['coin_value']}" if o["coin_value"] is not None else ""
@@ -1118,6 +1231,9 @@ def tree_lineage(run_dir, node):
 
 
 def cmd_export(args):
+    reference = args.handoff_reference
+    if (reference is None) != (args.handoff_at is None) or (args.expect_next_star and not reference):
+        raise CliError("export handoff requires --handoff-reference and --handoff-at")
     run_dir = args.run_dir.rstrip("/")
     cells = load_cells(run_dir)
     if not cells:
@@ -1163,6 +1279,11 @@ def cmd_export(args):
     if rom not in ("jp", "us"):
         raise CliError(f"cannot tell the run's ROM (got {rom!r}); pass --rom jp|us")
     out = args.out or os.path.join(run_dir, f"export_cell{c['cell'] if c['cell'] is not None else 'n' + str(c['node'])}.m64")
+    if reference is not None and (
+        os.path.realpath(out) == os.path.realpath(reference)
+        or (os.path.exists(out) and os.path.exists(reference) and os.path.samefile(out, reference))
+    ):
+        raise CliError("the export and handoff reference must be different files")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "wb") as fp:
         fp.write(build_header(None, n_in, rom))
@@ -1191,6 +1312,11 @@ def cmd_export(args):
         chk = v["checks"].get("expect_stars")
         if chk and chk.get("first_hit"):
             lines.append(f"       first_hit(stars>={c['stars']}) @ frame {chk['first_hit']['frame']}")
+    if reference is not None:
+        handoff = verify_handoff(out, reference, n_in, args.handoff_at, rom, args.expect_next_star)
+        result["handoff"] = handoff
+        lines.extend(handoff_lines(handoff))
+        rc = rc or int(not handoff["pass"])
     lines.append(f"NEXT   python3 tools/oss2_cli.py viewer-url {out}")
     emit(args, result, lines)
     return rc
@@ -2558,6 +2684,16 @@ def main(argv=None):
     sp.add_argument("--radius", type=float, help="with --objects: only objects within R units of Mario (sorted by distance)")
     sp.add_argument("--bhv", help="with --objects: only this behaviour address (hex)")
     sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--expect-next-star", type=parse_next_star, help="annotate a known continuation pickup as COURSE:BIT (1-based)")
+
+    sp = add("handoff", cmd_handoff, "Compare replay join signatures and verify the donor continuation through its next star.",
+             "example: oss2_cli.py handoff candidate.m64 donor.m64 --at 121450 --ref-at 121450")
+    sp.add_argument("candidate")
+    sp.add_argument("reference")
+    sp.add_argument("--at", type=int, required=True, help="candidate join frame")
+    sp.add_argument("--ref-at", type=int, required=True, help="reference join frame before the continuation")
+    sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--expect-next-star", type=parse_next_star, help="required first new save bit as COURSE:BIT (1-based)")
 
     sp = add("viewer-url", cmd_viewer_url, "Print a sm64-viewer URL (localhost:5173) that plays the .m64.",
              "examples:\n  oss2_cli.py viewer-url runs/jp120_m1_star33.m64 --start 40000 --title M1\n"
@@ -2587,6 +2723,9 @@ def main(argv=None):
     sp.add_argument("--list", type=int, help="print the top K cells and exit")
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--no-verify", action="store_true")
+    sp.add_argument("--handoff-reference", help="replay this donor's continuation after the exported endpoint")
+    sp.add_argument("--handoff-at", type=int, help="donor join frame")
+    sp.add_argument("--expect-next-star", type=parse_next_star, help="required first new save bit as COURSE:BIT (1-based)")
 
     sp = add("audit-atlas", cmd_audit_atlas, "Run `atlas_audit tas` on a reference replay (loops / root fallthrough), ROM auto-selected.",
              "examples:\n  oss2_cli.py audit-atlas oss2/atlases/star120_jp.json runs/jp120_m1_star33.m64\n"

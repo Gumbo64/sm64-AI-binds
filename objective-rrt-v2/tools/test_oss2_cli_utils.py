@@ -20,6 +20,91 @@ def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, rn
                            in_blocking_dialog=lambda: False, in_save_menu=lambda: save_menu, **fields)
 
 
+class HandoffTests(unittest.TestCase):
+    def replay_handoff(self, *, flags=4, clock=2, pickup=0x20, expected=None):
+        class Replay:
+            def __init__(self, _rom):
+                self.frame = 0
+                self.mask = 0
+                self.st = mario(level=14, stars=112, rng=0x7316, camera_selection_flags=4,
+                                ttc_speed=2, lakitu_yaw=100)
+
+            def run_to(self, pads, frame):
+                self.frame = frame
+                self.candidate = pads[0] == "candidate"
+                if self.candidate:
+                    self.st.camera_selection_flags = flags
+                    self.st.ttc_speed = clock
+
+            def step(self, pad):
+                self.frame += 1
+                if flags != 4 and self.candidate:
+                    self.st.lakitu_yaw = 101
+                if pad == "pickup":
+                    self.mask = pickup if self.candidate else 0x20
+                    self.st.stars += bool(self.mask)
+
+            def course_masks(self):
+                return {"TTC": self.mask}
+
+        with (
+            patch.object(oss2_cli, "load_power_on_movie", side_effect=[
+                ("jp", ["candidate"], []), ("jp", ["reference", "move", "pickup"], []),
+            ]),
+            patch.object(oss2_cli, "Emu", Replay),
+        ):
+            return oss2_cli.verify_handoff("cand.m64", "ref.m64", 1, 1, expected=expected)
+
+    def test_reference_pickup_sets_exact_expected_bit(self):
+        result = self.replay_handoff()
+        self.assertTrue(result["pass"])
+        self.assertEqual(result["expected_next_star"], {"course": "TTC", "mask": 0x20})
+        self.assertEqual(result["candidate_pickup"]["frame"], 3)
+        wrong = oss2_cli.parse_next_star("ttc:2")
+        self.assertFalse(self.replay_handoff(expected=wrong)["pass"])
+        self.assertFalse(self.replay_handoff(pickup=0x02)["pass"])
+        self.assertFalse(self.replay_handoff(pickup=0)["pass"])
+
+    def test_camera_selection_and_clock_are_required_and_yaw_is_traced(self):
+        result = self.replay_handoff(flags=0, clock=3)
+        self.assertFalse(result["pass"])
+        self.assertEqual(result["differences"], {"cameraSelectionFlags": [0, 4], "ttc_speed": [3, 2]})
+        self.assertEqual(result["first_camera_yaw_diff"], {"offset": 1, "candidate": 101, "reference": 100})
+
+    def test_inspect_reads_camera_and_clock_and_annotates_next_bit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            movie = Path(tmp, "empty.m64")
+            movie.write_bytes(oss2_cli.build_header(None, 1, "jp") + bytes(4))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                rc = oss2_cli.main(["inspect", str(movie), "--frames", "0", "--expect-next-star", "TTC:6", "--json"])
+        self.assertEqual(rc, 0)
+        row, = json.loads(output.getvalue())["frames"]
+        self.assertIsInstance(row["cameraSelectionFlags"], int)
+        self.assertIsInstance(row["ttc_speed"], int)
+        self.assertEqual(row["expected_next_star"], {"course": "TTC", "mask": 0x20, "already_saved": False})
+
+    def test_export_propagates_handoff_failure_and_reports_next_bit(self):
+        cell = {"cell": 0, "node": 42, "frames": 2, "level": 14, "area": 2,
+                "stars": 112, "keys": 1, "busy": False}
+        result = self.replay_handoff(flags=0)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(oss2_cli, "load_cells", return_value=[cell]),
+            patch.object(oss2_cli, "tree_lineage", return_value=bytes(8)),
+            patch.object(oss2_cli, "verify_handoff", return_value=result) as guard,
+        ):
+            output = io.StringIO()
+            movie = Path(tmp, "cell.m64")
+            with redirect_stdout(output):
+                rc = oss2_cli.main(["export", tmp, "--rom", "jp", "--out", str(movie), "--no-verify",
+                                    "--handoff-reference", "donor.m64", "--handoff-at", "121450", "--json"])
+            guard.assert_called_once_with(str(movie), "donor.m64", 2, 121450, "jp", None)
+            self.assertEqual(rc, 1)
+            self.assertEqual(json.loads(output.getvalue())["handoff"], result)
+            self.assertEqual(movie.stat().st_size, 0x408)
+
+
 class TrialReplayTests(unittest.TestCase):
     def test_zoned_trial_reports_pickups_arrival_and_controllable_endpoint(self):
         frames = [
@@ -147,7 +232,8 @@ class InspectionTests(unittest.TestCase):
 
     def test_inspect_reports_raw_and_mario_time_stop_flags(self):
         st = mario(vel=(0, 0, 0), fvel=0, yaw=0, act=3, health=0x880, rng=0, gt=30, coins=95,
-                   dialog=-1, busy=lambda: False, time_stop=0x4A)
+                   dialog=-1, busy=lambda: False, time_stop=0x4A,
+                   camera_selection_flags=4, lakitu_yaw=0, ttc_speed=2)
         row = oss2_cli.Emu.state(SimpleNamespace(frame=29, st=st))
         self.assertEqual(row["time_stop"], 0x4A)
         self.assertTrue(row["mario_time_stop"])
