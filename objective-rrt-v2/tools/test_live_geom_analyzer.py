@@ -1,0 +1,231 @@
+import ctypes
+from dataclasses import replace
+import math
+from pathlib import Path
+import struct
+from types import SimpleNamespace
+import unittest
+
+import live_geom_analyzer as geo
+from oss2_cli import Emu, WASM, jc, load_power_on_movie
+
+
+CELL = geo.cell_at(0, 0)
+OWNER_A = geo.Owner(3, 0x7F9890, "bhvSeesawPlatform", 0x700, 1, 13, 104000, 0, -50.0)
+OWNER_B = geo.Owner(19, 0x7F99C0, "bhvTTCPendulum", 0x404, 0, 9, 0, 0)
+KEY_A = (3, OWNER_A.behavior, OWNER_A.model, 0)
+KEY_B = (19, OWNER_B.behavior, OWNER_B.model, 0)
+
+
+def wall(x, *, owner=0, address=0x800, direction=1):
+    return geo.Triangle(address, "wall", 0, ((x, 0, 0), (x, 100, 0), (x, 0, 100)),
+                        (direction, 0, 0), -direction * x, owner, bool(owner))
+
+
+def floor(y, *, owner=0, address=0x900, surface_type=0, ny=1.0):
+    return geo.Triangle(address, "floor", surface_type, ((0, y, 0), (0, y, 400), (400, y, 0)),
+                        (0, ny, 0), -ny * y, owner, bool(owner))
+
+
+def scene(frame=20, *, dynamic=None, static=None, static_floors=(), dynamic_floors=(), pos=(20, 100, 20)):
+    dynamic = dynamic or {}
+    owners = {tri.owner: OWNER_A if key[0] == 3 else OWNER_B for key, tri in dynamic.items()}
+    return geo.Scene(frame, (13, 1), 0, {"mario": pos}, static or {}, dynamic,
+                     {CELL: static_floors}, {CELL: dynamic_floors}, owners)
+
+
+class TriangleTests(unittest.TestCase):
+    def test_triangle_distance_checks_edge_face_intersection(self):
+        # No vertex is on the other triangle; an edge pierces its interior.
+        a = ((0, 0, 0), (0, 100, 0), (0, 0, 100))
+        b = ((-50, 20, 20), (50, 20, 20), (50, 60, 20))
+        self.assertEqual(geo.triangle_distance(a, b), 0)
+        self.assertEqual(geo.triangle_distance(a, wall(57).vertices), 57)
+
+    def test_swept_surface_crosses_static_between_frames(self):
+        fixed = wall(0)
+        before = scene(20, dynamic={KEY_A: wall(-100, owner=0x1200)}, static={fixed.address: fixed})
+        after = scene(21, dynamic={KEY_A: wall(100, owner=0x1200)}, static={fixed.address: fixed})
+        rows = geo.analyze([before, after], 21, 150)["seams"]
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual((row["frame"], row["kind"], row["pair"], row["distance"]), (21, "clip", "dynamic-static", 0))
+        self.assertEqual(row["fraction_from_previous_frame"], 0.5)
+        obj = row["moving"]["object"]
+        self.assertEqual((obj["slot"], obj["face_angle_pitch"], obj["seesaw_pitch_velocity"]), (3, 104000, -50))
+
+    def test_relative_dynamic_motion_and_strict_sixty_unit_limit(self):
+        a = wall(0, owner=0x1200)
+        b0 = wall(70, owner=0x1400, address=0x1100, direction=-1)
+        previous = scene(dynamic={KEY_A: a, KEY_B: b0})
+        for gap, expected in ((59, 1), (60, 0), (61, 0)):
+            with self.subTest(gap=gap):
+                b = wall(gap, owner=0x1400, address=0x1100, direction=-1)
+                current = scene(21, dynamic={KEY_A: a, KEY_B: b})
+                rows = geo.analyze([previous, current], 21, 150)["seams"]
+                self.assertEqual(len(rows), expected)
+                if rows:
+                    self.assertEqual((rows[0]["kind"], rows[0]["pair"], rows[0]["distance"]),
+                                     ("pinch", "dynamic-dynamic", gap))
+                    self.assertEqual(rows[0]["moving"]["object"]["slot"], 19)
+
+    def test_same_owner_triangles_never_form_a_seam(self):
+        a = wall(0, owner=0x1200)
+        b = wall(10, owner=0x1200, address=0x1100)
+        self.assertEqual(geo.analyze([scene(dynamic={KEY_A: a, (*KEY_A[:-1], 1): b})], 20, 150)["seams"], [])
+
+    def test_model_replacement_does_not_interpolate_unrelated_triangles(self):
+        fixed = wall(0)
+        old = scene(dynamic={KEY_A: wall(-100, owner=0x1200)}, static={fixed.address: fixed})
+        new_key = (*KEY_A[:2], 0x1050, 0)
+        new = scene(21, dynamic={new_key: wall(100, owner=0x1200)}, static={fixed.address: fixed})
+        self.assertEqual(geo.analyze([old, new], 21, 150)["seams"], [])
+
+
+class FloorTests(unittest.TestCase):
+    def test_floor_order_buffer_intangible_and_dynamic_height(self):
+        lower, higher = floor(40), floor(80)
+        pos = (20, 40, 20)
+        self.assertIs(scene(static_floors=[lower, higher]).floor(pos)[1], lower)
+        transparent = floor(240, surface_type=geo.INTANGIBLE)
+        dynamic = floor(70, owner=0x1200)
+        s = scene(static_floors=[transparent, lower], dynamic_floors=[dynamic])
+        self.assertEqual(s.floor((20, 190, 20)), ("floor", dynamic, 70))
+        self.assertEqual(s.floor((20, -40, 20))[0], "null_floor")
+        self.assertEqual(s.floor((8192, 40, 20))[0], "out_of_bounds")
+        self.assertIs(s.floor((65536 + 20, 65536 + 190, 20))[1], dynamic)
+
+    def test_death_floor_and_dynamic_floor_removal_are_reported(self):
+        high = floor(90, owner=0x1200)
+        death = floor(0, surface_type=0xA)
+        old = scene(20, dynamic={KEY_A: high}, static_floors=[death], dynamic_floors=[high])
+        new = scene(21, static_floors=[death])
+        findings = geo.analyze([old, new], 21, 20)
+        row, = findings["pockets"]
+        self.assertEqual((row["kind"], row["frame"], row["floor_height"]), ("death_exit", 21, 0))
+        self.assertEqual(row["lost_dynamic_floor"]["object"]["slot"], 3)
+        phase, = findings["surface_changes"]
+        self.assertEqual((phase["kind"], phase["frame"], phase["surface_frame"]), ("unloaded", 21, 20))
+
+    def test_pockets_probe_around_live_star_and_mario(self):
+        s = scene(pos=(8170, 100, 20))
+        s.centers["star:6"] = (20, 100, 20)
+        findings = geo.analyze([s], 20, 64)
+        self.assertIn(("mario", "out_of_bounds"),
+                      {(row["anchor"], row["kind"]) for row in findings["pockets"]})
+        self.assertIn(("star:6", "null_floor"),
+                      {(row["anchor"], row["kind"]) for row in findings["pockets"]})
+
+    def test_dynamic_slope_thresholds_include_equality_and_floor_to_wall(self):
+        flat = floor(90, owner=0x1200, surface_type=0x14, ny=geo.BUTT_BOUNCE_NY)
+        steep = replace(flat, normal=(0, geo.steep_limit(0x14, 0), 0))
+        a = scene(20, dynamic={KEY_A: replace(flat, normal=(0, 0.98, 0))})
+        b = scene(21, dynamic={KEY_A: flat})
+        c = scene(22, dynamic={KEY_A: steep})
+        d = scene(23, dynamic={KEY_A: wall(20, owner=0x1200)})
+        events = geo.analyze([a, b, c, d], 21, 100)["slope_windows"]
+        self.assertEqual({(r["frame"], r["kind"], r["change"]) for r in events},
+                         {(21, "butt_bounce", "entered"), (22, "butt_bounce", "left"),
+                          (22, "steep_blj", "entered"), (23, "steep_blj", "left")})
+
+    def test_edge_probes_sample_both_sides_of_live_floor(self):
+        triangle = floor(20, owner=0x1200)
+        points = set(geo.edge_probes([triangle, triangle], (0, 40, 200), 20))
+        self.assertEqual(points, {(-8.0, 40, 200.0), (0.0, 40, 200.0), (8.0, 40, 200.0)})
+
+
+class PartitionTests(unittest.TestCase):
+    def setUp(self):
+        self.memory = ctypes.create_string_buffer(0x31000)
+        self.emu = SimpleNamespace(b=ctypes.addressof(self.memory), mlen=len(self.memory), A={
+            "gDynamicSurfacePartition": 0x1000, "gStaticSurfacePartition": 0x3000,
+            "sDynamicSurfacePool": 0x5000, "gSurfaceNodesAllocated": 0x5004,
+        })
+
+    def put(self, address, fmt, *data):
+        struct.pack_into("<" + fmt, self.memory, address, *data)
+
+    def test_partition_deduplicates_triangles_but_preserves_floor_orders(self):
+        a, b = 0x7100, 0x7200
+        for address, tri in ((a, floor(0)), (b, floor(40))):
+            self.put(address, "hhbbhh9h4fI", tri.surface_type, 0, 0, 0, -5, 100,
+                     *(v for p in tri.vertices for v in p), *tri.normal, tri.offset, 0)
+        self.put(0x5004, "I", 3)
+        self.put(0x1000, "I", 0x6000)
+        self.put(0x1018, "I", 0x6010)
+        self.put(0x6000, "II", 0x6008, b)
+        self.put(0x6008, "II", 0, a)
+        self.put(0x6010, "II", 0, a)
+        static, _ = geo.read_partition(self.emu, False, [(0, 0), (1, 0)])
+        dynamic, floors = geo.read_partition(self.emu, True, [(0, 0), (1, 0)])
+        self.assertEqual(static, {})
+        self.assertEqual(len(dynamic), 2)
+        self.assertEqual([s.address for s in floors[0, 0]], [b, a])
+        self.assertIs(floors[0, 0][1], floors[1, 0][0])
+
+    def test_pool_addresses_follow_allocation_order_across_blocks(self):
+        self.put(0x5000, "I", 0x5100)
+        self.put(0x7000, "II", 0, 0)
+        self.put(0x5100, "III", 0x6200, 200, 48)
+        self.put(0x6200, "II", 0x7000, 0)
+        self.assertEqual(geo.dynamic_pool_order(self.emu), {0x7008: 0, 0x7038: 1, 0x6208: 2})
+
+    def test_rejects_cyclic_list(self):
+        self.put(0x5004, "I", 5)
+        self.put(0x1000, "I", 0x6000)
+        self.put(0x6000, "II", 0x6000, 0x7100)
+        with self.assertRaisesRegex(geo.CliError, "invalid gDynamicSurfacePartition"):
+            geo.read_partition(self.emu, True, [(0, 0)])
+
+    def test_live_seesaw_reads_full_pitch_and_behavior_specific_velocity(self):
+        emu = self.emu
+        emu.A.update(gCurrentArea=0x100, gObjectPool=0x9000, sDelayedWarpOp=0x110)
+        emu.rom, emu.frame = "jp", 21
+        emu.st = SimpleNamespace(pos=(20, 100, 20), level=13, area=1, refresh_base=lambda: None)
+        emu.game = SimpleNamespace(memory=SimpleNamespace(data_len=lambda _: emu.mlen), store=None)
+        owner = emu.A["gObjectPool"] + 3 * jc.OBJECT_SIZE
+        self.put(0x100, "I", 0x5200)
+        self.put(0x5000, "I", 0x5100)
+        self.put(0x5004, "I", 1)
+        self.put(0x5100, "III", 0x7000, 100, 48)
+        self.put(0x7000, "II", 0, 0)
+        self.put(0x1000 + (8 * 16 + 8) * 24, "I", 0x6000)
+        self.put(0x6000, "II", 0, 0x7008)
+        tri = floor(90, owner=owner)
+        self.put(0x7008, "hhbbhh9h4fI", 0, 0, 1, 0, 85, 95,
+                 *(v for p in tri.vertices for v in p), *tri.normal, tri.offset, owner)
+        self.put(owner + jc.OBJ_behavior, "I", OWNER_A.behavior)
+        self.put(owner + jc.OBJ_collisionData, "I", OWNER_A.model)
+        self.put(owner + jc.OBJ_oFaceAnglePitch, "i", -104000)
+        self.put(owner + jc.OBJ_oSeesawPlatformPitchVel, "f", 50)
+        scene = geo.read_scene(emu, 120)
+        self.assertEqual(list(scene.dynamic), [KEY_A])
+        self.assertEqual(scene.floor((20, 100, 20))[1].owner, owner)
+        data = scene.owners[owner].report()
+        self.assertEqual((data["name"], data["face_angle_pitch"], data["seesaw_pitch_velocity"]),
+                         ("bhvSeesawPlatform", -104000, 50.0))
+
+
+class LiveReplayTests(unittest.TestCase):
+    def test_jp_and_us_live_surface_partitions(self):
+        cases = (
+            ("jp", Path(jc.BASE_DIR) / "runs/ds_swarm/master_live_120star_jp.m64", 125500),
+            ("us", Path(jc.US_M64).with_name("tasvideos-7310M-120star.m64"), 116546),
+        )
+        if not all(Path(WASM[rom]).exists() and path.exists() for rom, path, _ in cases):
+            self.skipTest("JP/US headless WASM and reference movies are optional")
+        for rom, path, frame in cases:
+            with self.subTest(rom=rom):
+                _, pads, _ = load_power_on_movie(path, rom)
+                emu = Emu(rom)
+                emu.run_to(pads, frame)
+                s = geo.read_scene(emu, 1200)
+                self.assertTrue(s.static)
+                self.assertTrue(s.dynamic)
+                self.assertTrue(all(owner.name and owner.slot is not None for owner in s.owners.values()))
+                for tri in s.dynamic.values():
+                    self.assertAlmostEqual(math.hypot(*tri.normal), 1, places=5)
+
+
+if __name__ == "__main__":
+    unittest.main()
