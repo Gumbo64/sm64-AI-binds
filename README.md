@@ -50,10 +50,21 @@ Nothing in the search core (Atlas tree, bucketed archive, Directive runner, spee
 | **Adaptive Loop** | Graft the US TAS onto JP, then tighten frames | **Cross-embodiment demo grafting** (teleop/mocap onto a new morphology), then tighten time/energy | Discovery → demo-guided search → trajopt |
 | **Verified Output** | Frame-0 `.m64`, `visit_portfolio.json` | Diverse, physically valid trajectories for **BC / diffusion / RL dataset synthesis** | Trajectory dataset synthesis |
 
+### Live Replanning for Robotics (Atlas-Guided MPC)
+
+For closed-loop robotics under slip, disturbances, and sim-to-real mismatch, keep the exact same **Atlas, Facets, and Directives**, and swap one-shot open-loop commit for **receding-horizon re-sampling**:
+
+1. **Sync to live state:** `load_state(s_real)` from robot sensors / state estimation.
+2. **Locate stage & next subgoal:** `Tree::key(s_real)` maps the live state into the Atlas (automatically catching fallbacks, e.g. dropped grasp → `Approach`) and picks the nearest forward archive anchor (the robotics equivalent of `ReachRoute`).
+3. **Re-sample short horizon (`0.3s–1.5s`) at 10–50 Hz:** run Directive-seeded GA / CEM / MPPI from `s_real`, warm-started by shifting the previous tick's plan (GPU-batched in MuJoCo MJX / Warp / Brax).
+4. **Execute `1..k` control steps, observe, repeat** — while an optional slow background loop keeps expanding the global Atlas whenever obstacles or objects move macroscopically.
+
+Plain MPC (MPPI / CEM / MJPC) gets trapped in contact-mode local minima; **Atlas-Guided MPC** gives short-horizon sampling global topological guidance and recovery memory.
+
 **Where OSS2 shines vs doesn't:**
-- ✅ **Shines** at long-horizon, sparse-reward, contact-rich planning and demonstration synthesis.
-- ⚠️ **Needs** fast deterministic save/restore — simulation only, not real hardware directly.
-- ⚠️ **Outputs open-loop plans**, not a deployed controller: pair with BC/RL/MPC for sim-to-real. A new domain needs 3–5 core Directives first.
+- ✅ **Shines** at long-horizon, sparse-reward, contact-rich planning, demonstration synthesis, and Atlas-guided online replanning.
+- ⚠️ **Needs** a fast deterministic simulator with save/restore (`load_state` from real sensors for closed-loop MPC — never runs raw rollouts on physical hardware).
+- ⚠️ **Requires domain scaffolding:** a new domain needs a minimal Atlas and 3–5 core Directives first; for ultra-low-latency deployment without a live sim, distill the trajectories into a BC / diffusion / RL policy.
 
 📘 Porting blueprint: [`.agents/skills/oss2-porting-new-game/SKILL.md`](.agents/skills/oss2-porting-new-game/SKILL.md)
 
