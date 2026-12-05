@@ -47,6 +47,8 @@ fn atlas_audit_help() -> &'static str {
         "    --rom <rom.z64>            SM64 ROM (overrides OSS_ROM / SM64_ROM)\n",
         "    --max-loops <N>            Max controllable loops printed (default: 30)\n",
         "    --from-frame0              Start auditing at frame 0 (default: after menu)\n",
+        "    --from <F>                 First frame counted (inclusive, replay starts at power-on)\n",
+        "    --to <F>                   Last frame counted (inclusive, defaults to movie end)\n",
         "    --dump <START..END>        Print per-frame state trace for frame range\n",
         "    --max-root-frames <N>      Fail (exit != 0) if root fallthrough frames > N\n",
         "    --max-loop-pct <F>         Fail (exit != 0) if controllable loop % > F\n",
@@ -77,6 +79,8 @@ struct TasAuditOpts<'a> {
     rom_path: Option<&'a str>,
     max_loops: usize,
     start_after_menu: bool,
+    from: Option<usize>,
+    to: Option<usize>,
     dump: Option<(usize, usize)>,
     json: bool,
     max_root_frames: Option<usize>,
@@ -90,6 +94,8 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
         rom_path,
         max_loops,
         start_after_menu,
+        from,
+        to,
         dump,
         json,
         max_root_frames,
@@ -100,6 +106,10 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     let schema = std::fs::read_to_string(atlas_path).with_context(|| format!("reading {atlas_path}"))?;
     let tree = Tree::load(&schema)?;
     let pads = load_m64(m64_path).with_context(|| format!("reading {m64_path}"))?;
+    let last = to.unwrap_or(pads.len());
+    let first = from.unwrap_or(usize::from(start_after_menu && last != 0));
+    anyhow::ensure!(first <= last && last <= pads.len(),
+        "invalid audit window {first}..={last} for a {}-input movie", pads.len());
     let mut game = game_gen.create_game()?;
     let root_name = tree.insts[0].name.clone().unwrap_or_else(|| format!("{}#0", tree.insts[0].kind));
     let mut root_fallthrough_frames = 0usize;
@@ -115,7 +125,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     let mut per_stage: BTreeMap<String, (usize, HashSet<Box<[Entry]>>)> = BTreeMap::new();
     let mut active_frames = 0usize;
     let mut ctrl_frames = 0usize;
-    let mut started = !start_after_menu;
+    let mut started = from.is_some() || !start_after_menu;
     let mut visited_bowser3 = false;
     let mut max_stars = 0i16;
     let mut max_keys = 0u8;
@@ -127,10 +137,24 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     let mut long_jump_frames = 0usize;
     let mut dive_frames = 0usize;
 
-    for (t, &pad) in pads.iter().enumerate() {
-        game.step_game(pad)?;
-        let f = t + 1;
-        let st = read_state(&game, f as u32, tree.objects);
+    for f in 0..=last {
+        if f > 0 {
+            game.step_game(pads[f - 1])?;
+        }
+        // Start from power-on, but read only the boundary state before the
+        // window so a star or life carried in is not counted as a new event.
+        if f + 1 < first {
+            continue;
+        }
+        let st = read_state(&game, f as u32, f >= first && tree.objects);
+        if f < first {
+            prev_lives = st.lives;
+            prev_lv = st.level;
+            prev_cs = st.course_stars;
+            max_stars = st.stars;
+            max_keys = st.keys;
+            continue;
+        }
         if let Some((df0, df1)) = dump {
             if f >= df0 && f <= df1 {
                 println!(
@@ -175,7 +199,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
             visited_bowser3 = true;
         }
         // Stop once Bowser 3 credits scenes begin (after level==34 is left into credits roll).
-        if visited_bowser3 && matches!(st.level, 15 | 24 | 12 | 9) && st.play_mode == 0 && !st.controllable() {
+        if from.is_none() && to.is_none() && visited_bowser3 && matches!(st.level, 15 | 24 | 12 | 9) && st.play_mode == 0 && !st.controllable() {
             continue;
         }
         active_frames += 1;
@@ -279,6 +303,8 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
             "m64": m64_path,
             "rom_version": rom_version,
             "total_frames": pads.len(),
+            "from_frame": first,
+            "to_frame": last,
             "active_frames": active_frames,
             "controllable_frames": ctrl_frames,
             "stars": max_stars,
@@ -312,6 +338,9 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     println!("=== ATLAS TAS NON-LOOPING AUDIT ===");
     println!("Atlas:             {atlas_path} ({} Facets)", tree.insts.len());
     println!("TAS:               {m64_path} ({} total, {active_frames} active, {ctrl_frames} controllable, stars={max_stars}, keys={max_keys})", pads.len());
+    if from.is_some() || to.is_some() {
+        println!("Audit window:      {first}..={last}");
+    }
     println!("Buckets visited:   {distinct} distinct ({} controllable, {} transitions, {:.2}x compression)", ctrl_seen.len(), dwells.len(), comp);
     println!("Dwell fidelity:    mean={mean_dwell:.2}f | p50={p50}f | p95={p95}f | max={pmax}f");
     println!(
@@ -647,6 +676,7 @@ fn main() -> Result<()> {
             let (mut atlas, mut m64, mut rom, mut max_loops, mut from_f0, mut dump) =
                 (None, None, None, 30usize, false, None);
             let (mut json, mut max_root_frames, mut max_loop_pct) = (false, None, None);
+            let (mut from, mut to) = (None, None);
             let mut i = 2;
             while i < args.len() {
                 match args[i].as_str() {
@@ -655,6 +685,8 @@ fn main() -> Result<()> {
                     "--rom" => { rom = args.get(i + 1).cloned(); i += 2; }
                     "--max-loops" => { max_loops = args.get(i + 1).context("missing --max-loops N")?.parse()?; i += 2; }
                     "--from-frame0" => { from_f0 = true; i += 1; }
+                    "--from" => { from = Some(args.get(i + 1).context("missing --from F")?.parse()?); i += 2; }
+                    "--to" => { to = Some(args.get(i + 1).context("missing --to F")?.parse()?); i += 2; }
                     "--json" => { json = true; i += 1; }
                     "--max-root-frames" => { max_root_frames = Some(args.get(i + 1).context("missing --max-root-frames N")?.parse()?); i += 2; }
                     "--max-loop-pct" => { max_loop_pct = Some(args.get(i + 1).context("missing --max-loop-pct F")?.parse()?); i += 2; }
@@ -673,6 +705,8 @@ fn main() -> Result<()> {
                 rom_path: rom.as_deref(),
                 max_loops,
                 start_after_menu: !from_f0,
+                from,
+                to,
                 dump,
                 json,
                 max_root_frames,

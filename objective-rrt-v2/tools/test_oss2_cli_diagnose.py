@@ -56,5 +56,16 @@ class DiagnoseDirectiveTests(unittest.TestCase):
                     self.assertEqual(findings["improved"]["level"], "PASS")
 
 
+    def test_inspection_hint_clamps_to_an_export_that_ends_before_the_trial(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            (run_dir / "best.m64").write_bytes(bytes(0x400 + 4 * 88))
+            (run_dir / "search.log").write_text("trial (20): best=-\ndone: 1 iterations\n")
+            (run_dir / "cmd.txt").write_text("atlas_search atlas.json --trial-from 120 --trial-goal stars:6")
+            findings = {row["code"]: row for row in oss2_cli.diagnose_run(tmp, replay=False)}
+            self.assertIn("before trial start f120", findings["inspect"]["msg"])
+            self.assertIn("--frames 88,88", findings["inspect"]["next"])
+
+
 if __name__ == "__main__":
     unittest.main()
