@@ -91,7 +91,7 @@ const STALL_CLIMB_YAW_BASE: i32 = 12803;
 
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_MOATWARP").is_ok_and(|v| v == "1")) && enabled("moatwarp")
+    *ON.get_or_init(|| obrrt_core::flags::var("OBRRT_MOATWARP").is_ok_and(|v| v == "1")) && enabled("moatwarp")
 }
 
 fn hd(a: [f32; 3], b: [f32; 3]) -> f32 {

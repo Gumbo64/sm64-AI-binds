@@ -662,6 +662,26 @@ impl Search {
         true
     }
 
+    /// Holds a loaded incumbent (`--load-m64` in guide mode) as the completion
+    /// to beat if replaying it from power-on reaches the Grand Star. Returns
+    /// the Grand Star frame. Without this, a guide-mode whole-run search
+    /// promoted the first *ending* it reached (a slower lineage that played on
+    /// to the Peach descent past the incumbent's last input) and exported it:
+    /// 134,793f vs the incumbent's 134,755f. With a held goal, promotion adopts
+    /// the incumbent as the route and only a verified faster Grand Star replaces it.
+    pub fn adopt_incumbent(&mut self, pads: &[GamePad]) -> Result<Option<u32>> {
+        let mut chk = GoalCheck::new(self, Arc::new(pads.to_vec()))?;
+        let gs = loop {
+            if let Some(end) = chk.step(Duration::from_secs(3600))? {
+                break end;
+            }
+        };
+        if let Some(f) = gs {
+            self.adopt_goal(pads[..f as usize].to_vec());
+        }
+        Ok(gs)
+    }
+
     /// Brings the held completion up to date: the route's own run to the Grand
     /// Star is the first one, and a faster way to the route's last milestone
     /// (the entry to the final fight) followed by the route's remaining inputs
@@ -728,18 +748,9 @@ impl Search {
         Ok(self.archive.path(self.archive.cells[self.export_cell()].node as usize))
     }
 
-    /// The best-progress cell if it is an ending state (the goal reached in a
-    /// live search): the credits, or a Bowser fight won, or an atlas stage
-    /// worth `stage_bonus >= 1000`.
+    /// The best-progress cell if it is an ending state (see [`crate::archive::Archive::ending_cell`]).
     pub fn ending_cell(&self) -> Option<usize> {
-        let best = self.archive.best_progress_cell();
-        let c = &self.archive.cells[best];
-        let lv = (self.archive.nodes[c.node as usize].zone >> 8) as u16;
-        let (ky, st) = crate::speed::progress(c);
-        let (stars, keys) = (st.unwrap_or(0), ky.unwrap_or(0));
-        let is_ending = (matches!(lv, 16 | 9 | 12 | 24) && keys >= 1 && stars >= 16 && c.busy)
-            || self.tree.group_stage_bonus(c.group as usize).is_some_and(|b| b >= 1000);
-        is_ending.then_some(best)
+        self.archive.ending_cell()
     }
 
     /// The cell `--export-m64` writes: the trial's best, else (speed mode with a

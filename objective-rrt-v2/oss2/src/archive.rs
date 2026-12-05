@@ -1591,7 +1591,7 @@ impl Archive {
             match (lv, area) {
                 // Only `busy` ending/credits cutscenes on L16 (or L9/L24/L12) after Bowser 3
                 // count as ending; controllable L16 is just walking out the castle front door!
-                (16, _) if stars_i >= 16 && busy => 5000,
+                (16, _) if stars_i >= 16 && crate::speed::is_peach_ending(16, area as u8, busy, pos) => 5000,
                 (34, _) => 14,
                 (21, _) => 10,
                 (6, 2) => 6,
@@ -1782,7 +1782,7 @@ impl Archive {
                 g.best_frames = g.best_frames.min(frames);
                 self.note_best(i);
                 self.thin_coin_pareto(&f.key, damaged);
-                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos[1]))
+                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos))
                     && frames >= self.trial_from
                     && frames < self.trial_cap
                 {
@@ -1795,7 +1795,7 @@ impl Archive {
             let star_set = self.intern_star_bits(f.star_bits);
             let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
             self.thin_coin_pareto(&key_copy, damaged);
-            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos[1]))
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos))
                 && frames >= self.trial_from
                 && frames < self.trial_cap
             {
@@ -1835,7 +1835,7 @@ impl Archive {
             let g = &mut self.groups[self.cells[i].group as usize];
             g.best_frames = g.best_frames.min(frames);
             self.note_best(i);
-            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos[1]))
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos))
                 && frames >= self.trial_from
                 && frames < self.trial_cap
             {
@@ -1846,7 +1846,7 @@ impl Archive {
         }
         let star_set = self.intern_star_bits(f.star_bits);
         let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
-        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos[1]))
+        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos))
             && frames >= self.trial_from
             && frames < self.trial_cap
         {
@@ -1950,7 +1950,7 @@ impl Archive {
             !c.dominated
                 && c.frames >= lo
                 && c.frames < hi
-                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos[1]))
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos))
         };
         // Press through any unvisited busy cell in [lo .. hi).
         if !self.pending_busy.is_empty() && rng.random_bool(0.35) {
@@ -2219,7 +2219,9 @@ impl Archive {
         let z = self.nodes[c.node as usize].zone;
         let lv = z >> 8;
         let st_val = st.unwrap_or(0) as i32;
-        let endgame = if lv == 25 || (lv == 16 && c.busy && st_val >= 16 && c.pos[1] >= 4000) {
+        // Ending = LEVEL_ENDING (25) or the real Peach descent (x=z=0, see
+        // `speed::is_peach_ending`); never just any busy grounds state at y>=4000.
+        let endgame = if lv == 25 || (st_val >= 16 && crate::speed::is_peach_ending(lv as u16, (z & 0xFF) as u8, c.busy, c.pos)) {
             3
         } else if lv == 34 {
             2
@@ -2237,6 +2239,28 @@ impl Archive {
         let (e, k, s, d, r) = self.progress_key(i);
         let f = |v: i32, bits: u32| (v.max(0) as u64).min((1 << bits) - 1);
         (f(e, 4) << 40) | (f(k, 8) << 32) | (f(s, 10) << 22) | (f(d, 2) << 20) | f(r, 20)
+    }
+
+    /// The best-progress cell if it is an ending state (a live search reached
+    /// the goal): LEVEL_ENDING (25), the Peach descent ([`crate::speed::is_peach_ending`],
+    /// Mario pinned at x=z=0), or a `busy` cell of an atlas Stage worth
+    /// `stage_bonus >= 1000`. A busy castle-grounds/course state with >=16 stars is
+    /// NOT an ending (a 118★ course exit once promoted itself to the goal of a 120★
+    /// search), and no cell is the ending while another cell holds more stars.
+    pub fn ending_cell(&self) -> Option<usize> {
+        let best = self.best_progress_cell();
+        let c = &self.cells[best];
+        let zone = self.nodes[c.node as usize].zone;
+        let (lv, area) = ((zone >> 8) as u16, (zone & 0xFF) as u8);
+        let (ky, st) = crate::speed::progress(c);
+        let (stars, keys) = (st.unwrap_or(0), ky.unwrap_or(0));
+        let is_ending = (keys >= 1 && stars >= 16 && (lv == 25 || crate::speed::is_peach_ending(lv, area, c.busy, c.pos)))
+            || (c.busy && self.stage_bonuses.get(c.group as usize).copied().flatten().is_some_and(|b| b >= 1000));
+        if !is_ending {
+            return None;
+        }
+        let max_stars = self.cells.iter().map(|x| crate::speed::progress(x).1.unwrap_or(0)).max().unwrap_or(0);
+        (stars >= max_stars).then_some(best)
     }
 
     /// Best bucket in the archive ordered by:

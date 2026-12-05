@@ -196,7 +196,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
 
 fn static_id() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_STATIC_ID").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| crate::flags::var("OBRRT_STATIC_ID").is_ok_and(|v| v == "1"))
 }
 
 /// Behaviours without SET_HOME whose objects stay where the level put them.

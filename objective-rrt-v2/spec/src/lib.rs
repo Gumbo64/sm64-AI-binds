@@ -626,11 +626,11 @@ pub fn from_env() -> Result<Option<&'static [Arc<Spec>]>> {
     if SPECS.get().is_none() {
         let path = match PATH_OVERRIDE.get() {
             Some(p) => Ok(p.clone()),
-            None => std::env::var("OBRRT_SPEC"),
+            None => obrrt_core::flags::var("OBRRT_SPEC"),
         };
         let v = match path {
             Ok(p) if !p.is_empty() => {
-                let run = std::env::var("OBRRT_SPEC_RUN").ok();
+                let run = obrrt_core::flags::var("OBRRT_SPEC_RUN").ok();
                 let specs = load(&p, run.as_deref())?;
                 eprintln!("OBRRT_SPEC: {} spec objectives from {p}: {}", specs.len(), specs.iter().map(|s| s.label()).collect::<Vec<_>>().join(", "));
                 Some(specs.into_iter().map(Arc::new).collect())

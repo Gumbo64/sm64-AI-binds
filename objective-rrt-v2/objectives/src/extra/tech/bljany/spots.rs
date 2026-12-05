@@ -44,7 +44,7 @@ use super::objscan::Frame;
 
 pub fn on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_BLJ_SPOTS").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| obrrt_core::flags::var("OBRRT_BLJ_SPOTS").is_ok_and(|v| v == "1"))
 }
 
 pub const MERGE_DIST: f32 = 100.0;
@@ -139,7 +139,7 @@ pub fn install() {
             let i = note(zone, "static", if riser { "Riser" } else { "Preset" }, start, yaw.unwrap_or(0), start, "preset", 0, None, false);
             reg().lock().unwrap().spots[i].runs.push(format!("preset:{name}"));
         }
-        if let Ok(path) = std::env::var("OBRRT_BLJ_SPOTS_CATALOG") {
+        if let Ok(path) = obrrt_core::flags::var("OBRRT_BLJ_SPOTS_CATALOG") {
             load_catalog(&path);
         }
     });

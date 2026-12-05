@@ -286,6 +286,17 @@ pub fn is_grand_star(s: &St) -> bool {
     s.level == 34 && s.action == ACT_JUMBO_STAR_CUTSCENE
 }
 
+/// Whether a cell's state (castle grounds L16 A1 `busy`, Mario at `pos`) is the
+/// post-Grand-Star Peach ending descent (`ACT_END_PEACH_CUTSCENE`). In that
+/// cutscene the game pins Mario at exactly `x = z = 0` while he descends from
+/// y ~8000 (checked live on the JP 120★ master: f135600 `[0.0, 4472.5, 0.0]`).
+/// `y >= 4000` alone is NOT enough: an ordinary busy grounds state (exiting a
+/// course with `ACT_SPAWN_NO_SPIN_AIRBORNE` at `[5408, 4500, 3637]`, 118★) matched
+/// it and promoted a 118★ prefix to the "goal" of a 6-hour 120★ search.
+pub fn is_peach_ending(level: u16, area: u8, busy: bool, pos: [i16; 3]) -> bool {
+    level == 16 && area == 1 && busy && pos[1] >= 4000 && pos[0].abs() <= 64 && pos[2].abs() <= 64
+}
+
 /// The frame (`St::frame`) of the first state that is [`is_grand_star`]. A run
 /// that stops at the entry to the fight (the route's last milestone) has none.
 pub fn grand_star_frame(sts: &[St]) -> Option<u32> {

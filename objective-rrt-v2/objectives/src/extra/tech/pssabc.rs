@@ -74,7 +74,7 @@ const FLAG_FREED_AFTER_BOUNCE: u32 = 1 << 3;
 const FLAG_GP_OVER_BOX: u32 = 1 << 4;
 
 fn strict_no_a() -> bool {
-    std::env::var("PSS_ABC_NO_A").is_ok_and(|v| v != "0" && !v.is_empty())
+    obrrt_core::flags::var("PSS_ABC_NO_A").is_ok_and(|v| v != "0" && !v.is_empty())
 }
 
 /// Apply strict ABC A-button constraint:

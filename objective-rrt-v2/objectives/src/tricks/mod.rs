@@ -449,7 +449,7 @@ impl TrickPool {
     pub fn global() -> &'static TrickPool {
         static POOL: OnceLock<TrickPool> = OnceLock::new();
         POOL.get_or_init(|| {
-            let text = match std::env::var("OBRRT_TRICKS") {
+            let text = match obrrt_core::flags::var("OBRRT_TRICKS") {
                 Ok(path) if !path.trim().is_empty() => std::fs::read_to_string(&path)
                     .unwrap_or_else(|e| panic!("failed to read OBRRT_TRICKS={path:?}: {e}")),
                 _ => EMBEDDED_TRICKS_JSON.to_string(),
@@ -538,7 +538,7 @@ pub fn region_reached(tag: &str, s: &St) -> bool {
 
 fn include_disabled_tricks() -> bool {
     static ALL: OnceLock<bool> = OnceLock::new();
-    *ALL.get_or_init(|| std::env::var("OBRRT_TRICKS_ALL").is_ok_and(|v| v == "1"))
+    *ALL.get_or_init(|| obrrt_core::flags::var("OBRRT_TRICKS_ALL").is_ok_and(|v| v == "1"))
 }
 
 /// Generates data-driven BLJ trick objectives for `b`'s zone from [`TrickPool::global`].

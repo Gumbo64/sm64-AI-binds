@@ -37,7 +37,7 @@ static ENV_INIT: OnceLock<()> = OnceLock::new();
 
 fn init_env() {
     ENV_INIT.get_or_init(|| {
-        if std::env::var("OBRRT_TWOSTAR").is_ok_and(|v| v == "1") {
+        if obrrt_core::flags::var("OBRRT_TWOSTAR").is_ok_and(|v| v == "1") {
             ENABLED.store(true, Ordering::Relaxed);
         }
     });
@@ -751,7 +751,7 @@ fn lowest_ring(s: &St) -> Option<f32> {
 /// carries E ~5700 to the ring line: from the cannon the lines are hit (see `lane_target`).
 fn fly_on() -> bool {
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_FLY").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| obrrt_core::flags::var("OBRRT_FLY").is_ok_and(|v| v == "1"))
 }
 
 /// A text dump of `s`'s coin sources and the coin route to 100 (the probe tool, with `OBRRT_TWOSTAR=1`).

@@ -481,7 +481,7 @@ pub fn config_from_args(
 /// `path`, else `OSS_ROM`, else a ROM [preloaded](crate::rom::preload) by a
 /// discovery, else `SM64_ROM`, else sm64-AI-binds/baserom.us.z64.
 pub fn rom_at(path: Option<&str>) -> Result<Vec<u8>> {
-    let named = crate::rom::named(path, std::env::var("OSS_ROM").ok());
+    let named = crate::rom::named(path, obrrt_core::flags::var("OSS_ROM").ok());
     if named.is_none()
         && let Some(b) = crate::rom::preloaded()
     {
@@ -536,7 +536,7 @@ pub fn coarsen(schema: &str, add: i64, params: Option<&serde_json::Map<String, s
 const AUTO_SPEED_EPOCH_SECS: f64 = 180.0;
 
 /// Installs the process-wide settings that live outside [`Config`] through
-/// typed setters (never `std::env::set_var`): worker threads, the
+/// typed setters (never mutating the OS env): worker threads, the
 /// `--only-kinds` allowlist, `--rng-targets`, `--directives`, `--policy-seed`.
 fn install_globals(args: &Args) -> Result<()> {
     if let Some(n) = args.threads
@@ -583,7 +583,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         eprintln!("{w}");
     }
     let variant = Variant::named(&args.noise).with_context(|| format!("unknown noise {}", args.noise))?;
-    let (mut cfg, legacy_warnings) = config_from_args(&args, variant, &|k| std::env::var(k).ok())?;
+    let (mut cfg, legacy_warnings) = config_from_args(&args, variant, &|k| obrrt_core::flags::var(k).ok())?;
     for w in &legacy_warnings {
         eprintln!("{w}");
     }
@@ -639,26 +639,24 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     }
     if cfg.ga.share > 0.0 {
         // Apply declarative Atlas defaults (`Root.tech`, `Root.tech_explore`,
-        // `Root.exclude_directives`) before initializing objectives, unless
-        // explicitly overridden via OBRRT_* environment variables (legacy).
-        if let Some(spec) = tree.tech_spec(has_solved_route) {
-            if std::env::var_os("OBRRT_TECH").is_none() {
-                unsafe { std::env::set_var("OBRRT_TECH", spec) };
-            }
-            if std::env::var_os("OBRRT_MOATWARP").is_none()
-                && spec.split(',').map(str::trim).any(|t| t == "moatwarp")
-                && !spec.split(',').map(str::trim).any(|t| t == "-moatwarp")
-            {
-                unsafe { std::env::set_var("OBRRT_MOATWARP", "1") };
-            }
-        }
-        if std::env::var_os("OBRRT_EXCLUDE_KINDS").is_none() && !tree.exclude_directives().is_empty() {
-            unsafe { std::env::set_var("OBRRT_EXCLUDE_KINDS", tree.exclude_directives().join(",")) };
-        }
+        // `Root.exclude_directives`) before initializing objectives through the
+        // typed `ObjCfg` (-> `obrrt_core::flags`, the OS env is never mutated),
+        // unless explicitly overridden via OBRRT_* environment variables (legacy).
+        let tech = tree.tech_spec(has_solved_route).map(|s| s.to_string());
+        let moatwarp = tech.as_deref().and_then(|spec| {
+            let has = |t: &str| spec.split(',').map(str::trim).any(|x| x == t);
+            (has("moatwarp") && !has("-moatwarp")).then_some(true)
+        });
+        let obj_cfg = obrrt_objectives::setup::ObjCfg {
+            tech,
+            moatwarp,
+            exclude_kinds: Some(tree.exclude_directives().iter().map(|s| s.to_string()).collect()),
+            ..Default::default()
+        };
         // As obrrt2 sets them up: the steering controller, movement library
         // (`OBRRT_MOVES=1`), policy-seeded GA (`OBRRT_MOVE_GA=1`), fast modal
         // policies (`OBRRT_FAST_MODAL`), and technique objectives (`OBRRT_TECH`).
-        obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
+        obrrt_objectives::setup::configure(&obj_cfg).map_err(anyhow::Error::msg)?;
     }
     println!(
         "atlas-directive [regime={} async={}] frontier_bias={:.2} prop={:.2} explore={:.2} | directives: share {} by {} harvest {} learn {} params {:?}",
@@ -715,8 +713,14 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         if let Some(m64_path) = &args.load_m64 {
             let pads = load_m64(m64_path)?;
             let n_frames = pads.len();
+            // A loaded run that reaches the Grand Star is the completion to
+            // beat: never promote/export a slower live ending over it.
+            let gs = search.adopt_incumbent(&pads)?;
             let n = search.seed(pads)?;
             println!("load-m64 (guide-mode seed): {m64_path}: loaded {n} Atlas buckets ({n_frames} frames)");
+            if let Some(f) = gs {
+                println!("load-m64: incumbent reaches the Grand Star at f{f}; held as the completion to beat");
+            }
         }
         if !args.loads.is_empty() {
             load_items(&mut search, &args.loads)?;
@@ -1089,15 +1093,14 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
 }
 
 fn set_default(key: &str, val: &str) {
-    if std::env::var_os(key).is_none() {
-        // Safe: single-threaded at process startup before spawning rayon workers.
-        unsafe { std::env::set_var(key, val) };
-    }
+    // Typed in-process flag table (never mutates the OS environment).
+    obrrt_core::flags::set_default(key, val);
 }
 
 /// `atlas_search`'s arguments, unchanged, after installing the obrrt sibling
-/// crates' feature defaults (`OBRRT_*`, read by objectives/search/spec, which
-/// other binaries share; deferred cleanup). All `OSS_*` search parameters are
+/// crates' feature defaults (`OBRRT_*`, read by objectives/search/spec via
+/// `obrrt_core::flags::var`) into the in-process typed flag table; the OS
+/// environment is never mutated and explicit env vars still win. All `OSS_*` search parameters are
 /// typed flags now ([`config_from_args`]), so nothing `OSS_*` is set here.
 pub fn atlas_args(raw: Vec<String>) -> Vec<String> {
     set_default("OBRRT_GROUNDS_FIX", "1");

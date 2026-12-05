@@ -1185,15 +1185,15 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     let ending_key = vec![(0, 0, (16 << 8) | 1), (0, 1, 2), (0, 2, 120)];
     let jrb_key = vec![(0, 0, (12 << 8) | 1), (0, 1, 2), (0, 2, 16)];
     let cake_key = vec![(0, 0, (25 << 8) | 1), (0, 1, 2), (0, 2, 16)];
-    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, 8000));
-    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, 900));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, 8000));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, 900));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, 8000));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, 0));
-    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, 0));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, 0));
-    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, 0));
+    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0]));
+    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0]));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0]));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0]));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0]));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3]));
+    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3]));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3]));
+    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3]));
 
     // 2. best_progress_cell ranks Peach Ending (16.1 busy, y=8000) ABOVE Bowser 3 (34.1),
     //    and NEVER picks Castle front door (16.1 busy, y=900) or JRB (12.1)!
@@ -1268,6 +1268,39 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     let c_walk = a.find(&[(0, 0, (31 << 8) | 1), (0, 1, 2), (0, 2, 118)]).unwrap();
     let c_can = a.find(&[(0, 0, (31 << 8) | 1), (0, 1, 2), (0, 2, 118), (1, 0, 7)]).unwrap();
     assert_ne!(a.cells[c_walk].lane, a.cells[c_can].lane, "ACT_IN_CANNON (Busy=7) must get its own lane");
+}
+
+#[test]
+fn busy_grounds_118_star_is_not_the_ending_and_never_beats_120_grand_star() {
+    use crate::config::TrialGoal;
+    // Regression (runs/unattended_jp120_6h): a 118★ 1-key course exit in castle grounds
+    // (ACT_SPAWN_NO_SPIN_AIRBORNE, busy, [5408, 4500, 3637]) was taken as the Peach
+    // ending, promoted to the "goal" at 8s, and exported instead of the loaded 120★ run.
+    let k118 = vec![(0, 0, (16 << 8) | 1), (0, 1, 1), (0, 2, 118), (1, 0, 5)];
+    let k120_gs = vec![(0, 0, (34 << 8) | 1), (0, 1, 1), (0, 2, 120)];
+    let k120_peach = vec![(0, 0, (16 << 8) | 1), (0, 1, 1), (0, 2, 120), (1, 0, 5)];
+    let p118 = [5408, 4500, 3637];
+    assert!(!crate::speed::is_peach_ending(16, 1, true, p118));
+    assert!(crate::speed::is_peach_ending(16, 1, true, [0, 4472, 0]), "live JP f135600 Peach descent");
+    assert!(!crate::speed::is_peach_ending(16, 1, true, [0, 900, 0]), "front door");
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118));
+    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0]));
+
+    let mut a = archive().with_groups(vec![0, 1, 2], true).with_busy_ids(vec![false, true, false]);
+    let f118 = Found { key: k118, t: 30, group: 2, busy: true, zone: (16 << 8) | 1, pos: p118, wedges: 8, ..Default::default() };
+    let f_gs = Found { key: k120_gs, t: 40, group: 2, zone: (34 << 8) | 1, pos: [0, 307, 0], wedges: 8, ..Default::default() };
+    a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 45], found: vec![f118, f_gs] });
+    let best = a.best_progress_cell();
+    assert_eq!(a.progress_key(best).2, 120, "the 120★ Grand Star cell must outrank a busy 118★ grounds cell");
+    assert_eq!(a.ending_cell(), None, "a busy 118★ grounds cell must never be the ending");
+
+    // The real Peach descent at 120★ is the ending and ranks above the Bowser 3 fight.
+    let f_peach = Found { key: k120_peach, t: 50, group: 2, busy: true, zone: (16 << 8) | 1, pos: [0, 8000, 0], wedges: 8, ..Default::default() };
+    a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 55], found: vec![f_peach] });
+    let end = a.ending_cell().expect("Peach descent at 120★ is the ending");
+    assert_eq!(a.cells[end].pos, [0, 8000, 0]);
+    assert_eq!(a.best_progress_cell(), end);
 }
 
 #[test]
@@ -1546,4 +1579,35 @@ fn validate_atlas_lints_real_and_broken_schemas() {
     assert!(!syntax.ok);
     assert_eq!(syntax.findings[0].severity, Severity::Error);
     assert_eq!(syntax.findings[0].code, "json_syntax");
+}
+
+/// Item F: `atlas_args` installs the obrrt feature defaults into the typed
+/// in-process flag table (`obrrt_core::flags`), never into the OS environment,
+/// and an explicitly exported env var keeps winning over the defaults.
+#[test]
+fn atlas_args_defaults_are_typed_not_env() {
+    let raw = vec!["atlas_search".to_string(), "x.json".to_string()];
+    let out = crate::run::atlas_args(raw.clone());
+    assert_eq!(out, raw, "arguments pass through unchanged");
+    for k in ["OBRRT_MOVES", "OBRRT_GA_GAMMA", "OBRRT_GOAL_WIDE", "OBRRT_GA_BUDGET"] {
+        assert!(obrrt_core::flags::var(k).is_ok(), "{k} default must be visible via flags");
+        if std::env::var_os(k).is_none() {
+            assert!(obrrt_core::flags::overrides().iter().any(|(kk, _)| kk == k), "{k} must live in the typed table");
+        }
+    }
+    if std::env::var_os("OBRRT_GA_GAMMA").is_none() {
+        assert_eq!(obrrt_core::flags::var("OBRRT_GA_GAMMA").as_deref(), Ok("0.995"));
+        assert!(std::env::var_os("OBRRT_GA_GAMMA").is_none(), "OS env must not be mutated");
+    }
+}
+
+/// Item F: the Atlas-declared tech/exclude config goes through the typed
+/// `ObjCfg` and is visible to lazy readers without touching the OS env.
+#[test]
+fn objcfg_typed_exclude_kinds_visible_via_flags() {
+    let key = "OBRRT_OSS2_TEST_OBJCFG_FLAG";
+    obrrt_objectives::setup::ObjCfg::default().default_flag(key, "abc").apply_flags();
+    assert_eq!(obrrt_core::flags::var(key).as_deref(), Ok("abc"));
+    assert!(std::env::var_os(key).is_none());
+    obrrt_core::flags::unset(key);
 }

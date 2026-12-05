@@ -406,7 +406,7 @@ impl RedNext {
 /// HMC's and ended with 7 of 8 coins.
 fn red_v2() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("OBRRT_RED_V2").is_ok_and(|v| v == "1"))
+    *ON.get_or_init(|| obrrt_core::flags::var("OBRRT_RED_V2").is_ok_and(|v| v == "1"))
 }
 
 /// RedCoin::Next start bias per red coin already had: v1's 2 heuristic
@@ -435,7 +435,7 @@ impl Objective for RedNext {
         // been found by any tree before 2026-11-09: states with 2 of 8 were a
         // few hundred among tens of thousands and almost never a start.
         static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let base = if *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 25.0 } else { 5.0 };
+        let base = if *W.get_or_init(|| obrrt_core::flags::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 25.0 } else { 5.0 };
         base * self.weight_scale
     }
     fn base_criteria(&self, s: &St) -> bool {
@@ -581,7 +581,7 @@ impl Objective for RedChain2 {
     fn obj_weight(&self, _b: &St) -> f64 {
         // ~15% portfolio share relative to RedCoin::Next primary + softmax alternatives.
         static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        let base = if *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 25.0 } else { 5.0 };
+        let base = if *W.get_or_init(|| obrrt_core::flags::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 25.0 } else { 5.0 };
         base * 0.28
     }
     fn base_criteria(&self, s: &St) -> bool {
@@ -989,7 +989,7 @@ impl Objective for WingRed {
     }
     fn obj_weight(&self, _b: &St) -> f64 {
         static W: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *W.get_or_init(|| std::env::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 28.0 } else { 12.0 }
+        if *W.get_or_init(|| obrrt_core::flags::var("OBRRT_GOAL_WIDE").is_ok_and(|v| v == "1")) { 28.0 } else { 12.0 }
     }
     fn base_criteria(&self, s: &St) -> bool {
         winged_or_cannon(s)

@@ -735,10 +735,9 @@ impl SeedSource for GpuCvaeSeedSource {
 // ---------------- Shared Archive Helpers ----------------
 
 fn configure_atlas_env(is_speedup: bool) {
+    // Typed in-process flags (never mutates the OS environment).
     let set_def = |k: &str, v: &str| {
-        if std::env::var_os(k).is_none() {
-            unsafe { std::env::set_var(k, v) };
-        }
+        obrrt_core::flags::set_default(k, v);
     };
     set_def("OBRRT_GROUNDS_FIX", "1");
     set_def("OBRRT_MOVES", "1");

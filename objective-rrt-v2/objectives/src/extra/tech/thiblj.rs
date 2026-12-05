@@ -190,7 +190,7 @@ pub fn thi_chain_step(s: &St, mem: &mut Mem) -> f32 {
 ///   `B_BUTTON` selective buffering via `pausebuf::maybe_min(..., 14.0)`).
 fn wrap_thi_pause(inner: PadOverlay, steep_pause: bool) -> PadOverlay {
     let base = pausebuf::maybe_min(inner, 14.0);
-    if !steep_pause || std::env::var("OBRRT_PAUSE_BUF").ok().as_deref() == Some("0") {
+    if !steep_pause || obrrt_core::flags::var("OBRRT_PAUSE_BUF").ok().as_deref() == Some("0") {
         return base;
     }
     PadOverlay::keyed(move |traj, played, genome| {

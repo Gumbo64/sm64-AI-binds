@@ -156,12 +156,11 @@ pub fn run_matrix_seeds(
     let game_gen: SM64GameGenerator =
         obrrt_core::version::generator_from_bytes(crate::run::rom_at(rom_path)?)?;
     // Enable Directive GA + geo steering for short-horizon matrix searches.
+    let mut obj_cfg = obrrt_objectives::setup::ObjCfg::default();
     for (k, v) in [("OBRRT_GEO", "1"), ("OBRRT_GEO_STEER", "1"), ("OBRRT_GP_CATCH", "1"), ("OBRRT_GA_BUDGET", "1")] {
-        if std::env::var_os(k).is_none() {
-            unsafe { std::env::set_var(k, v) };
-        }
+        obj_cfg = obj_cfg.default_flag(k, v);
     }
-    obrrt_objectives::setup::from_env().map_err(anyhow::Error::msg)?;
+    obrrt_objectives::setup::configure(&obj_cfg).map_err(anyhow::Error::msg)?;
     let gpu_client = crate::gpu_seed::maybe_install_from_env()?;
 
     let base_profile = profile_by_name(&manifest.course).unwrap_or(CourseProfile {
