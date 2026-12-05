@@ -397,6 +397,64 @@ class CliErgonomicsTests(unittest.TestCase):
         self.assertEqual(summary["results"][0]["end_coins"], 0)
         self.assertIn("invariance 2/2: FAIL", err.getvalue())
 
+    def test_report_first_hit_reports_exit_variance_in_passing_trials(self):
+        class Replay:
+            def __init__(self, _):
+                self.memory = ctypes.create_string_buffer(2)
+                self.b = ctypes.addressof(self.memory)
+                self.A = {"gRandomSeed16": 0}
+                self.st = mario(level=6, stars=99, gt=0)
+
+            def run_to(self, _pads, frame):
+                self.frame = frame
+
+            def snapshot(self):
+                return self.frame
+
+            def restore(self, snap):
+                self.frame = snap
+                self.st.level, self.st.stars = 6, 99
+                self.memory.raw = bytes(2)
+
+            def step(self, _):
+                self.frame += 1
+                perturbed = self.memory.raw != bytes(2)
+                grab, hub = (9, 33) if perturbed else (8, 12)
+                self.st.stars = 99 + (self.frame >= grab)
+                self.st.level = 14 if 7 <= self.frame < hub else 6
+
+            def course_masks(self):
+                return {"TTC": 4 if self.st.stars == 100 else 0}
+
+        def run(*options):
+            with (
+                patch.object(oss2_cli, "read_m64", return_value=(None, [None] * 35)),
+                patch.object(oss2_cli, "detect_rom", return_value=("jp", None, [])),
+                patch.object(oss2_cli, "Emu", Replay),
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()),
+            ):
+                status = oss2_cli.main(["invariance", "ttc.m64", "--at", "5", "--mode", "rng",
+                                        "--trials", "1", "--report-first-hit", *options])
+                return status, out.getvalue()
+
+        status, output = run("--json")
+        self.assertEqual(status, 0)
+        report = json.loads(output)
+        self.assertEqual(report["baseline"]["first_star_grab"], 8)
+        self.assertEqual(report["baseline"]["first_hub_return"], 12)
+        trial, = report["results"]
+        self.assertTrue(trial["pass"])
+        self.assertEqual(trial["first_star_grab"], 9)
+        self.assertEqual(trial["first_hub_return"], 33)
+        self.assertIsNone(trial["first_hit"])
+        self.assertIn("first_star_grab=9 first_hub_return=33", run()[1])
+
+        status, output = run("--until", "8", "--json")
+        self.assertEqual(status, 1)
+        trial, = json.loads(output)["results"]
+        self.assertIsNone(trial["first_star_grab"])
+        self.assertIsNone(trial["first_hub_return"])
+
 
 class RephaseTests(unittest.TestCase):
     NEUTRAL = (0, 0, 0)

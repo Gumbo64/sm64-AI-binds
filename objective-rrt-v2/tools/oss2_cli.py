@@ -644,8 +644,19 @@ def cmd_invariance(args):
         hit = None
         peak = emu.st.coins if args.report_coins else None
         first_short = None
+        first_star_grab = first_hub_return = None
+        if args.report_first_hit:
+            start_stars, previous_level = emu.st.stars, emu.st.level
         for f in range(args.at, until):
             emu.step(pads[f])
+            if args.report_first_hit:
+                if first_star_grab is None and emu.st.stars > start_stars:
+                    first_star_grab = emu.frame
+                if first_hub_return is None:
+                    level = emu.st.level
+                    if level in HUB_LEVELS and previous_level > 0 and previous_level not in HUB_LEVELS:
+                        first_hub_return = emu.frame
+                    previous_level = level
             if args.report_coins:
                 st = emu.st
                 coins, level, area = st.coins, st.level, st.area
@@ -662,9 +673,11 @@ def cmd_invariance(args):
                 hit = emu.frame
         report = {"max_coins": peak, "end_coins": emu.st.coins,
                   "first_coin_shortfall": first_short} if args.report_coins else {}
-        return outcome(emu), hit, report
+        timing = {"first_star_grab": first_star_grab,
+                  "first_hub_return": first_hub_return} if args.report_first_hit else {}
+        return outcome(emu), hit, report, timing
 
-    base, base_hit, base_report = run_tail(reference=True)
+    base, base_hit, base_report, base_timing = run_tail(reference=True)
     rnd = random.Random(args.seed)
     trials = []
     modes = {"rng": ["rng"], "gt": ["gt"], "both": ["rng", "gt"]}[args.mode]
@@ -673,14 +686,14 @@ def cmd_invariance(args):
         if seed == rng0:
             seed = (seed + 1) & 0xFFFF
         gt_off = rnd.choice([1, 2, 3, 5, 7, 11, 13, 29, 53, 97, 149, 251, 509]) if "gt" in modes else 0
-        out, hit, coin_report = run_tail(seed, gt_off)
+        out, hit, coin_report, timing = run_tail(seed, gt_off)
         if args.expect_stars is not None or args.expect_grand_star:
             ok = hit is not None
         else:
             ok = (out["stars"] == base["stars"] and out["masks"] == base["masks"] and out["level"] == base["level"])
         trials.append({"trial": t, "rng": f"{seed:#06x}" if seed is not None else None, "gt_offset": gt_off,
                        "pass": ok, "stars": out["stars"], "level": out["level"], "first_hit": hit,
-                       **(coin_report if not ok else {})})
+                       **timing, **(coin_report if not ok else {})})
         print(f"[oss2_cli] invariance {t + 1}/{args.trials}: {'PASS' if ok else 'FAIL'}",
               file=sys.stderr, flush=True)
     n_pass = sum(1 for t in trials if t["pass"])
@@ -690,18 +703,24 @@ def cmd_invariance(args):
             ("grand star" if args.expect_grand_star else "same end stars+masks+level as the unperturbed replay"))
     result = {"file": args.m64, "rom": rom, "at": args.at, "until": until, "mode": args.mode, "criterion": crit,
               "baseline": {"rng_at": f"{rng0:#06x}", "gt_at": gt0, "stars": base["stars"], "level": base["level"],
-                           "first_hit": base_hit},
+                           "first_hit": base_hit, **base_timing},
               "passes": n_pass, "trials": args.trials, "min_pass": min_pass, "pass": ok_all, "results": trials,
               "header_problems": problems,
               "note": "TEST-ONLY RAM perturbation of gRandomSeed16/gGlobalTimer at --at; never ship such edits."}
+    def timings(row):
+        return "" if not args.report_first_hit else (
+            f" first_star_grab={row['first_star_grab']} first_hub_return={row['first_hub_return']}"
+        )
+
     lines = [
         f"FILE   {args.m64} rom={rom.upper()} perturb@frame {args.at} (rng={rng0:#06x} gt={gt0}) replay to {until}",
         f"CRIT   {crit}",
-        f"BASE   stars={base['stars']} L{base['level']} first_hit={base_hit}",
+        f"BASE   stars={base['stars']} L{base['level']} first_hit={base_hit}{timings(base_timing)}",
     ]
     for t in trials:
         lines.append(f"  #{t['trial']:<3} rng={t['rng'] or '-':>7} gt+{t['gt_offset']:<4} -> "
-                     f"{'PASS' if t['pass'] else 'FAIL'} stars={t['stars']} L{t['level']} first_hit={t['first_hit']}")
+                     f"{'PASS' if t['pass'] else 'FAIL'} stars={t['stars']} L{t['level']} first_hit={t['first_hit']}"
+                     f"{timings(t)}")
     if args.report_coins:
         failed_peaks = sorted(Counter(t["max_coins"] for t in trials if not t["pass"]).items())
         result["baseline"].update(base_report)
@@ -2638,6 +2657,8 @@ def main(argv=None):
     sp.add_argument("--expect-grand-star", action="store_true")
     sp.add_argument("--report-coins", action="store_true",
                     help="report failed trials' peak and end coins and first shortfall against the baseline")
+    sp.add_argument("--report-first-hit", action="store_true",
+                    help="report the first new star and course-to-hub transition after --at for every trial")
     sp.add_argument("--min-pass", type=int, help="pass threshold (default: all trials)")
     sp.add_argument("--seed", type=int, default=211, help="seed for choosing perturbations (reproducible)")
 
