@@ -2,10 +2,14 @@
 //! then measure their first volume entry by stepping from the restored source.
 use anyhow::{Context, Result, bail, ensure};
 use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
-use obrrt_core::{Eta, Mem, read_state, read_state_for_version};
+use obrrt_core::{Eta, Mem, St, read_state, read_state_for_version};
 use oss2::bindings::{GuideSample, guide_transition};
 use serde_json::json;
 use std::collections::BTreeMap;
+
+fn rejected_waypoint(state: &St, reason: &str) -> serde_json::Value {
+    json!({"frame": state.frame, "coins": state.coins, "action": state.action, "reason": reason})
+}
 
 pub(super) fn run(args: &[String]) -> Result<()> {
     let mut opts = BTreeMap::new();
@@ -17,6 +21,8 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             matches!(
                 key.as_str(),
                 "--target"
+                    | "--kind"
+                    | "--next-target"
                     | "--m64"
                     | "--rom"
                     | "--from"
@@ -38,9 +44,17 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             .with_context(|| format!("missing {name}"))
     };
     let binding = BoundDirective {
-        kind: BoundKind::InverseGoTo,
+        kind: opts
+            .get("--kind")
+            .map_or(Ok(BoundKind::InverseGoTo), |name| {
+                serde_json::from_value(json!(name))
+            })?,
         target: serde_json::from_str(arg("--target")?)?,
         weight: 1.,
+        next_target: opts
+            .get("--next-target")
+            .map(|target| serde_json::from_str(target))
+            .transpose()?,
     };
     binding.validate().map_err(anyhow::Error::msg)?;
     let first: usize = arg("--from")?.parse()?;
@@ -118,24 +132,45 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         if let Some(ref obj) = bound {
             already_inside = obj.eta(&start, &start, &mut Mem::default()) == Eta::Done;
             if !already_inside {
-                for inputs in obj.gen0_seeds(&start) {
-                    probe.copy_from(&game)?;
+                let mut seeds = obj.gen0_seeds(&start);
+                for pads in obrrt_search::ga::materialize_gen0_policies(
+                    obj.as_ref(),
+                    &start,
+                    &game,
+                    &mut probe,
+                )? {
+                    if !seeds.contains(&pads) {
+                        seeds.push(pads);
+                    }
+                }
+                for inputs in seeds {
+                    probe.sync_from(&game)?;
                     let mut mem = Mem::default();
                     obj.eta(&start, &start, &mut mem);
                     let mut hit = None;
+                    let mut rejection = None;
+                    let mut contact_cost = None;
                     for (n, &input) in inputs.iter().enumerate() {
                         probe.step_game(input)?;
                         let state = read_state(&probe, (frame + n + 1) as u32, obj.needs_objects());
                         match obj.eta(&state, &start, &mut mem) {
                             Eta::Done => {
                                 hit = Some(n + 1);
+                                contact_cost = Some(obj.done_frames(&state, &mem));
                                 break;
                             }
-                            Eta::Lost => break,
+                            Eta::Lost => {
+                                rejection = Some(rejected_waypoint(&state, "lost"));
+                                break;
+                            }
+                            Eta::Frames(_) if n + 1 == inputs.len() => {
+                                rejection = Some(rejected_waypoint(&state, "missed_at_plan_end"));
+                            }
                             Eta::Frames(_) => (),
                         }
                     }
-                    candidates.push(json!({"inputs":inputs,"first_hit_after":hit}));
+                    candidates.push(json!({"inputs":inputs,"first_hit_after":hit,
+                        "first_rejected_waypoint":rejection,"post_contact_cost":contact_cost}));
                 }
             }
         }

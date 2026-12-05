@@ -140,6 +140,23 @@ pub(crate) fn objectives(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn arc_and_wallkick_are_distinct_stage_bindings() {
+        let spec = json!({"kind":"Root","children":[{"kind":"Stage","params":{
+            "level":14,"bound_directives":[
+                {"kind":"Inverse::Arc","weight":2,"target":{"kind":"ActiveStar"}},
+                {"kind":"Inverse::Wallkick","weight":3,"target":{"kind":"ActiveStar"},
+                 "next_target":{"kind":"Box","min":[0,0,0],"max":[1,1,1]}}
+            ]}}]});
+        assert!(crate::validate::validate_atlas_str("test", &spec.to_string()).ok);
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        let st = St { level: 14, ..Default::default() };
+        let kinds: Vec<_> = tree.active_bindings(&st, 1, None, &tree.key(&st))
+            .map(|b| b.kind.name()).collect();
+        assert_eq!(kinds, ["Inverse::Arc", "Inverse::Wallkick"]);
+    }
+
     #[test]
     fn binding_scope_matches_stage_and_emitting_facet_without_changing_key() {
         let b = json!({"kind":"Inverse::GoTo","weight":2.0,"target":{"kind":"NearestCoin"}});
@@ -212,6 +229,8 @@ mod tests {
             json!([binding(enemy(3))]),
             json!([lure(enemy(0))]),
             json!([lure(json!({"kind":"NearestCoin"}))]),
+            json!([{"kind":"Inverse::Arc","target":{"kind":"ActiveStar"},"weight":1,
+                    "next_target":{"kind":"NearestCoin"}}]),
         ] {
             let report = crate::validate::validate_atlas_str("test", &atlas(raw));
             assert!(!report.ok);
@@ -290,6 +309,7 @@ mod tests {
             let b = BoundDirective {
                 kind: BoundKind::InverseGoTo,
                 weight: 1.,
+                next_target: None,
                 target,
             };
             obrrt_objectives::inverse::bind(st, &mem, &b, None)
@@ -338,6 +358,7 @@ mod tests {
             let b = BoundDirective {
                 kind: BoundKind::InverseGoTo,
                 weight: 1.,
+                next_target: None,
                 target,
             };
             let o = obrrt_objectives::inverse::bind(&st, &mem, &b, None).unwrap();
@@ -359,7 +380,7 @@ mod tests {
         st.course = 15;
         st.coins = 100;
         st = with_objects(st, vec![regular, hundred]);
-        let cannon = BoundDirective { kind: BoundKind::Cannon, weight: 4., target: TargetVolume::ActiveStar };
+        let cannon = BoundDirective { kind: BoundKind::Cannon, weight: 4., target: TargetVolume::ActiveStar, next_target: None };
         let bind = |st: &St, coin_only| obrrt_objectives::inverse::bind_for_search(st, &mem, &cannon, None, coin_only);
         assert!(bind(&st, false).is_none());
         st.action = ACT_IN_CANNON;

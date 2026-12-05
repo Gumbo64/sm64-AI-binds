@@ -527,6 +527,7 @@ struct Clip {
     barrier: Barrier,
     plans: Vec<WallPreimage>,
     pusher: Option<Pusher>,
+    next_target: Option<Volume>,
 }
 
 struct Pusher {
@@ -613,6 +614,9 @@ impl Objective for Clip {
     }
     fn needs_objects(&self) -> bool {
         self.pusher.is_some()
+    }
+    fn done_frames(&self, st: &St, _: &Mem) -> f64 {
+        self.next_target.as_ref().map_or(0., |v| super::solver::rollout_cost(st, v))
     }
     fn base_criteria(&self, st: &St) -> bool {
         st.zone() == self.zone
@@ -716,6 +720,7 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
         barrier,
         plans: Vec::new(),
         pusher: None,
+        next_target: binding.next_target.as_ref().and_then(TargetVolume::explicit),
     };
     let on_floor = |p: Point| {
         let [x, y, z] = p.map(|c| (c as i32 as i16) as f32);
@@ -1000,6 +1005,7 @@ mod tests {
             weight: 1.,
             barrier: Barrier::new(&target).unwrap(),
             plans: vec![],
+            next_target: None,
             pusher: Some(Pusher {
                 contact: PushContact {
                     mario_pos: start.pos,
@@ -1039,6 +1045,10 @@ mod tests {
             barrier: Barrier::new(&slab).unwrap(),
             plans: solve_wallclip(&slab, &face(0.), &start),
             pusher: None,
+            next_target: TargetVolume::Box {
+                min: [-10., -10., 450.],
+                max: [10., 10., 500.],
+            }.explicit(),
         };
         let mut mem = Mem::default();
         assert_eq!(clip.eta(&start, &start, &mut mem), Eta::Frames(1.));
@@ -1047,6 +1057,10 @@ mod tests {
         assert_eq!(clip.eta(&end, &start, &mut mem), Eta::Lost);
         end.pos = add(start.pos, start.vel);
         assert_eq!(clip.eta(&end, &start, &mut mem), Eta::Done);
+        end.slide_vel = [0., 35.];
+        let aligned = clip.done_frames(&end, &mem);
+        end.slide_vel = [35., 0.];
+        assert!(aligned < clip.done_frames(&end, &mem));
         end.pos[0] += 300.;
         assert_eq!(clip.eta(&end, &start, &mut mem), Eta::Lost);
     }

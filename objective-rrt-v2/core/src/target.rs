@@ -80,6 +80,10 @@ pub enum TargetVolume {
 pub enum BoundKind {
     #[serde(rename = "Inverse::GoTo", alias = "inverse_goto")]
     InverseGoTo,
+    #[serde(rename = "Inverse::Arc")]
+    Arc,
+    #[serde(rename = "Inverse::Wallkick")]
+    Wallkick,
     #[serde(rename = "Inverse::Wallclip")]
     Wallclip,
     #[serde(rename = "Inverse::PusherClip")]
@@ -94,6 +98,8 @@ impl BoundKind {
     pub fn name(self) -> &'static str {
         match self {
             Self::InverseGoTo => "Inverse::GoTo",
+            Self::Arc => "Inverse::Arc",
+            Self::Wallkick => "Inverse::Wallkick",
             Self::Wallclip => "Inverse::Wallclip",
             Self::PusherClip => "Inverse::PusherClip",
             Self::EnemyLure => "Inverse::EnemyLure",
@@ -108,6 +114,9 @@ pub struct BoundDirective {
     pub kind: BoundKind,
     pub target: TargetVolume,
     pub weight: f64,
+    /// Optional explicit volume to carry momentum toward after contact.
+    #[serde(default)]
+    pub next_target: Option<TargetVolume>,
 }
 
 impl BoundDirective {
@@ -116,6 +125,12 @@ impl BoundDirective {
             return Err("weight must be finite and nonnegative");
         }
         self.target.validate()?;
+        if let Some(target) = &self.next_target {
+            target.validate()?;
+            if target.explicit().is_none() || matches!(self.kind, BoundKind::EnemyLure) {
+                return Err("next_target requires an explicit Box, Slab or Cylinder on a movement binding");
+            }
+        }
         match (&self.kind, &self.target) {
             (BoundKind::Wallclip | BoundKind::PusherClip, TargetVolume::Slab { normal, .. })
                 if normal[1] == 0. => (),

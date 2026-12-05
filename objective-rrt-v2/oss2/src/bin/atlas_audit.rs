@@ -35,7 +35,7 @@ fn atlas_audit_help() -> &'static str {
     concat!(
         "atlas_audit — OSS2 Atlas Linter, Reference-Replay Loop Auditor & Run Inspector\n\n",
         "USAGE:\n",
-        "  atlas_audit inverse --m64 MOVIE --rom ROM --from F --to F --target JSON [--guide-m64 MOVIE --guide-rom ROM --guide-frame F]\n",
+        "  atlas_audit inverse --m64 MOVIE --rom ROM --from F --to F --target JSON [--kind KIND] [--next-target JSON] [--guide-m64 MOVIE --guide-rom ROM --guide-frame F]\n",
         "  atlas_audit validate --atlas <atlas.json> [--json]\n",
         "  atlas_audit tas      --atlas <atlas.json> --m64 <tas.m64> [OPTIONS]\n",
         "  atlas_audit run      --dir <run_dir> [OPTIONS]\n\n",

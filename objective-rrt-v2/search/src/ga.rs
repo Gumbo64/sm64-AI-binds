@@ -451,6 +451,38 @@ fn extra_genomes(
         )
 }
 
+/// Record camera-relative proposals from a restored source. The exact same
+/// raw sequence is scored by the GA and by the inverse replay audit.
+pub fn materialize_gen0_policies(
+    obj: &dyn Objective,
+    start: &St,
+    source: &SM64Game,
+    probe: &mut SM64Game,
+) -> Result<Vec<Vec<GamePad>>> {
+    let mut seeds = Vec::new();
+    for (limit, policy) in obj.gen0_policies(start) {
+        probe.sync_from(source)?;
+        let mut inputs = Vec::with_capacity(limit);
+        let mut states = vec![start.clone()];
+        let mut mem = Mem::default();
+        obj.eta(start, start, &mut mem);
+        for n in 1..=limit {
+            let pad = policy.pad(&states, &inputs);
+            probe.step_game(pad)?;
+            inputs.push(pad);
+            let st = read_state(probe, start.frame + n as u32, obj.needs_objects());
+            if !matches!(obj.eta(&st, start, &mut mem), Eta::Frames(_)) {
+                break;
+            }
+            states.push(st);
+        }
+        if !seeds.contains(&inputs) {
+            seeds.push(inputs);
+        }
+    }
+    Ok(seeds)
+}
+
 /// Share of children of a parent with key frames (a keyed overlay's) that
 /// change only those frames' sticks, by small Gaussian steps.
 const KEY_P: f64 = 0.5;
@@ -1663,7 +1695,8 @@ impl Worker {
                 Gen::new(random_inputs(rng, h), None, ORIGIN_RANDOM)
             });
         }
-        for x in extra_genomes(stages[0], start, usize::MAX) {
+        let policies = materialize_gen0_policies(stages[0], start, &self.cur, &mut self.tmp)?;
+        for x in extra_genomes(stages[0], start, usize::MAX).chain(policies) {
             let raw = x.len();
             let mut pl = Gen::new(x, None, ORIGIN_SEED);
             pl.raw = raw;
@@ -2782,7 +2815,8 @@ impl Worker {
                 pop.push(r?);
             }
             // OBRRT_POLICY_SEED (+_EXTRA): further source plans, played as given.
-            for g in extra_genomes(stages[0], start, horizon) {
+            let policies = materialize_gen0_policies(stages[0], start, &self.base, &mut self.tmp)?;
+            for g in extra_genomes(stages[0], start, horizon).chain(policies) {
                 let horizon = horizon.max(g.len());
                 RAW_PREFIX.with(|r| r.set(true));
                 let r = self.rollout(dc, stages, start, &g, None, horizon);
@@ -3292,6 +3326,7 @@ mod tests {
         let binding = BoundDirective {
             kind: BoundKind::InverseGoTo,
             weight: 2.,
+            next_target: None,
             target: TargetVolume::Box {
                 min: [-20., 175., 115.],
                 max: [20., 195., 175.],

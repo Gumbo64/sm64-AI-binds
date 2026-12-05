@@ -791,7 +791,10 @@ def slope_motion(tri, velocity, terrain):
 def solve_window(args, rom):
     """Use the live OSS2 binder and score each raw gen-0 plan in a separate replay."""
     command = [ATLAS_AUDIT, "inverse", "--m64", args.m64, "--rom", ROM_FILE[rom],
-               "--from", str(args.first), "--to", str(args.last), "--target", json.dumps(args.target)]
+               "--from", str(args.first), "--to", str(args.last), "--target", json.dumps(args.target),
+               "--kind", args.kind]
+    if args.next_target is not None:
+        command.extend(["--next-target", json.dumps(args.next_target)])
     if args.target.get("kind") == "GuideTransition":
         if not args.guide_m64:
             raise CliError("GuideTransition requires --guide-m64")
@@ -868,6 +871,10 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, epilog="solve MOVIE --target JSON --rom jp --from F --to F computes backward release and airborne candidates.")
     if solve:
         parser.add_argument("--target", required=True, type=json.loads, help="atlas TargetVolume JSON")
+        parser.add_argument("--kind", default="Inverse::GoTo",
+                            help="bound directive, such as Inverse::Arc or Inverse::Wallkick")
+        parser.add_argument("--next-target", type=json.loads,
+                            help="explicit target volume used to score post-contact momentum")
         parser.add_argument("--guide-m64", help="power-on movie supplying GuideTransition events")
         parser.add_argument("--guide-rom", choices=("jp", "us"))
         parser.add_argument("--guide-frame", type=int, help="guide frame corresponding to --from")
@@ -892,7 +899,11 @@ def main(argv=None):
         if solve:
             if not isinstance(args.target, dict):
                 raise CliError("--target must be a JSON object")
-            findings = {"target": args.target, "solutions": solve_window(args, rom)}
+            if args.next_target is not None and not isinstance(args.next_target, dict):
+                raise CliError("--next-target must be a JSON object")
+            findings = {"target": args.target, "kind": args.kind, "solutions": solve_window(args, rom)}
+            if args.next_target is not None:
+                findings["next_target"] = args.next_target
         else:
             frames = replay_window(Emu(rom), pads, max(0, args.first - 1), args.last)
             findings = analyze((read_scene(emu, args.radius) for emu in frames), args.first, args.radius)

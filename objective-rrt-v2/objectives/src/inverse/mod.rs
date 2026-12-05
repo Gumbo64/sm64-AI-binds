@@ -5,8 +5,8 @@ pub mod enemy;
 mod resolve;
 pub use clip::{PusherPlacement, VelocityCone, WallPreimage, solve_pusher, solve_wallclip};
 mod solver;
-use obrrt_core::target::{Point, Volume, add, dot, scale, sub};
-use obrrt_core::{Eta, Mem, ObjId, Objective, St, dist, frames_for, geo};
+use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
+use obrrt_core::{Eta, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo};
 pub use resolve::{bind, bind_for_search};
 pub(crate) use solver::{blj_pads, cannon_pads, flight_pads};
 use std::sync::Arc;
@@ -198,7 +198,7 @@ impl Translation {
 }
 
 pub struct InverseGoTo {
-    kind: obrrt_core::target::BoundKind,
+    kind: BoundKind,
     zone: (u16, u8),
     shapes: Vec<Volume>,
     collision: Collision,
@@ -208,6 +208,7 @@ pub struct InverseGoTo {
     label: String,
     painting_types: Vec<i16>,
     pickup: Option<Pickup>,
+    next_target: Option<Volume>,
 }
 
 #[derive(Clone, Copy)]
@@ -384,6 +385,18 @@ impl Objective for InverseGoTo {
     fn steer_target(&self, s: &St) -> Option<Point> {
         self.nearest(s)
     }
+    fn done_frames(&self, s: &St, _: &Mem) -> f64 {
+        self.next_target.as_ref().map_or(0., |v| solver::rollout_cost(s, v))
+    }
+    fn gen0_policies(&self, s: &St) -> Vec<(usize, PadPolicy)> {
+        if !matches!(self.kind, BoundKind::InverseGoTo | BoundKind::Arc | BoundKind::Wallkick) {
+            return vec![];
+        }
+        self.shapes.iter()
+            .filter_map(|shape| self.pose(s, shape, 0.))
+            .min_by(|a, b| dist(s.pos, a.project(s.pos)).total_cmp(&dist(s.pos, b.project(s.pos))))
+            .map_or_else(Vec::new, |volume| solver::dive_policies(s, &volume, self.kind))
+    }
     fn gen0_seeds(&self, s: &St) -> Vec<Vec<obrrt_core::GamePad>> {
         let faces: Vec<_> = self
             .shapes
@@ -418,13 +431,13 @@ impl Objective for InverseGoTo {
                     .map(|v| v.samples(s.pos, s.vel)[i])
             };
             if let Some(target) = sample(0.) {
-                let mut plans = solver::solve(s, target, &self.collision);
+                let mut plans = solver::solve(s, target, &self.collision, self.kind);
                 if self.motion.is_some() {
                     plans = plans
                         .into_iter()
                         .filter_map(|p| {
                             sample(p.len() as f32).and_then(|predicted| {
-                                solver::solve(s, predicted, &self.collision)
+                                solver::solve(s, predicted, &self.collision, self.kind)
                                     .into_iter()
                                     .min_by_key(|v| v.len().abs_diff(p.len()))
                             })
@@ -442,7 +455,7 @@ impl Objective for InverseGoTo {
                         let Some(t) = sample(arrival as f32) else {
                             continue;
                         };
-                        for p in solver::solve(s, t, &self.collision)
+                        for p in solver::solve(s, t, &self.collision, self.kind)
                             .into_iter()
                             .filter(|p| p.len() <= arrival)
                         {

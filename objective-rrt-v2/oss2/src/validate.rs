@@ -392,7 +392,7 @@ fn walk_directives(node: &Value, path: &str, findings: &mut Vec<Finding>) {
             && let Err(e) = objective_scattershot::objective::parse_bindings(raw) {
             findings.push(Finding { severity: Severity::Error, code: "invalid_bound_directive",
                 path: format!("{path}.params.bound_directives"), message: e.to_string(),
-                hint: "Supply an array of {kind, target, weight} bindings.".into() });
+                hint: "Supply an array of {kind, target, weight} bindings. Movement bindings may include an explicit next_target.".into() });
         }
         if let Some(dw) = p.get("directive_weights").and_then(Value::as_object) {
             check_weights_map(dw, &format!("{path}.params.directive_weights"), findings);

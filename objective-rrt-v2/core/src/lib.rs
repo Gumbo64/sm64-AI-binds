@@ -767,6 +767,10 @@ pub trait Objective: Send + Sync {
     /// Analytic input proposals evaluated as ordinary first-generation individuals.
     fn gen0_seeds(&self, _start: &St) -> Vec<Vec<GamePad>> { Vec::new() }
 
+    /// Analytic proposals whose world-space stick needs the live camera or
+    /// contact state. Replay them once to record raw first-generation inputs.
+    fn gen0_policies(&self, _start: &St) -> Vec<(usize, PadPolicy)> { Vec::new() }
+
     /// A fixed way to play it (menus, macros) instead of the controller.
     fn fixed(&self) -> Option<Budget> {
         None

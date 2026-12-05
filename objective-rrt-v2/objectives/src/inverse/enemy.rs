@@ -6,7 +6,7 @@ use super::{
     solver,
 };
 use obrrt_core::layout::*;
-use obrrt_core::target::{BoundDirective, Point, TargetVolume, Volume, add, sub};
+use obrrt_core::target::{BoundDirective, BoundKind, Point, TargetVolume, Volume, add, sub};
 use obrrt_core::{Eta, GamePad, Mem, Obj, ObjId, Objective, St, dist, frames_for, geo, rng};
 
 // bhv_coin_loop deletes the object when its timer reaches 443.
@@ -564,7 +564,7 @@ impl Objective for EnemyLure {
             self.volumes
                 .iter()
                 .take(3)
-                .flat_map(|v| solver::solve(st, v.center(), &self.collision))
+                .flat_map(|v| solver::solve(st, v.center(), &self.collision, BoundKind::InverseGoTo))
                 .map(|mut pads| {
                     pads.extend(hold());
                     pads
@@ -658,7 +658,6 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use obrrt_core::target::BoundKind;
     use std::sync::Arc;
 
     fn tables() -> (Vec<u8>, Vec<u8>) {
@@ -894,6 +893,7 @@ mod tests {
         let binding = BoundDirective {
             kind: BoundKind::EnemyLure,
             weight: 2.,
+            next_target: None,
             target: TargetVolume::EnemyPose {
                 behavior: "bhvBobomb".into(),
                 pos: [0., 0., 60.],

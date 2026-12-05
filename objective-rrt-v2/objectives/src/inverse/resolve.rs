@@ -177,6 +177,8 @@ pub fn bind_for_search(
         BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
         BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
         BoundKind::Cannon if st.action != ACT_IN_CANNON || st.action_state != 2 => return None,
+        BoundKind::Wallkick if !st.action_has(ACT_FLAG_AIR) => return None,
+        BoundKind::Arc if matches!(st.action, ACT_IN_CANNON | ACT_FLYING) => return None,
         _ => (),
     }
     geo::want_static_floors();
@@ -270,5 +272,6 @@ pub fn bind_for_search(
         label: format!("{target:?}"),
         painting_types,
         pickup,
+        next_target: binding.next_target.as_ref().and_then(TargetVolume::explicit),
     }))
 }

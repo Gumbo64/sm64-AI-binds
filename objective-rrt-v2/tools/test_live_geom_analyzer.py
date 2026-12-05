@@ -7,6 +7,7 @@ from pathlib import Path
 import struct
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import live_geom_analyzer as geo
 from oss2_cli import Emu, WASM, build_header, jc, load_power_on_movie
@@ -283,6 +284,21 @@ class InverseGeometryTests(unittest.TestCase):
             self.assertEqual(geo.main(args + ["--target", json.dumps(target), "--guide-m64", str(guide)]), 0)
             row, = json.loads(output.read_text())["solutions"]
             self.assertFalse(row["resolved"])
+
+    def test_solver_forwards_inverse_kind_and_reports_rejected_waypoint(self):
+        rejection = {"frame": 14, "coins": 99, "action": 0x03000886, "reason": "lost"}
+        rows = [{"frame": 13, "candidates": [{"first_hit_after": None,
+                                              "first_rejected_waypoint": rejection}]}]
+        next_target = {"kind": "Box", "min": [-10, 0, 25], "max": [10, 20, 50]}
+        args = SimpleNamespace(m64="stop.m64", first=13, last=13, kind="Inverse::Wallkick",
+                               target={"kind": "ActiveStar"}, next_target=next_target)
+        response = SimpleNamespace(returncode=0, stdout=json.dumps(rows))
+        with patch.object(geo.subprocess, "run", return_value=response) as run:
+            result, = geo.solve_window(args, "jp")
+        command, = run.call_args.args
+        self.assertEqual(command[command.index("--kind") + 1], "Inverse::Wallkick")
+        self.assertEqual(json.loads(command[command.index("--next-target") + 1]), next_target)
+        self.assertEqual(result["candidates"][0]["first_rejected_waypoint"], rejection)
 
 
 class LiveReplayTests(unittest.TestCase):

@@ -1,14 +1,16 @@
 use crate::moves::{cannon, modes::pad, slope, water_air};
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLYING, ACT_IN_CANNON};
-use obrrt_core::target::{Point, add, dot, scale, sub};
-use obrrt_core::{GamePad, St, dist, geo};
+use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
+use obrrt_core::{GamePad, PadPolicy, St, dist, frames_for, geo};
 
 const RAD: f32 = std::f32::consts::TAU / 65536.;
 const LONG_JUMP: u32 = 0x03000888;
 const LONG_LAND: u32 = 0x00000479;
 const CROUCH_SLIDE: u32 = 0x04808459;
 const AIR_HIT_WALL: u32 = 0x000008a7;
+const WALL_KICK_AIR: u32 = 0x03000886;
+const DIVE: u32 = 0x0188088a;
 const DOUBLE_LAND: u32 = 0x04000472;
 const WING_CAP: u32 = 8;
 const MAX_FRAMES: usize = 240;
@@ -42,7 +44,14 @@ fn air_times(vy: f32, g: f32, dy: f32) -> Vec<f32> {
 /// Solve both axes in Mario's facing basis. Lateral stick adds up to 10u/f
 /// directly; longitudinal stick changes speed by up to 1.5u/f each frame.
 /// These are piecewise constant-drag proposals (the simulator handles crossings).
-pub(super) fn drift(s: &St, target: Point, t: f32, fv: f32, long: bool, yaw: i16) -> Option<GamePad> {
+pub(super) fn drift(
+    s: &St,
+    target: Point,
+    t: f32,
+    fv: f32,
+    long: bool,
+    yaw: i16,
+) -> Option<GamePad> {
     let (sy, cy) = (yaw as f32 * RAD).sin_cos();
     let [dx, _, dz] = sub(target, s.pos);
     let along = dx * sy + dz * cy;
@@ -63,6 +72,123 @@ pub(super) fn drift(s: &St, target: Point, t: f32, fv: f32, long: bool, yaw: i16
     let rel = (yaw.wrapping_sub(s.cam_yaw) as f32) * RAD + side.atan2(accel);
     let stick = 64. * mag.min(1.).sqrt();
     Some(pad(A_BUTTON, stick * rel.sin(), -stick * rel.cos()))
+}
+
+fn kick_ready(s: &St) -> bool {
+    s.action == AIR_HIT_WALL && s.action_timer < 2 && s.prev_action & ACT_FLAG_AIR != 0
+}
+
+/// A kick can gain height but still come up short on horizontal travel. A
+/// dive on the following frame adds speed while preserving the kick's ascent.
+/// Use the target's vertical interval to time the change from acceleration
+/// to lateral correction, and remap the world stick through the live camera.
+pub(super) fn dive_policies(s: &St, volume: &Volume, kind: BoundKind) -> Vec<(usize, PadPolicy)> {
+    let kick = kick_ready(s);
+    if (kick && matches!(kind, BoundKind::Arc))
+        || (!kick
+            && (matches!(kind, BoundKind::Wallkick) || !matches!(s.action, WALL_KICK_AIR | DIVE)))
+    {
+        return vec![];
+    }
+    let target = volume.center();
+    let vy = if kick { 62. } else { s.vel[1] };
+    let near_y = volume.project([target[0], s.pos[1], target[2]])[1];
+    let bottom = volume.project([target[0], target[1] - 65536., target[2]])[1];
+    let dy = near_y - s.pos[1];
+    let roots = air_times(vy, 4., dy);
+    let Some(exit) = air_times(vy, 4., bottom - s.pos[1]).pop() else {
+        return vec![];
+    };
+    let enter = if dy > 0. {
+        let Some(t) = roots.first() else {
+            return vec![];
+        };
+        t.ceil() as usize
+    } else {
+        0
+    };
+    let limit = (exit.ceil() as usize + 2).clamp(2, 64);
+    if s.hdist(volume.project(s.pos)) > 48. * limit as f32 + 100. {
+        return vec![];
+    }
+    let yaw = if kick {
+        s.yaw.wrapping_add(i16::MIN)
+    } else {
+        s.yaw
+    };
+    let [dx, _, dz] = sub(target, s.pos);
+    let toward = angle(dx, dz).wrapping_sub(yaw) as f32 * RAD;
+    let dive = if kick {
+        Some(1)
+    } else {
+        (s.action != DIVE).then_some(0)
+    };
+    // Check the two integer frames around the continuous interval entry.
+    [enter, enter.saturating_sub(1)]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, turn)| {
+            if i != 0 && turn == enter {
+                return None;
+            }
+            Some((
+                limit,
+                PadPolicy::new(move |traj, inputs| {
+                    let st = traj.last().unwrap();
+                    let n = inputs.len();
+                    let heading = if n < turn.max(usize::from(kick)) {
+                        yaw as f32 * RAD + toward.clamp(-0.6, 0.6)
+                    } else {
+                        let [x, _, z] = sub(target, st.pos);
+                        let (sin, cos) = (st.yaw as f32 * RAD).sin_cos();
+                        let lateral = x * cos - z * sin;
+                        // Reserve stick for forward acceleration while correcting
+                        // the lateral miss left by the wall or the incoming arc.
+                        st.yaw as f32 * RAD + (lateral / 10.).clamp(-1., 1.).atan2(0.75)
+                    };
+                    let rel = heading - st.cam_yaw as f32 * RAD;
+                    let button = (if n < turn || n == 0 && kick {
+                        A_BUTTON
+                    } else {
+                        0
+                    }) | if dive == Some(n) {
+                        A_BUTTON | B_BUTTON
+                    } else {
+                        0
+                    };
+                    GamePad::new(
+                        button,
+                        (95. * rel.sin()).round() as i8,
+                        (-95. * rel.cos()).round() as i8,
+                    )
+                }),
+            ))
+        })
+        .collect()
+}
+
+/// Estimate the residual approach after contact from the carried world-space
+/// slide vector. Heading penalizes a rollout that must turn before continuing.
+pub(super) fn rollout_cost(st: &St, target: &Volume) -> f64 {
+    let aim = target.project(st.pos);
+    let [dx, _, dz] = sub(aim, st.pos);
+    let distance = dx.hypot(dz);
+    if distance <= 0.01 {
+        return 0.;
+    }
+    let [vx, vz] = st.slide_vel;
+    let forward = (dx * vx + dz * vz) / distance;
+    let frames = ((dx * vx + dz * vz) / (vx * vx + vz * vz).max(1.)).clamp(0., 8.);
+    let end = add(st.pos, [vx * frames, 0., vz * frames]);
+    let (sin, cos) = (st.yaw as f32 * RAD).sin_cos();
+    let heading = (dx * sin + dz * cos) / distance;
+    let miss = frames_for(dist(end, target.project(end)));
+    let braking = if forward < 0. {
+        (-forward / 24.).min(2.)
+    } else {
+        0.
+    };
+    8. * miss / (8. + miss) + f64::from(1.5 * (1. - heading.clamp(-1., 1.)) + braking)
 }
 
 fn arc(
@@ -462,16 +588,36 @@ fn slope_release(s: &St, target: Point) -> Option<Vec<GamePad>> {
     Some(pads)
 }
 
-pub(super) fn solve(s: &St, target: Point, geometry: &super::Collision) -> Vec<Vec<GamePad>> {
+pub(super) fn solve(
+    s: &St,
+    target: Point,
+    geometry: &super::Collision,
+    kind: BoundKind,
+) -> Vec<Vec<GamePad>> {
     if s.action == ACT_IN_CANNON {
-        return cannon_pads(s, target);
+        return if matches!(kind, BoundKind::InverseGoTo | BoundKind::Cannon) {
+            cannon_pads(s, target)
+        } else {
+            vec![]
+        };
     }
     if s.action == ACT_FLYING {
-        return vec![flight_pads(s, target)];
+        return if matches!(kind, BoundKind::InverseGoTo) {
+            vec![flight_pads(s, target)]
+        } else {
+            vec![]
+        };
     }
-    let mut out = blj_with_collision(s, target, geometry);
+    let goto = matches!(kind, BoundKind::InverseGoTo);
+    let wall = goto || matches!(kind, BoundKind::Wallkick);
+    let ballistic = goto || matches!(kind, BoundKind::Arc);
+    let mut out = if goto {
+        blj_with_collision(s, target, geometry)
+    } else {
+        vec![]
+    };
     let fv = s.forward_vel;
-    if s.action == AIR_HIT_WALL && s.action_timer < 2 && s.prev_action & ACT_FLAG_AIR != 0 {
+    if kick_ready(s) && wall {
         out.extend(arc(
             s,
             target,
@@ -482,28 +628,38 @@ pub(super) fn solve(s: &St, target: Point, geometry: &super::Collision) -> Vec<V
             A_BUTTON,
         ));
     } else if s.action_has(ACT_FLAG_AIR) {
-        out.extend(arc(
-            s,
-            target,
-            s.vel[1],
-            fv,
-            s.action == LONG_JUMP,
-            s.yaw,
-            A_BUTTON,
-        ));
-        out.extend(arc(
-            s,
-            target,
-            s.vel[1],
-            (fv + 15.).min(48.),
-            false,
-            s.yaw,
-            B_BUTTON,
-        ));
-        out.extend(wall_preimages(s, target, &geometry.walls));
-        out.extend(corner_preimages(s, target, &geometry.walls));
-    } else {
-        out.extend(slope_release(s, target));
+        if ballistic && s.action != AIR_HIT_WALL {
+            out.extend(arc(
+                s,
+                target,
+                s.vel[1],
+                fv,
+                s.action == LONG_JUMP,
+                s.yaw,
+                A_BUTTON,
+            ));
+            if s.action != DIVE {
+                out.extend(arc(
+                    s,
+                    target,
+                    s.vel[1],
+                    (fv + 15.).min(48.),
+                    false,
+                    s.yaw,
+                    if goto { B_BUTTON } else { A_BUTTON | B_BUTTON },
+                ));
+            }
+        }
+        if wall {
+            out.extend(wall_preimages(s, target, &geometry.walls));
+        }
+        if goto {
+            out.extend(corner_preimages(s, target, &geometry.walls));
+        }
+    } else if ballistic {
+        if goto {
+            out.extend(slope_release(s, target));
+        }
         let landing = if matches!(s.action, DOUBLE_LAND | 0x04000470 | 0x04000471) {
             s.action
         } else if s.action_timer < 5 {
@@ -534,7 +690,7 @@ pub(super) fn solve(s: &St, target: Point, geometry: &super::Collision) -> Vec<V
                 out.push(jump);
             }
         }
-        if fv.abs() > 40. && s.floor_normal[1] > 0.01 && s.floor_normal[1] < 0.99 {
+        if goto && fv.abs() > 40. && s.floor_normal[1] > 0.01 && s.floor_normal[1] < 0.99 {
             let n = (s.hdist(target) / fv.abs()).ceil().clamp(1., 60.) as usize;
             if let Some(p) = slope::surf(s, target, 0)
                 .or_else(|| slope::slope_dive(s, target, 0))
@@ -553,6 +709,41 @@ pub(super) fn solve(s: &St, target: Point, geometry: &super::Collision) -> Vec<V
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rollout_cost_prefers_aligned_slide_velocity_and_heading() {
+        let target = obrrt_core::target::TargetVolume::Box {
+            min: [-10., -10., 145.],
+            max: [10., 10., 155.],
+        }
+        .explicit()
+        .unwrap();
+        let forward = St {
+            slide_vel: [0., 20.],
+            ..St::default()
+        };
+        let still = St {
+            slide_vel: [0., 0.],
+            ..forward.clone()
+        };
+        let sideways = St {
+            slide_vel: [20., 0.],
+            ..forward.clone()
+        };
+        let backward = St {
+            slide_vel: [0., -20.],
+            ..forward.clone()
+        };
+        let facing_away = St {
+            yaw: i16::MIN,
+            ..forward.clone()
+        };
+        let score = |st| rollout_cost(st, &target);
+        assert!(score(&forward) < score(&still));
+        assert!(score(&forward) < score(&sideways));
+        assert!(score(&sideways) < score(&backward));
+        assert!(score(&forward) < score(&facing_away));
+    }
     #[test]
     fn inverse_air_roots_include_terminal_descent() {
         for (vy, g, dy) in [(50., 4., 100.), (30., 2., -12000.)] {
