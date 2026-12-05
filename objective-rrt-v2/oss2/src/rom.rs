@@ -97,7 +97,7 @@ pub struct Found {
 /// The places [`discover`] looks by default: `.`, `..` and the home directory.
 pub fn default_dirs() -> Vec<PathBuf> {
     let mut v = vec![PathBuf::from("."), PathBuf::from("..")];
-    if let Some(h) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).filter(|h| !h.is_empty()) {
+    if let Some(h) = obrrt_core::flags::var_os("HOME").or_else(|| obrrt_core::flags::var_os("USERPROFILE")).filter(|h| !h.is_empty()) {
         v.push(PathBuf::from(h));
     }
     v

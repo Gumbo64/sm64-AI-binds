@@ -39,7 +39,7 @@ const STAR_CYL_RADIUS: f32 = 105.0;
 /// landing: the frame that matters is that landing, not the touch.
 fn gp_catch() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| !std::env::var("OBRRT_GP_CATCH").is_ok_and(|v| v == "0"))
+    *ON.get_or_init(|| !obrrt_core::flags::var("OBRRT_GP_CATCH").is_ok_and(|v| v == "0"))
 }
 
 /// Frames from an airborne star grab at `s` to the landing that starts the

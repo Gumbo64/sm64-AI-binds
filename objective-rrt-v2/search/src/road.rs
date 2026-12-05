@@ -62,7 +62,7 @@ pub struct Settings {
 /// `OBRRT_ROAD`: None when off; Some(directory) to load and save.
 pub fn setting() -> Option<Option<String>> {
     static S: OnceLock<Option<Option<String>>> = OnceLock::new();
-    S.get_or_init(|| match std::env::var("OBRRT_ROAD") {
+    S.get_or_init(|| match obrrt_core::flags::var("OBRRT_ROAD") {
         Ok(v) if v.is_empty() || v == "0" => None,
         Ok(v) if v == "1" => Some(None),
         Ok(v) => Some(Some(v)),
@@ -74,7 +74,7 @@ pub fn setting() -> Option<Option<String>> {
 fn settings() -> Settings {
     static S: OnceLock<Settings> = OnceLock::new();
     *S.get_or_init(|| {
-        let f = |k: &str, d: f64| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+        let f = |k: &str, d: f64| obrrt_core::flags::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
         Settings {
             cell: f("OBRRT_ROAD_CELL", 256.0) as f32,
             climb: f("OBRRT_ROAD_CLIMB", 2.0),

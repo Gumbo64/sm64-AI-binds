@@ -39,6 +39,7 @@ Python: `python3 tools/oss2_cli.py ...` auto-re-execs into the project venv. Raw
    - Add `--dry-run` first to see the exact env and command.
    *(Pass `--allow-long` ONLY after a 10–15 min run proves active progress.)*
 5. **Verify or Pivot:**
+   - **First, always:** `python3 tools/oss2_cli.py diagnose runs/<name>`. It exits 0 OK, 1 WARN, 2 FAIL. It flags: a false goal, a regression vs `--load-m64` (fewer stars, lost Grand Star, slower), `best=-`, 0f saved, broken directives, bandit hijack, stalled stages and low guide adherence. It also prints the exact `NEXT:` command. With `--load-m64`, `run` replays the incumbent itself and FAILS any export that regresses against it.
    - **Progress:** Verify from frame 0, measure exact delta vs incumbent, splice/export cleanly.
    - **Stalled (`best=-` or 0f saved):** Read the log (`ga tried/met`, `directives`, `milestones`) + `inspect --objects` on the best cell, fix the **atlas / facet / directive / seed**, and re-test. Do NOT loop passively.
 
@@ -54,6 +55,7 @@ Python: `python3 tools/oss2_cli.py ...` auto-re-execs into the project venv. Raw
 | Find exact divergence frame | `python3 tools/oss2_cli.py diff <a.m64> <b.m64> --rom jp` |
 | Audit atlas loops & fallthrough | `python3 tools/oss2_cli.py audit-atlas <atlas.json> <ref.m64>` |
 | Test RNG / GT invariance | `python3 tools/oss2_cli.py invariance <file.m64> --at <frame> --trials 20 --mode both` |
+| Post-mortem of a run (do this first) | `python3 tools/oss2_cli.py diagnose runs/<x>` |
 | Export best cell from run dir | `python3 tools/oss2_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
 
 ## Deep Guides & Skills (Read the Relevant One Before Deep Work)

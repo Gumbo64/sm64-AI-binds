@@ -60,7 +60,7 @@ impl TrialGoal {
         anyhow::bail!("--trial-goal: expected stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
     }
 
-    pub fn met_cell(self, key: &[Entry], busy: bool, pos_y: i16) -> bool {
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3]) -> bool {
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {
             if o == 0 {
@@ -74,13 +74,13 @@ impl TrialGoal {
             }
         }
         let (lv, ar) = ((la >> 8) as u16, (la & 0xFF) as u8);
-        let is_peach_ending = lv == 16 && ar == 1 && busy && pos_y >= 4000;
+        let is_peach_ending = crate::speed::is_peach_ending(lv, ar, busy, pos);
         let is_credits = lv == 25;
         match self {
             TrialGoal::Stars { n, zone } => {
                 stars >= n as i32
                     && zone.is_none_or(|(zl, za)| {
-                        lv == zl && ar == za && (!busy || (zl == 16 && za == 1 && n >= 16 && pos_y >= 4000))
+                        lv == zl && ar == za && (!busy || (n >= 16 && is_peach_ending))
                     })
             }
             TrialGoal::Keys { n, zone } => {
@@ -179,13 +179,13 @@ pub struct Config {
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
-    std::env::var(name).ok().and_then(|s| s.parse().ok())
+    obrrt_core::flags::var(name).ok().and_then(|s| s.parse().ok())
 }
 
 /// obrrt2's GA parameters: `Config::default` in search/src/engine.rs with
 /// run/src/main.rs's environment switches (as run/src/goalbench.rs reads them).
 pub fn obrrt2_ga_params() -> GaParams {
-    let get = |k: &str| std::env::var(k).ok();
+    let get = |k: &str| obrrt_core::flags::var(k).ok();
     GaParams {
         scale: env("OBRRT_GA_SCALE").unwrap_or(3.0),
         fitness: Fitness::Steps,
@@ -288,7 +288,7 @@ pub fn env_parse<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>>
 where
     T::Err: std::fmt::Display,
 {
-    match std::env::var(name) {
+    match obrrt_core::flags::var(name) {
         Ok(v) if !v.trim().is_empty() => {
             v.trim().parse().map(Some).map_err(|e| anyhow::anyhow!("{name}={v:?}: {e}"))
         }
@@ -298,7 +298,7 @@ where
 
 /// Strict boolean env read (see [`parse_bool`]); `Ok(None)` when unset or empty.
 pub fn env_bool(name: &str) -> anyhow::Result<Option<bool>> {
-    match std::env::var(name) {
+    match obrrt_core::flags::var(name) {
         Ok(v) if !v.trim().is_empty() => parse_bool(name, &v).map(Some),
         _ => Ok(None),
     }

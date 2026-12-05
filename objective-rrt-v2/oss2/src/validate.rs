@@ -318,6 +318,13 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "max_frames",
     "max_zone_frames",
     "progress",
+    // Trick-pool fields (`scattershot::objectives::progress::Stage`). `_resolved_tricks`
+    // is injected by `trick_pool::attach_tricks_to_atlas` during `Tree::load` and is
+    // read by `Stage::directive_weight` / `Stage::needs_objects`, so it is NOT unknown.
+    "tricks",
+    "exclude_tricks",
+    "auto_tricks",
+    "_resolved_tricks",
 ];
 
 #[derive(Debug, Clone)]
@@ -329,6 +336,8 @@ struct StageFilter {
     max_stars: i16,
     min_keys: u8,
     max_keys: u8,
+    /// `None` = don't care; `Some(b)` = DDD sub star (course_stars[8] bit 0) must equal `b`.
+    require_ddd_sub: Option<bool>,
 }
 
 impl StageFilter {
@@ -343,10 +352,35 @@ impl StageFilter {
                 return false;
             }
         }
+        if let Some(r) = self.require_ddd_sub {
+            if other.require_ddd_sub != Some(r) {
+                return false;
+            }
+        }
         self.min_stars <= other.min_stars
             && self.max_stars >= other.max_stars
             && self.min_keys <= other.min_keys
             && self.max_keys >= other.max_keys
+    }
+}
+
+/// Collects the `name` of every facet node (object with a `kind`) written in the atlas JSON.
+fn collect_authored_names(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Object(obj) => {
+            if obj.contains_key("kind") {
+                if let Some(n) = obj.get("name").and_then(Value::as_str) {
+                    out.push(n.to_string());
+                }
+            }
+            for (k, v) in obj {
+                if k != "params" {
+                    collect_authored_names(v, out);
+                }
+            }
+        }
+        Value::Array(arr) => arr.iter().for_each(|v| collect_authored_names(v, out)),
+        _ => {}
     }
 }
 
@@ -470,10 +504,14 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         }
     }
 
-    // Duplicate facet names check.
+    // Duplicate facet names check. Only names AUTHORED in the JSON are checked:
+    // `Tree::load` auto-attaches trick-pool facets per Stage (deduped by name within
+    // each Stage), so the same trick facet legitimately appears under several Stages.
+    let mut authored_names = Vec::new();
+    collect_authored_names(root_val, &mut authored_names);
     let mut seen_names = HashSet::new();
-    for inst in &tree.insts {
-        if let Some(n) = &inst.name {
+    for n in &authored_names {
+        {
             if !seen_names.insert(n.clone()) {
                 findings.push(Finding {
                     severity: Severity::Warning,
@@ -532,6 +570,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         let max_stars = p.get("max_stars").and_then(Value::as_i64).unwrap_or(120) as i16;
         let min_keys = p.get("min_keys").and_then(Value::as_u64).unwrap_or(0) as u8;
         let max_keys = p.get("max_keys").and_then(Value::as_u64).unwrap_or(2) as u8;
+        let require_ddd_sub = p.get("require_ddd_sub").and_then(Value::as_bool);
         let stage_bonus = tree.group_stage_bonus(inst.id);
 
         if min_stars > max_stars {
@@ -576,6 +615,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             max_stars,
             min_keys,
             max_keys,
+            require_ddd_sub,
         };
         if let Some(prev) = stages.iter().find(|prev| prev.subsumes(&sf)) {
             findings.push(Finding {
@@ -598,6 +638,9 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             probe.area = area.unwrap_or(1);
             probe.stars = min_stars;
             probe.keys = min_keys;
+            if require_ddd_sub == Some(true) {
+                probe.course_stars[8] |= 1;
+            }
             let matched = tree.group(&probe) as usize;
             if matched != inst.id {
                 let winner = tree
@@ -672,4 +715,69 @@ pub fn validate_atlas_file(atlas_path: &str) -> Result<ValidationReport> {
     let raw = std::fs::read_to_string(atlas_path)
         .map_err(|e| anyhow::anyhow!("reading atlas {atlas_path}: {e}"))?;
     Ok(validate_atlas_str(atlas_path, &raw))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every shipped atlas must pass `atlas_audit validate` (same entry point:
+    /// `validate_atlas_file`) with zero errors.
+    #[test]
+    fn validate_all_shipped_atlases_have_zero_errors() {
+        let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases");
+        let mut files: Vec<_> = std::fs::read_dir(dir)
+            .unwrap_or_else(|e| panic!("reading {dir}: {e}"))
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+            .collect();
+        files.sort();
+        assert!(!files.is_empty(), "no atlases found in {dir}");
+        let mut failures = Vec::new();
+        for path in &files {
+            let p = path.to_string_lossy();
+            let rep = validate_atlas_file(&p).unwrap_or_else(|e| panic!("{p}: {e}"));
+            if rep.errors > 0 {
+                let errs: Vec<String> = rep
+                    .findings
+                    .iter()
+                    .filter(|f| f.severity == Severity::Error)
+                    .map(|f| format!("    [{}] {}: {}", f.code, f.path, f.message))
+                    .collect();
+                failures.push(format!("{p} ({} error(s)):\n{}", rep.errors, errs.join("\n")));
+            }
+        }
+        assert!(
+            failures.is_empty(),
+            "{}/{} atlas(es) fail validation:\n{}",
+            failures.len(),
+            files.len(),
+            failures.join("\n")
+        );
+    }
+
+    #[test]
+    fn validate_require_ddd_sub_split_is_not_shadowed() {
+        let raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "PreSub", "params": { "level": 6, "area": 3, "min_stars": 15, "require_ddd_sub": false, "stage_bonus": 1 } },
+            { "kind": "Stage", "name": "PostSub", "params": { "level": 6, "area": 3, "min_stars": 16, "require_ddd_sub": true, "stage_bonus": 2 } },
+            { "kind": "Stage", "name": "Any", "params": { "level": 6, "area": 3, "min_stars": 16, "stage_bonus": 3 } },
+            { "kind": "Stage", "name": "Dup", "params": { "level": 6, "area": 3, "min_stars": 17, "require_ddd_sub": true, "stage_bonus": 4 } }
+        ] } }"#;
+        let rep = validate_atlas_str("ddd.json", raw);
+        let shadowed: Vec<&str> =
+            rep.findings.iter().filter(|f| f.code == "stage_shadowed").map(|f| f.path.as_str()).collect();
+        // PostSub is disjoint from PreSub; Any is NOT subsumed by PostSub (PostSub requires the sub);
+        // Dup IS subsumed by PostSub.
+        assert_eq!(shadowed, vec!["Dup"], "{:?}", rep.findings);
+    }
+
+    #[test]
+    fn validate_resolved_tricks_is_a_known_stage_param() {
+        let raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "S", "params": { "level": 6, "_resolved_tricks": [], "tricks": [], "auto_tricks": false } }
+        ] } }"#;
+        let rep = validate_atlas_str("rt.json", raw);
+        assert!(!rep.findings.iter().any(|f| f.code == "unknown_stage_param"), "{:?}", rep.findings);
+    }
 }

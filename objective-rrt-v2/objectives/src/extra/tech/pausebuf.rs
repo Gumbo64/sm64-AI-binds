@@ -56,7 +56,7 @@ enum Mode {
 
 fn mode() -> Mode {
     static M: OnceLock<Mode> = OnceLock::new();
-    *M.get_or_init(|| match std::env::var("OBRRT_PAUSE_BUF").ok().as_deref() {
+    *M.get_or_init(|| match obrrt_core::flags::var("OBRRT_PAUSE_BUF").ok().as_deref() {
         Some("1") | Some("always") | Some("true") => Mode::Always,
         Some("0") | Some("off") | Some("false") => Mode::Off,
         _ => Mode::Auto,
@@ -92,7 +92,7 @@ fn wallkick_eligible(s: &St, pad: GamePad) -> bool {
 /// from -246, the moat bank's from -539).
 fn min_speed() -> f32 {
     static V: OnceLock<f32> = OnceLock::new();
-    *V.get_or_init(|| std::env::var("OBRRT_PAUSE_BUF_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(200.0))
+    *V.get_or_init(|| obrrt_core::flags::var("OBRRT_PAUSE_BUF_MIN").ok().and_then(|v| v.parse().ok()).unwrap_or(200.0))
 }
 
 /// Whether Mario is wall-stalled: his last frame (a landing, or a jump that

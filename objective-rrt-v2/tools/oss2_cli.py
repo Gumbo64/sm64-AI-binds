@@ -1320,6 +1320,233 @@ def child_env_for_search(environ):
     return env, sorted(stripped)
 
 
+# ---------------------------------------------------------------------------------------------
+# replay summary + incumbent regression check (used by `run` and `diagnose`)
+# ---------------------------------------------------------------------------------------------
+def replay_summary(path, rom=None):
+    """Replay `path` from power-on (zero RAM edits): end stars, first frame of each star count, Grand Star frame."""
+    hdr, pads = read_m64(path)
+    rom, _, _ = detect_rom(hdr, len(pads), rom)
+    emu = Emu(rom)
+    first_at, grand, prev = {}, None, emu.st.stars
+    for p in pads:
+        emu.step(p)
+        s = emu.st.stars
+        if s != prev:
+            first_at.setdefault(s, emu.frame)
+            prev = s
+        if grand is None and emu.st.action == ACT_GRAND_STAR:
+            grand = emu.frame
+    return {"file": path, "rom": rom, "inputs": len(pads), "stars": emu.st.stars,
+            "star_frame": first_at.get(emu.st.stars), "first_at": first_at, "grand_frame": grand}
+
+
+def compare_to_baseline(base, new):
+    """(ok, message, frames_saved) for an export `new` against the incumbent `base` (replay_summary dicts)."""
+    if base.get("grand_frame"):
+        if not new.get("grand_frame"):
+            return False, (f"REGRESSION: export lost the Grand Star (export {new['stars']}* / {new['inputs']} inputs; "
+                           f"incumbent has it at f{base['grand_frame']})"), None
+        saved = base["grand_frame"] - new["grand_frame"]
+        return saved >= 0, f"Grand Star f{new['grand_frame']} vs incumbent f{base['grand_frame']} ({saved:+d}f)", saved
+    bs = base["stars"]
+    if new["stars"] < bs:
+        return False, f"REGRESSION: export has {new['stars']}* < incumbent {bs}*", None
+    nf, bf = new["first_at"].get(bs, new["first_at"].get(str(bs))), base.get("star_frame")
+    if nf is None or bf is None:
+        return True, f"{new['stars']}* (incumbent {bs}*), no frame to compare", None
+    saved = bf - nf
+    return saved >= 0, f"{bs}* at f{nf} vs incumbent f{bf} ({saved:+d}f)", saved
+
+
+# ---------------------------------------------------------------------------------------------
+# diagnose
+# ---------------------------------------------------------------------------------------------
+_RE_GOAL = re.compile(r"GOAL REACHED LIVE \((\d+)f, (\d+)\* (\d+)k\)")
+_RE_ADH = re.compile(r"within_500u=([\d.]+)%")
+_RE_MS = re.compile(r"(star|key) (\d+):(\d+)\(([+-]?\d+)\)")
+_RE_GROUP = re.compile(r"([A-Za-z0-9_]+):(\d+)/(\d+)/(\d+)%")
+
+
+def _cmd_flags(cmd_line):
+    toks = shlex.split(cmd_line)
+    flags = {}
+    for i, t in enumerate(toks):
+        if t.startswith("--"):
+            flags[t] = toks[i + 1] if i + 1 < len(toks) and not toks[i + 1].startswith("--") else True
+    return flags
+
+
+def _rom_tag(path):
+    if not isinstance(path, str):
+        return None
+    for tag, f in ROM_FILE.items():
+        if os.path.abspath(path) == os.path.abspath(f):
+            return tag
+    return "jp" if "jp" in os.path.basename(path).lower() else "us"
+
+
+def diagnose_run(run_dir, replay=True):
+    """Findings for an `oss2_cli.py run` directory: list of (level, code, message, next_cmd)."""
+    out = []
+    add = lambda lvl, code, msg, nxt=None: out.append({"level": lvl, "code": code, "msg": msg, "next": nxt})
+    cmd_path, log_path = os.path.join(run_dir, "cmd.txt"), os.path.join(run_dir, "search.log")
+    if not os.path.isfile(log_path):
+        raise CliError(f"{run_dir} has no search.log: not an `oss2_cli.py run --out` directory")
+    flags = _cmd_flags(open(cmd_path).read()) if os.path.isfile(cmd_path) else {}
+    rom = _rom_tag(flags.get("--rom")) or "jp"
+    rel = lambda p: os.path.relpath(p, BASE_DIR) if isinstance(p, str) and os.path.isabs(p) else p
+    export = flags.get("--export-m64") or os.path.join(run_dir, "best.m64")
+    load_m64 = flags.get("--load-m64") if isinstance(flags.get("--load-m64"), str) else None
+
+    # --- 1. process state + one pass over the log (keep the LAST of each periodic line) ---
+    alive = False
+    pid_path = os.path.join(run_dir, "search.pid")
+    if os.path.isfile(pid_path):
+        try:
+            pid = int(open(pid_path).read().strip())
+            alive = "atlas_search" in open(f"/proc/{pid}/cmdline", "rb").read().decode(errors="replace")
+        except (ValueError, OSError):
+            pass
+    last = {}
+    goals, panic, done = [], None, None
+    with open(log_path, errors="replace") as f:
+        for line in f:
+            s = line.strip()
+            if "GOAL REACHED LIVE" in s and (m := _RE_GOAL.search(s)):
+                goals.append(tuple(int(x) for x in m.groups()))
+            elif "panicked at" in s or s.startswith("Error:"):
+                panic = panic or s[:300]
+            elif s.startswith("done:"):
+                done = s
+            else:
+                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported "):
+                    if s.startswith(key):
+                        last[key] = s
+    if alive:
+        add("INFO", "running", f"search still running (pid in {rel(pid_path)}); findings are partial")
+    elif panic:
+        add("FAIL", "crashed", f"search crashed: {panic}", "python3 tools/oss2_cli.py doctor --fix   # then fix the bug in Rust, never work around it")
+    elif not done:
+        add("FAIL", "killed", "search.log has no `done:` line: killed or crashed without a panic message")
+
+    # --- 2. goal / progress ---
+    tl = last.get("trial (")
+    if tl and tl.rstrip().endswith("best=-"):
+        add("FAIL", "trial_unreached", f"trial goal never reached ({tl[:120]})",
+            "python3 tools/oss2_cli.py audit-atlas <atlas> <ref.m64>   # + check --trial-goal / --guide-from/--guide-to")
+    ms = [(k, int(n), int(fr), int(sv)) for k, n, fr, sv in _RE_MS.findall(last.get("speed (milestone", ""))]
+    if ms and all(sv <= 0 for *_, sv in ms):
+        add("WARN", "zero_saved", f"0f saved on all {len(ms)} milestones: the search found nothing faster")
+
+    # --- 3. incumbent / export regression ---
+    base = None
+    bpath = os.path.join(run_dir, "baseline.json")
+    if os.path.isfile(bpath):
+        base = json.load(open(bpath))
+    elif replay and load_m64 and os.path.isfile(load_m64):
+        base = replay_summary(load_m64, rom)
+    if goals and base and goals[0][1] < base["stars"]:
+        g = goals[0]
+        add("FAIL", "false_goal", f"`GOAL REACHED LIVE` promoted a {g[1]}* route ({g[0]}f) while the loaded incumbent has "
+            f"{base['stars']}*: the search optimized a truncated goal (fixed in oss2 ending_cell; rebuild with doctor --fix)")
+    if not alive:
+        if not os.path.isfile(export):
+            add("FAIL", "no_export", f"no export at {rel(export)} (goal not reached)")
+        elif replay:
+            new = replay_summary(export, rom)
+            want = None
+            tg = flags.get("--trial-goal")
+            if isinstance(tg, str) and tg.startswith("stars:"):
+                want = int(re.match(r"stars:(\d+)", tg).group(1))
+            if want is not None and new["stars"] < want:
+                add("FAIL", "export_short", f"export has {new['stars']}* < --trial-goal {want}*")
+            if base:
+                ok, msg, saved = compare_to_baseline(base, new)
+                nxt = f"python3 tools/oss2_cli.py diff {rel(export)} {rel(base['file'])} --rom {rom}"
+                if not ok:
+                    add("FAIL", "regression", msg, nxt)
+                elif not saved:
+                    add("WARN", "no_gain", msg)
+                else:
+                    add("PASS", "improved", msg + f" -> verify: python3 tools/oss2_cli.py verify {rel(export)} --rom {rom}"
+                        + (" --expect-grand-star" if base.get("grand_frame") else f" --expect-stars {base['stars']}"))
+            else:
+                add("INFO", "export", f"export {rel(export)}: {new['stars']}*, {new['inputs']} inputs, "
+                    f"grand star {'f' + str(new['grand_frame']) if new['grand_frame'] else 'no'}")
+
+    # --- 4. directives (run/stats.json) ---
+    stats_path = os.path.join(run_dir, "run", "stats.json")
+    stats = json.load(open(stats_path)) if os.path.isfile(stats_path) else {}
+    kinds = stats.get("ga", {}).get("kinds", {})
+    broken = sorted(((n, v["tried"]) for n, v in kinds.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
+                    key=lambda x: -x[1])
+    if broken:
+        add("WARN", "broken_directives", f"{len(broken)} directive(s) tried>=20 met=0: "
+            + ", ".join(f"{n}({t})" for n, t in broken[:8]),
+            "fix the Directive or drop it via the atlas `exclude_directives` / `directive_weights` (skill oss2-directives-eta)")
+    tot_f = sum(v.get("frames", 0) for v in kinds.values())
+    tot_i = sum(v.get("improved", 0) for v in kinds.values())
+    if tot_f:
+        n, v = max(kinds.items(), key=lambda kv: kv[1].get("frames", 0))
+        share = v["frames"] / tot_f
+        rate, avg = v.get("improved", 0) / max(v["frames"], 1), tot_i / tot_f
+        if share > 0.65 and rate < 0.5 * avg:
+            add("WARN", "bandit_hijack", f"{n} took {share:.0%} of GA frames with {rate / max(avg, 1e-12):.2f}x the average "
+                "yield: it starves every other directive", "lower its `directive_weights` or add a `directive_rules` lane")
+
+    # --- 5. stalled stages ---
+    groups = stats.get("groups", [])
+    stalled = [g for g in groups if g.get("visits", 0) >= 2000 and g.get("succ", 0) / g["visits"] < 0.02]
+    gl = [(n, int(c), int(e), int(p)) for n, c, e, p in _RE_GROUP.findall(last.get("groups (", ""))]
+    if gl:
+        exps = sorted(e for _, _, e, _ in gl)
+        med = exps[len(exps) // 2]
+        stalled_names = {g["name"] for g in stalled}
+        stalled += [{"name": n, "visits": e, "succ": 0, "best_frames": None} for n, _, e, p in gl
+                    if p == 0 and e >= max(500, 5 * med) and n not in stalled_names]
+    for g in stalled[:5]:
+        add("WARN", "stalled_stage", f"Stage {g['name']}: {g['visits']:.0f} expansions, ~0% progress",
+            f"python3 tools/oss2_cli.py inspect {rel(export if os.path.isfile(export) else (load_m64 or '<best.m64>'))} "
+            f"--rom {rom} --frames {g.get('best_frames') or '<F>'} --objects --radius 5000")
+
+    # --- 6. guide adherence ---
+    if "--guide-m64" in flags:
+        al = last.get("human_path_adherence") or last.get("guide-m64 (")
+        m = _RE_ADH.search(al or "")
+        if m and float(m.group(1)) < 15.0:
+            add("FAIL", "low_adherence", f"guide adherence within_500u={m.group(1)}% < 15%: the archive is not following the guide",
+                "wrong slice? look up the visit's US frames: python3 tools/oss2_cli.py status --visit V0xx "
+                "(--guide-from/--guide-to are GUIDE-movie frames)")
+        elif m:
+            add("PASS", "adherence", f"guide adherence within_500u={m.group(1)}%")
+        if goals:
+            add("INFO", "promoted", "the run was promoted to the solved regime, so guide adherence was no longer logged")
+
+    # --- 7. where to look ---
+    if ms:
+        k, n, fr, _ = ms[-1]
+        tgt = export if os.path.isfile(export) else load_m64
+        if tgt:
+            add("INFO", "inspect", f"furthest milestone {k} {n} at f{fr}",
+                f"python3 tools/oss2_cli.py inspect {rel(tgt)} --rom {rom} --frames {max(fr - 30, 0)},{fr} --objects --radius 5000")
+    return out
+
+
+def cmd_diagnose(args):
+    findings = diagnose_run(args.run_dir, replay=not args.no_replay)
+    worst = max((("PASS", "INFO", "WARN", "FAIL").index(f["level"]) for f in findings), default=0)
+    verdict = ("OK", "OK", "WARN", "FAIL")[worst]
+    lines = [f"DIAGNOSE {args.run_dir}"]
+    for f in findings:
+        lines.append(f"  {f['level']:<4} {f['code']:<18} {f['msg']}")
+        if f["next"]:
+            lines.append(f"       NEXT: {f['next']}")
+    lines.append(f"RESULT {verdict}")
+    emit(args, {"run_dir": args.run_dir, "result": verdict, "findings": findings}, lines)
+    return {"OK": 0, "WARN": 1, "FAIL": 2}[verdict]
+
+
 def cmd_run(args):
     """Idiot-proof atlas_search launcher: freshness check, atlas lint, ROM match, duration guard, auto-verify."""
     atlas = args.atlas
@@ -1483,6 +1710,21 @@ def cmd_run(args):
             f"FIX: pick a new --out, or resume it with --load-run {out_dir}/run --out <new_dir>."
         )
     os.makedirs(out_dir, exist_ok=True)
+    # Incumbent baseline: replay --load-m64 once so the export can never silently regress
+    # (fewer stars / lost Grand Star / slower), even when --expect-* flags were forgotten.
+    baseline = None
+    if args.load_m64:
+        baseline = replay_summary(args.load_m64, rom_tag)
+        with open(os.path.join(out_dir, "baseline.json"), "w") as f:
+            json.dump(baseline, f)
+        if args.expect_stars is None:
+            args.expect_stars = baseline["stars"]
+        if baseline["grand_frame"]:
+            args.expect_grand_star = True
+        sys.stderr.write(
+            f"[oss2_cli] Incumbent {args.load_m64}: {baseline['stars']}* / {baseline['inputs']} inputs, Grand Star "
+            f"{'f' + str(baseline['grand_frame']) if baseline['grand_frame'] else 'no'} -> export must not regress.\n"
+        )
     with open(os.path.join(out_dir, "cmd.txt"), "w") as f:
         f.write(cmd_line + "\n")
 
@@ -1499,12 +1741,14 @@ def cmd_run(args):
             pf.write(f"{proc.pid}\n")
         if args.background:
             print(f"LAUNCHED pid={proc.pid} log={log_path} export={export_m64}")
+            print(f"NEXT: python3 tools/oss2_cli.py diagnose {out_dir}   # while running or after it ends")
             return 0
         rc = proc.wait()
 
     if rc != 0:
         tail = open(log_path, errors="replace").read()[-1200:]
-        raise CliError(f"atlas_search exited with code {rc}!\n--- log tail ---\n{tail}")
+        raise CliError(f"atlas_search exited with code {rc}!\n--- log tail ---\n{tail}\n"
+                       f"NEXT: python3 tools/oss2_cli.py diagnose {out_dir}")
 
     # 5. Auto-verify exported .m64 from Frame 0
     if os.path.isfile(export_m64):
@@ -1514,8 +1758,15 @@ def cmd_run(args):
         if args.expect_grand_star:
             v_args += ["--expect-grand-star"]
         sys.stderr.write(f"[oss2_cli] Verifying export from Frame 0: {export_m64}\n")
-        return subprocess.call(v_args, cwd=BASE_DIR)
+        vrc = subprocess.call(v_args, cwd=BASE_DIR)
+        if baseline is not None:
+            ok, msg, _ = compare_to_baseline(baseline, replay_summary(export_m64, rom_tag))
+            sys.stderr.write(f"[oss2_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
+            vrc = vrc or (0 if ok else 1)
+        sys.stderr.write(f"[oss2_cli] NEXT: python3 tools/oss2_cli.py diagnose {out_dir}\n")
+        return vrc
     sys.stderr.write(f"[oss2_cli] Finished cleanly, but no export written at {export_m64} (goal not reached).\n")
+    sys.stderr.write(f"[oss2_cli] NEXT: python3 tools/oss2_cli.py diagnose {out_dir}\n")
     return 1
 
 
@@ -1591,6 +1842,16 @@ def main(argv=None):
     sp.add_argument("--background", action="store_true", help="launch detached and return immediately with PID")
     sp.add_argument("--dry-run", action="store_true", help="run every check and print the atlas_search command, launch nothing")
     # Everything after a bare `--` is forwarded verbatim to atlas_search (split off in main()).
+
+    sp = add("diagnose", cmd_diagnose,
+             "Post-mortem of a `run --out` directory: goal/regression vs --load-m64, broken directives, "
+             "bandit hijack, stalled stages, guide adherence, and the exact next command.",
+             "examples:\n  oss2_cli.py diagnose runs/v019_try            # exit 0 OK, 1 WARN, 2 FAIL\n"
+             "  oss2_cli.py diagnose runs/v019_try --json\n"
+             "  oss2_cli.py diagnose runs/big --no-replay  # skip the Frame-0 replays (log + stats only)\n"
+             "reads cmd.txt, search.log, search.pid, baseline.json, run/stats.json (never the big cells.jsonl).")
+    sp.add_argument("run_dir", help="the --out directory of `oss2_cli.py run`")
+    sp.add_argument("--no-replay", action="store_true", help="do not replay the export / incumbent from Frame 0")
 
     sp = add("status", cmd_status, "Read-only orientation: incumbent .m64s, live searches, and visit lookup (US frames + notes).",
              "examples:\n  oss2_cli.py status                 # incumbents + live atlas_search/oss2-p2p PIDs\n"

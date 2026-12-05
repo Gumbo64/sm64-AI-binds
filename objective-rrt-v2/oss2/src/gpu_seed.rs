@@ -285,7 +285,7 @@ impl SeedSource for GpuScattershotSeedSource {
 /// into `obrrt_search::ga` if reachable (logs once; an unreachable sidecar
 /// never fails a run, a malformed `OSS_GPU_*` value does).
 pub fn maybe_install_from_env() -> anyhow::Result<Option<Arc<GpuSidecarClient>>> {
-    let Some(addr) = std::env::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty()) else {
+    let Some(addr) = obrrt_core::flags::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty()) else {
         return Ok(None);
     };
     let src = Arc::new(GpuScattershotSeedSource::new(addr.clone())?);

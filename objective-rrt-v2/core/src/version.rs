@@ -100,7 +100,7 @@ pub const US_ROM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../baserom.us.
 
 /// The ROM to use when none is given: `SM64_ROM`, else the US ROM.
 pub fn default_rom() -> String {
-    std::env::var("SM64_ROM").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| US_ROM.to_string())
+    crate::flags::var("SM64_ROM").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| US_ROM.to_string())
 }
 
 /// A generator for the ROM at `path` (the version is detected from the ROM

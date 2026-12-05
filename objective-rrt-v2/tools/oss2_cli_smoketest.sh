@@ -82,6 +82,41 @@ check "atlas_search minutes clobber -> error" 1 ./target/release/atlas_search os
 check "atlas_search --seed <number> -> error" 1 ./target/release/atlas_search oss2/atlases/star120_jp.json --seed 42
 check "atlas_search bad --select -> error"   1 ./target/release/atlas_search oss2/atlases/star120_jp.json --select rout
 check "atlas_search warns on OSS_ typo"     0 bash -c "OSS_TRIAL_GOALS=stars:1 ./target/release/atlas_search oss2/atlases/star120_jp.json --minutes 1 --rom $TMP/no_such_rom.z64 2>&1 | grep -q 'unknown env var OSS_TRIAL_GOALS'"
+# --- diagnose (self-contained fixture run dirs, --no-replay: log + stats only) ---
+python3 - "$TMP" <<'PY'
+import json, os, sys
+t = sys.argv[1]
+def mk(name, cmd, log, stats=None, baseline=None, export=True):
+    d = os.path.join(t, name); os.makedirs(os.path.join(d, "run"))
+    open(os.path.join(d, "cmd.txt"), "w").write(cmd + "\n")
+    open(os.path.join(d, "search.log"), "w").write("\n".join(log) + "\n")
+    if stats is not None: json.dump(stats, open(os.path.join(d, "run", "stats.json"), "w"))
+    if baseline is not None: json.dump(baseline, open(os.path.join(d, "baseline.json"), "w"))
+    if export: open(os.path.join(d, "best.m64"), "wb").write(b"")
+k = lambda tried, met, frames, imp: {"tried": tried, "met": met, "frames": frames, "improved": imp}
+mk("bad", f"atlas_search a.json --rom x.jp.z64 --export-m64 {t}/bad/best.m64 --guide-m64 g.m64",
+   ["guide-m64 (us -> jp): g.m64 | within_500u=9.0% med=900u",
+    ">>> [adaptive] GOAL REACHED LIVE (1000f, 118* 1k) -> promoted",
+    "  groups (cells/expansions/progress%): A:10/5/50% B:10/5/40% C:10/6/30% Stuck:900/4000/0%",
+    "  speed (milestone:best(saved)): star 1:100(+0) star 2:200(+0) | prop tried 0",
+    "  trial (Stars from=0): best=-", "done: 1 iterations"],
+   stats={"ga": {"kinds": {"Hog::Spin": k(900, 5, 9000000, 10), "Dead::Thing": k(40, 0, 1000, 0),
+                           "Ok::One": k(50, 30, 1000000, 900)}},
+          "groups": [{"name": "Stuck", "visits": 4000.0, "succ": 3.0, "best_frames": 1500, "cells": 900}]},
+   baseline={"file": "inc.m64", "stars": 120, "inputs": 2000, "grand_frame": 1990, "star_frame": 1900, "first_at": {}})
+mk("good", f"atlas_search a.json --rom x.jp.z64 --export-m64 {t}/good/best.m64",
+   ["  groups (cells/expansions/progress%): A:10/5/50% B:10/6/40%",
+    "  speed (milestone:best(saved)): star 1:100(+3) star 2:200(+7) | prop", "done: 9 iterations"],
+   stats={"ga": {"kinds": {"Ok::One": k(50, 30, 1000, 9), "Ok::Two": k(50, 30, 1000, 9)}}, "groups": []})
+mk("crash", "atlas_search a.json --rom x.jp.z64", ["thread 'main' panicked at oss2/src/x.rs:1:1: boom"], export=False)
+PY
+check "diagnose fixture FAIL -> exit 2"   2 $CLI diagnose "$TMP/bad" --no-replay
+check "diagnose flags every trap"         0 bash -c "$CLI diagnose $TMP/bad --no-replay --json | python3 -c 'import json,sys; c={f[\"code\"] for f in json.load(sys.stdin)[\"findings\"]}; w={\"false_goal\",\"trial_unreached\",\"low_adherence\",\"broken_directives\",\"bandit_hijack\",\"stalled_stage\",\"zero_saved\"}; assert w<=c, w-c'"
+check "diagnose stalled -> inspect cmd"   0 bash -c "$CLI diagnose $TMP/bad --no-replay | grep -q -- 'inspect .*--frames 1500 --objects'"
+check "diagnose healthy run -> exit 0"    0 $CLI diagnose "$TMP/good" --no-replay
+check "diagnose crashed run -> exit 2"    2 bash -c "$CLI diagnose $TMP/crash --no-replay | grep -q 'FAIL crashed' && exit 2"
+check "diagnose not a run dir -> usage"   2 $CLI diagnose "$TMP"
+check "run dry-run keeps load-m64 quiet"  0 bash -c "$CLI run oss2/atlases/star120_jp.json 5 --load-m64 $M1 --out $TMP/r10 --dry-run >/dev/null && test ! -e $TMP/r10"
 # --- status (read-only orientation) ---
 check "status lists incumbents"          0 bash -c "$CLI status | grep -q master_pass2_120star_jp_2fv7.m64"
 check "status --visit V019 guide slice"  0 bash -c "$CLI status --visit V019 | grep -q -- '--guide-from 23657 --guide-to 26173'"
