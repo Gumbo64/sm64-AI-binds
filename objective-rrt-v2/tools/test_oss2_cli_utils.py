@@ -121,8 +121,8 @@ class TrialReplayTests(unittest.TestCase):
 
 
 class InspectionTests(unittest.TestCase):
-    def test_object_scan_reports_coin_value_yaw_and_forward_velocity(self):
-        pool = ctypes.create_string_buffer(jc.OBJECT_SIZE * 240)
+    def test_object_scan_reports_coin_launch_and_parent_metadata(self):
+        pool = ctypes.create_string_buffer(jc.OBJECT_SIZE * jc.OBJECT_COUNT)
         for slot, value, interact in [(4, 5, jc.INTERACT_COIN), (9, 2, jc.INTERACT_STAR_OR_KEY)]:
             off = slot * jc.OBJECT_SIZE
             struct.pack_into("<h", pool, off + jc.OBJ_activeFlags, 1)
@@ -130,11 +130,20 @@ class InspectionTests(unittest.TestCase):
             struct.pack_into("<i", pool, off + jc.OBJ_oDamageOrCoinValue, value)
             struct.pack_into("<i", pool, off + jc.OBJ_oMoveAngleYaw, -16384)
             struct.pack_into("<f", pool, off + jc.OBJ_oForwardVel, 17.5)
+        coin_off, parent_off = (slot * jc.OBJECT_SIZE for slot in (4, 9))
+        struct.pack_into("<I", pool, coin_off + jc.OBJ_parentObj, parent_off)
+        struct.pack_into("<I", pool, parent_off + jc.OBJ_behavior, 0x7F9270)
+        struct.pack_into("<i", pool, coin_off + jc.OBJ_oTimer, 24)
+        struct.pack_into("<f", pool, coin_off + jc.OBJ_oVelY, -22.5)
+        struct.pack_into("<i", pool, coin_off + jc.OBJ_oIntangibleTimer, -1)
         emu = SimpleNamespace(b=ctypes.addressof(pool), A={"gObjectPool": 0})
         coin, star = oss2_cli.Emu.objects(emu)
         self.assertEqual((coin["slot"], coin["coin_value"], coin["move_yaw"], coin["forward_vel"]),
                          (4, 5, -16384, 17.5))
+        self.assertEqual((coin["parent_slot"], coin["parent_bhv"], coin["timer"], coin["vel_y"],
+                          coin["intangible_timer"]), (9, "0x007f9270", 24, -22.5, -1))
         self.assertIsNone(star["coin_value"])
+        self.assertIsNone(star["parent_slot"])
 
     def test_inspect_reports_raw_and_mario_time_stop_flags(self):
         st = mario(vel=(0, 0, 0), fvel=0, yaw=0, act=3, health=0x880, rng=0, gt=30, coins=95,
@@ -144,6 +153,49 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(row["mario_time_stop"])
         st.time_stop = 0x42
         self.assertFalse(oss2_cli.Emu.state(SimpleNamespace(frame=29, st=st))["mario_time_stop"])
+
+
+class RngBudgetTests(unittest.TestCase):
+    def test_distance_wraps_forward_and_handles_off_cycle_seeds(self):
+        from tas120_explore.rng_toggles.mine_toggle_bank import RNG_INDEX, _rng_step
+
+        last = next(reversed(RNG_INDEX))
+        self.assertEqual(oss2_cli.forward_rng_calls(last, 0), 1)
+        self.assertEqual(oss2_cli.forward_rng_calls(0, last), 65113)
+        self.assertEqual(oss2_cli.forward_rng_calls(22026, _rng_step(22026)), 1)
+        self.assertEqual(oss2_cli.forward_rng_calls(22026, 22026), 0)
+        self.assertIsNone(oss2_cli.forward_rng_calls(0, 22026))
+
+    def test_cli_replays_distinct_checkpoints_and_rounds_dial_frames_up(self):
+        from tas120_explore.rng_toggles.mine_toggle_bank import RNG_INDEX
+
+        pads = [None] * 12
+        candidate = SimpleNamespace(st=mario(rng=0, gt=10), run_to=Mock())
+        reference = SimpleNamespace(st=mario(rng=list(RNG_INDEX)[9], gt=15), run_to=Mock())
+        out = io.StringIO()
+        with (patch.object(oss2_cli, "load_power_on_movie", side_effect=[("jp", pads, []), ("us", pads, [])]),
+              patch.object(oss2_cli, "Emu", side_effect=[candidate, reference]) as make,
+              redirect_stdout(out)):
+            rc = oss2_cli.main(["rng-budget", "cand.m64", "ref.m64", "--at", "3", "--ref-at", "8",
+                                "--calls-per-frame", "4", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertEqual([c.args for c in make.call_args_list], [("jp",), ("us",)])
+        candidate.run_to.assert_called_once_with(pads, 3)
+        reference.run_to.assert_called_once_with(pads, 8)
+        report = json.loads(out.getvalue())
+        self.assertEqual((report["forward_calls"], report["estimated_dial_frames"],
+                          report["estimated_dial_margin_frames"], report["gt_delta"]), (9, 3, 2, 5))
+
+    def test_cli_rejects_nonpositive_rate_and_out_of_range_frame(self):
+        for flags, expected in ((["--calls-per-frame", "nan"], "finite and positive"),
+                                ([], "outside [0, 0]")):
+            out = io.StringIO()
+            with (patch.object(oss2_cli, "load_power_on_movie", return_value=("jp", [], [])),
+                  patch.object(oss2_cli, "Emu") as make, redirect_stdout(out)):
+                rc = oss2_cli.main(["rng-budget", "cand", "ref", "--at", "1", "--json", *flags])
+            self.assertEqual(rc, 2)
+            self.assertIn(expected, json.loads(out.getvalue())["error"])
+            make.assert_not_called()
 
 
 class CliErgonomicsTests(unittest.TestCase):

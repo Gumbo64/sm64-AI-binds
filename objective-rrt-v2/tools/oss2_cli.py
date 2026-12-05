@@ -45,7 +45,7 @@ except ImportError:
         for _py in _VENVS:
             if os.path.exists(_py):
                 os.environ["OSS2_CLI_REEXEC"] = "1"
-                os.execv(_py, [_py, os.path.abspath(__file__)] + sys.argv[1:])
+                os.execv(_py, [_py, os.path.abspath(sys.argv[0])] + sys.argv[1:])
     sys.stderr.write(
         "ERROR: python module `sm64_binds` not found and no project venv exists.\n"
         "FIX: run with /workspaces/sm64-combined/sm64-binds-jp/python/.venv/bin/python3 tools/oss2_cli.py ...\n"
@@ -309,7 +309,7 @@ class Emu:
     def objects(self, near=None, radius=None, bhv=None):
         out = []
         pool = self.A["gObjectPool"]
-        for i in range(240):
+        for i in range(jc.OBJECT_COUNT):
             off = pool + i * jc.OBJECT_SIZE
             if jc.read_i16(self.b, off + jc.OBJ_activeFlags) == 0:
                 continue
@@ -320,6 +320,11 @@ class Emu:
             if near is not None and radius is not None and math.dist(p, near) > radius:
                 continue
             interact = jc.read_u32(self.b, off + jc.OBJ_oInteractType)
+            parent = jc.read_u32(self.b, off + jc.OBJ_parentObj)
+            parent_slot = jc.object_slot(pool, parent)
+            parent_bhv = None
+            if parent_slot is not None and jc.read_u16(self.b, parent + jc.OBJ_activeFlags):
+                parent_bhv = f"{jc.read_u32(self.b, parent + jc.OBJ_behavior):#010x}"
             out.append({
                 "slot": i,
                 "bhv": f"{beh:#010x}",
@@ -327,6 +332,12 @@ class Emu:
                 "coin_value": jc.read_i32(self.b, off + jc.OBJ_oDamageOrCoinValue) if interact == jc.INTERACT_COIN else None,
                 "move_yaw": jc.read_i32(self.b, off + jc.OBJ_oMoveAngleYaw),
                 "forward_vel": round(jc.read_f32(self.b, off + jc.OBJ_oForwardVel), 3),
+                "parent_obj": f"{parent:#010x}",
+                "parent_slot": parent_slot,
+                "parent_bhv": parent_bhv,
+                "timer": jc.read_i32(self.b, off + jc.OBJ_oTimer),
+                "vel_y": round(jc.read_f32(self.b, off + jc.OBJ_oVelY), 3),
+                "intangible_timer": jc.read_i32(self.b, off + jc.OBJ_oIntangibleTimer),
                 "pos": [round(v, 1) for v in p],
                 "action": jc.read_i32(self.b, off + jc.OBJ_oAction),
                 "beh_params": f"{jc.read_u32(self.b, off + jc.OBJ_oBehParams):#010x}",
@@ -335,6 +346,24 @@ class Emu:
         if near is not None:
             out.sort(key=lambda o: o["dist"])
         return out
+
+
+def load_power_on_movie(path, forced_rom=None):
+    header, pads = read_m64(path)
+    rom, info, problems = detect_rom(header, len(pads), forced_rom)
+    if info["version"] != 3 or not info["start_from_power_on"]:
+        raise CliError(f"{path} requires a version 3 power-on movie.")
+    return rom, pads, problems
+
+
+def replay_window(emu, pads, first, last):
+    """Yield one live emulator at each requested post-input frame."""
+    if not 0 <= first <= last <= len(pads):
+        raise CliError(f"window [{first}, {last}] is outside [0, {len(pads)}] or reversed")
+    emu.run_to(pads, first)
+    for frame in range(first, last + 1):
+        emu.run_to(pads, frame)
+        yield emu
 
 
 def total_stars(masks):
@@ -805,8 +834,72 @@ def cmd_inspect(args):
                 distance = f" d={o['dist']}" if o["dist"] is not None else ""
                 lines.append(f"     obj[{o['slot']:>3}] bhv={o['bhv']} it={o['interact']:<10} act={o['action']:<3} "
                              f"bp={o['beh_params']} pos={o['pos']} move_yaw={o['move_yaw']} "
-                             f"forward_vel={o['forward_vel']}{value}{distance}")
+                             f"forward_vel={o['forward_vel']}{value}{distance} "
+                             f"parentObj={o['parent_obj']} parent_slot={o['parent_slot']} "
+                             f"parent_bhv={o['parent_bhv']} oTimer={o['timer']} oVelY={o['vel_y']} "
+                             f"oIntangibleTimer={o['intangible_timer']}")
     emit(args, {"file": args.m64, "rom": rom, "header_problems": problems, "frames": rows}, lines)
+    return 0
+
+
+def forward_rng_calls(source, target):
+    """Shortest forward distance, including the rare seeds outside the main cycle."""
+    from tas120_explore.rng_toggles.mine_toggle_bank import RNG_INDEX, _rng_step, rng_distance
+
+    seen = set()
+    while source != target and source not in RNG_INDEX and source not in seen:
+        seen.add(source)
+        source = _rng_step(source)
+    if source == target:
+        return len(seen)
+    remaining = rng_distance(source, target)
+    return None if remaining is None else len(seen) + remaining
+
+
+def cmd_rng_budget(args):
+    if not math.isfinite(args.calls_per_frame) or args.calls_per_frame <= 0:
+        raise CliError("--calls-per-frame must be finite and positive")
+
+    def checkpoint(path, frame, forced_rom):
+        rom, pads, problems = load_power_on_movie(path, forced_rom)
+        if not 0 <= frame <= len(pads):
+            raise CliError(f"{path} frame {frame} is outside [0, {len(pads)}]")
+        emu = Emu(rom)
+        emu.run_to(pads, frame)
+        st = emu.st
+        return {"file": path, "rom": rom, "header_problems": problems, "frame": frame,
+                "seed": f"{st.rng:#06x}", "gt": st.gt, "level": st.level, "area": st.area,
+                "stars": st.stars}
+
+    reference_frame = args.at if args.ref_at is None else args.ref_at
+    candidate = checkpoint(args.candidate, args.at, args.rom_cand or args.rom)
+    reference = checkpoint(args.reference, reference_frame, args.rom_ref or args.rom)
+    calls = forward_rng_calls(int(candidate["seed"], 16), int(reference["seed"], 16))
+    # An exact rational quotient avoids overflow and rounding at frame boundaries.
+    rate_num, rate_den = args.calls_per_frame.as_integer_ratio()
+    frames = None if calls is None else (calls * rate_den + rate_num - 1) // rate_num
+    matching_checkpoint = all(candidate[k] == reference[k] for k in ("level", "area", "stars"))
+    gap = reference_frame - args.at if args.ref_at is not None and matching_checkpoint else None
+    margin = gap - frames if gap is not None and frames is not None else None
+    report = {"candidate": candidate, "reference": reference, "forward_calls": calls,
+              "calls_per_frame": args.calls_per_frame, "estimated_dial_frames": frames,
+              "gt_delta": reference["gt"] - candidate["gt"], "matching_level_area_stars": matching_checkpoint,
+              "checkpoint_frame_gap": gap, "estimated_dial_margin_frames": margin}
+    lines = [
+        f"{label} {row['file']} {row['rom'].upper()} f={row['frame']} "
+        f"L{row['level']}A{row['area']} stars={row['stars']} rng={row['seed']} gt={row['gt']}"
+        for label, row in (("CAND", candidate), ("REF ", reference))
+    ]
+    for row in (candidate, reference):
+        lines.extend(f"WARN {row['file']} {problem}" for problem in row["header_problems"])
+    lines.append("RNG target unreachable by forward calls" if calls is None else
+                 f"RNG {calls} forward calls, estimated {frames} dial frames at {args.calls_per_frame:g} calls/frame")
+    lines.append(f"Reference minus candidate global timer {report['gt_delta']:+d}")
+    if not matching_checkpoint:
+        lines.append("Checkpoint level, area or star count differs")
+    if margin is not None:
+        lines.append(f"Selected checkpoint gap {gap:+d}f, estimated margin after dialing {margin:+d}f")
+    emit(args, report, lines)
     return 0
 
 
@@ -2426,6 +2519,19 @@ def main(argv=None):
     sp.add_argument("--max-frames", type=int)
     sp.add_argument("--fields", help=f"comma list from {','.join(DIFF_FIELDS)}")
     sp.add_argument("--tol", type=float, default=0.0, help="tolerance for pos/vel/fvel (default exact)")
+
+    sp = add("rng-budget", cmd_rng_budget, "Price the forward RNG-call deficit between two replay checkpoints.",
+             "example: oss2_cli.py rng-budget cand.m64 ref.m64 --at 102586 --ref-at 102685 "
+             "--calls-per-frame 72.5\nChoose equivalent checkpoints and supply the measured burn rate for your dial location.")
+    sp.add_argument("candidate")
+    sp.add_argument("reference")
+    sp.add_argument("--at", type=int, required=True, help="candidate frame (also the reference frame by default)")
+    sp.add_argument("--ref-at", type=int, help="reference frame for a checkpoint reached at a different time")
+    sp.add_argument("--rom", choices=["jp", "us"], help="override both header ROMs")
+    sp.add_argument("--rom-cand", choices=["jp", "us"], help="override candidate ROM")
+    sp.add_argument("--rom-ref", choices=["jp", "us"], help="override reference ROM")
+    sp.add_argument("--calls-per-frame", type=float, default=4.0,
+                    help="assumed RNG burn rate (default: 4 calls/frame, the L6A2 dial)")
 
     sp = add("inspect", cmd_inspect, "Print Mario/game state (and optionally live objects) at chosen frames.",
              "examples:\n  oss2_cli.py inspect my.m64 --frames 0,1579,40944\n"
