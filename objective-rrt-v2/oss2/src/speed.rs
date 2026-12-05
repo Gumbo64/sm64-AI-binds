@@ -263,10 +263,67 @@ pub fn zone_course_star_bits(zone: u32, star_bits: &[u8; 26]) -> u8 {
     course_of_level((zone / 256) as u16).map_or(0, |i| star_bits[i])
 }
 
+/// Object-slot-independent progress through BBH's Ghost Hunt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FightPhase {
+    GhostHunt { live_boos: u8, boss: GhostHuntBoss },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GhostHuntBoss {
+    Absent,
+    Inactive,
+    Active(u8),
+    Defeated,
+}
+
+fn ghost_hunt(st: &St) -> bool {
+    st.level == obrrt_core::layout::LEVEL_BBH as u16 && st.act == 1
+}
+
+impl FightPhase {
+    pub fn read(st: &St, version: obrrt_core::Version) -> Option<Self> {
+        if !ghost_hunt(st) {
+            return None;
+        }
+        let objects = st.objects.as_ref()?;
+        let behaviours = obrrt_core::layout::of(version).behaviours;
+        let mut live_boos = 0u8;
+        let mut boss = GhostHuntBoss::Absent;
+        for obj in objects.iter() {
+            let Ok(i) = behaviours.binary_search_by_key(&obj.bhv, |&(addr, _)| addr) else { continue };
+            match behaviours[i].1 {
+                "bhvGhostHuntBoo" if !matches!(obj.action, 3 | 4) => {
+                    live_boos = live_boos.saturating_add(1);
+                }
+                "bhvGhostHuntBigBoo" => {
+                    boss = match obj.action {
+                        0 => GhostHuntBoss::Inactive,
+                        4 => GhostHuntBoss::Defeated,
+                        _ => GhostHuntBoss::Active(obj.health.clamp(0, u8::MAX as i32) as u8),
+                    };
+                }
+                _ => {}
+            }
+        }
+        Some(Self::GhostHunt { live_boos, boss })
+    }
+}
+
+/// Read the object pool in Ghost Hunt even when the atlas has no object facets.
+pub(crate) fn read_phase_state(game: &sm64_binds::SM64Game, frame: u32, objects: bool, version: obrrt_core::Version) -> St {
+    let st = obrrt_core::read_state_for_version(game, frame, objects, version);
+    if !objects && ghost_hunt(&st) {
+        return obrrt_core::read_state_for_version(game, frame, true, version);
+    }
+    st
+}
+
 /// A route state: the one after input `t`, at frame `t + 1`.
 pub struct RoutePt {
     pub frame: u32,
     pub phase: Phase,
+    pub fight_phase: Option<FightPhase>,
     pub red_coins: u8,
     pub coins: i16,
     pub coin_pareto: bool,
@@ -709,6 +766,7 @@ impl Route {
             pts.push(RoutePt {
                 frame: s.frame,
                 phase: ph,
+                fight_phase: None,
                 red_coins: s.red_coins.clamp(0, 8) as u8,
                 coins: s.coins,
                 coin_pareto,
@@ -867,6 +925,17 @@ impl Route {
         guide_from: u32,
         guide_to: u32,
     ) -> Route {
+        Self::from_guide_for_version(source, inputs, sts, tree, guide_from..guide_to, obrrt_core::version::current())
+    }
+
+    pub(crate) fn from_guide_for_version(
+        source: String,
+        inputs: Vec<GamePad>,
+        sts: &[St],
+        tree: &Tree,
+        window: std::ops::Range<u32>,
+        version: obrrt_core::Version,
+    ) -> Route {
         let start = sts.iter().position(|s| s.controllable() && !s.modal()).unwrap_or(0);
         let stage_ids: Vec<bool> = tree.insts.iter().map(|i| i.kind == "Stage").collect();
         let mut pts = Vec::with_capacity(sts.len());
@@ -893,6 +962,7 @@ impl Route {
             pts.push(RoutePt {
                 frame: s.frame,
                 phase: ph,
+                fight_phase: FightPhase::read(s, version),
                 red_coins: s.red_coins.clamp(0, 8) as u8,
                 coins: s.coins,
                 coin_pareto: false,
@@ -962,8 +1032,8 @@ impl Route {
             next_zone_anchor: Vec::new(),
             dawdle: vec![0.0; n],
             guide_mode: true,
-            guide_from,
-            guide_to,
+            guide_from: window.start,
+            guide_to: window.end,
             guide_gained_mask,
             by_guide_place,
             by_guide_zone,
@@ -1005,6 +1075,21 @@ impl Route {
             };
             (d + coin_pen, d)
         };
+        if let Some(phase) = c.fight_phase {
+            // Scan all candidates: a short phase can fall between stride samples.
+            return cands
+                .iter()
+                .filter_map(|&t| {
+                    let guide = self.pts[t as usize].fight_phase;
+                    if guide.is_some_and(|other| other != phase) {
+                        return None;
+                    }
+                    let (score, distance) = score_at(t);
+                    Some((guide.is_none(), score, t, distance))
+                })
+                .min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)))
+                .map(|(_, _, t, distance)| (t as usize, distance));
+        }
         if cands.len() <= 512 {
             let mut best: Option<(f32, u32, f32)> = None;
             for &t in cands {
@@ -3527,6 +3612,7 @@ mod tests {
         let rp_need_60 = RoutePt {
             frame: 30,
             phase: ((24 << 8) | 1, 1, 0, 0),
+            fight_phase: None,
             red_coins: 0,
             coins: 60,
             coin_pareto: true,
@@ -4056,4 +4142,50 @@ mod tests {
         assert_eq!(sp.guide_graft_queue_len(), 0);
         assert_eq!(sp.human_adherence(&a, 0, 0).total_cells, 1);
     }
+    #[test]
+    fn ghost_hunt_guide_anchor_matches_live_count_and_boss_health_across_roms() {
+        use obrrt_core::{Obj, ObjId, Version};
+
+        fn fight(frame: u32, x: f32, count: u8, hp: i32, version: Version) -> St {
+            let mut s = at(frame, x, 4, 20);
+            s.act = 1;
+            let obj = |name, action, health| {
+                let bhv = obrrt_core::layout::of(version).behaviours.iter()
+                    .find(|(_, n)| *n == name).unwrap().0;
+                Obj {
+                    id: ObjId { bhv, home: [0; 3] }, slot: 0, bhv, action, health,
+                    pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
+                    value: 0, loot_coins: 0, beh_params: 0, held_state: 0,
+                    intangible_timer: 0, yaw: 0, raw_1ac: [0; 4],
+                }
+            };
+            let mut objects = vec![obj("bhvGhostHuntBigBoo", 1, hp)];
+            objects.extend((0..count).map(|_| obj("bhvGhostHuntBoo", 1, 0)));
+            objects.push(obj("bhvGhostHuntBoo", 4, 0)); // Death dialog, already defeated.
+            s.objects = Some(Arc::new(objects));
+            s
+        }
+
+        let tree = Tree::load(ROOT).unwrap();
+        let mut us = vec![fight(1, 0.0, 1, 2, Version::Us); 520];
+        us[0] = fight(1, 0.0, 0, 3, Version::Us);
+        // A single compatible point between the normal stride-4 samples.
+        us[513] = fight(514, 5.0, 0, 2, Version::Us);
+        let guide = Route::from_guide_for_version(
+            "Ghost Hunt".into(), vec![GamePad::default(); us.len()], &us, &tree, 0..520, Version::Us,
+        );
+        let state = fight(20, 0.0, 0, 2, Version::Jp);
+        let sv = dummy_save();
+        let zone = crate::search::zone(&state);
+        let mut a = Archive::new(&sv, &sv, tree.key(&state), zone);
+        let cell = &mut a.cells[0];
+        cell.act = 1;
+        cell.fight_phase = FightPhase::read(&state, Version::Jp);
+        assert_eq!(guide.guide_anchor(&a, &a.cells[0]), Some((513, 5.0)));
+        a.cells[0].fight_phase = FightPhase::read(&fight(20, 0.0, 0, 1, Version::Jp), Version::Jp);
+        assert_eq!(guide.guide_anchor(&a, &a.cells[0]), None);
+        a.cells[0].fight_phase = None;
+        assert_eq!(guide.guide_anchor(&a, &a.cells[0]), Some((0, 0.0)));
+    }
+
 }

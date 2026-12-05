@@ -106,6 +106,7 @@ pub struct Cell {
     pub rng_seed: u16,
     /// Coarse `gGlobalTimer / 15` phase at this cell's state (for soft-funnel Pareto novelty).
     pub gt_phase: u16,
+    pub fight_phase: Option<crate::speed::FightPhase>,
 }
 
 impl Cell {
@@ -232,6 +233,7 @@ pub struct Found {
     pub rng_seed: u16,
     /// Coarse `gGlobalTimer / 15` phase at this state.
     pub gt_phase: u16,
+    pub fight_phase: Option<crate::speed::FightPhase>,
 }
 
 /// Inputs played from cell `src`, whose state was node `node` at `frames`;
@@ -486,6 +488,82 @@ pub struct Archive {
     star_set_map: HashMap<[u8; 26], u32>,
 }
 
+/// Result of a live subtree replay. A pruned edge also discards its descendants.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct TransplantStats {
+    pub added: usize,
+    pub improved: usize,
+    pub pruned: usize,
+}
+
+pub(crate) trait TransplantReplay {
+    type Checkpoint;
+    fn read(&self, frame: u32, objects: bool, version: obrrt_core::Version) -> obrrt_core::St;
+    fn step(&mut self, pad: GamePad) -> Result<()>;
+    fn checkpoint(&self, archive: &Archive, zone: u32) -> Self::Checkpoint;
+    fn restore_checkpoint(&mut self, archive: &Archive, saved: &Self::Checkpoint) -> Result<()>;
+    fn pack(&self, archive: &Archive, zone: u32) -> Option<Box<[u8]>>;
+}
+
+impl TransplantReplay for SM64Game {
+    type Checkpoint = Box<[u8]>;
+
+    fn read(&self, frame: u32, objects: bool, version: obrrt_core::Version) -> obrrt_core::St {
+        crate::speed::read_phase_state(self, frame, objects, version)
+    }
+
+    fn step(&mut self, pad: GamePad) -> Result<()> {
+        self.step_game(pad)?;
+        Ok(())
+    }
+
+    fn checkpoint(&self, archive: &Archive, zone: u32) -> Self::Checkpoint {
+        archive.pack_game(self, zone)
+    }
+
+    fn restore_checkpoint(&mut self, archive: &Archive, saved: &Self::Checkpoint) -> Result<()> {
+        archive.load_packed(self, saved)
+    }
+
+    fn pack(&self, archive: &Archive, zone: u32) -> Option<Box<[u8]>> {
+        Some(self.checkpoint(archive, zone))
+    }
+}
+
+fn transplant_matches(
+    old: &obrrt_core::St,
+    new: &obrrt_core::St,
+    old_root: &obrrt_core::St,
+    new_root: &obrrt_core::St,
+    version: obrrt_core::Version,
+) -> bool {
+    old.level == new.level
+        && old.area == new.area
+        && old.act == new.act
+        && old.action == new.action
+        && old.action_timer == new.action_timer
+        && old.pos == new.pos
+        && old.vel == new.vel
+        && old.yaw == new.yaw
+        && old.cam_yaw == new.cam_yaw
+        && old.dialog == new.dialog
+        && old.dialog_state == new.dialog_state
+        && old.menu_mode == new.menu_mode
+        && old.play_mode == new.play_mode
+        && old.transition == new.transition
+        && old.act_select == new.act_select
+        && old.coins == new.coins
+        && old.red_coins == new.red_coins
+        && old.health == new.health
+        && old.lives - old_root.lives == new.lives - new_root.lives
+        && old.stars - old_root.stars == new.stars - new_root.stars
+        && (old.save_flags ^ old_root.save_flags) == (new.save_flags ^ new_root.save_flags)
+        && old.collected().into_iter().zip(old_root.collected())
+            .zip(new.collected().into_iter().zip(new_root.collected()))
+            .all(|((a, a_root), (b, b_root))| (a ^ a_root) == (b ^ b_root))
+        && crate::speed::FightPhase::read(old, version) == crate::speed::FightPhase::read(new, version)
+}
+
 impl Archive {
     /// Node 0 and cell 0 are the power-on state, with no inputs. Saves are
     /// stored as their differences from `reference`.
@@ -554,7 +632,7 @@ impl Archive {
         a.put_save(0, save);
         a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0, coin_sig: 0, area_mask: 0, coins_at_end: 0 });
         a.entries.entry(zone).or_default().push(0);
-        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false, 0, 0, 0, 0, 0, 0);
+        a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false, 0, 0, 0, 0, 0, 0, None);
         a
     }
 
@@ -1175,6 +1253,222 @@ impl Archive {
         self.kids.as_ref().and_then(|k| k.get(node)).map_or(&[], |v| v.as_slice())
     }
 
+    /// Replay a visit's relative input tree from a different, existing course-entry
+    /// node. Both archives must use the generator's ROM. Each edge is checked
+    /// against the source live replay, including relative save progress. The
+    /// target atlas owns all bucketing and Pareto decisions.
+    pub fn transplant_subtree(
+        &mut self,
+        source: &Archive,
+        u_old: usize,
+        u_new: usize,
+        generator: &sm64_binds::SM64GameGenerator,
+        tree: &crate::objective::Tree,
+        replay_max: u32,
+    ) -> Result<TransplantStats> {
+        let version = obrrt_core::Version::from(generator.get_version());
+        let mut original = generator.create_game()?;
+        let mut target = generator.create_game()?;
+        anyhow::ensure!(u_old < source.nodes.len() && u_new < self.nodes.len(), "invalid transplant root");
+        source.restore(&mut original, u_old)?;
+        self.restore(&mut target, u_new)?;
+        self.transplant_replay(
+            source, u_old, u_new, &mut original, &mut target, tree, replay_max, version,
+        )
+    }
+
+    pub(crate) fn transplant_replay<R: TransplantReplay>(
+        &mut self,
+        source: &Archive,
+        u_old: usize,
+        u_new: usize,
+        original: &mut R,
+        target: &mut R,
+        tree: &crate::objective::Tree,
+        replay_max: u32,
+        version: obrrt_core::Version,
+    ) -> Result<TransplantStats> {
+        use crate::search::zone;
+        use objective_scattershot::objectives::coin_clusters::merge_coin_sig;
+
+        let old = &source.nodes[u_old];
+        let new = &self.nodes[u_new];
+        let old_root = original.read(old.frames, tree.objects, version);
+        let new_root = target.read(new.frames, tree.objects, version);
+        let level = old_root.level;
+        anyhow::ensure!(
+            crate::speed::course_of_level(level).is_some_and(|course| course < 15)
+                && old.zone == new.zone
+                && old.zone == zone(&old_root)
+                && new.zone == zone(&new_root)
+                && !old_root.act_select
+                && !new_root.act_select
+                && transplant_matches(&old_root, &new_root, &old_root, &new_root, version),
+            "transplant roots must have matching live course-entry state"
+        );
+
+        // Build only the selected subtree's adjacency when the source did not
+        // already retain children. Parents always precede their children.
+        let mut children = HashMap::<usize, Vec<u32>>::new();
+        if source.kids.is_none() {
+            children.insert(u_old, Vec::new());
+            for i in u_old + 1..source.nodes.len() {
+                let parent = source.nodes[i].parent as usize;
+                if let Some(kids) = children.get_mut(&parent) {
+                    kids.push(i as u32);
+                    children.insert(i, Vec::new());
+                }
+            }
+        }
+        let kids = |node| -> &[u32] {
+            if source.kids.is_some() {
+                source.kids(node)
+            } else {
+                children.get(&node).map_or(&[], Vec::as_slice)
+            }
+        };
+
+        // Saves live only at DFS fork points. Straight paths consume each edge once.
+        struct Fork<'a, S> {
+            remaining: std::slice::Iter<'a, u32>,
+            parent: usize,
+            saves: (S, S),
+        }
+        let mut stats = TransplantStats::default();
+        let mut stack = Vec::<Fork<'_, R::Checkpoint>>::new();
+        let (mut edges, mut parent) = (kids(u_old).iter(), u_new);
+        loop {
+            let Some(&child) = edges.next() else {
+                let Some(fork) = stack.pop() else { break };
+                let (old_save, new_save) = fork.saves;
+                original.restore_checkpoint(source, &old_save)?;
+                target.restore_checkpoint(self, &new_save)?;
+                (edges, parent) = (fork.remaining, fork.parent);
+                continue;
+            };
+            if edges.len() > 0 {
+                let parent_zone = self.nodes[parent].zone;
+                stack.push(Fork {
+                    remaining: std::mem::take(&mut edges),
+                    parent,
+                    saves: (original.checkpoint(source, parent_zone), target.checkpoint(self, parent_zone)),
+                });
+            }
+            let child = child as usize;
+            let pads = source.inputs(child);
+            let parent_node = &self.nodes[parent];
+            let start = parent_node.frames;
+            let mut entry_frame = self.entry_frames(parent);
+            let mut live_zone = parent_node.zone;
+            let mut prev_level = level;
+            let (mut coin_sig, mut area_mask) = (parent_node.coin_sig, parent_node.area_mask);
+            let mut last = None;
+            let mut exited = false;
+            let mut entry_state = None;
+            for (i, &pad) in pads.iter().enumerate() {
+                original.step(pad)?;
+                target.step(pad)?;
+                let frames = start + i as u32 + 1;
+                let old_frames = source.nodes[child].frames - (pads.len() - 1 - i) as u32;
+                let a = original.read(old_frames, tree.objects, version);
+                let b = target.read(frames, tree.objects, version);
+                let next_zone = zone(&b);
+                if !transplant_matches(&a, &b, &old_root, &new_root, version)
+                    || (exited && next_zone != live_zone)
+                    || !self.admits(&b)
+                {
+                    last = None;
+                    break;
+                }
+                exited |= b.level != level;
+                (coin_sig, area_mask) = merge_coin_sig(prev_level, coin_sig, area_mask, &b);
+                if next_zone != live_zone {
+                    live_zone = next_zone;
+                    entry_frame = frames;
+                    entry_state = Some((coin_sig, area_mask, b.coins));
+                }
+                prev_level = b.level;
+                last = Some(b);
+            }
+            let Some(state) = last else {
+                stats.pruned += 1;
+                continue;
+            };
+            let frames = state.frame;
+            let group = tree.group(&state);
+            if !self.admits_time(group, frames, entry_frame) {
+                stats.pruned += 1;
+                continue;
+            }
+            let mut key = tree.key_with_zone_frames(&state, Some(frames - entry_frame));
+            if coin_sig != 0 && tree.tracks_coins(&state) {
+                crate::search::or_supply_sig_in_key(&mut key, tree, coin_sig);
+            }
+            let mut found = Found {
+                key,
+                t: pads.len() - 1,
+                group,
+                busy: tree.busy(&state),
+                zone: live_zone,
+                entered: entry_state.is_some(),
+                pos: state.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16),
+                wedges: state.wedges().clamp(0, 8) as u8,
+                lava_boost: state.action == obrrt_core::ACT_LAVA_BOOST,
+                coin_sig,
+                area_mask,
+                coins: state.coins,
+                star_bits: state.collected(),
+                caps: (state.save_flags & 0x0E) as u8,
+                ttc_speed: state.ttc_speed,
+                act: state.act,
+                rng_seed: state.rng_seed,
+                gt_phase: (state.global_timer / 15) as u16,
+                fight_phase: crate::speed::FightPhase::read(&state, version),
+                save: None,
+            };
+            let next = if exited { &[] } else { kids(child) };
+            let damaged = is_damaged_tier(found.busy, found.wedges, found.lava_boost);
+            let wanted = self.wanted_tier(&found.key, frames, damaged);
+            if !wanted && next.is_empty() {
+                continue;
+            }
+            if self.nodes[parent].replay.saturating_add(pads.len() as u32) > replay_max {
+                found.save = target.pack(self, live_zone);
+            }
+            let mut entered = found.entered;
+            let (mut attach_to, mut edge) = (parent, pads);
+            if let Some((entry_sig, entry_areas, entry_coins)) = entry_state
+                && entry_frame < frames
+            {
+                // Keep the actual transition frame available to later Stage
+                // barriers and since_entry(), even when the source edge spans it.
+                let split = (entry_frame - start) as usize;
+                let mut entry = Found {
+                    zone: live_zone, coin_sig: entry_sig, area_mask: entry_areas, coins: entry_coins,
+                    ..Found::default()
+                };
+                attach_to = self.push_node(&mut entry, entry_frame, parent, &pads[..split], true) as usize;
+                edge = &pads[split..];
+                entered = false;
+            }
+            let target_node = self.nodes.len();
+            if wanted {
+                if let Some((_, added)) = self.insert(found, frames, attach_to, edge, 0, entered) {
+                    stats.added += usize::from(added);
+                    stats.improved += usize::from(!added);
+                } else {
+                    stats.pruned += 1;
+                    continue;
+                }
+            } else {
+                self.push_node(&mut found, frames, attach_to, edge, entered);
+            }
+            (edges, parent) = (next.iter(), target_node);
+        }
+        self.free_pending();
+        Ok(stats)
+    }
+
     /// Whether a state may be kept at all: inside the corridor, if any.
     pub fn admits(&self, st: &obrrt_core::St) -> bool {
         self.corridor.as_ref().is_none_or(|c| c.admits(st))
@@ -1454,6 +1748,7 @@ impl Archive {
         act: u8,
         rng_seed: u16,
         gt_phase: u16,
+        fight_phase: Option<crate::speed::FightPhase>,
     ) -> usize {
         let i = self.cells.len();
         let h = self.key_hash_bucket(&key);
@@ -1501,6 +1796,7 @@ impl Archive {
             act,
             rng_seed,
             gt_phase,
+            fight_phase,
         });
         let (ky, st) = crate::speed::progress(&self.cells[i]);
         let mut lv_ar = 0i32;
@@ -1712,17 +2008,10 @@ impl Archive {
         i
     }
 
-    /// Adds a cell or replaces a slower one, as a new node under `parent` with
-    /// `inputs`. Returns the cell's index if it changed, and whether it is new.
-    pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
-        let damaged = is_damaged_tier(f.busy, f.wedges, f.lava_boost);
-        let entry_frames = if entered { frames } else { self.entry_frames(parent) };
-        if !self.admits_time(f.group, frames, entry_frames) || !self.wanted_tier(&f.key, frames, damaged) {
-            return None;
-        }
+    fn push_node(&mut self, f: &mut Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> u32 {
         let node = self.nodes.len() as u32;
         let entry = if entered { node } else { self.nodes[parent].entry };
-        let (base, replay) = match f.save {
+        let (base, replay) = match f.save.take() {
             Some(save) => {
                 self.put_save(node, save);
                 (node, 0)
@@ -1743,6 +2032,19 @@ impl Archive {
         if entered {
             self.entries.entry(f.zone).or_default().push(node);
         }
+        node
+    }
+
+    /// Adds a cell or replaces a slower one, as a new node under `parent` with
+    /// `inputs`. Returns the cell's index if it changed, and whether it is new.
+    pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+        let damaged = is_damaged_tier(f.busy, f.wedges, f.lava_boost);
+        let entry_frames = if entered { frames } else { self.entry_frames(parent) };
+        if !self.admits_time(f.group, frames, entry_frames) || !self.wanted_tier(&f.key, frames, damaged) {
+            return None;
+        }
+        let mut f = f;
+        let node = self.push_node(&mut f, frames, parent, inputs, entered);
         let m = self.cells[src].p();
         let (a0, b0) = (2.0 * m, 2.0 * (1.0 - m));
         if let Some(coins) = self.coin_pareto_val(&f.key) {
@@ -1771,6 +2073,7 @@ impl Archive {
                 (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
                 (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
                 (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+                c.fight_phase = f.fight_phase;
                 c.visits *= RESET;
                 c.succ *= RESET;
                 self.pending_free.push(old);
@@ -1793,7 +2096,7 @@ impl Archive {
             }
             let key_copy = f.key.clone();
             let star_set = self.intern_star_bits(f.star_bits);
-            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
             self.thin_coin_pareto(&key_copy, damaged);
             if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added])))
                 && frames >= self.trial_from
@@ -1825,6 +2128,7 @@ impl Archive {
             (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
             (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
             (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+            c.fight_phase = f.fight_phase;
             c.visits *= RESET;
             c.succ *= RESET;
             self.pending_free.push(old);
@@ -1845,7 +2149,7 @@ impl Archive {
             return Some((i, false));
         }
         let star_set = self.intern_star_bits(f.star_bits);
-        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
         if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added])))
             && frames >= self.trial_from
             && frames < self.trial_cap
