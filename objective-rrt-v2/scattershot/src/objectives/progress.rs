@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use obrrt_core::St;
+use obrrt_core::{ACT_JUMBO_STAR_CUTSCENE, St};
 use serde::{Deserialize, Serialize};
 
 use super::util::pack_pos;
@@ -242,9 +242,12 @@ fn hash_course_stars(cs: &[u8; 25]) -> i32 {
     h as i32
 }
 
+/// Sparse Root field for the 120-star grab. Keep earlier Root field IDs stable.
+pub const ROOT_GRAND_STAR: u8 = 9;
+
 impl Objective for Root {
     fn fields(&self) -> &[&'static str] {
-        &["level", "keys", "stars", "pos", "red_coins", "holding", "ddd_sub", "save_bits", "star_set"]
+        &["level", "keys", "stars", "pos", "red_coins", "holding", "ddd_sub", "save_bits", "star_set", "grand_star"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -295,6 +298,10 @@ impl Objective for Root {
         }
         if self.key_course_stars {
             cx.put(8, hash_course_stars(&st.course_stars));
+        }
+        // The grab can otherwise alias an earlier busy state in the same position bucket.
+        if st.stars >= 120 && st.level == 34 && st.area == 1 && st.action == ACT_JUMBO_STAR_CUTSCENE {
+            cx.put(ROOT_GRAND_STAR.into(), 1);
         }
         cx.all_children();
     }

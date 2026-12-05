@@ -53,7 +53,10 @@ except ImportError:
     sys.exit(2)
 
 import argparse
+from collections import Counter
+from contextlib import redirect_stdout
 import ctypes
+import io
 import signal
 import json
 import math
@@ -64,6 +67,8 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
+from types import SimpleNamespace
 import time
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .../objective-rrt-v2
@@ -119,7 +124,8 @@ class CliError(Exception):
 def read_m64(path):
     if not os.path.isfile(path):
         raise CliError(f"file not found: {path}\nFIX: pass a path to an existing .m64 (relative to cwd or absolute).")
-    raw = open(path, "rb").read()
+    with open(path, "rb") as fp:
+        raw = fp.read()
     if len(raw) < M64_DATA_OFFSET:
         raise CliError(f"{path} is only {len(raw)} bytes; a v3 .m64 needs a 0x400-byte header.")
     hdr = raw[:M64_DATA_OFFSET]
@@ -227,7 +233,8 @@ class Emu:
         if not os.path.exists(WASM[rom]):
             raise CliError(f"WASM core missing: {WASM[rom]}")
         if rom not in _GEN_CACHE:
-            _GEN_CACHE[rom] = SM64GameGenerator(open(WASM[rom], "rb").read())
+            with open(WASM[rom], "rb") as fp:
+                _GEN_CACHE[rom] = SM64GameGenerator(fp.read())
         self.rom = rom
         self.gen = _GEN_CACHE[rom]
         self.game = self.gen.create_game()
@@ -367,7 +374,7 @@ def cmd_verify(args):
             prev_stars = stars
             if args.expect_stars is not None and first_stars is None and stars >= args.expect_stars:
                 first_stars = emu.state()
-        if first_grand is None and emu.st.action == ACT_GRAND_STAR:
+        if first_grand is None and _is_grand_star(emu.st):
             first_grand = emu.state()
         lv = emu.st.level
         if lv != prev_level:
@@ -465,6 +472,61 @@ def cmd_slice(args):
     return 0
 
 
+def cmd_rephase(args):
+    from rephase_master import RephaseError, rebalance
+
+    def pairs(values, separator, flag):
+        try:
+            result = []
+            for value in values:
+                first, last = value.split(separator)
+                result.append((int(first), int(last)))
+            return result
+        except ValueError as exc:
+            raise CliError(f"invalid {flag} frame pair: {exc}") from exc
+
+    deletes = pairs(args.delete, "..", "--delete")
+    inserts = pairs(args.insert, ":", "--insert")
+    if os.path.realpath(args.m64) == os.path.realpath(args.out):
+        raise CliError("--out must differ from the reference movie")
+
+    hdr, pads = read_m64(args.m64)
+    _, _, problems = detect_rom(hdr, len(pads), "jp")
+    if problems:
+        raise CliError("reference must be a power-on JP movie: " + "; ".join(problems))
+    try:
+        candidate, adjustments = rebalance(Emu("jp"), pads, deletes, inserts, args.pin)
+    except RephaseError as exc:
+        raise CliError(str(exc)) from exc
+
+    output = os.path.abspath(args.out)
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".m64", delete=False) as temp:
+        pending = temp.name
+        temp.write(build_header(hdr, len(candidate), "jp"))
+        temp.write(b"".join(struct.pack(">Hbb", *pad) for pad in candidate))
+    try:
+        check = SimpleNamespace(m64=pending, rom="jp", until_frame=None, expect_stars=120,
+                                expect_grand_star=True, strict_header=True, events=False, json=True)
+        report = io.StringIO()
+        with redirect_stdout(report):
+            rc = cmd_verify(check)
+        if rc:
+            raise CliError("rephased movie failed independent Frame-0 verification")
+        grand = json.loads(report.getvalue())["checks"]["expect_grand_star"]["first_hit"]["frame"]
+        os.replace(pending, output)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
+    emit(args, {"out": args.out, "inputs": len(candidate), "input_delta": len(candidate) - len(pads),
+                "grand_star_frame": grand, "adjustments": adjustments, "pass": True},
+         [f"PASS Frame-0 verification, Grand Star f{grand}",
+          *[f"  confirm f{row['reference_confirm']} neutral pad {row['before']} -> {row['after']}"
+            for row in adjustments],
+          f"WROTE {args.out} ({len(candidate)} inputs, {len(candidate) - len(pads):+d}f)"])
+    return 0
+
+
 def cmd_fix_header(args):
     if args.raw:
         if not os.path.isfile(args.m64):
@@ -521,7 +583,7 @@ def cmd_fix_header(args):
 # ---------------------------------------------------------------------------------------------
 def outcome(emu):
     m = emu.course_masks()
-    return {"stars": emu.st.stars, "level": emu.st.level, "masks": m, "grand": emu.st.action == ACT_GRAND_STAR}
+    return {"stars": emu.st.stars, "level": emu.st.level, "masks": m, "grand": _is_grand_star(emu.st)}
 
 
 def cmd_invariance(args):
@@ -535,22 +597,41 @@ def cmd_invariance(args):
     snap = emu.snapshot()
     rng0, gt0 = emu.st.rng, emu.st.gt
 
-    def run_tail(seed=None, gt_off=0):
+    baseline_coins = []
+    if args.until is None and until - args.at > 10_000:
+        print("[oss2_cli] Replaying the full tail per trial. Use --until to limit the audit to a visit.",
+              file=sys.stderr, flush=True)
+
+    def run_tail(seed=None, gt_off=0, *, reference=False):
         emu.restore(snap)
         if seed is not None:
             ctypes.c_uint16.from_address(emu.b + emu.A["gRandomSeed16"]).value = seed & 0xFFFF
         if gt_off:
             ctypes.c_uint32.from_address(emu.b + emu.A["gGlobalTimer"]).value = (gt0 + gt_off) & 0xFFFFFFFF
         hit = None
+        peak = emu.st.coins if args.report_coins else None
+        first_short = None
         for f in range(args.at, until):
             emu.step(pads[f])
+            if args.report_coins:
+                st = emu.st
+                coins, level, area = st.coins, st.level, st.area
+                peak = max(peak, coins)
+                if reference:
+                    baseline_coins.append((coins, level, area))
+                elif first_short is None:
+                    want, ref_level, ref_area = baseline_coins[f - args.at]
+                    if (level, area) == (ref_level, ref_area) and coins < want:
+                        first_short = {"frame": emu.frame, "coins": coins, "baseline_coins": want}
             if hit is None and args.expect_stars is not None and emu.st.stars >= args.expect_stars:
                 hit = emu.frame
-            if hit is None and args.expect_grand_star and emu.st.action == ACT_GRAND_STAR:
+            if hit is None and args.expect_grand_star and _is_grand_star(emu.st):
                 hit = emu.frame
-        return outcome(emu), hit
+        report = {"max_coins": peak, "end_coins": emu.st.coins,
+                  "first_coin_shortfall": first_short} if args.report_coins else {}
+        return outcome(emu), hit, report
 
-    base, base_hit = run_tail()
+    base, base_hit, base_report = run_tail(reference=True)
     rnd = random.Random(args.seed)
     trials = []
     modes = {"rng": ["rng"], "gt": ["gt"], "both": ["rng", "gt"]}[args.mode]
@@ -559,13 +640,16 @@ def cmd_invariance(args):
         if seed == rng0:
             seed = (seed + 1) & 0xFFFF
         gt_off = rnd.choice([1, 2, 3, 5, 7, 11, 13, 29, 53, 97, 149, 251, 509]) if "gt" in modes else 0
-        out, hit = run_tail(seed, gt_off)
+        out, hit, coin_report = run_tail(seed, gt_off)
         if args.expect_stars is not None or args.expect_grand_star:
             ok = hit is not None
         else:
             ok = (out["stars"] == base["stars"] and out["masks"] == base["masks"] and out["level"] == base["level"])
         trials.append({"trial": t, "rng": f"{seed:#06x}" if seed is not None else None, "gt_offset": gt_off,
-                       "pass": ok, "stars": out["stars"], "level": out["level"], "first_hit": hit})
+                       "pass": ok, "stars": out["stars"], "level": out["level"], "first_hit": hit,
+                       **(coin_report if not ok else {})})
+        print(f"[oss2_cli] invariance {t + 1}/{args.trials}: {'PASS' if ok else 'FAIL'}",
+              file=sys.stderr, flush=True)
     n_pass = sum(1 for t in trials if t["pass"])
     min_pass = args.min_pass if args.min_pass is not None else args.trials
     ok_all = n_pass >= min_pass
@@ -585,6 +669,19 @@ def cmd_invariance(args):
     for t in trials:
         lines.append(f"  #{t['trial']:<3} rng={t['rng'] or '-':>7} gt+{t['gt_offset']:<4} -> "
                      f"{'PASS' if t['pass'] else 'FAIL'} stars={t['stars']} L{t['level']} first_hit={t['first_hit']}")
+    if args.report_coins:
+        failed_peaks = sorted(Counter(t["max_coins"] for t in trials if not t["pass"]).items())
+        result["baseline"].update(base_report)
+        result["failed_max_coin_counts"] = dict(failed_peaks)
+        lines.append(f"COINS  baseline max={base_report['max_coins']} end={base_report['end_coins']}")
+        for t in trials:
+            if t["pass"]:
+                continue
+            first = t["first_coin_shortfall"]
+            short = (f"f{first['frame']} ({first['coins']} vs {first['baseline_coins']})" if first else "-")
+            lines.append(f"  #{t['trial']:<3} max={t['max_coins']} end={t['end_coins']} first shortfall={short}")
+        if failed_peaks:
+            lines.append("FAILED MAX COINS " + ", ".join(f"{coins} × {count}" for coins, count in failed_peaks))
     lines.append(f"RESULT {n_pass}/{args.trials} {args.mode.upper()} invariant -> {'PASS' if ok_all else 'FAIL'} (need {min_pass})")
     emit(args, result, lines)
     return 0 if ok_all else 1
@@ -599,8 +696,8 @@ DIFF_FIELDS = ["input", "level", "area", "action", "pos", "vel", "fvel", "yaw", 
 def cmd_diff(args):
     hdr_a, pads_a = read_m64(args.a)
     hdr_b, pads_b = read_m64(args.b)
-    rom_a, _, _ = detect_rom(hdr_a, len(pads_a), args.rom_a)
-    rom_b, _, _ = detect_rom(hdr_b, len(pads_b), args.rom_b)
+    rom_a, _, _ = detect_rom(hdr_a, len(pads_a), args.rom_a or args.rom)
+    rom_b, _, _ = detect_rom(hdr_b, len(pads_b), args.rom_b or args.rom)
     fields = args.fields.split(",") if args.fields else [f for f in DIFF_FIELDS if not (rom_a != rom_b and f in ("rng", "gt"))]
     bad = [f for f in fields if f not in DIFF_FIELDS]
     if bad:
@@ -1201,8 +1298,10 @@ def cmd_doctor(args):
 # ---------------------------------------------------------------------------------------------
 INCUMBENTS = [
     # (label, path relative to BASE_DIR or absolute, note)
-    ("JP 120* master (verified incumbent)", "runs/pass2_compile/master_pass2_120star_jp_2fv7.m64",
-     "full JP 120-star run; compare every candidate against this"),
+    ("JP 120* live incumbent", "runs/ds_swarm/master_live_120star_jp.m64",
+     "current full JP 120-star run; compare candidates against this"),
+    ("JP 120* pass2 v7 baseline", "runs/pass2_compile/master_pass2_120star_jp_2fv7.m64",
+     "previous verified full JP 120-star baseline"),
     ("JP M1 fast prefix (to V040)", "runs/jp120_pass2/m1_to_v040_fast.m64",
      "faster first-half prefix used as --seed for later visits"),
     ("US 7310M reference (guide)", "/workspaces/sm64-combined/sm64-binds-jp/tas/tasvideos-7310M-120star.m64",
@@ -1238,8 +1337,13 @@ def _visit_rows(visit):
 
 def cmd_status(args):
     res = {"incumbents": [], "running_processes": _list_running_searches()}
+    # Swarm worktrees live under the main checkout's runs/ds_swarm directory.
+    shared_root, swarm, _ = BASE_DIR.partition("/runs/ds_swarm/")
     for label, rel, note in INCUMBENTS:
-        p = rel if os.path.isabs(rel) else os.path.join(BASE_DIR, rel)
+        p = os.path.join(BASE_DIR, rel)
+        shared = os.path.join(shared_root, rel)
+        if swarm and not os.path.isabs(rel) and not os.path.isfile(p) and os.path.isfile(shared):
+            p = rel = shared
         res["incumbents"].append({"label": label, "path": rel, "exists": os.path.isfile(p),
                                   "inputs": _m64_inputs(p), "note": note})
     if args.visit:
@@ -1306,7 +1410,7 @@ _TRIAL_COURSE_MAP = {
 _TRIAL_COURSE_BY_IDX = {v: k for k, v in _TRIAL_COURSE_MAP.items()}
 _TRIAL_GOAL_RE = re.compile(
     r"^(stars:\d+(@\d+\.\d+)?(\+[A-Za-z0-9_]+:(0[xX][0-9a-fA-F]+|\d+))*|"
-    r"keys:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|ending|credits)$"
+    r"keys:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
 )
 
 
@@ -1315,9 +1419,11 @@ def _parse_trial_goal(spec):
     if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
         raise CliError(
             f"--trial-goal '{spec}' is invalid.\n"
-            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | grandstar | ending | credits "
             "(e.g. stars:27@26.1+BBH:1 or stars:23@6.1)"
         )
+    if spec in ("grandstar", "grand-star"):
+        return {"kind": "grandstar"}
     if spec in ("ddd", "ending", "credits"):
         return {"kind": spec}
     if spec.startswith("zone:"):
@@ -1432,6 +1538,8 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
     """Match TrialGoal::met_cell. Arrival bypasses the zone's busy gate."""
     st = emu.st
     kind = tg["kind"]
+    if kind == "grandstar":
+        return st.stars >= 120 and _is_grand_star(st)
     if busy is None:
         busy = _trial_busy(st)
     zone = (st.level, st.area)
@@ -1465,6 +1573,10 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
     if kind in ("ending", "credits"):
         return keys >= 1 and st.stars >= 16 and (st.level == 25 or kind == "ending" and _peach_ending(st, busy))
     return False
+
+
+def _is_grand_star(st):
+    return st.level == 34 and st.area == 1 and st.action == ACT_GRAND_STAR
 
 
 def _peach_ending(st, busy):
@@ -1505,6 +1617,8 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
     first_at, grand, prev = {}, None, emu.st.stars
     arrival, controllable, trial_hit, trial_masks = None, None, None, {}
     milestones = {}
+    trial_rng_start = emu.st.rng if tg and trial_from == 0 else None
+    trial_rng_end = None
     star_bits = {}
     if tg and tg["kind"] == "stars":
         for course, mask in tg["req_masks"].items():
@@ -1521,8 +1635,10 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
         if s != prev:
             first_at.setdefault(s, emu.frame)
             prev = s
-        if grand is None and emu.st.action == ACT_GRAND_STAR:
+        if grand is None and _is_grand_star(emu.st):
             grand = emu.frame
+        if tg and emu.frame == trial_from and trial_from > 0:
+            trial_rng_start = emu.st.rng
         if tg is None or emu.frame < trial_from or (trial_hit is not None and controllable is not None):
             continue
         masks = emu.course_masks() if star_bits or tg["kind"] == "ddd" else None
@@ -1539,6 +1655,7 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
                 controllable = emu.frame
         if trial_hit is None and _trial_goal_met(emu, tg, busy=has_busy and busy, masks=masks):
             trial_hit = emu.frame
+            trial_rng_end = emu.st.rng
             trial_masks = {k: v for k, v in (masks if masks is not None else emu.course_masks()).items() if v}
 
     out = {"file": path, "rom": rom, "inputs": len(pads), "stars": emu.st.stars,
@@ -1546,6 +1663,13 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
     if tg is not None:
         out.update(trial_goal=trial_goal, trial_first_hit=trial_hit, trial_arrival_frame=arrival,
                    trial_controllable_frame=controllable, trial_masks=trial_masks, trial_milestones=milestones)
+        if trial_rng_start is not None and trial_rng_end is not None:
+            from tas120_explore.rng_toggles.mine_toggle_bank import RNG_CYCLE_LEN, rng_distance
+
+            out["trial_rng"] = {
+                "from_seed": f"{trial_rng_start:#06x}", "goal_seed": f"{trial_rng_end:#06x}",
+                "calls_mod_cycle": rng_distance(trial_rng_start, trial_rng_end), "cycle": RNG_CYCLE_LEN,
+            }
     return out
 
 
@@ -1558,6 +1682,9 @@ def _trial_summary_line(summary):
             f"goal={frame('trial_first_hit')}")
     for name, milestone in summary.get("trial_milestones", {}).items():
         line += f" {name}=f{milestone['frame']}@L{milestone['level']}A{milestone['area']}"
+    if rng := summary.get("trial_rng"):
+        line += (f" rng={rng['from_seed']}->{rng['goal_seed']}"
+                 f" calls={rng['calls_mod_cycle']} (mod {rng['cycle']})")
     return line
 
 
@@ -1739,6 +1866,8 @@ def diagnose_run(run_dir, replay=True):
                     improved = True
                     exp_flag = (f" --expect-stars {new['stars']}" if base.get("mode") == "trial"
                                 else (" --expect-grand-star" if base.get("grand_frame") else f" --expect-stars {base['stars']}"))
+                    if tg in ("grandstar", "grand-star"):
+                        exp_flag += " --expect-grand-star"
                     add("PASS", "improved", msg + f" -> verify: python3 tools/oss2_cli.py verify {rel(export)} --rom {rom}{exp_flag}")
             else:
                 add("INFO", "export", f"export {rel(export)}: {new['stars']}*, {new['inputs']} inputs, "
@@ -1848,6 +1977,59 @@ def cmd_diagnose(args):
     return {"OK": 0, "WARN": 1, "FAIL": 2}[verdict]
 
 
+def _guide_replay_rom(path, target_rom):
+    if path is None:
+        return target_rom
+    for tag, known in ROM_FILE.items():
+        if os.path.realpath(path) == os.path.realpath(known):
+            return tag
+    with open(path, "rb") as fp:
+        header = fp.read(0x40)
+    if len(header) == 0x40 and header[:4] == b"\x80\x37\x12\x40":
+        if tag := COUNTRY_TO_ROM.get(header[0x3E]):
+            return tag
+    raise CliError(f"cannot infer a replay ROM from --guide-rom {path}")
+
+
+def _prepare_guide(extra, target_rom, seed):
+    flags = _cmd_flags(shlex.join(extra))
+    guide = flags.get("--guide-m64")
+    if not isinstance(guide, str) or not os.path.isfile(guide):
+        return
+    guide_path = flags.get("--guide-rom")
+    guide_from = flags.get("--guide-from")
+    if guide_path is None or (seed and isinstance(guide_from, str)):
+        header, pads = read_m64(guide)
+        info = header_info(header, len(pads))
+        header_rom = info["rom_by_crc"] or info["rom_by_country"]
+        if guide_path is None and header_rom and header_rom != target_rom and os.path.isfile(ROM_FILE[header_rom]):
+            guide_path = ROM_FILE[header_rom]
+            extra += ["--guide-rom", guide_path]
+            print(f"[oss2_cli] Auto-adding --guide-rom {guide_path} "
+                  f"(guide is {header_rom.upper()}, target is {target_rom.upper()}).", file=sys.stderr)
+    if not seed or not isinstance(guide_from, str):
+        return
+    try:
+        # The native guide retains records for input indices >= guide_from.
+        # The first record is the state after that input.
+        first = int(guide_from) + 1
+        if not 1 <= first <= len(pads):
+            return  # native validation reports invalid guide windows
+        _, seed_pads = read_m64(seed)
+        seed_emu = Emu(target_rom)
+        seed_emu.run_to(seed_pads, len(seed_pads))
+        guide_emu = Emu(_guide_replay_rom(guide_path, target_rom))
+        guide_emu.run_to(pads, first)
+        distance = math.dist(seed_emu.st.pos, guide_emu.st.pos)
+        if distance > 2000:
+            a, b = seed_emu.st, guide_emu.st
+            print(f"[oss2_cli] WARN: guide start (L{b.level}A{b.area} f{first}, --guide-from {guide_from}) "
+                  f"is {distance:.0f}u from the seed endpoint (L{a.level}A{a.area} f{len(seed_pads)}). "
+                  "Check the guide slice and ROM before searching.", file=sys.stderr)
+    except (ValueError, TypeError, CliError, OSError, RuntimeError) as exc:
+        print(f"[oss2_cli] WARN: could not compare the guide start and seed endpoint: {exc}", file=sys.stderr)
+
+
 def cmd_run(args):
     """Idiot-proof atlas_search launcher: freshness check, atlas lint, ROM match, duration guard, auto-verify."""
     atlas = args.atlas
@@ -1872,8 +2054,12 @@ def cmd_run(args):
             raise CliError("--trial-from must be a frame >= 0")
         native += ["--trial-from", str(args.trial_from)]
     if args.trial_goal is not None:
-        _parse_trial_goal(args.trial_goal)
+        trial = _parse_trial_goal(args.trial_goal)
         native += ["--trial-goal", args.trial_goal]
+        if trial["kind"] == "grandstar":
+            if args.expect_stars is None:
+                args.expect_stars = 120
+            args.expect_grand_star = True
     if args.speed_from is not None:
         if args.speed_from < 0:
             raise CliError("--speed-from must be a frame >= 0")
@@ -1888,6 +2074,21 @@ def cmd_run(args):
             "[oss2_cli] WARN: --seed without --trial-goal: the search has no explicit finish line for this\n"
             "  segment. For a single visit pass e.g. --trial-from <seed_len> --trial-goal stars:<N>@6.1.\n"
         )
+
+    # Resolve guide and seed alignment before checking or rebuilding binaries.
+    rom_tag = args.rom
+    rom_path = ROM_FILE[rom_tag]
+    extra = list(args.extra)
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+    owned = sorted(f for f in WRAPPER_OWNED_FLAGS if f in extra)
+    if owned:
+        raise CliError(
+            f"{', '.join(owned)} after the bare `--` would duplicate a flag this wrapper already passes.\n"
+            f"FIX: pass {', '.join(owned)} as oss2_cli.py run options (before `--`), e.g. --trial-from 23478."
+        )
+
+    _prepare_guide(extra, rom_tag, args.seed)
 
     du = shutil.disk_usage(BASE_DIR)
     free_gb = du.free / (1024 ** 3)
@@ -1935,33 +2136,6 @@ def cmd_run(args):
                 f"({', '.join(l[0] for l in targeted)}). For pre-warp bucketing, add a hub lens\n"
                 "  with seeds observed at its own checkpoint (docs/RNG_LENS_GUIDE.md).\n"
             )
-
-    # 4. Assemble atlas_search command with ROM auto-detection (including cross-ROM --guide-rom!)
-    rom_tag = args.rom
-    rom_path = ROM_FILE[rom_tag]
-    extra = list(args.extra)
-    if extra and extra[0] == "--":
-        extra = extra[1:]
-    owned = sorted(f for f in WRAPPER_OWNED_FLAGS if f in extra)
-    if owned:
-        raise CliError(
-            f"{', '.join(owned)} after the bare `--` would duplicate a flag this wrapper already passes.\n"
-            f"FIX: pass {', '.join(owned)} as oss2_cli.py run options (before `--`), e.g. --trial-from 23478."
-        )
-
-    # Inspect --guide-m64 inside extra to auto-add --guide-rom if cross-ROM and user forgot it!
-    if "--guide-m64" in extra and "--guide-rom" not in extra:
-        gi = extra.index("--guide-m64")
-        if gi + 1 < len(extra) and os.path.isfile(extra[gi + 1]):
-            ghdr, gpads = read_m64(extra[gi + 1])
-            ginfo = header_info(ghdr, len(gpads))
-            grom = ginfo.get("rom_by_crc") or ginfo.get("rom_by_country")
-            if grom and grom != rom_tag and os.path.isfile(ROM_FILE[grom]):
-                sys.stderr.write(
-                    f"[oss2_cli] Auto-adding --guide-rom {ROM_FILE[grom]} "
-                    f"(guide is {grom.upper()}, target is {rom_tag.upper()}).\n"
-                )
-                extra += ["--guide-rom", ROM_FILE[grom]]
 
     out_dir = args.out
     export_m64 = args.export_m64 or os.path.join(out_dir, "best.m64")
@@ -2140,7 +2314,7 @@ def main(argv=None):
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
-                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | grandstar | ending | credits "
                          "(e.g. stars:27@26.1+BBH:1)")
     sp.add_argument("--speed-from", type=int, metavar="FRAME",
                     help="only optimize the loaded route from this frame on (atlas_search --speed-from)")
@@ -2196,6 +2370,17 @@ def main(argv=None):
     sp.add_argument("--out", required=True, help="output .m64 path")
     sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header)")
 
+    sp = add("rephase", cmd_rephase, "Apply input edits and rebalance neutral JP act-select pads.",
+             "example: oss2_cli.py rephase master.m64 --delete 30290..30316 --out rephased.m64")
+    sp.add_argument("m64", help="reference power-on JP 120-star master")
+    sp.add_argument("--delete", action="append", default=[], metavar="START..END",
+                    help="delete input indices in the half-open reference range (repeatable)")
+    sp.add_argument("--insert", action="append", default=[], metavar="FRAME:COUNT",
+                    help="insert neutral inputs before this reference input index (repeatable)")
+    sp.add_argument("--pin", type=int, action="append", metavar="FRAME",
+                    help="require reference RNG only at these event frames (default: compare every event)")
+    sp.add_argument("--out", required=True, help="write the independently verified candidate here")
+
     sp = add("fix-header", cmd_fix_header, "Rewrite the 0x400-byte .m64 header for JP or US (inputs untouched).",
              "examples:\n  oss2_cli.py fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"
              "  oss2_cli.py fix-header in.m64 --rom us --out us.m64\n  oss2_cli.py fix-header in.m64 --rom jp --dry-run\n"
@@ -2221,6 +2406,8 @@ def main(argv=None):
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--expect-stars", type=int)
     sp.add_argument("--expect-grand-star", action="store_true")
+    sp.add_argument("--report-coins", action="store_true",
+                    help="report failed trials' peak and end coins and first shortfall against the baseline")
     sp.add_argument("--min-pass", type=int, help="pass threshold (default: all trials)")
     sp.add_argument("--seed", type=int, default=211, help="seed for choosing perturbations (reproducible)")
 
@@ -2231,6 +2418,7 @@ def main(argv=None):
              "cross-ROM runs skip rng/gt by default (they differ by construction); pass --fields to include them.")
     sp.add_argument("a")
     sp.add_argument("b")
+    sp.add_argument("--rom", choices=["jp", "us"], help="default ROM for both movies; --rom-a and --rom-b override it")
     sp.add_argument("--rom-a", choices=["jp", "us"])
     sp.add_argument("--rom-b", choices=["jp", "us"])
     sp.add_argument("--from-a", type=int, default=0)

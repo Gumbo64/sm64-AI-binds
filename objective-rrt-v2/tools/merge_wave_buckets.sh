@@ -17,8 +17,26 @@ ATLAS="${1:?usage: merge_wave_buckets.sh <atlas.json> <shared_out_dir> <worker_d
 SHARED_OUT="${2:?missing shared_out_dir}"
 shift 2
 
-ROOT="/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+ROOT="${ROOT%%/runs/ds_swarm/*}"
 cd "$ROOT"
+
+# The lock lives beside the archive and stays valid across archive replacement.
+# Both synchronous waves and independent slots use the same lock.
+mkdir -p "$(dirname "$SHARED_OUT")"
+exec 9>"${SHARED_OUT}.lock"
+flock -x 9
+
+BACKUP="${SHARED_OUT}.previous"
+restore_archive() {
+  if [ ! -e "$SHARED_OUT" ] && [ -d "$BACKUP" ]; then
+    mv -T "$BACKUP" "$SHARED_OUT"
+  fi
+}
+restore_archive
+trap restore_archive EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 LOAD_ARGS=()
 FOUND_RUNS=()
@@ -46,17 +64,25 @@ fi
 
 TMP_OUT="${SHARED_OUT}.merging"
 rm -rf "$TMP_OUT"
-mkdir -p "$(dirname "$SHARED_OUT")"
+MERGE_FLAGS=()
+if [ "${OSS2_MERGE_NO_REBUILD:-0}" = 1 ]; then
+  MERGE_FLAGS+=(--no-rebuild)
+fi
+unset OSS2_MERGE_NO_REBUILD
 
 echo "[merge_wave_buckets] Merging ${#FOUND_RUNS[@]} worker archive(s) into $SHARED_OUT ..."
 python3 tools/oss2_cli.py run "$ATLAS" 2 \
   --rom jp --threads 4 --out "$TMP_OUT" \
-  --save-budget-mb 2048 "${LOAD_ARGS[@]}" -- \
+  --save-budget-mb 2048 "${MERGE_FLAGS[@]}" "${LOAD_ARGS[@]}" -- \
   --iterations 1 --max-save-mb 2048
 
 if [ -d "$TMP_OUT/run" ]; then
-  rm -rf "$SHARED_OUT"
-  mv "$TMP_OUT" "$SHARED_OUT"
+  rm -rf "$BACKUP"
+  if [ -d "$SHARED_OUT" ]; then
+    mv -T "$SHARED_OUT" "$BACKUP"
+  fi
+  mv -T "$TMP_OUT" "$SHARED_OUT"
+  rm -rf "$BACKUP"
   echo "[merge_wave_buckets] Merged OK -> $SHARED_OUT/run ($(du -sh "$SHARED_OUT/run" | cut -f1))"
   for rdir in "${FOUND_RUNS[@]}"; do
     rm -rf "$rdir"

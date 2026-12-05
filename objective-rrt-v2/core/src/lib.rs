@@ -25,6 +25,9 @@ pub use records::earliest_near;
 pub use version::Version;
 pub use sm64_binds::{GamePad, buttons};
 
+/// Mario has grabbed the Grand Star (`ACT_JUMBO_STAR_CUTSCENE`).
+pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
+
 static EARLY_DIALOG_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 /// Extra work under way that [`St::wip`] adds, set by the objectives crate

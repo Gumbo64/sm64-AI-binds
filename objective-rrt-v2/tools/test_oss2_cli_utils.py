@@ -4,18 +4,19 @@ import json
 import struct
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import oss2_cli
 from oss2_cli import jc
+import rephase_master
 
 
-def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, **fields):
+def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, rng=0, **fields):
     return SimpleNamespace(level=level, area=area, action=action, stars=stars,
-                           pos=(7100.0, -1300.0, -6000.0), play_mode=0, act_select=False,
+                           pos=(7100.0, -1300.0, -6000.0), play_mode=0, act_select=False, rng=rng,
                            in_blocking_dialog=lambda: False, in_save_menu=lambda: save_menu, **fields)
 
 
@@ -62,6 +63,44 @@ class TrialReplayTests(unittest.TestCase):
             self.assertEqual(no_busy["trial_first_hit"], 4)
             self.assertEqual(no_busy["trial_controllable_frame"], 6)
 
+    def test_grandstar_hits_grab_and_rejects_bowser_entry_or_wrong_area(self):
+        goal = oss2_cli._parse_trial_goal("grandstar")
+        self.assertEqual(oss2_cli._parse_trial_goal("grand-star"), goal)
+        pre_grab = mario(level=34, stars=120)
+        grab = mario(level=34, action=oss2_cli.ACT_GRAND_STAR, stars=120, rng=0xE074)
+        later = mario(level=16, stars=120)
+        emu = SimpleNamespace(st=pre_grab)
+        self.assertFalse(oss2_cli._trial_goal_met(emu, goal, busy=True))
+        emu.st = grab
+        self.assertTrue(oss2_cli._trial_goal_met(emu, goal, busy=True))
+        for fields in ({"area": 2}, {"level": 16}, {"stars": 119}):
+            emu.st = SimpleNamespace(**{**vars(grab), **fields})
+            self.assertFalse(oss2_cli._trial_goal_met(emu, goal, busy=True))
+
+        class Replay:
+            frame = 0
+            st = pre_grab
+
+            def step(self, state):
+                self.frame += 1
+                self.st = state
+
+            def course_masks(self):
+                return {"BOB": 0x7F}
+
+        with (
+            patch.object(oss2_cli, "read_m64", side_effect=lambda states: (None, states)),
+            patch.object(oss2_cli, "detect_rom", return_value=("jp", None, [])),
+            patch.object(oss2_cli, "Emu", side_effect=lambda _: Replay()),
+        ):
+            end_at_grab = oss2_cli.replay_summary([pre_grab, grab], trial_goal="grandstar", trial_from=1)
+            padded = oss2_cli.replay_summary([pre_grab, grab, later], trial_goal="grandstar", trial_from=1)
+            incomplete = oss2_cli.replay_summary([pre_grab], trial_goal="grandstar", trial_from=1)
+        self.assertEqual(end_at_grab["trial_first_hit"], 2)
+        self.assertEqual(padded["trial_first_hit"], 2)
+        self.assertIsNone(incomplete["trial_first_hit"])
+        self.assertEqual(padded["trial_rng"]["calls_mod_cycle"], 1)
+
     def test_trial_gate_keeps_zoneless_pickup_and_cannon(self):
         st = mario(action=jc.ACT_STAR_DANCE_EXIT)
         emu = SimpleNamespace(st=st)
@@ -105,6 +144,187 @@ class InspectionTests(unittest.TestCase):
         self.assertTrue(row["mario_time_stop"])
         st.time_stop = 0x42
         self.assertFalse(oss2_cli.Emu.state(SimpleNamespace(frame=29, st=st))["mario_time_stop"])
+
+
+class CliErgonomicsTests(unittest.TestCase):
+    def test_diff_rom_shorthand_defaults_both_sides_and_allows_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp, "empty.m64")
+            path.write_bytes(oss2_cli.build_header(None, 0, "jp"))
+            emu = SimpleNamespace(st=mario(vel=(0, 0, 0), fvel=0, yaw=0, coins=0, gt=0), run_to=Mock())
+            cases = [([], ("jp", "jp")), (["--rom-b", "us"], ("jp", "us"))]
+            for flags, expected in cases:
+                with patch.object(oss2_cli, "Emu", return_value=emu) as make, redirect_stdout(io.StringIO()):
+                    self.assertEqual(oss2_cli.main(["diff", str(path), str(path), "--rom", "jp", *flags]), 0)
+                self.assertEqual(tuple(c.args[0] for c in make.call_args_list), expected)
+
+    def test_status_finds_main_incumbents_from_swarm_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            main = Path(tmp)
+            worker = main / "runs/ds_swarm/test/wt/objective-rrt-v2"
+            paths = [main / "runs/ds_swarm/master_live_120star_jp.m64",
+                     main / "runs/pass2_compile/master_pass2_120star_jp_2fv7.m64"]
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(oss2_cli.build_header(None, 1, "jp") + b"\0" * 4)
+            with patch.object(oss2_cli, "BASE_DIR", str(worker)), \
+                    patch.object(oss2_cli, "_list_running_searches", return_value=[]), \
+                    redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(oss2_cli.main(["status", "--json"]), 0)
+            live, baseline = json.loads(output.getvalue())["incumbents"][:2]
+            self.assertIn("live incumbent", live["label"])
+            for row, path in zip((live, baseline), paths):
+                self.assertTrue(row["exists"])
+                self.assertEqual(row["inputs"], 1)
+                self.assertEqual(row["path"], str(path))
+
+    def test_run_preflights_actual_cross_rom_guide_start_on_dry_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            atlas, seed, guide, us_rom = [root / f for f in ("atlas.json", "seed.m64", "guide.m64", "us.z64")]
+            atlas.write_text("{}")
+            for path, rom in ((seed, "jp"), (guide, "us")):
+                path.write_bytes(oss2_cli.build_header(None, 3, rom) + bytes(12))
+            us_rom.touch()
+            for xpos, expected in ((2000, False), (2001, True)):
+                jp = SimpleNamespace(st=SimpleNamespace(pos=(0, 0, 0), level=6, area=3), run_to=Mock())
+                us = SimpleNamespace(st=SimpleNamespace(pos=(xpos, 0, 0), level=6, area=3), run_to=Mock())
+                with (
+                    patch.dict(oss2_cli.ROM_FILE, {"us": str(us_rom)}),
+                    patch.object(oss2_cli, "Emu", side_effect=[jp, us]) as make,
+                    patch.object(oss2_cli.shutil, "disk_usage", return_value=SimpleNamespace(free=100 * 1024**3)),
+                    patch.object(oss2_cli, "check_binary_freshness", return_value={"stale": False}),
+                    patch.object(oss2_cli.subprocess, "run", return_value=SimpleNamespace(returncode=0)),
+                    patch.object(oss2_cli, "_list_running_searches", return_value=[]),
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err,
+                ):
+                    rc = oss2_cli.main(["run", str(atlas), "1", "--seed", str(seed), "--trial-goal", "grandstar",
+                                        "--out", tmp, "--dry-run", "--", "--guide-m64", str(guide), "--guide-from", "1"])
+                    self.assertEqual(rc, 0)
+                self.assertEqual([call.args[0] for call in make.call_args_list], ["jp", "us"])
+                self.assertEqual(jp.run_to.call_args.args[1], 3)
+                self.assertEqual(us.run_to.call_args.args[1], 2)
+                self.assertEqual("from the seed endpoint" in err.getvalue(), expected)
+                self.assertIn(f"--guide-rom {us_rom}", out.getvalue())
+
+    def test_explicit_guide_rom_uses_the_header_even_when_renamed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            renamed = Path(tmp, "retail.z64")
+            header = bytearray(0x40)
+            header[:4] = bytes.fromhex("80371240")
+            header[0x3E] = ord("J")
+            renamed.write_bytes(header)
+            self.assertEqual(oss2_cli._guide_replay_rom(renamed, "us"), "jp")
+
+    def test_report_coins_reports_peak_distribution_and_first_shortfall(self):
+        class Replay:
+            def __init__(self, _):
+                self.memory = ctypes.create_string_buffer(8)
+                self.b = ctypes.addressof(self.memory)
+                self.A = {"gRandomSeed16": 0, "gGlobalTimer": 4}
+                self.st = mario(stars=0, coins=0, gt=0)
+                self.frame = 0
+
+            def run_to(self, _pads, _frame):
+                pass
+
+            def snapshot(self):
+                return self.memory.raw
+
+            def restore(self, snap):
+                self.memory.raw = snap
+                self.frame, self.st.stars, self.st.coins = 0, 0, 0
+
+            def step(self, _):
+                self.frame += 1
+                base = self.memory.raw[:2] == bytes(2)
+                self.st.coins = [0, 50, 100, 0][self.frame] if base else [0, 49, 90, 0][self.frame]
+                self.st.stars = int(base and self.frame >= 2)
+
+            def course_masks(self):
+                return {"HMC": int(bool(self.st.stars))}
+
+        with (
+            patch.object(oss2_cli, "read_m64", return_value=(None, [None] * 3)),
+            patch.object(oss2_cli, "detect_rom", return_value=("jp", None, [])),
+            patch.object(oss2_cli, "Emu", Replay),
+            redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err,
+        ):
+            self.assertEqual(oss2_cli.main(["invariance", "coins.m64", "--at", "0", "--mode", "rng",
+                                          "--trials", "2", "--report-coins", "--json"]), 1)
+        summary = json.loads(out.getvalue())
+        self.assertEqual(summary["baseline"]["max_coins"], 100)
+        self.assertEqual(summary["failed_max_coin_counts"], {"90": 2})
+        self.assertEqual(summary["results"][0]["first_coin_shortfall"], {"frame": 1, "coins": 49, "baseline_coins": 50})
+        self.assertEqual(summary["results"][0]["end_coins"], 0)
+        self.assertIn("invariance 2/2: FAIL", err.getvalue())
+
+
+class RephaseTests(unittest.TestCase):
+    NEUTRAL = (0, 0, 0)
+    OPEN = (1, 0, 0)
+    CONFIRM = (0x8000, 0, 0)
+    GRAB = (2, 0, 0)
+
+    class Replay:
+        def __init__(self):
+            self.frame = 0
+            self.st = SimpleNamespace(level=6, area=1, stars=119, act_select=False, action=0, rng=0, gt=0)
+
+        def step(self, pad):
+            self.frame += 1
+            self.st.gt += 1
+            if pad == RephaseTests.OPEN:
+                self.st.act_select = True
+            elif self.st.act_select and pad == RephaseTests.NEUTRAL:
+                self.st.rng = (self.st.rng + 1) % 64
+            elif self.st.act_select and pad == RephaseTests.CONFIRM:
+                self.st.act_select = False
+                self.st.level = 34
+            elif self.st.level == 34 and pad == RephaseTests.GRAB:
+                self.st.action = 0x1909
+                self.st.stars = 120
+
+        def snapshot(self):
+            return self.frame, vars(self.st).copy()
+
+        def restore(self, snapshot):
+            self.frame, fields = snapshot
+            self.st = SimpleNamespace(**fields)
+
+        def course_masks(self):
+            return {"BOB": 0x7F}
+
+        def save_flags(self):
+            return 0xC0
+
+    def test_rebalances_to_restore_event_seed_and_mod64(self):
+        original = [self.OPEN, self.NEUTRAL, self.NEUTRAL, self.NEUTRAL, self.CONFIRM, self.GRAB]
+        movie, pads = rephase_master.rebalance(self.Replay(), original, deletes=[(1, 2)])
+        self.assertEqual(movie, original)
+        self.assertEqual(pads, [{"reference_confirm": 4, "before": 2, "after": 3}])
+
+    def test_removes_redundant_64_frame_act_select_pad(self):
+        original = [self.OPEN] + [self.NEUTRAL] * 67 + [self.CONFIRM, self.GRAB]
+        movie, pads = rephase_master.rebalance(self.Replay(), original)
+        self.assertEqual(movie, [self.OPEN] + [self.NEUTRAL] * 3 + [self.CONFIRM, self.GRAB])
+        self.assertEqual(pads[0]["after"], 3)
+
+    def test_combines_smaller_pads_to_restore_phase_with_explicit_pins(self):
+        menu = [self.OPEN] + [self.NEUTRAL] * 32 + [self.CONFIRM]
+        original = menu + menu + [self.GRAB]
+        movie, pads = rephase_master.rebalance(self.Replay(), original, pins=[len(original)])
+        self.assertEqual(movie, [self.OPEN, self.CONFIRM, self.OPEN, self.CONFIRM, self.GRAB])
+        self.assertEqual([row["before"] - row["after"] for row in pads], [32, 32])
+
+    def test_rejects_bad_reference_events_and_overlapping_edits(self):
+        original = [self.OPEN, self.NEUTRAL, self.CONFIRM, self.GRAB]
+        with self.assertRaisesRegex(rephase_master.RephaseError, "missing event"):
+            rephase_master.rebalance(self.Replay(), original, deletes=[(3, 4)])
+        with self.assertRaisesRegex(rephase_master.RephaseError, "inside a deletion"):
+            rephase_master.rebalance(self.Replay(), original, deletes=[(1, 3)], inserts=[(2, 1)])
+        with self.assertRaisesRegex(rephase_master.RephaseError, "RNG pin frames"):
+            rephase_master.rebalance(self.Replay(), original, pins=[1])
 
 
 class AuditWindowTests(unittest.TestCase):
