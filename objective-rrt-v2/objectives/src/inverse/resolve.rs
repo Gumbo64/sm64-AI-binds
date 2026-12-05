@@ -161,15 +161,30 @@ pub fn bind(
     binding: &BoundDirective,
     guide: Option<Volume>,
 ) -> Option<Box<dyn Objective>> {
+    bind_for_search(st, mem, binding, guide, false)
+}
+
+/// Search steering respects the atlas's current 100-coin routing lane.
+pub fn bind_for_search(
+    st: &St,
+    mem: &[u8],
+    binding: &BoundDirective,
+    guide: Option<Volume>,
+    coin_star_only: bool,
+) -> Option<Box<dyn Objective>> {
     binding.validate().ok()?;
-    if !matches!(binding.kind, BoundKind::InverseGoTo) {
-        return clip::bind(st, mem, binding);
+    match binding.kind {
+        BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
+        BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
+        BoundKind::Cannon if st.action != ACT_IN_CANNON || st.action_state != 2 => return None,
+        _ => (),
     }
     geo::want_static_floors();
     geo::observe_floors(mem, st);
     let mut moving = None;
     let mut translation = None;
     let mut painting_types = Vec::new();
+    let mut pickup = None;
     let area = || pointer(mem, addrs().gCurrentArea as usize);
     let target = &binding.target;
     let shapes = match target {
@@ -219,6 +234,11 @@ pub fn bind(
                             _ => {
                                 o.interact_type & INTERACT_STAR_OR_KEY != 0
                                     && !o.bhv_name().contains("Key")
+                                    && crate::star::star_of(st, o).map_or(!coin_star_only, |(c, i)| {
+                                        (!coin_star_only || i == 6)
+                                            && !st.has_star(c, i)
+                                            && !crate::star::star_blocked(st, c, i)
+                                    })
                             }
                         }
                 })
@@ -227,6 +247,11 @@ pub fn bind(
                     dist(a.1.project(st.pos), st.pos).total_cmp(&dist(b.1.project(st.pos), st.pos))
                 })?;
             moving = Some(motion(mem, o, false, st.ttc_speed)?);
+            pickup = match target {
+                TargetVolume::NearestCoin => Some(Pickup::Coin),
+                TargetVolume::ActiveStar => Some(Pickup::Star(crate::star::star_of(st, o))),
+                _ => None,
+            };
             vec![shape]
         }
         _ => vec![target.explicit()?],
@@ -235,6 +260,7 @@ pub fn bind(
         return None;
     }
     Some(Box::new(InverseGoTo {
+        kind: binding.kind,
         zone: st.zone(),
         shapes,
         collision: Collision::from_memory(st, mem),
@@ -243,10 +269,6 @@ pub fn bind(
         weight: binding.weight,
         label: format!("{target:?}"),
         painting_types,
-        pickup: match target {
-            TargetVolume::NearestCoin => Some(Pickup::Coin),
-            TargetVolume::ActiveStar => Some(Pickup::Star),
-            _ => None,
-        },
+        pickup,
     }))
 }

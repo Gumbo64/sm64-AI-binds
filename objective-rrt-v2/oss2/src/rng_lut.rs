@@ -132,21 +132,7 @@ fn words(bytes: &[u8]) -> impl Iterator<Item = u16> + '_ {
         .map(|x| u16::from_le_bytes([x[0], x[1]]))
 }
 
-fn step(mut seed: u16) -> u16 {
-    if seed == 22026 {
-        seed = 0;
-    }
-    let temp = (seed << 8) ^ seed;
-    let temp = ((temp & 255) << 1) ^ temp.swap_bytes();
-    let next = (temp >> 1) ^ 0xff80;
-    if temp & 1 != 0 {
-        next ^ 0x8180
-    } else if next == 43605 {
-        0
-    } else {
-        next ^ 0x1ff4
-    }
-}
+use obrrt_core::rng::random_u16 as step;
 
 struct Cycle {
     index: Box<[u16]>,

@@ -50,6 +50,7 @@ GLOBALS = [
     "sWarpDest",
     # Tick Tock Clock speed setting (0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED).
     "gTTCSpeedSetting",
+    "gSineTable", "gArctanTable",
 ]
 
 OBJECT_FIELDS = [

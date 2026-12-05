@@ -92,9 +92,13 @@ pub fn from_env() -> Result<(String, Vec<&'static str>), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static FLAG_TEST: Mutex<()> = Mutex::new(());
 
     #[test]
     fn apply_flags_sets_typed_values_without_touching_env() {
+        let _guard = FLAG_TEST.lock().unwrap();
         let cfg = ObjCfg::default()
             .default_flag("OBRRT_OBJCFG_TEST_DEFAULT", "1")
             .default_flag("OBRRT_OBJCFG_TEST_DEFAULT", "2");
@@ -106,6 +110,7 @@ mod tests {
 
     #[test]
     fn empty_cfg_is_noop() {
+        let _guard = FLAG_TEST.lock().unwrap();
         let before = flags::overrides();
         ObjCfg::default().apply_flags();
         assert_eq!(flags::overrides(), before);
@@ -113,6 +118,7 @@ mod tests {
 
     #[test]
     fn configure_typed_tech_matches_atlas() {
+        let _guard = FLAG_TEST.lock().unwrap();
         // Only meaningful when the user has not exported OBRRT_TECH etc.
         if std::env::var_os("OBRRT_TECH").is_some() || std::env::var_os("OBRRT_EXCLUDE_KINDS").is_some() {
             return;

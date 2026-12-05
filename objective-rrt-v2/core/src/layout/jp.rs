@@ -5,6 +5,7 @@
 use super::Addrs;
 
 pub static ADDRS: Addrs = Addrs {
+    gArctanTable: 0x7b76d0,
     gBodyStates: 0xa9ef10,
     gCamera: 0xa9e614,
     gCameraMovementFlags: 0xa9e60e,
@@ -31,6 +32,7 @@ pub static ADDRS: Addrs = Addrs {
     gRandomSeed16: 0xa9ac60,
     gRedCoinsCollected: 0xa9ed38,
     gSaveBuffer: 0xb8a6a0,
+    gSineTable: 0x7b26d0,
     gStaticSurfacePartition: 0xa9c660,
     gTTCSpeedSetting: 0xb43644,
     sActSelectorMenuTimer: 0xb58798,

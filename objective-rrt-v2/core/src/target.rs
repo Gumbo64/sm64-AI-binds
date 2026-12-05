@@ -42,6 +42,13 @@ pub enum TargetVolume {
     },
     ActiveStar,
     NearestCoin,
+    /// Pose to steer a live enemy toward during its chase branch.
+    EnemyPose {
+        behavior: String,
+        pos: Point,
+        yaw: u16,
+        frames: u16,
+    },
     Platform {
         beh_hint: String,
     },
@@ -77,6 +84,10 @@ pub enum BoundKind {
     Wallclip,
     #[serde(rename = "Inverse::PusherClip")]
     PusherClip,
+    #[serde(rename = "Inverse::EnemyLure")]
+    EnemyLure,
+    #[serde(rename = "Inverse::Cannon")]
+    Cannon,
 }
 
 impl BoundKind {
@@ -85,6 +96,8 @@ impl BoundKind {
             Self::InverseGoTo => "Inverse::GoTo",
             Self::Wallclip => "Inverse::Wallclip",
             Self::PusherClip => "Inverse::PusherClip",
+            Self::EnemyLure => "Inverse::EnemyLure",
+            Self::Cannon => "Inverse::Cannon",
         }
     }
 }
@@ -103,15 +116,17 @@ impl BoundDirective {
             return Err("weight must be finite and nonnegative");
         }
         self.target.validate()?;
-        if !matches!(self.kind, BoundKind::InverseGoTo) {
-            match self.target {
-                TargetVolume::Slab { normal, .. } if normal[1] == 0. => (),
-                _ => {
-                    return Err(
-                        "clip directives require a Slab with a horizontal normal pointing toward the exit",
-                    );
-                }
+        match (&self.kind, &self.target) {
+            (BoundKind::Wallclip | BoundKind::PusherClip, TargetVolume::Slab { normal, .. })
+                if normal[1] == 0. => (),
+            (BoundKind::Wallclip | BoundKind::PusherClip, _) => return Err(
+                "clip directives require a Slab with a horizontal normal pointing toward the exit",
+            ),
+            (BoundKind::EnemyLure, TargetVolume::EnemyPose { .. }) => (),
+            (BoundKind::EnemyLure, _) | (_, TargetVolume::EnemyPose { .. }) => {
+                return Err("Inverse::EnemyLure requires an EnemyPose target");
             }
+            _ => (),
         }
         Ok(())
     }
@@ -166,6 +181,11 @@ impl TargetVolume {
             Self::Painting { course } if !(1..=25).contains(course) => Err("course must be 1..25"),
             Self::Platform { beh_hint } if beh_hint.trim().is_empty() => {
                 Err("platform requires a behavior hint")
+            }
+            Self::EnemyPose { behavior, pos, frames, .. }
+                if behavior.trim().is_empty() || !finite(pos) || !(1..=120).contains(frames) =>
+            {
+                Err("enemy pose requires a behavior, finite position and 1..120 frames")
             }
             _ => Ok(()),
         }
@@ -232,6 +252,20 @@ pub enum Volume {
 }
 
 impl Volume {
+    pub fn contains(&self, p: Point) -> bool {
+        match *self {
+            Self::Box { center, axes, half } => {
+                let offset = sub(p, center);
+                (0..3).all(|i| dot(offset, axes[i]).abs() <= half[i])
+            }
+            Self::Cylinder { center, r, half_y } => {
+                let [x, y, z] = sub(p, center);
+                x.hypot(z) <= r && y.abs() <= half_y
+            }
+            Self::Floor { .. } => self.project(p) == p,
+        }
+    }
+
     pub fn cuboid(center: Point, half: Point) -> Self {
         Self::Box {
             center,

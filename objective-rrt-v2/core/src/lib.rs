@@ -8,6 +8,7 @@ pub mod dyngeo;
 pub mod features;
 pub mod flags;
 pub mod geo;
+pub mod rng;
 pub mod target;
 pub mod king;
 pub mod layout;

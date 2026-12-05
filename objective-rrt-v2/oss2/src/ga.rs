@@ -644,7 +644,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
     if cfg.frontier_bias > 0.0
         && !matches!(
             obj.kind(),
-            "Inverse::GoTo" | "Inverse::Wallclip" | "Inverse::PusherClip" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+            "Inverse::GoTo" | "Inverse::Wallclip" | "Inverse::PusherClip" | "Inverse::EnemyLure" | "Inverse::Cannon" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
         )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)

@@ -1,12 +1,13 @@
 //! Target-bound inverse movement. Predictions propose controller inputs; the
 //! objective scores the state reached by the emulator on every rollout frame.
 mod clip;
+pub mod enemy;
 mod resolve;
 pub use clip::{PusherPlacement, VelocityCone, WallPreimage, solve_pusher, solve_wallclip};
 mod solver;
 use obrrt_core::target::{Point, Volume, add, dot, scale, sub};
 use obrrt_core::{Eta, Mem, ObjId, Objective, St, dist, frames_for, geo};
-pub use resolve::bind;
+pub use resolve::{bind, bind_for_search};
 pub(crate) use solver::{blj_pads, cannon_pads, flight_pads};
 use std::sync::Arc;
 
@@ -197,6 +198,7 @@ impl Translation {
 }
 
 pub struct InverseGoTo {
+    kind: obrrt_core::target::BoundKind,
     zone: (u16, u8),
     shapes: Vec<Volume>,
     collision: Collision,
@@ -211,7 +213,7 @@ pub struct InverseGoTo {
 #[derive(Clone, Copy)]
 enum Pickup {
     Coin,
-    Star,
+    Star(Option<(i16, u8)>),
 }
 
 impl InverseGoTo {
@@ -273,10 +275,15 @@ impl InverseGoTo {
 
 impl Objective for InverseGoTo {
     fn kind(&self) -> &'static str {
-        "Inverse::GoTo"
+        self.kind.name()
     }
     fn key(&self) -> String {
-        format!("InverseGoTo {:?} {}", self.zone, self.label)
+        let name = if matches!(self.kind, obrrt_core::target::BoundKind::InverseGoTo) {
+            "InverseGoTo"
+        } else {
+            self.kind()
+        };
+        format!("{name} {:?} {}", self.zone, self.label)
     }
     fn obj_weight(&self, _: &St) -> f64 {
         self.weight
@@ -288,6 +295,12 @@ impl Objective for InverseGoTo {
         matches!(self.eta(s, s, &mut Mem::default()), Eta::Frames(_))
     }
     fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
+        if let Some(Pickup::Star(Some((course, index)))) = self.pickup
+            && !start.has_star(course, index)
+            && s.has_star(course, index)
+        {
+            return Eta::Done;
+        }
         if s.zone() != self.zone {
             return Eta::Lost;
         }
@@ -306,13 +319,17 @@ impl Objective for InverseGoTo {
             // last observed hitbox. A distant pickup cannot complete the goal.
             let count = |s: &St| match kind {
                 Pickup::Coin => s.coins,
-                Pickup::Star => s.stars,
+                Pickup::Star(_) => s.stars,
             };
             let live = s
                 .objects()
                 .iter()
                 .find(|o| o.id == motion.id && o.slot == motion.slot);
-            if mem.flags != 0 && count(s) > mem.f[3] as i16 && count(s) > count(start) {
+            if !matches!(kind, Pickup::Star(Some(_)))
+                && mem.flags != 0
+                && count(s) > mem.f[3] as i16
+                && count(s) > count(start)
+            {
                 let previous = [mem.f[0] as f32, mem.f[1] as f32, mem.f[2] as f32];
                 let center = add(
                     *center,
@@ -340,7 +357,9 @@ impl Objective for InverseGoTo {
             };
             let [x, y, z] = sub(s.pos, center);
             let hdist = x.hypot(z);
-            if !m.platform && hdist < r && y.abs() <= half_y {
+            if !m.platform && !matches!(self.pickup, Some(Pickup::Star(Some(_))))
+                && hdist < r && y.abs() <= half_y
+            {
                 return Eta::Done;
             }
             return Eta::Frames(

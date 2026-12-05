@@ -5,6 +5,7 @@
 /// One game version's global addresses (WASM linear memory) and behaviour scripts.
 #[derive(Debug)]
 pub struct Addrs {
+    pub gArctanTable: u32,
     pub gBodyStates: u32,
     pub gCamera: u32,
     pub gCameraMovementFlags: u32,
@@ -31,6 +32,7 @@ pub struct Addrs {
     pub gRandomSeed16: u32,
     pub gRedCoinsCollected: u32,
     pub gSaveBuffer: u32,
+    pub gSineTable: u32,
     pub gStaticSurfacePartition: u32,
     pub gTTCSpeedSetting: u32,
     pub sActSelectorMenuTimer: u32,
