@@ -1,20 +1,20 @@
 use super::*;
-use obrrt_core::target::{BoundDirective, TargetVolume};
+use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
 use obrrt_core::{Obj, geo, layout::*};
 
-fn word(mem: &[u8], addr: usize) -> Option<u32> {
+pub(super) fn word(mem: &[u8], addr: usize) -> Option<u32> {
     Some(u32::from_le_bytes(
         mem.get(addr..addr + 4)?.try_into().ok()?,
     ))
 }
 
-fn pointer(mem: &[u8], addr: usize) -> Option<usize> {
+pub(super) fn pointer(mem: &[u8], addr: usize) -> Option<usize> {
     word(mem, addr)
         .filter(|&p| p > 0 && (p as usize) < mem.len())
         .map(|p| p as usize)
 }
 
-fn object_address(o: &Obj) -> usize {
+pub(super) fn object_address(o: &Obj) -> usize {
     addrs().gObjectPool as usize + o.slot as usize * OBJECT_SIZE
 }
 
@@ -98,7 +98,7 @@ fn platform_translation(mem: &[u8], o: &Obj, setting: u8) -> Option<Translation>
     }
 }
 
-fn hitbox(mem: &[u8], obj: usize) -> Option<(f32, f32, f32)> {
+pub(super) fn hitbox(mem: &[u8], obj: usize) -> Option<(f32, f32, f32)> {
     let f = |k| word(mem, obj + k).map(f32::from_bits);
     let (r, h, down) = (f(OBJ_hitboxRadius)?, f(OBJ_hitboxHeight)?, f(0x208)?);
     (r.is_finite() && h.is_finite() && down.is_finite() && r > 0. && h > 0.).then_some((r, h, down))
@@ -160,8 +160,11 @@ pub fn bind(
     mem: &[u8],
     binding: &BoundDirective,
     guide: Option<Volume>,
-) -> Option<InverseGoTo> {
+) -> Option<Box<dyn Objective>> {
     binding.validate().ok()?;
+    if !matches!(binding.kind, BoundKind::InverseGoTo) {
+        return clip::bind(st, mem, binding);
+    }
     geo::want_static_floors();
     geo::observe_floors(mem, st);
     let mut moving = None;
@@ -231,7 +234,7 @@ pub fn bind(
     if shapes.is_empty() {
         return None;
     }
-    Some(InverseGoTo {
+    Some(Box::new(InverseGoTo {
         zone: st.zone(),
         shapes,
         collision: Collision::from_memory(st, mem),
@@ -245,5 +248,5 @@ pub fn bind(
             TargetVolume::ActiveStar => Some(Pickup::Star),
             _ => None,
         },
-    })
+    }))
 }

@@ -2,7 +2,7 @@
 //! then measure their first volume entry by stepping from the restored source.
 use anyhow::{Context, Result, bail, ensure};
 use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
-use obrrt_core::{Eta, Mem, Objective, read_state, read_state_for_version};
+use obrrt_core::{Eta, Mem, read_state, read_state_for_version};
 use oss2::bindings::{GuideSample, guide_transition};
 use serde_json::json;
 use std::collections::BTreeMap;

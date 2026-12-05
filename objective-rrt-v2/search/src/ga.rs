@@ -3301,7 +3301,7 @@ mod tests {
         let expected = obj.gen0_seeds(&start);
         assert!(!expected.is_empty());
         assert_eq!(
-            extra_genomes(&obj, &start, usize::MAX).collect::<Vec<_>>(),
+            extra_genomes(obj.as_ref(), &start, usize::MAX).collect::<Vec<_>>(),
             expected
         );
         let path = obrrt_core::version::default_rom();
@@ -3312,7 +3312,7 @@ mod tests {
         let route = [GamePad::new(0, 0, 0); 2];
         let mut rng = SmallRng::seed_from_u64(15);
         let (pop, _, _) = w
-            .gen0(&[&obj], &start, &mut rng, rh(), 0., Some(&route), None)
+            .gen0(&[obj.as_ref()], &start, &mut rng, rh(), 0., Some(&route), None)
             .unwrap();
         for pads in expected
             .iter()

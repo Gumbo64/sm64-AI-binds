@@ -1,6 +1,8 @@
 //! Target-bound inverse movement. Predictions propose controller inputs; the
 //! objective scores the state reached by the emulator on every rollout frame.
+mod clip;
 mod resolve;
+pub use clip::{PusherPlacement, VelocityCone, WallPreimage, solve_pusher, solve_wallclip};
 mod solver;
 use obrrt_core::target::{Point, Volume, add, dot, scale, sub};
 use obrrt_core::{Eta, Mem, ObjId, Objective, St, dist, frames_for, geo};

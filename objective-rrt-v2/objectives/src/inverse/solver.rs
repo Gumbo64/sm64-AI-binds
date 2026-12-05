@@ -42,7 +42,7 @@ fn air_times(vy: f32, g: f32, dy: f32) -> Vec<f32> {
 /// Solve both axes in Mario's facing basis. Lateral stick adds up to 10u/f
 /// directly; longitudinal stick changes speed by up to 1.5u/f each frame.
 /// These are piecewise constant-drag proposals (the simulator handles crossings).
-fn drift(s: &St, target: Point, t: f32, fv: f32, long: bool, yaw: i16) -> Option<GamePad> {
+pub(super) fn drift(s: &St, target: Point, t: f32, fv: f32, long: bool, yaw: i16) -> Option<GamePad> {
     let (sy, cy) = (yaw as f32 * RAD).sin_cos();
     let [dx, _, dz] = sub(target, s.pos);
     let along = dx * sy + dz * cy;

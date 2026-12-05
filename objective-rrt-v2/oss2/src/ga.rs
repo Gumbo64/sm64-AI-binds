@@ -363,10 +363,10 @@ fn eligible_with_bindings(
             if atlas_w.is_some_and(|w| w <= 0.0) {
                 return None;
             }
-            let stage_declarative = okind == "Inverse::GoTo" || tree.is_some_and(|t| {
+            let stage_declarative = okind.starts_with("Inverse::") || tree.is_some_and(|t| {
                 t.stage_bonus(st).is_some() || t.stage_directive_weight(st, okind).is_some()
             });
-            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && okind != "Inverse::GoTo" { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
+            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && !okind.starts_with("Inverse::") { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
             // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
             // that do not declare per-Stage `stage_bonus` or `directive_weights`, preserving
             // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
@@ -644,7 +644,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
     if cfg.frontier_bias > 0.0
         && !matches!(
             obj.kind(),
-            "Inverse::GoTo" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+            "Inverse::GoTo" | "Inverse::Wallclip" | "Inverse::PusherClip" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
         )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
@@ -829,7 +829,7 @@ pub(crate) fn plan_directive_job(
     if cfg.frontier_bias > 0.0
         && !matches!(
             obj.kind(),
-            "Inverse::GoTo" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+            "Inverse::GoTo" | "Inverse::Wallclip" | "Inverse::PusherClip" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
         )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)

@@ -124,7 +124,7 @@ pub(crate) fn objectives(
             None
         };
         game.with_memory(|mem| obrrt_objectives::inverse::bind(st, mem, b, guide))
-            .map(|o| Arc::new(o) as Arc<dyn Objective>)
+            .map(Arc::<dyn Objective>::from)
     })
     .collect()
 }
@@ -209,6 +209,26 @@ mod tests {
                     .any(|f| f.code == "invalid_bound_directive"
                         && f.path == "root.params.bound_directives")
             );
+        }
+    }
+
+    #[test]
+    fn clips_bind_only_to_slabs_with_horizontal_normals() {
+        for kind in ["Inverse::Wallclip", "Inverse::PusherClip"] {
+            let mut spec = json!({"kind":"Root","params":{"bound_directives":[{
+                "kind":kind,"weight":2,"target":{
+                    "kind":"Slab","center":[0,100,0],"normal":[0,0,1],"half_extents":[200,100,5]
+                }
+            }]}});
+            let tree = Tree::load(&spec.to_string()).unwrap();
+            let state = St::default();
+            let key = tree.key(&state);
+            let binding = tree.active_bindings(&state, 0, None, &key).next().unwrap();
+            assert_eq!(binding.kind.name(), kind);
+            spec["params"]["bound_directives"][0]["target"]["normal"] = json!([0, 1, 0]);
+            assert!(Tree::load(&spec.to_string()).is_err());
+            spec["params"]["bound_directives"][0]["target"] = json!({"kind":"NearestDoor"});
+            assert!(Tree::load(&spec.to_string()).is_err());
         }
     }
 

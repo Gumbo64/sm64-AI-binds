@@ -73,6 +73,20 @@ pub enum TargetVolume {
 pub enum BoundKind {
     #[serde(rename = "Inverse::GoTo", alias = "inverse_goto")]
     InverseGoTo,
+    #[serde(rename = "Inverse::Wallclip")]
+    Wallclip,
+    #[serde(rename = "Inverse::PusherClip")]
+    PusherClip,
+}
+
+impl BoundKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::InverseGoTo => "Inverse::GoTo",
+            Self::Wallclip => "Inverse::Wallclip",
+            Self::PusherClip => "Inverse::PusherClip",
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -88,7 +102,18 @@ impl BoundDirective {
         if !self.weight.is_finite() || self.weight < 0.0 {
             return Err("weight must be finite and nonnegative");
         }
-        self.target.validate()
+        self.target.validate()?;
+        if !matches!(self.kind, BoundKind::InverseGoTo) {
+            match self.target {
+                TargetVolume::Slab { normal, .. } if normal[1] == 0. => (),
+                _ => {
+                    return Err(
+                        "clip directives require a Slab with a horizontal normal pointing toward the exit",
+                    );
+                }
+            }
+        }
+        Ok(())
     }
 }
 
