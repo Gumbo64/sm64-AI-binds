@@ -770,9 +770,6 @@ impl Objective for Race {
     }
 }
 
-/// `bhvKoopaRaceEndpoint`'s `value` once Mario has won and the star is still to come (core/src/read.rs).
-const KTQ_WON: i32 = 11;
-
 /// `KoopaRace::Await`: Mario has won (the endpoint's status 1), and Koopa the Quick is still running up: stay
 /// alive and in the course until he gets to the flag and waits (KOOPA_THE_QUICK_ACT_AFTER_RACE), where
 /// `KoopaRace::Claim` takes over (the dialog, then the star: koopa_the_quick_act_after_race). Without it the
@@ -797,7 +794,7 @@ impl Objective for KtqAwait {
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone
             && star_missing(s, self.star)
-            && s.find(self.goal).is_some_and(|g| g.value == KTQ_WON)
+            && s.find(self.goal).is_some_and(|g| g.value == obrrt_core::KOOPA_RACE_WON)
             && s.find(self.racer).is_some_and(|r| r.action != KTQ_ACT_AFTER_RACE)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
@@ -813,7 +810,7 @@ impl Objective for KtqAwait {
         if r.action == KTQ_ACT_AFTER_RACE {
             return Eta::Done;
         }
-        if g.value != KTQ_WON {
+        if g.value != obrrt_core::KOOPA_RACE_WON {
             return Eta::Lost;
         }
         Eta::Frames(frames_for(dist(r.pos, g.pos)))
@@ -829,7 +826,7 @@ impl Objective for KtqAwait {
         s.find(self.goal).map(|g| g.pos)
     }
     fn exists_in(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.find(self.goal).is_some_and(|g| g.value == KTQ_WON)
+        s.zone() == self.zone && s.find(self.goal).is_some_and(|g| g.value == obrrt_core::KOOPA_RACE_WON)
     }
     fn kinship(&self) -> u32 {
         10
@@ -1311,7 +1308,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
                 if !star_missing(b, star) {
                     continue;
                 }
-                if g.value == KTQ_WON {
+                if g.value == obrrt_core::KOOPA_RACE_WON {
                     // Won, KtQ still on his way: wait for him (KoopaRace::Await), then KTQ_CLAIM.
                     out.push(Arc::new(KtqAwait { racer: o.id, goal: g.id, zone: b.zone(), star }));
                 } else if o.action == KTQ_ACT_RACE {

@@ -346,8 +346,9 @@ enum RaceKind {
 /// A race in progress (Koopa the Quick or the big penguin): writes
 /// `mario_goal` (bucket of Mario's distance to the finish), `lead` (racer's
 /// distance minus Mario's, in buckets, -4..4; positive = Mario ahead) and
-/// `won` (the finish rule of rrt holds). Active only while the racer races
-/// and its star is missing.
+/// `won` (the finish rule holds or the race recorded a win). Koopa's win
+/// remains keyed after the race, with `reward` marking a pending or spawned
+/// star until it is collected.
 ///
 /// Example: `{"kind":"KoopaRaceReachFlag","params":{"step":300}}`
 #[derive(Deserialize, Default)]
@@ -372,7 +373,7 @@ impl Race {
 
 impl Objective for Race {
     fn fields(&self) -> &[&'static str] {
-        &["mario_goal", "lead", "won"]
+        &["mario_goal", "lead", "won", "reward"]
     }
     fn needs_objects(&self) -> bool {
         true
@@ -382,14 +383,31 @@ impl Objective for Race {
             RaceKind::Koopa => ("bhvKoopa", "bhvKoopaRaceEndpoint"),
             RaceKind::Penguin => ("bhvRacingPenguin", "bhvPenguinRaceFinishLine"),
         };
-        let Some(r) = nearest(with_bhv(st, rb).filter(|o| self.racing(o)), st.pos) else { return };
+        let Some(r) = nearest(with_bhv(st, rb).filter(|o| match self.kind {
+            RaceKind::Koopa => matches!(byte1(o), 2 | 3) && matches!(o.action, 3..=6),
+            RaceKind::Penguin => self.racing(o),
+        }), st.pos) else { return };
         if !star_missing(st, st.course, byte0(r)) {
             return;
         }
         let Some(g) = nearest(with_bhv(st, gb), r.pos) else { return };
         let (dm, dr) = (dist(st.pos, g.pos), dist(r.pos, g.pos));
         let won = match self.kind {
-            RaceKind::Koopa => dm < 390.0 && dr >= 400.0,
+            RaceKind::Koopa => {
+                let pending = g.value == obrrt_core::KOOPA_RACE_WON;
+                let spawned = r.action == 6 && with_bhv(st, "bhvSpawnedStar")
+                    .chain(with_bhv(st, "bhvStarSpawnCoordinates"))
+                    .any(|o| byte0(o) == byte0(r));
+                if !self.racing(r) && !pending && !spawned {
+                    return;
+                }
+                if spawned {
+                    cx.put(3, 2);
+                } else if pending && !self.racing(r) {
+                    cx.put(3, 1);
+                }
+                pending || spawned || (g.value == 0 && dm < 390.0 && dr >= 400.0)
+            }
             RaceKind::Penguin => dm < 990.0 && st.pos[2] < g.pos[2],
         };
         cx.put(0, bk(dm, self.step, 24));
@@ -968,6 +986,35 @@ mod tests {
         // Not racing: silent.
         ko.action = 2;
         assert!(k("KoopaRaceReachFlag", "{}", &with_objects(at(2000.0), vec![ko, flag])).is_empty());
+    }
+
+    #[test]
+    fn koopa_win_survives_the_end_of_the_race_and_reward_spawn() {
+        let mut koopa = obj("bhvKoopa", 1, [100.0, 0.0, 0.0]);
+        koopa.beh_params = 0x0102_0000;
+        let mut flag = obj("bhvKoopaRaceEndpoint", 2, [0.0, 0.0, 0.0]);
+        flag.value = obrrt_core::KOOPA_RACE_WON;
+        let mut s = at(1800.0); // Mario has already left the flag to pick up coins.
+        s.course = 1;
+        s.coins = 99;
+        for action in [3, 4, 5, 6] {
+            koopa.action = action;
+            let key = k("KoopaRaceReachFlag", "{}", &with_objects(s.clone(), vec![koopa.clone(), flag.clone()]));
+            assert!(key.contains(&(2, 1)), "lost the win in Koopa action {action}");
+            assert_eq!(key.contains(&(3, 1)), action != 3);
+        }
+        flag.value = 10; // Race ended, win flag cleared when the reward spawns.
+        let race_lost = with_objects(s.clone(), vec![koopa.clone(), flag.clone()]);
+        assert!(k("KoopaRaceReachFlag", "{}", &race_lost).is_empty());
+        let mut reward = obj("bhvSpawnedStar", 3, [80.0, 0.0, 0.0]);
+        reward.beh_params = 1 << 24;
+        let spawned = with_objects(s, vec![koopa, flag, reward]);
+        let key = k("KoopaRaceReachFlag", "{}", &spawned);
+        assert!(key.contains(&(2, 1)));
+        assert!(key.contains(&(3, 2)));
+        let mut collected = spawned;
+        collected.course_stars[0] = 1 << 1;
+        assert!(k("KoopaRaceReachFlag", "{}", &collected).is_empty());
     }
 
     #[test]
