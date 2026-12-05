@@ -41,9 +41,14 @@ trap 'exit 143' TERM
 LOAD_ARGS=()
 FOUND_RUNS=()
 
-# Include existing shared archive first so merges accumulate across waves!
+# Include existing shared archive ONLY while compact (<80 MB) so async flock merges stay <30s!
 if [ -d "$SHARED_OUT/run" ] && [ -f "$SHARED_OUT/run/manifest.json" -o -n "$(ls -A "$SHARED_OUT/run" 2>/dev/null)" ]; then
-  LOAD_ARGS+=(--load-run "$SHARED_OUT/run")
+  CUR_MB=$(du -sm "$SHARED_OUT/run" 2>/dev/null | cut -f1 || echo 0)
+  if [ "${CUR_MB:-0}" -lt 80 ]; then
+    LOAD_ARGS+=(--load-run "$SHARED_OUT/run")
+  else
+    echo "[merge_wave_buckets] Existing shared archive is ${CUR_MB}MB (>=80MB); starting fresh compact merge to keep <30s."
+  fi
 fi
 
 for wdir in "$@"; do
@@ -71,10 +76,10 @@ fi
 unset OSS2_MERGE_NO_REBUILD
 
 echo "[merge_wave_buckets] Merging ${#FOUND_RUNS[@]} worker archive(s) into $SHARED_OUT ..."
-python3 tools/oss2_cli.py run "$ATLAS" 2 \
+timeout 180 python3 tools/oss2_cli.py run "$ATLAS" 2 \
   --rom jp --threads 4 --out "$TMP_OUT" \
-  --save-budget-mb 2048 "${MERGE_FLAGS[@]}" "${LOAD_ARGS[@]}" -- \
-  --iterations 1 --max-save-mb 2048
+  --save-budget-mb 512 "${MERGE_FLAGS[@]}" "${LOAD_ARGS[@]}" -- \
+  --iterations 1 --max-save-mb 512 || true
 
 if [ -d "$TMP_OUT/run" ]; then
   rm -rf "$BACKUP"

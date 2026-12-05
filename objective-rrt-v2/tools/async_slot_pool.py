@@ -47,7 +47,7 @@ QUOTA = re.compile(
     r"\b(?:rate_limit_exceeded|rate_limit_error|insufficient_quota|usage_limit_reached|"
     r"resource_exhausted|too many requests|quota (?:exceeded|exhausted)|"
     r"(?:rate|usage|spending|session|daily|weekly|monthly|rolling) limit (?:reached|exceeded|resets?)|"
-    r"hit (?:your |the )?(?:(?:model|usage|rate|daily|weekly|session) )?limit|"
+    r"hit (?:your |the )?(?:(?:model|usage|rate|daily|weekly|session|\d+-hour) )?limit|"
     r"out of (?:credits|quota)|(?:status(?: code)?|api error|http)\s*[:=]?\s*429)\b",
     re.IGNORECASE,
 )
