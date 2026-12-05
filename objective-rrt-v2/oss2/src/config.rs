@@ -16,12 +16,61 @@ use sm64_ai::noise::Variant;
 /// workers hammer `[trial_from .. trial_cap)` to drive `F` as low as possible!
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrialGoal {
-    Stars { n: i16, zone: Option<(u16, u8)> },
+    Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26] },
     Keys { n: u8, zone: Option<(u16, u8)> },
     Zone { level: u16, area: u8 },
     DddSub,
     Ending,
     Credits,
+}
+
+fn parse_course_idx(s: &str) -> anyhow::Result<usize> {
+    match s.to_ascii_uppercase().as_str() {
+        "BOB" => Ok(0),
+        "WF" => Ok(1),
+        "JRB" => Ok(2),
+        "CCM" => Ok(3),
+        "BBH" => Ok(4),
+        "HMC" => Ok(5),
+        "LLL" => Ok(6),
+        "SSL" => Ok(7),
+        "DDD" => Ok(8),
+        "SL" => Ok(9),
+        "WDW" => Ok(10),
+        "TTM" => Ok(11),
+        "THI" => Ok(12),
+        "TTC" => Ok(13),
+        "RR" => Ok(14),
+        "BITDW" => Ok(15),
+        "BITFS" => Ok(16),
+        "BITS" => Ok(17),
+        "PSS" => Ok(18),
+        "COTMC" => Ok(19),
+        "TOTWC" => Ok(20),
+        "VCUTM" => Ok(21),
+        "WMOTR" => Ok(22),
+        "SA" => Ok(23),
+        "CAKE" => Ok(24),
+        "CASTLE" => Ok(25),
+        _ => {
+            let idx: usize = s.parse().map_err(|_| anyhow::anyhow!("unknown course '{s}'"))?;
+            anyhow::ensure!(idx < 26, "course index {idx} out of range 0..26");
+            Ok(idx)
+        }
+    }
+}
+
+fn parse_star_mask(s: &str) -> anyhow::Result<u8> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        let mask = u8::from_str_radix(hex, 16)
+            .map_err(|_| anyhow::anyhow!("invalid hex star mask '{s}'"))?;
+        anyhow::ensure!(mask != 0, "hex star mask '{s}' must be non-zero");
+        Ok(mask)
+    } else {
+        let star: u8 = s.parse().map_err(|_| anyhow::anyhow!("invalid star number '{s}'"))?;
+        anyhow::ensure!((1..=7).contains(&star), "star number must be 1..=7, got {star}");
+        Ok(1u8 << (star - 1))
+    }
 }
 
 impl TrialGoal {
@@ -40,11 +89,22 @@ impl TrialGoal {
             return Ok(TrialGoal::Credits);
         }
         if let Some(rest) = s.strip_prefix("stars:") {
-            let (n, zone) = match rest.split_once('@') {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let (n, zone) = match head.split_once('@') {
                 Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
-                None => (rest.parse()?, None),
+                None => (head.parse()?, None),
             };
-            return Ok(TrialGoal::Stars { n, zone });
+            let mut req_stars = [0u8; 26];
+            for spec in parts {
+                let (course_s, bit_s) = spec.split_once(':').ok_or_else(|| {
+                    anyhow::anyhow!("star filter needs COURSE:BIT, got '{spec}'")
+                })?;
+                let ci = parse_course_idx(course_s)?;
+                let mask = parse_star_mask(bit_s)?;
+                req_stars[ci] |= mask;
+            }
+            return Ok(TrialGoal::Stars { n, zone, req_stars });
         }
         if let Some(rest) = s.strip_prefix("keys:") {
             let (n, zone) = match rest.split_once('@') {
@@ -57,10 +117,10 @@ impl TrialGoal {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
     }
 
-    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3]) -> bool {
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26]) -> bool {
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {
             if o == 0 {
@@ -77,11 +137,12 @@ impl TrialGoal {
         let is_peach_ending = crate::speed::is_peach_ending(lv, ar, busy, pos);
         let is_credits = lv == 25;
         match self {
-            TrialGoal::Stars { n, zone } => {
+            TrialGoal::Stars { n, zone, req_stars } => {
                 stars >= n as i32
                     && zone.is_none_or(|(zl, za)| {
                         lv == zl && ar == za && (!busy || (n >= 16 && is_peach_ending))
                     })
+                    && req_stars.iter().enumerate().all(|(i, &req)| req == 0 || (star_bits[i] & req) == req)
             }
             TrialGoal::Keys { n, zone } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)

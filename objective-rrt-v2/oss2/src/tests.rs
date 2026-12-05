@@ -1185,15 +1185,16 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     let ending_key = vec![(0, 0, (16 << 8) | 1), (0, 1, 2), (0, 2, 120)];
     let jrb_key = vec![(0, 0, (12 << 8) | 1), (0, 1, 2), (0, 2, 16)];
     let cake_key = vec![(0, 0, (25 << 8) | 1), (0, 1, 2), (0, 2, 16)];
-    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0]));
-    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0]));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0]));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0]));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0]));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3]));
-    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3]));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3]));
-    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3]));
+    let z = [0u8; 26];
+    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z));
+    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0], &z));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3], &z));
+    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3], &z));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3], &z));
+    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3], &z));
 
     // 2. best_progress_cell ranks Peach Ending (16.1 busy, y=8000) ABOVE Bowser 3 (34.1),
     //    and NEVER picks Castle front door (16.1 busy, y=900) or JRB (12.1)!
@@ -1283,9 +1284,10 @@ fn busy_grounds_118_star_is_not_the_ending_and_never_beats_120_grand_star() {
     assert!(!crate::speed::is_peach_ending(16, 1, true, p118));
     assert!(crate::speed::is_peach_ending(16, 1, true, [0, 4472, 0]), "live JP f135600 Peach descent");
     assert!(!crate::speed::is_peach_ending(16, 1, true, [0, 900, 0]), "front door");
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118));
-    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0]));
+    let z = [0u8; 26];
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118, &z));
+    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118, &z));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0], &z));
 
     let mut a = archive().with_groups(vec![0, 1, 2], true).with_busy_ids(vec![false, true, false]);
     let f118 = Found { key: k118, t: 30, group: 2, busy: true, zone: (16 << 8) | 1, pos: p118, wedges: 8, ..Default::default() };
@@ -1395,7 +1397,7 @@ fn cli_native_search_flags_parse_into_typed_config() {
     .unwrap();
     assert_eq!((a.minutes, a.seed), (10.0, 7));
     assert_eq!(a.trial_from, Some(23478));
-    assert_eq!(a.trial_goal, Some(TrialGoal::Stars { n: 23, zone: Some((6, 1)) }));
+    assert_eq!(a.trial_goal, Some(TrialGoal::Stars { n: 23, zone: Some((6, 1)), req_stars: [0; 26] }));
     assert_eq!((a.speed_from, a.speed_to), (Some(50000), Some(60000)));
     assert_eq!((a.select, a.ga_target), (Some(Select::Route), Some(GaTarget::Hybrid)));
     assert!(a.no_auto_speed && a.policy_seed);
@@ -1486,7 +1488,7 @@ fn strict_bool_and_number_parsing() {
     };
     let (c, w) = crate::run::config_from_args(&a, pink, &env).unwrap();
     assert_eq!((c.trial_from, c.save_budget_mb, c.speed.from_frame), (1234, 512, 99));
-    assert_eq!(c.trial_goal, Some(crate::config::TrialGoal::Stars { n: 5, zone: None }));
+    assert_eq!(c.trial_goal, Some(crate::config::TrialGoal::Stars { n: 5, zone: None, req_stars: [0; 26] }));
     assert_eq!(w.len(), 4);
     assert!(w.iter().all(|x| x.contains("DEPRECATED")), "{w:?}");
     let a = cli(&["a.json", "--trial-from", "7"]).unwrap();
@@ -1610,4 +1612,57 @@ fn objcfg_typed_exclude_kinds_visible_via_flags() {
     assert_eq!(obrrt_core::flags::var(key).as_deref(), Ok("abc"));
     assert!(std::env::var_os(key).is_none());
     obrrt_core::flags::unset(key);
+}
+
+#[test]
+fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
+    use crate::config::TrialGoal;
+
+    // 1. Parse variants: 1-based star number, 0x.. hex bitmask, multiple +, CASTLE, numeric index.
+    let tg_bbh1 = TrialGoal::parse("stars:27@26.1+BBH:1").unwrap();
+    let tg_bbh_hex = TrialGoal::parse("stars:27+bbh:0x01").unwrap();
+    let tg_multi = TrialGoal::parse("stars:89+THI:4+BOB:7+CASTLE:2+13:0x40").unwrap();
+    assert!(matches!(tg_bbh1, TrialGoal::Stars { n: 27, zone: Some((26, 1)), .. }));
+    assert!(matches!(tg_bbh_hex, TrialGoal::Stars { n: 27, zone: None, .. }));
+    if let TrialGoal::Stars { req_stars, .. } = tg_multi {
+        assert_eq!(req_stars[12], 0x08); // THI:4
+        assert_eq!(req_stars[0], 0x40);  // BOB:7 (100c)
+        assert_eq!(req_stars[25], 0x02); // CASTLE:2
+        assert_eq!(req_stars[13], 0x40); // 13 = TTC, 0x40
+    } else {
+        panic!("expected Stars");
+    }
+
+    // Invalid specs must error cleanly.
+    for bad in [
+        "stars:27+BBH:0",
+        "stars:27+BBH:8",
+        "stars:27+BBH:0x00",
+        "stars:27+FOO:1",
+        "stars:27+26:1",
+        "stars:27+BBH",
+        "stars:27+",
+    ] {
+        assert!(TrialGoal::parse(bad).is_err(), "{bad} should fail");
+    }
+
+    // 2. V023 regression: stars:27@26.1+BBH:1 REJECTS 27★ with BBH:S3 (0x04) and ACCEPTS BBH:S1 (0x01).
+    let key27 = vec![(0, 0, (26 << 8) | 1), (0, 1, 1), (0, 2, 27)];
+    let mut bits_s3 = [0u8; 26];
+    bits_s3[4] = 0x04; // BBH = index 4, S3
+    let mut bits_s1 = [0u8; 26];
+    bits_s1[4] = 0x01; // BBH = index 4, S1
+
+    assert!(!tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s3), "BBH:S3 must be rejected");
+    assert!(tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s1), "BBH:S1 must be accepted");
+
+    // 3. Archive::merge + trial_best only triggers on BBH:S1, never BBH:S3.
+    let mut a = archive().with_groups(vec![0, 1], true);
+    a.trial_goal = Some(tg_bbh1);
+    let f_s3 = Found { key: key27.clone(), t: 10, group: 1, zone: (26 << 8) | 1, wedges: 8, star_bits: bits_s3, ..Default::default() };
+    let f_s1 = Found { key: vec![(0, 0, (26 << 8) | 1), (0, 1, 1), (0, 2, 27), (1, 0, 9)], t: 20, group: 1, zone: (26 << 8) | 1, wedges: 8, star_bits: bits_s1, ..Default::default() };
+    a.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 25], found: vec![f_s3, f_s1] });
+    let best = a.trial_best.expect("BBH:S1 cell should set trial_best");
+    assert_eq!(a.cells[best].frames, 21, "must pick t=20 (f=21) BBH:S1, not t=10 (f=11) BBH:S3");
+    assert_eq!(a.trial_cap, 21);
 }

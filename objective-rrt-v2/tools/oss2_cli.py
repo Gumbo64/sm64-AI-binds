@@ -1256,7 +1256,61 @@ def cmd_status(args):
 # Course entry RNG is decided here, not inside the course.
 HUB_LEVELS = {6, 16, 26}
 BLIND_RUN_CAP_MIN = 15  # keep in sync with AGENTS.md ("NEVER run >15 minutes blind")
-_TRIAL_GOAL_RE = re.compile(r"^(stars:\d+(@\d+\.\d+)?|keys:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|ending|credits)$")
+_TRIAL_COURSE_MAP = {
+    "BOB": 0, "WF": 1, "JRB": 2, "CCM": 3, "BBH": 4, "HMC": 5, "LLL": 6, "SSL": 7,
+    "DDD": 8, "SL": 9, "WDW": 10, "TTM": 11, "THI": 12, "TTC": 13, "RR": 14,
+    "BITDW": 15, "BITFS": 16, "BITS": 17, "PSS": 18, "COTMC": 19, "TOTWC": 20,
+    "VCUTM": 21, "WMOTR": 22, "SA": 23, "CAKE": 24, "CASTLE": 25,
+}
+_TRIAL_COURSE_BY_IDX = {v: k for k, v in _TRIAL_COURSE_MAP.items()}
+_TRIAL_GOAL_RE = re.compile(
+    r"^(stars:\d+(@\d+\.\d+)?(\+[A-Za-z0-9_]+:(0[xX][0-9a-fA-F]+|\d+))*|"
+    r"keys:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|ending|credits)$"
+)
+
+
+def _parse_trial_goal(spec):
+    """Parse `--trial-goal` into a normalized dict, or raise CliError if invalid."""
+    if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
+        raise CliError(
+            f"--trial-goal '{spec}' is invalid.\n"
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+            "(e.g. stars:27@26.1+BBH:1 or stars:23@6.1)"
+        )
+    if spec in ("ddd", "ending", "credits"):
+        return {"kind": spec}
+    if spec.startswith("zone:"):
+        l, a = spec[5:].split(".")
+        return {"kind": "zone", "level": int(l), "area": int(a)}
+    if spec.startswith("keys:"):
+        head, _, z = spec[5:].partition("@")
+        zone = tuple(int(x) for x in z.split(".")) if z else None
+        return {"kind": "keys", "n": int(head), "zone": zone}
+    # stars:N[@L.A][+COURSE:BIT]...
+    parts = spec[6:].split("+")
+    head, _, z = parts[0].partition("@")
+    zone = tuple(int(x) for x in z.split(".")) if z else None
+    req_masks = {}
+    for p in parts[1:]:
+        cs, bs = p.split(":", 1)
+        cu = cs.upper()
+        if cu in _TRIAL_COURSE_MAP:
+            cname = cu
+        elif cs.isdigit() and 0 <= int(cs) < 26:
+            cname = _TRIAL_COURSE_BY_IDX[int(cs)]
+        else:
+            raise CliError(f"--trial-goal '{spec}': unknown course '{cs}' in '+{p}'")
+        if bs.lower().startswith("0x"):
+            mask = int(bs, 16)
+            if mask <= 0 or mask > 0xFF:
+                raise CliError(f"--trial-goal '{spec}': hex star mask '{bs}' must be 0x01..0xff")
+        else:
+            star = int(bs)
+            if not (1 <= star <= 7):
+                raise CliError(f"--trial-goal '{spec}': star number '{bs}' must be 1..7 (or 0x.. hex)")
+            mask = 1 << (star - 1)
+        req_masks[cname] = req_masks.get(cname, 0) | mask
+    return {"kind": "stars", "n": int(head), "zone": zone, "req_masks": req_masks}
 
 
 def _scan_atlas_rng_lens_levels(atlas_path):
@@ -1323,12 +1377,47 @@ def child_env_for_search(environ):
 # ---------------------------------------------------------------------------------------------
 # replay summary + incumbent regression check (used by `run` and `diagnose`)
 # ---------------------------------------------------------------------------------------------
-def replay_summary(path, rom=None):
-    """Replay `path` from power-on (zero RAM edits): end stars, first frame of each star count, Grand Star frame."""
+def _trial_goal_met(emu, tg):
+    """True when `emu` currently satisfies parsed `--trial-goal` dict `tg`."""
+    kind = tg["kind"]
+    st = emu.st
+    if kind == "stars":
+        if st.stars < tg["n"]:
+            return False
+        if tg["zone"] is not None and (st.level, st.area) != tg["zone"]:
+            return False
+        if tg["req_masks"]:
+            masks = emu.course_masks()
+            for cname, rmask in tg["req_masks"].items():
+                if (masks.get(cname, 0) & rmask) != rmask:
+                    return False
+        return True
+    if kind == "keys":
+        flags = emu.save_flags()
+        keys = (1 if (flags & 0x10) else 0) + (1 if (flags & 0x20) else 0)
+        if keys < tg["n"]:
+            return False
+        return tg["zone"] is None or (st.level, st.area) == tg["zone"]
+    if kind == "zone":
+        return (st.level, st.area) == (tg["level"], tg["area"])
+    if kind == "ddd":
+        return (emu.course_masks().get("DDD", 0) & 1) != 0 and st.level == 6 and st.area == 3
+    if kind == "ending":
+        return st.action == ACT_GRAND_STAR or st.level == 25
+    if kind == "credits":
+        return st.level == 25
+    return False
+
+
+def replay_summary(path, rom=None, trial_goal=None, trial_from=0):
+    """Replay `path` from power-on (zero RAM edits): end stars, first frame of each star count, Grand Star frame.
+    When `trial_goal` is set, also records `trial_first_hit` and `trial_masks` at that exact frame."""
     hdr, pads = read_m64(path)
     rom, _, _ = detect_rom(hdr, len(pads), rom)
     emu = Emu(rom)
+    tg = _parse_trial_goal(trial_goal) if trial_goal else None
     first_at, grand, prev = {}, None, emu.st.stars
+    trial_hit, trial_masks = None, None
     for p in pads:
         emu.step(p)
         s = emu.st.stars
@@ -1337,12 +1426,37 @@ def replay_summary(path, rom=None):
             prev = s
         if grand is None and emu.st.action == ACT_GRAND_STAR:
             grand = emu.frame
-    return {"file": path, "rom": rom, "inputs": len(pads), "stars": emu.st.stars,
-            "star_frame": first_at.get(emu.st.stars), "first_at": first_at, "grand_frame": grand}
+        if tg is not None and trial_hit is None and emu.frame >= trial_from and _trial_goal_met(emu, tg):
+            trial_hit = emu.frame
+            trial_masks = {k: v for k, v in emu.course_masks().items() if v}
+    out = {"file": path, "rom": rom, "inputs": len(pads), "stars": emu.st.stars,
+           "star_frame": first_at.get(emu.st.stars), "first_at": first_at, "grand_frame": grand}
+    if trial_goal is not None:
+        out["trial_goal"] = trial_goal
+        out["trial_first_hit"] = trial_hit
+        out["trial_masks"] = trial_masks or {}
+    return out
 
 
 def compare_to_baseline(base, new):
     """(ok, message, frames_saved) for an export `new` against the incumbent `base` (replay_summary dicts)."""
+    if base.get("mode") == "trial":
+        tg = base.get("trial_goal", "trial-goal")
+        nf = new.get("trial_first_hit")
+        if nf is None:
+            return False, (f"REGRESSION: export never reached {tg} "
+                           f"(export {new['stars']}* / {new['inputs']} inputs)"), None
+        bmasks = base.get("trial_masks") or {}
+        nmasks = new.get("trial_masks") or {}
+        if bmasks and nmasks != bmasks:
+            diffs = [f"{c}: {nmasks.get(c, 0):#04x} != incumbent {bmasks.get(c, 0):#04x}"
+                     for c in sorted(set(bmasks) | set(nmasks)) if bmasks.get(c, 0) != nmasks.get(c, 0)]
+            return False, f"REGRESSION (wrong_star_mask): star bitmask mismatch at {tg} ({', '.join(diffs)})", None
+        bf = base.get("trial_first_hit")
+        if bf is None:
+            return True, f"{tg} at f{nf} (incumbent had no trial_first_hit)", None
+        saved = bf - nf
+        return saved >= 0, f"{tg} f{nf} vs incumbent f{bf} ({saved:+d}f)", saved
     if base.get("grand_frame"):
         if not new.get("grand_frame"):
             return False, (f"REGRESSION: export lost the Grand Star (export {new['stars']}* / {new['inputs']} inputs; "
@@ -1440,24 +1554,33 @@ def diagnose_run(run_dir, replay=True):
         add("WARN", "zero_saved", f"0f saved on all {len(ms)} milestones: the search found nothing faster")
 
     # --- 3. incumbent / export regression ---
+    tg = flags.get("--trial-goal") if isinstance(flags.get("--trial-goal"), str) else None
+    tfrom = int(flags["--trial-from"]) if isinstance(flags.get("--trial-from"), str) and flags["--trial-from"].isdigit() else 0
+    sfrom = int(flags["--speed-from"]) if isinstance(flags.get("--speed-from"), str) and flags["--speed-from"].isdigit() else 0
+    sto = int(flags["--speed-to"]) if isinstance(flags.get("--speed-to"), str) and flags["--speed-to"].isdigit() else 0
+    trial_lo = max(tfrom, sfrom)
     base = None
     bpath = os.path.join(run_dir, "baseline.json")
     if os.path.isfile(bpath):
         base = json.load(open(bpath))
-    elif replay and load_m64 and os.path.isfile(load_m64):
+    if tg and (base is None or base.get("mode") != "trial"):
+        if replay and load_m64 and os.path.isfile(load_m64):
+            base = replay_summary(load_m64, rom, trial_goal=tg, trial_from=tfrom)
+            base["mode"] = "trial"
+    elif base is None and replay and load_m64 and os.path.isfile(load_m64):
         base = replay_summary(load_m64, rom)
-    if goals and base and goals[0][1] < base["stars"]:
+    if goals and base and base.get("mode") != "trial" and goals[0][1] < base["stars"]:
         g = goals[0]
         add("FAIL", "false_goal", f"`GOAL REACHED LIVE` promoted a {g[1]}* route ({g[0]}f) while the loaded incumbent has "
             f"{base['stars']}*: the search optimized a truncated goal (fixed in oss2 ending_cell; rebuild with doctor --fix)")
+    new = None
     if not alive:
         if not os.path.isfile(export):
             add("FAIL", "no_export", f"no export at {rel(export)} (goal not reached)")
         elif replay:
-            new = replay_summary(export, rom)
+            new = replay_summary(export, rom, trial_goal=tg, trial_from=tfrom)
             want = None
-            tg = flags.get("--trial-goal")
-            if isinstance(tg, str) and tg.startswith("stars:"):
+            if tg and tg.startswith("stars:"):
                 want = int(re.match(r"stars:(\d+)", tg).group(1))
             if want is not None and new["stars"] < want:
                 add("FAIL", "export_short", f"export has {new['stars']}* < --trial-goal {want}*")
@@ -1465,12 +1588,14 @@ def diagnose_run(run_dir, replay=True):
                 ok, msg, saved = compare_to_baseline(base, new)
                 nxt = f"python3 tools/oss2_cli.py diff {rel(export)} {rel(base['file'])} --rom {rom}"
                 if not ok:
-                    add("FAIL", "regression", msg, nxt)
+                    code = "wrong_star_mask" if "wrong_star_mask" in msg else "regression"
+                    add("FAIL", code, msg, nxt)
                 elif not saved:
                     add("WARN", "no_gain", msg)
                 else:
-                    add("PASS", "improved", msg + f" -> verify: python3 tools/oss2_cli.py verify {rel(export)} --rom {rom}"
-                        + (" --expect-grand-star" if base.get("grand_frame") else f" --expect-stars {base['stars']}"))
+                    exp_flag = (f" --expect-stars {new['stars']}" if base.get("mode") == "trial"
+                                else (" --expect-grand-star" if base.get("grand_frame") else f" --expect-stars {base['stars']}"))
+                    add("PASS", "improved", msg + f" -> verify: python3 tools/oss2_cli.py verify {rel(export)} --rom {rom}{exp_flag}")
             else:
                 add("INFO", "export", f"export {rel(export)}: {new['stars']}*, {new['inputs']} inputs, "
                     f"grand star {'f' + str(new['grand_frame']) if new['grand_frame'] else 'no'}")
@@ -1496,19 +1621,27 @@ def diagnose_run(run_dir, replay=True):
                 "yield: it starves every other directive", "lower its `directive_weights` or add a `directive_rules` lane")
 
     # --- 5. stalled stages ---
+    trial_hi = sto if sto > 0 else (base.get("trial_first_hit") if (base and base.get("mode") == "trial") else (new["inputs"] if (tg and new) else None))
     groups = stats.get("groups", [])
+    group_bf = {g["name"]: g.get("best_frames") for g in groups if "name" in g}
     stalled = [g for g in groups if g.get("visits", 0) >= 2000 and g.get("succ", 0) / g["visits"] < 0.02]
     gl = [(n, int(c), int(e), int(p)) for n, c, e, p in _RE_GROUP.findall(last.get("groups (", ""))]
     if gl:
         exps = sorted(e for _, _, e, _ in gl)
         med = exps[len(exps) // 2]
         stalled_names = {g["name"] for g in stalled}
-        stalled += [{"name": n, "visits": e, "succ": 0, "best_frames": None} for n, _, e, p in gl
+        stalled += [{"name": n, "visits": e, "succ": 0, "best_frames": group_bf.get(n)} for n, _, e, p in gl
                     if p == 0 and e >= max(500, 5 * med) and n not in stalled_names]
+    if tg is not None or trial_lo > 0:
+        stalled = [g for g in stalled
+                   if g.get("best_frames") is None
+                   or (g["best_frames"] >= trial_lo and (trial_hi is None or g["best_frames"] <= trial_hi))]
     for g in stalled[:5]:
+        bf = g.get("best_frames")
+        insp_f = max(bf, trial_lo) if bf is not None else "<F>"
         add("WARN", "stalled_stage", f"Stage {g['name']}: {g['visits']:.0f} expansions, ~0% progress",
             f"python3 tools/oss2_cli.py inspect {rel(export if os.path.isfile(export) else (load_m64 or '<best.m64>'))} "
-            f"--rom {rom} --frames {g.get('best_frames') or '<F>'} --objects --radius 5000")
+            f"--rom {rom} --frames {insp_f} --objects --radius 5000")
 
     # --- 6. guide adherence ---
     if "--guide-m64" in flags:
@@ -1524,12 +1657,21 @@ def diagnose_run(run_dir, replay=True):
             add("INFO", "promoted", "the run was promoted to the solved regime, so guide adherence was no longer logged")
 
     # --- 7. where to look ---
-    if ms:
-        k, n, fr, _ = ms[-1]
+    ms_win = [m for m in ms if m[2] >= trial_lo and (trial_hi is None or m[2] <= trial_hi)] if (tg or trial_lo > 0) else ms
+    if ms_win:
+        k, n, fr, _ = ms_win[-1]
         tgt = export if os.path.isfile(export) else load_m64
         if tgt:
+            f0 = max(fr - 30, trial_lo, 0)
             add("INFO", "inspect", f"furthest milestone {k} {n} at f{fr}",
-                f"python3 tools/oss2_cli.py inspect {rel(tgt)} --rom {rom} --frames {max(fr - 30, 0)},{fr} --objects --radius 5000")
+                f"python3 tools/oss2_cli.py inspect {rel(tgt)} --rom {rom} --frames {f0},{fr} --objects --radius 5000")
+    elif (tg or trial_lo > 0) and (export if os.path.isfile(export) else load_m64):
+        tgt = export if os.path.isfile(export) else load_m64
+        fr = (new.get("trial_first_hit") if new else None) or (new["inputs"] if new else None) or trial_lo
+        fr = max(fr, trial_lo)
+        f0 = max(fr - 30, trial_lo, 0)
+        add("INFO", "inspect", f"trial window end at f{fr}",
+            f"python3 tools/oss2_cli.py inspect {rel(tgt)} --rom {rom} --frames {f0},{fr} --objects --radius 5000")
     return out
 
 
@@ -1571,12 +1713,7 @@ def cmd_run(args):
             raise CliError("--trial-from must be a frame >= 0")
         native += ["--trial-from", str(args.trial_from)]
     if args.trial_goal is not None:
-        if not _TRIAL_GOAL_RE.match(args.trial_goal):
-            raise CliError(
-                f"--trial-goal '{args.trial_goal}' is invalid.\n"
-                "FIX: use stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
-                "(e.g. stars:23@6.1 = 23 stars and back in castle level 6 area 1)"
-            )
+        _parse_trial_goal(args.trial_goal)
         native += ["--trial-goal", args.trial_goal]
     if args.speed_from is not None:
         if args.speed_from < 0:
@@ -1714,17 +1851,29 @@ def cmd_run(args):
     # (fewer stars / lost Grand Star / slower), even when --expect-* flags were forgotten.
     baseline = None
     if args.load_m64:
-        baseline = replay_summary(args.load_m64, rom_tag)
-        with open(os.path.join(out_dir, "baseline.json"), "w") as f:
-            json.dump(baseline, f)
-        if args.expect_stars is None:
-            args.expect_stars = baseline["stars"]
-        if baseline["grand_frame"]:
-            args.expect_grand_star = True
-        sys.stderr.write(
-            f"[oss2_cli] Incumbent {args.load_m64}: {baseline['stars']}* / {baseline['inputs']} inputs, Grand Star "
-            f"{'f' + str(baseline['grand_frame']) if baseline['grand_frame'] else 'no'} -> export must not regress.\n"
-        )
+        if args.trial_goal:
+            baseline = replay_summary(args.load_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0)
+            baseline["mode"] = "trial"
+            with open(os.path.join(out_dir, "baseline.json"), "w") as f:
+                json.dump(baseline, f)
+            if args.expect_stars is None and args.trial_goal.startswith("stars:"):
+                args.expect_stars = int(re.match(r"stars:(\d+)", args.trial_goal).group(1))
+            sys.stderr.write(
+                f"[oss2_cli] Incumbent {args.load_m64} @ {args.trial_goal}: "
+                f"f{baseline.get('trial_first_hit')} -> export must match star masks and not regress.\n"
+            )
+        else:
+            baseline = replay_summary(args.load_m64, rom_tag)
+            with open(os.path.join(out_dir, "baseline.json"), "w") as f:
+                json.dump(baseline, f)
+            if args.expect_stars is None:
+                args.expect_stars = baseline["stars"]
+            if baseline["grand_frame"]:
+                args.expect_grand_star = True
+            sys.stderr.write(
+                f"[oss2_cli] Incumbent {args.load_m64}: {baseline['stars']}* / {baseline['inputs']} inputs, Grand Star "
+                f"{'f' + str(baseline['grand_frame']) if baseline['grand_frame'] else 'no'} -> export must not regress.\n"
+            )
     with open(os.path.join(out_dir, "cmd.txt"), "w") as f:
         f.write(cmd_line + "\n")
 
@@ -1760,7 +1909,8 @@ def cmd_run(args):
         sys.stderr.write(f"[oss2_cli] Verifying export from Frame 0: {export_m64}\n")
         vrc = subprocess.call(v_args, cwd=BASE_DIR)
         if baseline is not None:
-            ok, msg, _ = compare_to_baseline(baseline, replay_summary(export_m64, rom_tag))
+            new_sum = replay_summary(export_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0)
+            ok, msg, _ = compare_to_baseline(baseline, new_sum)
             sys.stderr.write(f"[oss2_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
             vrc = vrc or (0 if ok else 1)
         sys.stderr.write(f"[oss2_cli] NEXT: python3 tools/oss2_cli.py diagnose {out_dir}\n")
@@ -1825,8 +1975,8 @@ def main(argv=None):
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
-                    help="stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
-                         "(e.g. stars:23@6.1)")
+                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+                         "(e.g. stars:27@26.1+BBH:1)")
     sp.add_argument("--speed-from", type=int, metavar="FRAME",
                     help="only optimize the loaded route from this frame on (atlas_search --speed-from)")
     sp.add_argument("--rng-targets", metavar="HEX_LIST",
