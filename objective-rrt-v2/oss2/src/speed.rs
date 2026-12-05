@@ -2304,7 +2304,7 @@ impl Speed {
             return;
         }
         let c = &a.cells[cell as usize];
-        if c.busy || c.frames < from_frame || (to_frame > 0 && c.frames > to_frame) {
+        if c.busy || c.dominated || !a.in_search_window(c.frames, from_frame, to_frame) {
             return;
         }
         let Some((t, d)) = self.route.guide_anchor(a, c) else { return };
@@ -2643,8 +2643,8 @@ impl Speed {
     ///   corridor, every cell is a corridor cell).
     ///
     /// Deterministic: draws only from the run's rng.
-    pub fn select(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> usize {
-        let in_win = |f: u32| f >= from_frame && (to_frame == 0 || f <= to_frame);
+    pub fn select(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> Option<usize> {
+        let in_win = |f| a.in_search_window(f, from_frame, to_frame);
         if self.route.guide_mode {
             let r: f64 = rng.random();
             if r < 0.55 {
@@ -2661,20 +2661,20 @@ impl Speed {
                         let score = 0.35 * (t as f64)
                             - 0.015 * (d as f64)
                             - 2.0 * (cell.visits as f64)
-                            - 0.02 * (cell.frames.saturating_sub(from_frame) as f64);
+                            - 0.02 * (cell.frames.saturating_sub(from_frame.max(a.trial_from)) as f64);
                         if best.is_none_or(|(bs, _)| score > bs) {
                             best = Some((score, c));
                         }
                     }
                 }
                 if let Some((_, c)) = best {
-                    return c;
+                    return Some(c);
                 }
             } else if r < 0.75 && !self.recent.is_empty() {
                 for _ in 0..12 {
                     let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
                     if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
-                        return c;
+                        return Some(c);
                     }
                 }
             } else if r < 0.90 {
@@ -2683,7 +2683,7 @@ impl Speed {
                     if g.cells.is_empty() || g.lanes.len() <= 1 {
                         continue;
                     }
-                    if g.lanes.iter().any(|l| l.sub_prog > 0) && in_win(g.best_frames) {
+                    if g.lanes.iter().any(|l| l.sub_prog > 0) {
                         active_groups.push(gi);
                     }
                 }
@@ -2709,26 +2709,12 @@ impl Speed {
                             }
                         }
                         if let Some((_, cid)) = best {
-                            return cid;
+                            return Some(cid);
                         }
                     }
                 }
             }
-            let mut fallback = None;
-            for _ in 0..64 {
-                let c = rng.random_range(0..a.cells.len());
-                let cell = &a.cells[c];
-                if in_win(cell.frames) && !self.dominated(a, cell) {
-                    if !cell.busy {
-                        return c;
-                    }
-                    fallback = Some(c);
-                }
-            }
-            if let Some(c) = fallback {
-                return c;
-            }
-            return rng.random_range(0..a.cells.len());
+            return self.select_in_window(a, rng, from_frame, to_frame);
         }
         let hi = if to_frame > 0 { (to_frame as usize).min(self.route.pts.len()) } else { self.route.pts.len() };
         let lo = self.route.start.max(from_frame as usize).min(hi.saturating_sub(1));
@@ -2738,6 +2724,7 @@ impl Speed {
             for _ in 0..8 {
                 let t = rng.random_range(lo..hi);
                 if let Some(i) = find_route_cell(a, &self.route.pts[t])
+                    && in_win(a.cells[i].frames)
                     && !self.dominated(a, &a.cells[i])
                 {
                     let score = self.gap(a, t) as f64 + 1.5 * self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
@@ -2747,13 +2734,13 @@ impl Speed {
                 }
             }
             if let Some((_, i)) = best {
-                return i;
+                return Some(i);
             }
         } else if r < 0.75 && !self.recent.is_empty() {
             for _ in 0..12 {
                 let c = self.recent[rng.random_range(0..self.recent.len())] as usize;
                 if in_win(a.cells[c].frames) && !a.cells[c].busy && !self.dominated(a, &a.cells[c]) {
-                    return c;
+                    return Some(c);
                 }
             }
         } else if r < 0.90 {
@@ -2766,7 +2753,7 @@ impl Speed {
                 if g.cells.is_empty() || g.lanes.len() <= 1 {
                     continue;
                 }
-                if g.lanes.iter().any(|l| l.sub_prog > 0) && in_win(g.best_frames) {
+                if g.lanes.iter().any(|l| l.sub_prog > 0) {
                     active_groups.push(gi);
                 }
             }
@@ -2792,31 +2779,29 @@ impl Speed {
                         }
                     }
                     if let Some((_, cid)) = best {
-                        return cid;
+                        return Some(cid);
                     }
                 }
             }
         }
-        if from_frame > 0 || to_frame > 0 {
-            let mut fallback = None;
-            for _ in 0..64 {
-                let c = rng.random_range(0..a.cells.len());
-                let cell = &a.cells[c];
-                if in_win(cell.frames) && !self.dominated(a, cell) {
-                    if !cell.busy {
-                        return c;
-                    }
-                    fallback = Some(c);
+        self.select_in_window(a, rng, from_frame, to_frame)
+    }
+
+    fn select_in_window(&self, a: &Archive, rng: &mut impl Rng, from: u32, to: u32) -> Option<usize> {
+        let eligible = |c: &Cell| a.in_search_window(c.frames, from, to) && !self.dominated(a, c);
+        let mut busy = None;
+        for _ in 0..64 {
+            let i = rng.random_range(0..a.cells.len());
+            let c = &a.cells[i];
+            if eligible(c) {
+                if !c.busy {
+                    return Some(i);
                 }
-            }
-            if let Some(c) = fallback {
-                return c;
-            }
-            if let Some(i) = a.find(&self.route.pts[lo].key) {
-                return i;
+                busy = Some(i);
             }
         }
-        rng.random_range(0..a.cells.len())
+        // A long prefix can bury the only eligible cells in the random draws.
+        busy.or_else(|| a.cells.iter().position(eligible))
     }
 
     /// Always-on exploration selector inside speedup (`--speed-explore`):
@@ -2827,8 +2812,8 @@ impl Speed {
     /// - 50%: picks an early/high-dawdle stage cell in the active window so
     ///   convoluted/loopy stages automatically spawn fresh alternative branches
     ///   without comparing against any external reference run.
-    pub fn select_explore(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> usize {
-        let in_win = |f: u32| f >= from_frame && (to_frame == 0 || f <= to_frame);
+    pub fn select_explore(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> Option<usize> {
+        let in_win = |f| a.in_search_window(f, from_frame, to_frame);
         if self.route.guide_mode {
             let mut best: Option<(f64, usize)> = None;
             for _ in 0..24 {
@@ -2844,7 +2829,7 @@ impl Speed {
                 }
             }
             if let Some((_, c)) = best {
-                return c;
+                return Some(c);
             }
             return self.select(a, rng, from_frame, to_frame);
         }
@@ -2866,7 +2851,7 @@ impl Speed {
                 }
             }
             if let Some((_, c)) = best {
-                return c;
+                return Some(c);
             }
         }
         // High-dawdle / stage-entry anchor in the active window for fresh topology discovery.
@@ -2876,6 +2861,7 @@ impl Speed {
                 let t = rng.random_range(lo..hi);
                 if let Some(i) = a.find(&self.route.pts[t].key)
                     && !a.cells[i].busy
+                    && in_win(a.cells[i].frames)
                     && !self.dominated(a, &a.cells[i])
                 {
                     let dw = self.route.dawdle.get(t).copied().unwrap_or(0.0) as f64;
@@ -2886,7 +2872,7 @@ impl Speed {
                 }
             }
             if let Some((_, i)) = best {
-                return i;
+                return Some(i);
             }
         }
         self.select(a, rng, from_frame, to_frame)
@@ -2926,10 +2912,8 @@ impl Speed {
         let mut dists: Vec<f32> = Vec::new();
         let mut max_hf_near = 0u32;
         let mut max_hf_any = 0u32;
-        for c in a.cells.iter().step_by(stride) {
-            if c.busy || c.frames < from_frame || (to_frame > 0 && c.frames > to_frame) {
-                continue;
-            }
+        let eligible = |c: &&Cell| !c.busy && !c.dominated && a.in_search_window(c.frames, from_frame, to_frame);
+        for c in a.cells.chunks(stride).filter_map(|chunk| chunk.iter().find(eligible)) {
             h.total_cells += 1;
             if let Some((t, d)) = self.route.guide_anchor(a, c) {
                 h.matched_cells += 1;
@@ -4051,7 +4035,25 @@ mod tests {
         assert!(adh.median_dist <= 50.0);
         assert!(adh.max_human_frame >= 10070);
         let mut rng = SmallRng::seed_from_u64(99);
-        let picked = sp.select(&a, &mut rng, 25000, 26000);
+        let picked = sp.select(&a, &mut rng, 25000, 26000).unwrap();
         assert!(picked < a.cells.len());
+
+        // The same guide and archive can be used for a later local trial.
+        // The closest pre-trial anchor and the cap boundary are ineligible.
+        a.trial_from = 25025;
+        a.trial_cap = 25080;
+        sp.recent.extend([c_on, c_post]);
+        for _ in 0..64 {
+            assert_eq!(sp.select(&a, &mut rng, 0, 0), Some(c_far as usize));
+            assert_eq!(sp.select_explore(&a, &mut rng, 0, 0), Some(c_far as usize));
+            assert_eq!(a.select_trial(&mut rng, 4, 0.98, 0, 0), Some(c_far as usize));
+        }
+        assert_eq!(sp.select(&a, &mut rng, 0, 25049), None);
+        assert_eq!(a.select_trial(&mut rng, 4, 0.98, 25051, 0), None);
+        for cid in [c_on, c_post] {
+            sp.check_guide_graft(&a, cid, 0, 0);
+        }
+        assert_eq!(sp.guide_graft_queue_len(), 0);
+        assert_eq!(sp.human_adherence(&a, 0, 0).total_cells, 1);
     }
 }
