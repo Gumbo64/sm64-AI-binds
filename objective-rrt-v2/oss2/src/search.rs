@@ -781,10 +781,11 @@ impl Search {
 
     /// Detect if a live search in `Explore` or `Guide` has reached a goal/ending
     /// state and automatically promote that winning path into `AdaptiveRegime::Solved`
-    /// (preserving the entire persistent archive tree!).
+    /// (preserving the entire persistent archive tree!). `--keep-guide`
+    /// leaves the active guide route, including its pending grafts, in place.
     pub fn maybe_promote_live_route(&mut self) -> Result<bool> {
         use crate::speed::{AdaptiveRegime, Corridor, Route, Speed};
-        if self.hold_promotion || self.regime() == AdaptiveRegime::Solved || self.tree.insts[0].kind != "Root" {
+        if self.hold_promotion || !self.cfg.speed.allows_live_promotion(self.regime()) || self.tree.insts[0].kind != "Root" {
             return Ok(false);
         }
         // A completion we hold (received, or found) is the route; else the

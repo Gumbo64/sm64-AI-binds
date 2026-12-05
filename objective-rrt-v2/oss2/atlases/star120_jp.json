@@ -257,6 +257,39 @@
         },
         "children": [
           {
+            "kind": "RngLens",
+            "name": "PreWFPaintingRng",
+            "doc": "V014: JP M1 fast replay observes 0xd103 at f18420 on the controllable L6A1 approach. Preserve WF entry timing modulo 32.",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "center": [260, -215, -4310],
+              "radius": 330,
+              "min_stars": 15,
+              "max_stars": 15,
+              "controllable_only": true,
+              "rng_buckets": 8,
+              "gt_mod": 32,
+              "target_seeds": [53507]
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreBoBPaintingRng",
+            "doc": "V019: JP 2fv7 master observes 0x89a8 at f24120 on the controllable L6A1 approach.",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "center": [-5000, 340, -461],
+              "radius": 350,
+              "min_stars": 21,
+              "max_stars": 21,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [35240]
+            }
+          },
+          {
             "kind": "Lens",
             "name": "LobbyBLJStairs",
             "params": {
@@ -1509,6 +1542,22 @@
         },
         "children": [
           {
+            "kind": "RngLens",
+            "name": "PreHMCPaintingRng",
+            "doc": "V041: JP 2fv7 master observes 0x6c64 at f65046 on the controllable L6A3 approach.",
+            "params": {
+              "level": 6,
+              "area": 3,
+              "center": [1940, -1060, -2590],
+              "radius": 560,
+              "min_stars": 52,
+              "max_stars": 52,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [27748]
+            }
+          },
+          {
             "kind": "MipsCatch",
             "name": "BasementMips",
             "params": {
@@ -1613,6 +1662,23 @@
           "stage_bonus": 26
         },
         "children": [
+          {
+            "kind": "RngLens",
+            "name": "PreJRBPaintingRng",
+            "doc": "V062: JP 2fv7 master observes hub seed 0x649c at f83133 before the warp advances RNG to 0xf949. Preserve hub timer parity.",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "center": [4279, 522, -133],
+              "radius": 180,
+              "min_stars": 68,
+              "max_stars": 68,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "gt_mod": 2,
+              "target_seeds": [25756]
+            }
+          },
           {
             "kind": "Side",
             "name": "Phase2UpstairsKeyDoor",

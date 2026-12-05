@@ -1101,8 +1101,8 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     let ttc_id = find_stage("Course_TTC") as u16;
     assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 
-    // Verify all 28 mid-level RngLens choke points + 25 declarative stitch anchors + rnggrind + Rng::Toggle rules are wired cleanly.
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 28);
+    // Keep coverage of existing RNG choke points and declarative stitch anchors.
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 32);
     assert_eq!(t.stitch_ids.len(), 25);
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "bljany"));
@@ -1175,6 +1175,50 @@ fn rng_toggle_spatially_scoped_to_rng_lens() {
     // 6. Minimal atlas with no RngLens anywhere -> allowed!
     let plain = Tree::load(r#"{"kind": "Root", "params": {"grid_log2": 10}}"#).unwrap();
     assert!(crate::ga::rng_toggle_allowed(Some(&plain), &s_ccm));
+}
+
+#[test]
+fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
+    let tree = Tree::load(include_str!("../atlases/star120_jp.json")).unwrap();
+    // Coordinates and seeds observed while controllable on the JP replays.
+    for (name, area, stars, pos, seed, timer, timer_mod) in [
+        ("PreWFPaintingRng", 1, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 32),
+        ("PreBoBPaintingRng", 1, 21, [-5172.0, 437.0, -464.0], 0x89a8, 24121, 0),
+        ("PreHMCPaintingRng", 3, 52, [1456.0, -1074.0, -2585.0], 0x6c64, 65047, 0),
+        ("PreJRBPaintingRng", 1, 68, [4279.0, 522.0, -133.0], 0x649c, 83134, 2),
+    ] {
+        let lens = tree.insts.iter().find(|i| i.name.as_deref() == Some(name)).unwrap();
+        let fields = |s: &St| of(&tree.key(s), lens.id as u16);
+        let mut s = st(pos, 30.0, 6, area, 0);
+        s.stars = stars;
+        s.rng_seed = seed;
+        s.global_timer = timer;
+        let mut expected = vec![(0, i32::from(seed))];
+        if timer_mod > 0 {
+            expected.push((1, (timer % timer_mod) as i32));
+        }
+        expected.push((2, 1));
+        assert_eq!(fields(&s), expected, "{name}");
+        assert!(crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+
+        // The JRB course entry seed is not a target at this hub checkpoint.
+        s.rng_seed = if name == "PreJRBPaintingRng" { 0xf949 } else { seed ^ 1 };
+        let miss = fields(&s);
+        assert!(!miss.is_empty() && !miss.contains(&(2, 1)), "{name}");
+        s.rng_seed = seed;
+        s.stars -= 1;
+        assert!(fields(&s).is_empty(), "{name}");
+        assert!(!crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+        s.stars += 2;
+        assert!(fields(&s).is_empty(), "{name}");
+        s.stars = stars;
+        s.action = 0x1300; // ACT_DISAPPEARED during the painting warp.
+        assert!(fields(&s).is_empty(), "{name}");
+        assert!(!crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+        s.action = 0x0400_0440;
+        s.area = 2;
+        assert!(fields(&s).is_empty(), "{name}");
+    }
 }
 
 #[test]
@@ -1433,6 +1477,26 @@ fn cli_native_search_flags_parse_into_typed_config() {
     assert!(cli(&["a.json", "--params", "{not json"]).is_err());
     assert!(cli(&["a.json", "--speed-from", "9", "--speed-to", "5"]).is_err());
     assert!(cli(&["a.json", "--trial-from", "1", "--trial-from", "2"]).is_err(), "duplicate flag must be rejected");
+}
+
+#[test]
+fn keep_guide_opts_out_of_live_promotion_only_in_guide_mode() {
+    use crate::speed::AdaptiveRegime::{Explore, Guide, Solved};
+
+    assert!(cli(&["a.json", "--keep-guide"]).is_err());
+    for keep in [false, true] {
+        let mut flags = vec!["a.json", "--load-m64", "incumbent.m64", "--guide-m64", "ref.m64"];
+        if keep {
+            flags.push("--keep-guide");
+        }
+        let args = cli(&flags).unwrap();
+        let (mut cfg, _) = crate::run::config_from_args(&args, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+        cfg.speed.apply_regime_defaults(Guide);
+        assert!(cfg.speed.prop > 0.0, "guide propagation must stay enabled");
+        assert_eq!(cfg.speed.allows_live_promotion(Guide), !keep);
+        assert!(cfg.speed.allows_live_promotion(Explore));
+        assert!(!cfg.speed.allows_live_promotion(Solved));
+    }
 }
 
 #[test]

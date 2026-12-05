@@ -284,7 +284,7 @@ pub struct RngLens {
     /// `st.rng_seed` uniformly via 32-bit FNV-1a; `>= 65536` keys exact `rng_seed`.
     #[serde(default = "sixteen")]
     pub rng_buckets: u32,
-    /// Optional exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds):
+    /// Optional exact `gRandomSeed16` values at this lens's checkpoint:
     /// matching emits `hit = 1` (dedicated Milestone Lane) and exact `rng_seed`.
     #[serde(default)]
     pub target_seeds: Vec<u16>,
@@ -298,6 +298,12 @@ pub struct RngLens {
     pub while_param2: Option<u32>,
     pub min_coins: Option<i16>,
     pub max_coins: Option<i16>,
+    /// Optional inclusive star-count bounds, for lenses limited to a visit.
+    pub min_stars: Option<i16>,
+    pub max_stars: Option<i16>,
+    /// Skip cutscenes and menus when only the controllable approach matters.
+    #[serde(default)]
+    pub controllable_only: bool,
     /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
     #[serde(default)]
     pub stitch: Option<crate::objective::StitchSpec>,
@@ -315,6 +321,12 @@ impl RngLens {
             return false;
         }
         if let Some(mc) = self.max_coins && (st.coins as i16) > mc {
+            return false;
+        }
+        if self.min_stars.is_some_and(|n| st.stars < n) || self.max_stars.is_some_and(|n| st.stars > n) {
+            return false;
+        }
+        if self.controllable_only && !st.controllable() {
             return false;
         }
         if let Some(name) = &self.while_object {
