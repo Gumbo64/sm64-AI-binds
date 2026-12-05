@@ -755,7 +755,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         for (t, &pad) in guide_inputs[..g_to].iter().enumerate() {
             ggame.step_game(pad).map_err(|e| anyhow::anyhow!("stepping guide frame {t}: {e}"))?;
             if t >= g_from {
-                guide_sts.push(obrrt_core::read_state_for_version(&ggame, (t + 1) as u32, false, guide_v));
+                guide_sts.push(crate::speed::read_phase_state(&ggame, (t + 1) as u32, false, guide_v));
             }
         }
         drop(ggame);

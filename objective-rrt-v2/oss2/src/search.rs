@@ -149,7 +149,7 @@ pub(crate) fn play_on_loaded(
             continue;
         }
         let frames = next_frames;
-        let st = read_state(game, frames, tree.objects);
+        let st = crate::speed::read_phase_state(game, frames, tree.objects, obrrt_core::version::current());
         last_star_fall = st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
         let z = zone(&st);
         let gained_star_or_cap = st.stars > start_st.stars
@@ -246,6 +246,7 @@ pub(crate) fn play_on_loaded(
                 act: st.act,
                 rng_seed: st.rng_seed,
                 gt_phase: (st.global_timer / 15) as u16,
+                fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
             });
             entered = false;
         }
@@ -272,7 +273,7 @@ pub(crate) fn play_on_loaded(
                 break;
             }
             inputs.push(pad);
-            let st = read_state(game, frames, tree.objects);
+            let st = crate::speed::read_phase_state(game, frames, tree.objects, obrrt_core::version::current());
             if st.action != obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB {
                 let z = zone(&st);
                 let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
@@ -312,6 +313,7 @@ pub(crate) fn play_on_loaded(
                         act: st.act,
                         rng_seed: st.rng_seed,
                         gt_phase: (st.global_timer / 15) as u16,
+                        fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                     });
                 }
                 break;
@@ -1105,7 +1107,7 @@ impl Search {
                 replayed += 1;
                 cur_frames += 1;
                 cur_pending.push(pad);
-                let st = read_state(&self.workers[0].game, cur_frames, self.tree.objects);
+                let st = crate::speed::read_phase_state(&self.workers[0].game, cur_frames, self.tree.objects, obrrt_core::version::current());
                 let z = zone(&st);
                 if z != cur_zone {
                     cur_entered = true;
@@ -1153,6 +1155,7 @@ impl Search {
                         act: st.act,
                         rng_seed: st.rng_seed,
                         gt_phase: (st.global_timer / 15) as u16,
+                        fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
                         cur_parent = self.archive.cells[cid].node as usize;
@@ -1318,7 +1321,7 @@ impl Search {
             "human-guide speedup mode needs an Atlas whose facet 0 is a Root"
         );
         anyhow::ensure!(!inputs.is_empty() && inputs.len() == sts.len(), "{source}: empty or mismatched guide slice");
-        let route = Route::from_guide(source.to_string(), inputs, sts, &self.tree, guide_from, guide_to);
+        let route = Route::from_guide_for_version(source.to_string(), inputs, sts, &self.tree, guide_from..guide_to, guide_version);
         self.cfg.speed.apply_regime_defaults(crate::speed::AdaptiveRegime::Guide);
         if self.cfg.speed.prop > 0.0 {
             self.archive.keep_kids();
@@ -1587,7 +1590,7 @@ impl Search {
                 break;
             }
             let frames = cell.frames + t as u32 + 1;
-            let st = read_state(game, frames, self.tree.objects);
+            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, obrrt_core::version::current());
             cam = st.cam_yaw;
             let z = zone(&st);
             let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
@@ -1692,6 +1695,7 @@ impl Search {
                     act: st.act,
                     rng_seed: st.rng_seed,
                     gt_phase: (st.global_timer / 15) as u16,
+                    fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                 });
                 entered = false;
             }
@@ -1745,7 +1749,7 @@ impl Search {
                 break;
             }
             let frames = cell.frames + t as u32 + 1;
-            let st = read_state(game, frames, self.tree.objects);
+            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, obrrt_core::version::current());
             cam = st.cam_yaw;
             let z = zone(&st);
             let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
@@ -1853,6 +1857,7 @@ impl Search {
                     act: st.act,
                     rng_seed: st.rng_seed,
                     gt_phase: (st.global_timer / 15) as u16,
+                    fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                 });
                 entered = false;
             }

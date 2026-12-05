@@ -414,7 +414,7 @@ def load_m64(path):
     return hdr, pads
 
 
-def save_m64(path, template_hdr, pads):
+def save_m64(path, template_hdr, pads, *, rom="jp"):
     if template_hdr and len(template_hdr) >= 1024:
         hdr = bytearray(template_hdr[:1024])
     else:
@@ -428,8 +428,9 @@ def save_m64(path, template_hdr, pads):
     n = len(pads)
     struct.pack_into("<I", hdr, 0x0C, n * 2)
     struct.pack_into("<I", hdr, 0x18, n)
-    struct.pack_into("<I", hdr, 0xE4, 0x4EAA3D0E)  # JP ROM CRC1 (LE)
-    struct.pack_into("<H", hdr, 0xE8, 0x004A)      # JP country code 'J' (LE)
+    crc, country = {"jp": (0x4EAA3D0E, 0x004A), "us": (0x635A2BFF, 0x0045)}[rom]
+    struct.pack_into("<I", hdr, 0xE4, crc)
+    struct.pack_into("<H", hdr, 0xE8, country)
     body = b"".join(struct.pack(">Hbb", p.button & 0xFFFF, p.stick_x, p.stick_y) for p in pads)
     parent = os.path.dirname(path)
     if parent:

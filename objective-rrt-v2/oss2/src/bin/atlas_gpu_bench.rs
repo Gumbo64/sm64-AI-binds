@@ -905,6 +905,7 @@ fn play_and_record(
                 act: st.act,
                 rng_seed: st.rng_seed,
                 gt_phase: (st.global_timer / 15) as u16,
+                fight_phase: None,
             });
             entered = false;
         }

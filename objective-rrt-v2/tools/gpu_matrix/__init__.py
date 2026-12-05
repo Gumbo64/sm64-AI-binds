@@ -10,7 +10,7 @@ import sys
 
 SM64_BINDS_SRC = "/workspaces/sm64-combined/sm64-binds/python/src"
 WASMTIME_CACHE = "/home/vscode/.cache/uv/archive-v0/hx7flOuq9ZWS1pOn"
-JP_PORT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port"
+JP_PORT_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "jp_port")
 
 
 def ensure_paths() -> None:
@@ -20,21 +20,27 @@ def ensure_paths() -> None:
             sys.path.insert(0, p)
 
 
-from .state_hash import (  # noqa: E402
-    COURSE_PROFILES,
-    RNG_CYCLE_LEN,
-    RNG_INDEX,
-    RNG_NEXT,
-    CourseCouplingProfile,
-    StateHash,
-    canonical_state_hash_u64,
-    extract_state_hash,
-    random_u16_step,
-    rng_distance,
-)
-from .dp_stitcher import DPPlan, DPStep, ExactMatrixDP, solve_from_atlas_jsonl  # noqa: E402
-from .matrix_runner import MatrixCell, MatrixRunner, StateTargetMatrix  # noqa: E402
-from .harvester import EntryStateHarvester, HarvestedEntry, StateHashBank  # noqa: E402
+# Import GPU/matrix dependencies only when their public names are used.
+from importlib import import_module
+
+_EXPORT_MODULES = {
+    "state_hash": ("COURSE_PROFILES", "RNG_CYCLE_LEN", "RNG_INDEX", "RNG_NEXT",
+                   "CourseCouplingProfile", "StateHash", "canonical_state_hash_u64",
+                   "extract_state_hash", "random_u16_step", "rng_distance"),
+    "dp_stitcher": ("DPPlan", "DPStep", "ExactMatrixDP", "solve_from_atlas_jsonl"),
+    "matrix_runner": ("MatrixCell", "MatrixRunner", "StateTargetMatrix"),
+    "harvester": ("EntryStateHarvester", "HarvestedEntry", "StateHashBank"),
+}
+
+
+def __getattr__(name):
+    for module, names in _EXPORT_MODULES.items():
+        if name in names:
+            value = getattr(import_module(f".{module}", __name__), name)
+            globals()[name] = value
+            return value
+    raise AttributeError(name)
+
 
 __all__ = [
     "ensure_paths",

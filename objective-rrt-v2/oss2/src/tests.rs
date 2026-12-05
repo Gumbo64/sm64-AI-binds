@@ -346,7 +346,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_phase: 0 });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_phase: 0, fight_phase: None });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -1729,4 +1729,92 @@ fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     let best = a.trial_best.expect("BBH:S1 cell should set trial_best");
     assert_eq!(a.cells[best].frames, 21, "must pick t=20 (f=21) BBH:S1, not t=10 (f=11) BBH:S3");
     assert_eq!(a.trial_cap, 21);
+}
+
+#[test]
+fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
+    use crate::archive::{TransplantReplay, TransplantStats};
+    use obrrt_core::Version;
+    use sm64_binds::GamePad;
+
+    struct Replay(St);
+
+    impl TransplantReplay for Replay {
+        type Checkpoint = St;
+        fn read(&self, frame: u32, _: bool, _: Version) -> St {
+            let mut state = self.0.clone();
+            state.frame = frame;
+            state
+        }
+        fn step(&mut self, pad: GamePad) -> anyhow::Result<()> {
+            // This input is RNG-sensitive. A later input can cancel its
+            // movement, so checking only the edge's final state misses it.
+            let drift = self.0.rng_seed as f32;
+            match pad.button {
+                1 => self.0.pos[0] += drift,
+                2 => self.0.pos[0] -= drift,
+                4 => {
+                    self.0.course_stars[2] |= 1 << 4;
+                    self.0.stars += 1;
+                }
+                _ => self.0.pos[0] += pad.stick_x as f32,
+            }
+            self.0.global_timer += 1;
+            Ok(())
+        }
+        fn checkpoint(&self, _: &Archive, _: u32) -> St {
+            self.0.clone()
+        }
+        fn restore_checkpoint(&mut self, _: &Archive, checkpoint: &St) -> anyhow::Result<()> {
+            self.0 = checkpoint.clone();
+            Ok(())
+        }
+        fn pack(&self, _: &Archive, _: u32) -> Option<Box<[u8]>> {
+            unreachable!("test uses input-only nodes")
+        }
+    }
+
+    let tree = Tree::load(r#"{"kind":"Root","params":{"grid_log2":3}}"#).unwrap();
+    let mut old = archive();
+    let mut new = archive();
+    let zone = (12 << 8) | 1;
+    let mut original = Replay(st([0.0; 3], 0.0, 12, 1, 0));
+    original.0.act = 3;
+    original.0.course_stars[2] = 1;
+    original.0.stars = 1;
+    let mut target = Replay(original.0.clone());
+    target.0.course_stars[2] = 6;
+    target.0.stars = 2;
+    target.0.rng_seed = 7;
+    target.0.global_timer = 90;
+
+    let noop = GamePad::default();
+    let right = GamePad::new(0, 16, 0);
+    let collect = GamePad::new(4, 0, 0);
+    let left = GamePad::new(0, -16, 0);
+    let add = |archive: &mut Archive, key, parent: usize, pads: &[GamePad], entered| {
+        let frames = archive.nodes[parent].frames + pads.len() as u32;
+        let found = Found { key, zone, wedges: 8, ..Found::default() };
+        let (cell, _) = archive.insert(found, frames, parent, pads, 0, entered).unwrap();
+        archive.cells[cell].node as usize
+    };
+    let source_root = add(&mut old, vec![(1, 0, 1)], 0, &[noop], true);
+    let target_root = add(&mut new, tree.key(&target.0), 0, &[right, noop], true);
+    let alias = add(&mut old, vec![(1, 0, 2)], source_root, &[noop], false);
+    let bad = add(&mut old, vec![(1, 0, 3)], alias,
+                  &[GamePad::new(1, 0, 0), GamePad::new(2, 0, 0)], false);
+    add(&mut old, vec![(1, 0, 4)], bad, &[collect], false);
+    add(&mut old, vec![(1, 0, 5)], alias, &[right, collect], false);
+    add(&mut old, vec![(1, 0, 6)], source_root, &[left], false);
+
+    let stats = new.transplant_replay(&old, source_root, target_root, &mut original, &mut target,
+                                      &tree, u32::MAX, Version::Jp).unwrap();
+    assert_eq!(stats, TransplantStats { added: 2, improved: 0, pruned: 1 });
+    let collected = new.cells.iter().find(|c| c.pos[0] == 16).unwrap();
+    assert_eq!(new.cell_star_bits(collected)[2], 0x16);
+    assert_eq!(collected.rng_seed, 7);
+    assert_eq!(new.path(collected.node as usize), vec![right, noop, noop, right, collect]);
+    let sibling = new.cells.iter().find(|c| c.pos[0] == -16).unwrap();
+    assert_eq!(new.cell_star_bits(sibling)[2], 6);
+    assert_eq!(new.path(sibling.node as usize), vec![right, noop, left]);
 }
