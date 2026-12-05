@@ -62,3 +62,48 @@ Enable via `OBRRT_TECH` name `rnggrind` (included in `movement` / `all`), and op
 An exact seed hit compares against the current frame's `gRandomSeed16` inside the lens. The same numeric value can be used at both checkpoints if the passing route leaves RNG unchanged between them. JRB V062's exact RNG package gives an example where they differ. Its early L6A1 requirement is `0x2b47` or `0x87ce` for the two base dial variants, and the course checkpoint is `0x4d55`. Those hub values apply at the package's starting checkpoint. A lens farther along the approach needs the values observed there.
 
 Native `--rng-targets` sets the seeds for `Rng::Toggle`. Configure the atlas lens's `target_seeds` independently for the checkpoint it covers.
+
+## Segment RNG maps
+
+Build a map from exact Frame-0 movie boundaries with
+`python tools/build_rng_lut.py route.m64 START END --rom jp --out maps`.
+The 20-seed probe writes a two-byte step count when the observed transition
+fits the retail RNG. A nonlinear scan requires `--finalized-delta N`, where
+`N <= 5` is the finalized visit or hub time relative to its reference. The
+scan checks movement and progress throughout every measured replay and writes
+the exact 128 KiB forward table plus the reverse index. Each map applies to
+the recorded entry context, including non-RNG state that the scan held fixed.
+
+Set `entry_rng_lut` in the pre-painting `RngLens` parameters to a map path
+relative to the atlas. With this parameter present, `target_seeds` refers to
+downstream seeds and OSS2 expands it to the corresponding pre-painting seeds.
+The map can be a `.rnglut.bin` or its metadata JSON. In the reorder manifest,
+`rng_luts` maps visit IDs to `entry` and `body` metadata files. These maps
+predict RNG across the permutation so the live compiler can try hits first.
+Full live replay still decides which permutations can be exported.
+
+## Porting archive buckets to an updated prefix
+
+Pass `--transplant-run manifest.json` to `oss2_cli.py run` or supply it after
+the shared output argument to `tools/merge_wave_buckets.sh`. Paths in the
+manifest are relative to the manifest file. Use the source input-tree node
+from the `node` field in `cells.jsonl` and an input frame in the new movie
+that reaches the corresponding live state.
+
+```json
+{
+  "run": "old/run",
+  "old_node": 1234,
+  "prefix": "faster-prefix.m64",
+  "new_frame": 8123
+}
+```
+
+The optional `rng_gate` object supplies a LUT metadata path in `lut`, its
+source `end_node`, and acceptable `exit_seeds` as decimal integers. Use it
+when those exit seeds are a requirement for this port. The source and target
+anchors must match in movement state. OSS2 replays at most the primary and
+two cold backup traces when it first touches a pending bucket. The regular
+archive compares the resulting verified states. Keep the complete exported
+run directory together when resuming it so its disk-backed traces travel with
+the live cells.

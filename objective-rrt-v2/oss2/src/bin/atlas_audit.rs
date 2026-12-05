@@ -104,6 +104,8 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     let game_gen = obrrt_core::version::generator_from_bytes(oss2::run::rom_at(rom_path)?)?;
     let rom_version = obrrt_core::version::current().to_string();
     let schema = std::fs::read_to_string(atlas_path).with_context(|| format!("reading {atlas_path}"))?;
+    let schema = oss2::rng_lut::expand_atlas(&schema,
+        std::path::Path::new(atlas_path).parent().unwrap_or(std::path::Path::new(".")))?;
     let tree = Tree::load(&schema)?;
     let pads = load_m64(m64_path).with_context(|| format!("reading {m64_path}"))?;
     let last = to.unwrap_or(pads.len());

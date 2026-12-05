@@ -987,6 +987,81 @@ impl Search {
         Ok((m.changed, played))
     }
 
+    /// Return an exact input-tree node for a verified Frame-0 prefix, even
+    /// when the endpoint aliases a faster bucket.
+    fn port_root(&mut self, pads: &[GamePad]) -> Result<u32> {
+        use crate::archive::TransplantReplay;
+        use objective_scattershot::objectives::coin_clusters::merge_coin_sig;
+        let version = obrrt_core::version::current();
+        self.archive.restore(&mut self.coord_game, 0)?;
+        let mut parent = 0;
+        let mut start = 0;
+        let mut level = (self.archive.nodes[0].zone >> 8) as u16;
+        let (mut sig, mut mask) = (0, 0);
+        for (i, &pad) in pads.iter().enumerate() {
+            self.coord_game.step_game(pad)?;
+            let frames = i as u32 + 1;
+            let st = self.coord_game.read(frames, self.tree.objects, version);
+            (sig, mask) = merge_coin_sig(level, sig, mask, &st);
+            level = st.level;
+            let zone = zone(&st);
+            let entered = zone != self.archive.nodes[parent].zone;
+            if entered || i + 1 == pads.len() {
+                let save = (i + 1 == pads.len()).then(|| self.archive.pack_game(&self.coord_game, zone));
+                let mut found = Found { zone, save, rng_seed: st.rng_seed, coin_sig: sig, area_mask: mask,
+                    coins: st.coins, ..Found::default() };
+                parent = self.archive.push_node(&mut found, frames, parent, &pads[start..=i], entered) as usize;
+                start = i + 1;
+            }
+        }
+        Ok(parent as u32)
+    }
+
+    pub(crate) fn transplant_run(&mut self, manifest: &std::path::Path, rom_digest: &str) -> Result<bool> {
+        use crate::archive_port::{RunTree, TransplantSpec, saved_ports};
+        let mut spec: TransplantSpec = serde_json::from_slice(&std::fs::read(manifest)?)?;
+        let base = manifest.parent().unwrap_or(std::path::Path::new("."));
+        let dir = base.join(spec.run);
+        obrrt_core::version::check_dir(&dir.to_string_lossy())?;
+        let source = RunTree::open_for_port(&dir, self.archive.cold_dir()?)?;
+        let prefix = crate::util::load_m64(&base.join(spec.prefix).to_string_lossy())?;
+        let new_root = self.port_root(prefix.get(..spec.new_frame as usize)
+            .ok_or_else(|| anyhow::anyhow!("transplant new_frame exceeds the prefix movie"))?)?;
+        if let Some(gate) = &mut spec.rng_gate {
+            gate.lut = base.join(&gate.lut);
+        }
+        if !self.archive.transplant_subtree(source, spec.old_node, new_root, &self.game_gen,
+            Arc::clone(&self.tree), self.cfg.replay_max, spec.rng_gate, rom_digest)? {
+            return Ok(false);
+        }
+        let target = self.archive.ports.as_ref().unwrap().sources.last().unwrap().root.clone();
+        for record in saved_ports(&dir)? {
+            if record.root.new_root_node == spec.old_node {
+                let pending = record.rebase(&dir, &target, self.archive.cold_dir()?)?;
+                self.archive.add_port(pending, &self.game_gen, Arc::clone(&self.tree), self.cfg.replay_max)?;
+            }
+        }
+        Ok(true)
+    }
+
+    fn restore_ports(&mut self, dir: &std::path::Path) -> Result<()> {
+        use crate::archive_port::{RunTree, saved_ports};
+        let records = saved_ports(dir)?;
+        if records.is_empty() {
+            return Ok(());
+        }
+        let cold_dir = self.archive.cold_dir()?.to_owned();
+        let run = RunTree::open(dir)?;
+        for record in records {
+            let pads = run.path(0, record.root.new_root_node)?
+                .ok_or_else(|| anyhow::anyhow!("invalid saved transplant root"))?;
+            let node = self.port_root(&pads)?;
+            let pending = record.restore(dir, node, &cold_dir)?;
+            self.archive.add_port(pending, &self.game_gen, Arc::clone(&self.tree), self.cfg.replay_max)?;
+        }
+        Ok(())
+    }
+
     /// Loads ALL fastest bucket solutions from a saved run directory
     /// (`tree.bin` + `cells.jsonl`) via pruned-tree DFS replay, keeping every
     /// strictly new or faster state in the current Atlas (`first-or-faster` DP).
@@ -1121,7 +1196,7 @@ impl Search {
                 cur_coin_sig = nsig;
                 cur_area_mask = namask;
                 cur_level = st.level;
-                let mut key = self.tree.key(&st);
+                let mut key = self.tree.key_with_zone_frames(&st, Some(cur_frames - cur_entry_frames));
                 if cur_coin_sig != 0 && self.tree.tracks_coins(&st) {
                     or_supply_sig_in_key(&mut key, &self.tree, cur_coin_sig);
                 }
@@ -1191,6 +1266,9 @@ impl Search {
                 });
             }
         }
+        let dir_path = std::path::Path::new(dir);
+        self.archive.import_cold_backups(dir_path, &cells_txt)?;
+        self.restore_ports(dir_path)?;
         self.drain_log();
         self.archive.free_pending();
         let dt = t0.elapsed().as_secs_f64();
@@ -1406,12 +1484,25 @@ impl Search {
             self.coord_game.step_game(pad)?;
         }
         let ref_save = self.coord_game.save_state();
+        let cold_dir = self.archive.cold_dir().ok().map(std::path::Path::to_owned);
+        let mut ports = self.archive.ports.take();
+        let roots: Vec<_> = ports.iter().flat_map(|p| p.sources.iter())
+            .map(|src| self.archive.path(src.root.new_root_node as usize)).collect();
         self.archive = self.archive.fresh_like(&power_on, &ref_save, self.tree.key(&st0), zone(&st0));
+        if let Some(dir) = &cold_dir {
+            self.archive.enable_cold_storage(dir)?;
+        }
         self.speed = None;
         self.pending_trial_seed = None;
         self.cfg.speed.from_frame = from_frame;
         self.cfg.speed.to_frame = to_frame;
         self.pipe_m64(source, full_pads)?;
+        if let Some(ports) = &mut ports {
+            for (src, pads) in ports.sources.iter_mut().zip(roots) {
+                src.root.new_root_node = self.port_root(&pads)?;
+            }
+        }
+        self.archive.ports = ports;
         if let Some(spads) = seed_pads {
             let before = self.archive.cells.len();
             let rep_before = self.archive.replaced;
@@ -1453,15 +1544,33 @@ impl Search {
         {
             return Some(seed);
         }
+        let pending = self.archive.ports.as_ref().is_some_and(crate::archive_port::Ports::has_pending);
+        let touched = pending && self.rng.random_bool(0.15);
+        if touched && let Some(cell) = self.select_port() {
+            return Some(cell);
+        }
         let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
-        match &self.speed {
+        let cell = match &self.speed {
             Some(sp) if explore => sp.select_explore(&self.archive, &mut self.rng, from, to),
             Some(sp) if self.cfg.speed.select_route => sp.select(&self.archive, &mut self.rng, from, to),
             _ if self.trial_active() => {
                 self.archive.select_trial(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias, from, to)
             }
             _ => Some(self.archive.select_with_frontier(&mut self.rng, self.cfg.candidates, self.cfg.frontier_bias)),
-        }
+        };
+        cell.or_else(|| (pending && !touched).then(|| self.select_port()).flatten())
+    }
+
+    fn select_port(&mut self) -> Option<usize> {
+        let cell = match self.archive.sample_port() {
+            Ok(cell) => cell,
+            Err(error) => {
+                self.archive.note_cold_error(error);
+                None
+            }
+        };
+        self.drain_log();
+        cell.filter(|&cell| self.can_propagate_from(cell as u32))
     }
 
     /// Speed mode: takes the replacements (and additions, with `old == u32::MAX`)
