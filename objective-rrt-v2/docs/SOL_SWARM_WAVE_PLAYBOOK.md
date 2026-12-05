@@ -1,0 +1,87 @@
+# OSS2 Subagent Wave Playbook (`gpt-6.2-sol` + Coordinator)
+
+Persistent runbook for launching, reviewing, merging, and compounding multi-worker OSS2 optimization waves toward beating US 120★ (`128,808f` Grand Star `first_hit`, Frame-0 verified, zero RAM edits).
+
+---
+
+## 1. Roles & Trust Boundary
+- **Coordinator (Neon / human-trusted reviewer):** Sole entity allowed to merge into `obrrt-v2` / `master`, promote the live 120★ `.m64` incumbent, and trigger waves.
+- **Workers (`7× gpt-6.2-sol` via `tools/codex_sandbox_worker.sh`):** Kernel-sandboxed with `bwrap --ro-bind / /`, secrets (`~/.ssh`, `~/.gemini`, `~/.claude`, `~/.config/rclone`, `~/.local/share/opencode`) masked via `--tmpfs`.
+  - **Search/Splice workers (default mode):** Repo is **READ-ONLY**; writable ONLY in `runs/ds_swarm/<worker_id>/`.
+  - **Engine/Atlas/Directive worker (`--worktree` mode):** Runs in an isolated git worktree on branch `worker/<worker_id>` (`CARGO_TARGET_DIR=/tmp/cargo_target_<id>`). `obrrt-v2` and `master` stay read-only; coordinator reviews `git diff obrrt-v2..worker/<id>` + runs `cargo test` + `doctor --fix` before merging.
+
+---
+
+## 2. Default 7-Worker Mix & Lane Split (16-Core PC, `--threads 2 --save-budget-mb 1200`)
+Per-course creative strats do **not** conflict (disjoint courses); only whole-run star reordering / master restitching conflicts if multiple workers thrash on it.
+
+**Provider Mix & Quota Fallback Chain (`fable → opus → sol → deepseek`):**
+- **Target wave mix (7 workers):** **`2× fable`** (Claude Code; swaps to **`opus`** when `fable`-specific quota runs out) + **`4× gpt-6.2-sol`** (Codex) + **`1× opencode-go/deepseek-v4.1-flash`** (DeepSeek Flash — near-infinite quota).
+- **Quota failover:** `fable` → `opus` → `gpt-6.2-sol` → `opencode-go/deepseek-v4.1-flash` (low-level lanes first).
+
+| Count | Provider | Role | Effort | Scope |
+|---|---|---|---|---|
+| **1–2** | `fable` / `sol` | Macro Stitcher / Floor Order | `high` | Splice verified wins into live 120★ JP master; whole-floor macro order (e.g. M1 / Basement) — prevents restitching collisions |
+| **3–4** | `fable` / `sol` | Per-Course Creative + Movement | `medium`–`high` | Disjoint courses mixing regular movement/bucket tightening **and** creative per-course strats (wide-basin RNG-free 100c routes, 0f dust/camera RNG toggles, death exits, custom per-course atlases) |
+| **1** | `deepseek` | Low-Level Movement / Bucket Tightening | `-` | Clean single-visit `--load-m64` movement tightening, bucket fixes, deterministic replay probes |
+| **1** | `fable` or `sol` (`--worktree`) | Engine / Directives / Facets | `high` | Fix real bugs & `ALGO_PROPOSAL.md`s from prior waves (broken directives, missing facets, pre-painting `RngLens`, validator/CLI fixes), with Rust unit tests |
+
+---
+
+## 3. Model Tiering & Desperation Policy
+- **Model tiering (if mixing cheaper models later):**
+  - Cheaper/lighter tiers (e.g. DeepSeek when budget-constrained): low-level movement tightening, bucket tuning, single-visit `--load-m64` speedups, deterministic replay/splicing.
+  - Frontier tier (`gpt-6.2-sol`): balanced mix across smart bucket/atlas fixes, RNG-free wide-basin invention, 0f toggles, death exits, floor reordering, and Rust directive/facet upgrades.
+- **Desperation = consecutive dry waves (`dry_waves`), NEVER remaining frame gap:**
+  - `+2000f` is often easier to cut than `+20f`.
+  - `dry_waves` resets to `0` whenever a wave lands a verified Frame-0 master speedup or verified high-EV segment/engine breakthrough.
+  - **Waves 0–3 dry:** Stay disciplined on highest-EV bottlenecks + clean bucket/atlas/directive improvements.
+  - **Waves 3–5+ consecutive dry (`dry_waves >= 3..5`):** Escalate to radical avenues (new full-course/floor reorderings, cross-course fusions like `HMC → CotMC`, death-exit chains, brand-new wide-basin 100c routes, deeper `obrrt-objectives` / `scattershot` algorithmic upgrades).
+
+---
+
+## 4. Shared Optimization Avenues (Appended to Every Worker Prompt)
+1. **Copied + newly invented strats** (modern 2021–2026 movement, boss strats, net-positive death exits, cross-course fusions).
+2. **Star reordering + 0f dust/particle/camera RNG toggles** (`tools/tas120_explore/rng_toggles/mine_toggle_bank.py`, `tools/gpu_matrix/rng_composer.py`, `tools/gpu_matrix/dp_stitcher.py`, RTX 4080 GPU sidecar on `127.0.0.1:18099`).
+3. **Lessening RNG dependence:** Invent wide-basin / RNG-free 100c routes & coin paths (verified via `oss2_cli.py invariance ... --mode both`).
+4. **Regular movement & trick tightening** via `oss2_cli.py run` (`--load-m64` in-place or `oss2_cli.py slice` + `--seed` + `--guide-m64`).
+5. **Smarter Atlas / Bucket / Facet / Directive design:** Report `ATLAS_CHANGE:` (validated copy passing `atlas_audit validate`), `ALGO_PROPOSAL:` (`<worker_dir>/ALGO_PROPOSAL.md`), and `FEEDBACK:` (CLI/tooling gaps).
+
+---
+
+## 5. Wave Lifecycle (Full-Auto Runner + Coordinator Review)
+1. **Write prompts** in `runs/ds_swarm/<wave>/` using **single-quoted `<<'EOF'`** heredocs (NEVER unquoted `<<EOF` — backticks in markdown prompts get executed by bash!).
+2. **Launch full-auto wave:**
+   ```bash
+   tools/run_sol_wave.sh <wave_id> <timeout_secs> <wave_spec.tsv> [atlas_for_bucket_merge]
+   ```
+   Spec TSV format (one worker per line; auto-routes `opencode*`/`*deepseek*` → `tools/ds_sandbox_worker.sh`, `claude*`/`opus*`/`sonnet*`/`haiku*` → `tools/claude_sandbox_worker.sh`, and Codex/Sol → `tools/codex_sandbox_worker.sh`, so you can burn Codex + Claude + DeepSeek subscriptions together in one wave!):
+   ```text
+   # worker_id	model	effort	mode(ro|worktree)	prompt_file
+   wave5_master_splice	gpt-6.2-sol	high	ro	runs/ds_swarm/wave5/p1.txt
+   wave5_creative_course	opus	high	ro	runs/ds_swarm/wave5/p2.txt
+   wave5_lowlevel_fix	opencode-go/deepseek-v4-pro	-	ro	runs/ds_swarm/wave5/p6.txt
+   wave5_engine_up	gpt-6.2-sol	high	worktree	runs/ds_swarm/wave5/p7.txt
+   ```
+3. **What `run_sol_wave.sh` automates at wave end:**
+   - Launches all workers in parallel with `KEEP_RUN=1` (keeps `run/` dirs until merge).
+   - Waits for all workers & collects exit codes.
+   - Runs `tools/merge_wave_buckets.sh` to merge every worker's `run/` archive buckets into `runs/ds_swarm/shared_archive/<atlas_stem>/run` (`--save-budget-mb 2048`), then prunes per-worker `run/` dirs so disk stays `>= 18 GB` free.
+   - Auto-verifies candidate `master*.m64` (120★ + Grand Star) and `best.m64` files from Frame 0 (`oss2_cli.py verify --rom jp`).
+   - Extracts `RESULT_M64` / `SAVED_F` / `ATLAS_CHANGE` / `ALGO_PROPOSAL` / `FEEDBACK` lines and prints `git diff --stat obrrt-v2..worker/<id>` for every `--worktree` branch.
+   - Appends wave metrics to `runs/ds_swarm/wave_ledger.tsv`.
+4. **Coordinator Post-Wave Checklist (Neon):**
+   - Review `git diff obrrt-v2..worker/<id>` -> run `cargo test -j4 -p oss2 -p oss2-p2p -p obrrt-objectives` + `doctor --fix` + `oss2_cli_smoketest.sh` -> merge clean upgrades into `obrrt-v2` (never unsupervised!) and report every merged modular/algorithmic change.
+   - Promote any Frame-0 verified 120★ Grand Star `.m64` that beats the current incumbent (`runs/ds_swarm/master_live_120star_jp.m64`, starting from `134,755f`).
+   - Update `dry_waves` (reset to `0` on verified improvement, else `+1`).
+   - Seed the next wave with the new incumbent, merged engine/atlases, and `runs/ds_swarm/shared_archive/.../run`!
+
+---
+
+## 6. Hard Bans (Zero Exceptions — Mirrors `AGENTS.md`)
+- NEVER write custom searchers/GAs/beam-searches/Rust crates (`oss2` is the only search engine).
+- NEVER call `./target/release/atlas_search` directly (always `python3 tools/oss2_cli.py run ...`).
+- NEVER claim a timesave without Frame-0 `oss2_cli.py verify --rom jp` (zero RAM edits).
+- NEVER commit ROMs (`*.z64/*.v64/*.n64`), `*.key`, `.claude/`, or legacy lockfiles.
+- NEVER kill processes with `pkill -f` / `pgrep -f`.
+- Keep disk free `>= 18 GB` (`oss2_cli.py run` refuses `< 15 GB`).

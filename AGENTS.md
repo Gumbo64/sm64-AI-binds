@@ -44,6 +44,7 @@ Python: `python3 tools/oss2_cli.py ...` auto-re-execs into the project venv. Raw
    - **First, always:** `python3 tools/oss2_cli.py diagnose runs/<name>`. It exits 0 OK, 1 WARN, 2 FAIL. It flags: a false goal, a regression vs `--load-m64` (fewer stars, lost Grand Star, slower), `best=-`, 0f saved, broken directives, bandit hijack, stalled stages and low guide adherence. It also prints the exact `NEXT:` command. With `--load-m64`, `run` replays the incumbent itself and FAILS any export that regresses against it.
    - **Progress:** Verify from frame 0, measure exact delta vs incumbent, splice/export cleanly.
    - **Stalled (`best=-` or 0f saved):** Read the log (`ga tried/met`, `directives`, `milestones`) + `inspect --objects` on the best cell, fix the **atlas / facet / directive / seed**, and re-test. Do NOT loop passively.
+   - **Upstream every real Atlas / Objective / Facet / Algorithm improvement:** Sandboxed workers MUST report `ATLAS_CHANGE:` (validated modified `atlas_*.json` in their worker dir) and `ALGO_PROPOSAL:` (concrete `ALGO_PROPOSAL.md` for any broken directive, missing facet, ETA bug, or search improvement) plus `FEEDBACK:` (missing CLI flags/whitelisted tools). The coordinator MUST merge verified atlas/facet/directive/algorithm improvements into the main repo (with unit tests + `doctor --fix`) so wins are permanently reproducible on future runs!
 
 ## Essential Commands Cheat Sheet
 

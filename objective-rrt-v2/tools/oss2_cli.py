@@ -437,6 +437,28 @@ def cmd_verify(args):
 # ---------------------------------------------------------------------------------------------
 # fix-header
 # ---------------------------------------------------------------------------------------------
+def cmd_slice(args):
+    """Truncate an .m64 to its first N inputs with a clean canonical header (for --seed prefixes)."""
+    hdr, pads = read_m64(args.m64)
+    rom, _, _ = detect_rom(hdr, len(pads), forced=args.rom)
+    n = args.frames
+    if n < 0 or n > len(pads):
+        raise CliError(f"--frames {n} out of range 0..{len(pads)} for {args.m64}")
+    out = args.out
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    new_hdr = build_header(hdr, n, rom)
+    with open(out, "wb") as f:
+        f.write(new_hdr)
+        for btn, sx, sy in pads[:n]:
+            f.write(struct.pack(">Hbb", btn, sx, sy))
+    res = {"pass": True, "src": args.m64, "out": out, "rom": rom, "frames": n, "src_frames": len(pads)}
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"SLICED {args.m64} ({len(pads)}f) -> {out} ({n}f, rom={rom.upper()}, canonical header)")
+    return 0
+
+
 def cmd_fix_header(args):
     if args.raw:
         if not os.path.isfile(args.m64):
@@ -1359,7 +1381,8 @@ CHILD_ENV_ALLOW = ("OSS_ROM", "OSS2_ALLOW_STALE", "RAYON_NUM_THREADS", "OSS_GPU_
 # atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
 WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
                        "--export-m64", "--seed", "--load-m64", "--load-run", "--trial-from", "--trial-goal",
-                       "--speed-from", "--rng-targets")
+                       "--speed-from", "--rng-targets", "--dry-run", "--allow-long", "--background",
+                       "--no-rebuild", "--expect-stars", "--expect-grand-star")
 
 
 def child_env_for_search(environ):
@@ -2034,6 +2057,13 @@ def main(argv=None):
     sp.add_argument("--until-frame", type=int, help="stop replaying at this frame")
     sp.add_argument("--events", action="store_true", help="list every star event with frame + mask change")
     sp.add_argument("--strict-header", action="store_true", help="also fail on header warnings")
+
+    sp = add("slice", cmd_slice, "Truncate an .m64 to its first N frames with a canonical header (for --seed prefixes).",
+             "examples:\n  oss2_cli.py slice runs/pass2_compile/master_pass2_120star_jp_2fv7.m64 --frames 24200 --out /tmp/seed.m64")
+    sp.add_argument("m64")
+    sp.add_argument("--frames", type=int, required=True, help="number of inputs to keep from frame 0")
+    sp.add_argument("--out", required=True, help="output .m64 path")
+    sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header)")
 
     sp = add("fix-header", cmd_fix_header, "Rewrite the 0x400-byte .m64 header for JP or US (inputs untouched).",
              "examples:\n  oss2_cli.py fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"
