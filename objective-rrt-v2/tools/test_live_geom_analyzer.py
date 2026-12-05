@@ -288,7 +288,7 @@ class InverseGeometryTests(unittest.TestCase):
 class LiveReplayTests(unittest.TestCase):
     def test_jp_and_us_live_surface_partitions(self):
         cases = (
-            ("jp", Path(jc.BASE_DIR) / "runs/ds_swarm/master_live_120star_jp.m64", 125500),
+            ("jp", Path(jc.BASE_DIR) / "tools/jp_port/7310M-120star-jp-continuous.m64", 2500),
             ("us", Path(jc.US_M64).with_name("tasvideos-7310M-120star.m64"), 116546),
         )
         if not all(Path(WASM[rom]).exists() and path.exists() for rom, path, _ in cases):

@@ -98,3 +98,12 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
 - NEVER commit ROMs (`*.z64/*.v64/*.n64`), `*.key`, `.claude/`, or legacy lockfiles.
 - NEVER kill processes with `pkill -f` / `pgrep -f`.
 - Keep disk free `>= 18 GB` (`oss2_cli.py run` refuses `< 15 GB`).
+
+### Pool v1–v3 Live Update (`2026-12-05T20:27Z`)
+- **Verified JP 120★ Master:** **`129,993f`** (`runs/ds_swarm/master_live_120star_jp.m64`, Frame-0 `RESULT PASS`, `-4,762f` total saved — **only `+1,185f` behind US `128,808f`!**).
+- **Engine Upgrades Merged on `obrrt-v2`:** `live_geom_analyzer.py` + `ram_anomaly_diff.py` + `rng-budget`, `RngLut` (`2B` affine / `128 KB` nonlinear `u16[65536]` + `f⁻¹`), Cold `K=3` Lazy Bucket Porting (`archive_cold.rs` + `archive_port.rs`), Curried `bound_directives` + 3-mode `TargetVolume`, Visit-scoped `HolpLens`, and `Inverse::Wallclip` + `Inverse::PusherClip` (`clip.rs`).
+- **Model ROI Update:**
+  - `gpt-6.2-astra`: **#1 Search/Compound MVP** (`134,435f → 131,491f → 130,174f → 129,993f` = `-4,442f` across 3 pools!).
+  - `gpt-6.2-sol`: **#1 `--worktree` Engine MVP** (`6/6` zero-conflict, 100% `cargo test` green bundles!).
+  - `opencode-go/glm-5.3`: **Best OpenCode ROI** (`+2–3%` rolling / `+1%` weekly per run).
+  - **`opencode-go/gemini-4-argon`: DROPPED PERMANENTLY** (`+74%` rolling / `+29%` weekly / `+15%` monthly in 1 single run).
