@@ -110,3 +110,32 @@ Whenever no local or displaced source exists in the target zone, check **cross-z
 ### Hook into `oss2` (2-Layer Split)
 - **Stage/Facet curried lambda (`bound_directives`):** Declares the *need* + weight — e.g. `(reach_volume(TargetVolume))(state)` or `(cross_wall(slab, need_dp_or_vn))(state)`.
 - **Premade Source-Specific Inverse Directives:** Each implements one concrete source (`Inverse::Arc`, `Inverse::Cannon`, `Inverse::Fly`, `Inverse::Wallclip`, `Inverse::PusherClip`, `Inverse::EnemyLure`, `Inverse::DamageBoost`, `Inverse::HolpSetup`) and injects closed-form gen-0 GA / overlay candidates.
+
+---
+
+## 6. Master OSS2 Inversion & Engine Toolbox Checklist
+
+Permanent index of every core capability in our OSS2 toolbox (implemented or queued across `--worktree` engine cycles):
+
+1. **Curried `bound_directives` + 3-Mode `TargetVolume` (Stage/Facet level, keeping Facets pure):**
+   - Dynamic RAM/live-geometry (`Painting`, `NearestDoor`, `Warp`, `ActiveStar`, `NearestCoin`, `Platform`), Guide-derived (`GuideTransition`), and Explicit 3D (`Box`, `Slab`, `Cylinder`) — **always full 3D volumes, never single center points**.
+2. **Premade Source-Specific Inverse Directives (Overlay / GA Gen-0 Candidates):**
+   - `Inverse::Arc` (free-flight LJ/TJ/DJ/Dive + stick-drift cones),
+   - `Inverse::Wallkick` (parameterized `(fv_in, θ_in, q, prev_action)` pre-images),
+   - `Inverse::Fly` & `Inverse::Cannon` (exact `ACT_FLYING` Wing Cap + hybrid ballistic→Wing-Cap vs regular Cannon),
+   - `Inverse::Wallclip` (both high-speed BLJ/`±65,536u` PU slab skips `|v_n/4| > 2r + thickness` AND low-speed `fv ≈ 35–65u` corner/exposed-triangle-edge/seam clips),
+   - `Inverse::PusherClip` (`push_mario_out_of_object` single-frame `Δp_n` clips: Bob-ombs, MIPS, Chuckya, Bullies, Whomps, boxes),
+   - `Inverse::EnemyLure` (backward 15–90f enemy/coin state-machine inversion + `dist < 4000u` load-radius constraint discharge + Tier-2 displaced/home-stretched enemy transport),
+   - `Inverse::DamageBoost` (knockback/lava/fire/explosion/Amp/wind/water-current impulses),
+   - `Inverse::HolpSetup` (cross-zone HOLP / Hands-Free / Cloning / Transport Cloning / Invisible Chuckya setups).
+3. **4D Live Collision & Slope Geometry (`tools/live_geom_analyzer.py` + `tools/ram_anomaly_diff.py`):**
+   - Mario cylinder sweep (`r=50u, h=160u, step=78u, fv/4`), unclamped `oFaceAnglePitch` seesaws, moving pendulums/elevators/carpets, braking/sliding hyperspeed/hyperwalk slopes, and 0-bias seam/underside/0xA vertical-gain scanner (for PSS 0xA & novel skips).
+4. **Visit-Scoped Cross-Zone Lenses:**
+   - `RngLens` (pre-painting hub seed pinning + automatic backward seed propagation via `RngLut`),
+   - `HolpLens` (visit-scoped `heldObjLastPosition` target-box carryover linking Zone A setup → Zone B release).
+5. **Segment `RngLut` Hashmap (`2-byte` affine + `128 KB` `u16[65536]` nonlinear + `f⁻¹`):**
+   - Hooked into `Archive::transplant_subtree`, `tools/rng_reorder.py`, and backward `RngLens` propagation (built strictly on finalized `<= +5f` visits/hubs).
+6. **Cold On-Disk `K=3` Lazy Bucket Porting (`oss2/src/archive.rs`):**
+   - Normal `oss2` search sees ONLY 1 live champion per bucket (zero sampling dilution / RAM bloat).
+   - Cold sidecar stores up to `K=3` diverse traces (Champion + RNG-diverse + Action-diverse, ~48 B/bucket).
+   - Mass star reorders / faster prefixes attach O(1) `Unported(pending_root)`; first touch or dominance check lazily replays `#1` (waterfalling to `#2 → #3` only on failure/drift, re-inserting drifted-but-alive cells into their actual bucket, and never letting an unmaterialized ghost bucket reject a live verified cell).
