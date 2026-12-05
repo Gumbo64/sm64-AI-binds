@@ -34,14 +34,8 @@ WORKDIR="$ROOT"
 BIND_ARGS=(--bind "$WDIR" "$WDIR")
 
 if [ "$MODE" = "--worktree" ]; then
-  BRANCH="worker/$WORKER_ID"
-  WT="$WDIR/wt"
-  git -C "$REPO" worktree remove --force "$WT" 2>/dev/null || rm -rf "$WT"
-  git -C "$REPO" branch -D "$BRANCH" 2>/dev/null || true
-  git -C "$REPO" worktree add -b "$BRANCH" "$WT" HEAD >/dev/null
-  WT_GITDIR=$(git -C "$WT" rev-parse --git-dir)
-  BIND_ARGS=(--bind "$WDIR" "$WDIR" --bind "$WT_GITDIR" "$WT_GITDIR")
-  WORKDIR="$WT/objective-rrt-v2"
+  source "$(dirname -- "${BASH_SOURCE[0]}")/sandbox_worker_git.sh"
+  setup_worker_worktree
 fi
 
 setsid bwrap \
@@ -67,7 +61,7 @@ setsid bwrap \
     cd "$WORKDIR"
     HOME=/tmp/claude_home CLAUDE_CONFIG_DIR=/tmp/claude_home/.claude \
       PATH="/home/vscode/.local/bin:$PATH" \
-      timeout "$TIMEOUT_S" /home/vscode/.local/bin/claude \
+      timeout --foreground --kill-after=5s "$TIMEOUT_S" /home/vscode/.local/bin/claude \
         -p \
         --dangerously-skip-permissions \
         --model "$MODEL" \
@@ -81,10 +75,12 @@ cleanup() {
   sleep 1
   kill -KILL -- "-$WPID" 2>/dev/null || true
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
-wait "$WPID"
-RC=$?
+RC=0
+wait "$WPID" || RC=$?
 trap - EXIT INT TERM
 cleanup
 
