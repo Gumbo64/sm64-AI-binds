@@ -217,6 +217,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         for directory in directories:
             (directory / "run").mkdir(parents=True)
             (directory / "run" / directory.name).touch()
+            (directory / "run" / "tree.bin").write_bytes(b"stub")
 
         results = await asyncio.gather(*(self.pool.finish(directory, "ro") for directory in directories[:2]))
         self.assertEqual([r["merge_rc"] for r in results], [0, 0])

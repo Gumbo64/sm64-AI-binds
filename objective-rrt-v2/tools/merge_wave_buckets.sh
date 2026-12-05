@@ -87,7 +87,7 @@ for wdir in "$@"; do
   [ -d "$wdir" ] || continue
   while IFS= read -r rdir; do
     # Only merge non-empty OSS2 run dirs
-    if [ -n "$(ls -A "$rdir" 2>/dev/null)" ]; then
+    if [ -f "$rdir/tree.bin" ]; then
       if ! is_port_source "$rdir"; then
         LOAD_ARGS+=(--load-run "$rdir")
       fi
