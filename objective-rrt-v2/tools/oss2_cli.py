@@ -1574,6 +1574,7 @@ def diagnose_run(run_dir, replay=True):
         add("FAIL", "false_goal", f"`GOAL REACHED LIVE` promoted a {g[1]}* route ({g[0]}f) while the loaded incumbent has "
             f"{base['stars']}*: the search optimized a truncated goal (fixed in oss2 ending_cell; rebuild with doctor --fix)")
     new = None
+    improved = False
     if not alive:
         if not os.path.isfile(export):
             add("FAIL", "no_export", f"no export at {rel(export)} (goal not reached)")
@@ -1593,6 +1594,7 @@ def diagnose_run(run_dir, replay=True):
                 elif not saved:
                     add("WARN", "no_gain", msg)
                 else:
+                    improved = True
                     exp_flag = (f" --expect-stars {new['stars']}" if base.get("mode") == "trial"
                                 else (" --expect-grand-star" if base.get("grand_frame") else f" --expect-stars {base['stars']}"))
                     add("PASS", "improved", msg + f" -> verify: python3 tools/oss2_cli.py verify {rel(export)} --rom {rom}{exp_flag}")
@@ -1606,10 +1608,15 @@ def diagnose_run(run_dir, replay=True):
     kinds = stats.get("ga", {}).get("kinds", {})
     broken = sorted(((n, v["tried"]) for n, v in kinds.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
                     key=lambda x: -x[1])
+    loaded_improvement = load_m64 is not None and improved
     if broken:
-        add("WARN", "broken_directives", f"{len(broken)} directive(s) tried>=20 met=0: "
-            + ", ".join(f"{n}({t})" for n, t in broken[:8]),
-            "fix the Directive or drop it via the atlas `exclude_directives` / `directive_weights` (skill oss2-directives-eta)")
+        # A replay-confirmed gain on a loaded route can come from the route GA
+        # even when a registry directive completes none of its attempts.
+        next_cmd = None if loaded_improvement else (
+            "fix the Directive or drop it via the atlas `exclude_directives` / `directive_weights` (skill oss2-directives-eta)"
+        )
+        add("INFO" if loaded_improvement else "WARN", "broken_directives", f"{len(broken)} directive(s) tried>=20 met=0: "
+            + ", ".join(f"{n}({t})" for n, t in broken[:8]), next_cmd)
     tot_f = sum(v.get("frames", 0) for v in kinds.values())
     tot_i = sum(v.get("improved", 0) for v in kinds.values())
     if tot_f:
@@ -1638,6 +1645,9 @@ def diagnose_run(run_dir, replay=True):
                    or (g["best_frames"] >= trial_lo and (trial_hi is None or g["best_frames"] <= trial_hi))]
     for g in stalled[:5]:
         bf = g.get("best_frames")
+        if bf is None and loaded_improvement and (tg or trial_lo > 0):
+            add("INFO", "stalled_stage", f"Stage {g['name']}: {g['visits']:.0f} expansions, ~0% progress (frame unavailable)")
+            continue
         insp_f = max(bf, trial_lo) if bf is not None else "<F>"
         add("WARN", "stalled_stage", f"Stage {g['name']}: {g['visits']:.0f} expansions, ~0% progress",
             f"python3 tools/oss2_cli.py inspect {rel(export if os.path.isfile(export) else (load_m64 or '<best.m64>'))} "
