@@ -21,6 +21,8 @@
 pub use objective_scattershot::{objective, objectives, util};
 
 pub mod archive;
+mod archive_cold;
+mod archive_port;
 pub mod build_guard;
 pub mod config;
 pub mod ga;
@@ -29,6 +31,7 @@ pub mod inputs;
 pub mod matrix;
 pub mod memstats;
 pub mod rom;
+pub mod rng_lut;
 pub mod run;
 pub mod search;
 pub mod share;

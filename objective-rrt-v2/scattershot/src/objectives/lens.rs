@@ -286,7 +286,7 @@ pub struct RngLens {
     pub rng_buckets: u32,
     /// Optional exact `gRandomSeed16` values at this lens's checkpoint:
     /// matching emits `hit = 1` (dedicated Milestone Lane) and exact `rng_seed`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "sorted_target_seeds")]
     pub target_seeds: Vec<u16>,
     /// Optional `gGlobalTimer` modulo (`0` omits `gt`).
     #[serde(default)]
@@ -307,6 +307,13 @@ pub struct RngLens {
     /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
     #[serde(default)]
     pub stitch: Option<crate::objective::StitchSpec>,
+}
+
+fn sorted_target_seeds<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<u16>, D::Error> {
+    let mut seeds = Vec::<u16>::deserialize(input)?;
+    seeds.sort_unstable();
+    seeds.dedup();
+    Ok(seeds)
 }
 
 impl RngLens {
@@ -398,7 +405,7 @@ impl Objective for RngLens {
         if !self.active(st) {
             return;
         }
-        let is_hit = !self.target_seeds.is_empty() && self.target_seeds.contains(&st.rng_seed);
+        let is_hit = self.target_seeds.binary_search(&st.rng_seed).is_ok();
         let rng_val = if is_hit || self.rng_buckets >= 65_536 {
             i32::from(st.rng_seed)
         } else if self.rng_buckets > 0 {

@@ -29,6 +29,7 @@ Exit codes: 0 = pass / ok, 1 = check failed (e.g. expected stars not reached), 2
 Every subcommand accepts --json for machine-readable output (a single JSON object on stdout).
 """
 import os
+from pathlib import Path
 import sys
 
 # ---------------------------------------------------------------------------------------------
@@ -1287,21 +1288,26 @@ def _gpu_sidecar_alive(host="127.0.0.1", port=18099):
 
 
 AI_BINDS_DIR = os.path.dirname(BASE_DIR)          # .../sm64-AI-binds (its own git repo)
-COMBINED_DIR = os.path.dirname(AI_BINDS_DIR)      # .../sm64-combined
 
 
 def agents_md_drift():
     """Problems with the two AGENTS.md copies (sm64-combined/ and sm64-AI-binds/, separate git
     repos): they must be byte-identical and each dir's CLAUDE.md must be a symlink to AGENTS.md."""
     problems = []
-    a = os.path.join(COMBINED_DIR, "AGENTS.md")
-    b = os.path.join(AI_BINDS_DIR, "AGENTS.md")
+    # Isolated slot worktrees are nested inside the canonical checkout.
+    # The two synchronized copies belong to that checkout and its parent.
+    binds = next((parent for parent in Path(BASE_DIR).parents
+                  if parent.name == "sm64-AI-binds" and parent.parent.name == "sm64-combined"),
+                 Path(AI_BINDS_DIR))
+    combined = binds.parent
+    a = combined / "AGENTS.md"
+    b = binds / "AGENTS.md"
     if not os.path.isfile(a) or not os.path.isfile(b):
         return [f"AGENTS.md missing: {a if not os.path.isfile(a) else b}"]
     with open(a, "rb") as fa, open(b, "rb") as fb:
         if fa.read() != fb.read():
             problems.append(f"AGENTS.md DRIFT: {b} differs from {a}. Edit {a} only, then `cp {a} {b}`.")
-    for d in (COMBINED_DIR, AI_BINDS_DIR):
+    for d in (combined, binds):
         c = os.path.join(d, "CLAUDE.md")
         if not (os.path.islink(c) and os.readlink(c) == "AGENTS.md"):
             problems.append(f"{c} must be a symlink to AGENTS.md (`ln -sf AGENTS.md {c}`).")
@@ -1598,7 +1604,8 @@ def _parse_rng_targets(spec):
 CHILD_ENV_ALLOW = ("OSS_ROM", "OSS2_ALLOW_STALE", "RAYON_NUM_THREADS", "OSS_GPU_SIDECAR")
 # atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
 WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
-                       "--export-m64", "--seed", "--load-m64", "--load-run", "--trial-from", "--trial-goal",
+                       "--export-m64", "--seed", "--load-m64", "--load-run", "--transplant-run",
+                       "--trial-from", "--trial-goal",
                        "--speed-from", "--rng-targets", "--dry-run", "--allow-long", "--background",
                        "--no-rebuild", "--expect-stars", "--expect-grand-star")
 
@@ -2248,6 +2255,8 @@ def cmd_run(args):
         cmd += ["--load-m64", args.load_m64]
     for lr in (args.load_run or []):
         cmd += ["--load-run", lr]
+    for manifest in args.transplant_run:
+        cmd += ["--transplant-run", os.path.abspath(manifest)]
     cmd += native
     cmd += extra
 
@@ -2404,6 +2413,8 @@ def main(argv=None):
     sp.add_argument("--seed", help="prefix .m64 to start the search from (verified Frame-0 movie)")
     sp.add_argument("--load-m64", help="baseline route .m64 to optimize (auto-promotes to speedup)")
     sp.add_argument("--load-run", action="append", default=[], help="previous run directory (<out>/run) to resume (repeatable)")
+    sp.add_argument("--transplant-run", action="append", default=[],
+                    help="JSON manifest for lazy porting onto a verified prefix (repeatable)")
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",

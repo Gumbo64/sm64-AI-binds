@@ -48,6 +48,7 @@ pub struct Args {
     /// the exact CLI order specified, reporting per-item `+added`, `^improved`,
     /// and cumulative Atlas bucket count.
     pub loads: Vec<LoadItem>,
+    pub transplants: Vec<String>,
     pub noise: String,
     pub iterations: Option<u64>,
     pub out: Option<String>,
@@ -149,6 +150,7 @@ pub fn atlas_search_help() -> &'static str {
         "  --seed <file.m64>            Seed archive with a prefix .m64 (stays in explore until solved; repeatable)\n",
         "  --load-m64 <file.m64>        Load a complete route .m64 to optimize (auto-activates solved regime)\n",
         "  --load-run <run_dir>         Import an existing OSS2 run directory (repeatable)\n",
+        "  --transplant-run <manifest>  Lazily port indexed buckets onto a verified prefix (repeatable)\n",
         "  --export-m64 <out.m64>       Export best Frame-0 verified .m64 on exit\n",
         "  --directives <spec.json|dir> Extra declarative directives\n",
         "  --noise <name>               Pellet noise variant (default: pink)\n",
@@ -243,7 +245,8 @@ impl Args {
         let (mut grid_add, mut params, mut rng_targets, mut directives, mut policy_seed) = (None, None, None, None, false);
         // A flag given twice is a mistake (which one wins?): reject it.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        const REPEATABLE: &[&str] = &["--seed", "--load-run"];
+        let mut transplants = Vec::new();
+        const REPEATABLE: &[&str] = &["--seed", "--load-run", "--transplant-run"];
         while let Some(a) = it.next() {
             if a.starts_with("--") && !REPEATABLE.contains(&a.as_str()) && !seen.insert(a.clone()) {
                 bail!("{a} given more than once");
@@ -261,6 +264,7 @@ impl Args {
                 }
                 "--load-m64" => load_m64 = Some(val()?),
                 "--load-run" => loads.push(LoadItem::RunDir(val()?)),
+                "--transplant-run" => transplants.push(val()?),
                 "--mode" => bail!(
                     "--mode was removed: OSS2 now runs ONE unified adaptive search loop automatically (omit --mode; pass --seed for unsolved explore, --load-m64/--pipe to optimize a route, or --guide-m64 for cross-ROM guide grafting)"
                 ),
@@ -370,6 +374,7 @@ impl Args {
             minutes,
             seed,
             loads,
+            transplants,
             noise,
             iterations,
             out,
@@ -610,12 +615,17 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     let _gpu_sidecar = crate::gpu_seed::maybe_install_from_env()?;
     // Load the ROM before `coarsen` / `Tree::load` so `obrrt_core::version::current()`
     // is already set to US/JP while constructing objectives.
-    let game_gen = obrrt_core::version::generator_from_bytes(rom_at(args.rom.as_deref())?)?;
+    let rom = rom_at(args.rom.as_deref())?;
+    let rom_digest = if args.transplants.is_empty() { String::new() } else { crate::rng_lut::digest(&rom) };
+    let game_gen = obrrt_core::version::generator_from_bytes(rom)?;
 
     let stem = std::path::Path::new(&args.schema).file_stem().unwrap().to_string_lossy().to_string();
     let dir = args.out.clone().unwrap_or_else(|| format!("runs/{stem}{}", if share { "-share" } else { "" }));
     std::fs::create_dir_all(&dir)?;
-    let schema = coarsen(&std::fs::read_to_string(&args.schema)?, args.grid_add, args.params.as_ref())?;
+    let atlas_path = std::path::Path::new(&args.schema);
+    let schema = crate::rng_lut::expand_atlas(&std::fs::read_to_string(atlas_path)?,
+        atlas_path.parent().unwrap_or(std::path::Path::new(".")))?;
+    let schema = coarsen(&schema, args.grid_add, args.params.as_ref())?;
     std::fs::write(format!("{dir}/schema.json"), &schema)?;
     let tree = Tree::load(&schema)?;
     std::fs::write(format!("{dir}/objectives.json"), serde_json::to_string_pretty(&tree.insts)?)?;
@@ -683,6 +693,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         println!("speed: {:?}", cfg.speed);
     }
     let mut search = Search::new(&game_gen, tree, cfg, args.seed)?;
+    search.archive.enable_cold_storage(std::path::Path::new(&dir))?;
     let load_items = |search: &mut Search, loads: &[LoadItem]| -> Result<()> {
         for (idx, item) in loads.iter().enumerate() {
             let before = search.archive.cells.len();
@@ -790,6 +801,11 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         search.seed(skip_menu_pads())?;
     } else {
         load_items(&mut search, &args.loads)?;
+    }
+    for manifest in &args.transplants {
+        anyhow::ensure!(search.transplant_run(std::path::Path::new(manifest), &rom_digest)?,
+            "transplant-run: {manifest}: RNG gate rejected");
+        println!("transplant-run: {manifest}: pending");
     }
     let mut sharer = share.then(|| Sharer::new(args.seed));
 

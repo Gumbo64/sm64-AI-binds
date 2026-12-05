@@ -8,7 +8,8 @@ ends on the first castle return from the painting, e.g.:
     {"movie": "incumbent.m64", "course": 12,
      "visits": [{"id": "S1", "start": 8123, "end": 9000},
                 {"id": "S2", "start": 9000, "end": 10234}],
-     "target": {"visit": "S2", "seeds": ["0x1234", "0x5678"]}}
+     "target": {"visit": "S2", "seeds": ["0x1234", "0x5678"]},
+     "rng_luts": {"S1": {"entry": "entry.json", "body": "body.json"}}}
 
 The target is optional and is measured on the first course-area frame after
 Act Select. Output includes the untouched movie suffix and a replay audit.
@@ -16,6 +17,7 @@ Act Select. Output includes the untouched movie suffix and a replay audit.
 
 import argparse
 import ctypes
+import hashlib
 from dataclasses import dataclass
 from itertools import islice, permutations
 import json
@@ -25,6 +27,7 @@ import subprocess
 import sys
 import tempfile
 
+from build_rng_lut import RngLut, content_key, pad_bytes
 from gpu_matrix.rng_composer import compose_live_checkpointed, load_toggle_bank
 from rng_edits import Endpoint, apply_edits
 from tas120_explore.rng_toggles.mine_toggle_bank import mine_bank
@@ -368,6 +371,58 @@ def _verify_candidate(order, original, baselines, candidate, movie, level, hub, 
     return emu, audit
 
 
+def _visit_luts(paths, directory, visits, traces, pads):
+    from oss2_cli import ROM_FILE
+
+    known = {visit.id for visit in visits}
+    if paths.keys() - known:
+        raise ValueError("rng_luts names an unknown visit")
+    with Path(ROM_FILE["jp"]).open("rb") as rom:
+        rom_id = hashlib.file_digest(rom, "sha256").hexdigest()
+    luts = []
+    for visit, trace in zip(visits, traces, strict=True):
+        spec = paths.get(visit.id, {})
+        if spec.keys() - {"entry", "body"}:
+            raise ValueError("rng_luts accepts only entry and body segments")
+
+        def load(kind, start, end):
+            if kind not in spec:
+                return None
+            anchor = hashlib.sha256(pad_bytes(pads[:start])).hexdigest()
+            key = content_key(pad_bytes(pads[start:end]), rom_id, anchor)
+            return RngLut.load(directory / spec[kind], key)
+
+        luts.append((load("entry", visit.start, trace.entry),
+                     load("body", trace.entry, visit.end)))
+    return luts
+
+
+def _predicted_entry(order, luts, seed, target_index):
+    """Predict a target entry through successive slot entrances and visit bodies."""
+    for slot, visit in enumerate(order):
+        entry = luts[slot][0]
+        if entry is None:
+            return None
+        seed = entry(seed)
+        if visit == target_index:
+            return seed
+        body = luts[visit][1]
+        if body is None:
+            return None
+        seed = body(seed)
+    return None
+
+
+def _rank_orders(orders, luts, seed, target_index, targets):
+    def rank(order):
+        predicted = _predicted_entry(order, luts, seed, target_index)
+        return 0 if predicted in targets else 1 if predicted is None else 2
+
+    # Context (e.g. GT, act select, save flags) can change under reordering.
+    # Treat the anchored maps as priorities and keep the live replay decisive.
+    return sorted(orders, key=rank)
+
+
 def reorder(args):
     CliError, Emu, detect_rom, jc, read_m64 = _core()
     manifest = json.loads(args.manifest.read_text())
@@ -399,6 +454,7 @@ def reorder(args):
     if hub[0] not in CASTLE_LEVELS:
         raise ValueError("the visit block must start in a castle area")
     seed_snapshot = base.snapshot()
+    seed_rng = base.st.rng
     baselines = [_trace_visit(base, pads, visit, level, hub, jc.ACT_IDLE) for visit in visits]
     if len({trace.painting for trace in baselines}) != 1:
         raise ValueError("visits use different painting warp destinations")
@@ -417,6 +473,10 @@ def reorder(args):
         directory = Path(scratch)
         identity = tuple(range(len(visits)))
         orders = (order for order in permutations(identity) if order != identity)
+        if target and manifest.get("rng_luts"):
+            luts = _visit_luts(manifest["rng_luts"], args.manifest.parent, visits, baselines, pads)
+            target_index = next(i for i, visit in enumerate(visits) if visit.id == target[0])
+            orders = _rank_orders(orders, luts, seed_rng, target_index, target[1])
         for order in islice(orders, args.max_orders):
             print("Trying " + ", ".join(visits[i].id for i in order), file=sys.stderr)
             for prefix, actual, edits in _compile(

@@ -714,6 +714,8 @@ fn finish(
 pub fn validate_atlas_file(atlas_path: &str) -> Result<ValidationReport> {
     let raw = std::fs::read_to_string(atlas_path)
         .map_err(|e| anyhow::anyhow!("reading atlas {atlas_path}: {e}"))?;
+    let dir = std::path::Path::new(atlas_path).parent().unwrap_or(std::path::Path::new("."));
+    let raw = crate::rng_lut::expand_atlas(&raw, dir)?;
     Ok(validate_atlas_str(atlas_path, &raw))
 }
 

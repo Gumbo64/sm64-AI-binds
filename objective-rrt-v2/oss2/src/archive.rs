@@ -13,6 +13,10 @@ use std::collections::HashMap;
 use std::fs::{self, File};
 use std::hash::{Hash, Hasher};
 use std::io::{BufWriter, Write};
+use std::path::{Path, PathBuf};
+
+use crate::archive_cold::{self, TraceRef};
+use crate::archive_port::{PendingRoot, Ports, RunTree, Unported};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
@@ -198,6 +202,7 @@ pub struct Node {
     pub coin_sig: u16,
     pub area_mask: u8,
     pub coins_at_end: i16,
+    rng_seed: u16,
 }
 
 /// A state worth keeping, `t + 1` frames into a rollout; `entered` if the zone
@@ -381,6 +386,11 @@ fn key_hash(key: &[Entry]) -> u64 {
 
 pub struct Archive {
     pub cells: Vec<Cell>,
+    cold_dir: Option<PathBuf>,
+    backups: Option<File>,
+    backup_sources: Vec<Arc<RunTree>>,
+    cold_error: Option<anyhow::Error>,
+    pub(crate) ports: Option<Ports>,
     index: HashMap<u64, Slot>,
     pub nodes: Vec<Node>,
     inputs: Vec<GamePad>,
@@ -501,6 +511,7 @@ pub(crate) trait TransplantReplay {
     fn read(&self, frame: u32, objects: bool, version: obrrt_core::Version) -> obrrt_core::St;
     fn step(&mut self, pad: GamePad) -> Result<()>;
     fn checkpoint(&self, archive: &Archive, zone: u32) -> Self::Checkpoint;
+    #[cfg(test)]
     fn restore_checkpoint(&mut self, archive: &Archive, saved: &Self::Checkpoint) -> Result<()>;
     fn pack(&self, archive: &Archive, zone: u32) -> Option<Box<[u8]>>;
 }
@@ -521,6 +532,7 @@ impl TransplantReplay for SM64Game {
         archive.pack_game(self, zone)
     }
 
+    #[cfg(test)]
     fn restore_checkpoint(&mut self, archive: &Archive, saved: &Self::Checkpoint) -> Result<()> {
         archive.load_packed(self, saved)
     }
@@ -530,6 +542,7 @@ impl TransplantReplay for SM64Game {
     }
 }
 
+#[cfg(test)]
 fn transplant_matches(
     old: &obrrt_core::St,
     new: &obrrt_core::St,
@@ -573,6 +586,11 @@ impl Archive {
         let hot_cap = HOT_STATES;
         let mut a = Archive {
             cells: Vec::new(),
+            cold_dir: None,
+            backups: None,
+            backup_sources: Vec::new(),
+            cold_error: None,
+            ports: None,
             index: HashMap::new(),
             nodes: Vec::new(),
             inputs: Vec::new(),
@@ -630,7 +648,7 @@ impl Archive {
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
-        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0, coin_sig: 0, area_mask: 0, coins_at_end: 0 });
+        a.nodes.push(Node { parent: -1, start: 0, len: 0, base: 0, replay: 0, users: 0, zone, entry: 0, frames: 0, coin_sig: 0, area_mask: 0, coins_at_end: 0, rng_seed: 0 });
         a.entries.entry(zone).or_default().push(0);
         a.add_cell(key.into(), 0, 0, 1.0, 1.0, 0, false, [0; 3], 8, false, 0, 0, 0, 0, 0, 0, None);
         a
@@ -1253,30 +1271,158 @@ impl Archive {
         self.kids.as_ref().and_then(|k| k.get(node)).map_or(&[], |v| v.as_slice())
     }
 
-    /// Replay a visit's relative input tree from a different, existing course-entry
-    /// node. Both archives must use the generator's ROM. Each edge is checked
-    /// against the source live replay, including relative save progress. The
-    /// target atlas owns all bucketing and Pareto decisions.
-    pub fn transplant_subtree(
-        &mut self,
-        source: &Archive,
-        u_old: usize,
-        u_new: usize,
-        generator: &sm64_binds::SM64GameGenerator,
-        tree: &crate::objective::Tree,
-        replay_max: u32,
-    ) -> Result<TransplantStats> {
-        let version = obrrt_core::Version::from(generator.get_version());
-        let mut original = generator.create_game()?;
-        let mut target = generator.create_game()?;
-        anyhow::ensure!(u_old < source.nodes.len() && u_new < self.nodes.len(), "invalid transplant root");
-        source.restore(&mut original, u_old)?;
-        self.restore(&mut target, u_new)?;
-        self.transplant_replay(
-            source, u_old, u_new, &mut original, &mut target, tree, replay_max, version,
-        )
+    pub fn enable_cold_storage(&mut self, dir: &Path) -> Result<()> {
+        self.backups = Some(archive_cold::scratch(dir)?);
+        self.cold_dir = Some(dir.to_owned());
+        Ok(())
     }
 
+    fn trace_ref(&self, mut node: u32) -> TraceRef {
+        let id = node;
+        let entry = self.nodes[id as usize].entry;
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        while node != entry {
+            for pad in self.inputs(node as usize).iter().rev() {
+                (pad.button, pad.stick_x, pad.stick_y).hash(&mut hash);
+            }
+            node = self.nodes[node as usize].parent as u32;
+        }
+        TraceRef {
+            node: id,
+            entry,
+            frames: self.nodes[id as usize].frames,
+            entry_rng: self.nodes[entry as usize].rng_seed,
+            source: 0,
+            action_hash: hash.finish(),
+        }
+    }
+
+    fn record_backup(&mut self, cell: usize, incoming: u32) {
+        let old = &self.cells[cell];
+        if let Some(file) = &self.backups
+            && old.node != 0 && old.frames > self.nodes[incoming as usize].frames
+            && let Err(err) = archive_cold::record(file, cell as u32, self.trace_ref(old.node), self.trace_ref(incoming))
+        {
+            self.cold_error.get_or_insert(err.into());
+        }
+    }
+
+    /// Import references to an immutable historical input tree. The extra
+    /// traces stay disk-backed even across normal --load-run merges.
+    pub(crate) fn import_cold_backups(&mut self, dir: &Path, cells: &str) -> Result<()> {
+        if self.backups.is_none() || !dir.join(archive_cold::BACKUPS_FILE).is_file() {
+            return Ok(());
+        }
+        let source = Arc::new(RunTree::open(dir)?);
+        let Some(file) = &source.backups else { return Ok(()) };
+        let mut source_ids = vec![0; source.backup_sources.len() + 1];
+        for line in cells.lines().filter(|line| !line.is_empty()) {
+            let bucket: crate::archive_port::Bucket = serde_json::from_str(line)?;
+            if bucket.dominated {
+                continue;
+            }
+            let Some(cell) = self.find_tier(&bucket.key, bucket.damaged) else { continue };
+            if self.cells[cell].key.as_ref() != bucket.key {
+                continue;
+            }
+            for mut trace in archive_cold::backups(file, bucket.id)?.into_iter().flatten() {
+                let id = source_ids.get_mut(trace.source as usize)
+                    .ok_or_else(|| anyhow::anyhow!("invalid imported backup source"))?;
+                if *id == 0 {
+                    let tree = if trace.source == 0 { &source } else { &source.backup_sources[trace.source as usize - 1] };
+                    let identity = tree.identity()?;
+                    if let Some(index) = self.backup_sources.iter().position(|s| s.identity().ok() == Some(identity)) {
+                        *id = (index + 1) as u16;
+                    } else {
+                        *id = u16::try_from(self.backup_sources.len() + 1)?;
+                        self.backup_sources.push(tree.clone());
+                    }
+                }
+                trace.source = *id;
+                let live = self.trace_ref(self.cells[cell].node);
+                archive_cold::record(self.backups.as_ref().unwrap(), cell as u32, trace, live)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn cold_dir(&self) -> Result<&Path> {
+        self.cold_dir.as_deref().ok_or_else(|| anyhow::anyhow!("cold archive storage has not been enabled"))
+    }
+
+    pub(crate) fn add_port(
+        &mut self, source: Unported, generator: &sm64_binds::SM64GameGenerator,
+        tree: Arc<crate::objective::Tree>, replay_max: u32,
+    ) -> Result<()> {
+        if self.ports.is_none() {
+            let version = obrrt_core::Version::from(generator.get_version());
+            self.ports = Some(Ports::new(generator.create_game()?, tree, replay_max, version));
+        }
+        self.ports.as_mut().unwrap().sources.push(source);
+        Ok(())
+    }
+
+    pub(crate) fn note_cold_error(&mut self, error: anyhow::Error) {
+        self.cold_error.get_or_insert(error);
+    }
+
+    pub(crate) fn sample_port(&mut self) -> Result<Option<usize>> {
+        let Some(mut ports) = self.ports.take() else { return Ok(None) };
+        let result = ports.sample(self);
+        self.ports = Some(ports);
+        result
+    }
+
+    /// Attach an indexed historical run to a verified root. Only the two
+    /// anchors are checked here. All descendant replay is deferred.
+    pub(crate) fn transplant_subtree(
+        &mut self,
+        source: RunTree,
+        old_node: u32,
+        new_node: u32,
+        generator: &sm64_binds::SM64GameGenerator,
+        tree: Arc<crate::objective::Tree>,
+        replay_max: u32,
+        gate: Option<crate::archive_port::RngGate>,
+        rom_digest: &str,
+    ) -> Result<bool> {
+        use crate::rng_lut::{RngLut, pad_digest};
+
+        let version = obrrt_core::Version::from(generator.get_version());
+        let old_prefix = source.path(0, old_node)?.ok_or_else(|| anyhow::anyhow!("invalid old root"))?;
+        let mut game = generator.create_game()?;
+        for &pad in &old_prefix {
+            game.step_game(pad)?;
+        }
+        let old = game.read(source.frames(old_node)?, tree.objects, version);
+        self.restore(&mut game, new_node as usize)?;
+        let new = game.read(self.nodes[new_node as usize].frames, tree.objects, version);
+        anyhow::ensure!(crate::archive_port::root_matches(&old, &new), "transplant anchors differ in live movement state");
+        if let Some(gate) = gate {
+            let (lut, meta) = RngLut::load_segment(&gate.lut)?;
+            let segment = source.path(old_node, gate.end_node)?
+                .ok_or_else(|| anyhow::anyhow!("RngLut end node is outside the source subtree"))?;
+            anyhow::ensure!(meta.rom == version.as_str() && meta.rom_sha256 == rom_digest
+                && meta.start == old.frame && meta.end == source.frames(gate.end_node)?
+                && meta.anchor_sha256 == pad_digest(&old_prefix) && meta.inputs_sha256 == pad_digest(&segment),
+                "RngLut does not describe the designated source segment");
+            anyhow::ensure!(!gate.exit_seeds.is_empty(), "RngLut gate needs at least one exit seed");
+            if !gate.exit_seeds.contains(&lut.apply(new.rng_seed)) {
+                return Ok(false);
+            }
+        }
+        let root = PendingRoot {
+            new_root_node: new_node,
+            delta_t: i64::from(new.frame) - i64::from(old.frame),
+            new_global_mask: new.collected(),
+            old_root_node: old_node,
+            old_global_mask: old.collected(),
+        };
+        self.add_port(Unported::new(source, root, self.cold_dir()?)?, generator, tree, replay_max)?;
+        Ok(true)
+    }
+
+    #[cfg(test)]
     pub(crate) fn transplant_replay<R: TransplantReplay>(
         &mut self,
         source: &Archive,
@@ -2008,7 +2154,7 @@ impl Archive {
         i
     }
 
-    fn push_node(&mut self, f: &mut Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> u32 {
+    pub(crate) fn push_node(&mut self, f: &mut Found, frames: u32, parent: usize, inputs: &[GamePad], entered: bool) -> u32 {
         let node = self.nodes.len() as u32;
         let entry = if entered { node } else { self.nodes[parent].entry };
         let (base, replay) = match f.save.take() {
@@ -2024,7 +2170,7 @@ impl Archive {
         };
         let start = self.inputs.len() as u64;
         self.inputs.extend_from_slice(inputs);
-        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry, frames, coin_sig: f.coin_sig, area_mask: f.area_mask, coins_at_end: f.coins });
+        self.nodes.push(Node { parent: parent as i32, start, len: inputs.len() as u32, base, replay, users: 0, zone: f.zone, entry, frames, coin_sig: f.coin_sig, area_mask: f.area_mask, coins_at_end: f.coins, rng_seed: f.rng_seed });
         if let Some(k) = self.kids.as_mut() {
             k.push(Vec::new());
             k[parent].push(node);
@@ -2038,6 +2184,12 @@ impl Archive {
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+        if let Some(mut ports) = self.ports.take() {
+            if let Err(err) = ports.touch_key(self, &f.key) {
+                self.cold_error.get_or_insert(err);
+            }
+            self.ports = Some(ports);
+        }
         let damaged = is_damaged_tier(f.busy, f.wedges, f.lava_boost);
         let entry_frames = if entered { frames } else { self.entry_frames(parent) };
         if !self.admits_time(f.group, frames, entry_frames) || !self.wanted_tier(&f.key, frames, damaged) {
@@ -2067,6 +2219,7 @@ impl Archive {
                 }
             }
             if let Some(i) = same_coin_idx {
+                self.record_backup(i, node);
                 let star_set = self.intern_star_bits(f.star_bits);
                 let c = &mut self.cells[i];
                 let old = std::mem::replace(&mut c.node, node);
@@ -2122,6 +2275,7 @@ impl Archive {
         }
         let existing = if damaged { damaged_idx } else { healthy_idx };
         if let Some(i) = existing {
+            self.record_backup(i, node);
             let star_set = self.intern_star_bits(f.star_bits);
             let c = &mut self.cells[i];
             let old = std::mem::replace(&mut c.node, node);
@@ -2666,6 +2820,9 @@ impl Archive {
     /// [`Archive::write`], with extra fields on some cells.jsonl lines
     /// (speed mode: route frame, frames saved, times improved).
     pub fn write_annotated(&self, dir: &str, extra: Option<&dyn Fn(usize, &Cell) -> Option<serde_json::Map<String, serde_json::Value>>>) -> Result<()> {
+        if let Some(error) = &self.cold_error {
+            anyhow::bail!("cold archive storage failed: {error:#}");
+        }
         let mut cell_at = vec![-1i64; self.nodes.len()];
         for (id, c) in self.cells.iter().enumerate() {
             cell_at[c.node as usize] = id as i64;
@@ -2705,6 +2862,8 @@ impl Archive {
                 "],\"node\":{},\"frames\":{},\"visits\":{visits},\"succ\":{succ},\"p\":{p},\"parent\":{}",
                 c.node, c.frames, parents[id]
             )?;
+            write!(&mut line, ",\"damaged\":{},\"dominated\":{},\"star_bits\":", c.damaged, c.dominated)?;
+            serde_json::to_writer(&mut line, &self.cell_star_bits(c))?;
             if let Some(m) = extra.and_then(|f| f(id, c)) {
                 for (k, v) in m {
                     line.push(b',');
@@ -2763,6 +2922,15 @@ impl Archive {
         }
         drop(f);
         fs::rename(&tmp, format!("{dir}/tree.bin"))?;
+        let path = Path::new(dir);
+        if let Some(file) = &self.backups {
+            RunTree::write_sources(path, &self.backup_sources)?;
+            archive_cold::snapshot(file, &path.join(archive_cold::BACKUPS_FILE))?;
+        }
+        crate::archive_port::write_index(path, self, &offsets)?;
+        if let Some(ports) = &self.ports {
+            ports.write(path)?;
+        }
         Ok(())
     }
 }

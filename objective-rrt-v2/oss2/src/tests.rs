@@ -101,7 +101,7 @@ fn nested_grids_add_no_keys() {
     assert_eq!(keys.len(), fine.len());
 }
 
-fn archive() -> Archive {
+pub(crate) fn archive() -> Archive {
     let mut b = b"SM64SAVE".to_vec();
     b.extend(1u32.to_le_bytes());
     b.extend([0u8; 20]);
