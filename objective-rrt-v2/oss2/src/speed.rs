@@ -321,6 +321,7 @@ pub(crate) fn read_phase_state(game: &sm64_binds::SM64Game, frame: u32, objects:
 
 /// A route state: the one after input `t`, at frame `t + 1`.
 pub struct RoutePt {
+    pub airborne: bool,
     pub frame: u32,
     pub phase: Phase,
     pub fight_phase: Option<FightPhase>,
@@ -763,6 +764,7 @@ impl Route {
             }
             let sbits = s.collected();
             pts.push(RoutePt {
+                airborne: s.action_has(obrrt_core::layout::ACT_FLAG_AIR),
                 frame: s.frame,
                 phase: ph,
                 fight_phase: None,
@@ -959,6 +961,7 @@ impl Route {
                 *guide_gained_mask.entry(ph.0).or_insert(0) |= changed;
             }
             pts.push(RoutePt {
+                airborne: s.action_has(obrrt_core::layout::ACT_FLAG_AIR),
                 frame: s.frame,
                 phase: ph,
                 fight_phase: FightPhase::read(s, version),
@@ -3609,6 +3612,7 @@ mod tests {
             found: vec![f_low],
         });
         let rp_need_60 = RoutePt {
+            airborne: false,
             frame: 30,
             phase: ((24 << 8) | 1, 1, 0, 0),
             fight_phase: None,
@@ -4155,7 +4159,7 @@ mod tests {
                     id: ObjId { bhv, home: [0; 3] }, slot: 0, bhv, action, health,
                     pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
                     value: 0, loot_coins: 0, beh_params: 0, held_state: 0,
-                    intangible_timer: 0, yaw: 0, raw_1ac: [0; 4],
+                    intangible_timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
                 }
             };
             let mut objects = vec![obj("bhvGhostHuntBigBoo", 1, hp)];

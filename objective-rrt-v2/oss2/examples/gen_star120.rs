@@ -84,7 +84,7 @@ fn state(level: u16, area: u8, course: i16, pos: [f32; 3]) -> St {
         act: 1, course, stars: 0, keys: 0, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: pos[1], ceil_y: 20000.0, floor_type: 0,
-        floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
+        floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
         wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, objects: Some(Arc::new(Vec::new())),
     }
 }
@@ -93,7 +93,7 @@ fn obj(bhv: u32, slot: u16, pos: [f32; 3], beh_params: u32, interact_type: u32, 
     Obj {
         id: ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] }, slot, bhv, pos, home: pos, interact_type,
         interact_status: 0, action, health: 3, value: 0, loot_coins: 0, beh_params, held_state: 0, intangible_timer: 0, yaw: 0,
-        raw_1ac: [0; 4],
+        pitch_roll: [0; 2], raw_1ac: [0; 4],
     }
 }
 

@@ -13,6 +13,7 @@ pub static ADDRS: Addrs = Addrs {
     gCurrCourseNum: 0xb0975c,
     gCurrLevelNum: 0x7ba0a2,
     gCurrSaveFileNum: 0x7ba0a0,
+    gCurrentArea: 0xb09720,
     gDialogBoxState: 0xb09fd5,
     gDialogID: 0x7bd208,
     gDialogLineNum: 0x7bd20a,

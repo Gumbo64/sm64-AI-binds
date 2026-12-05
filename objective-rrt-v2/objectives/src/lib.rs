@@ -17,6 +17,7 @@ mod menu;
 mod npc;
 pub mod mario;
 pub mod moves;
+pub mod inverse;
 mod painting;
 mod painting_table;
 pub mod setup;

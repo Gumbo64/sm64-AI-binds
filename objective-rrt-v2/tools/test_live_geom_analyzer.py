@@ -1,4 +1,6 @@
 import ctypes
+import json
+import tempfile
 from dataclasses import replace
 import math
 from pathlib import Path
@@ -7,7 +9,7 @@ from types import SimpleNamespace
 import unittest
 
 import live_geom_analyzer as geo
-from oss2_cli import Emu, WASM, jc, load_power_on_movie
+from oss2_cli import Emu, WASM, build_header, jc, load_power_on_movie
 
 
 CELL = geo.cell_at(0, 0)
@@ -204,6 +206,83 @@ class PartitionTests(unittest.TestCase):
         data = scene.owners[owner].report()
         self.assertEqual((data["name"], data["face_angle_pitch"], data["seesaw_pitch_velocity"]),
                          ("bhvSeesawPlatform", -104000, 50.0))
+
+
+class InverseGeometryTests(unittest.TestCase):
+    def test_cylinder_uses_radius_height_and_quarter_endpoints(self):
+        face = wall(0)
+        self.assertTrue(geo.cylinder_wall((50, -160, 10), (50, -160, 10), face.vertices))
+        self.assertFalse(geo.cylinder_wall((51, 0, 10), (51, 0, 10), face.vertices))
+        self.assertFalse(geo.cylinder_wall((0, -161, 10), (0, -161, 10), face.vertices))
+        surface = floor(78)
+        s = scene(static={face.address: face}, static_floors=[surface])
+        q = geo.quarter_sweep(s, (-100, 0, 10), 0x4000, 800)[0]
+        self.assertEqual(q["crossed_walls"], [face.address])
+        self.assertEqual(q["contact_walls"], [])
+        self.assertTrue(q["step_reachable"])
+        self.assertFalse(geo.quarter_sweep(scene(static_floors=[floor(79)]),
+                                         (-100, 0, 10), 0x4000, 800)[0]["step_reachable"])
+
+    def test_pu_ray_wrap_and_extreme_speed(self):
+        face = wall(0)
+        s = scene(static={face.address: face})
+        q = geo.quarter_sweep(s, (65436, 5, 10), 0x4000, 400)[0]
+        self.assertEqual(q["pu"], (1, 0))
+        self.assertEqual(q["contact_walls"], [face.address])
+        q = geo.quarter_sweep(s, (0, 5, 10), 0x4000, 65536 * 1000)[0]
+        self.assertIsNone(q["crossed_walls"])
+        self.assertEqual(q["contact_walls"], [face.address])
+
+    def test_projects_unclamped_pitch_translation_and_unknown_pendulum_phase(self):
+        tri = floor(0)
+        model = geo.project_platform(tri, OWNER_A, 2)
+        self.assertEqual(model["face_angle_pitch"], 103794)
+        self.assertAlmostEqual(math.dist(model["vertices"][0], model["vertices"][1]), 400.)
+        carpet = replace(OWNER_B, name="bhvPlatformOnTrack", origin=(2., 0., 0.))
+        translated = geo.project_platform(tri, carpet, 4, old_owner=replace(carpet, origin=(0., 0., 0.)))
+        self.assertEqual(translated["vertices"][0], (8., 0., 0.))
+        pendulum = replace(OWNER_B, pendulum=(-1., 100., 13., 13., 1, 2))
+        self.assertIsNotNone(geo.project_platform(tri, pendulum, 1)["vertices"])
+        self.assertIsNone(geo.project_platform(tri, pendulum, 2)["vertices"])
+
+    def test_slope_braking_accounts_for_material_and_direction(self):
+        tri = replace(floor(0, surface_type=0x13), normal=(0.32, 0.94, 0))
+        self.assertEqual(geo.slope_motion(tri, (10, 0, 0), 0), "sliding_downhill")
+        self.assertEqual(geo.slope_motion(tri, (-10, 0, 0), 0), "braking_uphill")
+        self.assertEqual(geo.slope_motion(replace(tri, surface_type=0x15), (10, 0, 0), 0),
+                         "braking_possible")
+
+    def test_airborne_inverse_hits_the_next_frame_in_the_us_emulator(self):
+        movie = Path(jc.US_M64)
+        if not (movie.exists() and Path(geo.ATLAS_AUDIT).is_file() and Path(geo.ROM_FILE["us"]).exists()):
+            self.skipTest("requires atlas_audit and the US reference fixture")
+        # First castle-grounds long jump in 7310M. The arrival slab excludes
+        # the source feet by 27u vertically and is crossed in one input.
+        target = {"kind": "Box", "min": [-1264, 317, 4327], "max": [-1252, 319, 4339]}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "result.json"
+            geo.main(["solve", str(movie), "--rom", "us", "--from", "1651", "--to", "1651",
+                      "--target", json.dumps(target), "--out", str(output)])
+            row, = json.loads(output.read_text())["solutions"]
+            self.assertFalse(row["already_inside"])
+            self.assertTrue(any(c["first_hit_after"] == 1 for c in row["candidates"]))
+
+    def test_solver_cli_replays_source_and_detects_guide_rom(self):
+        if not Path(geo.ATLAS_AUDIT).is_file() or not all(Path(p).exists() for p in geo.ROM_FILE.values()):
+            self.skipTest("requires built atlas_audit and ROMs")
+        with tempfile.TemporaryDirectory() as directory:
+            source, guide, output = [Path(directory) / name for name in ("jp.m64", "us.m64", "result.json")]
+            for path, rom in [(source, "jp"), (guide, "us")]:
+                path.write_bytes(build_header(None, 1, rom) + bytes(4))
+            args = ["solve", str(source), "--rom", "jp", "--from", "0", "--to", "0", "--out", str(output)]
+            target = {"kind": "Box", "min": [-10000]*3, "max": [10000]*3}
+            self.assertEqual(geo.main(args + ["--target", json.dumps(target)]), 0)
+            row, = json.loads(output.read_text())["solutions"]
+            self.assertTrue(row["resolved"] and row["already_inside"])
+            target = {"kind": "GuideTransition", "lookahead_min": 1, "lookahead_max": 1, "pad": 5}
+            self.assertEqual(geo.main(args + ["--target", json.dumps(target), "--guide-m64", str(guide)]), 0)
+            row, = json.loads(output.read_text())["solutions"]
+            self.assertFalse(row["resolved"])
 
 
 class LiveReplayTests(unittest.TestCase):

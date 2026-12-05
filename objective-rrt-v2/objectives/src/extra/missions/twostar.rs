@@ -618,6 +618,16 @@ fn lane_target(s: &St) -> Option<[f32; 3]> {
 }
 
 impl Objective for WingRing {
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<obrrt_core::GamePad>> {
+        let Some(t) = ring_target(s) else {
+            return Vec::new();
+        };
+        if s.action == ACT_FLYING {
+            vec![crate::inverse::flight_pads(s, t)]
+        } else {
+            crate::inverse::cannon_pads(s, t)
+        }
+    }
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::Every { n: 15, air: true }
     }
@@ -700,6 +710,21 @@ impl FlyStart {
 }
 
 impl Objective for FlyStart {
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<obrrt_core::GamePad>> {
+        if s.action == obrrt_core::layout::ACT_IN_CANNON && s.action_state == 2 {
+            // A horizontal shot enters wing flight on the first descending frame.
+            let lower = (s.pitch.max(0) as usize).div_ceil(640);
+            let mut pads = vec![obrrt_core::GamePad::new(0, 0, 70); lower];
+            pads.push(obrrt_core::GamePad::new(
+                obrrt_core::buttons::A_BUTTON,
+                0,
+                0,
+            ));
+            pads.extend([obrrt_core::GamePad::default(); 3]);
+            return vec![pads];
+        }
+        Vec::new()
+    }
     fn kind(&self) -> &'static str {
         "Fly::Start"
     }

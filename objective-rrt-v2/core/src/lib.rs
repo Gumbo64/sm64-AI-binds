@@ -8,6 +8,7 @@ pub mod dyngeo;
 pub mod features;
 pub mod flags;
 pub mod geo;
+pub mod target;
 pub mod king;
 pub mod layout;
 pub mod mover;
@@ -89,6 +90,8 @@ pub struct Obj {
     pub intangible_timer: i32,
     /// Facing yaw (`oFaceAngleYaw`), 0..65536 with 0 facing +z.
     pub yaw: i32,
+    /// Unclamped object face pitch and roll (collision rotation uses their low 16 bits).
+    pub pitch_roll: [i32; 2],
     /// The four s16 fields at 0x1AC..0x1B4 (rawData words 0x49-0x4A),
     /// behaviour-specific. The racing penguin's: oRacingPenguinFinalTextbox,
     /// oRacingPenguinMarioWon, oRacingPenguinReachedBottom,
@@ -210,6 +213,10 @@ pub struct St {
     /// `actionTimer`: frames in the current action for actions that count
     /// it (e.g. the long-jump landing's A window).
     pub action_timer: u16,
+    pub action_state: u16,
+    pub prev_action: u32,
+    /// Reference yaw for the cannon's signed ±quarter-turn aiming range.
+    pub cannon_base_yaw: Option<i16>,
     /// Frames left on Mario's cap (`MARIO_capTimer`, 0 without a timed cap): the wing/metal/vanish cap's window.
     pub cap_timer: u16,
     /// Normal of the wall Mario last collided with (`m->wall`), if any. The
@@ -753,6 +760,9 @@ pub trait Objective: Send + Sync {
     fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta;
 
     // ---- hints ----
+
+    /// Analytic input proposals evaluated as ordinary first-generation individuals.
+    fn gen0_seeds(&self, _start: &St) -> Vec<Vec<GamePad>> { Vec::new() }
 
     /// A fixed way to play it (menus, macros) instead of the controller.
     fn fixed(&self) -> Option<Budget> {

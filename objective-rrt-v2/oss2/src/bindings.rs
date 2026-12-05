@@ -1,0 +1,355 @@
+//! Resolve bindings only when expanding a cell, using its evaluated facet key
+//! and the human guide's local anchor (guide and search frame numbers can differ).
+use crate::{
+    archive::{Archive, Cell},
+    objective::Tree,
+    speed::{Route, RoutePt},
+};
+use obrrt_core::target::{TargetVolume, Volume};
+use obrrt_core::{Objective, St};
+use sm64_binds::SM64Game;
+use std::sync::Arc;
+
+/// Frames needed to recognize an arrival without carrying guide object pools.
+#[derive(Clone, Copy)]
+pub struct GuideSample {
+    pub frame: u32,
+    pub zone: u32,
+    pub stars: i16,
+    pub course_bits: u8,
+    pub pos: [f32; 3],
+    pub airborne: bool,
+}
+
+impl From<&RoutePt> for GuideSample {
+    fn from(p: &RoutePt) -> Self {
+        Self {
+            frame: p.frame,
+            zone: p.phase.0,
+            stars: p.phase.1,
+            course_bits: p.course_star_bits,
+            pos: p.pos,
+            airborne: p.airborne,
+        }
+    }
+}
+
+impl From<&St> for GuideSample {
+    fn from(s: &St) -> Self {
+        let zone = crate::search::zone(s);
+        Self {
+            frame: s.frame,
+            zone,
+            stars: s.stars,
+            course_bits: crate::speed::zone_course_star_bits(zone, &s.collected()),
+            pos: s.pos,
+            airborne: s.action_has(obrrt_core::layout::ACT_FLAG_AIR),
+        }
+    }
+}
+
+pub fn guide_transition(
+    mut frames: impl Iterator<Item = GuideSample>,
+    min: u32,
+    max: u32,
+    pad: f32,
+) -> Option<Volume> {
+    let mut a = frames.next()?;
+    let start = a.frame;
+    for b in frames {
+        let dt = b.frame.checked_sub(start)?;
+        if dt > max {
+            break;
+        }
+        let warp = a.zone != b.zone;
+        if dt >= min
+            && (warp
+                || b.course_bits & !a.course_bits != 0
+                || b.stars > a.stars
+                || (a.airborne && !b.airborne))
+        {
+            let end = if warp { a.pos } else { b.pos };
+            let min = std::array::from_fn(|i| a.pos[i].min(end[i]) - pad);
+            let max = std::array::from_fn(|i| a.pos[i].max(end[i]) + pad);
+            return TargetVolume::Box { min, max }.explicit();
+        }
+        if warp {
+            break;
+        }
+        a = b;
+    }
+    None
+}
+
+fn transition(pts: &[RoutePt], anchor: usize, min: u32, max: u32, pad: f32) -> Option<Volume> {
+    guide_transition(
+        pts.get(anchor..)?.iter().map(GuideSample::from),
+        min,
+        max,
+        pad,
+    )
+}
+
+pub(crate) fn objectives(
+    game: &SM64Game,
+    st: &St,
+    tree: &Tree,
+    archive: &Archive,
+    cell: &Cell,
+    route: Option<&Route>,
+) -> Vec<Arc<dyn Objective>> {
+    let anchor = std::cell::OnceCell::new();
+    tree.active_bindings(
+        st,
+        cell.group as usize,
+        Some(
+            cell.frames
+                .saturating_sub(archive.entry_frames(cell.node as usize)),
+        ),
+        &cell.key,
+    )
+    .filter_map(|b| {
+        let guide = if let TargetVolume::GuideTransition {
+            lookahead_min,
+            lookahead_max,
+            pad,
+        } = b.target
+        {
+            let r = route.filter(|r| r.guide_mode)?;
+            let &(idx, _) = anchor
+                .get_or_init(|| r.guide_anchor(archive, cell))
+                .as_ref()?;
+            Some(transition(&r.pts, idx, lookahead_min, lookahead_max, pad)?)
+        } else {
+            None
+        };
+        game.with_memory(|mem| obrrt_objectives::inverse::bind(st, mem, b, guide))
+            .map(|o| Arc::new(o) as Arc<dyn Objective>)
+    })
+    .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn binding_scope_matches_stage_and_emitting_facet_without_changing_key() {
+        let b = json!({"kind":"Inverse::GoTo","weight":2.0,"target":{"kind":"NearestCoin"}});
+        let mut spec = json!({"kind":"Root","children":[{"kind":"Stage","params":{"level":24},"children":[{"kind":"Busy"}]}]});
+        let st = St {
+            level: 24,
+            ..Default::default()
+        };
+        let bare = Tree::load(&spec.to_string()).unwrap();
+        let key = bare.key(&st);
+        spec["children"][0]["params"]["bound_directives"] = json!([b]);
+        spec["children"][0]["children"][0]["params"] = json!({"bound_directives":[b]});
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        assert_eq!(tree.key(&st), key);
+        assert_eq!(tree.active_bindings(&st, 1, None, &[]).count(), 1);
+        assert_eq!(tree.active_bindings(&st, 1, None, &[(2, 0, 7)]).count(), 2);
+        assert_eq!(tree.active_bindings(&st, 0, None, &[]).count(), 0);
+    }
+
+    #[test]
+    fn fieldless_near_gate_binds_without_creating_a_bucket_field() {
+        use crate::testutil::{obj, with_objects};
+        let spec = json!({"kind":"Root", "children":[{"kind":"Near","params":{
+            "bhv":["bhvYellowCoin"], "radius":100,"bound_directives":[
+            {"kind":"Inverse::GoTo","weight":1,"target":{"kind":"NearestCoin"}}]}}]});
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        for (x, n) in [(80., 1), (120., 0)] {
+            let st = with_objects(St::default(), vec![obj("bhvYellowCoin", 1, [x, 0., 0.])]);
+            assert_eq!(
+                tree.active_bindings(&st, 0, None, &tree.key(&st)).count(),
+                n
+            );
+        }
+    }
+
+    #[test]
+    fn validator_checks_all_binding_shapes_and_reports_location() {
+        let targets = [
+            json!({"kind":"Painting","course":1}),
+            json!({"kind":"NearestDoor"}),
+            json!({"kind":"Warp","id":0}),
+            json!({"kind":"ActiveStar"}),
+            json!({"kind":"NearestCoin"}),
+            json!({"kind":"Platform","beh_hint":"Seesaw"}),
+            json!({"kind":"GuideTransition","lookahead_min":1,"lookahead_max":30,"pad":5}),
+            json!({"kind":"Cylinder","x":0,"z":0,"r":1,"y_min":-1,"y_max":1}),
+            json!({"kind":"Box","min":[0,0,0],"max":[1,1,1]}),
+            json!({"kind":"Slab","center":[0,0,0],"normal":[0,0,1],"half_extents":[1,2,3]}),
+        ];
+        let binding = |target| json!({"kind":"Inverse::GoTo","weight":3,"target":target});
+        let atlas = |raw| {
+            json!({"kind":"Root","name":"root","params":{"bound_directives":raw}}).to_string()
+        };
+        let valid = atlas(json!(targets.map(binding)));
+        assert!(crate::validate::validate_atlas_str("test", &valid).ok);
+        for raw in [
+            json!({}),
+            json!([{"kind":"Typo","target":{"kind":"ActiveStar"},"weight":1}]),
+            json!([{"kind":"inverse_goto","target":{"kind":"ActiveStar"},"weight":-1}]),
+            json!([binding(json!({"kind":"Box","min":[0,0,0],"max":[1,0,3]}))]),
+            json!([binding(
+                json!({"kind":"Slab","center":[0,0,0],"normal":[0,0,0],"half_extents":[1,2,3]})
+            )]),
+            json!([binding(
+                json!({"kind":"GuideTransition","lookahead_min":12,"lookahead_max":8,"pad":1})
+            )]),
+        ] {
+            let report = crate::validate::validate_atlas_str("test", &atlas(raw));
+            assert!(!report.ok);
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .any(|f| f.code == "invalid_bound_directive"
+                        && f.path == "root.params.bound_directives")
+            );
+        }
+    }
+
+    #[test]
+    fn live_bindings_resolve_the_selected_warp_hitbox_and_collision_partitions() {
+        use crate::testutil::{obj, with_objects};
+        use obrrt_core::layout::*;
+        use obrrt_core::target::{BoundDirective, BoundKind};
+        let addr = addrs();
+        let pool = addr.gObjectPool as usize;
+        let mut mem = vec![
+            0u8;
+            pool.max(addr.gStaticSurfacePartition as usize)
+                .max(addr.gMarioStates as usize)
+                .max(addr.gDynamicSurfacePartition as usize)
+                + 65536
+        ];
+        let put = |m: &mut [u8], p: usize, v: u32| m[p..p + 4].copy_from_slice(&v.to_le_bytes());
+        let area = 0x1000;
+        put(&mut mem, addr.gCurrentArea as usize, area as u32);
+        put(&mut mem, area + 0x14, 0x1100);
+        mem[0x1100] = 27;
+        put(&mut mem, 0x1104, (pool + OBJECT_SIZE) as u32);
+        put(
+            &mut mem,
+            addr.gMarioStates as usize + MARIO_marioObj,
+            pool as u32,
+        );
+        for (slot, radius, h) in [(0, 50_f32, 160_f32), (1, 30., 60.)] {
+            put(
+                &mut mem,
+                pool + slot * OBJECT_SIZE + OBJ_hitboxRadius,
+                radius.to_bits(),
+            );
+            put(
+                &mut mem,
+                pool + slot * OBJECT_SIZE + OBJ_hitboxHeight,
+                h.to_bits(),
+            );
+        }
+        let mut coin = obj("bhvYellowCoin", 1, [100., 200., 0.]);
+        coin.interact_type = INTERACT_COIN;
+        let platform = obj("bhvSeesawPlatform", 2, [0.; 3]);
+        let mut st = with_objects(St::default(), vec![coin, platform]);
+        let resolve = |st: &St, target| {
+            let b = BoundDirective {
+                kind: BoundKind::InverseGoTo,
+                weight: 1.,
+                target,
+            };
+            obrrt_objectives::inverse::bind(st, &mem, &b, None)
+        };
+        for target in [TargetVolume::NearestCoin, TargetVolume::Warp { id: 27 }] {
+            let o = resolve(&st, target).unwrap();
+            assert_eq!(o.steer_target(&st), Some([20., 40., 0.]));
+        }
+        assert!(resolve(&st, TargetVolume::Warp { id: 28 }).is_none());
+        assert!(resolve(&st, TargetVolume::ActiveStar).is_none());
+
+        // A painting and a moving platform share the same triangle footprint.
+        for (partition, node, surface, kind, owner) in [
+            (addr.gStaticSurfacePartition, 0x2000, 0x3000, 0xd3u16, 0),
+            (
+                addr.gDynamicSurfacePartition,
+                0x2010,
+                0x3100,
+                0,
+                (pool + 2 * OBJECT_SIZE) as u32,
+            ),
+        ] {
+            put(&mut mem, partition as usize, node as u32);
+            put(&mut mem, node + 4, surface as u32);
+            mem[surface..surface + 2].copy_from_slice(&kind.to_le_bytes());
+            for (i, v) in [0i16, 0, 0, 0, 0, 100, 100, 0, 0].into_iter().enumerate() {
+                let p = surface + 0x0a + 2 * i;
+                mem[p..p + 2].copy_from_slice(&v.to_le_bytes());
+            }
+            put(&mut mem, surface + 0x20, 1_f32.to_bits());
+            put(&mut mem, surface + 0x2c, owner);
+        }
+        put(&mut mem, area + 0x18, 0x1200);
+        mem[0x1200..0x1204].copy_from_slice(&[1, 9, 1, 10]); // node -> BoB
+        st.pos = [20., 20., 20.];
+        st.floor_type = 0xd3;
+        for (target, has_floor) in [
+            (TargetVolume::Painting { course: 1 }, false),
+            (
+                TargetVolume::Platform {
+                    beh_hint: "Seesaw".into(),
+                },
+                true,
+            ),
+        ] {
+            let b = BoundDirective {
+                kind: BoundKind::InverseGoTo,
+                weight: 1.,
+                target,
+            };
+            let o = obrrt_objectives::inverse::bind(&st, &mem, &b, None).unwrap();
+            if has_floor {
+                assert!(!o.eta(&st, &st, &mut Default::default()).done());
+                st.floor_obj = Some(2);
+            }
+            assert!(o.eta(&st, &st, &mut Default::default()).done());
+        }
+    }
+
+    #[test]
+    fn guide_lookahead_uses_source_zone_and_absolute_guide_frame_deltas() {
+        fn pt(frame: u32, zone: u32, pos: f32, airborne: bool) -> RoutePt {
+            RoutePt {
+                frame,
+                phase: (zone, 1, 0, 1),
+                airborne,
+                fight_phase: None,
+                red_coins: 0,
+                coins: 0,
+                coin_pareto: false,
+                supply_sig: 0,
+                suffix_cluster_coins: [0; 16],
+                pos: [pos, 5., 2.],
+                vel: [0.; 3],
+                cam_yaw: 0,
+                course_star_bits: 0,
+                controllable: true,
+                key: Box::new([]),
+            }
+        }
+        let pts = [
+            pt(900, 1, 10., true),
+            pt(901, 1, 30., false),
+            pt(902, 2, -9000., false),
+        ];
+        assert_eq!(
+            transition(&pts, 0, 1, 2, 2.).unwrap().center(),
+            [20., 5., 2.]
+        );
+        assert_eq!(
+            transition(&pts, 0, 2, 2, 2.).unwrap().center(),
+            [30., 5., 2.]
+        );
+        assert!(transition(&pts, 0, 3, 8, 2.).is_none());
+    }
+}

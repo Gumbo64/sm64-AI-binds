@@ -92,6 +92,7 @@ const KNOWN_DIRECTIVE_PREFIXES: &[&str] = &[
     "BowserStage",
     "Bully",
     "Cannon",
+    "Inverse",
     "Cap",
     "CapSwitch",
     "Ccm",
@@ -311,6 +312,7 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "coin_acts",
     "key_ttc_speed",
     "key_water_step",
+    "bound_directives",
     "directive_weights",
     "directive_rules",
     "route_share",
@@ -386,6 +388,12 @@ fn collect_authored_names(node: &Value, out: &mut Vec<String>) {
 
 fn walk_directives(node: &Value, path: &str, findings: &mut Vec<Finding>) {
     if let Some(p) = node.get("params").and_then(Value::as_object) {
+        if let Some(raw) = p.get("bound_directives")
+            && let Err(e) = objective_scattershot::objective::parse_bindings(raw) {
+            findings.push(Finding { severity: Severity::Error, code: "invalid_bound_directive",
+                path: format!("{path}.params.bound_directives"), message: e.to_string(),
+                hint: "Supply an array of {kind, target, weight} bindings.".into() });
+        }
         if let Some(dw) = p.get("directive_weights").and_then(Value::as_object) {
             check_weights_map(dw, &format!("{path}.params.directive_weights"), findings);
         }

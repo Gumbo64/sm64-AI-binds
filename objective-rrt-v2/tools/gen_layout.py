@@ -40,7 +40,7 @@ GLOBALS = [
     "gDialogLineNum", "gLastDialogResponse", "gDialogBoxState", "gLastDialogPageStrPos", "gCourseDoneMenuTimer",
     "sLoadedActNum", "sActSelectorMenuTimer", "sInitSelectedActNum", "sSelectableStarIndex", "sObtainedStars",
     # Static floors for the walkable-distance graph (core/src/geo.rs).
-    "gStaticSurfacePartition",
+    "gStaticSurfacePartition", "gCurrentArea",
     # Water boxes for objectives' water-warp probes (core/src/geo.rs).
     "gEnvironmentRegions",
     # State features for the learned backbone (backbone/, run/src/dataset.rs).

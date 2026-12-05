@@ -240,6 +240,8 @@ fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
 }
 
 pub struct Tree {
+    /// Parsed once. Facets still emit only key fields.
+    pub bindings: Vec<(usize, Vec<obrrt_core::target::BoundDirective>)>,
     pub insts: Vec<Inst>,
     pub objects: bool,
     /// Ids of the group objectives, in route (pre-order) order.
@@ -252,6 +254,20 @@ pub struct Tree {
     pub config: RunConfig,
     /// The atlas file's `"version"` (None: unstamped, US).
     pub version: Option<String>,
+}
+
+pub fn parse_bindings(raw: &Value) -> Result<Vec<obrrt_core::target::BoundDirective>> {
+    raw.as_array()
+        .ok_or_else(|| anyhow::anyhow!("expected an array"))?
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let b: obrrt_core::target::BoundDirective =
+                serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("[{i}]: {e}"))?;
+            b.validate().map_err(|e| anyhow::anyhow!("[{i}]: {e}"))?;
+            Ok(b)
+        })
+        .collect()
 }
 
 impl Tree {
@@ -276,7 +292,14 @@ impl Tree {
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
         let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
-        Ok(Tree { insts, objects, groups, stitch_ids, rng_lens_ids, config, version })
+        let mut bindings = Vec::new();
+        for inst in &insts {
+            if let Some(raw) = inst.params.get("bound_directives") {
+                let directives = parse_bindings(raw).map_err(|e| anyhow::anyhow!("{} bound_directives: {e}", inst.name.as_deref().unwrap_or(&inst.kind)))?;
+                if !directives.is_empty() { bindings.push((inst.id, directives)); }
+            }
+        }
+        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -500,6 +523,57 @@ impl Tree {
         })
     }
 
+    /// Root and the selected Stage own bindings directly. A local facet is
+    /// active when it or one of its children contributed to the evaluated key.
+    pub fn active_bindings<'a>(
+        &'a self,
+        st: &St,
+        group: usize,
+        zone_frames: Option<u32>,
+        key: &'a [(u16, u8, i32)],
+    ) -> impl Iterator<Item = &'a obrrt_core::target::BoundDirective> {
+        // A gate such as Near can have zero fields and zero children. Observe
+        // its normal decision to open during a pure evaluation of this state.
+        let mut open = Vec::new();
+        if self
+            .bindings
+            .iter()
+            .any(|(id, _)| *id != 0 && self.insts[*id].fields.is_empty())
+        {
+            let mut cx = Cx {
+                insts: &self.insts,
+                st,
+                cur: 0,
+                key: Vec::new(),
+                absorbed: false,
+                zone_frames,
+                open: Some(&mut open),
+            };
+            self.insts[0].obj.eval(st, &mut cx);
+        }
+        self.bindings
+            .iter()
+            .filter(move |(id, _)| {
+                if *id == 0 || *id == group {
+                    return true;
+                }
+                let inst = &self.insts[*id];
+                let owner = self
+                    .groups
+                    .iter()
+                    .rev()
+                    .find(|&&stage| stage <= *id && *id < self.insts[stage].end);
+                !inst.obj.is_group()
+                    && owner.is_none_or(|&stage| stage == group)
+                    && (open.contains(id)
+                        || key
+                            .iter()
+                            .any(|&(facet, _, _)| (*id..inst.end).contains(&(facet as usize))))
+            })
+            .flat_map(|(_, bindings)| bindings)
+            .filter(|b| b.weight > 0.0)
+    }
+
     pub fn key(&self, st: &St) -> Key {
         self.key_with_zone_frames(st, None)
     }
@@ -507,7 +581,7 @@ impl Tree {
     /// Computes the key for `st` with an optional per-zone elapsed frame count
     /// (`frames - entry_frames`) exposed to phase-aware lenses via [`Cx::zone_frames`].
     pub fn key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
-        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false, zone_frames };
+        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false, zone_frames, open: None };
         self.insts[0].obj.eval(st, &mut cx);
         cx.key
     }
@@ -553,6 +627,7 @@ pub struct Cx<'a> {
     key: Key,
     /// Set by [`Cx::absorb`]: nothing more is written.
     absorbed: bool,
+    open: Option<&'a mut Vec<usize>>,
     /// Optional elapsed frames in the current zone (`frames - entry_frames`).
     pub zone_frames: Option<u32>,
 }
@@ -600,6 +675,9 @@ impl Cx<'_> {
     }
 
     pub fn all_children(&mut self) {
+        if !self.absorbed && let Some(open) = &mut self.open {
+            open.push(self.cur);
+        }
         for i in 0..self.n_children() {
             self.child(i);
         }

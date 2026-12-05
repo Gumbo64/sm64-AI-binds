@@ -14,7 +14,7 @@ pub fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
         act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
-        floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
+        floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
         wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, objects: None,
     }
 }
@@ -25,7 +25,7 @@ pub fn obj(bhv: &str, slot: u16, pos: [f32; 3]) -> Obj {
     let b = bhv_addr(bhv).unwrap_or_else(|| panic!("unknown behaviour {bhv}"));
     Obj {
         id: ObjId { bhv: b, home: [0; 3] }, slot, bhv: b, pos, home: pos, interact_type: 0, interact_status: 0, action: 0,
-        health: 0, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, yaw: 0, raw_1ac: [0; 4],
+        health: 0, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
     }
 }
 

@@ -117,6 +117,7 @@ fn col_index(ix: i32, iz: i32) -> usize {
 }
 
 /// A static floor triangle: vertices, normal, type.
+#[derive(Clone)]
 pub struct Tri {
     pub v: [[f32; 3]; 3],
     pub n: [f32; 3],
@@ -642,16 +643,31 @@ pub fn read_walls(m: &[u8]) -> Vec<Tri> {
 }
 
 fn read_list(m: &[u8], list: usize) -> (Vec<Tri>, HashSet<u32>) {
+    read_partition(m, partition(), list, |_| true)
+}
+
+/// Snapshot the moving partition for the quarter-step wall and floor probes.
+pub fn dynamic_faces(m: &[u8], list: usize) -> Vec<Tri> {
+    read_partition(m, crate::layout::addrs().gDynamicSurfacePartition as usize, list, |_| true).0
+}
+
+/// Read floor triangles belonging to one object in the live dynamic partition.
+pub fn platform_floors(m: &[u8], object: u32) -> Vec<Tri> {
+    read_partition(m, crate::layout::addrs().gDynamicSurfacePartition as usize, 0,
+        |surf| rd_u32(m, surf + SURFACE_OBJECT) == Some(object)).0
+}
+
+fn read_partition(m: &[u8], base: usize, list: usize, include: impl Fn(usize) -> bool) -> (Vec<Tri>, HashSet<u32>) {
     let mut seen = HashSet::new();
     let mut tris = Vec::new();
     for cell in 0..CELLS * CELLS {
-        let head = partition() + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
+        let head = base + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
         let mut node = rd_u32(m, head).unwrap_or(0);
         let mut guard = 0;
         while node != 0 && guard < 100_000 {
             guard += 1;
             let Some(surf) = rd_u32(m, node as usize + 4) else { break };
-            if surf != 0 && seen.insert(surf) {
+            if surf != 0 && seen.insert(surf) && include(surf as usize) {
                 let s = surf as usize;
                 let v = |k: usize| -> Option<[f32; 3]> {
                     Some([rd_i16(m, s + k)? as f32, rd_i16(m, s + k + 2)? as f32, rd_i16(m, s + k + 4)? as f32])

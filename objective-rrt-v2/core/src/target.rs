@@ -1,0 +1,362 @@
+//! Atlas target expressions and resolved three-dimensional collision volumes.
+//! A Stage or facet may include the following in its atlas parameters:
+//! ```json
+//! {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 3,
+//!   "target": {"kind": "Cylinder", "x": 40, "z": 60, "r": 80, "y_min": 5, "y_max": 120}}]}
+//! ```
+use serde::Deserialize;
+
+pub type Point = [f32; 3];
+pub fn add(a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| a[i] + b[i])
+}
+pub fn sub(a: Point, b: Point) -> Point {
+    std::array::from_fn(|i| a[i] - b[i])
+}
+pub fn scale(a: Point, k: f32) -> Point {
+    a.map(|x| x * k)
+}
+pub fn dot(a: Point, b: Point) -> f32 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
+}
+fn cross(a: Point, b: Point) -> Point {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+fn unit(a: Point) -> Point {
+    scale(a, 1.0 / a[0].hypot(a[1]).hypot(a[2]))
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
+pub enum TargetVolume {
+    Painting {
+        course: u8,
+    },
+    NearestDoor,
+    Warp {
+        id: u8,
+    },
+    ActiveStar,
+    NearestCoin,
+    Platform {
+        beh_hint: String,
+    },
+    GuideTransition {
+        lookahead_min: u32,
+        lookahead_max: u32,
+        pad: f32,
+    },
+    Box {
+        min: Point,
+        max: Point,
+    },
+    /// Local axes are tangent, bitangent, normal. A +Z normal gives world XYZ.
+    Slab {
+        center: Point,
+        normal: Point,
+        half_extents: Point,
+    },
+    Cylinder {
+        x: f32,
+        z: f32,
+        r: f32,
+        y_min: f32,
+        y_max: f32,
+    },
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub enum BoundKind {
+    #[serde(rename = "Inverse::GoTo", alias = "inverse_goto")]
+    InverseGoTo,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BoundDirective {
+    pub kind: BoundKind,
+    pub target: TargetVolume,
+    pub weight: f64,
+}
+
+impl BoundDirective {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !self.weight.is_finite() || self.weight < 0.0 {
+            return Err("weight must be finite and nonnegative");
+        }
+        self.target.validate()
+    }
+}
+
+impl TargetVolume {
+    pub fn validate(&self) -> Result<(), &'static str> {
+        let finite = |p: &Point| p.iter().all(|x| x.is_finite());
+        match self {
+            Self::Box { min, max }
+                if !finite(min)
+                    || !finite(max)
+                    || (0..3).any(|i| min[i] >= max[i] || !(max[i] - min[i]).is_finite()) =>
+            {
+                Err("box requires finite min < max on every axis")
+            }
+            Self::Slab {
+                center,
+                normal,
+                half_extents,
+            } if !finite(center)
+                || !finite(normal)
+                || !dot(*normal, *normal).is_normal()
+                || !finite(half_extents)
+                || half_extents.iter().any(|x| *x <= 0.0) =>
+            {
+                Err("slab requires a finite center, nonzero normal and positive half_extents")
+            }
+            Self::Cylinder {
+                x,
+                z,
+                r,
+                y_min,
+                y_max,
+            } if ![x, z, r, y_min, y_max].iter().all(|x| x.is_finite())
+                || *r <= 0.0
+                || y_min >= y_max =>
+            {
+                Err("cylinder requires positive radius and y_min < y_max")
+            }
+            Self::GuideTransition {
+                lookahead_min,
+                lookahead_max,
+                pad,
+            } if lookahead_min > lookahead_max
+                || *lookahead_max == 0
+                || !pad.is_finite()
+                || *pad <= 0.0 =>
+            {
+                Err("guide requires an ordered forward window and positive pad")
+            }
+            Self::Painting { course } if !(1..=25).contains(course) => Err("course must be 1..25"),
+            Self::Platform { beh_hint } if beh_hint.trim().is_empty() => {
+                Err("platform requires a behavior hint")
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub fn explicit(&self) -> Option<Volume> {
+        self.validate().ok()?;
+        match *self {
+            Self::Box { min, max } => Some(Volume::cuboid(
+                add(scale(min, 0.5), scale(max, 0.5)),
+                scale(sub(max, min), 0.5),
+            )),
+            Self::Slab {
+                center,
+                normal,
+                half_extents,
+            } => {
+                let n = unit(normal);
+                let up = if n[1].abs() < 0.999 {
+                    [0., 1., 0.]
+                } else {
+                    [0., 0., 1.]
+                };
+                let u = unit(cross(up, n));
+                Some(Volume::Box {
+                    center,
+                    axes: [u, cross(n, u), n],
+                    half: half_extents,
+                })
+            }
+            Self::Cylinder {
+                x,
+                z,
+                r,
+                y_min,
+                y_max,
+            } => Some(Volume::Cylinder {
+                center: [x, 0.5 * y_min + 0.5 * y_max, z],
+                r,
+                half_y: 0.5 * y_max - 0.5 * y_min,
+            }),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Volume {
+    Box {
+        center: Point,
+        axes: [Point; 3],
+        half: Point,
+    },
+    Cylinder {
+        center: Point,
+        r: f32,
+        half_y: f32,
+    },
+    /// Vertical extrusion of an actual floor triangle (including sloped triangles).
+    Floor {
+        vertices: [Point; 3],
+        height: f32,
+    },
+}
+
+impl Volume {
+    pub fn cuboid(center: Point, half: Point) -> Self {
+        Self::Box {
+            center,
+            half,
+            axes: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]],
+        }
+    }
+    pub fn center(&self) -> Point {
+        match *self {
+            Self::Box { center, .. } | Self::Cylinder { center, .. } => center,
+            Self::Floor {
+                vertices: [a, b, c],
+                height,
+            } => {
+                let edge = |u: Point, v: Point| (u[0] - v[0]).hypot(u[2] - v[2]);
+                let (ab, bc, ca) = (edge(a, b), edge(b, c), edge(c, a));
+                let incenter = scale(
+                    add(add(scale(a, bc), scale(b, ca)), scale(c, ab)),
+                    1. / (ab + bc + ca),
+                );
+                add(incenter, [0., height / 2., 0.])
+            }
+        }
+    }
+
+    /// Radius available at the interior sample, used to choose among several
+    /// collision faces belonging to the same painting or platform.
+    pub fn margin(&self) -> f32 {
+        match *self {
+            Self::Box { half, .. } => half.into_iter().fold(f32::INFINITY, f32::min),
+            Self::Cylinder { r, half_y, .. } => r.min(half_y),
+            Self::Floor {
+                vertices: [a, b, c],
+                height,
+            } => {
+                let edge = |u: Point, v: Point| (u[0] - v[0]).hypot(u[2] - v[2]);
+                let twice_area = cross(sub(b, a), sub(c, a))[1].abs();
+                (twice_area / (edge(a, b) + edge(b, c) + edge(c, a))).min(height / 2.)
+            }
+        }
+    }
+
+    /// For floors, clamp horizontally first, then vertically to the floor column.
+    pub fn project(&self, p: Point) -> Point {
+        match *self {
+            Self::Box { center, axes, half } => {
+                let d = sub(p, center);
+                (0..3).fold(center, |q, i| {
+                    add(q, scale(axes[i], dot(d, axes[i]).clamp(-half[i], half[i])))
+                })
+            }
+            Self::Cylinder { center, r, half_y } => {
+                let [x, y, z] = sub(p, center);
+                let k = r / x.hypot(z).max(r);
+                add(center, [x * k, y.clamp(-half_y, half_y), z * k])
+            }
+            Self::Floor {
+                vertices: [a, b, c],
+                height,
+            } => {
+                let n = cross(sub(b, a), sub(c, a));
+                let mut q = [
+                    p[0],
+                    a[1] - ((p[0] - a[0]) * n[0] + (p[2] - a[2]) * n[2]) / n[1],
+                    p[2],
+                ];
+                if [(a, b), (b, c), (c, a)]
+                    .iter()
+                    .any(|&(l, h)| cross(sub(h, l), sub(q, l))[1] * n[1] < 0.)
+                {
+                    q = [(a, b), (b, c), (c, a)]
+                        .map(|(l, h)| {
+                            let e = sub(h, l);
+                            let t = ((p[0] - l[0]) * e[0] + (p[2] - l[2]) * e[2])
+                                / (e[0] * e[0] + e[2] * e[2]);
+                            add(l, scale(e, t.clamp(0., 1.)))
+                        })
+                        .into_iter()
+                        .min_by(|l, h| {
+                            (p[0] - l[0])
+                                .hypot(p[2] - l[2])
+                                .total_cmp(&(p[0] - h[0]).hypot(p[2] - h[2]))
+                        })
+                        .unwrap();
+                }
+                q[1] = p[1].clamp(q[1], q[1] + height);
+                q
+            }
+        }
+    }
+
+    /// Near boundary, interior margin, and continuation along incoming momentum.
+    pub fn samples(&self, from: Point, velocity: Point) -> [Point; 3] {
+        let c = self.center();
+        let d = if dot(velocity, velocity) > 1. {
+            velocity
+        } else {
+            sub(c, from)
+        };
+        let far = self.project(add(c, scale(d, 65536.)));
+        // Keep a boundary witness reachable even for very tall painting
+        // columns or PU boxes. A percentage-only inset can cost thousands of units.
+        let inset = |q| {
+            let inward = sub(c, q);
+            add(
+                q,
+                scale(
+                    inward,
+                    0.02_f32.min(1.0 / dot(inward, inward).sqrt().max(1.0)),
+                ),
+            )
+        };
+        [inset(self.project(from)), c, inset(far)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn samples_stay_in_oriented_slab_and_cylinder() {
+        for v in [
+            TargetVolume::Slab {
+                center: [10.; 3],
+                normal: [1., 0., 1.],
+                half_extents: [80., 12., 1.],
+            },
+            TargetVolume::Cylinder {
+                x: 20.,
+                z: -5.,
+                r: 17.,
+                y_min: 4.,
+                y_max: 20.,
+            },
+        ] {
+            let v = v.explicit().unwrap();
+            let [near, center, far] = v.samples([-90.; 3], [1.; 3]);
+            assert!(crate::dist(near, center) > 1. && crate::dist(far, center) > 1.);
+            for p in [near, center, far] {
+                assert!(crate::dist(v.project(p), p) < 0.001);
+            }
+        }
+    }
+    #[test]
+    fn sloped_triangle_excludes_empty_half_of_bounding_box() {
+        let v = Volume::Floor {
+            vertices: [[0., 0., 0.], [10., 10., 0.], [0., 0., 10.]],
+            height: 2.,
+        };
+        assert_eq!(v.project([2., 3., 2.]), [2., 3., 2.]);
+        assert_eq!(v.project([8., 10., 8.]), [5., 7., 5.]);
+    }
+}

@@ -8,6 +8,9 @@
 //!      Bowser/credits status, Directive success/met/added table, stall diagnosis,
 //!      and optional Frame-0 verified `.m64` export!
 
+#[path = "atlas_audit/inverse.rs"]
+mod inverse;
+
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use anyhow::{Context, Result, bail};
@@ -32,6 +35,7 @@ fn atlas_audit_help() -> &'static str {
     concat!(
         "atlas_audit — OSS2 Atlas Linter, Reference-Replay Loop Auditor & Run Inspector\n\n",
         "USAGE:\n",
+        "  atlas_audit inverse --m64 MOVIE --rom ROM --from F --to F --target JSON [--guide-m64 MOVIE --guide-rom ROM --guide-frame F]\n",
         "  atlas_audit validate --atlas <atlas.json> [--json]\n",
         "  atlas_audit tas      --atlas <atlas.json> --m64 <tas.m64> [OPTIONS]\n",
         "  atlas_audit run      --dir <run_dir> [OPTIONS]\n\n",
@@ -652,6 +656,7 @@ fn main() -> Result<()> {
         bail!("missing subcommand (expected validate, tas, or run)");
     };
     match cmd {
+        "inverse" => inverse::run(&args[2..]),
         "validate" => {
             let (mut atlas, mut json) = (None, false);
             let mut i = 2;

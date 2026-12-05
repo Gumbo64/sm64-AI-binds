@@ -170,6 +170,11 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             floor_obj: floor_obj.map(|o| ((o - pool) / OBJECT_SIZE) as u16),
             floor_obj_vy: floor_obj.map(|o| m.f32(o + OBJ_oVelY)),
             floor_obj_y: floor_obj.map(|o| m.f32(o + OBJ_oPosY)),
+            action_state: m.i16(mario + MARIO_actionState) as u16,
+            prev_action: m.u32(mario + MARIO_prevAction),
+            cannon_base_yaw: (m.u32(mario + MARIO_action) == ACT_IN_CANNON)
+                .then(|| m.pool_obj(mario + MARIO_marioObj)).flatten()
+                .map(|obj| m.i32(obj + 0x10c) as i16),
             action_timer: m.i16(mario + MARIO_actionTimer) as u16,
             cap_timer: m.i16(mario + MARIO_capTimer) as u16,
             wall_normal: m.surface(mario + MARIO_wall).map(|w| m.vec3(w + SURFACE_normal)),
@@ -308,6 +313,7 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                 held_state: m.u32(o + OBJ_oHeldState),
                 intangible_timer: m.i32(o + OBJ_oIntangibleTimer),
                 yaw: m.i32(o + OBJ_oFaceAngleYaw),
+                pitch_roll: [m.i32(o + OBJ_oFaceAngleYaw - 4), m.i32(o + OBJ_oFaceAngleRoll)],
                 raw_1ac: [0, 2, 4, 6].map(|k| m.i16(o + 0x1AC + k)),
             })
         })

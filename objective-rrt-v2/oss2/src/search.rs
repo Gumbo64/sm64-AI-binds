@@ -2322,7 +2322,8 @@ impl Search {
             assigned.push(jobs_opt[best_pos].take().unwrap());
         }
         let (archive, tree, cfg, kinds) = (&self.archive, &self.tree, &self.cfg, &self.kinds);
-        let route = self.speed.as_ref().filter(|_| cfg.speed.ga_route).map(|s| s.route.as_ref());
+        let guide = self.speed.as_ref().map(|s| s.route.as_ref());
+        let route = guide.filter(|_| cfg.speed.ga_route);
         let mut done: Vec<(usize, Done)> = (self.workers.par_iter_mut().zip(assigned))
             .map(|(w, (orig_idx, job))| {
                 let src = match &job {
@@ -2340,7 +2341,7 @@ impl Search {
                             Some(r) if !cfg.speed.ga_hybrid || rng.random_bool(route_p) => {
                                 crate::speed::expand_route(w, archive, tree, cfg, r, src, rng)?
                             }
-                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, src, rng)?,
+                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, guide, src, rng)?,
                         })
                     }
                 };
@@ -2464,6 +2465,7 @@ impl Search {
                         &self.tree,
                         &self.cfg,
                         &self.kinds,
+                        self.speed.as_ref().map(|s| s.route.as_ref()),
                         src,
                         &mut rng,
                     )? {

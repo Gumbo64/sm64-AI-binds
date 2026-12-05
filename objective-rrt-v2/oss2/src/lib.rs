@@ -21,6 +21,7 @@
 pub use objective_scattershot::{objective, objectives, util};
 
 pub mod archive;
+pub mod bindings;
 mod archive_cold;
 mod archive_port;
 pub mod build_guard;

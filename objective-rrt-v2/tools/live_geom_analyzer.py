@@ -4,6 +4,9 @@
 Distances use the live integer collision triangles. Between consecutive poses
 the seam test interpolates matching vertices. Floor probes sample Mario's and
 nearby stars' surroundings using the engine's cell and floor-list ordering.
+The solve subcommand accepts the atlas TargetVolume JSON and replays each
+generation-zero input plan. first_hit_after counts inputs from the source
+frame, and is null when the proposal misses.
 """
 import argparse
 from collections import defaultdict
@@ -15,9 +18,11 @@ import json
 import math
 from pathlib import Path
 import re
+import subprocess
 import struct
+import sys
 
-from oss2_cli import CliError, Emu, jc, load_power_on_movie, replay_window
+from oss2_cli import ATLAS_AUDIT, ROM_FILE, CliError, Emu, jc, load_power_on_movie, replay_window
 
 
 BOUNDARY = 8192
@@ -270,6 +275,15 @@ class Owner:
     pitch_velocity: int
     seesaw_pitch_velocity: float | None = None
 
+    origin: tuple = (0., 0., 0.)
+    velocity: tuple = (0., 0., 0.)
+    yaw: int = 0
+    roll: int = 0
+    yaw_velocity: int = 0
+    roll_velocity: int = 0
+    pendulum: tuple | None = None
+    seesaw_load: float | None = None
+
     def report(self):
         row = {"slot": self.slot, "behavior": f"{self.behavior:#010x}", "name": self.name or None,
                "action": self.action, "timer": self.timer, "face_angle_pitch": self.pitch,
@@ -291,6 +305,10 @@ class Scene:
     dynamic_floors: dict
     owners: dict
     warp_op: int = 0
+    world_pos: tuple | None = None
+    velocity: tuple = (0., 0., 0.)
+    forward_vel: float = 0.
+    yaw: int = 0
 
     def floor(self, pos):
         x, y, z = map(signed16, pos)
@@ -338,6 +356,8 @@ def read_scene(emu, radius):
     cells = set()
     for pos in centers.values():
         cells.update(cells_in_box((pos, pos), radius + SEAM_LIMIT))
+    if centers and getattr(st, "fvel", 0.) < -16:
+        cells = {(x, z) for x in range(16) for z in range(16)}
     static, static_floors = read_partition(emu, False, sorted(cells))
     # Index every loaded dynamic triangle so a moving surface retains its owner-local index
     # even when it leaves some of the cells being probed.
@@ -357,11 +377,27 @@ def read_scene(emu, radius):
             behavior = jc.read_u32(emu.b, p + jc.OBJ_behavior)
             name = names.get(behavior & 0xFFFFFF, "")
             seesaw_vel = jc.read_f32(emu.b, p + jc.OBJ_oSeesawPlatformPitchVel) if name == "bhvSeesawPlatform" else None
+            pendulum = None
+            if name == "bhvTTCPendulum":
+                pendulum = (*[jc.read_f32(emu.b, p + k) for k in (0xF4, 0xF8, 0xFC, 0x100)],
+                            jc.read_i32(emu.b, p + 0x104), st.ttc_speed)
+            load = None
+            if seesaw_vel is not None and "gMarioStates" in emu.A:
+                mario = jc.read_u32(emu.b, emu.A["gMarioStates"] + jc.MARIO_marioObj)
+                # Object.platform is a pointer to the platform Mario is riding.
+                if mario and jc.read_u32(emu.b, mario + 0x214) == p:
+                    yaw = jc.read_i32(emu.b, p + jc.OBJ_oMoveAngleYaw)
+                    diff = jc.read_i32(emu.b, p + 0x160) - yaw
+                    load = jc.read_f32(emu.b, p + 0x15C) * math.cos(diff * math.tau / 65536)
             owners[p] = Owner(slot, behavior, name,
                               jc.read_u32(emu.b, p + jc.OBJ_collisionData),
                               jc.read_i32(emu.b, p + jc.OBJ_oAction), jc.read_i32(emu.b, p + jc.OBJ_oTimer),
                               jc.read_i32(emu.b, p + jc.OBJ_oFaceAnglePitch),
-                              jc.read_i32(emu.b, p + jc.OBJ_oAngleVelPitch), seesaw_vel)
+                              jc.read_i32(emu.b, p + jc.OBJ_oAngleVelPitch), seesaw_vel,
+                              tuple(jc.read_f32(emu.b, p + k) for k in (0xA0, 0xA4, 0xA8)),
+                              tuple(jc.read_f32(emu.b, p + k) for k in (0xAC, 0xB0, 0xB4)),
+                              *(jc.read_i32(emu.b, p+k) for k in (0xD4, 0xD8, 0x118, 0x11C)),
+                              pendulum, load)
         owner = owners[tri.owner]
         identity = (owner.slot, owner.behavior, owner.model)
         index = indices[identity]
@@ -370,7 +406,9 @@ def read_scene(emu, radius):
     terrain = jc.read_u16(emu.b, area + 2) if 0 < area <= emu.mlen - 4 else 0
     warp_op = jc.read_i16(emu.b, emu.A["sDelayedWarpOp"])
     return Scene(emu.frame, (st.level, st.area), terrain, centers, static, dynamic,
-                 static_floors, {cell: dynamic_floors[cell] for cell in cells}, owners, warp_op)
+                 static_floors, {cell: dynamic_floors[cell] for cell in cells}, owners, warp_op,
+                 st.pos if centers else None, getattr(st, "vel", (0., 0., 0.)),
+                 getattr(st, "fvel", 0.), getattr(st, "yaw", 0))
 
 
 def steep_limit(surface_type, terrain):
@@ -574,6 +612,219 @@ def pocket_events(scene, previous, radius):
         yield from best.items()
 
 
+def clip_height(poly, y, above):
+    clipped = []
+    for i, b in enumerate(poly):
+        a = poly[i - 1]
+        keep_a, keep_b = (a[1] >= y, b[1] >= y) if above else (a[1] <= y, b[1] <= y)
+        if keep_a != keep_b:
+            clipped.append(lerp(a, b, (y - a[1]) / (b[1] - a[1])))
+        if keep_b:
+            clipped.append(b)
+    return clipped
+
+
+def cylinder_wall(a, b, vertices):
+    """Horizontal r=50, h=160 cylinder swept between two feet at the same height."""
+    poly = clip_height(clip_height(vertices, a[1], True), a[1] + 160, False)
+    if not poly:
+        return False
+    flat = lambda p: (p[0], 0, p[2])
+    poly = [flat(p) for p in poly]
+    for i, v in enumerate(poly):
+        if segment_pair_sq(flat(a), flat(b), poly[i - 1], v) <= 50 ** 2:
+            return True
+    # A near-horizontal wall can cover the whole disk in projection.
+    for p in (flat(a), flat(b)):
+        sides = [cross(sub(v, poly[i - 1]), sub(p, v))[1] for i, v in enumerate(poly)]
+        if min(sides) > 0 or max(sides) < 0:
+            return True
+    return False
+
+
+def quarter_sweep(scene, start, yaw, fv):
+    """Probe a horizontal release. Collision samples repeat in X/Z every 65536u."""
+    theta = yaw * math.tau / 65536
+    dx, dz = fv * math.sin(theta) / 4, fv * math.cos(theta) / 4
+    walls = [tri for tri in chain(scene.static.values(), scene.dynamic.values())
+             if tri.kind == "wall" and tri.surface_type != CAMERA_BOUNDARY]
+    rows = []
+    for q in range(1, 5):
+        a = (start[0] + (q - 1) * dx, start[1], start[2] + (q - 1) * dz)
+        b = (a[0] + dx, a[1], a[2] + dz)
+        end = tuple(map(signed16, b))
+        contacts = [w.address for w in walls if cylinder_wall(end, end, w.vertices)]
+        crossed = set()
+        # Split at PU boundaries so wrapping cannot invent a sweep through the
+        # main universe. Each interval lies wholly in one translated partition.
+        cuts = {0., 1.}
+        complete = True
+        for coord, delta in ((a[0], dx), (a[2], dz)):
+            if delta:
+                low, high = sorted((coord, coord + delta))
+                first = math.ceil((low - 32768) / 65536)
+                last = math.ceil((high - 32768) / 65536)
+                # Endpoint probes remain exact at hyperspeeds. Bound the
+                # optional continuous visualization on multi-million-PU rays.
+                if last - first > 128:
+                    complete = False
+                    break
+                for k in range(first, last):
+                    cuts.add((32768 + k * 65536 - coord) / delta)
+        cuts = sorted(cuts) if complete else []
+        for t0, t1 in zip(cuts, cuts[1:]):
+            mid = lerp(a, b, (t0 + t1) / 2)
+            offset = (65536 * math.floor((mid[0] + 32768) / 65536),
+                      int(a[1]) - signed16(a[1]), 65536 * math.floor((mid[2] + 32768) / 65536))
+            lo, hi = sub(lerp(a, b, t0), offset), sub(lerp(a, b, t1), offset)
+            crossed.update(w.address for w in walls if cylinder_wall(lo, hi, w.vertices))
+        kind, surface, height = scene.floor(b)
+        rows.append({"q": q, "end": b, "pu": ((int(b[0])-end[0])//65536, (int(b[2])-end[2])//65536),
+                     "floor": kind, "floor_height": height, "contact_walls": contacts,
+                     "crossed_walls": sorted(crossed) if complete else None,
+                     "step_reachable": bool(surface and end[1] - 100 <= height <= end[1] + 78)})
+    return rows
+
+
+def rotate(p, angles):
+    """SM64 Z-X-Y object orientation, in 65536 units per revolution."""
+    x, y, z = p
+    pitch, yaw, roll = (a * math.tau / 65536 for a in angles)
+    sr, cr = math.sin(roll), math.cos(roll)
+    x, y = cr*x - sr*y, sr*x + cr*y
+    sp, cp = math.sin(pitch), math.cos(pitch)
+    y, z = cp*y - sp*z, sp*y + cp*z
+    sy, cy = math.sin(yaw), math.cos(yaw)
+    return (cy*x + sy*z, y, cy*z - sy*x)
+
+
+def platform_angles(owner, frames, rates):
+    angles = (owner.pitch, owner.yaw, owner.roll)
+    result = [a + r * frames for a, r in zip(angles, rates)]
+    if owner.seesaw_pitch_velocity is None and owner.pendulum is None:
+        return result
+    # Interpolate fractional display frames between integer behavior updates.
+    pitch, velocity = owner.pitch, owner.seesaw_pitch_velocity
+    pendulum = owner.pendulum
+    before = (pitch, owner.roll)
+    after = before
+    for _ in range(math.ceil(frames)):
+        before = after
+        if velocity is not None:
+            pitch += int(velocity)
+            if owner.seesaw_load is None:
+                start = pitch
+                pitch += int(velocity)
+                if pitch == 0 or (ctypes.c_int32(pitch * start).value < 0 and abs(velocity) < 6):
+                    pitch, velocity = 0, 0.
+                else:
+                    accel = -3 if pitch >= 0 else 3
+                    velocity += accel * (3 if velocity * accel < 0 else 1)
+            else:
+                accel = owner.seesaw_load * (0.04 if owner.seesaw_load * velocity < 0 else 0.02)
+                velocity = min(50., max(-50., velocity + accel))
+        roll = before[1]
+        if pendulum is not None:
+            direction, angle, speed, accel, delay, setting = pendulum
+            if setting != 3:
+                if delay:
+                    delay -= 1
+                else:
+                    if angle * direction > 0:
+                        direction = -direction
+                    speed += accel * direction
+                    if speed == 0 and setting == 2:
+                        return None
+                    angle += speed
+            roll = int(angle)
+            pendulum = direction, angle, speed, accel, delay, setting
+        after = pitch, roll
+    fraction = frames - math.floor(frames) or 1.
+    if velocity is not None:
+        result[0] = before[0] + fraction * (after[0] - before[0])
+    if pendulum is not None:
+        result[2] = before[1] + fraction * (after[1] - before[1])
+    return result
+
+
+def project_platform(tri, owner, frames, old_owner=None):
+    angles = (owner.pitch, owner.yaw, owner.roll)
+    rates = (int(owner.seesaw_pitch_velocity) if owner.seesaw_pitch_velocity is not None else owner.pitch_velocity,
+             owner.yaw_velocity, owner.roll_velocity)
+    velocity = owner.velocity
+    if old_owner and (owner.slot, owner.behavior, owner.model) == (old_owner.slot, old_owner.behavior, old_owner.model):
+        # Pendulums/carpets can set position/angles directly, leaving oVel at zero.
+        velocity = sub(owner.origin, old_owner.origin)
+        old_angles = (old_owner.pitch, old_owner.yaw, old_owner.roll)
+        rates = tuple(r or signed16(a - b) for r, a, b in zip(rates, angles, old_angles))
+    future = platform_angles(owner, frames, rates)
+    if future is None:
+        return {"ahead": frames, "vertices": None, "reason": "random_pendulum_reversal"}
+    # Transpose the current orthonormal basis to recover object-local vertices.
+    basis = [rotate(p, angles) for p in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+    vertices = []
+    for v in tri.vertices:
+        local = tuple(dot(sub(v, owner.origin), axis) for axis in basis)
+        rotated = rotate(local, future)
+        vertices.append(tuple(p + d * frames + rv for p, d, rv in zip(owner.origin, velocity, rotated)))
+    return {"ahead": frames, "face_angle_pitch": future[0], "vertices": vertices}
+
+
+def slope_motion(tri, velocity, terrain):
+    nx, ny, nz = tri.normal
+    along = nx * velocity[0] + nz * velocity[2]
+    if tri.kind != "floor":
+        return "wall_or_ceiling"
+    if tri.surface_type in (0x15, 0x37, 0x7A):
+        limit = 0.
+    elif tri.surface_type in (0x14, 0x2A, 0x35, 0x79):
+        limit = 0.9396926
+    elif tri.surface_type in (0x13, 0x2E, 0x36, 0x73, 0x74, 0x75, 0x78) or terrain & 7 == 6:
+        limit = 0.9848077
+    else:
+        limit = 0.7880108
+    if ny <= ctypes.c_float(limit).value or (terrain & 7 == 6 and ny < 0.9998477):
+        return "sliding_downhill" if along >= 0 else "braking_uphill"
+    return "braking_possible"
+
+
+def solve_window(args, rom):
+    """Use the live OSS2 binder and score each raw gen-0 plan in a separate replay."""
+    command = [ATLAS_AUDIT, "inverse", "--m64", args.m64, "--rom", ROM_FILE[rom],
+               "--from", str(args.first), "--to", str(args.last), "--target", json.dumps(args.target)]
+    if args.target.get("kind") == "GuideTransition":
+        if not args.guide_m64:
+            raise CliError("GuideTransition requires --guide-m64")
+        guide_rom, _, _ = load_power_on_movie(args.guide_m64, args.guide_rom)
+        command.extend(["--guide-m64", args.guide_m64, "--guide-rom", ROM_FILE[guide_rom],
+                        "--guide-frame", str(args.first if args.guide_frame is None else args.guide_frame)])
+    result = subprocess.run(command, text=True, capture_output=True)
+    if result.returncode:
+        raise CliError(result.stderr.strip() or f"atlas_audit exited {result.returncode}")
+    return json.loads(result.stdout)
+
+
+def motion_events(scene, previous, radius):
+    for key, tri in scene.dynamic.items():
+        if tri.kind != "floor" or not nearby(bounds(tri.vertices), scene.centers, radius):
+            continue
+        owner = scene.owners[tri.owner]
+        old = previous.owners.get(tri.owner) if previous and previous.frame+1 == scene.frame else None
+        yield key, {"kind": "platform_projection", "score": 20, "object": owner.report(),
+                    "slope_motion": slope_motion(tri, scene.velocity, scene.terrain),
+                    "projection": [project_platform(tri, owner, t, old) for t in (0.25, 1, 4, 16)]}
+
+
+def blj_events(scene):
+    if scene.forward_vel >= -16 or scene.world_pos is None:
+        return
+    probes = quarter_sweep(scene, scene.world_pos, scene.yaw, scene.forward_vel)
+    skipped = any(p["crossed_walls"] and set(p["crossed_walls"]) - set(p["contact_walls"])
+                  for p in probes)
+    yield "release", {"kind": "backward_release", "score": 50 if skipped else 25, "probes": probes,
+                      "forward_vel": scene.forward_vel}
+
+
 def analyze(scenes, first, radius):
     previous, episodes, rows = None, {}, []
     for scene in scenes:
@@ -582,6 +833,8 @@ def analyze(scenes, first, radius):
         if scene.frame >= first:
             sources = motion_sources(scene, previous)
             events = (
+                ("platforms", motion_events(scene, previous, radius)),
+                ("blj_probes", blj_events(scene)),
                 ("seams", seam_events(scene, sources, radius)),
                 ("slope_windows", slope_events(scene, previous, sources, radius)),
                 ("pockets", pocket_events(scene, previous, radius)),
@@ -604,11 +857,20 @@ def analyze(scenes, first, radius):
         previous = scene
     rows.sort(key=lambda row: (-row["score"], row["frame"]))
     return {category: [row for row in rows if row["category"] == category]
-            for category in ("seams", "slope_windows", "pockets", "surface_changes")}
+            for category in ("seams", "slope_windows", "pockets", "surface_changes", "platforms", "blj_probes")}
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    solve = argv[:1] == ["solve"]
+    if solve:
+        argv.pop(0)
+    parser = argparse.ArgumentParser(description=__doc__, epilog="solve MOVIE --target JSON --rom jp --from F --to F computes backward release and airborne candidates.")
+    if solve:
+        parser.add_argument("--target", required=True, type=json.loads, help="atlas TargetVolume JSON")
+        parser.add_argument("--guide-m64", help="power-on movie supplying GuideTransition events")
+        parser.add_argument("--guide-rom", choices=("jp", "us"))
+        parser.add_argument("--guide-frame", type=int, help="guide frame corresponding to --from")
     parser.add_argument("m64")
     parser.add_argument("--rom", choices=("jp", "us"), required=True)
     parser.add_argument("--from", dest="first", type=int, required=True, help="first frame, inclusive")
@@ -622,10 +884,18 @@ def main(argv=None):
             raise CliError(f"window [{args.first}, {args.last}] is outside [0, {len(pads)}] or reversed")
         if not math.isfinite(args.radius) or args.radius <= 0:
             raise CliError("--radius must be finite and positive")
-        if args.out and args.out.exists() and args.out.samefile(args.m64):
-            raise CliError("--out must differ from the input movie")
-        frames = replay_window(Emu(rom), pads, max(0, args.first - 1), args.last)
-        findings = analyze((read_scene(emu, args.radius) for emu in frames), args.first, args.radius)
+        movies = [args.m64]
+        if solve and args.guide_m64:
+            movies.append(args.guide_m64)
+        if args.out and args.out.exists() and any(args.out.samefile(movie) for movie in movies):
+            raise CliError("--out must differ from each input movie")
+        if solve:
+            if not isinstance(args.target, dict):
+                raise CliError("--target must be a JSON object")
+            findings = {"target": args.target, "solutions": solve_window(args, rom)}
+        else:
+            frames = replay_window(Emu(rom), pads, max(0, args.first - 1), args.last)
+            findings = analyze((read_scene(emu, args.radius) for emu in frames), args.first, args.radius)
         report = {"file": args.m64, "rom": rom, "from": args.first, "to": args.last,
                   "radius": args.radius, "header_problems": problems, **findings}
         output = json.dumps(report, indent=2, allow_nan=False)
@@ -633,7 +903,7 @@ def main(argv=None):
             args.out.write_text(output + "\n")
         else:
             print(output)
-    except (CliError, OSError, ValueError) as error:
+    except (CliError, OSError, ValueError, TypeError, KeyError) as error:
         parser.exit(2, f"ERROR: {error}\n")
     return 0
 

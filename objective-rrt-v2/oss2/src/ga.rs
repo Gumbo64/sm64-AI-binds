@@ -265,6 +265,21 @@ pub fn eligible_focused(
     allow_red_coins: bool,
     allow_coins: bool,
 ) -> Vec<(Arc<dyn Objective>, f64)> {
+    eligible_with_bindings(
+        st, rng, kinds, tree, frontier_focus, allow_red_coins, allow_coins, Vec::new(),
+    )
+}
+
+fn eligible_with_bindings(
+    st: &St,
+    rng: &mut SmallRng,
+    kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    tree: Option<&Tree>,
+    frontier_focus: bool,
+    allow_red_coins: bool,
+    allow_coins: bool,
+    bindings: Vec<Arc<dyn Objective>>,
+) -> Vec<(Arc<dyn Objective>, f64)> {
     if st.modal() {
         return Vec::new();
     }
@@ -273,7 +288,7 @@ pub fn eligible_focused(
     let require_100c = tree.is_some_and(|t| t.require_100c_first(st));
     let pre_100c_course = (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
     // OBRRT_SPEC: plus the declarative objectives (none when unset).
-    (obrrt_objectives::Registry.generate(st, rng).into_iter().chain(obrrt_spec::extra(st)))
+    (obrrt_objectives::Registry.generate(st, rng).into_iter().chain(obrrt_spec::extra(st)).chain(bindings))
         .filter_map(|o| {
             let okind = o.kind();
             let is_100c_star = okind == "Star::Collect" && o.key().starts_with("Star100c ");
@@ -348,10 +363,10 @@ pub fn eligible_focused(
             if atlas_w.is_some_and(|w| w <= 0.0) {
                 return None;
             }
-            let stage_declarative = tree.is_some_and(|t| {
+            let stage_declarative = okind == "Inverse::GoTo" || tree.is_some_and(|t| {
                 t.stage_bonus(st).is_some() || t.stage_directive_weight(st, okind).is_some()
             });
-            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
+            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && okind != "Inverse::GoTo" { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
             // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
             // that do not declare per-Stage `stage_bonus` or `directive_weights`, preserving
             // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
@@ -603,14 +618,15 @@ fn pick(weights: impl Iterator<Item = f64> + Clone, rng: &mut SmallRng) -> usize
 }
 
 /// One GA expansion of cell `src` (see the module doc).
-pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, kinds: &BTreeMap<&'static str, KindStats>, mut src: usize, mut rng: SmallRng) -> Result<GaOut> {
+pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, kinds: &BTreeMap<&'static str, KindStats>, guide: Option<&crate::speed::Route>, mut src: usize, mut rng: SmallRng) -> Result<GaOut> {
     let mut cell = &archive.cells[src];
     let mut p = cell.p();
     archive.restore(&mut w.ga.base, cell.node as usize)?;
     let mut st = read_state(&w.ga.base, cell.frames, true);
     let allow_red_coins = tree.tracks_red_coins(&st);
     let allow_coins = tree.tracks_coins(&st);
-    let cands = eligible_focused(&st, &mut rng, cfg.ga.learn.then_some(kinds), Some(tree), cfg.frontier_bias > 0.0, allow_red_coins, allow_coins);
+    let bindings = crate::bindings::objectives(&w.ga.base, &st, tree, archive, cell, guide);
+    let cands = eligible_with_bindings(&st, &mut rng, cfg.ga.learn.then_some(kinds), Some(tree), cfg.frontier_bias > 0.0, allow_red_coins, allow_coins, bindings);
     if cands.is_empty() {
         let (op, inputs) = plan(archive, cfg, src, &mut rng);
         let r = w.play(archive, tree, cfg, src, inputs, false)?;
@@ -628,7 +644,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
     if cfg.frontier_bias > 0.0
         && !matches!(
             obj.kind(),
-            "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+            "Inverse::GoTo" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
         )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
@@ -793,6 +809,7 @@ pub(crate) fn plan_directive_job(
     tree: &Tree,
     cfg: &Config,
     kinds: &BTreeMap<&'static str, KindStats>,
+    guide: Option<&crate::speed::Route>,
     mut src: usize,
     rng: &mut SmallRng,
 ) -> Result<Option<DirectivePlan>> {
@@ -800,7 +817,8 @@ pub(crate) fn plan_directive_job(
     let st = read_state(game, cell.frames, true);
     let allow_red_coins = tree.tracks_red_coins(&st);
     let allow_coins = tree.tracks_coins(&st);
-    let cands = eligible_focused(&st, rng, cfg.ga.learn.then_some(kinds), Some(tree), cfg.frontier_bias > 0.0, allow_red_coins, allow_coins);
+    let bindings = crate::bindings::objectives(game, &st, tree, archive, cell, guide);
+    let cands = eligible_with_bindings(&st, rng, cfg.ga.learn.then_some(kinds), Some(tree), cfg.frontier_bias > 0.0, allow_red_coins, allow_coins, bindings);
     if cands.is_empty() {
         return Ok(None);
     }
@@ -811,7 +829,7 @@ pub(crate) fn plan_directive_job(
     if cfg.frontier_bias > 0.0
         && !matches!(
             obj.kind(),
-            "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
+            "Inverse::GoTo" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
         )
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)

@@ -430,6 +430,27 @@ thread_local! {
     static EXTRA_SEEDS: std::cell::RefCell<Vec<Vec<GamePad>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+/// The caller's route seed keeps its ordinary slot. Policy and objective plans
+/// are additional raw-input individuals in both GA implementations.
+fn extra_genomes(
+    obj: &dyn Objective,
+    start: &St,
+    policy_limit: usize,
+) -> impl Iterator<Item = Vec<GamePad>> {
+    EXTRA_SEEDS
+        .with(|e| std::mem::take(&mut *e.borrow_mut()))
+        .into_iter()
+        .map(move |mut pads| {
+            pads.truncate(policy_limit);
+            pads
+        })
+        .chain(
+            obj.gen0_seeds(start)
+                .into_iter()
+                .filter(|pads| !pads.is_empty()),
+        )
+}
+
 /// Share of children of a parent with key frames (a keyed overlay's) that
 /// change only those frames' sticks, by small Gaussian steps.
 const KEY_P: f64 = 0.5;
@@ -1642,7 +1663,7 @@ impl Worker {
                 Gen::new(random_inputs(rng, h), None, ORIGIN_RANDOM)
             });
         }
-        for x in EXTRA_SEEDS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
+        for x in extra_genomes(stages[0], start, usize::MAX) {
             let raw = x.len();
             let mut pl = Gen::new(x, None, ORIGIN_SEED);
             pl.raw = raw;
@@ -2761,9 +2782,8 @@ impl Worker {
                 pop.push(r?);
             }
             // OBRRT_POLICY_SEED (+_EXTRA): further source plans, played as given.
-            for x in EXTRA_SEEDS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
-                let mut g = x;
-                g.truncate(horizon);
+            for g in extra_genomes(stages[0], start, horizon) {
+                let horizon = horizon.max(g.len());
                 RAW_PREFIX.with(|r| r.set(true));
                 let r = self.rollout(dc, stages, start, &g, None, horizon);
                 RAW_PREFIX.with(|r| r.set(seed.is_some()));
@@ -3256,6 +3276,55 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(feature = "hooked"))]
+    fn inverse_plans_enter_gen0_alongside_a_route_seed() {
+        use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
+        use rand::SeedableRng;
+        let start = St {
+            level: 24,
+            action: 0x03000880,
+            forward_vel: 30.,
+            vel: [0., 42., 30.],
+            ..Default::default()
+        };
+        let binding = BoundDirective {
+            kind: BoundKind::InverseGoTo,
+            weight: 2.,
+            target: TargetVolume::Box {
+                min: [-20., 175., 115.],
+                max: [20., 195., 175.],
+            },
+        };
+        let obj = obrrt_objectives::inverse::bind(&start, &[], &binding, None).unwrap();
+        let expected = obj.gen0_seeds(&start);
+        assert!(!expected.is_empty());
+        assert_eq!(
+            extra_genomes(&obj, &start, usize::MAX).collect::<Vec<_>>(),
+            expected
+        );
+        let path = obrrt_core::version::default_rom();
+        if !std::path::Path::new(&path).is_file() {
+            return;
+        }
+        let mut w = Worker::new(&obrrt_core::version::generator(&path).unwrap()).unwrap();
+        let route = [GamePad::new(0, 0, 0); 2];
+        let mut rng = SmallRng::seed_from_u64(15);
+        let (pop, _, _) = w
+            .gen0(&[&obj], &start, &mut rng, rh(), 0., Some(&route), None)
+            .unwrap();
+        for pads in expected
+            .iter()
+            .map(|v| v.as_slice())
+            .chain([route.as_slice()])
+        {
+            assert!(pop.iter().any(|g| g.origin == ORIGIN_SEED
+                && g.full
+                && g.raw == pads.len()
+                && g.pads == pads));
+        }
+    }
 
     #[test]
     fn regret_best_skips_disallowed_mid_lava_cut() {

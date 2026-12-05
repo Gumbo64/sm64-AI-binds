@@ -940,6 +940,9 @@ impl Blj {
 }
 
 impl Objective for Blj {
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
+        crate::inverse::blj_pads(s, self.spot.goal)
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::Every { n: 1, air: true }

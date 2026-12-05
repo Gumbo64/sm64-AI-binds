@@ -13,6 +13,7 @@ pub struct Addrs {
     pub gCurrCourseNum: u32,
     pub gCurrLevelNum: u32,
     pub gCurrSaveFileNum: u32,
+    pub gCurrentArea: u32,
     pub gDialogBoxState: u32,
     pub gDialogID: u32,
     pub gDialogLineNum: u32,

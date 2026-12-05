@@ -1149,6 +1149,17 @@ impl CannonFire {
 const CANNON_FRESH_BIAS: f64 = 1e-6;
 
 impl Objective for CannonFire {
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
+        let target = self.target.map(|(_, p, _)| p).unwrap_or_else(|| {
+            let yaw = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+            [
+                s.pos[0] + 2000.0 * yaw.sin(),
+                s.pos[1],
+                s.pos[2] + 2000.0 * yaw.cos(),
+            ]
+        });
+        crate::inverse::cannon_pads(s, target)
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::EndOnly
