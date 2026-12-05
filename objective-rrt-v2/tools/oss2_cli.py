@@ -54,7 +54,9 @@ except ImportError:
 
 import argparse
 from collections import Counter
+from contextlib import redirect_stdout
 import ctypes
+import io
 import signal
 import json
 import math
@@ -65,6 +67,8 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
+from types import SimpleNamespace
 import time
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .../objective-rrt-v2
@@ -465,6 +469,61 @@ def cmd_slice(args):
         print(json.dumps(res, indent=2))
     else:
         print(f"SLICED {args.m64} ({len(pads)}f) -> {out} ({n}f, rom={rom.upper()}, canonical header)")
+    return 0
+
+
+def cmd_rephase(args):
+    from rephase_master import RephaseError, rebalance
+
+    def pairs(values, separator, flag):
+        try:
+            result = []
+            for value in values:
+                first, last = value.split(separator)
+                result.append((int(first), int(last)))
+            return result
+        except ValueError as exc:
+            raise CliError(f"invalid {flag} frame pair: {exc}") from exc
+
+    deletes = pairs(args.delete, "..", "--delete")
+    inserts = pairs(args.insert, ":", "--insert")
+    if os.path.realpath(args.m64) == os.path.realpath(args.out):
+        raise CliError("--out must differ from the reference movie")
+
+    hdr, pads = read_m64(args.m64)
+    _, _, problems = detect_rom(hdr, len(pads), "jp")
+    if problems:
+        raise CliError("reference must be a power-on JP movie: " + "; ".join(problems))
+    try:
+        candidate, adjustments = rebalance(Emu("jp"), pads, deletes, inserts, args.pin)
+    except RephaseError as exc:
+        raise CliError(str(exc)) from exc
+
+    output = os.path.abspath(args.out)
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".m64", delete=False) as temp:
+        pending = temp.name
+        temp.write(build_header(hdr, len(candidate), "jp"))
+        temp.write(b"".join(struct.pack(">Hbb", *pad) for pad in candidate))
+    try:
+        check = SimpleNamespace(m64=pending, rom="jp", until_frame=None, expect_stars=120,
+                                expect_grand_star=True, strict_header=True, events=False, json=True)
+        report = io.StringIO()
+        with redirect_stdout(report):
+            rc = cmd_verify(check)
+        if rc:
+            raise CliError("rephased movie failed independent Frame-0 verification")
+        grand = json.loads(report.getvalue())["checks"]["expect_grand_star"]["first_hit"]["frame"]
+        os.replace(pending, output)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
+    emit(args, {"out": args.out, "inputs": len(candidate), "input_delta": len(candidate) - len(pads),
+                "grand_star_frame": grand, "adjustments": adjustments, "pass": True},
+         [f"PASS Frame-0 verification, Grand Star f{grand}",
+          *[f"  confirm f{row['reference_confirm']} neutral pad {row['before']} -> {row['after']}"
+            for row in adjustments],
+          f"WROTE {args.out} ({len(candidate)} inputs, {len(candidate) - len(pads):+d}f)"])
     return 0
 
 
@@ -2310,6 +2369,17 @@ def main(argv=None):
     sp.add_argument("--frames", type=int, required=True, help="number of inputs to keep from frame 0")
     sp.add_argument("--out", required=True, help="output .m64 path")
     sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header)")
+
+    sp = add("rephase", cmd_rephase, "Apply input edits and rebalance neutral JP act-select pads.",
+             "example: oss2_cli.py rephase master.m64 --delete 30290..30316 --out rephased.m64")
+    sp.add_argument("m64", help="reference power-on JP 120-star master")
+    sp.add_argument("--delete", action="append", default=[], metavar="START..END",
+                    help="delete input indices in the half-open reference range (repeatable)")
+    sp.add_argument("--insert", action="append", default=[], metavar="FRAME:COUNT",
+                    help="insert neutral inputs before this reference input index (repeatable)")
+    sp.add_argument("--pin", type=int, action="append", metavar="FRAME",
+                    help="require reference RNG only at these event frames (default: compare every event)")
+    sp.add_argument("--out", required=True, help="write the independently verified candidate here")
 
     sp = add("fix-header", cmd_fix_header, "Rewrite the 0x400-byte .m64 header for JP or US (inputs untouched).",
              "examples:\n  oss2_cli.py fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"

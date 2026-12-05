@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 import oss2_cli
 from oss2_cli import jc
+import rephase_master
 
 
 def mario(*, level=13, area=1, action=jc.ACT_IDLE, stars=89, save_menu=False, rng=0, **fields):
@@ -257,6 +258,73 @@ class CliErgonomicsTests(unittest.TestCase):
         self.assertEqual(summary["results"][0]["first_coin_shortfall"], {"frame": 1, "coins": 49, "baseline_coins": 50})
         self.assertEqual(summary["results"][0]["end_coins"], 0)
         self.assertIn("invariance 2/2: FAIL", err.getvalue())
+
+
+class RephaseTests(unittest.TestCase):
+    NEUTRAL = (0, 0, 0)
+    OPEN = (1, 0, 0)
+    CONFIRM = (0x8000, 0, 0)
+    GRAB = (2, 0, 0)
+
+    class Replay:
+        def __init__(self):
+            self.frame = 0
+            self.st = SimpleNamespace(level=6, area=1, stars=119, act_select=False, action=0, rng=0, gt=0)
+
+        def step(self, pad):
+            self.frame += 1
+            self.st.gt += 1
+            if pad == RephaseTests.OPEN:
+                self.st.act_select = True
+            elif self.st.act_select and pad == RephaseTests.NEUTRAL:
+                self.st.rng = (self.st.rng + 1) % 64
+            elif self.st.act_select and pad == RephaseTests.CONFIRM:
+                self.st.act_select = False
+                self.st.level = 34
+            elif self.st.level == 34 and pad == RephaseTests.GRAB:
+                self.st.action = 0x1909
+                self.st.stars = 120
+
+        def snapshot(self):
+            return self.frame, vars(self.st).copy()
+
+        def restore(self, snapshot):
+            self.frame, fields = snapshot
+            self.st = SimpleNamespace(**fields)
+
+        def course_masks(self):
+            return {"BOB": 0x7F}
+
+        def save_flags(self):
+            return 0xC0
+
+    def test_rebalances_to_restore_event_seed_and_mod64(self):
+        original = [self.OPEN, self.NEUTRAL, self.NEUTRAL, self.NEUTRAL, self.CONFIRM, self.GRAB]
+        movie, pads = rephase_master.rebalance(self.Replay(), original, deletes=[(1, 2)])
+        self.assertEqual(movie, original)
+        self.assertEqual(pads, [{"reference_confirm": 4, "before": 2, "after": 3}])
+
+    def test_removes_redundant_64_frame_act_select_pad(self):
+        original = [self.OPEN] + [self.NEUTRAL] * 67 + [self.CONFIRM, self.GRAB]
+        movie, pads = rephase_master.rebalance(self.Replay(), original)
+        self.assertEqual(movie, [self.OPEN] + [self.NEUTRAL] * 3 + [self.CONFIRM, self.GRAB])
+        self.assertEqual(pads[0]["after"], 3)
+
+    def test_combines_smaller_pads_to_restore_phase_with_explicit_pins(self):
+        menu = [self.OPEN] + [self.NEUTRAL] * 32 + [self.CONFIRM]
+        original = menu + menu + [self.GRAB]
+        movie, pads = rephase_master.rebalance(self.Replay(), original, pins=[len(original)])
+        self.assertEqual(movie, [self.OPEN, self.CONFIRM, self.OPEN, self.CONFIRM, self.GRAB])
+        self.assertEqual([row["before"] - row["after"] for row in pads], [32, 32])
+
+    def test_rejects_bad_reference_events_and_overlapping_edits(self):
+        original = [self.OPEN, self.NEUTRAL, self.CONFIRM, self.GRAB]
+        with self.assertRaisesRegex(rephase_master.RephaseError, "missing event"):
+            rephase_master.rebalance(self.Replay(), original, deletes=[(3, 4)])
+        with self.assertRaisesRegex(rephase_master.RephaseError, "inside a deletion"):
+            rephase_master.rebalance(self.Replay(), original, deletes=[(1, 3)], inserts=[(2, 1)])
+        with self.assertRaisesRegex(rephase_master.RephaseError, "RNG pin frames"):
+            rephase_master.rebalance(self.Replay(), original, pins=[1])
 
 
 class AuditWindowTests(unittest.TestCase):
