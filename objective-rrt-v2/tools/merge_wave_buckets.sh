@@ -116,7 +116,7 @@ timeout 180 python3 tools/oss2_cli.py run "$ATLAS" 2 \
   --iterations 1 --max-save-mb 512 || true
 
 if [ -f "$TMP_OUT/run/tree.bin" ] && [ -f "$TMP_OUT/run/ports.idx" ] \
-  && rg -q '^done: 1 iterations,' "$TMP_OUT/search.log"; then
+  && grep -qE '^done: 1 iterations,' "$TMP_OUT/search.log"; then
   rm -rf "$BACKUP"
   if [ -d "$SHARED_OUT" ]; then
     mv -T "$SHARED_OUT" "$BACKUP"
