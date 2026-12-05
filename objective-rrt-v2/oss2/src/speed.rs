@@ -120,6 +120,8 @@ pub struct SpeedConfig {
     pub from_frame: u32,
     /// `--speed-to <frame>`: optional upper bound on route frames sampled (0 = end).
     pub to_frame: u32,
+    /// `--keep-guide`: retain a guide route when the search reaches a goal.
+    pub keep_guide: bool,
     /// `--speed-explore <share>`: always-on off-route Directive exploration
     /// share inside speedup (0..=1), discovering fresh topologies (e.g. Owlless,
     /// clean climbs) alongside local route tightening.
@@ -133,6 +135,14 @@ pub struct SpeedConfig {
 }
 
 impl SpeedConfig {
+    pub(crate) fn allows_live_promotion(&self, regime: AdaptiveRegime) -> bool {
+        match regime {
+            AdaptiveRegime::Explore => true,
+            AdaptiveRegime::Guide => !self.keep_guide,
+            AdaptiveRegime::Solved => false,
+        }
+    }
+
     /// `--policy-seed`: every route-GA attempt first rolls out the active policies of the inventory
     /// (OBRRT_POLICY_INV, default policy/runs/inventory; OBRRT_POLICY_SEED_EXTRA more plans as extra
     /// gen-0 individuals) and adds the plans that finish ReachRoute next to the route-input seed, which

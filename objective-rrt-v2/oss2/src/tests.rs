@@ -1436,6 +1436,26 @@ fn cli_native_search_flags_parse_into_typed_config() {
 }
 
 #[test]
+fn keep_guide_opts_out_of_live_promotion_only_in_guide_mode() {
+    use crate::speed::AdaptiveRegime::{Explore, Guide, Solved};
+
+    assert!(cli(&["a.json", "--keep-guide"]).is_err());
+    for keep in [false, true] {
+        let mut flags = vec!["a.json", "--load-m64", "incumbent.m64", "--guide-m64", "ref.m64"];
+        if keep {
+            flags.push("--keep-guide");
+        }
+        let args = cli(&flags).unwrap();
+        let (mut cfg, _) = crate::run::config_from_args(&args, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+        cfg.speed.apply_regime_defaults(Guide);
+        assert!(cfg.speed.prop > 0.0, "guide propagation must stay enabled");
+        assert_eq!(cfg.speed.allows_live_promotion(Guide), !keep);
+        assert!(cfg.speed.allows_live_promotion(Explore));
+        assert!(!cfg.speed.allows_live_promotion(Solved));
+    }
+}
+
+#[test]
 fn cli_minutes_and_rng_seed_never_clobber_positionals() {
     // Positional form still works; named form works.
     let a = cli(&["a.json", "15", "42"]).unwrap();

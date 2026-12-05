@@ -77,6 +77,8 @@ pub struct Args {
     pub guide_from: Option<u32>,
     /// `--guide-to <frame>`: end frame slice inside `--guide-m64` (default end of movie).
     pub guide_to: Option<u32>,
+    /// `--keep-guide`: keep the guide attached when an incumbent or live route reaches the goal.
+    pub keep_guide: bool,
     /// `--validate-atlas`: lint the Atlas JSON (syntax, facets, directives,
     /// stage filters, shadowing, stage_bonus) and exit without running search.
     pub validate_atlas: bool,
@@ -162,7 +164,8 @@ pub fn atlas_search_help() -> &'static str {
         "  --guide-m64 <human.m64>      External reference movie to track (never merged into archive)\n",
         "  --guide-rom <rom.z64>        ROM for --guide-m64 (e.g. baserom.us.z64 while --rom is JP)\n",
         "  --guide-from <F>             Start frame slice in --guide-m64 (GUIDE movie frames)\n",
-        "  --guide-to <F>               End frame slice in --guide-m64\n\n",
+        "  --guide-to <F>               End frame slice in --guide-m64\n",
+        "  --keep-guide                 Keep grafting after the goal is reached (e.g. a loaded segment trial)\n\n",
         "TUNING:\n",
         "  --threads <N>                Worker thread count\n",
         "  --corridor <units|off>       Corridor radius in SM64 units, or 0/off (needs a route)\n",
@@ -230,6 +233,7 @@ impl Args {
         let (mut frames, mut rom, mut pipe, mut pipe_node) = (None, None, None, None);
         let (mut load_m64, mut export_m64, mut atlas_flag, mut matrix_seeds) = (None, None, None, None);
         let (mut guide_m64, mut guide_rom, mut guide_from, mut guide_to) = (None, None, None, None);
+        let mut keep_guide = false;
         let (mut validate_atlas, mut json) = (false, false);
         let (mut corridor, mut only_kinds, mut save_budget_mb, mut threads, mut prop, mut speed_explore) =
             (None, None, None, None, None, None);
@@ -274,6 +278,7 @@ impl Args {
                 "--guide-rom" => guide_rom = Some(val()?),
                 "--guide-from" => guide_from = Some(parse_num("--guide-from", &val()?)?),
                 "--guide-to" => guide_to = Some(parse_num("--guide-to", &val()?)?),
+                "--keep-guide" => keep_guide = true,
                 "--validate-atlas" => validate_atlas = true,
                 "--json" => json = true,
                 "--corridor" => corridor = Some(parse_corridor(&val()?)?),
@@ -356,6 +361,7 @@ impl Args {
         if guide_m64.is_none() && (guide_rom.is_some() || guide_from.is_some() || guide_to.is_some()) {
             bail!("--guide-rom / --guide-from / --guide-to require --guide-m64");
         }
+        anyhow::ensure!(!keep_guide || guide_m64.is_some(), "--keep-guide requires --guide-m64");
         if speed_to.is_some_and(|t: u32| t > 0) && speed_from.is_some_and(|f: u32| f >= speed_to.unwrap()) {
             bail!("--speed-from must be < --speed-to");
         }
@@ -378,6 +384,7 @@ impl Args {
             guide_rom,
             guide_from,
             guide_to,
+            keep_guide,
             validate_atlas,
             json,
             corridor: corridor.flatten(),
@@ -447,6 +454,7 @@ pub fn config_from_args(
         (None, None) => crate::archive::DEFAULT_SAVE_BUDGET_MB,
     };
     let sp = &mut c.speed;
+    sp.keep_guide = args.keep_guide;
     sp.from_frame = match (args.speed_from, env_speed_from) {
         (Some(f), _) => f,
         (None, Some(v)) => parse_num("OSS_SPEED_FROM", &v)?,
