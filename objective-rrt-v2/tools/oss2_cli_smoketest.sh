@@ -64,6 +64,9 @@ check "run passthrough + auto guide-rom" 0 bash -c "$CLI run oss2/atlases/star12
 check "run dry-run writes nothing"       0 test ! -e "$TMP/r5"
 BOBSEED=runs/jp120_pass2/anchor_21star_v018_fast.m64
 check "run --trial-*/--rng-targets flags"  0 bash -c "$CLI run oss2/atlases/coin100_bob_koopa_jp.json 10 --seed $BOBSEED --trial-from 23478 --trial-goal stars:23@6.1 --rng-targets 0x89a8,27748 --out $TMP/r6 --dry-run 2>/dev/null | grep -q -- '--trial-from 23478 --trial-goal stars:23@6.1 --rng-targets 0x89a8,0x6c64'"
+check "run +BBH:1 trial-goal valid"        0 bash -c "$CLI run oss2/atlases/star120_jp.json 5 --trial-from 23478 --trial-goal stars:27@26.1+BBH:1 --out $TMP/r6b --dry-run 2>/dev/null | grep -q -- '--trial-goal stars:27@26.1+BBH:1'"
+check "run bad +BBH:0 trial-goal -> usage" 2 $CLI run oss2/atlases/star120_jp.json 5 --trial-goal stars:27@26.1+BBH:0 --out "$TMP/r6b" --dry-run
+check "run bad +FOO:1 trial-goal -> usage" 2 $CLI run oss2/atlases/star120_jp.json 5 --trial-goal stars:27+FOO:1 --out "$TMP/r6b" --dry-run
 check "run passes no param env vars"     0 bash -c "! $CLI run oss2/atlases/coin100_bob_koopa_jp.json 10 --seed $BOBSEED --trial-from 23478 --trial-goal stars:23@6.1 --out $TMP/r6 --dry-run 2>/dev/null | grep -qE 'OSS_TRIAL|OBRRT_RNG'"
 check "run --speed-from flag"            0 bash -c "$CLI run oss2/atlases/star120_jp.json 5 --load-m64 $M1 --speed-from 30000 --out $TMP/r7 --dry-run 2>/dev/null | grep -q -- '--speed-from 30000'"
 check "run named --minutes/--rng-seed"   0 bash -c "$CLI run oss2/atlases/star120_jp.json 5 --out $TMP/r7 --dry-run 2>/dev/null | grep -q -- 'star120_jp.json --minutes 5.0 --rng-seed 1 '"
@@ -122,5 +125,24 @@ check "status lists incumbents"          0 bash -c "$CLI status | grep -q master
 check "status --visit V019 guide slice"  0 bash -c "$CLI status --visit V019 | grep -q -- '--guide-from 23657 --guide-to 26173'"
 check "status --visit 19 --json"         0 bash -c "$CLI status --visit 19 --json | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d[\"visit\"][\"guide_from\"]==23657'"
 check "status --visit V999 -> usage"     2 $CLI status --visit V999
+# --- trial-mode regression + wrong_star_mask + live diagnose ---
+check "trial-mode no false Grand-Star regression" 0 bash -c "OSS2_CLI_REEXEC=1 /workspaces/sm64-combined/sm64-binds/python/.venv/bin/python -c \"
+import sys; sys.path.insert(0, 'tools')
+import oss2_cli as c
+base = {'mode': 'trial', 'trial_goal': 'stars:66@22.1', 'trial_first_hit': 80380, 'trial_masks': {'BOB': 0x7f, 'LLL': 0x01}, 'grand_frame': 134755, 'stars': 120}
+new  = {'trial_first_hit': 80215, 'trial_masks': {'BOB': 0x7f, 'LLL': 0x01}, 'grand_frame': None, 'stars': 66, 'inputs': 80215}
+ok, msg, saved = c.compare_to_baseline(base, new)
+assert ok and saved == 165, (ok, msg, saved)
+\""
+check "wrong_star_mask catches BBH:S3 vs BBH:S1" 0 bash -c "OSS2_CLI_REEXEC=1 /workspaces/sm64-combined/sm64-binds/python/.venv/bin/python -c \"
+import sys; sys.path.insert(0, 'tools')
+import oss2_cli as c
+base = {'mode': 'trial', 'trial_goal': 'stars:27@26.1', 'trial_first_hit': 33000, 'trial_masks': {'BOB': 0x7f, 'BBH': 0x01}, 'stars': 120}
+new  = {'trial_first_hit': 32900, 'trial_masks': {'BOB': 0x7f, 'BBH': 0x04}, 'stars': 27, 'inputs': 32900}
+ok, msg, _ = c.compare_to_baseline(base, new)
+assert not ok and 'wrong_star_mask' in msg and 'BBH' in msg, (ok, msg)
+\""
+check "diagnose runs/v047_opt1 no false FAIL"    0 bash -c "$CLI diagnose runs/v047_opt1 | grep -q 'PASS improved.*+165f'"
+check "diagnose runs/opencode_ds_exam/try2b OK"  0 bash -c "$CLI diagnose runs/opencode_ds_exam/try2b | grep -q 'PASS improved.*+297f'"
 echo "SUMMARY: $pass passed, $fail failed"
 [ "$fail" = 0 ]

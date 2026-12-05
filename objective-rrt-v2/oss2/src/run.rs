@@ -154,7 +154,7 @@ pub fn atlas_search_help() -> &'static str {
         "  --json                       JSON output (with --validate-atlas)\n\n",
         "SEGMENT / TIME-TRIAL:\n",
         "  --trial-from <F>             Only sample cells at frame >= F (usually the --seed length)\n",
-        "  --trial-goal <G>             stars:N[@L.A] | keys:K[@L.A] | zone:L.A | ddd | ending | credits\n",
+        "  --trial-goal <G>             stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits\n",
         "  --speed-from <F>             Speedup: only optimize the loaded route from frame F on\n",
         "  --speed-to <F>               Speedup: ... up to frame F (0 = end)\n",
         "  --rng-targets <hex,...>      gRandomSeed16 targets for the Rng::Toggle directive (e.g. 0x89a8,0x6c64)\n\n",
