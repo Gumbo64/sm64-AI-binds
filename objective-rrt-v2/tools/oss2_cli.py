@@ -1764,16 +1764,17 @@ def cmd_run(args):
             sys.stderr.write(
                 f"[oss2_cli] WARN: {atlas} has {len(lenses)} RngLens facets "
                 f"({len(hub)} pre-painting/hub, {len(in_level)} in-level) and ALL have empty target_seeds.\n"
-                "  Course ENTRY RNG (e.g. BoB 100c 0x89a8, HMC 100c 0x6c64) is decided in the hub BEFORE the\n"
-                "  painting; in-level lenses cannot pin it. For RNG-pinned visits put target_seeds on a hub\n"
-                "  (level 6/16/26) RngLens in front of the painting (docs/RNG_LENS_GUIDE.md).\n"
+                "  For RNG-pinned visits, use the seed observed at the hub checkpoint in a hub lens.\n"
+                "  Use course-entry seeds in lenses at the corresponding course checkpoint.\n"
+                "  See docs/RNG_LENS_GUIDE.md for measuring the RNG calls between checkpoints.\n"
                 "  NOTE: --rng-targets only drives the Rng::Toggle directive; it does\n"
                 "  NOT fill RngLens target_seeds (those live in the atlas JSON).\n"
             )
         elif not any(l[1] in HUB_LEVELS for l in targeted):
             sys.stderr.write(
                 f"[oss2_cli] WARN: target_seeds are only set on in-level RngLens "
-                f"({', '.join(l[0] for l in targeted)}); entry RNG is decided in the hub before the painting.\n"
+                f"({', '.join(l[0] for l in targeted)}). For pre-warp bucketing, add a hub lens\n"
+                "  with seeds observed at its own checkpoint (docs/RNG_LENS_GUIDE.md).\n"
             )
 
     # 4. Assemble atlas_search command with ROM auto-detection (including cross-ROM --guide-rom!)
