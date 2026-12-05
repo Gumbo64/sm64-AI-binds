@@ -42,19 +42,43 @@ Outputs JSON in exact `tools/gpu_matrix/rng_composer.py` `load_toggle_bank()` sc
   }
 """
 import argparse
-import ctypes
 import json
 import multiprocessing as mp
 import os
 import sys
 import time
+from pathlib import Path
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = str(Path(__file__).resolve().parents[3])
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools"))
 
-import jp_core as jc
-from sm64_binds import SM64GameGenerator, GamePad
+from rng_edits import CAMERA_COOLDOWN, camera_space
+
+jc = SM64GameGenerator = GamePad = None
+
+
+def _load_core():
+    global jc, SM64GameGenerator, GamePad
+    import jp_core as jc
+    from sm64_binds import SM64GameGenerator, GamePad
+
+
+SNOW_ZONES = {(5, 1), (10, 1)}
+STAR_DANCES = {0x1302, 0x1303, 0x1307}
+
+
+def viewer_penalty(kind):
+    return {"stick_wiggle": 0, "stick_wiggle_2f": 1,
+            "btn_toggle": 2, "cam_toggle": 1000, "delay_1f": 3}[kind]
+
+
+def mario_pose(state):
+    return state.pos, state.vel, state.yaw, state.action
+
+
+def camera_probe_allowed(level, area, action, pads, frame):
+    return (level, area) in SNOW_ZONES and action in STAR_DANCES and camera_space(pads, frame)
 
 # Pure-Python exact SM64 random_u16() 65,114-cycle table (bit-identical to gpu_matrix.state_hash)
 def _rng_step(s):
@@ -91,7 +115,7 @@ def clamp_s8(v):
     return max(-128, min(127, int(v)))
 
 
-def gen_variants(p0, p1, include_delay=True):
+def gen_variants(p0, p1, include_delay=True, camera=False):
     """Generate top 11 high-yield 0f (and optional 1f) micro-perturbations at frame f."""
     b, sx, sy = p0
     b1, sx1, sy1 = p1
@@ -106,13 +130,11 @@ def gen_variants(p0, p1, include_delay=True):
         out.append((f"wiggle2_{dx:+d}_{dy:+d}", "stick_wiggle_2f", 0, 2,
                     [(b, clamp_s8(sx + dx), clamp_s8(sy + dy)),
                      (b1, clamp_s8(sx1 - dx), clamp_s8(sy1 - dy))]))
-    # 3. 0f button toggles (camera C-buttons / crouch Z / B)
-    for nm, bit, knd in [
-        ("CL", 0x0002, "cam_toggle"), ("CR", 0x0001, "cam_toggle"),
-        ("R", 0x0010, "cam_toggle"), ("Z", 0x2000, "btn_toggle"),
-        ("B", 0x4000, "btn_toggle"),
-    ]:
-        out.append((f"btn_{nm}", knd, 0, 1, [(b ^ bit, sx, sy)]))
+    for name, bit in (("Z", 0x2000), ("B", 0x4000)):
+        out.append((f"btn_{name}", "btn_toggle", 0, 1, [(b ^ bit, sx, sy)]))
+    if camera:
+        for name, bit in (("CL", 0x0002), ("CR", 0x0001), ("R", 0x0010)):
+            out.append((f"btn_{name}", "cam_toggle", 0, 1, [(b | bit, sx, sy)]))
     # 4. Optional 1f neutral delay (fallback if 0f sites are scarce)
     if include_delay:
         out.append(("delay_1f", "delay_1f", 1, 1, [(0, 0, 0), (b, sx, sy)]))
@@ -124,6 +146,7 @@ _W = {}
 
 
 def _init_worker(rom_path, rom_tag, pads_tup):
+    _load_core()
     gen = SM64GameGenerator.from_file(rom_path)
     g = gen.create_game()
     addr = jc.JP if rom_tag == "jp" else jc.US
@@ -161,16 +184,23 @@ def _probe_chunk(job):
         p0 = tup[f]
         p1 = tup[f + 1] if (f + 1) < len(tup) else (0, 0, 0)
 
+        camera = camera_probe_allowed(st.level, st.area, act, tup, f)
+        camera_pose = None
+        if camera:
+            g.step_game(pads[f])
+            camera_pose = mario_pose(st)
         found_opts = []
         seen_drng = set()
-        for label, kind, cost, rlen, new_p in gen_variants(p0, p1, include_delay=include_delay):
-            if f + rlen >= seg_end_f:
+        for label, kind, cost, rlen, new_p in gen_variants(p0, p1, include_delay, camera):
+            if f + rlen > seg_end_f:
                 continue
             jc.restore_mutable(gen, g, site_snap)
             st.refresh_base()
             # Apply replacement pads
             for b, sx, sy in new_p:
                 g.step_game(GamePad(b, sx, sy))
+            if kind == "cam_toggle" and mario_pose(st) != camera_pose:
+                continue
             # Replay remaining original pads to seg_end_f
             for k in range(f + rlen, seg_end_f):
                 g.step_game(pads[k])
@@ -184,7 +214,7 @@ def _probe_chunk(job):
             p = st.pos
             rp = ref_seg_end["pos"]
             ed = ((p[0] - rp[0]) ** 2 + (p[1] - rp[1]) ** 2 + (p[2] - rp[2]) ** 2) ** 0.5
-            if ed > 1.0:
+            if not ed <= 1.0:
                 continue
             dr = rng_distance(ref_seg_end["rng"], st.rng)
             if dr is None or dr == 0 or dr in seen_drng:
@@ -193,6 +223,8 @@ def _probe_chunk(job):
             found_opts.append({
                 "label": label,
                 "kind": kind,
+                "viewer_penalty": viewer_penalty(kind),
+                "base_pads": tup[f:f + rlen],
                 "cost_frames": cost,
                 "delta_rng_local": int(dr),
                 "start_frame": int(f),
@@ -207,7 +239,7 @@ def _probe_chunk(job):
 
         if found_opts:
             # Prefer 0f options first; keep up to 4 distinct options per site
-            found_opts.sort(key=lambda o: (o["cost_frames"], o["local_end_dist"]))
+            found_opts.sort(key=lambda o: (o["cost_frames"], o["viewer_penalty"], o["local_end_dist"]))
             hits.append({
                 "site_id": f"{seg_info['tag']}_f{f}",
                 "visit_idx": seg_info["visit_idx"],
@@ -254,9 +286,7 @@ def _verify_to_target(job):
             p = st.pos
             rp = ref_target["pos"]
             ed = ((p[0] - rp[0]) ** 2 + (p[1] - rp[1]) ** 2 + (p[2] - rp[2]) ** 2) ** 0.5
-            # If target_frame is in Act Select (before course spawn), painting-entry pos resets to 0.0u on spawn!
-            tol = 25.0 if st.act_select else 1.0
-            if ed > tol:
+            if not ed <= 1.0:
                 continue
             dr = rng_distance(ref_target["rng"], st.rng)
             if dr is None or dr == 0 or dr in seen_dr:
@@ -264,6 +294,9 @@ def _verify_to_target(job):
             seen_dr.add(dr)
             good_opts.append({
                 "label": opt["label"],
+                "kind": opt["kind"],
+                "viewer_penalty": opt["viewer_penalty"],
+                "base_pads": opt["base_pads"],
                 "cost_frames": opt["cost_frames"],
                 "delta_rng": int(dr),
                 "delta_rng_local": int(opt["delta_rng_local"]),
@@ -271,7 +304,7 @@ def _verify_to_target(job):
                 "start_frame": sf,
                 "replace_len": rlen,
                 "new_pads": opt["new_pads"],
-                "end_dist": 0.0 if st.act_select else round(ed, 4),
+                "end_dist": ed,
                 "nonlinear": False,  # updated by pairwise additivity check below
             })
         if good_opts:
@@ -333,16 +366,22 @@ def _check_pairwise(job):
 
 
 def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, workers, out_path, include_delay=True):
+    if rom_tag not in ("jp", "us") or min(lookback, step, workers) <= 0:
+        raise ValueError("expected jp/us ROM and positive lookback, step and workers")
+    _load_core()
     t0 = time.time()
     rom_path = jc.JP_ROM if rom_tag == "jp" else jc.US_ROM
     addr = jc.JP if rom_tag == "jp" else jc.US
     _, pads = jc.load_m64(seed_m64)
-    if target_frame is None or target_frame <= 0 or target_frame > len(pads):
+    if target_frame is None:
         target_frame = len(pads)
-    start_f = max(1650, target_frame - lookback)
-    pads_tup = [(p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in pads[:target_frame + 5]]
+    if not 0 < target_frame <= len(pads):
+        raise ValueError("target frame must be within the movie")
+    start_f = max(0, target_frame - lookback)
+    pads_tup = [(p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in pads[:target_frame + CAMERA_COOLDOWN]]
 
-    print(f"\n=== Mining [{rom_tag.upper()}] {os.path.basename(seed_m64)} window=[{start_f}..{target_frame}] (target V{target_visit:03d}, step={step}) ===", flush=True)
+    target_label = f"V{target_visit:03d}" if target_visit >= 0 else "custom"
+    print(f"\n=== Mining [{rom_tag.upper()}] {os.path.basename(seed_m64)} window=[{start_f}..{target_frame}] (target {target_label}, step={step}) ===", flush=True)
 
     # Stream once from 0..target_frame, detecting every level/area transition (natural warp-reset boundaries!)
     gen = SM64GameGenerator.from_file(rom_path)
@@ -351,7 +390,6 @@ def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, wor
 
     segments = []
     cur_seg = None
-    snaps = {}  # frame -> chunks
     prev_lv = -1
     prev_area = -1
     ref_target = None
@@ -375,7 +413,6 @@ def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, wor
                     "visit_idx": target_visit - 1,  # updated below if known
                     "chunks": jc.dump_mutable(gen, g),
                 }
-                snaps[f] = cur_seg["chunks"]
             prev_lv, prev_area = lv, ar
         g.step_game(pads[f])
 
@@ -395,15 +432,12 @@ def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, wor
 
     print(f"  Streamed to f={target_frame} in {time.time()-t0:.1f}s | target L{ref_target['level']}A{ref_target['area']} {ref_target['stars']}★ rng=0x{ref_target['rng']:04x} (idx={RNG_INDEX.get(ref_target['rng'])}) | {len(segments)} segments", flush=True)
 
-    # Build Stage-1 probe jobs (skip tiny transition segments < 40f)
+    # Sample every segment, including short checkpoint-scoped windows.
     probe_jobs = []
     for si, seg in enumerate(segments):
-        dur = seg["end_f"] - seg["start_f"]
-        if dur < 35:
-            continue
         # Sample frames across the segment (more densely on short hub segments!)
         seg_step = max(3, step // 2) if seg["level"] in (6, 16, 26) else step
-        frames = list(range(seg["start_f"] + 5, seg["end_f"] - 5, seg_step))
+        frames = list(range(seg["start_f"], seg["end_f"], seg_step))
         # Split into 2 chunks if large for load balancing across 4 workers
         chunk_sz = max(12, (len(frames) + workers - 1) // workers)
         for ci in range(0, len(frames), chunk_sz):
@@ -423,7 +457,7 @@ def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, wor
         print(f"  Stage 1 local-reset screening: {len(raw_hits)} candidate sites in {time.time()-t1:.1f}s", flush=True)
 
         # Space out sites by >= 6 frames; prioritize 0f sites (cap at 48 for >=20+ verified 0f sites!)
-        raw_hits.sort(key=lambda s: (s["options"][0]["cost_frames"], s["frame"]))
+        raw_hits.sort(key=lambda s: (s["options"][0]["cost_frames"], s["options"][0]["viewer_penalty"], s["frame"]))
         selected = []
         used_frames = []
         for h in raw_hits:
@@ -464,7 +498,7 @@ def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, wor
                 if len(pairs) >= 32:
                     break
                 sa, sb = zero_sites[i], zero_sites[j]
-                if sa["segment"] != sb["segment"] or (sb["frame"] - sa["frame"] >= 40):
+                if sb["frame"] - sa["frame"] >= 40:
                     pairs.append((sa["site_id"], sa["options"][0], sb["site_id"], sb["options"][0]))
             if len(pairs) >= 32:
                 break
@@ -512,10 +546,10 @@ def mine_bank(rom_tag, seed_m64, target_frame, lookback, target_visit, step, wor
     }
     print(f"  Stage 3 pairwise additivity: {add_ok}/{len(p_res)} exact additive ({phys_ok}/{len(p_res)} preserved end_dist<=1u) | total {stats['elapsed_sec']}s", flush=True)
 
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    Path(out_path).parent.mkdir(parents=True, exist_ok=True)
     payload = {
         "rom": rom_tag,
-        "seed_m64": seed_m64,
+        "seed_m64": str(seed_m64),
         "target_visit": target_visit,
         "target_frame": target_frame,
         "window_start_frame": earliest_snap_f,
@@ -538,8 +572,21 @@ def main():
     ap.add_argument("--preset", default="all", choices=["all", "jp_v057", "jp_v094", "jp_v101", "us_multi"])
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--step", type=int, default=12)
+    ap.add_argument("--seed-m64")
+    ap.add_argument("--target-frame", type=int, help="Frame after this many input samples (default: movie end)")
+    ap.add_argument("--lookback", type=int)
+    ap.add_argument("--out")
+    ap.add_argument("--rom", choices=("jp", "us"))
     args = ap.parse_args()
+    if any(v is not None for v in (args.seed_m64, args.target_frame, args.lookback, args.out, args.rom)):
+        if not args.seed_m64 or not args.out or not args.rom:
+            ap.error("custom mining requires --seed-m64, --rom and --out")
+        mine_bank(args.rom, args.seed_m64, args.target_frame,
+                  args.lookback if args.lookback is not None else 2400,
+                  -1, args.step, args.workers, args.out, include_delay=False)
+        return
 
+    _load_core()
     if args.preset in ("all", "jp_v057"):
         mine_bank("jp", os.path.join(BASE, "runs/jp120_v057_seed.m64"),
                   target_frame=None, lookback=8500, target_visit=57, step=args.step, workers=args.workers,
