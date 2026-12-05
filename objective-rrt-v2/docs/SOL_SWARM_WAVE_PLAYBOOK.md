@@ -15,9 +15,22 @@ Persistent runbook for launching, reviewing, merging, and compounding multi-work
 ## 2. Default 7-Worker Mix & Lane Split (16-Core PC, `--threads 2 --save-budget-mb 1200`)
 Per-course creative strats do **not** conflict (disjoint courses); only whole-run star reordering / master restitching conflicts if multiple workers thrash on it.
 
-**Provider Mix & Quota Fallback Chain (`fable → opus → sol → deepseek`):**
-- **Target wave mix (7 workers):** **`2× fable`** (Claude Code; swaps to **`opus`** when `fable`-specific quota runs out) + **`4× gpt-6.2-sol`** (Codex) + **`1× opencode-go/deepseek-v4.1-flash`** (DeepSeek Flash — near-infinite quota).
-- **Quota failover:** `fable` → `opus` → `gpt-6.2-sol` → `opencode-go/deepseek-v4.1-flash` (low-level lanes first).
+**Provider Mix & Quota Fallback Chain (`fable/opus` + `astra/sol` + `opencode-go`):**
+- **Target wave mix (7 workers):** **`2× fable`** (swaps to **`opus`** when `fable`-specific quota runs out) + **`2–4× gpt-6.2-astra`** (hard 3D geometry, BLJ/death-exit/coin-overlap atlases, Rust `--worktree` engine upgrades; swaps to **`gpt-6.2-sol`** when `astra` quota depletes) + **`0–2× gpt-6.2-sol`** (fast iterative probing/search) + **`1× opencode-go`** (test ONE expensive flagship per wave with live before/after `opencode_go_usage.py` ROI tracking, **leaving safety slack**: auto-drop to **`opencode-go/deepseek-v4.1-flash`** once rolling `>= 90%` or weekly/monthly `>= 92%` so OpenCode Go never locks out!).
+- **Coordinator (Gemini Neon) Quota Discipline:** Keep Neon turns ultra-lean (1–2 batched commands per wave turnaround, zero polling while a wave runs, offload all search/coding to workers).
+
+## 7. Live Model Specialty & ROI Tracker (Updated Every Wave)
+| Model | Best Observed Specialty | Measured Usage / ROI | Status |
+|---|---|---|---|
+| `gpt-6.2-astra` | Hard 3D geometric routing, BLJ/death-exit/coin-overlap atlases, Rust directives & engine (`--worktree`) | Smoke-tested OK; deploying Wave 7+ (`oss2` dominates wall clock so slower tokens have ~0 penalty) | **ACTIVE (Primary Codex)** |
+| `gpt-6.2-sol` | Rust engine/directive upgrades (2/2 clean unit-tested bundles!), forensic diffing, fast iterative replay/search (`134,563f`, TTM `-163f`, JRB `-121f`, BBH `-182f`) | Very high ROI & fast turns | **ACTIVE (Codex speed/failover)** |
+| `fable` (Claude) | Long-horizon 120★ macro compounding (`134,499f` live WR!) & multi-course floor compilers (Basement US order) | High ROI on macro splicing | **ACTIVE (2× per wave)** |
+| `opus` (Claude) | Direct drop-in for `fable` slots once `fable`-specific usage runs out | Smoke-tested OK (`claude-opus-5-5`) | **STANDBY (fable failover)** |
+| `opencode-go/glm-5.4` | Over-indexed on ad-hoc Python micro-scripts instead of `oss2` | **Wave 5:** `+38%` rolling, `+15%` weekly, `+7%` monthly → **0 verified wins** | **DROPPED (poor ROI)** |
+| `opencode-go/glm-5.3` | Discounted (`$0.56/$1.76`) `oss2` in-course tightening + clean diagnosis | **Wave 6:** ONLY `+2%` rolling, `+1%` weekly, `+1%` monthly (19× cheaper than `glm-5.4`!) — found JRB V062 ship-top `+249f` bottleneck & beat incumbent (`-8f` and climbing) | **PROVEN HIGH-ROI** |
+| `opencode-go/qwen4-max` | Combinatorial/math scripting + targeted tightening (1-worker ROI test) | **Wave 7:** testing live | **TESTING (Wave 7)** |
+| `opencode-go/gemini-4-argon` | Queued single-worker ROI test on OpenCode Go | Pending | **QUEUED (Wave 8)** |
+| `opencode-go/deepseek-v4.1-flash` | High-speed single-visit `oss2` runs (`-297f` V078, `-155f` CCM S4, `-35f` THI 100c) | `$0.12/$0.48/$0.0024` cached (~80× cheaper; near-infinite) | **SLACK FALLBACK (`>=90%` OC)** |
 
 | Count | Provider | Role | Effort | Scope |
 |---|---|---|---|---|

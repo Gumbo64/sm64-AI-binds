@@ -36,7 +36,7 @@ for wdir in "$@"; do
       LOAD_ARGS+=(--load-run "$rdir")
       FOUND_RUNS+=("$rdir")
     fi
-  done < <(find "$wdir" -maxdepth 3 -type d -name "run" 2>/dev/null | sort)
+  done < <(find "$wdir" -maxdepth 3 -type d -name "run" -not -path "*/wt/*" 2>/dev/null | sort)
 done
 
 if [ "${#FOUND_RUNS[@]}" -eq 0 ]; then
