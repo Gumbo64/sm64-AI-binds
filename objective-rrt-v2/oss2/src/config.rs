@@ -20,6 +20,7 @@ pub enum TrialGoal {
     Keys { n: u8, zone: Option<(u16, u8)> },
     Zone { level: u16, area: u8 },
     DddSub,
+    GrandStar,
     Ending,
     Credits,
 }
@@ -82,6 +83,9 @@ impl TrialGoal {
         if s == "ddd" {
             return Ok(TrialGoal::DddSub);
         }
+        if s == "grandstar" || s == "grand-star" {
+            return Ok(TrialGoal::GrandStar);
+        }
         if s == "ending" {
             return Ok(TrialGoal::Ending);
         }
@@ -117,7 +121,7 @@ impl TrialGoal {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
     }
 
     /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
@@ -151,6 +155,10 @@ impl TrialGoal {
             }
             TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
             TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
+            TrialGoal::GrandStar => {
+                use objective_scattershot::objectives::progress::ROOT_GRAND_STAR;
+                stars >= 120 && lv == 34 && ar == 1 && key.contains(&(0, ROOT_GRAND_STAR, 1))
+            }
             TrialGoal::Ending => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
             TrialGoal::Credits => keys >= 1 && stars >= 16 && is_credits,
         }

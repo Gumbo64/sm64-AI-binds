@@ -1222,6 +1222,46 @@ fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
 }
 
 #[test]
+fn grand_star_trial_keeps_first_grab_in_its_own_bucket() {
+    use crate::config::TrialGoal;
+    use obrrt_core::{ACT_JUMBO_STAR_CUTSCENE, GamePad};
+
+    let tree = Tree::load(r#"{"kind":"Root"}"#).unwrap();
+    let goal = TrialGoal::parse("grandstar").unwrap();
+    assert_eq!(goal, TrialGoal::GrandStar);
+    assert_eq!(TrialGoal::parse("grand-star").unwrap(), goal);
+    let mut state = st([0.0; 3], 0.0, 34, 1, 2);
+    state.stars = 120;
+    let pre_grab = tree.key(&state);
+    assert!(!goal.met_cell(&pre_grab, true, [0; 3], &[0; 26]));
+
+    state.action = ACT_JUMBO_STAR_CUTSCENE;
+    state.stars = 119;
+    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26]));
+    state.stars = 120;
+    state.area = 2;
+    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26]));
+    state.area = 1;
+    let grab = tree.key(&state);
+    assert!(goal.met_cell(&grab, true, [0; 3], &[0; 26]));
+    assert_ne!(pre_grab, grab);
+
+    let mut a = archive();
+    a.trial_goal = Some(goal);
+    a.trial_from = 1;
+    let found = |key, t| Found { key, t, zone: (34 << 8) | 1, busy: true, wedges: 8, ..Found::default() };
+    let first = GamePad::new(0x8000, 0, 0);
+    a.merge(Rollout {
+        src: 0, node: 0, frames: 0, p: a.cells[0].p(),
+        inputs: vec![GamePad::default(), first, GamePad::default()],
+        found: vec![found(pre_grab, 0), found(grab.clone(), 1), found(grab, 2)],
+    });
+    assert_eq!(a.trial_cap, 2);
+    let best = &a.cells[a.trial_best.unwrap()];
+    assert_eq!(a.path(best.node as usize), [GamePad::default(), first]);
+}
+
+#[test]
 fn ending_export_trial_goal_and_cannon_busy7_lane() {
     use crate::config::TrialGoal;
     // 1. TrialGoal::Stars@16.1 and TrialGoal::Ending accept busy=true Peach Ending (pos_y >= 4000)

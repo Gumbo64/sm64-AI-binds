@@ -345,8 +345,7 @@ pub enum MKind {
     Zone(u32, i16, u8),
 }
 
-/// `ACT_JUMBO_STAR_CUTSCENE`: Mario has grabbed the Grand Star.
-pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
+pub use obrrt_core::ACT_JUMBO_STAR_CUTSCENE;
 
 /// The end of a 120-star run: the Grand Star grabbed in Bowser's final arena.
 pub fn is_grand_star(s: &St) -> bool {

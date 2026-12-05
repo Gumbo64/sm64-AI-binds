@@ -133,6 +133,9 @@ pub(crate) fn play_on_loaded(
     let (mut replay, mut chained) = (archive.nodes[node].replay, 0);
     let mut last_star_fall = false;
     let n = inputs.len();
+    // A final-fight rollout must offer the first grab even with end-only harvest.
+    let watch_grand_star = archive.trial_goal == Some(crate::config::TrialGoal::GrandStar)
+        && start_st.level == 34;
     for t in 0..n {
         let next_frames = cell_frames + t as u32 + 1;
         if next_frames >= archive.trial_cap {
@@ -145,7 +148,7 @@ pub(crate) fn play_on_loaded(
             last_star_fall = false;
             break;
         }
-        if !every && !stay && t + 1 < n {
+        if !every && !stay && !watch_grand_star && t + 1 < n {
             continue;
         }
         let frames = next_frames;
