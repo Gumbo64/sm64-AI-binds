@@ -295,6 +295,8 @@ class Emu:
             "dialog": st.dialog,
             "in_save_menu": st.in_save_menu(),
             "busy": bool(st.busy()),
+            "time_stop": st.time_stop,
+            "mario_time_stop": bool(st.time_stop & jc.TIME_STOP_MARIO_AND_DOORS),
         }
 
     def objects(self, near=None, radius=None, bhv=None):
@@ -310,10 +312,14 @@ class Emu:
             p = [jc.read_f32(self.b, off + jc.OBJ_oPosX + 4 * k) for k in range(3)]
             if near is not None and radius is not None and math.dist(p, near) > radius:
                 continue
+            interact = jc.read_u32(self.b, off + jc.OBJ_oInteractType)
             out.append({
                 "slot": i,
                 "bhv": f"{beh:#010x}",
-                "interact": f"{jc.read_u32(self.b, off + jc.OBJ_oInteractType):#x}",
+                "interact": f"{interact:#x}",
+                "coin_value": jc.read_i32(self.b, off + jc.OBJ_oDamageOrCoinValue) if interact == jc.INTERACT_COIN else None,
+                "move_yaw": jc.read_i32(self.b, off + jc.OBJ_oMoveAngleYaw),
+                "forward_vel": round(jc.read_f32(self.b, off + jc.OBJ_oForwardVel), 3),
                 "pos": [round(v, 1) for v in p],
                 "action": jc.read_i32(self.b, off + jc.OBJ_oAction),
                 "beh_params": f"{jc.read_u32(self.b, off + jc.OBJ_oBehParams):#010x}",
@@ -694,11 +700,15 @@ def cmd_inspect(args):
             s["objects"] = emu.objects(near=emu.st.pos if args.radius else None, radius=args.radius, bhv=bhv)
         rows.append(s)
         lines.append(f"f={f:>7} L{s['level']}A{s['area']} {s['action']} {s['action_name']:<14} pos={s['pos']} fv={s['fvel']} "
-                     f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} next_in={s['next_input']}")
+                     f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} "
+                     f"time_stop={s['time_stop']:#x} mario_time_stop={int(s['mario_time_stop'])} next_in={s['next_input']}")
         if args.objects:
             for o in s["objects"]:
+                value = f" coin_value={o['coin_value']}" if o["coin_value"] is not None else ""
+                distance = f" d={o['dist']}" if o["dist"] is not None else ""
                 lines.append(f"     obj[{o['slot']:>3}] bhv={o['bhv']} it={o['interact']:<10} act={o['action']:<3} "
-                             f"bp={o['beh_params']} pos={o['pos']}" + (f" d={o['dist']}" if o["dist"] is not None else ""))
+                             f"bp={o['beh_params']} pos={o['pos']} move_yaw={o['move_yaw']} "
+                             f"forward_vel={o['forward_vel']}{value}{distance}")
     emit(args, {"file": args.m64, "rom": rom, "header_problems": problems, "frames": rows}, lines)
     return 0
 
@@ -782,13 +792,18 @@ def cmd_audit_atlas(args):
     if not os.path.isfile(args.atlas):
         raise CliError(f"atlas not found: {args.atlas}")
     try:
-        json.load(open(args.atlas))
+        with open(args.atlas) as f:
+            json.load(f)
     except json.JSONDecodeError as e:
         raise CliError(f"atlas JSON syntax error: {e}\nFIX: fix the JSON (trailing commas / missing quotes are the usual cause).")
     hdr, pads = read_m64(args.ref_m64)
     rom, _, problems = detect_rom(hdr, len(pads), args.rom)
+    first = 0 if args.from_frame is None else args.from_frame
+    last = len(pads) if args.to_frame is None else args.to_frame
+    if not 0 <= first <= last <= len(pads):
+        raise CliError(f"invalid audit window {first}..={last} for a {len(pads)}-input movie")
     if not os.path.exists(ATLAS_AUDIT):
-        raise CliError(f"{ATLAS_AUDIT} missing; ask @oss2-engine (sole cargo owner) to build it. Never run cargo yourself.")
+        raise CliError(f"{ATLAS_AUDIT} missing. Run `oss2_cli.py doctor --fix`.")
     validate = None
     if not args.no_validate:
         vp = subprocess.run([ATLAS_AUDIT, "validate", "--atlas", args.atlas], capture_output=True, text=True)
@@ -807,6 +822,10 @@ def cmd_audit_atlas(args):
     cmd = [ATLAS_AUDIT, "tas", "--atlas", args.atlas, "--m64", args.ref_m64, "--max-loops", str(args.max_loops)]
     if args.from_frame0:
         cmd.append("--from-frame0")
+    if args.from_frame is not None:
+        cmd += ["--from", str(args.from_frame)]
+    if args.to_frame is not None:
+        cmd += ["--to", str(args.to_frame)]
     cmd += args.extra
     env = dict(os.environ)
     env["OSS_ROM"] = ROM_FILE[rom]
@@ -1400,47 +1419,102 @@ def child_env_for_search(environ):
 # ---------------------------------------------------------------------------------------------
 # replay summary + incumbent regression check (used by `run` and `diagnose`)
 # ---------------------------------------------------------------------------------------------
-def _trial_goal_met(emu, tg):
-    """True when `emu` currently satisfies parsed `--trial-goal` dict `tg`."""
-    kind = tg["kind"]
+def _trial_busy(st):
+    """Mirror the atlas Busy facet, including its controllable cannon lane."""
+    if st.in_save_menu() or st.act_select or st.in_blocking_dialog():
+        return True
+    if st.action == 0x1371:  # ACT_IN_CANNON
+        return False
+    return st.play_mode != 0 or st.action == 0 or (st.action & jc.ACT_GROUP_MASK) == jc.ACT_GROUP_CUTSCENE
+
+
+def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
+    """Match TrialGoal::met_cell. Arrival bypasses the zone's busy gate."""
     st = emu.st
+    kind = tg["kind"]
+    if busy is None:
+        busy = _trial_busy(st)
+    zone = (st.level, st.area)
+    accepts_zone = arrival or not busy
     if kind == "stars":
         if st.stars < tg["n"]:
             return False
-        if tg["zone"] is not None and (st.level, st.area) != tg["zone"]:
-            return False
+        if tg["zone"] is not None:
+            if zone != tg["zone"]:
+                return False
+            if not accepts_zone and not (tg["n"] >= 16 and _peach_ending(st, busy)):
+                return False
         if tg["req_masks"]:
-            masks = emu.course_masks()
-            for cname, rmask in tg["req_masks"].items():
-                if (masks.get(cname, 0) & rmask) != rmask:
-                    return False
+            if masks is None:
+                masks = emu.course_masks()
+            return all((masks.get(course, 0) & mask) == mask for course, mask in tg["req_masks"].items())
         return True
-    if kind == "keys":
-        flags = emu.save_flags()
-        keys = (1 if (flags & 0x10) else 0) + (1 if (flags & 0x20) else 0)
-        if keys < tg["n"]:
-            return False
-        return tg["zone"] is None or (st.level, st.area) == tg["zone"]
     if kind == "zone":
-        return (st.level, st.area) == (tg["level"], tg["area"])
+        return accepts_zone and zone == (tg["level"], tg["area"])
     if kind == "ddd":
-        return (emu.course_masks().get("DDD", 0) & 1) != 0 and st.level == 6 and st.area == 3
-    if kind == "ending":
-        return st.action == ACT_GRAND_STAR or st.level == 25
-    if kind == "credits":
-        return st.level == 25
+        if not accepts_zone or zone != (6, 3):
+            return False
+        if masks is None:
+            masks = emu.course_masks()
+        return bool(masks.get("DDD", 0) & 1)
+    flags = emu.save_flags()
+    # Keys count after the respective doors are unlocked as well.
+    keys = int(bool(flags & 0x50)) + int(bool(flags & 0xA0))
+    if kind == "keys":
+        return keys >= tg["n"] and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
+    if kind in ("ending", "credits"):
+        return keys >= 1 and st.stars >= 16 and (st.level == 25 or kind == "ending" and _peach_ending(st, busy))
     return False
 
 
-def replay_summary(path, rom=None, trial_goal=None, trial_from=0):
-    """Replay `path` from power-on (zero RAM edits): end stars, first frame of each star count, Grand Star frame.
-    When `trial_goal` is set, also records `trial_first_hit` and `trial_masks` at that exact frame."""
+def _peach_ending(st, busy):
+    if not busy or (st.level, st.area) != (16, 1):
+        return False
+    x, y, z = map(int, st.pos)  # the engine uses the cell's integer position
+    return y >= 4000 and abs(x) <= 64 and abs(z) <= 64
+
+
+def _atlas_has_busy(atlas_path):
+    # When no atlas is available (e.g. older logs), use standard Busy semantics.
+    try:
+        with open(atlas_path) as f:
+            data = json.load(f)
+    except (OSError, TypeError, ValueError):
+        return True
+    pending = [data.get("atlas", data)]
+    while pending:
+        node = pending.pop()
+        if node.get("kind") == "Busy":
+            return True
+        pending.extend(node.get("children", []))
+    return False
+
+
+def _trial_milestone(emu):
+    st = emu.st
+    return {"frame": emu.frame, "level": st.level, "area": st.area, "pos": list(st.pos)}
+
+
+def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=None):
+    """Replay from power-on and record the first trial arrival, control, and goal frames."""
     hdr, pads = read_m64(path)
     rom, _, _ = detect_rom(hdr, len(pads), rom)
     emu = Emu(rom)
     tg = _parse_trial_goal(trial_goal) if trial_goal else None
+    has_busy = tg is not None and _atlas_has_busy(trial_atlas)
     first_at, grand, prev = {}, None, emu.st.stars
-    trial_hit, trial_masks = None, None
+    arrival, controllable, trial_hit, trial_masks = None, None, None, {}
+    milestones = {}
+    star_bits = {}
+    if tg and tg["kind"] == "stars":
+        for course, mask in tg["req_masks"].items():
+            for bit in range(7):
+                if mask & (1 << bit):
+                    star_bits[f"{course}:{bit + 1}"] = (course, 1 << bit)
+    progress = None
+    if tg and tg["kind"] in ("stars", "keys") and tg["zone"] is not None:
+        progress = dict(tg, zone=None)
+
     for p in pads:
         emu.step(p)
         s = emu.st.stars
@@ -1449,16 +1523,42 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0):
             prev = s
         if grand is None and emu.st.action == ACT_GRAND_STAR:
             grand = emu.frame
-        if tg is not None and trial_hit is None and emu.frame >= trial_from and _trial_goal_met(emu, tg):
+        if tg is None or emu.frame < trial_from or (trial_hit is not None and controllable is not None):
+            continue
+        masks = emu.course_masks() if star_bits or tg["kind"] == "ddd" else None
+        for label, (course, mask) in star_bits.items():
+            if label not in milestones and masks.get(course, 0) & mask:
+                milestones[label] = _trial_milestone(emu)
+        if progress is not None and "progress" not in milestones and _trial_goal_met(emu, progress, busy=False, masks=masks):
+            milestones["progress"] = _trial_milestone(emu)
+        busy = _trial_busy(emu.st)
+        if _trial_goal_met(emu, tg, busy=busy, arrival=True, masks=masks):
+            if arrival is None:
+                arrival = emu.frame
+            if not busy and controllable is None:
+                controllable = emu.frame
+        if trial_hit is None and _trial_goal_met(emu, tg, busy=has_busy and busy, masks=masks):
             trial_hit = emu.frame
-            trial_masks = {k: v for k, v in emu.course_masks().items() if v}
+            trial_masks = {k: v for k, v in (masks if masks is not None else emu.course_masks()).items() if v}
+
     out = {"file": path, "rom": rom, "inputs": len(pads), "stars": emu.st.stars,
            "star_frame": first_at.get(emu.st.stars), "first_at": first_at, "grand_frame": grand}
-    if trial_goal is not None:
-        out["trial_goal"] = trial_goal
-        out["trial_first_hit"] = trial_hit
-        out["trial_masks"] = trial_masks or {}
+    if tg is not None:
+        out.update(trial_goal=trial_goal, trial_first_hit=trial_hit, trial_arrival_frame=arrival,
+                   trial_controllable_frame=controllable, trial_masks=trial_masks, trial_milestones=milestones)
     return out
+
+
+def _trial_summary_line(summary):
+    def frame(key):
+        value = summary.get(key)
+        return "-" if value is None else f"f{value}"
+
+    line = (f"arrival={frame('trial_arrival_frame')} controllable={frame('trial_controllable_frame')} "
+            f"goal={frame('trial_first_hit')}")
+    for name, milestone in summary.get("trial_milestones", {}).items():
+        line += f" {name}=f{milestone['frame']}@L{milestone['level']}A{milestone['area']}"
+    return line
 
 
 def compare_to_baseline(base, new):
@@ -1469,6 +1569,9 @@ def compare_to_baseline(base, new):
         if nf is None:
             return False, (f"REGRESSION: export never reached {tg} "
                            f"(export {new['stars']}* / {new['inputs']} inputs)"), None
+        # Older run directories stored arrival as trial_first_hit.
+        if "trial_arrival_frame" not in base and "trial_arrival_frame" in new:
+            nf = new["trial_arrival_frame"]
         bmasks = base.get("trial_masks") or {}
         nmasks = new.get("trial_masks") or {}
         if bmasks and nmasks != bmasks:
@@ -1530,7 +1633,18 @@ def diagnose_run(run_dir, replay=True):
     cmd_path, log_path = os.path.join(run_dir, "cmd.txt"), os.path.join(run_dir, "search.log")
     if not os.path.isfile(log_path):
         raise CliError(f"{run_dir} has no search.log: not an `oss2_cli.py run --out` directory")
-    flags = _cmd_flags(open(cmd_path).read()) if os.path.isfile(cmd_path) else {}
+    if os.path.isfile(cmd_path):
+        with open(cmd_path) as f:
+            cmd_line = f.read()
+    else:
+        cmd_line = ""
+    flags = _cmd_flags(cmd_line)
+    cmd_tokens = shlex.split(cmd_line)
+    atlas = flags.get("--atlas")
+    if not atlas:
+        # Existing cmd.txt files place the atlas immediately after atlas_search.
+        atlas = next((arg for exe, arg in zip(cmd_tokens, cmd_tokens[1:])
+                      if os.path.basename(exe) == "atlas_search" and not arg.startswith("--")), None)
     rom = _rom_tag(flags.get("--rom")) or "jp"
     rel = lambda p: os.path.relpath(p, BASE_DIR) if isinstance(p, str) and os.path.isabs(p) else p
     export = flags.get("--export-m64") or os.path.join(run_dir, "best.m64")
@@ -1585,10 +1699,11 @@ def diagnose_run(run_dir, replay=True):
     base = None
     bpath = os.path.join(run_dir, "baseline.json")
     if os.path.isfile(bpath):
-        base = json.load(open(bpath))
-    if tg and (base is None or base.get("mode") != "trial"):
+        with open(bpath) as f:
+            base = json.load(f)
+    if tg and (base is None or "trial_arrival_frame" not in base):
         if replay and load_m64 and os.path.isfile(load_m64):
-            base = replay_summary(load_m64, rom, trial_goal=tg, trial_from=tfrom)
+            base = replay_summary(load_m64, rom, trial_goal=tg, trial_from=tfrom, trial_atlas=atlas)
             base["mode"] = "trial"
     elif base is None and replay and load_m64 and os.path.isfile(load_m64):
         base = replay_summary(load_m64, rom)
@@ -1602,12 +1717,16 @@ def diagnose_run(run_dir, replay=True):
         if not os.path.isfile(export):
             add("FAIL", "no_export", f"no export at {rel(export)} (goal not reached)")
         elif replay:
-            new = replay_summary(export, rom, trial_goal=tg, trial_from=tfrom)
+            new = replay_summary(export, rom, trial_goal=tg, trial_from=tfrom, trial_atlas=atlas)
             want = None
             if tg and tg.startswith("stars:"):
                 want = int(re.match(r"stars:(\d+)", tg).group(1))
             if want is not None and new["stars"] < want:
                 add("FAIL", "export_short", f"export has {new['stars']}* < --trial-goal {want}*")
+            if tg and "trial_arrival_frame" in new:
+                add("INFO", "trial_endpoints", _trial_summary_line(new))
+                if new["trial_first_hit"] is None and base is None:
+                    add("FAIL", "trial_endpoint_unreached", f"export never reached the {tg} trial endpoint")
             if base:
                 ok, msg, saved = compare_to_baseline(base, new)
                 nxt = f"python3 tools/oss2_cli.py diff {rel(export)} {rel(base['file'])} --rom {rom}"
@@ -1627,7 +1746,10 @@ def diagnose_run(run_dir, replay=True):
 
     # --- 4. directives (run/stats.json) ---
     stats_path = os.path.join(run_dir, "run", "stats.json")
-    stats = json.load(open(stats_path)) if os.path.isfile(stats_path) else {}
+    stats = {}
+    if os.path.isfile(stats_path):
+        with open(stats_path) as f:
+            stats = json.load(f)
     kinds = stats.get("ga", {}).get("kinds", {})
     broken = sorted(((n, v["tried"]) for n, v in kinds.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
                     key=lambda x: -x[1])
@@ -1701,9 +1823,13 @@ def diagnose_run(run_dir, replay=True):
     elif (tg or trial_lo > 0) and (export if os.path.isfile(export) else load_m64):
         tgt = export if os.path.isfile(export) else load_m64
         fr = (new.get("trial_first_hit") if new else None) or (new["inputs"] if new else None) or trial_lo
+        last_frame = new["inputs"] if new else _m64_inputs(tgt)
         fr = max(fr, trial_lo)
-        f0 = max(fr - 30, trial_lo, 0)
-        add("INFO", "inspect", f"trial window end at f{fr}",
+        if last_frame is not None:
+            fr = min(fr, last_frame)
+        f0 = min(fr, max(fr - 30, trial_lo, 0))
+        message = f"export ends at f{fr}, before trial start f{trial_lo}" if fr < trial_lo else f"trial window end at f{fr}"
+        add("INFO", "inspect", message,
             f"python3 tools/oss2_cli.py inspect {rel(tgt)} --rom {rom} --frames {f0},{fr} --objects --radius 5000")
     return out
 
@@ -1886,7 +2012,7 @@ def cmd_run(args):
     baseline = None
     if args.load_m64:
         if args.trial_goal:
-            baseline = replay_summary(args.load_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0)
+            baseline = replay_summary(args.load_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0, trial_atlas=atlas)
             baseline["mode"] = "trial"
             with open(os.path.join(out_dir, "baseline.json"), "w") as f:
                 json.dump(baseline, f)
@@ -1894,7 +2020,7 @@ def cmd_run(args):
                 args.expect_stars = int(re.match(r"stars:(\d+)", args.trial_goal).group(1))
             sys.stderr.write(
                 f"[oss2_cli] Incumbent {args.load_m64} @ {args.trial_goal}: "
-                f"f{baseline.get('trial_first_hit')} -> export must match star masks and not regress.\n"
+                f"{_trial_summary_line(baseline)}. The export must match star masks and reach the goal at least as fast.\n"
             )
         else:
             baseline = replay_summary(args.load_m64, rom_tag)
@@ -1942,11 +2068,16 @@ def cmd_run(args):
             v_args += ["--expect-grand-star"]
         sys.stderr.write(f"[oss2_cli] Verifying export from Frame 0: {export_m64}\n")
         vrc = subprocess.call(v_args, cwd=BASE_DIR)
-        if baseline is not None:
-            new_sum = replay_summary(export_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0)
-            ok, msg, _ = compare_to_baseline(baseline, new_sum)
-            sys.stderr.write(f"[oss2_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
-            vrc = vrc or (0 if ok else 1)
+        if baseline is not None or args.trial_goal:
+            new_sum = replay_summary(export_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0, trial_atlas=atlas)
+            if args.trial_goal:
+                sys.stderr.write(f"[oss2_cli] Trial replay {_trial_summary_line(new_sum)}\n")
+                if new_sum["trial_first_hit"] is None:
+                    vrc = vrc or 1
+            if baseline is not None:
+                ok, msg, _ = compare_to_baseline(baseline, new_sum)
+                sys.stderr.write(f"[oss2_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
+                vrc = vrc or (0 if ok else 1)
         sys.stderr.write(f"[oss2_cli] NEXT: python3 tools/oss2_cli.py diagnose {out_dir}\n")
         return vrc
     sys.stderr.write(f"[oss2_cli] Finished cleanly, but no export written at {export_m64} (goal not reached).\n")
@@ -2163,6 +2294,8 @@ def main(argv=None):
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--max-loops", type=int, default=30)
     sp.add_argument("--from-frame0", action="store_true", help="audit from frame 0 instead of the default course-entry start")
+    sp.add_argument("--from", dest="from_frame", type=int, help="first audited frame, inclusive. Replay starts at power-on")
+    sp.add_argument("--to", dest="to_frame", type=int, help="last audited frame, inclusive (default: movie end)")
     sp.add_argument("--max-root-frames", type=int, help="fail if ROOT FALLTHROUGH frames exceed this (healthy: 0)")
     sp.add_argument("--max-loop-pct", type=float, help="fail if CONTROLLABLE LOOPS %% exceeds this (swarm bar: 1.0)")
     sp.add_argument("--threads", type=int, default=2, help="RAYON_NUM_THREADS if not already set (default 2)")

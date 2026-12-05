@@ -59,6 +59,9 @@ impl std::fmt::Display for ObjId {
     }
 }
 
+/// Race endpoint `Obj::value` after Mario wins, before Koopa spawns his star.
+pub const KOOPA_RACE_WON: i32 = 11;
+
 /// One object in the game's object pool, as an objective sees it.
 #[derive(Debug, Clone)]
 pub struct Obj {

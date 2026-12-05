@@ -120,6 +120,8 @@ impl TrialGoal {
         anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
     }
 
+    /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
+    /// The CLI also reports the first arrival before that gate.
     pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26]) -> bool {
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {

@@ -21,7 +21,7 @@
 //!   just deletes it on landing, with no coins.
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
-use obrrt_core::layout::{ACT_FLYING, INTERACT_COIN};
+use obrrt_core::layout::{ACT_FLYING, INT_STATUS_INTERACTED, INTERACT_COIN, LEVEL_BOB, LEVEL_THI};
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, Precision, St, dist, frames_for};
 
 use super::common::{approach, find, gone};
@@ -778,8 +778,32 @@ impl Spawn100NearStar {
         Some(Spawn100NearStar { level: b.level, area: b.area, course })
     }
 
+    /// Follow the finish flag until the race is won, then Koopa's reward.
+    /// The reward positions are the two entries in sKoopaTheQuickProperties.
+    fn koopa_companion(s: &St, course: i16) -> Option<[f32; 3]> {
+        let (index, spawn) = match (s.level as u32, s.area, s.act) {
+            (LEVEL_BOB, 1, 2) => (1, [3030.0, 4500.0, -4600.0]),
+            (LEVEL_THI, 1, 3) => (2, [7100.0, -1300.0, -6000.0]),
+            _ => return None,
+        };
+        if s.has_star(course, index) {
+            return None;
+        }
+        if let Some(reward) = s.objects().iter().find(|o| {
+            matches!(o.bhv_name(), "bhvSpawnedStar" | "bhvStarSpawnCoordinates")
+                && o.beh_params >> 24 == u32::from(index)
+        }) {
+            return Some(crate::star::rest_pos(reward));
+        }
+        let flag = s.objects().iter().find(|o| o.bhv_name() == "bhvKoopaRaceEndpoint")?;
+        Some(if flag.value == obrrt_core::KOOPA_RACE_WON { spawn } else { flag.pos })
+    }
+
     /// Nearest uncollected companion star, red-coin anchor, or companion boss/race object in `s`'s area.
     pub fn companion_anchor(s: &St, course: i16) -> Option<[f32; 3]> {
+        if let Some(anchor) = Self::koopa_companion(s, course) {
+            return Some(anchor);
+        }
         let red_star = RedNext::red_star(s);
         let red_unowned = red_star.is_none_or(|(c, i)| !s.has_star(c, i));
         let mut best: Option<([f32; 3], f32)> = None;
@@ -815,15 +839,26 @@ impl Spawn100NearStar {
     }
 
     fn best_coin_near(s: &St, comp_pos: [f32; 3]) -> Option<([f32; 3], f64)> {
-        let srcs = crate::extra::missions::twostar::coin_sources_here(s);
-        if srcs.is_empty() {
-            return None;
+        let remaining = i32::from(100 - s.coins);
+        let travel = |p| frames_for(dist(s.pos, p)) + 0.9 * frames_for(dist(p, comp_pos));
+        if (1..=5).contains(&remaining) {
+            // Dropped yellow and blue coins can share a behavior. Only a live,
+            // tangible coin with enough actual value completes the pickup in one interaction.
+            let finisher = s.objects().iter().filter(|o| {
+                o.interact_type == INTERACT_COIN
+                    && o.value >= remaining
+                    && o.intangible_timer == 0
+                    && o.interact_status & INT_STATUS_INTERACTED == 0
+            }).map(|o| (o.pos, travel(o.pos)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if finisher.is_some() {
+                return finisher;
+            }
         }
-        srcs.into_iter()
-            .map(|(c, _)| {
-                let score = frames_for(dist(s.pos, c)) + 0.9 * frames_for(dist(c, comp_pos));
-                (c, score)
-            })
+        // Keep directing Mario toward reachable coin sources when a single
+        // ready coin cannot finish the tour, e.g. an enemy or a coin switch.
+        crate::extra::missions::twostar::coin_sources_here(s).into_iter()
+            .map(|(p, _)| (p, travel(p)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -1736,6 +1771,45 @@ mod tests {
         far_air.coins = 100;
         assert_eq!(sp.eta(&close_ground, &s, &mut Mem::default()), Eta::Done);
         assert!(sp.done_frames(&close_ground, &Mem::default()) < sp.done_frames(&far_air, &Mem::default()));
+    }
+
+    #[test]
+    fn spawn100_uses_live_coin_value_and_the_race_finish() {
+        for (level, course, act, flag_pos, spawn) in [
+            (LEVEL_THI, 13, 3, [7400.0, -1537.0, -6300.0], [7100.0, -1300.0, -6000.0]),
+            (LEVEL_BOB, 1, 2, [3304.0, 4242.0, -4603.0], [3030.0, 4500.0, -4600.0]),
+        ] {
+            let flag = obj("bhvKoopaRaceEndpoint", 1, flag_pos, 0, 0);
+            let mut yellow = obj("bhvMovingYellowCoin", 2, flag_pos, 0, 0);
+            yellow.pos[0] += 40.0;
+            yellow.interact_type = INTERACT_COIN;
+            yellow.value = 1;
+            let mut blue = yellow.clone();
+            blue.slot = 3;
+            blue.pos[0] += 160.0;
+            blue.value = 5;
+            let mut racer = obj("bhvKoopa", 4, flag_pos, 0, 0);
+            racer.pos[0] -= 5.0;
+            let mut s = st(level, flag_pos, vec![flag.clone(), racer.clone(), yellow.clone(), blue.clone()]);
+            s.course = course;
+            s.act = act;
+            s.coins = 95;
+            let directive = Spawn100NearStar { level: level as u16, area: 1, course };
+            assert_eq!(Spawn100NearStar::companion_anchor(&s, course), Some(flag_pos));
+            assert!(directive.base_criteria(&s));
+            assert_eq!(directive.steer_target(&s), Some(blue.pos));
+
+            let mut won = flag;
+            won.value = obrrt_core::KOOPA_RACE_WON;
+            s.objects = Some(std::sync::Arc::new(vec![won, racer, yellow.clone()]));
+            assert_eq!(Spawn100NearStar::companion_anchor(&s, course), Some(spawn));
+            assert_eq!(directive.steer_target(&s), Some(yellow.pos), "normal collect-and-return");
+            s.coins = 100;
+            s.pos = spawn;
+            let overlap = directive.done_frames(&s, &Mem::default());
+            s.pos[0] -= 1200.0;
+            assert!(overlap < directive.done_frames(&s, &Mem::default()));
+        }
     }
 
     #[test]

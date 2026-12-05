@@ -1936,20 +1936,23 @@ impl Archive {
         }
     }
 
+    /// Local replay frames eligible to start an expansion. The route end is
+    /// inclusive, while the trial cap is the first frame that cannot improve.
+    pub fn in_search_window(&self, frames: u32, from: u32, to: u32) -> bool {
+        frames >= self.trial_from.max(from) && frames < self.trial_cap && (to == 0 || frames <= to)
+    }
+
     /// Branch-and-Bound time-trial selector (`--trial-from` / `--trial-goal`):
     /// restricts expansions strictly to `[trial_from .. trial_cap)` and never
     /// expands past a goal cell. Before a first goal hit (`trial_cap == MAX`),
     /// prefers frontier/pending_busy within `[trial_from ..)`; once `trial_cap`
     /// is finite, spreads 75% of Thompson sampling across ALL active cells in
     /// `[trial_from .. trial_cap)` so the entire segment tightens continuously!
-    pub fn select_trial(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64) -> usize {
-        let lo = self.trial_from;
-        let hi = self.trial_cap;
+    pub fn select_trial(&self, rng: &mut impl Rng, k: usize, frontier_bias: f64, from: u32, to: u32) -> Option<usize> {
         let goal = self.trial_goal;
         let ok = |c: &Cell| {
             !c.dominated
-                && c.frames >= lo
-                && c.frames < hi
+                && self.in_search_window(c.frames, from, to)
                 && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c)))
         };
         // Press through any unvisited busy cell in [lo .. hi).
@@ -1966,13 +1969,13 @@ impl Archive {
                 }
             }
             if let Some((bi, _)) = best_bi {
-                return bi;
+                return Some(bi);
             }
         }
         // Once we have a first goal hit, tighten the whole segment [lo .. hi)
         // by sampling uniformly across active cells in [lo .. hi) with Thompson +
         // slight preference for less-visited / earlier cells!
-        if hi < u32::MAX && rng.random_bool(0.75) {
+        if self.trial_cap < u32::MAX && rng.random_bool(0.75) {
             let mut best: Option<(usize, f32)> = None;
             let n = self.cells.len();
             let draws = (k * 2).min(512).max(64);
@@ -1989,14 +1992,14 @@ impl Archive {
                 }
             }
             if let Some((i, _)) = best {
-                return i;
+                return Some(i);
             }
         }
         // Otherwise sample via frontier, retrying up to 16 times to land in [lo .. hi).
         for _ in 0..16 {
             let i = self.select_with_frontier(rng, k, frontier_bias);
             if ok(&self.cells[i]) {
-                return i;
+                return Some(i);
             }
         }
         // Fallback: linear scan for any valid cell in [lo .. hi).
@@ -2006,10 +2009,7 @@ impl Archive {
                 valid.push(i);
             }
         }
-        if !valid.is_empty() {
-            return valid[rng.random_range(0..valid.len())];
-        }
-        self.cells.len().saturating_sub(1)
+        (!valid.is_empty()).then(|| valid[rng.random_range(0..valid.len())])
     }
 
     /// Thompson sampling: with groups, first over the groups that have cells,

@@ -123,11 +123,16 @@ OBJ_activeFlags = 116
 OBJ_oPosX = 160
 OBJ_oPosY = 164
 OBJ_oPosZ = 168
+OBJ_oForwardVel = 184
+OBJ_oMoveAngleYaw = 200
 OBJ_oInteractType = 304
 OBJ_oAction = 332
+OBJ_oDamageOrCoinValue = 384
 OBJ_oBehParams = 392
 OBJ_behavior = 524
+INTERACT_COIN = 0x10
 INTERACT_STAR_OR_KEY = 4096
+TIME_STOP_MARIO_AND_DOORS = 0x08
 
 SAVE_FILE_STRIDE = 112
 SAVE_FILE_FLAGS = 8

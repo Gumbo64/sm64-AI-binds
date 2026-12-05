@@ -686,6 +686,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
             let c = &archive.cells[i];
             if c.busy
                 || c.dominated
+                || !archive.in_search_window(c.frames, cfg.speed.from_frame, cfg.speed.to_frame)
                 || (!stay_in_lane && crate::speed::progress(c) != my_prog)
                 || (keep_coins && c.coins < cell.coins)
             {
