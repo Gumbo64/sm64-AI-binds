@@ -299,5 +299,30 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
             os.killpg(pid, 0)
 
 
+    async def test_soft_checkin_env_and_persistent_slot_buckets_carry_across_runs(self):
+        seen_envs = []
+
+        async def command(cmd, *, env=None, capture=False):
+            seen_envs.append(dict(env or {}))
+            worker_dir = self.pool.swarm / cmd[1]
+            run_dir = worker_dir / "search" / "run"
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / "tree.bin").write_bytes(f"buckets-{cmd[1]}".encode())
+            return 0, b""
+
+        async def finish(directory, mode):
+            return {"merge_rc": 0, "verified": 0, "failed_verification": 0, "bundle": None}
+
+        self.pool.command = AsyncMock(side_effect=command)
+        self.pool.finish = AsyncMock(side_effect=finish)
+        self.assertTrue(await self.pool.run_slot(slot("gpt-6.2-sol", slot_id="persist", max_runs=2)))
+        self.assertEqual(len(seen_envs), 2)
+        self.assertEqual(seen_envs[0]["OSS2_SOFT_GRACE_SECS"], "300")
+        self.assertNotIn("OSS2_PREV_WORKER_DIR", seen_envs[0])
+        self.assertTrue(seen_envs[1]["OSS2_PREV_WORKER_DIR"].endswith("test_persist_001_01"))
+        preserved = self.pool.slot_archive_dir("persist") / "run" / "tree.bin"
+        self.assertEqual(preserved.read_bytes(), b"buckets-test_persist_002_01")
+
+
 if __name__ == "__main__":
     unittest.main()

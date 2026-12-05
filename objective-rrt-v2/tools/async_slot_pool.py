@@ -265,6 +265,38 @@ class Pool:
             writer.writerow({"utc": datetime.now(timezone.utc).isoformat(), **row})
             stream.flush()
 
+    def slot_archive_dir(self, slot_id):
+        return self.swarm / "slot_archives" / slot_id
+
+    @staticmethod
+    def _preserve_slot_archive(worker_dir, slot_archive):
+        """Keep the slot's most recent compact (<80MB) run/ archive before shared merge prunes it."""
+        best_run = None
+        best_mtime = -1
+        for root_str, dirs, files in os.walk(worker_dir):
+            dirs[:] = [d for d in dirs if d not in (".git", "worker.git", "target", "wt")]
+            if Path(root_str).name == "run" and "tree.bin" in files:
+                run_path = Path(root_str)
+                size_bytes = sum(f.stat().st_size for f in run_path.rglob("*") if f.is_file())
+                if size_bytes < 80 * 1024 * 1024:
+                    mtime = (run_path / "tree.bin").stat().st_mtime_ns
+                    if mtime > best_mtime:
+                        best_mtime = mtime
+                        best_run = run_path
+        if best_run is None:
+            return
+        slot_archive.mkdir(parents=True, exist_ok=True)
+        staging = slot_archive / "run.staging"
+        target = slot_archive / "run"
+        backup = slot_archive / "run.previous"
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.copytree(best_run, staging)
+        shutil.rmtree(backup, ignore_errors=True)
+        if target.exists():
+            target.rename(backup)
+        staging.rename(target)
+        shutil.rmtree(backup, ignore_errors=True)
+
     async def finish(self, worker_dir, mode):
         env = dict(os.environ, OSS2_MERGE_NO_REBUILD="1")
         merge_rc, _ = await self.command(
@@ -298,6 +330,8 @@ class Pool:
     async def run_slot(self, slot):
         model = slot.model
         ok = True
+        prev_worker_dir = None
+        slot_archive = self.slot_archive_dir(slot.slot_id)
         for run in range(1, slot.max_runs + 1):
             prompt = slot.prompt(run)
             for attempt in range(1, len(FAILOVER) + 1):
@@ -306,6 +340,7 @@ class Pool:
                 before = await self.usage() if provider(model) == "ds" else None
                 if provider(model) == "ds" and self.flash_only:
                     model = FLASH
+                grace = min(300, max(0, int(self.remaining() - slot.timeout_secs))) if math.isfinite(self.remaining()) else 300
                 remaining = min(slot.timeout_secs, self.remaining())
                 if remaining < 1:
                     return ok
@@ -315,8 +350,18 @@ class Pool:
                 worker_dir.mkdir(parents=True, exist_ok=False)
                 cmd = worker_command(self.tools, slot, model, worker_id, int(remaining), prompt)
                 self.log(f"{worker_id}: {model} ({slot.mode}) <- {prompt}")
-                rc, _ = await self.command(cmd, env=dict(os.environ, KEEP_RUN="1", OSS2_SLOT_POOL_WORKTREE="1"))
+                run_env = dict(
+                    os.environ,
+                    KEEP_RUN="1",
+                    OSS2_SLOT_POOL_WORKTREE="1",
+                    OSS2_SLOT_ARCHIVE_DIR=str(slot_archive),
+                    OSS2_SOFT_GRACE_SECS=str(grace),
+                )
+                if prev_worker_dir is not None:
+                    run_env["OSS2_PREV_WORKER_DIR"] = str(prev_worker_dir)
+                rc, _ = await self.command(cmd, env=run_env)
                 quota = quota_error(worker_dir / "worker.log")
+                self._preserve_slot_archive(worker_dir, slot_archive)
                 after = None
                 if provider(model) == "ds":
                     async with asyncio.TaskGroup() as group:
@@ -336,6 +381,7 @@ class Pool:
                 if quota:
                     self.log(f"{worker_id}: provider quota, fallback chain exhausted")
                     return False
+                prev_worker_dir = worker_dir
                 ok &= rc == 0
                 break
         return ok
