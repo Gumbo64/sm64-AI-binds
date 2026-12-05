@@ -50,9 +50,9 @@ mkdir -p "$(dirname "$SHARED_OUT")"
 
 echo "[merge_wave_buckets] Merging ${#FOUND_RUNS[@]} worker archive(s) into $SHARED_OUT ..."
 python3 tools/oss2_cli.py run "$ATLAS" 2 \
-  --rom jp --threads 4 --out "$TMP_OUT" -- \
-  --iterations 1 --save-budget-mb 2048 --max-save-mb 2048 \
-  "${LOAD_ARGS[@]}"
+  --rom jp --threads 4 --out "$TMP_OUT" \
+  --save-budget-mb 2048 "${LOAD_ARGS[@]}" -- \
+  --iterations 1 --max-save-mb 2048
 
 if [ -d "$TMP_OUT/run" ]; then
   rm -rf "$SHARED_OUT"

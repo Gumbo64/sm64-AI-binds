@@ -1979,8 +1979,8 @@ def cmd_run(args):
         cmd += ["--seed", args.seed]
     if args.load_m64:
         cmd += ["--load-m64", args.load_m64]
-    if args.load_run:
-        cmd += ["--load-run", args.load_run]
+    for lr in (args.load_run or []):
+        cmd += ["--load-run", lr]
     cmd += native
     cmd += extra
 
@@ -2136,7 +2136,7 @@ def main(argv=None):
     sp.add_argument("--save-budget-mb", type=int, default=2000)
     sp.add_argument("--seed", help="prefix .m64 to start the search from (verified Frame-0 movie)")
     sp.add_argument("--load-m64", help="baseline route .m64 to optimize (auto-promotes to speedup)")
-    sp.add_argument("--load-run", help="previous run directory (<out>/run) to resume")
+    sp.add_argument("--load-run", action="append", default=[], help="previous run directory (<out>/run) to resume (repeatable)")
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
