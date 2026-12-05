@@ -1223,6 +1223,22 @@
         "name": "Course_BBH",
         "doc": "Phase 1 (Visits #23-28): Big Boo's Haunt (100c+S2 with ObjectCount Boos, S1-S6).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 2.0,
+              "target": {
+                "kind": "NearestDoor"
+              }
+            }
+          ],
           "level": 4,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -2080,6 +2096,15 @@
         "name": "Course_CotMC",
         "doc": "Phase 2 (Visit #40): Cavern of the Metal Cap switch + 8 red coins.",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 28,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -3388,6 +3413,16 @@
             "name": "PreRRPaintingRng",
             "doc": "Pre-RR 3F entry sphere (feeds multi-seed entry bank into V094 RR 100c).",
             "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "Painting",
+                    "course": 15
+                  }
+                }
+              ],
               "level": 6,
               "area": 2,
               "center": [
@@ -3406,6 +3441,16 @@
             "name": "PreTTCPaintingRng",
             "doc": "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC).",
             "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "Painting",
+                    "course": 14
+                  }
+                }
+              ],
               "level": 6,
               "area": 2,
               "center": [
@@ -3776,6 +3821,22 @@
         "name": "Course_THI_Huge",
         "doc": "Phase 3 (Visits #75-80): Tiny-Huge Island Huge Island (100c+S3, ObjectCount Piranhas).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::Cannon",
+              "weight": 4.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 13,
           "area": 1,
           "grid_log2": 8,
@@ -3971,6 +4032,15 @@
         "name": "Course_THI_Tiny",
         "doc": "Phase 3: Tiny-Huge Island Tiny Island (S4 5 Secrets).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 13,
           "area": 2,
           "grid_log2": 8,
@@ -4106,6 +4176,15 @@
         "name": "Course_THI_Cave",
         "doc": "Phase 3: Tiny-Huge Island Wiggler Cave (S5 8 Red Coins, S6 Wiggler).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 13,
           "area": 3,
           "grid_log2": 8,
@@ -4701,6 +4780,22 @@
         "name": "Course_RR",
         "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::Cannon",
+              "weight": 4.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 15,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -4969,6 +5064,15 @@
         "name": "Course_TTC",
         "doc": "Phase 3 (Visits #100-105): Tick Tock Clock with key_ttc_speed: true (100c+S6, S1-S5).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 14,
           "grid_log2": 8,
           "y_grid_log2": 8,

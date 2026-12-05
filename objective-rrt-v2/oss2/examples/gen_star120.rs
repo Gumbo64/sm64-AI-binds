@@ -132,6 +132,32 @@ fn camel(dir: &str) -> String {
     dir.split('_').map(|w| w[..1].to_uppercase() + &w[1..]).collect()
 }
 
+fn course_bindings(level: u16, area: u8) -> Vec<Value> {
+    if !matches!(level, 4 | 13 | 14 | 15 | 28) {
+        return Vec::new();
+    }
+    let mut bindings = vec![json!({
+        "kind": "Inverse::GoTo", "weight": 3.0, "target": {"kind": "ActiveStar"}
+    })];
+    if level == 4 {
+        bindings.push(json!({"kind": "Inverse::GoTo", "weight": 2.0, "target": {"kind": "NearestDoor"}}));
+    }
+    if level == 15 || (level == 13 && area == 1) {
+        bindings.push(json!({"kind": "Inverse::Cannon", "weight": 4.0, "target": {"kind": "ActiveStar"}}));
+    }
+    bindings
+}
+
+fn painting_binding(name: &str) -> Option<Value> {
+    let course = match name {
+        "PreRRPaintingRng" => 15,
+        "PreTTCPaintingRng" => 14,
+        _ => return None,
+    };
+    Some(json!([{"kind": "Inverse::GoTo", "weight": 3.0,
+                 "target": {"kind": "Painting", "course": course}}]))
+}
+
 /// Verified mid-level `RngLens` choke points keyed by `(level, area)` (kept in
 /// sync with `oss2/atlases/star120_jp.json` and `tools/tas120_explore/rng_chokepoints_star120.json`).
 fn rng_chokepoint_lenses(level: u16, area: u8) -> Vec<Value> {
@@ -150,6 +176,9 @@ fn rng_chokepoint_lenses(level: u16, area: u8) -> Vec<Value> {
         }
         if level != 6 {
             p["stitch"] = json!({"bridge_frames": 24, "rng_match": "any"});
+        }
+        if let Some(binding) = painting_binding(name) {
+            p["bound_directives"] = binding;
         }
         json!({"kind": "RngLens", "name": name, "doc": doc, "params": p})
     };
@@ -403,6 +432,10 @@ fn main() -> Result<()> {
         if let Some(rule) = rng_toggle_rule(a.level, a.area) {
             params["directive_rules"] = json!([rule]);
         }
+        let bindings = course_bindings(a.level, a.area);
+        if !bindings.is_empty() {
+            params["bound_directives"] = json!(bindings);
+        }
         stages.push(json!({"kind": "Stage", "name": name, "doc": format!("Level {} ({}) area {}: {} objectives from its objects.", a.level, a.dir, a.area, children.len()), "params": params, "children": children}));
     }
     let mut root_children: Vec<Value> = ROOT_KINDS.iter().map(|k| json!({"kind": k, "name": k, "params": {}})).collect();
@@ -422,4 +455,31 @@ fn main() -> Result<()> {
         println!("  {}:{} {} -> {}", a.level, a.area, a.dir, a.kinds.keys().filter(|k| !ubiquitous.contains(*k) || a.kinds[*k].len() > 1).cloned().collect::<Vec<_>>().join(" "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn course_and_painting_bindings_match_jp_atlas() {
+        let atlas: Value = serde_json::from_str(include_str!("../atlases/star120_jp.json")).unwrap();
+        let stages = atlas["atlas"]["children"].as_array().unwrap();
+        for (name, level, area) in [
+            ("Course_BBH", 4, 1), ("Course_THI_Huge", 13, 1), ("Course_THI_Tiny", 13, 2),
+            ("Course_THI_Cave", 13, 3), ("Course_TTC", 14, 1), ("Course_RR", 15, 1),
+            ("Course_CotMC", 28, 1),
+        ] {
+            let stage = stages.iter().find(|s| s["name"] == name).unwrap();
+            assert_eq!(stage["params"]["bound_directives"], json!(course_bindings(level, area)));
+        }
+        let upstairs = stages.iter().find(|s| s["name"] == "Upstairs_74to118").unwrap();
+        let generated = rng_chokepoint_lenses(6, 2);
+        for lens in generated {
+            let live = upstairs["children"].as_array().unwrap().iter()
+                .find(|s| s["name"] == lens["name"]).unwrap();
+            assert_eq!(live["params"]["bound_directives"], lens["params"]["bound_directives"]);
+        }
+        Tree::load(&atlas["atlas"].to_string()).unwrap();
+    }
 }

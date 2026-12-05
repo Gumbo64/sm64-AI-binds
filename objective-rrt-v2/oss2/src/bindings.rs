@@ -99,6 +99,11 @@ pub(crate) fn objectives(
     route: Option<&Route>,
 ) -> Vec<Arc<dyn Objective>> {
     let anchor = std::cell::OnceCell::new();
+    let coin_star_only = (1..=15).contains(&st.course)
+        && !st.has_star(st.course, 6)
+        && (tree.require_100c_first(st)
+            || (st.coins >= 100 && tree.tracks_coins(st))
+            || tree.directive_weight(st, "Star::Collect") == Some(0.));
     tree.active_bindings(
         st,
         cell.group as usize,
@@ -123,7 +128,9 @@ pub(crate) fn objectives(
         } else {
             None
         };
-        game.with_memory(|mem| obrrt_objectives::inverse::bind(st, mem, b, guide))
+        game.with_memory(|mem| {
+            obrrt_objectives::inverse::bind_for_search(st, mem, b, guide, coin_star_only)
+        })
             .map(Arc::<dyn Objective>::from)
     })
     .collect()
@@ -188,6 +195,9 @@ mod tests {
         };
         let valid = atlas(json!(targets.map(binding)));
         assert!(crate::validate::validate_atlas_str("test", &valid).ok);
+        let enemy = |frames| json!({"kind":"EnemyPose","behavior":"bhvBobomb","pos":[0,0,60],"yaw":0,"frames":frames});
+        let lure = |target| json!({"kind":"Inverse::EnemyLure","weight":3,"target":target});
+        assert!(crate::validate::validate_atlas_str("test", &atlas(json!([lure(enemy(3))]))).ok);
         for raw in [
             json!({}),
             json!([{"kind":"Typo","target":{"kind":"ActiveStar"},"weight":1}]),
@@ -199,6 +209,9 @@ mod tests {
             json!([binding(
                 json!({"kind":"GuideTransition","lookahead_min":12,"lookahead_max":8,"pad":1})
             )]),
+            json!([binding(enemy(3))]),
+            json!([lure(enemy(0))]),
+            json!([lure(json!({"kind":"NearestCoin"}))]),
         ] {
             let report = crate::validate::validate_atlas_str("test", &atlas(raw));
             assert!(!report.ok);
@@ -334,6 +347,34 @@ mod tests {
             }
             assert!(o.eta(&st, &st, &mut Default::default()).done());
         }
+
+        let mut regular = obj("bhvStar", 1, [100., 0., 0.]);
+        regular.interact_type = INTERACT_STAR_OR_KEY;
+        let mut hundred = obj("bhvSpawnedStarNoLevelExit", 2, [1500., 0., 0.]);
+        hundred.interact_type = INTERACT_STAR_OR_KEY;
+        hundred.beh_params = 6 << 24;
+        for field in [OBJ_hitboxRadius, OBJ_hitboxHeight] {
+            put(&mut mem, pool + 2 * OBJECT_SIZE + field, 30_f32.to_bits());
+        }
+        st.course = 15;
+        st.coins = 100;
+        st = with_objects(st, vec![regular, hundred]);
+        let cannon = BoundDirective { kind: BoundKind::Cannon, weight: 4., target: TargetVolume::ActiveStar };
+        let bind = |st: &St, coin_only| obrrt_objectives::inverse::bind_for_search(st, &mem, &cannon, None, coin_only);
+        assert!(bind(&st, false).is_none());
+        st.action = ACT_IN_CANNON;
+        st.action_state = 2;
+        let ordinary = bind(&st, false).unwrap();
+        let paired = bind(&st, true).unwrap();
+        assert_eq!(paired.kind(), "Inverse::Cannon");
+        assert!(ordinary.steer_target(&st).unwrap()[0] < 100.);
+        assert!(paired.steer_target(&st).unwrap()[0] > 1000.);
+        let mut after = st.clone();
+        after.stars += 1;
+        after.course_stars[14] = 1;
+        assert!(!paired.eta(&after, &st, &mut Default::default()).done());
+        after.course_stars[14] = 0x40;
+        assert!(paired.eta(&after, &st, &mut Default::default()).done());
     }
 
     #[test]
