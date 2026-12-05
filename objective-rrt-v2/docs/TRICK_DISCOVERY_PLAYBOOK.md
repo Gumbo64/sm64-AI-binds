@@ -75,3 +75,38 @@ When reverse-engineering *why* a reference replay (like US `7310M`) beats JP on 
 6. **JP vs US Delta Attribution:** Split the total visit delta strictly into: **(a) Hub/Act-Select/Dialog floor**, **(b) Missed movement/trick manifold**, and **(c) Missed RNG/coin-scatter abuse** — then attack (b) via the 6-Stage Manifold Loop and (c) via the 65,114-bit GPU Shift-Intersection solver!
 
 
+
+---
+
+## 5. Impulse Source Discovery Guide (Local, Displaced & Cross-Level)
+
+When geometry/physics inversion identifies a required single-frame position push `Δp_n` (e.g., `push_mario_out_of_object` wall/gate clip) or velocity impulse `Δv` (e.g., knockback, boost, bounce, throw) at target volume `V`, search for impulse sources in **3 concentric tiers** — never stop at Tier 1!
+
+### Tier 1 — Nearby / Local Impulse Sources (Same Area, Within Load Radius `~4000u`)
+1. **Position Pushers (`push_mario_out_of_object`, bypasses `fv/4` quarter-steps!):**
+   - Bob-ombs (walking/fuse/held/dropped — classic BoB chain-chomp gate clip), MIPS, Chuckya, Bullies, Goombas, Koopas, Whomps, Thwomps, King Bob-omb, Pushable/Cork/Crazy Boxes.
+   - Because `push_mario_out_of_object` applies raw `pos += Δp` *outside* Mario's normal wall-collision loop, a single-frame push `|Δp_n| ≥ wall_thickness + r` (`~30–60u`) puts Mario past the wall plane so the next frame's wall check pushes him **through** instead of back out.
+2. **Velocity / Knockback / Bounce Impulses:**
+   - Damage knockback (`fv = -48` / `-32`, lava boost, fire burn, enemy hit, bomb explosion, Amp zap), Spindrift/Fly Guy/Goomba/Koopa bounces, water currents/whirlpools, wind, moving platforms/pendulums/doors/unclamped seesaws.
+3. **Low-Speed Quarter-Step Corner/Edge Clips (`|v_n / 4| > effective_overlap`):**
+   - Not just `|v_n| > 400u` BLJ/PU slab skips! Exposed triangle seams and sharp corners often have `5–40u` overlap widths, achievable at ordinary `fv ≈ 35–65u` LJ/dive/slide speeds.
+
+### Tier 2 — Non-Nearby / Displaced Enemies (Same Area, Pulled Far From `oHome`)
+- Enemies are NOT stuck at their spawn! Check whether any actor in the course can be **transported** to `V`:
+  - **Carried:** Bob-ombs, Crazy/Cork Boxes, Small Penguins, MIPS, Koopa Shells, **Chuckyas** (grab from behind -> carry/throw; Chuckyas also grab Mario and throw with huge fixed impulse!).
+  - **Repeatedly Lured / Home-Stretched / Pushed:** Scuttlebug transportation (repeatedly aggro/bounce/re-home outside `oHome`), Goombas/Bullies/Boos/Fly Guys lured step-by-step across platforms, Koopa shell riding, Bob-omb chain-luring.
+  - **Backward Feasibility Check:** Invert the actor's 5–15 line behavior backwards `t → t-k` while tracking `dist(mario(τ), actor) < load_radius` (`~4000u`) to compute the earliest frame the actor can arrive at `V`.
+
+### Tier 3 — Cross-Area & Cross-Level Persistence (HOLP, Hands-Free, Cloning & Invisible Chuckya)
+Whenever no local or displaced source exists in the target zone, check **cross-zone state that survives warps or level loads**:
+1. **HOLP (`gMarioBodyState->heldObjLastPosition`, persists across ALL courses/areas!):**
+   - Set `(x, y, z)` in Course A (holding a Bob-omb, Chuckya, Box, Penguin, or MIPS — e.g. WDW/Castle/BoB) where those exact coordinates are easy to reach, then enter Course B (e.g. TTC/BitS/HMC).
+   - Triggering a **Hands-Free** or **Cloning** release in Course B snaps/spawns the object directly at that saved cross-course `(x, y, z)` — enabling remote pushes, bounces, clips, or star grabs with zero local enemies!
+2. **Hands-Free, Cloning & "Invisible / Portable Chuckya" Glitches:**
+   - Canceling a hold via warp/water/ledge/damage transition decouples Mario's hold state (**Hands-Free**) or duplicates the object in memory (**Cloning**).
+   - **Chuckya Cross-Area / Invisible Chuckya (e.g. WDW downtown / warp transitions):** Carrying or cloning a Chuckya across loading/water/area transitions can render it **invisible** (unloaded/mismatched model or limbo state) or snap it via HOLP/spawn coordinates while preserving physics/grab/push interactions; **Transport Cloning** (releasing a clone while pushed by another entity) teleports both to the midpoint coordinate!
+   - **Routing implication for `oss2`:** Cross-level HOLP / Hands-Free setups couple **two zones into one** — the setup visit must carry a `HolpTarget(x, y, z)` post-condition (extra Facet/Stage constraint in Zone A) so Zone B starts with the required persistent HOLP already armed!
+
+### Hook into `oss2` (2-Layer Split)
+- **Stage/Facet curried lambda (`bound_directives`):** Declares the *need* + weight — e.g. `(reach_volume(TargetVolume))(state)` or `(cross_wall(slab, need_dp_or_vn))(state)`.
+- **Premade Source-Specific Inverse Directives:** Each implements one concrete source (`Inverse::Arc`, `Inverse::Cannon`, `Inverse::Fly`, `Inverse::Wallclip`, `Inverse::PusherClip`, `Inverse::EnemyLure`, `Inverse::DamageBoost`, `Inverse::HolpSetup`) and injects closed-form gen-0 GA / overlay candidates.
