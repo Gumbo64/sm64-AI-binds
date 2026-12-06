@@ -1620,6 +1620,440 @@ impl Objective for ReachRoute<'_> {
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         self.locate(s).map(|l| l.0)
     }
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
+        let Some((aim, _)) = self.locate(s) else {
+            return Vec::new();
+        };
+        let mut seeds = obrrt_objectives::inverse::solve_to_point(
+            s,
+            aim,
+            obrrt_core::target::BoundKind::InverseGoTo,
+        );
+        seeds.retain(|p| !p.is_empty() && p.len() <= self.budget.horizon);
+        seeds.sort_by_key(Vec::len);
+        seeds.dedup();
+        seeds.truncate(10);
+        seeds
+    }
+    fn gen0_policies(&self, s: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        let Some((aim, _)) = self.locate(s) else {
+            return Vec::new();
+        };
+        obrrt_objectives::inverse::dive_policies_for_point(s, aim, 96.0)
+    }
+}
+
+/// Per-hop horizon cap (frames) for inverse propagation & carry so a single hop
+/// never projects minutes into the future; winning hops chain cleanly across
+/// subsequent `ZoneEntry` / `busy` / `drain_log` pops.
+pub(crate) const PROP_HOP_MAX_SPAN: usize = 900;
+/// Initial controllable-frame grace window before dominance early-cutoff activates
+/// (gives analytical rejoins room to land cleanly).
+pub(crate) const PROP_STALE_GRACE: usize = 24;
+/// Abort inverse propagation after this many consecutive controllable frames
+/// that neither improve an archive bucket nor beat the reference frame.
+pub(crate) const PROP_STALE_CUTOFF: usize = 45;
+
+/// Tracks per-hop dominance early-cutoff during inverse reference following.
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct DominanceTracker {
+    pub ctrl_frames: usize,
+    pub stale_streak: usize,
+}
+
+impl DominanceTracker {
+    #[inline]
+    pub fn reset_grace(&mut self) {
+        self.ctrl_frames = 0;
+        self.stale_streak = 0;
+    }
+
+    /// Advance one frame. Returns `true` once `PROP_STALE_CUTOFF` consecutive
+    /// controllable frames (after `PROP_STALE_GRACE`) fail to either improve an
+    /// archive bucket (`beat_archive`) or beat the reference frame (`beat_ref`).
+    #[inline]
+    pub fn step(&mut self, controllable: bool, beat_archive: bool, beat_ref: bool) -> bool {
+        if !controllable {
+            return false;
+        }
+        self.ctrl_frames += 1;
+        if beat_archive || beat_ref {
+            self.stale_streak = 0;
+            return false;
+        }
+        if self.ctrl_frames > PROP_STALE_GRACE {
+            self.stale_streak += 1;
+            return self.stale_streak >= PROP_STALE_CUTOFF;
+        }
+        false
+    }
+}
+
+/// Telemetry counters returned by worker-side analytical inverse rejoin attempts.
+#[derive(Default, Clone, Copy, Debug)]
+pub(crate) struct InverseCounters {
+    pub tried: u64,
+    pub hit: u64,
+    pub dom_cutoffs: u64,
+}
+
+/// Compute one closed-loop inverse-tracked `GamePad` step at route index `j`,
+/// looking up to 6 frames ahead within the same zone/controllable segment and
+/// locating the next landing target within 40 frames when Mario is airborne.
+/// Bit-identical to camera-yaw-rotated `route.inputs[j + 1]` when on-rail (`<= 12u`).
+pub(crate) fn inverse_step_pad(
+    cur: &St,
+    route: &Route,
+    j: usize,
+    last: usize,
+    cfg: &Config,
+) -> GamePad {
+    let rp = &route.pts[j];
+    let ref_pad = route.inputs.get(j + 1).copied().unwrap_or_default();
+    let hi_la = (j + 6).min(last);
+    let mut la_idx = j;
+    for k in (j + 1)..=hi_la {
+        let p = &route.pts[k];
+        if p.phase.0 != rp.phase.0 || !p.controllable {
+            break;
+        }
+        la_idx = k;
+    }
+    if la_idx == j && j + 1 <= last && route.pts[j + 1].phase.0 == rp.phase.0 {
+        la_idx = j + 1;
+    }
+    let lookahead_pos = route.pts[la_idx].pos;
+    let lookahead_dt = la_idx.saturating_sub(j).max(1) as f32;
+
+    let land_target = if cur.action_has(obrrt_core::layout::ACT_FLAG_AIR) {
+        let hi_land = (j + 40).min(last);
+        let mut found = None;
+        for k in (j + 1)..=hi_land {
+            let p = &route.pts[k];
+            if p.phase.0 != rp.phase.0 {
+                break;
+            }
+            if !p.airborne {
+                found = Some((p.pos, (k - j) as f32));
+                break;
+            }
+        }
+        found
+    } else {
+        None
+    };
+
+    let pad = obrrt_objectives::inverse::inverse_track_pad(
+        cur,
+        rp.pos,
+        rp.vel,
+        rp.airborne,
+        ref_pad,
+        rp.cam_yaw,
+        lookahead_pos,
+        lookahead_dt,
+        land_target,
+    );
+    cfg.buttons.apply(pad)
+}
+
+/// Zero-GA analytical inverse rejoin from `good_save` (at `good_frame`, standing for
+/// route index `good_j`) across a divergence at `div_j`.
+///
+/// Picks up to 5 high-value upcoming keyframes in `(div_j + 8)..=(div_j + 120).min(last)`
+/// (same zone: optional `preferred_gate`, next landing, next coin/red-coin gain, and
+/// `[div_j + 16, div_j + 36, div_j + 72]`), generates analytical inverse plans with live
+/// WASM collision (`inverse_rejoin_plans` + `dive_policies_for_point`, capped at 6 total
+/// candidates per gate), and rolls them out step-by-step checking time-sliding match.
+///
+/// Returns `Some((bridge_pads, matched_route_idx, sim_frames))` for the first clean
+/// winning rejoin (with `game` left at the exact post-bridge state), and always adds all
+/// simulated frames spent (win or miss) to `sim_frames_acc`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn try_analytical_rejoin(
+    game: &mut sm64_binds::SM64Game,
+    tree: &Tree,
+    route: &Route,
+    cfg: &Config,
+    good_save: &SaveState,
+    good_frame: u32,
+    good_j: usize,
+    div_j: usize,
+    last: usize,
+    good_dist: f32,
+    start_coin_sig: u16,
+    start_area_mask: u8,
+    enforce_stage_barriers: bool,
+    preferred_gate: Option<usize>,
+    sim_frames_acc: &mut u64,
+) -> Option<(Vec<GamePad>, usize, u64)> {
+    let last = last.min(route.pts.len().saturating_sub(1));
+    if good_j >= last {
+        return None;
+    }
+    if game.load_state(good_save).is_err() {
+        return None;
+    }
+    let version = obrrt_core::version::current();
+    let from_st = read_phase_state(game, good_frame, tree.objects, version);
+    if from_st.modal() || !from_st.alive() || crate::search::is_death_action(from_st.action) {
+        return None;
+    }
+    let from_zone = crate::search::zone(&from_st);
+    let from_alive =
+        from_st.level != 1 && from_st.alive() && !crate::search::is_death_action(from_st.action);
+    let lives0 = from_st.lives;
+    let stars0 = from_st.stars;
+    let save_flags0 = from_st.save_flags;
+    let from_rc = from_st.red_coins.clamp(0, 8) as u8;
+    let req_100c = enforce_stage_barriers
+        && tree.require_100c_first(&from_st)
+        && (1..=15).contains(&from_st.course)
+        && !from_st.has_star(from_st.course, 6);
+    let base_coin_sig =
+        start_coin_sig | objective_scattershot::objectives::coin_clusters::area_supply_sig(&from_st);
+
+    let lo = (div_j + 8).min(last);
+    let hi = (div_j + 120).min(last);
+    let mut gates: Vec<usize> = Vec::with_capacity(5);
+    let mut push_gate = |g: usize| {
+        if gates.len() >= 5 || g > last || g <= good_j + 4 || gates.contains(&g) {
+            return;
+        }
+        let rp = &route.pts[g];
+        if rp.phase.0 != from_zone || !rp.controllable {
+            return;
+        }
+        if !route.guide_mode && good_frame + 2 >= rp.frame {
+            return;
+        }
+        gates.push(g);
+    };
+
+    if let Some(pg) = preferred_gate {
+        push_gate(pg);
+    }
+    // 1. Next landing (`airborne -> !airborne`) in same zone.
+    for k in lo..=hi {
+        if route.pts[k].phase.0 != from_zone {
+            break;
+        }
+        if k > 0 && route.pts[k - 1].airborne && !route.pts[k].airborne {
+            push_gate(k);
+            break;
+        }
+    }
+    // 2. Next coin or red-coin pickup in same zone.
+    for k in lo..=hi {
+        if route.pts[k].phase.0 != from_zone {
+            break;
+        }
+        if k > 0
+            && (route.pts[k].red_coins > route.pts[k - 1].red_coins
+                || route.pts[k].coins > route.pts[k - 1].coins)
+        {
+            push_gate(k);
+            break;
+        }
+    }
+    // 3. Fixed cadence offsets `[div_j + 16, div_j + 36, div_j + 72]`.
+    for off in [16usize, 36, 72, 110] {
+        push_gate((div_j + off).min(hi));
+    }
+    if gates.is_empty() {
+        return None;
+    }
+
+    // Generate analytical plans + dive policies once while `good_save` is loaded on `game`.
+    let gate_cands: Vec<(usize, Vec<Vec<GamePad>>, Vec<(usize, obrrt_core::PadPolicy)>)> =
+        game.with_memory(|mem| {
+            gates
+                .iter()
+                .map(|&g| {
+                    let target = route.pts[g].pos;
+                    let mut policies =
+                        obrrt_objectives::inverse::dive_policies_for_point(&from_st, target, 96.0);
+                    policies.truncate(2);
+                    let max_plans = 6usize.saturating_sub(policies.len());
+                    let mut plans =
+                        obrrt_objectives::inverse::inverse_rejoin_plans(&from_st, target, Some(mem));
+                    plans.truncate(max_plans);
+                    (g, plans, policies)
+                })
+                .collect()
+        });
+
+    let check_match = |cur_st: &St, cur_frame: u32, cur_sig: u16, gate: usize| -> Option<usize> {
+        if !cur_st.controllable() || cur_st.modal() {
+            return None;
+        }
+        let cur_zone = crate::search::zone(cur_st);
+        let k_lo = gate.saturating_sub(12).max(good_j + 1);
+        let k_hi = (gate + 28).min(last);
+        let cur_rc = cur_st.red_coins.clamp(0, 8) as u8;
+        let mut best: Option<(usize, i64)> = None;
+        for k in k_lo..=k_hi {
+            let rp = &route.pts[k];
+            if rp.phase.0 != cur_zone {
+                continue;
+            }
+            if !route.guide_mode && cur_frame >= rp.frame {
+                continue;
+            }
+            if dist(cur_st.pos, rp.pos) > good_dist {
+                continue;
+            }
+            if route.guide_mode {
+                let act_ok = rp.phase.3 == 0 || cur_st.act == 0 || cur_st.act == rp.phase.3;
+                let gained_bits = rp.course_star_bits & !route.pts[good_j].course_star_bits;
+                let bits_ok =
+                    (zone_course_star_bits(cur_zone, &cur_st.collected()) & gained_bits) == gained_bits;
+                let need_rc = rp.red_coins.saturating_sub(route.pts[good_j].red_coins);
+                let rc_ok = cur_rc >= from_rc.saturating_add(need_rc).min(rp.red_coins);
+                let need_coins = (rp.coins - route.pts[good_j].coins).max(0);
+                let coins_ok = rp.coins <= 0
+                    || need_coins == 0
+                    || cur_st.coins >= 100
+                    || has_100c_star(cur_st)
+                    || cur_st.coins >= (from_st.coins + need_coins).min(rp.coins);
+                if !(act_ok && bits_ok && rc_ok && coins_ok) {
+                    continue;
+                }
+            } else {
+                if phase(cur_st) != rp.phase || cur_rc < rp.red_coins {
+                    continue;
+                }
+                if rp.coins > 0 && cur_st.coins < 100 && !has_100c_star(cur_st) {
+                    let overlap = overlap_loss(cur_sig, rp.supply_sig, &rp.suffix_cluster_coins);
+                    if cur_st.coins < rp.coins + overlap {
+                        continue;
+                    }
+                    if tree.tracks_coins(cur_st)
+                        && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(
+                            cur_st, cur_sig,
+                        )
+                    {
+                        continue;
+                    }
+                }
+            }
+            let lead = rp.frame as i64 - cur_frame as i64;
+            if best.is_none_or(|(bk, bl)| lead > bl || (lead == bl && k > bk)) {
+                best = Some((k, lead));
+            }
+        }
+        best.map(|(k, _)| k)
+    };
+
+    let check_abort = |cur_st: &St, cur_sig: u16| -> bool {
+        let cap_switch_gained = ((cur_st.save_flags & 0x0E) & !(save_flags0 & 0x0E)) != 0;
+        let death_exit_ok = cur_st.lives >= 1 && (cur_st.stars > stars0 || cap_switch_gained);
+        if from_alive
+            && !death_exit_ok
+            && (!cur_st.alive()
+                || cur_st.lives < lives0
+                || crate::search::is_death_action(cur_st.action))
+        {
+            return true;
+        }
+        if req_100c && cur_st.stars > stars0 && !cur_st.has_star(from_st.course, 6) {
+            return true;
+        }
+        if enforce_stage_barriers
+            && cur_st.controllable()
+            && !cur_st.act_select
+            && tree.tracks_coins(cur_st)
+            && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(cur_st, cur_sig)
+        {
+            return true;
+        }
+        false
+    };
+
+    let mut spent = 0u64;
+    for (gate, plans, policies) in gate_cands {
+        // 1. Static analytical plans (jumps, long jumps, air drifts, wallkicks, flights, cannons, BLJs, pure-pursuit).
+        for plan in plans {
+            if game.load_state(good_save).is_err() {
+                continue;
+            }
+            let mut played = Vec::with_capacity(plan.len());
+            let mut cur_frame = good_frame;
+            let mut prev_level = from_st.level;
+            let mut coin_sig = base_coin_sig;
+            let mut area_mask = start_area_mask;
+            for raw in plan {
+                let pad = cfg.buttons.apply(raw);
+                if game.step_game(pad).is_err() {
+                    break;
+                }
+                spent += 1;
+                *sim_frames_acc += 1;
+                cur_frame += 1;
+                played.push(pad);
+                let cur_st = read_phase_state(game, cur_frame, tree.objects, version);
+                let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                    prev_level,
+                    coin_sig,
+                    area_mask,
+                    &cur_st,
+                );
+                coin_sig = nsig;
+                area_mask = namask;
+                prev_level = cur_st.level;
+                if check_abort(&cur_st, coin_sig) {
+                    break;
+                }
+                if let Some(matched_k) = check_match(&cur_st, cur_frame, coin_sig, gate) {
+                    return Some((played, matched_k, spent));
+                }
+            }
+        }
+
+        // 2. Closed-loop dive / wallkick-dive policies materialized live on `game`.
+        for (limit, policy) in policies {
+            let max_steps = limit.min(96);
+            if max_steps == 0 || game.load_state(good_save).is_err() {
+                continue;
+            }
+            let mut traj = Vec::with_capacity(max_steps + 1);
+            traj.push(from_st.clone());
+            let mut played = Vec::with_capacity(max_steps);
+            let mut cur_frame = good_frame;
+            let mut prev_level = from_st.level;
+            let mut coin_sig = base_coin_sig;
+            let mut area_mask = start_area_mask;
+            for _ in 0..max_steps {
+                let raw = policy.pad(&traj, &played);
+                let pad = cfg.buttons.apply(raw);
+                if game.step_game(pad).is_err() {
+                    break;
+                }
+                spent += 1;
+                *sim_frames_acc += 1;
+                cur_frame += 1;
+                played.push(pad);
+                let cur_st = read_phase_state(game, cur_frame, tree.objects, version);
+                let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                    prev_level,
+                    coin_sig,
+                    area_mask,
+                    &cur_st,
+                );
+                coin_sig = nsig;
+                area_mask = namask;
+                prev_level = cur_st.level;
+                if check_abort(&cur_st, coin_sig) {
+                    break;
+                }
+                if let Some(matched_k) = check_match(&cur_st, cur_frame, coin_sig, gate) {
+                    return Some((played, matched_k, spent));
+                }
+                traj.push(cur_st);
+            }
+        }
+    }
+    None
 }
 
 /// One beat-the-record GA expansion of cell `src` (`--ga-target route`):
@@ -1637,9 +2071,10 @@ impl Objective for ReachRoute<'_> {
 /// A cell with no anchor, at the route's end, already behind every record
 /// drawn, or in a modal state (where ReachRoute can't start) gets a pellet
 /// instead (a GA `fallback`).
-/// Camera-compensated carry + up to 2 fast `ReachRoute` divergence-repair bridges
-/// from the end of `head` (currently loaded in `w.ga.tmp` at frame `start_frame`,
-/// standing for route index `start_j`), continuing up to `carry_end`.
+/// Closed-loop inverse-tracked carry + up to 8 zero-GA analytical inverse rejoins
+/// + up to 2 `ReachRoute` GA divergence-repair bridges from the end of `head`
+/// (currently loaded in `w.ga.tmp` at frame `start_frame`, standing for route index
+/// `start_j`), continuing up to `carry_end`.
 /// Returns `(full_pads, extra_emulated_frames)`.
 #[allow(clippy::too_many_arguments)]
 fn carry_and_repair(
@@ -1651,18 +2086,33 @@ fn carry_and_repair(
     start_frame: u32,
     start_j: usize,
     carry_end: usize,
+    start_coin_sig: u16,
+    start_area_mask: u8,
     rng: &mut SmallRng,
+    inv: &mut InverseCounters,
 ) -> Result<(Vec<GamePad>, u64)> {
     let mut pads = head;
     let mut j = start_j;
     let mut frame = start_frame;
     let mut extra_frames = 0u64;
+    let mut analytical_rejoins = 0usize;
     let mut repairs = 0usize;
-    let last = carry_end.min(route.inputs.len().saturating_sub(1));
+    let last = carry_end
+        .min(start_j.saturating_add(PROP_HOP_MAX_SPAN))
+        .min(route.inputs.len().saturating_sub(1));
+    let mut dom = DominanceTracker::default();
+    let mut coin_sig = start_coin_sig;
+    let mut area_mask = start_area_mask;
+    let mut prev_level = read_state(&w.ga.tmp, frame, false).level;
 
     'outer: loop {
         let mut cur_st = read_state(&w.ga.tmp, frame, false);
-        let mut cam = cur_st.cam_yaw;
+        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+            prev_level, coin_sig, area_mask, &cur_st,
+        );
+        coin_sig = nsig;
+        area_mask = namask;
+        prev_level = cur_st.level;
         let lives0 = cur_st.lives;
         let stars0 = cur_st.stars;
         let save_flags0 = cur_st.save_flags;
@@ -1671,6 +2121,9 @@ fn carry_and_repair(
         let mut good_j = j;
         let mut good_len = pads.len();
         let mut good_frame = frame;
+        let mut good_coin_sig = coin_sig;
+        let mut good_area_mask = area_mask;
+        let mut good_prev_level = prev_level;
         let mut good_save = w.ga.tmp.save_state();
 
         let mut early_pivot: Option<usize> = None;
@@ -1713,7 +2166,12 @@ fn carry_and_repair(
                     frame += 1;
                     sync_hold += 1;
                     cur_st = read_state(&w.ga.tmp, frame, false);
-                    cam = cur_st.cam_yaw;
+                    let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                        prev_level, coin_sig, area_mask, &cur_st,
+                    );
+                    coin_sig = nsig;
+                    area_mask = namask;
+                    prev_level = cur_st.level;
                     continue;
                 } else {
                     sync_hold = 0;
@@ -1722,17 +2180,27 @@ fn carry_and_repair(
             if j >= last {
                 break;
             }
-            let next_j = j + 1;
-            let raw = route.inputs[next_j];
-            let pad = cfg.buttons.apply(turned(raw, route.pts[j].cam_yaw as i32 - cam as i32));
+            // Tier A: Closed-loop inverse tracking (bit-identical <=12u, active inverse steering when drifted).
+            let pad = inverse_step_pad(&cur_st, route, j, last, cfg);
             w.ga.tmp.step_game(pad)?;
             pads.push(pad);
             extra_frames += 1;
             frame += 1;
-            j = next_j;
+            j += 1;
             cur_st = read_state(&w.ga.tmp, frame, false);
-            cam = cur_st.cam_yaw;
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                prev_level, coin_sig, area_mask, &cur_st,
+            );
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = cur_st.level;
             let rp = &route.pts[j];
+            if !route.guide_mode
+                && dom.step(cur_st.controllable() && !cur_st.modal(), false, frame < rp.frame)
+            {
+                inv.dom_cutoffs += 1;
+                break 'outer;
+            }
             // Early-100c pivot: if Mario already hit 100 coins or collected the 100c star
             // ahead of schedule while the reference route still collects more coins, skip
             // straight to the route's 100c completion / exit anchor!
@@ -1790,6 +2258,9 @@ fn carry_and_repair(
                         good_j = j;
                         good_len = pads.len();
                         good_frame = frame;
+                        good_coin_sig = coin_sig;
+                        good_area_mask = area_mask;
+                        good_prev_level = prev_level;
                         good_save = w.ga.tmp.save_state();
                     }
                 }
@@ -1819,16 +2290,24 @@ fn carry_and_repair(
                         w_frame += 1;
                         extra_frames += 1;
                     }
-                    let mut w_cam = read_state(&w.ga.tmp, w_frame, false).cam_yaw;
+                    let mut wst = read_state(&w.ga.tmp, w_frame, false);
+                    let mut w_sig = good_coin_sig;
+                    let mut w_amask = good_area_mask;
+                    let mut w_plvl = good_prev_level;
                     let mut ok_wait = true;
                     for kj in good_j..probe_end {
-                        let pad = cfg.buttons.apply(turned(route.inputs[kj + 1], route.pts[kj].cam_yaw as i32 - w_cam as i32));
+                        let pad = inverse_step_pad(&wst, route, kj, last, cfg);
                         w.ga.tmp.step_game(pad)?;
                         w_pads.push(pad);
                         w_frame += 1;
                         extra_frames += 1;
-                        let wst = read_state(&w.ga.tmp, w_frame, false);
-                        w_cam = wst.cam_yaw;
+                        wst = read_state(&w.ga.tmp, w_frame, false);
+                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                            w_plvl, w_sig, w_amask, &wst,
+                        );
+                        w_sig = nsig;
+                        w_amask = namask;
+                        w_plvl = wst.level;
                         if dist(wst.pos, route.pts[kj + 1].pos) > off_dist {
                             ok_wait = false;
                             break;
@@ -1838,12 +2317,55 @@ fn carry_and_repair(
                         pads.extend_from_slice(&w_pads);
                         frame = w_frame;
                         j = probe_end;
+                        coin_sig = w_sig;
+                        area_mask = w_amask;
+                        prev_level = w_plvl;
+                        dom.reset_grace();
                         continue 'outer;
                     }
                 }
             }
         }
-        // Only attempt repair if we still have a real lead and repair budget remains.
+        // Tier B: Zero-GA Analytical Inverse Rejoin (up to 8 per carry) before touching GA!
+        if analytical_rejoins < 8 && (route.guide_mode || good_frame + 1 < route.pts[good_j].frame) {
+            inv.tried += 1;
+            if let Some((bridge, matched_k, _)) = try_analytical_rejoin(
+                &mut w.ga.tmp,
+                tree,
+                route,
+                cfg,
+                &good_save,
+                good_frame,
+                good_j,
+                j,
+                last,
+                good_dist,
+                good_coin_sig,
+                good_area_mask,
+                false,
+                early_pivot,
+                &mut extra_frames,
+            ) {
+                inv.hit += 1;
+                analytical_rejoins += 1;
+                pads.extend_from_slice(&bridge);
+                frame = good_frame + bridge.len() as u32;
+                j = matched_k;
+                let post_st = read_state(&w.ga.tmp, frame, false);
+                let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                    good_prev_level,
+                    good_coin_sig,
+                    good_area_mask,
+                    &post_st,
+                );
+                coin_sig = nsig;
+                area_mask = namask;
+                prev_level = post_st.level;
+                dom.reset_grace();
+                continue 'outer;
+            }
+        }
+        // Tier C: ReachRoute GA fallback (supercharged by gen0_seeds/gen0_policies), capped at 2 repairs.
         if repairs >= 2 || (!route.guide_mode && good_frame + 1 >= route.pts[good_j].frame) {
             break 'outer;
         }
@@ -1877,16 +2399,16 @@ fn carry_and_repair(
             if !obj.eta(&from_st, &from_st, &mut Mem::default()).frames().is_finite() {
                 continue;
             }
-            // Build closed-loop camera-turned seed for the repair bridge.
+            // Build closed-loop inverse-tracked seed for the repair bridge.
             w.ga.tmp.load_state(&good_save)?;
             let mut rseed = Vec::with_capacity(gate - good_j);
-            let mut rcam = from_st.cam_yaw;
+            let mut rst = from_st.clone();
             let mut rfr = good_frame;
             for k in good_j..gate {
-                let q = cfg.buttons.apply(turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - rcam as i32));
+                let q = inverse_step_pad(&rst, route, k, last, cfg);
                 w.ga.tmp.step_game(q)?;
                 rfr += 1;
-                rcam = read_state(&w.ga.tmp, rfr, false).cam_yaw;
+                rst = read_state(&w.ga.tmp, rfr, false);
                 rseed.push(q);
             }
             extra_frames += rseed.len() as u64;
@@ -1897,13 +2419,29 @@ fn carry_and_repair(
                 let bridge: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
                 if !bridge.is_empty() && good_frame + (bridge.len() as u32) < record {
                     w.ga.tmp.load_state(&good_save)?;
+                    let mut b_sig = good_coin_sig;
+                    let mut b_amask = good_area_mask;
+                    let mut b_plvl = good_prev_level;
+                    let mut b_fr = good_frame;
                     for &p in &bridge {
                         w.ga.tmp.step_game(p)?;
+                        b_fr += 1;
+                        let bst = read_state(&w.ga.tmp, b_fr, false);
+                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                            b_plvl, b_sig, b_amask, &bst,
+                        );
+                        b_sig = nsig;
+                        b_amask = namask;
+                        b_plvl = bst.level;
                     }
                     extra_frames += bridge.len() as u64;
                     pads.extend_from_slice(&bridge);
                     frame = good_frame + bridge.len() as u32;
                     j = gate;
+                    coin_sig = b_sig;
+                    area_mask = b_amask;
+                    prev_level = b_plvl;
+                    dom.reset_grace();
                     repaired = true;
                     break;
                 }
@@ -1920,6 +2458,9 @@ fn carry_and_repair(
 pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Config, route: &Route, src: usize, mut rng: SmallRng) -> Result<GaOut> {
     let cell = &archive.cells[src];
     let p = cell.p();
+    let start_node = &archive.nodes[cell.node as usize];
+    let (start_coin_sig, start_area_mask) = (start_node.coin_sig, start_node.area_mask);
+    let mut inv = InverseCounters::default();
     let last = route.pts.len() - 1;
     let carry_end = if !route.guide_mode && cfg.speed.to_frame > 0 {
         (cfg.speed.to_frame as usize + 1200).min(last)
@@ -1936,7 +2477,10 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
                 archive.restore(&mut w.ga.tmp, cell.node as usize)?;
                 let st0 = read_state(&w.ga.tmp, cell.frames, false);
                 if st0.controllable() && !st0.modal() {
-                    let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell.frames, (a + n).min(last), carry_end, &mut rng)?;
+                    let (full_pads, extra) = carry_and_repair(
+                        w, tree, route, cfg, Vec::new(), cell.frames, (a + n).min(last), carry_end,
+                        start_coin_sig, start_area_mask, &mut rng, &mut inv,
+                    )?;
                     if !full_pads.is_empty() {
                         archive.restore(&mut w.ga.tmp, cell.node as usize)?;
                         let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
@@ -1964,7 +2508,10 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
             archive.restore(&mut w.ga.tmp, cell.node as usize)?;
             let st0 = read_state(&w.ga.tmp, cell.frames, false);
             if st0.controllable() && !st0.modal() && cell.frames < route.pts[a + n].frame {
-                let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell.frames, a + n, carry_end, &mut rng)?;
+                let (full_pads, extra) = carry_and_repair(
+                    w, tree, route, cfg, Vec::new(), cell.frames, a + n, carry_end,
+                    start_coin_sig, start_area_mask, &mut rng, &mut inv,
+                )?;
                 if !full_pads.is_empty() {
                     archive.restore(&mut w.ga.tmp, cell.node as usize)?;
                     let r = play_on(&mut w.ga.tmp, archive, tree, cfg, src, full_pads, false, true)?;
@@ -2057,7 +2604,10 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
                 w.ga.tmp.step_game(pad)?;
             }
             frames += winner.len() as u64;
-            let (carried, extra) = carry_and_repair(w, tree, route, cfg, winner, win_end_frame, t, carry_end, &mut rng)?;
+            let (carried, extra) = carry_and_repair(
+                w, tree, route, cfg, winner, win_end_frame, t, carry_end,
+                start_coin_sig, start_area_mask, &mut rng, &mut inv,
+            )?;
             frames += extra;
             carried
         } else {
@@ -2131,10 +2681,54 @@ fn find_spatial_shortcut(
     cands.last().map(|&(t, _, h)| (t, h))
 }
 
+/// Pick an upcoming high-value landmark keyframe `t` in `(a + 24)..=(a + 140).min(last)`
+/// within the same zone, preferring landings (`airborne -> !airborne`) and coin/red-coin
+/// pickups, with a cadence fallback when no landmark lies in the window.
+fn pick_inverse_landmark(
+    route: &Route,
+    a: usize,
+    last: usize,
+    cell_frames: u32,
+    rng: &mut SmallRng,
+) -> Option<usize> {
+    if a + 24 >= last {
+        return None;
+    }
+    let az = route.pts[a].phase.0;
+    let lo = (a + 24).min(last);
+    let hi = (a + 140).min(last);
+    let mut landmarks = Vec::new();
+    let mut fallback = Vec::new();
+    for k in lo..=hi {
+        let rp = &route.pts[k];
+        if rp.phase.0 != az {
+            break;
+        }
+        if !rp.controllable || (!route.guide_mode && cell_frames + 2 >= rp.frame) {
+            continue;
+        }
+        let is_land = k > 0 && route.pts[k - 1].airborne && !rp.airborne;
+        let is_coin = k > 0 && (rp.coins > route.pts[k - 1].coins || rp.red_coins > route.pts[k - 1].red_coins);
+        if is_land || is_coin {
+            landmarks.push(k);
+        } else if (k - lo).is_multiple_of(16) {
+            fallback.push(k);
+        }
+    }
+    if !landmarks.is_empty() {
+        Some(landmarks[rng.random_range(0..landmarks.len())])
+    } else if !fallback.is_empty() {
+        Some(fallback[rng.random_range(0..fallback.len())])
+    } else {
+        None
+    }
+}
+
 /// Self-contained route speedup job planned on the coordinator (reading
 /// `&Archive`) and executed 100% lock-free on an async worker thread.
 pub(crate) enum RoutePlan {
     Trim { a_next: usize, carry_end: usize },
+    InverseFollow { anchor: usize, target: usize, carry_end: usize },
     Reach { anchor: usize, target: usize, record: u32, long_shortcut: bool, horizon_cap: Option<usize>, carry_end: usize },
 }
 
@@ -2160,6 +2754,13 @@ pub(crate) fn plan_route_job(
             let n = [0usize, 1, 2, 4][rng.random_range(0..4)];
             return Some(RoutePlan::Trim { a_next: (a + n).min(last), carry_end });
         }
+        // ~22% zero-GA analytical inverse rejoin + closed-loop reference following!
+        if a + 24 < last
+            && rng.random_bool(0.22)
+            && let Some(t) = pick_inverse_landmark(route, a, last, cell.frames, rng)
+        {
+            return Some(RoutePlan::InverseFollow { anchor: a, target: t, carry_end });
+        }
         let lens = [30usize, 48, 80, 128, 200, 300];
         let dl = lens[rng.random_range(0..lens.len())];
         let t = (a + dl).min(last);
@@ -2180,12 +2781,19 @@ pub(crate) fn plan_route_job(
         });
     }
     let a = route.anchor(archive, cell).filter(|&a| a < last)?;
-    // 12% zero-GA fast frame trim: delete 1, 2, 4, 8, or 16 frames at `a` and camera-carry!
+    // 12% zero-GA fast frame trim: delete 1, 2, 4, 8, or 16 frames at `a` and inverse-carry!
     if rng.random_bool(0.12) && a + 20 < last {
         let n = [1usize, 2, 4, 8, 16][rng.random_range(0..5)];
         if cell.frames < route.pts[a + n].frame {
             return Some(RoutePlan::Trim { a_next: a + n, carry_end });
         }
+    }
+    // ~22% zero-GA analytical inverse rejoin to an upcoming landmark + closed-loop follow!
+    if a + 24 < last
+        && rng.random_bool(0.22)
+        && let Some(t) = pick_inverse_landmark(route, a, last, cell.frames, rng)
+    {
+        return Some(RoutePlan::InverseFollow { anchor: a, target: t, carry_end });
     }
     // 50% spatial loop-skip when a genuinely reachable big shortcut exists ahead of `a`!
     let cell_sig = archive.nodes[cell.node as usize].coin_sig;
@@ -2226,7 +2834,7 @@ pub(crate) fn plan_route_job(
 }
 
 /// Lock-free worker execution of a [`RoutePlan`] starting from `save` at
-/// `cell_frames`. Returns `(runs, kind, met, sim_frames)`.
+/// `cell_frames`. Returns `(runs, kind, met, sim_frames, inv_counters)`.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_route_job(
     w: &mut Worker,
@@ -2235,21 +2843,85 @@ pub(crate) fn run_route_job(
     route: &Route,
     save: &SaveState,
     cell_frames: u32,
+    start_coin_sig: u16,
+    start_area_mask: u8,
     plan: RoutePlan,
     mut rng: SmallRng,
-) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
+) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64, InverseCounters)> {
+    let mut inv = InverseCounters::default();
     match plan {
         RoutePlan::Trim { a_next, carry_end } => {
             let kind = if route.guide_mode { "Speed::GuideGraft" } else { "Speed::Trim" };
             w.ga.tmp.load_state(save)?;
             let st0 = read_state(&w.ga.tmp, cell_frames, false);
             if !st0.controllable() || st0.modal() {
-                return Ok((Vec::new(), kind, false, 0));
+                return Ok((Vec::new(), kind, false, 0, inv));
             }
-            let (full_pads, extra) = carry_and_repair(w, tree, route, cfg, Vec::new(), cell_frames, a_next, carry_end, &mut rng)?;
+            let (full_pads, extra) = carry_and_repair(
+                w, tree, route, cfg, Vec::new(), cell_frames, a_next, carry_end,
+                start_coin_sig, start_area_mask, &mut rng, &mut inv,
+            )?;
             let met = !full_pads.is_empty();
             let runs = if met { vec![(full_pads, true)] } else { Vec::new() };
-            Ok((runs, kind, met, extra))
+            Ok((runs, kind, met, extra, inv))
+        }
+        RoutePlan::InverseFollow { anchor, target, carry_end } => {
+            w.ga.tmp.load_state(save)?;
+            let st0 = read_state(&w.ga.tmp, cell_frames, false);
+            if !st0.controllable() || st0.modal() {
+                return Ok((Vec::new(), "Speed::InverseFollow", false, 0, inv));
+            }
+            let last = carry_end.min(route.inputs.len().saturating_sub(1));
+            let good_dist = if route.guide_mode { 140.0 } else { 96.0 };
+            let mut frames = 0u64;
+            inv.tried += 1;
+            let Some((bridge, matched_k, _)) = try_analytical_rejoin(
+                &mut w.ga.tmp,
+                tree,
+                route,
+                cfg,
+                save,
+                cell_frames,
+                anchor,
+                anchor,
+                last,
+                good_dist,
+                start_coin_sig,
+                start_area_mask,
+                false,
+                Some(target),
+                &mut frames,
+            ) else {
+                return Ok((Vec::new(), "Speed::InverseFollow", false, frames, inv));
+            };
+            inv.hit += 1;
+            let bridge_end_frame = cell_frames + bridge.len() as u32;
+            let post_st = read_state(&w.ga.tmp, bridge_end_frame, false);
+            let (post_sig, post_amask) =
+                objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                    st0.level,
+                    start_coin_sig,
+                    start_area_mask,
+                    &post_st,
+                );
+            let (full_pads, extra) = carry_and_repair(
+                w,
+                tree,
+                route,
+                cfg,
+                bridge,
+                bridge_end_frame,
+                matched_k,
+                carry_end,
+                post_sig,
+                post_amask,
+                &mut rng,
+                &mut inv,
+            )?;
+            frames += extra;
+            let met = !full_pads.is_empty();
+            let runs = if met { vec![(full_pads, true)] } else { Vec::new() };
+            Ok((runs, "Speed::InverseFollow", met, frames, inv))
         }
         RoutePlan::Reach { anchor: a, target: t, record, long_shortcut, horizon_cap, carry_end } => {
             w.ga.base.load_state(save)?;
@@ -2259,7 +2931,7 @@ pub(crate) fn run_route_job(
                 obj = obj.with_horizon(h);
             }
             if st.modal() || !obj.eta(&st, &st, &mut Mem::default()).frames().is_finite() {
-                return Ok((Vec::new(), "Speed::ReachRoute", false, 0));
+                return Ok((Vec::new(), "Speed::ReachRoute", false, 0, inv));
             }
             let mut frames = 0u64;
             let use_seed = cfg.speed.ga_seed && !long_shortcut && rng.random_bool(0.80);
@@ -2286,22 +2958,37 @@ pub(crate) fn run_route_job(
             frames += att.frames;
             let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
             if winner.is_empty() {
-                return Ok((Vec::new(), "Speed::ReachRoute", met, frames));
+                return Ok((Vec::new(), "Speed::ReachRoute", met, frames, inv));
             }
             let win_end_frame = cell_frames + winner.len() as u32;
             let full_pads = if met && win_end_frame < record && t < carry_end {
                 w.ga.tmp.sync_from(&w.ga.base)?;
+                let mut w_sig = start_coin_sig;
+                let mut w_amask = start_area_mask;
+                let mut w_plvl = st.level;
+                let mut w_fr = cell_frames;
                 for &pad in &winner {
                     w.ga.tmp.step_game(pad)?;
+                    w_fr += 1;
+                    let wst = read_state(&w.ga.tmp, w_fr, false);
+                    let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                        w_plvl, w_sig, w_amask, &wst,
+                    );
+                    w_sig = nsig;
+                    w_amask = namask;
+                    w_plvl = wst.level;
                 }
                 frames += winner.len() as u64;
-                let (carried, extra) = carry_and_repair(w, tree, route, cfg, winner, win_end_frame, t, carry_end, &mut rng)?;
+                let (carried, extra) = carry_and_repair(
+                    w, tree, route, cfg, winner, win_end_frame, t, carry_end,
+                    w_sig, w_amask, &mut rng, &mut inv,
+                )?;
                 frames += extra;
                 carried
             } else {
                 winner
             };
-            Ok((vec![(full_pads, true)], "Speed::ReachRoute", met, frames))
+            Ok((vec![(full_pads, true)], "Speed::ReachRoute", met, frames, inv))
         }
     }
 }
@@ -2337,6 +3024,14 @@ pub struct PropStats {
     /// Pose-matched time-shifted incumbent suffix propagations (`incumbent[m..]`).
     pub pose_props_tried: u64,
     pub pose_props_hit: u64,
+    /// Analytical inverse rejoins and closed-loop inverse-tracked propagations.
+    pub inverse_rejoins_tried: u64,
+    pub inverse_rejoins_hit: u64,
+    pub inverse_prop_tried: u64,
+    pub inverse_prop_hit: u64,
+    pub inverse_prop_max_span: u32,
+    /// Early cutoffs triggered when inverse-followed branches stopped dominating archive/route.
+    pub dominance_cutoffs: u64,
 }
 
 /// Diagnostic summary of how closely the archive tracks an external human guide.
@@ -3260,6 +3955,30 @@ impl Speed {
         } else {
             None
         };
+        let prop_json = json!({
+            "queued": p.queued,
+            "dropped": p.dropped,
+            "tried": p.tried,
+            "frames": p.frames,
+            "improved": p.improved,
+            "added": p.added,
+            "cooled_skips": p.cooled_skips,
+            "soft_bridges": p.soft_bridges,
+            "guide_grafts_tried": p.guide_grafts_tried,
+            "guide_grafts_hit": p.guide_grafts_hit,
+            "guide_graft_max_span": p.guide_graft_max_span,
+            "guide_graft_cells": p.guide_graft_cells,
+            "pose_props_tried": p.pose_props_tried,
+            "pose_props_hit": p.pose_props_hit,
+            "inverse_rejoins_tried": p.inverse_rejoins_tried,
+            "inverse_rejoins_hit": p.inverse_rejoins_hit,
+            "inverse_prop_tried": p.inverse_prop_tried,
+            "inverse_prop_hit": p.inverse_prop_hit,
+            "inverse_prop_max_span": p.inverse_prop_max_span,
+            "dominance_cutoffs": p.dominance_cutoffs,
+            "queue": self.queue.len(),
+            "seen": self.seen.len(),
+        });
         json!({
             "pipe": r.source, "node": r.node, "route_frames": r.inputs.len(), "route_start": r.start,
             "guide_mode": r.guide_mode, "guide_from": r.guide_from, "guide_to": r.guide_to,
@@ -3272,12 +3991,7 @@ impl Speed {
             "saved_s_sum": saved_sum as f64 / 30.0,
             "route_keys": n, "route_keys_faster": faster, "route_keys_saved_frames": saved,
             "improvements_per_mframe": if frames == 0 { 0.0 } else { a.replaced as f64 * 1e6 / frames as f64 },
-            "prop": {"queued": p.queued, "dropped": p.dropped, "tried": p.tried, "frames": p.frames, "improved": p.improved, "added": p.added,
-                     "cooled_skips": p.cooled_skips, "soft_bridges": p.soft_bridges,
-                     "guide_grafts_tried": p.guide_grafts_tried, "guide_grafts_hit": p.guide_grafts_hit,
-                     "guide_graft_max_span": p.guide_graft_max_span, "guide_graft_cells": p.guide_graft_cells,
-                     "pose_props_tried": p.pose_props_tried, "pose_props_hit": p.pose_props_hit,
-                     "queue": self.queue.len(), "seen": self.seen.len()},
+            "prop": prop_json,
             "anchors": {
                 "total": r.anchors.len(),
                 "zone_entries": zone_cnt,
@@ -3290,10 +4004,10 @@ impl Speed {
 
     /// One log line: milestones' saved frames (or human-guide adherence summary).
     pub fn line(&self, a: &Archive) -> String {
-        if self.route.guide_mode {
+        let p = &self.prop;
+        let mut out = if self.route.guide_mode {
             let h = self.human_adherence(a, 0, 0);
-            let p = &self.prop;
-            return format!(
+            format!(
                 "guide[{}..{}] adhere={:.1}% med={:.0}u max_hf={}/{} grafts={}/{}(max={}f,+{})",
                 h.guide_from,
                 h.guide_to,
@@ -3305,13 +4019,29 @@ impl Speed {
                 p.guide_grafts_tried,
                 p.guide_graft_max_span,
                 p.guide_graft_cells,
-            );
+            )
+        } else {
+            (self.route.milestones.iter())
+                .filter(|m| !matches!(m.kind, MKind::Zone(..)))
+                .map(|m| format!("{}:{}", m.name, self.best(a, m).map_or("-".into(), |b| format!("{}({:+})", b.0, m.frame as i64 - b.0 as i64))))
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        if p.inverse_rejoins_tried > 0 || p.inverse_prop_tried > 0 || p.dominance_cutoffs > 0 {
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.push_str(&format!(
+                "inv_rejoin={}/{} inv_prop={}/{}(max={}f) dom_cut={}",
+                p.inverse_rejoins_hit,
+                p.inverse_rejoins_tried,
+                p.inverse_prop_hit,
+                p.inverse_prop_tried,
+                p.inverse_prop_max_span,
+                p.dominance_cutoffs,
+            ));
         }
-        (self.route.milestones.iter())
-            .filter(|m| !matches!(m.kind, MKind::Zone(..)))
-            .map(|m| format!("{}:{}", m.name, self.best(a, m).map_or("-".into(), |b| format!("{}({:+})", b.0, m.frame as i64 - b.0 as i64))))
-            .collect::<Vec<_>>()
-            .join(" ")
+        out
     }
 
     /// Last controllable frame index of the route (skips trailing unskippable
@@ -4417,5 +5147,376 @@ mod tests {
         a.cells[0].coins = 70;
         sp_guided.check_pose_prop(&a, 0, 0, 0);
         assert_eq!(sp_guided.pop_pose_prop(), Some((0, 200)));
+    }
+
+    #[test]
+    fn reach_route_gen0_seeds_and_policies_emit_analytical_plans() {
+        let tree = Tree::load(ROOT).unwrap();
+        let mut sts = Vec::new();
+        for f in 0u32..40 {
+            let mut s = at(f, 0.0, 9, 0);
+            s.pos = [0.0, 0.0, f as f32 * 20.0];
+            s.vel = [0.0, 0.0, 20.0];
+            s.forward_vel = 20.0;
+            s.action = 0x0400_0440;
+            s.floor_normal = [0.0, 1.0, 0.0];
+            sts.push(s);
+        }
+        let inputs = vec![GamePad::new(0, 0, -127); sts.len()];
+        let route = Route::new("test".into(), 0, inputs, &sts, &tree);
+        let obj = ReachRoute::new(&tree, &route, 0, 20, 40);
+
+        // Ground moving state -> ReachRoute::gen0_seeds emits analytical jump/long-jump plans.
+        let mut g_st = sts[0].clone();
+        g_st.forward_vel = 28.0;
+        let seeds = obj.gen0_seeds(&g_st);
+        assert!(!seeds.is_empty(), "ReachRoute::gen0_seeds must emit analytical plans");
+        assert!(seeds.len() <= 10);
+
+        // Wallkick-ready state -> ReachRoute::gen0_policies emits closed-loop dive policies!
+        let mut wk_st = sts[0].clone();
+        wk_st.pos = [0.0, 50.0, 0.0];
+        wk_st.yaw = i16::MIN; // facing -Z, wallkick launches +Z toward target [0, 0, 400]
+        wk_st.forward_vel = 24.0;
+        wk_st.action = 0x0000_08a7; // AIR_HIT_WALL
+        wk_st.prev_action = 0x0300_0880;
+        wk_st.action_timer = 0;
+        let policies = obj.gen0_policies(&wk_st);
+        assert!(
+            !policies.is_empty(),
+            "ReachRoute::gen0_policies must emit closed-loop wallkick-dive policies"
+        );
+    }
+
+    #[test]
+    fn inverse_step_pad_exact_on_rail_and_steers_when_drifted() {
+        let tree = Tree::load(ROOT).unwrap();
+        let mut sts = Vec::new();
+        for f in 0u32..30 {
+            let mut s = at(f, 0.0, 9, 0);
+            s.pos = [0.0, 0.0, f as f32 * 25.0];
+            s.vel = [0.0, 0.0, 25.0];
+            s.forward_vel = 25.0;
+            s.action = 0x0400_0440;
+            s.cam_yaw = 0;
+            sts.push(s);
+        }
+        let ref_pad = GamePad::new(obrrt_core::buttons::A_BUTTON, 15, -110);
+        let inputs = vec![ref_pad; sts.len()];
+        let route = Route::new("test".into(), 0, inputs, &sts, &tree);
+        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+
+        // On-rail (within 12u, matching airborne=false, same cam_yaw) -> bit-identical pass-through.
+        let mut on_rail = sts[5].clone();
+        on_rail.pos[0] = 5.0;
+        assert_eq!(inverse_step_pad(&on_rail, &route, 5, 29, &cfg), ref_pad);
+
+        // Drifted 80u in +X -> closed-loop inverse tracking steers back toward -X.
+        let mut drifted = sts[5].clone();
+        drifted.pos[0] = 80.0;
+        let tracked = inverse_step_pad(&drifted, &route, 5, 29, &cfg);
+        assert!(tracked.stick_x < -15, "expected -X corrective steering, got {tracked:?}");
+    }
+
+    #[test]
+    fn live_wasm_inverse_follow_and_analytical_rejoin_recover_from_perturbation() -> Result<()> {
+        let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .map(|p| p.join("baserom.jp.z64"))
+            .find(|p| p.is_file());
+        let Some(rom) = rom else {
+            eprintln!("live WASM inverse_follow test skipped: baserom.jp.z64 not found");
+            return Ok(());
+        };
+        let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+        let mut game = game_gen.create_game()?;
+
+        // Boot straight into Castle Grounds (level 16, area 1) until Mario stands still.
+        let mut frame = 0u32;
+        for i in 0..1680u32 {
+            let mut b = 0u16;
+            if (150..160).contains(&i) || (200..300).contains(&i) {
+                b = obrrt_core::buttons::START_BUTTON;
+            }
+            if i % 2 == 0 {
+                b = obrrt_core::buttons::A_BUTTON;
+            }
+            game.step_game(GamePad::new(b, 0, 0))?;
+            frame += 1;
+        }
+        let mut st = read_state(&game, frame, false);
+        while !st.controllable() || st.modal() || st.forward_vel.abs() > 0.5 {
+            let b = if !st.controllable() && (frame & 1) == 0 {
+                obrrt_core::buttons::A_BUTTON
+            } else {
+                0
+            };
+            game.step_game(GamePad::new(b, 0, 0))?;
+            frame += 1;
+            st = read_state(&game, frame, false);
+            assert!(frame < 5000, "failed to reach controllable Castle Grounds");
+        }
+        let base_save = game.save_state();
+        let base_frame = frame;
+
+        // Record an 80-frame reference run across Castle Grounds (forward stick).
+        let tree = Tree::load(ROOT)?;
+        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut ref_inputs = vec![GamePad::default()];
+        let mut ref_sts = vec![read_state(&game, base_frame, false)];
+        let run_pad = GamePad::new(0, 0, -127);
+        for k in 1..=80usize {
+            game.step_game(run_pad)?;
+            ref_inputs.push(run_pad);
+            ref_sts.push(read_state(&game, base_frame + k as u32, false));
+        }
+        let route = Route::from_guide_for_version(
+            "grounds_ref".into(),
+            ref_inputs,
+            &ref_sts,
+            &tree,
+            0..ref_sts.len() as u32,
+            obrrt_core::Version::Jp,
+        );
+
+        // Perturb Mario laterally for 16 frames (+X stick) so Mario is >140u off the reference line!
+        game.load_state(&base_save)?;
+        let mut p_frame = base_frame;
+        for _ in 0..16 {
+            game.step_game(GamePad::new(0, 127, 0))?;
+            p_frame += 1;
+        }
+        let perturbed_save = game.save_state();
+        let perturbed_st = read_state(&game, p_frame, false);
+        let init_off = dist(perturbed_st.pos, route.pts[0].pos);
+        assert!(init_off > 100.0, "expected >100u lateral perturbation, got {init_off:.1}u");
+
+        // 1. Verify Tier-A closed-loop `inverse_step_pad` steers Mario back onto the reference line
+        //    dramatically closer than open-loop replay!
+        let mut cur = perturbed_st.clone();
+        let mut t_fr = p_frame;
+        for j in 0..70 {
+            let pad = inverse_step_pad(&cur, &route, j, 80, &cfg);
+            game.step_game(pad)?;
+            t_fr += 1;
+            cur = read_state(&game, t_fr, false);
+        }
+        let closed_err = dist(cur.pos, route.pts[70].pos);
+
+        game.load_state(&perturbed_save)?;
+        let mut o_cur = perturbed_st.clone();
+        let mut o_fr = p_frame;
+        for j in 0..70 {
+            let pad = turned(route.inputs[j + 1], route.pts[j].cam_yaw as i32 - o_cur.cam_yaw as i32);
+            game.step_game(pad)?;
+            o_fr += 1;
+            o_cur = read_state(&game, o_fr, false);
+        }
+        let open_err = dist(o_cur.pos, route.pts[70].pos);
+        assert!(
+            closed_err < open_err && closed_err < 120.0,
+            "inverse_step_pad should pull Mario back onto route: closed={closed_err:.1}u vs open={open_err:.1}u"
+        );
+
+        // 2. Verify Tier-B zero-GA `try_analytical_rejoin` finds a real analytical bridge from
+        //    the perturbed state directly onto a downstream waypoint within 140u!
+        let mut sim_spent = 0u64;
+        let res = try_analytical_rejoin(
+            &mut game,
+            &tree,
+            &route,
+            &cfg,
+            &perturbed_save,
+            p_frame,
+            0,
+            0,
+            80,
+            140.0,
+            0,
+            0,
+            false,
+            None,
+            &mut sim_spent,
+        );
+        let (bridge, matched_k, _) = res.expect("try_analytical_rejoin must recover perturbed Mario onto route");
+        assert!(!bridge.is_empty());
+        assert!(matched_k >= 8, "rejoin should advance onto downstream route waypoint, got {matched_k}");
+        let end_st = read_state(&game, p_frame + bridge.len() as u32, false);
+        let rejoin_err = dist(end_st.pos, route.pts[matched_k].pos);
+        assert!(
+            rejoin_err <= 140.0,
+            "post-bridge state must lie within good_dist=140u, got {rejoin_err:.1}u"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn dominance_early_cutoff_aborts_slower_trajectory_and_keeps_faster_one() {
+        // 1. Slower / non-improving trajectory: after PROP_STALE_GRACE (24) controllable frames,
+        //    PROP_STALE_CUTOFF (45) consecutive stale frames must trigger early cutoff promptly
+        //    at frame 69 (24 + 45) instead of burning a 500-frame suffix!
+        let mut dom_slow = DominanceTracker::default();
+        let mut cutoff_at = None;
+        for f in 1..=500 {
+            if dom_slow.step(true, false, false) {
+                cutoff_at = Some(f);
+                break;
+            }
+        }
+        assert_eq!(
+            cutoff_at,
+            Some(PROP_STALE_GRACE + PROP_STALE_CUTOFF),
+            "slower branch must terminate promptly at grace + cutoff"
+        );
+
+        // 2. Non-controllable frames (cutscenes/star dances/fades) must NOT advance stale_streak.
+        let mut dom_modal = DominanceTracker::default();
+        for _ in 0..200 {
+            assert!(!dom_modal.step(false, false, false));
+        }
+        assert_eq!(dom_modal.ctrl_frames, 0);
+        assert_eq!(dom_modal.stale_streak, 0);
+
+        // 3. Faster trajectory (beating either archive bucket or reference frame) must NEVER
+        //    prematurely abort across a full PROP_HOP_MAX_SPAN hop.
+        let mut dom_fast = DominanceTracker::default();
+        for f in 1..=PROP_HOP_MAX_SPAN {
+            let beat_archive = f % 30 == 0;
+            let beat_ref = f <= 400;
+            assert!(
+                !dom_fast.step(true, beat_archive, beat_ref),
+                "faster/improving branch prematurely cut off at frame {f}"
+            );
+        }
+
+        // 4. Resetting grace (after an analytical rejoin) restores the full grace + cutoff budget.
+        let mut dom_rejoin = DominanceTracker::default();
+        for _ in 0..(PROP_STALE_GRACE + PROP_STALE_CUTOFF - 1) {
+            assert!(!dom_rejoin.step(true, false, false));
+        }
+        dom_rejoin.reset_grace();
+        for f in 1..(PROP_STALE_GRACE + PROP_STALE_CUTOFF) {
+            assert!(
+                !dom_rejoin.step(true, false, false),
+                "rejoin grace should protect frame {f}"
+            );
+        }
+        assert!(dom_rejoin.step(true, false, false));
+    }
+
+    #[test]
+    fn live_wasm_dominance_cutoff_stops_slower_carry_early() -> Result<()> {
+        let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .map(|p| p.join("baserom.jp.z64"))
+            .find(|p| p.is_file());
+        let Some(rom) = rom else {
+            eprintln!("live WASM dominance cutoff test skipped: baserom.jp.z64 not found");
+            return Ok(());
+        };
+        let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+        let mut game = game_gen.create_game()?;
+
+        // Boot straight into Castle Grounds until Mario is controllable and still.
+        let mut frame = 0u32;
+        for i in 0..1680u32 {
+            let mut b = 0u16;
+            if (150..160).contains(&i) || (200..300).contains(&i) {
+                b = obrrt_core::buttons::START_BUTTON;
+            }
+            if i % 2 == 0 {
+                b = obrrt_core::buttons::A_BUTTON;
+            }
+            game.step_game(GamePad::new(b, 0, 0))?;
+            frame += 1;
+        }
+        let mut st = read_state(&game, frame, false);
+        while !st.controllable() || st.modal() || st.forward_vel.abs() > 0.5 {
+            let b = if !st.controllable() && (frame & 1) == 0 {
+                obrrt_core::buttons::A_BUTTON
+            } else {
+                0
+            };
+            game.step_game(GamePad::new(b, 0, 0))?;
+            frame += 1;
+            st = read_state(&game, frame, false);
+        }
+        let base_save = game.save_state();
+        let base_frame = frame;
+
+        // Record a 240-frame incumbent route walking forward across Castle Grounds.
+        let tree = Tree::load(ROOT)?;
+        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut ref_inputs = vec![GamePad::default()];
+        let mut ref_sts = vec![read_state(&game, base_frame, false)];
+        let run_pad = GamePad::new(0, 0, -127);
+        for k in 1..=240usize {
+            game.step_game(run_pad)?;
+            ref_inputs.push(run_pad);
+            ref_sts.push(read_state(&game, base_frame + k as u32, false));
+        }
+        let route = Route::new("grounds_inc".into(), 0, ref_inputs, &ref_sts, &tree);
+
+        // Build a Worker to invoke `carry_and_repair` from `base_save`:
+        use rand::SeedableRng;
+        let mut w = Worker {
+            game: game_gen.create_game()?,
+            ga: obrrt_search::ga::Worker::new(&game_gen)?,
+            last_node: u32::MAX,
+            last_zone: u32::MAX,
+        };
+        let mut rng = SmallRng::seed_from_u64(42);
+
+        // Case A: SLOWER start (`start_frame = base_frame + 10 >= route.pts[j].frame`):
+        // dominance cutoff MUST abort around 69 frames instead of burning all 240 frames!
+        w.ga.tmp.load_state(&base_save)?;
+        let mut inv_slow = InverseCounters::default();
+        let (slow_pads, _) = carry_and_repair(
+            &mut w,
+            &tree,
+            &route,
+            &cfg,
+            Vec::new(),
+            base_frame + 10,
+            0,
+            240,
+            0,
+            0,
+            &mut rng,
+            &mut inv_slow,
+        )?;
+        assert_eq!(inv_slow.dom_cutoffs, 1, "slower carry must record a dominance cutoff");
+        assert!(
+            slow_pads.len() <= PROP_STALE_GRACE + PROP_STALE_CUTOFF + 5,
+            "slower carry should abort promptly (~69f), got {}f",
+            slow_pads.len()
+        );
+
+        // Case B: FASTER start (`start_frame = base_frame - 5 < route.pts[j].frame`):
+        // beating reference frame all the way -> runs the full 240-frame suffix with 0 cutoffs!
+        w.ga.tmp.load_state(&base_save)?;
+        let mut inv_fast = InverseCounters::default();
+        let (fast_pads, _) = carry_and_repair(
+            &mut w,
+            &tree,
+            &route,
+            &cfg,
+            Vec::new(),
+            base_frame - 5,
+            0,
+            240,
+            0,
+            0,
+            &mut rng,
+            &mut inv_fast,
+        )?;
+        assert_eq!(inv_fast.dom_cutoffs, 0, "faster carry must NOT trigger dominance cutoff");
+        assert_eq!(
+            fast_pads.len(),
+            240,
+            "faster carry should complete the entire 240f suffix, got {}f",
+            fast_pads.len()
+        );
+        Ok(())
     }
 }
