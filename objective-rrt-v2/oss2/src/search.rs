@@ -364,6 +364,8 @@ enum AsyncJob {
         p: f32,
         busy: bool,
         start_zone: u32,
+        coin_sig: u16,
+        area_mask: u8,
         save: SaveState,
         plan: crate::speed::RoutePlan,
         rng: SmallRng,
@@ -388,6 +390,7 @@ struct AsyncDone {
     met: bool,
     eligible: usize,
     sim_frames: u64,
+    inv: crate::speed::InverseCounters,
 }
 
 pub struct Search {
@@ -1655,98 +1658,243 @@ impl Search {
 
     /// Automatic cross-game human segment grafter (`--guide-m64`): replays up to
     /// `max_frames` downstream human inputs from `src` starting at guide index
-    /// `start_idx` with closed-loop camera-yaw compensation and US/JP dialog/load
-    /// auto-sync so flying/shell/cannon/platform segments splice straight into JP!
+    /// `start_idx` with closed-loop inverse tracking (`inverse_step_pad`), US/JP
+    /// dialog/load auto-sync, and up to 4 zero-GA analytical inverse rejoins!
     fn play_guide_graft(&mut self, src: usize, start_idx: usize, wait: usize, max_frames: usize) -> Result<(Rollout, usize)> {
+        struct PropCheckpoint {
+            save: SaveState,
+            j: usize,
+            inputs_len: usize,
+            found_len: usize,
+            frame: u32,
+            coin_sig: u16,
+            area_mask: u8,
+            prev_level: u16,
+            prev: u32,
+            entered: bool,
+            entry_frames: u32,
+            replay: u32,
+            chained: usize,
+        }
+
         let route = self.speed.as_ref().unwrap().route.clone();
-        let last = route.pts.len().saturating_sub(1);
-        let cell = &self.archive.cells[src];
-        let node = cell.node as usize;
+        let max_frames = max_frames.min(crate::speed::PROP_HOP_MAX_SPAN);
+        let last = route.pts.len().saturating_sub(1).min(route.inputs.len().saturating_sub(1));
+        let cell_frames = self.archive.cells[src].frames;
+        let cell_p = self.archive.cells[src].p();
+        let node = self.archive.cells[src].node as usize;
         let start_zone = self.archive.nodes[node].zone;
+        let mut entry_frames = self.archive.entry_frames(node);
+        let (mut prev_level, mut coin_sig, mut area_mask) = (
+            (start_zone / 256) as u16,
+            self.archive.nodes[node].coin_sig,
+            self.archive.nodes[node].area_mask,
+        );
+        let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0usize);
         let game = &mut self.coord_game;
         self.archive.restore(game, node)?;
-        let start_st = read_state(game, cell.frames, false);
+        let version = obrrt_core::version::current();
+        let start_st = read_state(game, cell_frames, false);
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
-        let mut cam = start_st.cam_yaw;
-        let mut entry_frames = self.archive.entry_frames(node);
-        let start_node = &self.archive.nodes[node];
-        let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
         let mut inputs = Vec::with_capacity(wait + max_frames.min(last.saturating_sub(start_idx)));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
-        let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0);
-        let mut j = start_idx;
+        let mut j = start_idx.min(last);
         let mut off_streak = 0usize;
         let mut zone_streak = 0usize;
         let mut sync_hold = 0u32;
         let mut cur_st = start_st.clone();
+        let good_dist = 140.0f32;
+        let max_rejoins = 4usize;
+        let mut rejoins = 0usize;
+        let mut inv_rejoins_tried = 0u64;
+        let mut inv_rejoins_hit = 0u64;
+        let mut rejoin_sim_frames = 0u64;
+        let mut dom = crate::speed::DominanceTracker::default();
+        let mut dom_cutoffs = 0u64;
+        let mut cp: Option<PropCheckpoint> = None;
 
-        for t in 0..(wait + max_frames) {
-            let pad = if t < wait {
-                GamePad::new(0, 0, 0)
-            } else {
-                let cur_ctrl = cur_st.controllable() && !cur_st.modal();
-                if cur_ctrl && j < last && !route.pts[j].controllable {
-                    let cz = zone(&cur_st);
-                    let scan_hi = (j + 45).min(last);
-                    if let Some(k) = (j + 1..=scan_hi).find(|&k| route.pts[k].controllable && route.pts[k].phase.0 == cz) {
-                        j = k;
-                        sync_hold = 0;
+        macro_rules! record_state {
+            ($game:expr, $st:expr, $step_t:expr, $frames:expr) => {{
+                let z = zone(&$st);
+                if z != prev {
+                    entered = true;
+                    entry_frames = $frames;
+                    prev = z;
+                }
+                let admitted = self.archive.admits(&$st);
+                let mut key = self.tree.key(&$st);
+                if coin_sig != 0 && self.tree.tracks_coins(&$st) {
+                    or_supply_sig_in_key(&mut key, &self.tree, coin_sig);
+                }
+                let group = self.tree.group(&$st);
+                let st_busy = self.tree.busy(&$st);
+                let st_wedges = $st.wedges().clamp(0, 8) as u8;
+                let st_lava = $st.action == obrrt_core::ACT_LAVA_BOOST;
+                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+                if self.archive.wanted_tier(&key, $frames, st_damaged)
+                    && admitted
+                    && self.archive.admits_time(group, $frames, entry_frames)
+                    && seen.insert((key.clone(), st_damaged))
+                {
+                    replay += ($step_t + 1 - chained) as u32;
+                    chained = $step_t + 1;
+                    let save = (replay > self.cfg.replay_max).then(|| self.archive.pack_game($game, z));
+                    if save.is_some() {
+                        replay = 0;
                     }
-                } else if !cur_ctrl && j < last && route.pts[j].controllable && sync_hold < 30 {
-                    sync_hold += 1;
-                    let pad = self.cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
-                        if ((cell.frames + t as u32) & 1) == 0 {
-                            GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
-                        } else {
-                            GamePad::new(0, 0, 0)
-                        }
-                    } else {
-                        GamePad::new(0, 0, 0)
+                    let pos = $st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+                    found.push(Found {
+                        key,
+                        t: $step_t,
+                        save,
+                        group,
+                        busy: st_busy,
+                        zone: z,
+                        entered,
+                        pos,
+                        wedges: st_wedges,
+                        lava_boost: st_lava,
+                        coin_sig,
+                        area_mask,
+                        coins: $st.coins as i16,
+                        star_bits: $st.collected(),
+                        caps: ($st.save_flags & 0x0E) as u8,
+                        ttc_speed: $st.ttc_speed,
+                        act: $st.act,
+                        rng_seed: $st.rng_seed,
+                        gt_phase: ($st.global_timer / 15) as u16,
+                        fight_phase: crate::speed::FightPhase::read(&$st, version),
                     });
-                    inputs.push(pad);
-                    if game.step_game(pad).is_err() {
-                        inputs.truncate(t);
-                        break;
-                    }
-                    let frames = cell.frames + t as u32 + 1;
-                    cur_st = read_state(game, frames, self.tree.objects);
-                    cam = cur_st.cam_yaw;
-                    continue;
+                    entered = false;
+                    true
                 } else {
-                    sync_hold = 0;
+                    false
                 }
-                if j >= last {
-                    break;
-                }
-                let raw = route.inputs[j + 1];
-                let turned_pad = crate::speed::turned(raw, route.pts[j].cam_yaw as i32 - cam as i32);
-                j += 1;
-                turned_pad
-            };
-            let pad = self.cfg.buttons.apply(pad);
+            }};
+        }
+
+        // Play initial micro-wait idle frames.
+        let mut wait_ok = true;
+        for _ in 0..wait {
+            let step_t = inputs.len();
+            let pad = self.cfg.buttons.apply(GamePad::new(0, 0, 0));
             inputs.push(pad);
             if game.step_game(pad).is_err() {
-                inputs.truncate(t);
+                inputs.truncate(step_t);
+                wait_ok = false;
                 break;
             }
-            let frames = cell.frames + t as u32 + 1;
-            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, obrrt_core::version::current());
-            cam = st.cam_yaw;
-            let z = zone(&st);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
+            let frames = cell_frames + step_t as u32 + 1;
+            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                prev_level, coin_sig, area_mask, &st,
+            );
             coin_sig = nsig;
             area_mask = namask;
             prev_level = st.level;
-            if self.archive.enforce_stage_barriers
+            let gained_star_or_cap = st.stars > start_st.stars
+                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
+            let died = start_alive
+                && (!st.alive()
+                    || ((st.lives < start_lives || is_death_action(st.action))
+                        && (st.lives < 1 || !gained_star_or_cap)));
+            if died {
+                inputs.truncate(step_t);
+                wait_ok = false;
+                break;
+            }
+            record_state!(game, st, step_t, frames);
+            cur_st = st;
+        }
+
+        if wait_ok && cur_st.controllable() && !cur_st.modal() && j <= last {
+            let z = zone(&cur_st);
+            let rp = &route.pts[j];
+            let dx = cur_st.pos[0] - rp.pos[0];
+            let dy = cur_st.pos[1] - rp.pos[1];
+            let dz = cur_st.pos[2] - rp.pos[2];
+            if rp.phase.0 == z && dx * dx + dy * dy + dz * dz <= good_dist * good_dist {
+                cp = Some(PropCheckpoint {
+                    save: game.save_state(),
+                    j,
+                    inputs_len: inputs.len(),
+                    found_len: found.len(),
+                    frame: cell_frames + inputs.len() as u32,
+                    coin_sig,
+                    area_mask,
+                    prev_level,
+                    prev,
+                    entered,
+                    entry_frames,
+                    replay,
+                    chained,
+                });
+            }
+        }
+
+        let max_total = wait + max_frames;
+        let max_iters = max_frames + 256;
+        let mut iters = 0usize;
+        while wait_ok && j < last && inputs.len() < max_total && iters < max_iters {
+            iters += 1;
+            let cur_ctrl = cur_st.controllable() && !cur_st.modal();
+            if cur_ctrl && !route.pts[j].controllable {
+                let cz = zone(&cur_st);
+                let scan_hi = (j + 45).min(last);
+                if let Some(k) = (j + 1..=scan_hi).find(|&k| route.pts[k].controllable && route.pts[k].phase.0 == cz) {
+                    j = k;
+                    sync_hold = 0;
+                }
+            } else if !cur_ctrl && route.pts[j].controllable && sync_hold < 30 {
+                sync_hold += 1;
+                let step_t = inputs.len();
+                let pad = self.cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                    if ((cell_frames + step_t as u32) & 1) == 0 {
+                        GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
+                    } else {
+                        GamePad::new(0, 0, 0)
+                    }
+                } else {
+                    GamePad::new(0, 0, 0)
+                });
+                inputs.push(pad);
+                if game.step_game(pad).is_err() {
+                    inputs.truncate(step_t);
+                    break;
+                }
+                let frames = cell_frames + step_t as u32 + 1;
+                cur_st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+                continue;
+            } else {
+                sync_hold = 0;
+            }
+            if j >= last {
+                break;
+            }
+            let step_t = inputs.len();
+            let pad = crate::speed::inverse_step_pad(&cur_st, &route, j, last, &self.cfg);
+            j += 1;
+            inputs.push(pad);
+            if game.step_game(pad).is_err() {
+                inputs.truncate(step_t);
+                break;
+            }
+            let frames = cell_frames + step_t as u32 + 1;
+            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+            let z = zone(&st);
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                prev_level, coin_sig, area_mask, &st,
+            );
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = st.level;
+
+            let coin_bad = self.archive.enforce_stage_barriers
                 && st.controllable()
                 && !st.act_select
                 && self.tree.tracks_coins(&st)
-                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
-            {
-                inputs.truncate(t);
-                break;
-            }
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
             let gained_star_or_cap = st.stars > start_st.stars
                 || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
             let died = start_alive
@@ -1759,97 +1907,178 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6);
-            if died || early_non_100c {
-                inputs.truncate(t);
-                break;
-            }
-            if t >= wait && st.controllable() {
+
+            let mut hard_abort = coin_bad || died || early_non_100c;
+            let mut want_rejoin = hard_abort;
+            if !hard_abort && st.controllable() {
                 let rp = &route.pts[j];
                 if rp.phase.0 != z {
                     zone_streak += 1;
                     if zone_streak >= 45 {
-                        inputs.truncate(t);
-                        break;
+                        hard_abort = true;
+                        want_rejoin = true;
                     }
                 } else {
                     zone_streak = 0;
                     let dx = st.pos[0] - rp.pos[0];
                     let dy = st.pos[1] - rp.pos[1];
                     let dz = st.pos[2] - rp.pos[2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
                     let is_fast_air = (st.action & 0x01C0) == 0x0080 || (st.mario_flags & 0x02) != 0;
                     let lim = if is_fast_air { 650.0 } else { 480.0 };
-                    if dx * dx + dy * dy + dz * dz > lim * lim {
+                    if d2 > lim * lim {
                         off_streak += 1;
                         if off_streak >= 35 {
-                            inputs.truncate(t);
-                            break;
+                            hard_abort = true;
+                            want_rejoin = true;
+                        } else if off_streak == 16 {
+                            want_rejoin = true;
                         }
                     } else {
                         off_streak = 0;
+                        if d2 <= good_dist * good_dist
+                            && !st.modal()
+                            && cp.as_ref().is_none_or(|c| j >= c.j + 4)
+                        {
+                            // Record state before checkpointing so found_len includes this frame.
+                            let recorded = record_state!(game, st, step_t, frames);
+                            cp = Some(PropCheckpoint {
+                                save: game.save_state(),
+                                j,
+                                inputs_len: inputs.len(),
+                                found_len: found.len(),
+                                frame: frames,
+                                coin_sig,
+                                area_mask,
+                                prev_level,
+                                prev,
+                                entered,
+                                entry_frames,
+                                replay,
+                                chained,
+                            });
+                            cur_st = st;
+                            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, false) {
+                                dom_cutoffs += 1;
+                                break;
+                            }
+                            continue;
+                        }
                     }
                 }
             }
-            if z != prev {
-                entered = true;
-                entry_frames = frames;
-                prev = z;
-            }
-            let admitted = self.archive.admits(&st);
-            let mut key = self.tree.key(&st);
-            if coin_sig != 0 && self.tree.tracks_coins(&st) {
-                or_supply_sig_in_key(&mut key, &self.tree, coin_sig);
-            }
-            let group = self.tree.group(&st);
-            let st_busy = self.tree.busy(&st);
-            let st_wedges = st.wedges().clamp(0, 8) as u8;
-            let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-            let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-            if self.archive.wanted_tier(&key, frames, st_damaged)
-                && admitted
-                && self.archive.admits_time(group, frames, entry_frames)
-                && seen.insert((key.clone(), st_damaged))
-            {
-                replay += (t + 1 - chained) as u32;
-                chained = t + 1;
-                let save = (replay > self.cfg.replay_max).then(|| self.archive.pack_game(game, z));
-                if save.is_some() {
-                    replay = 0;
+
+            if want_rejoin && rejoins < max_rejoins && let Some(ref c) = cp {
+                let pre_rejoin_save = (!hard_abort).then(|| game.save_state());
+                inv_rejoins_tried += 1;
+                if let Some((bridge, matched_k, _)) = crate::speed::try_analytical_rejoin(
+                    game,
+                    &self.tree,
+                    &route,
+                    &self.cfg,
+                    &c.save,
+                    c.frame,
+                    c.j,
+                    j,
+                    last,
+                    good_dist,
+                    c.coin_sig,
+                    c.area_mask,
+                    self.archive.enforce_stage_barriers,
+                    None,
+                    &mut rejoin_sim_frames,
+                ) {
+                    inv_rejoins_hit += 1;
+                    rejoins += 1;
+                    inputs.truncate(c.inputs_len);
+                    for f in found.drain(c.found_len..) {
+                        seen.remove(&(f.key, crate::archive::is_damaged_tier(f.busy, f.wedges, f.lava_boost)));
+                    }
+                    coin_sig = c.coin_sig;
+                    area_mask = c.area_mask;
+                    prev_level = c.prev_level;
+                    prev = c.prev;
+                    entered = c.entered;
+                    entry_frames = c.entry_frames;
+                    replay = c.replay;
+                    chained = c.chained;
+                    game.load_state(&c.save)?;
+                    let mut b_st = cur_st.clone();
+                    for bpad in bridge {
+                        let bt = inputs.len();
+                        inputs.push(bpad);
+                        game.step_game(bpad)?;
+                        let bfr = cell_frames + bt as u32 + 1;
+                        b_st = crate::speed::read_phase_state(game, bfr, self.tree.objects, version);
+                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                            prev_level, coin_sig, area_mask, &b_st,
+                        );
+                        coin_sig = nsig;
+                        area_mask = namask;
+                        prev_level = b_st.level;
+                        record_state!(game, b_st, bt, bfr);
+                    }
+                    j = matched_k;
+                    cur_st = b_st;
+                    off_streak = 0;
+                    zone_streak = 0;
+                    dom.reset_grace();
+                    cp = Some(PropCheckpoint {
+                        save: game.save_state(),
+                        j,
+                        inputs_len: inputs.len(),
+                        found_len: found.len(),
+                        frame: cell_frames + inputs.len() as u32,
+                        coin_sig,
+                        area_mask,
+                        prev_level,
+                        prev,
+                        entered,
+                        entry_frames,
+                        replay,
+                        chained,
+                    });
+                    continue;
+                } else if let Some(ref pre) = pre_rejoin_save {
+                    rejoins += 1;
+                    let _ = game.load_state(pre);
                 }
-                let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                found.push(Found {
-                    key,
-                    t,
-                    save,
-                    group,
-                    busy: st_busy,
-                    zone: z,
-                    entered,
-                    pos,
-                    wedges: st_wedges,
-                    lava_boost: st_lava,
-                    coin_sig,
-                    area_mask,
-                    coins: st.coins as i16,
-                    star_bits: st.collected(),
-                    caps: (st.save_flags & 0x0E) as u8,
-                    ttc_speed: st.ttc_speed,
-                    act: st.act,
-                    rng_seed: st.rng_seed,
-                    gt_phase: (st.global_timer / 15) as u16,
-                    fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
-                });
-                entered = false;
             }
+
+            if hard_abort {
+                inputs.truncate(step_t);
+                break;
+            }
+            let recorded = record_state!(game, st, step_t, frames);
             cur_st = st;
+            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, false) {
+                dom_cutoffs += 1;
+                break;
+            }
         }
+
         let span = j.saturating_sub(start_idx);
-        Ok((Rollout { src, node, frames: cell.frames, p: cell.p(), inputs, found }, span))
+        self.frames += rejoin_sim_frames;
+        if let Some(sp) = self.speed.as_mut() {
+            sp.prop.frames += rejoin_sim_frames;
+            sp.prop.inverse_rejoins_tried += inv_rejoins_tried;
+            sp.prop.inverse_rejoins_hit += inv_rejoins_hit;
+            sp.prop.inverse_prop_tried += 1;
+            sp.prop.dominance_cutoffs += dom_cutoffs;
+            if inv_rejoins_hit > 0 || span >= 45 {
+                sp.prop.inverse_prop_hit += 1;
+            }
+            if span as u32 > sp.prop.inverse_prop_max_span {
+                sp.prop.inverse_prop_max_span = span as u32;
+            }
+        }
+        Ok((Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found }, span))
     }
 
     /// Replays a route suffix from `cell` (with optional `prefix` inputs — idle wait
-    /// frames or a short soft-funnel GA bridge — AND closed-loop camera-yaw stick
-    /// rotation!), stopping early if Mario dies or drifts outside the route track
-    /// for 45 consecutive controllable frames.
+    /// frames or a short soft-funnel GA bridge — AND closed-loop inverse tracking +
+    /// up to 4 zero-GA analytical inverse rejoins!), stopping early if Mario dies or
+    /// drifts outside the route track for 45 consecutive controllable frames.
     fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad]) -> Result<Rollout> {
         self.play_suffix_on_route(src, e_idx, suffix, prefix, None)
     }
@@ -1862,62 +2091,146 @@ impl Search {
         prefix: &[GamePad],
         route_override: Option<&crate::speed::Route>,
     ) -> Result<Rollout> {
-        let cell = &self.archive.cells[src];
-        let node = cell.node as usize;
+        struct PropCheckpoint {
+            save: SaveState,
+            j: usize,
+            inputs_len: usize,
+            found_len: usize,
+            frame: u32,
+            coin_sig: u16,
+            area_mask: u8,
+            prev_level: u16,
+            prev: u32,
+            entered: bool,
+            entry_frames: u32,
+            replay: u32,
+            chained: usize,
+        }
+
+        let speed_route_arc = if route_override.is_none() {
+            self.speed.as_ref().map(|sp| sp.route.clone())
+        } else {
+            None
+        };
+        let route_ref: Option<&crate::speed::Route> =
+            route_override.or_else(|| speed_route_arc.as_deref());
+
+        let cell_frames = self.archive.cells[src].frames;
+        let cell_p = self.archive.cells[src].p();
+        let node = self.archive.cells[src].node as usize;
         let start_zone = self.archive.nodes[node].zone;
+        let mut entry_frames = self.archive.entry_frames(node);
+        let (mut prev_level, mut coin_sig, mut area_mask) = (
+            (start_zone / 256) as u16,
+            self.archive.nodes[node].coin_sig,
+            self.archive.nodes[node].area_mask,
+        );
+        let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0usize);
         let game = &mut self.coord_game;
         self.archive.restore(game, node)?;
-        let start_st = read_state(game, cell.frames, false);
+        let version = obrrt_core::version::current();
+        let start_st = read_state(game, cell_frames, false);
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
-        let mut cam = start_st.cam_yaw;
-        let mut entry_frames = self.archive.entry_frames(node);
-        let start_node = &self.archive.nodes[node];
-        let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
         let pre_len = prefix.len();
         let mut inputs = Vec::with_capacity(pre_len + suffix.len());
         let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
-        let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0);
+        let mut cur_st = start_st.clone();
         let mut off_streak = 0usize;
-        let n = pre_len + suffix.len();
-        for t in 0..n {
-            let pad = self.cfg.buttons.apply(if t < pre_len {
-                prefix[t]
-            } else {
-                let si = t - pre_len;
-                let r_idx = e_idx + si;
-                let raw = suffix[si];
-                let r_ref = route_override.or_else(|| self.speed.as_ref().map(|sp| sp.route.as_ref()));
-                if let Some(r) = r_ref
-                    && r_idx < r.pts.len()
-                {
-                    crate::speed::turned(raw, r.pts[r_idx].cam_yaw as i32 - cam as i32)
-                } else {
-                    raw
+        let mut ref_off_streak = 0usize;
+        let mut ref_zone_streak = 0usize;
+        let max_rejoins = 4usize;
+        let mut rejoins = 0usize;
+        let mut inv_rejoins_tried = 0u64;
+        let mut inv_rejoins_hit = 0u64;
+        let mut rejoin_sim_frames = 0u64;
+        let mut dom = crate::speed::DominanceTracker::default();
+        let mut dom_cutoffs = 0u64;
+        let mut cp: Option<PropCheckpoint> = None;
+
+        macro_rules! record_state {
+            ($game:expr, $st:expr, $step_t:expr, $frames:expr, $admitted:expr) => {{
+                let z = zone(&$st);
+                if z != prev {
+                    entered = true;
+                    entry_frames = $frames;
+                    prev = z;
                 }
-            });
+                let mut key = self.tree.key(&$st);
+                if coin_sig != 0 && self.tree.tracks_coins(&$st) {
+                    or_supply_sig_in_key(&mut key, &self.tree, coin_sig);
+                }
+                let group = self.tree.group(&$st);
+                let st_busy = self.tree.busy(&$st);
+                let st_wedges = $st.wedges().clamp(0, 8) as u8;
+                let st_lava = $st.action == obrrt_core::ACT_LAVA_BOOST;
+                let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
+                if self.archive.wanted_tier(&key, $frames, st_damaged)
+                    && $admitted
+                    && self.archive.admits_time(group, $frames, entry_frames)
+                    && seen.insert((key.clone(), st_damaged))
+                {
+                    replay += ($step_t + 1 - chained) as u32;
+                    chained = $step_t + 1;
+                    let save = (replay > self.cfg.replay_max).then(|| self.archive.pack_game($game, z));
+                    if save.is_some() {
+                        replay = 0;
+                    }
+                    let pos = $st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+                    found.push(Found {
+                        key,
+                        t: $step_t,
+                        save,
+                        group,
+                        busy: st_busy,
+                        zone: z,
+                        entered,
+                        pos,
+                        wedges: st_wedges,
+                        lava_boost: st_lava,
+                        coin_sig,
+                        area_mask,
+                        coins: $st.coins as i16,
+                        star_bits: $st.collected(),
+                        caps: ($st.save_flags & 0x0E) as u8,
+                        ttc_speed: $st.ttc_speed,
+                        act: $st.act,
+                        rng_seed: $st.rng_seed,
+                        gt_phase: ($st.global_timer / 15) as u16,
+                        fight_phase: crate::speed::FightPhase::read(&$st, version),
+                    });
+                    entered = false;
+                    true
+                } else {
+                    false
+                }
+            }};
+        }
+
+        // 1. Play prefix (idle waits or soft-funnel bridge) verbatim.
+        let mut prefix_ok = true;
+        for &raw in prefix {
+            let step_t = inputs.len();
+            let pad = self.cfg.buttons.apply(raw);
             inputs.push(pad);
             if game.step_game(pad).is_err() {
-                inputs.truncate(t);
+                inputs.truncate(step_t);
+                prefix_ok = false;
                 break;
             }
-            let frames = cell.frames + t as u32 + 1;
-            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, obrrt_core::version::current());
-            cam = st.cam_yaw;
-            let z = zone(&st);
-            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(prev_level, coin_sig, area_mask, &st);
+            let frames = cell_frames + step_t as u32 + 1;
+            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                prev_level, coin_sig, area_mask, &st,
+            );
             coin_sig = nsig;
             area_mask = namask;
             prev_level = st.level;
-            if self.archive.enforce_stage_barriers
+            let coin_bad = self.archive.enforce_stage_barriers
                 && st.controllable()
                 && !st.act_select
                 && self.tree.tracks_coins(&st)
-                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
-            {
-                inputs.truncate(t);
-                break;
-            }
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
             let gained_star_or_cap = st.stars > start_st.stars
                 || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
             let died = start_alive
@@ -1930,92 +2243,318 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6);
-            if died || early_non_100c {
-                inputs.truncate(t);
+            if coin_bad || died || early_non_100c {
+                inputs.truncate(step_t);
+                prefix_ok = false;
                 break;
             }
             let admitted = self.archive.admits(&st);
+            record_state!(game, st, step_t, frames, admitted);
+            cur_st = st;
+        }
+
+        // 2. Play suffix with Tier-A closed-loop inverse tracking + Tier-B analytical rejoins,
+        //    bounded by the per-hop horizon cap (`PROP_HOP_MAX_SPAN = 900`) and dominance early-cutoff.
+        let mut r_idx = e_idx;
+        let hop_end = e_idx.saturating_add(crate::speed::PROP_HOP_MAX_SPAN);
+        let last = route_ref.map_or((e_idx + suffix.len()).min(hop_end), |r| {
+            (e_idx + suffix.len())
+                .min(hop_end)
+                .min(r.pts.len().saturating_sub(1))
+                .min(r.inputs.len().saturating_sub(1))
+        });
+        let good_dist = route_ref.map_or(96.0f32, |r| if r.guide_mode { 140.0 } else { 96.0 });
+        let off_dist = route_ref.map_or(200.0f32, |r| if r.guide_mode { 260.0 } else { 200.0 });
+
+        if prefix_ok
+            && let Some(r) = route_ref
+            && r_idx <= last
+            && cur_st.controllable()
+            && !cur_st.modal()
+        {
+            let rp = &r.pts[r_idx];
+            let dx = cur_st.pos[0] - rp.pos[0];
+            let dy = cur_st.pos[1] - rp.pos[1];
+            let dz = cur_st.pos[2] - rp.pos[2];
+            if rp.phase.0 == zone(&cur_st) && dx * dx + dy * dy + dz * dz <= good_dist * good_dist {
+                cp = Some(PropCheckpoint {
+                    save: game.save_state(),
+                    j: r_idx,
+                    inputs_len: inputs.len(),
+                    found_len: found.len(),
+                    frame: cell_frames + inputs.len() as u32,
+                    coin_sig,
+                    area_mask,
+                    prev_level,
+                    prev,
+                    entered,
+                    entry_frames,
+                    replay,
+                    chained,
+                });
+            }
+        }
+
+        let max_total = pre_len + suffix.len() + 256;
+        let max_iters = suffix.len() + 512;
+        let mut iters = 0usize;
+        while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters {
+            iters += 1;
+            let step_t = inputs.len();
+            let pad = if let Some(r) = route_ref {
+                crate::speed::inverse_step_pad(&cur_st, r, r_idx, last, &self.cfg)
+            } else {
+                let si = r_idx - e_idx;
+                self.cfg.buttons.apply(suffix[si])
+            };
+            r_idx += 1;
+            inputs.push(pad);
+            if game.step_game(pad).is_err() {
+                inputs.truncate(step_t);
+                break;
+            }
+            let frames = cell_frames + step_t as u32 + 1;
+            let st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+            let z = zone(&st);
+            let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                prev_level, coin_sig, area_mask, &st,
+            );
+            coin_sig = nsig;
+            area_mask = namask;
+            prev_level = st.level;
+            let coin_bad = self.archive.enforce_stage_barriers
+                && st.controllable()
+                && !st.act_select
+                && self.tree.tracks_coins(&st)
+                && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
+            let gained_star_or_cap = st.stars > start_st.stars
+                || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
+            let died = start_alive
+                && (!st.alive()
+                    || ((st.lives < start_lives || is_death_action(st.action))
+                        && (st.lives < 1 || !gained_star_or_cap)));
+            let early_non_100c = self.archive.enforce_stage_barriers
+                && self.tree.require_100c_first(&start_st)
+                && (1..=15).contains(&start_st.course)
+                && !start_st.has_star(start_st.course, 6)
+                && st.stars > start_st.stars
+                && !st.has_star(start_st.course, 6);
+            let admitted = self.archive.admits(&st);
             let on_track = if self.archive.corridor.is_some() {
                 admitted
-            } else if let Some(sp) = self.speed.as_ref() {
-                let near_ref = t >= pre_len
-                    && e_idx + (t - pre_len) + 1 < sp.route.pts.len()
-                    && {
-                        let rp = &sp.route.pts[e_idx + (t - pre_len) + 1];
-                        let dx = st.pos[0] - rp.pos[0];
-                        let dy = st.pos[1] - rp.pos[1];
-                        let dz = st.pos[2] - rp.pos[2];
-                        rp.phase.0 == z && (dx * dx + dy * dy + dz * dz) <= 600.0 * 600.0
-                    };
+            } else if let Some(r) = route_ref {
+                let near_ref = r_idx < r.pts.len() && {
+                    let rp = &r.pts[r_idx];
+                    let dx = st.pos[0] - rp.pos[0];
+                    let dy = st.pos[1] - rp.pos[1];
+                    let dz = st.pos[2] - rp.pos[2];
+                    rp.phase.0 == z && (dx * dx + dy * dy + dz * dz) <= 600.0 * 600.0
+                };
                 near_ref
-                    || sp.route.has_place(z, st.stars, st.keys)
-                    || sp.route.index_of(&self.tree.key(&st)).is_some()
+                    || r.has_place(z, st.stars, st.keys)
+                    || r.index_of(&self.tree.key(&st)).is_some()
             } else {
                 true
             };
-            if st.controllable() {
+            let mut hard_abort = coin_bad || died || early_non_100c;
+            if !hard_abort && st.controllable() {
                 if on_track {
                     off_streak = 0;
                 } else {
                     off_streak += 1;
                     if off_streak >= 45 {
-                        inputs.truncate(t);
-                        break;
+                        hard_abort = true;
                     }
                 }
             }
-            if z != prev {
-                entered = true;
-                entry_frames = frames;
-                prev = z;
-            }
-            let mut key = self.tree.key(&st);
-            if coin_sig != 0 && self.tree.tracks_coins(&st) {
-                or_supply_sig_in_key(&mut key, &self.tree, coin_sig);
-            }
-            let group = self.tree.group(&st);
-            let st_busy = self.tree.busy(&st);
-            let st_wedges = st.wedges().clamp(0, 8) as u8;
-            let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
-            let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-            if self.archive.wanted_tier(&key, frames, st_damaged)
-                && admitted
-                && self.archive.admits_time(group, frames, entry_frames)
-                && seen.insert((key.clone(), st_damaged))
-            {
-                replay += (t + 1 - chained) as u32;
-                chained = t + 1;
-                let save = (replay > self.cfg.replay_max).then(|| self.archive.pack_game(game, z));
-                if save.is_some() {
-                    replay = 0;
+
+            let mut soft_rejoin = false;
+            if !hard_abort && let Some(r) = route_ref && r_idx < r.pts.len() && st.controllable() {
+                let rp = &r.pts[r_idx];
+                if rp.phase.0 != z {
+                    ref_zone_streak += 1;
+                    if ref_zone_streak == 25 {
+                        soft_rejoin = true;
+                    }
+                } else {
+                    ref_zone_streak = 0;
+                    let dx = st.pos[0] - rp.pos[0];
+                    let dy = st.pos[1] - rp.pos[1];
+                    let dz = st.pos[2] - rp.pos[2];
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 > off_dist * off_dist {
+                        ref_off_streak += 1;
+                        if ref_off_streak == 14 {
+                            soft_rejoin = true;
+                        }
+                    } else {
+                        ref_off_streak = 0;
+                        if d2 <= good_dist * good_dist
+                            && !st.modal()
+                            && cp.as_ref().is_none_or(|c| r_idx >= c.j + 4)
+                        {
+                            let recorded = record_state!(game, st, step_t, frames, admitted);
+                            cp = Some(PropCheckpoint {
+                                save: game.save_state(),
+                                j: r_idx,
+                                inputs_len: inputs.len(),
+                                found_len: found.len(),
+                                frame: frames,
+                                coin_sig,
+                                area_mask,
+                                prev_level,
+                                prev,
+                                entered,
+                                entry_frames,
+                                replay,
+                                chained,
+                            });
+                            cur_st = st;
+                            let beat_ref = !r.guide_mode && frames < r.pts[r_idx].frame;
+                            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
+                                dom_cutoffs += 1;
+                                break;
+                            }
+                            if z != start_zone
+                                && r_idx > e_idx + 16
+                                && recorded
+                                && r.anchors.iter().any(|an| an.kind.is_zone_entry() && an.idx.abs_diff(r_idx) <= 12)
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+                    }
                 }
-                let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
-                found.push(Found {
-                    key,
-                    t,
-                    save,
-                    group,
-                    busy: st_busy,
-                    zone: z,
-                    entered,
-                    pos,
-                    wedges: st_wedges,
-                    lava_boost: st_lava,
-                    coin_sig,
-                    area_mask,
-                    coins: st.coins as i16,
-                    star_bits: st.collected(),
-                    caps: (st.save_flags & 0x0E) as u8,
-                    ttc_speed: st.ttc_speed,
-                    act: st.act,
-                    rng_seed: st.rng_seed,
-                    gt_phase: (st.global_timer / 15) as u16,
-                    fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
-                });
-                entered = false;
+            }
+
+            if (hard_abort || soft_rejoin)
+                && rejoins < max_rejoins
+                && let Some(r) = route_ref
+                && let Some(ref c) = cp
+                && (r.guide_mode || c.frame + 1 < r.pts[c.j].frame)
+            {
+                let pre_rejoin_save = (!hard_abort).then(|| game.save_state());
+                inv_rejoins_tried += 1;
+                if let Some((bridge, matched_k, _)) = crate::speed::try_analytical_rejoin(
+                    game,
+                    &self.tree,
+                    r,
+                    &self.cfg,
+                    &c.save,
+                    c.frame,
+                    c.j,
+                    r_idx,
+                    last,
+                    good_dist,
+                    c.coin_sig,
+                    c.area_mask,
+                    self.archive.enforce_stage_barriers,
+                    None,
+                    &mut rejoin_sim_frames,
+                ) {
+                    inv_rejoins_hit += 1;
+                    rejoins += 1;
+                    inputs.truncate(c.inputs_len);
+                    for f in found.drain(c.found_len..) {
+                        seen.remove(&(f.key, crate::archive::is_damaged_tier(f.busy, f.wedges, f.lava_boost)));
+                    }
+                    coin_sig = c.coin_sig;
+                    area_mask = c.area_mask;
+                    prev_level = c.prev_level;
+                    prev = c.prev;
+                    entered = c.entered;
+                    entry_frames = c.entry_frames;
+                    replay = c.replay;
+                    chained = c.chained;
+                    game.load_state(&c.save)?;
+                    let mut b_st = cur_st.clone();
+                    for bpad in bridge {
+                        let bt = inputs.len();
+                        inputs.push(bpad);
+                        game.step_game(bpad)?;
+                        let bfr = cell_frames + bt as u32 + 1;
+                        b_st = crate::speed::read_phase_state(game, bfr, self.tree.objects, version);
+                        let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                            prev_level, coin_sig, area_mask, &b_st,
+                        );
+                        coin_sig = nsig;
+                        area_mask = namask;
+                        prev_level = b_st.level;
+                        let badm = self.archive.admits(&b_st);
+                        record_state!(game, b_st, bt, bfr, badm);
+                    }
+                    r_idx = matched_k;
+                    cur_st = b_st;
+                    off_streak = 0;
+                    ref_off_streak = 0;
+                    ref_zone_streak = 0;
+                    dom.reset_grace();
+                    cp = Some(PropCheckpoint {
+                        save: game.save_state(),
+                        j: r_idx,
+                        inputs_len: inputs.len(),
+                        found_len: found.len(),
+                        frame: cell_frames + inputs.len() as u32,
+                        coin_sig,
+                        area_mask,
+                        prev_level,
+                        prev,
+                        entered,
+                        entry_frames,
+                        replay,
+                        chained,
+                    });
+                    continue;
+                } else if let Some(ref pre) = pre_rejoin_save {
+                    rejoins += 1;
+                    ref_off_streak = 0;
+                    ref_zone_streak = 0;
+                    let _ = game.load_state(pre);
+                }
+            }
+
+            if hard_abort {
+                inputs.truncate(step_t);
+                break;
+            }
+            let recorded = record_state!(game, st, step_t, frames, admitted);
+            cur_st = st;
+            let beat_ref = route_ref.is_some_and(|r| {
+                !r.guide_mode && r_idx < r.pts.len() && frames < r.pts[r_idx].frame
+            });
+            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
+                dom_cutoffs += 1;
+                break;
+            }
+            if z != start_zone
+                && r_idx > e_idx + 16
+                && recorded
+                && route_ref.is_some_and(|r| {
+                    r.anchors.iter().any(|an| an.kind.is_zone_entry() && an.idx.abs_diff(r_idx) <= 12)
+                })
+            {
+                break;
             }
         }
-        Ok(Rollout { src, node, frames: cell.frames, p: cell.p(), inputs, found })
+
+        let span = r_idx.saturating_sub(e_idx);
+        let had_route = route_ref.is_some();
+        self.frames += rejoin_sim_frames;
+        if had_route && let Some(sp) = self.speed.as_mut() {
+            sp.prop.frames += rejoin_sim_frames;
+            sp.prop.inverse_rejoins_tried += inv_rejoins_tried;
+            sp.prop.inverse_rejoins_hit += inv_rejoins_hit;
+            sp.prop.inverse_prop_tried += 1;
+            sp.prop.dominance_cutoffs += dom_cutoffs;
+            if inv_rejoins_hit > 0 || span >= 45 {
+                sp.prop.inverse_prop_hit += 1;
+            }
+            if span as u32 > sp.prop.inverse_prop_max_span {
+                sp.prop.inverse_prop_max_span = span as u32;
+            }
+        }
+        Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found })
     }
 
     /// `--prop`: first drains Zone-Boundary Suffix Cascades (instantly
@@ -2174,7 +2713,7 @@ impl Search {
                 p.improved += m.improved as u64;
                 p.added += m.added as u64;
                 self.drain_log_from(aid + 1);
-                if played >= wait + suffix.len() {
+                if played >= wait + suffix.len().min(crate::speed::PROP_HOP_MAX_SPAN) {
                     break;
                 }
             }
@@ -2294,7 +2833,7 @@ impl Search {
                     p.pose_props_hit += 1;
                 }
                 self.drain_log();
-                if played >= wait + suffix.len() {
+                if played >= wait + suffix.len().min(crate::speed::PROP_HOP_MAX_SPAN) {
                     break;
                 }
             }
@@ -2497,11 +3036,12 @@ impl Search {
     fn next_async_job(&mut self) -> Result<Option<AsyncJob>> {
         for _ in 0..128 {
             let mut rng = SmallRng::seed_from_u64(self.rng.random());
-            let explore_step = self.speed.is_some()
+            let want_ga = self.ga_batch();
+            let explore_step = want_ga
+                && self.speed.is_some()
                 && self.cfg.speed.explore > 0.0
                 && rng.random_bool(self.cfg.speed.explore);
             let Some(src) = self.select(explore_step) else { return Ok(None) };
-            let want_ga = explore_step || self.ga_batch();
             let cell = &self.archive.cells[src];
             let node = cell.node as usize;
             let cell_frames = cell.frames;
@@ -2525,6 +3065,8 @@ impl Search {
                         crate::speed::plan_route_job(&self.archive, &self.cfg, route, src, &mut rng)
                     };
                     if let Some(plan) = plan {
+                        let coin_sig = self.archive.nodes[node].coin_sig;
+                        let area_mask = self.archive.nodes[node].area_mask;
                         self.archive.restore(&mut self.coord_game, node)?;
                         let save = self.coord_game.save_state();
                         return Ok(Some(AsyncJob::Route {
@@ -2534,6 +3076,8 @@ impl Search {
                             p: cell_p,
                             busy: cell_busy,
                             start_zone,
+                            coin_sig,
+                            area_mask,
                             save,
                             plan,
                             rng,
@@ -2574,6 +3118,11 @@ impl Search {
 
     /// Merges one finished async worker's result on the coordinator.
     fn merge_async_done(&mut self, d: AsyncDone) -> Result<()> {
+        if let Some(sp) = self.speed.as_mut() {
+            sp.prop.inverse_rejoins_tried += d.inv.tried;
+            sp.prop.inverse_rejoins_hit += d.inv.hit;
+            sp.prop.dominance_cutoffs += d.inv.dom_cutoffs;
+        }
         // Guard against stale source cells (whose old node's base save may have
         // been freed while the worker was in flight): drop cleanly before replay.
         if self.archive.drop_stale && self.archive.cells[d.src].node as usize != d.node {
@@ -2695,10 +3244,10 @@ impl Search {
                 let h = scope.spawn(move || -> Worker {
                     while let Ok(job) = rx.recv() {
                         let out = match job {
-                            AsyncJob::Route { src, node, frames, p, busy, start_zone, save, plan, rng } => {
+                            AsyncJob::Route { src, node, frames, p, busy, start_zone, coin_sig, area_mask, save, plan, rng } => {
                                 let r_ref = route.as_deref().expect("route job requires route");
-                                crate::speed::run_route_job(&mut w, &tree, &cfg_copy, r_ref, &save, frames, plan, rng)
-                                    .map(|(runs, kind, met, sim_frames)| AsyncDone {
+                                crate::speed::run_route_job(&mut w, &tree, &cfg_copy, r_ref, &save, frames, coin_sig, area_mask, plan, rng)
+                                    .map(|(runs, kind, met, sim_frames, inv)| AsyncDone {
                                         wid,
                                         src,
                                         node,
@@ -2712,6 +3261,7 @@ impl Search {
                                         met,
                                         eligible: 1,
                                         sim_frames,
+                                        inv,
                                     })
                             }
                             AsyncJob::Directive { plan, rng } => {
@@ -2731,6 +3281,7 @@ impl Search {
                                         met,
                                         eligible,
                                         sim_frames,
+                                        inv: crate::speed::InverseCounters::default(),
                                     })
                             }
                         };

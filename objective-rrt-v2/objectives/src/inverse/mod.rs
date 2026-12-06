@@ -2,12 +2,14 @@
 //! objective scores the state reached by the emulator on every rollout frame.
 mod clip;
 pub mod enemy;
+pub mod reffollow;
 mod resolve;
 pub mod speedbuild;
 pub use clip::{
     ConvexCornerBoost, PusherPlacement, VelocityCone, WallPreimage, solve_convex_corner_boost,
     solve_pusher, solve_wallclip,
 };
+pub use reffollow::{inverse_rejoin_plans, inverse_track_pad};
 pub use speedbuild::{
     InverseSpeedBuild, PinSite, SpeedBuildGoal, SpeedBuildMethod, TransferMode, TransferPlan,
     WallPinInfo, breakout_ceiling, detect_wall_pin, deterministic_seed_for_site, evaluate_transfer,
@@ -15,7 +17,7 @@ pub use speedbuild::{
 };
 mod solver;
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
-use obrrt_core::{Eta, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo};
+use obrrt_core::{Eta, GamePad, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo};
 pub use resolve::{bind, bind_for_search};
 pub use solver::{
     PreStepAnglePlan, adjust_n64_stick, exact_stick_for_yaw, intended_yaw_for_stick,
@@ -23,6 +25,43 @@ pub use solver::{
 };
 pub(crate) use solver::{blj_pads, cannon_pads, flight_pads};
 use std::sync::Arc;
+
+/// Solve analytical inverse input plans from `s` to `target` using cached static zone geometry.
+pub fn solve_to_point(s: &St, target: Point, kind: BoundKind) -> Vec<Vec<GamePad>> {
+    let collision = Collision {
+        walls: geo::static_walls(s.zone()).unwrap_or_default(),
+        floors: geo::static_floors(s.zone()).unwrap_or_default(),
+    };
+    solver::solve(s, target, &collision, kind)
+}
+
+/// Solve analytical inverse input plans from `s` to `target`, merging live dynamic
+/// collision (moving platforms/walls) from WASM memory when `mem` is `Some`.
+pub fn solve_to_point_mem(
+    s: &St,
+    target: Point,
+    mem: Option<&[u8]>,
+    kind: BoundKind,
+) -> Vec<Vec<GamePad>> {
+    let collision = match mem {
+        Some(m) => Collision::from_memory(s, m),
+        None => Collision {
+            walls: geo::static_walls(s.zone()).unwrap_or_default(),
+            floors: geo::static_floors(s.zone()).unwrap_or_default(),
+        },
+    };
+    solver::solve(s, target, &collision, kind)
+}
+
+/// Analytical closed-loop dive/wallkick-dive policies targeting a cylinder around `target`.
+pub fn dive_policies_for_point(s: &St, target: Point, radius: f32) -> Vec<(usize, PadPolicy)> {
+    let vol = Volume::Cylinder {
+        center: target,
+        r: radius,
+        half_y: radius,
+    };
+    solver::dive_policies(s, &vol, BoundKind::InverseGoTo)
+}
 
 #[derive(Clone, Copy)]
 struct Motion {
