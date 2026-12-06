@@ -263,14 +263,20 @@
             "params": {
               "level": 6,
               "area": 1,
-              "center": [260, -215, -4310],
+              "center": [
+                260,
+                -215,
+                -4310
+              ],
               "radius": 330,
               "min_stars": 15,
               "max_stars": 15,
               "controllable_only": true,
               "rng_buckets": 8,
               "gt_mod": 32,
-              "target_seeds": [53507]
+              "target_seeds": [
+                53507
+              ]
             }
           },
           {
@@ -280,13 +286,19 @@
             "params": {
               "level": 6,
               "area": 1,
-              "center": [-5000, 340, -461],
+              "center": [
+                -5000,
+                340,
+                -461
+              ],
               "radius": 350,
               "min_stars": 21,
               "max_stars": 21,
               "controllable_only": true,
               "rng_buckets": 16,
-              "target_seeds": [35240]
+              "target_seeds": [
+                35240
+              ]
             }
           },
           {
@@ -1578,13 +1590,19 @@
             "params": {
               "level": 6,
               "area": 3,
-              "center": [1940, -1060, -2590],
+              "center": [
+                1940,
+                -1060,
+                -2590
+              ],
               "radius": 560,
-              "min_stars": 52,
-              "max_stars": 52,
+              "min_stars": 44,
+              "max_stars": 44,
               "controllable_only": true,
               "rng_buckets": 16,
-              "target_seeds": [27748]
+              "target_seeds": [
+                27748
+              ]
             }
           },
           {
@@ -1699,14 +1717,20 @@
             "params": {
               "level": 6,
               "area": 1,
-              "center": [4279, 522, -133],
+              "center": [
+                4279,
+                522,
+                -133
+              ],
               "radius": 180,
               "min_stars": 68,
               "max_stars": 68,
               "controllable_only": true,
               "rng_buckets": 16,
               "gt_mod": 2,
-              "target_seeds": [25756]
+              "target_seeds": [
+                25756
+              ]
             }
           },
           {
@@ -4044,7 +4068,11 @@
             "name": "THIKoopaLooseCoin",
             "doc": "Five-value Huge-Goomba coin vs Koopa-the-Quick's JP stop spot (7292,-1535,-6530). US 7310M walks into this coin on the input the Koopa dialog locks Mario, so the 100-coin and Koopa rewards spawn on the same input (US 96,555). Launch yaw 160-176 deg with speed >= 7 from the (6970,-4706) kill reaches the dialog zone.",
             "params": {
-              "point": [7292.0, -1535.0, -6530.0],
+              "point": [
+                7292.0,
+                -1535.0,
+                -6530.0
+              ],
               "level": 13,
               "area": 1,
               "min_coins": 85,
