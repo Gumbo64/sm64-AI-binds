@@ -168,6 +168,11 @@ pub struct Spec {
     pub name: Option<String>,
     #[serde(default)]
     pub doc: Option<String>,
+    /// Marks this facet as a declarative segment boundary so its key entries are
+    /// projected by [`Tree::boundary_key`]. Automatically enabled for `Stage`
+    /// groups and `stitch`-enabled facets (such as mid-course `RngLens` chokes).
+    #[serde(default)]
+    pub boundary: bool,
     #[serde(default)]
     pub params: Value,
     #[serde(default)]
@@ -181,6 +186,11 @@ pub struct Inst {
     pub kind: String,
     pub name: Option<String>,
     pub doc: Option<String>,
+    /// Effective boundary flag (`spec.boundary || is_group || stitch_spec.is_some()`).
+    pub boundary: bool,
+    /// Explicit `"boundary": true` authored in the JSON spec (for validation/linting).
+    #[serde(skip)]
+    pub boundary_explicit: bool,
     pub params: Value,
     pub children: Vec<usize>,
     pub fields: Vec<&'static str>,
@@ -250,6 +260,8 @@ pub struct Tree {
     pub stitch_ids: Vec<(usize, StitchSpec)>,
     /// Precomputed ids of `RngLens` facets for O(1) spatial scoping of `Rng::Toggle`.
     pub rng_lens_ids: Vec<usize>,
+    /// Precomputed per-objective boundary mask (`inst.boundary`) for O(1) `boundary_key` projection.
+    pub boundary_ids: Vec<bool>,
     /// Top-level run config (populated from `"config"` when using split atlas files).
     pub config: RunConfig,
     /// The atlas file's `"version"` (None: unstamped, US).
@@ -292,6 +304,7 @@ impl Tree {
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
         let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
+        let boundary_ids = insts.iter().map(|i| i.boundary).collect();
         let mut bindings = Vec::new();
         for inst in &insts {
             if let Some(raw) = inst.params.get("bound_directives") {
@@ -299,7 +312,7 @@ impl Tree {
                 if !directives.is_empty() { bindings.push((inst.id, directives)); }
             }
         }
-        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, config, version })
+        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, boundary_ids, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -578,6 +591,30 @@ impl Tree {
         self.key_with_zone_frames(st, None)
     }
 
+    /// Whether objective `id` contributes to [`Tree::boundary_key`].
+    #[inline]
+    pub fn is_boundary(&self, id: usize) -> bool {
+        self.boundary_ids.get(id).copied().unwrap_or(false)
+    }
+
+    /// Projects an already-evaluated full bucket `key` onto the exact subset of
+    /// entries emitted by `boundary`-marked facets (explicit `"boundary": true`,
+    /// `Stage` groups, and `stitch`-enabled facets).
+    pub fn boundary_key_from_key(&self, key: &[(u16, u8, i32)]) -> Key {
+        key.iter().copied().filter(|&(id, _, _)| self.is_boundary(id as usize)).collect()
+    }
+
+    /// Computes the exact subset of [`Tree::key`] belonging to `boundary`-marked facets.
+    pub fn boundary_key(&self, st: &St) -> Key {
+        self.boundary_key_with_zone_frames(st, None)
+    }
+
+    /// Computes [`Tree::boundary_key`] with an optional per-zone elapsed frame count.
+    pub fn boundary_key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
+        let full = self.key_with_zone_frames(st, zone_frames);
+        self.boundary_key_from_key(&full)
+    }
+
     /// Computes the key for `st` with an optional per-zone elapsed frame count
     /// (`frames - entry_frames`) exposed to phase-aware lenses via [`Cx::zone_frames`].
     pub fn key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
@@ -600,11 +637,15 @@ fn add(spec: &Spec, insts: &mut Vec<Inst>) -> Result<usize> {
     if id > u16::MAX as usize || obj.fields().len() > 256 {
         bail!("too many objectives or fields");
     }
+    let boundary_explicit = spec.boundary;
+    let boundary = boundary_explicit || obj.is_group() || obj.stitch_spec().is_some();
     insts.push(Inst {
         id,
         kind: spec.kind.clone(),
         name: spec.name.clone(),
         doc: spec.doc.clone(),
+        boundary,
+        boundary_explicit,
         params,
         children: Vec::new(),
         fields: obj.fields().to_vec(),

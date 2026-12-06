@@ -532,6 +532,31 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         }
     }
 
+    // Validate explicit `"boundary": true` annotations.
+    for inst in &tree.insts {
+        if !inst.boundary_explicit {
+            continue;
+        }
+        let label = inst.name.clone().unwrap_or_else(|| format!("{}#{}", inst.kind, inst.id));
+        if inst.kind == "Root" {
+            findings.push(Finding {
+                severity: Severity::Warning,
+                code: "boundary_on_root",
+                path: label,
+                message: "Root facet marked `boundary: true` includes global stars/pos in BoundaryKey".into(),
+                hint: "Remove `boundary: true` from Root; `Stage` entries and `stitch`-enabled facets are included automatically.".into(),
+            });
+        } else if inst.fields.is_empty() {
+            findings.push(Finding {
+                severity: Severity::Warning,
+                code: "boundary_empty_fields",
+                path: label,
+                message: format!("facet `{}` marked `boundary: true` emits zero key fields", inst.kind),
+                hint: "Only mark facets that write key fields (e.g. RngLens, Stage, Side, CapState) as `boundary: true`.".into(),
+            });
+        }
+    }
+
     // Inspect all Stage nodes: missing level, impossible bounds, shadowing, stage_bonus consistency, and self-match.
     let mut stages: Vec<StageFilter> = Vec::new();
     let mut with_bonus = 0usize;
@@ -547,7 +572,9 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         if let Some(obj) = p.as_object() {
             for k in obj.keys() {
                 if !KNOWN_STAGE_PARAMS.contains(&k.as_str()) {
-                    let hint = if k.contains("::") {
+                    let hint = if k == "boundary" {
+                        "`boundary` is a top-level facet field (sibling of `kind`/`params`), not inside `params` — move `\"boundary\": true` up one level.".to_string()
+                    } else if k.contains("::") {
                         format!("`{k}` looks like a Directive name — move it inside `params.directive_weights` so serde doesn't silently ignore it!")
                     } else {
                         format!("Check spelling against `scattershot::objectives::progress::Stage` fields (unknown Stage param `{k}` is silently ignored by serde).")
@@ -789,5 +816,16 @@ mod tests {
         ] } }"#;
         let rep = validate_atlas_str("rt.json", raw);
         assert!(!rep.findings.iter().any(|f| f.code == "unknown_stage_param"), "{:?}", rep.findings);
+    }
+
+    #[test]
+    fn validate_boundary_warnings() {
+        let raw = r#"{ "atlas": { "kind": "Root", "boundary": true, "children": [
+            { "kind": "Stage", "name": "S", "params": { "level": 6, "boundary": true } }
+        ] } }"#;
+        let rep = validate_atlas_str("bd.json", raw);
+        let codes: Vec<&str> = rep.findings.iter().map(|f| f.code).collect();
+        assert!(codes.contains(&"boundary_on_root"), "{:?}", rep.findings);
+        assert!(codes.contains(&"unknown_stage_param"), "{:?}", rep.findings);
     }
 }

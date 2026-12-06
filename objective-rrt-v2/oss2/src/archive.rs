@@ -108,8 +108,8 @@ pub struct Cell {
     pub act: u8,
     /// `gRandomSeed16` at this cell's state (for soft `RngLens` stitch matching).
     pub rng_seed: u16,
-    /// Coarse `gGlobalTimer / 15` phase at this cell's state (for soft-funnel Pareto novelty).
-    pub gt_phase: u16,
+    /// Exact `gGlobalTimer & 63` (`0..=63`) phase at this cell's state (preserves mod 2/4/8/16/32/64).
+    pub gt_mod64: u8,
     pub fight_phase: Option<crate::speed::FightPhase>,
 }
 
@@ -236,8 +236,8 @@ pub struct Found {
     pub act: u8,
     /// `gRandomSeed16` at this state.
     pub rng_seed: u16,
-    /// Coarse `gGlobalTimer / 15` phase at this state.
-    pub gt_phase: u16,
+    /// Exact `gGlobalTimer & 63` (`0..=63`) phase at this state.
+    pub gt_mod64: u8,
     pub fight_phase: Option<crate::speed::FightPhase>,
 }
 
@@ -1568,7 +1568,7 @@ impl Archive {
                 ttc_speed: state.ttc_speed,
                 act: state.act,
                 rng_seed: state.rng_seed,
-                gt_phase: (state.global_timer / 15) as u16,
+                gt_mod64: (state.global_timer & 63) as u8,
                 fight_phase: crate::speed::FightPhase::read(&state, version),
                 save: None,
             };
@@ -1893,7 +1893,7 @@ impl Archive {
         ttc_speed: u8,
         act: u8,
         rng_seed: u16,
-        gt_phase: u16,
+        gt_mod64: u8,
         fight_phase: Option<crate::speed::FightPhase>,
     ) -> usize {
         let i = self.cells.len();
@@ -1941,7 +1941,7 @@ impl Archive {
             ttc_speed,
             act,
             rng_seed,
-            gt_phase,
+            gt_mod64,
             fight_phase,
         });
         let (ky, st) = crate::speed::progress(&self.cells[i]);
@@ -2225,7 +2225,7 @@ impl Archive {
                 let old = std::mem::replace(&mut c.node, node);
                 (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
                 (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
-                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
                 c.fight_phase = f.fight_phase;
                 c.visits *= RESET;
                 c.succ *= RESET;
@@ -2249,7 +2249,7 @@ impl Archive {
             }
             let key_copy = f.key.clone();
             let star_set = self.intern_star_bits(f.star_bits);
-            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
+            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
             self.thin_coin_pareto(&key_copy, damaged);
             if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added]), self.cells[added].coins))
                 && frames >= self.trial_from
@@ -2281,7 +2281,7 @@ impl Archive {
             let old = std::mem::replace(&mut c.node, node);
             (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
             (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
-            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
             c.fight_phase = f.fight_phase;
             c.visits *= RESET;
             c.succ *= RESET;
@@ -2303,7 +2303,7 @@ impl Archive {
             return Some((i, false));
         }
         let star_set = self.intern_star_bits(f.star_bits);
-        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
         if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added]), self.cells[added].coins))
             && frames >= self.trial_from
             && frames < self.trial_cap

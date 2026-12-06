@@ -35,6 +35,7 @@ pub mod rom;
 pub mod rng_lut;
 pub mod run;
 pub mod search;
+pub mod segment;
 pub mod share;
 pub mod speed;
 pub mod store;

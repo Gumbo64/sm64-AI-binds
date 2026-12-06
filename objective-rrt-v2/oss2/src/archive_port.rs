@@ -654,7 +654,7 @@ fn replay_port<R: TransplantReplay>(
         ttc_speed: st.ttc_speed,
         act: st.act,
         rng_seed: st.rng_seed,
-        gt_phase: (st.global_timer / 15) as u16,
+        gt_mod64: (st.global_timer & 63) as u8,
         fight_phase: FightPhase::read(&st, version),
         save: (node.replay.saturating_add(pads.len() as u32) > replay_max)
             .then(|| game.pack(archive, live_zone))

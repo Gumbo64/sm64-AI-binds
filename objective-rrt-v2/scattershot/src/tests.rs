@@ -80,10 +80,11 @@ impl Objective for After {
 #[test]
 fn headers_owned_by_core() {
     let inst = |id, children, end| Inst {
-        id, kind: "After".into(), name: None, doc: None, params: serde_json::Value::Null, children,
+        id, kind: "After".into(), name: None, doc: None, boundary: false, boundary_explicit: false,
+        params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], config: Default::default(), version: None };
+    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], boundary_ids: vec![false; 3], config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }
@@ -677,4 +678,79 @@ fn write_grids_cells_by_area_and_position() {
     assert!(seen.iter().all(|&s| s == 1), "every cell once: {seen:?}");
     assert_eq!(nb, 4, "(0,0,0) and (10,20,30) share a bucket; -1 is its own");
     std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn boundary_key_projects_explicit_stage_and_stitch_facets_only() {
+    let schema = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            {
+                "kind": "Stage",
+                "name": "THI_Huge",
+                "params": { "level": 13, "area": 1, "grid_log2": 8, "key_coins": true, "coin_step": 5 },
+                "children": [
+                    {
+                        "kind": "Lens",
+                        "name": "InternalLens",
+                        "params": { "center": [0, 0, 0], "radius": 500 }
+                    },
+                    {
+                        "kind": "Side",
+                        "name": "ExplicitBoundaryDoor",
+                        "boundary": true,
+                        "params": { "point": [0, 0, 0], "normal": [1, 0, 0], "radius": 500 }
+                    },
+                    {
+                        "kind": "RngLens",
+                        "name": "NonStitchRng",
+                        "params": { "level": 13, "area": 1, "center": [0, 0, 0], "radius": 500, "rng_buckets": 16 }
+                    },
+                    {
+                        "kind": "RngLens",
+                        "name": "StitchRngChoke",
+                        "params": {
+                            "level": 13,
+                            "area": 1,
+                            "center": [0, 0, 0],
+                            "radius": 500,
+                            "rng_buckets": 16,
+                            "stitch": { "bridge_frames": 24, "rng_match": "bucket" }
+                        }
+                    }
+                ]
+            }
+        ]
+    }"#;
+    let tree = Tree::load(schema).unwrap();
+    // Root(0)=false, Stage(1)=auto true, Lens(2)=false, Side(3)=explicit true,
+    // NonStitchRng(4)=false, StitchRngChoke(5)=auto true.
+    assert!(!tree.is_boundary(0));
+    assert!(tree.is_boundary(1));
+    assert!(!tree.is_boundary(2));
+    assert!(tree.is_boundary(3));
+    assert!(!tree.is_boundary(4));
+    assert!(tree.is_boundary(5));
+
+    let mut s = st([100.0, 0.0, 0.0], 20.0, 13, 1, 85);
+    s.coins = 95;
+    s.rng_seed = 0x8A22;
+    let full = tree.key(&s);
+    let bkey = tree.boundary_key(&s);
+    assert_eq!(bkey, tree.boundary_key_from_key(&full));
+
+    // Must contain Stage(1), ExplicitBoundaryDoor(3), StitchRngChoke(5),
+    // and must NOT contain Root(0), InternalLens(2), NonStitchRng(4).
+    let ids: Vec<u16> = bkey.iter().map(|e| e.0).collect();
+    assert!(ids.contains(&1), "Stage auto-included: {bkey:?}");
+    assert!(ids.contains(&3), "explicit boundary:true included: {bkey:?}");
+    assert!(ids.contains(&5), "stitch-enabled RngLens auto-included: {bkey:?}");
+    assert!(!ids.contains(&0), "Root excluded: {bkey:?}");
+    assert!(!ids.contains(&2), "non-boundary Lens excluded: {bkey:?}");
+    assert!(!ids.contains(&4), "non-stitch RngLens excluded: {bkey:?}");
+
+    // Every entry in boundary_key must be an exact subset of full key in order.
+    let expected: Vec<_> = full.iter().copied().filter(|e| matches!(e.0, 1 | 3 | 5)).collect();
+    assert_eq!(bkey, expected);
 }
