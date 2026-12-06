@@ -3,11 +3,18 @@
 mod clip;
 pub mod enemy;
 mod resolve;
-pub use clip::{PusherPlacement, VelocityCone, WallPreimage, solve_pusher, solve_wallclip};
+pub use clip::{
+    ConvexCornerBoost, PusherPlacement, VelocityCone, WallPreimage, solve_convex_corner_boost,
+    solve_pusher, solve_wallclip,
+};
 mod solver;
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
 use obrrt_core::{Eta, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo};
 pub use resolve::{bind, bind_for_search};
+pub use solver::{
+    PreStepAnglePlan, adjust_n64_stick, exact_stick_for_yaw, intended_yaw_for_stick,
+    pause_buffer_plan, solve_sub_angle_with_camera_shift,
+};
 pub(crate) use solver::{blj_pads, cannon_pads, flight_pads};
 use std::sync::Arc;
 

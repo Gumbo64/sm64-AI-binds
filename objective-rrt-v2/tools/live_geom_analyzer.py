@@ -309,6 +309,7 @@ class Scene:
     velocity: tuple = (0., 0., 0.)
     forward_vel: float = 0.
     yaw: int = 0
+    water_level: int | None = None
 
     def floor(self, pos):
         x, y, z = map(signed16, pos)
@@ -405,10 +406,11 @@ def read_scene(emu, radius):
         dynamic[(*identity, index)] = tri
     terrain = jc.read_u16(emu.b, area + 2) if 0 < area <= emu.mlen - 4 else 0
     warp_op = jc.read_i16(emu.b, emu.A["sDelayedWarpOp"])
+    water_level = jc.read_i16(emu.b, emu.A["gMarioStates"] + 0x76) if "gMarioStates" in emu.A else None
     return Scene(emu.frame, (st.level, st.area), terrain, centers, static, dynamic,
                  static_floors, {cell: dynamic_floors[cell] for cell in cells}, owners, warp_op,
                  st.pos if centers else None, getattr(st, "vel", (0., 0., 0.)),
-                 getattr(st, "fvel", 0.), getattr(st, "yaw", 0))
+                 getattr(st, "fvel", 0.), getattr(st, "yaw", 0), water_level)
 
 
 def steep_limit(surface_type, terrain):
@@ -770,6 +772,261 @@ def project_platform(tri, owner, frames, old_owner=None):
     return {"ahead": frames, "face_angle_pitch": future[0], "vertices": vertices}
 
 
+def floor_class(surface_type, terrain):
+    """Exact mirror of mario_get_floor_class() in sm64-port/src/game/mario.c."""
+    if surface_type in (0x15, 0x37, 0x7A):
+        return "not_slippery"
+    if surface_type in (0x14, 0x2A, 0x35, 0x79):
+        return "slippery"
+    if surface_type in (0x13, 0x2E, 0x36, 0x73, 0x74, 0x75, 0x78) or (terrain & 7) == 6:
+        return "very_slippery"
+    return "default"
+
+
+_SLOPE_THRESHOLDS = {
+    "very_slippery": ctypes.c_float(0.9961947).value,  # ~cos(5 deg)
+    "slippery": ctypes.c_float(0.9848077).value,       # ~cos(10 deg)
+    "default": ctypes.c_float(0.9659258).value,        # ~cos(15 deg)
+    "not_slippery": ctypes.c_float(0.9396926).value,   # ~cos(20 deg)
+}
+_SLIPPERY_THRESHOLDS = {
+    "very_slippery": ctypes.c_float(0.9848077).value,  # ~cos(10 deg)
+    "slippery": ctypes.c_float(0.9396926).value,       # ~cos(20 deg)
+    "default": ctypes.c_float(0.7880108).value,        # ~cos(38 deg)
+    "not_slippery": 0.0,
+}
+_SLOPE_ACCEL_COEF = {
+    "very_slippery": 5.3,
+    "slippery": 2.7,
+    "default": 1.7,
+    "not_slippery": 0.0,
+}
+_BRAKE_DECEL = {  # apply_slope_decel(m, 2.0f) in mario_actions_moving.c
+    "very_slippery": 0.4,
+    "slippery": 1.4,
+    "default": 4.0,
+    "not_slippery": 6.0,
+}
+_TERRAIN_SLIDE_NY = ctypes.c_float(0.9998477).value  # ~cos(1 deg)
+_CRAWL_WALK_ACCEL = 1.1  # update_walking_speed() backward accel (+1.1f, no negative clamp)
+
+
+def classify_braking_hsg_slope(tri, terrain, water_level=None):
+    """3-way act_braking HSG + ACT_CRAWLING hyperspeed slope classifier.
+
+    Uses exact SM64 engine constants from mario.c / mario_actions_moving.c to
+    classify floor triangles where slope gravity overpowers braking friction
+    (act_braking) or walking backward accel (+1.1f in act_crawling):
+
+      (a) 'c_up'             -- INPUT_FIRST_PERSON skips check_common_action_exits()/should_begin_sliding()
+      (b) 'shallow_water'    -- water_level - 140 <= y <= water_level - 40 skips INPUT_ABOVE_SLIDE
+      (c) 'sub_slip_neutral' -- mario_floor_is_slope() is true while mario_floor_is_slippery() is false
+                                (neutral stick builds HSG with NO C-Up and NO water, e.g. 5-10 deg ice!)
+
+    Also flags Hyperspeed Crawling (ACT_CRAWLING) slopes where should_begin_sliding()
+    is bypassed (sub_slip_neutral or shallow_water; C-Up exits crawling) and
+    crawl_slope_accel > 1.1f (no negative speed clamp in update_walking_speed).
+    """
+    if tri.kind != "floor":
+        return {
+            "can_hsg_brake": False,
+            "bypasses": [],
+            "can_hsg_crawl": False,
+            "crawl_bypasses": [],
+            "crawl_needs_shallow_water": False,
+            "floor_class": None,
+            "slope_accel": 0.0,
+            "braking_friction": 0.0,
+            "net_braking_accel": 0.0,
+            "is_slope": False,
+            "is_slippery": False,
+        }
+    nx, ny, nz = tri.normal
+    steepness = math.hypot(nx, nz)
+    fclass = floor_class(tri.surface_type, terrain)
+    slide_terrain = (terrain & 7) == 6
+    is_slope = (slide_terrain and ny < _TERRAIN_SLIDE_NY) or (ny <= _SLOPE_THRESHOLDS[fclass])
+    is_slippery = (slide_terrain and ny < _TERRAIN_SLIDE_NY) or (ny <= _SLIPPERY_THRESHOLDS[fclass])
+
+    slope_accel = _SLOPE_ACCEL_COEF[fclass] * steepness if is_slope else 0.0
+    braking_friction = _BRAKE_DECEL[fclass]
+    net_braking = slope_accel - braking_friction
+    can_hsg_brake = is_slope and slope_accel > braking_friction
+
+    ys = [v[1] for v in tri.vertices]
+    min_y, max_y = min(ys), max(ys)
+    # Shallow-water bypass band: pos[1] <= waterLevel - 40 (no INPUT_ABOVE_SLIDE)
+    # while pos[1] >= waterLevel - 140 (stays grounded, does not plunge into swimming).
+    shallow_water_level_range = (min_y + 40.0, max_y + 140.0)
+    in_shallow_water = (
+        water_level is not None
+        and max_y >= water_level - 140.0
+        and min_y <= water_level - 40.0
+    )
+    fully_submerged = water_level is not None and max_y < water_level - 140.0
+
+    bypasses = []
+    if can_hsg_brake and not fully_submerged:
+        if not is_slippery:
+            bypasses.append("sub_slip_neutral")
+        else:
+            if in_shallow_water:
+                bypasses.append("shallow_water")
+            if water_level is None or max_y > water_level - 140.0:
+                bypasses.append("c_up")
+
+    # ACT_CRAWLING: mario.c:427 downgrades default floors with ny > 0.5 to NOT_SLIPPERY.
+    crawl_class = "not_slippery" if (fclass == "default" and ny > 0.5) else fclass
+    crawl_is_slope = (slide_terrain and ny < _TERRAIN_SLIDE_NY) or (ny <= _SLOPE_THRESHOLDS[crawl_class])
+    crawl_is_slippery = (slide_terrain and ny < _TERRAIN_SLIDE_NY) or (ny <= _SLIPPERY_THRESHOLDS[crawl_class])
+    crawl_accel = _SLOPE_ACCEL_COEF[crawl_class] * steepness if crawl_is_slope else 0.0
+    crawl_overpowers = crawl_is_slope and crawl_accel > _CRAWL_WALK_ACCEL
+    crawl_bypasses = []
+    if crawl_overpowers and not fully_submerged:
+        if not crawl_is_slippery:
+            crawl_bypasses.append("sub_slip_neutral")
+        elif in_shallow_water:
+            crawl_bypasses.append("shallow_water")
+    can_hsg_crawl = bool(crawl_bypasses)
+    crawl_needs_shallow_water = bool(crawl_overpowers and crawl_is_slippery)
+
+    return {
+        "can_hsg_brake": can_hsg_brake,
+        "bypasses": bypasses,
+        "can_hsg_crawl": can_hsg_crawl,
+        "crawl_bypasses": crawl_bypasses,
+        "crawl_needs_shallow_water": crawl_needs_shallow_water,
+        "floor_class": fclass,
+        "slope_accel": round(slope_accel, 5),
+        "braking_friction": braking_friction,
+        "net_braking_accel": round(net_braking, 5),
+        "crawl_slope_accel": round(crawl_accel, 5),
+        "net_crawl_accel": round(crawl_accel - _CRAWL_WALK_ACCEL, 5),
+        "is_slope": is_slope,
+        "is_slippery": is_slippery,
+        "shallow_water_level_range": shallow_water_level_range,
+    }
+
+
+def adjust_n64_stick(raw_x, raw_y):
+    """Exact mirror of adjust_analog_stick() in sm64-port/src/game/game_init.c."""
+    sx = float(raw_x + 6) if raw_x <= -8 else (float(raw_x - 6) if raw_x >= 8 else 0.0)
+    sy = float(raw_y + 6) if raw_y <= -8 else (float(raw_y - 6) if raw_y >= 8 else 0.0)
+    mag = math.hypot(sx, sy)
+    if mag > 64.0:
+        sx *= 64.0 / mag
+        sy *= 64.0 / mag
+        mag = 64.0
+    return sx, sy, mag
+
+
+def n64_stick_intended_yaw(raw_x, raw_y, cam_yaw):
+    """Return (intended_yaw_s16, intended_mag) for integer N64 stick (raw_x, raw_y), or None in deadzone."""
+    sx, sy, mag = adjust_n64_stick(raw_x, raw_y)
+    if mag <= 0.0:
+        return None
+    intended_mag = (mag / 64.0) ** 2 * 32.0
+    rel = signed16(round(math.atan2(sx, -sy) * 65536.0 / math.tau))
+    return signed16(cam_yaw + rel), intended_mag
+
+
+def solve_discrete_stick_angle(desired_yaw, cam_yaw, *, min_mag=32.0, max_err=16, mario_yaw=None):
+    """Compute exact feasible N64 integer (stick_x, stick_y) for desired_yaw at cam_yaw.
+
+    When desired_yaw falls inside a discrete N64 stick deadzone/sub-angle gap
+    (|err| > max_err), also evaluates 1-frame C-Left (0x0002), C-Right (0x0001),
+    and R (0x0010) camera-shift pre-steps that move the lattice onto desired_yaw.
+    """
+    desired_yaw = signed16(desired_yaw)
+    cam_yaw = signed16(cam_yaw)
+
+    def best_for_cam(cy):
+        rel = signed16(desired_yaw - cy) * math.tau / 65536.0
+        sin_r, cos_r = math.sin(rel), math.cos(rel)
+        best = (0, -127, 32767, math.inf, 0.0, cy)
+        seen = set()
+
+        def consider(rx, ry):
+            nonlocal best
+            if (rx, ry) in seen:
+                return
+            seen.add((rx, ry))
+            res = n64_stick_intended_yaw(rx, ry, cy)
+            if res is None:
+                return
+            iyaw, imag = res
+            if imag + 1e-4 < min_mag:
+                return
+            err = signed16(iyaw - desired_yaw)
+            aerr = abs(err)
+            mpen = abs(32.0 - imag)
+            if aerr < abs(best[2]) or (aerr == abs(best[2]) and mpen < best[3]):
+                best = (rx, ry, err, mpen, imag, iyaw)
+
+        for rx in (0, 127, -128):
+            for ry in (0, 127, -128):
+                consider(rx, ry)
+        for r in range(8, 128):
+            x0 = round(r * sin_r)
+            y0 = round(-r * cos_r)
+            for dx in (-2, -1, 0, 1, 2):
+                rx = max(-128, min(127, x0 + dx))
+                for dy in (-2, -1, 0, 1, 2):
+                    ry = max(-128, min(127, y0 + dy))
+                    consider(rx, ry)
+        return {
+            "stick": (best[0], best[1]),
+            "cam_yaw": cy,
+            "achieved_yaw": best[5],
+            "yaw_error": best[2],
+            "intended_mag": round(best[4], 4),
+        }
+
+    direct = best_for_cam(cam_yaw)
+    in_gap = abs(direct["yaw_error"]) > max_err
+    pre_camera_shifts = []
+    if in_gap:
+        r_target = signed16((0 if mario_yaw is None else mario_yaw) + 0x8000)
+        r_delta = max(-0x0800, min(0x0800, signed16(r_target - cam_yaw))) or 0x0400
+        for label, button, dcam in (
+            ("C-Left", 0x0002, -0x1000),
+            ("C-Right", 0x0001, 0x1000),
+            ("R", 0x0010, r_delta),
+        ):
+            shifted = best_for_cam(signed16(cam_yaw + dcam))
+            if abs(shifted["yaw_error"]) < abs(direct["yaw_error"]):
+                pre_camera_shifts.append({
+                    "pre_button_name": label,
+                    "pre_button": button,
+                    "delta_cam_yaw": dcam,
+                    **shifted,
+                })
+        pre_camera_shifts.sort(key=lambda row: abs(row["yaw_error"]))
+
+    return {
+        "desired_yaw": desired_yaw,
+        "in_gap": in_gap,
+        "direct": direct,
+        "pre_camera_shifts": pre_camera_shifts,
+    }
+
+
+def pause_buffer_schedule(action_pad, *, pause_frames=1):
+    """Build a legal START (0x1000) pause-buffer schedule for frame-1 unpause timing.
+
+    action_pad: (buttons, stick_x, stick_y) tuple delivered on live frame 1 after unpause.
+    Returns a list of dicts with frame offset, role, and (buttons, stick_x, stick_y).
+    """
+    btn, sx, sy = action_pad
+    hold = max(1, int(pause_frames))
+    schedule = [{"offset": 0, "role": "pause_enter", "pad": (0x1000, 0, 0)}]
+    for i in range(1, hold + 1):
+        schedule.append({"offset": i, "role": "pause_hold", "pad": (0, 0, 0)})
+    schedule.append({"offset": hold + 1, "role": "pause_exit", "pad": (0x1000, sx, sy)})
+    schedule.append({"offset": hold + 2, "role": "unpause_frame1", "pad": (btn, sx, sy)})
+    return schedule
+
+
 def slope_motion(tri, velocity, terrain):
     nx, ny, nz = tri.normal
     along = nx * velocity[0] + nz * velocity[2]
@@ -828,6 +1085,25 @@ def blj_events(scene):
                       "forward_vel": scene.forward_vel}
 
 
+def hsg_slope_events(scene, radius):
+    for key, tri in chain(
+        ((("static", addr), tri) for addr, tri in scene.static.items()),
+        scene.dynamic.items(),
+    ):
+        if tri.kind != "floor" or not nearby(bounds(tri.vertices), scene.centers, radius):
+            continue
+        info = classify_braking_hsg_slope(tri, scene.terrain, scene.water_level)
+        if not (info["can_hsg_brake"] or info["can_hsg_crawl"] or info["crawl_needs_shallow_water"]):
+            continue
+        score = 35.0 + 10.0 * max(info["net_braking_accel"], info["net_crawl_accel"])
+        if "sub_slip_neutral" in info["bypasses"]:
+            score += 25.0
+        if info["can_hsg_crawl"]:
+            score += 15.0
+        yield key, {"kind": "hsg_slope", "score": round(score, 5),
+                    "classification": info, "triangle": describe(tri, scene)}
+
+
 def analyze(scenes, first, radius):
     previous, episodes, rows = None, {}, []
     for scene in scenes:
@@ -840,6 +1116,7 @@ def analyze(scenes, first, radius):
                 ("blj_probes", blj_events(scene)),
                 ("seams", seam_events(scene, sources, radius)),
                 ("slope_windows", slope_events(scene, previous, sources, radius)),
+                ("hsg_slopes", hsg_slope_events(scene, radius)),
                 ("pockets", pocket_events(scene, previous, radius)),
                 ("surface_changes", surface_changes(scene, previous, radius)),
             )
@@ -860,7 +1137,7 @@ def analyze(scenes, first, radius):
         previous = scene
     rows.sort(key=lambda row: (-row["score"], row["frame"]))
     return {category: [row for row in rows if row["category"] == category]
-            for category in ("seams", "slope_windows", "pockets", "surface_changes", "platforms", "blj_probes")}
+            for category in ("seams", "slope_windows", "hsg_slopes", "pockets", "surface_changes", "platforms", "blj_probes")}
 
 
 def main(argv=None):

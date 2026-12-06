@@ -1,5 +1,7 @@
 use crate::moves::{cannon, modes::pad, slope, water_air};
-use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
+use obrrt_core::buttons::{
+    A_BUTTON, B_BUTTON, L_CBUTTONS, R_CBUTTONS, R_TRIG, START_BUTTON, Z_TRIG,
+};
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLYING, ACT_IN_CANNON};
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
 use obrrt_core::{GamePad, PadPolicy, St, dist, frames_for, geo};
@@ -17,6 +19,159 @@ const MAX_FRAMES: usize = 240;
 
 fn angle(x: f32, z: f32) -> i16 {
     (x.atan2(z) / RAD).round() as i32 as i16
+}
+
+/// Exact SM64 N64 analog stick quantization (`adjust_analog_stick` in `game_init.c`).
+/// Returns `(stick_x, stick_y, stick_mag)` with deadzone `|raw| < 8` and `mag <= 64`.
+pub fn adjust_n64_stick(raw_x: i8, raw_y: i8) -> (f32, f32, f32) {
+    let adj = |v: i8| -> f32 {
+        if v <= -8 {
+            (v as i32 + 6) as f32
+        } else if v >= 8 {
+            (v as i32 - 6) as f32
+        } else {
+            0.0
+        }
+    };
+    let (mut sx, mut sy) = (adj(raw_x), adj(raw_y));
+    let mut mag = sx.hypot(sy);
+    if mag > 64.0 {
+        sx *= 64.0 / mag;
+        sy *= 64.0 / mag;
+        mag = 64.0;
+    }
+    (sx, sy, mag)
+}
+
+/// Exact SM64 `(intended_yaw, intended_mag)` produced by raw integer N64 `(raw_x, raw_y)`
+/// for a given `cam_yaw`. Returns `None` when inside the `±7` deadzone.
+pub fn intended_yaw_for_stick(raw_x: i8, raw_y: i8, cam_yaw: i16) -> Option<(i16, f32)> {
+    let (sx, sy, mag) = adjust_n64_stick(raw_x, raw_y);
+    if mag <= 0.0 {
+        return None;
+    }
+    let intended_mag = (mag / 64.0) * (mag / 64.0) * 32.0;
+    let rel = angle(sx, -sy);
+    Some((cam_yaw.wrapping_add(rel), intended_mag))
+}
+
+/// Find the exact integer N64 stick `(raw_x, raw_y)` that minimizes `|achieved_yaw - desired_yaw|`
+/// subject to `intended_mag >= min_mag` (max `32.0`). Returns `(raw_x, raw_y, signed_yaw_err)`.
+pub fn exact_stick_for_yaw(desired_yaw: i16, cam_yaw: i16, min_mag: f32) -> (i8, i8, i16) {
+    let rel = desired_yaw.wrapping_sub(cam_yaw) as f32 * RAD;
+    let (sin_r, cos_r) = rel.sin_cos();
+    let mut best = (0i8, -127i8, i16::MAX, f32::INFINITY);
+    let mut consider = |rx: i8, ry: i8| {
+        let Some((iyaw, imag)) = intended_yaw_for_stick(rx, ry, cam_yaw) else {
+            return;
+        };
+        if imag + 1e-4 < min_mag {
+            return;
+        }
+        let err = iyaw.wrapping_sub(desired_yaw);
+        let aerr = err.unsigned_abs();
+        let best_aerr = best.2.unsigned_abs();
+        let mag_pen = (32.0 - imag).abs();
+        if aerr < best_aerr || (aerr == best_aerr && mag_pen < best.3) {
+            best = (rx, ry, err, mag_pen);
+        }
+    };
+    // Cardinal / diagonal probes plus full-resolution sweep along both axes of the target ray.
+    for rx in [0i8, 127, -128] {
+        for ry in [0i8, 127, -128] {
+            consider(rx, ry);
+        }
+    }
+    for r in 8..=127 {
+        let rf = r as f32;
+        let x0 = (rf * sin_r).round() as i32;
+        let y0 = (-rf * cos_r).round() as i32;
+        for dx in -2..=2 {
+            let rx = (x0 + dx).clamp(-128, 127) as i8;
+            for dy in -2..=2 {
+                let ry = (y0 + dy).clamp(-128, 127) as i8;
+                consider(rx, ry);
+            }
+        }
+    }
+    (best.0, best.1, best.2)
+}
+
+/// Candidate plan for achieving an exact sub-angle `desired_yaw`, optionally using a 1-frame
+/// camera-rotation pre-step (`C-Left`, `C-Right`, or `R`) when `desired_yaw` falls inside a
+/// discrete N64 stick gap at the current `cam_yaw`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreStepAnglePlan {
+    pub pre_pad: Option<GamePad>,
+    pub main_pad: GamePad,
+    pub achieved_yaw: i16,
+    pub yaw_error: i16,
+}
+
+/// Evaluate exact discrete N64 stick reachability for `desired_yaw`. If direct `(sx, sy)` at
+/// `s.cam_yaw` leaves `|err| > max_err` (e.g., inside the ±171 AU off-cardinal deadzone gap),
+/// evaluate 1-frame `C-Left`, `C-Right`, and `R` pre-camera-shift candidates that snap
+/// `desired_yaw` onto the discrete stick lattice.
+pub fn solve_sub_angle_with_camera_shift(
+    s: &St,
+    desired_yaw: i16,
+    max_err: u16,
+    min_mag: f32,
+    main_button: u16,
+) -> Vec<PreStepAnglePlan> {
+    let mut plans = Vec::new();
+    let (rx, ry, err) = exact_stick_for_yaw(desired_yaw, s.cam_yaw, min_mag);
+    plans.push(PreStepAnglePlan {
+        pre_pad: None,
+        main_pad: GamePad::new(main_button, rx, ry),
+        achieved_yaw: desired_yaw.wrapping_add(err),
+        yaw_error: err,
+    });
+    if err.unsigned_abs() <= max_err {
+        return plans;
+    }
+    // Canonical 1-frame Lakitu yaw shifts for C-Left (-22.5 deg / -0x1000), C-Right (+0x1000),
+    // and R camera toggle (shifts Lakitu toward Mario's facing + 180 deg).
+    let r_target_cam = s.yaw.wrapping_add(i16::MIN);
+    let r_delta = r_target_cam.wrapping_sub(s.cam_yaw).clamp(-0x0800, 0x0800);
+    let pre_shifts = [
+        (L_CBUTTONS, -0x1000i16),
+        (R_CBUTTONS, 0x1000i16),
+        (R_TRIG, if r_delta != 0 { r_delta } else { 0x0400 }),
+    ];
+    for (btn, dcam) in pre_shifts {
+        let shifted_cam = s.cam_yaw.wrapping_add(dcam);
+        let (sx, sy, serr) = exact_stick_for_yaw(desired_yaw, shifted_cam, min_mag);
+        if serr.unsigned_abs() < err.unsigned_abs() {
+            plans.push(PreStepAnglePlan {
+                pre_pad: Some(GamePad::new(btn, 0, 0)),
+                main_pad: GamePad::new(main_button, sx, sy),
+                achieved_yaw: desired_yaw.wrapping_add(serr),
+                yaw_error: serr,
+            });
+        }
+    }
+    plans.sort_by_key(|p| (p.yaw_error.unsigned_abs(), p.pre_pad.is_some()));
+    plans
+}
+
+/// Generate a legal `START` (`0x1000`) pause-buffer input sequence that pauses for
+/// `pause_frames` (minimum 1), unpauses with `START`, and delivers `action_pad` on
+/// frame 1 of unpause (useful for frame-1 button holds/releases and camera/RNG alignment).
+pub fn pause_buffer_plan(action_pad: GamePad, pause_frames: usize) -> Vec<GamePad> {
+    let hold = pause_frames.max(1);
+    let mut seq = Vec::with_capacity(hold + 3);
+    // Frame 0: trigger pause.
+    seq.push(GamePad::new(START_BUTTON, 0, 0));
+    // Intermediate pause frames (neutral, no START repeat).
+    for _ in 0..hold {
+        seq.push(GamePad::new(0, 0, 0));
+    }
+    // Unpause frame: press START while pre-positioning stick/buttons if desired.
+    seq.push(GamePad::new(START_BUTTON, action_pad.stick_x, action_pad.stick_y));
+    // Frame 1 of live gameplay after unpause: exact buffered action input.
+    seq.push(action_pad);
+    seq
 }
 
 /// Roots of dy = n*vy - g*n*(n-1)/2 (movement precedes gravity).
@@ -849,5 +1004,44 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn discrete_n64_stick_sub_angle_and_pre_camera_shift_bridge_deadzone_gap() {
+        // Near +Z (cam_yaw = 0), desired_yaw = 80 AU sits squarely in the ±171 AU
+        // N64 stick deadzone gap (smallest nonzero stick_x is raw 8 -> adj 2, atan2(2, 121) ≈ 172 AU).
+        let s = St {
+            cam_yaw: 0,
+            yaw: 0x2000,
+            ..Default::default()
+        };
+        let (rx, ry, err) = exact_stick_for_yaw(80, 0, 32.0);
+        assert!(
+            err.unsigned_abs() >= 75,
+            "80 AU off cardinal should fall in the N64 deadzone gap, got ({rx},{ry}) err={err}"
+        );
+
+        let plans = solve_sub_angle_with_camera_shift(&s, 80, 16, 32.0, A_BUTTON);
+        assert!(
+            plans.len() >= 2,
+            "expected camera-shift pre-step candidates for unreachable sub-angle"
+        );
+        let best = plans[0];
+        assert!(best.pre_pad.is_some(), "best plan must use a 1-frame camera pre-step");
+        assert!(
+            best.yaw_error.unsigned_abs() <= 16,
+            "pre-shifted camera should snap 80 AU within <=16 AU, got err={}",
+            best.yaw_error
+        );
+        assert_eq!(best.main_pad.button, A_BUTTON);
+
+        // Verify pause buffering emits legal START toggle + buffered frame-1 action pad.
+        let buffered = pause_buffer_plan(best.main_pad, 2);
+        assert_eq!(buffered.len(), 5);
+        assert_eq!(buffered[0].button, START_BUTTON);
+        assert_eq!(buffered[1].button, 0);
+        assert_eq!(buffered[2].button, 0);
+        assert_eq!(buffered[3].button, START_BUTTON);
+        assert_eq!(buffered[4], best.main_pad);
     }
 }

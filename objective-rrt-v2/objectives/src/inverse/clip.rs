@@ -97,6 +97,30 @@ fn wall_probe(pos: Point, wall: &geo::Tri, radius: f32) -> bool {
     projected_span(wall, pos[1]).is_some_and(|(axis, lo, hi)| (lo..=hi).contains(&pos[axis]))
 }
 
+/// Exact SM64 single-wall radial push (`find_wall_collisions` in `surface_collision.c`).
+/// When `pos` lies within `[-radius, radius]` of `wall`'s plane and inside its dropped-axis
+/// projection at `pos[1]`, SM64 pushes Mario horizontally along `wall.n` to distance `radius`.
+fn wall_push_once(pos: Point, wall: &geo::Tri, radius: f32) -> Option<(Point, f32)> {
+    if wall.kind as u32 == SURFACE_CAMERA_BOUNDARY {
+        return None;
+    }
+    let offset = dot(sub(pos, wall.v[0]), wall.n);
+    if offset < -radius || offset > radius {
+        return None;
+    }
+    let (axis, lo, hi) = projected_span(wall, pos[1])?;
+    if !(lo..=hi).contains(&pos[axis]) {
+        return None;
+    }
+    let push = radius - offset;
+    let out = [
+        pos[0] + wall.n[0] * push,
+        pos[1],
+        pos[2] + wall.n[2] * push,
+    ];
+    Some((out, push))
+}
+
 // SM64 drops X for X-projected walls and drops Z otherwise. It tests the
 // projected triangle, with no radial collision against the exposed edge.
 fn projected_span(wall: &geo::Tri, y: f32) -> Option<(usize, f32, f32)> {
@@ -268,6 +292,172 @@ fn solve_step(
     None
 }
 
+#[derive(Clone, Debug)]
+pub struct ConvexCornerBoost {
+    pub pre_step: TargetVolume,
+    pub entry: Point,
+    pub exit: Point,
+    pub boost_vec: Point,
+    pub boost_dist: f32,
+    pub quarter: u8,
+    pub velocity: Point,
+    pub cone: VelocityCone,
+}
+
+/// Solve the 2x2 horizontal intersection of two wall planes at offsets `(d1, d2)`:
+///   n1.x * x + n1.z * z = dot(v1, n1) + d1
+///   n2.x * x + n2.z * z = dot(v2, n2) + d2
+fn intersect_wall_planes_xz(w1: &geo::Tri, d1: f32, w2: &geo::Tri, d2: f32, y: f32) -> Option<Point> {
+    let det = w1.n[0] * w2.n[2] - w1.n[2] * w2.n[0];
+    if det.abs() < 0.05 {
+        return None;
+    }
+    let rhs1 = w1.v[0][0] * w1.n[0] + w1.v[0][2] * w1.n[2] + d1;
+    let rhs2 = w2.v[0][0] * w2.n[0] + w2.v[0][2] * w2.n[2] + d2;
+    let x = (rhs1 * w2.n[2] - rhs2 * w1.n[2]) / det;
+    let z = (w1.n[0] * rhs2 - w2.n[0] * rhs1) / det;
+    (x.is_finite() && z.is_finite()).then_some([x, y, z])
+}
+
+/// Invert convex-corner wall-push boosts: grazing a convex corner formed by two
+/// adjacent non-parallel walls `w1 -> w2` triggers sequential SM64 wall pushes
+/// `(r - off1) * n1 + (r - off2) * n2`, yielding a 1-frame outward displacement
+/// boost (up to ~144u on a 45° alcove corner like TTC S3).
+pub fn solve_convex_corner_boost(
+    walls: &[geo::Tri],
+    st: &St,
+    min_boost: f32,
+    desired_dir: Option<Point>,
+) -> Vec<ConvexCornerBoost> {
+    let air = st.action_has(ACT_FLAG_AIR);
+    let probes = if air {
+        [(150., 50.), (30., 50.)]
+    } else {
+        [(60., 50.), (30., 24.)]
+    };
+    let max_speed = st.forward_vel.abs().max(48.) + 24.;
+    let desired_norm = desired_dir.and_then(|d| {
+        let len = d[0].hypot(d[2]);
+        (len > 1e-4).then_some([d[0] / len, 0., d[2] / len])
+    });
+    let mut out: Vec<ConvexCornerBoost> = Vec::new();
+    for (i, w1) in walls.iter().enumerate() {
+        if w1.kind as u32 == SURFACE_CAMERA_BOUNDARY {
+            continue;
+        }
+        let n1_len = w1.n[0].hypot(w1.n[2]);
+        if n1_len < 0.9 {
+            continue;
+        }
+        for (j, w2) in walls.iter().enumerate() {
+            if i == j || w2.kind as u32 == SURFACE_CAMERA_BOUNDARY {
+                continue;
+            }
+            let n2_len = w2.n[0].hypot(w2.n[2]);
+            if n2_len < 0.9 {
+                continue;
+            }
+            let ndot = (w1.n[0] * w2.n[0] + w1.n[2] * w2.n[2]) / (n1_len * n2_len);
+            // Convex/angled corners (exclude parallel faces and opposite thin pinch walls).
+            if !(-0.75..=0.96).contains(&ndot) {
+                continue;
+            }
+            for &(probe_h, r) in &probes {
+                let y = st.pos[1] + probe_h;
+                if projected_span(w1, y).is_none() || projected_span(w2, y).is_none() {
+                    continue;
+                }
+                // Sample deep-graze entry offsets on w1 and post-push offsets on w2.
+                for d1 in [-r + 2., -0.75 * r, -0.4 * r] {
+                    let push1 = r - d1;
+                    for d2_after in [-r + 2., -0.5 * r, 0., 0.25 * r] {
+                        // After w1 pushes by `push1 * n1`, offset on w2 shifts by `push1 * dot(n1, n2)`.
+                        let d2_before = d2_after - push1 * (w1.n[0] * w2.n[0] + w1.n[2] * w2.n[2]);
+                        let Some(p0_probe) = intersect_wall_planes_xz(w1, d1, w2, d2_before, y) else {
+                            continue;
+                        };
+                        if !in_collision_cells(p0_probe) {
+                            continue;
+                        }
+                        let Some((p1_probe, _)) = wall_push_once(p0_probe, w1, r) else {
+                            continue;
+                        };
+                        let Some((p2_probe, _)) = wall_push_once(p1_probe, w2, r) else {
+                            continue;
+                        };
+                        if !in_collision_cells(p2_probe) {
+                            continue;
+                        }
+                        let entry = [p0_probe[0], st.pos[1], p0_probe[2]];
+                        let exit = [p2_probe[0], st.pos[1], p2_probe[2]];
+                        let boost_vec = sub(exit, entry);
+                        let boost_dist = boost_vec[0].hypot(boost_vec[2]);
+                        if boost_dist < min_boost {
+                            continue;
+                        }
+                        if let Some(dir) = desired_norm
+                            && dot(boost_vec, dir) <= 0.
+                        {
+                            continue;
+                        }
+                        let ray = sub(entry, st.pos);
+                        let d_entry = ray[0].hypot(ray[2]);
+                        if d_entry < MARGIN {
+                            continue;
+                        }
+                        // Pick the earliest quarter step q in 1..=4 that reaches `entry` within feasible speed.
+                        for q in 1u8..=4 {
+                            let req_speed = 4. * d_entry / q as f32;
+                            if req_speed > max_speed {
+                                continue;
+                            }
+                            let vel = [
+                                ray[0] * (4. / q as f32),
+                                if air { st.vel[1] } else { 0. },
+                                ray[2] * (4. / q as f32),
+                            ];
+                            let axis = [ray[0] / d_entry, 0., ray[2] / d_entry];
+                            let cone = VelocityCone {
+                                axis,
+                                min_normal: (req_speed - 2.).max(MARGIN),
+                                cos_half_angle: 0.96,
+                            };
+                            let pre_step = TargetVolume::Box {
+                                min: sub(entry, [2., 4., 2.]),
+                                max: add(entry, [2., 4., 2.]),
+                            };
+                            if !out.iter().any(|old| {
+                                old.quarter == q
+                                    && dist(old.entry, entry) < 4.
+                                    && dist(old.exit, exit) < 4.
+                            }) {
+                                out.push(ConvexCornerBoost {
+                                    pre_step,
+                                    entry,
+                                    exit,
+                                    boost_vec,
+                                    boost_dist,
+                                    quarter: q,
+                                    velocity: vel,
+                                    cone,
+                                });
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out.sort_by(|a, b| {
+        let sa = desired_norm.map_or(a.boost_dist, |d| dot(a.boost_vec, d));
+        let sb = desired_norm.map_or(b.boost_dist, |d| dot(b.boost_vec, d));
+        sb.total_cmp(&sa)
+    });
+    out.truncate(8);
+    out
+}
+
 /// Invert a wall crossing from the live horizontal velocity, or aim a
 /// same-speed ray whose plane intersection overlaps an exposed triangle edge.
 /// Ground velocity is scaled by the floor cosine before the quarter-step.
@@ -334,6 +524,29 @@ pub fn solve_wallclip(target: &TargetVolume, walls: &[geo::Tri], st: &St) -> Vec
                         push([ray[0] * k, vy, ray[2] * k]);
                     }
                 }
+            }
+        }
+    }
+    // Convex-corner wall-push boost crossing: if grazing a nearby convex corner
+    // pushes Mario cleanly across the barrier slab in one frame, expose it as a WallPreimage.
+    if barrier.side(st.pos) < 0. {
+        for boost in solve_convex_corner_boost(walls, st, 60., Some(barrier.normal)) {
+            if barrier.side(boost.exit) > barrier.half[2]
+                && barrier
+                    .crossing(st.pos, boost.exit)
+                    .is_some_and(|hit| barrier.in_face(add(hit, [0., 60., 0.])))
+                && !candidates
+                    .iter()
+                    .any(|p| dist(p.velocity, boost.velocity) < 0.5)
+            {
+                candidates.push(WallPreimage {
+                    pre_step: boost.pre_step,
+                    velocity: boost.velocity,
+                    cone: boost.cone,
+                    quarter: boost.quarter,
+                    edge_overlap: Some(boost.boost_dist),
+                    clearance: 0.,
+                });
             }
         }
     }
@@ -1063,5 +1276,60 @@ mod tests {
         assert!(aligned < clip.done_frames(&end, &mem));
         end.pos[0] += 300.;
         assert_eq!(clip.eta(&end, &start, &mut mem), Eta::Lost);
+    }
+
+    #[test]
+    fn convex_corner_wall_push_boost_models_45_deg_alcove_burst() {
+        // Two walls meeting at a 45° convex corner (like TTC S3's alcove):
+        // w1: plane z = 0 with normal (0, 0, +1), spanning x in [-200, 0].
+        // w2: 45° angled face with normal (+0.7071, 0, +0.7071) through (0, *, 0).
+        let s = std::f32::consts::FRAC_1_SQRT_2;
+        let w1 = geo::Tri {
+            v: [[-200., 0., 0.], [40., 0., 0.], [40., 240., 0.]],
+            n: [0., 0., 1.],
+            kind: 0,
+            room: 0,
+        };
+        let w2 = geo::Tri {
+            v: [[-100., 0., 100.], [150., 0., -150.], [-100., 240., 100.]],
+            n: [s, 0., s],
+            kind: 0,
+            room: 0,
+        };
+        let w2_hi = geo::Tri {
+            v: [[150., 0., -150.], [150., 240., -150.], [-100., 240., 100.]],
+            n: [s, 0., s],
+            kind: 0,
+            room: 0,
+        };
+        let walls = [w1.clone(), w2.clone(), w2_hi];
+        // Mario approaches near the corner at ordinary run/LJ speed (~48u/f).
+        let start = state([-10., 0., -60.], [0., 0., 48.], false);
+        let boosts = solve_convex_corner_boost(&walls, &start, 120., Some([s, 0., s]));
+        assert!(
+            !boosts.is_empty(),
+            "expected a >=120u 1-frame convex-corner push boost on a 45° alcove"
+        );
+        let best = &boosts[0];
+        assert!(
+            best.boost_dist >= 130. && best.boost_dist <= 185.,
+            "unexpected boost magnitude: {}",
+            best.boost_dist
+        );
+        assert!(best.quarter >= 1 && best.quarter <= 4);
+        assert!(best.cone.contains(best.velocity));
+
+        // Verify the two-step SM64 wall push directly reproduces `best.exit`.
+        let p0 = [best.entry[0], start.pos[1] + 60., best.entry[2]];
+        let (p1, push1) = wall_push_once(p0, &w1, 50.).expect("w1 must push");
+        let (p2, push2) = wall_push_once(p1, &w2, 50.)
+            .or_else(|| wall_push_once(p1, &walls[2], 50.))
+            .expect("w2 must push");
+        assert!(push1 > 50. && push2 > 20.);
+        assert!(dist([p2[0], start.pos[1], p2[2]], best.exit) < 1e-3);
+
+        // Parallel walls must NOT produce a convex corner boost.
+        let parallel = [w1.clone(), w1];
+        assert!(solve_convex_corner_boost(&parallel, &start, 60., None).is_empty());
     }
 }

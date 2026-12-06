@@ -301,6 +301,91 @@ class InverseGeometryTests(unittest.TestCase):
         self.assertEqual(result["candidates"][0]["first_rejected_waypoint"], rejection)
 
 
+class BrakingHsgAndStickTests(unittest.TestCase):
+    def test_three_way_braking_hsg_classifier_and_hyperspeed_crawling(self):
+        # (c) Sub-slip-threshold neutral-stick HSG: VERY_SLIPPERY (0x13) at 7 deg
+        # (0.9848077 < ny <= 0.9961947 on non-slide terrain):
+        # slope_accel = 5.3 * sin(7 deg) = 0.646 > 0.4 braking friction, and NOT slippery!
+        th7 = math.radians(7.0)
+        tri_sub_slip = replace(floor(100, surface_type=0x13), normal=(math.sin(th7), math.cos(th7), 0.0))
+        res_c = geo.classify_braking_hsg_slope(tri_sub_slip, terrain=0)
+        self.assertTrue(res_c["can_hsg_brake"])
+        self.assertEqual(res_c["bypasses"], ["sub_slip_neutral"])
+        self.assertFalse(res_c["is_slippery"])
+        self.assertFalse(res_c["can_hsg_crawl"])  # 0.646 < 1.1 crawl accel
+
+        # (a) C-Up first-person bypass on dry steep VERY_SLIPPERY (15 deg):
+        # slope_accel = 5.3 * sin(15 deg) = 1.372 > 0.4 braking AND > 1.1 crawl, slippery -> dry needs C-Up!
+        th15 = math.radians(15.0)
+        tri_15 = replace(floor(100, surface_type=0x13), normal=(math.sin(th15), math.cos(th15), 0.0))
+        res_a = geo.classify_braking_hsg_slope(tri_15, terrain=0, water_level=-11000)
+        self.assertTrue(res_a["can_hsg_brake"])
+        self.assertEqual(res_a["bypasses"], ["c_up"])
+        self.assertFalse(res_a["can_hsg_crawl"])
+        self.assertTrue(res_a["crawl_needs_shallow_water"])
+
+        # (b) Shallow-water bypass when water_level = 180 (180 - 140 = 40 <= y=100 <= 180 - 40 = 140):
+        # skips INPUT_ABOVE_SLIDE for BOTH act_braking AND ACT_CRAWLING hyperspeed!
+        res_b = geo.classify_braking_hsg_slope(tri_15, terrain=0, water_level=180)
+        self.assertTrue(res_b["can_hsg_brake"])
+        self.assertIn("shallow_water", res_b["bypasses"])
+        self.assertIn("c_up", res_b["bypasses"])
+        self.assertTrue(res_b["can_hsg_crawl"])
+        self.assertEqual(res_b["crawl_bypasses"], ["shallow_water"])
+
+        # SLIPPERY (0x14) at 35 deg: 2.7 * sin(35 deg) = 1.549 > 1.4 braking and > 1.1 crawl.
+        th35 = math.radians(35.0)
+        tri_slip = replace(floor(100, surface_type=0x14), normal=(math.sin(th35), math.cos(th35), 0.0))
+        res_slip = geo.classify_braking_hsg_slope(tri_slip, terrain=0, water_level=180)
+        self.assertTrue(res_slip["can_hsg_brake"])
+        self.assertTrue(res_slip["can_hsg_crawl"])
+
+        # DEFAULT surface (0x00) at 35 deg: braking_friction=4.0 > max slope_accel=1.7;
+        # and ACT_CRAWLING downgrades default floor with ny > 0.5 to NOT_SLIPPERY (slope_accel=0).
+        tri_def = replace(floor(100, surface_type=0x00), normal=(math.sin(th35), math.cos(th35), 0.0))
+        res_def = geo.classify_braking_hsg_slope(tri_def, terrain=0, water_level=180)
+        self.assertFalse(res_def["can_hsg_brake"])
+        self.assertFalse(res_def["can_hsg_crawl"])
+
+        # DEFAULT steep surface (ny = 0.4 <= 0.5, ~66.4 deg): crawling does NOT downgrade,
+        # 1.7 * sin(66.4 deg) = 1.558 > 1.1 -> hyperspeed crawl in shallow water!
+        ny_steep = 0.4
+        tri_def_steep = replace(floor(100, surface_type=0x00), normal=(math.sqrt(1 - ny_steep ** 2), ny_steep, 0.0))
+        res_def_steep = geo.classify_braking_hsg_slope(tri_def_steep, terrain=0, water_level=180)
+        self.assertFalse(res_def_steep["can_hsg_brake"])
+        self.assertTrue(res_def_steep["can_hsg_crawl"])
+        self.assertEqual(res_def_steep["crawl_bypasses"], ["shallow_water"])
+
+        # Verify analyze() emits hsg_slopes category.
+        s = scene(20, static={tri_sub_slip.address: tri_sub_slip})
+        findings = geo.analyze([s], 20, 500)
+        self.assertEqual(len(findings["hsg_slopes"]), 1)
+        self.assertEqual(findings["hsg_slopes"][0]["classification"]["bypasses"], ["sub_slip_neutral"])
+
+    def test_discrete_n64_stick_sub_angles_camera_shift_and_pause_buffer(self):
+        # Deadzone check
+        self.assertIsNone(geo.n64_stick_intended_yaw(7, -7, 0))
+        # Cardinal +Z (raw_x=0, raw_y=-127) -> yaw == cam_yaw
+        self.assertEqual(geo.n64_stick_intended_yaw(0, -127, 0x1234), (0x1234, 32.0))
+
+        # 80 AU off cardinal sits inside the ±171 AU N64 deadzone gap at cam_yaw=0.
+        sol = geo.solve_discrete_stick_angle(80, 0, min_mag=32.0, max_err=16, mario_yaw=0x2000)
+        self.assertTrue(sol["in_gap"])
+        self.assertGreaterEqual(abs(sol["direct"]["yaw_error"]), 75)
+        self.assertTrue(sol["pre_camera_shifts"])
+        best_shift = sol["pre_camera_shifts"][0]
+        self.assertIn(best_shift["pre_button_name"], ("C-Left", "C-Right", "R"))
+        self.assertLessEqual(abs(best_shift["yaw_error"]), 16)
+
+        # Pause buffer schedule
+        sched = geo.pause_buffer_schedule((0x8000, 12, -127), pause_frames=2)
+        self.assertEqual([step["role"] for step in sched],
+                         ["pause_enter", "pause_hold", "pause_hold", "pause_exit", "unpause_frame1"])
+        self.assertEqual(sched[0]["pad"], (0x1000, 0, 0))
+        self.assertEqual(sched[-2]["pad"], (0x1000, 12, -127))
+        self.assertEqual(sched[-1]["pad"], (0x8000, 12, -127))
+
+
 class LiveReplayTests(unittest.TestCase):
     def test_jp_and_us_live_surface_partitions(self):
         cases = (
