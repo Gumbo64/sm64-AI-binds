@@ -302,7 +302,7 @@ pub(crate) fn play_on_loaded(
                 ttc_speed: st.ttc_speed,
                 act: st.act,
                 rng_seed: st.rng_seed,
-                gt_phase: (st.global_timer / 15) as u16,
+                gt_mod64: (st.global_timer & 63) as u8,
                 fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
             });
             entered = false;
@@ -369,7 +369,7 @@ pub(crate) fn play_on_loaded(
                         ttc_speed: st.ttc_speed,
                         act: st.act,
                         rng_seed: st.rng_seed,
-                        gt_phase: (st.global_timer / 15) as u16,
+                        gt_mod64: (st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                     });
                 }
@@ -1291,7 +1291,7 @@ impl Search {
                         ttc_speed: st.ttc_speed,
                         act: st.act,
                         rng_seed: st.rng_seed,
-                        gt_phase: (st.global_timer / 15) as u16,
+                        gt_mod64: (st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
@@ -1817,7 +1817,7 @@ impl Search {
                         ttc_speed: $st.ttc_speed,
                         act: $st.act,
                         rng_seed: $st.rng_seed,
-                        gt_phase: ($st.global_timer / 15) as u16,
+                        gt_mod64: ($st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&$st, version),
                     });
                     entered = false;
@@ -2250,7 +2250,7 @@ impl Search {
                         ttc_speed: $st.ttc_speed,
                         act: $st.act,
                         rng_seed: $st.rng_seed,
-                        gt_phase: ($st.global_timer / 15) as u16,
+                        gt_mod64: ($st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&$st, version),
                     });
                     entered = false;

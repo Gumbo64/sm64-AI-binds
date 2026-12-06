@@ -456,7 +456,7 @@ pub struct Anchor {
     pub coins: i16,
     pub rng_seed: u16,
     pub rng_bucket: i32,
-    pub gt_phase: u16,
+    pub gt_mod64: u8,
     /// Exact star bitmask collected on the reference route at this anchor.
     pub star_bits: StarBits,
     /// Stars collected during the upcoming segment/excursion starting at this anchor.
@@ -641,7 +641,7 @@ impl Route {
                 let is_ending_busy = s.has_key_2() && s.level == 16 && !s.controllable();
                 let caps = (s.save_flags & 0x0E) as u8;
                 let sbits = StarBits::from_st(s);
-                let gt_phase = (s.global_timer / 15) as u16;
+                let gt_mod64 = (s.global_timer & 63) as u8;
                 if s.controllable() || is_ending_busy {
                     let place = (ph.0, s.stars, s.keys, ddd, is_ending_busy);
                     if last_entry_place != Some(place) {
@@ -671,7 +671,7 @@ impl Route {
                             coins: s.coins,
                             rng_seed: s.rng_seed,
                             rng_bucket: 0,
-                            gt_phase,
+                            gt_mod64,
                             star_bits: sbits,
                             segment_stars: StarBits::default(),
                             segment_end_keys: s.keys,
@@ -727,7 +727,7 @@ impl Route {
                                 coins: s.coins,
                                 rng_seed: s.rng_seed,
                                 rng_bucket,
-                                gt_phase,
+                                gt_mod64,
                                 star_bits: sbits,
                                 segment_stars: StarBits::default(),
                                 segment_end_keys: s.keys,
@@ -3051,7 +3051,7 @@ pub struct HumanAdherence {
 #[derive(Clone, Debug)]
 pub struct AnchorState {
     pub best_frame: u32,
-    /// Stage 1 Pareto/Novelty map at soft anchors: `(rng_bucket, gt_phase % 8, coins / 5) -> best_frame`.
+    /// Stage 1 Pareto/Novelty map at soft anchors: `(rng_bucket, gt_mod64 & 7, coins / 5) -> best_frame`.
     pub novelty: HashMap<(i32, u8, i16), u32>,
     /// Stage 2 Empirical Bandit counters.
     pub tries: u64,
@@ -3384,7 +3384,7 @@ impl Speed {
     /// 1. Optional-star skip-ahead & star-mask disjointness guard;
     /// 2. Redundant-visit skip (skipping any anchor whose segment is already owned
     ///    when a later compatible anchor exists in the same zone);
-    /// 3. Stage 1 Pareto/Novelty gate (`best_frame` OR novel `(rng_bucket, gt_phase, coins)`).
+    /// 3. Stage 1 Pareto/Novelty gate (`best_frame` OR novel `(rng_bucket, gt_mod64 & 7, coins)`).
     pub fn check_anchors(&mut self, a: &Archive, cell: u32, min_aid: usize) {
         if self.route.guide_mode {
             return;
@@ -3452,7 +3452,7 @@ impl Speed {
                         continue;
                     }
                     let st = &mut self.anchor_states[aid];
-                    let nkey = (cell_rng_bucket, (c.gt_phase % 8) as u8, c.coins / 5);
+                    let nkey = (cell_rng_bucket, c.gt_mod64 & 7, c.coins / 5);
                     let beats_best = c.frames < st.best_frame;
                     let is_novel = c.frames < route_frame
                         && match st.novelty.get(&nkey) {
@@ -4601,7 +4601,7 @@ mod tests {
 
         let sv = dummy_save();
         let mut a = Archive::new(&sv, &sv, vec![(0, 0, 0)], 0).with_groups(tree.rank(), true);
-        let mk_cell = |a: &mut Archive, frames: u32, x: i16, rng_seed: u16, gt_phase: u16, coins: i16, tag: i32| -> u32 {
+        let mk_cell = |a: &mut Archive, frames: u32, x: i16, rng_seed: u16, gt_mod64: u8, coins: i16, tag: i32| -> u32 {
             let f = crate::archive::Found {
                 key: vec![(0, 0, (14 << 8) | 1), (0, 1, 0), (0, 2, 0), (1, 0, tag)],
                 t: frames.saturating_sub(1) as usize,
@@ -4611,7 +4611,7 @@ mod tests {
                 wedges: 8,
                 coins,
                 rng_seed,
-                gt_phase,
+                gt_mod64,
                 ..Default::default()
             };
             a.merge(crate::archive::Rollout {

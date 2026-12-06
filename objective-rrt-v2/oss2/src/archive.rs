@@ -108,8 +108,8 @@ pub struct Cell {
     pub act: u8,
     /// `gRandomSeed16` at this cell's state (for soft `RngLens` stitch matching).
     pub rng_seed: u16,
-    /// Coarse `gGlobalTimer / 15` phase at this cell's state (for soft-funnel Pareto novelty).
-    pub gt_phase: u16,
+    /// Exact `gGlobalTimer & 63` (`0..=63`) phase at this cell's state (preserves mod 2/4/8/16/32/64).
+    pub gt_mod64: u8,
     pub fight_phase: Option<crate::speed::FightPhase>,
 }
 
@@ -236,8 +236,8 @@ pub struct Found {
     pub act: u8,
     /// `gRandomSeed16` at this state.
     pub rng_seed: u16,
-    /// Coarse `gGlobalTimer / 15` phase at this state.
-    pub gt_phase: u16,
+    /// Exact `gGlobalTimer & 63` (`0..=63`) phase at this state.
+    pub gt_mod64: u8,
     pub fight_phase: Option<crate::speed::FightPhase>,
 }
 
@@ -496,6 +496,10 @@ pub struct Archive {
     /// Interned 120-star bitsets (`St::collected()`) referenced by `Cell::star_set`.
     star_sets: Vec<[u8; 26]>,
     star_set_map: HashMap<[u8; 26], u32>,
+    /// Optional decoupled [`crate::segment::RoutePolicy`] hook governing port admission
+    /// (`admits_port`) and monotonic frontier progress (`route_progress`), replacing
+    /// hardcoded linear `min_stars`/`max_stars` gates and legacy 16★ `stage_bonus`.
+    pub route_policy: Option<Arc<dyn crate::segment::RoutePolicy>>,
 }
 
 /// Result of a live subtree replay. A pruned edge also discards its descendants.
@@ -645,6 +649,7 @@ impl Archive {
             trial_best: None,
             star_sets: vec![[0u8; 26]],
             star_set_map: HashMap::from([([0u8; 26], 0u32)]),
+            route_policy: None,
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
@@ -1568,7 +1573,7 @@ impl Archive {
                 ttc_speed: state.ttc_speed,
                 act: state.act,
                 rng_seed: state.rng_seed,
-                gt_phase: (state.global_timer / 15) as u16,
+                gt_mod64: (state.global_timer & 63) as u8,
                 fight_phase: crate::speed::FightPhase::read(&state, version),
                 save: None,
             };
@@ -1893,7 +1898,7 @@ impl Archive {
         ttc_speed: u8,
         act: u8,
         rng_seed: u16,
-        gt_phase: u16,
+        gt_mod64: u8,
         fight_phase: Option<crate::speed::FightPhase>,
     ) -> usize {
         let i = self.cells.len();
@@ -1941,7 +1946,7 @@ impl Archive {
             ttc_speed,
             act,
             rng_seed,
-            gt_phase,
+            gt_mod64,
             fight_phase,
         });
         let (ky, st) = crate::speed::progress(&self.cells[i]);
@@ -2107,7 +2112,25 @@ impl Archive {
         } else {
             stars_i
         };
-        let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
+        let policy_prog = self.route_policy.as_ref().and_then(|policy| {
+            let c = &self.cells[i];
+            let sb = self.cell_star_bits(c);
+            let port = Self::port_state_from_parts(
+                lv_ar as u32,
+                c.caps,
+                keys_i.max(0) as u8,
+                ddd != 0,
+                c.ttc_speed,
+                c.gt_mod64,
+                c.rng_seed,
+                stars_i.max(0) as u16,
+                sb,
+            );
+            policy.route_progress(&port)
+        });
+        let stage_prog = policy_prog.unwrap_or_else(|| {
+            keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus
+        });
         let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus + alt_bonus;
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
@@ -2181,9 +2204,82 @@ impl Archive {
         node
     }
 
+    /// Attaches (or clears) a decoupled [`crate::segment::RoutePolicy`] hook on this archive.
+    pub fn set_route_policy(&mut self, policy: Option<Arc<dyn crate::segment::RoutePolicy>>) {
+        self.route_policy = policy;
+    }
+
+    /// Builds a lightweight [`crate::segment::PortState`] snapshot from a cell's fields
+    /// for `RoutePolicy::admits_port` / `RoutePolicy::route_progress`.
+    fn port_state_from_parts(
+        zone: u32,
+        caps: u8,
+        keys: u8,
+        ddd_sub: bool,
+        ttc_speed: u8,
+        gt_mod64: u8,
+        rng_seed: u16,
+        star_count: u16,
+        star_bits: [u8; 26],
+    ) -> crate::segment::PortState {
+        crate::segment::PortState {
+            zone,
+            exit_from_level: 0,
+            port_key: crate::segment::PortKey::empty(),
+            boundary_key: Vec::new(),
+            caps,
+            keys,
+            ddd_sub,
+            ttc_speed,
+            water_step: 0,
+            gt_mod64: gt_mod64 & 63,
+            rng_seed,
+            rng_known: true,
+            star_count,
+            star_bits,
+        }
+    }
+
+    /// Returns `true` iff the attached `RoutePolicy` (if any) admits `f`.
+    fn route_policy_admits(&self, f: &Found) -> bool {
+        let Some(policy) = &self.route_policy else {
+            return true;
+        };
+        let (ky, st) = {
+            let mut ky = 0u8;
+            let mut st = 0u16;
+            for e in &f.key {
+                if e.0 == 0 {
+                    if e.1 == 1 {
+                        ky = e.2.max(0) as u8;
+                    } else if e.1 == 2 {
+                        st = e.2.max(0) as u16;
+                    }
+                }
+            }
+            (ky, st)
+        };
+        let ddd_sub = (f.star_bits[8] & 1) != 0;
+        let port = Self::port_state_from_parts(
+            f.zone,
+            f.caps,
+            ky,
+            ddd_sub,
+            f.ttc_speed,
+            f.gt_mod64,
+            f.rng_seed,
+            st,
+            f.star_bits,
+        );
+        policy.admits_port(&port)
+    }
+
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+        if !self.route_policy_admits(&f) {
+            return None;
+        }
         if let Some(mut ports) = self.ports.take() {
             if let Err(err) = ports.touch_key(self, &f.key) {
                 self.cold_error.get_or_insert(err);
@@ -2225,7 +2321,7 @@ impl Archive {
                 let old = std::mem::replace(&mut c.node, node);
                 (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
                 (c.wedges, c.lava_boost, c.dominated, c.coins) = (f.wedges, f.lava_boost, false, coins);
-                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+                (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
                 c.fight_phase = f.fight_phase;
                 c.visits *= RESET;
                 c.succ *= RESET;
@@ -2249,7 +2345,7 @@ impl Archive {
             }
             let key_copy = f.key.clone();
             let star_set = self.intern_star_bits(f.star_bits);
-            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
+            let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
             self.thin_coin_pareto(&key_copy, damaged);
             if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added]), self.cells[added].coins))
                 && frames >= self.trial_from
@@ -2281,7 +2377,7 @@ impl Archive {
             let old = std::mem::replace(&mut c.node, node);
             (c.frames, c.a0, c.b0, c.pos) = (frames, a0, b0, f.pos);
             (c.wedges, c.lava_boost, c.dominated) = (f.wedges, f.lava_boost, false);
-            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_phase) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase);
+            (c.star_set, c.caps, c.ttc_speed, c.act, c.rng_seed, c.gt_mod64) = (star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64);
             c.fight_phase = f.fight_phase;
             c.visits *= RESET;
             c.succ *= RESET;
@@ -2303,7 +2399,7 @@ impl Archive {
             return Some((i, false));
         }
         let star_set = self.intern_star_bits(f.star_bits);
-        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
+        let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_mod64, f.fight_phase);
         if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added]), self.cells[added].coins))
             && frames >= self.trial_from
             && frames < self.trial_cap

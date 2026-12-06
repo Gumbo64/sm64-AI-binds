@@ -80,10 +80,12 @@ impl Objective for After {
 #[test]
 fn headers_owned_by_core() {
     let inst = |id, children, end| Inst {
-        id, kind: "After".into(), name: None, doc: None, params: serde_json::Value::Null, children,
+        id, kind: "After".into(), name: None, doc: None, boundary: false, boundary_explicit: false,
+        stitch_mode: None, stitch_mode_explicit: None, port_fields: vec![],
+        params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], config: Default::default(), version: None };
+    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], boundary_ids: vec![false; 3], has_custom_ports: false, config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }
@@ -346,7 +348,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_phase: 0, fight_phase: None });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -1974,4 +1976,51 @@ fn trial_goal_coins_box_and_keep_obj_parse_and_check_mem() {
     assert_eq!(async_round_outcome(true, true), AsyncRound::Stop);
     assert_eq!(async_round_outcome(false, true), AsyncRound::Restart);
     assert_eq!(async_round_outcome(false, false), AsyncRound::Starved);
+}
+
+#[test]
+fn archive_route_policy_hook_admits_ports_and_overrides_legacy_15star_clamp() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use sm64_binds::GamePad;
+    use crate::route_graph::AllowedSubsets;
+    use crate::segment::pack_zone;
+
+    let lobby = pack_zone(6, 1);
+    let wf = pack_zone(24, 1);
+    let bob = pack_zone(9, 1);
+
+    let policy = AllowedSubsets::default()
+        .with_allowed_zones([lobby, wf])
+        .with_archive_progress_override(HashMap::from([(wf, 5)]));
+
+    let mut a = archive();
+    a.set_route_policy(Some(Arc::new(policy)));
+
+    // 1. Disallowed zone (`bob`) must be cleanly rejected by `admits_port`.
+    let blocked = Found {
+        key: vec![(0, 0, bob as i32), (0, 1, 1), (0, 2, 22)],
+        zone: bob,
+        wedges: 8,
+        ..Found::default()
+    };
+    assert!(
+        a.insert(blocked, 10, 0, &[GamePad::default()], 0, true).is_none(),
+        "RoutePolicy::admits_port must reject disallowed zone"
+    );
+
+    // 2. Allowed zone (`wf`) with keys=1, ddd=0, stars=22 (> 15!):
+    // Legacy code would clamp `stars.min(15)` -> 1000 + 300 = 1300;
+    // RoutePolicy::route_progress returns 1000 + 22*20 + 5 = 1445!
+    let ok_22 = Found {
+        key: vec![(0, 0, wf as i32), (0, 1, 1), (0, 2, 22)],
+        zone: wf,
+        wedges: 8,
+        ..Found::default()
+    };
+    let (_cid, is_new) = a
+        .insert(ok_22, 10, 0, &[GamePad::default()], 0, true)
+        .expect("allowed zone must insert");
+    assert!(is_new);
+    assert_eq!(a.groups[0].max_prog, 1445);
 }
