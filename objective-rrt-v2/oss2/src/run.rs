@@ -121,6 +121,10 @@ pub struct Args {
     pub directives: Option<String>,
     /// `--policy-seed`: seed route-GA attempts with inventory policies.
     pub policy_seed: bool,
+    /// `--forbid-buttons <MASK|NAMES>`: buttons always cleared on search-generated inputs (e.g. `A` for 0xA).
+    pub forbid_buttons: u16,
+    /// `--hold-buttons <MASK|NAMES>`: buttons always held on search-generated inputs (e.g. `A` for 0.5xA).
+    pub hold_buttons: u16,
 }
 
 pub fn atlas_search_help() -> &'static str {
@@ -181,7 +185,9 @@ pub fn atlas_search_help() -> &'static str {
         "  --no-auto-speed              Never enter hands-off auto-speedup epochs with --load-m64\n",
         "  --grid-add <k>               Coarsen every atlas grid_log2 by k\n",
         "  --params <json>              Override facet params per kind: '{\"Lens\": {\"yaw_sectors\": 4}}'\n",
-        "  --policy-seed                Seed route GA with inventory policies (build feature policy-seed)\n\n",
+        "  --policy-seed                Seed route GA with inventory policies (build feature policy-seed)\n",
+        "  --forbid-buttons <MASK|CSV>  Always clear buttons on generated inputs (e.g. A, A,Z, 0x8000 for 0xA)\n",
+        "  --hold-buttons <MASK|CSV>    Always hold buttons on generated inputs (e.g. A for 0.5xA)\n\n",
         "RECIPES (all through the wrapper; flags after the bare -- go to atlas_search verbatim):\n",
         "  1) Lint an atlas + preview the command (launches nothing):\n",
         "     python3 tools/oss2_cli.py run oss2/atlases/star120_jp.json 10 --rom jp --out runs/x --dry-run\n",
@@ -243,6 +249,7 @@ impl Args {
         let (mut trial_from, mut trial_goal, mut speed_from, mut speed_to) = (None, None, None, None);
         let (mut select, mut ga_target, mut no_auto_speed, mut max_save_mb) = (None, None, false, None);
         let (mut grid_add, mut params, mut rng_targets, mut directives, mut policy_seed) = (None, None, None, None, false);
+        let (mut forbid_buttons, mut hold_buttons) = (0u16, 0u16);
         // A flag given twice is a mistake (which one wins?): reject it.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut transplants = Vec::new();
@@ -321,6 +328,8 @@ impl Args {
                 }
                 "--directives" => directives = Some(val()?),
                 "--policy-seed" => policy_seed = true,
+                "--forbid-buttons" => forbid_buttons = obrrt_core::parse_button_mask(&val()?)?,
+                "--hold-buttons" => hold_buttons = obrrt_core::parse_button_mask(&val()?)?,
                 s if s.starts_with("--") => bail!("unknown option {s} (run with --help for usage)"),
                 s if s.starts_with('-') && s.len() > 1 && s.parse::<f64>().is_err() => {
                     bail!("unknown option {s} (options start with --; run with --help for usage)")
@@ -369,6 +378,7 @@ impl Args {
         if speed_to.is_some_and(|t: u32| t > 0) && speed_from.is_some_and(|f: u32| f >= speed_to.unwrap()) {
             bail!("--speed-from must be < --speed-to");
         }
+        let _ = obrrt_core::ButtonConstraints::new(forbid_buttons, hold_buttons)?;
         Ok(Args {
             schema,
             minutes,
@@ -411,6 +421,8 @@ impl Args {
             rng_targets,
             directives,
             policy_seed,
+            forbid_buttons,
+            hold_buttons,
         })
     }
 }
@@ -458,6 +470,7 @@ pub fn config_from_args(
         (None, Some(v)) => parse_num("OSS_SAVE_BUDGET_MB", &v)?,
         (None, None) => crate::archive::DEFAULT_SAVE_BUDGET_MB,
     };
+    c.buttons = obrrt_core::ButtonConstraints::new(args.forbid_buttons, args.hold_buttons)?;
     let sp = &mut c.speed;
     sp.keep_guide = args.keep_guide;
     sp.from_frame = match (args.speed_from, env_speed_from) {

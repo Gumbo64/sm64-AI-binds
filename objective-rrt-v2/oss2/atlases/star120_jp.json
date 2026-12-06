@@ -1327,6 +1327,20 @@
             }
           },
           {
+            "kind": "Boss",
+            "name": "BBHGhostHuntBigBooFlight",
+            "doc": "Bucket Big Boo position/HP and Mario's bearing relative to it so the final hit can land where the dying boss flies freely (US: ~30f of flight lets Mario climb before the star camera; JP master hits it into the north wall at Z~1950 -> camera 2f later).",
+            "params": {
+              "bhv": "bhvGhostHuntBigBoo",
+              "boss_grid_log2": 9,
+              "step": 300,
+              "sectors": 8,
+              "rel_sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
+            }
+          },
+          {
             "kind": "StarCollect",
             "name": "BBHStar",
             "params": {
@@ -4023,6 +4037,23 @@
               "speed_step": 75.0,
               "grid_log2": 9,
               "yaw_sectors": 8
+            }
+          },
+          {
+            "kind": "LooseCoin",
+            "name": "THIKoopaLooseCoin",
+            "doc": "Five-value Huge-Goomba coin vs Koopa-the-Quick's JP stop spot (7292,-1535,-6530). US 7310M walks into this coin on the input the Koopa dialog locks Mario, so the 100-coin and Koopa rewards spawn on the same input (US 96,555). Launch yaw 160-176 deg with speed >= 7 from the (6970,-4706) kill reaches the dialog zone.",
+            "params": {
+              "point": [7292.0, -1535.0, -6530.0],
+              "level": 13,
+              "area": 1,
+              "min_coins": 85,
+              "max_coins": 99,
+              "step": 200.0,
+              "max_bucket": 10,
+              "near_step": 80.0,
+              "near_max": 6,
+              "near_gate": 700.0
             }
           }
         ]

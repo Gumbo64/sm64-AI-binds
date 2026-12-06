@@ -1625,7 +1625,7 @@ fn carry_and_repair(
                 } else if !cur_ctrl && rp_cur.controllable && sync_hold < 30 {
                     // 2) If JP is still in dialog/load for 1-2 extra frames after US became controllable,
                     //    hold `j` while mashing A/B on dialog or neutral on fade-in!
-                    let pad = if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                    let pad = cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
                         if (frame & 1) == 0 {
                             GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
                         } else {
@@ -1633,7 +1633,7 @@ fn carry_and_repair(
                         }
                     } else {
                         GamePad::new(0, 0, 0)
-                    };
+                    });
                     w.ga.tmp.step_game(pad)?;
                     pads.push(pad);
                     extra_frames += 1;
@@ -1651,7 +1651,7 @@ fn carry_and_repair(
             }
             let next_j = j + 1;
             let raw = route.inputs[next_j];
-            let pad = turned(raw, route.pts[j].cam_yaw as i32 - cam as i32);
+            let pad = cfg.buttons.apply(turned(raw, route.pts[j].cam_yaw as i32 - cam as i32));
             w.ga.tmp.step_game(pad)?;
             pads.push(pad);
             extra_frames += 1;
@@ -1740,7 +1740,7 @@ fn carry_and_repair(
                     let mut w_pads = Vec::with_capacity(w_idle + (probe_end - good_j));
                     let mut w_frame = good_frame;
                     for _ in 0..w_idle {
-                        let idle = GamePad::new(0, 0, 0);
+                        let idle = cfg.buttons.apply(GamePad::new(0, 0, 0));
                         w.ga.tmp.step_game(idle)?;
                         w_pads.push(idle);
                         w_frame += 1;
@@ -1749,7 +1749,7 @@ fn carry_and_repair(
                     let mut w_cam = read_state(&w.ga.tmp, w_frame, false).cam_yaw;
                     let mut ok_wait = true;
                     for kj in good_j..probe_end {
-                        let pad = turned(route.inputs[kj + 1], route.pts[kj].cam_yaw as i32 - w_cam as i32);
+                        let pad = cfg.buttons.apply(turned(route.inputs[kj + 1], route.pts[kj].cam_yaw as i32 - w_cam as i32));
                         w.ga.tmp.step_game(pad)?;
                         w_pads.push(pad);
                         w_frame += 1;
@@ -1810,7 +1810,7 @@ fn carry_and_repair(
             let mut rcam = from_st.cam_yaw;
             let mut rfr = good_frame;
             for k in good_j..gate {
-                let q = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - rcam as i32);
+                let q = cfg.buttons.apply(turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - rcam as i32));
                 w.ga.tmp.step_game(q)?;
                 rfr += 1;
                 rcam = read_state(&w.ga.tmp, rfr, false).cam_yaw;
@@ -1958,7 +1958,7 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
         let mut cam = st.cam_yaw;
         let mut fr = cell.frames;
         for k in a..t {
-            let pad = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32);
+            let pad = cfg.buttons.apply(turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32));
             w.ga.tmp.step_game(pad)?;
             fr += 1;
             cam = read_state(&w.ga.tmp, fr, false).cam_yaw;
@@ -2196,7 +2196,7 @@ pub(crate) fn run_route_job(
                 let mut cam = st.cam_yaw;
                 let mut fr = cell_frames;
                 for k in a..t {
-                    let pad = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32);
+                    let pad = cfg.buttons.apply(turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - cam as i32));
                     w.ga.tmp.step_game(pad)?;
                     fr += 1;
                     cam = read_state(&w.ga.tmp, fr, false).cam_yaw;

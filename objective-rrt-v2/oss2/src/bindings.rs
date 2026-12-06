@@ -90,6 +90,12 @@ fn transition(pts: &[RoutePt], anchor: usize, min: u32, max: u32, pad: f32) -> O
     )
 }
 
+pub(crate) fn coin_star_only(st: &St, tree: &Tree) -> bool {
+    (1..=15).contains(&st.course)
+        && !st.has_star(st.course, 6)
+        && (tree.require_100c_first(st) || (st.coins >= 100 && tree.tracks_coins(st)))
+}
+
 pub(crate) fn objectives(
     game: &SM64Game,
     st: &St,
@@ -99,11 +105,7 @@ pub(crate) fn objectives(
     route: Option<&Route>,
 ) -> Vec<Arc<dyn Objective>> {
     let anchor = std::cell::OnceCell::new();
-    let coin_star_only = (1..=15).contains(&st.course)
-        && !st.has_star(st.course, 6)
-        && (tree.require_100c_first(st)
-            || (st.coins >= 100 && tree.tracks_coins(st))
-            || tree.directive_weight(st, "Star::Collect") == Some(0.));
+    let coin_star_only = coin_star_only(st, tree);
     tree.active_bindings(
         st,
         cell.group as usize,
@@ -433,5 +435,65 @@ mod tests {
             [30., 5., 2.]
         );
         assert!(transition(&pts, 0, 3, 8, 2.).is_none());
+    }
+
+    #[test]
+    fn disabling_star_collect_does_not_force_coin_star_only() {
+        let spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 14,
+                    "directive_weights": { "Star::Collect": 0.0 },
+                    "bound_directives": [
+                        { "kind": "Inverse::Arc", "weight": 2.0, "target": { "kind": "ActiveStar" } }
+                    ]
+                }
+            }]
+        });
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        let mut st = St {
+            level: 14,
+            course: 14,
+            coins: 20,
+            ..Default::default()
+        };
+        // Setting Star::Collect = 0.0 must NOT force coin_star_only on a regular non-100c star.
+        assert!(!coin_star_only(&st, &tree));
+
+        // Explicit require_100c_first STILL forces coin_star_only until star 6 is collected.
+        let spec_100c = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 14,
+                    "require_100c_first": true,
+                    "key_coins": true
+                }
+            }]
+        });
+        let tree_100c = Tree::load(&spec_100c.to_string()).unwrap();
+        assert!(coin_star_only(&st, &tree_100c));
+        st.course_stars[13] |= 1 << 6;
+        assert!(!coin_star_only(&st, &tree_100c));
+
+        // Tracking coins with >= 100 coins also forces coin_star_only until star 6 is collected.
+        let spec_coins = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 14,
+                    "key_coins": true
+                }
+            }]
+        });
+        let tree_coins = Tree::load(&spec_coins.to_string()).unwrap();
+        st.course_stars[13] = 0;
+        assert!(!coin_star_only(&st, &tree_coins));
+        st.coins = 100;
+        assert!(coin_star_only(&st, &tree_coins));
     }
 }

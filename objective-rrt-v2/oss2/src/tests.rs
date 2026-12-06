@@ -1057,7 +1057,8 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     assert!(t.insts.iter().any(|i| i.kind == "CapState"));
     assert!(t.insts.iter().any(|i| i.kind == "ObjectCount"));
     assert!(t.insts.iter().any(|i| i.kind == "PhaseLens"));
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "Boss").count(), 3);
+    assert!(t.insts.iter().any(|i| i.kind == "LooseCoin"));
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "Boss").count(), 4);
 
     // Every Stage must declare an explicit stage_bonus and match its own state.
     let stages: Vec<_> = t.insts.iter().filter(|i| i.kind == "Stage").collect();
@@ -1722,20 +1723,38 @@ fn objcfg_typed_exclude_kinds_visible_via_flags() {
 fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     use crate::config::TrialGoal;
 
-    // 1. Parse variants: 1-based star number, 0x.. hex bitmask, multiple +, CASTLE, numeric index.
+    // 1. Parse variants: 1-based star number, 0x.. hex bitmask, multiple +, CASTLE, numeric SM64 course IDs (0=CASTLE, 1..=25 -> course_stars[c-1]).
     let tg_bbh1 = TrialGoal::parse("stars:27@26.1+BBH:1").unwrap();
     let tg_bbh_hex = TrialGoal::parse("stars:27+bbh:0x01").unwrap();
-    let tg_multi = TrialGoal::parse("stars:89+THI:4+BOB:7+CASTLE:2+13:0x40").unwrap();
+    let tg_multi = TrialGoal::parse("stars:89+THI:4+BOB:7+CASTLE:2+14:0x40+19:1").unwrap();
     assert!(matches!(tg_bbh1, TrialGoal::Stars { n: 27, zone: Some((26, 1)), .. }));
     assert!(matches!(tg_bbh_hex, TrialGoal::Stars { n: 27, zone: None, .. }));
     if let TrialGoal::Stars { req_stars, .. } = tg_multi {
-        assert_eq!(req_stars[12], 0x08); // THI:4
-        assert_eq!(req_stars[0], 0x40);  // BOB:7 (100c)
+        assert_eq!(req_stars[12], 0x08); // THI:4 (course 13 -> idx 12)
+        assert_eq!(req_stars[0], 0x40);  // BOB:7 (course 1 -> idx 0, 100c)
         assert_eq!(req_stars[25], 0x02); // CASTLE:2
-        assert_eq!(req_stars[13], 0x40); // 13 = TTC, 0x40
+        assert_eq!(req_stars[13], 0x40); // 14 = TTC (course 14 -> idx 13), 0x40
+        assert_eq!(req_stars[18], 0x01); // 19 = PSS (course 19 -> idx 18), star 1
     } else {
         panic!("expected Stars");
     }
+
+    // PSS (+19:1) must match course_stars[18] (same as +PSS:1) and reject course_stars[19] (COTMC).
+    let tg_pss_num = TrialGoal::parse("stars:2+19:1").unwrap();
+    let tg_pss_name = TrialGoal::parse("stars:2+PSS:1").unwrap();
+    assert_eq!(tg_pss_num, tg_pss_name);
+    let key_pss = vec![(0, 0, (27 << 8) | 1), (0, 1, 0), (0, 2, 2)];
+    let mut st_pss = st([0.; 3], 0., 27, 1, 2);
+    st_pss.course_stars[18] = 0x01; // PSS star 1
+    assert!(tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_pss.collected()));
+    let mut st_cotmc = st([0.; 3], 0., 28, 1, 2);
+    st_cotmc.course_stars[19] = 0x01; // COTMC star 1
+    assert!(!tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_cotmc.collected()));
+    // Numeric 0 maps to CASTLE secret stars (index 25).
+    assert_eq!(
+        TrialGoal::parse("stars:10+0:2").unwrap(),
+        TrialGoal::parse("stars:10+CASTLE:2").unwrap()
+    );
 
     // Invalid specs must error cleanly.
     for bad in [
@@ -1769,6 +1788,44 @@ fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     let best = a.trial_best.expect("BBH:S1 cell should set trial_best");
     assert_eq!(a.cells[best].frames, 21, "must pick t=20 (f=21) BBH:S1, not t=10 (f=11) BBH:S3");
     assert_eq!(a.trial_cap, 21);
+}
+
+#[test]
+fn forbid_and_hold_buttons_cli_and_input_planners_enforce_masks() {
+    use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
+    use rand::SeedableRng;
+
+    let a = cli(&["a.json", "--forbid-buttons", "A,B", "--hold-buttons", "Z"]).unwrap();
+    assert_eq!(a.forbid_buttons, A_BUTTON | B_BUTTON);
+    assert_eq!(a.hold_buttons, Z_TRIG);
+    let (mut cfg, _) = crate::run::config_from_args(&a, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert_eq!(cfg.buttons.forbid, A_BUTTON | B_BUTTON);
+    assert_eq!(cfg.buttons.hold, Z_TRIG);
+
+    // Overlapping forbid & hold must be rejected cleanly.
+    assert!(cli(&["a.json", "--forbid-buttons", "A", "--hold-buttons", "0x8000"]).is_err());
+
+    // Noise, Fitted, and PressThrough inputs must all clear forbidden bits and hold required bits.
+    let mut arch = archive();
+    let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
+    // Test PressThrough on a busy cell (normally mashes A_BUTTON!).
+    arch.cells[0].busy = true;
+    let (op_pt, pads_pt) = crate::inputs::plan(&arch, &cfg, 0, &mut rng);
+    assert_eq!(op_pt, crate::inputs::Operator::PressThrough);
+    assert!(!pads_pt.is_empty());
+    assert!(pads_pt.iter().all(|p| (p.button & (A_BUTTON | B_BUTTON)) == 0 && (p.button & Z_TRIG) == Z_TRIG));
+
+    // Test Noise & Fitted on a non-busy cell.
+    arch.cells[0].busy = false;
+    cfg.fit_prob = 0.0;
+    let (op_n, pads_n) = crate::inputs::plan(&arch, &cfg, 0, &mut rng);
+    assert_eq!(op_n, crate::inputs::Operator::Noise);
+    assert!(pads_n.iter().all(|p| (p.button & (A_BUTTON | B_BUTTON)) == 0 && (p.button & Z_TRIG) == Z_TRIG));
+
+    cfg.fit_prob = 1.0;
+    let (op_f, pads_f) = crate::inputs::plan(&arch, &cfg, 0, &mut rng);
+    assert_eq!(op_f, crate::inputs::Operator::Fitted);
+    assert!(pads_f.iter().all(|p| (p.button & (A_BUTTON | B_BUTTON)) == 0 && (p.button & Z_TRIG) == Z_TRIG));
 }
 
 #[test]

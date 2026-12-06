@@ -38,6 +38,7 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "ClockHand" => Box::new(serde_json::from_value::<facets120::ClockHand>(p)?),
         "CapState" => Box::new(serde_json::from_value::<facets120::CapState>(p)?),
         "ObjectCount" => Box::new(serde_json::from_value::<facets120::ObjectCount>(p)?),
+        "LooseCoin" => Box::new(serde_json::from_value::<facets120::LooseCoin>(p)?),
         "BlueSwitchFacet" => Box::new(serde_json::from_value::<facets120::BlueSwitchFacet>(p)?),
         "MoneybagDupeFacet" => Box::new(serde_json::from_value::<facets120::MoneybagDupeFacet>(p)?),
         "CorkBoxDupeFacet" => Box::new(serde_json::from_value::<facets120::CorkBoxDupeFacet>(p)?),

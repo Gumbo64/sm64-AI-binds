@@ -102,12 +102,20 @@ pub struct Worker {
     pub base: SM64Game,
     pub cur: SM64Game,
     pub tmp: SM64Game,
+    /// Hard controller button mask (`--forbid-buttons` / `--hold-buttons`) applied to
+    /// every input stepped or materialized by this worker.
+    pub buttons: obrrt_core::ButtonConstraints,
 }
 
 impl Worker {
     #[cfg(not(feature = "hooked"))]
     pub fn new(game_gen: &sm64_binds::SM64GameGenerator) -> Result<Worker> {
-        Ok(Worker { base: game_gen.create_game()?, cur: game_gen.create_game()?, tmp: game_gen.create_game()? })
+        Ok(Worker {
+            base: game_gen.create_game()?,
+            cur: game_gen.create_game()?,
+            tmp: game_gen.create_game()?,
+            buttons: obrrt_core::ButtonConstraints::default(),
+        })
     }
 
     /// The state tree and attempts over raw-memory saves are default-only.
@@ -120,7 +128,12 @@ impl Worker {
     /// hook's state, so it can't come from the generator).
     #[cfg(feature = "hooked")]
     pub fn forked(proto: &SM64Game) -> Result<Worker> {
-        Ok(Worker { base: proto.fork()?, cur: proto.fork()?, tmp: proto.fork()? })
+        Ok(Worker {
+            base: proto.fork()?,
+            cur: proto.fork()?,
+            tmp: proto.fork()?,
+            buttons: obrrt_core::ButtonConstraints::default(),
+        })
     }
 }
 
@@ -459,6 +472,22 @@ pub fn materialize_gen0_policies(
     source: &SM64Game,
     probe: &mut SM64Game,
 ) -> Result<Vec<Vec<GamePad>>> {
+    materialize_gen0_policies_with_buttons(
+        obj,
+        start,
+        source,
+        probe,
+        obrrt_core::ButtonConstraints::default(),
+    )
+}
+
+pub fn materialize_gen0_policies_with_buttons(
+    obj: &dyn Objective,
+    start: &St,
+    source: &SM64Game,
+    probe: &mut SM64Game,
+    buttons: obrrt_core::ButtonConstraints,
+) -> Result<Vec<Vec<GamePad>>> {
     let mut seeds = Vec::new();
     for (limit, policy) in obj.gen0_policies(start) {
         probe.sync_from(source)?;
@@ -467,7 +496,7 @@ pub fn materialize_gen0_policies(
         let mut mem = Mem::default();
         obj.eta(start, start, &mut mem);
         for n in 1..=limit {
-            let pad = policy.pad(&states, &inputs);
+            let pad = buttons.apply(policy.pad(&states, &inputs));
             probe.step_game(pad)?;
             inputs.push(pad);
             let st = read_state(probe, start.frame + n as u32, obj.needs_objects());
@@ -873,6 +902,7 @@ fn play(
     len: usize,
     keep: bool,
     rh: &Rh,
+    buttons: obrrt_core::ButtonConstraints,
 ) -> Result<Eval> {
     let objects = stages.iter().any(|o| o.needs_objects());
     // Objectives' per-frame overlays on the controller's pads (not on
@@ -953,6 +983,7 @@ fn play(
             _ => pad,
         };
         let pad = if rh.press && !obj.modal() && (!last.controllable() || last.modal()) { GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0) } else { pad };
+        let pad = buttons.apply(pad);
         if game.step_game(pad).is_err() {
             if regret > 0 {
                 rec.push((-rh.death, f64::NAN, stage));
@@ -1695,8 +1726,13 @@ impl Worker {
                 Gen::new(random_inputs(rng, h), None, ORIGIN_RANDOM)
             });
         }
-        let policies = materialize_gen0_policies(stages[0], start, &self.cur, &mut self.tmp)?;
-        for x in extra_genomes(stages[0], start, usize::MAX).chain(policies) {
+        let policies = materialize_gen0_policies_with_buttons(stages[0], start, &self.cur, &mut self.tmp, self.buttons)?;
+        for mut x in extra_genomes(stages[0], start, usize::MAX).chain(policies) {
+            if !self.buttons.is_empty() {
+                for p in &mut x {
+                    *p = self.buttons.apply(*p);
+                }
+            }
             let raw = x.len();
             let mut pl = Gen::new(x, None, ORIGIN_SEED);
             pl.raw = raw;
@@ -1781,9 +1817,9 @@ impl Worker {
             let e = match &b {
                 Budget::Macro(pads) => {
                     let raw = if seed.is_some() { pads.len() } else { 0 };
-                    play(&mut self.tmp, dc, stages, start, &ctx, Src::Plan { pads, raw, steer: None, policy: None }, pads.len(), true, &rh)?
+                    play(&mut self.tmp, dc, stages, start, &ctx, Src::Plan { pads, raw, steer: None, policy: None }, pads.len(), true, &rh, self.buttons)?
                 }
-                Budget::Policy { limit, policy } => play(&mut self.tmp, dc, stages, start, &ctx, Src::Policy(policy), *limit, true, &rh)?,
+                Budget::Policy { limit, policy } => play(&mut self.tmp, dc, stages, start, &ctx, Src::Policy(policy), *limit, true, &rh, self.buttons)?,
             };
             frames += e.stepped as u64;
             died = e.end == End::Died;
@@ -1815,7 +1851,7 @@ impl Worker {
                         let len = if pl.full { pl.pads.len().max(plen) } else { plen };
                         self.tmp.sync_from(&self.cur)?;
                         let src = Src::Plan { pads: &pl.pads, raw: pl.raw, steer: pl.steer, policy: pl.policy.as_ref() };
-                        let e = play(&mut self.tmp, dc, stages, start, &ctx, src, len, false, &rh)?;
+                        let e = play(&mut self.tmp, dc, stages, start, &ctx, src, len, false, &rh, self.buttons)?;
                         frames += e.stepped as u64;
                         if pl.full && pl.origin == ORIGIN_SEED && seed_hit.is_none() {
                             let all = ctx.ends.len() + e.dones.len() >= n;
@@ -1974,7 +2010,7 @@ impl Worker {
             let mut st = read_state(&self.tmp, start.frame + played as u32, true);
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
-                let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
+                let pad = self.buttons.apply(GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0));
                 if self.tmp.step_game(pad).is_err() {
                     segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
                     return Ok(Attempt { segments, frames, died: true, ga, dense });
@@ -2008,7 +2044,7 @@ impl Worker {
         if pads.is_empty() {
             return Ok(false);
         }
-        let e = play(&mut self.cur, &mut None, stages, start, ctx, Src::Replay(pads), pads.len(), true, rh)?;
+        let e = play(&mut self.cur, &mut None, stages, start, ctx, Src::Replay(pads), pads.len(), true, rh, self.buttons)?;
         *frames += e.stepped as u64;
         debug_assert_eq!(e.pads.len(), pads.len(), "a commit replays as it was played");
         Ok(ctx.absorb(e))
@@ -2406,6 +2442,7 @@ impl Worker {
                 }
                 _ => pad,
             };
+            let pad = self.buttons.apply(pad);
             if self.tmp.step_game(pad).is_err() {
                 died = true;
                 let r = -rh.death;
@@ -2815,8 +2852,13 @@ impl Worker {
                 pop.push(r?);
             }
             // OBRRT_POLICY_SEED (+_EXTRA): further source plans, played as given.
-            let policies = materialize_gen0_policies(stages[0], start, &self.base, &mut self.tmp)?;
-            for g in extra_genomes(stages[0], start, horizon).chain(policies) {
+            let policies = materialize_gen0_policies_with_buttons(stages[0], start, &self.base, &mut self.tmp, self.buttons)?;
+            for mut g in extra_genomes(stages[0], start, horizon).chain(policies) {
+                if !self.buttons.is_empty() {
+                    for p in &mut g {
+                        *p = self.buttons.apply(*p);
+                    }
+                }
                 let horizon = horizon.max(g.len());
                 RAW_PREFIX.with(|r| r.set(true));
                 let r = self.rollout(dc, stages, start, &g, None, horizon);
@@ -3279,7 +3321,7 @@ impl Worker {
             let mut st = read_state(&self.tmp, start.frame + played as u32, true);
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
-                let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
+                let pad = self.buttons.apply(GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0));
                 if self.tmp.step_game(pad).is_err() {
                     segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
                     return Ok(Attempt { segments, frames, died: true, ga, dense });

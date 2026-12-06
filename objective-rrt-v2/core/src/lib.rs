@@ -927,3 +927,97 @@ pub mod hooks {
         }
     }
 }
+
+/// Hard controller button constraints applied to every search-generated input:
+/// forbidden bits are always cleared, held bits are always set.
+/// Used for strict `0xA` (`forbid = A_BUTTON`) and `0.5xA` (`hold = A_BUTTON`) searches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonConstraints {
+    pub forbid: u16,
+    pub hold: u16,
+}
+
+impl ButtonConstraints {
+    pub fn new(forbid: u16, hold: u16) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            forbid & hold == 0,
+            "--forbid-buttons (0x{forbid:04x}) and --hold-buttons (0x{hold:04x}) overlap on 0x{:04x}",
+            forbid & hold
+        );
+        Ok(Self { forbid, hold })
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.forbid == 0 && self.hold == 0
+    }
+
+    #[inline]
+    pub const fn apply(self, mut pad: GamePad) -> GamePad {
+        pad.button = (pad.button & !self.forbid) | (self.hold & !self.forbid);
+        pad
+    }
+}
+
+/// Parse a button mask specification like `A`, `A,Z`, `B,C-UP`, or `0x8000`
+/// into an N64 controller `u16` bitmask.
+pub fn parse_button_mask(spec: &str) -> anyhow::Result<u16> {
+    let trimmed = spec.trim();
+    anyhow::ensure!(!trimmed.is_empty(), "button mask cannot be empty");
+    if matches!(trimmed.to_ascii_lowercase().as_str(), "none" | "off") {
+        return Ok(0);
+    }
+    let mut mask: u16 = 0;
+    for raw in trimmed.split(',') {
+        let tok = raw.trim();
+        anyhow::ensure!(!tok.is_empty(), "empty token in button mask {spec:?}");
+        let bit: u16 = if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
+            u16::from_str_radix(hex, 16)
+                .map_err(|_| anyhow::anyhow!("invalid hex button mask {tok:?}"))?
+        } else if tok.chars().all(|c| c.is_ascii_digit()) {
+            tok.parse::<u16>()
+                .map_err(|_| anyhow::anyhow!("invalid numeric button mask {tok:?} (must fit in u16)"))?
+        } else {
+            match tok.to_ascii_uppercase().as_str() {
+                "A" | "A_BUTTON" => buttons::A_BUTTON,
+                "B" | "B_BUTTON" => buttons::B_BUTTON,
+                "Z" | "Z_TRIG" => buttons::Z_TRIG,
+                "START" | "S" | "START_BUTTON" => buttons::START_BUTTON,
+                "DU" | "DUP" | "D-UP" | "D_UP" | "U_JPAD" => buttons::U_JPAD,
+                "DD" | "DDOWN" | "D-DOWN" | "D_DOWN" | "D_JPAD" => buttons::D_JPAD,
+                "DL" | "DLEFT" | "D-LEFT" | "D_LEFT" | "L_JPAD" => buttons::L_JPAD,
+                "DR" | "DRIGHT" | "D-RIGHT" | "D_RIGHT" | "R_JPAD" => buttons::R_JPAD,
+                "L" | "L_TRIG" => buttons::L_TRIG,
+                "R" | "R_TRIG" => buttons::R_TRIG,
+                "CU" | "CUP" | "C-UP" | "C_UP" | "U_CBUTTONS" => buttons::U_CBUTTONS,
+                "CD" | "CDOWN" | "C-DOWN" | "C_DOWN" | "D_CBUTTONS" => buttons::D_CBUTTONS,
+                "CL" | "CLEFT" | "C-LEFT" | "C_LEFT" | "L_CBUTTONS" => buttons::L_CBUTTONS,
+                "CR" | "CRIGHT" | "C-RIGHT" | "C_RIGHT" | "R_CBUTTONS" => buttons::R_CBUTTONS,
+                _ => anyhow::bail!("unknown button name {tok:?} in {spec:?} (expected A,B,Z,START,L,R,CU,CD,CL,CR,DU,DD,DL,DR or 0xMASK)"),
+            }
+        };
+        mask |= bit;
+    }
+    Ok(mask)
+}
+
+#[cfg(test)]
+mod button_constraint_tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_apply_button_constraints() {
+        assert_eq!(parse_button_mask("A").unwrap(), buttons::A_BUTTON);
+        assert_eq!(parse_button_mask("a,z").unwrap(), buttons::A_BUTTON | buttons::Z_TRIG);
+        assert_eq!(parse_button_mask("0x8000").unwrap(), buttons::A_BUTTON);
+        assert_eq!(parse_button_mask("B,C-UP,0x0010").unwrap(), buttons::B_BUTTON | buttons::U_CBUTTONS | buttons::R_TRIG);
+        assert_eq!(parse_button_mask("none").unwrap(), 0);
+        assert!(parse_button_mask("").is_err());
+        assert!(parse_button_mask("NOPE").is_err());
+        assert!(ButtonConstraints::new(buttons::A_BUTTON, buttons::A_BUTTON).is_err());
+
+        let c = ButtonConstraints::new(buttons::A_BUTTON, buttons::Z_TRIG).unwrap();
+        let out = c.apply(GamePad::new(buttons::A_BUTTON | buttons::B_BUTTON, 42, -17));
+        assert_eq!(out.button, buttons::B_BUTTON | buttons::Z_TRIG);
+        assert_eq!((out.stick_x, out.stick_y), (42, -17));
+    }
+}

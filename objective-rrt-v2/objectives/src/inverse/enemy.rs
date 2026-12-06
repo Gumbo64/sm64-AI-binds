@@ -255,7 +255,12 @@ impl Enemy {
             "bhvGoomba" => Self::Goomba,
             "bhvBobomb" => Self::Bobomb,
             "bhvSmallBully" | "bhvBigBully" | "bhvBigChillBully" => Self::Bully,
-            "bhvBoo" | "bhvGhostHuntBoo" | "bhvMerryGoRoundBoo" => Self::Boo,
+            "bhvBoo"
+            | "bhvGhostHuntBoo"
+            | "bhvMerryGoRoundBoo"
+            | "bhvGhostHuntBigBoo"
+            | "bhvBalconyBigBoo"
+            | "bhvMerryGoRoundBigBoo" => Self::Boo,
             "bhvSpindrift" => Self::Spindrift,
             _ => return None,
         })
@@ -915,5 +920,96 @@ mod tests {
             Eta::Lost
         ));
         assert!(super::super::bind(&state, &memory, &binding, None).is_none());
+    }
+
+    #[test]
+    fn big_boo_behaviors_map_to_boo_enemy_and_bind_lure() {
+        for name in [
+            "bhvGhostHuntBigBoo",
+            "bhvBalconyBigBoo",
+            "bhvMerryGoRoundBigBoo",
+        ] {
+            assert_eq!(Enemy::from_behavior(name), Some(Enemy::Boo));
+        }
+
+        // Verify bhvGhostHuntBigBoo can be bound with Inverse::EnemyLure.
+        let a = addrs();
+        let mut memory = vec![
+            0;
+            a.gObjectPool
+                .max(a.gStaticSurfacePartition)
+                .max(a.gDynamicSurfacePartition) as usize
+                + 65536
+        ];
+        let (sine, arctan) = tables();
+        memory[a.gSineTable as usize..a.gSineTable as usize + sine.len()].copy_from_slice(&sine);
+        memory[a.gArctanTable as usize..a.gArctanTable as usize + arctan.len()]
+            .copy_from_slice(&arctan);
+        let put = |memory: &mut [u8], at: usize, word: u32| {
+            memory[at..at + 4].copy_from_slice(&word.to_le_bytes())
+        };
+        let head = a.gStaticSurfacePartition as usize + (8 * 16 + 8) * SPATIAL_PARTITION_CELL_SIZE;
+        put(&mut memory, head, 0x2000);
+        put(&mut memory, 0x2004, 0x3000);
+        put(&mut memory, 0x3000 + SURFACE_normal_y, 1_f32.to_bits());
+        for (i, value) in [-1000i16, 0, -1000, 0, 0, 1200, 1000, 0, -1000]
+            .into_iter()
+            .enumerate()
+        {
+            let at = 0x300a + 2 * i;
+            memory[at..at + 2].copy_from_slice(&value.to_le_bytes());
+        }
+
+        let bhv = obrrt_core::bhv_addr("bhvGhostHuntBigBoo").unwrap();
+        let enemy = Obj {
+            id: ObjId { bhv, home: [0; 3] },
+            slot: 1,
+            bhv,
+            pos: [0., 60., 0.],
+            home: [0., 60., 0.],
+            action: 1,
+            interact_type: 1,
+            interact_status: 0,
+            health: 1,
+            value: 0,
+            loot_coins: 0,
+            beh_params: 0,
+            held_state: 0,
+            intangible_timer: 0,
+            yaw: 0,
+            pitch_roll: [0; 2],
+            raw_1ac: [0; 4],
+        };
+        let obj_addr = object_address(&enemy);
+        memory[obj_addr + OBJ_oTimer..obj_addr + OBJ_oTimer + 4]
+            .copy_from_slice(&10u32.to_le_bytes());
+        memory[obj_addr + OBJ_oForwardVel..obj_addr + OBJ_oForwardVel + 4]
+            .copy_from_slice(&6.0f32.to_bits().to_le_bytes());
+        let state = St {
+            level: 4,
+            area: 1,
+            action: ACT_IDLE,
+            dialog: -1,
+            menu_mode: -1,
+            pos: [0., 60., 300.],
+            yaw: 0, // facing away from Big Boo so it chases
+            objects: Some(Arc::new(vec![enemy])),
+            ..Default::default()
+        };
+        // Forward-simulate 3 frames of Boo chase to get an exact reachable target pose.
+        let binding = BoundDirective {
+            kind: BoundKind::EnemyLure,
+            weight: 3.,
+            next_target: None,
+            target: TargetVolume::EnemyPose {
+                behavior: "bhvGhostHuntBigBoo".into(),
+                pos: [0., 60., 18.],
+                yaw: 0,
+                frames: 3,
+            },
+        };
+        let obj = super::super::bind(&state, &memory, &binding, None);
+        assert!(obj.is_some(), "bhvGhostHuntBigBoo should bind via Enemy::Boo");
+        assert_eq!(obj.unwrap().kind(), "Inverse::EnemyLure");
     }
 }

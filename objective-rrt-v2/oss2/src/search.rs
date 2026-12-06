@@ -271,7 +271,7 @@ pub(crate) fn play_on_loaded(
             if frames >= archive.trial_cap {
                 break;
             }
-            let pad = GamePad::default();
+            let pad = cfg.buttons.apply(GamePad::default());
             if game.step_game(pad).is_err() {
                 break;
             }
@@ -675,9 +675,11 @@ impl Search {
         }
         let workers = (0..rayon::current_num_threads())
             .map(|_| {
+                let mut ga = obrrt_search::ga::Worker::new(game_gen)?;
+                ga.buttons = cfg.buttons;
                 Ok(Worker {
                     game: game_gen.create_game()?,
-                    ga: obrrt_search::ga::Worker::new(game_gen)?,
+                    ga,
                     last_node: u32::MAX,
                     last_zone: u32::MAX,
                 })
@@ -1667,7 +1669,7 @@ impl Search {
                     }
                 } else if !cur_ctrl && j < last && route.pts[j].controllable && sync_hold < 30 {
                     sync_hold += 1;
-                    let pad = if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
+                    let pad = self.cfg.buttons.apply(if cur_st.in_dialog() || cur_st.menu_mode >= 0 || cur_st.act_select {
                         if ((cell.frames + t as u32) & 1) == 0 {
                             GamePad::new(obrrt_core::buttons::A_BUTTON, 0, 0)
                         } else {
@@ -1675,7 +1677,7 @@ impl Search {
                         }
                     } else {
                         GamePad::new(0, 0, 0)
-                    };
+                    });
                     inputs.push(pad);
                     if game.step_game(pad).is_err() {
                         inputs.truncate(t);
@@ -1696,6 +1698,7 @@ impl Search {
                 j += 1;
                 turned_pad
             };
+            let pad = self.cfg.buttons.apply(pad);
             inputs.push(pad);
             if game.step_game(pad).is_err() {
                 inputs.truncate(t);
@@ -1841,7 +1844,7 @@ impl Search {
         let mut off_streak = 0usize;
         let n = pre_len + suffix.len();
         for t in 0..n {
-            let pad = if t < pre_len {
+            let pad = self.cfg.buttons.apply(if t < pre_len {
                 prefix[t]
             } else {
                 let si = t - pre_len;
@@ -1854,7 +1857,7 @@ impl Search {
                 } else {
                     raw
                 }
-            };
+            });
             inputs.push(pad);
             if game.step_game(pad).is_err() {
                 inputs.truncate(t);

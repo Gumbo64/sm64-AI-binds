@@ -54,9 +54,11 @@ fn parse_course_idx(s: &str) -> anyhow::Result<usize> {
         "CAKE" => Ok(24),
         "CASTLE" => Ok(25),
         _ => {
-            let idx: usize = s.parse().map_err(|_| anyhow::anyhow!("unknown course '{s}'"))?;
-            anyhow::ensure!(idx < 26, "course index {idx} out of range 0..26");
-            Ok(idx)
+            // Numeric course IDs follow SM64's gCurrCourseNum convention:
+            // 0 = CASTLE secret stars (index 25), 1..=25 = 1-based courses (1=BOB, ..., 14=TTC, ..., 19=PSS -> course_stars[18], 25=CAKE -> course_stars[24]).
+            let course: usize = s.parse().map_err(|_| anyhow::anyhow!("unknown course '{s}'"))?;
+            anyhow::ensure!(course <= 25, "course number {course} out of range 0..=25");
+            Ok(if course == 0 { 25 } else { course - 1 })
         }
     }
 }
@@ -247,6 +249,9 @@ pub struct Config {
     pub async_workers: bool,
     /// `--save-budget-mb <MB>`: save-state RAM cap (0 = unbounded).
     pub save_budget_mb: usize,
+    /// `--forbid-buttons` / `--hold-buttons`: hard button constraints applied to every
+    /// search-generated input (`noise`, `fitted`, `press_through`, `ga`, `Inverse::*`).
+    pub buttons: obrrt_core::ButtonConstraints,
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -284,6 +289,7 @@ impl Config {
             trial_goal: None,
             async_workers: false,
             save_budget_mb: crate::archive::DEFAULT_SAVE_BUDGET_MB,
+            buttons: obrrt_core::ButtonConstraints::default(),
         }
     }
 

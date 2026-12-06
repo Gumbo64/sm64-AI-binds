@@ -557,5 +557,26 @@ class AuditWindowTests(unittest.TestCase):
             audit.assert_not_called()
 
 
+class CourseIndexAndButtonMaskTests(unittest.TestCase):
+    def test_trial_goal_numeric_course_id_matches_sm64_one_based_pss(self):
+        self.assertEqual(oss2_cli._parse_trial_goal("stars:2+19:1"),
+                         oss2_cli._parse_trial_goal("stars:2+PSS:1"))
+        self.assertEqual(oss2_cli._parse_trial_goal("stars:2+19:1")["req_masks"], {"PSS": 1})
+        self.assertEqual(oss2_cli._parse_trial_goal("stars:5+0:2")["req_masks"], {"CASTLE": 2})
+        self.assertEqual(oss2_cli._parse_trial_goal("stars:89+14:7")["req_masks"], {"TTC": 0x40})
+        self.assertEqual(oss2_cli._parse_trial_goal("stars:1+1:1")["req_masks"], {"BOB": 1})
+        with self.assertRaises(oss2_cli.CliError):
+            oss2_cli._parse_trial_goal("stars:1+26:1")
+
+    def test_parse_button_mask_names_hex_and_errors(self):
+        self.assertEqual(oss2_cli._parse_button_mask("--forbid-buttons", "A"), 0x8000)
+        self.assertEqual(oss2_cli._parse_button_mask("--forbid-buttons", "A,Z"), 0xA000)
+        self.assertEqual(oss2_cli._parse_button_mask("--hold-buttons", "0x8000"), 0x8000)
+        self.assertEqual(oss2_cli._parse_button_mask("--forbid-buttons", "B,C-UP,R"), 0x4018)
+        self.assertEqual(oss2_cli._parse_button_mask("--forbid-buttons", "none"), 0)
+        with self.assertRaises(oss2_cli.CliError):
+            oss2_cli._parse_button_mask("--forbid-buttons", "BOGUS")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -95,7 +95,7 @@ M64_DATA_OFFSET = 0x400
 
 COURSES = [  # index = course number (1-based); 0 = castle secret stars (stored in save flags)
     "CASTLE", "BOB", "WF", "JRB", "CCM", "BBH", "HMC", "LLL", "SSL", "DDD", "SL", "WDW", "TTM",
-    "THI", "TTC", "RR", "BITDW", "BITFS", "BITS", "PSS", "COTMC", "TOTWC", "VCUTM", "WMOTR", "SA",
+    "THI", "TTC", "RR", "BITDW", "BITFS", "BITS", "PSS", "COTMC", "TOTWC", "VCUTM", "WMOTR", "SA", "CAKE",
 ]
 SAVE_FLAG_BITS = {
     0x2: "WING_CAP", 0x4: "METAL_CAP", 0x8: "VANISH_CAP", 0x10: "KEY_1", 0x20: "KEY_2",
@@ -274,7 +274,7 @@ class Emu:
         sb = self.save_base()
         flags = jc.read_u32(self.b, sb + jc.SAVE_FILE_FLAGS)
         masks = {"CASTLE": (flags >> 24) & 0x7F}
-        for c in range(1, 25):
+        for c in range(1, 26):
             masks[COURSES[c]] = ctypes.c_uint8.from_address(self.b + sb + jc.SAVE_FILE_COURSE_STARS + c - 1).value & 0x7F
         return masks
 
@@ -1687,8 +1687,9 @@ def _parse_trial_goal(spec):
         cu = cs.upper()
         if cu in _TRIAL_COURSE_MAP:
             cname = cu
-        elif cs.isdigit() and 0 <= int(cs) < 26:
-            cname = _TRIAL_COURSE_BY_IDX[int(cs)]
+        elif cs.isdigit() and 0 <= int(cs) <= 25:
+            # SM64 1-based course IDs: 0=CASTLE, 1=BOB, ..., 14=TTC, ..., 19=PSS, 25=CAKE.
+            cname = COURSES[int(cs)]
         else:
             raise CliError(f"--trial-goal '{spec}': unknown course '{cs}' in '+{p}'")
         if bs.lower().startswith("0x"):
@@ -1745,13 +1746,63 @@ def _parse_rng_targets(spec):
     return ",".join(f"0x{v:04x}" for v in vals)
 
 
+_BUTTON_MASKS = {
+    "A": 0x8000, "A_BUTTON": 0x8000,
+    "B": 0x4000, "B_BUTTON": 0x4000,
+    "Z": 0x2000, "Z_TRIG": 0x2000,
+    "START": 0x1000, "S": 0x1000, "START_BUTTON": 0x1000,
+    "DU": 0x0800, "DUP": 0x0800, "D-UP": 0x0800, "D_UP": 0x0800, "U_JPAD": 0x0800,
+    "DD": 0x0400, "DDOWN": 0x0400, "D-DOWN": 0x0400, "D_DOWN": 0x0400, "D_JPAD": 0x0400,
+    "DL": 0x0200, "DLEFT": 0x0200, "D-LEFT": 0x0200, "D_LEFT": 0x0200, "L_JPAD": 0x0200,
+    "DR": 0x0100, "DRIGHT": 0x0100, "D-RIGHT": 0x0100, "D_RIGHT": 0x0100, "R_JPAD": 0x0100,
+    "L": 0x0020, "L_TRIG": 0x0020,
+    "R": 0x0010, "R_TRIG": 0x0010,
+    "CU": 0x0008, "CUP": 0x0008, "C-UP": 0x0008, "C_UP": 0x0008, "U_CBUTTONS": 0x0008,
+    "CD": 0x0004, "CDOWN": 0x0004, "C-DOWN": 0x0004, "C_DOWN": 0x0004, "D_CBUTTONS": 0x0004,
+    "CL": 0x0002, "CLEFT": 0x0002, "C-LEFT": 0x0002, "C_LEFT": 0x0002, "L_CBUTTONS": 0x0002,
+    "CR": 0x0001, "CRIGHT": 0x0001, "C-RIGHT": 0x0001, "C_RIGHT": 0x0001, "R_CBUTTONS": 0x0001,
+}
+
+
+def _parse_button_mask(flag, spec):
+    """Parse 'A,Z' / '0x8000' / 'none' into a u16 button bitmask, matching obrrt_core::parse_button_mask."""
+    trimmed = spec.strip()
+    if not trimmed:
+        raise CliError(f"{flag}: button mask cannot be empty")
+    if trimmed.lower() in ("none", "off"):
+        return 0
+    mask = 0
+    for raw in trimmed.split(","):
+        tok = raw.strip()
+        if not tok:
+            raise CliError(f"{flag}: empty token in {spec!r}")
+        if tok.lower().startswith("0x"):
+            try:
+                bit = int(tok, 16)
+            except ValueError:
+                raise CliError(f"{flag}: invalid hex button mask {tok!r}")
+            if not 0 <= bit <= 0xFFFF:
+                raise CliError(f"{flag}: button mask {tok!r} out of u16 range")
+        elif tok.isdigit():
+            bit = int(tok)
+            if not 0 <= bit <= 0xFFFF:
+                raise CliError(f"{flag}: button mask {tok!r} out of u16 range")
+        else:
+            bit = _BUTTON_MASKS.get(tok.upper())
+            if bit is None:
+                raise CliError(f"{flag}: unknown button name {tok!r} in {spec!r}")
+        mask |= bit
+    return mask
+
+
 # Host/container settings the search may inherit; every other OSS_* / OSS2_* / OBRRT_* is stripped.
 CHILD_ENV_ALLOW = ("OSS_ROM", "OSS2_ALLOW_STALE", "RAYON_NUM_THREADS", "OSS_GPU_SIDECAR")
 # atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
 WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
                        "--export-m64", "--seed", "--load-m64", "--load-run", "--transplant-run",
                        "--trial-from", "--trial-goal",
-                       "--speed-from", "--rng-targets", "--dry-run", "--allow-long", "--background",
+                       "--speed-from", "--rng-targets", "--forbid-buttons", "--hold-buttons",
+                       "--dry-run", "--allow-long", "--background",
                        "--no-rebuild", "--expect-stars", "--expect-grand-star")
 
 
@@ -2314,6 +2365,14 @@ def cmd_run(args):
         native += ["--speed-from", str(args.speed_from)]
     if args.rng_targets is not None:
         native += ["--rng-targets", _parse_rng_targets(args.rng_targets)]
+    forbid_mask = _parse_button_mask("--forbid-buttons", args.forbid_buttons) if getattr(args, "forbid_buttons", None) is not None else 0
+    hold_mask = _parse_button_mask("--hold-buttons", args.hold_buttons) if getattr(args, "hold_buttons", None) is not None else 0
+    if forbid_mask & hold_mask:
+        raise CliError(f"--forbid-buttons (0x{forbid_mask:04x}) and --hold-buttons (0x{hold_mask:04x}) overlap on 0x{forbid_mask & hold_mask:04x}")
+    if getattr(args, "forbid_buttons", None) is not None:
+        native += ["--forbid-buttons", f"0x{forbid_mask:04x}"]
+    if getattr(args, "hold_buttons", None) is not None:
+        native += ["--hold-buttons", f"0x{hold_mask:04x}"]
     if args.seed and not args.load_m64 and not args.load_run and not args.trial_goal:
         sys.stderr.write(
             "[oss2_cli] WARN: --seed without --trial-goal: the search has no explicit finish line for this\n"
@@ -2570,6 +2629,10 @@ def main(argv=None):
     sp.add_argument("--rng-targets", metavar="HEX_LIST",
                     help="gRandomSeed16 targets (e.g. 0x89a8,0x6c64) for the Rng::Toggle directive (atlas_search --rng-targets). "
                          "RngLens target_seeds must still be set in the atlas JSON")
+    sp.add_argument("--forbid-buttons", metavar="MASK|NAMES",
+                    help="buttons always cleared on generated inputs (e.g. A, A,Z, 0x8000 for strict 0xA searches)")
+    sp.add_argument("--hold-buttons", metavar="MASK|NAMES",
+                    help="buttons always held on generated inputs (e.g. A for strict 0.5xA searches)")
     sp.add_argument("--out", required=True, help="output work directory (writes run/, search.log, search.pid, cmd.txt)")
     sp.add_argument("--export-m64", help="export path (default <out>/best.m64)")
     sp.add_argument("--expect-stars", type=int, help="auto-verify exported .m64 has at least N stars")

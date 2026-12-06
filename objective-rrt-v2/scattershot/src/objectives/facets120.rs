@@ -163,6 +163,116 @@ impl Objective for ObjectCount {
     }
 }
 
+/// A loose, moving coin worth `value` (default 5: the blue coin a Huge Goomba
+/// or Mr. I drops; `bhv_coin_init` switches it to `bhvYellowCoin` and gives it
+/// a random yaw and forward speed) measured against a fixed `point`.
+///
+/// Built for the THI 100-coin + Koopa overlap: US 7310M walks Mario into the
+/// Goomba's sliding coin on the input the Koopa-the-Quick dialog locks him
+/// (READING_NPC_DIALOG is intangible), so the coin pays out on the first
+/// tangible input, which is also the input Koopa spawns the reward. Both star
+/// cutscenes then run at once. Without this facet every launch direction
+/// shares one archive cell and the search cannot keep the few launches that
+/// slide toward Koopa's stop point.
+///
+/// Fields (only while Mario's coins are in `min_coins..=max_coins`, inside the
+/// optional `level`/`area`, and a matching coin is loaded):
+/// - `coin_dist`: xz distance from the coin nearest `point` to `point`, in
+///   buckets of `step`, capped at `max_bucket`;
+/// - `mario_coin`: xz distance Mario -> that coin in buckets of `near_step`,
+///   capped at `near_max`; written only while Mario is within `near_gate` of
+///   `point` (anti-bloat).
+///
+/// `{"kind":"LooseCoin","params":{"point":[7292,-1535,-6530],"level":13,"area":1,"min_coins":85,"max_coins":99}}`
+#[derive(Deserialize)]
+pub struct LooseCoin {
+    pub point: [f32; 3],
+    #[serde(default = "default_loose_value")]
+    pub value: i32,
+    #[serde(default = "default_loose_step")]
+    pub step: f32,
+    #[serde(default = "default_loose_max_bucket")]
+    pub max_bucket: i32,
+    #[serde(default = "default_loose_near_step")]
+    pub near_step: f32,
+    #[serde(default = "default_loose_near_max")]
+    pub near_max: i32,
+    #[serde(default = "default_loose_near_gate")]
+    pub near_gate: f32,
+    #[serde(default)]
+    pub min_coins: i16,
+    #[serde(default = "default_loose_max_coins")]
+    pub max_coins: i16,
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+}
+
+fn default_loose_value() -> i32 {
+    5
+}
+fn default_loose_step() -> f32 {
+    200.0
+}
+fn default_loose_max_bucket() -> i32 {
+    12
+}
+fn default_loose_near_step() -> f32 {
+    80.0
+}
+fn default_loose_near_max() -> i32 {
+    6
+}
+fn default_loose_near_gate() -> f32 {
+    700.0
+}
+fn default_loose_max_coins() -> i16 {
+    99
+}
+
+fn xz(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+impl Objective for LooseCoin {
+    fn fields(&self) -> &[&'static str] {
+        &["coin_dist", "mario_coin"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| l != st.level) || self.area.is_some_and(|a| a != st.area) {
+            return;
+        }
+        if st.coins < self.min_coins || st.coins > self.max_coins {
+            return;
+        }
+        let Some(objs) = st.objects.as_deref() else {
+            return;
+        };
+        let Some(yellow) = bhv_addr("bhvYellowCoin") else {
+            return;
+        };
+        let Some(coin) = objs
+            .iter()
+            .filter(|o| o.bhv == yellow && o.value == self.value)
+            .min_by(|a, b| xz(a.pos, self.point).total_cmp(&xz(b.pos, self.point)))
+        else {
+            return;
+        };
+        let d = xz(coin.pos, self.point);
+        cx.put(0, ((d / self.step).floor() as i32).min(self.max_bucket));
+        if xz(st.pos, self.point) <= self.near_gate {
+            cx.put(1, ((xz(st.pos, coin.pos) / self.near_step).floor() as i32).min(self.near_max));
+        }
+        cx.all_children();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,5 +699,50 @@ impl Objective for CloneHoldFacet {
             cx.put(1, held_obj.map(|o| o.action.clamp(0, 7)).unwrap_or(0));
             cx.put(2, clone_count.min(8));
         }
+    }
+}
+
+#[cfg(test)]
+mod loose_coin_tests {
+    use super::*;
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn loose_coin_tracks_five_value_coin_against_point() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "LooseCoin", "name": "KoopaCoin",
+                  "params": { "point": [7292.0, -1535.0, -6530.0], "level": 13, "area": 1,
+                              "min_coins": 85, "max_coins": 99 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects);
+        let mk = |mario: [f32; 3], coins: i16, level: u16| {
+            let mut blue = obj("bhvYellowCoin", 125, [7300.0, -1535.0, -6100.0]); // 430 from point
+            blue.value = 5;
+            let mut yellow = obj("bhvYellowCoin", 7, [7292.0, -1535.0, -6500.0]); // value 1: ignored
+            yellow.value = 1;
+            let mut s = with_objects(st(mario, 0.0, level, 1, 0), vec![yellow, blue]);
+            s.coins = coins;
+            s
+        };
+        let fields = |s: &St| {
+            let k = tree.key(s);
+            (
+                k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2),
+            )
+        };
+        // Far from the point: coin distance only (430 / 200 = 2).
+        assert_eq!(fields(&mk([5000.0, -1535.0, -3000.0], 95, 13)), (Some(2), None));
+        // Near the point: Mario -> coin 100 units -> bucket 1 of 80.
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 13)), (Some(2), Some(1)));
+        // Outside the coin window or the level: nothing.
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 100, 13)), (None, None));
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 12)), (None, None));
     }
 }
