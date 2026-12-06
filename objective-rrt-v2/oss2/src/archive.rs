@@ -2238,7 +2238,7 @@ impl Archive {
                 g.best_frames = g.best_frames.min(frames);
                 self.note_best(i);
                 self.thin_coin_pareto(&f.key, damaged);
-                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos, &self.cell_star_bits(&self.cells[i])))
+                if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos, &self.cell_star_bits(&self.cells[i]), self.cells[i].coins))
                     && frames >= self.trial_from
                     && frames < self.trial_cap
                 {
@@ -2251,7 +2251,7 @@ impl Archive {
             let star_set = self.intern_star_bits(f.star_bits);
             let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
             self.thin_coin_pareto(&key_copy, damaged);
-            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added])))
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added]), self.cells[added].coins))
                 && frames >= self.trial_from
                 && frames < self.trial_cap
             {
@@ -2293,7 +2293,7 @@ impl Archive {
             let g = &mut self.groups[self.cells[i].group as usize];
             g.best_frames = g.best_frames.min(frames);
             self.note_best(i);
-            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos, &self.cell_star_bits(&self.cells[i])))
+            if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[i].key, self.cells[i].busy, self.cells[i].pos, &self.cell_star_bits(&self.cells[i]), self.cells[i].coins))
                 && frames >= self.trial_from
                 && frames < self.trial_cap
             {
@@ -2304,7 +2304,7 @@ impl Archive {
         }
         let star_set = self.intern_star_bits(f.star_bits);
         let added = self.add_cell(f.key.into(), node, frames, a0, b0, f.group, f.busy, f.pos, f.wedges, f.lava_boost, star_set, f.caps, f.ttc_speed, f.act, f.rng_seed, f.gt_phase, f.fight_phase);
-        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added])))
+        if self.trial_goal.is_some_and(|tg| tg.met_cell(&self.cells[added].key, self.cells[added].busy, self.cells[added].pos, &self.cell_star_bits(&self.cells[added]), self.cells[added].coins))
             && frames >= self.trial_from
             && frames < self.trial_cap
         {
@@ -2411,7 +2411,7 @@ impl Archive {
         let ok = |c: &Cell| {
             !c.dominated
                 && self.in_search_window(c.frames, from, to)
-                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c)))
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins))
         };
         // Press through any unvisited busy cell in [lo .. hi).
         if !self.pending_busy.is_empty() && rng.random_bool(0.35) {

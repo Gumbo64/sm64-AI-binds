@@ -18,6 +18,10 @@ use sm64_ai::noise::Variant;
 pub enum TrialGoal {
     Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26] },
     Keys { n: u8, zone: Option<(u16, u8)> },
+    /// `coins:N[@L.A]`: the in-level coin counter (`st.coins`) reaches `N`
+    /// (optionally while in zone `L.A` and not busy). Gives short sub-window
+    /// searches (e.g. "+10 blue coins by offset +72") a real finish line.
+    Coins { n: i16, zone: Option<(u16, u8)> },
     Zone { level: u16, area: u8 },
     DddSub,
     GrandStar,
@@ -119,16 +123,23 @@ impl TrialGoal {
             };
             return Ok(TrialGoal::Keys { n, zone });
         }
+        if let Some(rest) = s.strip_prefix("coins:") {
+            let (n, zone) = match rest.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (rest.parse()?, None),
+            };
+            return Ok(TrialGoal::Coins { n, zone });
+        }
         if let Some(rest) = s.strip_prefix("zone:") {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
     }
 
     /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
     /// The CLI also reports the first arrival before that gate.
-    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26]) -> bool {
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16) -> bool {
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {
             if o == 0 {
@@ -154,6 +165,9 @@ impl TrialGoal {
             }
             TrialGoal::Keys { n, zone } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+            }
+            TrialGoal::Coins { n, zone } => {
+                coins >= n && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
             }
             TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
             TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
