@@ -270,6 +270,40 @@ pub fn eligible_focused(
     )
 }
 
+fn kind_alias(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Tech::BrakingHsg" => Some("Tech::CUpBrakingHsg"),
+        "Tech::CUpBrakingHsg" => Some("Tech::BrakingHsg"),
+        _ => None,
+    }
+}
+
+fn is_snap_excluded(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Inverse::GoTo"
+            | "Inverse::Arc"
+            | "Inverse::Wallkick"
+            | "Inverse::Wallclip"
+            | "Inverse::PusherClip"
+            | "Inverse::EnemyLure"
+            | "Inverse::Cannon"
+            | "Inverse::SpeedBuild"
+            | "Tech::HyperWalk"
+            | "Tech::BljRun"
+            | "Tech::Blj"
+            | "Tech::ThiBlj"
+            | "Tech::VcutmBasementSblj"
+            | "Tech::BrakingHsg"
+            | "Tech::CUpBrakingHsg"
+            | "Tech::HyperCrawl"
+            | "Tech::HyperWalkBuild"
+            | "Tech::HyperHoldWalk"
+            | "Tech::HyperShell"
+            | "Tech::SlopeCarryRedirect"
+    )
+}
+
 fn eligible_with_bindings(
     st: &St,
     rng: &mut SmallRng,
@@ -334,12 +368,17 @@ fn eligible_with_bindings(
                 return None;
             }
             if let Some(t) = tree
-                && t.exclude_directives().iter().any(|k| k == okind)
+                && t.exclude_directives()
+                    .iter()
+                    .any(|k| k == okind || kind_alias(okind).is_some_and(|a| k == a))
             {
                 return None;
             }
             if let Some(ref allow) = only_kinds {
-                if !allow.iter().any(|k| k == okind) {
+                if !allow
+                    .iter()
+                    .any(|k| k == okind || kind_alias(okind).is_some_and(|a| k == a))
+                {
                     return None;
                 }
             }
@@ -354,7 +393,10 @@ fn eligible_with_bindings(
             // Declarative per-Stage directive weights declared in the Atlas JSON take precedence
             // (0.0 cleanly disables a directive in that Stage; works in both explore and speedup).
             // Never let a generic `Star::Collect: 0.0` rule accidentally suppress the spawned 100c star itself!
-            let raw_atlas_w = tree.and_then(|t| t.directive_weight(st, okind));
+            let raw_atlas_w = tree.and_then(|t| {
+                t.directive_weight(st, okind)
+                    .or_else(|| kind_alias(okind).and_then(|a| t.directive_weight(st, a)))
+            });
             let atlas_w = if pre_100c_course && is_100c_star && raw_atlas_w.is_some_and(|w| w <= 0.0) {
                 Some(40.0)
             } else {
@@ -364,7 +406,9 @@ fn eligible_with_bindings(
                 return None;
             }
             let stage_declarative = okind.starts_with("Inverse::") || tree.is_some_and(|t| {
-                t.stage_bonus(st).is_some() || t.stage_directive_weight(st, okind).is_some()
+                t.stage_bonus(st).is_some()
+                    || t.stage_directive_weight(st, okind).is_some()
+                    || kind_alias(okind).is_some_and(|a| t.stage_directive_weight(st, a).is_some())
             });
             let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && !okind.starts_with("Inverse::") { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
             // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
@@ -642,10 +686,7 @@ pub(crate) fn expand(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: &Confi
     // Directives like `RedCoin::Next`, `Tech::MipsClip`, `Bowser::ThrowAtBomb`!) that is
     // physically closest to the Directive's steer target (with a visit penalty).
     if cfg.frontier_bias > 0.0
-        && !matches!(
-            obj.kind(),
-            "Inverse::GoTo" | "Inverse::Arc" | "Inverse::Wallkick" | "Inverse::Wallclip" | "Inverse::PusherClip" | "Inverse::EnemyLure" | "Inverse::Cannon" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
-        )
+        && !is_snap_excluded(obj.kind())
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
     {
@@ -827,10 +868,7 @@ pub(crate) fn plan_directive_job(
     let eligible = cands.len();
 
     if cfg.frontier_bias > 0.0
-        && !matches!(
-            obj.kind(),
-            "Inverse::GoTo" | "Inverse::Arc" | "Inverse::Wallkick" | "Inverse::Wallclip" | "Inverse::PusherClip" | "Tech::HyperWalk" | "Tech::BljRun" | "Tech::Blj" | "Tech::ThiBlj" | "Tech::VcutmBasementSblj"
-        )
+        && !is_snap_excluded(obj.kind())
         && rng.random_bool(0.88)
         && let Some(tgt) = obj.steer_target(&st)
     {
@@ -978,4 +1016,88 @@ pub(crate) fn run_directive_job(
         }
     }
     Ok((runs, obj.kind(), met, att.frames))
+}
+
+#[cfg(test)]
+mod speedbuild_ga_tests {
+    use super::*;
+    use rand::SeedableRng;
+    use serde_json::json;
+
+    #[test]
+    fn braking_hsg_alias_and_snap_exclusions_work() {
+        for k in [
+            "Inverse::SpeedBuild",
+            "Tech::BrakingHsg",
+            "Tech::CUpBrakingHsg",
+            "Tech::HyperCrawl",
+            "Tech::HyperWalkBuild",
+            "Tech::HyperHoldWalk",
+            "Tech::HyperShell",
+            "Tech::SlopeCarryRedirect",
+        ] {
+            assert!(is_snap_excluded(k), "{k} must be excluded from closest-bucket snap");
+        }
+        assert_eq!(kind_alias("Tech::BrakingHsg"), Some("Tech::CUpBrakingHsg"));
+        assert_eq!(kind_alias("Tech::CUpBrakingHsg"), Some("Tech::BrakingHsg"));
+
+        // Legacy atlas using `Tech::CUpBrakingHsg` in `exclude_directives` suppresses `Tech::BrakingHsg`!
+        let excluded_spec = json!({
+            "kind": "Root",
+            "params": { "exclude_directives": ["Tech::CUpBrakingHsg"] },
+            "children": [{ "kind": "Stage", "params": { "level": 24 } }]
+        });
+        let tree_ex = Tree::load(&excluded_spec.to_string()).unwrap();
+        let mut st = St {
+            level: 24,
+            area: 1,
+            pos: [0.0, 500.0, 0.0],
+            floor_y: 500.0,
+            floor_type: 0x13,
+            floor_normal: [0.0, 0.90, (1.0f32 - 0.81).sqrt()],
+            action: 0x0400_0445, // ACT_BRAKING
+            forward_vel: 40.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(Vec::new()));
+        let mut rng = SmallRng::seed_from_u64(42);
+        // Baseline: without exclusion, Tech::BrakingHsg IS eligible!
+        let base_spec = json!({
+            "kind": "Root",
+            "children": [{ "kind": "Stage", "params": { "level": 24 } }]
+        });
+        let tree_base = Tree::load(&base_spec.to_string()).unwrap();
+        let cands_base = eligible_with_bindings(&st, &mut rng, None, Some(&tree_base), true, false, false, vec![]);
+        assert!(
+            cands_base.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
+            "baseline stage must include Tech::BrakingHsg on steep ice"
+        );
+        let cands_ex = eligible_with_bindings(&st, &mut rng, None, Some(&tree_ex), true, false, false, vec![]);
+        assert!(
+            !cands_ex.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
+            "exclude_directives: [Tech::CUpBrakingHsg] must exclude Tech::BrakingHsg"
+        );
+
+        // Legacy atlas using `Tech::CUpBrakingHsg: 0.0` in Stage `directive_weights` also disables `Tech::BrakingHsg`!
+        let zero_spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 24,
+                    "directive_weights": { "Tech::CUpBrakingHsg": 0.0 }
+                }
+            }]
+        });
+        let tree_zero = Tree::load(&zero_spec.to_string()).unwrap();
+        let cands_zero = eligible_with_bindings(&st, &mut rng, None, Some(&tree_zero), true, false, false, vec![]);
+        assert!(
+            !cands_zero.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
+            "directive_weights Tech::CUpBrakingHsg: 0.0 must disable Tech::BrakingHsg"
+        );
+    }
 }

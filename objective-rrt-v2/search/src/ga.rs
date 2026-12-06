@@ -3369,6 +3369,9 @@ mod tests {
             kind: BoundKind::InverseGoTo,
             weight: 2.,
             next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
             target: TargetVolume::Box {
                 min: [-20., 175., 115.],
                 max: [20., 195., 175.],

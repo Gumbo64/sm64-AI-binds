@@ -312,6 +312,9 @@ mod tests {
                 kind: BoundKind::InverseGoTo,
                 weight: 1.,
                 next_target: None,
+                min_speed: None,
+                target_yaw: None,
+                required_action: None,
                 target,
             };
             obrrt_objectives::inverse::bind(st, &mem, &b, None)
@@ -361,6 +364,9 @@ mod tests {
                 kind: BoundKind::InverseGoTo,
                 weight: 1.,
                 next_target: None,
+                min_speed: None,
+                target_yaw: None,
+                required_action: None,
                 target,
             };
             let o = obrrt_objectives::inverse::bind(&st, &mem, &b, None).unwrap();
@@ -382,7 +388,15 @@ mod tests {
         st.course = 15;
         st.coins = 100;
         st = with_objects(st, vec![regular, hundred]);
-        let cannon = BoundDirective { kind: BoundKind::Cannon, weight: 4., target: TargetVolume::ActiveStar, next_target: None };
+        let cannon = BoundDirective {
+            kind: BoundKind::Cannon,
+            weight: 4.,
+            target: TargetVolume::ActiveStar,
+            next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
+        };
         let bind = |st: &St, coin_only| obrrt_objectives::inverse::bind_for_search(st, &mem, &cannon, None, coin_only);
         assert!(bind(&st, false).is_none());
         st.action = ACT_IN_CANNON;
@@ -495,5 +509,105 @@ mod tests {
         assert!(!coin_star_only(&st, &tree_coins));
         st.coins = 100;
         assert!(coin_star_only(&st, &tree_coins));
+    }
+
+    #[test]
+    fn speedbuild_and_new_tech_directives_validate_and_bind_from_atlas() {
+        use obrrt_core::layout::*;
+        let spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 24,
+                    "directive_weights": {
+                        "Tech::BrakingHsg": 20.0,
+                        "Tech::CUpBrakingHsg": 20.0,
+                        "Tech::HyperCrawl": 18.0,
+                        "Tech::HyperWalkBuild": 18.0,
+                        "Tech::HyperHoldWalk": 16.0,
+                        "Tech::HyperShell": 16.0,
+                        "Tech::SlopeCarryRedirect": 20.0
+                    },
+                    "bound_directives": [{
+                        "kind": "Inverse::SpeedBuild",
+                        "weight": 6.0,
+                        "target": { "kind": "Cylinder", "x": 100, "z": 1200, "r": 250, "y_min": 250, "y_max": 500 },
+                        "min_speed": 150.0,
+                        "target_yaw": -32768,
+                        "required_action": 16779404
+                    }]
+                }
+            }]
+        });
+        let report = crate::validate::validate_atlas_str("speedbuild_test", &spec.to_string());
+        assert!(report.ok, "validation failed: {:?}", report.findings);
+        let tree = Tree::load(&spec.to_string()).unwrap();
+
+        let addr = addrs();
+        let mut mem = vec![
+            0u8;
+            (addr.gStaticSurfacePartition as usize)
+                .max(addr.gDynamicSurfacePartition as usize)
+                .max(addr.gCurrentArea as usize)
+                + 65536
+        ];
+        let put = |m: &mut [u8], p: usize, v: u32| m[p..p + 4].copy_from_slice(&v.to_le_bytes());
+        let area = 0x1000usize;
+        put(&mut mem, addr.gCurrentArea as usize, area as u32);
+        mem[area + 2..area + 4].copy_from_slice(&0u16.to_le_bytes()); // normal terrain
+
+        // Static sloped SURFACE_SLIPPERY (0x14) floor triangle in cell 0 + blocking wall in wall list.
+        let floor_node = 0x2000usize;
+        let floor_surf = 0x3000usize;
+        put(&mut mem, addr.gStaticSurfacePartition as usize, floor_node as u32);
+        put(&mut mem, floor_node + 4, floor_surf as u32);
+        mem[floor_surf..floor_surf + 2].copy_from_slice(&0x0014u16.to_le_bytes());
+        for (i, v) in [0i16, 500, 0, 200, 500, 0, 100, 365, 200].into_iter().enumerate() {
+            let p = floor_surf + 0x0a + 2 * i;
+            mem[p..p + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        let ny = 0.8289f32;
+        let nz = (1.0 - ny * ny).sqrt();
+        put(&mut mem, floor_surf + 0x1c, 0.0f32.to_bits());
+        put(&mut mem, floor_surf + 0x20, ny.to_bits());
+        put(&mut mem, floor_surf + 0x24, nz.to_bits());
+
+        let wall_node = 0x2020usize;
+        let wall_surf = 0x3100usize;
+        let wall_head = addr.gStaticSurfacePartition as usize
+            + SPATIAL_PARTITION_WALLS as usize * SURFACE_NODE_SIZE;
+        put(&mut mem, wall_head, wall_node as u32);
+        put(&mut mem, wall_node + 4, wall_surf as u32);
+        for (i, v) in [-50i16, 300, 200, 250, 300, 200, 100, 600, 200].into_iter().enumerate() {
+            let p = wall_surf + 0x0a + 2 * i;
+            mem[p..p + 2].copy_from_slice(&v.to_le_bytes());
+        }
+        put(&mut mem, wall_surf + 0x1c, 0.0f32.to_bits());
+        put(&mut mem, wall_surf + 0x20, 0.0f32.to_bits());
+        put(&mut mem, wall_surf + 0x24, (-1.0f32).to_bits());
+
+        let mut st = St {
+            level: 24,
+            area: 1,
+            pos: [100.0, 440.0, 140.0],
+            floor_y: 440.0,
+            water_level: 500,
+            action: 0x0400_0440,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(Vec::new()));
+        let key = tree.key(&st);
+        let binding = tree.active_bindings(&st, 1, None, &key).next().unwrap();
+        assert_eq!(binding.kind.name(), "Inverse::SpeedBuild");
+        let obj = obrrt_objectives::inverse::bind(&st, &mem, binding, None).unwrap();
+        assert_eq!(obj.kind(), "Inverse::SpeedBuild");
+        assert!(obj.base_criteria(&st));
+        assert!(!obj.gen0_seeds(&st).is_empty());
+        assert!(!obj.gen0_policies(&st).is_empty());
     }
 }

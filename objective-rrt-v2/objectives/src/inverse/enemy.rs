@@ -579,6 +579,55 @@ impl Objective for EnemyLure {
     }
 }
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Process-wide diagnostic counters for `Inverse::EnemyLure` bindings, surfacing
+/// why an `EnemyPose` binding failed to bind (especially `divergence > 100.0`!).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EnemyLureBindStats {
+    pub attempts: u64,
+    pub bound: u64,
+    pub rejected_divergence: u64,
+    pub rejected_no_actor: u64,
+    pub rejected_other: u64,
+    /// Minimum rejected divergence in tenths of a unit (`u64::MAX` when none rejected).
+    pub min_rejected_divergence_tenths: u64,
+}
+
+impl EnemyLureBindStats {
+    pub fn min_rejected_divergence(&self) -> Option<f32> {
+        (self.min_rejected_divergence_tenths != u64::MAX)
+            .then_some(self.min_rejected_divergence_tenths as f32 / 10.0)
+    }
+}
+
+static ENEMY_LURE_ATTEMPTS: AtomicU64 = AtomicU64::new(0);
+static ENEMY_LURE_BOUND: AtomicU64 = AtomicU64::new(0);
+static ENEMY_LURE_REJECT_DIV: AtomicU64 = AtomicU64::new(0);
+static ENEMY_LURE_REJECT_NO_ACTOR: AtomicU64 = AtomicU64::new(0);
+static ENEMY_LURE_REJECT_OTHER: AtomicU64 = AtomicU64::new(0);
+static ENEMY_LURE_MIN_DIV_TENTHS: AtomicU64 = AtomicU64::new(u64::MAX);
+
+pub fn bind_stats() -> EnemyLureBindStats {
+    EnemyLureBindStats {
+        attempts: ENEMY_LURE_ATTEMPTS.load(Ordering::Relaxed),
+        bound: ENEMY_LURE_BOUND.load(Ordering::Relaxed),
+        rejected_divergence: ENEMY_LURE_REJECT_DIV.load(Ordering::Relaxed),
+        rejected_no_actor: ENEMY_LURE_REJECT_NO_ACTOR.load(Ordering::Relaxed),
+        rejected_other: ENEMY_LURE_REJECT_OTHER.load(Ordering::Relaxed),
+        min_rejected_divergence_tenths: ENEMY_LURE_MIN_DIV_TENTHS.load(Ordering::Relaxed),
+    }
+}
+
+pub fn reset_bind_stats() {
+    ENEMY_LURE_ATTEMPTS.store(0, Ordering::Relaxed);
+    ENEMY_LURE_BOUND.store(0, Ordering::Relaxed);
+    ENEMY_LURE_REJECT_DIV.store(0, Ordering::Relaxed);
+    ENEMY_LURE_REJECT_NO_ACTOR.store(0, Ordering::Relaxed);
+    ENEMY_LURE_REJECT_OTHER.store(0, Ordering::Relaxed);
+    ENEMY_LURE_MIN_DIV_TENTHS.store(u64::MAX, Ordering::Relaxed);
+}
+
 pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<dyn Objective>> {
     if !st.controllable() {
         return None;
@@ -592,17 +641,27 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
     else {
         return None;
     };
+    ENEMY_LURE_ATTEMPTS.fetch_add(1, Ordering::Relaxed);
     let target = EnemyPose {
         pos: *pos,
         yaw: *yaw,
     };
-    let enemy = Enemy::from_behavior(behavior)?;
-    let angles = ObjectAngles::from_memory(mem)?;
-    let (id, slot, volumes) = st
+    let Some(enemy) = Enemy::from_behavior(behavior) else {
+        ENEMY_LURE_REJECT_OTHER.fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    let Some(angles) = ObjectAngles::from_memory(mem) else {
+        ENEMY_LURE_REJECT_OTHER.fetch_add(1, Ordering::Relaxed);
+        return None;
+    };
+    let mut saw_actor = false;
+    let mut div_rejected: Option<f32> = None;
+    let found = st
         .objects()
         .iter()
         .filter(|o| o.bhv_name() == behavior && o.held_state == 0)
         .filter_map(|o| {
+            saw_actor = true;
             let addr = object_address(o);
             let flags = word(mem, addr + OBJ_activeFlags)? as u16;
             if flags & (0x0002 | 0x0008) != 0 {
@@ -629,6 +688,7 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
                 invert_chase(angles, enemy, o.home, 4000., start_yaw, target, &steps)?;
             let divergence = dist(windows[0].pose.pos, o.pos);
             if divergence > 100. {
+                div_rejected = Some(div_rejected.map_or(divergence, |d| d.min(divergence)));
                 return None;
             }
             let drift = sub(o.pos, windows[0].pose.pos);
@@ -645,7 +705,20 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
             (!volumes.is_empty()).then_some((o.id, o.slot, volumes, divergence))
         })
         .min_by(|a, b| a.3.total_cmp(&b.3))
-        .map(|(id, slot, v, _)| (id, slot, v))?;
+        .map(|(id, slot, v, _)| (id, slot, v));
+    let Some((id, slot, volumes)) = found else {
+        if let Some(d) = div_rejected {
+            ENEMY_LURE_REJECT_DIV.fetch_add(1, Ordering::Relaxed);
+            let tenths = (d * 10.0).round().clamp(0.0, (u64::MAX - 1) as f32) as u64;
+            ENEMY_LURE_MIN_DIV_TENTHS.fetch_min(tenths, Ordering::Relaxed);
+        } else if !saw_actor {
+            ENEMY_LURE_REJECT_NO_ACTOR.fetch_add(1, Ordering::Relaxed);
+        } else {
+            ENEMY_LURE_REJECT_OTHER.fetch_add(1, Ordering::Relaxed);
+        }
+        return None;
+    };
+    ENEMY_LURE_BOUND.fetch_add(1, Ordering::Relaxed);
     geo::want_static_floors();
     geo::observe_floors(mem, st);
     Some(Box::new(EnemyLure {
@@ -899,6 +972,9 @@ mod tests {
             kind: BoundKind::EnemyLure,
             weight: 2.,
             next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
             target: TargetVolume::EnemyPose {
                 behavior: "bhvBobomb".into(),
                 pos: [0., 0., 60.],
@@ -1001,6 +1077,9 @@ mod tests {
             kind: BoundKind::EnemyLure,
             weight: 3.,
             next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
             target: TargetVolume::EnemyPose {
                 behavior: "bhvGhostHuntBigBoo".into(),
                 pos: [0., 60., 18.],
@@ -1011,5 +1090,22 @@ mod tests {
         let obj = super::super::bind(&state, &memory, &binding, None);
         assert!(obj.is_some(), "bhvGhostHuntBigBoo should bind via Enemy::Boo");
         assert_eq!(obj.unwrap().kind(), "Inverse::EnemyLure");
+
+        // Verify divergence > 100.0 rejection counter increments cleanly when target is far away!
+        let before = bind_stats();
+        let far_binding = BoundDirective {
+            target: TargetVolume::EnemyPose {
+                behavior: "bhvGhostHuntBigBoo".into(),
+                pos: [500., 60., 500.],
+                yaw: 0,
+                frames: 3,
+            },
+            ..binding
+        };
+        assert!(super::super::bind(&state, &memory, &far_binding, None).is_none());
+        let after = bind_stats();
+        assert!(after.attempts > before.attempts);
+        assert!(after.rejected_divergence > before.rejected_divergence);
+        assert!(after.min_rejected_divergence().is_some_and(|d| d > 100.0));
     }
 }

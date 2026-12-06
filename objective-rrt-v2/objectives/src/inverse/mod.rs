@@ -3,9 +3,15 @@
 mod clip;
 pub mod enemy;
 mod resolve;
+pub mod speedbuild;
 pub use clip::{
     ConvexCornerBoost, PusherPlacement, VelocityCone, WallPreimage, solve_convex_corner_boost,
     solve_pusher, solve_wallclip,
+};
+pub use speedbuild::{
+    InverseSpeedBuild, PinSite, SpeedBuildGoal, SpeedBuildMethod, TransferMode, TransferPlan,
+    WallPinInfo, breakout_ceiling, detect_wall_pin, deterministic_seed_for_site, evaluate_transfer,
+    scan_pin_sites, triangle_span_along,
 };
 mod solver;
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};

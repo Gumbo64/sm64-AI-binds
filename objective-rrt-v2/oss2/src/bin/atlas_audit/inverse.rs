@@ -23,6 +23,9 @@ pub(super) fn run(args: &[String]) -> Result<()> {
                 "--target"
                     | "--kind"
                     | "--next-target"
+                    | "--min-speed"
+                    | "--target-yaw"
+                    | "--required-action"
                     | "--m64"
                     | "--rom"
                     | "--from"
@@ -54,6 +57,16 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         next_target: opts
             .get("--next-target")
             .map(|target| serde_json::from_str(target))
+            .transpose()?,
+        min_speed: opts.get("--min-speed").map(|v| v.parse()).transpose()?,
+        target_yaw: opts.get("--target-yaw").map(|v| v.parse()).transpose()?,
+        required_action: opts
+            .get("--required-action")
+            .map(|v| {
+                v.strip_prefix("0x")
+                    .or_else(|| v.strip_prefix("0X"))
+                    .map_or_else(|| v.parse::<u32>(), |h| u32::from_str_radix(h, 16))
+            })
             .transpose()?,
     };
     binding.validate().map_err(anyhow::Error::msg)?;

@@ -1414,10 +1414,16 @@ impl Search {
         }
         self.archive.log.clear();
         self.archive.track = true;
+        let prev_incumbent = self
+            .speed
+            .as_ref()
+            .and_then(|s| s.incumbent_route().cloned());
         let mut sp = Speed::new(route);
+        sp.incumbent = prev_incumbent;
         if self.cfg.speed.prop > 0.0 {
             for cid in 0..self.archive.cells.len() {
                 sp.check_guide_graft(&self.archive, cid as u32, self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+                sp.check_pose_prop(&self.archive, cid as u32, self.cfg.speed.from_frame, self.cfg.speed.to_frame);
             }
         }
         let queued = sp.guide_graft_queue_len();
@@ -1612,6 +1618,7 @@ impl Search {
                 } else {
                     sp.check_anchors(&self.archive, cell, min_aid);
                 }
+                sp.check_pose_prop(&self.archive, cell, from_f, to_f);
                 if self.archive.cells[cell as usize].busy {
                     sp.push_busy(cell);
                 }
@@ -1825,6 +1832,17 @@ impl Search {
     /// rotation!), stopping early if Mario dies or drifts outside the route track
     /// for 45 consecutive controllable frames.
     fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad]) -> Result<Rollout> {
+        self.play_suffix_on_route(src, e_idx, suffix, prefix, None)
+    }
+
+    fn play_suffix_on_route(
+        &mut self,
+        src: usize,
+        e_idx: usize,
+        suffix: &[GamePad],
+        prefix: &[GamePad],
+        route_override: Option<&crate::speed::Route>,
+    ) -> Result<Rollout> {
         let cell = &self.archive.cells[src];
         let node = cell.node as usize;
         let start_zone = self.archive.nodes[node].zone;
@@ -1850,10 +1868,11 @@ impl Search {
                 let si = t - pre_len;
                 let r_idx = e_idx + si;
                 let raw = suffix[si];
-                if let Some(sp) = self.speed.as_ref()
-                    && r_idx < sp.route.pts.len()
+                let r_ref = route_override.or_else(|| self.speed.as_ref().map(|sp| sp.route.as_ref()));
+                if let Some(r) = r_ref
+                    && r_idx < r.pts.len()
                 {
-                    crate::speed::turned(raw, sp.route.pts[r_idx].cam_yaw as i32 - cam as i32)
+                    crate::speed::turned(raw, r.pts[r_idx].cam_yaw as i32 - cam as i32)
                 } else {
                     raw
                 }
@@ -2219,6 +2238,47 @@ impl Search {
                 .as_mut()
                 .unwrap()
                 .record_anchor_outcome(aid, survived, saved, total_sim);
+        }
+        // Phase 1c: Pose-matched time-shifted incumbent suffix replays (`incumbent[m..]`).
+        // When a cell arrives `k` frames early at a matched incumbent pose `m > cell.frames`,
+        // immediately replay `incumbent.inputs[m + 1..]` with camera-yaw compensation!
+        let mut pose_budget = zone_budget.min(4);
+        while pose_budget > 0 {
+            let Some((cell, m)) = self.speed.as_mut().and_then(|sp| sp.pop_pose_prop()) else {
+                break;
+            };
+            if !self.propagation_in_window(cell) {
+                continue;
+            }
+            let Some(inc) = self.speed.as_ref().and_then(|sp| sp.incumbent_route().cloned()) else {
+                break;
+            };
+            if m + 1 >= inc.inputs.len() {
+                continue;
+            }
+            pose_budget -= 1;
+            let suffix = inc.inputs[m + 1..].to_vec();
+            for &wait in &[0usize, 1] {
+                let idle = vec![GamePad::new(0, 0, 0); wait];
+                let r = self.play_suffix_on_route(cell as usize, m, &suffix, &idle, Some(inc.as_ref()))?;
+                let played = r.inputs.len();
+                let n = played as u64;
+                let res = self.archive.merge_part(r).unwrap_or_default();
+                self.frames += n;
+                let p = &mut self.speed.as_mut().unwrap().prop;
+                p.tried += 1;
+                p.frames += n;
+                p.improved += res.improved as u64;
+                p.added += res.added as u64;
+                p.pose_props_tried += 1;
+                if res.improved > 0 || played >= wait + 45 {
+                    p.pose_props_hit += 1;
+                }
+                self.drain_log();
+                if played >= wait + suffix.len() {
+                    break;
+                }
+            }
         }
         // Phase 2: Single-node grafts.
         while graft_budget > 0 {
@@ -2820,6 +2880,16 @@ impl Search {
         if self.ga.expansions + self.ga.fallbacks > 0 {
             parts.push(format!("| ga tried {} met {} fallback {}", self.ga.expansions, self.ga.met, self.ga.fallbacks));
         }
+        let el = obrrt_objectives::inverse::enemy::bind_stats();
+        if el.attempts > 0 {
+            let min_d = el
+                .min_rejected_divergence()
+                .map_or_else(|| "-".to_string(), |d| format!("{d:.1}u"));
+            parts.push(format!(
+                "| enemy_lure bound {}/{} reject_div {} (min {min_d}) no_actor {} other {}",
+                el.bound, el.attempts, el.rejected_divergence, el.rejected_no_actor, el.rejected_other
+            ));
+        }
         parts.join(" ")
     }
 
@@ -2880,6 +2950,17 @@ impl Search {
             "replaced": a.replaced, "improved_per_mframe": self.improved_per_mframe(), "mem": mem,
             "groups": self.group_stats(), "operators": ops, "ga": ga});
         let mut stats = stats;
+        let el = obrrt_objectives::inverse::enemy::bind_stats();
+        if el.attempts > 0 {
+            stats["enemy_lure"] = json!({
+                "attempts": el.attempts,
+                "bound": el.bound,
+                "rejected_divergence": el.rejected_divergence,
+                "min_rejected_divergence": el.min_rejected_divergence(),
+                "rejected_no_actor": el.rejected_no_actor,
+                "rejected_other": el.rejected_other,
+            });
+        }
         if let Some(sp) = &self.speed {
             stats["speed"] = sp.json(a, self.frames, &self.cfg.speed);
         }

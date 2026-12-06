@@ -40,6 +40,9 @@ fn ttc_s3_analytical_seeds_collect_the_live_star() -> anyhow::Result<()> {
             target: TargetVolume::ActiveStar,
             weight: 1.,
             next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
         };
         let obj = source
             .with_memory(|mem| {

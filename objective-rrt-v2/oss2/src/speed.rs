@@ -1047,6 +1047,79 @@ impl Route {
         self.by_guide_zone.contains_key(&zone)
     }
 
+    /// Pose-matched forward lookup on an incumbent (non-guide) route: finds the
+    /// furthest-forward controllable route index `m` strictly ahead in time
+    /// (`self.pts[m].frame > c.frames`) whose position is within `thresh` of `c`
+    /// and whose phase/stars/coins/red_coins are compatible so `prop` can replay
+    /// time-shifted `self.inputs[m + 1..]` immediately!
+    pub fn pose_match_ahead(&self, a: &Archive, c: &Cell, thresh: f32) -> Option<(usize, f32)> {
+        if self.guide_mode || self.pts.is_empty() || self.inputs.len() < 2 {
+            return None;
+        }
+        let (Some(keys), Some(stars)) = progress(c) else {
+            return None;
+        };
+        let zone = a.nodes[c.node as usize].zone;
+        let cands = self.by_place.get(&(zone, stars, keys))?;
+        if cands.is_empty() {
+            return None;
+        }
+        let cpos = c.pos.map(|v| v as f32);
+        let cbits = zone_course_star_bits(zone, &a.cell_star_bits(c));
+        // First pass: find the tightest spatial match `best_d <= thresh` strictly ahead in time.
+        let mut best_d = f32::INFINITY;
+        for &t in cands {
+            let m = t as usize;
+            if m + 1 >= self.inputs.len() {
+                continue;
+            }
+            let pt = &self.pts[m];
+            if !pt.controllable || pt.frame <= c.frames {
+                continue;
+            }
+            if (pt.course_star_bits & !cbits) != 0
+                || (c.coins < pt.coins && (c.coins > 0 || pt.coin_pareto))
+            {
+                continue;
+            }
+            let d = dist(pt.pos, cpos);
+            if d <= thresh && d < best_d {
+                best_d = d;
+            }
+        }
+        if !best_d.is_finite() {
+            return None;
+        }
+        // Second pass: among poses within `5.0u` of the tightest spatial match (e.g. an idle wait
+        // plateau right before a BLJ launch), pick the FURTHEST-FORWARD frame to skip idle frames!
+        let tol = (best_d + 5.0).min(thresh);
+        let mut best: Option<(u32, f32, usize)> = None;
+        for &t in cands {
+            let m = t as usize;
+            if m + 1 >= self.inputs.len() {
+                continue;
+            }
+            let pt = &self.pts[m];
+            if !pt.controllable || pt.frame <= c.frames {
+                continue;
+            }
+            if (pt.course_star_bits & !cbits) != 0
+                || (c.coins < pt.coins && (c.coins > 0 || pt.coin_pareto))
+            {
+                continue;
+            }
+            let d = dist(pt.pos, cpos);
+            if d > tol {
+                continue;
+            }
+            let lead = pt.frame - c.frames;
+            if best.is_none_or(|(bl, bd, _)| lead > bl || (lead == bl && d < bd)) {
+                best = Some((lead, d, m));
+            }
+        }
+        best.map(|(_, d, m)| (m, d))
+    }
+
     /// Cross-ROM / cross-offset anchor on a human guide: matches `(zone, act, rel_course_star_bits)`
     /// (falling back to `zone`) and picks the nearest guide point in space + coin progress.
     /// Returns `(guide_idx, spatial_dist)`.
@@ -2261,6 +2334,9 @@ pub struct PropStats {
     pub guide_grafts_hit: u64,
     pub guide_graft_max_span: u32,
     pub guide_graft_cells: u64,
+    /// Pose-matched time-shifted incumbent suffix propagations (`incumbent[m..]`).
+    pub pose_props_tried: u64,
+    pub pose_props_hit: u64,
 }
 
 /// Diagnostic summary of how closely the archive tracks an external human guide.
@@ -2326,8 +2402,15 @@ impl AnchorState {
     }
 }
 
+/// Default spatial threshold (units) for pose-matched time-shifted incumbent `prop`.
+pub const POSE_PROP_THRESH: f32 = 160.0;
+
 pub struct Speed {
     pub route: Arc<Route>,
+    /// Optional loaded incumbent route preserved alongside an active `--guide-m64 --keep-guide`
+    /// route so pose-matched time-shifted incumbent suffix replays (`incumbent[m..]`) work even
+    /// when a cross-ROM human guide is steering exploration.
+    pub incumbent: Option<Arc<Route>>,
     /// Recently improved cells, newest last.
     recent: VecDeque<u32>,
     /// Grafts: (improved cell, child node of its old node).
@@ -2346,6 +2429,12 @@ pub struct Speed {
     guide_graft_best: HashMap<usize, (u32, f32)>,
     guide_graft_queue: VecDeque<(u32, usize)>,
     guide_graft_seen: HashSet<(u32, usize)>,
+    /// Pose-matched time-shifted incumbent suffix propagation:
+    /// whenever a cell arrives `k` frames early at incumbent pose `m > cell.frames`,
+    /// queue `(cell_id, m)` to replay `incumbent.inputs[m + 1..]`.
+    pose_prop_best: HashMap<usize, (u32, f32)>,
+    pose_prop_queue: VecDeque<(u32, usize)>,
+    pose_prop_seen: HashSet<(u32, usize)>,
     /// Newly added or faster `busy` cells (star dances, key dances, save menus,
     /// Grand Star cutscene) queued for immediate 1-shot `PressThrough` so faster
     /// stars/keys ALWAYS exit cleanly to the hub and trigger anchor cascades!
@@ -2365,6 +2454,7 @@ impl Speed {
             .collect();
         Speed {
             route: Arc::new(route),
+            incumbent: None,
             recent: VecDeque::new(),
             queue: VecDeque::new(),
             seen: HashSet::new(),
@@ -2374,11 +2464,75 @@ impl Speed {
             guide_graft_best: HashMap::new(),
             guide_graft_queue: VecDeque::new(),
             guide_graft_seen: HashSet::new(),
+            pose_prop_best: HashMap::new(),
+            pose_prop_queue: VecDeque::new(),
+            pose_prop_seen: HashSet::new(),
             busy_queue: VecDeque::new(),
             busy_seen: HashSet::new(),
             prop: PropStats::default(),
             imp: Vec::new(),
         }
+    }
+
+    /// Returns the incumbent (non-guide) route for time-shifted pose propagation,
+    /// whether running pure `--load-m64` speedup or `--load-m64 --guide-m64 --keep-guide`.
+    pub fn incumbent_route(&self) -> Option<&Arc<Route>> {
+        self.incumbent
+            .as_ref()
+            .filter(|r| !r.guide_mode)
+            .or_else(|| (!self.route.guide_mode).then_some(&self.route))
+    }
+
+    /// Pose-matched time-shifted incumbent propagation gate: when a non-busy cell
+    /// arrives strictly earlier (`c.frames < incumbent.pts[m].frame`) within
+    /// `POSE_PROP_THRESH` of an incumbent pose `m`, queue `(cell, m)` so `prop`
+    /// replays `incumbent.inputs[m + 1..]` immediately!
+    pub fn check_pose_prop(&mut self, a: &Archive, cell: u32, from_frame: u32, to_frame: u32) {
+        self.check_pose_prop_with_thresh(a, cell, from_frame, to_frame, POSE_PROP_THRESH);
+    }
+
+    pub fn check_pose_prop_with_thresh(
+        &mut self,
+        a: &Archive,
+        cell: u32,
+        from_frame: u32,
+        to_frame: u32,
+        thresh: f32,
+    ) {
+        let Some(inc) = self.incumbent_route() else {
+            return;
+        };
+        if inc.pts.len() < 4 {
+            return;
+        }
+        let c = &a.cells[cell as usize];
+        if c.busy || c.dominated || !a.in_search_window(c.frames, from_frame, to_frame) {
+            return;
+        }
+        let Some((m, d)) = inc.pose_match_ahead(a, c, thresh) else {
+            return;
+        };
+        let bucket = m / 16;
+        let accept = match self.pose_prop_best.get(&bucket) {
+            None => true,
+            Some(&(bf, bd)) => c.frames < bf || d + 25.0 < bd,
+        };
+        if accept && self.pose_prop_queue.len() < 256 && self.pose_prop_seen.insert((cell, bucket)) {
+            let prev = self.pose_prop_best.entry(bucket).or_insert((c.frames, d));
+            prev.0 = prev.0.min(c.frames);
+            prev.1 = prev.1.min(d);
+            self.pose_prop_queue.push_back((cell, m));
+        }
+    }
+
+    pub fn pop_pose_prop(&mut self) -> Option<(u32, usize)> {
+        let item = self.pose_prop_queue.pop_front()?;
+        self.pose_prop_seen.remove(&(item.0, item.1 / 16));
+        Some(item)
+    }
+
+    pub fn pose_prop_queue_len(&self) -> usize {
+        self.pose_prop_queue.len()
     }
 
     /// Automatic cross-game segment grafting gate (`--guide-m64`): when a
@@ -3122,6 +3276,7 @@ impl Speed {
                      "cooled_skips": p.cooled_skips, "soft_bridges": p.soft_bridges,
                      "guide_grafts_tried": p.guide_grafts_tried, "guide_grafts_hit": p.guide_grafts_hit,
                      "guide_graft_max_span": p.guide_graft_max_span, "guide_graft_cells": p.guide_graft_cells,
+                     "pose_props_tried": p.pose_props_tried, "pose_props_hit": p.pose_props_hit,
                      "queue": self.queue.len(), "seen": self.seen.len()},
             "anchors": {
                 "total": r.anchors.len(),
@@ -4191,4 +4346,76 @@ mod tests {
         assert_eq!(guide.guide_anchor(&a, &a.cells[0]), Some((0, 0.0)));
     }
 
+    #[test]
+    fn pose_matched_time_shifted_prop_replays_future_blj_suffix_on_early_arrival() {
+        // Simulate THI BLJ: incumbent walks slowly for frames 0..165, stands idle at x = 2000 for
+        // frames 166..200 (like JP's 34f idle before BLJ), then launches BLJ on frames 201..219!
+        let tree = Tree::load(ROOT).unwrap();
+        let mut sts = Vec::new();
+        for f in 0u32..220 {
+            let x = if f < 166 {
+                f as f32 * 12.0
+            } else if f <= 200 {
+                2000.0
+            } else {
+                2000.0 + (f - 200) as f32 * 80.0
+            };
+            let mut s = at(f, x, 13, 85);
+            s.coins = 70;
+            sts.push(s);
+        }
+        let mut inputs = vec![GamePad::new(0, 0, -40); sts.len()];
+        // Distinct BLJ inputs starting at frame 201!
+        for pad in &mut inputs[201..] {
+            *pad = GamePad::new(0xA000, 0, 127);
+        }
+        let inc = Route::new("incumbent".into(), 0, inputs, &sts, &tree);
+
+        // Early arrival cell reaches x = 2010 at frame 55 (-145f ahead of incumbent frame 200!).
+        let sv = dummy_save();
+        let mut s_early = at(55, 2010.0, 13, 85);
+        s_early.coins = 70;
+        let z = crate::search::zone(&s_early);
+        let mut a = Archive::new(&sv, &sv, tree.key(&s_early), z);
+        a.cells[0].frames = 55;
+        a.cells[0].pos = [2010, 0, 0];
+        a.cells[0].coins = 70;
+
+        let mut sp = Speed::new(inc);
+        sp.check_pose_prop(&a, 0, 0, 0);
+        assert_eq!(sp.pose_prop_queue_len(), 1);
+        let (cid, m) = sp.pop_pose_prop().unwrap();
+        assert_eq!(cid, 0);
+        // Matched the future BLJ pose m = 200 (145 frames ahead of c.frames = 55)!
+        assert_eq!(m, 200);
+        // Suffix starting at m + 1 immediately replays the BLJ inputs (0xA000), not slow walk!
+        assert_eq!(sp.incumbent_route().unwrap().inputs[m + 1], GamePad::new(0xA000, 0, 127));
+
+        // Late arrival (c.frames = 210 >= 200) at x = 2010 must NOT queue backwards!
+        a.cells[0].frames = 210;
+        sp.check_pose_prop(&a, 0, 0, 0);
+        assert_eq!(sp.pose_prop_queue_len(), 0);
+
+        // Missing coins (65 < 70) must NOT match!
+        a.cells[0].frames = 55;
+        a.cells[0].coins = 65;
+        sp.check_pose_prop(&a, 0, 0, 0);
+        assert_eq!(sp.pose_prop_queue_len(), 0);
+
+        // Also works when `incumbent` is attached alongside a `--guide-m64 --keep-guide` route!
+        let inc_arc = sp.route.clone();
+        let guide = Route::from_guide_for_version(
+            "guide".into(),
+            vec![GamePad::default(); 25],
+            &sts[..25],
+            &tree,
+            0..25,
+            obrrt_core::Version::Us,
+        );
+        let mut sp_guided = Speed::new(guide);
+        sp_guided.incumbent = Some(inc_arc);
+        a.cells[0].coins = 70;
+        sp_guided.check_pose_prop(&a, 0, 0, 0);
+        assert_eq!(sp_guided.pop_pose_prop(), Some((0, 200)));
+    }
 }

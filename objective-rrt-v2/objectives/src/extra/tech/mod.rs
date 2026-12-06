@@ -50,6 +50,7 @@ pub mod star16;
 pub mod star120;
 pub mod pssabc;
 pub mod cupbraking;
+pub mod hyperbuild;
 pub mod bljany;
 pub mod bljfast;
 mod poleredirect;
@@ -104,6 +105,11 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("star120") { star120::generate_level(b, out); }
     if enabled("pssabc") { pssabc::generate_level(b, out); }
     if enabled("cupbraking") { cupbraking::generate(b, out); }
+    if enabled("hypercrawl") { hyperbuild::HyperCrawl::generate(b, out); }
+    if enabled("hyperwalkbuild") { hyperbuild::HyperWalkBuild::generate(b, out); }
+    if enabled("hyperholdwalk") { hyperbuild::HyperHoldWalk::generate(b, out); }
+    if enabled("hypershell") { hyperbuild::HyperShell::generate(b, out); }
+    if enabled("slopecarry") { hyperbuild::SlopeCarryRedirect::generate(b, out); }
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
     if enabled("thiblj") { thiblj::ThiBlj::generate(b, out); }
     if enabled("poleredirect") { poleredirect::PoleRedirect::generate(b, out); }
@@ -264,7 +270,32 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     course: Some(20),
 }, Technique {
     name: "cupbraking",
-    description: "Tech::CUpBrakingHsg: general level-agnostic C-Up braking HSG on slippery slopes (sin(slope) > 0.0755); enters ACT_BRAKING from ACT_CROUCH_SLIDE via INPUT_FIRST_PERSON (U_CBUTTONS) to suppress INPUT_ABOVE_SLIDE exits and build uncapped speed into convex corners, handing off to Tech::HyperWalk",
+    description: "Tech::BrakingHsg (alias Tech::CUpBrakingHsg, tech alias brakinghsg): generalized 3-way act_braking HSG on all accelerating slope classes via C-Up (INPUT_FIRST_PERSON), ShallowWater (floor_y < water_level, depth <= 120, pos.y <= water_level - 40, neutral stick), and SubSlipNeutral (below slippery threshold yet slopeAccel*sin > braking_decel, neutral stick), plus flat-ground BLJ speed reversal",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hypercrawl",
+    description: "Tech::HyperCrawl: ACT_CRAWLING (0x04008448) negative-speed wall-pin builder holding Z + uphill stick on non-sliding slopes (shallow water or sub-slip where slopeAccel*sin > 1.1f), exploiting GROUND_STEP_HIT_WALL positive-only (> 10f) clamp",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hyperwalkbuild",
+    description: "Tech::HyperWalkBuild: ACT_WALKING (0x04000440) negative-speed wall-pin builder exploiting update_walking_speed() missing negative clamp and push_or_sidle_wall (> 6f) positive-only clamp",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hyperholdwalk",
+    description: "Tech::HyperHoldWalk: ACT_HOLD_WALKING / ACT_HOLD_HEAVY_WALKING negative-speed wall-pin builder while carrying an object, exploiting update_walking_speed() missing negative clamp and (> 16f / > 10f) positive-only wall clamps",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hypershell",
+    description: "Tech::HyperShell: ACT_RIDING_SHELL_GROUND (0x20810446) negative-speed slope builder exploiting update_shell_speed() missing should_begin_sliding() check (works on TERRAIN_SLIDE) and missing negative clamp (> 64f only) while avoiding wall dismount",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "slopecarry",
+    description: "Tech::SlopeCarryRedirect: zero-friction common_landing_action slope carry (with ACT_*_LAND_STOP cancellation), act_decelerating C-Up / VERY_SLIPPERY wall-bounce preservation, wall-ignoring turnaround redirect, and uncapped ACT_CROUCH_SLIDE -> ACT_SLIDE_KICK (+370.5u g=-2.0 bounce) launch",
     tags: &[Tag::Movement],
     course: None,
 }, Technique {
@@ -430,6 +461,7 @@ pub fn parse(spec: &str) -> Result<HashSet<&'static str>, String> {
                 set.clear();
                 continue;
             }
+            "brakinghsg" => vec!["cupbraking"],
             _ => {
                 if let Some(tag) = Tag::ALL.iter().find(|t| t.name() == word) {
                     TECHNIQUES.iter().filter(|t| t.tags.contains(tag)).map(|t| t.name).collect()
@@ -489,6 +521,13 @@ mod tests {
         assert!(parse("-movement").unwrap().contains("gateclip"));
         assert!(parse("gateclip,none").unwrap().is_empty());
         assert!(parse("bogus").is_err());
+        // New speed-building techniques and `brakinghsg` alias for `cupbraking`.
+        assert!(parse("brakinghsg").unwrap().contains("cupbraking"));
+        assert!(!parse("all,-brakinghsg").unwrap().contains("cupbraking"));
+        for name in ["hypercrawl", "hyperwalkbuild", "hyperholdwalk", "hypershell", "slopecarry"] {
+            assert!(parse(name).unwrap().contains(name));
+            assert!(parse("movement").unwrap().contains(name));
+        }
     }
 }
 

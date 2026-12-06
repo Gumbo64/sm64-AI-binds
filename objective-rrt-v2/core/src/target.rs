@@ -92,6 +92,8 @@ pub enum BoundKind {
     EnemyLure,
     #[serde(rename = "Inverse::Cannon")]
     Cannon,
+    #[serde(rename = "Inverse::SpeedBuild")]
+    SpeedBuild,
 }
 
 impl BoundKind {
@@ -104,6 +106,7 @@ impl BoundKind {
             Self::PusherClip => "Inverse::PusherClip",
             Self::EnemyLure => "Inverse::EnemyLure",
             Self::Cannon => "Inverse::Cannon",
+            Self::SpeedBuild => "Inverse::SpeedBuild",
         }
     }
 }
@@ -117,6 +120,15 @@ pub struct BoundDirective {
     /// Optional explicit volume to carry momentum toward after contact.
     #[serde(default)]
     pub next_target: Option<TargetVolume>,
+    /// Minimum horizontal speed (`|fv|`) required on arrival (`Inverse::SpeedBuild`).
+    #[serde(default)]
+    pub min_speed: Option<f32>,
+    /// Optional target heading yaw (SM64 s16 units) on arrival (`Inverse::SpeedBuild`).
+    #[serde(default)]
+    pub target_yaw: Option<i16>,
+    /// Optional required SM64 action ID on arrival (`Inverse::SpeedBuild`).
+    #[serde(default)]
+    pub required_action: Option<u32>,
 }
 
 impl BoundDirective {
@@ -130,6 +142,16 @@ impl BoundDirective {
             if target.explicit().is_none() || matches!(self.kind, BoundKind::EnemyLure) {
                 return Err("next_target requires an explicit Box, Slab or Cylinder on a movement binding");
             }
+        }
+        if let Some(spd) = self.min_speed {
+            if !spd.is_finite() || spd < 0.0 {
+                return Err("min_speed must be finite and nonnegative");
+            }
+        }
+        if (self.min_speed.is_some() || self.target_yaw.is_some() || self.required_action.is_some())
+            && !matches!(self.kind, BoundKind::SpeedBuild)
+        {
+            return Err("min_speed, target_yaw and required_action are only valid on Inverse::SpeedBuild");
         }
         match (&self.kind, &self.target) {
             (BoundKind::Wallclip | BoundKind::PusherClip, TargetVolume::Slab { normal, .. })
@@ -432,5 +454,38 @@ mod tests {
         };
         assert_eq!(v.project([2., 3., 2.]), [2., 3., 2.]);
         assert_eq!(v.project([8., 10., 8.]), [5., 7., 5.]);
+    }
+
+    #[test]
+    fn speedbuild_bound_directive_validates_optional_constraints() {
+        let ok = BoundDirective {
+            kind: BoundKind::SpeedBuild,
+            target: TargetVolume::Cylinder {
+                x: 0.0,
+                z: 0.0,
+                r: 200.0,
+                y_min: -100.0,
+                y_max: 200.0,
+            },
+            weight: 4.0,
+            next_target: None,
+            min_speed: Some(150.0),
+            target_yaw: Some(0x4000),
+            required_action: Some(0x0100_088C),
+        };
+        assert!(ok.validate().is_ok());
+        assert_eq!(ok.kind.name(), "Inverse::SpeedBuild");
+
+        let neg_speed = BoundDirective {
+            min_speed: Some(-10.0),
+            ..ok.clone()
+        };
+        assert!(neg_speed.validate().is_err());
+
+        let wrong_kind = BoundDirective {
+            kind: BoundKind::InverseGoTo,
+            ..ok
+        };
+        assert!(wrong_kind.validate().is_err());
     }
 }
