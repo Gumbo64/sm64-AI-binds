@@ -1922,8 +1922,8 @@ fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
 fn trial_goal_coins_parses_and_gates_on_cell_coins() {
     use crate::config::TrialGoal;
     let g = TrialGoal::parse("coins:76@13.1").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)) });
-    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None });
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None });
+    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let castle = vec![(0, 0, (6 << 8) | 1)];
     let z = [0u8; 26];
@@ -1932,4 +1932,19 @@ fn trial_goal_coins_parses_and_gates_on_cell_coins() {
     assert!(!g.met_cell(&thi, true, [0; 3], &z, 80), "zoned coins goal waits for a non-busy cell");
     assert!(!g.met_cell(&castle, false, [0; 3], &z, 99));
     assert!(TrialGoal::parse("coins:10").unwrap().met_cell(&castle, true, [0; 3], &z, 10));
+}
+
+#[test]
+fn trial_goal_coins_box_requires_coins_and_box() {
+    use crate::config::TrialGoal;
+    let g = TrialGoal::parse("coins:76@13.1+box:-2250,-480,4780,-2480,-520,4660").unwrap();
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]) });
+    let thi = vec![(0, 0, (13 << 8) | 1)];
+    let z = [0u8; 26];
+    let inside = [-2300, -511, 4755];
+    assert!(g.met_cell(&thi, false, inside, &z, 76));
+    assert!(!g.met_cell(&thi, false, [-3188, -511, 2762], &z, 76), "coins alone outside the box is not the goal");
+    assert!(!g.met_cell(&thi, false, inside, &z, 75), "box alone without coins is not the goal");
+    assert!(!g.met_cell(&thi, false, [-2300, -470, 4755], &z, 80), "y bound is checked");
+    assert!(TrialGoal::parse("coins:76+box:1,2,3").is_err());
 }

@@ -1654,7 +1654,7 @@ _TRIAL_COURSE_MAP = {
 _TRIAL_COURSE_BY_IDX = {v: k for k, v in _TRIAL_COURSE_MAP.items()}
 _TRIAL_GOAL_RE = re.compile(
     r"^(stars:\d+(@\d+\.\d+)?(\+[A-Za-z0-9_]+:(0[xX][0-9a-fA-F]+|\d+))*|"
-    r"keys:\d+(@\d+\.\d+)?|coins:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
+    r"keys:\d+(@\d+\.\d+)?|coins:\d+(@\d+\.\d+)?(\+box:-?\d+(,-?\d+){5})?|zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
 )
 
 
@@ -1663,7 +1663,7 @@ def _parse_trial_goal(spec):
     if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
         raise CliError(
             f"--trial-goal '{spec}' is invalid.\n"
-            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A] | zone:L.A | ddd | grandstar | ending | credits "
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
             "(e.g. stars:27@26.1+BBH:1 or stars:23@6.1)"
         )
     if spec in ("grandstar", "grand-star"):
@@ -1674,9 +1674,14 @@ def _parse_trial_goal(spec):
         l, a = spec[5:].split(".")
         return {"kind": "zone", "level": int(l), "area": int(a)}
     if spec.startswith("coins:"):
-        head, _, z = spec[6:].partition("@")
+        body, _, b = spec[6:].partition("+box:")
+        head, _, z = body.partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
-        return {"kind": "coins", "n": int(head), "zone": zone}
+        bbox = None
+        if b:
+            v = [int(x) for x in b.split(",")]
+            bbox = [min(v[i], v[i + 3]) for i in range(3)] + [max(v[i], v[i + 3]) for i in range(3)]
+        return {"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox}
     if spec.startswith("keys:"):
         head, _, z = spec[5:].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
@@ -1860,7 +1865,9 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
     if kind == "zone":
         return accepts_zone and zone == (tg["level"], tg["area"])
     if kind == "coins":
-        return st.coins >= tg["n"] and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
+        bb = tg.get("bbox")
+        in_box = bb is None or all(bb[i] <= st.pos[i] <= bb[i + 3] for i in range(3))
+        return st.coins >= tg["n"] and in_box and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
     if kind == "ddd":
         if not accepts_zone or zone != (6, 3):
             return False
@@ -2628,7 +2635,7 @@ def main(argv=None):
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
-                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A] | zone:L.A | ddd | grandstar | ending | credits "
+                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
                          "(e.g. stars:27@26.1+BBH:1)")
     sp.add_argument("--speed-from", type=int, metavar="FRAME",
                     help="only optimize the loaded route from this frame on (atlas_search --speed-from)")
