@@ -1654,7 +1654,9 @@ _TRIAL_COURSE_MAP = {
 _TRIAL_COURSE_BY_IDX = {v: k for k, v in _TRIAL_COURSE_MAP.items()}
 _TRIAL_GOAL_RE = re.compile(
     r"^(stars:\d+(@\d+\.\d+)?(\+[A-Za-z0-9_]+:(0[xX][0-9a-fA-F]+|\d+))*|"
-    r"keys:\d+(@\d+\.\d+)?|coins:\d+(@\d+\.\d+)?(\+box:-?\d+(,-?\d+){5})?|zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
+    r"keys:\d+(@\d+\.\d+)?|"
+    r"coins:\d+(@\d+\.\d+)?(\+(box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?))*|"
+    r"zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
 )
 
 
@@ -1663,7 +1665,7 @@ def _parse_trial_goal(spec):
     if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
         raise CliError(
             f"--trial-goal '{spec}' is invalid.\n"
-            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | zone:L.A | ddd | grandstar | ending | credits "
             "(e.g. stars:27@26.1+BBH:1 or stars:23@6.1)"
         )
     if spec in ("grandstar", "grand-star"):
@@ -1674,14 +1676,24 @@ def _parse_trial_goal(spec):
         l, a = spec[5:].split(".")
         return {"kind": "zone", "level": int(l), "area": int(a)}
     if spec.startswith("coins:"):
-        body, _, b = spec[6:].partition("+box:")
-        head, _, z = body.partition("@")
+        parts = spec[6:].split("+")
+        head, _, z = parts[0].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
         bbox = None
-        if b:
-            v = [int(x) for x in b.split(",")]
-            bbox = [min(v[i], v[i + 3]) for i in range(3)] + [max(v[i], v[i + 3]) for i in range(3)]
-        return {"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox}
+        keep_obj = None
+        for p in parts[1:]:
+            if p.startswith("box:"):
+                v = [int(x) for x in p[4:].split(",")]
+                bbox = [min(v[i], v[i + 3]) for i in range(3)] + [max(v[i], v[i + 3]) for i in range(3)]
+            elif p.startswith("keep:"):
+                ks = p[5:]
+                slot_s, sep, bhv_s = ks.partition(":")
+                slot = int(slot_s)
+                if not (0 <= slot < jc.OBJECT_COUNT):
+                    raise CliError(f"--trial-goal '{spec}': +keep slot {slot} out of range 0..{jc.OBJECT_COUNT - 1}")
+                bhv = int(bhv_s, 16) if sep else None
+                keep_obj = (slot, bhv)
+        return {"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox, "keep_obj": keep_obj}
     if spec.startswith("keys:"):
         head, _, z = spec[5:].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
@@ -1867,7 +1879,14 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
     if kind == "coins":
         bb = tg.get("bbox")
         in_box = bb is None or all(bb[i] <= st.pos[i] <= bb[i + 3] for i in range(3))
-        return st.coins >= tg["n"] and in_box and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
+        keep = tg.get("keep_obj")
+        keep_ok = True
+        if keep is not None:
+            slot, bhv = keep
+            off = emu.A["gObjectPool"] + slot * jc.OBJECT_SIZE
+            active = jc.read_i16(emu.b, off + jc.OBJ_activeFlags)
+            keep_ok = bool(active & 0x0001) and (bhv is None or (jc.read_u32(emu.b, off + jc.OBJ_behavior) & 0xFFFFFF) == (bhv & 0xFFFFFF))
+        return st.coins >= tg["n"] and in_box and keep_ok and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
     if kind == "ddd":
         if not accepts_zone or zone != (6, 3):
             return False

@@ -3298,6 +3298,11 @@ impl Speed {
             if let Some(next_aid) = self.route.next_zone_anchor.get(aid).copied().flatten() {
                 max_f = max_f.max(self.anchor_states[next_aid].best_frame);
                 any = true;
+            } else {
+                // This place has an open/terminal visit (the route ends in this
+                // zone without exiting it), so earlier exits of the same place
+                // must NOT dominate cells inside the terminal visit!
+                return None;
             }
         }
         any.then_some(max_f)
@@ -5518,5 +5523,26 @@ mod tests {
             fast_pads.len()
         );
         Ok(())
+    }
+
+    #[test]
+    fn max_exit_frame_open_terminal_revisit_does_not_dominate() {
+        // Simulate THI huge (13.1) -> THI tiny (13.2) -> THI huge (13.1) where the
+        // route ENDS inside 13.1 (e.g. a live-promoted coins+box trial goal).
+        // The earlier exit from 13.1 -> 13.2 must NOT dominate cells in the
+        // open terminal 13.1 visit!
+        let tree = Tree::load(r#"{"kind":"Root","children":[]}"#).unwrap();
+        let mut sts = Vec::new();
+        for f in 1u32..=60 {
+            let mut s = at(f, (f as f32) * 10.0, 13, 85);
+            s.area = if (21..=40).contains(&f) { 2 } else { 1 };
+            sts.push(s);
+        }
+        let r = Route::new("revisit-terminal".into(), 0, vec![GamePad::new(0, 0, 0); sts.len()], &sts, &tree);
+        let sp = Speed::new(r);
+        // 13.2 exited cleanly at f=41 -> still has an exit ceiling.
+        assert_eq!(sp.max_exit_frame((13 << 8) | 2, 85, 0, 0, 0), Some(41));
+        // 13.1 was exited at f=21 AND later re-entered at f=41 without exiting -> MUST be None!
+        assert_eq!(sp.max_exit_frame((13 << 8) | 1, 85, 0, 0, 0), None);
     }
 }

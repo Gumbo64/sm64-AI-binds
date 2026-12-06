@@ -1922,8 +1922,8 @@ fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
 fn trial_goal_coins_parses_and_gates_on_cell_coins() {
     use crate::config::TrialGoal;
     let g = TrialGoal::parse("coins:76@13.1").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None });
-    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None });
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None, keep_obj: None });
+    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None, keep_obj: None });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let castle = vec![(0, 0, (6 << 8) | 1)];
     let z = [0u8; 26];
@@ -1935,10 +1935,13 @@ fn trial_goal_coins_parses_and_gates_on_cell_coins() {
 }
 
 #[test]
-fn trial_goal_coins_box_requires_coins_and_box() {
+fn trial_goal_coins_box_and_keep_obj_parse_and_check_mem() {
     use crate::config::TrialGoal;
+    use crate::search::{AsyncRound, async_round_outcome, object_slot_alive_in_mem};
+    use obrrt_core::layout::{ACTIVE_FLAG_ACTIVE, OBJ_activeFlags, OBJ_behavior, OBJECT_SIZE};
+
     let g = TrialGoal::parse("coins:76@13.1+box:-2250,-480,4780,-2480,-520,4660").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]) });
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]), keep_obj: None });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let z = [0u8; 26];
     let inside = [-2300, -511, 4755];
@@ -1947,4 +1950,28 @@ fn trial_goal_coins_box_requires_coins_and_box() {
     assert!(!g.met_cell(&thi, false, inside, &z, 75), "box alone without coins is not the goal");
     assert!(!g.met_cell(&thi, false, [-2300, -470, 4755], &z, 80), "y bound is checked");
     assert!(TrialGoal::parse("coins:76+box:1,2,3").is_err());
+
+    let gk = TrialGoal::parse("coins:95@13.1+box:5600,-1800,-3500,5900,-1500,-3200+keep:137:0x007f5380").unwrap();
+    assert_eq!(gk.keep_obj(), Some((137, Some(0x007f5380))));
+    let gk2 = TrialGoal::parse("coins:95@13.1+keep:137+box:5600,-1800,-3500,5900,-1500,-3200").unwrap();
+    assert_eq!(gk2.keep_obj(), Some((137, None)));
+    assert!(TrialGoal::parse("coins:95+keep:240").is_err(), "slot >= 240 must be rejected");
+    assert!(TrialGoal::parse("coins:95+keep:137:nothex").is_err());
+
+    let pool = 0x1000u32;
+    let mut mem = vec![0u8; pool as usize + 140 * OBJECT_SIZE];
+    let off = pool as usize + 137 * OBJECT_SIZE;
+    assert!(!object_slot_alive_in_mem(&mem, pool, 137, None));
+    mem[off + OBJ_activeFlags..off + OBJ_activeFlags + 2].copy_from_slice(&(ACTIVE_FLAG_ACTIVE as i16).to_le_bytes());
+    mem[off + OBJ_behavior..off + OBJ_behavior + 4].copy_from_slice(&0x807f5380u32.to_le_bytes());
+    assert!(object_slot_alive_in_mem(&mem, pool, 137, None));
+    assert!(object_slot_alive_in_mem(&mem, pool, 137, Some(0x007f5380)));
+    assert!(!object_slot_alive_in_mem(&mem, pool, 137, Some(0x00123456)));
+    mem[off + OBJ_activeFlags..off + OBJ_activeFlags + 2].copy_from_slice(&0i16.to_le_bytes());
+    assert!(!object_slot_alive_in_mem(&mem, pool, 137, Some(0x007f5380)));
+
+    assert_eq!(async_round_outcome(true, false), AsyncRound::Stop);
+    assert_eq!(async_round_outcome(true, true), AsyncRound::Stop);
+    assert_eq!(async_round_outcome(false, true), AsyncRound::Restart);
+    assert_eq!(async_round_outcome(false, false), AsyncRound::Starved);
 }

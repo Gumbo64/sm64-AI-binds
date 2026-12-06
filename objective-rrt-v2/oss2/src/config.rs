@@ -18,14 +18,12 @@ use sm64_ai::noise::Variant;
 pub enum TrialGoal {
     Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26] },
     Keys { n: u8, zone: Option<(u16, u8)> },
-    /// `coins:N[@L.A]`: the in-level coin counter (`st.coins`) reaches `N`
-    /// (optionally while in zone `L.A` and not busy). Gives short sub-window
-    /// searches (e.g. "+10 blue coins by offset +72") a real finish line.
-    /// `coins:N[@L.A]+box:x0,y0,z0,x1,y1,z1` additionally requires Mario's
-    /// position inside the (inclusive, order-free) box, so the search must
-    /// take the coins *and* arrive at the next route waypoint (e.g. THI's BLJ
-    /// site) rather than finishing the coin count while heading the wrong way.
-    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]> },
+    /// `coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]]`:
+    /// the in-level coin counter (`st.coins`) reaches `N` (optionally while in
+    /// zone `L.A` and not busy, inside the inclusive order-free box, and without
+    /// consuming/despawning object pool slot `SLOT` [with optional low-24-bit
+    /// behavior pointer `BHV`] at or after `--trial-from`).
+    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)> },
     Zone { level: u16, area: u8 },
     DddSub,
     GrandStar,
@@ -128,26 +126,58 @@ impl TrialGoal {
             return Ok(TrialGoal::Keys { n, zone });
         }
         if let Some(rest) = s.strip_prefix("coins:") {
-            let (head, bbox) = match rest.split_once("+box:") {
-                Some((h, b)) => {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let mut bbox = None;
+            let mut keep_obj = None;
+            for mod_spec in parts {
+                if let Some(b) = mod_spec.strip_prefix("box:") {
                     let v: Vec<i16> = b.split(',').map(|x| x.trim().parse::<i16>()).collect::<Result<_, _>>()?;
                     anyhow::ensure!(v.len() == 6, "coins goal +box: needs x0,y0,z0,x1,y1,z1, got '{b}'");
-                    let bb = [v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]), v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5])];
-                    (h, Some(bb))
+                    bbox = Some([v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]), v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5])]);
+                } else if let Some(k) = mod_spec.strip_prefix("keep:") {
+                    let (slot_s, bhv) = match k.split_once(':') {
+                        Some((ss, bs)) => {
+                            let hex = bs.strip_prefix("0x").or_else(|| bs.strip_prefix("0X"))
+                                .ok_or_else(|| anyhow::anyhow!("coins goal +keep: behavior must be 0x... hex, got '{bs}'"))?;
+                            let b = u32::from_str_radix(hex, 16)
+                                .map_err(|_| anyhow::anyhow!("coins goal +keep: invalid hex behavior '{bs}'"))?;
+                            (ss, Some(b))
+                        }
+                        None => (k, None),
+                    };
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("coins goal +keep: invalid object slot '{slot_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "coins goal +keep: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    keep_obj = Some((slot, bhv));
+                } else {
+                    anyhow::bail!("coins goal: unknown modifier '+{mod_spec}' (expected +box:... or +keep:SLOT[:0xBHV])");
                 }
-                None => (rest, None),
-            };
+            }
             let (n, zone) = match head.split_once('@') {
                 Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
                 None => (head.parse()?, None),
             };
-            return Ok(TrialGoal::Coins { n, zone, bbox });
+            return Ok(TrialGoal::Coins { n, zone, bbox, keep_obj });
         }
         if let Some(rest) = s.strip_prefix("zone:") {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
+    }
+
+    /// Object pool slot (and optional behavior pointer) that must remain active
+    /// on every frame at or after `--trial-from`.
+    pub fn keep_obj(self) -> Option<(u16, Option<u32>)> {
+        match self {
+            TrialGoal::Coins { keep_obj, .. } => keep_obj,
+            _ => None,
+        }
     }
 
     /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
@@ -179,7 +209,7 @@ impl TrialGoal {
             TrialGoal::Keys { n, zone } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
             }
-            TrialGoal::Coins { n, zone, bbox } => {
+            TrialGoal::Coins { n, zone, bbox, .. } => {
                 coins >= n
                     && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))

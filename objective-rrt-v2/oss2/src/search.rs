@@ -105,6 +105,50 @@ pub(crate) fn or_supply_sig_in_key(key: &mut Vec<crate::archive::Entry>, tree: &
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum AsyncRound {
+    Stop,
+    Restart,
+    Starved,
+}
+
+pub(crate) fn async_round_outcome(stopped: bool, replaced: bool) -> AsyncRound {
+    if stopped {
+        AsyncRound::Stop
+    } else if replaced {
+        AsyncRound::Restart
+    } else {
+        AsyncRound::Starved
+    }
+}
+
+pub(crate) fn object_slot_alive_in_mem(mem: &[u8], g_object_pool: u32, slot: u16, req_bhv: Option<u32>) -> bool {
+    use obrrt_core::layout::{ACTIVE_FLAG_ACTIVE, OBJ_activeFlags, OBJ_behavior, OBJECT_POOL_CAPACITY, OBJECT_SIZE};
+    if (slot as u32) >= OBJECT_POOL_CAPACITY {
+        return false;
+    }
+    let off = g_object_pool as usize + (slot as usize) * OBJECT_SIZE;
+    if off + OBJ_behavior + 4 > mem.len() {
+        return false;
+    }
+    let active = i16::from_le_bytes(mem[off + OBJ_activeFlags..off + OBJ_activeFlags + 2].try_into().unwrap()) as u16 as u32;
+    if active & ACTIVE_FLAG_ACTIVE == 0 {
+        return false;
+    }
+    match req_bhv {
+        Some(want) => {
+            let bhv = u32::from_le_bytes(mem[off + OBJ_behavior..off + OBJ_behavior + 4].try_into().unwrap());
+            (bhv & 0x00FF_FFFF) == (want & 0x00FF_FFFF)
+        }
+        None => true,
+    }
+}
+
+fn object_slot_alive(game: &SM64Game, slot: u16, req_bhv: Option<u32>) -> bool {
+    let pool = obrrt_core::layout::addrs().gObjectPool;
+    game.with_memory(|mem| object_slot_alive_in_mem(mem, pool, slot, req_bhv))
+}
+
 pub(crate) fn play_on_loaded(
     game: &mut SM64Game,
     archive: &Archive,
@@ -136,6 +180,7 @@ pub(crate) fn play_on_loaded(
     // A final-fight rollout must offer the first grab even with end-only harvest.
     let watch_grand_star = archive.trial_goal == Some(crate::config::TrialGoal::GrandStar)
         && start_st.level == 34;
+    let keep_obj = archive.trial_goal.and_then(|tg| tg.keep_obj());
     for t in 0..n {
         let next_frames = cell_frames + t as u32 + 1;
         if next_frames >= archive.trial_cap {
@@ -144,6 +189,15 @@ pub(crate) fn play_on_loaded(
             break;
         }
         if game.step_game(inputs[t]).is_err() {
+            inputs.truncate(t);
+            last_star_fall = false;
+            break;
+        }
+        if deaths
+            && next_frames >= archive.trial_from
+            && let Some((slot, req_bhv)) = keep_obj
+            && !object_slot_alive(game, slot, req_bhv)
+        {
             inputs.truncate(t);
             last_star_fall = false;
             break;
@@ -2915,11 +2969,15 @@ impl Search {
                 Some(Job::Pellet { src, op, inputs })
             })
             .collect();
+        if jobs.is_empty() {
+            return Ok(());
+        }
+        let n_jobs = jobs.len();
         // Assign each job to the worker whose last restored `(node, zone)`
         // matches best (preserving merge order via `orig_idx`), maximizing L2/L3
         // cache warmth across consecutive batches without changing RNG order.
         let mut jobs_opt: Vec<Option<(usize, Job)>> = jobs.into_iter().enumerate().map(Some).collect();
-        let mut assigned: Vec<(usize, Job)> = Vec::with_capacity(self.workers.len());
+        let mut assigned: Vec<(usize, Job)> = Vec::with_capacity(n_jobs);
         let job_node_zone = |j: &Job| -> (u32, u32) {
             let src = match *j {
                 Job::Pellet { src, .. } | Job::Ga { src, .. } => src,
@@ -2927,7 +2985,7 @@ impl Search {
             let n = self.archive.cells[src].node;
             (n, self.archive.nodes[n as usize].zone)
         };
-        for w in &self.workers {
+        for w in self.workers.iter().take(n_jobs) {
             let best_pos = jobs_opt
                 .iter()
                 .enumerate()
@@ -3192,17 +3250,34 @@ impl Search {
         // stop are merged once (the drain loop in `run_async_once`), none lost.
         loop {
             let before = self.speed.as_ref().map(|s| Arc::as_ptr(&s.route));
+            let mut stopped = false;
             let mut replaced = false;
             self.run_async_once(|s| {
                 let stop = on_step(s)?;
-                if !stop && route_replaced(before, s.speed.as_ref().map(|x| &x.route)) {
+                if stop {
+                    stopped = true;
+                    return Ok(true);
+                }
+                if route_replaced(before, s.speed.as_ref().map(|x| &x.route)) {
                     replaced = true;
                     return Ok(true);
                 }
-                Ok(stop)
+                Ok(false)
             })?;
-            if !replaced {
-                return Ok(());
+            match async_round_outcome(stopped, replaced) {
+                AsyncRound::Stop => return Ok(()),
+                AsyncRound::Restart => {}
+                AsyncRound::Starved => {
+                    eprintln!(
+                        "WARN: async workers starved at iter {} (select() returned None); falling back to sync iterate",
+                        self.rollouts
+                    );
+                    let r0 = self.rollouts;
+                    self.iterate()?;
+                    if on_step(self)? || self.rollouts == r0 {
+                        return Ok(());
+                    }
+                }
             }
         }
     }
