@@ -1385,6 +1385,25 @@ impl Search {
         Ok(())
     }
 
+    /// Build and stage the target-ROM incumbent `Route` into `self.speed` without
+    /// mutating `AdaptiveRegime` defaults, so a subsequent `attach_human_guide()`
+    /// preserves `sp.incumbent` and enables pose-matched time-shifted `prop`
+    /// alongside `--guide-m64`.
+    pub fn attach_incumbent_route(&mut self, source: &str, inputs: &[GamePad]) -> Result<()> {
+        use crate::speed::{Route, Speed};
+        anyhow::ensure!(!inputs.is_empty(), "{source}: empty .m64");
+        let game = &mut self.workers[0].game;
+        self.archive.restore(game, 0)?;
+        let mut sts = Vec::with_capacity(inputs.len());
+        for (t, &pad) in inputs.iter().enumerate() {
+            game.step_game(pad)?;
+            sts.push(read_state(game, t as u32 + 1, self.tree.objects));
+        }
+        let route = Route::new(source.to_string(), 0, inputs.to_vec(), &sts, &self.tree);
+        self.speed = Some(Speed::new(route));
+        Ok(())
+    }
+
     /// Attach an external human guide (`--guide-m64` / `--guide-rom`, possibly
     /// from another ROM version or global star/frame offset) WITHOUT inserting
     /// any guide states into `self.archive`! Pre-aligned archive cells in the

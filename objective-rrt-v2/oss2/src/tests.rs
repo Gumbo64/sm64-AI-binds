@@ -1182,16 +1182,16 @@ fn rng_toggle_spatially_scoped_to_rng_lens() {
 fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
     let tree = Tree::load(include_str!("../atlases/star120_jp.json")).unwrap();
     // Coordinates and seeds observed while controllable on the JP replays.
-    for (name, area, stars, pos, seed, timer, timer_mod) in [
-        ("PreWFPaintingRng", 1, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 32),
-        ("PreBoBPaintingRng", 1, 21, [-5172.0, 437.0, -464.0], 0x89a8, 24121, 0),
-        ("PreHMCPaintingRng", 3, 52, [1456.0, -1074.0, -2585.0], 0x6c64, 65047, 0),
-        ("PreJRBPaintingRng", 1, 68, [4279.0, 522.0, -133.0], 0x649c, 83134, 2),
+    for (name, area, min_stars, max_stars, pos, seed, timer, timer_mod) in [
+        ("PreWFPaintingRng", 1, 15, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 32),
+        ("PreBoBPaintingRng", 1, 21, 21, [-5172.0, 437.0, -464.0], 0x89a8, 24121, 0),
+        ("PreHMCPaintingRng", 3, 44, 52, [1456.0, -1074.0, -2585.0], 0x6c64, 65047, 0),
+        ("PreJRBPaintingRng", 1, 68, 68, [4279.0, 522.0, -133.0], 0x649c, 83134, 2),
     ] {
         let lens = tree.insts.iter().find(|i| i.name.as_deref() == Some(name)).unwrap();
         let fields = |s: &St| of(&tree.key(s), lens.id as u16);
         let mut s = st(pos, 30.0, 6, area, 0);
-        s.stars = stars;
+        s.stars = min_stars;
         s.rng_seed = seed;
         s.global_timer = timer;
         let mut expected = vec![(0, i32::from(seed))];
@@ -1201,18 +1201,20 @@ fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
         expected.push((2, 1));
         assert_eq!(fields(&s), expected, "{name}");
         assert!(crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+        s.stars = max_stars;
+        assert_eq!(fields(&s), expected, "{name}");
 
         // The JRB course entry seed is not a target at this hub checkpoint.
         s.rng_seed = if name == "PreJRBPaintingRng" { 0xf949 } else { seed ^ 1 };
         let miss = fields(&s);
         assert!(!miss.is_empty() && !miss.contains(&(2, 1)), "{name}");
         s.rng_seed = seed;
-        s.stars -= 1;
+        s.stars = min_stars - 1;
         assert!(fields(&s).is_empty(), "{name}");
         assert!(!crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
-        s.stars += 2;
+        s.stars = max_stars + 1;
         assert!(fields(&s).is_empty(), "{name}");
-        s.stars = stars;
+        s.stars = min_stars;
         s.action = 0x1300; // ACT_DISAPPEARED during the painting warp.
         assert!(fields(&s).is_empty(), "{name}");
         assert!(!crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");

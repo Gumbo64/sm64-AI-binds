@@ -748,6 +748,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
             // A loaded run that reaches the Grand Star is the completion to
             // beat: never promote/export a slower live ending over it.
             let gs = search.adopt_incumbent(&pads)?;
+            // Preserve the target-ROM incumbent `Route` before `attach_human_guide`
+            // so pose-matched time-shifted `prop` runs alongside `--guide-m64`!
+            search.attach_incumbent_route(m64_path, &pads)?;
             let n = search.seed(pads)?;
             println!("load-m64 (guide-mode seed): {m64_path}: loaded {n} Atlas buckets ({n_frames} frames)");
             if let Some(f) = gs {

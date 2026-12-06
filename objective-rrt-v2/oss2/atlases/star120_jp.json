@@ -1597,7 +1597,7 @@
               ],
               "radius": 560,
               "min_stars": 44,
-              "max_stars": 44,
+              "max_stars": 52,
               "controllable_only": true,
               "rng_buckets": 16,
               "target_seeds": [
