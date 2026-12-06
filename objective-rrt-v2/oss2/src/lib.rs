@@ -33,6 +33,7 @@ pub mod matrix;
 pub mod memstats;
 pub mod rom;
 pub mod rng_lut;
+pub mod route_graph;
 pub mod run;
 pub mod search;
 pub mod segment;

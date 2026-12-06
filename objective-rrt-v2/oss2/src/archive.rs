@@ -496,6 +496,10 @@ pub struct Archive {
     /// Interned 120-star bitsets (`St::collected()`) referenced by `Cell::star_set`.
     star_sets: Vec<[u8; 26]>,
     star_set_map: HashMap<[u8; 26], u32>,
+    /// Optional decoupled [`crate::segment::RoutePolicy`] hook governing port admission
+    /// (`admits_port`) and monotonic frontier progress (`route_progress`), replacing
+    /// hardcoded linear `min_stars`/`max_stars` gates and legacy 16★ `stage_bonus`.
+    pub route_policy: Option<Arc<dyn crate::segment::RoutePolicy>>,
 }
 
 /// Result of a live subtree replay. A pruned edge also discards its descendants.
@@ -645,6 +649,7 @@ impl Archive {
             trial_best: None,
             star_sets: vec![[0u8; 26]],
             star_set_map: HashMap::from([([0u8; 26], 0u32)]),
+            route_policy: None,
         };
         let save = a.packer.pack(power_on, zone);
         a.put_save(0, save);
@@ -2107,7 +2112,25 @@ impl Archive {
         } else {
             stars_i
         };
-        let stage_prog = keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus;
+        let policy_prog = self.route_policy.as_ref().and_then(|policy| {
+            let c = &self.cells[i];
+            let sb = self.cell_star_bits(c);
+            let port = Self::port_state_from_parts(
+                lv_ar as u32,
+                c.caps,
+                keys_i.max(0) as u8,
+                ddd != 0,
+                c.ttc_speed,
+                c.gt_mod64,
+                c.rng_seed,
+                stars_i.max(0) as u16,
+                sb,
+            );
+            policy.route_progress(&port)
+        });
+        let stage_prog = policy_prog.unwrap_or_else(|| {
+            keys_i * 1000 + eff_stars * 20 + ddd * 10 + route_stage_bonus
+        });
         let sub_prog = rc_bonus + coins_bonus + hold * 12 + near_star_bonus + boss_bonus + switch_bonus + count_bonus + alt_bonus;
         let g = &mut self.groups[group as usize];
         g.cells.push(i as u32);
@@ -2181,9 +2204,82 @@ impl Archive {
         node
     }
 
+    /// Attaches (or clears) a decoupled [`crate::segment::RoutePolicy`] hook on this archive.
+    pub fn set_route_policy(&mut self, policy: Option<Arc<dyn crate::segment::RoutePolicy>>) {
+        self.route_policy = policy;
+    }
+
+    /// Builds a lightweight [`crate::segment::PortState`] snapshot from a cell's fields
+    /// for `RoutePolicy::admits_port` / `RoutePolicy::route_progress`.
+    fn port_state_from_parts(
+        zone: u32,
+        caps: u8,
+        keys: u8,
+        ddd_sub: bool,
+        ttc_speed: u8,
+        gt_mod64: u8,
+        rng_seed: u16,
+        star_count: u16,
+        star_bits: [u8; 26],
+    ) -> crate::segment::PortState {
+        crate::segment::PortState {
+            zone,
+            exit_from_level: 0,
+            port_key: crate::segment::PortKey::empty(),
+            boundary_key: Vec::new(),
+            caps,
+            keys,
+            ddd_sub,
+            ttc_speed,
+            water_step: 0,
+            gt_mod64: gt_mod64 & 63,
+            rng_seed,
+            rng_known: true,
+            star_count,
+            star_bits,
+        }
+    }
+
+    /// Returns `true` iff the attached `RoutePolicy` (if any) admits `f`.
+    fn route_policy_admits(&self, f: &Found) -> bool {
+        let Some(policy) = &self.route_policy else {
+            return true;
+        };
+        let (ky, st) = {
+            let mut ky = 0u8;
+            let mut st = 0u16;
+            for e in &f.key {
+                if e.0 == 0 {
+                    if e.1 == 1 {
+                        ky = e.2.max(0) as u8;
+                    } else if e.1 == 2 {
+                        st = e.2.max(0) as u16;
+                    }
+                }
+            }
+            (ky, st)
+        };
+        let ddd_sub = (f.star_bits[8] & 1) != 0;
+        let port = Self::port_state_from_parts(
+            f.zone,
+            f.caps,
+            ky,
+            ddd_sub,
+            f.ttc_speed,
+            f.gt_mod64,
+            f.rng_seed,
+            st,
+            f.star_bits,
+        );
+        policy.admits_port(&port)
+    }
+
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
     pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+        if !self.route_policy_admits(&f) {
+            return None;
+        }
         if let Some(mut ports) = self.ports.take() {
             if let Err(err) = ports.touch_key(self, &f.key) {
                 self.cold_error.get_or_insert(err);

@@ -1,15 +1,16 @@
-//! Unified `BoundaryKey` + `Segment` Algebra and decoupled `RoutePolicy`.
+//! Unified Projected-`Port`, STRIPS `Segment` Algebra, 2D Pareto `HubDial`,
+//! and decoupled `RoutePolicy` trait.
 //!
-//! This module cleanly separates three layers that were previously tangled:
-//! 1. **Atlas (`Tree`)** — local physical bucketing and declarative `BoundaryKey`
-//!    projection (`Tree::boundary_key`), completely agnostic to global visit order.
-//! 2. **Segment Algebra (`PortState`, `Segment`, `RngPolicy`)** — STRIPS-style
-//!    edges between normalized boundary ports with exact modular `gt_mod64`
-//!    (`gGlobalTimer & 63`) transition arithmetic and 64-bit survival masks.
-//! 3. **Route Graph / Policy (`RoutePolicy`, `GroupStage`, `GoalMode`)** — high-level
-//!    routing constraints (floor-grouped partial orders, candidate 16★ pools,
-//!    precedence DAGs, allowed transitions) that prune the `120!` combinatorial
-//!    explosion while reusing the exact same Atlas untouched.
+//! Cleanly separates three layers:
+//! 1. **Category Atlas (`Tree`)** — local physical bucketing, `StitchMode::{Hard, Soft}`,
+//!    and projected `PortKey` (`PortField` subset), completely agnostic to global visit order.
+//! 2. **Segment Algebra (`PortState`, `Segment`, `GtPhaseSpec`, `RngAcceptance`,
+//!    `RngTransition`, `HubDial`)** — STRIPS-style edges between normalized boundary
+//!    ports with exact modular `gt_mod64` (`gGlobalTimer & 63`), `ExitFromLevel`
+//!    pairwise hub tracking, `Opaque` non-commutative RNG modeling, and 2D Pareto
+//!    `(pad_frames, dgt_mod64, target_rng)` hub dialing.
+//! 3. **Route Policy & Nested SCC Condensation DAG (`RoutePolicy`, `route_graph`)** —
+//!    high-level legal-route constraints and exact 3-level SCC planning.
 
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
@@ -18,11 +19,16 @@ use std::sync::OnceLock;
 
 use anyhow::{Context, Result, bail};
 use obrrt_core::St;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use sm64_binds::GamePad;
 
 use crate::archive::Entry;
 use crate::objective::Tree;
+
+pub use crate::objective::{
+    CastleFloor, DEFAULT_SOFT_BRIDGE_FRAMES, PortField, PortFieldValue, PortKey,
+    PortProjectContext, PortSpec, StitchMode, pack_zone, water_step_from_st,
+};
 
 // ---------------------------------------------------------------------------
 // Star bitset helpers (exact match to `St::collected() -> [u8; 26]`)
@@ -108,6 +114,49 @@ pub fn course_byte_index(prefix: &str) -> Option<usize> {
     }
 }
 
+/// Maps a course prefix to its canonical SM64 `level` id.
+pub fn course_level_id(prefix: &str) -> Option<u16> {
+    match prefix {
+        "BBH" => Some(4),
+        "CCM" => Some(5),
+        "HMC" => Some(7),
+        "SSL" => Some(8),
+        "BOB" => Some(9),
+        "SL" => Some(10),
+        "WDW" => Some(11),
+        "JRB" => Some(12),
+        "THI" => Some(13),
+        "TTC" => Some(14),
+        "RR" => Some(15),
+        "BITDW" => Some(17),
+        "VCUTM" => Some(18),
+        "BITFS" => Some(19),
+        "SA" => Some(20),
+        "BITS" => Some(21),
+        "LLL" => Some(22),
+        "DDD" => Some(23),
+        "WF" => Some(24),
+        "PSS" => Some(27),
+        "COTMC" => Some(28),
+        "TOTWC" => Some(29),
+        "BOWSER1" => Some(30),
+        "WMOTR" => Some(31),
+        "BOWSER2" => Some(33),
+        "BOWSER3" => Some(34),
+        "TTM" => Some(36),
+        _ => None,
+    }
+}
+
+/// Extracts the course prefix from a visit name such as `"SL:S5+SL:100c"` -> `"SL"`.
+pub fn visit_course_prefix(label: &str) -> &str {
+    label
+        .split('+')
+        .next()
+        .and_then(|p| p.split(':').next())
+        .unwrap_or(label)
+}
+
 /// Parses a visit label like `"WF:S4+WF:100c"`, `"BOB:S1"`, or `"VCUTM:S1"`
 /// into its exact SM64 `StarMask` and star count.
 pub fn parse_visit_stars(label: &str) -> Result<(StarMask, u16)> {
@@ -145,6 +194,8 @@ pub fn parse_visit_stars(label: &str) -> Result<(StarMask, u16)> {
 // Fast exact SM64 `gRandomSeed16` advance over the 65,114-cycle
 // ---------------------------------------------------------------------------
 
+pub const RNG_CYCLE_LEN: usize = 65_114;
+
 struct RngCycle {
     seq: Vec<u16>,
     pos: Vec<u32>,
@@ -154,7 +205,7 @@ fn rng_cycle() -> &'static RngCycle {
     static CYCLE: OnceLock<RngCycle> = OnceLock::new();
     CYCLE.get_or_init(|| {
         let mut pos = vec![u32::MAX; 65536];
-        let mut seq = Vec::with_capacity(65114);
+        let mut seq = Vec::with_capacity(RNG_CYCLE_LEN);
         let mut s = 0u16;
         while pos[s as usize] == u32::MAX {
             pos[s as usize] = seq.len() as u32;
@@ -184,31 +235,51 @@ pub fn advance_rng(mut seed: u16, steps: u16) -> u16 {
     seed
 }
 
-// ---------------------------------------------------------------------------
-// Core Boundary + Segment Algebra
-// ---------------------------------------------------------------------------
-
-/// Packs `(level, area)` into the canonical OSS2 `zone` u32.
-#[inline]
-pub const fn pack_zone(level: u16, area: u8) -> u32 {
-    ((level as u32) << 8) | (area as u32)
+/// Forward RNG-call distance from `from` to `to` along the 65,114-cycle (`None` if off-cycle).
+pub fn rng_distance(from: u16, to: u16) -> Option<u16> {
+    let c = rng_cycle();
+    let a = c.pos[from as usize];
+    let b = c.pos[to as usize];
+    if a == u32::MAX || b == u32::MAX {
+        return None;
+    }
+    let d = if b >= a {
+        b - a
+    } else {
+        (c.seq.len() as u32) - (a - b)
+    };
+    Some(d as u16)
 }
 
-/// Normalized boundary node between segments.
+// ---------------------------------------------------------------------------
+// Normalized PortState + Projected PortKey Integration
+// ---------------------------------------------------------------------------
+
+/// Normalized boundary state between STRIPS segments.
 ///
-/// Crucially tracks modular `gt_mod64` (`0..=63`) instead of absolute frame
-/// count or `global_timer`, so segments remain reusable across reorderings and
-/// upstream speedups.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+/// Tracks exact modular `gt_mod64` (`0..=63`) instead of absolute `gGlobalTimer`,
+/// `exit_from_level` for accurate pairwise hub connectors, `rng_known` so
+/// `RngTransition::Opaque` never silently forges an RNG match, and a canonical
+/// projected [`PortKey`] for arbitrary `PortField` subsets & soft lenses.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct PortState {
     pub zone: u32,
+    /// Which painting/door level Mario exited from into the castle hub (`0` = none/inside course).
+    pub exit_from_level: u16,
+    /// Optional projected [`PortKey`] (for custom `PortField`s and `Soft` bridge lenses).
+    pub port_key: PortKey,
+    /// Legacy `Tree::boundary_key` entries (empty for Hard warp ports; populated for soft lenses).
     pub boundary_key: Vec<Entry>,
     pub caps: u8,
     pub keys: u8,
+    pub ddd_sub: bool,
     pub ttc_speed: u8,
+    pub water_step: u8,
     /// Exact modular `gGlobalTimer & 63` (`0..=63`) — NEVER absolute `gt`!
     pub gt_mod64: u8,
     pub rng_seed: u16,
+    /// `false` after an `RngTransition::Opaque` miss; forces a `HubDial` before any RNG-pinned edge.
+    pub rng_known: bool,
     pub star_count: u16,
     pub star_bits: StarMask,
 }
@@ -217,49 +288,155 @@ impl PortState {
     pub fn new(zone: u32, gt_mod64: u8, rng_seed: u16) -> Self {
         Self {
             zone,
+            exit_from_level: 0,
+            port_key: PortKey::empty(),
             boundary_key: Vec::new(),
             caps: 0,
             keys: 0,
+            ddd_sub: false,
             ttc_speed: 0,
+            water_step: 0,
             gt_mod64: gt_mod64 & 63,
             rng_seed,
+            rng_known: true,
             star_count: 0,
             star_bits: [0u8; 26],
         }
     }
 
-    /// Projects a live SM64 `St` onto a normalized `PortState` using `Tree::boundary_key`.
+    pub fn with_exit_from_level(mut self, level: u16) -> Self {
+        self.exit_from_level = level;
+        self
+    }
+
+    pub fn with_port_key(mut self, port_key: PortKey) -> Self {
+        self.port_key = port_key;
+        self
+    }
+
+    /// Projects a live SM64 `St` onto a normalized `PortState` using `Tree`.
     pub fn from_st(st: &St, tree: &Tree) -> Self {
+        Self::from_st_with_exit(st, tree, 0)
+    }
+
+    /// Projects a live SM64 `St` + `exit_from_level` onto a normalized `PortState`.
+    pub fn from_st_with_exit(st: &St, tree: &Tree, exit_from_level: u16) -> Self {
         let star_bits = st.collected();
+        let (port_key, _) = tree.port_key(st, exit_from_level);
         Self {
             zone: pack_zone(st.level, st.area),
+            exit_from_level,
+            port_key,
             boundary_key: tree.boundary_key(st),
             caps: (st.save_flags & 0x0E) as u8,
             keys: st.keys,
+            ddd_sub: ((st.course_stars[8] & 1) != 0) || ((st.save_flags & 0x100) != 0),
             ttc_speed: st.ttc_speed,
+            water_step: water_step_from_st(st),
             gt_mod64: (st.global_timer & 63) as u8,
             rng_seed: st.rng_seed,
+            rng_known: true,
             star_count: st.stars.max(0) as u16,
             star_bits,
         }
     }
+
+    /// Projects any subset of [`PortField`]s directly out of this `PortState`.
+    pub fn project(&self, fields: &[PortField]) -> PortKey {
+        let level = (self.zone >> 8) as u16;
+        let area = (self.zone & 0xFF) as u8;
+        let mut out = PortKey::empty();
+        for f in fields {
+            let v = match f {
+                PortField::Zone => PortFieldValue::U32(self.zone),
+                PortField::CastleFloor => {
+                    PortFieldValue::U32(CastleFloor::from_level_area(level, area) as u32)
+                }
+                PortField::CoursePainting => {
+                    let c = if matches!(level, 6 | 16 | 26) {
+                        self.exit_from_level
+                    } else {
+                        level
+                    };
+                    PortFieldValue::U32(c as u32)
+                }
+                PortField::ExitFromLevel => PortFieldValue::U32(self.exit_from_level as u32),
+                PortField::Stars => PortFieldValue::I32(self.star_count as i32),
+                PortField::StarBits => PortFieldValue::StarBits(self.star_bits),
+                PortField::Keys => PortFieldValue::U32(self.keys as u32),
+                PortField::Caps => PortFieldValue::U32(self.caps as u32),
+                PortField::DddSub => PortFieldValue::Bool(self.ddd_sub),
+                PortField::GtMod(p) => {
+                    let p_u8 = (*p).max(1);
+                    PortFieldValue::U32((self.gt_mod64 % p_u8) as u32)
+                }
+                PortField::RngSeed => {
+                    PortFieldValue::U32(if self.rng_known { self.rng_seed as u32 } else { u32::MAX })
+                }
+                PortField::TtcSpeed => PortFieldValue::U32(self.ttc_speed as u32),
+                PortField::WaterStep => PortFieldValue::U32(self.water_step as u32),
+                PortField::RedCoins => self
+                    .port_key
+                    .get(f)
+                    .cloned()
+                    .unwrap_or(PortFieldValue::I32(0)),
+                PortField::Coins => self
+                    .port_key
+                    .get(f)
+                    .cloned()
+                    .unwrap_or(PortFieldValue::I32(0)),
+                PortField::SoftLens(_) | PortField::Custom(_) => self
+                    .port_key
+                    .get(f)
+                    .cloned()
+                    .unwrap_or(PortFieldValue::FacetEntries(Vec::new())),
+            };
+            out.insert(f.clone(), v);
+        }
+        out
+    }
+
+    /// Canonicalizes RNG when no remaining downstream edge is RNG-pinned.
+    /// Leaves explicit structural/soft-lens `port_key` contracts intact.
+    #[inline]
+    pub fn canonicalize_rng(&mut self) {
+        self.rng_seed = 0;
+        self.rng_known = true;
+    }
+
+    /// Coarse castle floor of this port.
+    #[inline]
+    pub fn floor(&self) -> CastleFloor {
+        CastleFloor::from_level_area((self.zone >> 8) as u16, (self.zone & 0xFF) as u8)
+    }
 }
 
+// ---------------------------------------------------------------------------
+// GoalMode, Modular GT Phase, RNG Contracts, PaintingLoop & 2D Pareto HubDial
+// ---------------------------------------------------------------------------
+
 /// Category goal specification decoupled from the Atlas.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case")]
 pub enum GoalMode {
     /// Any-order star count target (e.g. 16★, 70★) — allows cross-map star swaps!
     StarCount {
         target_stars: u16,
+        #[serde(default)]
         required_keys: u8,
+        #[serde(default)]
         required_caps: u8,
+        #[serde(default)]
         required_zone: Option<u32>,
     },
     /// Exact star bitset target (e.g. 120★) — every specified star bit must be collected!
     StarBitset {
         target_bits: StarMask,
+        #[serde(default)]
         required_keys: u8,
+        #[serde(default)]
         required_caps: u8,
+        #[serde(default)]
         required_zone: Option<u32>,
     },
 }
@@ -311,82 +488,463 @@ impl GoalMode {
     }
 }
 
-/// How a segment depends on and transforms `gRandomSeed16`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RngPolicy {
-    /// Segment succeeds for any entry `rng_seed`.
-    /// If `burn` is `Some(k)`, exit RNG is `advance_rng(entry_rng, k)`.
-    /// If `burn` is `None`, exit RNG is preserved (or opaque).
-    Invariant { burn: Option<u16> },
-    /// Segment requires `entry_rng` to be listed in `accepted_seeds`.
-    /// `exit_map` maps `(entry_rng, entry_gt_mod64) -> exit_rng`, falling back to
-    /// `default_exit_rng` or `entry_rng`.
-    Pinned {
-        accepted_seeds: Vec<u16>,
-        exit_map: BTreeMap<(u16, u8), u16>,
-        default_exit_rng: Option<u16>,
+/// Exact modular `gGlobalTimer % 64` acceptance contract for a segment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct GtPhaseSpec {
+    /// Minimal period `P` dividing 64 (`1, 2, 4, 8, 16, 32, 64`).
+    pub period: u8,
+    /// 64-bit survival bitmask indexed by ABSOLUTE `entry_gt_mod64` (`0..=63`).
+    pub pass_mask: u64,
+}
+
+impl Default for GtPhaseSpec {
+    fn default() -> Self {
+        Self::any()
+    }
+}
+
+impl GtPhaseSpec {
+    #[inline]
+    pub const fn any() -> Self {
+        Self { period: 1, pass_mask: u64::MAX }
+    }
+
+    #[inline]
+    pub const fn exact(gt_mod64: u8) -> Self {
+        Self {
+            period: 64,
+            pass_mask: 1u64 << (gt_mod64 & 63),
+        }
+    }
+
+    #[inline]
+    pub const fn new(period: u8, abs_mask: u64) -> Self {
+        Self { period, pass_mask: abs_mask }
+    }
+
+    /// Rotates a relative `dgt = (gt - entry_gt_mod64) % 64` mask into absolute `gt_mod64` space.
+    #[inline]
+    pub const fn from_relative(entry_gt_mod64: u8, period: u8, rel_mask: u64) -> Self {
+        Self {
+            period,
+            pass_mask: rel_mask.rotate_left((entry_gt_mod64 & 63) as u32),
+        }
+    }
+
+    #[inline]
+    pub const fn admits(&self, gt_mod64: u8) -> bool {
+        ((self.pass_mask >> (gt_mod64 & 63)) & 1) != 0
+    }
+
+    #[inline]
+    pub const fn pass_count(&self) -> u32 {
+        self.pass_mask.count_ones()
+    }
+
+    #[inline]
+    pub const fn is_sensitive(&self) -> bool {
+        self.pass_mask != u64::MAX
+    }
+}
+
+/// Which entry `gRandomSeed16` values a segment accepts.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RngAcceptance {
+    /// Passes 100% of RNG seeds (verified 32/32).
+    #[default]
+    Any,
+    /// Verified subset of passing seeds (handles both 1/32 pinned & partial 18/32 / 19/32 visits).
+    Seeds { seeds: Vec<u16> },
+}
+
+impl RngAcceptance {
+    pub fn pinned(seed: u16) -> Self {
+        Self::Seeds { seeds: vec![seed] }
+    }
+
+    pub fn seeds(seeds: Vec<u16>) -> Self {
+        Self::Seeds { seeds }
+    }
+
+    #[inline]
+    pub fn is_pinned(&self) -> bool {
+        matches!(self, Self::Seeds { .. })
+    }
+
+    #[inline]
+    pub fn accepts(&self, rng_seed: u16, rng_known: bool) -> bool {
+        match self {
+            RngAcceptance::Any => true,
+            RngAcceptance::Seeds { seeds } => rng_known && seeds.contains(&rng_seed),
+        }
+    }
+
+    pub fn accepted_slice(&self) -> Option<&[u16]> {
+        match self {
+            RngAcceptance::Any => None,
+            RngAcceptance::Seeds { seeds } => Some(seeds),
+        }
+    }
+}
+
+/// How a segment transforms `gRandomSeed16` from entry to exit.
+#[derive(Clone, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RngTransition {
+    /// Exit RNG is identical to entry RNG (e.g. pause-menu wait or zero-RNG transition).
+    #[default]
+    Invariant,
+    /// Exact constant RNG-cycle step `advance_rng(entry_rng, burn)` (5/68 commutative visits).
+    FixedBurn { burn: u16 },
+    /// Exact measured `(entry_rng, entry_gt_mod64) -> exit_rng` table from WASM replay.
+    Table {
+        out_by_in: BTreeMap<(u16, u8), u16>,
+        default_exit: Option<u16>,
     },
-    /// Entry RNG can be dialed in the castle hub before painting entry at an
-    /// added frame cost up to `max_cost` (0 if `cur.rng_seed == target_seed`).
-    HubDialable {
-        target_seed: u16,
-        max_cost: u32,
-        exit_rng: u16,
+    /// Non-commutative RNG burn (63/68 invariant visits): uses exact cached `out_by_in`
+    /// when `(entry_rng, entry_gt_mod64)` matches a measured trace, otherwise marks exit
+    /// RNG as **unknown** (`rng_known = false`) so downstream RNG-pinned edges MUST pay a
+    /// `HubDial` or live-verify.
+    Opaque {
+        #[serde(default)]
+        out_by_in: BTreeMap<(u16, u8), u16>,
     },
 }
+
+impl RngTransition {
+    /// Applies this transition to `(entry_rng, entry_rng_known, entry_gt_mod64)`,
+    /// returning `(exit_rng, exit_rng_known)`.
+    pub fn apply(&self, entry_rng: u16, entry_rng_known: bool, entry_gt_mod64: u8) -> (u16, bool) {
+        let g = entry_gt_mod64 & 63;
+        match self {
+            RngTransition::Invariant => (entry_rng, entry_rng_known),
+            RngTransition::FixedBurn { burn } => {
+                if entry_rng_known {
+                    (advance_rng(entry_rng, *burn), true)
+                } else {
+                    (0, false)
+                }
+            }
+            RngTransition::Table { out_by_in, default_exit } => {
+                if entry_rng_known
+                    && let Some(&out) = out_by_in.get(&(entry_rng, g))
+                {
+                    return (out, true);
+                }
+                match default_exit {
+                    Some(x) => (*x, true),
+                    None => (0, false),
+                }
+            }
+            RngTransition::Opaque { out_by_in } => {
+                if entry_rng_known
+                    && let Some(&out) = out_by_in.get(&(entry_rng, g))
+                {
+                    (out, true)
+                } else {
+                    (0, false)
+                }
+            }
+        }
+    }
+}
+
+/// Shared painting-loop metadata for same-course consecutive stars (`SL`, `CCM`, `JRB`, ...).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct PaintingLoopMeta {
+    /// Course SM64 level id whose painting is shared.
+    pub course_level: u16,
+    /// Shared `jump_out -> land -> jump_in` frame sequence duration (e.g. 251f in SL/CCM/JRB).
+    pub loop_frames: u32,
+    /// SM64 minimum act-selector dwell (`>= 10f`; prevents overcounting JRB-style slack).
+    #[serde(default = "default_min_selector_dwell")]
+    pub min_selector_dwell: u32,
+}
+
+pub const MIN_ACT_SELECTOR_DWELL: u32 = 10;
+
+fn default_min_selector_dwell() -> u32 {
+    MIN_ACT_SELECTOR_DWELL
+}
+
+impl PaintingLoopMeta {
+    pub const fn new(course_level: u16, loop_frames: u32) -> Self {
+        Self {
+            course_level,
+            loop_frames,
+            min_selector_dwell: MIN_ACT_SELECTOR_DWELL,
+        }
+    }
+}
+
+/// One Pareto-optimal hub dial option shifting BOTH `(pad_frames, dgt_mod64)` and RNG.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct DialPoint {
+    /// Extra frames spent dialing in the castle hub (`0` for zero-frame RNG dials!).
+    pub pad_frames: u32,
+    /// Resulting `gGlobalTimer` phase shift modulo 64 (`0..=63`).
+    pub dgt_mod64: u8,
+    /// Resulting `gRandomSeed16` after the dial.
+    pub target_rng: u16,
+    /// Optional relative RNG-cycle advance delta (`Some(delta)` for commutative toggles).
+    #[serde(default)]
+    pub rng_delta: Option<u16>,
+}
+
+impl DialPoint {
+    pub const fn absolute(pad_frames: u32, target_rng: u16) -> Self {
+        Self {
+            pad_frames,
+            dgt_mod64: (pad_frames % 64) as u8,
+            target_rng,
+            rng_delta: None,
+        }
+    }
+
+    pub const fn with_dgt(pad_frames: u32, dgt_mod64: u8, target_rng: u16) -> Self {
+        Self {
+            pad_frames,
+            dgt_mod64: dgt_mod64 & 63,
+            target_rng,
+            rng_delta: None,
+        }
+    }
+
+    pub const fn relative(pad_frames: u32, rng_delta: u16) -> Self {
+        Self {
+            pad_frames,
+            dgt_mod64: (pad_frames % 64) as u8,
+            target_rng: 0,
+            rng_delta: Some(rng_delta),
+        }
+    }
+
+    /// True iff `self` Pareto-dominates `other` (same RNG & `dgt_mod64` outcome at `<= pad_frames`).
+    #[inline]
+    pub const fn dominates(&self, other: &DialPoint) -> bool {
+        self.dgt_mod64 == other.dgt_mod64
+            && self.target_rng == other.target_rng
+            && self.rng_delta_eq(other.rng_delta)
+            && self.pad_frames <= other.pad_frames
+    }
+
+    #[inline]
+    const fn rng_delta_eq(&self, other: Option<u16>) -> bool {
+        match (self.rng_delta, other) {
+            (None, None) => true,
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+/// 2D Pareto frontier over `(pad_frames, dgt_mod64, target_rng / rng_delta)` for hub dialing.
+///
+/// Keeps zero-frame RNG dials (`pad_frames == 0`) and minimal-pad phase dials cleanly
+/// composable without exploding state space.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HubDial {
+    pub points: Vec<DialPoint>,
+}
+
+impl HubDial {
+    pub fn new() -> Self {
+        Self { points: Vec::new() }
+    }
+
+    pub fn from_points(pts: impl IntoIterator<Item = DialPoint>) -> Self {
+        let mut d = Self::new();
+        for p in pts {
+            d.insert_pareto(p);
+        }
+        d
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.points.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.points.len()
+    }
+
+    /// Inserts `pt` while maintaining exact 2D Pareto minimality.
+    /// Returns `true` if `pt` was non-dominated and added.
+    pub fn insert_pareto(&mut self, mut pt: DialPoint) -> bool {
+        pt.dgt_mod64 &= 63;
+        if self.points.iter().any(|existing| existing.dominates(&pt)) {
+            return false;
+        }
+        self.points.retain(|existing| !pt.dominates(existing));
+        self.points.push(pt);
+        self.points.sort_by_key(|p| (p.pad_frames, p.dgt_mod64, p.target_rng, p.rng_delta));
+        true
+    }
+
+    /// Composes two 2D Pareto hub-dial frontiers, pruning every dominated combination.
+    pub fn compose(&self, other: &HubDial) -> HubDial {
+        if self.is_empty() {
+            return other.clone();
+        }
+        if other.is_empty() {
+            return self.clone();
+        }
+        let mut out = HubDial::new();
+        for a in &self.points {
+            for b in &other.points {
+                let pad_frames = a.pad_frames.saturating_add(b.pad_frames);
+                let dgt_mod64 = ((a.dgt_mod64 as u16 + b.dgt_mod64 as u16) % 64) as u8;
+                let (target_rng, rng_delta) = match (a.rng_delta, b.rng_delta) {
+                    (Some(da), Some(db)) => {
+                        let sum = ((da as usize + db as usize) % RNG_CYCLE_LEN) as u16;
+                        (0, Some(sum))
+                    }
+                    (_, Some(db)) => (advance_rng(a.target_rng, db), None),
+                    (_, None) => (b.target_rng, None),
+                };
+                out.insert_pareto(DialPoint {
+                    pad_frames,
+                    dgt_mod64,
+                    target_rng,
+                    rng_delta,
+                });
+            }
+        }
+        out
+    }
+
+    /// All Pareto-optimal `(pad_frames, dgt_mod64)` options yielding `target_rng` from `cur_rng`.
+    pub fn options_for_target(&self, cur_rng: u16, cur_rng_known: bool, target_rng: u16) -> Vec<DialPoint> {
+        let mut out = Vec::new();
+        for &p in &self.points {
+            let resolved_rng = match p.rng_delta {
+                Some(delta) if cur_rng_known => advance_rng(cur_rng, delta),
+                Some(_) => continue,
+                None => p.target_rng,
+            };
+            if resolved_rng == target_rng {
+                out.push(DialPoint {
+                    pad_frames: p.pad_frames,
+                    dgt_mod64: p.dgt_mod64,
+                    target_rng: resolved_rng,
+                    rng_delta: p.rng_delta,
+                });
+            }
+        }
+        out
+    }
+
+    /// Zero-frame RNG dial options (`pad_frames == 0`) reaching `target_rng`.
+    pub fn zero_frame_options(&self, cur_rng: u16, cur_rng_known: bool, target_rng: u16) -> Vec<DialPoint> {
+        self.options_for_target(cur_rng, cur_rng_known, target_rng)
+            .into_iter()
+            .filter(|p| p.pad_frames == 0)
+            .collect()
+    }
+
+    /// Floor-safe act-selector / pause-menu wait options, enforcing SM64's `>= 10f`
+    /// minimum act-selector dwell when computing legal trims and positive pads.
+    ///
+    /// Returns `(signed_frame_delta, resulting_gt_mod64)`.
+    pub fn floor_safe_menu_pads(
+        cur_gt_mod64: u8,
+        max_add_pad: u32,
+        current_selector_dwell: u32,
+        min_selector_dwell: u32,
+    ) -> Vec<(i32, u8)> {
+        let floor_dwell = min_selector_dwell.max(MIN_ACT_SELECTOR_DWELL);
+        let max_trim = current_selector_dwell.saturating_sub(floor_dwell) as i32;
+        let max_add = max_add_pad.min(63) as i32;
+        let mut out = Vec::with_capacity((max_trim + max_add + 1) as usize);
+        for delta in -max_trim..=max_add {
+            let gt = ((cur_gt_mod64 as i32 + delta).rem_euclid(64)) as u8;
+            out.push((delta, gt));
+        }
+        out
+    }
+}
+
+// ---------------------------------------------------------------------------
+// STRIPS Segment
+// ---------------------------------------------------------------------------
 
 /// STRIPS-style edge between normalized [`PortState`]s.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Segment {
     pub id: String,
-    /// Optional logical group / floor name used by [`RoutePolicy`] (never touches the Atlas).
+    /// Optional logical floor/phase group name used by [`RoutePolicy`].
     pub group: Option<String>,
+    /// Optional course tag (e.g. `"SL"`, `"CCM"`, `"JRB"`) for Level-2 SCC grouping.
+    pub course: Option<String>,
     pub entry_zone: u32,
     pub exit_zone: u32,
-    /// Required entry `BoundaryKey` (empty for standard zone-entry ports; non-empty for mid-course `SoftFacet` ports).
+    /// Required entry projected [`PortKey`] pattern (empty = wildcard).
+    pub entry_port: PortKey,
+    /// Output projected [`PortKey`] written upon completion (empty = inherit/clear).
+    pub exit_port: PortKey,
+    /// Markov stitchability contract on entry (`Hard` verbatim vs `Soft` bridge).
+    pub stitch_in: StitchMode,
+    /// Legacy required entry `BoundaryKey` (empty for standard Hard warp ports).
     pub entry_boundary_key: Vec<Entry>,
-    /// Output `BoundaryKey` produced at the end of this segment.
+    /// Legacy output `BoundaryKey`.
     pub exit_boundary_key: Vec<Entry>,
+    /// Optional required `ExitFromLevel` precondition when starting in a castle hub.
+    pub requires_exit_from_level: Option<u16>,
+    /// `ExitFromLevel` written into the resulting hub `PortState` (fixes pairwise hub walks!).
+    pub sets_exit_from_level: Option<u16>,
+    /// Optional shared painting-loop metadata (same-course star reordering).
+    pub painting_loop: Option<PaintingLoopMeta>,
+    // Monotonic STRIPS preconditions & effects:
     pub requires_caps: u8,
     pub requires_keys: u8,
     pub requires_star_count: u16,
-    /// Optional TTC clock speed precondition (`Some(s)` enforces `cur.ttc_speed == s`).
+    pub requires_ddd_sub: Option<bool>,
     pub requires_ttc_speed: Option<u8>,
-    /// Optional TTC clock speed postcondition (`Some(s)` updates `next.ttc_speed = s`).
+    pub sets_ddd_sub: Option<bool>,
     pub sets_ttc_speed: Option<u8>,
-    /// Stars that must NOT already be owned before executing this segment.
     pub requires_absent_bits: StarMask,
-    /// Stars collected by this segment.
     pub adds_bits: StarMask,
-    /// Number of stars added by this segment.
     pub adds_stars: u16,
     pub adds_caps: u8,
     pub adds_keys: u8,
     /// Segment duration `Δf` in frames (`exit_gt_mod64 = (entry_gt_mod64 + duration) % 64`).
     pub duration: u32,
-    /// Minimal period `P` dividing 64 (`1, 2, 4, 8, 16, 32, 64`).
-    pub gt_period: u8,
-    /// 64-bit survival bitmask indexed by ABSOLUTE `entry_gt_mod64` (`0..=63`).
-    pub gt_pass_mask: u64,
-    pub rng_policy: RngPolicy,
+    /// Exact modular `gGlobalTimer % 64` acceptance spec.
+    pub gt_phase: GtPhaseSpec,
+    /// Entry RNG acceptance contract (`Any` vs `Seeds`).
+    pub rng_in: RngAcceptance,
+    /// Exit RNG transition contract (`Invariant` / `FixedBurn` / `Table` / `Opaque`).
+    pub rng_out: RngTransition,
+    /// Optional 2D Pareto [`HubDial`] available right before entering this segment.
+    pub hub_dial: Option<HubDial>,
     /// Optional controller inputs for WASM replay / spliced `.m64` export.
     pub inputs: Vec<GamePad>,
 }
 
 impl Segment {
-    /// Builder for a standard zone-to-zone invariant segment with sensible defaults.
+    /// Builder for a standard Hard zone-to-zone invariant segment with sensible defaults.
     pub fn simple(id: impl Into<String>, entry_zone: u32, exit_zone: u32, duration: u32) -> Self {
         Self {
             id: id.into(),
             group: None,
+            course: None,
             entry_zone,
             exit_zone,
+            entry_port: PortKey::empty(),
+            exit_port: PortKey::empty(),
+            stitch_in: StitchMode::Hard,
             entry_boundary_key: Vec::new(),
             exit_boundary_key: Vec::new(),
+            requires_exit_from_level: None,
+            sets_exit_from_level: None,
+            painting_loop: None,
             requires_caps: 0,
             requires_keys: 0,
             requires_star_count: 0,
+            requires_ddd_sub: None,
             requires_ttc_speed: None,
+            sets_ddd_sub: None,
             sets_ttc_speed: None,
             requires_absent_bits: [0u8; 26],
             adds_bits: [0u8; 26],
@@ -394,14 +952,14 @@ impl Segment {
             adds_caps: 0,
             adds_keys: 0,
             duration,
-            gt_period: 1,
-            gt_pass_mask: u64::MAX,
-            rng_policy: RngPolicy::Invariant { burn: None },
+            gt_phase: GtPhaseSpec::any(),
+            rng_in: RngAcceptance::Any,
+            rng_out: RngTransition::Invariant,
+            hub_dial: None,
             inputs: Vec::new(),
         }
     }
 
-    /// Sets this segment's collected star bitset (also sets `requires_absent_bits` and `adds_stars`).
     pub fn with_stars(mut self, bits: StarMask) -> Self {
         self.requires_absent_bits = bits;
         self.adds_bits = bits;
@@ -414,14 +972,51 @@ impl Segment {
         self
     }
 
-    pub fn with_gt_mask(mut self, period: u8, abs_mask: u64) -> Self {
-        self.gt_period = period;
-        self.gt_pass_mask = abs_mask;
+    pub fn with_course(mut self, course: impl Into<String>) -> Self {
+        self.course = Some(course.into());
         self
     }
 
-    pub fn with_rng_policy(mut self, policy: RngPolicy) -> Self {
-        self.rng_policy = policy;
+    pub fn with_stitch_mode(mut self, mode: StitchMode) -> Self {
+        self.stitch_in = mode;
+        self
+    }
+
+    pub fn with_ports(mut self, entry: PortKey, exit: PortKey) -> Self {
+        self.entry_port = entry;
+        self.exit_port = exit;
+        self
+    }
+
+    pub fn with_exit_from(mut self, req: Option<u16>, sets: Option<u16>) -> Self {
+        self.requires_exit_from_level = req;
+        self.sets_exit_from_level = sets;
+        self
+    }
+
+    pub fn with_painting_loop(mut self, meta: PaintingLoopMeta) -> Self {
+        self.painting_loop = Some(meta);
+        self
+    }
+
+    pub fn with_gt_mask(mut self, period: u8, abs_mask: u64) -> Self {
+        self.gt_phase = GtPhaseSpec::new(period, abs_mask);
+        self
+    }
+
+    pub fn with_gt_phase(mut self, phase: GtPhaseSpec) -> Self {
+        self.gt_phase = phase;
+        self
+    }
+
+    pub fn with_rng(mut self, rng_in: RngAcceptance, rng_out: RngTransition) -> Self {
+        self.rng_in = rng_in;
+        self.rng_out = rng_out;
+        self
+    }
+
+    pub fn with_hub_dial(mut self, dial: HubDial) -> Self {
+        self.hub_dial = Some(dial);
         self
     }
 
@@ -431,130 +1026,216 @@ impl Segment {
         self
     }
 
-    /// Checks whether `gt_mod64` is admitted by `self.gt_pass_mask`.
     #[inline]
     pub fn admits_gt(&self, gt_mod64: u8) -> bool {
-        ((self.gt_pass_mask >> (gt_mod64 & 63)) & 1) != 0
+        self.gt_phase.admits(gt_mod64)
     }
 
-    /// Checks all structural, monotonic, `BoundaryKey`, `gt_pass_mask`, and `RngPolicy`
-    /// preconditions against `cur`.
-    pub fn can_apply(&self, cur: &PortState) -> bool {
-        self.apply_with_cost(cur).is_some()
+    #[inline]
+    pub fn is_rng_pinned(&self) -> bool {
+        self.rng_in.is_pinned()
     }
 
-    /// Applies this segment to `cur`, returning the resulting `PortState` if all
-    /// preconditions pass.
-    pub fn apply(&self, cur: &PortState) -> Option<PortState> {
-        self.apply_with_cost(cur).map(|(next, _)| next)
-    }
-
-    /// Applies this segment to `cur`, returning `(next_port, total_step_cost_frames)`
-    /// (which equals `self.duration` plus any `HubDialable` RNG dial cost).
-    pub fn apply_with_cost(&self, cur: &PortState) -> Option<(PortState, u32)> {
+    fn structural_preconditions_met(&self, cur: &PortState) -> bool {
         if cur.zone != self.entry_zone {
-            return None;
+            return false;
+        }
+        if let Some(req_exit) = self.requires_exit_from_level
+            && cur.exit_from_level != req_exit
+        {
+            return false;
+        }
+        if !self.entry_port.is_empty() && !cur.port_key.matches_pattern(&self.entry_port) {
+            return false;
         }
         if cur.boundary_key != self.entry_boundary_key {
-            return None;
+            return false;
         }
         if (cur.caps & self.requires_caps) != self.requires_caps {
-            return None;
+            return false;
         }
         if cur.keys < self.requires_keys {
-            return None;
+            return false;
         }
         if cur.star_count < self.requires_star_count {
-            return None;
+            return false;
+        }
+        if let Some(req_ddd) = self.requires_ddd_sub
+            && cur.ddd_sub != req_ddd
+        {
+            return false;
         }
         if let Some(req_ttc) = self.requires_ttc_speed
             && cur.ttc_speed != req_ttc
         {
-            return None;
+            return false;
         }
-        if !star_bits_disjoint(&cur.star_bits, &self.requires_absent_bits) {
-            return None;
-        }
+        star_bits_disjoint(&cur.star_bits, &self.requires_absent_bits)
+    }
 
-        // Resolve RNG policy & effective entry `gt_mod64` (accounting for optional hub dialing).
-        let (dial_cost, eff_entry_gt, next_rng) = match &self.rng_policy {
-            RngPolicy::Invariant { burn } => {
-                let g = cur.gt_mod64 & 63;
-                if !self.admits_gt(g) {
-                    return None;
-                }
-                let out_rng = match burn {
-                    Some(steps) => advance_rng(cur.rng_seed, *steps),
-                    None => cur.rng_seed,
-                };
-                (0u32, g, out_rng)
-            }
-            RngPolicy::Pinned {
-                accepted_seeds,
-                exit_map,
-                default_exit_rng,
-            } => {
-                let g = cur.gt_mod64 & 63;
-                if !self.admits_gt(g) {
-                    return None;
-                }
-                if !accepted_seeds.contains(&cur.rng_seed) {
-                    return None;
-                }
-                let out_rng = exit_map
-                    .get(&(cur.rng_seed, g))
-                    .copied()
-                    .or(*default_exit_rng)
-                    .unwrap_or(cur.rng_seed);
-                (0u32, g, out_rng)
-            }
-            RngPolicy::HubDialable {
-                target_seed,
-                max_cost,
-                exit_rng,
-            } => {
-                let cost = if cur.rng_seed == *target_seed { 0 } else { *max_cost };
-                let g = ((cur.gt_mod64 as u32 + cost) % 64) as u8;
-                if !self.admits_gt(g) {
-                    return None;
-                }
-                (cost, g, *exit_rng)
-            }
-        };
-
+    fn build_next_port(
+        &self,
+        cur: &PortState,
+        eff_entry_gt: u8,
+        eff_entry_rng: u16,
+        eff_rng_known: bool,
+    ) -> PortState {
+        let (next_rng, next_rng_known) =
+            self.rng_out.apply(eff_entry_rng, eff_rng_known, eff_entry_gt);
         let next_gt = ((eff_entry_gt as u32 + self.duration) % 64) as u8;
         let next_bits = star_bits_union(&cur.star_bits, &self.adds_bits);
         let next_stars = cur.star_count.saturating_add(self.adds_stars);
-        let next = PortState {
+        let exit_from_level = self.sets_exit_from_level.unwrap_or_else(|| {
+            let entry_lv = (self.entry_zone >> 8) as u16;
+            let exit_lv = (self.exit_zone >> 8) as u16;
+            if matches!(exit_lv, 6 | 16 | 26) && !matches!(entry_lv, 6 | 16 | 26) {
+                entry_lv
+            } else if !matches!(exit_lv, 6 | 16 | 26) {
+                0
+            } else {
+                cur.exit_from_level
+            }
+        });
+        PortState {
             zone: self.exit_zone,
+            exit_from_level,
+            port_key: self.exit_port.clone(),
             boundary_key: self.exit_boundary_key.clone(),
             caps: cur.caps | self.adds_caps,
             keys: cur.keys.saturating_add(self.adds_keys),
+            ddd_sub: self.sets_ddd_sub.unwrap_or(cur.ddd_sub),
             ttc_speed: self.sets_ttc_speed.unwrap_or(cur.ttc_speed),
+            water_step: cur.water_step,
             gt_mod64: next_gt,
             rng_seed: next_rng,
+            rng_known: next_rng_known,
             star_count: next_stars,
             star_bits: next_bits,
-        };
-        Some((next, self.duration.saturating_add(dial_cost)))
+        }
+    }
+
+    /// Returns all Pareto-optimal `(next_port, total_step_cost, dial_cost)` transitions
+    /// from `cur`, combining direct 0-dial execution with any 2D Pareto [`HubDial`] options.
+    pub fn apply_options(&self, cur: &PortState) -> Vec<(PortState, u32, u32)> {
+        if !self.structural_preconditions_met(cur) {
+            return Vec::new();
+        }
+        let mut results: Vec<(PortState, u32, u32)> = Vec::new();
+
+        // 1. Direct execution (0 dial frames).
+        let g = cur.gt_mod64 & 63;
+        if self.admits_gt(g) && self.rng_in.accepts(cur.rng_seed, cur.rng_known) {
+            let next = self.build_next_port(cur, g, cur.rng_seed, cur.rng_known);
+            results.push((next, self.duration, 0));
+        }
+
+        // 2. 2D Pareto HubDial options (simultaneous pad_frames, dgt_mod64, and RNG seed).
+        if let Some(dial) = &self.hub_dial {
+            for &pt in &dial.points {
+                let eff_gt = ((cur.gt_mod64 as u16 + pt.dgt_mod64 as u16) % 64) as u8;
+                if !self.admits_gt(eff_gt) {
+                    continue;
+                }
+                let (eff_rng, eff_known) = match pt.rng_delta {
+                    Some(delta) if cur.rng_known => (advance_rng(cur.rng_seed, delta), true),
+                    Some(_) => continue,
+                    None => (pt.target_rng, true),
+                };
+                if !self.rng_in.accepts(eff_rng, eff_known) {
+                    continue;
+                }
+                let next = self.build_next_port(cur, eff_gt, eff_rng, eff_known);
+                let step_cost = self.duration.saturating_add(pt.pad_frames);
+                // Keep Pareto-best per resulting PortState.
+                if let Some(prev) = results.iter_mut().find(|(p, _, _)| p == &next) {
+                    if step_cost < prev.1 {
+                        *prev = (next, step_cost, pt.pad_frames);
+                    }
+                } else {
+                    results.push((next, step_cost, pt.pad_frames));
+                }
+            }
+        }
+        results.sort_by_key(|(_, cost, dial)| (*cost, *dial));
+        results
+    }
+
+    pub fn can_apply(&self, cur: &PortState) -> bool {
+        !self.apply_options(cur).is_empty()
+    }
+
+    /// Cheapest `(next_port, total_step_cost)` transition from `cur`.
+    pub fn apply_with_cost(&self, cur: &PortState) -> Option<(PortState, u32)> {
+        self.apply_options(cur)
+            .into_iter()
+            .next()
+            .map(|(p, cost, _)| (p, cost))
+    }
+
+    pub fn apply(&self, cur: &PortState) -> Option<PortState> {
+        self.apply_with_cost(cur).map(|(next, _)| next)
     }
 }
 
 // ---------------------------------------------------------------------------
-// Decoupled Route Graph / Policy (`RoutePolicy`)
+// Decoupled RoutePolicy Trait (shared by SegmentGraph, NestedSccDag, & Archive)
 // ---------------------------------------------------------------------------
 
-/// One floor or phase in a floor-grouped [`RoutePolicy`].
+/// Decoupled legal-route & progress policy trait.
 ///
-/// Segments belonging to `group` may be freely reordered within this stage,
-/// while segments from later stages remain locked until this stage's completion
-/// predicate is met — turning `120!` into independent small floor permutations
-/// without touching the Atlas.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Replaces hardcoded linear `min_stars`/`max_stars` atlas gates and legacy 16★
+/// `stage_bonus` heuristics without coupling route ordering into the Atlas.
+pub trait RoutePolicy: Send + Sync {
+    /// Human-readable policy name for diagnostics/logs.
+    fn name(&self) -> &str;
+
+    /// Whether `port` is legally admitted by this route policy (used by `Archive::insert`
+    /// and planners to prune illegal macro-states).
+    fn admits_port(&self, _port: &PortState) -> bool {
+        true
+    }
+
+    /// Optional monotonic frontier progress score for `Archive::add_cell`, cleanly
+    /// overriding legacy 16★ hardcoded `stage_bonus` / `stars.min(15)` clamping.
+    fn route_progress(&self, _port: &PortState) -> Option<i32> {
+        None
+    }
+
+    /// Whether executing `seg` from `(cur, last_seg_id, completed_prec_mask)` is legal.
+    fn admits_segment(
+        &self,
+        cur: &PortState,
+        last_seg_id: Option<&str>,
+        seg: &Segment,
+        prec_index: &HashMap<String, usize>,
+        completed_prec_mask: u64,
+    ) -> bool;
+
+    /// Maximum synthetic pause-menu pad frames allowed at `port` (`0` disables padding).
+    fn max_menu_pad(&self, _port: &PortState) -> u32 {
+        0
+    }
+
+    /// Optional precedence constraints `(before_seg_id, after_seg_id)`.
+    fn precedence_edges(&self) -> &[(String, String)] {
+        &[]
+    }
+
+    /// Whether the planner must track `last_seg_id` in search states.
+    fn tracks_last_segment(&self) -> bool {
+        false
+    }
+}
+
+/// One floor or phase in a floor-grouped routing policy.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GroupStage {
     pub group: String,
+    #[serde(default)]
     pub min_stars_to_advance: u16,
+    #[serde(default)]
     pub required_bits_to_advance: StarMask,
+    #[serde(default)]
     pub required_keys_to_advance: u8,
 }
 
@@ -584,133 +1265,11 @@ impl GroupStage {
     }
 }
 
-/// High-level routing policy separated cleanly from the stateless Atlas.
-#[derive(Clone, Debug, Default)]
-pub struct RoutePolicy {
-    /// Optional whitelist of candidate segment IDs (e.g. candidate 16★ star swap pool).
-    pub allowed_segments: Option<HashSet<String>>,
-    /// Ordered sequence of floor/phase groups. Only the first incomplete stage
-    /// (plus ungrouped connector segments) is admitted at any point.
-    pub ordered_groups: Vec<GroupStage>,
-    /// Explicit partial-order DAG edges `(before_seg_id, after_seg_id)`.
-    pub precedence: Vec<(String, String)>,
-    /// Optional explicit directed transition graph (`from_seg_id -> {to_seg_id}`).
-    /// Use `""` (empty string) as the key for segments allowed from the initial port.
-    pub allowed_transitions: Option<HashMap<String, HashSet<String>>>,
-    /// Maximum synthetic menu/hub wait frames allowed per port to align `gt_mod64`
-    /// (`0` disables synthetic menu padding).
-    pub max_menu_pad_frames: u32,
-    /// Optional set of zones where pause-menu waiting is legal (`None` = any zone with empty `boundary_key`).
-    pub menu_pad_zones: Option<HashSet<u32>>,
-}
-
-impl RoutePolicy {
-    pub fn unconstrained() -> Self {
-        Self::default()
-    }
-
-    pub fn with_max_menu_pad(mut self, max_frames: u32) -> Self {
-        self.max_menu_pad_frames = max_frames;
-        self
-    }
-
-    pub fn with_allowed_segments<I, S>(mut self, ids: I) -> Self
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<String>,
-    {
-        self.allowed_segments = Some(ids.into_iter().map(Into::into).collect());
-        self
-    }
-
-    pub fn with_ordered_groups(mut self, groups: Vec<GroupStage>) -> Self {
-        self.ordered_groups = groups;
-        self
-    }
-
-    pub fn with_precedence<I, A, B>(mut self, edges: I) -> Self
-    where
-        I: IntoIterator<Item = (A, B)>,
-        A: Into<String>,
-        B: Into<String>,
-    {
-        self.precedence = edges.into_iter().map(|(a, b)| (a.into(), b.into())).collect();
-        self
-    }
-
-    pub fn with_allowed_transitions(mut self, edges: HashMap<String, HashSet<String>>) -> Self {
-        self.allowed_transitions = Some(edges);
-        self
-    }
-
-    /// Returns the index of the currently active [`GroupStage`] (the first incomplete stage).
-    pub fn active_group_stage(&self, port: &PortState) -> Option<&str> {
-        self.ordered_groups
-            .iter()
-            .find(|g| !g.is_complete(port))
-            .map(|g| g.group.as_str())
-    }
-
-    /// Whether pause-menu padding is permitted at `port`.
-    pub fn can_menu_pad(&self, port: &PortState) -> bool {
-        if self.max_menu_pad_frames == 0 || !port.boundary_key.is_empty() {
-            return false;
-        }
-        self.menu_pad_zones
-            .as_ref()
-            .is_none_or(|zs| zs.contains(&port.zone))
-    }
-
-    /// Whether `seg` is admitted from `(cur, last_seg_id, completed_prec_mask)` under this policy.
-    fn admits_segment(
-        &self,
-        cur: &PortState,
-        last_seg_id: Option<&str>,
-        seg: &Segment,
-        prec_index: &HashMap<String, usize>,
-        completed_prec_mask: u64,
-    ) -> bool {
-        if let Some(wl) = &self.allowed_segments
-            && !wl.contains(&seg.id)
-        {
-            return false;
-        }
-        if !self.ordered_groups.is_empty()
-            && let Some(seg_group) = seg.group.as_deref()
-        {
-            match self.active_group_stage(cur) {
-                Some(active) if active == seg_group => {}
-                // Once all ordered groups are complete, allow only segments in the final group.
-                None if self.ordered_groups.last().is_some_and(|g| g.group == seg_group) => {}
-                _ => return false,
-            }
-        }
-        if let Some(trans) = &self.allowed_transitions {
-            let key = last_seg_id.unwrap_or("");
-            let Some(nexts) = trans.get(key) else {
-                return false;
-            };
-            if !nexts.contains(&seg.id) {
-                return false;
-            }
-        }
-        for (before, after) in &self.precedence {
-            if after == &seg.id
-                && let Some(&bit) = prec_index.get(before)
-                && ((completed_prec_mask >> bit) & 1) == 0
-            {
-                return false;
-            }
-        }
-        true
-    }
-}
-
 // ---------------------------------------------------------------------------
 // SegmentGraph & Shortest-Plan Dijkstra / Modular-Time DP
 // ---------------------------------------------------------------------------
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PlanStep {
     Segment {
         seg_idx: usize,
@@ -752,6 +1311,16 @@ impl Plan {
             })
             .sum()
     }
+
+    pub fn total_dial_cost(&self) -> u32 {
+        self.steps
+            .iter()
+            .map(|s| match s {
+                PlanStep::Segment { dial_cost, .. } => *dial_cost,
+                PlanStep::MenuPad { .. } => 0,
+            })
+            .sum()
+    }
 }
 
 /// Collection of STRIPS-style segments indexed by `entry_zone` for fast planning.
@@ -764,9 +1333,7 @@ pub struct SegmentGraph {
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 struct SearchState {
     port: PortState,
-    /// Only populated when `RoutePolicy::allowed_transitions` is active.
     last_seg: Option<usize>,
-    /// Bitmask of completed prerequisite segments mentioned in `RoutePolicy::precedence`.
     prec_mask: u64,
 }
 
@@ -808,6 +1375,14 @@ impl SegmentGraph {
         self.segments.is_empty()
     }
 
+    /// True iff any segment whose stars are not yet collected requires a specific entry RNG seed.
+    pub fn has_uncollected_rng_pinned(&self, collected_bits: &StarMask) -> bool {
+        self.segments.iter().any(|s| {
+            s.is_rng_pinned()
+                && (s.adds_stars == 0 || star_bits_disjoint(collected_bits, &s.adds_bits))
+        })
+    }
+
     /// Verifies and composes an explicit ordered sequence of segment indices starting
     /// from `start`, returning the final `PortState` and total frame cost.
     pub fn compose_sequence(&self, start: &PortState, seq: &[usize]) -> Result<(PortState, u32)> {
@@ -820,11 +1395,13 @@ impl SegmentGraph {
                 .ok_or_else(|| anyhow::anyhow!("step {step}: invalid segment index {idx}"))?;
             let Some((next, cost)) = seg.apply_with_cost(&cur) else {
                 bail!(
-                    "step {step} (`{}`): precondition failed at zone={:#x} gt={} rng={:#06x} stars={}",
+                    "step {step} (`{}`): precondition failed at zone={:#x} exit_from={} gt={} rng={:#06x} (known={}) stars={}",
                     seg.id,
                     cur.zone,
+                    cur.exit_from_level,
                     cur.gt_mod64,
                     cur.rng_seed,
+                    cur.rng_known,
                     cur.star_count
                 );
             };
@@ -836,24 +1413,31 @@ impl SegmentGraph {
 
     /// Shortest-path Dijkstra / DP over `(PortState, route_cursor)` supporting both
     /// `GoalMode::StarCount` (16★) and `GoalMode::StarBitset` (120★), exact modular
-    /// `gt_mod64` arithmetic, optional `MenuPad` wait edges, and decoupled `RoutePolicy`.
+    /// `gt_mod64` arithmetic, 2D Pareto `HubDial`, downstream RNG canonicalization,
+    /// optional `MenuPad` wait edges, and any decoupled [`RoutePolicy`].
     pub fn shortest_plan(
         &self,
         start: &PortState,
         goal: &GoalMode,
-        policy: &RoutePolicy,
+        policy: &dyn RoutePolicy,
     ) -> Option<Plan> {
-        let track_last = policy.allowed_transitions.is_some();
+        let track_last = policy.tracks_last_segment();
         let mut prec_index: HashMap<String, usize> = HashMap::new();
-        for (before, _) in &policy.precedence {
+        for (before, _) in policy.precedence_edges() {
             let next_bit = prec_index.len();
             if next_bit < 64 {
                 prec_index.entry(before.clone()).or_insert(next_bit);
             }
         }
 
+        let any_pinned_ever = self.segments.iter().any(|s| s.is_rng_pinned());
+
+        let mut init_port = start.clone();
+        if !any_pinned_ever {
+            init_port.canonicalize_rng();
+        }
         let init_state = SearchState {
-            port: start.clone(),
+            port: init_port,
             last_seg: None,
             prec_mask: 0,
         };
@@ -901,12 +1485,7 @@ impl SegmentGraph {
                 continue;
             };
 
-            let allow_pad = policy.can_menu_pad(&cur_state.port);
-            let max_pad = if allow_pad {
-                policy.max_menu_pad_frames.min(63)
-            } else {
-                0
-            };
+            let max_pad = policy.max_menu_pad(&cur_state.port).min(63);
 
             for &seg_idx in cand_idxs {
                 let seg = &self.segments[seg_idx];
@@ -920,44 +1499,51 @@ impl SegmentGraph {
                     continue;
                 }
 
-                // 1. Direct transition (0 menu-pad frames).
-                if let Some((next_port, step_cost)) = seg.apply_with_cost(&cur_state.port) {
+                let options = seg.apply_options(&cur_state.port);
+                if !options.is_empty() {
                     let next_prec = match prec_index.get(&seg.id) {
                         Some(&bit) => cur_state.prec_mask | (1u64 << bit),
                         None => cur_state.prec_mask,
                     };
-                    let next_state = SearchState {
-                        port: next_port,
-                        last_seg: track_last.then_some(seg_idx),
-                        prec_mask: next_prec,
-                    };
-                    let next_cost = cost.saturating_add(step_cost);
-                    let dial_cost = step_cost.saturating_sub(seg.duration);
-                    let step = PlanStep::Segment {
-                        seg_idx,
-                        id: seg.id.clone(),
-                        duration: seg.duration,
-                        dial_cost,
-                    };
-                    push_relax(
-                        next_state,
-                        next_cost,
-                        state_id,
-                        step,
-                        &mut state_ids,
-                        &mut states,
-                        &mut dist,
-                        &mut parent,
-                        &mut heap,
-                    );
+                    for (mut next_port, step_cost, dial_cost) in options {
+                        if !policy.admits_port(&next_port) {
+                            continue;
+                        }
+                        if !any_pinned_ever
+                            || !self.has_uncollected_rng_pinned(&next_port.star_bits)
+                        {
+                            next_port.canonicalize_rng();
+                        }
+                        let next_state = SearchState {
+                            port: next_port,
+                            last_seg: track_last.then_some(seg_idx),
+                            prec_mask: next_prec,
+                        };
+                        let next_cost = cost.saturating_add(step_cost);
+                        let step = PlanStep::Segment {
+                            seg_idx,
+                            id: seg.id.clone(),
+                            duration: seg.duration,
+                            dial_cost,
+                        };
+                        push_relax(
+                            next_state,
+                            next_cost,
+                            state_id,
+                            step,
+                            &mut state_ids,
+                            &mut states,
+                            &mut dist,
+                            &mut parent,
+                            &mut heap,
+                        );
+                    }
                 } else if max_pad > 0 {
-                    // 2. If direct entry failed ONLY because of `gt_pass_mask`, find the
-                    //    minimal pause-menu wait `k in 1..=max_pad` that aligns `gt_mod64`.
-                    //    (Pause menu advances `gt_mod64` by `+k mod 64` while keeping `rng_seed` unchanged.)
+                    // Pause menu advances `gt_mod64` by `+k mod 64` while keeping `rng_seed` unchanged.
                     for k in 1..=max_pad {
                         let mut padded = cur_state.port.clone();
                         padded.gt_mod64 = ((padded.gt_mod64 as u32 + k) % 64) as u8;
-                        if seg.apply_with_cost(&padded).is_some() {
+                        if seg.can_apply(&padded) && policy.admits_port(&padded) {
                             let pad_state = SearchState {
                                 port: padded,
                                 last_seg: cur_state.last_seg,
@@ -1018,8 +1604,9 @@ fn push_relax(
 // ---------------------------------------------------------------------------
 
 /// Splits a continuous replay trace (`states[0..=N]`, `inputs[0..N]`) at every
-/// zone change OR declarative `Tree::boundary_key` transition into STRIPS-style
-/// [`Segment`]s preserving exact `gt_mod64`, `star_bits`, `caps`, `keys`, and `inputs`.
+/// zone change OR declarative `PortKey`/`BoundaryKey` transition into STRIPS-style
+/// [`Segment`]s preserving exact `gt_mod64`, `ExitFromLevel`, `star_bits`, `caps`,
+/// `keys`, `ddd_sub`, and `inputs`.
 pub fn extract_segments_from_trace(
     states: &[St],
     inputs: &[GamePad],
@@ -1037,7 +1624,21 @@ pub fn extract_segments_from_trace(
             inputs.len()
         );
     }
-    let mut ports: Vec<PortState> = states.iter().map(|s| PortState::from_st(s, tree)).collect();
+
+    let mut ports = Vec::with_capacity(states.len());
+    let mut last_exit_lv = 0u16;
+    for (i, s) in states.iter().enumerate() {
+        if i > 0 {
+            let prev_lv = states[i - 1].level;
+            if matches!(s.level, 6 | 16 | 26) && !matches!(prev_lv, 6 | 16 | 26) {
+                last_exit_lv = prev_lv;
+            } else if !matches!(s.level, 6 | 16 | 26) {
+                last_exit_lv = 0;
+            }
+        }
+        ports.push(PortState::from_st_with_exit(s, tree, last_exit_lv));
+    }
+
     let mut cuts = vec![0usize];
     for i in 1..ports.len() - 1 {
         let prev = &ports[i - 1];
@@ -1046,7 +1647,8 @@ pub fn extract_segments_from_trace(
             || cur.boundary_key != prev.boundary_key
             || cur.star_bits != prev.star_bits
             || cur.keys != prev.keys
-            || cur.caps != prev.caps;
+            || cur.caps != prev.caps
+            || cur.ddd_sub != prev.ddd_sub;
         if boundary_changed && *cuts.last().unwrap() != i {
             cuts.push(i);
         }
@@ -1066,19 +1668,29 @@ pub fn extract_segments_from_trace(
         }
         let adds_stars = end.star_count.saturating_sub(start.star_count);
         let duration = (b - a) as u32;
-        let mut exit_map = BTreeMap::new();
-        exit_map.insert((start.rng_seed, start.gt_mod64), end.rng_seed);
+        let mut out_by_in = BTreeMap::new();
+        out_by_in.insert((start.rng_seed, start.gt_mod64), end.rng_seed);
+        let (_, stitch_in) = tree.port_key(&states[a], start.exit_from_level);
         out.push(Segment {
             id: format!("{prefix}_seg{k}"),
             group: None,
+            course: None,
             entry_zone: start.zone,
             exit_zone: end.zone,
+            entry_port: PortKey::empty(),
+            exit_port: PortKey::empty(),
+            stitch_in,
             entry_boundary_key: start.boundary_key.clone(),
             exit_boundary_key: end.boundary_key.clone(),
+            requires_exit_from_level: (start.exit_from_level != 0).then_some(start.exit_from_level),
+            sets_exit_from_level: (end.exit_from_level != 0).then_some(end.exit_from_level),
+            painting_loop: None,
             requires_caps: start.caps,
             requires_keys: start.keys,
             requires_star_count: start.star_count,
+            requires_ddd_sub: start.ddd_sub.then_some(true),
             requires_ttc_speed: (start.zone >> 8 == 14).then_some(start.ttc_speed),
+            sets_ddd_sub: (end.ddd_sub != start.ddd_sub).then_some(end.ddd_sub),
             sets_ttc_speed: Some(end.ttc_speed),
             requires_absent_bits: adds_bits,
             adds_bits,
@@ -1086,18 +1698,16 @@ pub fn extract_segments_from_trace(
             adds_caps: end.caps & !start.caps,
             adds_keys: end.keys.saturating_sub(start.keys),
             duration,
-            gt_period: 64,
-            gt_pass_mask: 1u64 << (start.gt_mod64 & 63),
-            rng_policy: RngPolicy::Pinned {
-                accepted_seeds: vec![start.rng_seed],
-                exit_map,
-                default_exit_rng: Some(end.rng_seed),
+            gt_phase: GtPhaseSpec::exact(start.gt_mod64),
+            rng_in: RngAcceptance::pinned(start.rng_seed),
+            rng_out: RngTransition::Table {
+                out_by_in,
+                default_exit: Some(end.rng_seed),
             },
+            hub_dial: None,
             inputs: inputs[a..b].to_vec(),
         });
     }
-    // Keep `ports` alive until extraction finishes.
-    ports.clear();
     Ok(out)
 }
 
@@ -1106,31 +1716,31 @@ pub fn extract_segments_from_trace(
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize)]
-struct RawPhaseCache {
-    inputs: u32,
-    visits: Vec<RawVisit>,
+pub(crate) struct RawPhaseCache {
+    pub inputs: u32,
+    pub visits: Vec<RawVisit>,
 }
 
-#[derive(Deserialize)]
-struct RawVisit {
-    idx: usize,
-    name: String,
-    level: u16,
-    entry_f: u32,
-    exit_f: u32,
-    duration: u32,
-    stars_range: [u16; 2],
-    entry_gt_mod64: u8,
-    entry_rng: String,
-    ref_exit_gt_mod64: u8,
-    ref_exit_rng: String,
-    ref_rng_burn: Option<u32>,
-    gt_pass_count: u8,
-    gt_pass_period: u8,
-    gt_pass_mask_hex: String,
-    rng_pass_32: u8,
-    rng_burn_commutative: bool,
-    gt_phases: serde_json::Value,
+#[derive(Clone, Deserialize)]
+pub(crate) struct RawVisit {
+    pub idx: usize,
+    pub name: String,
+    pub level: u16,
+    pub entry_f: u32,
+    pub exit_f: u32,
+    pub duration: u32,
+    pub stars_range: [u16; 2],
+    pub entry_gt_mod64: u8,
+    pub entry_rng: String,
+    pub ref_exit_gt_mod64: u8,
+    pub ref_exit_rng: String,
+    pub ref_rng_burn: Option<u32>,
+    pub gt_pass_count: u8,
+    pub gt_pass_period: u8,
+    pub gt_pass_mask_hex: String,
+    pub rng_pass_32: u8,
+    pub rng_burn_commutative: bool,
+    pub gt_phases: serde_json::Value,
 }
 
 /// Diagnostic summary returned when loading `full_120star_phase_rng_cache.json`.
@@ -1146,27 +1756,32 @@ pub struct PhaseCacheSummary {
     pub visit_seq_indices: Vec<usize>,
 }
 
-fn parse_hex_u16(s: &str) -> Result<u16> {
+pub(crate) fn parse_hex_u16(s: &str) -> Result<u16> {
     let trimmed = s.trim().trim_start_matches("0x").trim_start_matches("0X");
     u16::from_str_radix(trimmed, 16).with_context(|| format!("invalid hex u16 `{s}`"))
 }
 
-fn parse_hex_u64(s: &str) -> Result<u64> {
+pub(crate) fn parse_hex_u64(s: &str) -> Result<u64> {
     let trimmed = s.trim().trim_start_matches("0x").trim_start_matches("0X");
     u64::from_str_radix(trimmed, 16).with_context(|| format!("invalid hex u64 `{s}`"))
 }
 
-/// Loads `full_120star_phase_rng_cache.json` into a [`SegmentGraph`] containing:
-/// - 1 intro segment (`frame 0 -> visit[0].entry_f`)
-/// - all 100 real course visits (converting relative `dgt` `gt_pass_mask_hex`
-///   to absolute `gt_mod64` via `rel_mask.rotate_left(entry_gt_mod64 as u32)`)
-/// - all 99 hub connector segments (including the 5 Castle Secret Stars earned
-///   in the castle hub: Toads 1–3 and MIPS 1–2!)
+/// Loads `full_120star_phase_rng_cache.json` into a [`SegmentGraph`] with:
+/// - exact `GtPhaseSpec::from_relative` masks
+/// - `RngAcceptance::{Any, Seeds}` + `RngTransition::{FixedBurn, Opaque, Table}`
+/// - `ExitFromLevel` metadata on every visit & hub connector
+/// - `PaintingLoopMeta` on consecutive same-course visits (`SL`, `CCM`, `JRB`, ...)
 ///
-/// Returns `(graph, start_port, goal_120, sequential_policy, summary)`.
+/// Returns `(graph, start_port, goal_120, sequential_transitions, summary)`.
 pub fn load_phase_rng_cache_str(
     raw: &str,
-) -> Result<(SegmentGraph, PortState, GoalMode, RoutePolicy, PhaseCacheSummary)> {
+) -> Result<(
+    SegmentGraph,
+    PortState,
+    GoalMode,
+    HashMap<String, HashSet<String>>,
+    PhaseCacheSummary,
+)> {
     let parsed: RawPhaseCache = serde_json::from_str(raw).context("parsing phase_rng_cache JSON")?;
     if parsed.visits.is_empty() {
         bail!("phase_rng_cache has 0 visits");
@@ -1176,9 +1791,6 @@ pub fn load_phase_rng_cache_str(
     let mut seq = Vec::with_capacity(parsed.visits.len() * 2);
     let mut transitions: HashMap<String, HashSet<String>> = HashMap::new();
 
-    // Canonical hub port zone (castle interior). Note: the cache JSON records
-    // course entry `level` (`v.level`) but not the specific castle hub area
-    // (6.1/6.2/6.3/16.1); we normalize hub ports to `pack_zone(6, 1)`.
     const HUB_ZONE: u32 = pack_zone(6, 1);
 
     let first = &parsed.visits[0];
@@ -1186,35 +1798,36 @@ pub fn load_phase_rng_cache_str(
     let start_gt = ((first.entry_gt_mod64 as i32 - (first.entry_f % 64) as i32).rem_euclid(64)) as u8;
     let start_port = PortState::new(HUB_ZONE, start_gt, 0);
 
-    // Intro segment: frame 0 -> visit[0].entry_f.
+    // Pre-compute minimum intra-course painting loop frames per course level.
+    let mut course_loop_min: HashMap<u16, u32> = HashMap::new();
+    for w in parsed.visits.windows(2) {
+        if w[0].level == w[1].level
+            && let Some(gap) = w[1].entry_f.checked_sub(w[0].exit_f)
+        {
+            course_loop_min
+                .entry(w[0].level)
+                .and_modify(|m| *m = (*m).min(gap))
+                .or_insert(gap);
+        }
+    }
+
     let intro_id = "INTRO".to_string();
-    let intro_seg = Segment {
-        id: intro_id.clone(),
-        group: Some("INTRO".into()),
-        entry_zone: HUB_ZONE,
-        exit_zone: pack_zone(first.level, 1),
-        entry_boundary_key: Vec::new(),
-        exit_boundary_key: Vec::new(),
-        requires_caps: 0,
-        requires_keys: 0,
-        requires_star_count: 0,
-        requires_ttc_speed: None,
-        sets_ttc_speed: None,
-        requires_absent_bits: [0u8; 26],
-        adds_bits: [0u8; 26],
-        adds_stars: 0,
-        adds_caps: 0,
-        adds_keys: 0,
-        duration: first.entry_f,
-        gt_period: 1,
-        gt_pass_mask: u64::MAX,
-        rng_policy: RngPolicy::Pinned {
-            accepted_seeds: vec![0],
-            exit_map: BTreeMap::from([((0, start_gt), first_entry_rng)]),
-            default_exit_rng: Some(first_entry_rng),
+    let mut intro_seg = Segment::simple(
+        intro_id.clone(),
+        HUB_ZONE,
+        pack_zone(first.level, 1),
+        first.entry_f,
+    )
+    .with_group("INTRO")
+    .with_exit_from(Some(0), Some(0))
+    .with_rng(
+        RngAcceptance::pinned(0),
+        RngTransition::Table {
+            out_by_in: BTreeMap::from([((0, start_gt), first_entry_rng)]),
+            default_exit: Some(first_entry_rng),
         },
-        inputs: Vec::new(),
-    };
+    );
+    intro_seg.course = Some("INTRO".into());
     let intro_idx = graph.add_segment(intro_seg);
     seq.push(intro_idx);
     transitions.entry(String::new()).or_default().insert(intro_id.clone());
@@ -1231,10 +1844,7 @@ pub fn load_phase_rng_cache_str(
         let entry_rng = parse_hex_u16(&v.entry_rng)?;
         let exit_rng = parse_hex_u16(&v.ref_exit_rng)?;
         let rel_mask = parse_hex_u64(&v.gt_pass_mask_hex)?;
-        // CRITICAL: `gt_pass_mask_hex` in the phase cache is indexed by relative
-        // `dgt = (gt - entry_gt_mod64) % 64`. Rotating left by `entry_gt_mod64`
-        // converts it to absolute `gt_mod64` indexing!
-        let abs_mask = rel_mask.rotate_left(v.entry_gt_mod64 as u32);
+        let gt_phase = GtPhaseSpec::from_relative(v.entry_gt_mod64, v.gt_pass_period, rel_mask);
 
         if v.gt_pass_count < 64 {
             gt_sensitive += 1;
@@ -1250,8 +1860,8 @@ pub fn load_phase_rng_cache_str(
         let (adds_bits, adds_stars) = parse_visit_stars(&v.name)?;
         all_goal_bits = star_bits_union(&all_goal_bits, &adds_bits);
 
-        let mut exit_map = BTreeMap::new();
-        exit_map.insert((entry_rng, v.entry_gt_mod64), exit_rng);
+        let mut out_by_in = BTreeMap::new();
+        out_by_in.insert((entry_rng, v.entry_gt_mod64), exit_rng);
         if let Some(obj) = v.gt_phases.as_object() {
             for (dgt_str, entry) in obj {
                 if entry.get("ok").and_then(|x| x.as_bool()) == Some(true)
@@ -1260,53 +1870,56 @@ pub fn load_phase_rng_cache_str(
                     && let Ok(xr) = parse_hex_u16(xr_s)
                 {
                     let abs_gt = (v.entry_gt_mod64 + dgt) & 63;
-                    exit_map.insert((entry_rng, abs_gt), xr);
+                    out_by_in.insert((entry_rng, abs_gt), xr);
                 }
             }
         }
 
-        let rng_policy = if v.rng_pass_32 == 32 && v.ref_rng_burn.is_some_and(|b| b <= u16::MAX as u32) {
-            RngPolicy::Invariant {
-                burn: v.ref_rng_burn.map(|b| b as u16),
+        let (rng_in, rng_out) = if v.rng_pass_32 == 32 {
+            if v.rng_burn_commutative
+                && let Some(b) = v.ref_rng_burn
+                && b <= u16::MAX as u32
+            {
+                (RngAcceptance::Any, RngTransition::FixedBurn { burn: b as u16 })
+            } else {
+                // Non-commutative 63/68 invariant visits: Opaque with measured cache!
+                (RngAcceptance::Any, RngTransition::Opaque { out_by_in })
             }
         } else {
-            RngPolicy::Pinned {
-                accepted_seeds: vec![entry_rng],
-                exit_map,
-                default_exit_rng: Some(exit_rng),
-            }
+            (
+                RngAcceptance::pinned(entry_rng),
+                RngTransition::Table {
+                    out_by_in,
+                    default_exit: Some(exit_rng),
+                },
+            )
         };
 
+        let course_name = visit_course_prefix(&v.name).to_string();
         let visit_id = format!("V{:03}_{}", v.idx, v.name);
-        let seg = Segment {
-            id: visit_id.clone(),
-            group: Some(format!("L{}", v.level)),
-            entry_zone: pack_zone(v.level, 1),
-            exit_zone: HUB_ZONE,
-            entry_boundary_key: Vec::new(),
-            exit_boundary_key: Vec::new(),
-            requires_caps: 0,
-            requires_keys: 0,
-            requires_star_count: v.stars_range[0],
-            requires_ttc_speed: None,
-            sets_ttc_speed: None,
-            requires_absent_bits: adds_bits,
-            adds_bits,
-            adds_stars,
-            adds_caps: 0,
-            adds_keys: 0,
-            duration: v.duration,
-            gt_period: v.gt_pass_period,
-            gt_pass_mask: abs_mask,
-            rng_policy,
-            inputs: Vec::new(),
-        };
+        let mut seg = Segment::simple(
+            visit_id.clone(),
+            pack_zone(v.level, 1),
+            HUB_ZONE,
+            v.duration,
+        )
+        .with_stars(adds_bits)
+        .with_group(format!("{:?}", CastleFloor::for_course_level(v.level)))
+        .with_course(course_name)
+        .with_exit_from(None, Some(v.level))
+        .with_gt_phase(gt_phase)
+        .with_rng(rng_in, rng_out);
+        seg.requires_star_count = v.stars_range[0];
+        seg.adds_stars = adds_stars;
+        if let Some(&loop_f) = course_loop_min.get(&v.level) {
+            seg.painting_loop = Some(PaintingLoopMeta::new(v.level, loop_f));
+        }
+
         let v_idx = graph.add_segment(seg);
         seq.push(v_idx);
         transitions.entry(prev_id).or_default().insert(visit_id.clone());
         prev_id = visit_id;
 
-        // Add hub connector segment between visit[i] and visit[i + 1].
         if let Some(next_v) = parsed.visits.get(i + 1) {
             let hub_dur = next_v.entry_f.checked_sub(v.exit_f).ok_or_else(|| {
                 anyhow::anyhow!(
@@ -1327,33 +1940,27 @@ pub fn load_phase_rng_cache_str(
 
             let next_entry_rng = parse_hex_u16(&next_v.entry_rng)?;
             let hub_id = format!("HUB_{:03}_to_{:03}", v.idx, next_v.idx);
-            let hub_seg = Segment {
-                id: hub_id.clone(),
-                group: Some("HUB".into()),
-                entry_zone: HUB_ZONE,
-                exit_zone: pack_zone(next_v.level, 1),
-                entry_boundary_key: Vec::new(),
-                exit_boundary_key: Vec::new(),
-                requires_caps: 0,
-                requires_keys: 0,
-                requires_star_count: v.stars_range[1],
-                requires_ttc_speed: None,
-                sets_ttc_speed: None,
-                requires_absent_bits: hub_bits,
-                adds_bits: hub_bits,
-                adds_stars: hub_stars,
-                adds_caps: 0,
-                adds_keys: 0,
-                duration: hub_dur,
-                gt_period: 1,
-                gt_pass_mask: u64::MAX,
-                rng_policy: RngPolicy::Pinned {
-                    accepted_seeds: vec![exit_rng],
-                    exit_map: BTreeMap::from([((exit_rng, v.ref_exit_gt_mod64), next_entry_rng)]),
-                    default_exit_rng: Some(next_entry_rng),
+            let mut hub_seg = Segment::simple(
+                hub_id.clone(),
+                HUB_ZONE,
+                pack_zone(next_v.level, 1),
+                hub_dur,
+            )
+            .with_stars(hub_bits)
+            .with_group("HUB")
+            .with_exit_from(Some(v.level), Some(0))
+            .with_rng(
+                RngAcceptance::pinned(exit_rng),
+                RngTransition::Table {
+                    out_by_in: BTreeMap::from([((exit_rng, v.ref_exit_gt_mod64), next_entry_rng)]),
+                    default_exit: Some(next_entry_rng),
                 },
-                inputs: Vec::new(),
-            };
+            );
+            hub_seg.requires_star_count = v.stars_range[1];
+            hub_seg.adds_stars = hub_stars;
+            if v.level == next_v.level {
+                hub_seg.painting_loop = Some(PaintingLoopMeta::new(v.level, hub_dur));
+            }
             let h_idx = graph.add_segment(hub_seg);
             seq.push(h_idx);
             transitions.entry(prev_id).or_default().insert(hub_id.clone());
@@ -1367,7 +1974,6 @@ pub fn load_phase_rng_cache_str(
         required_caps: 0,
         required_zone: Some(HUB_ZONE),
     };
-    let policy = RoutePolicy::default().with_allowed_transitions(transitions);
     let summary = PhaseCacheSummary {
         total_inputs: parsed.inputs,
         num_visits: parsed.visits.len(),
@@ -1378,545 +1984,19 @@ pub fn load_phase_rng_cache_str(
         non_commutative_rng_invariant_visits: non_comm_inv,
         visit_seq_indices: seq,
     };
-    Ok((graph, start_port, goal, policy, summary))
+    Ok((graph, start_port, goal, transitions, summary))
 }
 
 pub fn load_phase_rng_cache_file(
     path: impl AsRef<Path>,
-) -> Result<(SegmentGraph, PortState, GoalMode, RoutePolicy, PhaseCacheSummary)> {
+) -> Result<(
+    SegmentGraph,
+    PortState,
+    GoalMode,
+    HashMap<String, HashSet<String>>,
+    PhaseCacheSummary,
+)> {
     let raw = std::fs::read_to_string(path.as_ref())
         .with_context(|| format!("reading {}", path.as_ref().display()))?;
     load_phase_rng_cache_str(&raw)
-}
-
-// ---------------------------------------------------------------------------
-// Stress Tests covering all 4 real scenarios + RoutePolicy separation
-// ---------------------------------------------------------------------------
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const CASTLE_LOBBY: u32 = pack_zone(6, 1);
-    const COURSE_WF: u32 = pack_zone(24, 1);
-    const COURSE_BOB: u32 = pack_zone(9, 1);
-    const COURSE_JRB: u32 = pack_zone(12, 1);
-    const COURSE_THI: u32 = pack_zone(13, 1);
-    const COURSE_SL: u32 = pack_zone(10, 1);
-    const COURSE_WDW: u32 = pack_zone(11, 1);
-
-    /// Scenario 1: 16★ cross-map star swap using `GoalMode::StarCount` + decoupled `RoutePolicy`.
-    ///
-    /// Start with a baseline route using `WF:S1` (717f); add a faster alternative `BOB:S1` (600f)
-    /// on a completely different map (`level 9` vs `level 24`), reusing the exact same Atlas untouched.
-    /// Verify `SegmentGraph` swaps `WF:S1` out for `BOB:S1`, saves 117f, never reintroduces `WF:S1`,
-    /// and never double-counts `BOB:S1`!
-    #[test]
-    fn scenario1_16star_cross_map_star_swap_never_reintroduces_replaced_star() {
-        let wf_s1_bit = single_star(1, 0); // WF:S1
-        let wf_s2_bit = single_star(1, 1); // WF:S2
-        let bob_s1_bit = single_star(0, 0); // BOB:S1
-
-        let mut g = SegmentGraph::new();
-        // Lobby -> WF -> Lobby (baseline route: WF:S1 = 717f total, WF:S2 = 500f total).
-        g.add_segment(
-            Segment::simple("Enter_WF", CASTLE_LOBBY, COURSE_WF, 80).with_group("Floor1"),
-        );
-        g.add_segment(
-            Segment::simple("WF:S1", COURSE_WF, CASTLE_LOBBY, 637)
-                .with_stars(wf_s1_bit)
-                .with_group("Floor1"),
-        );
-        g.add_segment(
-            Segment::simple("WF:S2", COURSE_WF, CASTLE_LOBBY, 420)
-                .with_stars(wf_s2_bit)
-                .with_group("Floor1"),
-        );
-
-        let start = PortState::new(CASTLE_LOBBY, 10, 0x1234);
-        let goal = GoalMode::StarCount {
-            target_stars: 2,
-            required_keys: 0,
-            required_caps: 0,
-            required_zone: Some(CASTLE_LOBBY),
-        };
-        let baseline_policy = RoutePolicy::default()
-            .with_ordered_groups(vec![GroupStage::by_stars("Floor1", 2)])
-            .with_allowed_segments(["Enter_WF", "WF:S1", "WF:S2"]);
-
-        let base_plan = g.shortest_plan(&start, &goal, &baseline_policy).expect("baseline plan");
-        // WF:S1 (80+637=717) + WF:S2 (80+420=500) = 1217f.
-        assert_eq!(base_plan.total_frames, 1217);
-        assert!(base_plan.segment_ids().contains(&"WF:S1"));
-        assert!(base_plan.segment_ids().contains(&"WF:S2"));
-
-        // Now add a faster cross-map alternative: BOB:S1 (Enter_BOB 70f + BOB:S1 530f = 600f total).
-        g.add_segment(
-            Segment::simple("Enter_BOB", CASTLE_LOBBY, COURSE_BOB, 70).with_group("Floor1"),
-        );
-        g.add_segment(
-            Segment::simple("BOB:S1", COURSE_BOB, CASTLE_LOBBY, 530)
-                .with_stars(bob_s1_bit)
-                .with_group("Floor1"),
-        );
-
-        // Expand ONLY the decoupled RoutePolicy candidate pool (same Atlas untouched!).
-        let swap_policy = RoutePolicy::default()
-            .with_ordered_groups(vec![GroupStage::by_stars("Floor1", 2)])
-            .with_allowed_segments(["Enter_WF", "WF:S1", "WF:S2", "Enter_BOB", "BOB:S1"]);
-
-        let swapped_plan = g.shortest_plan(&start, &goal, &swap_policy).expect("swapped plan");
-        // Expected: BOB:S1 (600f) + WF:S2 (500f) = 1100f (-117f exact savings!).
-        assert_eq!(swapped_plan.total_frames, 1100);
-        let ids = swapped_plan.segment_ids();
-        assert!(ids.contains(&"BOB:S1"), "must pick faster BOB:S1: {ids:?}");
-        assert!(ids.contains(&"WF:S2"), "must keep WF:S2: {ids:?}");
-        assert!(!ids.contains(&"WF:S1"), "must NEVER reintroduce WF:S1: {ids:?}");
-        assert_eq!(
-            ids.iter().filter(|&&x| x == "BOB:S1").count(),
-            1,
-            "requires_absent_bits must prevent double-collecting BOB:S1"
-        );
-        assert_eq!(swapped_plan.final_port.star_count, 2);
-        assert_eq!(
-            swapped_plan.final_port.gt_mod64,
-            ((10 + 1100) % 64) as u8,
-            "exact modular gt_mod64 arithmetic"
-        );
-    }
-
-    /// Scenario 2: 120★ `(gt % P, rng)` phase-tail swap & floor-grouped reordering.
-    ///
-    /// Chain: `Zone1 (-60f faster variant)` -> `JRB (mod 2)` -> `SL:100c (mod 64, 1 variant vs 2 variants)`.
-    /// - With only 1 `SL:100c` variant (requires `gt_mod64 == 31`), taking the `-60f` faster `Zone1`
-    ///   arrives at `gt_mod64 == (31 - 60) % 64 == 35` (`dgt = +4` mod 64), forcing `+60f` menu-pad
-    ///   (zero net gain!).
-    /// - Adding ONE `SL:100c` phase-tail variant at `dgt = +4` (`gt_mod64 == 35`) immediately unlocks
-    ///   the full `-60f` timesave with `0` menu-pad frames and exact `(gt_in + Δf) % 64` arithmetic!
-    #[test]
-    fn scenario2_120star_phase_tail_swap_unlocks_60f_without_menu_pad() {
-        let z1_bit = single_star(21, 0); // VCUTM:S1
-        let jrb_bit = single_star(2, 6); // JRB:100c
-        let sl_bit = single_star(9, 6); // SL:100c
-        let goal_bits = star_bits_union(&star_bits_union(&z1_bit, &jrb_bit), &sl_bit);
-
-        // Start at gt_mod64 = 0, rng = 0x1000.
-        // Baseline Zone1 duration = 1000f -> exit gt_mod64 = 1000 % 64 = 40.
-        // Fast Zone1 duration     =  940f (-60f!) -> exit gt_mod64 = 940 % 64 = 44 (dgt = +4!).
-        // JRB (mod 2: accepts even gt_mod64, mask = 0x5555_5555_5555_5555) duration = 503f (503 % 64 = 55):
-        //   From gt=40 -> (40 + 55) % 64 = 31!
-        //   From gt=44 -> (44 + 55) % 64 = 35! (dgt = +4!)
-        // SL:100c baseline accepts ONLY gt_mod64 == 31 (1 << 31) and RNG 0x3F3E, duration = 1442f.
-        let mut g = SegmentGraph::new();
-        g.add_segment(
-            Segment::simple("Zone1_base", CASTLE_LOBBY, COURSE_JRB, 1000)
-                .with_stars(z1_bit)
-                .with_group("Phase1"),
-        );
-        g.add_segment(
-            Segment::simple("Zone1_fast", CASTLE_LOBBY, COURSE_JRB, 940)
-                .with_stars(z1_bit)
-                .with_group("Phase1"),
-        );
-        g.add_segment(
-            Segment::simple("JRB_100c", COURSE_JRB, COURSE_SL, 503)
-                .with_stars(jrb_bit)
-                .with_group("Phase2")
-                .with_gt_mask(2, 0x5555_5555_5555_5555)
-                .with_rng_policy(RngPolicy::Pinned {
-                    accepted_seeds: vec![0x1000],
-                    exit_map: BTreeMap::new(),
-                    default_exit_rng: Some(0x3F3E),
-                }),
-        );
-        g.add_segment(
-            Segment::simple("SL_100c_v0", COURSE_SL, CASTLE_LOBBY, 1442)
-                .with_stars(sl_bit)
-                .with_group("Phase3")
-                .with_gt_mask(64, 1u64 << 31)
-                .with_rng_policy(RngPolicy::Pinned {
-                    accepted_seeds: vec![0x3F3E],
-                    exit_map: BTreeMap::from([((0x3F3E, 31), 0xFA24)]),
-                    default_exit_rng: Some(0xFA24),
-                }),
-        );
-
-        let start = PortState::new(CASTLE_LOBBY, 0, 0x1000);
-        let goal = GoalMode::StarBitset {
-            target_bits: goal_bits,
-            required_keys: 0,
-            required_caps: 0,
-            required_zone: Some(CASTLE_LOBBY),
-        };
-        let policy = RoutePolicy::default()
-            .with_ordered_groups(vec![
-                GroupStage::by_bits("Phase1", z1_bit),
-                GroupStage::by_bits("Phase2", star_bits_union(&z1_bit, &jrb_bit)),
-                GroupStage::by_bits("Phase3", goal_bits),
-            ])
-            .with_max_menu_pad(63);
-
-        // Case A: Only 1 SL:100c variant -> taking Zone1_fast (-60f) would need +60f menu-pad
-        // (from gt=35 wrap to gt=31 = +60f), so total time CANNOT beat 1000 + 503 + 1442 = 2945f!
-        let plan_a = g.shortest_plan(&start, &goal, &policy).expect("plan A");
-        assert_eq!(plan_a.total_frames, 2945, "with 1 SL variant, net gain must be 0f");
-        assert_eq!(plan_a.final_port.gt_mod64, (2945 % 64) as u8);
-
-        // Even if we force Zone1_fast only, the planner MUST insert +60f menu-pad (zero net gain).
-        let fast_only_policy = policy
-            .clone()
-            .with_allowed_segments(["Zone1_fast", "JRB_100c", "SL_100c_v0"]);
-        let plan_forced = g.shortest_plan(&start, &goal, &fast_only_policy).expect("forced fast plan");
-        assert_eq!(plan_forced.total_menu_pad(), 60, "must insert +60f menu-pad to wrap gt 35 -> 31");
-        assert_eq!(plan_forced.total_frames, 2945, "zero net gain without phase-tail variant");
-
-        // Case B: Add ONE SL:100c phase-tail variant at dgt=+4 (gt_mod64 == 35), same 1442f duration!
-        g.add_segment(
-            Segment::simple("SL_100c_dgt4", COURSE_SL, CASTLE_LOBBY, 1442)
-                .with_stars(sl_bit)
-                .with_group("Phase3")
-                .with_gt_mask(64, 1u64 << 35)
-                .with_rng_policy(RngPolicy::Pinned {
-                    accepted_seeds: vec![0x3F3E],
-                    exit_map: BTreeMap::from([((0x3F3E, 35), 0xFA24)]),
-                    default_exit_rng: Some(0xFA24),
-                }),
-        );
-
-        let plan_b = g.shortest_plan(&start, &goal, &policy).expect("plan B");
-        assert_eq!(plan_b.total_frames, 2885, "adding 1 phase-tail variant immediately saves -60f!");
-        assert_eq!(plan_b.total_menu_pad(), 0, "0 menu-pad frames needed");
-        assert_eq!(plan_b.segment_ids(), vec!["Zone1_fast", "JRB_100c", "SL_100c_dgt4"]);
-        assert_eq!(plan_b.final_port.gt_mod64, ((35 + 1442) % 64) as u8);
-        assert_eq!(plan_b.final_port.rng_seed, 0xFA24);
-    }
-
-    /// Demonstrates decoupled `RoutePolicy::ordered_groups` pruning combinatorial state
-    /// space on same-floor course reordering while reusing the exact same Atlas untouched.
-    #[test]
-    fn route_policy_floor_groups_prune_factorial_reordering_explosion() {
-        let mut g = SegmentGraph::new();
-        let floor1_stars = [single_star(1, 0), single_star(0, 0), single_star(3, 0)]; // WF, BOB, CCM
-        let floor2_stars = [single_star(11, 0), single_star(9, 0), single_star(10, 0)]; // TTM, SL, WDW
-
-        let f1_mask = star_bits_union(&star_bits_union(&floor1_stars[0], &floor1_stars[1]), &floor1_stars[2]);
-        let f2_mask = star_bits_union(&star_bits_union(&floor2_stars[0], &floor2_stars[1]), &floor2_stars[2]);
-        let all_mask = star_bits_union(&f1_mask, &f2_mask);
-
-        // Floor 1 courses (all mod-1 invariant except CCM prefers even gt_mod64 -> reorders CCM first!).
-        g.add_segment(
-            Segment::simple("F1_WF", CASTLE_LOBBY, CASTLE_LOBBY, 501) // odd duration
-                .with_stars(floor1_stars[0])
-                .with_group("Floor1"),
-        );
-        g.add_segment(
-            Segment::simple("F1_BOB", CASTLE_LOBBY, CASTLE_LOBBY, 400)
-                .with_stars(floor1_stars[1])
-                .with_group("Floor1"),
-        );
-        g.add_segment(
-            Segment::simple("F1_CCM_even", CASTLE_LOBBY, CASTLE_LOBBY, 300)
-                .with_stars(floor1_stars[2])
-                .with_group("Floor1")
-                .with_gt_mask(2, 0x5555_5555_5555_5555),
-        );
-        // Floor 2 courses.
-        g.add_segment(
-            Segment::simple("F2_TTM", CASTLE_LOBBY, CASTLE_LOBBY, 350)
-                .with_stars(floor2_stars[0])
-                .with_group("Floor2"),
-        );
-        g.add_segment(
-            Segment::simple("F2_SL", CASTLE_LOBBY, CASTLE_LOBBY, 420)
-                .with_stars(floor2_stars[1])
-                .with_group("Floor2"),
-        );
-        g.add_segment(
-            Segment::simple("F2_WDW", CASTLE_LOBBY, CASTLE_LOBBY, 380)
-                .with_stars(floor2_stars[2])
-                .with_group("Floor2"),
-        );
-
-        let start = PortState::new(CASTLE_LOBBY, 0, 0);
-        let goal = GoalMode::star_bitset(all_mask);
-
-        let unpruned = RoutePolicy::unconstrained().with_max_menu_pad(1);
-        let floor_grouped = RoutePolicy::default()
-            .with_ordered_groups(vec![
-                GroupStage::by_bits("Floor1", f1_mask),
-                GroupStage::by_bits("Floor2", all_mask),
-            ])
-            .with_max_menu_pad(1);
-
-        let p_unpruned = g.shortest_plan(&start, &goal, &unpruned).expect("unpruned");
-        let p_grouped = g.shortest_plan(&start, &goal, &floor_grouped).expect("grouped");
-
-        // Both find the exact optimal 0-pad ordering (2351f), because CCM runs before WF's odd duration!
-        assert_eq!(p_unpruned.total_frames, 2351);
-        assert_eq!(p_grouped.total_frames, 2351);
-        assert_eq!(p_grouped.total_menu_pad(), 0);
-        // Floor grouping expands strictly fewer states than unconstrained 6! subset DP!
-        assert!(
-            p_grouped.states_expanded < p_unpruned.states_expanded,
-            "floor-grouped policy must prune search space: grouped={} vs unpruned={}",
-            p_grouped.states_expanded,
-            p_unpruned.states_expanded
-        );
-        // Verify Floor 1 always completes strictly before any Floor 2 segment starts.
-        let ids = p_grouped.segment_ids();
-        let last_f1 = ids.iter().rposition(|s| s.starts_with("F1_")).unwrap();
-        let first_f2 = ids.iter().position(|s| s.starts_with("F2_")).unwrap();
-        assert!(last_f1 < first_f2, "Floor1 must finish before Floor2: {ids:?}");
-    }
-
-    /// Scenario 3: Mid-level `SoftFacet` sub-segment splice using real `Tree::boundary_key`.
-    ///
-    /// Split a THI visit at a `boundary: true` `RngLens` mid-level facet (`THI 95c -> Koopa`),
-    /// replace just the second sub-segment with a `-267f` overlap segment, and verify exact
-    /// `BoundaryKey` chaining (and rejection when the RNG bucket mismatches!).
-    #[test]
-    fn scenario3_mid_level_soft_facet_subsegment_splice() {
-        let atlas_json = r#"{
-            "kind": "Root",
-            "params": { "grid_log2": 10 },
-            "children": [
-                {
-                    "kind": "Stage",
-                    "name": "Course_THI_Huge",
-                    "params": { "level": 13, "area": 1 },
-                    "children": [
-                        {
-                            "kind": "RngLens",
-                            "name": "THI_95c_KoopaSplit",
-                            "boundary": true,
-                            "params": {
-                                "level": 13,
-                                "area": 1,
-                                "center": [-1200.0, 1024.0, 400.0],
-                                "radius": 450.0,
-                                "rng_buckets": 16,
-                                "min_coins": 90,
-                                "stitch": { "bridge_frames": 24, "rng_match": "bucket" }
-                            }
-                        }
-                    ]
-                }
-            ]
-        }"#;
-        let tree = Tree::load(atlas_json).unwrap();
-        assert!(tree.is_boundary(2), "THI_95c_KoopaSplit must be a boundary facet");
-
-        // Synthetic mid-level state right at THI 95c choke before Koopa finish.
-        let mut mid_st = St::default();
-        mid_st.level = 13;
-        mid_st.area = 1;
-        mid_st.pos = [-1200.0, 1024.0, 400.0];
-        mid_st.coins = 95;
-        mid_st.rng_seed = 0x8A22;
-        mid_st.global_timer = 13 + 1800;
-
-        let bkey_ok = tree.boundary_key(&mid_st);
-        assert!(
-            bkey_ok.iter().any(|e| e.0 == 2 && e.1 == 0),
-            "BoundaryKey must include THI_95c_KoopaSplit rng bucket: {bkey_ok:?}"
-        );
-
-        // Also compute a mismatched BoundaryKey with a different RNG bucket.
-        let mut bad_st = mid_st.clone();
-        bad_st.rng_seed = 0x0001;
-        let bkey_bad = tree.boundary_key(&bad_st);
-        assert_ne!(bkey_ok, bkey_bad, "different RNG bucket must yield distinct BoundaryKey");
-
-        let thi_bits = parse_visit_stars("THI:S3+THI:100c").unwrap().0;
-        let mut g = SegmentGraph::new();
-
-        // Sub-segment A: THI entry -> mid-level BoundaryKey (`bkey_ok`), 1800f.
-        g.add_segment(
-            Segment::simple("THI_entry_to_95c", COURSE_THI, COURSE_THI, 1800)
-                .with_boundary_keys(Vec::new(), bkey_ok.clone()),
-        );
-        // Baseline Sub-segment B: mid-level BoundaryKey -> Castle exit, 854f (total 2654f).
-        g.add_segment(
-            Segment::simple("THI_95c_to_Koopa_base", COURSE_THI, CASTLE_LOBBY, 854)
-                .with_stars(thi_bits)
-                .with_boundary_keys(bkey_ok.clone(), Vec::new()),
-        );
-        // Faster overlap Sub-segment B' (-267f!): 587f (total 2387f), matching exact `bkey_ok`.
-        g.add_segment(
-            Segment::simple("THI_95c_to_Koopa_overlap", COURSE_THI, CASTLE_LOBBY, 587)
-                .with_stars(thi_bits)
-                .with_boundary_keys(bkey_ok.clone(), Vec::new()),
-        );
-        // Even faster decoy sub-segment B'' (400f) on WRONG BoundaryKey (`bkey_bad`) -> MUST be rejected!
-        g.add_segment(
-            Segment::simple("THI_95c_to_Koopa_wrong_rng", COURSE_THI, CASTLE_LOBBY, 400)
-                .with_stars(thi_bits)
-                .with_boundary_keys(bkey_bad, Vec::new()),
-        );
-
-        let start = PortState::new(COURSE_THI, 13, 0x8A22);
-        let goal = GoalMode::StarBitset {
-            target_bits: thi_bits,
-            required_keys: 0,
-            required_caps: 0,
-            required_zone: Some(CASTLE_LOBBY),
-        };
-        let plan = g
-            .shortest_plan(&start, &goal, &RoutePolicy::unconstrained())
-            .expect("mid-level splice plan");
-
-        assert_eq!(plan.segment_ids(), vec!["THI_entry_to_95c", "THI_95c_to_Koopa_overlap"]);
-        assert_eq!(plan.total_frames, 2654 - 267);
-        assert_eq!(plan.final_port.gt_mod64, ((13 + 2387) % 64) as u8);
-        assert!(plan.final_port.boundary_key.is_empty());
-    }
-
-    /// Scenario 4: Real `full_120star_phase_rng_cache.json` load & end-to-end verification.
-    ///
-    /// Parses all 100 real visits (+ intro + 99 hub connectors = 129,788f master!)
-    /// into `SegmentGraph` and verifies exact zero-error composition and Dijkstra planning.
-    #[test]
-    fn scenario4_real_120star_phase_rng_cache_composes_cleanly_at_zero_error() {
-        // Locate the real cache JSON relative to either the worktree or main repo root.
-        let candidates = [
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json"
-            ),
-            concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../../runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json"
-            ),
-            "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json",
-        ];
-        let cache_path = candidates
-            .iter()
-            .map(Path::new)
-            .find(|p| p.exists())
-            .expect("full_120star_phase_rng_cache.json must exist for Scenario 4 stress test");
-
-        let (graph, start, goal, policy, summary) =
-            load_phase_rng_cache_file(cache_path).expect("load full_120star_phase_rng_cache.json");
-
-        assert_eq!(summary.num_visits, 100);
-        assert_eq!(summary.num_hub_connectors, 99);
-        assert_eq!(summary.total_inputs, 129_788);
-        assert_eq!(summary.gt_sensitive_visits, 16);
-        assert_eq!(summary.rng_sensitive_visits, 32);
-        // Real empirical discovery: only 5/68 RNG-invariant visits have commutative constant RNG burn!
-        assert_eq!(summary.commutative_rng_invariant_visits, 5);
-        assert_eq!(summary.non_commutative_rng_invariant_visits, 63);
-        assert_eq!(graph.len(), 200); // 1 intro + 100 visits + 99 hub connectors
-
-        // 1. Direct sequential composition of all 200 segments: ZERO error!
-        let (final_port, total_frames) = graph
-            .compose_sequence(&start, &summary.visit_seq_indices)
-            .expect("all 100 real visits + 99 hubs must compose with 0 error");
-        assert_eq!(total_frames, 129_788);
-        assert_eq!(final_port.star_count, 120);
-        assert_eq!(star_bits_count(&final_port.star_bits), 120);
-        assert!(goal.satisfied(&final_port));
-        // Last visit BITS:S1 exits at gt_mod64 = 61, rng = 0xd235.
-        assert_eq!(final_port.gt_mod64, 61);
-        assert_eq!(final_port.rng_seed, 0xd235);
-
-        // 2. Dijkstra planner solves the entire 200-segment 120★ chain under `RoutePolicy` cleanly!
-        let plan = graph
-            .shortest_plan(&start, &goal, &policy)
-            .expect("SegmentGraph::shortest_plan must solve real 120-star cache");
-        assert_eq!(plan.total_frames, 129_788);
-        assert_eq!(plan.steps.len(), 200);
-        assert_eq!(plan.final_port, final_port);
-    }
-
-    /// Extra unit test: `extract_segments_from_trace` + `HubDialable` RNG dialing cost +
-    /// modular `gt_mod64` wraparound across 64.
-    #[test]
-    fn extract_trace_and_hub_dialable_rng_cost_work_with_modular_gt() {
-        let atlas_json = r#"{
-            "kind": "Root",
-            "params": { "grid_log2": 10 },
-            "children": [
-                { "kind": "Stage", "name": "Lobby", "params": { "level": 6, "area": 1 } },
-                { "kind": "Stage", "name": "TTM", "params": { "level": 36, "area": 1 } }
-            ]
-        }"#;
-        let tree = Tree::load(atlas_json).unwrap();
-
-        let mut s0 = St::default();
-        s0.level = 6;
-        s0.area = 1;
-        s0.global_timer = 62;
-        s0.rng_seed = 0x1111;
-
-        let mut s1 = s0.clone();
-        s1.global_timer = 63;
-
-        let mut s2 = s1.clone();
-        s2.level = 36;
-        s2.area = 1;
-        s2.global_timer = 64; // wraps to gt_mod64 = 0!
-        s2.rng_seed = 0x2222;
-
-        let mut s3 = s2.clone();
-        s3.level = 6;
-        s3.area = 1;
-        s3.global_timer = 65; // gt_mod64 = 1
-        s3.stars = 1;
-        s3.course_stars[11] = 1; // TTM:S1
-        s3.rng_seed = 0x3333;
-
-        let pads = vec![GamePad::new(0, 0, 0); 3];
-        let segs = extract_segments_from_trace(&[s0.clone(), s1, s2, s3], &pads, &tree, "test").unwrap();
-        assert_eq!(segs.len(), 2);
-        assert_eq!(segs[0].duration, 2);
-        assert_eq!(segs[1].duration, 1);
-        assert_eq!(segs[1].adds_stars, 1);
-
-        let mut g = SegmentGraph::new();
-        for s in segs {
-            g.add_segment(s);
-        }
-        // Add a HubDialable follow-up segment that needs target_seed 0x9999 (dial cost = 7f)
-        // and requires gt_mod64 == (1 + 7) % 64 == 8!
-        let wdw_bit = single_star(10, 0);
-        g.add_segment(
-            Segment::simple("WDW_dialed", CASTLE_LOBBY, COURSE_WDW, 400)
-                .with_stars(wdw_bit)
-                .with_gt_mask(64, 1u64 << 8)
-                .with_rng_policy(RngPolicy::HubDialable {
-                    target_seed: 0x9999,
-                    max_cost: 7,
-                    exit_rng: 0xABCD,
-                }),
-        );
-
-        let start = PortState::from_st(&s0, &tree);
-        let goal = GoalMode::StarCount {
-            target_stars: 2,
-            required_keys: 0,
-            required_caps: 0,
-            required_zone: Some(COURSE_WDW),
-        };
-        let plan = g
-            .shortest_plan(&start, &goal, &RoutePolicy::unconstrained())
-            .expect("dialed plan");
-        // 2 + 1 + (7 dial + 400 seg) = 410f, gt_mod64 = (62 + 410) % 64 = 472 % 64 = 24.
-        assert_eq!(plan.total_frames, 410);
-        assert_eq!(plan.final_port.gt_mod64, 24);
-        assert_eq!(plan.final_port.rng_seed, 0xABCD);
-    }
-
-    #[test]
-    fn gt_mod64_preserves_all_power_of_two_moduli_that_div15_destroyed() {
-        for gt in 0u32..512 {
-            let m = (gt & 63) as u8;
-            for p in [2u32, 4, 8, 16, 32, 64] {
-                assert_eq!((m as u32) % p, gt % p, "gt={gt} modulus {p}");
-            }
-        }
-        // Contrast: old `(gt / 15)` collapsed gt=0 and gt=1 into the same value (0),
-        // destroying even mod 2 (JRB/BBH/TTM) and mod 8 (LLL).
-        assert_ne!((0u32 & 63) as u8, (1u32 & 63) as u8);
-    }
 }

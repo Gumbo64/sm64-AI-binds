@@ -81,10 +81,11 @@ impl Objective for After {
 fn headers_owned_by_core() {
     let inst = |id, children, end| Inst {
         id, kind: "After".into(), name: None, doc: None, boundary: false, boundary_explicit: false,
+        stitch_mode: None, stitch_mode_explicit: None, port_fields: vec![],
         params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], boundary_ids: vec![false; 3], config: Default::default(), version: None };
+    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], boundary_ids: vec![false; 3], has_custom_ports: false, config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }
@@ -1948,4 +1949,51 @@ fn trial_goal_coins_box_requires_coins_and_box() {
     assert!(!g.met_cell(&thi, false, inside, &z, 75), "box alone without coins is not the goal");
     assert!(!g.met_cell(&thi, false, [-2300, -470, 4755], &z, 80), "y bound is checked");
     assert!(TrialGoal::parse("coins:76+box:1,2,3").is_err());
+}
+
+#[test]
+fn archive_route_policy_hook_admits_ports_and_overrides_legacy_15star_clamp() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use sm64_binds::GamePad;
+    use crate::route_graph::AllowedSubsets;
+    use crate::segment::pack_zone;
+
+    let lobby = pack_zone(6, 1);
+    let wf = pack_zone(24, 1);
+    let bob = pack_zone(9, 1);
+
+    let policy = AllowedSubsets::default()
+        .with_allowed_zones([lobby, wf])
+        .with_archive_progress_override(HashMap::from([(wf, 5)]));
+
+    let mut a = archive();
+    a.set_route_policy(Some(Arc::new(policy)));
+
+    // 1. Disallowed zone (`bob`) must be cleanly rejected by `admits_port`.
+    let blocked = Found {
+        key: vec![(0, 0, bob as i32), (0, 1, 1), (0, 2, 22)],
+        zone: bob,
+        wedges: 8,
+        ..Found::default()
+    };
+    assert!(
+        a.insert(blocked, 10, 0, &[GamePad::default()], 0, true).is_none(),
+        "RoutePolicy::admits_port must reject disallowed zone"
+    );
+
+    // 2. Allowed zone (`wf`) with keys=1, ddd=0, stars=22 (> 15!):
+    // Legacy code would clamp `stars.min(15)` -> 1000 + 300 = 1300;
+    // RoutePolicy::route_progress returns 1000 + 22*20 + 5 = 1445!
+    let ok_22 = Found {
+        key: vec![(0, 0, wf as i32), (0, 1, 1), (0, 2, 22)],
+        zone: wf,
+        wedges: 8,
+        ..Found::default()
+    };
+    let (_cid, is_new) = a
+        .insert(ok_22, 10, 0, &[GamePad::default()], 0, true)
+        .expect("allowed zone must insert");
+    assert!(is_new);
+    assert_eq!(a.groups[0].max_prog, 1445);
 }

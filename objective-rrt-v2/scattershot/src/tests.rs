@@ -81,10 +81,11 @@ impl Objective for After {
 fn headers_owned_by_core() {
     let inst = |id, children, end| Inst {
         id, kind: "After".into(), name: None, doc: None, boundary: false, boundary_explicit: false,
+        stitch_mode: None, stitch_mode_explicit: None, port_fields: vec![],
         params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], boundary_ids: vec![false; 3], config: Default::default(), version: None };
+    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], boundary_ids: vec![false; 3], has_custom_ports: false, config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }
@@ -753,4 +754,122 @@ fn boundary_key_projects_explicit_stage_and_stitch_facets_only() {
     // Every entry in boundary_key must be an exact subset of full key in order.
     let expected: Vec<_> = full.iter().copied().filter(|e| matches!(e.0, 1 | 3 | 5)).collect();
     assert_eq!(bkey, expected);
+}
+
+#[test]
+fn port_field_stitch_mode_and_port_key_projection_round_trip() {
+    use crate::port::{PortField, PortFieldValue, PortKey, StitchMode};
+
+    // Serde round-trip for StitchMode ("hard", "soft", and explicit soft bridge frames).
+    assert_eq!(serde_json::from_str::<StitchMode>("\"hard\"").unwrap(), StitchMode::Hard);
+    assert_eq!(
+        serde_json::from_str::<StitchMode>("\"soft\"").unwrap(),
+        StitchMode::Soft { max_bridge_frames: 24 }
+    );
+    assert_eq!(
+        serde_json::from_str::<StitchMode>(r#"{"soft":{"max_bridge_frames":40}}"#).unwrap(),
+        StitchMode::Soft { max_bridge_frames: 40 }
+    );
+    assert_eq!(serde_json::to_string(&StitchMode::Hard).unwrap(), "\"hard\"");
+    assert_eq!(serde_json::to_string(&StitchMode::soft_default()).unwrap(), "\"soft\"");
+
+    // Serde round-trip for all PortField variants + deterministic Ord/Hash on PortKey.
+    let fields = vec![
+        PortField::Zone,
+        PortField::CastleFloor,
+        PortField::CoursePainting,
+        PortField::ExitFromLevel,
+        PortField::Stars,
+        PortField::StarBits,
+        PortField::Keys,
+        PortField::Caps,
+        PortField::DddSub,
+        PortField::GtMod(64),
+        PortField::RngSeed,
+        PortField::TtcSpeed,
+        PortField::WaterStep,
+        PortField::RedCoins,
+        PortField::Coins,
+        PortField::SoftLens(7),
+        PortField::Custom("sl_loop".into()),
+    ];
+    let encoded = serde_json::to_string(&fields).unwrap();
+    let decoded: Vec<PortField> = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, fields);
+
+    // Deterministic key equality regardless of insertion order.
+    let k1 = PortKey::empty()
+        .with(PortField::Zone, PortFieldValue::U32(0x0601))
+        .with(PortField::GtMod(64), PortFieldValue::U32(31));
+    let k2 = PortKey::empty()
+        .with(PortField::GtMod(64), PortFieldValue::U32(31))
+        .with(PortField::Zone, PortFieldValue::U32(0x0601));
+    assert_eq!(k1, k2);
+    assert_eq!(serde_json::to_string(&k1).unwrap(), serde_json::to_string(&k2).unwrap());
+
+    // Atlas declarative stitch_mode + port_fields projection without noisy kinematics.
+    let schema = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            {
+                "kind": "Stage",
+                "name": "Upstairs_Hub",
+                "stitch_mode": "hard",
+                "port_fields": ["zone", "exit_from_level", "caps", "keys", "gt_mod:64", "rng_seed"],
+                "params": { "level": 6, "area": 2 }
+            },
+            {
+                "kind": "Stage",
+                "name": "Course_THI",
+                "params": { "level": 13, "area": 1 },
+                "children": [
+                    {
+                        "kind": "RngLens",
+                        "name": "THI_95c",
+                        "stitch_mode": "soft",
+                        "params": {
+                            "level": 13,
+                            "area": 1,
+                            "center": [-1200.0, 1024.0, 400.0],
+                            "radius": 450.0,
+                            "rng_buckets": 16,
+                            "min_coins": 90,
+                            "stitch": { "bridge_frames": 24, "rng_match": "bucket" }
+                        }
+                    }
+                ]
+            }
+        ]
+    }"#;
+    let tree = Tree::load(schema).unwrap();
+    assert!(tree.has_custom_ports);
+    assert_eq!(tree.stitch_mode(1), Some(StitchMode::Hard));
+    assert_eq!(tree.stitch_mode(3), Some(StitchMode::Soft { max_bridge_frames: 24 }));
+
+    let mut hub_a = st([100.0, 0.0, 200.0], 15.0, 6, 2, 70);
+    hub_a.global_timer = 64 * 10 + 31;
+    hub_a.rng_seed = 0x3F3E;
+    let mut hub_b = hub_a.clone();
+    hub_b.pos = [-900.0, 500.0, -300.0]; // noisy kinematics MUST NOT leak into Hard PortKey!
+    hub_b.vel = [25.0, 10.0, -15.0];
+    let (pk_a, mode_a) = tree.port_key(&hub_a, 10);
+    let (pk_b, mode_b) = tree.port_key(&hub_b, 10);
+    assert_eq!(mode_a, StitchMode::Hard);
+    assert_eq!(mode_b, StitchMode::Hard);
+    assert_eq!(pk_a, pk_b, "Hard PortKey must ignore noisy spatial kinematics");
+    assert_eq!(pk_a.get(&PortField::ExitFromLevel), Some(&PortFieldValue::U32(10)));
+    assert_eq!(pk_a.get(&PortField::GtMod(64)), Some(&PortFieldValue::U32(31)));
+
+    // Different ExitFromLevel yields a distinct hub PortKey (fixes pairwise hub walks).
+    let (pk_c, _) = tree.port_key(&hub_a, 11);
+    assert_ne!(pk_a, pk_c);
+
+    // Mid-course THI 95c choke produces a Soft PortKey anchored on SoftLens(3).
+    let mut mid = st([-1200.0, 1024.0, 400.0], 0.0, 13, 1, 80);
+    mid.coins = 95;
+    mid.rng_seed = 0x8A22;
+    let (pk_mid, mode_mid) = tree.port_key(&mid, 0);
+    assert!(mode_mid.is_soft());
+    assert!(pk_mid.get(&PortField::SoftLens(3)).is_some());
 }

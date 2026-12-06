@@ -2578,6 +2578,633 @@ def cmd_run(args):
     return 1
 
 
+# ---------------------------------------------------------------------------------------------
+# plan-route: 3-Level Nested SCC Condensation DAG & Mod-64 Phase-Shift Planner
+# ---------------------------------------------------------------------------------------------
+
+_COURSE_FLOOR_MAP = {
+    4: "Lobby", 5: "Lobby", 9: "Lobby", 12: "Lobby", 17: "Lobby", 18: "Lobby",
+    20: "Lobby", 24: "Lobby", 27: "Lobby", 29: "Lobby", 30: "Lobby",
+    7: "Basement", 8: "Basement", 19: "Basement", 22: "Basement", 23: "Basement",
+    28: "Basement", 33: "Basement",
+    10: "Upstairs", 11: "Upstairs", 13: "Upstairs", 36: "Upstairs",
+    14: "Tippy", 15: "Tippy", 21: "Tippy", 31: "Tippy", 34: "Tippy",
+}
+_COURSE_LEVEL_MAP = {
+    "BBH": 4, "CCM": 5, "HMC": 7, "SSL": 8, "BOB": 9, "SL": 10, "WDW": 11,
+    "JRB": 12, "THI": 13, "TTC": 14, "RR": 15, "BITDW": 17, "VCUTM": 18,
+    "BITFS": 19, "SA": 20, "BITS": 21, "LLL": 22, "DDD": 23, "WF": 24,
+    "PSS": 27, "COTMC": 28, "TOTWC": 29, "WMOTR": 31, "TTM": 36,
+}
+
+
+def _tarjan_scc(n, adj):
+    """Exact Tarjan SCC + topological condensation DAG (sources first)."""
+    index = [0]
+    indices = [-1] * n
+    lowlink = [0] * n
+    on_stack = [False] * n
+    stack = []
+    raw_sccs = []
+
+    def strongconnect(v):
+        indices[v] = lowlink[v] = index[0]
+        index[0] += 1
+        stack.append(v)
+        on_stack[v] = True
+        for w in adj[v]:
+            if not (0 <= w < n):
+                continue
+            if indices[w] == -1:
+                strongconnect(w)
+                if lowlink[w] < lowlink[v]:
+                    lowlink[v] = lowlink[w]
+            elif on_stack[w]:
+                if indices[w] < lowlink[v]:
+                    lowlink[v] = indices[w]
+        if lowlink[v] == indices[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on_stack[w] = False
+                comp.append(w)
+                if w == v:
+                    break
+            comp.sort()
+            raw_sccs.append(comp)
+
+    for v in range(n):
+        if indices[v] == -1:
+            strongconnect(v)
+
+    sccs = list(reversed(raw_sccs))
+    node_to_scc = [0] * n
+    for sid, comp in enumerate(sccs):
+        for v in comp:
+            node_to_scc[v] = sid
+    dag_edges = [sorted({node_to_scc[w] for u in comp for w in adj[u] if 0 <= w < n and node_to_scc[w] != sid})
+                 for sid, comp in enumerate(sccs)]
+    return {"sccs": sccs, "node_to_scc": node_to_scc, "dag_edges": dag_edges, "topo_order": list(range(len(sccs)))}
+
+
+def _rotl64(mask, shift):
+    s = shift & 63
+    return (((mask << s) | (mask >> (64 - s))) & ((1 << 64) - 1)) if s else (mask & ((1 << 64) - 1))
+
+
+def _solve_course_scc(course_name, level, visits, loop_frames, max_pad=0, strict_rng=True, internal_prec=()):
+    """Level-2 Held-Karp Subset-DP (2^k x 64) over same-course painting-loop SCC."""
+    k = len(visits)
+    base_dur = sum(v["duration"] for v in visits) + max(0, k - 1) * loop_frames
+    base_entry_gt = visits[0]["entry_gt_mod64"] if visits else 0
+    base_exit_gt = (base_entry_gt + base_dur) % 64
+
+    blocked = {(b, a) for (a, b) in internal_prec}
+    adj = [[j for j in range(k) if j != i and (i, j) not in blocked] for i in range(k)] if k > 1 else [[] for _ in range(k)]
+    internal_scc = _tarjan_scc(k, adj)
+
+    prereq = [0] * k
+    for a, b in internal_prec:
+        if 0 <= a < k and 0 <= b < k:
+            prereq[b] |= (1 << a)
+    if strict_rng:
+        for i in range(k - 1):
+            if visits[i]["rng_pinned"] and visits[i + 1]["rng_pinned"]:
+                prereq[i + 1] |= (1 << i)
+
+    by_entry_gt = [None] * 64
+    if k == 0:
+        for g in range(64):
+            by_entry_gt[g] = {"entry_gt": g, "exit_gt": g, "total_frames": 0, "extra_pad": 0, "order": [], "names": []}
+    elif k <= 10:
+        num_masks = 1 << k
+        full_mask = num_masks - 1
+        durs = [v["duration"] for v in visits]
+        masks = [v["abs_gt_mask"] for v in visits]
+        INF = 10**9
+
+        if max_pad == 0:
+            # Fast exact 2^k DP per start_gt: elapsed duration of any subset `mask` is order-independent!
+            mask_elapsed = [0] * num_masks
+            for m in range(1, num_masks):
+                lsb = m & -m
+                bi = lsb.bit_length() - 1
+                prev_m = m ^ lsb
+                mask_elapsed[m] = mask_elapsed[prev_m] + durs[bi] + (loop_frames if prev_m else 0)
+            for start_gt in range(64):
+                parent = [None] * num_masks
+                parent[0] = (-1, -1)
+                for m in range(num_masks):
+                    if parent[m] is None:
+                        continue
+                    cur_gt = (start_gt + mask_elapsed[m] + (loop_frames if m else 0)) & 63
+                    for nxt in range(k):
+                        if (m >> nxt) & 1:
+                            continue
+                        if (m & prereq[nxt]) != prereq[nxt]:
+                            continue
+                        if (masks[nxt] >> cur_gt) & 1:
+                            nm = m | (1 << nxt)
+                            if parent[nm] is None:
+                                parent[nm] = (m, nxt)
+                if parent[full_mask] is not None:
+                    order = []
+                    cur = full_mask
+                    while cur:
+                        pm, chosen = parent[cur]
+                        order.append(chosen)
+                        cur = pm
+                    order.reverse()
+                    by_entry_gt[start_gt] = {
+                        "entry_gt": start_gt,
+                        "exit_gt": (start_gt + base_dur) & 63,
+                        "total_frames": base_dur,
+                        "extra_pad": 0,
+                        "order": order,
+                        "names": [visits[i]["name"] for i in order],
+                    }
+        else:
+            mp = min(max_pad, 63)
+            for start_gt in range(64):
+                best = [[INF] * 64 for _ in range(num_masks)]
+                parent = [[None] * 64 for _ in range(num_masks)]
+                best[0][start_gt] = 0
+                for m in range(num_masks):
+                    pre_loop = loop_frames if m else 0
+                    row = best[m]
+                    for cur_gt in range(64):
+                        cp = row[cur_gt]
+                        if cp >= INF:
+                            continue
+                        arr_gt = (cur_gt + pre_loop) & 63
+                        for nxt in range(k):
+                            if (m >> nxt) & 1 or (m & prereq[nxt]) != prereq[nxt]:
+                                continue
+                            nm = m | (1 << nxt)
+                            vm = masks[nxt]
+                            vd = durs[nxt]
+                            for p in range(mp + 1):
+                                eg = (arr_gt + p) & 63
+                                if (vm >> eg) & 1:
+                                    xg = (eg + vd) & 63
+                                    np = cp + p
+                                    if np < best[nm][xg]:
+                                        best[nm][xg] = np
+                                        parent[nm][xg] = (m, cur_gt, nxt)
+                best_xg, best_p = None, INF
+                for xg in range(64):
+                    if best[full_mask][xg] < best_p:
+                        best_p = best[full_mask][xg]
+                        best_xg = xg
+                if best_xg is not None:
+                    order = []
+                    m, g = full_mask, best_xg
+                    while m:
+                        pm, pg, chosen = parent[m][g]
+                        order.append(chosen)
+                        m, g = pm, pg
+                    order.reverse()
+                    by_entry_gt[start_gt] = {
+                        "entry_gt": start_gt,
+                        "exit_gt": best_xg,
+                        "total_frames": base_dur + best_p,
+                        "extra_pad": best_p,
+                        "order": order,
+                        "names": [visits[i]["name"] for i in order],
+                    }
+
+    # Build anchor phase-shift table for the tightest pinned visit in this course.
+    pinned_cands = [(i, v) for i, v in enumerate(visits) if v["gt_pass_count"] < 64 or v["rng_pinned"]]
+    anchor_idx = min(pinned_cands, key=lambda iv: (iv[1]["gt_pass_count"], iv[1]["rng_pass_32"]))[0] if pinned_cands else None
+    phase_shifts = []
+    if anchor_idx is not None:
+        ref_before = sum(visits[i]["duration"] + loop_frames for i in range(anchor_idx))
+        ref_before_mod = ref_before % 64
+        for opt in by_entry_gt:
+            if not opt or opt["extra_pad"] != 0:
+                continue
+            pos = opt["order"].index(anchor_idx)
+            before_idxs = opt["order"][:pos]
+            before_dur = sum(visits[i]["duration"] + loop_frames for i in before_idxs)
+            shift_pos = (before_dur - ref_before_mod) % 64
+            carrier_signed = 0 if shift_pos == 0 else (shift_pos - 64)
+            upstream_save = (base_entry_gt - opt["entry_gt"]) % 64
+            rng_strict_ok = all((not visits[i]["rng_pinned"]) or (i < anchor_idx) for i in before_idxs)
+            phase_shifts.append({
+                "upstream_save_mod64": upstream_save,
+                "carrier_shift_signed": carrier_signed,
+                "course_entry_gt": opt["entry_gt"],
+                "before_visits": [visits[i]["name"] for i in before_idxs],
+                "full_order": opt["names"],
+                "rng_strict_ok": rng_strict_ok,
+            })
+        phase_shifts.sort(key=lambda e: (e["upstream_save_mod64"], e["course_entry_gt"]))
+
+    zero_pad_count = sum(1 for o in by_entry_gt if o and o["extra_pad"] == 0)
+    return {
+        "course": course_name,
+        "level": level,
+        "floor": _COURSE_FLOOR_MAP.get(level, "Course"),
+        "loop_frames": loop_frames,
+        "min_selector_dwell": 10,
+        "num_visits": k,
+        "baseline_duration": base_dur,
+        "baseline_entry_gt": base_entry_gt,
+        "baseline_exit_gt": base_exit_gt,
+        "has_rng_pinned": any(v["rng_pinned"] for v in visits),
+        "gt_sensitive_visits": sum(1 for v in visits if v["gt_pass_count"] < 64),
+        "internal_scc": internal_scc,
+        "reachable_zero_pad": zero_pad_count,
+        "anchor_visit": visits[anchor_idx]["name"] if anchor_idx is not None else None,
+        "phase_shifts": phase_shifts,
+        "by_entry_gt": by_entry_gt,
+    }
+
+
+def _solve_floor_scc(floor_name, floor_tag, courses, hub_walks, default_walk=250):
+    """Level-1 Course-SCC Subset-DP (2^m x m x 64) over courses inside one floor tier."""
+    m = len(courses)
+    adj = [[j for j in range(m) if j != i] for i in range(m)] if m > 1 else [[] for _ in range(m)]
+    course_scc = _tarjan_scc(m, adj)
+    base_dur = 0
+    prev_lv = 0
+    for c in courses:
+        base_dur += hub_walks.get((prev_lv, c["level"]), 0 if prev_lv == 0 else default_walk) + c["baseline_duration"]
+        prev_lv = c["level"]
+
+    by_entry_gt = [None] * 64
+    if m <= 6:
+        num_masks = 1 << m
+        full_mask = num_masks - 1
+        for start_gt in range(64):
+            dist = {(0, 0): {start_gt: (0, 0)}}
+            parent = {}
+            for mask in range(num_masks):
+                last_vals = [0] if mask == 0 else [i + 1 for i in range(m) if (mask >> i) & 1]
+                for last in last_vals:
+                    row = dist.get((mask, last))
+                    if not row:
+                        continue
+                    from_lv = 0 if last == 0 else courses[last - 1]["level"]
+                    for cur_gt, (cur_cost, cur_pad) in row.items():
+                        for nxt in range(m):
+                            if (mask >> nxt) & 1:
+                                continue
+                            c = courses[nxt]
+                            w = hub_walks.get((from_lv, c["level"]), 0 if from_lv == 0 else default_walk)
+                            arr_gt = (cur_gt + w) & 63
+                            opt = c["by_entry_gt"][arr_gt]
+                            if opt is None:
+                                continue
+                            nm = mask | (1 << nxt)
+                            nl = nxt + 1
+                            nc = cur_cost + w + opt["total_frames"]
+                            np = cur_pad + opt["extra_pad"]
+                            xg = opt["exit_gt"]
+                            drow = dist.setdefault((nm, nl), {})
+                            prev_best = drow.get(xg)
+                            if prev_best is None or (nc, np) < prev_best:
+                                drow[xg] = (nc, np)
+                                parent[(nm, nl, xg)] = (mask, last, cur_gt, arr_gt)
+            best = None
+            for last in range(1, m + 1):
+                row = dist.get((full_mask, last))
+                if not row:
+                    continue
+                for xg, (cost, pad) in row.items():
+                    if best is None or (cost, pad) < (best[0], best[1]):
+                        best = (cost, pad, last, xg)
+            if best is not None:
+                cost, pad, end_last, end_gt = best
+                seq = []
+                cm, cl, cg = full_mask, end_last, end_gt
+                while cm:
+                    pm, pl, pg, c_gt = parent[(cm, cl, cg)]
+                    seq.append((cl - 1, c_gt))
+                    cm, cl, cg = pm, pl, pg
+                seq.reverse()
+                by_entry_gt[start_gt] = {
+                    "entry_gt": start_gt,
+                    "exit_gt": end_gt,
+                    "total_frames": cost,
+                    "extra_pad": pad,
+                    "course_order": [courses[ci]["course"] for ci, _ in seq],
+                    "visit_order": [vn for ci, c_gt in seq for vn in courses[ci]["by_entry_gt"][c_gt]["names"]],
+                }
+    else:
+        for start_gt in range(64):
+            cur_gt, total, pad, prev_lv = start_gt, 0, 0, 0
+            c_order, v_order, ok = [], [], True
+            for c in courses:
+                w = hub_walks.get((prev_lv, c["level"]), 0 if prev_lv == 0 else default_walk)
+                arr_gt = (cur_gt + w) & 63
+                opt = c["by_entry_gt"][arr_gt]
+                if opt is None:
+                    ok = False
+                    break
+                total += w + opt["total_frames"]
+                pad += opt["extra_pad"]
+                cur_gt = opt["exit_gt"]
+                c_order.append(c["course"])
+                v_order.extend(opt["names"])
+                prev_lv = c["level"]
+            if ok:
+                by_entry_gt[start_gt] = {
+                    "entry_gt": start_gt,
+                    "exit_gt": cur_gt,
+                    "total_frames": total,
+                    "extra_pad": pad,
+                    "course_order": c_order,
+                    "visit_order": v_order,
+                }
+    return {
+        "floor_name": floor_name,
+        "floor": floor_tag,
+        "courses": [c["course"] for c in courses],
+        "course_scc": course_scc,
+        "baseline_duration": base_dur,
+        "has_rng_pinned": any(c["has_rng_pinned"] for c in courses),
+        "reachable_count": sum(1 for o in by_entry_gt if o is not None),
+        "by_entry_gt": by_entry_gt,
+    }
+
+
+def cmd_plan_route(args):
+    """Build & solve the 3-level Nested SCC Condensation DAG from a phase-RNG cache or RouteGraphSpec JSON."""
+    t0 = time.monotonic()
+    src_path = args.input
+    if not os.path.exists(src_path):
+        raise CliError(f"input file not found: {src_path}")
+    with open(src_path) as f:
+        raw = json.load(f)
+
+    course_results = []
+    floor_results = []
+    inter_floor_walks = {}
+    intro_frames = 0
+    start_gt = 0
+
+    if "visits" in raw and isinstance(raw["visits"], list):
+        visits_raw = raw["visits"]
+        if not visits_raw:
+            raise CliError(f"{src_path} contains 0 visits")
+        intro_frames = int(visits_raw[0]["entry_f"])
+        start_gt = (int(visits_raw[0]["entry_gt_mod64"]) - (intro_frames % 64)) % 64
+
+        runs = []
+        for idx, v in enumerate(visits_raw):
+            cname = v["name"].split("+")[0].split(":")[0]
+            if runs and runs[-1][0] == cname and runs[-1][1] == v["level"]:
+                runs[-1][2].append(idx)
+            else:
+                runs.append((cname, int(v["level"]), [idx]))
+
+        run_entry_f, run_exit_f = [], []
+        for cname, level, idxs in runs:
+            loop_f = min((visits_raw[idxs[j]]["entry_f"] - visits_raw[idxs[j - 1]]["exit_f"]
+                          for j in range(1, len(idxs))), default=0)
+            c_visits = []
+            for vi in idxs:
+                rv = visits_raw[vi]
+                eg = int(rv["entry_gt_mod64"]) & 63
+                rel_mask = int(rv["gt_pass_mask_hex"], 16)
+                abs_mask = _rotl64(rel_mask, eg)
+                c_visits.append({
+                    "visit_idx": int(rv["idx"]),
+                    "name": rv["name"],
+                    "level": int(rv["level"]),
+                    "duration": int(rv["duration"]),
+                    "entry_gt_mod64": eg,
+                    "abs_gt_mask": abs_mask,
+                    "gt_pass_count": int(rv["gt_pass_count"]),
+                    "rng_pass_32": int(rv["rng_pass_32"]),
+                    "rng_pinned": int(rv["rng_pass_32"]) < 32,
+                })
+            course_results.append(_solve_course_scc(
+                cname, level, c_visits, loop_f,
+                max_pad=args.max_pad, strict_rng=args.strict_rng,
+            ))
+            run_entry_f.append(int(visits_raw[idxs[0]]["entry_f"]))
+            run_exit_f.append(int(visits_raw[idxs[-1]]["exit_f"]))
+
+        floor_ranges = []
+        i = 0
+        while i < len(course_results):
+            sf = course_results[i]["floor"]
+            j = i + 1
+            while j < len(course_results):
+                prev_c = course_results[j - 1]["course"]
+                cur_c = course_results[j]["course"]
+                is_gate = prev_c in {"BITDW", "BITFS", "BITS", "VCUTM", "TOTWC", "COTMC", "DDD"} or cur_c in {"BITDW", "BITFS", "BITS"}
+                if course_results[j]["floor"] != sf or is_gate:
+                    break
+                j += 1
+            tier_idx = len(floor_results)
+            sl = course_results[i:j]
+            hub_walks = {(0, sl[0]["level"]): 0}
+            gaps = []
+            for k in range(i, j - 1):
+                g = max(0, run_entry_f[k + 1] - run_exit_f[k])
+                hub_walks[(course_results[k]["level"], course_results[k + 1]["level"])] = g
+                gaps.append(g)
+            def_w = (sum(gaps) // len(gaps)) if gaps else 300
+            fname = f"T{tier_idx:02d}_{sf}({','.join(c['course'] for c in sl)})"
+            floor_results.append(_solve_floor_scc(fname, sf, sl, hub_walks, default_walk=def_w))
+            floor_ranges.append((i, j))
+            i = j
+
+        for fi in range(len(floor_results) - 1):
+            p_last = floor_ranges[fi][1] - 1
+            n_first = floor_ranges[fi + 1][0]
+            inter_floor_walks[(fi, fi + 1)] = max(0, run_entry_f[n_first] - run_exit_f[p_last])
+
+    elif "floors" in raw and isinstance(raw["floors"], list):
+        intro_frames = int(raw.get("intro_frames", 0))
+        start_gt = int(raw.get("start_gt_mod64", 0)) & 63
+        for fl in raw["floors"]:
+            fl_courses = []
+            for c in fl.get("courses", []):
+                cname = c["course"]
+                level = int(c.get("level") or _COURSE_LEVEL_MAP.get(cname, 6))
+                loop_f = int(c.get("loop_frames", 251))
+                c_visits = []
+                for vi, v in enumerate(c.get("visits", [])):
+                    mask = int(v.get("gt_pass_mask", (1 << 64) - 1)) & ((1 << 64) - 1)
+                    rng_in = v.get("rng_in", {"kind": "any"})
+                    pinned = isinstance(rng_in, dict) and rng_in.get("kind") == "seeds"
+                    c_visits.append({
+                        "visit_idx": vi,
+                        "name": v["name"],
+                        "level": level,
+                        "duration": int(v["duration"]),
+                        "entry_gt_mod64": int(v.get("entry_gt_mod64", 0)) & 63,
+                        "abs_gt_mask": mask,
+                        "gt_pass_count": bin(mask).count("1"),
+                        "rng_pass_32": 1 if pinned else 32,
+                        "rng_pinned": pinned,
+                    })
+                ce = _solve_course_scc(
+                    cname, level, c_visits, loop_f,
+                    max_pad=args.max_pad, strict_rng=args.strict_rng,
+                    internal_prec=[tuple(p) for p in c.get("internal_precedence", [])],
+                )
+                fl_courses.append(ce)
+                course_results.append(ce)
+            hw = {(int(h["from_level"]), int(h["to_level"])): int(h["duration"]) for h in fl.get("hub_walks", [])}
+            floor_results.append(_solve_floor_scc(
+                fl["name"], str(fl.get("floor", "lobby")), fl_courses, hw,
+                default_walk=int(fl.get("default_hub_walk", 250)),
+            ))
+    else:
+        raise CliError(f"unrecognized route input schema in {src_path} (expected 'visits' cache or 'floors' RouteGraphSpec)")
+
+    nf = len(floor_results)
+    macro_dag = _tarjan_scc(nf, [[f + 1] if f + 1 < nf else [] for f in range(nf)])
+
+    INF = 10**9
+    dp = [[INF] * 64 for _ in range(nf + 1)]
+    pad_dp = [[0] * 64 for _ in range(nf + 1)]
+    par = [[None] * 64 for _ in range(nf + 1)]
+    first_gt = (start_gt + intro_frames) & 63
+    dp[0][first_gt] = intro_frames
+    base_total = intro_frames + sum(f["baseline_duration"] for f in floor_results) + sum(inter_floor_walks.values())
+
+    for f in range(nf):
+        fe = floor_results[f]
+        wa = inter_floor_walks.get((f, f + 1), 0)
+        for ig in range(64):
+            if dp[f][ig] >= INF:
+                continue
+            opt = fe["by_entry_gt"][ig]
+            if opt is None:
+                continue
+            nc = dp[f][ig] + opt["total_frames"] + wa
+            np = pad_dp[f][ig] + opt["extra_pad"]
+            og = (opt["exit_gt"] + wa) & 63
+            if nc < dp[f + 1][og]:
+                dp[f + 1][og] = nc
+                pad_dp[f + 1][og] = np
+                par[f + 1][og] = ig
+
+    best_end_gt, best_total = min(enumerate(dp[nf]), key=lambda x: x[1])
+    macro_plan = None
+    if best_total < INF:
+        in_gts = [0] * nf
+        cg = best_end_gt
+        for f in range(nf - 1, -1, -1):
+            ig = par[f + 1][cg]
+            in_gts[f] = ig
+            cg = ig
+        macro_plan = {
+            "total_frames": best_total,
+            "baseline_frames": base_total,
+            "saved_frames": base_total - best_total,
+            "extra_pad_frames": pad_dp[nf][best_end_gt],
+            "end_gt_mod64": best_end_gt,
+            "floor_orders": [
+                {"floor": floor_results[f]["floor_name"],
+                 "courses": floor_results[f]["by_entry_gt"][in_gts[f]]["course_order"]}
+                for f in range(nf)
+            ],
+        }
+
+    want_courses = None
+    if args.course:
+        want_courses = {c.strip().upper() for c in args.course.split(",") if c.strip()}
+
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
+
+    json_courses = []
+    for c in course_results:
+        if want_courses and c["course"].upper() not in want_courses:
+            continue
+        strict_shifts = [s for s in c["phase_shifts"] if s["rng_strict_ok"]]
+        json_courses.append({
+            "course": c["course"],
+            "level": c["level"],
+            "floor": c["floor"],
+            "num_visits": c["num_visits"],
+            "loop_frames": c["loop_frames"],
+            "baseline_entry_gt": c["baseline_entry_gt"],
+            "reachable_zero_pad": c["reachable_zero_pad"],
+            "reachable_strict_rng": len(strict_shifts),
+            "anchor_visit": c["anchor_visit"],
+            "max_upstream_save_strict": max((s["upstream_save_mod64"] for s in strict_shifts), default=0),
+            "phase_shifts": c["phase_shifts"],
+        })
+
+    out_obj = {
+        "input": src_path,
+        "elapsed_ms": round(elapsed_ms, 2),
+        "strict_rng": bool(args.strict_rng),
+        "max_pad": args.max_pad,
+        "level0_macro_sccs": len(macro_dag["sccs"]),
+        "level1_floors": [
+            {
+                "floor_name": f["floor_name"],
+                "courses": f["courses"],
+                "interchangeable_course_sccs": [
+                    [f["courses"][i] for i in comp] for comp in f["course_scc"]["sccs"] if len(comp) > 1
+                ],
+                "reachable_gt_phases": f["reachable_count"],
+                "baseline_duration": f["baseline_duration"],
+            }
+            for f in floor_results
+        ],
+        "level2_courses": json_courses,
+        "macro_plan": macro_plan,
+        "pass": True,
+    }
+
+    if args.json:
+        print(json.dumps(out_obj, indent=2))
+        return 0
+
+    print(f"=== OSS2 3-Level Nested SCC Condensation DAG ({elapsed_ms:.1f} ms) ===")
+    print(f"Source: {src_path} | strict_rng={args.strict_rng} | max_pad={args.max_pad}")
+    print(f"Level-0 Macro DAG: {len(macro_dag['sccs'])} progression tiers (acyclic topological condensation)")
+    if macro_plan:
+        print(
+            f"Macro Plan: {macro_plan['total_frames']}f vs baseline {macro_plan['baseline_frames']}f "
+            f"(delta={macro_plan['saved_frames']:+d}f, extra_pad={macro_plan['extra_pad_frames']}f, "
+            f"end_gt={macro_plan['end_gt_mod64']})"
+        )
+
+    print("\n--- Level-1 Interchangeable Floor Course SCCs ---")
+    for fl in out_obj["level1_floors"]:
+        if fl["interchangeable_course_sccs"]:
+            groups_s = ", ".join("{" + ", ".join(g) + "}" for g in fl["interchangeable_course_sccs"])
+            print(f"  {fl['floor_name']:34s} | SCCs: {groups_s} | gt_ok={fl['reachable_gt_phases']}/64")
+
+    print("\n--- Level-2 Same-Course Painting-Loop SCCs & Reachable Mod-64 Phase Shifts ---")
+    for c in json_courses:
+        if not want_courses and c["num_visits"] <= 1:
+            continue
+        if not want_courses and not c["phase_shifts"]:
+            continue
+        strict_shifts = [s for s in c["phase_shifts"] if s["rng_strict_ok"]]
+        best_s = max(strict_shifts, key=lambda s: s["upstream_save_mod64"]) if strict_shifts else None
+        best_note = (
+            f"max_strict_save=-{best_s['upstream_save_mod64']}f (carrier={best_s['carrier_shift_signed']:+d}, before={best_s['before_visits']})"
+            if best_s else "none"
+        )
+        print(
+            f"  {c['course']:5s} (L{c['level']:2d}, {c['num_visits']}v, loop={c['loop_frames']}f, base_gt={c['baseline_entry_gt']:2d}) | "
+            f"anchor={c['anchor_visit']} | zero_pad={c['reachable_zero_pad']}/64 (strict_rng={c['reachable_strict_rng']}/64) | {best_note}"
+        )
+        if want_courses or c["course"] in {"SL", "CCM", "JRB"}:
+            shown = strict_shifts if args.strict_rng else c["phase_shifts"]
+            for s in shown[: args.limit]:
+                if args.upstream_save is not None and s["upstream_save_mod64"] != (args.upstream_save % 64):
+                    continue
+                tag = "strict" if s["rng_strict_ok"] else "relaxed"
+                print(
+                    f"      save=-{s['upstream_save_mod64']:2d}f (carrier={s['carrier_shift_signed']:+3d} mod64, "
+                    f"entry_gt={s['course_entry_gt']:2d}, {tag:7s}): before={s['before_visits']}"
+                )
+    return 0
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="oss2_cli.py",
@@ -2842,6 +3469,18 @@ def main(argv=None):
     sp.add_argument("--threads", type=int, default=2, help="RAYON_NUM_THREADS if not already set (default 2)")
     sp.add_argument("--no-validate", action="store_true", help="skip the `atlas_audit validate` lint that runs first")
     sp.add_argument("extra", nargs="*", help="extra args after `--` are passed to atlas_audit")
+
+    sp = add("plan-route", cmd_plan_route, "Compute the 3-level Nested SCC Condensation DAG, reachable mod-64 phase shifts, and optimal legal reorderings.",
+             "examples:\n  oss2_cli.py plan-route runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json\n"
+             "  oss2_cli.py plan-route full_120star_phase_rng_cache.json --course SL,CCM,JRB\n"
+             "  oss2_cli.py plan-route full_120star_phase_rng_cache.json --course SL --upstream-save 24 --json")
+    sp.add_argument("input", help="path to full_120star_phase_rng_cache.json or a RouteGraphSpec JSON")
+    sp.add_argument("--course", help="comma-separated course filter for detailed phase-shift tables (e.g. SL,CCM,JRB)")
+    sp.add_argument("--upstream-save", type=int, help="filter phase-shift rows matching this upstream save (mod 64)")
+    sp.add_argument("--max-pad", type=int, default=0, help="maximum menu-pad frames per visit (default: 0 = exact 0-pad)")
+    sp.add_argument("--no-strict-rng", dest="strict_rng", action="store_false", default=True,
+                    help="allow reordering across consecutive RNG-sensitive visits (shows relaxed phase shifts)")
+    sp.add_argument("--limit", type=int, default=32, help="max phase-shift rows printed per course (default: 32)")
 
     # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken

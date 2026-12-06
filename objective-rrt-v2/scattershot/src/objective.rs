@@ -16,6 +16,11 @@ use obrrt_core::St;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::port::{
+    CastleFloor, DEFAULT_SOFT_BRIDGE_FRAMES, PortField, PortFieldValue, PortKey,
+    PortProjectContext, PortSpec, StitchMode, pack_zone, water_step_from_st,
+};
+
 pub type Key = Vec<(u16, u8, i32)>;
 
 /// Optional RNG matching strictness on a declarative soft stitch anchor.
@@ -168,11 +173,19 @@ pub struct Spec {
     pub name: Option<String>,
     #[serde(default)]
     pub doc: Option<String>,
-    /// Marks this facet as a declarative segment boundary so its key entries are
-    /// projected by [`Tree::boundary_key`]. Automatically enabled for `Stage`
-    /// groups and `stitch`-enabled facets (such as mid-course `RngLens` chokes).
+    /// Legacy alias marking this facet as a declarative segment boundary so its key
+    /// entries are projected by [`Tree::boundary_key`]. Prefer `stitch_mode` + `port_fields`.
     #[serde(default)]
     pub boundary: bool,
+    /// Declarative Markov stitchability contract (`"hard"` | `"soft"` | `{"soft": {"max_bridge_frames": N}}`).
+    /// When omitted: `Stage` groups default to `Hard`, `stitch`-enabled facets (e.g. `RngLens`)
+    /// default to `Soft`, and regular internal facets are non-ports (`None`).
+    #[serde(default)]
+    pub stitch_mode: Option<StitchMode>,
+    /// Optional explicit subset of [`PortField`]s projected at this facet boundary.
+    /// When empty, `Hard` ports default to hub/course warp fields and `Soft` ports anchor on `SoftLens(id)`.
+    #[serde(default)]
+    pub port_fields: Vec<PortField>,
     #[serde(default)]
     pub params: Value,
     #[serde(default)]
@@ -186,11 +199,20 @@ pub struct Inst {
     pub kind: String,
     pub name: Option<String>,
     pub doc: Option<String>,
-    /// Effective boundary flag (`spec.boundary || is_group || stitch_spec.is_some()`).
+    /// Effective boundary flag (`spec.boundary || stitch_mode.is_some() || !port_fields.is_empty()`).
     pub boundary: bool,
     /// Explicit `"boundary": true` authored in the JSON spec (for validation/linting).
     #[serde(skip)]
     pub boundary_explicit: bool,
+    /// Effective stitchability mode for this facet (`None` for ordinary internal facets).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stitch_mode: Option<StitchMode>,
+    /// Explicit `"stitch_mode"` authored in the JSON spec (for validation/linting).
+    #[serde(skip)]
+    pub stitch_mode_explicit: Option<StitchMode>,
+    /// Optional explicit `port_fields` authored on this facet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub port_fields: Vec<PortField>,
     pub params: Value,
     pub children: Vec<usize>,
     pub fields: Vec<&'static str>,
@@ -262,6 +284,8 @@ pub struct Tree {
     pub rng_lens_ids: Vec<usize>,
     /// Precomputed per-objective boundary mask (`inst.boundary`) for O(1) `boundary_key` projection.
     pub boundary_ids: Vec<bool>,
+    /// Fast-path flag: true iff any facet explicitly declared `stitch_mode` or `port_fields`.
+    pub has_custom_ports: bool,
     /// Top-level run config (populated from `"config"` when using split atlas files).
     pub config: RunConfig,
     /// The atlas file's `"version"` (None: unstamped, US).
@@ -305,6 +329,9 @@ impl Tree {
         let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
         let boundary_ids = insts.iter().map(|i| i.boundary).collect();
+        let has_custom_ports = insts
+            .iter()
+            .any(|i| i.stitch_mode_explicit.is_some() || !i.port_fields.is_empty());
         let mut bindings = Vec::new();
         for inst in &insts {
             if let Some(raw) = inst.params.get("bound_directives") {
@@ -312,7 +339,7 @@ impl Tree {
                 if !directives.is_empty() { bindings.push((inst.id, directives)); }
             }
         }
-        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, boundary_ids, config, version })
+        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, boundary_ids, has_custom_ports, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -597,9 +624,109 @@ impl Tree {
         self.boundary_ids.get(id).copied().unwrap_or(false)
     }
 
+    /// Returns the effective [`StitchMode`] of objective `id` (`None` for non-port facets).
+    #[inline]
+    pub fn stitch_mode(&self, id: usize) -> Option<StitchMode> {
+        self.insts.get(id).and_then(|i| i.stitch_mode)
+    }
+
+    /// Builds the effective [`PortSpec`] for objective `id` (respecting explicit
+    /// `stitch_mode` and `port_fields` when authored, with zero-boilerplate defaults).
+    pub fn port_spec(&self, id: usize) -> PortSpec {
+        let Some(inst) = self.insts.get(id) else {
+            return PortSpec::default_hard_hub();
+        };
+        let stitch = inst.stitch_mode.unwrap_or(StitchMode::Hard);
+        if !inst.port_fields.is_empty() {
+            return PortSpec::new(inst.port_fields.clone(), stitch);
+        }
+        match stitch {
+            StitchMode::Hard => {
+                let is_hub = inst
+                    .params
+                    .get("level")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|l| matches!(l, 6 | 16 | 26));
+                if is_hub {
+                    PortSpec::default_hard_hub()
+                } else {
+                    PortSpec::default_hard_course()
+                }
+            }
+            StitchMode::Soft { max_bridge_frames } => {
+                PortSpec::soft_lens(id as u16, max_bridge_frames)
+            }
+        }
+    }
+
+    /// Projects `st` onto a canonical [`PortKey`] for the active Stage (and any active
+    /// `Soft` stitch facets in its subtree).
+    ///
+    /// Fast path: when no active soft lenses exist and the active Stage uses default
+    /// `Hard` port fields, projects directly without allocating intermediate facet keys.
+    pub fn port_key(&self, st: &St, exit_from_level: u16) -> (PortKey, StitchMode) {
+        let g = self.group(st) as usize;
+        let active_soft = self.stitch_facets(st);
+        let spec = if g > 0 {
+            self.port_spec(g)
+        } else if matches!(st.level, 6 | 16 | 26) {
+            PortSpec::default_hard_hub()
+        } else {
+            PortSpec::default_hard_course()
+        };
+
+        // Also check for any explicitly marked `stitch_mode: soft` child inside the active group.
+        let mut soft_ids: Vec<(u16, u16)> = active_soft
+            .iter()
+            .map(|&(id, sp)| (id, sp.bridge_frames.min(u16::MAX as u32) as u16))
+            .collect();
+        if self.has_custom_ports && g > 0 {
+            let g_end = self.insts[g].end;
+            for cid in (g + 1)..g_end {
+                if let Some(StitchMode::Soft { max_bridge_frames }) = self.insts[cid].stitch_mode_explicit
+                    && !soft_ids.iter().any(|&(id, _)| id == cid as u16)
+                {
+                    soft_ids.push((cid as u16, max_bridge_frames));
+                }
+            }
+        }
+
+        if soft_ids.is_empty() && !spec.fields.iter().any(|f| matches!(f, PortField::SoftLens(_))) {
+            let ctx = PortProjectContext {
+                exit_from_level,
+                facet_key: &[],
+                custom: None,
+                canonicalize_rng: false,
+            };
+            return (spec.project(st, &ctx), spec.stitch);
+        }
+
+        let full_key = self.key(st);
+        let ctx = PortProjectContext {
+            exit_from_level,
+            facet_key: &full_key,
+            custom: None,
+            canonicalize_rng: false,
+        };
+        let mut pk = spec.project(st, &ctx);
+        let mut mode = spec.stitch;
+        for &(sid, bridge) in &soft_ids {
+            let entries: Vec<(u16, u8, i32)> = full_key
+                .iter()
+                .copied()
+                .filter(|&(oid, _, _)| oid == sid)
+                .collect();
+            if !entries.is_empty() {
+                pk.insert(PortField::SoftLens(sid), PortFieldValue::FacetEntries(entries));
+                mode = StitchMode::Soft { max_bridge_frames: bridge };
+            }
+        }
+        (pk, mode)
+    }
+
     /// Projects an already-evaluated full bucket `key` onto the exact subset of
     /// entries emitted by `boundary`-marked facets (explicit `"boundary": true`,
-    /// `Stage` groups, and `stitch`-enabled facets).
+    /// `stitch_mode` / `port_fields` facets, `Stage` groups, and `stitch`-enabled facets).
     pub fn boundary_key_from_key(&self, key: &[(u16, u8, i32)]) -> Key {
         key.iter().copied().filter(|&(id, _, _)| self.is_boundary(id as usize)).collect()
     }
@@ -638,7 +765,21 @@ fn add(spec: &Spec, insts: &mut Vec<Inst>) -> Result<usize> {
         bail!("too many objectives or fields");
     }
     let boundary_explicit = spec.boundary;
-    let boundary = boundary_explicit || obj.is_group() || obj.stitch_spec().is_some();
+    let stitch_mode_explicit = spec.stitch_mode;
+    let stitch_mode = stitch_mode_explicit.or_else(|| {
+        if let Some(sp) = obj.stitch_spec() {
+            Some(StitchMode::Soft {
+                max_bridge_frames: sp.bridge_frames.min(u16::MAX as u32) as u16,
+            })
+        } else if obj.is_group() {
+            Some(StitchMode::Hard)
+        } else {
+            None
+        }
+    });
+    let boundary = boundary_explicit
+        || stitch_mode.is_some()
+        || !spec.port_fields.is_empty();
     insts.push(Inst {
         id,
         kind: spec.kind.clone(),
@@ -646,6 +787,9 @@ fn add(spec: &Spec, insts: &mut Vec<Inst>) -> Result<usize> {
         doc: spec.doc.clone(),
         boundary,
         boundary_explicit,
+        stitch_mode,
+        stitch_mode_explicit,
+        port_fields: spec.port_fields.clone(),
         params,
         children: Vec::new(),
         fields: obj.fields().to_vec(),

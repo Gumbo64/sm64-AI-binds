@@ -532,28 +532,69 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         }
     }
 
-    // Validate explicit `"boundary": true` annotations.
+    // Validate explicit `"boundary": true`, `"stitch_mode"`, and `"port_fields"` annotations.
     for inst in &tree.insts {
-        if !inst.boundary_explicit {
-            continue;
-        }
         let label = inst.name.clone().unwrap_or_else(|| format!("{}#{}", inst.kind, inst.id));
-        if inst.kind == "Root" {
-            findings.push(Finding {
-                severity: Severity::Warning,
-                code: "boundary_on_root",
-                path: label,
-                message: "Root facet marked `boundary: true` includes global stars/pos in BoundaryKey".into(),
-                hint: "Remove `boundary: true` from Root; `Stage` entries and `stitch`-enabled facets are included automatically.".into(),
-            });
-        } else if inst.fields.is_empty() {
-            findings.push(Finding {
-                severity: Severity::Warning,
-                code: "boundary_empty_fields",
-                path: label,
-                message: format!("facet `{}` marked `boundary: true` emits zero key fields", inst.kind),
-                hint: "Only mark facets that write key fields (e.g. RngLens, Stage, Side, CapState) as `boundary: true`.".into(),
-            });
+        if inst.boundary_explicit {
+            if inst.kind == "Root" {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "boundary_on_root",
+                    path: label.clone(),
+                    message: "Root facet marked `boundary: true` includes global stars/pos in BoundaryKey".into(),
+                    hint: "Remove `boundary: true` from Root; `Stage` entries and `stitch`-enabled facets are included automatically.".into(),
+                });
+            } else if inst.fields.is_empty() {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "boundary_empty_fields",
+                    path: label.clone(),
+                    message: format!("facet `{}` marked `boundary: true` emits zero key fields", inst.kind),
+                    hint: "Only mark facets that write key fields (e.g. RngLens, Stage, Side, CapState) as `boundary: true`.".into(),
+                });
+            }
+        }
+        if let Some(sm) = inst.stitch_mode_explicit {
+            if inst.kind == "Root" {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "stitch_mode_on_root",
+                    path: label.clone(),
+                    message: "Root facet declares explicit `stitch_mode`".into(),
+                    hint: "Declare `stitch_mode` on `Stage` (`\"hard\"`) or mid-course choke facets like `RngLens` (`\"soft\"`), not `Root`.".into(),
+                });
+            } else if inst.kind == "RngLens" && sm.is_hard() {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "hard_stitch_on_rng_lens",
+                    path: label.clone(),
+                    message: "mid-course `RngLens` declares `stitch_mode: \"hard\"`".into(),
+                    hint: "Mid-course checkpoints keep kinematics/objects across the cut; use `stitch_mode: \"soft\"`.".into(),
+                });
+            }
+        }
+        if !inst.port_fields.is_empty() {
+            let mut seen_pf = HashSet::new();
+            for pf in &inst.port_fields {
+                if let Err(msg) = pf.validate() {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: "invalid_port_field",
+                        path: format!("{label}.port_fields"),
+                        message: msg,
+                        hint: "Use valid `PortField` entries (e.g. `gt_mod:64`, `zone`, `exit_from_level`, `rng_seed`, `caps`, `keys`).".into(),
+                    });
+                }
+                if !seen_pf.insert(pf.clone()) {
+                    findings.push(Finding {
+                        severity: Severity::Warning,
+                        code: "duplicate_port_field",
+                        path: format!("{label}.port_fields"),
+                        message: format!("duplicate `PortField` `{pf:?}` in `port_fields`"),
+                        hint: "Remove duplicate entries from `port_fields`.".into(),
+                    });
+                }
+            }
         }
     }
 
@@ -572,8 +613,8 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         if let Some(obj) = p.as_object() {
             for k in obj.keys() {
                 if !KNOWN_STAGE_PARAMS.contains(&k.as_str()) {
-                    let hint = if k == "boundary" {
-                        "`boundary` is a top-level facet field (sibling of `kind`/`params`), not inside `params` — move `\"boundary\": true` up one level.".to_string()
+                    let hint = if matches!(k.as_str(), "boundary" | "stitch_mode" | "port_fields") {
+                        format!("`{k}` is a top-level facet field (sibling of `kind`/`params`), not inside `params` — move `\"{k}\"` up one level.")
                     } else if k.contains("::") {
                         format!("`{k}` looks like a Directive name — move it inside `params.directive_weights` so serde doesn't silently ignore it!")
                     } else {
@@ -827,5 +868,37 @@ mod tests {
         let codes: Vec<&str> = rep.findings.iter().map(|f| f.code).collect();
         assert!(codes.contains(&"boundary_on_root"), "{:?}", rep.findings);
         assert!(codes.contains(&"unknown_stage_param"), "{:?}", rep.findings);
+    }
+
+    #[test]
+    fn validate_stitch_mode_and_port_fields() {
+        let ok_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            {
+                "kind": "Stage",
+                "name": "Hub",
+                "stitch_mode": "hard",
+                "port_fields": ["zone", "exit_from_level", "caps", "keys", "gt_mod:64", "rng_seed"],
+                "params": { "level": 6, "area": 1 }
+            }
+        ] } }"#;
+        let rep_ok = validate_atlas_str("ok_ports.json", ok_raw);
+        assert!(rep_ok.ok, "{:?}", rep_ok.findings);
+        assert_eq!(rep_ok.warnings, 0, "{:?}", rep_ok.findings);
+
+        let bad_raw = r#"{ "atlas": { "kind": "Root", "stitch_mode": "hard", "children": [
+            {
+                "kind": "Stage",
+                "name": "BadPort",
+                "port_fields": ["zone", "zone", "gt_mod:15"],
+                "params": { "level": 6, "stitch_mode": "hard" }
+            }
+        ] } }"#;
+        let rep_bad = validate_atlas_str("bad_ports.json", bad_raw);
+        assert!(!rep_bad.ok, "gt_mod:15 must be a validation error");
+        let codes: Vec<&str> = rep_bad.findings.iter().map(|f| f.code).collect();
+        assert!(codes.contains(&"invalid_port_field"), "{:?}", rep_bad.findings);
+        assert!(codes.contains(&"duplicate_port_field"), "{:?}", rep_bad.findings);
+        assert!(codes.contains(&"stitch_mode_on_root"), "{:?}", rep_bad.findings);
+        assert!(codes.contains(&"unknown_stage_param"), "{:?}", rep_bad.findings);
     }
 }
