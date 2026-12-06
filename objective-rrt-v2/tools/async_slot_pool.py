@@ -78,11 +78,20 @@ def provider(model):
 
 
 def fallback(model):
+    skip_codex = os.environ.get("OSS2_SKIP_CODEX_FALLBACK", "").lower() in ("1", "true", "yes")
     if provider(model) == "claude":
-        return "opus" if "fable" in model else "gpt-6.2-astra"
+        if "fable" in model:
+            return "opus"
+        return FLASH if skip_codex else "gpt-6.2-astra"
     if model in FAILOVER:
-        i = FAILOVER.index(model)
-        return FAILOVER[i + 1] if i + 1 < len(FAILOVER) else None
+        i = FAILOVER.index(model) + 1
+        while i < len(FAILOVER):
+            cand = FAILOVER[i]
+            if skip_codex and provider(cand) == "codex":
+                i += 1
+                continue
+            return cand
+        return None
     return FLASH
 
 
