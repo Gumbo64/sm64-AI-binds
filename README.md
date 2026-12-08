@@ -85,7 +85,8 @@ All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (
 | Run | ROM | Total Frames | 120th Star | Grand Star (`first_hit`) | Delta vs. US `7310M` | Source / Methodology |
 |---|---|---:|---:|---:|---:|---|
 | **US 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M))** | US | **128,808f** | `127,519` | `128,807` | `0f` (reference) | Human-crafted WR reference replay by Alexpalix1, atmpas, Bretaigne, Crackhex, Krithalith, PlushSM64, FramePerfection, Superdavo0001, et al. ([full credits](https://tasvideos.org/7310M)) |
-| **Venturi JP 120★ Live Master** | JP | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`); actively reuses/ports `7310M` reference inputs + Venturi search & optimisations · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
+| **Venturi JP 120★ Live Master** *(results not final)* | JP | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`); actively reuses/ports `7310M` reference inputs + Venturi search & optimisations (actively improving) · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
+| **Venturi US 120★ Backport** | US | **TBD** | `TBD` | `TBD` | **`TBD`** | In progress (backporting Venturi’s sub-`7310M` optimisations onto the US `7310M` reference replay) |
 
 ### JP 120★ Breakdown vs. US `7310M` (`+462f` total)
 - **Version Δ (`+112f` net `VERSION_JP` tax):** JP saves frames on Peach intro (`-67f`), bare `JRB:S5` star (`-111f`, no exclamation box), and shorter Eyerok/Wiggler/King Bob-omb/Toad/MIPS dialogs, but pays longer JP dialogs/cutscenes on `CotMC` (`+82f`), `CCM` Snowman (`+33f`), 100-coin dances, and `!BUGFIX_DIALOG_TIME_STOP` (which eliminates US's airborne Boo-dialog merge window).
