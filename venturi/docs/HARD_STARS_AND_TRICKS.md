@@ -1,5 +1,7 @@
 # Hardest 120-Star Visits, Tricks, RNG Restitching & Verified Battle-Test Catalog
 
+> **See also:** [SUB7310M_AUDIT_NOTES.md](SUB7310M_AUDIT_NOTES.md) for the live WASM + SM64 C-decomp audit of sub-`7310M` double-digit candidates (`RR:S2` Carpet BLJ `PU (-2,0)`, `DDD:S6` 52f north-wall pin, `TTM:100c` `obj[60]` Bob-omb slot-teleport, `BoB:S6`/`TTM:S2` delayed death-warps, `17f` ledge grabs, and `camera.c` `CAM_MOVE_ZOOMED_OUT` cross-camera parity) and their corresponding Lenses/Directives/Atlas entries.
+
 Empirical audit of `tasvideos-7310M-120star.m64` (`128,808f`, `109` visits, `120` stars + Bowser 3 Grand Star Ending), `tools/jp_port/sync_report.json` (`75/109` Stage 1+2 pass, `34` repair bundles), `STAR120-AUDIT.md`, and live SM64 WASM battle-tests across `venturi`, `scattershot`, and `obrrt-objectives` (`tools/tas120_explore/battletest_harness.py`, `32` scenarios, `374/374` Rust unit tests green).
 
 ---
