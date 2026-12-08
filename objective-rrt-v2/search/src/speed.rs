@@ -206,6 +206,12 @@ impl Objective for Beat {
     fn exists_in(&self, s: &St) -> bool {
         self.inner.exists_in(s)
     }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        self.inner.target_star()
+    }
+    fn target_level(&self) -> Option<u16> {
+        self.inner.target_level()
+    }
 }
 
 // ---- branch and bound (GA rollouts) ----

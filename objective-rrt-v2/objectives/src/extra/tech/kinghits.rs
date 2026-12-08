@@ -286,7 +286,7 @@ mod tests {
             held_state: 0,
             intangible_timer: 0,
             yaw: 0,
-            raw_1ac: [0; 4],
+            pitch_roll: [0; 2], raw_1ac: [0; 4],
         }
     }
 
@@ -301,10 +301,10 @@ mod tests {
             pitch: 0,
             angle_vel: [0; 3],
             water_level: -11000,
-            cam_yaw: 0,
+            cam_yaw: 0, cam_selection: 0,
             action: 0x0C40_0201, // ACT_IDLE
             mario_flags: 0,
-            holding,
+            holding, holp: [0.; 3],
             held_slot: holding.then_some(k.slot),
             red_coins: 0,
             level: LEVEL_BOB as u16,
@@ -317,6 +317,7 @@ mod tests {
             lives: 4,
             health: 0x880,
             play_mode: 0,
+            delayed_warp_op: 0,
             transition: 0,
             dialog: -1,
             dialog_choice: false,
@@ -332,14 +333,17 @@ mod tests {
             ceil_y: 20000.0,
             floor_type: 0,
             floor_normal: [0.0, 1.0, 0.0],
+            ceil_normal: [0.0; 3],
             floor_obj: None,
+            ceil_obj: None,
             floor_obj_vy: None,
             floor_obj_y: None,
-            action_timer: 0, cap_timer: 0,
+            squish_timer: 0,
+            action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0, rng_seed: 0, global_timer: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0,
             objects: Some(Arc::new(vec![k])),
         }
     }

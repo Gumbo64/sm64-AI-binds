@@ -187,7 +187,7 @@ mod tests {
             held_state: 0,
             intangible_timer: 0,
             yaw: 0,
-            raw_1ac: [0; 4],
+            pitch_roll: [0; 2], raw_1ac: [0; 4],
         }
     }
 

@@ -48,6 +48,7 @@ pub struct Args {
     /// the exact CLI order specified, reporting per-item `+added`, `^improved`,
     /// and cumulative Atlas bucket count.
     pub loads: Vec<LoadItem>,
+    pub transplants: Vec<String>,
     pub noise: String,
     pub iterations: Option<u64>,
     pub out: Option<String>,
@@ -77,6 +78,8 @@ pub struct Args {
     pub guide_from: Option<u32>,
     /// `--guide-to <frame>`: end frame slice inside `--guide-m64` (default end of movie).
     pub guide_to: Option<u32>,
+    /// `--keep-guide`: keep the guide attached when an incumbent or live route reaches the goal.
+    pub keep_guide: bool,
     /// `--validate-atlas`: lint the Atlas JSON (syntax, facets, directives,
     /// stage filters, shadowing, stage_bonus) and exit without running search.
     pub validate_atlas: bool,
@@ -105,8 +108,10 @@ pub struct Args {
     pub select: Option<crate::config::Select>,
     /// `--ga-target route|hybrid|registry`.
     pub ga_target: Option<crate::config::GaTarget>,
-    /// `--no-auto-speed`: never enter the hands-off auto-speedup epochs.
+    /// `--no-auto-speed`: never enter auto-speedup epochs or live-promote into solved regime.
     pub no_auto_speed: bool,
+    /// `--promote-under <frames>`: only live-promote a goal completion strictly faster than this.
+    pub promote_under: Option<u32>,
     /// `--max-save-mb <MB>`: auto-speedup compacts the archive above this (4096).
     pub max_save_mb: Option<usize>,
     /// `--grid-add <k>` / `--params <json>`: schema coarseness (see module doc).
@@ -118,6 +123,10 @@ pub struct Args {
     pub directives: Option<String>,
     /// `--policy-seed`: seed route-GA attempts with inventory policies.
     pub policy_seed: bool,
+    /// `--forbid-buttons <MASK|NAMES>`: buttons always cleared on search-generated inputs (e.g. `A` for 0xA).
+    pub forbid_buttons: u16,
+    /// `--hold-buttons <MASK|NAMES>`: buttons always held on search-generated inputs (e.g. `A` for 0.5xA).
+    pub hold_buttons: u16,
 }
 
 pub fn atlas_search_help() -> &'static str {
@@ -147,6 +156,7 @@ pub fn atlas_search_help() -> &'static str {
         "  --seed <file.m64>            Seed archive with a prefix .m64 (stays in explore until solved; repeatable)\n",
         "  --load-m64 <file.m64>        Load a complete route .m64 to optimize (auto-activates solved regime)\n",
         "  --load-run <run_dir>         Import an existing OSS2 run directory (repeatable)\n",
+        "  --transplant-run <manifest>  Lazily port indexed buckets onto a verified prefix (repeatable)\n",
         "  --export-m64 <out.m64>       Export best Frame-0 verified .m64 on exit\n",
         "  --directives <spec.json|dir> Extra declarative directives\n",
         "  --noise <name>               Pellet noise variant (default: pink)\n",
@@ -154,7 +164,7 @@ pub fn atlas_search_help() -> &'static str {
         "  --json                       JSON output (with --validate-atlas)\n\n",
         "SEGMENT / TIME-TRIAL:\n",
         "  --trial-from <F>             Only sample cells at frame >= F (usually the --seed length)\n",
-        "  --trial-goal <G>             stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits\n",
+        "  --trial-goal <G>             stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:..6] | zone:L.A | ddd | grandstar | ending | credits\n",
         "  --speed-from <F>             Speedup: only optimize the loaded route from frame F on\n",
         "  --speed-to <F>               Speedup: ... up to frame F (0 = end)\n",
         "  --rng-targets <hex,...>      gRandomSeed16 targets for the Rng::Toggle directive (e.g. 0x89a8,0x6c64)\n\n",
@@ -162,7 +172,8 @@ pub fn atlas_search_help() -> &'static str {
         "  --guide-m64 <human.m64>      External reference movie to track (never merged into archive)\n",
         "  --guide-rom <rom.z64>        ROM for --guide-m64 (e.g. baserom.us.z64 while --rom is JP)\n",
         "  --guide-from <F>             Start frame slice in --guide-m64 (GUIDE movie frames)\n",
-        "  --guide-to <F>               End frame slice in --guide-m64\n\n",
+        "  --guide-to <F>               End frame slice in --guide-m64\n",
+        "  --keep-guide                 Keep grafting after the goal is reached (e.g. a loaded segment trial)\n\n",
         "TUNING:\n",
         "  --threads <N>                Worker thread count\n",
         "  --corridor <units|off>       Corridor radius in SM64 units, or 0/off (needs a route)\n",
@@ -173,10 +184,13 @@ pub fn atlas_search_help() -> &'static str {
         "  --only-kinds <csv>           Restrict GA to these Directive kinds\n",
         "  --save-budget-mb <MB>        Save-state RAM cap in MB (default 2048; 0 = unbounded)\n",
         "  --max-save-mb <MB>           Auto-speedup archive compaction threshold (default 4096)\n",
-        "  --no-auto-speed              Never enter hands-off auto-speedup epochs with --load-m64\n",
+        "  --no-auto-speed              Never enter auto-speedup epochs or live-promote into solved regime\n",
+        "  --promote-under <frames>     Only live-promote a goal completion strictly under <frames>\n",
         "  --grid-add <k>               Coarsen every atlas grid_log2 by k\n",
         "  --params <json>              Override facet params per kind: '{\"Lens\": {\"yaw_sectors\": 4}}'\n",
-        "  --policy-seed                Seed route GA with inventory policies (build feature policy-seed)\n\n",
+        "  --policy-seed                Seed route GA with inventory policies (build feature policy-seed)\n",
+        "  --forbid-buttons <MASK|CSV>  Always clear buttons on generated inputs (e.g. A, A,Z, 0x8000 for 0xA)\n",
+        "  --hold-buttons <MASK|CSV>    Always hold buttons on generated inputs (e.g. A for 0.5xA)\n\n",
         "RECIPES (all through the wrapper; flags after the bare -- go to atlas_search verbatim):\n",
         "  1) Lint an atlas + preview the command (launches nothing):\n",
         "     python3 tools/oss2_cli.py run oss2/atlases/star120_jp.json 10 --rom jp --out runs/x --dry-run\n",
@@ -230,16 +244,20 @@ impl Args {
         let (mut frames, mut rom, mut pipe, mut pipe_node) = (None, None, None, None);
         let (mut load_m64, mut export_m64, mut atlas_flag, mut matrix_seeds) = (None, None, None, None);
         let (mut guide_m64, mut guide_rom, mut guide_from, mut guide_to) = (None, None, None, None);
+        let mut keep_guide = false;
         let (mut validate_atlas, mut json) = (false, false);
         let (mut corridor, mut only_kinds, mut save_budget_mb, mut threads, mut prop, mut speed_explore) =
             (None, None, None, None, None, None);
         let (mut minutes_flag, mut rng_seed_flag): (Option<f64>, Option<u64>) = (None, None);
         let (mut trial_from, mut trial_goal, mut speed_from, mut speed_to) = (None, None, None, None);
-        let (mut select, mut ga_target, mut no_auto_speed, mut max_save_mb) = (None, None, false, None);
+        let (mut select, mut ga_target, mut no_auto_speed, mut promote_under, mut max_save_mb) =
+            (None, None, false, None, None);
         let (mut grid_add, mut params, mut rng_targets, mut directives, mut policy_seed) = (None, None, None, None, false);
+        let (mut forbid_buttons, mut hold_buttons) = (0u16, 0u16);
         // A flag given twice is a mistake (which one wins?): reject it.
         let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        const REPEATABLE: &[&str] = &["--seed", "--load-run"];
+        let mut transplants = Vec::new();
+        const REPEATABLE: &[&str] = &["--seed", "--load-run", "--transplant-run"];
         while let Some(a) = it.next() {
             if a.starts_with("--") && !REPEATABLE.contains(&a.as_str()) && !seen.insert(a.clone()) {
                 bail!("{a} given more than once");
@@ -257,6 +275,7 @@ impl Args {
                 }
                 "--load-m64" => load_m64 = Some(val()?),
                 "--load-run" => loads.push(LoadItem::RunDir(val()?)),
+                "--transplant-run" => transplants.push(val()?),
                 "--mode" => bail!(
                     "--mode was removed: OSS2 now runs ONE unified adaptive search loop automatically (omit --mode; pass --seed for unsolved explore, --load-m64/--pipe to optimize a route, or --guide-m64 for cross-ROM guide grafting)"
                 ),
@@ -274,6 +293,7 @@ impl Args {
                 "--guide-rom" => guide_rom = Some(val()?),
                 "--guide-from" => guide_from = Some(parse_num("--guide-from", &val()?)?),
                 "--guide-to" => guide_to = Some(parse_num("--guide-to", &val()?)?),
+                "--keep-guide" => keep_guide = true,
                 "--validate-atlas" => validate_atlas = true,
                 "--json" => json = true,
                 "--corridor" => corridor = Some(parse_corridor(&val()?)?),
@@ -297,6 +317,11 @@ impl Args {
                 "--select" => select = Some(Select::parse(&val()?)?),
                 "--ga-target" => ga_target = Some(GaTarget::parse(&val()?)?),
                 "--no-auto-speed" => no_auto_speed = true,
+                "--promote-under" => {
+                    let n: u32 = parse_num("--promote-under", &val()?)?;
+                    anyhow::ensure!(n >= 1, "--promote-under must be >= 1, got {n}");
+                    promote_under = Some(n);
+                }
                 "--max-save-mb" => max_save_mb = Some(parse_num("--max-save-mb", &val()?)?),
                 "--grid-add" => grid_add = Some(parse_num("--grid-add", &val()?)?),
                 "--params" => {
@@ -312,6 +337,8 @@ impl Args {
                 }
                 "--directives" => directives = Some(val()?),
                 "--policy-seed" => policy_seed = true,
+                "--forbid-buttons" => forbid_buttons = obrrt_core::parse_button_mask(&val()?)?,
+                "--hold-buttons" => hold_buttons = obrrt_core::parse_button_mask(&val()?)?,
                 s if s.starts_with("--") => bail!("unknown option {s} (run with --help for usage)"),
                 s if s.starts_with('-') && s.len() > 1 && s.parse::<f64>().is_err() => {
                     bail!("unknown option {s} (options start with --; run with --help for usage)")
@@ -356,14 +383,17 @@ impl Args {
         if guide_m64.is_none() && (guide_rom.is_some() || guide_from.is_some() || guide_to.is_some()) {
             bail!("--guide-rom / --guide-from / --guide-to require --guide-m64");
         }
+        anyhow::ensure!(!keep_guide || guide_m64.is_some(), "--keep-guide requires --guide-m64");
         if speed_to.is_some_and(|t: u32| t > 0) && speed_from.is_some_and(|f: u32| f >= speed_to.unwrap()) {
             bail!("--speed-from must be < --speed-to");
         }
+        let _ = obrrt_core::ButtonConstraints::new(forbid_buttons, hold_buttons)?;
         Ok(Args {
             schema,
             minutes,
             seed,
             loads,
+            transplants,
             noise,
             iterations,
             out,
@@ -378,6 +408,7 @@ impl Args {
             guide_rom,
             guide_from,
             guide_to,
+            keep_guide,
             validate_atlas,
             json,
             corridor: corridor.flatten(),
@@ -393,12 +424,15 @@ impl Args {
             select,
             ga_target,
             no_auto_speed,
+            promote_under,
             max_save_mb,
             grid_add: grid_add.unwrap_or(0),
             params,
             rng_targets,
             directives,
             policy_seed,
+            forbid_buttons,
+            hold_buttons,
         })
     }
 }
@@ -446,7 +480,11 @@ pub fn config_from_args(
         (None, Some(v)) => parse_num("OSS_SAVE_BUDGET_MB", &v)?,
         (None, None) => crate::archive::DEFAULT_SAVE_BUDGET_MB,
     };
+    c.buttons = obrrt_core::ButtonConstraints::new(args.forbid_buttons, args.hold_buttons)?;
     let sp = &mut c.speed;
+    sp.keep_guide = args.keep_guide;
+    sp.no_auto_speed = args.no_auto_speed;
+    sp.promote_under = args.promote_under;
     sp.from_frame = match (args.speed_from, env_speed_from) {
         (Some(f), _) => f,
         (None, Some(v)) => parse_num("OSS_SPEED_FROM", &v)?,
@@ -602,12 +640,17 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     let _gpu_sidecar = crate::gpu_seed::maybe_install_from_env()?;
     // Load the ROM before `coarsen` / `Tree::load` so `obrrt_core::version::current()`
     // is already set to US/JP while constructing objectives.
-    let game_gen = obrrt_core::version::generator_from_bytes(rom_at(args.rom.as_deref())?)?;
+    let rom = rom_at(args.rom.as_deref())?;
+    let rom_digest = if args.transplants.is_empty() { String::new() } else { crate::rng_lut::digest(&rom) };
+    let game_gen = obrrt_core::version::generator_from_bytes(rom)?;
 
     let stem = std::path::Path::new(&args.schema).file_stem().unwrap().to_string_lossy().to_string();
     let dir = args.out.clone().unwrap_or_else(|| format!("runs/{stem}{}", if share { "-share" } else { "" }));
     std::fs::create_dir_all(&dir)?;
-    let schema = coarsen(&std::fs::read_to_string(&args.schema)?, args.grid_add, args.params.as_ref())?;
+    let atlas_path = std::path::Path::new(&args.schema);
+    let schema = crate::rng_lut::expand_atlas(&std::fs::read_to_string(atlas_path)?,
+        atlas_path.parent().unwrap_or(std::path::Path::new(".")))?;
+    let schema = coarsen(&schema, args.grid_add, args.params.as_ref())?;
     std::fs::write(format!("{dir}/schema.json"), &schema)?;
     let tree = Tree::load(&schema)?;
     std::fs::write(format!("{dir}/objectives.json"), serde_json::to_string_pretty(&tree.insts)?)?;
@@ -675,6 +718,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         println!("speed: {:?}", cfg.speed);
     }
     let mut search = Search::new(&game_gen, tree, cfg, args.seed)?;
+    search.archive.enable_cold_storage(std::path::Path::new(&dir))?;
     let load_items = |search: &mut Search, loads: &[LoadItem]| -> Result<()> {
         for (idx, item) in loads.iter().enumerate() {
             let before = search.archive.cells.len();
@@ -716,6 +760,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
             // A loaded run that reaches the Grand Star is the completion to
             // beat: never promote/export a slower live ending over it.
             let gs = search.adopt_incumbent(&pads)?;
+            // Preserve the target-ROM incumbent `Route` before `attach_human_guide`
+            // so pose-matched time-shifted `prop` runs alongside `--guide-m64`!
+            search.attach_incumbent_route(m64_path, &pads)?;
             let n = search.seed(pads)?;
             println!("load-m64 (guide-mode seed): {m64_path}: loaded {n} Atlas buckets ({n_frames} frames)");
             if let Some(f) = gs {
@@ -747,7 +794,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         for (t, &pad) in guide_inputs[..g_to].iter().enumerate() {
             ggame.step_game(pad).map_err(|e| anyhow::anyhow!("stepping guide frame {t}: {e}"))?;
             if t >= g_from {
-                guide_sts.push(obrrt_core::read_state_for_version(&ggame, (t + 1) as u32, false, guide_v));
+                guide_sts.push(crate::speed::read_phase_state(&ggame, (t + 1) as u32, false, guide_v));
             }
         }
         drop(ggame);
@@ -783,6 +830,11 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     } else {
         load_items(&mut search, &args.loads)?;
     }
+    for manifest in &args.transplants {
+        anyhow::ensure!(search.transplant_run(std::path::Path::new(manifest), &rom_digest)?,
+            "transplant-run: {manifest}: RNG gate rejected");
+        println!("transplant-run: {manifest}: pending");
+    }
     let mut sharer = share.then(|| Sharer::new(args.seed));
 
     let start = Instant::now();
@@ -805,6 +857,11 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         && !share
         && !args.no_auto_speed;
 
+    if args.load_m64.is_some() && search.tree.has_any_rng_lens() && !args.no_auto_speed {
+        eprintln!(
+            "WARNING: --load-m64 with RngLens active without --no-auto-speed; distinct RngLens buckets are preserved from exit domination, pass --no-auto-speed if harvesting slower RNG dials across the full window."
+        );
+    }
     if auto_speed {
         let epoch_secs: f64 = AUTO_SPEED_EPOCH_SECS;
         let max_save_mb: usize = args.max_save_mb.unwrap_or(4096);
@@ -905,6 +962,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
                         let (q, seen) = sp.queue_len();
                         let p = &sp.prop;
                         println!("  speed: {} | prop tried {} ^{} queue {q} seen {seen}", sp.line(&search.archive), p.tried, p.improved);
+                    }
+                    if let Some(dl) = search.directives_line(10) {
+                        println!("  directives (kind:tried/met/+cells): {dl}");
                     }
                     (last_cells, last_frames, last_replaced) = (a.cells.len(), search.frames, a.replaced);
                     last_print = Instant::now();
@@ -1030,6 +1090,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
                 }
                 println!("  groups (cells/expansions/progress%): {}", search.groups_line());
                 println!("  operators (expansions/+added/^improved): {}", search.operators_line());
+                if let Some(dl) = search.directives_line(10) {
+                    println!("  directives (kind:tried/met/+cells): {dl}");
+                }
                 if let Some(sp) = &search.speed {
                     let (q, seen) = sp.queue_len();
                     let p = &sp.prop;
@@ -1079,6 +1142,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     }
     println!("calibration: {}", search.calibration());
     println!("operators (expansions/+added/^improved): {}", search.operators_line());
+    if let Some(dl) = search.directives_line(16) {
+        println!("directives (kind:tried/met/+cells): {dl}");
+    }
     println!(
         "done: {iter} iterations, {} rollouts, {} cells, {} frames, {:.1}s ({:.0} frames/s), replaced {} ({:.1}/Mframe)",
         search.rollouts,

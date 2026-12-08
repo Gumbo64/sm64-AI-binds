@@ -8,3 +8,4 @@ edition.workspace = true
 anyhow.workspace = true
 rand.workspace = true
 sm64-binds.workspace = true
+serde.workspace = true

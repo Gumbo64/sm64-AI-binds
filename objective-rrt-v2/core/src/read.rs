@@ -117,6 +117,14 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             + (flags & (SAVE_FLAG_HAVE_KEY_2 | SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) != 0) as u8;
         let floor = m.surface(mario + MARIO_floor);
         let floor_obj = floor.and_then(|f| m.pool_obj(f + SURFACE_object));
+        let ceil = m.surface(mario + MARIO_ceil);
+        let ceil_obj = ceil.and_then(|c| m.pool_obj(c + SURFACE_object));
+        let body = m.u32(mario + MARIO_marioBodyState) as usize;
+        let holp = if body == a.gBodyStates as usize {
+            m.vec3(body + BODY_heldObjLastPosition)
+        } else {
+            [f32::NAN; 3]
+        };
         let st = St {
             frame,
             pos: m.vec3(mario + MARIO_pos),
@@ -128,9 +136,11 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             angle_vel: [0, 2, 4].map(|k| m.i16(mario + MARIO_angleVel + k)),
             water_level: m.i16(mario + MARIO_waterLevel),
             cam_yaw: m.i16(a.gLakituState as usize + LAKITU_yaw),
+            cam_selection: m.i16(a.sSelectionFlags as usize) as u16,
             action: m.u32(mario + MARIO_action),
             mario_flags: m.u32(mario + MARIO_flags),
             holding: m.u32(mario + MARIO_heldObj) != 0,
+            holp,
             held_slot: {
                 let h = m.u32(mario + MARIO_heldObj) as usize;
                 (h >= pool && h < pool + OBJECT_SIZE * OBJECT_POOL_CAPACITY as usize).then(|| ((h - pool) / OBJECT_SIZE) as u16)
@@ -146,6 +156,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             lives: m.i8(mario + MARIO_numLives),
             health: m.i16(mario + MARIO_health),
             play_mode: m.i16(a.sCurrPlayMode as usize),
+            delayed_warp_op: m.i16(a.sDelayedWarpOp as usize),
             transition: m.i16(a.sTransitionTimer as usize),
             dialog: m.i16(a.gDialogID as usize),
             dialog_choice: m.i8(a.gLastDialogResponse as usize) == 1,
@@ -167,9 +178,17 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             ceil_y: m.f32(mario + MARIO_ceilHeight),
             floor_type: floor.map_or(-1, |f| m.i16(f + SURFACE_type)),
             floor_normal: floor.map_or([0.0; 3], |f| m.vec3(f + SURFACE_normal)),
+            ceil_normal: ceil.map_or([0.0; 3], |c| m.vec3(c + SURFACE_normal)),
             floor_obj: floor_obj.map(|o| ((o - pool) / OBJECT_SIZE) as u16),
+            ceil_obj: ceil_obj.map(|o| ((o - pool) / OBJECT_SIZE) as u16),
             floor_obj_vy: floor_obj.map(|o| m.f32(o + OBJ_oVelY)),
             floor_obj_y: floor_obj.map(|o| m.f32(o + OBJ_oPosY)),
+            squish_timer: m.0[mario + MARIO_squishTimer],
+            action_state: m.i16(mario + MARIO_actionState) as u16,
+            prev_action: m.u32(mario + MARIO_prevAction),
+            cannon_base_yaw: (m.u32(mario + MARIO_action) == ACT_IN_CANNON)
+                .then(|| m.pool_obj(mario + MARIO_marioObj)).flatten()
+                .map(|obj| m.i32(obj + 0x10c) as i16),
             action_timer: m.i16(mario + MARIO_actionTimer) as u16,
             cap_timer: m.i16(mario + MARIO_capTimer) as u16,
             wall_normal: m.surface(mario + MARIO_wall).map(|w| m.vec3(w + SURFACE_normal)),
@@ -178,6 +197,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             ttc_speed: m.i8(a.gTTCSpeedSetting as usize) as u8,
             rng_seed: m.i16(a.gRandomSeed16 as usize) as u16,
             global_timer: m.u32(a.gGlobalTimer as usize),
+            time_stop: m.u32(a.gTimeStopState as usize),
             objects: objects.then(|| Arc::new(read_objects(&m))),
         };
         if objects {
@@ -300,6 +320,23 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                     // magnitude oTimer + 1 capped at 31 (it moves only once oTimer > 20).
                     let sign = if m.f32(o + 0xF4) < 0.0 { -1 } else { 1 };
                     sign * (m.i32(o + OBJ_oTimer).clamp(0, 30) + 1)
+                } else if matches!(bhv_name(bhv), Some("bhvGhostHuntBoo" | "bhvMerryGoRoundBoo")) {
+                    // Boo action timer (`oTimer`, boo.inc.c): in `oAction == 3` (`boo_update_during_death`)
+                    // the Boo flies off until `oTimer > 30 || (oMoveFlags & OBJ_MOVE_HIT_WALL)` before
+                    // entering `oAction == 4` (`DIALOG_107` / `DIALOG_108`), so `oTimer` lets
+                    // `BooDialogMerge` and `Tech::BooOverlap` align same-frame dialog merges.
+                    m.i32(o + OBJ_oTimer)
+                } else if bhv_name(bhv) == Some("bhvKoopa") {
+                    // Koopa the Quick's previous waypoint flags (`oPathedPrevWaypointFlags`, 0x104,
+                    // koopa.inc.c) for the `KoopaRace` facet alongside `oFaceAngleYaw` (`o.yaw`).
+                    m.i32(o + 0x104)
+                } else if matches!(bhv_name(bhv), Some("bhvJetStreamWaterRing" | "bhvMantaRayWaterRing")) {
+                    // Water ring sequence index (`oWaterRingIndex`, 0x110, water_ring.inc.c).
+                    m.i32(o + 0x110)
+                } else if matches!(bhv_name(bhv), Some("bhvJetStreamRingSpawner" | "bhvMantaRayRingManager")) {
+                    // Last collected ring index (`oWaterRingMgrLastRingCollected`, 0xF8, water_ring.inc.c).
+                    // Note: `oWaterRingSpawnerRingsCollected` (0x1AC) is already read in `raw_1ac`.
+                    m.i32(o + 0xF8)
                 } else {
                     m.i32(o + OBJ_oDamageOrCoinValue)
                 },
@@ -308,6 +345,7 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                 held_state: m.u32(o + OBJ_oHeldState),
                 intangible_timer: m.i32(o + OBJ_oIntangibleTimer),
                 yaw: m.i32(o + OBJ_oFaceAngleYaw),
+                pitch_roll: [m.i32(o + OBJ_oFaceAngleYaw - 4), m.i32(o + OBJ_oFaceAngleRoll)],
                 raw_1ac: [0, 2, 4, 6].map(|k| m.i16(o + 0x1AC + k)),
             })
         })

@@ -64,7 +64,12 @@ pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> 
         } else {
             len.max(260)
         };
-        let pads = press_through(x, 0, blen);
+        let mut pads = press_through(x, 0, blen);
+        if !cfg.buttons.is_empty() {
+            for p in &mut pads {
+                *p = cfg.buttons.apply(*p);
+            }
+        }
         return (Operator::PressThrough, pads);
     }
     let (op, mut slot) = if rng.random_bool(cfg.fit_prob) {
@@ -72,6 +77,6 @@ pub fn plan(archive: &Archive, cfg: &Config, src: usize, rng: &mut SmallRng) -> 
     } else {
         (Operator::Noise, Slot::new(rng, cfg.variant))
     };
-    let pads: Vec<GamePad> = (0..len).map(|_| slot.next(rng)).collect();
+    let pads: Vec<GamePad> = (0..len).map(|_| cfg.buttons.apply(slot.next(rng))).collect();
     (op, pads)
 }

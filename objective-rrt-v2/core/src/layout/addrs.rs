@@ -5,6 +5,8 @@
 /// One game version's global addresses (WASM linear memory) and behaviour scripts.
 #[derive(Debug)]
 pub struct Addrs {
+    pub gArctanTable: u32,
+    pub gBodyStates: u32,
     pub gCamera: u32,
     pub gCameraMovementFlags: u32,
     pub gCourseDoneMenuTimer: u32,
@@ -13,6 +15,7 @@ pub struct Addrs {
     pub gCurrCourseNum: u32,
     pub gCurrLevelNum: u32,
     pub gCurrSaveFileNum: u32,
+    pub gCurrentArea: u32,
     pub gDialogBoxState: u32,
     pub gDialogID: u32,
     pub gDialogLineNum: u32,
@@ -29,11 +32,14 @@ pub struct Addrs {
     pub gRandomSeed16: u32,
     pub gRedCoinsCollected: u32,
     pub gSaveBuffer: u32,
+    pub gSineTable: u32,
     pub gStaticSurfacePartition: u32,
     pub gTTCSpeedSetting: u32,
+    pub gTimeStopState: u32,
     pub sActSelectorMenuTimer: u32,
     pub sCSideButtonYaw: u32,
     pub sCurrPlayMode: u32,
+    pub sDelayedWarpOp: u32,
     pub sInitSelectedActNum: u32,
     pub sLoadedActNum: u32,
     pub sObtainedStars: u32,

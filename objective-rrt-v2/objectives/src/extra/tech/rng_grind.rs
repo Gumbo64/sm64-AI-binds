@@ -57,6 +57,11 @@ fn rng_targets() -> &'static [u16] {
     RNG_TARGETS.get().map_or(&[], Vec::as_slice)
 }
 
+/// Returns `true` when explicit `--rng-targets` seeds were configured for this process.
+pub fn has_rng_targets() -> bool {
+    !rng_targets().is_empty()
+}
+
 #[derive(Clone, Copy, Debug)]
 enum ToggleMode {
     /// Ground/slide stick micro-wiggle + dust trigger (0f–1f cost).

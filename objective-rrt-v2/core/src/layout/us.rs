@@ -5,6 +5,8 @@
 use super::Addrs;
 
 pub static ADDRS: Addrs = Addrs {
+    gArctanTable: 0x7b9890,
+    gBodyStates: 0xb0a1d0,
     gCamera: 0xb098d4,
     gCameraMovementFlags: 0xb098ce,
     gCourseDoneMenuTimer: 0xb0a000,
@@ -13,6 +15,7 @@ pub static ADDRS: Addrs = Addrs {
     gCurrCourseNum: 0xb0975c,
     gCurrLevelNum: 0x7ba0a2,
     gCurrSaveFileNum: 0x7ba0a0,
+    gCurrentArea: 0xb09720,
     gDialogBoxState: 0xb09fd5,
     gDialogID: 0x7bd208,
     gDialogLineNum: 0x7bd20a,
@@ -29,11 +32,14 @@ pub static ADDRS: Addrs = Addrs {
     gRandomSeed16: 0xb05f20,
     gRedCoinsCollected: 0xb09ff8,
     gSaveBuffer: 0xbf7b70,
+    gSineTable: 0x7b4890,
     gStaticSurfacePartition: 0xb07920,
     gTTCSpeedSetting: 0xbb0904,
+    gTimeStopState: 0xb8c37c,
     sActSelectorMenuTimer: 0xbc5c58,
     sCSideButtonYaw: 0xb09958,
     sCurrPlayMode: 0xb0a0ec,
+    sDelayedWarpOp: 0xb0a0ea,
     sInitSelectedActNum: 0xbc5c52,
     sLoadedActNum: 0xbc5c55,
     sObtainedStars: 0xbc5c51,

@@ -34,13 +34,13 @@ BUILD = os.path.join(PORT, "build", f"{VERSION}_web_headless")
 MAP = sys.argv[2] if len(sys.argv) > 2 else os.path.join(BUILD, "sm64.map")
 
 GLOBALS = [
-    "gMarioStates", "gObjectPool", "gCurrLevelNum", "gCurrAreaIndex", "gCurrActNum",
-    "gCurrCourseNum", "gCurrSaveFileNum", "gSaveBuffer", "sCurrPlayMode", "gMenuMode",
+    "gMarioStates", "gBodyStates", "gObjectPool", "gCurrLevelNum", "gCurrAreaIndex", "gCurrActNum",
+    "gCurrCourseNum", "gCurrSaveFileNum", "gSaveBuffer", "sCurrPlayMode", "sDelayedWarpOp", "gMenuMode",
     "gDialogID", "sTransitionTimer", "gHudDisplay", "gLakituState", "gRedCoinsCollected",
     "gDialogLineNum", "gLastDialogResponse", "gDialogBoxState", "gLastDialogPageStrPos", "gCourseDoneMenuTimer",
     "sLoadedActNum", "sActSelectorMenuTimer", "sInitSelectedActNum", "sSelectableStarIndex", "sObtainedStars",
     # Static floors for the walkable-distance graph (core/src/geo.rs).
-    "gStaticSurfacePartition",
+    "gStaticSurfacePartition", "gCurrentArea",
     # Water boxes for objectives' water-warp probes (core/src/geo.rs).
     "gEnvironmentRegions",
     # State features for the learned backbone (backbone/, run/src/dataset.rs).
@@ -48,8 +48,9 @@ GLOBALS = [
     "sCSideButtonYaw", "gDynamicSurfacePartition",
     # Warping by memory in tests (core/tests/version_layout.rs).
     "sWarpDest",
-    # Tick Tock Clock speed setting (0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED).
-    "gTTCSpeedSetting",
+    # Tick Tock Clock speed setting (0=SLOW, 1=FAST, 2=RANDOM, 3=STOPPED) and time-stop bitmask.
+    "gTTCSpeedSetting", "gTimeStopState",
+    "gSineTable", "gArctanTable",
 ]
 
 OBJECT_FIELDS = [
@@ -62,7 +63,7 @@ OBJECT_FIELDS = [
 ]
 
 MARIO_FIELDS = [
-    "flags", "action", "faceAngle", "pos", "vel", "forwardVel", "heldObj", "marioObj",
+    "flags", "action", "faceAngle", "pos", "vel", "forwardVel", "heldObj", "marioObj", "marioBodyState",
     "numCoins", "numStars", "numKeys", "numLives", "health", "capTimer", "floorHeight",
     "angleVel", "waterLevel",
     # Read-only collision context (St::floor_y etc.).
@@ -134,6 +135,7 @@ int main(void) {
     printf("pub const OBJECT_SIZE: usize = %zu;\n", sizeof(struct Object));
     printf("pub const OBJ_activeFlags: usize = %zu;\n", offsetof(struct Object, activeFlags));
     printf("pub const OBJ_behavior: usize = %zu;\n", offsetof(struct Object, behavior));
+    printf("pub const BODY_heldObjLastPosition: usize = %zu;\n", offsetof(struct MarioBodyState, heldObjLastPosition));
     printf("pub const MARIO_STATE_SIZE: usize = %zu;\n", sizeof(struct MarioState));
     printf("pub const SAVE_FILE_STRIDE: usize = %zu;\n", sizeof(((struct SaveBuffer *) 0)->files[0]));
     printf("pub const SAVE_FILE_FLAGS: usize = %zu;\n", offsetof(struct SaveBuffer, files[0][0].flags));

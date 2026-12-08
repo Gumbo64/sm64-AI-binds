@@ -637,7 +637,9 @@ struct RingP {
 
 /// Swim through the water rings of DDD's manta ray / jet stream (water_ring.inc.c).
 /// Fields: `dist` (to the nearest uncollected ring, measured from Mario + 80 up as
-/// the game does; -1 if none), `collected` (rings with oAction 1 loaded, 0-9).
+/// the game does; -1 if none), `collected` (`oWaterRingSpawnerRingsCollected` at
+/// `0x1AC` via `raw_1ac` on `bhvJetStreamRingSpawner` / `bhvMantaRay`, falling back
+/// to live `oAction == 1` ring count only when no spawner object is loaded).
 pub struct WaterRingSwimThrough {
     gate: Gate,
     rings: BhvSet,
@@ -657,14 +659,27 @@ impl Objective for WaterRingSwimThrough {
         if !self.gate.open(st) {
             return;
         }
-        let rings: Vec<&Obj> = objs(st).iter().filter(|o| self.rings.contains(o.bhv)).collect();
-        if rings.is_empty() {
+        let all = objs(st);
+        let spawner_jet = bhv_addr("bhvJetStreamRingSpawner");
+        let spawner_manta = bhv_addr("bhvMantaRay");
+        let mut spawner_collected: Option<i32> = None;
+        for o in all {
+            if Some(o.bhv) == spawner_jet || Some(o.bhv) == spawner_manta {
+                let raw = (o.raw_1ac[0] as u16 as i32) | ((o.raw_1ac[1] as i32) << 16);
+                let c = raw.clamp(0, 9);
+                spawner_collected = Some(spawner_collected.map_or(c, |prev| prev.max(c)));
+            }
+        }
+        let rings: Vec<&Obj> = all.iter().filter(|o| self.rings.contains(o.bhv)).collect();
+        if rings.is_empty() && spawner_collected.unwrap_or(0) == 0 {
             return;
         }
         let probe = add_y(st.pos, 80.0);
         let d = rings.iter().filter(|o| o.action == 0).map(|o| dist(o.pos, probe)).min_by(f32::total_cmp);
+        let collected = spawner_collected
+            .unwrap_or_else(|| rings.iter().filter(|o| o.action == 1).count().min(9) as i32);
         cx.put(0, d.map_or(-1, |d| bucket(d, self.step)));
-        cx.put(1, rings.iter().filter(|o| o.action == 1).count().min(9) as i32);
+        cx.put(1, collected);
         cx.all_children();
     }
 }
@@ -933,6 +948,17 @@ mod tests {
         let b = k(j, &s(vec![ring(1, 1, [0.0, 500.0, 0.0])]));
         assert_ne!(a, b);
         assert_eq!(b[0], (0, -1));
+        // Live spawner `oWaterRingSpawnerRingsCollected` (raw_1ac) keeps col=3 distinct from col=0
+        // even >8f after the collected rings have deleted (preventing col=0 from evicting col=2..4!).
+        let mut sp0 = obj("bhvJetStreamRingSpawner", 2, [0.0, 0.0, 0.0]);
+        sp0.raw_1ac = [0, 0, 0, 0];
+        let mut sp3 = sp0.clone();
+        sp3.raw_1ac = [3, 0, 0, 0];
+        let k_col0 = k(j, &s(vec![sp0, ring(1, 0, [0.0, 500.0, 0.0])]));
+        let k_col3 = k(j, &s(vec![sp3, ring(1, 0, [0.0, 500.0, 0.0])]));
+        assert_eq!(k_col0[1], (1, 0));
+        assert_eq!(k_col3[1], (1, 3));
+        assert_ne!(k_col0, k_col3, "col=0 must never share a bucket with col=3");
         let sj = r#"{"kind":"ShellRide"}"#;
         let shell = obj("bhvKoopaShell", 1, [300.0, 0.0, 0.0]);
         let walk = k(sj, &with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![shell.clone()]));

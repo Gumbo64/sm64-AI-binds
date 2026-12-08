@@ -421,14 +421,36 @@ pub fn overlay(start: [f32; 3], yaw: i32, run_up: f32, spot: Option<[f32; 3]>, s
 /// is played (it steers the exit to the spot's goal) instead of nothing.
 pub fn overlay_exit(start: [f32; 3], yaw: i32, run_up: f32, spot: Option<[f32; 3]>, stop: f32, free_exit: bool) -> PadOverlay {
     let r = Rule { start, yaw, run_up, spot, stop, free_exit };
-    // OBRRT_PAUSE_BUF=1: pause-buffer presses after a same-frame landing.
-    super::pausebuf::maybe(PadOverlay::keyed(move |traj, played, genome| {
+    // Default `auto`: fast unpaused chaining on wide stairs, with genome `B`
+    // able to pause-buffer down to -14; `OBRRT_PAUSE_BUF=1` forces above min_speed.
+    super::pausebuf::maybe_blj(PadOverlay::keyed(move |traj, played, genome| {
         let pad = r.pad(traj, played, Some(genome));
         // Key frames: the chain's presses (the genome's stick is used there).
         let key = pad.button & A_BUTTON != 0 && traj.last().is_some_and(|s| s.action == ACT_LONG_JUMP_LAND)
             || (r.free_exit && traj.last().is_some_and(|s| s.action == ACT_LONG_JUMP) && !traj.iter().any(|t| t.action == ACT_LONG_JUMP_LAND));
         (pad, key)
     }))
+}
+
+/// Pause-buffered `START`-BLJ variant of [`overlay`] (`A+Z+START`, `[Z, Z+START, Z]`
+/// mash from `fv <= -14`) for narrow steep-stair / steep-slope BLJ windows so Mario
+/// holds position instead of sliding off the step on an unpaused ground frame.
+pub fn overlay_pause(start: [f32; 3], yaw: i32, run_up: f32, spot: Option<[f32; 3]>, stop: f32) -> PadOverlay {
+    overlay_exit_pause(start, yaw, run_up, spot, stop, false)
+}
+
+/// Pause-buffered `START`-BLJ variant of [`overlay_exit`].
+pub fn overlay_exit_pause(start: [f32; 3], yaw: i32, run_up: f32, spot: Option<[f32; 3]>, stop: f32, free_exit: bool) -> PadOverlay {
+    let r = Rule { start, yaw, run_up, spot, stop, free_exit };
+    super::pausebuf::wrap_pause_blj(
+        PadOverlay::keyed(move |traj, played, genome| {
+            let pad = r.pad(traj, played, Some(genome));
+            let key = pad.button & A_BUTTON != 0 && traj.last().is_some_and(|s| s.action == ACT_LONG_JUMP_LAND)
+                || (r.free_exit && traj.last().is_some_and(|s| s.action == ACT_LONG_JUMP) && !traj.iter().any(|t| t.action == ACT_LONG_JUMP_LAND));
+            (pad, key)
+        }),
+        super::pausebuf::PAUSE_BLJ_MIN_SPEED,
+    )
 }
 
 #[derive(Clone, Copy)]
@@ -940,6 +962,9 @@ impl Blj {
 }
 
 impl Objective for Blj {
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
+        crate::inverse::blj_pads(s, self.spot.goal)
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): technique setups are frame-precise: every state, mid-air too.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::Every { n: 1, air: true }
@@ -1234,7 +1259,7 @@ pub fn generic_overlay(spot: &'static Spot) -> PadOverlay {
     // the probed riser as its first-landing aim (none: every landing
     // presses, as on a rising floor).
     let rule = Rule { start, yaw: away, run_up: 0.0, spot: riser, stop: 1000.0, free_exit: false };
-    super::pausebuf::maybe(PadOverlay::keyed(move |traj, played, genome| {
+    super::pausebuf::maybe_blj(PadOverlay::keyed(move |traj, played, genome| {
         let s = traj.last().unwrap();
         let held_z = played.last().is_some_and(|p| p.button & Z_TRIG != 0);
         let mid_chain = long_jumping(&traj[0]) && traj[0].forward_vel < 0.0;
@@ -1446,6 +1471,51 @@ mod align_tests {
         for w in seq.windows(2) {
             assert!(w[1] < w[0], "build_eta plateau/regression: {seq:?}");
         }
+    }
+
+    #[test]
+    fn overlay_pause_emits_start_blj_cycle_while_default_overlay_stays_unpaused() {
+        use obrrt_core::buttons::START_BUTTON;
+
+        let start = [0.0, 3880.0, 0.0];
+        let ov_pause = overlay_pause(start, 0, 0.0, None, 1000.0);
+        let ov_fast = overlay(start, 0, 0.0, None, 1000.0);
+
+        let mut s = st(LEVEL_CASTLE, start, vec![]);
+        s.action = ACT_LONG_JUMP_LAND;
+        s.forward_vel = -48.0;
+        s.play_mode = 0;
+
+        // Fast default overlay must stay unpaused on wide stairs (START == 0 when genome B == 0).
+        let (p_fast, key_fast) = ov_fast.pad_keyed(&[s.clone()], &[], GamePad::new(0, 0, 127));
+        assert_eq!(p_fast.button, Z_TRIG | A_BUTTON);
+        assert_eq!(p_fast.button & START_BUTTON, 0);
+        assert!(key_fast);
+
+        // Pause-BLJ overlay must inject START (0x1000) on press frame, play 3-frame TAIL
+        // [Z, Z|START, Z], then re-arm A+Z+START on the next live frame!
+        let (p0, key0) = ov_pause.pad_keyed(&[s.clone()], &[], GamePad::new(0, 0, 127));
+        assert_eq!(p0.button, Z_TRIG | A_BUTTON | START_BUTTON);
+        assert!(key0);
+
+        let mut played = vec![p0];
+        let mut traj = vec![s.clone()];
+        for expected in crate::extra::tech::pausebuf::TAIL {
+            let mut sp = s.clone();
+            sp.play_mode = 2; // paused
+            traj.push(sp);
+            let p = ov_pause.pad(&traj, &played, GamePad::new(0, 0, 127));
+            assert_eq!(p.button, expected);
+            assert_eq!((p.stick_x, p.stick_y), (0, 0));
+            played.push(p);
+        }
+        // Frame 4: back to live game frame (play_mode == 0), speed grew -48 -> -72: fresh A+Z+START!
+        let mut s4 = s.clone();
+        s4.forward_vel = -72.0;
+        s4.play_mode = 0;
+        traj.push(s4);
+        let p4 = ov_pause.pad(&traj, &played, GamePad::new(0, 0, 127));
+        assert_eq!(p4.button, Z_TRIG | A_BUTTON | START_BUTTON);
     }
 }
 

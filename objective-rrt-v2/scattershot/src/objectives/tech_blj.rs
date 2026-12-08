@@ -709,7 +709,7 @@ const LEVEL_THI: u16 = 13;
 fn thi_blj_site(p: [f32; 3]) -> Option<(i32, i16)> {
     if in_box(p, [-3000.0, -3300.0, 2800.0], [-900.0, -1800.0, 5800.0]) {
         Some((1, -6680))
-    } else if in_box(p, [-2700.0, -700.0, 4450.0], [-2000.0, -300.0, 5050.0]) {
+    } else if in_box(p, [-3800.0, -700.0, 4100.0], [-2000.0, -300.0, 5050.0]) {
         Some((2, 13262))
     } else if in_box(p, [5200.0, -2200.0, -5200.0], [6300.0, -1350.0, -200.0]) {
         Some((3, -10))
@@ -740,8 +740,36 @@ impl Objective for TechThiBlj {
         if !chain && !crouch && !hyper_exit {
             return;
         }
+        // Site 2 (ledge-seam overhang) only keeps seam-bonked chains (y in [-525, -488], vy <= 10)
+        // east of the x=-2559 seam-wall boundary (or already at hyper speed <= -300), and only
+        // keeps crouch-slide setups right by the seam so dead setups never bloat the archive.
+        if site == 2 {
+            if chain
+                && (st.pos[1] > -488.0
+                    || st.pos[1] < -525.0
+                    || st.vel[1] > 10.0
+                    || (st.pos[0] < -2555.0 && st.forward_vel > -300.0))
+            {
+                return;
+            }
+            if crouch && !in_box(st.pos, [-2450.0, -525.0, 4700.0], [-2200.0, -488.0, 4790.0]) {
+                return;
+            }
+        }
         let ph = if hyper_exit { 4 } else { phase(st) };
-        let bs = if chain || hyper_exit { speed_level(-st.forward_vel) } else { 0 };
+        let bs = if chain && site == 2 && -st.forward_vel < 16.0 {
+            if -st.forward_vel >= 10.0 {
+                0
+            } else if -st.forward_vel >= 4.5 {
+                -1
+            } else {
+                -2
+            }
+        } else if chain || hyper_exit {
+            speed_level(-st.forward_vel)
+        } else {
+            0
+        };
         // ±35° fine window (5 fine sectors, 3 coarse outside) around the site's BLJ facing.
         let range = (35.0_f32 / 360.0 * 65536.0) as i32;
         let yb = yaw_bucket(st.yaw, target_yaw, range, 5, 3);
@@ -750,7 +778,10 @@ impl Objective for TechThiBlj {
         cx.put(2, bs);
         cx.put(3, yb);
         if -st.forward_vel < self.pos_speed {
-            cx.put(4, pack_pos(st.pos, self.grid_log2));
+            // Site 2's seam wall is only ~250u wide (`x in [-2555, -2290]`): use 32u (`grid_log2=5`)
+            // bins for active seam chains so distinct integer-truncation spots don't alias into 1 cell!
+            let g = if site == 2 && chain { self.grid_log2.min(5) } else { self.grid_log2 };
+            cx.put(4, pack_pos(st.pos, g));
         }
         cx.all_children();
     }

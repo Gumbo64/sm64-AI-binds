@@ -27,7 +27,7 @@ use std::sync::{Arc, OnceLock};
 
 use obrrt_core::{Obj, Objective, St};
 
-mod wallkick;
+pub mod wallkick;
 mod wfcless;
 mod wftop;
 mod ccmslideskip;
@@ -50,6 +50,7 @@ pub mod star16;
 pub mod star120;
 pub mod pssabc;
 pub mod cupbraking;
+pub mod hyperbuild;
 pub mod bljany;
 pub mod bljfast;
 mod poleredirect;
@@ -65,6 +66,10 @@ mod fastexit;
 pub mod waterwarp;
 pub mod freesetup;
 pub mod safeland;
+pub mod squishcancel;
+pub mod shell_rejump;
+pub mod swim;
+pub mod boo_overlap;
 mod lllvolcano;
 pub mod rng_grind;
 
@@ -104,6 +109,11 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("star120") { star120::generate_level(b, out); }
     if enabled("pssabc") { pssabc::generate_level(b, out); }
     if enabled("cupbraking") { cupbraking::generate(b, out); }
+    if enabled("hypercrawl") { hyperbuild::HyperCrawl::generate(b, out); }
+    if enabled("hyperwalkbuild") { hyperbuild::HyperWalkBuild::generate(b, out); }
+    if enabled("hyperholdwalk") { hyperbuild::HyperHoldWalk::generate(b, out); }
+    if enabled("hypershell") { hyperbuild::HyperShell::generate(b, out); }
+    if enabled("slopecarry") { hyperbuild::SlopeCarryRedirect::generate(b, out); }
     if enabled("blj") || enabled("bljspots") { blj::Blj::generate(b, out); }
     if enabled("thiblj") { thiblj::ThiBlj::generate(b, out); }
     if enabled("poleredirect") { poleredirect::PoleRedirect::generate(b, out); }
@@ -122,6 +132,10 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("slidekick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Slide))); }
     if enabled("jumpkick") && kicks::KickRun::applies(b) { out.push(Arc::new(kicks::KickRun::new(b, kicks::Kick::Jump))); }
     if enabled("safeland") { safeland::generate_level(b, out); }
+    if enabled("squishcancel") { squishcancel::generate_level(b, out); }
+    if enabled("shellrejump") { shell_rejump::generate_level(b, out); }
+    if enabled("swimfast") { swim::generate_level(b, out); }
+    if enabled("boooverlap") { boo_overlap::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
     if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
@@ -264,7 +278,32 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     course: Some(20),
 }, Technique {
     name: "cupbraking",
-    description: "Tech::CUpBrakingHsg: general level-agnostic C-Up braking HSG on slippery slopes (sin(slope) > 0.0755); enters ACT_BRAKING from ACT_CROUCH_SLIDE via INPUT_FIRST_PERSON (U_CBUTTONS) to suppress INPUT_ABOVE_SLIDE exits and build uncapped speed into convex corners, handing off to Tech::HyperWalk",
+    description: "Tech::BrakingHsg (alias Tech::CUpBrakingHsg, tech alias brakinghsg): generalized 3-way act_braking HSG on all accelerating slope classes via C-Up (INPUT_FIRST_PERSON), ShallowWater (floor_y < water_level, depth <= 120, pos.y <= water_level - 40, neutral stick), and SubSlipNeutral (below slippery threshold yet slopeAccel*sin > braking_decel, neutral stick), plus flat-ground BLJ speed reversal",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hypercrawl",
+    description: "Tech::HyperCrawl: ACT_CRAWLING (0x04008448) negative-speed wall-pin builder holding Z + uphill stick on non-sliding slopes (shallow water or sub-slip where slopeAccel*sin > 1.1f), exploiting GROUND_STEP_HIT_WALL positive-only (> 10f) clamp",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hyperwalkbuild",
+    description: "Tech::HyperWalkBuild: ACT_WALKING (0x04000440) negative-speed wall-pin builder exploiting update_walking_speed() missing negative clamp and push_or_sidle_wall (> 6f) positive-only clamp",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hyperholdwalk",
+    description: "Tech::HyperHoldWalk: ACT_HOLD_WALKING / ACT_HOLD_HEAVY_WALKING negative-speed wall-pin builder while carrying an object, exploiting update_walking_speed() missing negative clamp and (> 16f / > 10f) positive-only wall clamps",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "hypershell",
+    description: "Tech::HyperShell: ACT_RIDING_SHELL_GROUND (0x20810446) negative-speed slope builder exploiting update_shell_speed() missing should_begin_sliding() check (works on TERRAIN_SLIDE) and missing negative clamp (> 64f only) while avoiding wall dismount",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "slopecarry",
+    description: "Tech::SlopeCarryRedirect: zero-friction common_landing_action slope carry (with ACT_*_LAND_STOP cancellation), act_decelerating C-Up / VERY_SLIPPERY wall-bounce preservation, wall-ignoring turnaround redirect, and uncapped ACT_CROUCH_SLIDE -> ACT_SLIDE_KICK (+370.5u g=-2.0 bounce) launch",
     tags: &[Tag::Movement],
     course: None,
 }, Technique {
@@ -383,6 +422,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     tags: &[Tag::Movement],
     course: None,
 }, Technique {
+    name: "squishcancel",
+    description: "Tech::SquishCancel: discover and exploit instant squish cancels (steep-surface GROUND_STEP_LEFT_GROUND un-squish and 1-frame space-release >160u action-lag cancels) into ACT_IDLE/action with squishTimer == 0 and zero damage while avoiding the 30-frame pancake penalty",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
     name: "lllvolcano",
     description: "Lll::VolcanoShortcut: LLL Volcano interior (L22 A2) double re-armed ACT_LAVA_BOOST climb off the two SURFACE_BURNING waterfall apron/ridge floor triangles ([85,335,-2833] -> [137,1395,-2892]) onto the upper walkway ([366,2551,-2658]); requires health >= 0x700",
     tags: &[Tag::Star, Tag::Location],
@@ -407,6 +451,21 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::VcutmBasementSblj: VCutM (L18A1) SE rising-platform SBLJ (~1.11M slideVel conservation across pit warp) -> Castle Grounds (L16A1) shallow moat-bank Z-exit -> analytical 2-hop dry-PU transfer (y=-511) -> 1-frame Q-step into undrained Basement Moat Door -> Basement (L6A3) (US & JP)",
     tags: &[Tag::Location],
     course: Some(22),
+}, Technique {
+    name: "shellrejump",
+    description: "Tech::ShellRejump: 1-frame A press on ACT_RIDING_SHELL_GROUND landing from ACT_RIDING_SHELL_JUMP to preserve >64 u/f shell speed with free stick + C-Up steering",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "swimfast",
+    description: "Swim::Breaststroke: optimal 27.55 u/f underwater breaststroke cadence (7f A-hold + 6f release + 7f SWIMMING_END) with free stick steering",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "boooverlap",
+    description: "Tech::BooOverlap: align any bhvGhostHuntBoo / bhvMerryGoRoundBoo pair in BBH so both enter oAction==4 simultaneously (merging DIALOG_107, -51f to -100f+) while preserving airborne/ledge height",
+    tags: &[Tag::Star, Tag::Location],
+    course: Some(5),
 }];
 
 static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();
@@ -430,6 +489,7 @@ pub fn parse(spec: &str) -> Result<HashSet<&'static str>, String> {
                 set.clear();
                 continue;
             }
+            "brakinghsg" => vec!["cupbraking"],
             _ => {
                 if let Some(tag) = Tag::ALL.iter().find(|t| t.name() == word) {
                     TECHNIQUES.iter().filter(|t| t.tags.contains(tag)).map(|t| t.name).collect()
@@ -489,6 +549,13 @@ mod tests {
         assert!(parse("-movement").unwrap().contains("gateclip"));
         assert!(parse("gateclip,none").unwrap().is_empty());
         assert!(parse("bogus").is_err());
+        // New speed-building techniques and `brakinghsg` alias for `cupbraking`.
+        assert!(parse("brakinghsg").unwrap().contains("cupbraking"));
+        assert!(!parse("all,-brakinghsg").unwrap().contains("cupbraking"));
+        for name in ["hypercrawl", "hyperwalkbuild", "hyperholdwalk", "hypershell", "slopecarry", "squishcancel"] {
+            assert!(parse(name).unwrap().contains(name));
+            assert!(parse("movement").unwrap().contains(name));
+        }
     }
 }
 
@@ -515,10 +582,11 @@ pub(crate) mod testkit {
             pitch: 0,
             angle_vel: [0; 3],
             water_level: -11000,
-            cam_yaw: 0,
+            cam_yaw: 0, cam_selection: 0,
             action,
             mario_flags: 0,
             holding: false,
+            holp: [0.; 3],
             held_slot: None,
             red_coins: 0,
             level: level as u16,
@@ -531,6 +599,7 @@ pub(crate) mod testkit {
             lives: 4,
             health: 0x880,
             play_mode: 0,
+            delayed_warp_op: 0,
             transition: 0,
             dialog: -1,
             dialog_choice: false,
@@ -546,14 +615,17 @@ pub(crate) mod testkit {
             ceil_y: 20000.0,
             floor_type: 0,
             floor_normal: [0.0, 1.0, 0.0],
+            ceil_normal: [0.0; 3],
             floor_obj: None,
+            ceil_obj: None,
             floor_obj_vy: None,
             floor_obj_y: None,
-            action_timer: 0, cap_timer: 0,
+            squish_timer: 0,
+            action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0, rng_seed: 0, global_timer: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0,
             objects: Some(Arc::new(Vec::new())),
         }
     }
@@ -578,7 +650,7 @@ pub(crate) mod testkit {
             held_state: 0,
             intangible_timer: 0,
             yaw: 0,
-            raw_1ac: [0; 4],
+            pitch_roll: [0; 2], raw_1ac: [0; 4],
         }
     }
 

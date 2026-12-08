@@ -28,6 +28,7 @@ US = dict(
     gCurrAreaIndex=0xb09756,
     gCurrCourseNum=0xb0975c,
     gCurrLevelNum=0x7ba0a2,
+    gCurrentArea=0xb09720,
     gCurrSaveFileNum=0x7ba0a0,
     gDialogBoxState=0xb09fd5,
     gDialogID=0x7bd208,
@@ -37,6 +38,7 @@ US = dict(
     gLastDialogPageStrPos=0xb09fda,
     gLastDialogResponse=0xb09fde,
     gMarioStates=0xb0a010,
+    gMarioState=0x7bd700,
     gMenuMode=0x7bd210,
     gObjectPool=0xb8ca90,
     gRandomSeed16=0xb05f20,
@@ -51,6 +53,12 @@ US = dict(
     sSelectionFlags=0xb0995a,
     sTransitionTimer=0xb0a104,
     sWarpDest=0xb0a0f4,
+    sDelayedWarpOp=0xb0a0ea,
+    sDelayedWarpTimer=0xb0a100,
+    gDynamicSurfacePartition=0xb06120,
+    gStaticSurfacePartition=0xb07920,
+    sDynamicSurfacePool=0xb06108,
+    gSurfaceNodesAllocated=0xbb0890,
     gPaintingMarioYEntry=0xb8a324,
     gTimeStopState=0xb8c37c,
     gTTCSpeedSetting=0xbb0904,
@@ -66,6 +74,7 @@ JP = dict(
     gCurrAreaIndex=0xa9e496,
     gCurrCourseNum=0xa9e49c,
     gCurrLevelNum=0x7b7ee2,
+    gCurrentArea=0xa9e460,
     gCurrSaveFileNum=0x7b7ee0,
     gDialogBoxState=0xa9ed15,
     gDialogID=0x7baf48,
@@ -75,6 +84,7 @@ JP = dict(
     gLastDialogPageStrPos=0xa9ed1a,
     gLastDialogResponse=0xa9ed1e,
     gMarioStates=0xa9ed50,
+    gMarioState=0x7bb380,
     gMenuMode=0x7baf50,
     gObjectPool=0xb1f7d0,
     gRandomSeed16=0xa9ac60,
@@ -89,6 +99,12 @@ JP = dict(
     sSelectionFlags=0xa9e69a,
     sTransitionTimer=0xa9ee44,
     sWarpDest=0xa9ee34,
+    sDelayedWarpOp=0xa9ee2a,
+    sDelayedWarpTimer=0xa9ee40,
+    gDynamicSurfacePartition=0xa9ae60,
+    gStaticSurfacePartition=0xa9c660,
+    sDynamicSurfacePool=0xa9ae48,
+    gSurfaceNodesAllocated=0xb435d0,
     gPaintingMarioYEntry=0xb1f064,
     gTimeStopState=0xb1f0b8,
     gTTCSpeedSetting=0xb43644,
@@ -119,15 +135,34 @@ JP_STAR_BEHAVIORS = {
 
 # Common struct offsets (core/src/layout/common.rs)
 OBJECT_SIZE = 608
+OBJECT_COUNT = 240
+OBJ_parentObj = 0x68
 OBJ_activeFlags = 116
+OBJ_numCollidedObjs = 0x76
+OBJ_collidedObjs = 0x78
+OBJ_oIntangibleTimer = 0x9C
 OBJ_oPosX = 160
 OBJ_oPosY = 164
 OBJ_oPosZ = 168
+OBJ_oForwardVel = 184
+OBJ_oVelY = 0xB0
+OBJ_oMoveAngleYaw = 200
+OBJ_oFaceAnglePitch = 0xD0
+OBJ_oSeesawPlatformPitchVel = 0xF4
+OBJ_oAngleVelPitch = 0x114
+OBJ_oHeldState = 0x124
 OBJ_oInteractType = 304
+OBJ_oInteractStatus = 0x134
 OBJ_oAction = 332
+OBJ_oSubAction = 0x150
+OBJ_oTimer = 0x154
+OBJ_oDamageOrCoinValue = 384
 OBJ_oBehParams = 392
 OBJ_behavior = 524
+OBJ_collisionData = 0x218
+INTERACT_COIN = 0x10
 INTERACT_STAR_OR_KEY = 4096
+TIME_STOP_MARIO_AND_DOORS = 0x08
 
 SAVE_FILE_STRIDE = 112
 SAVE_FILE_FLAGS = 8
@@ -144,7 +179,12 @@ MARIO_pos = 60
 MARIO_vel = 72
 MARIO_forwardVel = 84
 MARIO_slideVelX = 88
+MARIO_STATE_SIZE = 200
+MARIO_interactObj = 0x78
 MARIO_heldObj = 124
+MARIO_usedObj = 0x80
+MARIO_riddenObj = 0x84
+MARIO_marioObj = 0x88
 MARIO_numCoins = 168
 MARIO_numStars = 170
 MARIO_numLives = 173
@@ -234,6 +274,12 @@ def read_u32(base, addr): return ctypes.c_uint32.from_address(base + addr).value
 def read_f32(base, addr): return ctypes.c_float.from_address(base + addr).value
 
 
+def object_slot(pool, pointer):
+    """Convert a WASM object pointer to a slot, rejecting null and interior pointers."""
+    slot, remainder = divmod(pointer - pool, OBJECT_SIZE)
+    return slot if pointer and 0 <= slot < OBJECT_COUNT and remainder == 0 else None
+
+
 class FastState:
     __slots__ = ("game", "A", "base")
 
@@ -268,6 +314,9 @@ class FastState:
     def time_stop(self): return read_i32(self.base, self.A["gTimeStopState"])
     @property
     def ttc_speed(self): return read_i16(self.base, self.A["gTTCSpeedSetting"])
+
+    @property
+    def camera_selection_flags(self): return read_u16(self.base, self.A["sSelectionFlags"])
     @property
     def gt(self): return read_u32(self.base, self.A["gGlobalTimer"])
     @property
@@ -409,7 +458,7 @@ def load_m64(path):
     return hdr, pads
 
 
-def save_m64(path, template_hdr, pads):
+def save_m64(path, template_hdr, pads, *, rom="jp"):
     if template_hdr and len(template_hdr) >= 1024:
         hdr = bytearray(template_hdr[:1024])
     else:
@@ -423,8 +472,9 @@ def save_m64(path, template_hdr, pads):
     n = len(pads)
     struct.pack_into("<I", hdr, 0x0C, n * 2)
     struct.pack_into("<I", hdr, 0x18, n)
-    struct.pack_into("<I", hdr, 0xE4, 0x4EAA3D0E)  # JP ROM CRC1 (LE)
-    struct.pack_into("<H", hdr, 0xE8, 0x004A)      # JP country code 'J' (LE)
+    crc, country = {"jp": (0x4EAA3D0E, 0x004A), "us": (0x635A2BFF, 0x0045)}[rom]
+    struct.pack_into("<I", hdr, 0xE4, crc)
+    struct.pack_into("<H", hdr, 0xE8, country)
     body = b"".join(struct.pack(">Hbb", p.button & 0xFFFF, p.stick_x, p.stick_y) for p in pads)
     parent = os.path.dirname(path)
     if parent:

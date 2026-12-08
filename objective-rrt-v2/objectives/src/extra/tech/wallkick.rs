@@ -108,6 +108,13 @@ const SF_MAX_FV: f32 = 40.0;
 const RD_DIST: f32 = 1000.0;
 const RD_MIN_FV: f32 = 32.0;
 const RD_KEEP: f32 = 0.9;
+/// Proactive pre-wall redirect approach thresholds (before `wall_normal` contact).
+const RD_PROACTIVE_MIN_FV: f32 = 20.0;
+const RD_PROACTIVE_DIST: f32 = 350.0;
+/// cos 65°: wall normal must face Mario's heading within ±65°.
+const RD_APPROACH_COS: f32 = 0.4226;
+/// cos 45°: SM64's wall-kick contact cone (±45°).
+const RD_KICK_CONE_COS: f32 = 0.7071;
 /// Chain: the heights asked for, the kicks they need, how far apart (in
 /// frames) the two walls' normals may be seen, and how far from b (and
 /// from the first wall) the chain may go.
@@ -115,6 +122,9 @@ const CHAIN_GAINS: [f32; 2] = [700.0, 1500.0];
 const CHAIN_MIN_KICKS: u32 = 3;
 const CHAIN_WINDOW: usize = 60;
 const CHAIN_REACH: f32 = 1200.0;
+/// Proactive pre-wall chain corridor/corner detection radii.
+const CHAIN_PROACTIVE_DIST: f32 = 350.0;
+const CHAIN_SECOND_WALL_DIST: f32 = 800.0;
 /// Two horizontal normals this far apart in direction (cos) are two walls.
 const CHAIN_COS: f32 = 0.5;
 /// A wall normal with |y| under this is a wall, not a slope.
@@ -280,6 +290,36 @@ fn kick_rule(flip_at: Option<[f32; 3]>) -> PadOverlay {
     })
 }
 
+/// Overlay for `WallKick::Redirect`: steers pre-wall approaches into the ±45°
+/// wall-kick cone (letting genome `stick_x` perturb ±20°) and forces a fresh A
+/// press on contact-frame / kick-window frames.
+fn redirect_overlay(wall: [f32; 3], n: [f32; 2]) -> PadOverlay {
+    let into_yaw = ((-n[0]).atan2(-n[1]) * 65536.0 / std::f32::consts::TAU).round() as i32;
+    PadOverlay::keyed(move |traj: &[St], played: &[GamePad], g: GamePad| {
+        let Some(s) = traj.last() else {
+            return (g, false);
+        };
+        let held = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
+        if kick_window(s) {
+            let mut pad = g;
+            pad.button = if held { pad.button & !A_BUTTON } else { pad.button | A_BUTTON };
+            return (pad, true);
+        }
+        let d = hdist(s.pos, wall);
+        let f = facing(s);
+        let cos_into = dot2(f, [-n[0], -n[1]]);
+        // Before rebound: steer approaches outside the ±45° cone smoothly into it.
+        if s.action != ACT_WALL_KICK_AIR && d <= RD_PROACTIVE_DIST + 80.0 && cos_into >= -0.2 && cos_into < RD_KICK_CONE_COS {
+            let delta = ((g.stick_x as f32 / 127.0) * 3640.0).round() as i32; // ±20 deg
+            let (sx, sy) = stick_toward(s, into_yaw + delta);
+            return (GamePad::new(g.button, sx, sy), true);
+        }
+        // Key frame near contact for contact-frame firstie timing.
+        let near_contact = s.action & ACT_FLAG_AIR != 0 && s.action != ACT_WALL_KICK_AIR && d <= 120.0 && cos_into >= RD_KICK_CONE_COS;
+        (g, near_contact)
+    })
+}
+
 /// Whether Mario stands on something (a floor, a ledge he holds), not in
 /// the air, the water, on a pole or hanging.
 fn supported(s: &St) -> bool {
@@ -340,9 +380,43 @@ pub struct Climb {
     goal_y: f32,
     /// Whether the target came from an object (else straight ahead of b).
     marked: bool,
+    /// Optional explicit Atlas `bound_directives` target volume and weight.
+    /// Steers straight at the bound volume's `(x, y, z)` and requires arriving
+    /// in or near that volume so Mario climbs the intended target wall rather
+    /// than random nearby walls.
+    bound: Option<(obrrt_core::target::Volume, f64)>,
 }
 
 impl Climb {
+    /// Construct a stage-bound `WallKick::Climb` targeting an explicit Atlas
+    /// `bound_directives` volume (e.g. `{ "kind": "Box", ... }` on a 2F ledge).
+    pub fn bound(b: &St, vol: obrrt_core::target::Volume, weight: f64) -> Option<Climb> {
+        if !b.controllable() || !b.alive() || vol.contains(b.pos) {
+            return None;
+        }
+        let center = vol.center();
+        let vol_min_y = match vol {
+            obrrt_core::target::Volume::Box { center, axes, half } => {
+                let hy = (axes[0][1] * half[0]).abs() + (axes[1][1] * half[1]).abs() + (axes[2][1] * half[2]).abs();
+                center[1] - hy
+            }
+            obrrt_core::target::Volume::Cylinder { center, half_y, .. } => center[1] - half_y,
+            obrrt_core::target::Volume::Floor { .. } => center[1],
+        };
+        let goal_y = vol_min_y.max(b.pos[1] + Self::MIN_LAND_GAIN);
+        if b.pos[1] > center[1] + 80.0 {
+            return None;
+        }
+        Some(Climb {
+            mode: Mode::WallKick,
+            zone: b.zone(),
+            anchor: b.pos,
+            target: [center[0], goal_y, center[2]],
+            goal_y,
+            marked: true,
+            bound: Some((vol, weight)),
+        })
+    }
     /// Climbs from `b` (in control, standing) for `mode`: towards the
     /// nearest objects that sit high enough above b, or one straight ahead
     /// if none does.
@@ -377,7 +451,7 @@ impl Climb {
             }
             cells.push(cell);
             let goal_y = p[1] - drop;
-            out.push(Arc::new(Climb { mode, zone: b.zone(), anchor: b.pos, target: [p[0], goal_y, p[2]], goal_y, marked: true }));
+            out.push(Arc::new(Climb { mode, zone: b.zone(), anchor: b.pos, target: [p[0], goal_y, p[2]], goal_y, marked: true, bound: None }));
             if cells.len() == PER_B {
                 return;
             }
@@ -389,7 +463,7 @@ impl Climb {
             if let Some(n) = wall_dir(b) {
                 let goal_y = b.pos[1] + NO_KICK_MAX;
                 let target = [b.pos[0] - 100.0 * n[0], goal_y, b.pos[2] - 100.0 * n[1]];
-                out.push(Arc::new(Climb { mode, zone: b.zone(), anchor: b.pos, target, goal_y, marked: false }));
+                out.push(Arc::new(Climb { mode, zone: b.zone(), anchor: b.pos, target, goal_y, marked: false, bound: None }));
                 return;
             }
         }
@@ -402,7 +476,7 @@ impl Climb {
             let a = b.yaw as f32 * std::f32::consts::TAU / 65536.0;
             let goal_y = b.pos[1] + gain;
             let target = [b.pos[0] + d * a.sin(), goal_y, b.pos[2] + d * a.cos()];
-            out.push(Arc::new(Climb { mode, zone: b.zone(), anchor: b.pos, target, goal_y, marked: false }));
+            out.push(Arc::new(Climb { mode, zone: b.zone(), anchor: b.pos, target, goal_y, marked: false, bound: None }));
         }
     }
 
@@ -431,18 +505,54 @@ impl Climb {
         }
     }
 
+    /// Minimum real elevation gain when landing/ledge-grabbing after a wall kick
+    /// so climbs onto intermediate balconies/ledges (e.g. BBH 2F at +819u when a
+    /// marker sits higher on 3F) register as `met` instead of auto-cooling to 0.02x.
+    const MIN_LAND_GAIN: f32 = 120.0;
+    /// Minimum mid-air elevation gain for a clean upward `ACT_WALL_KICK_AIR` apex
+    /// to register as `met` once the upward rise + ledge-grab window is captured.
+    const MIN_AIR_APEX_GAIN: f32 = 250.0;
+
     fn met(&self, s: &St, seen: &Seen) -> bool {
         let kicked = match self.mode {
             // A kick always (audit: 7 of 24 gains >= NO_KICK_MAX had none).
             Mode::WallKick | Mode::Tjwk | Mode::SideFlip => seen.kicks > 0,
         };
-        kicked
-            && s.zone() == self.zone
-            && s.alive()
-            && s.controllable()
-            && supported(s)
-            && s.pos[1] >= self.goal_y
-            && hdist(s.pos, self.anchor) <= REACH
+        if !(kicked && s.zone() == self.zone && s.alive()) {
+            return false;
+        }
+        let dy = s.pos[1] - self.anchor[1];
+        if let Some((ref vol, _)) = self.bound {
+            if vol.contains(s.pos) {
+                return true;
+            }
+            let near_target = hdist(s.pos, self.target) <= 450.0;
+            if s.controllable() && supported(s) && s.pos[1] >= self.goal_y && near_target {
+                return true;
+            }
+            let closer = hdist(s.pos, self.target) <= hdist(self.anchor, self.target) + 150.0;
+            return s.action == ACT_WALL_KICK_AIR
+                && dy >= Self::MIN_AIR_APEX_GAIN
+                && closer
+                && (s.pos[1] >= self.goal_y || s.vel[1] <= -16.0);
+        }
+        if hdist(s.pos, self.anchor) > REACH {
+            return false;
+        }
+        // 1. Landed / ledge-grabbed cleanly at goal height or with real upward climb gain.
+        let land_min = match self.mode {
+            Mode::Tjwk => (self.goal_y - self.anchor[1]).min(450.0).max(Self::MIN_LAND_GAIN),
+            Mode::WallKick | Mode::SideFlip => Self::MIN_LAND_GAIN,
+        };
+        if s.controllable() && supported(s) && (s.pos[1] >= self.goal_y || dy >= land_min) {
+            return true;
+        }
+        // 2. Clean upward wall-kick climb reaching goal height or capturing its high air apex
+        //    (past apex `vel[1] <= -16.0` so landing/ledge-grab gets first priority).
+        self.mode == Mode::WallKick
+            && s.action == ACT_WALL_KICK_AIR
+            && dy >= Self::MIN_AIR_APEX_GAIN
+            && (s.pos[1] >= self.goal_y || s.vel[1] <= -16.0)
     }
 }
 
@@ -460,6 +570,16 @@ impl Objective for Climb {
     }
     fn key(&self) -> String {
         let c = |v: f32| (v / 400.0).round() as i32;
+        if self.bound.is_some() {
+            return format!(
+                "{} {:?} bound to {},{},{}",
+                self.kind(),
+                self.zone,
+                c(self.target[0]),
+                (self.goal_y / 200.0).round() as i32,
+                c(self.target[2])
+            );
+        }
         format!(
             "{} {:?} from {},{},{} to {},{},{}",
             self.kind(),
@@ -473,6 +593,9 @@ impl Objective for Climb {
         )
     }
     fn obj_weight(&self, _b: &St) -> f64 {
+        if let Some((_, w)) = self.bound {
+            return w;
+        }
         let w = match self.mode {
             Mode::WallKick => 1.0,
             Mode::Tjwk => 0.7,
@@ -481,6 +604,13 @@ impl Objective for Climb {
         super::kicks::move_weight(if self.marked { w } else { w * 0.4 })
     }
     fn base_criteria(&self, s: &St) -> bool {
+        if let Some((ref vol, _)) = self.bound {
+            return s.zone() == self.zone
+                && s.alive()
+                && s.controllable()
+                && !vol.contains(s.pos)
+                && s.pos[1] <= vol.center()[1] + 80.0;
+        }
         s.zone() == self.zone
             && s.alive()
             && s.controllable()
@@ -512,8 +642,8 @@ impl Objective for Climb {
         if seen.i > 0 && self.met(s, &seen) {
             return Eta::Done;
         }
-        let by_height = ((self.goal_y - s.pos[1]).max(0.0) / KICK_RISE).ceil() as u32;
-        let kicks = by_height.max(u32::from(seen.kicks == 0));
+        let height_rem = ((self.goal_y - s.pos[1]).max(0.0) as f64) * (KICK_FRAMES / KICK_RISE as f64);
+        let kick_rem = if seen.kicks == 0 { KICK_FRAMES } else { 0.0 };
         let setup = match self.mode {
             Mode::Tjwk if !seen.triple && super::freesetup::on() => triple_setup(s),
             Mode::SideFlip if !seen.flip && super::freesetup::on() => flip_setup(s),
@@ -521,7 +651,7 @@ impl Objective for Climb {
             Mode::SideFlip if !seen.flip => FLIP_SETUP_FRAMES,
             _ => 0.0,
         };
-        Eta::Frames(frames_for(hdist(s.pos, self.target)) + KICK_FRAMES * kicks as f64 + setup)
+        Eta::Frames(frames_for(hdist(s.pos, self.target)) + height_rem.max(kick_rem) + setup)
     }
     fn precision(&self) -> Precision {
         Precision::Precise
@@ -547,7 +677,10 @@ impl Objective for Climb {
         if kick_window(s) || jump_land { A_BUTTON } else { 0 }
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
-        (self.mode == Mode::SideFlip).then(|| side_flip_overlay(self.target))
+        match self.mode {
+            Mode::SideFlip => Some(side_flip_overlay(self.target)),
+            Mode::WallKick | Mode::Tjwk => Some(kick_overlay()),
+        }
     }
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone
@@ -581,9 +714,38 @@ impl Redirect {
         if !b.controllable() || !b.alive() || !free(b) {
             return;
         }
-        let Some(n) = wall_dir(b) else { return };
-        let goal = [b.pos[0] + RD_DIST * n[0], b.pos[1], b.pos[2] + RD_DIST * n[1]];
-        out.push(Arc::new(Redirect { zone: b.zone(), anchor: b.pos, n, goal }));
+        obrrt_core::geo::want_static_floors();
+        if let Some(n) = wall_dir(b) {
+            let goal = [b.pos[0] + RD_DIST * n[0], b.pos[1], b.pos[2] + RD_DIST * n[1]];
+            out.push(Arc::new(Redirect { zone: b.zone(), anchor: b.pos, n, goal }));
+            return;
+        }
+        // Proactive pre-wall approach: moving at fv >= 20 within 350u of a static wall
+        // facing Mario's heading within ±65°.
+        if b.forward_vel < RD_PROACTIVE_MIN_FV || kick_window(b) || b.action == ACT_WALL_KICK_AIR {
+            return;
+        }
+        let Some(walls) = obrrt_core::geo::static_walls(b.zone()) else {
+            return;
+        };
+        let f = facing(b);
+        let hits = obrrt_core::geo::nearby_walls(&walls, b.pos, RD_PROACTIVE_DIST, -60.0, 220.0);
+        let Some(hit) = hits.into_iter().find(|h| {
+            if dot2(f, h.normal) > -RD_APPROACH_COS {
+                return false;
+            }
+            // Per-ROM corner-wall check: skip a target wall if touching it puts Mario in a
+            // concave corner where a *different* last-colliding wall steals m->wall and bonks (>135°).
+            let contact = [h.point[0] + 40.0 * h.normal[0], b.pos[1], h.point[2] + 40.0 * h.normal[1]];
+            !obrrt_core::geo::air_hit_wall_risk(&walls, contact, b.yaw)
+                .is_some_and(|r| r.hits_wall && dot2(h.normal, r.wall_normal) < 0.7)
+        }) else {
+            return;
+        };
+        let n = hit.normal;
+        let anchor = [hit.point[0] + 40.0 * n[0], b.pos[1], hit.point[2] + 40.0 * n[1]];
+        let goal = [anchor[0] + RD_DIST * n[0], anchor[1], anchor[2] + RD_DIST * n[1]];
+        out.push(Arc::new(Redirect { zone: b.zone(), anchor, n, goal }));
     }
 
     /// The wall point to run (or jump) at.
@@ -614,34 +776,36 @@ impl Objective for Redirect {
         super::kicks::move_weight(0.4)
     }
     fn base_criteria(&self, s: &St) -> bool {
-        // Near the wall, facing into it, already fast.
+        // Near the wall, facing into it (within ±65°), moving at >= 20u/f.
         s.zone() == self.zone
             && s.alive()
             && s.controllable()
             && free(s)
             && !kick_window(s)
             && s.action != ACT_WALL_KICK_AIR
-            && s.forward_vel >= RD_MIN_FV
-            && dot2(facing(s), self.n) < -0.5
+            && s.forward_vel >= RD_PROACTIVE_MIN_FV
+            && dot2(facing(s), self.n) <= -RD_APPROACH_COS
             && hdist(s.pos, self.anchor) <= 600.0
             && (s.pos[1] - self.anchor[1]).abs() <= 300.0
     }
-    /// As v1: the first kick decides. Below [`RD_MIN_FV`] before it, or
+    /// As v1: the first kick decides. Below the required pre-contact speed, or
     /// keeping under [`RD_KEEP`] of that speed, `Lost`; [`RD_AFTER`] frames
     /// later `Done` if the goal distance fell 30+, else `Lost`. Before the
-    /// kick: the run to the wall, the window and the frames after.
+    /// kick: smooth Phase-0 approach + ±45° alignment -> contact-frame window
+    /// -> high-speed rebound.
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 4, horizon: 90 })
     }
-    fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         let i = mem.f[2] as usize;
         mem.f[2] += 1.0;
         let prev = mem.f[1] as u32;
         mem.f[1] = s.action as f64;
+        let min_kick_fv = if start.forward_vel >= RD_MIN_FV { RD_MIN_FV } else { 24.0 };
         if mem.flags & RD_KICKED == 0 {
             if s.action == ACT_WALL_KICK_AIR && i > 0 && prev != ACT_WALL_KICK_AIR {
                 let before = mem.f[0] as f32;
-                if before < RD_MIN_FV || s.forward_vel < RD_KEEP * before {
+                if before < min_kick_fv || s.forward_vel < RD_KEEP * before {
                     return Eta::Lost;
                 }
                 mem.flags = RD_KICKED | ((i as u32) << 8);
@@ -654,7 +818,22 @@ impl Objective for Redirect {
             return Eta::Lost;
         }
         if mem.flags & RD_KICKED == 0 {
-            return Eta::Frames(frames_for(hdist(s.pos, self.wall())) + RD_WINDOW_FRAMES + RD_AFTER as f64);
+            if kick_window(s) {
+                return Eta::Frames(RD_WINDOW_FRAMES + RD_AFTER as f64 - 0.5);
+            }
+            let d_wall = hdist(s.pos, self.wall());
+            let cos_into = dot2(facing(s), [-self.n[0], -self.n[1]]);
+            let align = if cos_into < RD_KICK_CONE_COS {
+                (RD_KICK_CONE_COS - cos_into) as f64 * 10.0 + 0.6
+            } else {
+                (1.0 - cos_into).max(0.0) as f64 * 2.0
+            };
+            let spd_term = if s.action & ACT_FLAG_AIR == 0 && s.forward_vel < RD_MIN_FV {
+                super::freesetup::speed_frames(s.forward_vel, RD_MIN_FV) * 0.35
+            } else {
+                0.0
+            };
+            return Eta::Frames(frames_for(d_wall) + align + spd_term + RD_WINDOW_FRAMES + RD_AFTER as f64);
         }
         let at = (mem.flags >> 8) as usize + RD_AFTER;
         if i < at {
@@ -682,7 +861,7 @@ impl Objective for Redirect {
         if kick_window(s) { A_BUTTON } else { 0 }
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
-        Some(kick_overlay())
+        Some(redirect_overlay(self.wall(), self.n))
     }
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone
@@ -770,9 +949,44 @@ impl Chain {
         if !b.controllable() || !b.alive() || !free(b) {
             return;
         }
-        let Some(n) = wall_dir(b) else { return };
+        obrrt_core::geo::want_static_floors();
+        if let Some(n) = wall_dir(b) {
+            for gain in CHAIN_GAINS {
+                out.push(Arc::new(Chain { zone: b.zone(), anchor: b.pos, n, gain }));
+            }
+            return;
+        }
+        // Proactive pre-wall chain discovery in corridors, chimneys, and concave corners:
+        // require a nearby static wall (<= 350u) AND a second mutually-facing static wall
+        // (>= 60° apart) within 800u horizontally.
+        let Some(walls) = obrrt_core::geo::static_walls(b.zone()) else {
+            return;
+        };
+        let near1 = obrrt_core::geo::nearby_walls(&walls, b.pos, CHAIN_PROACTIVE_DIST, -60.0, 300.0);
+        if near1.is_empty() {
+            return;
+        }
+        let near2 = obrrt_core::geo::nearby_walls(&walls, b.pos, CHAIN_SECOND_WALL_DIST, -100.0, 700.0);
+        let found = near1.iter().find(|w1| {
+            let contact = [w1.point[0] + 40.0 * w1.normal[0], b.pos[1], w1.point[2] + 40.0 * w1.normal[1]];
+            if obrrt_core::geo::air_hit_wall_risk(&walls, contact, b.yaw)
+                .is_some_and(|r| r.hits_wall && dot2(w1.normal, r.wall_normal) < 0.7)
+            {
+                return false;
+            }
+            near2.iter().any(|w2| {
+                dot2(w1.normal, w2.normal) < CHAIN_COS
+                    && dot2([w2.center[0] - w1.point[0], w2.center[2] - w1.point[2]], w1.normal) > 20.0
+                    && dot2([w1.center[0] - w2.point[0], w1.center[2] - w2.point[2]], w2.normal) > 20.0
+            })
+        });
+        let Some(w1) = found else {
+            return;
+        };
+        let n = w1.normal;
+        let anchor = [w1.point[0] + 40.0 * n[0], b.pos[1], w1.point[2] + 40.0 * n[1]];
         for gain in CHAIN_GAINS {
-            out.push(Arc::new(Chain { zone: b.zone(), anchor: b.pos, n, gain }));
+            out.push(Arc::new(Chain { zone: b.zone(), anchor, n, gain }));
         }
     }
 
@@ -837,7 +1051,12 @@ impl Objective for Chain {
         let by_height = ((goal - s.pos[1]).max(0.0) / CHAIN_RISE).ceil() as u32;
         let left = CHAIN_MIN_KICKS.saturating_sub(c.kicks).max(by_height).max(u32::from(!c.two));
         let back = frames_for((hdist(s.pos, self.anchor) - CHAIN_REACH).max(0.0));
-        Eta::Frames(CHAIN_KICK_FRAMES * left as f64 + back)
+        let approach = if c.kicks == 0 {
+            frames_for(hdist(s.pos, self.anchor).min(500.0)) * 0.5
+        } else {
+            0.0
+        };
+        Eta::Frames(CHAIN_KICK_FRAMES * left as f64 + back + approach)
     }
     fn precision(&self) -> Precision {
         Precision::Precise
@@ -870,3 +1089,288 @@ impl Objective for Chain {
 
 /// The longest GA horizon a climb or chain gets (v1).
 const MAX_HORIZON: usize = 300;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::{ACT_WALKING, st};
+    use obrrt_core::fold;
+    use obrrt_core::geo::Tri;
+
+    fn wall_quad_x(x: f32, z0: f32, z1: f32, y0: f32, y1: f32, nx: f32) -> Tri {
+        Tri {
+            v: [[x, y0, z0], [x, y1, z0], [x, y1, z1]],
+            n: [nx, 0.0, 0.0],
+            kind: 0,
+            room: 0,
+        }
+    }
+
+    fn wall_quad_z(z: f32, x0: f32, x1: f32, y0: f32, y1: f32, nz: f32) -> Tri {
+        Tri {
+            v: [[x0, y0, z], [x0, y1, z], [x1, y1, z]],
+            n: [0.0, 0.0, nz],
+            kind: 0,
+            room: 0,
+        }
+    }
+
+    #[test]
+    fn redirect_preserves_wall_normal_and_activates_proactively_before_contact() {
+        // 1. Existing b.wall_normal behavior preserved (zone 992, 1 has no static walls).
+        let mut at_wall = st(992, 1, [0.0, 0.0, 0.0], ACT_WALKING);
+        at_wall.wall_normal = Some([0.0, 0.0, -1.0]);
+        at_wall.forward_vel = 36.0;
+        at_wall.yaw = 0; // facing +Z into -Z normal wall
+        let mut out = Vec::new();
+        Redirect::generate(&at_wall, &mut out);
+        assert_eq!(out.len(), 1);
+        assert!(out[0].base_criteria(&at_wall));
+
+        // 2. Proactive pre-wall activation using static wall at z=250 facing -Z (zone 992, 2).
+        let walls = vec![wall_quad_z(250.0, -400.0, 400.0, -100.0, 500.0, -1.0)];
+        obrrt_core::geo::insert_static_surfaces((992, 2), vec![], walls, vec![]);
+
+        // Approaching at fv=24, 250u away, angled 55° off normal (inside ±65°): activates!
+        let mut pre = st(992, 2, [0.0, 0.0, 0.0], ACT_WALKING);
+        pre.forward_vel = 24.0;
+        pre.yaw = (55.0f32 / 360.0 * 65536.0) as i16;
+        out.clear();
+        Redirect::generate(&pre, &mut out);
+        assert_eq!(out.len(), 1, "proactive Redirect must fire at fv=24, 250u, 55°");
+        assert!(out[0].base_criteria(&pre));
+
+        // Slow walk (fv=10 < 20): must NOT fire!
+        let mut slow = pre.clone();
+        slow.forward_vel = 10.0;
+        out.clear();
+        Redirect::generate(&slow, &mut out);
+        assert!(out.is_empty());
+
+        // Facing 80° away from wall (> ±65°): must NOT fire!
+        let mut angled_away = pre.clone();
+        angled_away.yaw = (80.0f32 / 360.0 * 65536.0) as i16;
+        out.clear();
+        Redirect::generate(&angled_away, &mut out);
+        assert!(out.is_empty());
+
+        // Far from wall (z=-200 -> 450u > 350u): must NOT fire!
+        let mut far = pre.clone();
+        far.pos[2] = -200.0;
+        out.clear();
+        Redirect::generate(&far, &mut out);
+        assert!(out.is_empty());
+
+        // Overlay steers 55° pre-wall approach into the ±45° wall-kick cone and presses A on contact!
+        let obj = {
+            out.clear();
+            Redirect::generate(&pre, &mut out);
+            out.pop().unwrap()
+        };
+        let ov = obj.pad_overlay().unwrap();
+        let (p_steer, k_steer) = ov.pad_keyed(&[pre.clone()], &[], GamePad::default());
+        assert!(k_steer, "overlay should mark pre-wall cone-steering frame as key");
+        assert!(p_steer.stick_x != 0 || p_steer.stick_y != 0, "overlay should steer into ±45° cone");
+
+        let mut hit = pre.clone();
+        hit.action = ACT_AIR_HIT_WALL;
+        let (p_hit, k_hit) = ov.pad_keyed(&[hit], &[], GamePad::default());
+        assert!(k_hit);
+        assert_ne!(p_hit.button & A_BUTTON, 0);
+    }
+
+    #[test]
+    fn redirect_phase0_to_contact_to_rebound_eta_strictly_decreases() {
+        let walls = vec![wall_quad_z(250.0, -400.0, 400.0, -100.0, 500.0, -1.0)];
+        obrrt_core::geo::insert_static_surfaces((992, 3), vec![], walls, vec![]);
+
+        let mut s0 = st(992, 3, [0.0, 0.0, 0.0], ACT_WALKING);
+        s0.forward_vel = 24.0;
+        s0.yaw = (55.0f32 / 360.0 * 65536.0) as i16; // angled 55° off wall
+
+        let mut out = Vec::new();
+        Redirect::generate(&s0, &mut out);
+        assert_eq!(out.len(), 1);
+        let obj = &out[0];
+
+        // Step 1: closer (z=140), aligned straight into wall (yaw=0), airborne at fv=34.
+        let mut s1 = s0.clone();
+        s1.pos = [0.0, 60.0, 140.0];
+        s1.action = ACT_JUMP;
+        s1.forward_vel = 34.0;
+        s1.yaw = 0;
+
+        // Step 2: contact frame (ACT_AIR_HIT_WALL).
+        let mut s2 = s1.clone();
+        s2.pos = [0.0, 80.0, 230.0];
+        s2.action = ACT_AIR_HIT_WALL;
+
+        // Step 3: wall kick frame (rebounding toward -Z at fv=34).
+        let mut s3 = s2.clone();
+        s3.pos = [0.0, 140.0, 200.0];
+        s3.action = ACT_WALL_KICK_AIR;
+        s3.forward_vel = 34.0;
+        s3.yaw = i16::MIN;
+
+        // Steps 4..6: 3 frames rebounding out along normal (-Z) -> Done on step 6!
+        let mut s4 = s3.clone();
+        s4.pos = [0.0, 190.0, 166.0];
+        let mut s5 = s4.clone();
+        s5.pos = [0.0, 230.0, 132.0];
+        let mut s6 = s5.clone();
+        s6.pos = [0.0, 260.0, 98.0];
+
+        let (met, etas) = fold(obj.as_ref(), &[s0, s1, s2, s3, s4, s5, s6]);
+        assert_eq!(met, Some(6), "{etas:?}");
+        for w in etas[..6].windows(2) {
+            assert!(w[1].frames() < w[0].frames(), "Redirect ETA not strictly decreasing: {etas:?}");
+        }
+        assert_eq!(etas[6], Eta::Done);
+    }
+
+    #[test]
+    fn chain_proactive_corridor_and_corner_vs_isolated_and_convex_non_spam() {
+        // 1. Corridor (x=0 facing +X, x=400 facing -X): activates proactively!
+        let corridor = vec![
+            wall_quad_x(0.0, -500.0, 500.0, -100.0, 800.0, 1.0),
+            wall_quad_x(400.0, -500.0, 500.0, -100.0, 800.0, -1.0),
+        ];
+        obrrt_core::geo::insert_static_surfaces((993, 1), vec![], corridor, vec![]);
+        let mid = st(993, 1, [150.0, 0.0, 0.0], ACT_WALKING);
+        let mut out = Vec::new();
+        Chain::generate(&mid, &mut out);
+        assert_eq!(out.len(), CHAIN_GAINS.len(), "corridor must proactively emit Chain");
+
+        // 2. Concave corner (x=0 facing +X, z=0 facing +Z): activates proactively!
+        let concave = vec![
+            wall_quad_x(0.0, 0.0, 600.0, -100.0, 800.0, 1.0),
+            wall_quad_z(0.0, 0.0, 600.0, -100.0, 800.0, 1.0),
+        ];
+        obrrt_core::geo::insert_static_surfaces((993, 2), vec![], concave, vec![]);
+        let in_corner = st(993, 2, [150.0, 0.0, 150.0], ACT_WALKING);
+        out.clear();
+        Chain::generate(&in_corner, &mut out);
+        assert_eq!(out.len(), CHAIN_GAINS.len(), "concave corner must proactively emit Chain");
+
+        // 3. Single isolated wall: must NOT spam Chain!
+        let single = vec![wall_quad_x(0.0, -500.0, 500.0, -100.0, 800.0, 1.0)];
+        obrrt_core::geo::insert_static_surfaces((993, 3), vec![], single, vec![]);
+        let by_one = st(993, 3, [150.0, 0.0, 0.0], ACT_WALKING);
+        out.clear();
+        Chain::generate(&by_one, &mut out);
+        assert!(out.is_empty(), "isolated single wall must not trigger proactive Chain");
+
+        // 4. Convex exterior pillar corner (x=0 facing -X, z=0 facing -Z; Mario at (-150, 0, -150)): must NOT spam!
+        let convex = vec![
+            wall_quad_x(0.0, 0.0, 600.0, -100.0, 800.0, -1.0),
+            wall_quad_z(0.0, 0.0, 600.0, -100.0, 800.0, -1.0),
+        ];
+        obrrt_core::geo::insert_static_surfaces((993, 4), vec![], convex, vec![]);
+        let outside_pillar = st(993, 4, [-150.0, 0.0, -150.0], ACT_WALKING);
+        out.clear();
+        Chain::generate(&outside_pillar, &mut out);
+        assert!(out.is_empty(), "convex outside corner must not trigger proactive Chain");
+    }
+
+    #[test]
+    fn wallkick_climb_registers_done_for_bbh_upward_climb_landing_and_apex() {
+        use obrrt_core::layout::LEVEL_BBH;
+
+        // BBH 1F East-Wall climb (`L4A1`, y=0) with a higher 3F marker (`goal_y = 1400`):
+        let s0 = st(LEVEL_BBH, 1, [1186.0, 0.0, 1158.0], ACT_WALKING);
+        let climb = Climb {
+            mode: Mode::WallKick,
+            zone: (LEVEL_BBH as u16, 1),
+            anchor: s0.pos,
+            target: [1200.0, 1400.0, 1158.0],
+            goal_y: 1400.0,
+            marked: true,
+            bound: None,
+        };
+        assert!(climb.pad_overlay().is_some(), "WallKick::Climb should provide kick_overlay()");
+
+        // 1. Wall-kick climb landing on BBH 2F balcony (`y=819`, dy=+819 >= 120u, even though < 1400): Done!
+        let mut s_jump = s0.clone();
+        s_jump.pos = [1200.0, 120.0, 1158.0];
+        s_jump.action = ACT_JUMP;
+        let mut s_wk = s0.clone();
+        s_wk.pos = [1160.0, 420.0, 1158.0];
+        s_wk.vel[1] = 28.0;
+        s_wk.action = ACT_WALL_KICK_AIR;
+        let mut s_land_2f = s0.clone();
+        s_land_2f.pos = [1050.0, 819.0, 1158.0];
+        s_land_2f.floor_y = 819.0;
+        s_land_2f.action = ACT_WALKING;
+        let (met_2f, etas_2f) = fold(&climb, &[s0.clone(), s_jump.clone(), s_wk.clone(), s_land_2f]);
+        assert_eq!(met_2f, Some(3), "BBH 2F wall-kick landing must register as Done: {etas_2f:?}");
+
+        // 2. Wall-kick climb landing back on 1F (`dy = 0 < 120u`): must NOT register as Done!
+        let mut s_back_1f = s0.clone();
+        s_back_1f.pos = [1100.0, 0.0, 1158.0];
+        let (met_1f, _) = fold(&climb, &[s0.clone(), s_jump.clone(), s_wk.clone(), s_back_1f]);
+        assert_eq!(met_1f, None, "falling back to start floor must NOT count as met");
+
+        // 3. Clean high upward wall-kick capturing apex (`dy = +420u >= 250u`, past apex `vy = -20`): Done!
+        let mut s_apex = s_wk.clone();
+        s_apex.pos = [1120.0, 460.0, 1158.0];
+        s_apex.vel[1] = -20.0;
+        let (met_apex, etas_apex) = fold(&climb, &[s0, s_jump, s_wk, s_apex]);
+        assert_eq!(met_apex, Some(3), "high upward wall-kick apex must register as Done: {etas_apex:?}");
+    }
+
+    #[test]
+    fn bound_wallkick_climb_targets_bound_box_and_ignores_random_off_target_walls() {
+        use obrrt_core::layout::LEVEL_BBH;
+        use obrrt_core::target::TargetVolume;
+
+        // BBH 1F -> East 2F balcony target box (`x=1480..1700, y=819..940, z=1050..1300`).
+        let vol = TargetVolume::Box {
+            min: [1480.0, 819.0, 1050.0],
+            max: [1700.0, 940.0, 1300.0],
+        }
+        .explicit()
+        .unwrap();
+        let s0 = st(LEVEL_BBH, 1, [1186.0, 0.0, 1158.0], ACT_WALKING);
+        let climb = Climb::bound(&s0, vol, 24.0).expect("Climb::bound must construct from 1F");
+        assert_eq!(climb.kind(), "WallKick::Climb");
+        assert_eq!(climb.obj_weight(&s0), 24.0);
+        assert!(climb.key().contains("bound"));
+        assert!(climb.base_criteria(&s0));
+
+        // Steer target aims straight at the bound Box's `(x, z)` and above its floor `goal_y`.
+        let steer = climb.steer_target(&s0).unwrap();
+        assert!((steer[0] - 1590.0).abs() < 1.0 && (steer[2] - 1175.0).abs() < 1.0);
+        assert!(steer[1] > 900.0);
+
+        // Moving closer to the bound wall strictly reduces ETA.
+        let mut s_near_wall = s0.clone();
+        s_near_wall.pos = [1500.0, 0.0, 1175.0];
+        let e_far = climb.eta(&s0, &s0, &mut Mem::default()).frames();
+        let e_near = climb.eta(&s_near_wall, &s0, &mut Mem::default()).frames();
+        assert!(e_near < e_far, "moving toward bound wall must lower ETA: {e_near} vs {e_far}");
+
+        // Climbing a random opposite wall (`x = -200`, far from bound Box at `x = 1590`) must NOT register Done!
+        let mut s_jump = s0.clone();
+        s_jump.action = ACT_JUMP;
+        let mut s_wk = s0.clone();
+        s_wk.pos = [-180.0, 420.0, 1158.0];
+        s_wk.action = ACT_WALL_KICK_AIR;
+        let mut s_wrong_2f = s0.clone();
+        s_wrong_2f.pos = [-200.0, 880.0, 1158.0];
+        s_wrong_2f.floor_y = 880.0;
+        s_wrong_2f.action = ACT_WALKING;
+        let (met_wrong, _) = fold(&climb, &[s0.clone(), s_jump.clone(), s_wk.clone(), s_wrong_2f]);
+        assert_eq!(met_wrong, None, "climbing an unrelated wall far from the bound box must NOT count as met");
+
+        // Wall-kick landing inside the bound Box (`[1588, 879, 1175]`): registers Done immediately!
+        let mut s_right_2f = s0.clone();
+        s_right_2f.pos = [1588.0, 879.0, 1175.0];
+        s_right_2f.floor_y = 879.0;
+        s_right_2f.action = ACT_WALKING;
+        let (met_right, _) = fold(&climb, &[s0, s_jump, s_wk, s_right_2f.clone()]);
+        assert_eq!(met_right, Some(3), "landing in the bound box after a wall kick must register Done");
+
+        // Once already inside the bound Box, base_criteria returns false (no redundant rollouts).
+        assert!(!climb.base_criteria(&s_right_2f));
+    }
+}

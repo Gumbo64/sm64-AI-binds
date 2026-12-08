@@ -535,6 +535,12 @@ impl Objective for WarpEnter {
     fn kind(&self) -> &'static str {
         self.kind
     }
+    fn target_level(&self) -> Option<u16> {
+        self.dest().map(|(l, _)| l)
+    }
+    fn target_zone(&self) -> Option<(u16, u8)> {
+        self.dest()
+    }
     fn key(&self) -> String {
         format!("Warp {} {}", self.name, self.id)
     }
@@ -652,6 +658,9 @@ impl Objective for BbhEnter {
     }
     fn kind(&self) -> &'static str {
         "BbhEntrance::Enter"
+    }
+    fn target_level(&self) -> Option<u16> {
+        Some(LEVEL_BBH as u16)
     }
     fn key(&self) -> String {
         format!("BbhEntrance {:?} {}", self.zone, self.id)
@@ -793,6 +802,94 @@ impl StarDoor {
     }
 }
 
+/// Exact single-destination `(level, area)` for castle star doors that guard
+/// only one course, or `None` for multi-destination gateways (50★ -> 3F,
+/// 30★ -> DDD/BitFS, 3★ JRB -> JRB/SA).
+pub(crate) fn star_door_target_zone(zone: (u16, u8), stars: i16, pos: [f32; 3]) -> Option<(u16, u8)> {
+    if zone.0 as u32 != LEVEL_CASTLE {
+        return None;
+    }
+    match (zone.1, stars) {
+        (2, 70) => Some((LEVEL_BITS as u16, 1)),
+        (1, 8) => Some((LEVEL_BITDW as u16, 1)),
+        (1, 1) if pos[1] < 350.0 => Some((LEVEL_WF as u16, 1)),
+        (1, 1) => Some((LEVEL_PSS as u16, 1)),
+        (1, 3) if pos[0] < 0.0 => Some((LEVEL_CCM as u16, 1)),
+        _ => None,
+    }
+}
+
+/// Whether crossing a castle star door at `(zone, stars, pos)` from state `st`
+/// can lead toward a concrete non-hub `goal_level`.
+///
+/// Allows:
+/// - Prerequisite doors on the path to `goal_level` (e.g. 50★ door when on 2F
+///   heading to TTC/RR/WMOTR/BitS; 30★ door when outside heading to DDD/BitFS;
+///   70★ door when heading to BitS; 1★/3★/8★ doors when entering their room).
+/// - Room-exit doors when Mario is currently physically behind that door and
+///   heading to a course outside that room (e.g. exiting WF/CCM/JRB/PSS/3F/30★).
+///
+/// Rejects unrelated doors (e.g. 50★ and 70★ doors when already on 3F targeting
+/// WMOTR `L31`, RR `L15`, or TTC `L14`).
+pub(crate) fn star_door_allows_hub_target(
+    zone: (u16, u8),
+    stars: i16,
+    pos: [f32; 3],
+    st: &St,
+    goal_level: u16,
+) -> bool {
+    if zone.0 as u32 != LEVEL_CASTLE {
+        return true;
+    }
+    let gl = goal_level as u32;
+    match (zone.1, stars) {
+        // Upstairs 70-star Endless Stairs door ([-281/-127, 3174, 3772]) -> BitS only.
+        (2, 70) => {
+            let inside_endless = st.pos[2] < 3772.0 && st.pos[1] >= 3050.0;
+            if inside_endless { gl != LEVEL_BITS } else { gl == LEVEL_BITS }
+        }
+        // Upstairs 50-star 3F door ([-281/-127, 2253, 4762]) -> TTC, RR, WMOTR, BitS.
+        (2, 50) => {
+            let is_3f_goal = matches!(gl, LEVEL_TTC | LEVEL_RR | LEVEL_WMOTR | LEVEL_BITS);
+            let on_3f = st.pos[1] >= 2150.0 && st.pos[2] > 4762.0;
+            if on_3f { !is_3f_goal } else { is_3f_goal }
+        }
+        // Basement 30-star door ([307, -1074, 1920/2074]) -> DDD, BitFS.
+        (3, 30) => {
+            let is_sub_goal = matches!(gl, LEVEL_DDD | LEVEL_BITFS);
+            let behind = st.pos[0] > 307.0 && (1200.0..2800.0).contains(&st.pos[2]);
+            if behind { !is_sub_goal } else { is_sub_goal }
+        }
+        // Lobby 8-star door ([-2706/-2598, 512, -1409/-1517]) -> BitDW.
+        (1, 8) => {
+            let behind = crate::extra::tech::lblj::behind_door(st);
+            if behind { gl != LEVEL_BITDW } else { gl == LEVEL_BITDW }
+        }
+        // Lobby 1-star WF door ([256, 0, -1074]) -> WF.
+        (1, 1) if pos[1] < 350.0 => {
+            let in_wf = st.pos[0] > -100.0 && st.pos[2] < -1074.0 && st.pos[1] < 350.0;
+            if in_wf { gl != LEVEL_WF } else { gl == LEVEL_WF }
+        }
+        // Lobby 1-star PSS balcony door ([644, 614, -1476]) -> PSS.
+        (1, 1) => {
+            let in_pss = st.pos[0] > 700.0 && st.pos[1] > 400.0 && st.pos[2] < -1150.0;
+            if in_pss { gl != LEVEL_PSS } else { gl == LEVEL_PSS }
+        }
+        // Lobby 3-star JRB/SA door ([1075, 205, -229]) -> JRB, SA.
+        (1, 3) if pos[0] > 0.0 => {
+            let is_jrb_goal = matches!(gl, LEVEL_JRB | LEVEL_SA);
+            let in_jrb = st.pos[0] > 1075.0 && st.pos[2] > -1074.0;
+            if in_jrb { !is_jrb_goal } else { is_jrb_goal }
+        }
+        // Lobby 3-star CCM door ([-2303, 0, -1074]) -> CCM.
+        (1, 3) => {
+            let in_ccm = st.pos[0] < -1500.0 && st.pos[2] < -1074.0 && st.pos[1] < 350.0;
+            if in_ccm { gl != LEVEL_CCM } else { gl == LEVEL_CCM }
+        }
+        _ => true,
+    }
+}
+
 impl Objective for StarDoor {
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
@@ -800,6 +897,12 @@ impl Objective for StarDoor {
     }
     fn kind(&self) -> &'static str {
         "StarDoor::Enter"
+    }
+    fn target_zone(&self) -> Option<(u16, u8)> {
+        star_door_target_zone(self.zone, self.stars, self.pos)
+    }
+    fn allows_hub_target(&self, st: &St, goal_level: u16) -> bool {
+        star_door_allows_hub_target(self.zone, self.stars, self.pos, st, goal_level)
     }
     fn key(&self) -> String {
         format!("StarDoor {:?} {}", self.zone, self.id)
@@ -1149,6 +1252,17 @@ impl CannonFire {
 const CANNON_FRESH_BIAS: f64 = 1e-6;
 
 impl Objective for CannonFire {
+    fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
+        let target = self.target.map(|(_, p, _)| p).unwrap_or_else(|| {
+            let yaw = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+            [
+                s.pos[0] + 2000.0 * yaw.sin(),
+                s.pos[1],
+                s.pos[2] + 2000.0 * yaw.cos(),
+            ]
+        });
+        crate::inverse::cannon_pads(s, target)
+    }
     /// Dense adds (`OBRRT_DENSE_EVERY=obj`): warps and entrances: only the end matters.
     fn dense_keep(&self) -> obrrt_core::DenseKeep {
         obrrt_core::DenseKeep::EndOnly
@@ -1330,6 +1444,9 @@ impl Objective for SunStand {
     fn kind(&self) -> &'static str {
         "SunSpot::Stand"
     }
+    fn target_level(&self) -> Option<u16> {
+        Some(LEVEL_TOTWC as u16)
+    }
     fn key(&self) -> String {
         "SunSpot stand".to_string()
     }
@@ -1380,6 +1497,9 @@ impl Objective for SunLookUp {
     }
     fn kind(&self) -> &'static str {
         "SecretEntrance::Enter"
+    }
+    fn target_level(&self) -> Option<u16> {
+        Some(LEVEL_TOTWC as u16)
     }
     fn key(&self) -> String {
         "SecretEntrance totwc".to_string()
@@ -1435,5 +1555,59 @@ mod tests {
             best = best.min(flight_miss(cannon_b, yaw, p, target));
         }
         assert!(best < 50.0, "wmotr_high flight_miss must not break on rising arc (got {best:.1})");
+    }
+
+    #[test]
+    fn star_door_target_zone_and_hub_filtering_respect_floor_and_room_topology() {
+        let mk_st = |area: u8, pos: [f32; 3]| St {
+            level: LEVEL_CASTLE as u16,
+            area,
+            pos,
+            stars: 118,
+            ..Default::default()
+        };
+        let mk_door = |area: u8, stars: i16, pos: [f32; 3]| StarDoor {
+            id: ObjId { bhv: obrrt_core::bhv_addr("bhvStarDoor").unwrap_or(1), home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+            zone: (LEVEL_CASTLE as u16, area),
+            pos,
+            stars,
+        };
+
+        // 70-star door: targets BitS only; blocked on 3F when targeting WMOTR/RR/TTC, allowed for BitS.
+        let d70 = mk_door(2, 70, [-281.0, 3174.0, 3772.0]);
+        assert_eq!(d70.target_zone(), Some((LEVEL_BITS as u16, 1)));
+        let s3f = mk_st(2, [-196.0, 2253.0, 6697.0]);
+        assert!(!d70.allows_hub_target(&s3f, LEVEL_WMOTR as u16));
+        assert!(!d70.allows_hub_target(&s3f, LEVEL_RR as u16));
+        assert!(d70.allows_hub_target(&s3f, LEVEL_BITS as u16));
+
+        // 50-star door: prerequisite when on 2F targeting 3F courses (WMOTR/RR/TTC/BitS),
+        // blocked when ALREADY on 3F targeting WMOTR/RR/TTC/BitS, allowed on 3F only when leaving 3F.
+        let d50 = mk_door(2, 50, [-281.0, 2253.0, 4762.0]);
+        assert_eq!(d50.target_zone(), None);
+        let s2f = mk_st(2, [-200.0, 1203.0, 1800.0]);
+        assert!(d50.allows_hub_target(&s2f, LEVEL_WMOTR as u16));
+        assert!(d50.allows_hub_target(&s2f, LEVEL_RR as u16));
+        assert!(!d50.allows_hub_target(&s2f, LEVEL_SL as u16));
+        assert!(!d50.allows_hub_target(&s3f, LEVEL_WMOTR as u16));
+        assert!(!d50.allows_hub_target(&s3f, LEVEL_BITS as u16));
+        assert!(d50.allows_hub_target(&s3f, LEVEL_SL as u16));
+
+        // 30-star basement door: allowed from basement hall for DDD/BitFS, blocked for HMC.
+        let d30 = mk_door(3, 30, [307.0, -1074.0, 1920.0]);
+        let s_base = mk_st(3, [-500.0, -1074.0, 1900.0]);
+        assert!(d30.allows_hub_target(&s_base, LEVEL_DDD as u16));
+        assert!(d30.allows_hub_target(&s_base, LEVEL_BITFS as u16));
+        assert!(!d30.allows_hub_target(&s_base, LEVEL_HMC as u16));
+
+        // 1-star WF door: allowed from lobby for WF only; allowed from inside WF room when exiting to CCM.
+        let d_wf = mk_door(1, 1, [256.0, 0.0, -1074.0]);
+        assert_eq!(d_wf.target_zone(), Some((LEVEL_WF as u16, 1)));
+        let s_lobby = mk_st(1, [-1000.0, 0.0, 0.0]);
+        let s_in_wf = mk_st(1, [400.0, 0.0, -2000.0]);
+        assert!(d_wf.allows_hub_target(&s_lobby, LEVEL_WF as u16));
+        assert!(!d_wf.allows_hub_target(&s_lobby, LEVEL_CCM as u16));
+        assert!(d_wf.allows_hub_target(&s_in_wf, LEVEL_CCM as u16));
+        assert!(!d_wf.allows_hub_target(&s_in_wf, LEVEL_WF as u16));
     }
 }

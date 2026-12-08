@@ -279,6 +279,9 @@ impl Objective for TtcClockEnterAt {
     fn kind(&self) -> &'static str {
         "TtcClock::EnterAt"
     }
+    fn target_level(&self) -> Option<u16> {
+        Some(LEVEL_TTC as u16)
+    }
     fn key(&self) -> String {
         format!("TtcClock::EnterAt {}", self.speed_name())
     }

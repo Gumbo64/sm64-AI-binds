@@ -1,0 +1,283 @@
+use super::*;
+use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
+use obrrt_core::{Obj, geo, layout::*};
+
+pub(super) fn word(mem: &[u8], addr: usize) -> Option<u32> {
+    Some(u32::from_le_bytes(
+        mem.get(addr..addr + 4)?.try_into().ok()?,
+    ))
+}
+
+pub(super) fn pointer(mem: &[u8], addr: usize) -> Option<usize> {
+    word(mem, addr)
+        .filter(|&p| p > 0 && (p as usize) < mem.len())
+        .map(|p| p as usize)
+}
+
+pub(super) fn object_address(o: &Obj) -> usize {
+    addrs().gObjectPool as usize + o.slot as usize * OBJECT_SIZE
+}
+
+fn motion(mem: &[u8], o: &Obj, platform: bool, ttc_speed: u8) -> Option<Motion> {
+    let addr = object_address(o);
+    let f = |k| word(mem, addr + k).map(f32::from_bits);
+    let a = |k| word(mem, addr + k).map(|x| x as i32 as f32);
+    let rad = std::f32::consts::TAU / 65536.;
+    let pitch = if o.bhv_name() == "bhvSeesawPlatform" {
+        f(0xf4)?.trunc()
+    } else {
+        a(0x114)?
+    };
+    Some(Motion {
+        id: o.id,
+        slot: o.slot,
+        origin: o.pos,
+        velocity: [f(OBJ_oVelX)?, f(OBJ_oVelY)?, f(OBJ_oVelZ)?],
+        basis: [[1., 0., 0.], [0., 1., 0.], [0., 0., 1.]].map(|v| rotate(v, face(o))),
+        spin: scale([pitch, a(OBJ_oAngleVelYaw)?, a(0x11c)?], rad),
+        platform,
+        seesaw_velocity: (o.bhv_name() == "bhvSeesawPlatform")
+            .then(|| f(0xf4))
+            .flatten(),
+        pendulum: if o.bhv_name() == "bhvTTCPendulum" {
+            Some(Pendulum {
+                angle: f(0xf8)?,
+                velocity: f(0xfc)?,
+                accel: f(0x100)?,
+                direction: f(0xf4)?,
+                delay: word(mem, addr + 0x104)? as i32,
+                setting: ttc_speed,
+            })
+        } else {
+            None
+        },
+    })
+}
+
+fn platform_translation(mem: &[u8], o: &Obj, setting: u8) -> Option<Translation> {
+    let base = object_address(o);
+    let f = |k| word(mem, base + k).map(f32::from_bits);
+    match o.bhv_name() {
+        "bhvTTCElevator" => {
+            let high = f(0xf8)?;
+            let low = o.home[1];
+            if !(low <= high) {
+                return None;
+            }
+            Some(Translation::Elevator {
+                low,
+                high,
+                speed: *[6., 10., 6., 0.].get(setting as usize)?,
+                direction: f(0xf4)?,
+                random_until: (setting == 2).then_some(word(mem, base + 0xfc)? as i32),
+                timer: word(mem, base + OBJ_oTimer)? as i32,
+            })
+        }
+        "bhvPlatformOnTrack" if o.action == 2 => {
+            let mut waypoint = pointer(mem, base + 0x100)? + 8;
+            let speed = f(0xb8)?;
+            let mut points = Vec::new();
+            // The finite horizon needs at most the remaining path to a pause.
+            // Stop at a flagged waypoint rather than predicting through a branch.
+            for _ in 0..256 {
+                let w = mem.get(waypoint..waypoint + 8)?;
+                let short = |i| i16::from_le_bytes([w[i], w[i + 1]]);
+                let flags = short(0);
+                if flags == -1 {
+                    break;
+                }
+                points.push([short(2) as f32, short(4) as f32, short(6) as f32]);
+                if flags != 0 {
+                    break;
+                }
+                waypoint += 8;
+            }
+            Some(Translation::Track { points, speed })
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn hitbox(mem: &[u8], obj: usize) -> Option<(f32, f32, f32)> {
+    let f = |k| word(mem, obj + k).map(f32::from_bits);
+    let (r, h, down) = (f(OBJ_hitboxRadius)?, f(OBJ_hitboxHeight)?, f(0x208)?);
+    (r.is_finite() && h.is_finite() && down.is_finite() && r > 0. && h > 0.).then_some((r, h, down))
+}
+
+fn overlap(mem: &[u8], o: &Obj) -> Option<Volume> {
+    let mario = pointer(mem, addrs().gMarioStates as usize + MARIO_marioObj)?;
+    let (mr, mh, md) = hitbox(mem, mario)?;
+    let (r, h, d) = hitbox(mem, object_address(o))?;
+    TargetVolume::Cylinder {
+        x: o.pos[0],
+        z: o.pos[2],
+        r: r + mr,
+        y_min: o.pos[1] - d + md - mh,
+        y_max: o.pos[1] - d + md + h,
+    }
+    .explicit()
+}
+
+fn warp_object(mem: &[u8], area: usize, id: u8) -> Option<usize> {
+    let mut ptr = pointer(mem, area + 0x14)?;
+    for _ in 0..256 {
+        if *mem.get(ptr)? == id {
+            return pointer(mem, ptr + 4);
+        }
+        ptr = pointer(mem, ptr + 8)?;
+    }
+    None
+}
+
+fn painting(mem: &[u8], area: usize, course: u8, types: &mut Vec<i16>) -> Option<Vec<Volume>> {
+    let warps = pointer(mem, area + 0x18)?;
+    let mut volumes = Vec::new();
+    for tri in geo::read_floors(mem).0 {
+        let index = i32::from(tri.kind) - 0xd3;
+        if !(0..0x2d).contains(&index) {
+            continue;
+        }
+        let node = warps + 4 * index as usize;
+        if *mem.get(node)? != 0
+            && obrrt_core::course_of_level((*mem.get(node + 1)? & 0x7f) as u32) == course as i16
+            && tri.n[1] > 0.01
+        {
+            // get_painting_warp_node caps only the last three warp indices.
+            types.push(tri.kind);
+            volumes.push(Volume::Floor {
+                vertices: tri.v,
+                height: if index >= 0x2a { 80. } else { 65536. },
+            });
+        }
+    }
+    Some(volumes)
+}
+
+/// Bind against the current worker's restored memory. Missing geometry, guide
+/// events or tangible objects leave this binding dormant for this expansion.
+pub fn bind(
+    st: &St,
+    mem: &[u8],
+    binding: &BoundDirective,
+    guide: Option<Volume>,
+) -> Option<Box<dyn Objective>> {
+    bind_for_search(st, mem, binding, guide, false)
+}
+
+/// Search steering respects the atlas's current 100-coin routing lane.
+pub fn bind_for_search(
+    st: &St,
+    mem: &[u8],
+    binding: &BoundDirective,
+    guide: Option<Volume>,
+    coin_star_only: bool,
+) -> Option<Box<dyn Objective>> {
+    binding.validate().ok()?;
+    match binding.kind {
+        BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
+        BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
+        BoundKind::SpeedBuild => return speedbuild::bind(st, mem, binding, guide, coin_star_only),
+        BoundKind::Cannon if st.action != ACT_IN_CANNON || st.action_state != 2 => return None,
+        BoundKind::Wallkick if !st.action_has(ACT_FLAG_AIR) => return None,
+        BoundKind::Arc if matches!(st.action, ACT_IN_CANNON | ACT_FLYING) => return None,
+        _ => (),
+    }
+    geo::want_static_floors();
+    geo::observe_floors(mem, st);
+    let mut moving = None;
+    let mut translation = None;
+    let mut painting_types = Vec::new();
+    let mut pickup = None;
+    let area = || pointer(mem, addrs().gCurrentArea as usize);
+    let target = &binding.target;
+    let shapes = match target {
+        TargetVolume::GuideTransition { .. } => vec![guide?],
+        TargetVolume::Painting { course } => painting(mem, area()?, *course, &mut painting_types)?,
+        TargetVolume::Platform { beh_hint } => {
+            let mut objects: Vec<_> = st
+                .objects()
+                .iter()
+                .filter(|o| o.bhv_name().contains(beh_hint))
+                .collect();
+            objects.sort_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos)));
+            let (o, tris) = objects.into_iter().find_map(|o| {
+                let tris = geo::platform_floors(mem, object_address(o) as u32);
+                (!tris.is_empty()).then_some((o, tris))
+            })?;
+            moving = Some(motion(mem, o, true, st.ttc_speed)?);
+            translation = platform_translation(mem, o, st.ttc_speed);
+            tris.into_iter()
+                .filter(|tri| tri.n[1] > 0.01)
+                .map(|t| Volume::Floor {
+                    vertices: t.v,
+                    height: 78.,
+                })
+                .collect()
+        }
+        TargetVolume::NearestDoor
+        | TargetVolume::Warp { .. }
+        | TargetVolume::NearestCoin
+        | TargetVolume::ActiveStar => {
+            let warp = if let TargetVolume::Warp { id } = target {
+                Some(warp_object(mem, area()?, *id)?)
+            } else {
+                None
+            };
+            let (o, shape) = st
+                .objects()
+                .iter()
+                .filter(|o| {
+                    o.intangible_timer == 0
+                        && match target {
+                            TargetVolume::NearestDoor => {
+                                o.interact_type & (INTERACT_DOOR | INTERACT_WARP_DOOR) != 0
+                            }
+                            TargetVolume::Warp { .. } => Some(object_address(o)) == warp,
+                            TargetVolume::NearestCoin => o.interact_type & INTERACT_COIN != 0,
+                            _ => {
+                                o.interact_type & INTERACT_STAR_OR_KEY != 0
+                                    && !o.bhv_name().contains("Key")
+                                    && crate::star::star_of(st, o).map_or(!coin_star_only, |(c, i)| {
+                                        (!coin_star_only || i == 6)
+                                            && !st.has_star(c, i)
+                                            && !crate::star::star_blocked(st, c, i)
+                                    })
+                            }
+                        }
+                })
+                .filter_map(|o| Some((o, overlap(mem, o)?)))
+                .min_by(|a, b| {
+                    dist(a.1.project(st.pos), st.pos).total_cmp(&dist(b.1.project(st.pos), st.pos))
+                })?;
+            moving = Some(motion(mem, o, false, st.ttc_speed)?);
+            pickup = match target {
+                TargetVolume::NearestCoin => Some(Pickup::Coin),
+                TargetVolume::ActiveStar => Some(Pickup::Star(crate::star::star_of(st, o))),
+                _ => None,
+            };
+            vec![shape]
+        }
+        _ => vec![target.explicit()?],
+    };
+    if shapes.is_empty() {
+        return None;
+    }
+    if matches!(binding.kind, BoundKind::WallKickClimb) {
+        let vol = shapes.into_iter().next()?;
+        return crate::extra::tech::wallkick::Climb::bound(st, vol, binding.weight)
+            .map(|c| Box::new(c) as Box<dyn Objective>);
+    }
+    Some(Box::new(InverseGoTo {
+        kind: binding.kind,
+        zone: st.zone(),
+        shapes,
+        collision: Collision::from_memory(st, mem),
+        motion: moving,
+        translation,
+        weight: binding.weight,
+        label: format!("{target:?}"),
+        painting_types,
+        pickup,
+        next_target: binding.next_target.as_ref().and_then(TargetVolume::explicit),
+    }))
+}

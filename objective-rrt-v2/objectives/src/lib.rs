@@ -17,6 +17,7 @@ mod menu;
 mod npc;
 pub mod mario;
 pub mod moves;
+pub mod inverse;
 mod painting;
 mod painting_table;
 pub mod setup;
@@ -276,11 +277,11 @@ impl Generator for Registry {
                 out.push(Arc::new(painting::Enter::new(b, p)));
             }
         }
-        // OBRRT_EXCLUDE_KINDS: comma-separated objective kind names to drop
-        // (e.g. "Sign::Read,OneUp::Collect,OneUpTrigger::Touch,Mario::Wait,Coin::Collect,Coins::Milestone,CoinFormation::Sweep").
+        // OBRRT_EXCLUDE_KINDS: comma-separated objective kind names or prefix wildcards to drop
+        // (e.g. "Sign::Read,OneUp::Collect,MrI::*,RrCarpet::*").
         let excl = excluded_kinds();
         if !excl.is_empty() {
-            out.retain(|o| !excl.iter().any(|k| k == o.kind()));
+            out.retain(|o| !excl.iter().any(|pat| kind_matches_pattern(pat, o.kind())));
         }
         // Objectives tagged for another game version (Objective::versions).
         out.retain(|o| obrrt_core::version::applies(o.versions()));
@@ -288,8 +289,22 @@ impl Generator for Registry {
     }
 }
 
-/// `OBRRT_EXCLUDE_KINDS=<k1,k2,...>`: exact objective `kind()` names suppressed
-/// from `Registry::generate`. Empty when unset.
+/// Returns `true` if `kind` matches an exact directive name or prefix wildcard
+/// pattern (`"*"`, `"MrI::*"`, `"RrCarpet::*"`, `"Tech::Blj*"`).
+#[inline]
+pub fn kind_matches_pattern(pattern: &str, kind: &str) -> bool {
+    if pattern == "*" {
+        return true;
+    }
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        kind.starts_with(prefix)
+    } else {
+        pattern == kind
+    }
+}
+
+/// `OBRRT_EXCLUDE_KINDS=<k1,k2,...>`: exact objective `kind()` names or prefix
+/// wildcards (`Prefix::*`) suppressed from `Registry::generate`. Empty when unset.
 pub fn excluded_kinds() -> &'static [String] {
     static S: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     S.get_or_init(|| {
@@ -306,4 +321,23 @@ pub fn excluded_kinds() -> &'static [String] {
 pub fn exit_skip() -> &'static [u32] {
     static S: std::sync::OnceLock<Vec<u32>> = std::sync::OnceLock::new();
     S.get_or_init(|| obrrt_core::flags::var("OBRRT_EXIT_SKIP").map_or(Vec::new(), |v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect()))
+}
+
+#[cfg(test)]
+mod pattern_tests {
+    use super::kind_matches_pattern;
+
+    #[test]
+    fn directive_pattern_matches_exact_and_prefix_wildcards() {
+        assert!(kind_matches_pattern("Sign::Read", "Sign::Read"));
+        assert!(!kind_matches_pattern("Sign::Read", "Sign::ReadAll"));
+        assert!(kind_matches_pattern("MrI::*", "MrI::Circle"));
+        assert!(kind_matches_pattern("MrI::*", "MrI::Kill"));
+        assert!(!kind_matches_pattern("MrI::*", "MrBlizzard::Kill"));
+        assert!(kind_matches_pattern("RrCarpet::*", "RrCarpet::Ride"));
+        assert!(kind_matches_pattern("Tech::Blj*", "Tech::Blj"));
+        assert!(kind_matches_pattern("Tech::Blj*", "Tech::BljRun"));
+        assert!(!kind_matches_pattern("Tech::Blj*", "Tech::ThiBlj"));
+        assert!(kind_matches_pattern("*", "Star::Collect"));
+    }
 }

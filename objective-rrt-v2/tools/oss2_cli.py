@@ -29,6 +29,7 @@ Exit codes: 0 = pass / ok, 1 = check failed (e.g. expected stars not reached), 2
 Every subcommand accepts --json for machine-readable output (a single JSON object on stdout).
 """
 import os
+from pathlib import Path
 import sys
 
 # ---------------------------------------------------------------------------------------------
@@ -45,7 +46,7 @@ except ImportError:
         for _py in _VENVS:
             if os.path.exists(_py):
                 os.environ["OSS2_CLI_REEXEC"] = "1"
-                os.execv(_py, [_py, os.path.abspath(__file__)] + sys.argv[1:])
+                os.execv(_py, [_py, os.path.abspath(sys.argv[0])] + sys.argv[1:])
     sys.stderr.write(
         "ERROR: python module `sm64_binds` not found and no project venv exists.\n"
         "FIX: run with /workspaces/sm64-combined/sm64-binds-jp/python/.venv/bin/python3 tools/oss2_cli.py ...\n"
@@ -53,7 +54,10 @@ except ImportError:
     sys.exit(2)
 
 import argparse
+from collections import Counter
+from contextlib import redirect_stdout
 import ctypes
+import io
 import signal
 import json
 import math
@@ -64,6 +68,8 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
+from types import SimpleNamespace
 import time
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # .../objective-rrt-v2
@@ -89,7 +95,7 @@ M64_DATA_OFFSET = 0x400
 
 COURSES = [  # index = course number (1-based); 0 = castle secret stars (stored in save flags)
     "CASTLE", "BOB", "WF", "JRB", "CCM", "BBH", "HMC", "LLL", "SSL", "DDD", "SL", "WDW", "TTM",
-    "THI", "TTC", "RR", "BITDW", "BITFS", "BITS", "PSS", "COTMC", "TOTWC", "VCUTM", "WMOTR", "SA",
+    "THI", "TTC", "RR", "BITDW", "BITFS", "BITS", "PSS", "COTMC", "TOTWC", "VCUTM", "WMOTR", "SA", "CAKE",
 ]
 SAVE_FLAG_BITS = {
     0x2: "WING_CAP", 0x4: "METAL_CAP", 0x8: "VANISH_CAP", 0x10: "KEY_1", 0x20: "KEY_2",
@@ -99,14 +105,128 @@ SAVE_FLAG_BITS = {
     0x1000000: "TOAD_STAR_1", 0x2000000: "TOAD_STAR_2", 0x4000000: "TOAD_STAR_3",
     0x8000000: "MIPS_STAR_1", 0x10000000: "MIPS_STAR_2",
 }
+LEVEL_NAMES = {
+    4: "BBH", 5: "CCM", 6: "CASTLE", 7: "HMC", 8: "SSL", 9: "BOB", 10: "SL", 11: "WDW",
+    12: "JRB", 13: "THI", 14: "TTC", 15: "RR", 16: "GROUNDS", 17: "BITDW", 18: "VCUTM",
+    19: "BITFS", 20: "SA", 21: "BITS", 22: "LLL", 23: "DDD", 24: "WF", 25: "END",
+    26: "COURTYARD", 27: "PSS", 28: "COTMC", 29: "TOTWC", 30: "B1", 31: "WMOTR", 33: "B2",
+    34: "B3", 36: "TTM",
+}
+HUB_LEVELS = (6, 16, 26)
+MAIN_COURSE_LEVELS = {9, 24, 12, 5, 4, 7, 22, 8, 23, 10, 11, 36, 13, 14, 15}
 ACT_NAMES = {
     0x0C400201: "IDLE", 0x04000440: "WALKING", 0x03000880: "JUMP", 0x03000881: "DOUBLE_JUMP",
     0x01000882: "TRIPLE_JUMP", 0x03000888: "LONG_JUMP", 0x0188088A: "DIVE", 0x008008A9: "GROUND_POUND",
     0x00001302: "STAR_DANCE_EXIT", 0x00001307: "STAR_DANCE_NO_EXIT", 0x00001909: "JUMBO_STAR_CUTSCENE",
     0x20001306: "READING_NPC_DIALOG", 0x20001305: "READING_AUTOMATIC_DIALOG", 0x00001308: "READING_SIGN",
     0x00001300: "DISAPPEARED", 0x00001904: "FALL_AFTER_STAR_GRAB",
+    0x00001327: "EXIT_AIRBORNE", 0x00001305: "EXIT_LAND_SAVE_DIALOG",
+    0x00001924: "SPAWN_NO_SPIN_AIRBORNE", 0x00001925: "SPAWN_SPIN_AIRBORNE",
+    0x300024D0: "BREASTSTROKE", 0x300024D1: "SWIMMING_END",
+    0x20810446: "RIDING_SHELL_GROUND", 0x0281089A: "RIDING_SHELL_JUMP", 0x0081089B: "RIDING_SHELL_FALL",
 }
 ACT_GRAND_STAR = jc.ACT_JUMBO_STAR_CUTSCENE  # 0x1909, L34 (Bowser 3 jumbo star cutscene)
+ACT_STAR_DANCE_EXIT = 0x00001302
+ACT_STAR_DANCE_WATER = 0x00001303
+ACT_STAR_DANCE_NO_EXIT = 0x00001307
+ACT_FALL_AFTER_STAR_GRAB = 0x00001904
+STAR_DANCE_ACTIONS = (ACT_STAR_DANCE_EXIT, ACT_STAR_DANCE_NO_EXIT, ACT_STAR_DANCE_WATER)
+ACT_READING_NPC_DIALOG = 0x20001306
+TIME_STOP_DIALOG_MASK = 0x42
+SAVE_FLAG_BY_NAME = {nm.upper(): bit for bit, nm in SAVE_FLAG_BITS.items()}
+
+
+def _parse_save_flags(spec):
+    """Parse --expect-save-flags: hex/int mask (0x04, 0x0900012f) or comma-separated flag names (METAL_CAP,KEY_2)."""
+    if spec is None:
+        return None
+    s = str(spec).strip()
+    if not s:
+        raise CliError("--expect-save-flags cannot be empty")
+    mask = 0
+    for tok in (t.strip() for t in s.split(",") if t.strip()):
+        try:
+            mask |= int(tok, 0)
+            continue
+        except ValueError:
+            pass
+        key = tok.upper()
+        if key.startswith("SAVE_FLAG_HAVE_"):
+            key = key[len("SAVE_FLAG_HAVE_"):]
+        elif key.startswith("SAVE_FLAG_"):
+            key = key[len("SAVE_FLAG_"):]
+        if key not in SAVE_FLAG_BY_NAME:
+            known = ", ".join(SAVE_FLAG_BITS.values())
+            raise CliError(f"unknown save flag '{tok}' in --expect-save-flags.\nFIX: use hex (e.g. 0x04) or names from: {known}")
+        mask |= SAVE_FLAG_BY_NAME[key]
+    if mask <= 0:
+        raise CliError(f"--expect-save-flags '{spec}' resolved to empty mask 0x0")
+    return mask
+
+
+def _save_flag_names(mask):
+    names = [nm for bit, nm in SAVE_FLAG_BITS.items() if mask & bit]
+    known_bits = 0
+    for bit in SAVE_FLAG_BITS:
+        known_bits |= bit
+    rem = mask & ~known_bits
+    if rem:
+        names.append(f"{rem:#x}")
+    return names
+
+
+def _new_cutscene_tax():
+    return {
+        "total": 0,
+        "cutscene": 0,
+        "gameplay": 0,
+        "STAR_DANCE_NO_EXIT": 0,
+        "STAR_DANCE_EXIT": 0,
+        "READING_NPC_DIALOG": 0,
+        "time_stop_0x42": 0,
+        "from_frame": None,
+        "to_frame": None,
+    }
+
+
+def _record_cutscene_tax(acc, frame, action, time_stop):
+    acc["total"] += 1
+    if acc["from_frame"] is None:
+        acc["from_frame"] = frame
+    acc["to_frame"] = frame
+    is_no_exit = action == ACT_STAR_DANCE_NO_EXIT
+    is_exit = action == ACT_STAR_DANCE_EXIT
+    is_npc_dlg = action == ACT_READING_NPC_DIALOG
+    is_ts42 = time_stop == TIME_STOP_DIALOG_MASK
+    if is_no_exit:
+        acc["STAR_DANCE_NO_EXIT"] += 1
+    if is_exit:
+        acc["STAR_DANCE_EXIT"] += 1
+    if is_npc_dlg:
+        acc["READING_NPC_DIALOG"] += 1
+    if is_ts42:
+        acc["time_stop_0x42"] += 1
+    if is_no_exit or is_exit or is_npc_dlg or is_ts42:
+        acc["cutscene"] += 1
+    else:
+        acc["gameplay"] += 1
+
+
+def format_cutscene_tax(tax):
+    parts = []
+    for k, lbl in (
+        ("STAR_DANCE_NO_EXIT", "STAR_DANCE_NO_EXIT"),
+        ("STAR_DANCE_EXIT", "STAR_DANCE_EXIT"),
+        ("READING_NPC_DIALOG", "READING_NPC_DIALOG"),
+        ("time_stop_0x42", "time_stop=0x42"),
+    ):
+        if tax.get(k, 0):
+            parts.append(f"{lbl}={tax[k]}f")
+    detail = f"; {', '.join(parts)}" if parts else ""
+    span = ""
+    if tax.get("from_frame") is not None and tax.get("to_frame") is not None:
+        span = f" f{tax['from_frame']}..f{tax['to_frame']}"
+    return f"cutscene={tax['cutscene']}f / gameplay={tax['gameplay']}f (total={tax['total']}f{span}{detail})"
 
 
 class CliError(Exception):
@@ -119,7 +239,8 @@ class CliError(Exception):
 def read_m64(path):
     if not os.path.isfile(path):
         raise CliError(f"file not found: {path}\nFIX: pass a path to an existing .m64 (relative to cwd or absolute).")
-    raw = open(path, "rb").read()
+    with open(path, "rb") as fp:
+        raw = fp.read()
     if len(raw) < M64_DATA_OFFSET:
         raise CliError(f"{path} is only {len(raw)} bytes; a v3 .m64 needs a 0x400-byte header.")
     hdr = raw[:M64_DATA_OFFSET]
@@ -227,7 +348,8 @@ class Emu:
         if not os.path.exists(WASM[rom]):
             raise CliError(f"WASM core missing: {WASM[rom]}")
         if rom not in _GEN_CACHE:
-            _GEN_CACHE[rom] = SM64GameGenerator(open(WASM[rom], "rb").read())
+            with open(WASM[rom], "rb") as fp:
+                _GEN_CACHE[rom] = SM64GameGenerator(fp.read())
         self.rom = rom
         self.gen = _GEN_CACHE[rom]
         self.game = self.gen.create_game()
@@ -266,7 +388,7 @@ class Emu:
         sb = self.save_base()
         flags = jc.read_u32(self.b, sb + jc.SAVE_FILE_FLAGS)
         masks = {"CASTLE": (flags >> 24) & 0x7F}
-        for c in range(1, 25):
+        for c in range(1, 26):
             masks[COURSES[c]] = ctypes.c_uint8.from_address(self.b + sb + jc.SAVE_FILE_COURSE_STARS + c - 1).value & 0x7F
         return masks
 
@@ -279,6 +401,7 @@ class Emu:
         return {
             "frame": self.frame,
             "level": st.level,
+            "level_name": LEVEL_NAMES.get(st.level, f"L{st.level}"),
             "area": st.area,
             "act_num": st.act,
             "action": f"{act:#010x}",
@@ -292,15 +415,20 @@ class Emu:
             "health": st.health,
             "rng": f"{st.rng:#06x}",
             "gt": st.gt,
+            "cameraSelectionFlags": st.camera_selection_flags,
+            "camera_yaw": st.lakitu_yaw,
+            "ttc_speed": st.ttc_speed,
             "dialog": st.dialog,
             "in_save_menu": st.in_save_menu(),
             "busy": bool(st.busy()),
+            "time_stop": st.time_stop,
+            "mario_time_stop": bool(st.time_stop & jc.TIME_STOP_MARIO_AND_DOORS),
         }
 
     def objects(self, near=None, radius=None, bhv=None):
         out = []
         pool = self.A["gObjectPool"]
-        for i in range(240):
+        for i in range(jc.OBJECT_COUNT):
             off = pool + i * jc.OBJECT_SIZE
             if jc.read_i16(self.b, off + jc.OBJ_activeFlags) == 0:
                 continue
@@ -310,10 +438,25 @@ class Emu:
             p = [jc.read_f32(self.b, off + jc.OBJ_oPosX + 4 * k) for k in range(3)]
             if near is not None and radius is not None and math.dist(p, near) > radius:
                 continue
+            interact = jc.read_u32(self.b, off + jc.OBJ_oInteractType)
+            parent = jc.read_u32(self.b, off + jc.OBJ_parentObj)
+            parent_slot = jc.object_slot(pool, parent)
+            parent_bhv = None
+            if parent_slot is not None and jc.read_u16(self.b, parent + jc.OBJ_activeFlags):
+                parent_bhv = f"{jc.read_u32(self.b, parent + jc.OBJ_behavior):#010x}"
             out.append({
                 "slot": i,
                 "bhv": f"{beh:#010x}",
-                "interact": f"{jc.read_u32(self.b, off + jc.OBJ_oInteractType):#x}",
+                "interact": f"{interact:#x}",
+                "coin_value": jc.read_i32(self.b, off + jc.OBJ_oDamageOrCoinValue) if interact == jc.INTERACT_COIN else None,
+                "move_yaw": jc.read_i32(self.b, off + jc.OBJ_oMoveAngleYaw),
+                "forward_vel": round(jc.read_f32(self.b, off + jc.OBJ_oForwardVel), 3),
+                "parent_obj": f"{parent:#010x}",
+                "parent_slot": parent_slot,
+                "parent_bhv": parent_bhv,
+                "timer": jc.read_i32(self.b, off + jc.OBJ_oTimer),
+                "vel_y": round(jc.read_f32(self.b, off + jc.OBJ_oVelY), 3),
+                "intangible_timer": jc.read_i32(self.b, off + jc.OBJ_oIntangibleTimer),
                 "pos": [round(v, 1) for v in p],
                 "action": jc.read_i32(self.b, off + jc.OBJ_oAction),
                 "beh_params": f"{jc.read_u32(self.b, off + jc.OBJ_oBehParams):#010x}",
@@ -322,6 +465,24 @@ class Emu:
         if near is not None:
             out.sort(key=lambda o: o["dist"])
         return out
+
+
+def load_power_on_movie(path, forced_rom=None):
+    header, pads = read_m64(path)
+    rom, info, problems = detect_rom(header, len(pads), forced_rom)
+    if info["version"] != 3 or not info["start_from_power_on"]:
+        raise CliError(f"{path} requires a version 3 power-on movie.")
+    return rom, pads, problems
+
+
+def replay_window(emu, pads, first, last):
+    """Yield one live emulator at each requested post-input frame."""
+    if not 0 <= first <= last <= len(pads):
+        raise CliError(f"window [{first}, {last}] is outside [0, {len(pads)}] or reversed")
+    emu.run_to(pads, first)
+    for frame in range(first, last + 1):
+        emu.run_to(pads, frame)
+        yield emu
 
 
 def total_stars(masks):
@@ -361,7 +522,7 @@ def cmd_verify(args):
             prev_stars = stars
             if args.expect_stars is not None and first_stars is None and stars >= args.expect_stars:
                 first_stars = emu.state()
-        if first_grand is None and emu.st.action == ACT_GRAND_STAR:
+        if first_grand is None and _is_grand_star(emu.st):
             first_grand = emu.state()
         lv = emu.st.level
         if lv != prev_level:
@@ -399,6 +560,19 @@ def cmd_verify(args):
         result["checks"]["expect_grand_star"] = {"pass": first_grand is not None, "first_hit": first_grand,
                                                  "trailing_frames_after_first_hit": (n - first_grand["frame"]) if first_grand else None}
         ok &= first_grand is not None
+    expect_sf = _parse_save_flags(getattr(args, "expect_save_flags", None))
+    if expect_sf is not None:
+        missing = expect_sf & ~flags
+        sf_ok = missing == 0
+        result["checks"]["expect_save_flags"] = {
+            "want": f"{expect_sf:#010x}",
+            "want_names": _save_flag_names(expect_sf),
+            "got": f"{flags:#010x}",
+            "missing": f"{missing:#010x}",
+            "missing_names": _save_flag_names(missing),
+            "pass": sf_ok,
+        }
+        ok &= sf_ok
     if args.strict_header and problems:
         result["checks"]["strict_header"] = {"pass": False, "problems": problems}
         ok = False
@@ -426,8 +600,12 @@ def cmd_verify(args):
             lines.append(f"   f={e['frame']:>7} L{e['level']:<2} {e['stars']:>8} {e['masks']}")
     for name, chk in result["checks"].items():
         fh = chk.get("first_hit")
-        extra = f" first_hit@frame {fh['frame']} (L{fh['level']} {fh['action']} pos={fh['pos']}, " \
-                f"trailing={chk['trailing_frames_after_first_hit']}f)" if fh else ""
+        if name == "expect_save_flags":
+            extra = (f" want={chk['want']} ({','.join(chk['want_names'])}) got={chk['got']}"
+                     + (f" missing={','.join(chk['missing_names'])}" if not chk["pass"] else ""))
+        else:
+            extra = (f" first_hit@frame {fh['frame']} (L{fh['level']} {fh['action']} pos={fh['pos']}, "
+                     f"trailing={chk['trailing_frames_after_first_hit']}f)") if fh else ""
         lines.append(f"CHECK  {name}: {'PASS' if chk['pass'] else 'FAIL'}{extra}")
     lines.append(f"RESULT {'PASS' if ok else 'FAIL'}")
     emit(args, result, lines)
@@ -437,6 +615,83 @@ def cmd_verify(args):
 # ---------------------------------------------------------------------------------------------
 # fix-header
 # ---------------------------------------------------------------------------------------------
+def cmd_slice(args):
+    """Truncate an .m64 to its first N inputs with a clean canonical header (for --seed prefixes)."""
+    hdr, pads = read_m64(args.m64)
+    rom, _, _ = detect_rom(hdr, len(pads), forced=args.rom)
+    n = args.frames
+    if n < 0 or n > len(pads):
+        raise CliError(f"--frames {n} out of range 0..{len(pads)} for {args.m64}")
+    out = args.out
+    os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    new_hdr = build_header(hdr, n, rom)
+    with open(out, "wb") as f:
+        f.write(new_hdr)
+        for btn, sx, sy in pads[:n]:
+            f.write(struct.pack(">Hbb", btn, sx, sy))
+    res = {"pass": True, "src": args.m64, "out": out, "rom": rom, "frames": n, "src_frames": len(pads)}
+    if args.json:
+        print(json.dumps(res, indent=2))
+    else:
+        print(f"SLICED {args.m64} ({len(pads)}f) -> {out} ({n}f, rom={rom.upper()}, canonical header)")
+    return 0
+
+
+def cmd_rephase(args):
+    from rephase_master import RephaseError, rebalance
+
+    def pairs(values, separator, flag):
+        try:
+            result = []
+            for value in values:
+                first, last = value.split(separator)
+                result.append((int(first), int(last)))
+            return result
+        except ValueError as exc:
+            raise CliError(f"invalid {flag} frame pair: {exc}") from exc
+
+    deletes = pairs(args.delete, "..", "--delete")
+    inserts = pairs(args.insert, ":", "--insert")
+    if os.path.realpath(args.m64) == os.path.realpath(args.out):
+        raise CliError("--out must differ from the reference movie")
+
+    hdr, pads = read_m64(args.m64)
+    _, _, problems = detect_rom(hdr, len(pads), "jp")
+    if problems:
+        raise CliError("reference must be a power-on JP movie: " + "; ".join(problems))
+    try:
+        candidate, adjustments = rebalance(Emu("jp"), pads, deletes, inserts, args.pin)
+    except RephaseError as exc:
+        raise CliError(str(exc)) from exc
+
+    output = os.path.abspath(args.out)
+    os.makedirs(os.path.dirname(output), exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=os.path.dirname(output), suffix=".m64", delete=False) as temp:
+        pending = temp.name
+        temp.write(build_header(hdr, len(candidate), "jp"))
+        temp.write(b"".join(struct.pack(">Hbb", *pad) for pad in candidate))
+    try:
+        check = SimpleNamespace(m64=pending, rom="jp", until_frame=None, expect_stars=120,
+                                expect_grand_star=True, strict_header=True, events=False, json=True)
+        report = io.StringIO()
+        with redirect_stdout(report):
+            rc = cmd_verify(check)
+        if rc:
+            raise CliError("rephased movie failed independent Frame-0 verification")
+        grand = json.loads(report.getvalue())["checks"]["expect_grand_star"]["first_hit"]["frame"]
+        os.replace(pending, output)
+    finally:
+        if os.path.exists(pending):
+            os.unlink(pending)
+    emit(args, {"out": args.out, "inputs": len(candidate), "input_delta": len(candidate) - len(pads),
+                "grand_star_frame": grand, "adjustments": adjustments, "pass": True},
+         [f"PASS Frame-0 verification, Grand Star f{grand}",
+          *[f"  confirm f{row['reference_confirm']} neutral pad {row['before']} -> {row['after']}"
+            for row in adjustments],
+          f"WROTE {args.out} ({len(candidate)} inputs, {len(candidate) - len(pads):+d}f)"])
+    return 0
+
+
 def cmd_fix_header(args):
     if args.raw:
         if not os.path.isfile(args.m64):
@@ -493,7 +748,7 @@ def cmd_fix_header(args):
 # ---------------------------------------------------------------------------------------------
 def outcome(emu):
     m = emu.course_masks()
-    return {"stars": emu.st.stars, "level": emu.st.level, "masks": m, "grand": emu.st.action == ACT_GRAND_STAR}
+    return {"stars": emu.st.stars, "level": emu.st.level, "masks": m, "grand": _is_grand_star(emu.st)}
 
 
 def cmd_invariance(args):
@@ -507,22 +762,54 @@ def cmd_invariance(args):
     snap = emu.snapshot()
     rng0, gt0 = emu.st.rng, emu.st.gt
 
-    def run_tail(seed=None, gt_off=0):
+    baseline_coins = []
+    if args.until is None and until - args.at > 10_000:
+        print("[oss2_cli] Replaying the full tail per trial. Use --until to limit the audit to a visit.",
+              file=sys.stderr, flush=True)
+
+    def run_tail(seed=None, gt_off=0, *, reference=False):
         emu.restore(snap)
         if seed is not None:
             ctypes.c_uint16.from_address(emu.b + emu.A["gRandomSeed16"]).value = seed & 0xFFFF
         if gt_off:
             ctypes.c_uint32.from_address(emu.b + emu.A["gGlobalTimer"]).value = (gt0 + gt_off) & 0xFFFFFFFF
         hit = None
+        peak = emu.st.coins if args.report_coins else None
+        first_short = None
+        first_star_grab = first_hub_return = None
+        if args.report_first_hit:
+            start_stars, previous_level = emu.st.stars, emu.st.level
         for f in range(args.at, until):
             emu.step(pads[f])
+            if args.report_first_hit:
+                if first_star_grab is None and emu.st.stars > start_stars:
+                    first_star_grab = emu.frame
+                if first_hub_return is None:
+                    level = emu.st.level
+                    if level in HUB_LEVELS and previous_level > 0 and previous_level not in HUB_LEVELS:
+                        first_hub_return = emu.frame
+                    previous_level = level
+            if args.report_coins:
+                st = emu.st
+                coins, level, area = st.coins, st.level, st.area
+                peak = max(peak, coins)
+                if reference:
+                    baseline_coins.append((coins, level, area))
+                elif first_short is None:
+                    want, ref_level, ref_area = baseline_coins[f - args.at]
+                    if (level, area) == (ref_level, ref_area) and coins < want:
+                        first_short = {"frame": emu.frame, "coins": coins, "baseline_coins": want}
             if hit is None and args.expect_stars is not None and emu.st.stars >= args.expect_stars:
                 hit = emu.frame
-            if hit is None and args.expect_grand_star and emu.st.action == ACT_GRAND_STAR:
+            if hit is None and args.expect_grand_star and _is_grand_star(emu.st):
                 hit = emu.frame
-        return outcome(emu), hit
+        report = {"max_coins": peak, "end_coins": emu.st.coins,
+                  "first_coin_shortfall": first_short} if args.report_coins else {}
+        timing = {"first_star_grab": first_star_grab,
+                  "first_hub_return": first_hub_return} if args.report_first_hit else {}
+        return outcome(emu), hit, report, timing
 
-    base, base_hit = run_tail()
+    base, base_hit, base_report, base_timing = run_tail(reference=True)
     rnd = random.Random(args.seed)
     trials = []
     modes = {"rng": ["rng"], "gt": ["gt"], "both": ["rng", "gt"]}[args.mode]
@@ -531,13 +818,16 @@ def cmd_invariance(args):
         if seed == rng0:
             seed = (seed + 1) & 0xFFFF
         gt_off = rnd.choice([1, 2, 3, 5, 7, 11, 13, 29, 53, 97, 149, 251, 509]) if "gt" in modes else 0
-        out, hit = run_tail(seed, gt_off)
+        out, hit, coin_report, timing = run_tail(seed, gt_off)
         if args.expect_stars is not None or args.expect_grand_star:
             ok = hit is not None
         else:
             ok = (out["stars"] == base["stars"] and out["masks"] == base["masks"] and out["level"] == base["level"])
         trials.append({"trial": t, "rng": f"{seed:#06x}" if seed is not None else None, "gt_offset": gt_off,
-                       "pass": ok, "stars": out["stars"], "level": out["level"], "first_hit": hit})
+                       "pass": ok, "stars": out["stars"], "level": out["level"], "first_hit": hit,
+                       **timing, **(coin_report if not ok else {})})
+        print(f"[oss2_cli] invariance {t + 1}/{args.trials}: {'PASS' if ok else 'FAIL'}",
+              file=sys.stderr, flush=True)
     n_pass = sum(1 for t in trials if t["pass"])
     min_pass = args.min_pass if args.min_pass is not None else args.trials
     ok_all = n_pass >= min_pass
@@ -545,18 +835,37 @@ def cmd_invariance(args):
             ("grand star" if args.expect_grand_star else "same end stars+masks+level as the unperturbed replay"))
     result = {"file": args.m64, "rom": rom, "at": args.at, "until": until, "mode": args.mode, "criterion": crit,
               "baseline": {"rng_at": f"{rng0:#06x}", "gt_at": gt0, "stars": base["stars"], "level": base["level"],
-                           "first_hit": base_hit},
+                           "first_hit": base_hit, **base_timing},
               "passes": n_pass, "trials": args.trials, "min_pass": min_pass, "pass": ok_all, "results": trials,
               "header_problems": problems,
               "note": "TEST-ONLY RAM perturbation of gRandomSeed16/gGlobalTimer at --at; never ship such edits."}
+    def timings(row):
+        return "" if not args.report_first_hit else (
+            f" first_star_grab={row['first_star_grab']} first_hub_return={row['first_hub_return']}"
+        )
+
     lines = [
         f"FILE   {args.m64} rom={rom.upper()} perturb@frame {args.at} (rng={rng0:#06x} gt={gt0}) replay to {until}",
         f"CRIT   {crit}",
-        f"BASE   stars={base['stars']} L{base['level']} first_hit={base_hit}",
+        f"BASE   stars={base['stars']} L{base['level']} first_hit={base_hit}{timings(base_timing)}",
     ]
     for t in trials:
         lines.append(f"  #{t['trial']:<3} rng={t['rng'] or '-':>7} gt+{t['gt_offset']:<4} -> "
-                     f"{'PASS' if t['pass'] else 'FAIL'} stars={t['stars']} L{t['level']} first_hit={t['first_hit']}")
+                     f"{'PASS' if t['pass'] else 'FAIL'} stars={t['stars']} L{t['level']} first_hit={t['first_hit']}"
+                     f"{timings(t)}")
+    if args.report_coins:
+        failed_peaks = sorted(Counter(t["max_coins"] for t in trials if not t["pass"]).items())
+        result["baseline"].update(base_report)
+        result["failed_max_coin_counts"] = dict(failed_peaks)
+        lines.append(f"COINS  baseline max={base_report['max_coins']} end={base_report['end_coins']}")
+        for t in trials:
+            if t["pass"]:
+                continue
+            first = t["first_coin_shortfall"]
+            short = (f"f{first['frame']} ({first['coins']} vs {first['baseline_coins']})" if first else "-")
+            lines.append(f"  #{t['trial']:<3} max={t['max_coins']} end={t['end_coins']} first shortfall={short}")
+        if failed_peaks:
+            lines.append("FAILED MAX COINS " + ", ".join(f"{coins} × {count}" for coins, count in failed_peaks))
     lines.append(f"RESULT {n_pass}/{args.trials} {args.mode.upper()} invariant -> {'PASS' if ok_all else 'FAIL'} (need {min_pass})")
     emit(args, result, lines)
     return 0 if ok_all else 1
@@ -571,8 +880,8 @@ DIFF_FIELDS = ["input", "level", "area", "action", "pos", "vel", "fvel", "yaw", 
 def cmd_diff(args):
     hdr_a, pads_a = read_m64(args.a)
     hdr_b, pads_b = read_m64(args.b)
-    rom_a, _, _ = detect_rom(hdr_a, len(pads_a), args.rom_a)
-    rom_b, _, _ = detect_rom(hdr_b, len(pads_b), args.rom_b)
+    rom_a, _, _ = detect_rom(hdr_a, len(pads_a), args.rom_a or args.rom)
+    rom_b, _, _ = detect_rom(hdr_b, len(pads_b), args.rom_b or args.rom)
     fields = args.fields.split(",") if args.fields else [f for f in DIFF_FIELDS if not (rom_a != rom_b and f in ("rng", "gt"))]
     bad = [f for f in fields if f not in DIFF_FIELDS]
     if bad:
@@ -636,24 +945,106 @@ def cmd_diff(args):
 # ---------------------------------------------------------------------------------------------
 # inspect
 # ---------------------------------------------------------------------------------------------
+def _resolve_frame_index(f, n):
+    """Resolve a frame index in [0, n], allowing negative indices from the end (-1 == n)."""
+    resolved = (n + 1 + f) if f < 0 else f
+    if resolved < 0 or resolved > n:
+        raise CliError(f"frame {f} out of range [0, {n}] (or negative from end: -1..-{n + 1})")
+    return resolved
+
+
 def parse_frames(args, n):
     frames = []
     if args.frames:
-        frames = [int(x) for x in args.frames.split(",") if x.strip()]
+        frames = [_resolve_frame_index(int(x), n) for x in args.frames.split(",") if x.strip()]
     if args.range:
         try:
             a, b = args.range.split(":")
-            a, b = int(a), int(b)
+            a, b = _resolve_frame_index(int(a), n), _resolve_frame_index(int(b), n)
         except ValueError:
             raise CliError("--range must look like START:END (inclusive), e.g. --range 1000:1100")
         frames += list(range(a, b + 1, max(1, args.every)))
     if not frames:
         frames = [n]
-    frames = sorted(set(frames))
-    for f in frames:
-        if f < 0 or f > n:
-            raise CliError(f"frame {f} out of range [0, {n}]")
-    return frames
+    return sorted(set(frames))
+
+
+def parse_next_star(spec):
+    course, sep, bit = spec.upper().partition(":")
+    if not sep or course not in COURSES or len(bit) != 1 or bit not in "1234567":
+        raise argparse.ArgumentTypeError("expected COURSE:BIT (1-based), e.g. TTC:6")
+    return {"course": course, "mask": 1 << (int(bit) - 1)}
+
+
+def next_save_bits(before, after):
+    return [
+        {"course": course, "mask": 1 << bit}
+        for course, mask in after.items()
+        for bit in range(7)
+        if mask & ~before.get(course, 0) & (1 << bit)
+    ]
+
+
+def handoff_signature(emu):
+    st = emu.st
+    return {"level": st.level, "area": st.area, "stars": st.stars, "rng": st.rng,
+            "cameraSelectionFlags": st.camera_selection_flags, "ttc_speed": st.ttc_speed,
+            "course_masks": emu.course_masks()}
+
+
+def verify_handoff(candidate, reference, candidate_at, reference_at, rom=None, expected=None):
+    """Replay the reference continuation on both Frame-0 prefixes to its next pickup."""
+    cand_rom, cand_pads, _ = load_power_on_movie(candidate, rom)
+    ref_rom, ref_pads, _ = load_power_on_movie(reference, rom)
+    if cand_rom != ref_rom:
+        raise CliError("handoff requires movies on the same ROM")
+    if not (0 <= candidate_at <= len(cand_pads) and 0 <= reference_at < len(ref_pads)):
+        raise CliError("handoff checkpoints must be in the movies, with a continuation in the reference")
+    cand, ref = Emu(cand_rom), Emu(ref_rom)
+    cand.run_to(cand_pads, candidate_at)
+    ref.run_to(ref_pads, reference_at)
+    cs, rs = handoff_signature(cand), handoff_signature(ref)
+    differences = {key: [cs[key], rs[key]] for key in cs if cs[key] != rs[key]}
+    first_camera_yaw_diff = None
+    candidate_pickup = reference_pickup = None
+    for offset in range(len(ref_pads) - reference_at + 1):
+        if first_camera_yaw_diff is None and cand.st.lakitu_yaw != ref.st.lakitu_yaw:
+            first_camera_yaw_diff = {"offset": offset, "candidate": cand.st.lakitu_yaw,
+                                     "reference": ref.st.lakitu_yaw}
+        if offset:
+            if candidate_pickup is None and cand.st.stars > cs["stars"]:
+                candidate_pickup = {"frame": cand.frame, "bits": next_save_bits(cs["course_masks"], cand.course_masks())}
+            if ref.st.stars > rs["stars"]:
+                reference_pickup = {"frame": ref.frame, "bits": next_save_bits(rs["course_masks"], ref.course_masks())}
+                break
+        if reference_at + offset < len(ref_pads):
+            pad = ref_pads[reference_at + offset]
+            ref.step(pad)
+            cand.step(pad)
+    ref_bits = reference_pickup["bits"] if reference_pickup else []
+    if expected is None and len(ref_bits) == 1:
+        expected = ref_bits[0]
+    passed = (not differences and expected is not None and ref_bits == [expected]
+              and candidate_pickup is not None and candidate_pickup["bits"] == [expected])
+    return {"pass": passed, "candidate_frame": candidate_at, "reference_frame": reference_at,
+            "candidate_signature": cs, "reference_signature": rs, "differences": differences,
+            "expected_next_star": expected, "candidate_pickup": candidate_pickup,
+            "reference_pickup": reference_pickup, "first_camera_yaw_diff": first_camera_yaw_diff}
+
+
+def handoff_lines(result):
+    verdict = "PASS" if result["pass"] else "FAIL"
+    return [f"HANDOFF {verdict} expected={result['expected_next_star']} "
+            f"candidate={result['candidate_pickup']} reference={result['reference_pickup']}",
+            f"        signature differences={result['differences']} "
+            f"first camera yaw difference={result['first_camera_yaw_diff']}"]
+
+
+def cmd_handoff(args):
+    result = verify_handoff(args.candidate, args.reference, args.at, args.ref_at,
+                            args.rom, args.expect_next_star)
+    emit(args, result, handoff_lines(result))
+    return int(not result["pass"])
 
 
 def cmd_inspect(args):
@@ -664,20 +1055,378 @@ def cmd_inspect(args):
     rows = []
     lines = [f"FILE {args.m64} rom={rom.upper()} inputs={len(pads)}"]
     bhv = int(args.bhv, 16) if args.bhv else None
+    pending = []
+    baseline_masks = None
+    baseline_stars = None
+
+    want_tax = bool(getattr(args, "cutscene_tax", False)) or (args.range is not None and args.every == 1 and len(frames) > 1)
+    tax = _new_cutscene_tax() if want_tax else None
+    tax_lo, tax_hi = (frames[0], frames[-1]) if (want_tax and frames) else (None, None)
+
+    def advance(frame):
+        while pending and emu.frame < frame:
+            emu.step(pads[emu.frame])
+            if tax is not None and tax_lo <= emu.frame <= tax_hi:
+                _record_cutscene_tax(tax, emu.frame, emu.st.action, getattr(emu.st, "time_stop", 0))
+            if emu.st.stars <= baseline_stars:
+                continue
+            bits = next_save_bits(baseline_masks, emu.course_masks())
+            if len(bits) == 1:
+                for row in pending:
+                    row["expected_next_star"] = {
+                        **bits[0],
+                        "frame": emu.frame,
+                        "level": emu.st.level,
+                        "area": emu.st.area,
+                    }
+            pending.clear()
+
     for f in frames:
-        emu.run_to(pads, f)
+        advance(f)
+        while emu.frame < f:
+            emu.step(pads[emu.frame])
+            if tax is not None and tax_lo <= emu.frame <= tax_hi:
+                _record_cutscene_tax(tax, emu.frame, emu.st.action, getattr(emu.st, "time_stop", 0))
+        if tax is not None and f == 0 and tax_lo == 0 and tax["total"] == 0:
+            _record_cutscene_tax(tax, 0, emu.st.action, emu.st.time_stop)
         s = emu.state()
+        expected = args.expect_next_star
+        s["expected_next_star"] = None
+        if expected is not None:
+            s["expected_next_star"] = {**expected, "already_saved": bool(
+                emu.course_masks()[expected["course"]] & expected["mask"])}
+        else:
+            if not pending:
+                baseline_masks, baseline_stars = emu.course_masks(), emu.st.stars
+            pending.append(s)
         s["next_input"] = list(pads[f]) if f < len(pads) else None
         if args.objects:
             s["objects"] = emu.objects(near=emu.st.pos if args.radius else None, radius=args.radius, bhv=bhv)
         rows.append(s)
-        lines.append(f"f={f:>7} L{s['level']}A{s['area']} {s['action']} {s['action_name']:<14} pos={s['pos']} fv={s['fvel']} "
-                     f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} next_in={s['next_input']}")
+    advance(len(pads))
+    for s in rows:
+        f = s["frame"]
+        lv_name = s.get("level_name") or f"L{s['level']}"
+        lv_tag = f"L{s['level']}A{s['area']}({lv_name})"
+        lines.append(f"f={f:>7} {lv_tag:<15} {s['action']} {s['action_name']:<22} pos={s['pos']} fv={s['fvel']} "
+                     f"yaw={s['yaw']} c={s['coins']} st={s['stars']} rng={s['rng']} gt={s['gt']} "
+                     f"cameraSelectionFlags={s['cameraSelectionFlags']:#x} camera_yaw={s['camera_yaw']} "
+                     f"ttc_speed={s['ttc_speed']} time_stop={s['time_stop']:#x} "
+                     f"mario_time_stop={int(s['mario_time_stop'])} next_in={s['next_input']}")
+        if s["expected_next_star"] is not None:
+            lines.append(f"    expected_next_star={s['expected_next_star']}")
         if args.objects:
             for o in s["objects"]:
+                value = f" coin_value={o['coin_value']}" if o["coin_value"] is not None else ""
+                distance = f" d={o['dist']}" if o["dist"] is not None else ""
                 lines.append(f"     obj[{o['slot']:>3}] bhv={o['bhv']} it={o['interact']:<10} act={o['action']:<3} "
-                             f"bp={o['beh_params']} pos={o['pos']}" + (f" d={o['dist']}" if o["dist"] is not None else ""))
-    emit(args, {"file": args.m64, "rom": rom, "header_problems": problems, "frames": rows}, lines)
+                             f"bp={o['beh_params']} pos={o['pos']} move_yaw={o['move_yaw']} "
+                             f"forward_vel={o['forward_vel']}{value}{distance} "
+                             f"parentObj={o['parent_obj']} parent_slot={o['parent_slot']} "
+                             f"parent_bhv={o['parent_bhv']} oTimer={o['timer']} oVelY={o['vel_y']} "
+                             f"oIntangibleTimer={o['intangible_timer']}")
+    payload = {"file": args.m64, "rom": rom, "header_problems": problems, "frames": rows}
+    if tax is not None and tax["total"] > 0:
+        payload["cutscene_tax"] = tax
+        lines.append(f"TAX    {format_cutscene_tax(tax)}")
+    emit(args, payload, lines)
+    return 0
+
+
+def _collect_phases(path, forced_rom=None, from_frame=0, to_frame=None):
+    """Single-pass per-visit phase splitter: exit / hub / sel / gp + selector pads."""
+    hdr, pads = read_m64(path)
+    rom, _, problems = detect_rom(hdr, len(pads), forced_rom)
+    hi = len(pads) if to_frame is None else min(to_frame, len(pads))
+    lo = max(0, int(from_frame or 0))
+    if lo > hi:
+        raise CliError(f"--from {lo} > --to {hi} (movie has {len(pads)} inputs)")
+
+    emu = Emu(rom)
+    # Track transitions across 0..hi so the first visit inside [lo, hi] gets accurate exit/hub/sel!
+    prev_level = emu.st.level
+    prev_stars = emu.st.stars
+    prev_masks = emu.course_masks()
+
+    last_star_frame = None
+    last_star_exited = False
+    hub_enter_frame = None
+    pending_exit = None
+    pending_hub = None
+    sel_start = None
+    pending_sel = None
+    spawn_frame = None
+    load_frame = None
+    load_rng = None
+    spawn_rng = None
+
+    visits = []
+    selectors = []
+
+    for f in range(hi):
+        emu.step(pads[f])
+        st = emu.st
+        lv = st.level
+        act = st.action
+        cur_f = emu.frame
+
+        # Detect course -> hub exit completion.
+        if lv in HUB_LEVELS and prev_level not in HUB_LEVELS:
+            if last_star_frame is not None and not last_star_exited:
+                pending_exit = cur_f - last_star_frame
+                last_star_exited = True
+            hub_enter_frame = cur_f
+            sel_start = None
+
+        # Detect hub -> course load (start of act-select / level load in ACT_DISAPPEARED).
+        if lv not in HUB_LEVELS and prev_level in HUB_LEVELS:
+            if hub_enter_frame is not None:
+                pending_hub = cur_f - hub_enter_frame
+                hub_enter_frame = None
+            load_frame = cur_f
+            load_rng = st.rng
+            if act == 0x1300:
+                sel_start = (cur_f, lv, st.rng)
+                pending_sel = None
+                spawn_frame = None
+            else:
+                pending_sel = 0
+                spawn_frame = cur_f
+                spawn_rng = st.rng
+
+        # Detect act-select -> course spawn (leaving ACT_DISAPPEARED).
+        if sel_start is not None and (act != 0x1300 or lv != sel_start[1]):
+            s_load, s_lv, s_rng = sel_start
+            s_len = cur_f - s_load
+            is_main = s_lv in MAIN_COURSE_LEVELS
+            sel_rec = {
+                "level": s_lv,
+                "level_name": LEVEL_NAMES.get(s_lv, f"L{s_lv}"),
+                "load_frame": s_load,
+                "spawn_frame": cur_f,
+                "len": s_len,
+                "is_main_course": is_main,
+                "pad": (s_len - 44) if is_main else 0,
+                "load_rng": f"{s_rng:#06x}",
+                "spawn_rng": f"{st.rng:#06x}",
+            }
+            if cur_f >= lo:
+                selectors.append(sel_rec)
+            pending_sel = s_len
+            spawn_frame = cur_f
+            spawn_rng = st.rng
+            sel_start = None
+
+        # Detect star pickup (or Grand Star).
+        stars = st.stars
+        if stars != prev_stars:
+            masks = emu.course_masks()
+            bits = next_save_bits(prev_masks, masks)
+            course = bits[0]["course"] if bits else LEVEL_NAMES.get(lv, f"L{lv}")
+            mask = bits[0]["mask"] if bits else 0
+            if spawn_frame is not None and not (last_star_frame is not None and not last_star_exited):
+                gp = cur_f - spawn_frame
+                visit_exit, visit_hub, visit_sel = pending_exit, pending_hub, pending_sel
+                visit_load, visit_spawn = load_frame, spawn_frame
+                visit_load_rng, visit_spawn_rng = load_rng, spawn_rng
+            else:
+                # Non-exiting follow-up star in the same course (e.g. 100c -> S5).
+                gp = (cur_f - last_star_frame) if last_star_frame is not None else None
+                visit_exit = visit_hub = visit_sel = None
+                visit_load, visit_spawn = None, last_star_frame
+                visit_load_rng = visit_spawn_rng = None
+            is_main = lv in MAIN_COURSE_LEVELS
+            sel_pad = (visit_sel - 44) if (visit_sel is not None and is_main) else 0
+            if cur_f >= lo:
+                visits.append({
+                    "star_num": stars,
+                    "course": course,
+                    "mask": f"{mask:#04x}",
+                    "level": lv,
+                    "level_name": LEVEL_NAMES.get(lv, f"L{lv}"),
+                    "area": st.area,
+                    "star_frame": cur_f,
+                    "exit": visit_exit,
+                    "hub": visit_hub,
+                    "sel": visit_sel,
+                    "sel_pad": sel_pad,
+                    "is_main_course": is_main,
+                    "gp": gp,
+                    "load_frame": visit_load,
+                    "spawn_frame": visit_spawn,
+                    "load_rng": f"{visit_load_rng:#06x}" if visit_load_rng is not None else None,
+                    "spawn_rng": f"{visit_spawn_rng:#06x}" if visit_spawn_rng is not None else None,
+                })
+            last_star_frame = cur_f
+            last_star_exited = False
+            pending_exit = pending_hub = pending_sel = None
+            prev_masks = masks
+            prev_stars = stars
+
+        prev_level = lv
+
+    return {
+        "file": path,
+        "rom": rom,
+        "header_problems": problems,
+        "inputs": len(pads),
+        "from_frame": lo,
+        "to_frame": hi,
+        "visits": visits,
+        "selectors": selectors,
+        "selector_pads": [s for s in selectors if s["is_main_course"] and s["len"] != 44],
+    }
+
+
+def cmd_phases(args):
+    data = _collect_phases(args.m64, args.rom, args.from_frame, args.to_frame)
+    guide_data = None
+    guide_by_key = {}
+    if args.guide:
+        guide_data = _collect_phases(args.guide, args.guide_rom, 0, None)
+        for v in guide_data["visits"]:
+            guide_by_key.setdefault((v["course"], v["mask"]), v)
+
+    lines = [
+        f"PHASES {args.m64} ({data['rom'].upper()}, frames {data['from_frame']}..{data['to_frame']} / {data['inputs']})"
+        + (f" vs GUIDE {args.guide} ({guide_data['rom'].upper()})" if guide_data else ""),
+    ]
+    if guide_data:
+        lines.append(f"{'#':>3} {'star':<10} {'frame':>7} {'exit':>5} {'hub':>5} {'sel':>8} {'gp':>6} | {'g_sel':>5} {'g_gp':>6} {'d_gp':>6}")
+        lines.append("-" * 76)
+    else:
+        lines.append(f"{'#':>3} {'star':<10} {'frame':>7} {'exit':>5} {'hub':>5} {'sel':>8} {'gp':>6}  spawn_rng")
+        lines.append("-" * 64)
+
+    tot_exit = tot_hub = tot_sel = tot_pad = tot_gp = tot_g_gp = 0
+    for v in data["visits"]:
+        if v["exit"] is not None:
+            tot_exit += v["exit"]
+        if v["hub"] is not None:
+            tot_hub += v["hub"]
+        if v["sel"] is not None:
+            tot_sel += v["sel"]
+        if v["sel_pad"]:
+            tot_pad += v["sel_pad"]
+        if v["gp"] is not None:
+            tot_gp += v["gp"]
+        ex_s = str(v["exit"]) if v["exit"] is not None else "-"
+        hb_s = str(v["hub"]) if v["hub"] is not None else "-"
+        if v["sel"] is None:
+            sl_s = "-"
+        elif v["is_main_course"] and v["sel"] != 44:
+            sl_s = f"{v['sel']}*({v['sel_pad']:+d})"
+        else:
+            sl_s = str(v["sel"])
+        gp_s = str(v["gp"]) if v["gp"] is not None else "-"
+        tag = f"{v['course']}:{v['mask']}"
+        if guide_data:
+            gv = guide_by_key.get((v["course"], v["mask"]))
+            if gv is not None:
+                v["guide_sel"] = gv["sel"]
+                v["guide_gp"] = gv["gp"]
+                d_gp = (v["gp"] - gv["gp"]) if (v["gp"] is not None and gv["gp"] is not None) else None
+                v["delta_gp"] = d_gp
+                if gv["gp"] is not None:
+                    tot_g_gp += gv["gp"]
+                g_sl = str(gv["sel"]) if gv["sel"] is not None else "-"
+                g_gp = str(gv["gp"]) if gv["gp"] is not None else "-"
+                d_s = f"{d_gp:+d}" if d_gp is not None else "-"
+            else:
+                g_sl = g_gp = d_s = "-"
+            lines.append(f"{v['star_num']:>3} {tag:<10} {v['star_frame']:>7} {ex_s:>5} {hb_s:>5} {sl_s:>8} {gp_s:>6} | {g_sl:>5} {g_gp:>6} {d_s:>6}")
+        else:
+            rng_s = v["spawn_rng"] or "-"
+            lines.append(f"{v['star_num']:>3} {tag:<10} {v['star_frame']:>7} {ex_s:>5} {hb_s:>5} {sl_s:>8} {gp_s:>6}  {rng_s}")
+
+    data["totals"] = {
+        "visits": len(data["visits"]),
+        "exit": tot_exit,
+        "hub": tot_hub,
+        "sel": tot_sel,
+        "sel_pad": tot_pad,
+        "gp": tot_gp,
+        "guide_gp": tot_g_gp if guide_data else None,
+        "delta_gp": (tot_gp - tot_g_gp) if guide_data else None,
+    }
+    tot_line = f"TOTALS visits={len(data['visits'])} exit={tot_exit}f hub={tot_hub}f sel={tot_sel}f (pad={tot_pad:+d}f) gp={tot_gp}f"
+    if guide_data:
+        tot_line += f" | guide_gp={tot_g_gp}f (d_gp={tot_gp - tot_g_gp:+d}f)"
+    lines.append(tot_line)
+
+    pads_list = data["selector_pads"]
+    if pads_list:
+        lines.append(f"SELECTOR PADS (sel != 44 on main courses): {len(pads_list)} found, net {sum(s['pad'] for s in pads_list):+d}f")
+        for s in pads_list:
+            lines.append(
+                f"   L{s['level']:<2}({s['level_name']:<3}) load=f{s['load_frame']} spawn=f{s['spawn_frame']} "
+                f"sel={s['len']}f ({s['pad']:+d}f pad) rng={s['load_rng']}->{s['spawn_rng']}"
+            )
+    else:
+        lines.append("SELECTOR PADS: none (every main-course selector in range is exactly 44f)")
+
+    emit(args, data, lines)
+    return 0
+
+
+def forward_rng_calls(source, target):
+    """Shortest forward distance, including the rare seeds outside the main cycle."""
+    from tas120_explore.rng_toggles.mine_toggle_bank import RNG_INDEX, _rng_step, rng_distance
+
+    seen = set()
+    while source != target and source not in RNG_INDEX and source not in seen:
+        seen.add(source)
+        source = _rng_step(source)
+    if source == target:
+        return len(seen)
+    remaining = rng_distance(source, target)
+    return None if remaining is None else len(seen) + remaining
+
+
+def cmd_rng_budget(args):
+    if not math.isfinite(args.calls_per_frame) or args.calls_per_frame <= 0:
+        raise CliError("--calls-per-frame must be finite and positive")
+
+    def checkpoint(path, frame, forced_rom):
+        rom, pads, problems = load_power_on_movie(path, forced_rom)
+        if not 0 <= frame <= len(pads):
+            raise CliError(f"{path} frame {frame} is outside [0, {len(pads)}]")
+        emu = Emu(rom)
+        emu.run_to(pads, frame)
+        st = emu.st
+        return {"file": path, "rom": rom, "header_problems": problems, "frame": frame,
+                "seed": f"{st.rng:#06x}", "gt": st.gt, "level": st.level, "area": st.area,
+                "stars": st.stars}
+
+    reference_frame = args.at if args.ref_at is None else args.ref_at
+    candidate = checkpoint(args.candidate, args.at, args.rom_cand or args.rom)
+    reference = checkpoint(args.reference, reference_frame, args.rom_ref or args.rom)
+    calls = forward_rng_calls(int(candidate["seed"], 16), int(reference["seed"], 16))
+    # An exact rational quotient avoids overflow and rounding at frame boundaries.
+    rate_num, rate_den = args.calls_per_frame.as_integer_ratio()
+    frames = None if calls is None else (calls * rate_den + rate_num - 1) // rate_num
+    matching_checkpoint = all(candidate[k] == reference[k] for k in ("level", "area", "stars"))
+    gap = reference_frame - args.at if args.ref_at is not None and matching_checkpoint else None
+    margin = gap - frames if gap is not None and frames is not None else None
+    report = {"candidate": candidate, "reference": reference, "forward_calls": calls,
+              "calls_per_frame": args.calls_per_frame, "estimated_dial_frames": frames,
+              "gt_delta": reference["gt"] - candidate["gt"], "matching_level_area_stars": matching_checkpoint,
+              "checkpoint_frame_gap": gap, "estimated_dial_margin_frames": margin}
+    lines = [
+        f"{label} {row['file']} {row['rom'].upper()} f={row['frame']} "
+        f"L{row['level']}A{row['area']} stars={row['stars']} rng={row['seed']} gt={row['gt']}"
+        for label, row in (("CAND", candidate), ("REF ", reference))
+    ]
+    for row in (candidate, reference):
+        lines.extend(f"WARN {row['file']} {problem}" for problem in row["header_problems"])
+    lines.append("RNG target unreachable by forward calls" if calls is None else
+                 f"RNG {calls} forward calls, estimated {frames} dial frames at {args.calls_per_frame:g} calls/frame")
+    lines.append(f"Reference minus candidate global timer {report['gt_delta']:+d}")
+    if not matching_checkpoint:
+        lines.append("Checkpoint level, area or star count differs")
+    if margin is not None:
+        lines.append(f"Selected checkpoint gap {gap:+d}f, estimated margin after dialing {margin:+d}f")
+    emit(args, report, lines)
     return 0
 
 
@@ -760,13 +1509,18 @@ def cmd_audit_atlas(args):
     if not os.path.isfile(args.atlas):
         raise CliError(f"atlas not found: {args.atlas}")
     try:
-        json.load(open(args.atlas))
+        with open(args.atlas) as f:
+            json.load(f)
     except json.JSONDecodeError as e:
         raise CliError(f"atlas JSON syntax error: {e}\nFIX: fix the JSON (trailing commas / missing quotes are the usual cause).")
     hdr, pads = read_m64(args.ref_m64)
     rom, _, problems = detect_rom(hdr, len(pads), args.rom)
+    first = 0 if args.from_frame is None else args.from_frame
+    last = len(pads) if args.to_frame is None else args.to_frame
+    if not 0 <= first <= last <= len(pads):
+        raise CliError(f"invalid audit window {first}..={last} for a {len(pads)}-input movie")
     if not os.path.exists(ATLAS_AUDIT):
-        raise CliError(f"{ATLAS_AUDIT} missing; ask @oss2-engine (sole cargo owner) to build it. Never run cargo yourself.")
+        raise CliError(f"{ATLAS_AUDIT} missing. Run `oss2_cli.py doctor --fix`.")
     validate = None
     if not args.no_validate:
         vp = subprocess.run([ATLAS_AUDIT, "validate", "--atlas", args.atlas], capture_output=True, text=True)
@@ -785,6 +1539,10 @@ def cmd_audit_atlas(args):
     cmd = [ATLAS_AUDIT, "tas", "--atlas", args.atlas, "--m64", args.ref_m64, "--max-loops", str(args.max_loops)]
     if args.from_frame0:
         cmd.append("--from-frame0")
+    if args.from_frame is not None:
+        cmd += ["--from", str(args.from_frame)]
+    if args.to_frame is not None:
+        cmd += ["--to", str(args.to_frame)]
     cmd += args.extra
     env = dict(os.environ)
     env["OSS_ROM"] = ROM_FILE[rom]
@@ -886,6 +1644,9 @@ def tree_lineage(run_dir, node):
 
 
 def cmd_export(args):
+    reference = args.handoff_reference
+    if (reference is None) != (args.handoff_at is None) or (args.expect_next_star and not reference):
+        raise CliError("export handoff requires --handoff-reference and --handoff-at")
     run_dir = args.run_dir.rstrip("/")
     cells = load_cells(run_dir)
     if not cells:
@@ -931,6 +1692,11 @@ def cmd_export(args):
     if rom not in ("jp", "us"):
         raise CliError(f"cannot tell the run's ROM (got {rom!r}); pass --rom jp|us")
     out = args.out or os.path.join(run_dir, f"export_cell{c['cell'] if c['cell'] is not None else 'n' + str(c['node'])}.m64")
+    if reference is not None and (
+        os.path.realpath(out) == os.path.realpath(reference)
+        or (os.path.exists(out) and os.path.exists(reference) and os.path.samefile(out, reference))
+    ):
+        raise CliError("the export and handoff reference must be different files")
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     with open(out, "wb") as fp:
         fp.write(build_header(None, n_in, rom))
@@ -959,6 +1725,11 @@ def cmd_export(args):
         chk = v["checks"].get("expect_stars")
         if chk and chk.get("first_hit"):
             lines.append(f"       first_hit(stars>={c['stars']}) @ frame {chk['first_hit']['frame']}")
+    if reference is not None:
+        handoff = verify_handoff(out, reference, n_in, args.handoff_at, rom, args.expect_next_star)
+        result["handoff"] = handoff
+        lines.extend(handoff_lines(handoff))
+        rc = rc or int(not handoff["pass"])
     lines.append(f"NEXT   python3 tools/oss2_cli.py viewer-url {out}")
     emit(args, result, lines)
     return rc
@@ -1056,21 +1827,26 @@ def _gpu_sidecar_alive(host="127.0.0.1", port=18099):
 
 
 AI_BINDS_DIR = os.path.dirname(BASE_DIR)          # .../sm64-AI-binds (its own git repo)
-COMBINED_DIR = os.path.dirname(AI_BINDS_DIR)      # .../sm64-combined
 
 
 def agents_md_drift():
     """Problems with the two AGENTS.md copies (sm64-combined/ and sm64-AI-binds/, separate git
     repos): they must be byte-identical and each dir's CLAUDE.md must be a symlink to AGENTS.md."""
     problems = []
-    a = os.path.join(COMBINED_DIR, "AGENTS.md")
-    b = os.path.join(AI_BINDS_DIR, "AGENTS.md")
+    # Isolated slot worktrees are nested inside the canonical checkout.
+    # The two synchronized copies belong to that checkout and its parent.
+    binds = next((parent for parent in Path(BASE_DIR).parents
+                  if parent.name == "sm64-AI-binds" and parent.parent.name == "sm64-combined"),
+                 Path(AI_BINDS_DIR))
+    combined = binds.parent
+    a = combined / "AGENTS.md"
+    b = binds / "AGENTS.md"
     if not os.path.isfile(a) or not os.path.isfile(b):
         return [f"AGENTS.md missing: {a if not os.path.isfile(a) else b}"]
     with open(a, "rb") as fa, open(b, "rb") as fb:
         if fa.read() != fb.read():
             problems.append(f"AGENTS.md DRIFT: {b} differs from {a}. Edit {a} only, then `cp {a} {b}`.")
-    for d in (COMBINED_DIR, AI_BINDS_DIR):
+    for d in (combined, binds):
         c = os.path.join(d, "CLAUDE.md")
         if not (os.path.islink(c) and os.readlink(c) == "AGENTS.md"):
             problems.append(f"{c} must be a symlink to AGENTS.md (`ln -sf AGENTS.md {c}`).")
@@ -1160,8 +1936,10 @@ def cmd_doctor(args):
 # ---------------------------------------------------------------------------------------------
 INCUMBENTS = [
     # (label, path relative to BASE_DIR or absolute, note)
-    ("JP 120* master (verified incumbent)", "runs/pass2_compile/master_pass2_120star_jp_2fv7.m64",
-     "full JP 120-star run; compare every candidate against this"),
+    ("JP 120* live incumbent", "runs/ds_swarm/master_live_120star_jp.m64",
+     "current full JP 120-star run; compare candidates against this"),
+    ("JP 120* pass2 v7 baseline", "runs/pass2_compile/master_pass2_120star_jp_2fv7.m64",
+     "previous verified full JP 120-star baseline"),
     ("JP M1 fast prefix (to V040)", "runs/jp120_pass2/m1_to_v040_fast.m64",
      "faster first-half prefix used as --seed for later visits"),
     ("US 7310M reference (guide)", "/workspaces/sm64-combined/sm64-binds-jp/tas/tasvideos-7310M-120star.m64",
@@ -1197,8 +1975,13 @@ def _visit_rows(visit):
 
 def cmd_status(args):
     res = {"incumbents": [], "running_processes": _list_running_searches()}
+    # Swarm worktrees live under the main checkout's runs/ds_swarm directory.
+    shared_root, swarm, _ = BASE_DIR.partition("/runs/ds_swarm/")
     for label, rel, note in INCUMBENTS:
-        p = rel if os.path.isabs(rel) else os.path.join(BASE_DIR, rel)
+        p = os.path.join(BASE_DIR, rel)
+        shared = os.path.join(shared_root, rel)
+        if swarm and not os.path.isabs(rel) and not os.path.isfile(p) and os.path.isfile(shared):
+            p = rel = shared
         res["incumbents"].append({"label": label, "path": rel, "exists": os.path.isfile(p),
                                   "inputs": _m64_inputs(p), "note": note})
     if args.visit:
@@ -1265,7 +2048,10 @@ _TRIAL_COURSE_MAP = {
 _TRIAL_COURSE_BY_IDX = {v: k for k, v in _TRIAL_COURSE_MAP.items()}
 _TRIAL_GOAL_RE = re.compile(
     r"^(stars:\d+(@\d+\.\d+)?(\+[A-Za-z0-9_]+:(0[xX][0-9a-fA-F]+|\d+))*|"
-    r"keys:\d+(@\d+\.\d+)?|zone:\d+\.\d+|ddd|ending|credits)$"
+    r"keys:\d+(@\d+\.\d+)?|"
+    r"coins:\d+(@\d+\.\d+)?(\+(box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?))*|"
+    r"dialog(@\d+\.\d+)?(\+(coins:\d+(\.\.\d+)?|box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?|near:\d+:\d+))*|"
+    r"zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
 )
 
 
@@ -1274,14 +2060,71 @@ def _parse_trial_goal(spec):
     if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
         raise CliError(
             f"--trial-goal '{spec}' is invalid.\n"
-            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | zone:L.A | ddd | grandstar | ending | credits "
             "(e.g. stars:27@26.1+BBH:1 or stars:23@6.1)"
         )
+    if spec in ("grandstar", "grand-star"):
+        return {"kind": "grandstar"}
     if spec in ("ddd", "ending", "credits"):
         return {"kind": spec}
+    if spec.startswith("dialog"):
+        parts = spec[6:].split("+")
+        head = parts[0]
+        zone = tuple(int(x) for x in head[1:].split(".")) if head.startswith("@") else None
+        min_coins, max_coins = 0, 32767
+        bbox = None
+        keep_obj = None
+        near_obj = None
+        for p in parts[1:]:
+            if p.startswith("coins:"):
+                cs = p[6:]
+                if ".." in cs:
+                    lo_s, hi_s = cs.split("..", 1)
+                    min_coins, max_coins = int(lo_s), int(hi_s)
+                else:
+                    min_coins = int(cs)
+                if min_coins > max_coins:
+                    raise CliError(f"--trial-goal '{spec}': +coins min > max")
+            elif p.startswith("box:"):
+                v = [int(x) for x in p[4:].split(",")]
+                bbox = [min(v[i], v[i + 3]) for i in range(3)] + [max(v[i], v[i + 3]) for i in range(3)]
+            elif p.startswith("keep:"):
+                ks = p[5:]
+                slot_s, sep, bhv_s = ks.partition(":")
+                slot = int(slot_s)
+                if not (0 <= slot < jc.OBJECT_COUNT):
+                    raise CliError(f"--trial-goal '{spec}': +keep slot {slot} out of range 0..{jc.OBJECT_COUNT - 1}")
+                bhv = int(bhv_s, 16) if sep else None
+                keep_obj = (slot, bhv)
+            elif p.startswith("near:"):
+                slot_s, _, r_s = p[5:].partition(":")
+                slot, rad = int(slot_s), int(r_s)
+                if not (0 <= slot < jc.OBJECT_COUNT) or rad <= 0:
+                    raise CliError(f"--trial-goal '{spec}': invalid +near:{p[5:]}")
+                near_obj = (slot, rad)
+        return {"kind": "dialog", "zone": zone, "min_coins": min_coins, "max_coins": max_coins, "bbox": bbox, "keep_obj": keep_obj, "near_obj": near_obj}
     if spec.startswith("zone:"):
         l, a = spec[5:].split(".")
         return {"kind": "zone", "level": int(l), "area": int(a)}
+    if spec.startswith("coins:"):
+        parts = spec[6:].split("+")
+        head, _, z = parts[0].partition("@")
+        zone = tuple(int(x) for x in z.split(".")) if z else None
+        bbox = None
+        keep_obj = None
+        for p in parts[1:]:
+            if p.startswith("box:"):
+                v = [int(x) for x in p[4:].split(",")]
+                bbox = [min(v[i], v[i + 3]) for i in range(3)] + [max(v[i], v[i + 3]) for i in range(3)]
+            elif p.startswith("keep:"):
+                ks = p[5:]
+                slot_s, sep, bhv_s = ks.partition(":")
+                slot = int(slot_s)
+                if not (0 <= slot < jc.OBJECT_COUNT):
+                    raise CliError(f"--trial-goal '{spec}': +keep slot {slot} out of range 0..{jc.OBJECT_COUNT - 1}")
+                bhv = int(bhv_s, 16) if sep else None
+                keep_obj = (slot, bhv)
+        return {"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox, "keep_obj": keep_obj}
     if spec.startswith("keys:"):
         head, _, z = spec[5:].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
@@ -1296,8 +2139,9 @@ def _parse_trial_goal(spec):
         cu = cs.upper()
         if cu in _TRIAL_COURSE_MAP:
             cname = cu
-        elif cs.isdigit() and 0 <= int(cs) < 26:
-            cname = _TRIAL_COURSE_BY_IDX[int(cs)]
+        elif cs.isdigit() and 0 <= int(cs) <= 25:
+            # SM64 1-based course IDs: 0=CASTLE, 1=BOB, ..., 14=TTC, ..., 19=PSS, 25=CAKE.
+            cname = COURSES[int(cs)]
         else:
             raise CliError(f"--trial-goal '{spec}': unknown course '{cs}' in '+{p}'")
         if bs.lower().startswith("0x"):
@@ -1354,12 +2198,64 @@ def _parse_rng_targets(spec):
     return ",".join(f"0x{v:04x}" for v in vals)
 
 
+_BUTTON_MASKS = {
+    "A": 0x8000, "A_BUTTON": 0x8000,
+    "B": 0x4000, "B_BUTTON": 0x4000,
+    "Z": 0x2000, "Z_TRIG": 0x2000,
+    "START": 0x1000, "S": 0x1000, "START_BUTTON": 0x1000,
+    "DU": 0x0800, "DUP": 0x0800, "D-UP": 0x0800, "D_UP": 0x0800, "U_JPAD": 0x0800,
+    "DD": 0x0400, "DDOWN": 0x0400, "D-DOWN": 0x0400, "D_DOWN": 0x0400, "D_JPAD": 0x0400,
+    "DL": 0x0200, "DLEFT": 0x0200, "D-LEFT": 0x0200, "D_LEFT": 0x0200, "L_JPAD": 0x0200,
+    "DR": 0x0100, "DRIGHT": 0x0100, "D-RIGHT": 0x0100, "D_RIGHT": 0x0100, "R_JPAD": 0x0100,
+    "L": 0x0020, "L_TRIG": 0x0020,
+    "R": 0x0010, "R_TRIG": 0x0010,
+    "CU": 0x0008, "CUP": 0x0008, "C-UP": 0x0008, "C_UP": 0x0008, "U_CBUTTONS": 0x0008,
+    "CD": 0x0004, "CDOWN": 0x0004, "C-DOWN": 0x0004, "C_DOWN": 0x0004, "D_CBUTTONS": 0x0004,
+    "CL": 0x0002, "CLEFT": 0x0002, "C-LEFT": 0x0002, "C_LEFT": 0x0002, "L_CBUTTONS": 0x0002,
+    "CR": 0x0001, "CRIGHT": 0x0001, "C-RIGHT": 0x0001, "C_RIGHT": 0x0001, "R_CBUTTONS": 0x0001,
+}
+
+
+def _parse_button_mask(flag, spec):
+    """Parse 'A,Z' / '0x8000' / 'none' into a u16 button bitmask, matching obrrt_core::parse_button_mask."""
+    trimmed = spec.strip()
+    if not trimmed:
+        raise CliError(f"{flag}: button mask cannot be empty")
+    if trimmed.lower() in ("none", "off"):
+        return 0
+    mask = 0
+    for raw in trimmed.split(","):
+        tok = raw.strip()
+        if not tok:
+            raise CliError(f"{flag}: empty token in {spec!r}")
+        if tok.lower().startswith("0x"):
+            try:
+                bit = int(tok, 16)
+            except ValueError:
+                raise CliError(f"{flag}: invalid hex button mask {tok!r}")
+            if not 0 <= bit <= 0xFFFF:
+                raise CliError(f"{flag}: button mask {tok!r} out of u16 range")
+        elif tok.isdigit():
+            bit = int(tok)
+            if not 0 <= bit <= 0xFFFF:
+                raise CliError(f"{flag}: button mask {tok!r} out of u16 range")
+        else:
+            bit = _BUTTON_MASKS.get(tok.upper())
+            if bit is None:
+                raise CliError(f"{flag}: unknown button name {tok!r} in {spec!r}")
+        mask |= bit
+    return mask
+
+
 # Host/container settings the search may inherit; every other OSS_* / OSS2_* / OBRRT_* is stripped.
 CHILD_ENV_ALLOW = ("OSS_ROM", "OSS2_ALLOW_STALE", "RAYON_NUM_THREADS", "OSS_GPU_SIDECAR")
 # atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
 WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
-                       "--export-m64", "--seed", "--load-m64", "--load-run", "--trial-from", "--trial-goal",
-                       "--speed-from", "--rng-targets")
+                       "--export-m64", "--seed", "--load-m64", "--load-run", "--transplant-run",
+                       "--trial-from", "--trial-goal",
+                       "--speed-from", "--rng-targets", "--forbid-buttons", "--hold-buttons",
+                       "--dry-run", "--allow-long", "--background",
+                       "--no-rebuild", "--expect-stars", "--expect-grand-star")
 
 
 def child_env_for_search(environ):
@@ -1377,65 +2273,320 @@ def child_env_for_search(environ):
 # ---------------------------------------------------------------------------------------------
 # replay summary + incumbent regression check (used by `run` and `diagnose`)
 # ---------------------------------------------------------------------------------------------
-def _trial_goal_met(emu, tg):
-    """True when `emu` currently satisfies parsed `--trial-goal` dict `tg`."""
-    kind = tg["kind"]
+def _trial_busy(st):
+    """Mirror the atlas Busy facet, including its controllable cannon lane."""
+    if st.in_save_menu() or st.act_select or st.in_blocking_dialog():
+        return True
+    if st.action == 0x1371:  # ACT_IN_CANNON
+        return False
+    return st.play_mode != 0 or st.action == 0 or (st.action & jc.ACT_GROUP_MASK) == jc.ACT_GROUP_CUTSCENE
+
+
+def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
+    """Match TrialGoal::met_cell. Arrival bypasses the zone's busy gate."""
     st = emu.st
+    kind = tg["kind"]
+    if kind == "grandstar":
+        return st.stars >= 120 and _is_grand_star(st)
+    if busy is None:
+        busy = _trial_busy(st)
+    zone = (st.level, st.area)
+    accepts_zone = arrival or not busy
     if kind == "stars":
         if st.stars < tg["n"]:
             return False
-        if tg["zone"] is not None and (st.level, st.area) != tg["zone"]:
-            return False
+        if tg["zone"] is not None:
+            if zone != tg["zone"]:
+                return False
+            if not accepts_zone and not (tg["n"] >= 16 and _peach_ending(st, busy)):
+                return False
         if tg["req_masks"]:
-            masks = emu.course_masks()
-            for cname, rmask in tg["req_masks"].items():
-                if (masks.get(cname, 0) & rmask) != rmask:
-                    return False
+            if masks is None:
+                masks = emu.course_masks()
+            return all((masks.get(course, 0) & mask) == mask for course, mask in tg["req_masks"].items())
         return True
-    if kind == "keys":
-        flags = emu.save_flags()
-        keys = (1 if (flags & 0x10) else 0) + (1 if (flags & 0x20) else 0)
-        if keys < tg["n"]:
+    if kind == "dialog":
+        if st.action != 0x20001306:
             return False
-        return tg["zone"] is None or (st.level, st.area) == tg["zone"]
+        if not (tg["min_coins"] <= st.coins <= tg["max_coins"]):
+            return False
+        if tg["zone"] is not None and zone != tg["zone"]:
+            return False
+        bb = tg.get("bbox")
+        if bb is not None and not all(bb[i] <= st.pos[i] <= bb[i + 3] for i in range(3)):
+            return False
+        keep = tg.get("keep_obj")
+        if keep is not None:
+            slot, bhv = keep
+            off = emu.A["gObjectPool"] + slot * jc.OBJECT_SIZE
+            active = jc.read_i16(emu.b, off + jc.OBJ_activeFlags)
+            if not (active & 0x0001) or (bhv is not None and (jc.read_u32(emu.b, off + jc.OBJ_behavior) & 0xFFFFFF) != (bhv & 0xFFFFFF)):
+                return False
+        near = tg.get("near_obj")
+        if near is not None:
+            slot, rad = near
+            off = emu.A["gObjectPool"] + slot * jc.OBJECT_SIZE
+            if not (jc.read_i16(emu.b, off + jc.OBJ_activeFlags) & 0x0001):
+                return False
+            op = [jc.read_f32(emu.b, off + jc.OBJ_oPosX + 4 * k) for k in range(3)]
+            if math.dist(op, st.pos) > rad:
+                return False
+        return True
     if kind == "zone":
-        return (st.level, st.area) == (tg["level"], tg["area"])
+        return accepts_zone and zone == (tg["level"], tg["area"])
+    if kind == "coins":
+        bb = tg.get("bbox")
+        in_box = bb is None or all(bb[i] <= st.pos[i] <= bb[i + 3] for i in range(3))
+        keep = tg.get("keep_obj")
+        keep_ok = True
+        if keep is not None:
+            slot, bhv = keep
+            off = emu.A["gObjectPool"] + slot * jc.OBJECT_SIZE
+            active = jc.read_i16(emu.b, off + jc.OBJ_activeFlags)
+            keep_ok = bool(active & 0x0001) and (bhv is None or (jc.read_u32(emu.b, off + jc.OBJ_behavior) & 0xFFFFFF) == (bhv & 0xFFFFFF))
+        return st.coins >= tg["n"] and in_box and keep_ok and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
     if kind == "ddd":
-        return (emu.course_masks().get("DDD", 0) & 1) != 0 and st.level == 6 and st.area == 3
-    if kind == "ending":
-        return st.action == ACT_GRAND_STAR or st.level == 25
-    if kind == "credits":
-        return st.level == 25
+        if not accepts_zone or zone != (6, 3):
+            return False
+        if masks is None:
+            masks = emu.course_masks()
+        return bool(masks.get("DDD", 0) & 1)
+    flags = emu.save_flags()
+    # Keys count after the respective doors are unlocked as well.
+    keys = int(bool(flags & 0x50)) + int(bool(flags & 0xA0))
+    if kind == "keys":
+        return keys >= tg["n"] and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
+    if kind in ("ending", "credits"):
+        return keys >= 1 and st.stars >= 16 and (st.level == 25 or kind == "ending" and _peach_ending(st, busy))
     return False
 
 
-def replay_summary(path, rom=None, trial_goal=None, trial_from=0):
-    """Replay `path` from power-on (zero RAM edits): end stars, first frame of each star count, Grand Star frame.
-    When `trial_goal` is set, also records `trial_first_hit` and `trial_masks` at that exact frame."""
+def _is_grand_star(st):
+    return st.level == 34 and st.area == 1 and st.action == ACT_GRAND_STAR
+
+
+def _peach_ending(st, busy):
+    if not busy or (st.level, st.area) != (16, 1):
+        return False
+    x, y, z = map(int, st.pos)  # the engine uses the cell's integer position
+    return y >= 4000 and abs(x) <= 64 and abs(z) <= 64
+
+
+def _atlas_has_busy(atlas_path):
+    # When no atlas is available (e.g. older logs), use standard Busy semantics.
+    try:
+        with open(atlas_path) as f:
+            data = json.load(f)
+    except (OSError, TypeError, ValueError):
+        return True
+    pending = [data.get("atlas", data)]
+    while pending:
+        node = pending.pop()
+        if node.get("kind") == "Busy":
+            return True
+        pending.extend(node.get("children", []))
+    return False
+
+
+def _trial_milestone(emu):
+    st = emu.st
+    return {"frame": emu.frame, "level": st.level, "area": st.area, "pos": list(st.pos)}
+
+
+def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=None, tax_from=None, tax_to=None):
+    """Replay from power-on and record the first trial arrival, control, goal frames, and cutscene-tax breakdown."""
     hdr, pads = read_m64(path)
     rom, _, _ = detect_rom(hdr, len(pads), rom)
     emu = Emu(rom)
     tg = _parse_trial_goal(trial_goal) if trial_goal else None
+    has_busy = tg is not None and _atlas_has_busy(trial_atlas)
     first_at, grand, prev = {}, None, emu.st.stars
-    trial_hit, trial_masks = None, None
+    arrival, controllable, trial_hit, trial_masks, trial_save_flags = None, None, None, {}, None
+    trial_hit_action = None
+    trial_star_dance_frame = None
+    trial_from_stars = emu.st.stars if tg and trial_from == 0 else None
+    trial_from_masks = emu.course_masks() if tg and trial_from == 0 else None
+    req_masks_first_frame, req_masks_first_stars = None, None
+    milestones = {}
+    trial_rng_start = emu.st.rng if tg and trial_from == 0 else None
+    trial_rng_end = None
+    star_bits = {}
+    if tg and tg["kind"] == "stars":
+        for course, mask in tg["req_masks"].items():
+            for bit in range(7):
+                if mask & (1 << bit):
+                    star_bits[f"{course}:{bit + 1}"] = (course, 1 << bit)
+    progress = None
+    if tg and tg["kind"] in ("stars", "keys") and tg["zone"] is not None:
+        progress = dict(tg, zone=None)
+
+    eff_tax_from = tax_from if tax_from is not None else (trial_from if tg is not None else None)
+    tax = _new_cutscene_tax() if eff_tax_from is not None else None
+
     for p in pads:
         emu.step(p)
         s = emu.st.stars
         if s != prev:
             first_at.setdefault(s, emu.frame)
             prev = s
-        if grand is None and emu.st.action == ACT_GRAND_STAR:
+        if grand is None and _is_grand_star(emu.st):
             grand = emu.frame
-        if tg is not None and trial_hit is None and emu.frame >= trial_from and _trial_goal_met(emu, tg):
+        if tax is not None and emu.frame >= eff_tax_from:
+            in_tax_end = (emu.frame <= tax_to) if tax_to is not None else (trial_hit is None)
+            if in_tax_end:
+                _record_cutscene_tax(tax, emu.frame, emu.st.action, getattr(emu.st, "time_stop", 0))
+        if tg and emu.frame == trial_from and trial_from > 0:
+            trial_rng_start = emu.st.rng
+            trial_from_stars = emu.st.stars
+            trial_from_masks = emu.course_masks()
+        if tg is None or emu.frame < trial_from:
+            continue
+        need_masks = bool(star_bits) or tg["kind"] == "ddd"
+        masks = emu.course_masks() if need_masks else None
+        if tg["kind"] == "stars" and tg["req_masks"] and req_masks_first_frame is None:
+            if all((masks.get(c, 0) & m) == m for c, m in tg["req_masks"].items()):
+                req_masks_first_frame = emu.frame
+                req_masks_first_stars = emu.st.stars
+        if trial_hit is not None and controllable is not None and (
+            tg["kind"] != "stars" or trial_star_dance_frame is not None
+        ):
+            continue
+        for label, (course, mask) in star_bits.items():
+            if label not in milestones and masks.get(course, 0) & mask:
+                milestones[label] = _trial_milestone(emu)
+        if progress is not None and "progress" not in milestones and _trial_goal_met(emu, progress, busy=False, masks=masks):
+            milestones["progress"] = _trial_milestone(emu)
+        busy = _trial_busy(emu.st)
+        if _trial_goal_met(emu, tg, busy=busy, arrival=True, masks=masks):
+            if arrival is None:
+                arrival = emu.frame
+            if not busy and controllable is None:
+                controllable = emu.frame
+        if trial_hit is None and _trial_goal_met(emu, tg, busy=has_busy and busy, masks=masks):
             trial_hit = emu.frame
-            trial_masks = {k: v for k, v in emu.course_masks().items() if v}
-    out = {"file": path, "rom": rom, "inputs": len(pads), "stars": emu.st.stars,
-           "star_frame": first_at.get(emu.st.stars), "first_at": first_at, "grand_frame": grand}
-    if trial_goal is not None:
-        out["trial_goal"] = trial_goal
-        out["trial_first_hit"] = trial_hit
-        out["trial_masks"] = trial_masks or {}
+            trial_hit_action = emu.st.action
+            trial_rng_end = emu.st.rng
+            trial_masks = {k: v for k, v in (masks if masks is not None else emu.course_masks()).items() if v}
+            trial_save_flags = emu.save_flags() if hasattr(emu, "save_flags") else None
+            if tg["kind"] == "stars" and emu.st.action != ACT_FALL_AFTER_STAR_GRAB:
+                trial_star_dance_frame = emu.frame
+        elif (
+            trial_hit is not None
+            and tg["kind"] == "stars"
+            and trial_star_dance_frame is None
+            and emu.st.action != ACT_FALL_AFTER_STAR_GRAB
+        ):
+            trial_star_dance_frame = emu.frame
+
+    end_stars = emu.st.stars
+    end_save_flags = emu.save_flags() if hasattr(emu, "save_flags") else None
+    end_action = emu.st.action
+    # If the movie ends mid-air in FALL_AFTER_STAR_GRAB (0x1904) on a stars trial, settle
+    # deterministic neutral frames until landing / STAR_DANCE_* so air-grab exports are
+    # compared on their true star-dance start / grounded frame!
+    if (
+        tg is not None
+        and tg["kind"] == "stars"
+        and trial_hit is not None
+        and trial_star_dance_frame is None
+        and end_action == ACT_FALL_AFTER_STAR_GRAB
+    ):
+        for _ in range(120):
+            emu.step((0, 0, 0))
+            if emu.st.action != ACT_FALL_AFTER_STAR_GRAB:
+                trial_star_dance_frame = emu.frame
+                break
+
+    out = {"file": path, "rom": rom, "inputs": len(pads), "stars": end_stars,
+           "star_frame": first_at.get(end_stars), "first_at": first_at, "grand_frame": grand,
+           "save_flags": end_save_flags, "end_action": end_action}
+    if tax is not None and tax["total"] > 0:
+        out["cutscene_tax"] = tax
+    if tg is not None:
+        out.update(trial_goal=trial_goal, trial_first_hit=trial_hit, trial_arrival_frame=arrival,
+                   trial_controllable_frame=controllable, trial_hit_action=trial_hit_action,
+                   trial_star_dance_frame=trial_star_dance_frame,
+                   trial_masks=trial_masks,
+                   trial_save_flags=trial_save_flags, trial_milestones=milestones,
+                   trial_from_stars=trial_from_stars,
+                   trial_from_masks={k: v for k, v in (trial_from_masks or {}).items() if v},
+                   trial_req_masks_first_frame=req_masks_first_frame,
+                   trial_req_masks_first_stars=req_masks_first_stars)
+        if trial_rng_start is not None and trial_rng_end is not None:
+            from tas120_explore.rng_toggles.mine_toggle_bank import RNG_CYCLE_LEN, rng_distance
+
+            out["trial_rng"] = {
+                "from_seed": f"{trial_rng_start:#06x}", "goal_seed": f"{trial_rng_end:#06x}",
+                "calls_mod_cycle": rng_distance(trial_rng_start, trial_rng_end), "cycle": RNG_CYCLE_LEN,
+            }
     return out
+
+
+def _validate_trial_goal_vs_baseline(trial, baseline, trial_from, raw_spec):
+    """Reject mismatched `stars:N` vs `COURSE:BIT` against the loaded incumbent before launching search."""
+    if not trial or trial.get("kind") != "stars" or not trial.get("req_masks"):
+        return
+    want_n = trial["n"]
+    req_masks = trial["req_masks"]
+    bits_desc = "+".join(f"{c}:{m:#x}" for c, m in req_masks.items())
+    from_stars = baseline.get("trial_from_stars")
+    from_masks = baseline.get("trial_from_masks") or {}
+    uncollected = [f"{c}:{m & ~from_masks.get(c, 0):#x}" for c, m in req_masks.items() if (from_masks.get(c, 0) & m) != m]
+    if from_stars is not None and uncollected and want_n <= from_stars:
+        raise CliError(
+            f"--trial-goal '{raw_spec}' disagrees with loaded incumbent at --trial-from {trial_from}: "
+            f"incumbent already has st={from_stars}, so collecting uncollected {','.join(uncollected)} "
+            f"requires stars:>= {from_stars + 1} (got stars:{want_n}).\n"
+            f"FIX: pass --trial-goal stars:{from_stars + len(uncollected)}+{bits_desc} (or check --trial-from)."
+        )
+    hit_stars = baseline.get("trial_req_masks_first_stars")
+    hit_frame = baseline.get("trial_req_masks_first_frame")
+    if hit_stars is not None and hit_stars != want_n:
+        raise CliError(
+            f"--trial-goal '{raw_spec}' mismatches loaded incumbent: in {baseline.get('file')}, "
+            f"{bits_desc} is first satisfied at st={hit_stars} (f{hit_frame}), NOT stars:{want_n}!\n"
+            f"WHY: a mismatched stars:N either waits past {bits_desc} for an extra star or fails before {bits_desc} is collected.\n"
+            f"FIX: use stars:{hit_stars}+{bits_desc} (or adjust the COURSE:BIT mask to match stars:{want_n})."
+        )
+
+
+def _trial_summary_line(summary):
+    def frame(key):
+        value = summary.get(key)
+        return "-" if value is None else f"f{value}"
+
+    line = (f"arrival={frame('trial_arrival_frame')} controllable={frame('trial_controllable_frame')} "
+            f"goal={frame('trial_first_hit')}")
+    if summary.get("trial_star_dance_frame") is not None:
+        line += f" dance=f{summary['trial_star_dance_frame']}"
+    for name, milestone in summary.get("trial_milestones", {}).items():
+        line += f" {name}=f{milestone['frame']}@L{milestone['level']}A{milestone['area']}"
+    if rng := summary.get("trial_rng"):
+        line += (f" rng={rng['from_seed']}->{rng['goal_seed']}"
+                 f" calls={rng['calls_mod_cycle']} (mod {rng['cycle']})")
+    return line
+
+
+def _save_flags_int(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return int(value, 0)
+    return int(value)
+
+
+def _check_lost_save_flags(base_sf, new_sf, label_ctx):
+    bsf = _save_flags_int(base_sf)
+    nsf = _save_flags_int(new_sf)
+    if bsf is not None and nsf is not None and (nsf & bsf) != bsf:
+        missing = bsf & ~nsf
+        names = [nm for bit, nm in SAVE_FLAG_BITS.items() if missing & bit]
+        label = ",".join(names) if names else f"{missing:#x}"
+        return (
+            f"REGRESSION (lost_save_flags): export dropped save_flags {label} "
+            f"(export {nsf:#010x} vs incumbent {bsf:#010x}{label_ctx})"
+        )
+    return None
 
 
 def compare_to_baseline(base, new):
@@ -1446,17 +2597,68 @@ def compare_to_baseline(base, new):
         if nf is None:
             return False, (f"REGRESSION: export never reached {tg} "
                            f"(export {new['stars']}* / {new['inputs']} inputs)"), None
+        # Older run directories stored arrival as trial_first_hit.
+        if "trial_arrival_frame" not in base and "trial_arrival_frame" in new:
+            nf = new["trial_arrival_frame"]
         bmasks = base.get("trial_masks") or {}
         nmasks = new.get("trial_masks") or {}
         if bmasks and nmasks != bmasks:
             diffs = [f"{c}: {nmasks.get(c, 0):#04x} != incumbent {bmasks.get(c, 0):#04x}"
                      for c in sorted(set(bmasks) | set(nmasks)) if bmasks.get(c, 0) != nmasks.get(c, 0)]
             return False, f"REGRESSION (wrong_star_mask): star bitmask mismatch at {tg} ({', '.join(diffs)})", None
+        bsf = base.get("trial_save_flags")
+        if bsf is None:
+            bsf = base.get("save_flags")
+        nsf = new.get("trial_save_flags")
+        if nsf is None:
+            nsf = new.get("save_flags")
+        if sf_err := _check_lost_save_flags(bsf, nsf, f" at {tg}"):
+            return False, sf_err, None
         bf = base.get("trial_first_hit")
         if bf is None:
             return True, f"{tg} at f{nf} (incumbent had no trial_first_hit)", None
+        if tg.startswith("stars:"):
+            base_ctrl = base.get("trial_controllable_frame")
+            new_ctrl = new.get("trial_controllable_frame")
+            base_hit_act = base.get("trial_hit_action")
+            base_dance = base.get("trial_star_dance_frame")
+            if base_dance is None and base_hit_act != ACT_FALL_AFTER_STAR_GRAB:
+                base_dance = bf
+            new_dance = new.get("trial_star_dance_frame")
+            if new.get("end_action") == ACT_FALL_AFTER_STAR_GRAB:
+                new_land = new_dance if new_dance is not None else new_ctrl
+                base_land = base_dance if base_dance is not None else base_ctrl
+                if new_land is None or base_land is None:
+                    return False, (
+                        f"REGRESSION (fall_after_star_grab): export ends in FALL_AFTER_STAR_GRAB (0x00001904) "
+                        f"without a verified earlier star-dance/grounded frame "
+                        f"(export dance={new_dance}, ctrl={new_ctrl} vs incumbent dance={base_dance}, ctrl={base_ctrl})"
+                    ), None
+                dance_saved = base_land - new_land
+                if new_land >= base_land:
+                    return False, (
+                        f"REGRESSION (fall_after_star_grab): export ends in FALL_AFTER_STAR_GRAB (0x00001904); "
+                        f"star-dance/grounded f{new_land} does not beat incumbent f{base_land} "
+                        f"({dance_saved:+d}f; touch f{nf} vs f{bf})"
+                    ), dance_saved
+                return True, (
+                    f"{tg} dance/grounded f{new_land} vs incumbent f{base_land} "
+                    f"({dance_saved:+d}f; touch f{nf} vs f{bf})"
+                ), dance_saved
+            if base_dance is not None and new_dance is not None and new_dance > base_dance:
+                return False, (
+                    f"REGRESSION (fall_after_star_grab): {tg} star-dance/grounded f{new_dance} "
+                    f"slower than incumbent f{base_dance} ({base_dance - new_dance:+d}f; touch f{nf} vs f{bf})"
+                ), base_dance - new_dance
+            if base_ctrl is not None and new_ctrl is not None and new_ctrl > base_ctrl:
+                return False, (
+                    f"REGRESSION (slower_controllable): {tg} controllable=f{new_ctrl} vs incumbent f{base_ctrl} "
+                    f"({base_ctrl - new_ctrl:+d}f; earlier air grab lost frames before dance exit)"
+                ), base_ctrl - new_ctrl
         saved = bf - nf
         return saved >= 0, f"{tg} f{nf} vs incumbent f{bf} ({saved:+d}f)", saved
+    if sf_err := _check_lost_save_flags(base.get("save_flags"), new.get("save_flags"), ""):
+        return False, sf_err, None
     if base.get("grand_frame"):
         if not new.get("grand_frame"):
             return False, (f"REGRESSION: export lost the Grand Star (export {new['stars']}* / {new['inputs']} inputs; "
@@ -1507,7 +2709,18 @@ def diagnose_run(run_dir, replay=True):
     cmd_path, log_path = os.path.join(run_dir, "cmd.txt"), os.path.join(run_dir, "search.log")
     if not os.path.isfile(log_path):
         raise CliError(f"{run_dir} has no search.log: not an `oss2_cli.py run --out` directory")
-    flags = _cmd_flags(open(cmd_path).read()) if os.path.isfile(cmd_path) else {}
+    if os.path.isfile(cmd_path):
+        with open(cmd_path) as f:
+            cmd_line = f.read()
+    else:
+        cmd_line = ""
+    flags = _cmd_flags(cmd_line)
+    cmd_tokens = shlex.split(cmd_line)
+    atlas = flags.get("--atlas")
+    if not atlas:
+        # Existing cmd.txt files place the atlas immediately after atlas_search.
+        atlas = next((arg for exe, arg in zip(cmd_tokens, cmd_tokens[1:])
+                      if os.path.basename(exe) == "atlas_search" and not arg.startswith("--")), None)
     rom = _rom_tag(flags.get("--rom")) or "jp"
     rel = lambda p: os.path.relpath(p, BASE_DIR) if isinstance(p, str) and os.path.isabs(p) else p
     export = flags.get("--export-m64") or os.path.join(run_dir, "best.m64")
@@ -1534,7 +2747,7 @@ def diagnose_run(run_dir, replay=True):
             elif s.startswith("done:"):
                 done = s
             else:
-                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported "):
+                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives ("):
                     if s.startswith(key):
                         last[key] = s
     if alive:
@@ -1562,54 +2775,111 @@ def diagnose_run(run_dir, replay=True):
     base = None
     bpath = os.path.join(run_dir, "baseline.json")
     if os.path.isfile(bpath):
-        base = json.load(open(bpath))
-    if tg and (base is None or base.get("mode") != "trial"):
+        with open(bpath) as f:
+            base = json.load(f)
+    if tg and (base is None or "trial_arrival_frame" not in base):
         if replay and load_m64 and os.path.isfile(load_m64):
-            base = replay_summary(load_m64, rom, trial_goal=tg, trial_from=tfrom)
+            base = replay_summary(load_m64, rom, trial_goal=tg, trial_from=tfrom, trial_atlas=atlas,
+                                  tax_from=trial_lo, tax_to=sto or None)
             base["mode"] = "trial"
     elif base is None and replay and load_m64 and os.path.isfile(load_m64):
-        base = replay_summary(load_m64, rom)
+        base = replay_summary(load_m64, rom, tax_from=trial_lo if trial_lo > 0 else None, tax_to=sto or None)
     if goals and base and base.get("mode") != "trial" and goals[0][1] < base["stars"]:
         g = goals[0]
         add("FAIL", "false_goal", f"`GOAL REACHED LIVE` promoted a {g[1]}* route ({g[0]}f) while the loaded incumbent has "
             f"{base['stars']}*: the search optimized a truncated goal (fixed in oss2 ending_cell; rebuild with doctor --fix)")
     new = None
+    improved = False
     if not alive:
         if not os.path.isfile(export):
             add("FAIL", "no_export", f"no export at {rel(export)} (goal not reached)")
         elif replay:
-            new = replay_summary(export, rom, trial_goal=tg, trial_from=tfrom)
+            new = replay_summary(export, rom, trial_goal=tg, trial_from=tfrom, trial_atlas=atlas,
+                                 tax_from=trial_lo if (tg or trial_lo > 0) else None, tax_to=sto or None)
             want = None
             if tg and tg.startswith("stars:"):
                 want = int(re.match(r"stars:(\d+)", tg).group(1))
             if want is not None and new["stars"] < want:
                 add("FAIL", "export_short", f"export has {new['stars']}* < --trial-goal {want}*")
+            if tg and "trial_arrival_frame" in new:
+                add("INFO", "trial_endpoints", _trial_summary_line(new))
+                if new["trial_first_hit"] is None and base is None:
+                    add("FAIL", "trial_endpoint_unreached", f"export never reached the {tg} trial endpoint")
             if base:
                 ok, msg, saved = compare_to_baseline(base, new)
                 nxt = f"python3 tools/oss2_cli.py diff {rel(export)} {rel(base['file'])} --rom {rom}"
                 if not ok:
-                    code = "wrong_star_mask" if "wrong_star_mask" in msg else "regression"
+                    code = ("wrong_star_mask" if "wrong_star_mask" in msg
+                            else "lost_save_flags" if "lost_save_flags" in msg
+                            else "false_goal" if "fall_after_star_grab" in msg
+                            else "regression")
                     add("FAIL", code, msg, nxt)
                 elif not saved:
                     add("WARN", "no_gain", msg)
                 else:
+                    improved = True
                     exp_flag = (f" --expect-stars {new['stars']}" if base.get("mode") == "trial"
                                 else (" --expect-grand-star" if base.get("grand_frame") else f" --expect-stars {base['stars']}"))
+                    if tg in ("grandstar", "grand-star"):
+                        exp_flag += " --expect-grand-star"
                     add("PASS", "improved", msg + f" -> verify: python3 tools/oss2_cli.py verify {rel(export)} --rom {rom}{exp_flag}")
             else:
                 add("INFO", "export", f"export {rel(export)}: {new['stars']}*, {new['inputs']} inputs, "
                     f"grand star {'f' + str(new['grand_frame']) if new['grand_frame'] else 'no'}")
+            if (
+                new.get("end_action") == ACT_FALL_AFTER_STAR_GRAB
+                and base is None
+                and not any(x["code"] == "false_goal" for x in out)
+            ):
+                add("WARN", "false_goal",
+                    "export ends in FALL_AFTER_STAR_GRAB (0x00001904): verify exit/controllable frame before claiming a gain")
+    tax = (new or {}).get("cutscene_tax") or (base or {}).get("cutscene_tax")
+    if tax and tax.get("total", 0) > 0:
+        tax_ratio = tax["cutscene"] / tax["total"]
+        tax_lvl = "WARN" if (tax["cutscene"] > 0 and (tax_ratio >= 0.40 or (not improved and base is not None))) else "INFO"
+        add(tax_lvl, "cutscene_tax", format_cutscene_tax(tax))
 
     # --- 4. directives (run/stats.json) ---
     stats_path = os.path.join(run_dir, "run", "stats.json")
-    stats = json.load(open(stats_path)) if os.path.isfile(stats_path) else {}
+    stats = {}
+    if os.path.isfile(stats_path):
+        with open(stats_path) as f:
+            stats = json.load(f)
     kinds = stats.get("ga", {}).get("kinds", {})
+    proactive_tech = (
+        "Tech::SquishCancel", "Tech::SafeLand", "WallKick::Redirect",
+        "WallKick::Chain", "Tech::BrakingHsg", "Tech::PoleRedirect",
+        "Tech::BooOverlap", "Tech::ShellRejump", "Swim::Breaststroke",
+    )
+    if kinds:
+        ranked = sorted(
+            ((n, v) for n, v in kinds.items() if v.get("tried", 0) > 0),
+            key=lambda kv: (-kv[1].get("tried", 0), -(kv[1].get("added", 0) + kv[1].get("improved", 0)), kv[0]),
+        )
+        shown = list(ranked[:10])
+        shown_names = {n for n, _ in shown}
+        for tech in proactive_tech:
+            if tech in kinds and kinds[tech].get("tried", 0) > 0 and tech not in shown_names:
+                shown.append((tech, kinds[tech]))
+        if shown:
+            summary = " ".join(
+                f"{n}:{v.get('tried', 0)}/{v.get('met', 0)}/+{v.get('added', 0) + v.get('improved', 0)}"
+                for n, v in shown
+            )
+            add("INFO", "directives_top", summary)
+    elif last.get("directives ("):
+        add("INFO", "directives_top", last["directives ("].split(":", 1)[-1].strip())
     broken = sorted(((n, v["tried"]) for n, v in kinds.items() if v.get("tried", 0) >= 20 and v.get("met", 0) == 0),
                     key=lambda x: -x[1])
+    loaded_improvement = load_m64 is not None and improved
     if broken:
-        add("WARN", "broken_directives", f"{len(broken)} directive(s) tried>=20 met=0: "
-            + ", ".join(f"{n}({t})" for n, t in broken[:8]),
-            "fix the Directive or drop it via the atlas `exclude_directives` / `directive_weights` (skill oss2-directives-eta)")
+        # A replay-confirmed gain on a loaded route can come from the route GA
+        # even when a registry directive completes none of its attempts.
+        next_cmd = None if loaded_improvement else (
+            "fix the Directive or drop it via the atlas `exclude_directives` / `directive_weights` (skill oss2-directives-eta)"
+        )
+        add("INFO" if loaded_improvement else "WARN", "broken_directives", f"{len(broken)} directive(s) tried>=20 met=0: "
+            + ", ".join(f"{n}({t})" for n, t in broken[:8]), next_cmd)
     tot_f = sum(v.get("frames", 0) for v in kinds.values())
     tot_i = sum(v.get("improved", 0) for v in kinds.values())
     if tot_f:
@@ -1638,6 +2908,9 @@ def diagnose_run(run_dir, replay=True):
                    or (g["best_frames"] >= trial_lo and (trial_hi is None or g["best_frames"] <= trial_hi))]
     for g in stalled[:5]:
         bf = g.get("best_frames")
+        if bf is None and loaded_improvement and (tg or trial_lo > 0):
+            add("INFO", "stalled_stage", f"Stage {g['name']}: {g['visits']:.0f} expansions, ~0% progress (frame unavailable)")
+            continue
         insp_f = max(bf, trial_lo) if bf is not None else "<F>"
         add("WARN", "stalled_stage", f"Stage {g['name']}: {g['visits']:.0f} expansions, ~0% progress",
             f"python3 tools/oss2_cli.py inspect {rel(export if os.path.isfile(export) else (load_m64 or '<best.m64>'))} "
@@ -1668,9 +2941,13 @@ def diagnose_run(run_dir, replay=True):
     elif (tg or trial_lo > 0) and (export if os.path.isfile(export) else load_m64):
         tgt = export if os.path.isfile(export) else load_m64
         fr = (new.get("trial_first_hit") if new else None) or (new["inputs"] if new else None) or trial_lo
+        last_frame = new["inputs"] if new else _m64_inputs(tgt)
         fr = max(fr, trial_lo)
-        f0 = max(fr - 30, trial_lo, 0)
-        add("INFO", "inspect", f"trial window end at f{fr}",
+        if last_frame is not None:
+            fr = min(fr, last_frame)
+        f0 = min(fr, max(fr - 30, trial_lo, 0))
+        message = f"export ends at f{fr}, before trial start f{trial_lo}" if fr < trial_lo else f"trial window end at f{fr}"
+        add("INFO", "inspect", message,
             f"python3 tools/oss2_cli.py inspect {rel(tgt)} --rom {rom} --frames {f0},{fr} --objects --radius 5000")
     return out
 
@@ -1687,6 +2964,70 @@ def cmd_diagnose(args):
     lines.append(f"RESULT {verdict}")
     emit(args, {"run_dir": args.run_dir, "result": verdict, "findings": findings}, lines)
     return {"OK": 0, "WARN": 1, "FAIL": 2}[verdict]
+
+
+def _guide_replay_rom(path, target_rom):
+    if path is None:
+        return target_rom
+    low = str(path).lower()
+    if low in ROM_FILE:
+        return low
+    for tag, known in ROM_FILE.items():
+        if os.path.realpath(path) == os.path.realpath(known):
+            return tag
+    with open(path, "rb") as fp:
+        header = fp.read(0x40)
+    if len(header) == 0x40 and header[:4] == b"\x80\x37\x12\x40":
+        if tag := COUNTRY_TO_ROM.get(header[0x3E]):
+            return tag
+    raise CliError(f"cannot infer a replay ROM from --guide-rom {path}")
+
+
+def _prepare_guide(extra, target_rom, seed):
+    # Resolve shorthand `--guide-rom jp|us` aliases to real ROM paths in-place.
+    for i, tok in enumerate(extra):
+        if tok == "--guide-rom" and i + 1 < len(extra) and extra[i + 1].lower() in ROM_FILE:
+            extra[i + 1] = ROM_FILE[extra[i + 1].lower()]
+        elif tok.startswith("--guide-rom="):
+            v = tok.split("=", 1)[1].lower()
+            if v in ROM_FILE:
+                extra[i] = f"--guide-rom={ROM_FILE[v]}"
+    flags = _cmd_flags(shlex.join(extra))
+    guide = flags.get("--guide-m64")
+    if not isinstance(guide, str) or not os.path.isfile(guide):
+        return
+    guide_path = flags.get("--guide-rom")
+    guide_from = flags.get("--guide-from")
+    if guide_path is None or (seed and isinstance(guide_from, str)):
+        header, pads = read_m64(guide)
+        info = header_info(header, len(pads))
+        header_rom = info["rom_by_crc"] or info["rom_by_country"]
+        if guide_path is None and header_rom and header_rom != target_rom and os.path.isfile(ROM_FILE[header_rom]):
+            guide_path = ROM_FILE[header_rom]
+            extra += ["--guide-rom", guide_path]
+            print(f"[oss2_cli] Auto-adding --guide-rom {guide_path} "
+                  f"(guide is {header_rom.upper()}, target is {target_rom.upper()}).", file=sys.stderr)
+    if not seed or not isinstance(guide_from, str):
+        return
+    try:
+        # The native guide retains records for input indices >= guide_from.
+        # The first record is the state after that input.
+        first = int(guide_from) + 1
+        if not 1 <= first <= len(pads):
+            return  # native validation reports invalid guide windows
+        _, seed_pads = read_m64(seed)
+        seed_emu = Emu(target_rom)
+        seed_emu.run_to(seed_pads, len(seed_pads))
+        guide_emu = Emu(_guide_replay_rom(guide_path, target_rom))
+        guide_emu.run_to(pads, first)
+        distance = math.dist(seed_emu.st.pos, guide_emu.st.pos)
+        if distance > 2000:
+            a, b = seed_emu.st, guide_emu.st
+            print(f"[oss2_cli] WARN: guide start (L{b.level}A{b.area} f{first}, --guide-from {guide_from}) "
+                  f"is {distance:.0f}u from the seed endpoint (L{a.level}A{a.area} f{len(seed_pads)}). "
+                  "Check the guide slice and ROM before searching.", file=sys.stderr)
+    except (ValueError, TypeError, CliError, OSError, RuntimeError) as exc:
+        print(f"[oss2_cli] WARN: could not compare the guide start and seed endpoint: {exc}", file=sys.stderr)
 
 
 def cmd_run(args):
@@ -1712,9 +3053,15 @@ def cmd_run(args):
         if args.trial_from < 0:
             raise CliError("--trial-from must be a frame >= 0")
         native += ["--trial-from", str(args.trial_from)]
+    trial = None
     if args.trial_goal is not None:
-        _parse_trial_goal(args.trial_goal)
+        trial = _parse_trial_goal(args.trial_goal)
         native += ["--trial-goal", args.trial_goal]
+        if trial["kind"] == "grandstar":
+            if args.expect_stars is None:
+                args.expect_stars = 120
+            args.expect_grand_star = True
+    expect_save_flags_mask = _parse_save_flags(getattr(args, "expect_save_flags", None))
     if args.speed_from is not None:
         if args.speed_from < 0:
             raise CliError("--speed-from must be a frame >= 0")
@@ -1724,11 +3071,34 @@ def cmd_run(args):
         native += ["--speed-from", str(args.speed_from)]
     if args.rng_targets is not None:
         native += ["--rng-targets", _parse_rng_targets(args.rng_targets)]
+    forbid_mask = _parse_button_mask("--forbid-buttons", args.forbid_buttons) if getattr(args, "forbid_buttons", None) is not None else 0
+    hold_mask = _parse_button_mask("--hold-buttons", args.hold_buttons) if getattr(args, "hold_buttons", None) is not None else 0
+    if forbid_mask & hold_mask:
+        raise CliError(f"--forbid-buttons (0x{forbid_mask:04x}) and --hold-buttons (0x{hold_mask:04x}) overlap on 0x{forbid_mask & hold_mask:04x}")
+    if getattr(args, "forbid_buttons", None) is not None:
+        native += ["--forbid-buttons", f"0x{forbid_mask:04x}"]
+    if getattr(args, "hold_buttons", None) is not None:
+        native += ["--hold-buttons", f"0x{hold_mask:04x}"]
     if args.seed and not args.load_m64 and not args.load_run and not args.trial_goal:
         sys.stderr.write(
             "[oss2_cli] WARN: --seed without --trial-goal: the search has no explicit finish line for this\n"
             "  segment. For a single visit pass e.g. --trial-from <seed_len> --trial-goal stars:<N>@6.1.\n"
         )
+
+    # Resolve guide and seed alignment before checking or rebuilding binaries.
+    rom_tag = args.rom
+    rom_path = ROM_FILE[rom_tag]
+    extra = list(args.extra)
+    if extra and extra[0] == "--":
+        extra = extra[1:]
+    owned = sorted(f for f in WRAPPER_OWNED_FLAGS if f in extra)
+    if owned:
+        raise CliError(
+            f"{', '.join(owned)} after the bare `--` would duplicate a flag this wrapper already passes.\n"
+            f"FIX: pass {', '.join(owned)} as oss2_cli.py run options (before `--`), e.g. --trial-from 23478."
+        )
+
+    _prepare_guide(extra, rom_tag, args.seed)
 
     du = shutil.disk_usage(BASE_DIR)
     free_gb = du.free / (1024 ** 3)
@@ -1764,44 +3134,18 @@ def cmd_run(args):
             sys.stderr.write(
                 f"[oss2_cli] WARN: {atlas} has {len(lenses)} RngLens facets "
                 f"({len(hub)} pre-painting/hub, {len(in_level)} in-level) and ALL have empty target_seeds.\n"
-                "  Course ENTRY RNG (e.g. BoB 100c 0x89a8, HMC 100c 0x6c64) is decided in the hub BEFORE the\n"
-                "  painting; in-level lenses cannot pin it. For RNG-pinned visits put target_seeds on a hub\n"
-                "  (level 6/16/26) RngLens in front of the painting (docs/RNG_LENS_GUIDE.md).\n"
+                "  For RNG-pinned visits, use the seed observed at the hub checkpoint in a hub lens.\n"
+                "  Use course-entry seeds in lenses at the corresponding course checkpoint.\n"
+                "  See docs/RNG_LENS_GUIDE.md for measuring the RNG calls between checkpoints.\n"
                 "  NOTE: --rng-targets only drives the Rng::Toggle directive; it does\n"
                 "  NOT fill RngLens target_seeds (those live in the atlas JSON).\n"
             )
         elif not any(l[1] in HUB_LEVELS for l in targeted):
             sys.stderr.write(
                 f"[oss2_cli] WARN: target_seeds are only set on in-level RngLens "
-                f"({', '.join(l[0] for l in targeted)}); entry RNG is decided in the hub before the painting.\n"
+                f"({', '.join(l[0] for l in targeted)}). For pre-warp bucketing, add a hub lens\n"
+                "  with seeds observed at its own checkpoint (docs/RNG_LENS_GUIDE.md).\n"
             )
-
-    # 4. Assemble atlas_search command with ROM auto-detection (including cross-ROM --guide-rom!)
-    rom_tag = args.rom
-    rom_path = ROM_FILE[rom_tag]
-    extra = list(args.extra)
-    if extra and extra[0] == "--":
-        extra = extra[1:]
-    owned = sorted(f for f in WRAPPER_OWNED_FLAGS if f in extra)
-    if owned:
-        raise CliError(
-            f"{', '.join(owned)} after the bare `--` would duplicate a flag this wrapper already passes.\n"
-            f"FIX: pass {', '.join(owned)} as oss2_cli.py run options (before `--`), e.g. --trial-from 23478."
-        )
-
-    # Inspect --guide-m64 inside extra to auto-add --guide-rom if cross-ROM and user forgot it!
-    if "--guide-m64" in extra and "--guide-rom" not in extra:
-        gi = extra.index("--guide-m64")
-        if gi + 1 < len(extra) and os.path.isfile(extra[gi + 1]):
-            ghdr, gpads = read_m64(extra[gi + 1])
-            ginfo = header_info(ghdr, len(gpads))
-            grom = ginfo.get("rom_by_crc") or ginfo.get("rom_by_country")
-            if grom and grom != rom_tag and os.path.isfile(ROM_FILE[grom]):
-                sys.stderr.write(
-                    f"[oss2_cli] Auto-adding --guide-rom {ROM_FILE[grom]} "
-                    f"(guide is {grom.upper()}, target is {rom_tag.upper()}).\n"
-                )
-                extra += ["--guide-rom", ROM_FILE[grom]]
 
     out_dir = args.out
     export_m64 = args.export_m64 or os.path.join(out_dir, "best.m64")
@@ -1819,8 +3163,10 @@ def cmd_run(args):
         cmd += ["--seed", args.seed]
     if args.load_m64:
         cmd += ["--load-m64", args.load_m64]
-    if args.load_run:
-        cmd += ["--load-run", args.load_run]
+    for lr in (args.load_run or []):
+        cmd += ["--load-run", lr]
+    for manifest in args.transplant_run:
+        cmd += ["--transplant-run", os.path.abspath(manifest)]
     cmd += native
     cmd += extra
 
@@ -1852,15 +3198,18 @@ def cmd_run(args):
     baseline = None
     if args.load_m64:
         if args.trial_goal:
-            baseline = replay_summary(args.load_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0)
+            baseline = replay_summary(args.load_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0, trial_atlas=atlas,
+                                      tax_from=max(args.trial_from or 0, args.speed_from or 0))
+            _validate_trial_goal_vs_baseline(trial, baseline, args.trial_from or 0, args.trial_goal)
             baseline["mode"] = "trial"
             with open(os.path.join(out_dir, "baseline.json"), "w") as f:
                 json.dump(baseline, f)
             if args.expect_stars is None and args.trial_goal.startswith("stars:"):
                 args.expect_stars = int(re.match(r"stars:(\d+)", args.trial_goal).group(1))
+            tax_note = f" | {format_cutscene_tax(baseline['cutscene_tax'])}" if baseline.get("cutscene_tax") else ""
             sys.stderr.write(
                 f"[oss2_cli] Incumbent {args.load_m64} @ {args.trial_goal}: "
-                f"f{baseline.get('trial_first_hit')} -> export must match star masks and not regress.\n"
+                f"{_trial_summary_line(baseline)}{tax_note}. The export must match star masks and reach the goal at least as fast.\n"
             )
         else:
             baseline = replay_summary(args.load_m64, rom_tag)
@@ -1906,18 +3255,662 @@ def cmd_run(args):
             v_args += ["--expect-stars", str(args.expect_stars)]
         if args.expect_grand_star:
             v_args += ["--expect-grand-star"]
+        if expect_save_flags_mask is not None:
+            v_args += ["--expect-save-flags", f"{expect_save_flags_mask:#010x}"]
         sys.stderr.write(f"[oss2_cli] Verifying export from Frame 0: {export_m64}\n")
         vrc = subprocess.call(v_args, cwd=BASE_DIR)
-        if baseline is not None:
-            new_sum = replay_summary(export_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0)
-            ok, msg, _ = compare_to_baseline(baseline, new_sum)
-            sys.stderr.write(f"[oss2_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
-            vrc = vrc or (0 if ok else 1)
+        if baseline is not None or args.trial_goal:
+            new_sum = replay_summary(export_m64, rom_tag, trial_goal=args.trial_goal, trial_from=args.trial_from or 0, trial_atlas=atlas,
+                                     tax_from=max(args.trial_from or 0, args.speed_from or 0))
+            if expect_save_flags_mask is not None:
+                got_sf = new_sum.get("trial_save_flags") if args.trial_goal else new_sum.get("save_flags")
+                if got_sf is None or (got_sf & expect_save_flags_mask) != expect_save_flags_mask:
+                    missing = expect_save_flags_mask & ~(got_sf or 0)
+                    sys.stderr.write(
+                        f"[oss2_cli] FAIL --expect-save-flags: missing {','.join(_save_flag_names(missing))} "
+                        f"(got {got_sf or 0:#010x}, want {expect_save_flags_mask:#010x})\n"
+                    )
+                    vrc = vrc or 1
+            if args.trial_goal:
+                sys.stderr.write(f"[oss2_cli] Trial replay {_trial_summary_line(new_sum)}\n")
+                if new_sum["trial_first_hit"] is None:
+                    vrc = vrc or 1
+            if baseline is not None:
+                ok, msg, _ = compare_to_baseline(baseline, new_sum)
+                sys.stderr.write(f"[oss2_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
+                vrc = vrc or (0 if ok else 1)
         sys.stderr.write(f"[oss2_cli] NEXT: python3 tools/oss2_cli.py diagnose {out_dir}\n")
         return vrc
     sys.stderr.write(f"[oss2_cli] Finished cleanly, but no export written at {export_m64} (goal not reached).\n")
     sys.stderr.write(f"[oss2_cli] NEXT: python3 tools/oss2_cli.py diagnose {out_dir}\n")
     return 1
+
+
+# ---------------------------------------------------------------------------------------------
+# plan-route: 3-Level Nested SCC Condensation DAG & Mod-64 Phase-Shift Planner
+# ---------------------------------------------------------------------------------------------
+
+_COURSE_FLOOR_MAP = {
+    4: "Lobby", 5: "Lobby", 9: "Lobby", 12: "Lobby", 17: "Lobby", 18: "Lobby",
+    20: "Lobby", 24: "Lobby", 27: "Lobby", 29: "Lobby", 30: "Lobby",
+    7: "Basement", 8: "Basement", 19: "Basement", 22: "Basement", 23: "Basement",
+    28: "Basement", 33: "Basement",
+    10: "Upstairs", 11: "Upstairs", 13: "Upstairs", 36: "Upstairs",
+    14: "Tippy", 15: "Tippy", 21: "Tippy", 31: "Tippy", 34: "Tippy",
+}
+_COURSE_LEVEL_MAP = {
+    "BBH": 4, "CCM": 5, "HMC": 7, "SSL": 8, "BOB": 9, "SL": 10, "WDW": 11,
+    "JRB": 12, "THI": 13, "TTC": 14, "RR": 15, "BITDW": 17, "VCUTM": 18,
+    "BITFS": 19, "SA": 20, "BITS": 21, "LLL": 22, "DDD": 23, "WF": 24,
+    "PSS": 27, "COTMC": 28, "TOTWC": 29, "WMOTR": 31, "TTM": 36,
+}
+
+
+def _tarjan_scc(n, adj):
+    """Exact Tarjan SCC + topological condensation DAG (sources first)."""
+    index = [0]
+    indices = [-1] * n
+    lowlink = [0] * n
+    on_stack = [False] * n
+    stack = []
+    raw_sccs = []
+
+    def strongconnect(v):
+        indices[v] = lowlink[v] = index[0]
+        index[0] += 1
+        stack.append(v)
+        on_stack[v] = True
+        for w in adj[v]:
+            if not (0 <= w < n):
+                continue
+            if indices[w] == -1:
+                strongconnect(w)
+                if lowlink[w] < lowlink[v]:
+                    lowlink[v] = lowlink[w]
+            elif on_stack[w]:
+                if indices[w] < lowlink[v]:
+                    lowlink[v] = indices[w]
+        if lowlink[v] == indices[v]:
+            comp = []
+            while True:
+                w = stack.pop()
+                on_stack[w] = False
+                comp.append(w)
+                if w == v:
+                    break
+            comp.sort()
+            raw_sccs.append(comp)
+
+    for v in range(n):
+        if indices[v] == -1:
+            strongconnect(v)
+
+    sccs = list(reversed(raw_sccs))
+    node_to_scc = [0] * n
+    for sid, comp in enumerate(sccs):
+        for v in comp:
+            node_to_scc[v] = sid
+    dag_edges = [sorted({node_to_scc[w] for u in comp for w in adj[u] if 0 <= w < n and node_to_scc[w] != sid})
+                 for sid, comp in enumerate(sccs)]
+    return {"sccs": sccs, "node_to_scc": node_to_scc, "dag_edges": dag_edges, "topo_order": list(range(len(sccs)))}
+
+
+def _rotl64(mask, shift):
+    s = shift & 63
+    return (((mask << s) | (mask >> (64 - s))) & ((1 << 64) - 1)) if s else (mask & ((1 << 64) - 1))
+
+
+def _solve_course_scc(course_name, level, visits, loop_frames, max_pad=0, strict_rng=True, internal_prec=()):
+    """Level-2 Held-Karp Subset-DP (2^k x 64) over same-course painting-loop SCC."""
+    k = len(visits)
+    base_dur = sum(v["duration"] for v in visits) + max(0, k - 1) * loop_frames
+    base_entry_gt = visits[0]["entry_gt_mod64"] if visits else 0
+    base_exit_gt = (base_entry_gt + base_dur) % 64
+
+    blocked = {(b, a) for (a, b) in internal_prec}
+    adj = [[j for j in range(k) if j != i and (i, j) not in blocked] for i in range(k)] if k > 1 else [[] for _ in range(k)]
+    internal_scc = _tarjan_scc(k, adj)
+
+    prereq = [0] * k
+    for a, b in internal_prec:
+        if 0 <= a < k and 0 <= b < k:
+            prereq[b] |= (1 << a)
+    if strict_rng:
+        for i in range(k - 1):
+            if visits[i]["rng_pinned"] and visits[i + 1]["rng_pinned"]:
+                prereq[i + 1] |= (1 << i)
+
+    by_entry_gt = [None] * 64
+    if k == 0:
+        for g in range(64):
+            by_entry_gt[g] = {"entry_gt": g, "exit_gt": g, "total_frames": 0, "extra_pad": 0, "order": [], "names": []}
+    elif k <= 10:
+        num_masks = 1 << k
+        full_mask = num_masks - 1
+        durs = [v["duration"] for v in visits]
+        masks = [v["abs_gt_mask"] for v in visits]
+        INF = 10**9
+
+        if max_pad == 0:
+            # Fast exact 2^k DP per start_gt: elapsed duration of any subset `mask` is order-independent!
+            mask_elapsed = [0] * num_masks
+            for m in range(1, num_masks):
+                lsb = m & -m
+                bi = lsb.bit_length() - 1
+                prev_m = m ^ lsb
+                mask_elapsed[m] = mask_elapsed[prev_m] + durs[bi] + (loop_frames if prev_m else 0)
+            for start_gt in range(64):
+                parent = [None] * num_masks
+                parent[0] = (-1, -1)
+                for m in range(num_masks):
+                    if parent[m] is None:
+                        continue
+                    cur_gt = (start_gt + mask_elapsed[m] + (loop_frames if m else 0)) & 63
+                    for nxt in range(k):
+                        if (m >> nxt) & 1:
+                            continue
+                        if (m & prereq[nxt]) != prereq[nxt]:
+                            continue
+                        if (masks[nxt] >> cur_gt) & 1:
+                            nm = m | (1 << nxt)
+                            if parent[nm] is None:
+                                parent[nm] = (m, nxt)
+                if parent[full_mask] is not None:
+                    order = []
+                    cur = full_mask
+                    while cur:
+                        pm, chosen = parent[cur]
+                        order.append(chosen)
+                        cur = pm
+                    order.reverse()
+                    by_entry_gt[start_gt] = {
+                        "entry_gt": start_gt,
+                        "exit_gt": (start_gt + base_dur) & 63,
+                        "total_frames": base_dur,
+                        "extra_pad": 0,
+                        "order": order,
+                        "names": [visits[i]["name"] for i in order],
+                    }
+        else:
+            mp = min(max_pad, 63)
+            for start_gt in range(64):
+                best = [[INF] * 64 for _ in range(num_masks)]
+                parent = [[None] * 64 for _ in range(num_masks)]
+                best[0][start_gt] = 0
+                for m in range(num_masks):
+                    pre_loop = loop_frames if m else 0
+                    row = best[m]
+                    for cur_gt in range(64):
+                        cp = row[cur_gt]
+                        if cp >= INF:
+                            continue
+                        arr_gt = (cur_gt + pre_loop) & 63
+                        for nxt in range(k):
+                            if (m >> nxt) & 1 or (m & prereq[nxt]) != prereq[nxt]:
+                                continue
+                            nm = m | (1 << nxt)
+                            vm = masks[nxt]
+                            vd = durs[nxt]
+                            for p in range(mp + 1):
+                                eg = (arr_gt + p) & 63
+                                if (vm >> eg) & 1:
+                                    xg = (eg + vd) & 63
+                                    np = cp + p
+                                    if np < best[nm][xg]:
+                                        best[nm][xg] = np
+                                        parent[nm][xg] = (m, cur_gt, nxt)
+                best_xg, best_p = None, INF
+                for xg in range(64):
+                    if best[full_mask][xg] < best_p:
+                        best_p = best[full_mask][xg]
+                        best_xg = xg
+                if best_xg is not None:
+                    order = []
+                    m, g = full_mask, best_xg
+                    while m:
+                        pm, pg, chosen = parent[m][g]
+                        order.append(chosen)
+                        m, g = pm, pg
+                    order.reverse()
+                    by_entry_gt[start_gt] = {
+                        "entry_gt": start_gt,
+                        "exit_gt": best_xg,
+                        "total_frames": base_dur + best_p,
+                        "extra_pad": best_p,
+                        "order": order,
+                        "names": [visits[i]["name"] for i in order],
+                    }
+
+    # Build anchor phase-shift table for the tightest pinned visit in this course.
+    pinned_cands = [(i, v) for i, v in enumerate(visits) if v["gt_pass_count"] < 64 or v["rng_pinned"]]
+    anchor_idx = min(pinned_cands, key=lambda iv: (iv[1]["gt_pass_count"], iv[1]["rng_pass_32"]))[0] if pinned_cands else None
+    phase_shifts = []
+    if anchor_idx is not None:
+        ref_before = sum(visits[i]["duration"] + loop_frames for i in range(anchor_idx))
+        ref_before_mod = ref_before % 64
+        for opt in by_entry_gt:
+            if not opt or opt["extra_pad"] != 0:
+                continue
+            pos = opt["order"].index(anchor_idx)
+            before_idxs = opt["order"][:pos]
+            before_dur = sum(visits[i]["duration"] + loop_frames for i in before_idxs)
+            shift_pos = (before_dur - ref_before_mod) % 64
+            carrier_signed = 0 if shift_pos == 0 else (shift_pos - 64)
+            upstream_save = (base_entry_gt - opt["entry_gt"]) % 64
+            rng_strict_ok = all((not visits[i]["rng_pinned"]) or (i < anchor_idx) for i in before_idxs)
+            phase_shifts.append({
+                "upstream_save_mod64": upstream_save,
+                "carrier_shift_signed": carrier_signed,
+                "course_entry_gt": opt["entry_gt"],
+                "before_visits": [visits[i]["name"] for i in before_idxs],
+                "full_order": opt["names"],
+                "rng_strict_ok": rng_strict_ok,
+            })
+        phase_shifts.sort(key=lambda e: (e["upstream_save_mod64"], e["course_entry_gt"]))
+
+    zero_pad_count = sum(1 for o in by_entry_gt if o and o["extra_pad"] == 0)
+    return {
+        "course": course_name,
+        "level": level,
+        "floor": _COURSE_FLOOR_MAP.get(level, "Course"),
+        "loop_frames": loop_frames,
+        "min_selector_dwell": 10,
+        "num_visits": k,
+        "baseline_duration": base_dur,
+        "baseline_entry_gt": base_entry_gt,
+        "baseline_exit_gt": base_exit_gt,
+        "has_rng_pinned": any(v["rng_pinned"] for v in visits),
+        "gt_sensitive_visits": sum(1 for v in visits if v["gt_pass_count"] < 64),
+        "internal_scc": internal_scc,
+        "reachable_zero_pad": zero_pad_count,
+        "anchor_visit": visits[anchor_idx]["name"] if anchor_idx is not None else None,
+        "phase_shifts": phase_shifts,
+        "by_entry_gt": by_entry_gt,
+    }
+
+
+def _solve_floor_scc(floor_name, floor_tag, courses, hub_walks, default_walk=250):
+    """Level-1 Course-SCC Subset-DP (2^m x m x 64) over courses inside one floor tier."""
+    m = len(courses)
+    adj = [[j for j in range(m) if j != i] for i in range(m)] if m > 1 else [[] for _ in range(m)]
+    course_scc = _tarjan_scc(m, adj)
+    base_dur = 0
+    prev_lv = 0
+    for c in courses:
+        base_dur += hub_walks.get((prev_lv, c["level"]), 0 if prev_lv == 0 else default_walk) + c["baseline_duration"]
+        prev_lv = c["level"]
+
+    by_entry_gt = [None] * 64
+    if m <= 6:
+        num_masks = 1 << m
+        full_mask = num_masks - 1
+        for start_gt in range(64):
+            dist = {(0, 0): {start_gt: (0, 0)}}
+            parent = {}
+            for mask in range(num_masks):
+                last_vals = [0] if mask == 0 else [i + 1 for i in range(m) if (mask >> i) & 1]
+                for last in last_vals:
+                    row = dist.get((mask, last))
+                    if not row:
+                        continue
+                    from_lv = 0 if last == 0 else courses[last - 1]["level"]
+                    for cur_gt, (cur_cost, cur_pad) in row.items():
+                        for nxt in range(m):
+                            if (mask >> nxt) & 1:
+                                continue
+                            c = courses[nxt]
+                            w = hub_walks.get((from_lv, c["level"]), 0 if from_lv == 0 else default_walk)
+                            arr_gt = (cur_gt + w) & 63
+                            opt = c["by_entry_gt"][arr_gt]
+                            if opt is None:
+                                continue
+                            nm = mask | (1 << nxt)
+                            nl = nxt + 1
+                            nc = cur_cost + w + opt["total_frames"]
+                            np = cur_pad + opt["extra_pad"]
+                            xg = opt["exit_gt"]
+                            drow = dist.setdefault((nm, nl), {})
+                            prev_best = drow.get(xg)
+                            if prev_best is None or (nc, np) < prev_best:
+                                drow[xg] = (nc, np)
+                                parent[(nm, nl, xg)] = (mask, last, cur_gt, arr_gt)
+            best = None
+            for last in range(1, m + 1):
+                row = dist.get((full_mask, last))
+                if not row:
+                    continue
+                for xg, (cost, pad) in row.items():
+                    if best is None or (cost, pad) < (best[0], best[1]):
+                        best = (cost, pad, last, xg)
+            if best is not None:
+                cost, pad, end_last, end_gt = best
+                seq = []
+                cm, cl, cg = full_mask, end_last, end_gt
+                while cm:
+                    pm, pl, pg, c_gt = parent[(cm, cl, cg)]
+                    seq.append((cl - 1, c_gt))
+                    cm, cl, cg = pm, pl, pg
+                seq.reverse()
+                by_entry_gt[start_gt] = {
+                    "entry_gt": start_gt,
+                    "exit_gt": end_gt,
+                    "total_frames": cost,
+                    "extra_pad": pad,
+                    "course_order": [courses[ci]["course"] for ci, _ in seq],
+                    "visit_order": [vn for ci, c_gt in seq for vn in courses[ci]["by_entry_gt"][c_gt]["names"]],
+                }
+    else:
+        for start_gt in range(64):
+            cur_gt, total, pad, prev_lv = start_gt, 0, 0, 0
+            c_order, v_order, ok = [], [], True
+            for c in courses:
+                w = hub_walks.get((prev_lv, c["level"]), 0 if prev_lv == 0 else default_walk)
+                arr_gt = (cur_gt + w) & 63
+                opt = c["by_entry_gt"][arr_gt]
+                if opt is None:
+                    ok = False
+                    break
+                total += w + opt["total_frames"]
+                pad += opt["extra_pad"]
+                cur_gt = opt["exit_gt"]
+                c_order.append(c["course"])
+                v_order.extend(opt["names"])
+                prev_lv = c["level"]
+            if ok:
+                by_entry_gt[start_gt] = {
+                    "entry_gt": start_gt,
+                    "exit_gt": cur_gt,
+                    "total_frames": total,
+                    "extra_pad": pad,
+                    "course_order": c_order,
+                    "visit_order": v_order,
+                }
+    return {
+        "floor_name": floor_name,
+        "floor": floor_tag,
+        "courses": [c["course"] for c in courses],
+        "course_scc": course_scc,
+        "baseline_duration": base_dur,
+        "has_rng_pinned": any(c["has_rng_pinned"] for c in courses),
+        "reachable_count": sum(1 for o in by_entry_gt if o is not None),
+        "by_entry_gt": by_entry_gt,
+    }
+
+
+def cmd_plan_route(args):
+    """Build & solve the 3-level Nested SCC Condensation DAG from a phase-RNG cache or RouteGraphSpec JSON."""
+    t0 = time.monotonic()
+    src_path = args.input
+    if not os.path.exists(src_path):
+        raise CliError(f"input file not found: {src_path}")
+    with open(src_path) as f:
+        raw = json.load(f)
+
+    course_results = []
+    floor_results = []
+    inter_floor_walks = {}
+    intro_frames = 0
+    start_gt = 0
+
+    if "visits" in raw and isinstance(raw["visits"], list):
+        visits_raw = raw["visits"]
+        if not visits_raw:
+            raise CliError(f"{src_path} contains 0 visits")
+        intro_frames = int(visits_raw[0]["entry_f"])
+        start_gt = (int(visits_raw[0]["entry_gt_mod64"]) - (intro_frames % 64)) % 64
+
+        runs = []
+        for idx, v in enumerate(visits_raw):
+            cname = v["name"].split("+")[0].split(":")[0]
+            if runs and runs[-1][0] == cname and runs[-1][1] == v["level"]:
+                runs[-1][2].append(idx)
+            else:
+                runs.append((cname, int(v["level"]), [idx]))
+
+        run_entry_f, run_exit_f = [], []
+        for cname, level, idxs in runs:
+            loop_f = min((visits_raw[idxs[j]]["entry_f"] - visits_raw[idxs[j - 1]]["exit_f"]
+                          for j in range(1, len(idxs))), default=0)
+            c_visits = []
+            for vi in idxs:
+                rv = visits_raw[vi]
+                eg = int(rv["entry_gt_mod64"]) & 63
+                rel_mask = int(rv["gt_pass_mask_hex"], 16)
+                abs_mask = _rotl64(rel_mask, eg)
+                c_visits.append({
+                    "visit_idx": int(rv["idx"]),
+                    "name": rv["name"],
+                    "level": int(rv["level"]),
+                    "duration": int(rv["duration"]),
+                    "entry_gt_mod64": eg,
+                    "abs_gt_mask": abs_mask,
+                    "gt_pass_count": int(rv["gt_pass_count"]),
+                    "rng_pass_32": int(rv["rng_pass_32"]),
+                    "rng_pinned": int(rv["rng_pass_32"]) < 32,
+                })
+            course_results.append(_solve_course_scc(
+                cname, level, c_visits, loop_f,
+                max_pad=args.max_pad, strict_rng=args.strict_rng,
+            ))
+            run_entry_f.append(int(visits_raw[idxs[0]]["entry_f"]))
+            run_exit_f.append(int(visits_raw[idxs[-1]]["exit_f"]))
+
+        floor_ranges = []
+        i = 0
+        while i < len(course_results):
+            sf = course_results[i]["floor"]
+            j = i + 1
+            while j < len(course_results):
+                prev_c = course_results[j - 1]["course"]
+                cur_c = course_results[j]["course"]
+                is_gate = prev_c in {"BITDW", "BITFS", "BITS", "VCUTM", "TOTWC", "COTMC", "DDD"} or cur_c in {"BITDW", "BITFS", "BITS"}
+                if course_results[j]["floor"] != sf or is_gate:
+                    break
+                j += 1
+            tier_idx = len(floor_results)
+            sl = course_results[i:j]
+            hub_walks = {(0, sl[0]["level"]): 0}
+            gaps = []
+            for k in range(i, j - 1):
+                g = max(0, run_entry_f[k + 1] - run_exit_f[k])
+                hub_walks[(course_results[k]["level"], course_results[k + 1]["level"])] = g
+                gaps.append(g)
+            def_w = (sum(gaps) // len(gaps)) if gaps else 300
+            fname = f"T{tier_idx:02d}_{sf}({','.join(c['course'] for c in sl)})"
+            floor_results.append(_solve_floor_scc(fname, sf, sl, hub_walks, default_walk=def_w))
+            floor_ranges.append((i, j))
+            i = j
+
+        for fi in range(len(floor_results) - 1):
+            p_last = floor_ranges[fi][1] - 1
+            n_first = floor_ranges[fi + 1][0]
+            inter_floor_walks[(fi, fi + 1)] = max(0, run_entry_f[n_first] - run_exit_f[p_last])
+
+    elif "floors" in raw and isinstance(raw["floors"], list):
+        intro_frames = int(raw.get("intro_frames", 0))
+        start_gt = int(raw.get("start_gt_mod64", 0)) & 63
+        for fl in raw["floors"]:
+            fl_courses = []
+            for c in fl.get("courses", []):
+                cname = c["course"]
+                level = int(c.get("level") or _COURSE_LEVEL_MAP.get(cname, 6))
+                loop_f = int(c.get("loop_frames", 251))
+                c_visits = []
+                for vi, v in enumerate(c.get("visits", [])):
+                    mask = int(v.get("gt_pass_mask", (1 << 64) - 1)) & ((1 << 64) - 1)
+                    rng_in = v.get("rng_in", {"kind": "any"})
+                    pinned = isinstance(rng_in, dict) and rng_in.get("kind") == "seeds"
+                    c_visits.append({
+                        "visit_idx": vi,
+                        "name": v["name"],
+                        "level": level,
+                        "duration": int(v["duration"]),
+                        "entry_gt_mod64": int(v.get("entry_gt_mod64", 0)) & 63,
+                        "abs_gt_mask": mask,
+                        "gt_pass_count": bin(mask).count("1"),
+                        "rng_pass_32": 1 if pinned else 32,
+                        "rng_pinned": pinned,
+                    })
+                ce = _solve_course_scc(
+                    cname, level, c_visits, loop_f,
+                    max_pad=args.max_pad, strict_rng=args.strict_rng,
+                    internal_prec=[tuple(p) for p in c.get("internal_precedence", [])],
+                )
+                fl_courses.append(ce)
+                course_results.append(ce)
+            hw = {(int(h["from_level"]), int(h["to_level"])): int(h["duration"]) for h in fl.get("hub_walks", [])}
+            floor_results.append(_solve_floor_scc(
+                fl["name"], str(fl.get("floor", "lobby")), fl_courses, hw,
+                default_walk=int(fl.get("default_hub_walk", 250)),
+            ))
+    else:
+        raise CliError(f"unrecognized route input schema in {src_path} (expected 'visits' cache or 'floors' RouteGraphSpec)")
+
+    nf = len(floor_results)
+    macro_dag = _tarjan_scc(nf, [[f + 1] if f + 1 < nf else [] for f in range(nf)])
+
+    INF = 10**9
+    dp = [[INF] * 64 for _ in range(nf + 1)]
+    pad_dp = [[0] * 64 for _ in range(nf + 1)]
+    par = [[None] * 64 for _ in range(nf + 1)]
+    first_gt = (start_gt + intro_frames) & 63
+    dp[0][first_gt] = intro_frames
+    base_total = intro_frames + sum(f["baseline_duration"] for f in floor_results) + sum(inter_floor_walks.values())
+
+    for f in range(nf):
+        fe = floor_results[f]
+        wa = inter_floor_walks.get((f, f + 1), 0)
+        for ig in range(64):
+            if dp[f][ig] >= INF:
+                continue
+            opt = fe["by_entry_gt"][ig]
+            if opt is None:
+                continue
+            nc = dp[f][ig] + opt["total_frames"] + wa
+            np = pad_dp[f][ig] + opt["extra_pad"]
+            og = (opt["exit_gt"] + wa) & 63
+            if nc < dp[f + 1][og]:
+                dp[f + 1][og] = nc
+                pad_dp[f + 1][og] = np
+                par[f + 1][og] = ig
+
+    best_end_gt, best_total = min(enumerate(dp[nf]), key=lambda x: x[1])
+    macro_plan = None
+    if best_total < INF:
+        in_gts = [0] * nf
+        cg = best_end_gt
+        for f in range(nf - 1, -1, -1):
+            ig = par[f + 1][cg]
+            in_gts[f] = ig
+            cg = ig
+        macro_plan = {
+            "total_frames": best_total,
+            "baseline_frames": base_total,
+            "saved_frames": base_total - best_total,
+            "extra_pad_frames": pad_dp[nf][best_end_gt],
+            "end_gt_mod64": best_end_gt,
+            "floor_orders": [
+                {"floor": floor_results[f]["floor_name"],
+                 "courses": floor_results[f]["by_entry_gt"][in_gts[f]]["course_order"]}
+                for f in range(nf)
+            ],
+        }
+
+    want_courses = None
+    if args.course:
+        want_courses = {c.strip().upper() for c in args.course.split(",") if c.strip()}
+
+    elapsed_ms = (time.monotonic() - t0) * 1000.0
+
+    json_courses = []
+    for c in course_results:
+        if want_courses and c["course"].upper() not in want_courses:
+            continue
+        strict_shifts = [s for s in c["phase_shifts"] if s["rng_strict_ok"]]
+        json_courses.append({
+            "course": c["course"],
+            "level": c["level"],
+            "floor": c["floor"],
+            "num_visits": c["num_visits"],
+            "loop_frames": c["loop_frames"],
+            "baseline_entry_gt": c["baseline_entry_gt"],
+            "reachable_zero_pad": c["reachable_zero_pad"],
+            "reachable_strict_rng": len(strict_shifts),
+            "anchor_visit": c["anchor_visit"],
+            "max_upstream_save_strict": max((s["upstream_save_mod64"] for s in strict_shifts), default=0),
+            "phase_shifts": c["phase_shifts"],
+        })
+
+    out_obj = {
+        "input": src_path,
+        "elapsed_ms": round(elapsed_ms, 2),
+        "strict_rng": bool(args.strict_rng),
+        "max_pad": args.max_pad,
+        "level0_macro_sccs": len(macro_dag["sccs"]),
+        "level1_floors": [
+            {
+                "floor_name": f["floor_name"],
+                "courses": f["courses"],
+                "interchangeable_course_sccs": [
+                    [f["courses"][i] for i in comp] for comp in f["course_scc"]["sccs"] if len(comp) > 1
+                ],
+                "reachable_gt_phases": f["reachable_count"],
+                "baseline_duration": f["baseline_duration"],
+            }
+            for f in floor_results
+        ],
+        "level2_courses": json_courses,
+        "macro_plan": macro_plan,
+        "pass": True,
+    }
+
+    if args.json:
+        print(json.dumps(out_obj, indent=2))
+        return 0
+
+    print(f"=== OSS2 3-Level Nested SCC Condensation DAG ({elapsed_ms:.1f} ms) ===")
+    print(f"Source: {src_path} | strict_rng={args.strict_rng} | max_pad={args.max_pad}")
+    print(f"Level-0 Macro DAG: {len(macro_dag['sccs'])} progression tiers (acyclic topological condensation)")
+    if macro_plan:
+        print(
+            f"Macro Plan: {macro_plan['total_frames']}f vs baseline {macro_plan['baseline_frames']}f "
+            f"(delta={macro_plan['saved_frames']:+d}f, extra_pad={macro_plan['extra_pad_frames']}f, "
+            f"end_gt={macro_plan['end_gt_mod64']})"
+        )
+
+    print("\n--- Level-1 Interchangeable Floor Course SCCs ---")
+    for fl in out_obj["level1_floors"]:
+        if fl["interchangeable_course_sccs"]:
+            groups_s = ", ".join("{" + ", ".join(g) + "}" for g in fl["interchangeable_course_sccs"])
+            print(f"  {fl['floor_name']:34s} | SCCs: {groups_s} | gt_ok={fl['reachable_gt_phases']}/64")
+
+    print("\n--- Level-2 Same-Course Painting-Loop SCCs & Reachable Mod-64 Phase Shifts ---")
+    for c in json_courses:
+        if not want_courses and c["num_visits"] <= 1:
+            continue
+        if not want_courses and not c["phase_shifts"]:
+            continue
+        strict_shifts = [s for s in c["phase_shifts"] if s["rng_strict_ok"]]
+        best_s = max(strict_shifts, key=lambda s: s["upstream_save_mod64"]) if strict_shifts else None
+        best_note = (
+            f"max_strict_save=-{best_s['upstream_save_mod64']}f (carrier={best_s['carrier_shift_signed']:+d}, before={best_s['before_visits']})"
+            if best_s else "none"
+        )
+        print(
+            f"  {c['course']:5s} (L{c['level']:2d}, {c['num_visits']}v, loop={c['loop_frames']}f, base_gt={c['baseline_entry_gt']:2d}) | "
+            f"anchor={c['anchor_visit']} | zero_pad={c['reachable_zero_pad']}/64 (strict_rng={c['reachable_strict_rng']}/64) | {best_note}"
+        )
+        if want_courses or c["course"] in {"SL", "CCM", "JRB"}:
+            shown = strict_shifts if args.strict_rng else c["phase_shifts"]
+            for s in shown[: args.limit]:
+                if args.upstream_save is not None and s["upstream_save_mod64"] != (args.upstream_save % 64):
+                    continue
+                tag = "strict" if s["rng_strict_ok"] else "relaxed"
+                print(
+                    f"      save=-{s['upstream_save_mod64']:2d}f (carrier={s['carrier_shift_signed']:+3d} mod64, "
+                    f"entry_gt={s['course_entry_gt']:2d}, {tag:7s}): before={s['before_visits']}"
+                )
+    return 0
 
 
 def main(argv=None):
@@ -1971,21 +3964,29 @@ def main(argv=None):
     sp.add_argument("--save-budget-mb", type=int, default=2000)
     sp.add_argument("--seed", help="prefix .m64 to start the search from (verified Frame-0 movie)")
     sp.add_argument("--load-m64", help="baseline route .m64 to optimize (auto-promotes to speedup)")
-    sp.add_argument("--load-run", help="previous run directory (<out>/run) to resume")
+    sp.add_argument("--load-run", action="append", default=[], help="previous run directory (<out>/run) to resume (repeatable)")
+    sp.add_argument("--transplant-run", action="append", default=[],
+                    help="JSON manifest for lazy porting onto a verified prefix (repeatable)")
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
-                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits "
+                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
                          "(e.g. stars:27@26.1+BBH:1)")
     sp.add_argument("--speed-from", type=int, metavar="FRAME",
                     help="only optimize the loaded route from this frame on (atlas_search --speed-from)")
     sp.add_argument("--rng-targets", metavar="HEX_LIST",
                     help="gRandomSeed16 targets (e.g. 0x89a8,0x6c64) for the Rng::Toggle directive (atlas_search --rng-targets). "
                          "RngLens target_seeds must still be set in the atlas JSON")
+    sp.add_argument("--forbid-buttons", metavar="MASK|NAMES",
+                    help="buttons always cleared on generated inputs (e.g. A, A,Z, 0x8000 for strict 0xA searches)")
+    sp.add_argument("--hold-buttons", metavar="MASK|NAMES",
+                    help="buttons always held on generated inputs (e.g. A for strict 0.5xA searches)")
     sp.add_argument("--out", required=True, help="output work directory (writes run/, search.log, search.pid, cmd.txt)")
     sp.add_argument("--export-m64", help="export path (default <out>/best.m64)")
     sp.add_argument("--expect-stars", type=int, help="auto-verify exported .m64 has at least N stars")
     sp.add_argument("--expect-grand-star", action="store_true", help="auto-verify exported .m64 grabs the Grand Star")
+    sp.add_argument("--expect-save-flags", metavar="MASK|NAMES",
+                    help="auto-verify exported .m64 preserves required save_flags bits (e.g. 0x04 or METAL_CAP,KEY_2)")
     sp.add_argument("--allow-long", action="store_true",
                     help=f"allow >{BLIND_RUN_CAP_MIN}m run (only after a short run showed progress)")
     sp.add_argument("--no-rebuild", action="store_true", help="fail instead of auto-rebuilding stale release binaries")
@@ -2020,9 +4021,29 @@ def main(argv=None):
     sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header CRC/country)")
     sp.add_argument("--expect-stars", type=int, help="fail unless the star count reaches N")
     sp.add_argument("--expect-grand-star", action="store_true", help="fail unless ACT_JUMBO_STAR_CUTSCENE (0x1909) is reached")
+    sp.add_argument("--expect-save-flags", metavar="MASK|NAMES",
+                    help="fail unless all specified save_flags bits are set (hex mask e.g. 0x04 or names e.g. METAL_CAP,KEY_2)")
     sp.add_argument("--until-frame", type=int, help="stop replaying at this frame")
     sp.add_argument("--events", action="store_true", help="list every star event with frame + mask change")
     sp.add_argument("--strict-header", action="store_true", help="also fail on header warnings")
+
+    sp = add("slice", cmd_slice, "Truncate an .m64 to its first N frames with a canonical header (for --seed prefixes).",
+             "examples:\n  oss2_cli.py slice runs/pass2_compile/master_pass2_120star_jp_2fv7.m64 --frames 24200 --out /tmp/seed.m64")
+    sp.add_argument("m64")
+    sp.add_argument("--frames", type=int, required=True, help="number of inputs to keep from frame 0")
+    sp.add_argument("--out", required=True, help="output .m64 path")
+    sp.add_argument("--rom", choices=["jp", "us"], help="force ROM (default: from header)")
+
+    sp = add("rephase", cmd_rephase, "Apply input edits and rebalance neutral JP act-select pads.",
+             "example: oss2_cli.py rephase master.m64 --delete 30290..30316 --out rephased.m64")
+    sp.add_argument("m64", help="reference power-on JP 120-star master")
+    sp.add_argument("--delete", action="append", default=[], metavar="START..END",
+                    help="delete input indices in the half-open reference range (repeatable)")
+    sp.add_argument("--insert", action="append", default=[], metavar="FRAME:COUNT",
+                    help="insert neutral inputs before this reference input index (repeatable)")
+    sp.add_argument("--pin", type=int, action="append", metavar="FRAME",
+                    help="require reference RNG only at these event frames (default: compare every event)")
+    sp.add_argument("--out", required=True, help="write the independently verified candidate here")
 
     sp = add("fix-header", cmd_fix_header, "Rewrite the 0x400-byte .m64 header for JP or US (inputs untouched).",
              "examples:\n  oss2_cli.py fix-header out.m64 --rom jp            # in place, writes out.m64.bak\n"
@@ -2049,6 +4070,10 @@ def main(argv=None):
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--expect-stars", type=int)
     sp.add_argument("--expect-grand-star", action="store_true")
+    sp.add_argument("--report-coins", action="store_true",
+                    help="report failed trials' peak and end coins and first shortfall against the baseline")
+    sp.add_argument("--report-first-hit", action="store_true",
+                    help="report the first new star and course-to-hub transition after --at for every trial")
     sp.add_argument("--min-pass", type=int, help="pass threshold (default: all trials)")
     sp.add_argument("--seed", type=int, default=211, help="seed for choosing perturbations (reproducible)")
 
@@ -2059,6 +4084,7 @@ def main(argv=None):
              "cross-ROM runs skip rng/gt by default (they differ by construction); pass --fields to include them.")
     sp.add_argument("a")
     sp.add_argument("b")
+    sp.add_argument("--rom", choices=["jp", "us"], help="default ROM for both movies; --rom-a and --rom-b override it")
     sp.add_argument("--rom-a", choices=["jp", "us"])
     sp.add_argument("--rom-b", choices=["jp", "us"])
     sp.add_argument("--from-a", type=int, default=0)
@@ -2067,6 +4093,19 @@ def main(argv=None):
     sp.add_argument("--fields", help=f"comma list from {','.join(DIFF_FIELDS)}")
     sp.add_argument("--tol", type=float, default=0.0, help="tolerance for pos/vel/fvel (default exact)")
 
+    sp = add("rng-budget", cmd_rng_budget, "Price the forward RNG-call deficit between two replay checkpoints.",
+             "example: oss2_cli.py rng-budget cand.m64 ref.m64 --at 102586 --ref-at 102685 "
+             "--calls-per-frame 72.5\nChoose equivalent checkpoints and supply the measured burn rate for your dial location.")
+    sp.add_argument("candidate")
+    sp.add_argument("reference")
+    sp.add_argument("--at", type=int, required=True, help="candidate frame (also the reference frame by default)")
+    sp.add_argument("--ref-at", type=int, help="reference frame for a checkpoint reached at a different time")
+    sp.add_argument("--rom", choices=["jp", "us"], help="override both header ROMs")
+    sp.add_argument("--rom-cand", choices=["jp", "us"], help="override candidate ROM")
+    sp.add_argument("--rom-ref", choices=["jp", "us"], help="override reference ROM")
+    sp.add_argument("--calls-per-frame", type=float, default=4.0,
+                    help="assumed RNG burn rate (default: 4 calls/frame, the L6A2 dial)")
+
     sp = add("inspect", cmd_inspect, "Print Mario/game state (and optionally live objects) at chosen frames.",
              "examples:\n  oss2_cli.py inspect my.m64 --frames 0,1579,40944\n"
              "  oss2_cli.py inspect my.m64 --range 133074:133200 --every 10\n"
@@ -2074,13 +4113,35 @@ def main(argv=None):
              "  oss2_cli.py inspect my.m64 --frames 135000 --objects --bhv 0x7f9420   # only this behaviour\n"
              "default (no --frames/--range): the last frame.")
     sp.add_argument("m64")
-    sp.add_argument("--frames", help="comma list, e.g. 100,200")
+    sp.add_argument("--frames", help="comma list, e.g. 100,200 or -1 for the last frame")
     sp.add_argument("--range", help="START:END inclusive")
     sp.add_argument("--every", type=int, default=1)
     sp.add_argument("--objects", action="store_true", help="also list active objects (slot, behaviour, interact, pos)")
     sp.add_argument("--radius", type=float, help="with --objects: only objects within R units of Mario (sorted by distance)")
     sp.add_argument("--bhv", help="with --objects: only this behaviour address (hex)")
     sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--expect-next-star", type=parse_next_star, help="annotate a known continuation pickup as COURSE:BIT (1-based)")
+    sp.add_argument("--cutscene-tax", action="store_true",
+                    help="report cutscene=NNf / gameplay=MMf breakdown across the inspected frame span")
+
+    sp = add("phases", cmd_phases, "One-pass per-visit phase breakdown (exit / hub / sel / gp) + selector-pad audit (sel != 44).",
+             "examples:\n  oss2_cli.py phases runs/ds_swarm/master_live_120star_jp.m64 --rom jp --from 101000 --to 106500\n"
+             "  oss2_cli.py phases master.m64 --rom jp --from 101000 --to 106500 --guide tasvideos-7310M-120star.m64 --guide-rom us")
+    sp.add_argument("m64")
+    sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--from", dest="from_frame", type=int, default=0, help="first frame to include in output (replay starts at 0)")
+    sp.add_argument("--to", dest="to_frame", type=int, help="last frame to replay (default: end of movie)")
+    sp.add_argument("--guide", help="optional reference .m64 to align per-(course,mask) gameplay & selector lengths against")
+    sp.add_argument("--guide-rom", choices=["jp", "us"], help="ROM version for --guide (auto-detected if omitted)")
+
+    sp = add("handoff", cmd_handoff, "Compare replay join signatures and verify the donor continuation through its next star.",
+             "example: oss2_cli.py handoff candidate.m64 donor.m64 --at 121450 --ref-at 121450")
+    sp.add_argument("candidate")
+    sp.add_argument("reference")
+    sp.add_argument("--at", type=int, required=True, help="candidate join frame")
+    sp.add_argument("--ref-at", type=int, required=True, help="reference join frame before the continuation")
+    sp.add_argument("--rom", choices=["jp", "us"])
+    sp.add_argument("--expect-next-star", type=parse_next_star, help="required first new save bit as COURSE:BIT (1-based)")
 
     sp = add("viewer-url", cmd_viewer_url, "Print a sm64-viewer URL (localhost:5173) that plays the .m64.",
              "examples:\n  oss2_cli.py viewer-url runs/jp120_m1_star33.m64 --start 40000 --title M1\n"
@@ -2110,6 +4171,9 @@ def main(argv=None):
     sp.add_argument("--list", type=int, help="print the top K cells and exit")
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--no-verify", action="store_true")
+    sp.add_argument("--handoff-reference", help="replay this donor's continuation after the exported endpoint")
+    sp.add_argument("--handoff-at", type=int, help="donor join frame")
+    sp.add_argument("--expect-next-star", type=parse_next_star, help="required first new save bit as COURSE:BIT (1-based)")
 
     sp = add("audit-atlas", cmd_audit_atlas, "Run `atlas_audit tas` on a reference replay (loops / root fallthrough), ROM auto-selected.",
              "examples:\n  oss2_cli.py audit-atlas oss2/atlases/star120_jp.json runs/jp120_m1_star33.m64\n"
@@ -2122,11 +4186,25 @@ def main(argv=None):
     sp.add_argument("--rom", choices=["jp", "us"])
     sp.add_argument("--max-loops", type=int, default=30)
     sp.add_argument("--from-frame0", action="store_true", help="audit from frame 0 instead of the default course-entry start")
+    sp.add_argument("--from", dest="from_frame", type=int, help="first audited frame, inclusive. Replay starts at power-on")
+    sp.add_argument("--to", dest="to_frame", type=int, help="last audited frame, inclusive (default: movie end)")
     sp.add_argument("--max-root-frames", type=int, help="fail if ROOT FALLTHROUGH frames exceed this (healthy: 0)")
     sp.add_argument("--max-loop-pct", type=float, help="fail if CONTROLLABLE LOOPS %% exceeds this (swarm bar: 1.0)")
     sp.add_argument("--threads", type=int, default=2, help="RAYON_NUM_THREADS if not already set (default 2)")
     sp.add_argument("--no-validate", action="store_true", help="skip the `atlas_audit validate` lint that runs first")
     sp.add_argument("extra", nargs="*", help="extra args after `--` are passed to atlas_audit")
+
+    sp = add("plan-route", cmd_plan_route, "Compute the 3-level Nested SCC Condensation DAG, reachable mod-64 phase shifts, and optimal legal reorderings.",
+             "examples:\n  oss2_cli.py plan-route runs/ds_swarm/shared_notes/phase_tails/full_120star_phase_rng_cache.json\n"
+             "  oss2_cli.py plan-route full_120star_phase_rng_cache.json --course SL,CCM,JRB\n"
+             "  oss2_cli.py plan-route full_120star_phase_rng_cache.json --course SL --upstream-save 24 --json")
+    sp.add_argument("input", help="path to full_120star_phase_rng_cache.json or a RouteGraphSpec JSON")
+    sp.add_argument("--course", help="comma-separated course filter for detailed phase-shift tables (e.g. SL,CCM,JRB)")
+    sp.add_argument("--upstream-save", type=int, help="filter phase-shift rows matching this upstream save (mod 64)")
+    sp.add_argument("--max-pad", type=int, default=0, help="maximum menu-pad frames per visit (default: 0 = exact 0-pad)")
+    sp.add_argument("--no-strict-rng", dest="strict_rng", action="store_false", default=True,
+                    help="allow reordering across consecutive RNG-sensitive visits (shows relaxed phase shifts)")
+    sp.add_argument("--limit", type=int, default=32, help="max phase-shift rows printed per course (default: 32)")
 
     # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken

@@ -163,6 +163,116 @@ impl Objective for ObjectCount {
     }
 }
 
+/// A loose, moving coin worth `value` (default 5: the blue coin a Huge Goomba
+/// or Mr. I drops; `bhv_coin_init` switches it to `bhvYellowCoin` and gives it
+/// a random yaw and forward speed) measured against a fixed `point`.
+///
+/// Built for the THI 100-coin + Koopa overlap: US 7310M walks Mario into the
+/// Goomba's sliding coin on the input the Koopa-the-Quick dialog locks him
+/// (READING_NPC_DIALOG is intangible), so the coin pays out on the first
+/// tangible input, which is also the input Koopa spawns the reward. Both star
+/// cutscenes then run at once. Without this facet every launch direction
+/// shares one archive cell and the search cannot keep the few launches that
+/// slide toward Koopa's stop point.
+///
+/// Fields (only while Mario's coins are in `min_coins..=max_coins`, inside the
+/// optional `level`/`area`, and a matching coin is loaded):
+/// - `coin_dist`: xz distance from the coin nearest `point` to `point`, in
+///   buckets of `step`, capped at `max_bucket`;
+/// - `mario_coin`: xz distance Mario -> that coin in buckets of `near_step`,
+///   capped at `near_max`; written only while Mario is within `near_gate` of
+///   `point` (anti-bloat).
+///
+/// `{"kind":"LooseCoin","params":{"point":[7292,-1535,-6530],"level":13,"area":1,"min_coins":85,"max_coins":99}}`
+#[derive(Deserialize)]
+pub struct LooseCoin {
+    pub point: [f32; 3],
+    #[serde(default = "default_loose_value")]
+    pub value: i32,
+    #[serde(default = "default_loose_step")]
+    pub step: f32,
+    #[serde(default = "default_loose_max_bucket")]
+    pub max_bucket: i32,
+    #[serde(default = "default_loose_near_step")]
+    pub near_step: f32,
+    #[serde(default = "default_loose_near_max")]
+    pub near_max: i32,
+    #[serde(default = "default_loose_near_gate")]
+    pub near_gate: f32,
+    #[serde(default)]
+    pub min_coins: i16,
+    #[serde(default = "default_loose_max_coins")]
+    pub max_coins: i16,
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+}
+
+fn default_loose_value() -> i32 {
+    5
+}
+fn default_loose_step() -> f32 {
+    200.0
+}
+fn default_loose_max_bucket() -> i32 {
+    12
+}
+fn default_loose_near_step() -> f32 {
+    80.0
+}
+fn default_loose_near_max() -> i32 {
+    6
+}
+fn default_loose_near_gate() -> f32 {
+    700.0
+}
+fn default_loose_max_coins() -> i16 {
+    99
+}
+
+fn xz(a: [f32; 3], b: [f32; 3]) -> f32 {
+    ((a[0] - b[0]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
+impl Objective for LooseCoin {
+    fn fields(&self) -> &[&'static str] {
+        &["coin_dist", "mario_coin"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| l != st.level) || self.area.is_some_and(|a| a != st.area) {
+            return;
+        }
+        if st.coins < self.min_coins || st.coins > self.max_coins {
+            return;
+        }
+        let Some(objs) = st.objects.as_deref() else {
+            return;
+        };
+        let Some(yellow) = bhv_addr("bhvYellowCoin") else {
+            return;
+        };
+        let Some(coin) = objs
+            .iter()
+            .filter(|o| o.bhv == yellow && o.value == self.value)
+            .min_by(|a, b| xz(a.pos, self.point).total_cmp(&xz(b.pos, self.point)))
+        else {
+            return;
+        };
+        let d = xz(coin.pos, self.point);
+        cx.put(0, ((d / self.step).floor() as i32).min(self.max_bucket));
+        if xz(st.pos, self.point) <= self.near_gate {
+            cx.put(1, ((xz(st.pos, coin.pos) / self.near_step).floor() as i32).min(self.near_max));
+        }
+        cx.all_children();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +471,46 @@ mod tests {
         assert_eq!(k.iter().find(|e| e.1 == 0).map(|e| e.2), Some(1));
         assert_eq!(k.iter().find(|e| e.1 == 1).map(|e| e.2), Some(2));
         assert_eq!(k.iter().find(|e| e.1 == 2).map(|e| e.2), Some(2));
+    }
+
+    #[test]
+    fn clone_hold_facet_gates_child_lens_only_while_holding_or_cloning() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "CloneHoldFacet",
+                "name": "HoldBabyGate",
+                "params": { "level": 5, "area": 1, "bhv": "bhvSmallPenguin" },
+                "children": [{
+                    "kind": "Lens",
+                    "name": "MotherPenguinLens",
+                    "params": {
+                        "center": [3310.0, -4653.0, 4731.0],
+                        "radius": 600.0,
+                        "grid_log2": 6,
+                        "speed_step": 10
+                    }
+                }]
+            }]
+        }"#;
+        let tree = crate::objective::Tree::load(json).unwrap();
+        let baby = obj("bhvSmallPenguin", 5, [3200.0, -4653.0, 4650.0]);
+
+        // Empty-handed Mario inside MotherPenguinLens -> CloneHoldFacet is inactive and
+        // gates the child Lens off (0 child entries, preventing empty-handed bloat!).
+        let empty = with_objects(st([3200.0, -4653.0, 4650.0], 25.0, 5, 1, 0), vec![baby.clone()]);
+        let k_empty = tree.key(&empty);
+        assert!(!k_empty.iter().any(|e| e.0 == 1), "empty-handed must not fire CloneHoldFacet");
+        assert!(!k_empty.iter().any(|e| e.0 == 2), "empty-handed must not populate child Lens");
+
+        // Holding Baby Penguin inside MotherPenguinLens -> BOTH CloneHoldFacet and child Lens fire!
+        let mut holding = empty.clone();
+        holding.holding = true;
+        holding.held_slot = Some(5);
+        let k_hold = tree.key(&holding);
+        assert!(k_hold.iter().any(|e| e.0 == 1 && e.1 == 0 && e.2 == 1), "CloneHoldFacet must fire when holding");
+        assert!(k_hold.iter().any(|e| e.0 == 2), "CloneHoldFacet must forward to child Lens when active");
     }
 }
 
@@ -588,6 +738,749 @@ impl Objective for CloneHoldFacet {
             cx.put(0, held_obj.is_some() as i32);
             cx.put(1, held_obj.map(|o| o.action.clamp(0, 7)).unwrap_or(0));
             cx.put(2, clone_count.min(8));
+            cx.all_children();
         }
+    }
+}
+
+/// Classifies Mario's squish state into at most 4 discrete anti-bloat bins:
+/// - `0`: normal (not squished, `squish_timer == 0`, did not just exit `ACT_SQUISHED`)
+/// - `1`: active squish (`action == ACT_SQUISHED`)
+/// - `2`: squish-timer penalty (`squish_timer > 0 && action != ACT_SQUISHED`, e.g. 30f pancake)
+/// - `3`: just squish-canceled (`action != ACT_SQUISHED && prev_action == ACT_SQUISHED && squish_timer == 0`)
+pub fn squish_state_bin(st: &St) -> i32 {
+    if st.action == obrrt_core::ACT_SQUISHED {
+        1
+    } else if st.squish_timer > 0 {
+        2
+    } else if st.prev_action == obrrt_core::ACT_SQUISHED {
+        3
+    } else {
+        0
+    }
+}
+
+/// Compact 4-bin anti-bloat facet (`SquishState`, alias `SquishCancel`) so
+/// atlases can cleanly separate active squishes, `squishTimer` pancake
+/// penalties, and instant squish-cancel states (e.g. TTC cancels, Bully
+/// Battery, hard-fall recovery) without archive bloat.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SquishState {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default)]
+    pub center: Option<[f32; 3]>,
+    #[serde(default)]
+    pub radius: Option<f32>,
+}
+
+impl Objective for SquishState {
+    fn fields(&self) -> &[&'static str] {
+        &["squish"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        if let (Some(c), Some(r)) = (self.center, self.radius)
+            && dist(st.pos, c) > r
+        {
+            return;
+        }
+        cx.put(0, squish_state_bin(st));
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod squish_state_tests {
+    use super::*;
+    use crate::objective::Tree;
+    use crate::testutil::st;
+    use obrrt_core::ACT_SQUISHED;
+    use obrrt_core::layout::ACT_IDLE;
+
+    #[test]
+    fn squish_state_buckets_all_four_bins_and_alias_parses() {
+        for kind in ["SquishState", "SquishCancel"] {
+            let json = format!(
+                r#"{{"kind":"Root","params":{{"grid_log2":10}},"children":[
+                    {{"kind":"{kind}","name":"Squish","params":{{"level":14,"area":1}}}}
+                ]}}"#
+            );
+            let tree = Tree::load(&json).unwrap();
+            assert!(!tree.objects, "{kind} must not require objects");
+
+            let bin_of = |s: &St| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
+
+            // 0 = normal
+            let normal = st([0.0; 3], 0.0, 14, 1, 0);
+            assert_eq!(bin_of(&normal), Some(0));
+
+            // 1 = active_squish (ACT_SQUISHED)
+            let mut active = normal.clone();
+            active.action = ACT_SQUISHED;
+            active.squish_timer = 0xFF;
+            assert_eq!(bin_of(&active), Some(1));
+
+            // 2 = squish_timer_penalty (squish_timer > 0 && !ACT_SQUISHED)
+            // Even when prev_action == ACT_SQUISHED, squish_timer == 30 MUST map to bin 2, not 3!
+            let mut penalty = normal.clone();
+            penalty.action = ACT_IDLE;
+            penalty.prev_action = ACT_SQUISHED;
+            penalty.squish_timer = 30;
+            assert_eq!(bin_of(&penalty), Some(2));
+
+            // 3 = just_squish_canceled (ACT_SQUISHED -> IDLE with squish_timer == 0)
+            let mut canceled = normal.clone();
+            canceled.action = ACT_IDLE;
+            canceled.prev_action = ACT_SQUISHED;
+            canceled.squish_timer = 0;
+            assert_eq!(bin_of(&canceled), Some(3));
+
+            // Wrong level: scoped out (emits nothing for anti-bloat).
+            let other = st([0.0; 3], 0.0, 9, 1, 0);
+            assert_eq!(bin_of(&other), None);
+        }
+    }
+
+    #[test]
+    fn squish_state_spatial_scope_guards_bloat() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "SquishState", "params": { "center": [760.0, -4500.0, -860.0], "radius": 300.0 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let bin_of = |s: &St| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
+
+        let inside = st([761.0, -4496.0, -856.0], 0.0, 14, 1, 0);
+        let outside = st([2000.0, -4496.0, -856.0], 0.0, 14, 1, 0);
+        assert_eq!(bin_of(&inside), Some(0));
+        assert_eq!(bin_of(&outside), None);
+    }
+}
+
+#[cfg(test)]
+mod loose_coin_tests {
+    use super::*;
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn loose_coin_tracks_five_value_coin_against_point() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "LooseCoin", "name": "KoopaCoin",
+                  "params": { "point": [7292.0, -1535.0, -6530.0], "level": 13, "area": 1,
+                              "min_coins": 85, "max_coins": 99 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects);
+        let mk = |mario: [f32; 3], coins: i16, level: u16| {
+            let mut blue = obj("bhvYellowCoin", 125, [7300.0, -1535.0, -6100.0]); // 430 from point
+            blue.value = 5;
+            let mut yellow = obj("bhvYellowCoin", 7, [7292.0, -1535.0, -6500.0]); // value 1: ignored
+            yellow.value = 1;
+            let mut s = with_objects(st(mario, 0.0, level, 1, 0), vec![yellow, blue]);
+            s.coins = coins;
+            s
+        };
+        let fields = |s: &St| {
+            let k = tree.key(s);
+            (
+                k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2),
+            )
+        };
+        // Far from the point: coin distance only (430 / 200 = 2).
+        assert_eq!(fields(&mk([5000.0, -1535.0, -3000.0], 95, 13)), (Some(2), None));
+        // Near the point: Mario -> coin 100 units -> bucket 1 of 80.
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 13)), (Some(2), Some(1)));
+        // Outside the coin window or the level: nothing.
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 100, 13)), (None, None));
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 12)), (None, None));
+    }
+}
+
+/// Default behaviours tracked by [`BooDialogMerge`].
+fn default_boo_merge_bhvs() -> Vec<String> {
+    vec!["bhvGhostHuntBoo".into(), "bhvMerryGoRoundBoo".into()]
+}
+
+/// Buckets the dying-to-dialog timer gap between two Boos (`oAction == 3` / `4`).
+/// `gap <= 1` shares bucket `0` because `OBJ_MOVE_HIT_WALL` can end one Boo's
+/// `boo_update_during_death` flight 1 frame early (`boo.inc.c:276`), so both
+/// `gap == 0` and `gap == 1` merge `DIALOG_107` into a single cutscene.
+#[inline]
+pub fn boo_dying_gap_bin(gap: i32) -> i32 {
+    match gap.abs() {
+        0..=1 => 0,
+        2 => 1,
+        3..=5 => 2,
+        6..=10 => 3,
+        11..=16 => 4,
+        _ => 5,
+    }
+}
+
+/// Buckets Mario's height / airborne status when a Boo death dialog opens
+/// (`!BUGFIX_DIALOG_TIME_STOP` ledge-preservation dimension):
+/// - `0`: grounded (`!ACT_FLAG_AIR` and `rel_y < 60`)
+/// - `1`: low airborne / mid-jump (`60 <= rel_y <= 250` or airborne with `rel_y < 250`)
+/// - `2`: high airborne / upper ledge (`rel_y > 250`)
+#[inline]
+pub fn boo_dialog_air_bin(st: &St, floor_y_ref: Option<f32>) -> i32 {
+    let base_y = floor_y_ref.unwrap_or(st.floor_y);
+    let rel_y = st.pos[1] - base_y;
+    let airborne = (st.action & obrrt_core::layout::ACT_FLAG_AIR) != 0;
+    if rel_y > 250.0 {
+        2
+    } else if airborne || rel_y >= 60.0 {
+        1
+    } else {
+        0
+    }
+}
+
+/// Facet tracking Boo dialog merges (`!BUGFIX_DIALOG_TIME_STOP`: two Boos
+/// reaching `oAction == 4` simultaneously so their `DIALOG_107`s merge, cutting
+/// `-51f` to `-100f+`) while separating Mario's airborne/ledge height so a
+/// grounded merge cannot evict an airborne/ledge merge.
+///
+/// Anti-bloat guardrail: emits **zero** keys unless at least one tracked Boo
+/// is currently dying (`oAction == 3`) or in its death dialog (`oAction == 4`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct BooDialogMerge {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default = "default_boo_merge_bhvs")]
+    pub bhv: Vec<String>,
+    /// Optional reference floor height (e.g. BBH lobby floor `0.0`); defaults to `st.floor_y`.
+    #[serde(default)]
+    pub floor_y_ref: Option<f32>,
+    /// Optional coarse X-position bucket step (e.g. `50.0` for slope run-off recovery)
+    /// emitted ONLY while `>= 2` Boos are dying/in-dialog. `None` / `<= 0.0` disables it.
+    #[serde(default)]
+    pub x_step: Option<f32>,
+}
+
+impl Default for BooDialogMerge {
+    fn default() -> Self {
+        Self {
+            level: None,
+            area: None,
+            bhv: default_boo_merge_bhvs(),
+            floor_y_ref: None,
+            x_step: None,
+        }
+    }
+}
+
+impl Objective for BooDialogMerge {
+    fn fields(&self) -> &[&'static str] {
+        &["act4_pair", "dying_gap", "air_height", "x_bin"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        if objs.is_empty() {
+            return;
+        }
+        let bhv_addrs: Vec<u32> = self
+            .bhv
+            .iter()
+            .filter_map(|name| obrrt_core::bhv_addr(name))
+            .collect();
+        if bhv_addrs.is_empty() {
+            return;
+        }
+
+        let mut act4_count = 0i32;
+        // Remaining frames until `oAction == 4` for dying (`act == 3`) and `act == 4` Boos.
+        // Full flight finishes when `oTimer > 30` (31f); `oAction == 4` has `0` remaining.
+        let mut rems: Vec<i32> = Vec::with_capacity(6);
+        for o in objs {
+            if !bhv_addrs.contains(&o.bhv) {
+                continue;
+            }
+            if o.action == 4 {
+                act4_count += 1;
+                rems.push(0);
+            } else if o.action == 3 {
+                let rem = (31 - o.value.clamp(0, 31)).max(0);
+                rems.push(rem);
+            }
+        }
+        // Zero-bloat gate: outside any Boo death window, emit nothing!
+        if rems.is_empty() {
+            return;
+        }
+
+        let gap_bin = if act4_count >= 2 {
+            0
+        } else if rems.len() >= 2 {
+            rems.sort_unstable();
+            let min_gap = rems.windows(2).map(|w| (w[1] - w[0]).abs()).min().unwrap_or(31);
+            boo_dying_gap_bin(min_gap)
+        } else {
+            // Single Boo dying/in-dialog: encourages hitting a second Boo during the window.
+            6
+        };
+
+        let air_bin = if act4_count > 0 || st.dialog >= 0 || rems.len() >= 2 {
+            boo_dialog_air_bin(st, self.floor_y_ref)
+        } else {
+            0
+        };
+
+        cx.put(0, act4_count.min(3));
+        cx.put(1, gap_bin);
+        cx.put(2, air_bin);
+        if let Some(step) = self.x_step
+            && step > 0.0
+            && rems.len() >= 2
+        {
+            cx.put(3, (st.pos[0] / step).floor() as i32);
+        }
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod boo_dialog_merge_tests {
+    use super::*;
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+    use obrrt_core::layout::{ACT_FLAG_AIR, ACT_IDLE};
+
+    #[test]
+    fn boo_dialog_merge_zero_bloat_and_separates_merge_gap_and_airborne() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "BooDialogMerge",
+                    "name": "BBHMerge",
+                    "params": { "level": 4, "area": 1, "floor_y_ref": 0.0, "x_step": 50.0 }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "BooDialogMerge must require objects");
+
+        let read = |s: &St| {
+            let k = tree.key(s);
+            (
+                k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 2).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 3).map(|e| e.2),
+            )
+        };
+
+        // 1. No dying Boos -> zero keys emitted (anti-bloat).
+        let mut b1 = obj("bhvGhostHuntBoo", 10, [-1400.0, 100.0, 200.0]);
+        let mut b2 = obj("bhvGhostHuntBoo", 11, [-1500.0, 100.0, 250.0]);
+        b1.action = 1;
+        b2.action = 1;
+        let s_idle = with_objects(st([-1480.0, 0.0, 200.0], 0.0, 4, 1, 0), vec![b1.clone(), b2.clone()]);
+        assert_eq!(read(&s_idle), (None, None, None, None));
+
+        // 2. Two Boos dying with gap=1 (e.g. wall-hit / near-same-frame merge) -> gap_bin == 0!
+        let mut d1 = b1.clone();
+        let mut d2 = b2.clone();
+        d1.action = 3;
+        d1.value = 16;
+        d2.action = 3;
+        d2.value = 17;
+        let mut s_gap1 = with_objects(st([-1480.0, 120.0, 200.0], 0.0, 4, 1, 0), vec![d1, d2]);
+        s_gap1.action = ACT_FLAG_AIR;
+        assert_eq!(read(&s_gap1), (Some(0), Some(0), Some(1), Some(-30)));
+
+        // 3. Incumbent gap=2 -> gap_bin == 1 (distinct from gap_bin == 0!).
+        let mut i1 = b1.clone();
+        let mut i2 = b2.clone();
+        i1.action = 3;
+        i1.value = 15;
+        i2.action = 3;
+        i2.value = 17;
+        let s_gap2 = with_objects(st([-1480.0, 0.0, 200.0], 0.0, 4, 1, 0), vec![i1, i2]);
+        assert_eq!(read(&s_gap2), (Some(0), Some(1), Some(0), Some(-30)));
+
+        // 4. Merged on ground vs merged high on ledge (y=480) MUST get distinct keys!
+        let mut m1 = b1.clone();
+        let mut m2 = b2.clone();
+        m1.action = 4;
+        m2.action = 4;
+        let mut s_ground = with_objects(st([-1480.0, 10.0, 200.0], 0.0, 4, 1, 0), vec![m1.clone(), m2.clone()]);
+        s_ground.action = ACT_IDLE;
+        s_ground.dialog = 107;
+        let mut s_ledge = with_objects(st([-1480.0, 480.0, 200.0], 0.0, 4, 1, 0), vec![m1, m2]);
+        s_ledge.action = ACT_FLAG_AIR;
+        s_ledge.dialog = 107;
+        assert_eq!(read(&s_ground), (Some(2), Some(0), Some(0), Some(-30)));
+        assert_eq!(read(&s_ledge), (Some(2), Some(0), Some(2), Some(-30)));
+        assert_ne!(tree.key(&s_ground), tree.key(&s_ledge));
+
+        // 5. Generalizes to bhvMerryGoRoundBoo too!
+        let mut mgr1 = obj("bhvMerryGoRoundBoo", 20, [-1100.0, -2372.0, 1100.0]);
+        let mut mgr2 = obj("bhvMerryGoRoundBoo", 21, [-1000.0, -2372.0, 1100.0]);
+        mgr1.action = 4;
+        mgr2.action = 4;
+        let s_mgr = with_objects(st([-1050.0, 0.0, 1100.0], 0.0, 4, 1, 0), vec![mgr1, mgr2]);
+        assert_eq!(read(&s_mgr).0, Some(2));
+
+        // 6. Wrong level emits nothing.
+        let s_wrong = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![obj("bhvGhostHuntBoo", 1, [0.0; 3])]);
+        assert_eq!(read(&s_wrong), (None, None, None, None));
+
+        // 7. Wide-separation BBH pairs: Pair B (1,914u) and cross-mansion #76+#79 (4,268u) both bucket cleanly.
+        let mut b78 = obj("bhvGhostHuntBoo", 78, [3150.0, 100.0, 398.0]);
+        let mut b76 = obj("bhvGhostHuntBoo", 76, [2851.0, 100.0, 2289.0]);
+        b78.action = 4;
+        b76.action = 4;
+        let s_pair_b = with_objects(st([3000.0, 120.0, 1200.0], 0.0, 4, 1, 0), vec![b78, b76.clone()]);
+        assert_eq!(read(&s_pair_b).0, Some(2));
+        assert_eq!(read(&s_pair_b).1, Some(0));
+
+        let mut b79 = obj("bhvGhostHuntBoo", 79, [20.0, 100.0, -908.0]);
+        b79.action = 3;
+        b79.value = 19; // rem=12 vs #76 rem=0 -> gap=12 -> gap_bin=4
+        let s_76_79 = with_objects(st([20.0, 0.0, -908.0], 0.0, 4, 1, 0), vec![b76.clone(), b79.clone()]);
+        assert_eq!(read(&s_76_79).0, Some(1));
+        assert_eq!(read(&s_76_79).1, Some(4));
+        b79.action = 4; // wall-hit merge at 4,268u separation -> act4_pair=2, gap_bin=0!
+        let s_76_79_merged = with_objects(st([20.0, 120.0, -908.0], 0.0, 4, 1, 0), vec![b76, b79]);
+        assert_eq!(read(&s_76_79_merged).0, Some(2));
+        assert_eq!(read(&s_76_79_merged).1, Some(0));
+    }
+}
+
+fn default_koopa_fast_yaw_max() -> i32 {
+    59_750
+}
+
+fn default_koopa_yaw_step() -> i32 {
+    2048
+}
+
+/// Zero-bloat opt-in facet for Koopa the Quick (BoB `level=9` by default, or
+/// THI `level=13`): keys `(koopa_yaw_bucket, wp_flags)` while `bhvKoopa` is
+/// active before/during the race (`action != 6`), separating fast-Koopa yaw
+/// (`<= 59,750`, `-49f`!) from slower yaw so fast-Koopa cells survive `DIALOG_005`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct KoopaRace {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    /// Unsigned 16-bit yaw threshold separating fast-Koopa cells (`bucket 0`)
+    /// from slower turns (default `59_750`).
+    #[serde(default = "default_koopa_fast_yaw_max")]
+    pub fast_yaw_max: i32,
+    /// Step size for slower yaw bins above `fast_yaw_max` (default `2048`).
+    #[serde(default = "default_koopa_yaw_step")]
+    pub yaw_step: i32,
+}
+
+impl Default for KoopaRace {
+    fn default() -> Self {
+        Self {
+            level: None,
+            area: None,
+            fast_yaw_max: default_koopa_fast_yaw_max(),
+            yaw_step: default_koopa_yaw_step(),
+        }
+    }
+}
+
+impl Objective for KoopaRace {
+    fn fields(&self) -> &[&'static str] {
+        &["koopa_yaw_bucket", "wp_flags"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        let want_level = self.level.unwrap_or(9); // BoB by default
+        if st.level != want_level || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let Some(koopa_bhv) = obrrt_core::bhv_addr("bhvKoopa") else {
+            return;
+        };
+        // Find active Koopa the Quick (`beh_params` byte 1 is 2 in BoB / 3 in THI;
+        // also accept `beh_params == 0` in synthetic unit tests), excluding post-race `action == 6`.
+        let Some(koopa) = objs.iter().find(|o| {
+            o.bhv == koopa_bhv
+                && o.action != 6
+                && (matches!((o.beh_params >> 16) & 0xFF, 2 | 3) || o.beh_params == 0)
+        }) else {
+            return;
+        };
+        let u16_yaw = (koopa.yaw as u16) as i32;
+        let yaw_bucket = if u16_yaw <= self.fast_yaw_max {
+            0
+        } else {
+            let step = self.yaw_step.max(1);
+            1 + ((u16_yaw - self.fast_yaw_max - 1) / step).min(4)
+        };
+        let wp_flags = if koopa.value < 0 { -1 } else { koopa.value & 0xFFFF };
+        cx.put(0, yaw_bucket);
+        cx.put(1, wp_flags);
+        cx.all_children();
+    }
+}
+
+fn default_big_boo_bhvs() -> Vec<String> {
+    vec!["bhvBalconyBigBoo".into(), "bhvGhostHuntBigBoo".into()]
+}
+
+fn default_big_boo_z_split() -> f32 {
+    1300.0
+}
+
+/// Zero-bloat 2-bin opt-in facet (`Z < 1300` vs `Z >= 1300`) active ONLY when
+/// `bhvBalconyBigBoo` or `bhvGhostHuntBigBoo` has `hit_count == 2` (`oHealth == 1`,
+/// `oAction != 4`) so South-knocked Hit #2 (`-43f` open-air Hit #3!) is never
+/// evicted by North-wall-pinned Hit #2.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BigBooHitPos {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default = "default_big_boo_bhvs")]
+    pub bhv: Vec<String>,
+    #[serde(default = "default_big_boo_z_split")]
+    pub z_split: f32,
+}
+
+impl Default for BigBooHitPos {
+    fn default() -> Self {
+        Self {
+            level: None,
+            area: None,
+            bhv: default_big_boo_bhvs(),
+            z_split: default_big_boo_z_split(),
+        }
+    }
+}
+
+impl Objective for BigBooHitPos {
+    fn fields(&self) -> &[&'static str] {
+        &["big_boo_z_bin"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        if objs.is_empty() {
+            return;
+        }
+        let addrs: Vec<u32> = self.bhv.iter().filter_map(|n| obrrt_core::bhv_addr(n)).collect();
+        if addrs.is_empty() {
+            return;
+        }
+        // Big Boo spawns at oHealth = 3 -> hit_count == 2 corresponds to oHealth == 1 (alive, action != 4).
+        let Some(boo) = objs
+            .iter()
+            .find(|o| addrs.contains(&o.bhv) && o.health == 1 && o.action != 4)
+        else {
+            return;
+        };
+        let z_bin = if boo.pos[2] < self.z_split { 0 } else { 1 };
+        cx.put(0, z_bin);
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod koopa_and_big_boo_facet_tests {
+    use super::*;
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn koopa_race_separates_fast_yaw_and_tracks_wp_flags_zero_bloat() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "KoopaRace", "name": "BoBKoopa", "params": { "level": 9, "area": 1 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "KoopaRace must require objects");
+        let read = |s: &St| {
+            let k = tree.key(s);
+            (
+                k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2),
+            )
+        };
+
+        // Fast Koopa (yaw <= 59,750) vs slow Koopa (yaw = 62,000) get distinct buckets!
+        let mut k_fast = obj("bhvKoopa", 15, [0.0, 0.0, 0.0]);
+        k_fast.beh_params = 2u32 << 16;
+        k_fast.action = 1; // DIALOG_005 / pre-race
+        k_fast.yaw = 59_500;
+        k_fast.value = 0x8000;
+        let mut k_slow = k_fast.clone();
+        k_slow.yaw = 62_000;
+
+        let s_fast = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![k_fast.clone()]);
+        let s_slow = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![k_slow]);
+        assert_eq!(read(&s_fast), (Some(0), Some(0x8000)));
+        assert_eq!(read(&s_slow).0, Some(2));
+        assert_ne!(tree.key(&s_fast), tree.key(&s_slow));
+
+        // After race (action == 6) or wrong level -> emits nothing (zero bloat).
+        k_fast.action = 6;
+        let s_done = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![k_fast]);
+        assert_eq!(read(&s_done), (None, None));
+        let s_wrong = with_objects(st([0.0; 3], 0.0, 4, 1, 0), vec![]);
+        assert_eq!(read(&s_wrong), (None, None));
+    }
+
+    #[test]
+    fn big_boo_hit_pos_separates_south_vs_north_only_at_hit_count_2() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "BigBooHitPos", "name": "BalconyBooZ", "params": { "level": 4, "area": 1 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "BigBooHitPos must require objects");
+        let bin = |s: &St| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
+
+        // Before Hit #2 (health == 3 or 2) -> zero keys (zero bloat).
+        let mut boo = obj("bhvBalconyBigBoo", 20, [700.0, 2200.0, 1100.0]);
+        boo.action = 1;
+        boo.health = 2;
+        let s_h1 = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        assert_eq!(bin(&s_h1), None);
+
+        // At hit_count == 2 (health == 1): Z < 1300 (South open-air) -> 0; Z >= 1300 (North wall) -> 1!
+        boo.health = 1;
+        boo.pos[2] = 1150.0;
+        let s_south = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        boo.pos[2] = 1420.0;
+        let s_north = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        assert_eq!(bin(&s_south), Some(0));
+        assert_eq!(bin(&s_north), Some(1));
+        assert_ne!(tree.key(&s_south), tree.key(&s_north));
+
+        // Works for bhvGhostHuntBigBoo too, and emits nothing once dead (action == 4).
+        let mut gh = obj("bhvGhostHuntBigBoo", 21, [980.0, 1100.0, 900.0]);
+        gh.health = 1;
+        gh.action = 3;
+        let s_gh = with_objects(st([980.0, 1100.0, 900.0], 0.0, 4, 1, 0), vec![gh.clone()]);
+        assert_eq!(bin(&s_gh), Some(0));
+        gh.action = 4;
+        let s_dead = with_objects(st([980.0, 1100.0, 900.0], 0.0, 4, 1, 0), vec![gh]);
+        assert_eq!(bin(&s_dead), None);
+    }
+}
+
+/// Zero-bloat 1-bit death-warp / delayed-warp preservation facet (`sDelayedWarpOp != 0`).
+///
+/// On death-warp stars (e.g. `TTM:S2`), unarmed states grab the star earlier and
+/// would otherwise evict death-warp-armed states before losing `+114f` in
+/// `STAR_DANCE_EXIT` (vs 3f death-warp exit!). Emits `armed = 1` ONLY when
+/// `st.delayed_warp_op != 0` inside the matching course/area (0 entries when unarmed).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DelayedWarp {
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+}
+
+impl Objective for DelayedWarp {
+    fn fields(&self) -> &[&'static str] {
+        &["armed"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if let Some(lv) = self.level {
+            if st.level != lv {
+                return;
+            }
+        } else if matches!(st.level, 6 | 16 | 26) {
+            return;
+        }
+        if self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        if st.delayed_warp_op != 0 {
+            cx.put(0, 1);
+            cx.all_children();
+        }
+    }
+}
+
+#[cfg(test)]
+mod delayed_warp_facet_tests {
+    use crate::objective::Tree;
+    use crate::testutil::st;
+
+    #[test]
+    fn delayed_warp_facet_separates_armed_vs_unarmed_zero_bloat() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "DelayedWarp", "name": "DeathWarpArmed", "params": { "level": 36 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(!tree.objects, "DelayedWarp reads sDelayedWarpOp directly without object scanning");
+
+        let mut unarmed = st([2886.0, 1536.0, 785.0], 0.0, 36, 1, 75);
+        unarmed.delayed_warp_op = 0;
+        let mut armed = unarmed.clone();
+        armed.delayed_warp_op = 0x12; // WARP_OP_DEATH
+
+        let k_un = tree.key(&unarmed);
+        let k_ar = tree.key(&armed);
+        assert!(!k_un.iter().any(|e| e.0 == 1), "unarmed state must emit zero facet entries (zero bloat)");
+        assert_eq!(k_ar.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(1));
+        assert_ne!(k_un, k_ar, "armed and unarmed states must land in distinct buckets");
+
+        // Wrong level (e.g. Castle L6) stays silent even if delayed_warp_op != 0.
+        let mut castle = armed.clone();
+        castle.level = 6;
+        assert!(!tree.key(&castle).iter().any(|e| e.0 == 1));
     }
 }

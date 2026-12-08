@@ -55,6 +55,20 @@ impl Objective for Enter {
     fn kind(&self) -> &'static str {
         "Door::Enter"
     }
+    fn target_zone(&self) -> Option<(u16, u8)> {
+        if self.needs > 0 {
+            crate::extra::warps::star_door_target_zone(self.zone, self.needs, self.pos)
+        } else {
+            None
+        }
+    }
+    fn allows_hub_target(&self, st: &St, goal_level: u16) -> bool {
+        if self.needs > 0 {
+            crate::extra::warps::star_door_allows_hub_target(self.zone, self.needs, self.pos, st, goal_level)
+        } else {
+            true
+        }
+    }
     fn key(&self) -> String {
         format!("Door {:?} {}", self.zone, self.id)
     }

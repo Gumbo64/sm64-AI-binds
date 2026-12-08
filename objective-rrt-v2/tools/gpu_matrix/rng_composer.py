@@ -1,57 +1,45 @@
 #!/usr/bin/env python3
-"""Exponential 2^k Multi-Toggle RNG Composer (Additive MITM mod 65,114 + Fast 4-Core Checkpointed Nonlinear Composer).
+"""Propose toggle sets by additive MITM and verify zero-frame hits in live WASM.
 
-Supports BOTH:
-  1. **Additive Regime** (`solve_mitm_rng`): Exact Meet-in-the-Middle subset-sum mod `65,114`
-     in `O(2^(k/2))` (<2 ms) for additive sites (single exact target OR RTX 4080 Op 8 top-K set).
-  2. **Nonlinear Regime** (`compose_live_checkpointed`): When downstream actor RNG calls make
-     `Δrng(A+B) != Δrng(A) + Δrng(B)` (e.g. `bank_jp_v057.json`: 25 `0f` sites, `30/32` preserve
-     `end_dist <= 1.0u`, `0/32` exact additive), uses **earliest-site checkpointing** (avoiding
-     Frame-0 replay!) + **4-core `spawn` parallel evaluation** to:
-     - Measure exact pairwise & multi-flip additivity vs nonlinearity & `end_dist` preservation,
-     - Sweep MITM proposals + structured/random `0f` toggle combinations hitting either an exact
-       target `gRandomSeed16` set (e.g. RTX 4080 Op 8 top-90 TTC seeds or US `7310M` entry RNG)
-       OR a surviving `jp_core.LockstepSession` `7310M` transplant basin at `0f` (or `<=2f`) cost!
-  3. **Frame-0 Bit-Exact Verification**: Saves winning `.m64` and verifies from Frame 0 in fresh WASM!
+Nonlinear banks use direct replay of singles, pairs and triples. Exact hits
+preserve the endpoint and reach a requested seed. Nearest proposals are
+reported separately for diagnosis.
 """
 
 from __future__ import annotations
 
 import argparse
+from bisect import bisect_left
+from itertools import combinations, product, zip_longest
+import random
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass, field
 import json
 import math
 import multiprocessing
 import os
-import struct
 import sys
 import time
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
-import numpy as np
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.dirname(THIS_DIR)
 if TOOLS_DIR not in sys.path:
     sys.path.insert(0, TOOLS_DIR)
 
-from gpu_matrix import COURSE_PROFILES, ensure_paths  # noqa: E402
-from gpu_matrix.state_hash import (  # noqa: E402
-    RNG_CYCLE_LEN,
-    RNG_FROM_INDEX,
-    RNG_INDEX,
-    load_snapshot,
-    rng_distance,
-    save_snapshot,
-)
-from gpu_matrix.rng_transplant import (  # noqa: E402
-    find_us_visit_playable_anchor,
-    gpu_sidecar_op8_screen,
+from rng_edits import CAMERA_COOLDOWN, Endpoint, InputEdit, apply_edits
+from tas120_explore.rng_toggles.mine_toggle_bank import (
+    RNG_CYCLE_LEN, RNG_INDEX, camera_probe_allowed, mario_pose,
 )
 
-ensure_paths()
-import jp_core as jc  # noqa: E402
-from sm64_binds import GamePad, SM64GameGenerator  # noqa: E402
+RNG_FROM_INDEX = tuple(RNG_INDEX)
+
+
+def _core():
+    sys.path.insert(0, os.path.join(TOOLS_DIR, "jp_port"))
+    import jp_core as jc
+    from sm64_binds import SM64GameGenerator
+    return jc, SM64GameGenerator
 
 
 # ---------------------------------------------------------------------------
@@ -68,6 +56,13 @@ class ToggleOption:
     new_pads: List[Tuple[int, int, int]] = field(default_factory=list)
     end_dist: float = 0.0
     nonlinear: bool = False
+    base_pads: Optional[Tuple[Tuple[int, int, int], ...]] = None
+    kind: str = ""
+    viewer_penalty: int = 0
+
+    def edit(self):
+        return InputEdit(self.start_frame, self.replace_len, tuple(self.new_pads),
+                         self.base_pads, self.kind == "cam_toggle", self.viewer_penalty)
 
 
 @dataclass
@@ -95,6 +90,7 @@ class ComposerSolution:
     n_flips: int
     choices: Dict[str, int]
     selected_sites: List[Dict[str, Any]] = field(default_factory=list)
+    viewer_penalty: int = 0
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -118,6 +114,8 @@ def load_toggle_bank(
     min_frame: int = 0,
     max_site_cost: int = 2,
     max_end_dist: float = 1.0,
+    *,
+    max_edit_frame: Optional[int] = None,
 ) -> Tuple[List[ToggleSite], Dict[str, Any]]:
     """Load empirically verified toggle sites from `@tas120-explorer` JSON."""
     with open(json_path) as f:
@@ -141,11 +139,16 @@ def load_toggle_bank(
             cost = int(o.get("cost_frames", o.get("frame_cost", o.get("cost", 0))))
             drng = int(o.get("delta_rng", o.get("delta_rng_steps", o.get("drng", 0)))) % RNG_CYCLE_LEN
             ed = float(o.get("end_dist", 0.0))
-            if cost > max_site_cost or ed > max_end_dist or drng == 0:
+            if not (0 <= cost <= max_site_cost and 0 <= ed <= max_end_dist) or drng == 0:
                 continue
             sf = int(o.get("start_frame", o.get("frame", frame)))
             new_p = [_parse_pad_tuple(p) for p in (o.get("new_pads") or o.get("pads") or [])]
             rlen = int(o.get("replace_len", len(new_p) - cost if new_p else 0))
+            op_kind = str(o.get("kind", "cam_toggle" if o.get("label") in ("btn_CL", "btn_CR", "btn_R") else kind))
+            if (sf < min_frame or rlen < 0 or (max_edit_frame is not None and not rlen and not new_p)
+                    or (max_edit_frame is not None and (sf >= max_edit_frame or sf + rlen > max_edit_frame))
+                    or (op_kind == "cam_toggle" and "base_pads" not in o)):
+                continue
             opts.append(ToggleOption(
                 label=str(o.get("label", f"opt{oi}")),
                 cost_frames=cost,
@@ -155,6 +158,9 @@ def load_toggle_bank(
                 new_pads=new_p,
                 end_dist=ed,
                 nonlinear=bool(o.get("nonlinear", False)),
+                base_pads=tuple(map(_parse_pad_tuple, o["base_pads"])) if "base_pads" in o else None,
+                kind=op_kind,
+                viewer_penalty=max(10 if op_kind == "cam_toggle" else 0, int(o.get("viewer_penalty", 0))),
             ))
 
         if len(opts) > 1:
@@ -180,11 +186,11 @@ def _enumerate_half_table(
     sites: Sequence[ToggleSite],
     max_total_cost: int,
     max_states: int = 200_000,
-) -> Dict[int, Tuple[int, int, Tuple[int, ...]]]:
-    dp: Dict[int, Tuple[int, int, Tuple[int, ...]]] = {0: (0, 0, ())}
+) -> Dict[int, Tuple[int, int, int, Tuple[int, ...]]]:
+    dp: Dict[int, Tuple[int, int, int, Tuple[int, ...]]] = {0: (0, 0, 0, ())}
     for s in sites:
-        nxt: Dict[int, Tuple[int, int, Tuple[int, ...]]] = {}
-        for res, (c0, f0, ch0) in dp.items():
+        nxt: Dict[int, Tuple[int, int, int, Tuple[int, ...]]] = {}
+        for res, (c0, p0, f0, ch0) in dp.items():
             for oi, opt in enumerate(s.options):
                 nc = c0 + opt.cost_frames
                 if nc > max_total_cost:
@@ -192,10 +198,11 @@ def _enumerate_half_table(
                 nf = f0 + (1 if oi != 0 else 0)
                 nr = (res + opt.delta_rng) % RNG_CYCLE_LEN
                 prev = nxt.get(nr)
-                if prev is None or (nc, nf) < (prev[0], prev[1]):
-                    nxt[nr] = (nc, nf, ch0 + (oi,))
+                rank = nc, p0 + opt.viewer_penalty, nf
+                if prev is None or rank < prev[:3]:
+                    nxt[nr] = (*rank, ch0 + (oi,))
         if len(nxt) > max_states:
-            ranked = sorted(nxt.items(), key=lambda kv: (kv[1][0], kv[1][1]))[:max_states]
+            ranked = sorted(nxt.items(), key=lambda kv: kv[1][:3])[:max_states]
             dp = dict(ranked)
         else:
             dp = nxt
@@ -209,13 +216,13 @@ def solve_mitm_rng(
     max_total_cost: int = 4,
     top_k: int = 16,
 ) -> List[ComposerSolution]:
-    base_idx = int(RNG_INDEX[base_rng & 0xFFFF])
+    base_idx = RNG_INDEX.get(base_rng & 0xFFFF, -1)
     if base_idx < 0:
         raise ValueError(f"base_rng 0x{base_rng:04x} off 65,114 cycle")
 
     tgt_pairs: List[Tuple[int, int, int]] = []
     for tr in target_rngs:
-        ti = int(RNG_INDEX[int(tr) & 0xFFFF])
+        ti = RNG_INDEX.get(int(tr) & 0xFFFF, -1)
         if ti >= 0:
             tgt_pairs.append((int(tr) & 0xFFFF, ti, (ti - base_idx) % RNG_CYCLE_LEN))
     if not tgt_pairs:
@@ -228,12 +235,12 @@ def solve_mitm_rng(
 
     exact_hits: List[ComposerSolution] = []
     seen: Set[Tuple[int, ...]] = set()
-    for r_res, (rc, rf, rch) in right_tbl.items():
+    for r_res, (rc, rp, rf, rch) in right_tbl.items():
         for tr, ti, need in tgt_pairs:
             l_entry = left_tbl.get((need - r_res) % RNG_CYCLE_LEN)
             if l_entry is None:
                 continue
-            lc, lf, lch = l_entry
+            lc, lp, lf, lch = l_entry
             if lc + rc > max_total_cost:
                 continue
             full_ch = lch + rch
@@ -246,30 +253,30 @@ def solve_mitm_rng(
                  "option": s.options[oi].label, "cost_frames": s.options[oi].cost_frames, "delta_rng": s.options[oi].delta_rng}
                 for s, oi in zip(ordered, full_ch) if oi != 0
             ]
-            exact_hits.append(ComposerSolution(tr, ti, tr, ti, 0, lc + rc, lf + rf, choices_dict, sel_meta))
+            exact_hits.append(ComposerSolution(tr, ti, tr, ti, 0, lc + rc, lf + rf, choices_dict, sel_meta, lp + rp))
 
     if exact_hits:
-        exact_hits.sort(key=lambda sol: (sol.total_cost_frames, sol.n_flips, sol.target_rng_idx))
+        exact_hits.sort(key=lambda sol: (sol.total_cost_frames, sol.viewer_penalty, sol.n_flips, sol.target_rng_idx))
         return exact_hits[:top_k]
 
-    l_res_arr = np.array(sorted(left_tbl.keys()), dtype=np.int32)
-    approx: List[Tuple[int, int, int, int, int, int, int]] = []
-    for r_res, (rc, rf, _) in right_tbl.items():
+    l_res_arr = sorted(left_tbl)
+    approx: List[Tuple[int, int, int, int, int, int, int, int]] = []
+    for r_res, (rc, rp, rf, _) in right_tbl.items():
         for tr, ti, need in tgt_pairs:
             want_l = (need - r_res) % RNG_CYCLE_LEN
-            pos = int(np.searchsorted(l_res_arr, want_l))
+            pos = bisect_left(l_res_arr, want_l)
             for cp in (pos % len(l_res_arr), (pos - 1) % len(l_res_arr)):
                 lr = int(l_res_arr[cp])
-                lc, lf, _ = left_tbl[lr]
+                lc, lp, lf, _ = left_tbl[lr]
                 if lc + rc > max_total_cost:
                     continue
                 d = (want_l - lr) % RNG_CYCLE_LEN
-                approx.append((min(d, RNG_CYCLE_LEN - d), lc + rc, lf + rf, tr, ti, lr, r_res))
+                approx.append((min(d, RNG_CYCLE_LEN - d), lc + rc, lp + rp, lf + rf, tr, ti, lr, r_res))
 
     approx.sort()
     out: List[ComposerSolution] = []
-    for dist, tc, tf, tr, ti, lr, r_res in approx[:top_k]:
-        full_ch = left_tbl[lr][2] + right_tbl[r_res][2]
+    for dist, tc, penalty, tf, tr, ti, lr, r_res in approx[:top_k]:
+        full_ch = left_tbl[lr][3] + right_tbl[r_res][3]
         ach_idx = (base_idx + lr + r_res) % RNG_CYCLE_LEN
         ach_rng = int(RNG_FROM_INDEX[ach_idx])
         choices_dict = {s.site_id: oi for s, oi in zip(ordered, full_ch) if oi != 0}
@@ -278,7 +285,7 @@ def solve_mitm_rng(
              "option": s.options[oi].label, "cost_frames": s.options[oi].cost_frames, "delta_rng": s.options[oi].delta_rng}
             for s, oi in zip(ordered, full_ch) if oi != 0
         ]
-        out.append(ComposerSolution(tr, ti, ach_rng, ach_idx, dist, tc, tf, choices_dict, sel_meta))
+        out.append(ComposerSolution(tr, ti, ach_rng, ach_idx, dist, tc, tf, choices_dict, sel_meta, penalty))
     return out
 
 
@@ -291,68 +298,136 @@ def apply_edits_slice(
     slice_offset: int,
     edits: Sequence[Tuple[int, int, List[Tuple[int, int, int]]]],
 ) -> List[Tuple[int, int, int]]:
-    """Apply edits `(start_frame, replace_len, new_pads_tups)` onto `base_pads[slice_offset:]`."""
-    out = list(base_slice_tups)
-    for sf, rlen, new_p in sorted(edits, key=lambda e: e[0], reverse=True):
-        rel = sf - slice_offset
-        if rel < 0:
-            raise ValueError(f"edit start_frame {sf} < slice_offset {slice_offset}")
-        out[rel : rel + rlen] = new_p
-    return out
+    """Apply edits expressed in absolute movie input coordinates."""
+    return apply_edits(base_slice_tups, slice_offset,
+                       [InputEdit(f, length, tuple(pads)) for f, length, pads in edits])
 
 
-def _compose_worker_eval(args: Tuple[Any, ...]) -> List[Dict[str, Any]]:
-    """Evaluate a batch of toggle combinations from `ckpt_snap` in exact SM64 WASM!"""
-    (
-        rom_version,        # "jp" or "us"
-        ckpt_snap,          # SaveState right at `slice_offset`!
-        slice_offset,
-        base_slice_tups,
-        base_end_pos,
-        target_rng_set,     # set of target gRandomSeed16 values (1 or 90!)
-        target_rng_indices, # list of target indices on 65,114 cycle
-        max_end_dist,
-        batch_items,        # list of (combo_id, cost_frames, choices_dict, edits)
-    ) = args
-    ensure_paths()
-    import jp_core as _jc
-    from sm64_binds import SM64GameGenerator as _Gen
+def assess_endpoint(base, end, delta_frames, end_rng, target_rngs, max_end_dist):
+    """Use measured replay values even when the individual RNG shifts looked additive."""
+    end_dist = math.dist(base.pos, end.pos)
+    accepted = base.matches(end, delta_frames, max_end_dist)
+    end_idx = RNG_INDEX.get(end_rng)
+    residual = RNG_CYCLE_LEN
+    if end_idx is not None:
+        for target in target_rngs:
+            target_idx = RNG_INDEX.get(target)
+            if target_idx is not None:
+                d = (end_idx - target_idx) % RNG_CYCLE_LEN
+                residual = min(residual, d, RNG_CYCLE_LEN - d)
+    return {
+        "delta_frames": delta_frames, "end_dist": end_dist,
+        "end_level": end.level, "end_area": end.area,
+        "end_save_mask": [end.save_mask[0], end.save_mask[1].hex()],
+        "end_rng": end_rng, "endpoint_preserved": accepted,
+        "hit_target": accepted and end_rng in target_rngs, "min_residual": residual,
+    }
 
-    rom_path = _jc.JP_ROM if rom_version == "jp" else _jc.US_ROM
-    layout = _jc.JP if rom_version == "jp" else _jc.US
-    g = _Gen.from_file(rom_path).create_game()
-    st = _jc.FastState(g, layout)
 
-    res = []
-    for combo_id, cost_f, choices_dict, edits in batch_items:
-        load_snapshot(g, ckpt_snap)
-        patched_tups = apply_edits_slice(base_slice_tups, slice_offset, edits)
-        for p in _jc.tuples_to_pads(patched_tups):
-            g.step_game(p)
-        end_rng = st.rng
-        end_gt = st.gt
-        end_pos = st.pos
-        dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(end_pos, base_end_pos)))
-        hit = (end_rng in target_rng_set) and (dist <= max_end_dist)
-        eidx = int(RNG_INDEX[end_rng])
-        best_res = RNG_CYCLE_LEN
-        if eidx >= 0 and target_rng_indices:
-            for ti in target_rng_indices:
-                d = (ti - eidx) % RNG_CYCLE_LEN
-                best_res = min(best_res, d, RNG_CYCLE_LEN - d)
-        res.append({
-            "combo_id": combo_id,
-            "cost_frames": cost_f,
-            "n_flips": len(choices_dict),
-            "choices": choices_dict,
-            "end_rng": end_rng,
-            "end_gt": end_gt,
-            "end_dist": round(dist, 4),
-            "hit_target": hit,
-            "min_residual": best_res,
-            "ttc_speed": st.ttc_speed,
-        })
-    return res
+def _compose_worker_eval(args):
+    rom, snapshot, baseline, target_rngs, tolerance, offset, base, trailing, items = args
+    jc, generator = _core()
+    gen = generator.from_file(jc.JP_ROM if rom == "jp" else jc.US_ROM)
+    game = gen.create_game()
+    st = jc.FastState(game, jc.JP if rom == "jp" else jc.US)
+    results = []
+    for combo_id, choices, penalty, edits in items:
+        jc.restore_mutable(gen, game, snapshot)
+        st.refresh_base()
+        pads = apply_edits(base, offset, edits, trailing)
+        camera_frames = {edit.frame - offset for edit in edits if edit.camera}
+        for i, pad in enumerate(jc.tuples_to_pads(pads)):
+            if i not in camera_frames:
+                game.step_game(pad)
+                continue
+            if not camera_probe_allowed(st.level, st.area, st.action, base + trailing, i):
+                break
+            tap_snapshot = jc.dump_mutable(gen, game)
+            game.step_game(jc.tuples_to_pads([base[i]])[0])
+            unmodified = mario_pose(st)
+            jc.restore_mutable(gen, game, tap_snapshot)
+            st.refresh_base()
+            game.step_game(pad)
+            if mario_pose(st) != unmodified:
+                break
+        else:
+            results.append({
+                "combo_id": combo_id, "cost_frames": 0, "choices": choices,
+                "viewer_penalty": penalty, "n_flips": len(choices), "end_gt": st.gt,
+                "ttc_speed": st.ttc_speed,
+                **assess_endpoint(baseline, Endpoint.read(st), len(pads) - len(base),
+                                  st.rng, target_rngs, tolerance),
+            })
+    return results
+
+
+def _candidate_edits(sites, base, offset, proposals, budget, trailing=()):
+    """Schedule bounded singles and direct live pairs/triples independently of MITM."""
+    candidates = {}
+    options = {site.site_id: site.options for site in sites}
+    baseline = {}
+
+    def add(choices):
+        key = tuple(sorted(choices.items()))
+        if key in candidates or len(candidates) >= budget:
+            return
+        edits = [options[site][choice].edit() for site, choice in key]
+        delta = sum(len(edit.pads) - edit.length for edit in edits)
+        if delta != 0:
+            return
+        try:
+            apply_edits(base, offset, edits, trailing)
+        except ValueError:
+            return
+        candidates[key] = (len(candidates), dict(key), sum(e.penalty for e in edits), edits)
+
+    # Validate each option against the same original movie before composing it.
+    for site in sites:
+        valid = []
+        for i, option in enumerate(site.options[1:], start=1):
+            edit = option.edit()
+            if option.cost_frames or len(edit.pads) != edit.length:
+                continue
+            try:
+                apply_edits(base, offset, [edit], trailing)
+            except ValueError:
+                continue
+            valid.append(i)
+        if valid:
+            baseline[site.site_id] = sorted(valid, key=lambda i: site.options[i].viewer_penalty)
+
+    add({})
+    for proposal in proposals[:budget // 4]:
+        add(proposal.choices)
+    # Leave at least half the budget for direct pair/triple replay. Try one
+    # option per site before trying secondary options at the same site.
+    for row in zip_longest(*baseline.values()):
+        if len(candidates) >= max(1, budget // 2):
+            break
+        for site, i in zip(baseline, row):
+            if i is not None and len(candidates) < max(1, budget // 2):
+                add({site: i})
+
+    def ensembles(size, site_ids):
+        groups = list(combinations(site_ids, size))
+        random.Random(2026 + size).shuffle(groups)
+        # Give each placement a trial with its cleanest edits before spending
+        # the remaining budget on secondary options at the same placements.
+        for group in groups:
+            yield dict(zip(group, (baseline[site][0] for site in group)))
+        for group in groups:
+            variants = product(*(baseline[site] for site in group))
+            next(variants)
+            for variant in variants:
+                yield dict(zip(group, variant))
+
+    for pair, triple in zip_longest(ensembles(2, baseline), ensembles(3, baseline)):
+        if len(candidates) >= budget:
+            break
+        for choices in (pair, triple):
+            if choices is not None and len(candidates) < budget:
+                add(choices)
+    return list(candidates.values())
 
 
 def compose_live_checkpointed(
@@ -361,165 +436,122 @@ def compose_live_checkpointed(
     target_rngs: Sequence[int],
     rom_version: str = "jp",
     target_frame: Optional[int] = None,
-    max_total_cost: int = 2,
+    max_total_cost: int = 0,
     max_end_dist: float = 1.0,
     n_nonlinear_samples: int = 400,
     max_workers: int = 4,
     out_m64: Optional[str] = None,
+    *,
+    min_frame: int = 0,
 ) -> Dict[str, Any]:
-    """Run BOTH Exact MITM proposals + Fast Checkpointed 4-Core Nonlinear `0f` Sweep in live SM64 WASM!"""
-    t0 = time.perf_counter()
+    """Replay scoped zero-frame candidates against an exact passing-seed set."""
+    if rom_version not in ("jp", "us") or not 0 <= max_end_dist <= 1.0:
+        raise ValueError("expected jp/us ROM and 0..1u endpoint tolerance")
+    if min(n_nonlinear_samples, max_workers) < 1 or max_total_cost < 0:
+        raise ValueError("expected a positive candidate and worker budget")
+    target_set = set(target_rngs)
+    if not target_set or any(not 0 <= seed <= 0xFFFF for seed in target_set):
+        raise ValueError("expected one or more 16-bit target seeds")
+    started = time.perf_counter()
+    jc, generator = _core()
     hdr, full_pads = jc.load_m64(seed_m64)
-    sites, bank_meta = load_toggle_bank(toggle_bank_json, max_site_cost=max_total_cost, max_end_dist=max_end_dist)
-
-    eval_end = int(target_frame) if target_frame is not None else int(bank_meta.get("target_frame", len(full_pads)))
-    eval_end = min(eval_end, len(full_pads))
-    sites = [s for s in sites if s.frame < eval_end - 2]
-    if not sites:
-        return {"error": "No valid toggle sites in window", "sites_loaded": 0}
-
-    sites_by_id = {s.site_id: s for s in sites}
-    earliest_sf = min(min(o.start_frame for o in s.options[1:]) for s in sites)
-    slice_offset = max(0, earliest_sf)
-
-    # Single baseline replay up to `eval_end`, saving checkpoint at `slice_offset`!
-    rom_path = jc.JP_ROM if rom_version == "jp" else jc.US_ROM
-    layout = jc.JP if rom_version == "jp" else jc.US
-    gen = SM64GameGenerator.from_file(rom_path)
-    g = gen.create_game()
-    st = jc.FastState(g, layout)
-    ckpt_snap = None
-    for i in range(eval_end):
-        if i == slice_offset:
-            ckpt_snap = save_snapshot(g)
-        g.step_game(full_pads[i])
-    base_end_rng = st.rng
-    base_end_gt = st.gt
-    base_end_pos = st.pos
-    base_slice_tups = jc.pads_to_tuples(full_pads[slice_offset:eval_end])
-
-    # Build candidate pool:
-    # 1. Exact MITM top-32 proposals (hits exact target in 1 shot whenever sites are additive!)
-    # 2. Structured + random `0f` multi-flip combinations (exploiting nonlinear 2^k expansion!)
-    mitm_sols = solve_mitm_rng(base_end_rng, target_rngs, sites, max_total_cost=max_total_cost, top_k=32)
-
-    cand_map: Dict[Tuple[Tuple[str, int], ...], Tuple[int, Dict[str, int]]] = {}
-    for sol in mitm_sols:
-        key = tuple(sorted(sol.choices.items()))
-        cand_map[key] = (sol.total_cost_frames, sol.choices)
-
-    # Add single-flip, pairwise, and random k-flip combinations within `max_total_cost`
-    zero_sites = [s for s in sites if any(o.cost_frames == 0 for o in s.options[1:])]
-    rng_np = np.random.default_rng(2026)
-    n_extra = max(0, n_nonlinear_samples - len(cand_map))
-    for _ in range(n_extra * 2):
-        if len(cand_map) >= n_nonlinear_samples:
-            break
-        # Pick 1..min(8, len(sites)) sites respecting max_total_cost
-        pool = zero_sites if (len(zero_sites) >= 4 and rng_np.random() < 0.85) else sites
-        k_pick = int(rng_np.integers(1, min(9, len(pool)) + 1))
-        chosen = rng_np.choice(len(pool), size=k_pick, replace=False)
-        ch_d: Dict[str, int] = {}
-        tot_c = 0
-        for ci in chosen:
-            s = pool[int(ci)]
-            valid_o = [oi for oi in range(1, len(s.options)) if tot_c + s.options[oi].cost_frames <= max_total_cost]
-            if not valid_o:
-                continue
-            oi = int(valid_o[int(rng_np.integers(0, len(valid_o)))])
-            ch_d[s.site_id] = oi
-            tot_c += s.options[oi].cost_frames
-        if ch_d:
-            key = tuple(sorted(ch_d.items()))
-            cand_map.setdefault(key, (tot_c, ch_d))
-
-    # Materialize edits and dispatch across <=4 spawn workers!
-    work_items = []
-    for cid, (_, (cost_f, ch_d)) in enumerate(cand_map.items()):
-        edits = []
-        for sid, oi in ch_d.items():
-            opt = sites_by_id[sid].options[oi]
-            edits.append((opt.start_frame, opt.replace_len, opt.new_pads))
-        work_items.append((cid, cost_f, ch_d, edits))
-
-    target_set = {int(t) & 0xFFFF for t in target_rngs}
-    target_indices = [int(RNG_INDEX[t]) for t in target_set if int(RNG_INDEX[t]) >= 0]
-    n_w = min(max_workers, 4, max(1, len(work_items)))
-    chunks = [work_items[i::n_w] for i in range(n_w)]
-    w_args = [
-        (rom_version, ckpt_snap, slice_offset, base_slice_tups, base_end_pos, target_set, target_indices, max_end_dist, ch)
-        for ch in chunks if ch
-    ]
-
-    all_evals: List[Dict[str, Any]] = []
-    if len(w_args) == 1:
-        all_evals.extend(_compose_worker_eval(w_args[0]))
+    with open(toggle_bank_json) as f:
+        raw = json.load(f)
+    meta = raw if isinstance(raw, dict) else {}
+    eval_end = target_frame if target_frame is not None else int(meta.get("target_frame", len(full_pads)))
+    if not 0 <= min_frame < eval_end <= len(full_pads):
+        raise ValueError("invalid composition window")
+    if meta.get("rom", rom_version) != rom_version or meta.get("target_frame", eval_end) != eval_end:
+        raise ValueError("toggle bank ROM or endpoint does not match the composition")
+    sites, _ = load_toggle_bank(toggle_bank_json, min_frame=min_frame, max_frame=eval_end,
+                                max_site_cost=0, max_end_dist=max_end_dist, max_edit_frame=eval_end)
+    if len({site.site_id for site in sites}) != len(sites):
+        raise ValueError("duplicate toggle bank site IDs")
+    earliest = min((o.start_frame for site in sites for o in site.options[1:]), default=eval_end)
+    # Include context before the earliest edit so the cooldown sees existing taps.
+    offset = max(0, earliest - CAMERA_COOLDOWN)
+    gen = generator.from_file(jc.JP_ROM if rom_version == "jp" else jc.US_ROM)
+    game = gen.create_game()
+    st = jc.FastState(game, jc.JP if rom_version == "jp" else jc.US)
+    for pad in full_pads[:offset]:
+        game.step_game(pad)
+    snapshot = jc.dump_mutable(gen, game)
+    for pad in full_pads[offset:eval_end]:
+        game.step_game(pad)
+    baseline = Endpoint.read(st)
+    base_rng = st.rng
+    base = jc.pads_to_tuples(full_pads[offset:eval_end])
+    trailing = jc.pads_to_tuples(full_pads[eval_end:eval_end + CAMERA_COOLDOWN])
+    stats = meta.get("stats", {})
+    nonlinear = stats.get("pairwise_tested", 0) and not stats.get("pairwise_exact_additive", 0)
+    proposals = []
+    if sites and not nonlinear and base_rng in RNG_INDEX:
+        proposals = solve_mitm_rng(base_rng, sorted(target_set), sites, max_total_cost=0, top_k=32)
+    items = _candidate_edits(sites, base, offset, proposals, n_nonlinear_samples, trailing)
+    workers = min(max_workers, 4, len(items))
+    args = [(rom_version, snapshot, baseline, target_set, max_end_dist, offset, base, trailing, items[i::workers])
+            for i in range(workers)]
+    if workers == 1:
+        results = _compose_worker_eval(args[0])
     else:
-        ctx = multiprocessing.get_context("spawn")
-        with ProcessPoolExecutor(max_workers=len(w_args), mp_context=ctx) as ex:
-            for sub in ex.map(_compose_worker_eval, w_args):
-                all_evals.extend(sub)
+        with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+            results = [result for batch in pool.map(_compose_worker_eval, args) for result in batch]
 
-    preserved = [e for e in all_evals if e["end_dist"] <= max_end_dist]
-    distinct_rngs = len({e["end_rng"] for e in preserved})
-    hits = [e for e in preserved if e["hit_target"]]
-    hits.sort(key=lambda e: (e["cost_frames"], e["n_flips"], e["end_dist"]))
-    preserved.sort(key=lambda e: (e["min_residual"], e["cost_frames"], e["end_dist"]))
-
-    # Measure empirical additive accuracy on MITM proposals
-    mitm_exact_live = 0
-    mitm_checked = min(len(mitm_sols), len(all_evals))
-    for i in range(mitm_checked):
-        if all_evals[i]["end_rng"] == mitm_sols[i].achieved_rng:
-            mitm_exact_live += 1
-
-    dt = time.perf_counter() - t0
-    out: Dict[str, Any] = {
-        "rom": rom_version,
-        "seed_m64": seed_m64,
-        "toggle_bank": toggle_bank_json,
-        "sites_loaded": len(sites),
-        "zero_f_sites": len(zero_sites),
-        "slice_frames": eval_end - slice_offset,
-        "base_end_rng": f"0x{base_end_rng:04x}",
-        "n_targets": len(target_set),
-        "combos_evaluated": len(all_evals),
-        "combos_preserved_pos": len(preserved),
-        "distinct_end_rngs_achieved": distinct_rngs,
-        "mitm_exact_additive_rate": f"{mitm_exact_live}/{mitm_checked}",
-        "target_hits": len(hits),
-        "wall_s": round(dt, 2),
-        "eval_rate_combos_per_s": round(len(all_evals) / max(dt, 1e-6), 1),
+    clean_order = lambda e: (e["viewer_penalty"], e["n_flips"], e["end_dist"], e["combo_id"])
+    preserved = [result for result in results if result["endpoint_preserved"]]
+    hits = sorted((e for e in preserved if e["hit_target"]), key=clean_order)
+    nearest = sorted((e for e in preserved if not e["hit_target"]),
+                     key=lambda e: (e["min_residual"], *clean_order(e)))
+    evaluated = {tuple(sorted(e["choices"].items())): e for e in results}
+    accuracy = [evaluated[tuple(sorted(p.choices.items()))]["end_rng"] == p.achieved_rng
+                for p in proposals if tuple(sorted(p.choices.items())) in evaluated]
+    out = {
+        "rom": rom_version, "seed_m64": str(seed_m64), "toggle_bank": str(toggle_bank_json),
+        "sites_loaded": len(sites), "zero_f_sites": len(sites), "slice_frames": eval_end - offset,
+        "base_end_rng": f"0x{base_rng:04x}", "n_targets": len(target_set),
+        "combos_evaluated": len(results), "combos_preserved_pos": len(preserved),
+        "distinct_end_rngs_achieved": len({e["end_rng"] for e in preserved}),
+        "mitm_exact_additive_rate": f"{sum(accuracy)}/{len(accuracy)}", "target_hits": len(hits),
+        "exact_hits": hits, "nearest_proposals": nearest[:16],
+        "wall_s": round(time.perf_counter() - started, 2),
     }
-
-    best = hits[0] if hits else (preserved[0] if preserved else None)
-    if best:
-        out["best"] = best
-        if out_m64 and hits:
-            edits = [(sites_by_id[sid].options[oi].start_frame, sites_by_id[sid].options[oi].replace_len, sites_by_id[sid].options[oi].new_pads)
-                     for sid, oi in best["choices"].items()]
-            new_slice = apply_edits_slice(base_slice_tups, slice_offset, edits)
-            full_out_pads = list(full_pads[:slice_offset]) + jc.tuples_to_pads(new_slice) + list(full_pads[eval_end:])
-            jc.save_m64(out_m64, hdr, full_out_pads)
-            out["out_m64"] = out_m64
-
+    if hits:
+        out["best"] = hits[0]
+        if out_m64:
+            pads = (list(full_pads[:offset]) + jc.tuples_to_pads(apply_edits(base, offset, items[hits[0]["combo_id"]][-1], trailing))
+                    + list(full_pads[eval_end:]))
+            check = gen.create_game()
+            for pad in pads[:eval_end]:
+                check.step_game(pad)
+            st = jc.FastState(check, jc.JP if rom_version == "jp" else jc.US)
+            if not baseline.matches(Endpoint.read(st), tolerance=max_end_dist) or st.rng != hits[0]["end_rng"]:
+                raise ValueError("power-on replay failed to reproduce the exact hit")
+            if eval_end < len(full_pads):
+                for original, modified in zip(full_pads[eval_end:], pads[eval_end:]):
+                    game.step_game(original)
+                    check.step_game(modified)
+                original_end = jc.FastState(game, jc.JP if rom_version == "jp" else jc.US)
+                if not Endpoint.read(original_end).matches(Endpoint.read(st)) or original_end.action != st.action:
+                    raise ValueError("original suffix diverged after the exact hit")
+            jc.save_m64(out_m64, hdr, pads, rom=rom_version)
+            out["out_m64"] = str(out_m64)
     return out
 
 
 def run_self_test() -> Dict[str, Any]:
     print("=== 2^k MITM RNG Composer Self-Test (20 Binary 0f Toggles -> 99.99999% 65,114 Cycle Coverage) ===")
-    rng = np.random.default_rng(1337)
+    rng = random.Random(1337)
     sites = [
         ToggleSite(
             site_id=f"s{i:02d}", visit_idx=90 + (i // 6), frame=10000 + i * 50, kind="0f_dust",
-            options=[ToggleOption("base", 0, 0), ToggleOption("flip", 0, int(rng.integers(1, RNG_CYCLE_LEN)), 10000 + i * 50, 1, [(0, 64, 0)])],
+            options=[ToggleOption("base", 0, 0), ToggleOption("flip", 0, int(rng.randrange(1, RNG_CYCLE_LEN)), 10000 + i * 50, 1, [(0, 64, 0)])],
         )
         for i in range(20)
     ]
     base_rng = 0x9573
     t0 = time.perf_counter()
     for _ in range(10):
-        tgt = int(RNG_FROM_INDEX[int(rng.integers(0, RNG_CYCLE_LEN))])
+        tgt = int(RNG_FROM_INDEX[int(rng.randrange(RNG_CYCLE_LEN))])
         sols = solve_mitm_rng(base_rng, [tgt], sites, max_total_cost=0, top_k=1)
         assert sols and sols[0].residual_steps == 0 and sols[0].total_cost_frames == 0
     dt = (time.perf_counter() - t0) * 1000.0
@@ -537,7 +569,7 @@ def main() -> None:
     ap.add_argument("--target-rng", default=None, help="Explicit hex target gRandomSeed16 (e.g. 0x38ae)")
     ap.add_argument("--gpu-top-k", type=int, default=0, help="Target top-K seeds from live RTX 4080 Op 8")
     ap.add_argument("--gpu-sidecar", default="127.0.0.1:18099")
-    ap.add_argument("--max-cost", type=int, default=2)
+    ap.add_argument("--max-cost", type=int, default=0, help="Compatibility option; live composition requires 0f")
     ap.add_argument("--samples", type=int, default=300)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", default=None)
@@ -550,12 +582,14 @@ def main() -> None:
         assert args.seed and args.toggles
         targets: List[int] = []
         if args.gpu_top_k > 0:
+            from gpu_matrix.rng_transplant import gpu_sidecar_op8_screen
             gpu_res, rtt = gpu_sidecar_op8_screen(args.gpu_sidecar, 14, 310, [], top_k=args.gpu_top_k)
             assert gpu_res, "GPU sidecar Op 8 unreachable"
             targets = list(gpu_res.keys())
         elif args.target_rng:
             targets = [int(x, 0) & 0xFFFF for x in args.target_rng.split(",")]
         elif args.visit is not None:
+            from gpu_matrix.rng_transplant import find_us_visit_playable_anchor
             ue = find_us_visit_playable_anchor(args.visit)
             targets = [ue["load_rng"], ue["rng"]]
         else:

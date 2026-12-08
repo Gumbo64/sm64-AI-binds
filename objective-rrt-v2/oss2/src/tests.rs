@@ -11,12 +11,12 @@ use crate::objective::{Cx, Inst, Key, Objective, Tree};
 fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
     St {
         frame: 0, pos, vel: [0.0; 3], forward_vel: fv, slide_vel: [0.0; 2], yaw: 0, pitch: 0, angle_vel: [0; 3], water_level: -11000,
-        cam_yaw: 0, action: 0x0400_0440, mario_flags: 0, holding: false, held_slot: None, red_coins: 0, level, area,
-        act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, transition: 0, dialog: -1,
+        cam_yaw: 0, cam_selection: 0, action: 0x0400_0440, mario_flags: 0, holding: false, holp: [0.; 3], held_slot: None, red_coins: 0, level, area,
+        act: 0, course: 0, stars: 0, keys, coins: 0, lives: 4, health: 0x880, play_mode: 0, delayed_warp_op: 0, transition: 0, dialog: -1,
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
-        floor_normal: [0.0, 1.0, 0.0], floor_obj: None, floor_obj_vy: None, floor_obj_y: None, action_timer: 0, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, objects: None,
+        floor_normal: [0.0, 1.0, 0.0], ceil_normal: [0.0; 3], floor_obj: None, ceil_obj: None, floor_obj_vy: None, floor_obj_y: None, squish_timer: 0, action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, objects: None,
     }
 }
 
@@ -80,10 +80,12 @@ impl Objective for After {
 #[test]
 fn headers_owned_by_core() {
     let inst = |id, children, end| Inst {
-        id, kind: "After".into(), name: None, doc: None, params: serde_json::Value::Null, children,
+        id, kind: "After".into(), name: None, doc: None, boundary: false, boundary_explicit: false,
+        stitch_mode: None, stitch_mode_explicit: None, port_fields: vec![],
+        params: serde_json::Value::Null, children,
         fields: vec!["x"], end, obj: Box::new(After),
     };
-    let t = Tree { insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], config: Default::default(), version: None };
+    let t = Tree { bindings: vec![], insts: vec![inst(0, vec![1], 3), inst(1, vec![2], 3), inst(2, vec![], 3)], objects: false, groups: vec![], stitch_ids: vec![], rng_lens_ids: vec![], busy_ids: vec![], boundary_ids: vec![false; 3], has_custom_ports: false, config: Default::default(), version: None };
     let k = t.key(&st([0.0; 3], 0.0, 6, 1, 0));
     assert_eq!(k, vec![(2, 0, 7), (1, 0, 7), (0, 0, 7)]);
 }
@@ -101,7 +103,7 @@ fn nested_grids_add_no_keys() {
     assert_eq!(keys.len(), fine.len());
 }
 
-fn archive() -> Archive {
+pub(crate) fn archive() -> Archive {
     let mut b = b"SM64SAVE".to_vec();
     b.extend(1u32.to_le_bytes());
     b.extend([0u8; 20]);
@@ -224,7 +226,7 @@ fn boss_keys_the_boss_and_the_hold() {
     let bhv = bhv_addr("bhvBowser").expect("bhvBowser");
     let bowser = |slot: u16, pos: [f32; 3], health: i32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot, bhv, pos, home: [0.0; 3], interact_type: 0, interact_status: 0, action: 7,
-        health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, yaw: 0x4000, raw_1ac: [0; 4],
+        health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, yaw: 0x4000, pitch_roll: [0; 2], raw_1ac: [0; 4],
     };
     let t = Tree::load(r#"{"kind": "Boss", "params": {"bhv": "bhvBowser"}}"#).unwrap();
     let mut s = st([0.0, 100.0, 0.0], 0.0, 30, 1, 0);
@@ -271,7 +273,7 @@ fn lens_only_while_its_object_exists() {
     let lakitu = |param2: u32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot: 1, bhv, pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
         action: 0, health: 0, value: 0, loot_coins: 0, beh_params: param2 << 16, held_state: 0, intangible_timer: 0, yaw: 0,
-        raw_1ac: [0; 4],
+        pitch_roll: [0; 2], raw_1ac: [0; 4],
     };
     let t = Tree::load(r#"{"kind": "Lens", "params": {"center": [0, 0, 0], "radius": 100, "while_object": "bhvCameraLakitu", "while_param2": 1}}"#).unwrap();
     assert!(t.objects, "the tree asks for objects");
@@ -346,7 +348,7 @@ fn two_groups(n: usize, m: usize, grouped: bool) -> Archive {
     for (group, count) in [(1u16, n), (2, m)] {
         for _ in 0..count {
             let i = a.cells.len();
-            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_phase: 0 });
+            a.cells.push(crate::archive::Cell { key: vec![(0, 1, i as i32)].into(), node: 0, frames: 10, visits: 0.0, succ: 0.0, a0: 1.0, b0: 1.0, group, busy: false, pos: [0; 3], lane: 0, wedges: 8, lava_boost: false, damaged: false, dominated: false, coins: 0, star_set: 0, caps: 0, ttc_speed: 0, act: 0, rng_seed: 0, gt_mod64: 0, fight_phase: None });
             a.groups[group as usize].cells.push(i as u32);
         }
     }
@@ -1057,7 +1059,8 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     assert!(t.insts.iter().any(|i| i.kind == "CapState"));
     assert!(t.insts.iter().any(|i| i.kind == "ObjectCount"));
     assert!(t.insts.iter().any(|i| i.kind == "PhaseLens"));
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "Boss").count(), 3);
+    assert!(t.insts.iter().any(|i| i.kind == "LooseCoin"));
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "Boss").count(), 4);
 
     // Every Stage must declare an explicit stage_bonus and match its own state.
     let stages: Vec<_> = t.insts.iter().filter(|i| i.kind == "Stage").collect();
@@ -1101,8 +1104,8 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     let ttc_id = find_stage("Course_TTC") as u16;
     assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 
-    // Verify all 28 mid-level RngLens choke points + 25 declarative stitch anchors + rnggrind + Rng::Toggle rules are wired cleanly.
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 28);
+    // Keep coverage of existing RNG choke points and declarative stitch anchors.
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 32);
     assert_eq!(t.stitch_ids.len(), 25);
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "bljany"));
@@ -1175,6 +1178,104 @@ fn rng_toggle_spatially_scoped_to_rng_lens() {
     // 6. Minimal atlas with no RngLens anywhere -> allowed!
     let plain = Tree::load(r#"{"kind": "Root", "params": {"grid_log2": 10}}"#).unwrap();
     assert!(crate::ga::rng_toggle_allowed(Some(&plain), &s_ccm));
+
+    // 7. Course_BBH (`L4A1`, no RngLens on stage): ineligible when `--rng-targets` is empty,
+    //    unlocked when `--rng-targets` is explicitly passed!
+    let mut s_bbh = st([1186.0, 0.0, 1158.0], 20.0, 4, 1, 0);
+    s_bbh.stars = 26;
+    assert!(!crate::ga::rng_toggle_allowed_with_targets(Some(&t), &s_bbh, false));
+    assert!(crate::ga::rng_toggle_allowed_with_targets(Some(&t), &s_bbh, true));
+    // Also unlocked inside WF even outside WFPreBlueSwitchRng when explicit --rng-targets is passed!
+    s_wf.pos = [4000.0, 3000.0, -4000.0];
+    s_wf.coins = 0;
+    assert!(!crate::ga::rng_toggle_allowed_with_targets(Some(&t), &s_wf, false));
+    assert!(crate::ga::rng_toggle_allowed_with_targets(Some(&t), &s_wf, true));
+}
+
+#[test]
+fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
+    let tree = Tree::load(include_str!("../atlases/star120_jp.json")).unwrap();
+    // Coordinates and seeds observed while controllable on the JP replays.
+    for (name, area, min_stars, max_stars, pos, seed, timer, timer_mod) in [
+        ("PreWFPaintingRng", 1, 15, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 32),
+        ("PreBoBPaintingRng", 1, 21, 21, [-5172.0, 437.0, -464.0], 0x89a8, 24121, 0),
+        ("PreHMCPaintingRng", 3, 44, 52, [1456.0, -1074.0, -2585.0], 0x6c64, 65047, 0),
+        ("PreJRBPaintingRng", 1, 68, 68, [4279.0, 522.0, -133.0], 0x649c, 83134, 2),
+    ] {
+        let lens = tree.insts.iter().find(|i| i.name.as_deref() == Some(name)).unwrap();
+        let fields = |s: &St| of(&tree.key(s), lens.id as u16);
+        let mut s = st(pos, 30.0, 6, area, 0);
+        s.stars = min_stars;
+        s.rng_seed = seed;
+        s.global_timer = timer;
+        let mut expected = vec![(0, i32::from(seed))];
+        if timer_mod > 0 {
+            expected.push((1, (timer % timer_mod) as i32));
+        }
+        expected.push((2, 1));
+        assert_eq!(fields(&s), expected, "{name}");
+        assert!(crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+        s.stars = max_stars;
+        assert_eq!(fields(&s), expected, "{name}");
+
+        // The JRB course entry seed is not a target at this hub checkpoint.
+        s.rng_seed = if name == "PreJRBPaintingRng" { 0xf949 } else { seed ^ 1 };
+        let miss = fields(&s);
+        assert!(!miss.is_empty() && !miss.contains(&(2, 1)), "{name}");
+        s.rng_seed = seed;
+        s.stars = min_stars - 1;
+        assert!(fields(&s).is_empty(), "{name}");
+        assert!(!crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+        s.stars = max_stars + 1;
+        assert!(fields(&s).is_empty(), "{name}");
+        s.stars = min_stars;
+        s.action = 0x1300; // ACT_DISAPPEARED during the painting warp.
+        assert!(fields(&s).is_empty(), "{name}");
+        assert!(!crate::ga::rng_toggle_allowed(Some(&tree), &s), "{name}");
+        s.action = 0x0400_0440;
+        s.area = 2;
+        assert!(fields(&s).is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn grand_star_trial_keeps_first_grab_in_its_own_bucket() {
+    use crate::config::TrialGoal;
+    use obrrt_core::{ACT_JUMBO_STAR_CUTSCENE, GamePad};
+
+    let tree = Tree::load(r#"{"kind":"Root"}"#).unwrap();
+    let goal = TrialGoal::parse("grandstar").unwrap();
+    assert_eq!(goal, TrialGoal::GrandStar);
+    assert_eq!(TrialGoal::parse("grand-star").unwrap(), goal);
+    let mut state = st([0.0; 3], 0.0, 34, 1, 2);
+    state.stars = 120;
+    let pre_grab = tree.key(&state);
+    assert!(!goal.met_cell(&pre_grab, true, [0; 3], &[0; 26], 0));
+
+    state.action = ACT_JUMBO_STAR_CUTSCENE;
+    state.stars = 119;
+    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26], 0));
+    state.stars = 120;
+    state.area = 2;
+    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26], 0));
+    state.area = 1;
+    let grab = tree.key(&state);
+    assert!(goal.met_cell(&grab, true, [0; 3], &[0; 26], 0));
+    assert_ne!(pre_grab, grab);
+
+    let mut a = archive();
+    a.trial_goal = Some(goal);
+    a.trial_from = 1;
+    let found = |key, t| Found { key, t, zone: (34 << 8) | 1, busy: true, wedges: 8, ..Found::default() };
+    let first = GamePad::new(0x8000, 0, 0);
+    a.merge(Rollout {
+        src: 0, node: 0, frames: 0, p: a.cells[0].p(),
+        inputs: vec![GamePad::default(), first, GamePad::default()],
+        found: vec![found(pre_grab, 0), found(grab.clone(), 1), found(grab, 2)],
+    });
+    assert_eq!(a.trial_cap, 2);
+    let best = &a.cells[a.trial_best.unwrap()];
+    assert_eq!(a.path(best.node as usize), [GamePad::default(), first]);
 }
 
 #[test]
@@ -1186,15 +1287,15 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     let jrb_key = vec![(0, 0, (12 << 8) | 1), (0, 1, 2), (0, 2, 16)];
     let cake_key = vec![(0, 0, (25 << 8) | 1), (0, 1, 2), (0, 2, 16)];
     let z = [0u8; 26];
-    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z));
-    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0], &z));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3], &z));
-    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3], &z));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3], &z));
-    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3], &z));
+    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z, 0));
+    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0], &z, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3], &z, 0));
+    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3], &z, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3], &z, 0));
+    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3], &z, 0));
 
     // 2. best_progress_cell ranks Peach Ending (16.1 busy, y=8000) ABOVE Bowser 3 (34.1),
     //    and NEVER picks Castle front door (16.1 busy, y=900) or JRB (12.1)!
@@ -1285,9 +1386,9 @@ fn busy_grounds_118_star_is_not_the_ending_and_never_beats_120_grand_star() {
     assert!(crate::speed::is_peach_ending(16, 1, true, [0, 4472, 0]), "live JP f135600 Peach descent");
     assert!(!crate::speed::is_peach_ending(16, 1, true, [0, 900, 0]), "front door");
     let z = [0u8; 26];
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118, &z));
-    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118, &z));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0], &z));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118, &z, 0));
+    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118, &z, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0], &z, 0));
 
     let mut a = archive().with_groups(vec![0, 1, 2], true).with_busy_ids(vec![false, true, false]);
     let f118 = Found { key: k118, t: 30, group: 2, busy: true, zone: (16 << 8) | 1, pos: p118, wedges: 8, ..Default::default() };
@@ -1413,6 +1514,7 @@ fn cli_native_search_flags_parse_into_typed_config() {
     assert_eq!((c.speed.from_frame, c.speed.to_frame), (50000, 60000));
     assert!(c.speed.select_route && c.speed.select_explicit);
     assert!(c.speed.ga_route && c.speed.ga_hybrid && c.speed.ga_target_explicit);
+    assert!(c.speed.no_auto_speed);
     assert_eq!(c.speed.corridor, Some(600.0));
     // Unified defaults that used to be forced through OSS_* env vars.
     assert_eq!((c.ga.share, c.ga.by_frames, c.frontier_bias, c.async_workers), (0.95, true, 0.98, true));
@@ -1433,6 +1535,55 @@ fn cli_native_search_flags_parse_into_typed_config() {
     assert!(cli(&["a.json", "--params", "{not json"]).is_err());
     assert!(cli(&["a.json", "--speed-from", "9", "--speed-to", "5"]).is_err());
     assert!(cli(&["a.json", "--trial-from", "1", "--trial-from", "2"]).is_err(), "duplicate flag must be rejected");
+}
+
+#[test]
+fn keep_guide_opts_out_of_live_promotion_only_in_guide_mode() {
+    use crate::speed::AdaptiveRegime::{Explore, Guide, Solved};
+
+    assert!(cli(&["a.json", "--keep-guide"]).is_err());
+    for keep in [false, true] {
+        let mut flags = vec!["a.json", "--load-m64", "incumbent.m64", "--guide-m64", "ref.m64"];
+        if keep {
+            flags.push("--keep-guide");
+        }
+        let args = cli(&flags).unwrap();
+        let (mut cfg, _) = crate::run::config_from_args(&args, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+        cfg.speed.apply_regime_defaults(Guide);
+        assert!(cfg.speed.prop > 0.0, "guide propagation must stay enabled");
+        assert_eq!(cfg.speed.allows_live_promotion(Guide), !keep);
+        assert!(cfg.speed.allows_live_promotion(Explore));
+        assert!(!cfg.speed.allows_live_promotion(Solved));
+    }
+}
+
+#[test]
+fn no_auto_speed_and_promote_under_gate_live_promotion() {
+    use crate::speed::AdaptiveRegime::{Explore, Guide, Solved};
+
+    // --no-auto-speed suppresses live promotion in BOTH Explore and Guide regimes.
+    let args = cli(&["a.json", "--guide-m64", "ref.m64", "--no-auto-speed"]).unwrap();
+    let (cfg, _) =
+        crate::run::config_from_args(&args, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert!(!cfg.speed.allows_live_promotion(Explore));
+    assert!(!cfg.speed.allows_live_promotion(Guide));
+    assert!(!cfg.speed.allows_live_promotion(Solved));
+    assert!(!cfg.speed.allows_live_promotion_frames(Guide, 50_000));
+
+    // --promote-under <N> keeps guide exploration alive on slow completions (>= N)
+    // while promoting fast completions (< N).
+    let args_u = cli(&["a.json", "--guide-m64", "ref.m64", "--promote-under", "97800"]).unwrap();
+    let (cfg_u, _) =
+        crate::run::config_from_args(&args_u, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert_eq!(cfg_u.speed.promote_under, Some(97800));
+    assert!(cfg_u.speed.allows_live_promotion(Guide));
+    assert!(!cfg_u.speed.allows_live_promotion_frames(Guide, 98424));
+    assert!(!cfg_u.speed.allows_live_promotion_frames(Guide, 97800));
+    assert!(cfg_u.speed.allows_live_promotion_frames(Guide, 97500));
+    assert!(cfg_u.speed.allows_live_promotion_frames(Explore, 97500));
+
+    // --promote-under 0 is rejected cleanly.
+    assert!(cli(&["a.json", "--promote-under", "0"]).is_err());
 }
 
 #[test]
@@ -1618,20 +1769,38 @@ fn objcfg_typed_exclude_kinds_visible_via_flags() {
 fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     use crate::config::TrialGoal;
 
-    // 1. Parse variants: 1-based star number, 0x.. hex bitmask, multiple +, CASTLE, numeric index.
+    // 1. Parse variants: 1-based star number, 0x.. hex bitmask, multiple +, CASTLE, numeric SM64 course IDs (0=CASTLE, 1..=25 -> course_stars[c-1]).
     let tg_bbh1 = TrialGoal::parse("stars:27@26.1+BBH:1").unwrap();
     let tg_bbh_hex = TrialGoal::parse("stars:27+bbh:0x01").unwrap();
-    let tg_multi = TrialGoal::parse("stars:89+THI:4+BOB:7+CASTLE:2+13:0x40").unwrap();
+    let tg_multi = TrialGoal::parse("stars:89+THI:4+BOB:7+CASTLE:2+14:0x40+19:1").unwrap();
     assert!(matches!(tg_bbh1, TrialGoal::Stars { n: 27, zone: Some((26, 1)), .. }));
     assert!(matches!(tg_bbh_hex, TrialGoal::Stars { n: 27, zone: None, .. }));
     if let TrialGoal::Stars { req_stars, .. } = tg_multi {
-        assert_eq!(req_stars[12], 0x08); // THI:4
-        assert_eq!(req_stars[0], 0x40);  // BOB:7 (100c)
+        assert_eq!(req_stars[12], 0x08); // THI:4 (course 13 -> idx 12)
+        assert_eq!(req_stars[0], 0x40);  // BOB:7 (course 1 -> idx 0, 100c)
         assert_eq!(req_stars[25], 0x02); // CASTLE:2
-        assert_eq!(req_stars[13], 0x40); // 13 = TTC, 0x40
+        assert_eq!(req_stars[13], 0x40); // 14 = TTC (course 14 -> idx 13), 0x40
+        assert_eq!(req_stars[18], 0x01); // 19 = PSS (course 19 -> idx 18), star 1
     } else {
         panic!("expected Stars");
     }
+
+    // PSS (+19:1) must match course_stars[18] (same as +PSS:1) and reject course_stars[19] (COTMC).
+    let tg_pss_num = TrialGoal::parse("stars:2+19:1").unwrap();
+    let tg_pss_name = TrialGoal::parse("stars:2+PSS:1").unwrap();
+    assert_eq!(tg_pss_num, tg_pss_name);
+    let key_pss = vec![(0, 0, (27 << 8) | 1), (0, 1, 0), (0, 2, 2)];
+    let mut st_pss = st([0.; 3], 0., 27, 1, 2);
+    st_pss.course_stars[18] = 0x01; // PSS star 1
+    assert!(tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_pss.collected(), 0));
+    let mut st_cotmc = st([0.; 3], 0., 28, 1, 2);
+    st_cotmc.course_stars[19] = 0x01; // COTMC star 1
+    assert!(!tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_cotmc.collected(), 0));
+    // Numeric 0 maps to CASTLE secret stars (index 25).
+    assert_eq!(
+        TrialGoal::parse("stars:10+0:2").unwrap(),
+        TrialGoal::parse("stars:10+CASTLE:2").unwrap()
+    );
 
     // Invalid specs must error cleanly.
     for bad in [
@@ -1653,8 +1822,8 @@ fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     let mut bits_s1 = [0u8; 26];
     bits_s1[4] = 0x01; // BBH = index 4, S1
 
-    assert!(!tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s3), "BBH:S3 must be rejected");
-    assert!(tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s1), "BBH:S1 must be accepted");
+    assert!(!tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s3, 0), "BBH:S3 must be rejected");
+    assert!(tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s1, 0), "BBH:S1 must be accepted");
 
     // 3. Archive::merge + trial_best only triggers on BBH:S1, never BBH:S3.
     let mut a = archive().with_groups(vec![0, 1], true);
@@ -1665,4 +1834,852 @@ fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     let best = a.trial_best.expect("BBH:S1 cell should set trial_best");
     assert_eq!(a.cells[best].frames, 21, "must pick t=20 (f=21) BBH:S1, not t=10 (f=11) BBH:S3");
     assert_eq!(a.trial_cap, 21);
+
+    // 4. Regression (v45 TTM:S2 eviction bug): under `stars:76@6.2+TTM:0x02`, a faster
+    //    wrong-star cell (`TTM=0x21`, f=87509) landing in the EXACT SAME `Castle_Return`
+    //    bucket MUST NOT evict the slower `TTM=0x03` incumbent (f=87618) or hijack `trial_best`!
+    let tg_ttm_s2 = TrialGoal::parse("stars:76@6.2+TTM:0x02").unwrap();
+    let mut b = archive().with_groups(vec![0, 1], true);
+    b.trial_goal = Some(tg_ttm_s2);
+    let castle_key = vec![(0, 0, (6 << 8) | 2), (0, 1, 2), (0, 2, 76), (1, 0, 42)];
+    let mut bits_ttm_s2 = [0u8; 26];
+    bits_ttm_s2[11] = 0x03; // TTM (course 12 -> idx 11): S1 + S2 (matches 0x02!)
+    let mut bits_ttm_s6 = [0u8; 26];
+    bits_ttm_s6[11] = 0x21; // TTM: S1 + S6 (WRONG star!)
+
+    // First insert the real TTM:0x03 incumbent at f=200.
+    let f_good = Found {
+        key: castle_key.clone(),
+        t: 199,
+        group: 1,
+        zone: (6 << 8) | 2,
+        wedges: 8,
+        star_bits: bits_ttm_s2,
+        ..Default::default()
+    };
+    b.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 200], found: vec![f_good] });
+    let good_cell = b.verified_trial_best().expect("TTM=0x03 must set trial_best");
+    assert_eq!(b.cells[good_cell].frames, 200);
+    assert_eq!(b.cell_star_bits(&b.cells[good_cell])[11], 0x03);
+
+    // Now insert a MUCH FASTER wrong-star TTM=0x21 cell at f=91 with the EXACT SAME base key!
+    let f_wrong = Found {
+        key: castle_key.clone(),
+        t: 90,
+        group: 1,
+        zone: (6 << 8) | 2,
+        wedges: 8,
+        star_bits: bits_ttm_s6,
+        ..Default::default()
+    };
+    b.merge(Rollout { src: 0, node: 0, frames: 0, p: 0.5, inputs: vec![sm64_binds::GamePad::new(0, 0, 0); 91], found: vec![f_wrong] });
+
+    // The wrong-star cell MUST NOT have evicted `good_cell` OR replaced `trial_best`!
+    let still_best = b.verified_trial_best().expect("trial_best must remain valid");
+    assert_eq!(still_best, good_cell);
+    assert_eq!(b.cells[still_best].frames, 200);
+    assert_eq!(b.cell_star_bits(&b.cells[still_best])[11], 0x03, "wrong-star TTM=0x21 must NEVER overwrite TTM=0x03!");
+    assert_eq!(b.trial_best, Some(good_cell));
+    assert_eq!(b.trial_cap, 200);
+}
+
+#[test]
+fn forbid_and_hold_buttons_cli_and_input_planners_enforce_masks() {
+    use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
+    use rand::SeedableRng;
+
+    let a = cli(&["a.json", "--forbid-buttons", "A,B", "--hold-buttons", "Z"]).unwrap();
+    assert_eq!(a.forbid_buttons, A_BUTTON | B_BUTTON);
+    assert_eq!(a.hold_buttons, Z_TRIG);
+    let (mut cfg, _) = crate::run::config_from_args(&a, sm64_ai::noise::Variant::named("pink").unwrap(), &|_| None).unwrap();
+    assert_eq!(cfg.buttons.forbid, A_BUTTON | B_BUTTON);
+    assert_eq!(cfg.buttons.hold, Z_TRIG);
+
+    // Overlapping forbid & hold must be rejected cleanly.
+    assert!(cli(&["a.json", "--forbid-buttons", "A", "--hold-buttons", "0x8000"]).is_err());
+
+    // Noise, Fitted, and PressThrough inputs must all clear forbidden bits and hold required bits.
+    let mut arch = archive();
+    let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
+    // Test PressThrough on a busy cell (normally mashes A_BUTTON!).
+    arch.cells[0].busy = true;
+    let (op_pt, pads_pt) = crate::inputs::plan(&arch, &cfg, 0, &mut rng);
+    assert_eq!(op_pt, crate::inputs::Operator::PressThrough);
+    assert!(!pads_pt.is_empty());
+    assert!(pads_pt.iter().all(|p| (p.button & (A_BUTTON | B_BUTTON)) == 0 && (p.button & Z_TRIG) == Z_TRIG));
+
+    // Test Noise & Fitted on a non-busy cell.
+    arch.cells[0].busy = false;
+    cfg.fit_prob = 0.0;
+    let (op_n, pads_n) = crate::inputs::plan(&arch, &cfg, 0, &mut rng);
+    assert_eq!(op_n, crate::inputs::Operator::Noise);
+    assert!(pads_n.iter().all(|p| (p.button & (A_BUTTON | B_BUTTON)) == 0 && (p.button & Z_TRIG) == Z_TRIG));
+
+    cfg.fit_prob = 1.0;
+    let (op_f, pads_f) = crate::inputs::plan(&arch, &cfg, 0, &mut rng);
+    assert_eq!(op_f, crate::inputs::Operator::Fitted);
+    assert!(pads_f.iter().all(|p| (p.button & (A_BUTTON | B_BUTTON)) == 0 && (p.button & Z_TRIG) == Z_TRIG));
+}
+
+#[test]
+fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
+    use crate::archive::{TransplantReplay, TransplantStats};
+    use obrrt_core::Version;
+    use sm64_binds::GamePad;
+
+    struct Replay(St);
+
+    impl TransplantReplay for Replay {
+        type Checkpoint = St;
+        fn read(&self, frame: u32, _: bool, _: Version) -> St {
+            let mut state = self.0.clone();
+            state.frame = frame;
+            state
+        }
+        fn step(&mut self, pad: GamePad) -> anyhow::Result<()> {
+            // This input is RNG-sensitive. A later input can cancel its
+            // movement, so checking only the edge's final state misses it.
+            let drift = self.0.rng_seed as f32;
+            match pad.button {
+                1 => self.0.pos[0] += drift,
+                2 => self.0.pos[0] -= drift,
+                4 => {
+                    self.0.course_stars[2] |= 1 << 4;
+                    self.0.stars += 1;
+                }
+                _ => self.0.pos[0] += pad.stick_x as f32,
+            }
+            self.0.global_timer += 1;
+            Ok(())
+        }
+        fn checkpoint(&self, _: &Archive, _: u32) -> St {
+            self.0.clone()
+        }
+        fn restore_checkpoint(&mut self, _: &Archive, checkpoint: &St) -> anyhow::Result<()> {
+            self.0 = checkpoint.clone();
+            Ok(())
+        }
+        fn pack(&self, _: &Archive, _: u32) -> Option<Box<[u8]>> {
+            unreachable!("test uses input-only nodes")
+        }
+    }
+
+    let tree = Tree::load(r#"{"kind":"Root","params":{"grid_log2":3}}"#).unwrap();
+    let mut old = archive();
+    let mut new = archive();
+    let zone = (12 << 8) | 1;
+    let mut original = Replay(st([0.0; 3], 0.0, 12, 1, 0));
+    original.0.act = 3;
+    original.0.course_stars[2] = 1;
+    original.0.stars = 1;
+    let mut target = Replay(original.0.clone());
+    target.0.course_stars[2] = 6;
+    target.0.stars = 2;
+    target.0.rng_seed = 7;
+    target.0.global_timer = 90;
+
+    let noop = GamePad::default();
+    let right = GamePad::new(0, 16, 0);
+    let collect = GamePad::new(4, 0, 0);
+    let left = GamePad::new(0, -16, 0);
+    let add = |archive: &mut Archive, key, parent: usize, pads: &[GamePad], entered| {
+        let frames = archive.nodes[parent].frames + pads.len() as u32;
+        let found = Found { key, zone, wedges: 8, ..Found::default() };
+        let (cell, _) = archive.insert(found, frames, parent, pads, 0, entered).unwrap();
+        archive.cells[cell].node as usize
+    };
+    let source_root = add(&mut old, vec![(1, 0, 1)], 0, &[noop], true);
+    let target_root = add(&mut new, tree.key(&target.0), 0, &[right, noop], true);
+    let alias = add(&mut old, vec![(1, 0, 2)], source_root, &[noop], false);
+    let bad = add(&mut old, vec![(1, 0, 3)], alias,
+                  &[GamePad::new(1, 0, 0), GamePad::new(2, 0, 0)], false);
+    add(&mut old, vec![(1, 0, 4)], bad, &[collect], false);
+    add(&mut old, vec![(1, 0, 5)], alias, &[right, collect], false);
+    add(&mut old, vec![(1, 0, 6)], source_root, &[left], false);
+
+    let stats = new.transplant_replay(&old, source_root, target_root, &mut original, &mut target,
+                                      &tree, u32::MAX, Version::Jp).unwrap();
+    assert_eq!(stats, TransplantStats { added: 2, improved: 0, pruned: 1 });
+    let collected = new.cells.iter().find(|c| c.pos[0] == 16).unwrap();
+    assert_eq!(new.cell_star_bits(collected)[2], 0x16);
+    assert_eq!(collected.rng_seed, 7);
+    assert_eq!(new.path(collected.node as usize), vec![right, noop, noop, right, collect]);
+    let sibling = new.cells.iter().find(|c| c.pos[0] == -16).unwrap();
+    assert_eq!(new.cell_star_bits(sibling)[2], 6);
+    assert_eq!(new.path(sibling.node as usize), vec![right, noop, left]);
+}
+
+#[test]
+fn trial_goal_coins_parses_and_gates_on_cell_coins() {
+    use crate::config::TrialGoal;
+    let g = TrialGoal::parse("coins:76@13.1").unwrap();
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None, keep_obj: None });
+    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None, keep_obj: None });
+    let thi = vec![(0, 0, (13 << 8) | 1)];
+    let castle = vec![(0, 0, (6 << 8) | 1)];
+    let z = [0u8; 26];
+    assert!(g.met_cell(&thi, false, [0; 3], &z, 76));
+    assert!(!g.met_cell(&thi, false, [0; 3], &z, 75));
+    assert!(!g.met_cell(&thi, true, [0; 3], &z, 80), "zoned coins goal waits for a non-busy cell");
+    assert!(!g.met_cell(&castle, false, [0; 3], &z, 99));
+    assert!(TrialGoal::parse("coins:10").unwrap().met_cell(&castle, true, [0; 3], &z, 10));
+}
+
+#[test]
+fn trial_goal_coins_box_and_keep_obj_parse_and_check_mem() {
+    use crate::config::TrialGoal;
+    use crate::search::{AsyncRound, async_round_outcome, object_slot_alive_in_mem};
+    use obrrt_core::layout::{ACTIVE_FLAG_ACTIVE, OBJ_activeFlags, OBJ_behavior, OBJECT_SIZE};
+
+    let g = TrialGoal::parse("coins:76@13.1+box:-2250,-480,4780,-2480,-520,4660").unwrap();
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]), keep_obj: None });
+    let thi = vec![(0, 0, (13 << 8) | 1)];
+    let z = [0u8; 26];
+    let inside = [-2300, -511, 4755];
+    assert!(g.met_cell(&thi, false, inside, &z, 76));
+    assert!(!g.met_cell(&thi, false, [-3188, -511, 2762], &z, 76), "coins alone outside the box is not the goal");
+    assert!(!g.met_cell(&thi, false, inside, &z, 75), "box alone without coins is not the goal");
+    assert!(!g.met_cell(&thi, false, [-2300, -470, 4755], &z, 80), "y bound is checked");
+    assert!(TrialGoal::parse("coins:76+box:1,2,3").is_err());
+
+    let gk = TrialGoal::parse("coins:95@13.1+box:5600,-1800,-3500,5900,-1500,-3200+keep:137:0x007f5380").unwrap();
+    assert_eq!(gk.keep_obj(), Some((137, Some(0x007f5380))));
+    let gk2 = TrialGoal::parse("coins:95@13.1+keep:137+box:5600,-1800,-3500,5900,-1500,-3200").unwrap();
+    assert_eq!(gk2.keep_obj(), Some((137, None)));
+    assert!(TrialGoal::parse("coins:95+keep:240").is_err(), "slot >= 240 must be rejected");
+    assert!(TrialGoal::parse("coins:95+keep:137:nothex").is_err());
+
+    let pool = 0x1000u32;
+    let mut mem = vec![0u8; pool as usize + 140 * OBJECT_SIZE];
+    let off = pool as usize + 137 * OBJECT_SIZE;
+    assert!(!object_slot_alive_in_mem(&mem, pool, 137, None));
+    mem[off + OBJ_activeFlags..off + OBJ_activeFlags + 2].copy_from_slice(&(ACTIVE_FLAG_ACTIVE as i16).to_le_bytes());
+    mem[off + OBJ_behavior..off + OBJ_behavior + 4].copy_from_slice(&0x807f5380u32.to_le_bytes());
+    assert!(object_slot_alive_in_mem(&mem, pool, 137, None));
+    assert!(object_slot_alive_in_mem(&mem, pool, 137, Some(0x007f5380)));
+    assert!(!object_slot_alive_in_mem(&mem, pool, 137, Some(0x00123456)));
+    mem[off + OBJ_activeFlags..off + OBJ_activeFlags + 2].copy_from_slice(&0i16.to_le_bytes());
+    assert!(!object_slot_alive_in_mem(&mem, pool, 137, Some(0x007f5380)));
+
+    assert_eq!(async_round_outcome(true, false), AsyncRound::Stop);
+    assert_eq!(async_round_outcome(true, true), AsyncRound::Stop);
+    assert_eq!(async_round_outcome(false, true), AsyncRound::Restart);
+    assert_eq!(async_round_outcome(false, false), AsyncRound::Starved);
+
+    let gd = TrialGoal::parse("dialog@13.1+coins:95..99+keep:137:0x007f5380+near:137:155").unwrap();
+    assert_eq!(gd.keep_obj(), Some((137, Some(0x007f5380))));
+    assert_eq!(gd.near_obj(), Some((137, 155)));
+    let thi_dlg = vec![(0, 0, (13 << 8) | 1), (0, 250, 1)];
+    assert!(gd.met_cell(&thi_dlg, true, [0; 3], &z, 95), "dialog goal accepts busy READING_NPC_DIALOG");
+    assert!(!gd.met_cell(&thi_dlg, true, [0; 3], &z, 100), "coins above 99 rejected");
+    assert!(!gd.met_cell(&thi, true, [0; 3], &z, 95), "non-dialog cell rejected");
+}
+
+#[test]
+fn archive_route_policy_hook_admits_ports_and_overrides_legacy_15star_clamp() {
+    use std::collections::HashMap;
+    use std::sync::Arc;
+    use sm64_binds::GamePad;
+    use crate::route_graph::AllowedSubsets;
+    use crate::segment::pack_zone;
+
+    let lobby = pack_zone(6, 1);
+    let wf = pack_zone(24, 1);
+    let bob = pack_zone(9, 1);
+
+    let policy = AllowedSubsets::default()
+        .with_allowed_zones([lobby, wf])
+        .with_archive_progress_override(HashMap::from([(wf, 5)]));
+
+    let mut a = archive();
+    a.set_route_policy(Some(Arc::new(policy)));
+
+    // 1. Disallowed zone (`bob`) must be cleanly rejected by `admits_port`.
+    let blocked = Found {
+        key: vec![(0, 0, bob as i32), (0, 1, 1), (0, 2, 22)],
+        zone: bob,
+        wedges: 8,
+        ..Found::default()
+    };
+    assert!(
+        a.insert(blocked, 10, 0, &[GamePad::default()], 0, true).is_none(),
+        "RoutePolicy::admits_port must reject disallowed zone"
+    );
+
+    // 2. Allowed zone (`wf`) with keys=1, ddd=0, stars=22 (> 15!):
+    // Legacy code would clamp `stars.min(15)` -> 1000 + 300 = 1300;
+    // RoutePolicy::route_progress returns 1000 + 22*20 + 5 = 1445!
+    let ok_22 = Found {
+        key: vec![(0, 0, wf as i32), (0, 1, 1), (0, 2, 22)],
+        zone: wf,
+        wedges: 8,
+        ..Found::default()
+    };
+    let (_cid, is_new) = a
+        .insert(ok_22, 10, 0, &[GamePad::default()], 0, true)
+        .expect("allowed zone must insert");
+    assert!(is_new);
+    assert_eq!(a.groups[0].max_prog, 1445);
+}
+
+#[test]
+fn live_wasm_thi_overhang_blj_reaches_hyper_speed() -> anyhow::Result<()> {
+    use obrrt_core::read_state;
+    use obrrt_objectives::extra::tech::thiblj::ThiBlj;
+    use rand::SeedableRng as _;
+
+    let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|p| p.join("baserom.jp.z64"))
+        .find(|p| p.is_file());
+    let Some(rom) = rom else {
+        eprintln!("skipped: baserom.jp.z64 not found");
+        return Ok(());
+    };
+    let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
+    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
+
+    // Part 1: From Site 2 crouch-slide setup (pre204_87 f=97403, (-2309.9, -511.0, 4751.0)),
+    // a single Tech::ThiBlj thi-overhang attempt must hit met=true AND fv <= -350 on real JP WASM!
+    let site2_m64 = std::path::Path::new(
+        "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/ds_swarm/pool_v27/zone3_banker_129532/pre204_87.m64",
+    );
+    if site2_m64.is_file() {
+        let pads = objective_scattershot::util::load_m64(site2_m64.to_str().unwrap())?;
+        let mut game = game_gen.create_game()?;
+        for &p in &pads[..97404] {
+            game.step_game(p)?;
+        }
+        let s0 = read_state(&game, 97404, false);
+        assert_eq!((s0.level, s0.area), (13, 1));
+        let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+        ThiBlj::generate(&s0, &mut objs);
+        let obj = objs
+            .into_iter()
+            .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+            .expect("Tech::ThiBlj thi-overhang must generate at Site 2 crouch-slide");
+        let save0 = game.save_state();
+        worker.base.load_state(&save0)?;
+        let att = worker.attempt_full(&[obj.as_ref()], &s0, None, &mut rng, params, None, None)?;
+        let met = att.segments.first().is_some_and(|s| s.success);
+        game.load_state(&save0)?;
+        let mut fr = 97404u32;
+        let mut min_fv = 0.0f32;
+        for seg in &att.segments {
+            for &p in &seg.inputs {
+                game.step_game(p)?;
+                fr += 1;
+                let s = read_state(&game, fr, false);
+                if matches!(s.action, 0x0300_0888 | 0x0000_0479) && s.pos[1] >= -520.0 {
+                    min_fv = min_fv.min(s.forward_vel);
+                }
+            }
+        }
+        eprintln!("  [Part 1 Site-2 launch] met={met} frames={} min_fv={min_fv:.2}", att.frames);
+        assert!(met, "Tech::ThiBlj thi-overhang must meet goal (Eta::Done) from Site 2 launch");
+        assert!(
+            min_fv <= -350.0,
+            "Tech::ThiBlj thi-overhang must reach fv <= -350 from Site 2 launch (got {min_fv:.2})"
+        );
+    }
+
+    // Part 2: From 500u away in seed_ramp_sf0004.m64 ((-2718.7, -511.0, 4464.7)), verify
+    // autonomous Phase-1 approach + seam alignment + multi-rung closed-loop BLJ climbing!
+    let seed_m64 = std::path::Path::new(
+        "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/ds_swarm/pool_v29/thi_usramp/seed_ramp_sf0004.m64",
+    );
+    if !seed_m64.is_file() {
+        eprintln!("skipped Part 2: seed_ramp_sf0004.m64 not found");
+        return Ok(());
+    }
+    let pads = objective_scattershot::util::load_m64(seed_m64.to_str().unwrap())?;
+    let mut game = game_gen.create_game()?;
+    for &p in &pads {
+        game.step_game(p)?;
+    }
+    let start_frame = pads.len() as u32;
+    let cur_st = read_state(&game, start_frame, false);
+    assert_eq!((cur_st.level, cur_st.area), (13, 1));
+
+    let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+    ThiBlj::generate(&cur_st, &mut objs);
+    let obj = objs
+        .into_iter()
+        .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+        .expect("Tech::ThiBlj thi-overhang must generate from seed_ramp_sf0004");
+
+    let mut rng2 = rand::rngs::SmallRng::seed_from_u64(42);
+    let mut best_fv = 0.0f32;
+    let mut frontier: std::collections::BTreeMap<(i32, i32), (f32, u8, sm64_binds::SaveState, obrrt_core::St)> =
+        std::collections::BTreeMap::new();
+    frontier.insert((0, 0), (0.0, 0, game.save_state(), cur_st.clone()));
+
+    for step in 0..14 {
+        let pick = frontier
+            .iter()
+            .filter(|(k, (_, tries, _, _))| *tries < if **k == (0, 0) { 3 } else { 2 })
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(k, _)| *k);
+        let Some(key) = pick else { break };
+        let (src_fv, src_save, src_st) = {
+            let entry = frontier.get_mut(&key).unwrap();
+            entry.1 += 1;
+            (entry.0, entry.2.clone(), entry.3.clone())
+        };
+        let mut step_objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+        ThiBlj::generate(&src_st, &mut step_objs);
+        let step_obj = step_objs
+            .into_iter()
+            .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+            .unwrap_or_else(|| obj.clone());
+        worker.base.load_state(&src_save)?;
+        let att = worker.attempt_full(&[step_obj.as_ref()], &src_st, None, &mut rng2, params, None, None)?;
+        game.load_state(&src_save)?;
+        let mut fr = src_st.frame;
+        for seg in &att.segments {
+            for &p in &seg.inputs {
+                game.step_game(p)?;
+                fr += 1;
+                let s = read_state(&game, fr, false);
+                if matches!(s.action, 0x0300_0888 | 0x0000_0479)
+                    && s.pos[1] >= -520.0
+                    && s.pos[1] <= -488.0
+                    && s.vel[1] <= 10.0
+                {
+                    best_fv = best_fv.min(s.forward_vel);
+                    let dz = s.pos[2] - obrrt_objectives::extra::tech::thiblj::overhang_z_edge(s.pos[0]);
+                    if s.action == 0x0000_0479
+                        && s.pos[1] >= -512.0
+                        && s.pos[0] >= -2555.0
+                        && s.forward_vel < -1.0
+                        && dz.abs() <= 4.0
+                    {
+                        let rung = (((-s.forward_vel).max(1.0)).ln() / 1.5_f32.ln()).floor() as i32;
+                        let xb = (s.pos[0] / 16.0).floor() as i32;
+                        let fk = (rung, xb);
+                        if frontier.get(&fk).is_none_or(|e| s.forward_vel < e.0 - 0.25) {
+                            frontier.insert(fk, (s.forward_vel, 0, game.save_state(), s));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!("  [Part 2 seed_ramp] step={step}: from={src_fv:6.2} best_fv={best_fv:7.2} frontier={}", frontier.len());
+        if best_fv <= -25.0 {
+            break;
+        }
+    }
+    assert!(
+        best_fv <= -16.0 && frontier.len() >= 4,
+        "Tech::ThiBlj thi-overhang must autonomously approach & chain seam BLJs from seed_ramp_sf0004 (got fv={best_fv:.2}, frontier={})",
+        frontier.len()
+    );
+    Ok(())
+}
+
+#[test]
+fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() -> anyhow::Result<()> {
+    use obrrt_core::read_state;
+    use obrrt_objectives::extra::tech::thiblj::ThiBlj;
+    use rand::SeedableRng as _;
+
+    let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|p| p.join("baserom.jp.z64"))
+        .find(|p| p.is_file());
+    let seed_m64 = std::path::Path::new(
+        "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/ds_swarm/thi164_fresh/seed_m1_97335.m64",
+    );
+    let (Some(rom), true) = (rom, seed_m64.is_file()) else {
+        eprintln!("skipped: baserom.jp.z64 or seed_m1_97335.m64 not found");
+        return Ok(());
+    };
+    let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    let pads = objective_scattershot::util::load_m64(seed_m64.to_str().unwrap())?;
+    let mut game = game_gen.create_game()?;
+    for &p in &pads {
+        game.step_game(p)?;
+    }
+    let start_frame = pads.len() as u32;
+    let s0 = read_state(&game, start_frame, false);
+    assert_eq!((s0.level, s0.area), (13, 1));
+    let sv0 = game.save_state();
+
+    let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+    ThiBlj::generate(&s0, &mut objs);
+    let obj = objs
+        .into_iter()
+        .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+        .expect("Tech::ThiBlj thi-overhang must generate from seed_m1_97335.m64");
+
+    let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
+    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
+    let mut best_fv = 0.0f32;
+    let mut best_fv_frame = u32::MAX;
+    let mut frontier: std::collections::BTreeMap<(i32, i32), (f32, u8, sm64_binds::SaveState, obrrt_core::St)> =
+        std::collections::BTreeMap::new();
+    frontier.insert((0, 0), (0.0, 0, sv0, s0));
+
+    for step in 0..14 {
+        let pick = frontier
+            .iter()
+            .filter(|(k, (_, tries, _, _))| *tries < if **k == (0, 0) { 3 } else { 2 })
+            .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+            .map(|(k, _)| *k);
+        let Some(key) = pick else { break };
+        let (src_fv, src_save, src_st) = {
+            let entry = frontier.get_mut(&key).unwrap();
+            entry.1 += 1;
+            (entry.0, entry.2.clone(), entry.3.clone())
+        };
+        let mut step_objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+        ThiBlj::generate(&src_st, &mut step_objs);
+        let step_obj = step_objs
+            .into_iter()
+            .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+            .unwrap_or_else(|| obj.clone());
+        worker.base.load_state(&src_save)?;
+        let att = worker.attempt_full(&[step_obj.as_ref()], &src_st, None, &mut rng, params, None, None)?;
+        game.load_state(&src_save)?;
+        let mut fr = src_st.frame;
+        for seg in &att.segments {
+            for &p in &seg.inputs {
+                game.step_game(p)?;
+                fr += 1;
+                let s = read_state(&game, fr, false);
+                if matches!(s.action, 0x0300_0888 | 0x0000_0479)
+                    && s.pos[1] >= -520.0
+                    && s.pos[1] <= -488.0
+                    && s.vel[1] <= 10.0
+                {
+                    if s.forward_vel < best_fv {
+                        best_fv = s.forward_vel;
+                        best_fv_frame = fr;
+                    }
+                    let dz = s.pos[2] - obrrt_objectives::extra::tech::thiblj::overhang_z_edge(s.pos[0]);
+                    if s.action == 0x0000_0479
+                        && s.pos[1] >= -512.0
+                        && s.pos[0] >= -2555.0
+                        && s.forward_vel < -1.0
+                        && dz.abs() <= 4.0
+                    {
+                        let rung = (((-s.forward_vel).max(1.0)).ln() / 1.5_f32.ln()).floor() as i32;
+                        let xb = (s.pos[0] / 16.0).floor() as i32;
+                        let fk = (rung, xb);
+                        if frontier.get(&fk).is_none_or(|e| s.forward_vel < e.0 - 0.25) {
+                            frontier.insert(fk, (s.forward_vel, 0, game.save_state(), s));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "  [seed_m1_97335] step={step:2}: from={src_fv:7.2} (f={} x={:.1}) best_fv={best_fv:7.2} best_f={best_fv_frame} frontier={}",
+            src_st.frame,
+            src_st.pos[0],
+            frontier.len()
+        );
+        if best_fv <= -25.0 {
+            break;
+        }
+    }
+    assert!(
+        best_fv <= -20.0 && frontier.len() >= 5 && best_fv_frame <= start_frame + 65,
+        "Tech::ThiBlj thi-overhang must autonomously approach & chain seam BLJs from seed_m1_97335.m64 within 65f (got best_fv={best_fv:.2}, best_f={best_fv_frame}, frontier={})",
+        frontier.len()
+    );
+    Ok(())
+}
+
+#[test]
+fn thi_overhang_eta_requires_grounded_landing_and_guards_west_drift() {
+    use obrrt_core::{Eta, Mem, St};
+    use obrrt_objectives::extra::tech::thiblj::ThiBlj;
+
+    let mut base = St::default();
+    base.level = 13;
+    base.area = 1;
+    base.health = 0x880;
+    base.dialog = -1;
+    base.menu_mode = -1;
+    base.action = 0x0000_0479; // ACT_LONG_JUMP_LAND
+    base.pos = [-2405.8, -511.0, 4725.8];
+    base.yaw = 13262;
+    base.forward_vel = -258.0;
+
+    let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+    ThiBlj::generate(&base, &mut objs);
+    let obj = objs
+        .into_iter()
+        .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+        .expect("Tech::ThiBlj thi-overhang must generate mid-chain");
+
+    // 1. Airborne fv = -390 (ACT_LONG_JUMP at y = -481) must NOT return Eta::Done.
+    let mut mem = Mem::default();
+    let _ = obj.eta(&base, &base, &mut mem);
+    let mut airborne_fast = base.clone();
+    airborne_fast.action = 0x0300_0888; // ACT_LONG_JUMP
+    airborne_fast.pos = [-2580.0, -481.0, 4675.0];
+    airborne_fast.forward_vel = -390.0;
+    assert!(
+        !matches!(obj.eta(&airborne_fast, &base, &mut mem), Eta::Done),
+        "airborne fv=-390 over west edge must NOT trigger Eta::Done on thi-overhang"
+    );
+
+    // 2. Grounded ACT_LONG_JUMP_LAND at y = -511.0 and fv = -386.3 MUST return Eta::Done.
+    let mut mem2 = Mem::default();
+    let _ = obj.eta(&base, &base, &mut mem2);
+    let mut grounded_fast = base.clone();
+    grounded_fast.action = 0x0000_0479; // ACT_LONG_JUMP_LAND
+    grounded_fast.pos = [-2468.2, -511.0, 4707.9];
+    grounded_fast.forward_vel = -386.3;
+    assert!(
+        matches!(obj.eta(&grounded_fast, &base, &mut mem2), Eta::Done),
+        "grounded ACT_LONG_JUMP_LAND fv=-386.3 at y=-511.0 must return Eta::Done"
+    );
+
+    // 3. West-drift guard: at fv = -180, staying east (x=-2406, dz=+0.8) must strictly
+    //    outscore drifting west past x=-2468 (x=-2520, dz=+0.8).
+    let mut mem_e = Mem::default();
+    let _ = obj.eta(&base, &base, &mut mem_e);
+    let mut east = base.clone();
+    east.pos = [-2406.0, -511.0, obrrt_objectives::extra::tech::thiblj::overhang_z_edge(-2406.0) + 0.8];
+    east.forward_vel = -180.0;
+    let mut mem_w = Mem::default();
+    let _ = obj.eta(&base, &base, &mut mem_w);
+    let mut west = base.clone();
+    west.pos = [-2520.0, -511.0, obrrt_objectives::extra::tech::thiblj::overhang_z_edge(-2520.0) + 0.8];
+    west.forward_vel = -180.0;
+    match (obj.eta(&east, &base, &mut mem_e), obj.eta(&west, &base, &mut mem_w)) {
+        (Eta::Frames(ee), Eta::Frames(ew)) => {
+            assert!(
+                ee + 4.0 < ew,
+                "east-pinned x=-2406 (eta={ee:.2}) must strongly outscore west-drifted x=-2520 (eta={ew:.2})"
+            );
+        }
+        other => panic!("expected (Frames, Frames), got {other:?}"),
+    }
+}
+
+#[test]
+#[ignore = "live JP WASM THI Site-2 corner seed off-camera chain regression (run via -- --ignored)"]
+fn live_wasm_thi_overhang_blj_from_corner_97349_chains_grounded() -> anyhow::Result<()> {
+    use obrrt_core::read_state;
+    use obrrt_objectives::extra::tech::thiblj::ThiBlj;
+    use rand::SeedableRng as _;
+
+    let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|p| p.join("baserom.jp.z64"))
+        .find(|p| p.is_file());
+    let seed_m64 = std::path::Path::new(
+        "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/ds_swarm/shared_notes/seed_thi_s2_corner_y13281_97349.m64",
+    );
+    let (Some(rom), true) = (rom, seed_m64.is_file()) else {
+        eprintln!("skipped: baserom.jp.z64 or seed_thi_s2_corner_y13281_97349.m64 not found");
+        return Ok(());
+    };
+    let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    let pads = objective_scattershot::util::load_m64(seed_m64.to_str().unwrap())?;
+    // Start at f=97,345 (ACT_CROUCH_SLIDE at [-2309.7, -511.0, 4751.0], fv=12.47, yaw=13281, cam=1537,
+    // -59f ahead of stageL13 with zero stand-still): tests cam_diff>256 Phase-2a widening + west-drift guard!
+    let start_len = pads.len().min(97345);
+    let mut game = game_gen.create_game()?;
+    for &p in &pads[..start_len] {
+        game.step_game(p)?;
+    }
+    let start_frame = start_len as u32;
+    let s0 = read_state(&game, start_frame, false);
+    assert_eq!((s0.level, s0.area), (13, 1));
+    let sv0 = game.save_state();
+
+    let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+    ThiBlj::generate(&s0, &mut objs);
+    let obj = objs
+        .into_iter()
+        .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+        .expect("Tech::ThiBlj thi-overhang must generate from seed_thi_s2_corner_y13281_97349.m64");
+
+    let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
+    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+    let mut rng = rand::rngs::SmallRng::seed_from_u64(42);
+    let mut best_ground_fv = 0.0f32;
+    let mut best_ground_pos = [0.0f32; 3];
+    // Frontier keyed by (speed rung, easternmost x bucket) prioritizing high speed + east X pin!
+    let mut frontier: std::collections::BTreeMap<(i32, i32), (f32, u8, sm64_binds::SaveState, obrrt_core::St)> =
+        std::collections::BTreeMap::new();
+    frontier.insert((0, 0), (s0.forward_vel, 0, sv0, s0));
+
+    for step in 0..48 {
+        let pick = frontier
+            .iter()
+            .filter(|(_, (_, tries, _, _))| *tries < 5)
+            .min_by(|a, b| {
+                // Prioritize higher backward speed, penalizing west drift x < -2468 while |fv| < 350.
+                let score = |(fv, _, _, st): &(f32, u8, sm64_binds::SaveState, obrrt_core::St)| {
+                    let pen = if -*fv < 350.0 { (-2468.0 - st.pos[0]).max(0.0) * 1.5 } else { 0.0 };
+                    *fv + pen
+                };
+                score(a.1).total_cmp(&score(b.1))
+            })
+            .map(|(k, _)| *k);
+        let Some(key) = pick else { break };
+        let (src_fv, src_save, src_st) = {
+            let entry = frontier.get_mut(&key).unwrap();
+            entry.1 += 1;
+            (entry.0, entry.2.clone(), entry.3.clone())
+        };
+        let mut step_objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+        ThiBlj::generate(&src_st, &mut step_objs);
+        let step_obj = step_objs
+            .into_iter()
+            .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+            .unwrap_or_else(|| obj.clone());
+        worker.base.load_state(&src_save)?;
+        let att = worker.attempt_full(&[step_obj.as_ref()], &src_st, None, &mut rng, params, None, None)?;
+        game.load_state(&src_save)?;
+        let mut fr = src_st.frame;
+        let mut max_step_fv = src_fv;
+        let mut trace_first = Vec::new();
+        for seg in &att.segments {
+            for &p in &seg.inputs {
+                game.step_game(p)?;
+                fr += 1;
+                let s = read_state(&game, fr, false);
+                if trace_first.len() < 4 {
+                    trace_first.push((p.button, p.stick_x, p.stick_y, s.action, s.pos[0], s.pos[1], s.forward_vel));
+                }
+                if s.action == 0x0000_0479
+                    && s.pos[1] >= -512.0
+                    && s.pos[1] <= -509.0
+                    && s.pos[0] >= -2555.0
+                    && s.forward_vel < -1.0
+                {
+                    max_step_fv = max_step_fv.min(s.forward_vel);
+                    if s.forward_vel < best_ground_fv {
+                        best_ground_fv = s.forward_vel;
+                        best_ground_pos = s.pos;
+                    }
+                    let dz = s.pos[2] - obrrt_objectives::extra::tech::thiblj::overhang_z_edge(s.pos[0]);
+                    if dz.abs() <= 4.0 {
+                        let rung = (((-s.forward_vel).max(1.0)).ln() / 1.5_f32.ln()).floor() as i32;
+                        let xb = (s.pos[0] / 24.0).floor() as i32;
+                        let dz_good = (0.35..=1.0).contains(&dz);
+                        let fk = (rung, xb * 2 + i32::from(dz_good));
+                        if frontier.get(&fk).is_none_or(|e| s.forward_vel < e.0 - 0.25) {
+                            frontier.insert(fk, (s.forward_vel, 0, game.save_state(), s));
+                        }
+                    }
+                }
+            }
+        }
+        eprintln!(
+            "  [corner_97349] step={step:2}: from={src_fv:7.2} (x={:.1} dz={:+.2}) -> step_fv={max_step_fv:7.2} best={best_ground_fv:7.2} pos={best_ground_pos:?} frontier={}",
+            src_st.pos[0],
+            src_st.pos[2] - obrrt_objectives::extra::tech::thiblj::overhang_z_edge(src_st.pos[0]),
+            frontier.len(),
+        );
+        if best_ground_fv <= -150.0 {
+            break;
+        }
+    }
+    assert!(
+        best_ground_fv <= -100.0 && best_ground_pos[1] <= -509.0,
+        "Tech::ThiBlj must autonomously chain off-camera Site-2 crouch-slide (cam=1537) to fv <= -100.0 grounded (y <= -509.0) from seed_thi_s2_corner_y13281_97349.m64 (got best_ground_fv={best_ground_fv:.2}, pos={best_ground_pos:?})"
+    );
+    Ok(())
+}
+
+#[test]
+fn live_wasm_shell_rejump_seeds_master_f67712_and_triggers_a() -> anyhow::Result<()> {
+    use obrrt_core::Objective as _;
+    use obrrt_core::buttons::{A_BUTTON, U_CBUTTONS};
+    use obrrt_core::read_state;
+    use obrrt_objectives::extra::tech::shell_rejump::{
+        ACT_RIDING_SHELL_GROUND, ACT_RIDING_SHELL_JUMP, ShellRejump,
+    };
+
+    let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|p| p.join("baserom.jp.z64"))
+        .find(|p| p.is_file());
+    let master = std::path::Path::new(
+        "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/ds_swarm/master_live_120star_jp.m64",
+    );
+    let (Some(rom), true) = (rom, master.is_file()) else {
+        eprintln!("skipped: baserom.jp.z64 or master_live_120star_jp.m64 not found");
+        return Ok(());
+    };
+    let pads = objective_scattershot::util::load_m64(master.to_str().unwrap())?;
+    let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    let mut game = game_gen.create_game()?;
+
+    // Fast-forward to the LLL shell window (f=67650..67750) so live master speedups don't shift it out.
+    let win_start = 67650usize;
+    let win_len = 100usize;
+    for &p in &pads[..win_start] {
+        game.step_game(p)?;
+    }
+    let mut sts = Vec::with_capacity(win_len);
+    let mut saves = Vec::with_capacity(win_len);
+    for t in win_start..(win_start + win_len) {
+        game.step_game(pads[t])?;
+        let f = t as u32 + 1;
+        sts.push(read_state(&game, f, false));
+        saves.push(game.save_state());
+    }
+
+    // 1. Verify Route detects a JUMP->GROUND shell landing in the LLL shell window.
+    let tree = Tree::load(r#"{"kind":"Root","params":{"grid_log2":10}}"#)?;
+    let route = crate::speed::Route::new(
+        "master-lll-slice".into(),
+        0,
+        pads[win_start..(win_start + win_len)].to_vec(),
+        &sts,
+        &tree,
+    );
+    assert!(
+        route.has_shell_frames_in_window(1, win_len as u32),
+        "window must detect shell frames for 5x boost"
+    );
+    let rel = route
+        .shell_landing_frames_in_window(1, win_len as u32)
+        .into_iter()
+        .find(|&i| sts[i as usize - 1].forward_vel > 64.5)
+        .expect("Route must detect a high-speed JUMP->GROUND landing in LLL shell window") as usize;
+    let land_idx = rel - 1;
+    let land_frame = (win_start + rel) as u32;
+
+    // 2. Verify ShellRejump applies at that landing, ORs A onto master's pad, and preserves >64.5 u/f in live WASM!
+    let s = sts[land_idx].clone();
+    assert_eq!(s.action, ACT_RIDING_SHELL_GROUND);
+    assert!(s.forward_vel > 64.5, "expected fv > 64.5 at f={land_frame}, got {}", s.forward_vel);
+    assert!(ShellRejump::applies(&s), "ShellRejump must apply at master f={land_frame}");
+
+    let master_pad = pads[win_start + rel];
+    let dir = ShellRejump::new(&s).with_ref_coins(route.ref_coins_slice(rel as u32, 8));
+    let ov = dir.pad_overlay().expect("ShellRejump overlay");
+    let (rejump_pad, keyed) = ov.pad_keyed(&[s], &[], master_pad);
+    assert!(keyed);
+    assert_eq!(
+        rejump_pad.button,
+        master_pad.button | A_BUTTON,
+        "ShellRejump overlay must OR A_BUTTON onto master's pad at f={land_frame}"
+    );
+    assert_eq!((rejump_pad.stick_x, rejump_pad.stick_y), (master_pad.stick_x, master_pad.stick_y));
+
+    game.load_state(&saves[land_idx])?;
+    game.step_game(rejump_pad)?;
+    let after = read_state(&game, land_frame + 1, false);
+    assert_eq!(after.action, ACT_RIDING_SHELL_JUMP, "1f A press must immediately jump off shell");
+    assert!(
+        after.forward_vel > 64.5,
+        "1f rejump at f={land_frame} must preserve >64.5 u/f instead of clamping to 64.0 (got {})",
+        after.forward_vel
+    );
+    let _ = U_CBUTTONS;
+    Ok(())
 }

@@ -6,6 +6,7 @@
 pub const OBJECT_SIZE: usize = 608;
 pub const OBJ_activeFlags: usize = 116;
 pub const OBJ_behavior: usize = 524;
+pub const BODY_heldObjLastPosition: usize = 24;
 pub const MARIO_STATE_SIZE: usize = 200;
 pub const SAVE_FILE_STRIDE: usize = 112;
 pub const SAVE_FILE_FLAGS: usize = 8;
@@ -53,6 +54,7 @@ pub const MARIO_vel: usize = 72;
 pub const MARIO_forwardVel: usize = 84;
 pub const MARIO_heldObj: usize = 124;
 pub const MARIO_marioObj: usize = 136;
+pub const MARIO_marioBodyState: usize = 152;
 pub const MARIO_numCoins: usize = 168;
 pub const MARIO_numStars: usize = 170;
 pub const MARIO_numKeys: usize = 172;

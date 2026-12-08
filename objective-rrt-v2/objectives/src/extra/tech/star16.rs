@@ -659,10 +659,14 @@ const DOOR70_LANDING: [f32; 3] = [-200.0, 3174.0, 3920.0];
 pub struct Climb3F;
 
 impl Climb3F {
-    fn applies(s: &St) -> bool {
+    pub fn applies(s: &St) -> bool {
+        let in_lower_side_wing =
+            (s.pos[0] > 1400.0 || s.pos[0] < -1600.0) && s.pos[1] < 2850.0;
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
             && s.has_key_2()
+            && !at_bits_top(s)
+            && !in_lower_side_wing
             && s.pos[2] > 4200.0
             && s.pos[1] >= 2150.0
             && s.pos[1] < 3120.0
@@ -673,6 +677,7 @@ impl Climb3F {
 impl Objective for Climb3F {
     fn kind(&self) -> &'static str { "Tech::Climb3F" }
     fn key(&self) -> String { "Tech::Climb3F".into() }
+    fn target_level(&self) -> Option<u16> { Some(LEVEL_BITS as u16) }
     fn obj_weight(&self, b: &St) -> f64 { if Self::applies(b) { 25.0 } else { 0.0 } }
     fn base_criteria(&self, s: &St) -> bool { Self::applies(s) }
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -710,23 +715,112 @@ impl Objective for Climb3F {
 
 // ---------------------------------------------------------------- 5. EndlessStairsBlj (-> BitS!)
 
-const ENDLESS_START: [f32; 3] = [-210.0, 3174.0, 3100.0];
+const ENDLESS_START: [f32; 3] = [-210.0, 3174.0, 2450.0];
+const ENDLESS_TARGET_FV: f32 = 670.0;
 const BITS_WARP: [f32; 3] = [-230.0, 4813.0, -3352.0];
 const ENDLESS_YAW: i32 = 0; // facing +Z downhill on the Endless Stairs
 
 pub struct EndlessStairsBlj;
 
 impl EndlessStairsBlj {
-    fn applies(s: &St) -> bool {
+    pub fn applies(s: &St) -> bool {
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
             && s.has_key_2()
-            && s.stars < 70
             && !at_bits_top(s)
+            && (-900.0..=500.0).contains(&s.pos[0])
             && s.pos[1] >= 3050.0
             && s.pos[2] < 3650.0
             && s.pos[2] > -2400.0
             && s.controllable()
+    }
+}
+
+#[cfg(test)]
+mod endless_stairs_tests {
+    use super::*;
+    use crate::extra::tech::testkit::{ACT_WALKING, st};
+
+    #[test]
+    fn endless_stairs_blj_applies_at_119_stars_and_stays_inside_stairs_room() {
+        let mut s = st(LEVEL_CASTLE, 2, [-210.0, 3174.0, 3100.0], ACT_WALKING);
+        s.stars = 119;
+        s.save_flags = obrrt_core::layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
+        assert!(
+            EndlessStairsBlj::applies(&s),
+            "Tech::EndlessStairsBlj must also fire for 120-star speedruns (stars >= 70) on the Endless Stairs"
+        );
+
+        // Outside the Endless Stairs room (e.g. RR/TTC/3F landing): must NOT fire!
+        let mut outside_z = s.clone();
+        outside_z.pos[2] = 4200.0;
+        assert!(!EndlessStairsBlj::applies(&outside_z));
+
+        let mut outside_x = s.clone();
+        outside_x.pos[0] = 1800.0;
+        assert!(!EndlessStairsBlj::applies(&outside_x));
+
+        let mut lower_3f = s.clone();
+        lower_3f.pos[1] = 2560.0;
+        assert!(!EndlessStairsBlj::applies(&lower_3f));
+
+        // Already at BitS top landing: must NOT fire!
+        let mut top = s.clone();
+        top.pos = [-230.0, 4813.0, -3000.0];
+        assert!(!EndlessStairsBlj::applies(&top));
+    }
+
+    #[test]
+    fn endless_stairs_blj_starts_on_bottom_steps_and_rewards_pumping_to_670() {
+        let mut s = st(LEVEL_CASTLE, 2, [-210.0, 3174.0, 3100.0], ACT_WALKING);
+        s.stars = 119;
+        s.save_flags = obrrt_core::layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
+        let pre = EndlessStairsBlj.steer_target(&s).expect("steer_target on approach");
+        assert!(
+            (pre[2] - 2410.0).abs() <= 50.0,
+            "EndlessStairsBlj approach target must aim at bottom steps (~2450), got {pre:?}"
+        );
+
+        let mut lj_420 = s.clone();
+        lj_420.pos = [-210.0, 3260.0, 2200.0];
+        lj_420.action = 0x0300_0888; // ACT_LONG_JUMP
+        lj_420.yaw = ENDLESS_YAW as i16;
+        lj_420.forward_vel = -420.0;
+        let mut lj_670 = lj_420.clone();
+        lj_670.forward_vel = -670.0;
+        let (Eta::Frames(e420), Eta::Frames(e670)) = (
+            EndlessStairsBlj.eta(&lj_420, &s, &mut Mem::default()),
+            EndlessStairsBlj.eta(&lj_670, &s, &mut Mem::default()),
+        ) else {
+            panic!("expected finite ETAs during Endless Stairs BLJ");
+        };
+        assert!(
+            e670 < e420 - 2.0,
+            "pumping to fv=-670 ({e670:.2}) must strictly beat fv=-420 ({e420:.2})"
+        );
+    }
+
+    #[test]
+    fn climb3f_targets_bits_and_gates_side_wings_and_floors() {
+        assert_eq!(Climb3F.target_level(), Some(LEVEL_BITS as u16));
+        assert_eq!(Climb3F.target_zone(), Some((LEVEL_BITS as u16, 1)));
+        let mk = |pos: [f32; 3]| {
+            let mut s = st(LEVEL_CASTLE, 2, pos, ACT_WALKING);
+            s.stars = 118;
+            s.save_flags = obrrt_core::layout::SAVE_FLAG_HAVE_KEY_2;
+            s
+        };
+        // 3F 50-star door room (y=2253) -> eligible when climbing to 70-star BitS landing.
+        assert!(Climb3F::applies(&mk([-240.0, 2253.0, 5400.0])));
+        // Upper WMOTR exit ledge (y=2970) -> eligible to jump directly to 70-star BitS landing.
+        assert!(Climb3F::applies(&mk([2396.0, 2970.0, 5886.0])));
+        // Lower WMOTR east-wing approach (x=1707, y=2661) -> ineligible (side alcove, unreachable in 240f).
+        assert!(!Climb3F::applies(&mk([1707.0, 2661.0, 6205.0])));
+        // Lower RR west-wing approach (x=-2200, y=2600) -> ineligible.
+        assert!(!Climb3F::applies(&mk([-2200.0, 2600.0, 5800.0])));
+        // 2F floor (y=1203) and already at 70-star landing (y=3174) -> ineligible.
+        assert!(!Climb3F::applies(&mk([-240.0, 1203.0, 5400.0])));
+        assert!(!Climb3F::applies(&mk([-200.0, 3174.0, 3920.0])));
     }
 }
 
@@ -736,6 +830,7 @@ impl Objective for EndlessStairsBlj {
     }
     fn kind(&self) -> &'static str { "Tech::EndlessStairsBlj" }
     fn key(&self) -> String { "Tech::EndlessStairsBlj".into() }
+    fn target_level(&self) -> Option<u16> { Some(LEVEL_BITS as u16) }
     fn obj_weight(&self, b: &St) -> f64 { if Self::applies(b) { 35.0 } else { 0.0 } }
     fn base_criteria(&self, s: &St) -> bool { Self::applies(s) }
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -753,17 +848,17 @@ impl Objective for EndlessStairsBlj {
         }
         let sp = blj::chain_step(s, mem);
         if blj::long_jumping(s) {
-            if let Some(q_eta) = qstep_clip_eta(s.pos[2] - (-2500.0), s.yaw as i32, ENDLESS_YAW, s.forward_vel, 260.0) {
-                let bonus = if sp >= 120.0 && s.pos[2] < 3000.0 { 0.0 } else { 12.0 };
+            if let Some(q_eta) = qstep_clip_eta(s.pos[2] - (-2500.0), s.yaw as i32, ENDLESS_YAW, s.forward_vel, ENDLESS_TARGET_FV) {
+                let bonus = if sp >= 120.0 && s.pos[2] < 2600.0 { 0.0 } else { 12.0 };
                 return Eta::Frames(q_eta + bonus);
             }
         }
         let pre = pre_point(ENDLESS_START, ENDLESS_YAW, 40.0);
-        Eta::Frames(blj::build_eta(s, Some(pre), 260.0) + 20.0)
+        Eta::Frames(blj::build_eta(s, Some(pre), ENDLESS_TARGET_FV) + 20.0)
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         // Continuous Endless Stairs: spot=None so every backwards long jump presses A+Z immediately on the next step!
-        Some(blj::staged_overlay_custom(ENDLESS_START, ENDLESS_YAW, 40.0, None, 420.0, true))
+        Some(blj::staged_overlay_custom(ENDLESS_START, ENDLESS_YAW, 40.0, None, ENDLESS_TARGET_FV, true))
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let pre = pre_point(ENDLESS_START, ENDLESS_YAW, 40.0);

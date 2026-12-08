@@ -102,12 +102,20 @@ pub struct Worker {
     pub base: SM64Game,
     pub cur: SM64Game,
     pub tmp: SM64Game,
+    /// Hard controller button mask (`--forbid-buttons` / `--hold-buttons`) applied to
+    /// every input stepped or materialized by this worker.
+    pub buttons: obrrt_core::ButtonConstraints,
 }
 
 impl Worker {
     #[cfg(not(feature = "hooked"))]
     pub fn new(game_gen: &sm64_binds::SM64GameGenerator) -> Result<Worker> {
-        Ok(Worker { base: game_gen.create_game()?, cur: game_gen.create_game()?, tmp: game_gen.create_game()? })
+        Ok(Worker {
+            base: game_gen.create_game()?,
+            cur: game_gen.create_game()?,
+            tmp: game_gen.create_game()?,
+            buttons: obrrt_core::ButtonConstraints::default(),
+        })
     }
 
     /// The state tree and attempts over raw-memory saves are default-only.
@@ -120,7 +128,12 @@ impl Worker {
     /// hook's state, so it can't come from the generator).
     #[cfg(feature = "hooked")]
     pub fn forked(proto: &SM64Game) -> Result<Worker> {
-        Ok(Worker { base: proto.fork()?, cur: proto.fork()?, tmp: proto.fork()? })
+        Ok(Worker {
+            base: proto.fork()?,
+            cur: proto.fork()?,
+            tmp: proto.fork()?,
+            buttons: obrrt_core::ButtonConstraints::default(),
+        })
     }
 }
 
@@ -428,6 +441,75 @@ pub static REPOLICY_STATS: [std::sync::atomic::AtomicU64; 4] =
 thread_local! {
     /// Extra first-generation individuals from the [`SeedSource`], for this attempt.
     static EXTRA_SEEDS: std::cell::RefCell<Vec<Vec<GamePad>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The caller's route seed keeps its ordinary slot. Policy and objective plans
+/// are additional raw-input individuals in both GA implementations.
+fn extra_genomes(
+    obj: &dyn Objective,
+    start: &St,
+    policy_limit: usize,
+) -> impl Iterator<Item = Vec<GamePad>> {
+    EXTRA_SEEDS
+        .with(|e| std::mem::take(&mut *e.borrow_mut()))
+        .into_iter()
+        .map(move |mut pads| {
+            pads.truncate(policy_limit);
+            pads
+        })
+        .chain(
+            obj.gen0_seeds(start)
+                .into_iter()
+                .filter(|pads| !pads.is_empty()),
+        )
+}
+
+/// Record camera-relative proposals from a restored source. The exact same
+/// raw sequence is scored by the GA and by the inverse replay audit.
+pub fn materialize_gen0_policies(
+    obj: &dyn Objective,
+    start: &St,
+    source: &SM64Game,
+    probe: &mut SM64Game,
+) -> Result<Vec<Vec<GamePad>>> {
+    materialize_gen0_policies_with_buttons(
+        obj,
+        start,
+        source,
+        probe,
+        obrrt_core::ButtonConstraints::default(),
+    )
+}
+
+pub fn materialize_gen0_policies_with_buttons(
+    obj: &dyn Objective,
+    start: &St,
+    source: &SM64Game,
+    probe: &mut SM64Game,
+    buttons: obrrt_core::ButtonConstraints,
+) -> Result<Vec<Vec<GamePad>>> {
+    let mut seeds = Vec::new();
+    for (limit, policy) in obj.gen0_policies(start) {
+        probe.sync_from(source)?;
+        let mut inputs = Vec::with_capacity(limit);
+        let mut states = vec![start.clone()];
+        let mut mem = Mem::default();
+        obj.eta(start, start, &mut mem);
+        for n in 1..=limit {
+            let pad = buttons.apply(policy.pad(&states, &inputs));
+            probe.step_game(pad)?;
+            inputs.push(pad);
+            let st = read_state(probe, start.frame + n as u32, obj.needs_objects());
+            if !matches!(obj.eta(&st, start, &mut mem), Eta::Frames(_)) {
+                break;
+            }
+            states.push(st);
+        }
+        if !seeds.contains(&inputs) {
+            seeds.push(inputs);
+        }
+    }
+    Ok(seeds)
 }
 
 /// Share of children of a parent with key frames (a keyed overlay's) that
@@ -820,6 +902,7 @@ fn play(
     len: usize,
     keep: bool,
     rh: &Rh,
+    buttons: obrrt_core::ButtonConstraints,
 ) -> Result<Eval> {
     let objects = stages.iter().any(|o| o.needs_objects());
     // Objectives' per-frame overlays on the controller's pads (not on
@@ -900,6 +983,7 @@ fn play(
             _ => pad,
         };
         let pad = if rh.press && !obj.modal() && (!last.controllable() || last.modal()) { GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0) } else { pad };
+        let pad = buttons.apply(pad);
         if game.step_game(pad).is_err() {
             if regret > 0 {
                 rec.push((-rh.death, f64::NAN, stage));
@@ -1642,7 +1726,13 @@ impl Worker {
                 Gen::new(random_inputs(rng, h), None, ORIGIN_RANDOM)
             });
         }
-        for x in EXTRA_SEEDS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
+        let policies = materialize_gen0_policies_with_buttons(stages[0], start, &self.cur, &mut self.tmp, self.buttons)?;
+        for mut x in extra_genomes(stages[0], start, usize::MAX).chain(policies) {
+            if !self.buttons.is_empty() {
+                for p in &mut x {
+                    *p = self.buttons.apply(*p);
+                }
+            }
             let raw = x.len();
             let mut pl = Gen::new(x, None, ORIGIN_SEED);
             pl.raw = raw;
@@ -1727,9 +1817,9 @@ impl Worker {
             let e = match &b {
                 Budget::Macro(pads) => {
                     let raw = if seed.is_some() { pads.len() } else { 0 };
-                    play(&mut self.tmp, dc, stages, start, &ctx, Src::Plan { pads, raw, steer: None, policy: None }, pads.len(), true, &rh)?
+                    play(&mut self.tmp, dc, stages, start, &ctx, Src::Plan { pads, raw, steer: None, policy: None }, pads.len(), true, &rh, self.buttons)?
                 }
-                Budget::Policy { limit, policy } => play(&mut self.tmp, dc, stages, start, &ctx, Src::Policy(policy), *limit, true, &rh)?,
+                Budget::Policy { limit, policy } => play(&mut self.tmp, dc, stages, start, &ctx, Src::Policy(policy), *limit, true, &rh, self.buttons)?,
             };
             frames += e.stepped as u64;
             died = e.end == End::Died;
@@ -1761,7 +1851,7 @@ impl Worker {
                         let len = if pl.full { pl.pads.len().max(plen) } else { plen };
                         self.tmp.sync_from(&self.cur)?;
                         let src = Src::Plan { pads: &pl.pads, raw: pl.raw, steer: pl.steer, policy: pl.policy.as_ref() };
-                        let e = play(&mut self.tmp, dc, stages, start, &ctx, src, len, false, &rh)?;
+                        let e = play(&mut self.tmp, dc, stages, start, &ctx, src, len, false, &rh, self.buttons)?;
                         frames += e.stepped as u64;
                         if pl.full && pl.origin == ORIGIN_SEED && seed_hit.is_none() {
                             let all = ctx.ends.len() + e.dones.len() >= n;
@@ -1920,7 +2010,7 @@ impl Worker {
             let mut st = read_state(&self.tmp, start.frame + played as u32, true);
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
-                let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
+                let pad = self.buttons.apply(GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0));
                 if self.tmp.step_game(pad).is_err() {
                     segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
                     return Ok(Attempt { segments, frames, died: true, ga, dense });
@@ -1954,7 +2044,7 @@ impl Worker {
         if pads.is_empty() {
             return Ok(false);
         }
-        let e = play(&mut self.cur, &mut None, stages, start, ctx, Src::Replay(pads), pads.len(), true, rh)?;
+        let e = play(&mut self.cur, &mut None, stages, start, ctx, Src::Replay(pads), pads.len(), true, rh, self.buttons)?;
         *frames += e.stepped as u64;
         debug_assert_eq!(e.pads.len(), pads.len(), "a commit replays as it was played");
         Ok(ctx.absorb(e))
@@ -2352,6 +2442,7 @@ impl Worker {
                 }
                 _ => pad,
             };
+            let pad = self.buttons.apply(pad);
             if self.tmp.step_game(pad).is_err() {
                 died = true;
                 let r = -rh.death;
@@ -2761,9 +2852,14 @@ impl Worker {
                 pop.push(r?);
             }
             // OBRRT_POLICY_SEED (+_EXTRA): further source plans, played as given.
-            for x in EXTRA_SEEDS.with(|e| std::mem::take(&mut *e.borrow_mut())) {
-                let mut g = x;
-                g.truncate(horizon);
+            let policies = materialize_gen0_policies_with_buttons(stages[0], start, &self.base, &mut self.tmp, self.buttons)?;
+            for mut g in extra_genomes(stages[0], start, horizon).chain(policies) {
+                if !self.buttons.is_empty() {
+                    for p in &mut g {
+                        *p = self.buttons.apply(*p);
+                    }
+                }
+                let horizon = horizon.max(g.len());
                 RAW_PREFIX.with(|r| r.set(true));
                 let r = self.rollout(dc, stages, start, &g, None, horizon);
                 RAW_PREFIX.with(|r| r.set(seed.is_some()));
@@ -3225,7 +3321,7 @@ impl Worker {
             let mut st = read_state(&self.tmp, start.frame + played as u32, true);
             let mut extra = 0;
             while !st.controllable() && !st.modal() && !st.ending() && extra < TAIL_LIMIT {
-                let pad = GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0);
+                let pad = self.buttons.apply(GamePad::new(if extra % 4 == 0 { A_BUTTON } else { 0 }, 0, 0));
                 if self.tmp.step_game(pad).is_err() {
                     segments.push(Segment { inputs: Vec::new(), end: None, success: false, progress, model: None, tail: Vec::new(), played: 0 });
                     return Ok(Attempt { segments, frames, died: true, ga, dense });
@@ -3256,6 +3352,59 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(feature = "hooked"))]
+    fn inverse_plans_enter_gen0_alongside_a_route_seed() {
+        use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
+        use rand::SeedableRng;
+        let start = St {
+            level: 24,
+            action: 0x03000880,
+            forward_vel: 30.,
+            vel: [0., 42., 30.],
+            ..Default::default()
+        };
+        let binding = BoundDirective {
+            kind: BoundKind::InverseGoTo,
+            weight: 2.,
+            next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
+            target: TargetVolume::Box {
+                min: [-20., 175., 115.],
+                max: [20., 195., 175.],
+            },
+        };
+        let obj = obrrt_objectives::inverse::bind(&start, &[], &binding, None).unwrap();
+        let expected = obj.gen0_seeds(&start);
+        assert!(!expected.is_empty());
+        assert_eq!(
+            extra_genomes(obj.as_ref(), &start, usize::MAX).collect::<Vec<_>>(),
+            expected
+        );
+        let path = obrrt_core::version::default_rom();
+        if !std::path::Path::new(&path).is_file() {
+            return;
+        }
+        let mut w = Worker::new(&obrrt_core::version::generator(&path).unwrap()).unwrap();
+        let route = [GamePad::new(0, 0, 0); 2];
+        let mut rng = SmallRng::seed_from_u64(15);
+        let (pop, _, _) = w
+            .gen0(&[obj.as_ref()], &start, &mut rng, rh(), 0., Some(&route), None)
+            .unwrap();
+        for pads in expected
+            .iter()
+            .map(|v| v.as_slice())
+            .chain([route.as_slice()])
+        {
+            assert!(pop.iter().any(|g| g.origin == ORIGIN_SEED
+                && g.full
+                && g.raw == pads.len()
+                && g.pads == pads));
+        }
+    }
 
     #[test]
     fn regret_best_skips_disallowed_mid_lava_cut() {

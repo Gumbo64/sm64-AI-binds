@@ -20,7 +20,39 @@ use crate::objective::{Cx, Objective};
 #[derive(Deserialize, Default)]
 pub struct Busy {}
 
-fn kind(st: &St) -> i32 {
+/// SM64 `gTimeStopState` flags (`src/game/object_list_processor.h`).
+pub const TIME_STOP_ENABLED: u32 = 1 << 1; // 0x02
+pub const TIME_STOP_DIALOG: u32 = 1 << 2; // 0x04
+pub const TIME_STOP_MARIO_AND_DOORS: u32 = 1 << 3; // 0x08
+
+/// True when SM64 has Mario frozen in a pure non-dialog, non-menu cutscene
+/// (`TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS`, e.g. `0x4a` during
+/// `bhvStarSpawnCoordinates` star-spawn / boss-death / switch cutscenes),
+/// where Mario's action loop is skipped and neutral frames advance it
+/// deterministically until `time_stop` clears.
+#[inline]
+pub fn is_pure_time_stop_cutscene(st: &St) -> bool {
+    (st.time_stop & (TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS))
+        == (TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS)
+        && (st.time_stop & TIME_STOP_DIALOG) == 0
+        && !st.in_dialog()
+        && !st.in_save_menu()
+        && !st.act_select
+}
+
+/// Coarse spatial bin `(x >> 8, y >> 7, z >> 8)` packed into 30 bits (`256u` XZ, `128u` Y)
+/// for `Busy` states frozen by `time_stop != 0`, preserving pre-cutscene positioning wins
+/// (e.g. `y=462` vs `y=30` during BBH star-spawn `time_stop=0x4a`) while keeping bucket
+/// count strictly bounded.
+#[inline]
+pub fn pack_time_stop_pos(pos: [f32; 3]) -> i32 {
+    let qx = ((pos[0].floor() as i32) >> 8) & 0x3FF;
+    let qy = ((pos[1].floor() as i32) >> 7) & 0x3FF;
+    let qz = ((pos[2].floor() as i32) >> 8) & 0x3FF;
+    (qx << 20) | (qy << 10) | qz
+}
+
+pub fn busy_kind(st: &St) -> i32 {
     if st.in_save_menu() {
         3
     } else if st.act_select {
@@ -38,36 +70,71 @@ fn kind(st: &St) -> i32 {
         // cell beside the cannon never overwrites it, while returning `busy = false`
         // so GA runs `Cannon::Fire` instead of passive `PressThrough`!
         7
-    } else if !st.controllable() {
+    } else if !st.controllable() || (st.time_stop & TIME_STOP_ENABLED) != 0 {
         5
     } else {
         0
     }
 }
 
+/// Exact remaining freefall landing frames from height `y_above_floor` and
+/// vertical speed `vy` under SM64 `ACT_FALL_AFTER_STAR_GRAB` gravity
+/// (`g = -4.0 u/f²`, terminal `-75.0 u/f`, matching `ceil((vy + sqrt(vy² + 8h)) / 4)`
+/// below terminal speed). Returns `0` on or below the floor.
+pub fn star_fall_landing_frames(y_above_floor: f32, vy: f32) -> i32 {
+    if y_above_floor <= 0.0 {
+        return 0;
+    }
+    let (mut y, mut v, mut t) = (y_above_floor, vy, 0i32);
+    while y > 0.0 && t < 60 {
+        v = (v - 4.0).max(-75.0);
+        y += v;
+        t += 1;
+    }
+    t
+}
+
 impl Objective for Busy {
     fn fields(&self) -> &[&'static str] {
-        &["busy", "dialog"]
+        &["busy", "dialog", "fall_frames", "ts_pos"]
     }
 
     fn busy(&self, st: &St) -> bool {
-        !matches!(kind(st), 0 | 7)
+        !matches!(busy_kind(st), 0 | 7)
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        match kind(st) {
+        match busy_kind(st) {
             0 => {}
             2 => {
                 cx.put(0, 2);
                 cx.put(1, st.dialog as i32);
+                if st.time_stop != 0 {
+                    cx.put(3, pack_time_stop_pos(st.pos));
+                }
             }
-            k => cx.put(0, k),
+            6 => {
+                cx.put(0, 6);
+                let fall = if st.floor_y > -10000.0 {
+                    star_fall_landing_frames(st.pos[1] - st.floor_y, st.vel[1])
+                } else {
+                    0
+                };
+                cx.put(2, fall);
+            }
+            k => {
+                cx.put(0, k);
+                if st.time_stop != 0 && matches!(k, 1 | 5) {
+                    cx.put(3, pack_time_stop_pos(st.pos));
+                }
+            }
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::star_fall_landing_frames;
     use crate::objective::Tree;
     use crate::testutil::st;
 
@@ -80,12 +147,172 @@ mod tests {
         dance.action = 0x0000_1302; // ACT_STAR_DANCE_EXIT
         assert!(tree.busy(&fall));
         assert!(tree.busy(&dance));
-        assert_eq!(tree.key(&fall), vec![(0, 0, 6)]);
+        assert_eq!(tree.key(&fall), vec![(0, 0, 6), (0, 2, 0)]);
         assert_eq!(tree.key(&dance), vec![(0, 0, 5)]);
 
         let mut cannon = fall.clone();
         cannon.action = obrrt_core::layout::ACT_IN_CANNON;
         assert!(!tree.busy(&cannon), "ACT_IN_CANNON must allow GA Cannon::Fire, not PressThrough");
         assert_eq!(tree.key(&cannon), vec![(0, 0, 7)], "ACT_IN_CANNON keeps its own bucket key");
+    }
+
+    #[test]
+    fn busy_separates_high_and_low_air_star_grabs_for_ccm_s2_and_wf_s4() {
+        let tree = Tree::load(r#"{"kind": "Busy", "params": {}}"#).unwrap();
+
+        // CCM S2 (floor_y = -4675): high grab y=-4360 vs low grab y=-4459 get distinct buckets!
+        let mut ccm_high = st([3500.0, -4360.0, 4650.0], 0.0, 5, 1, 0);
+        ccm_high.action = obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
+        ccm_high.floor_y = -4675.0;
+        let mut ccm_low = ccm_high.clone();
+        ccm_low.pos[1] = -4459.0;
+        assert_ne!(
+            tree.key(&ccm_high),
+            tree.key(&ccm_low),
+            "CCM S2 high grab (y=-4360) must not share bucket with low grab (y=-4459)"
+        );
+        assert!(
+            star_fall_landing_frames(ccm_high.pos[1] - ccm_high.floor_y, 0.0)
+                > star_fall_landing_frames(ccm_low.pos[1] - ccm_low.floor_y, 0.0)
+        );
+
+        // WF S4 (floor_y = 256): high grab y=470.5 vs low grab y=320.5 get distinct buckets!
+        let mut wf_high = st([0.0, 470.5, 0.0], 0.0, 24, 1, 0);
+        wf_high.action = obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
+        wf_high.floor_y = 256.0;
+        let mut wf_low = wf_high.clone();
+        wf_low.pos[1] = 320.5;
+        assert_ne!(
+            tree.key(&wf_high),
+            tree.key(&wf_low),
+            "WF S4 high grab (y=470.5) must not share bucket with low grab (y=320.5)"
+        );
+        assert!(
+            star_fall_landing_frames(wf_high.pos[1] - wf_high.floor_y, 0.0)
+                > star_fall_landing_frames(wf_low.pos[1] - wf_low.floor_y, 0.0)
+        );
+    }
+
+    #[test]
+    fn busy_separates_mario_positions_during_time_stop_cutscene() {
+        let tree = Tree::load(r#"{"kind": "Busy", "params": {}}"#).unwrap();
+
+        // BBH Big Boo star-spawn cutscene (time_stop = 0x4a): pre-cutscene climb at y=462
+        // (and 2F y=879) must NOT collide with an incumbent frozen at y=30!
+        let mut low = st([1385.0, 30.0, 1048.0], 0.0, 4, 1, 26);
+        low.action = 0x0300_0880; // ACT_JUMP (frozen by time_stop = 0x4a)
+        low.time_stop = 0x4a;
+
+        let mut high = low.clone();
+        high.pos = [1385.0, 462.0, 1048.0];
+        high.action = 0x0100_0887; // ACT_SIDE_FLIP
+
+        let mut floor2 = low.clone();
+        floor2.pos = [1326.0, 879.0, 445.0];
+
+        assert!(tree.busy(&low), "time_stop=0x4a must mark frozen Mario busy");
+        assert!(tree.busy(&high));
+        assert!(tree.busy(&floor2));
+        assert_ne!(
+            tree.key(&low),
+            tree.key(&high),
+            "y=462 must stay in a separate Busy bucket from y=30 during time_stop=0x4a"
+        );
+        assert_ne!(tree.key(&high), tree.key(&floor2));
+
+        // Same coarse bin (within 256u XZ and 128u Y) shares one bucket so bucket count stays bounded.
+        let mut low_nearby = low.clone();
+        low_nearby.pos = [1400.0, 50.0, 1100.0];
+        assert_eq!(tree.key(&low), tree.key(&low_nearby));
+
+        // Normal controllable gameplay (time_stop == 0) is not busy and emits no Busy key.
+        let mut normal = low.clone();
+        normal.time_stop = 0;
+        assert!(!tree.busy(&normal));
+        assert!(tree.key(&normal).is_empty());
+
+        // ACT_FALL_AFTER_STAR_GRAB still uses fall_frames (field 2) unchanged even if time_stop != 0.
+        let mut fall = st([1385.0, 462.0, 1048.0], 0.0, 4, 1, 26);
+        fall.action = obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
+        fall.floor_y = 0.0;
+        fall.time_stop = 0x4a;
+        let k_fall = tree.key(&fall);
+        assert_eq!(k_fall.len(), 2);
+        assert_eq!(k_fall[0], (0, 0, 6));
+        assert_eq!(k_fall[1].1, 2);
+    }
+
+    #[test]
+    fn busy_separates_time_stop_from_controllable_when_busy_is_on_another_stage_or_absent() {
+        // Reproduces BBH_S5_HP0_Climb (`atlas_bbhs5_wallcancel_v61b.json`): `Busy` is placed
+        // only under `Star29_Grabbed` (min_stars=29), NOT under `HP0_Climb` (min_stars=28).
+        let tree_sibling_busy = Tree::load(
+            r#"{
+                "kind": "Root",
+                "params": {},
+                "children": [
+                    {
+                        "name": "HP0_Climb",
+                        "kind": "Stage",
+                        "params": { "level": 4, "area": 1, "min_stars": 28, "max_stars": 28, "grid_log2": 7, "y_grid_log2": 7 }
+                    },
+                    {
+                        "name": "Star29_Grabbed",
+                        "kind": "Stage",
+                        "params": { "level": 4, "area": 1, "min_stars": 29, "max_stars": 29 },
+                        "children": [{ "name": "Star29_Busy", "kind": "Busy", "params": {} }]
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+        let tree_no_busy = Tree::load(
+            r#"{
+                "kind": "Root",
+                "params": {},
+                "children": [
+                    {
+                        "name": "HP0_Climb",
+                        "kind": "Stage",
+                        "params": { "level": 4, "area": 1, "min_stars": 28, "max_stars": 28, "grid_log2": 7, "y_grid_log2": 7 }
+                    }
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        let mut frozen = st([1439.6, 1921.0, 1946.0], -49.4, 4, 1, 0);
+        frozen.stars = 28;
+        frozen.action = 0x008c_0453; // ACT_SIDE_FLIP frozen during bhvStarSpawnCoordinates
+        frozen.time_stop = 0x4a;
+
+        let mut unfrozen = frozen.clone();
+        unfrozen.time_stop = 0;
+
+        let mut dialog = frozen.clone();
+        dialog.time_stop = 0x46; // TIME_STOP_ACTIVE | TIME_STOP_DIALOG | TIME_STOP_ENABLED
+        dialog.dialog = 12;
+
+        assert!(super::is_pure_time_stop_cutscene(&frozen));
+        assert!(!super::is_pure_time_stop_cutscene(&unfrozen));
+        assert!(!super::is_pure_time_stop_cutscene(&dialog));
+
+        for tree in [&tree_sibling_busy, &tree_no_busy] {
+            assert!(tree.busy(&frozen), "time_stop=0x4a must always be marked busy");
+            assert!(!tree.busy(&unfrozen), "post-cutscene time_stop=0 must be controllable");
+            let kf = tree.key(&frozen);
+            let ku = tree.key(&unfrozen);
+            assert_ne!(
+                kf, ku,
+                "frozen time_stop=0x4a state must never alias or dominate unfrozen post-cutscene state"
+            );
+            // Synthetic root-owned busy tags must never pollute sibling Busy inst_ids (e.g. Star29_Busy).
+            for &bid in &tree.busy_ids {
+                assert!(
+                    !kf.iter().any(|&(oid, _, _)| oid == bid),
+                    "sibling Busy inst_id {bid} must not leak into HP0_Climb's key"
+                );
+            }
+        }
     }
 }

@@ -224,6 +224,20 @@ pub fn blj_ok(s: &St) -> Option<(Kind, i32)> {
     if not_slippery && rise >= 1.25 && ny > 0.2924 {
         return Some((Kind::Slope, down));
     }
+    // Mild non-slippery slopes (e.g. JRB's Metal Cap BLJ ramp, ny ~ 0.85..0.90, tan >= 0.45):
+    // allow when already reversing in LJ/crouch-slide (`fv <= -16`) OR facing downhill with
+    // Metal Cap / non-slippery floor, while staying strictly off flat ground (`ny > 0.91`).
+    const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+    const MARIO_METAL_CAP: u32 = 0x0000_0004;
+    if ny > 0.2924 && ny <= 0.91 && rise >= 0.45 {
+        let reversing = matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND | ACT_CROUCH_SLIDE)
+            && s.forward_vel <= -16.0;
+        let facing_downhill = (s.yaw.wrapping_sub(down as i16)).unsigned_abs() <= 0x3000;
+        let metal_or_firm = (s.mario_flags & MARIO_METAL_CAP) != 0 || not_slippery;
+        if reversing || (facing_downhill && metal_or_firm) {
+            return Some((Kind::Slope, down));
+        }
+    }
     if band && rise >= 1.25 {
         return Some((Kind::WaterSlope, down));
     }
@@ -276,6 +290,25 @@ pub struct BljAny {
     objref: Option<objscan::ObjRef>,
     /// OBRRT_BLJ_SPOTS: the registry spot (attempt counts).
     spot: Option<usize>,
+    /// Pause-buffered `START`-BLJ mode (`A+Z+START`, `[Z, Z+START, Z]` mash)
+    /// for narrow steep-stair / steep-slope BLJ windows so Mario holds position
+    /// across `-14..-260` instead of sliding off the step at `-48..-72`.
+    pause_blj: bool,
+}
+
+/// Whether `s` is in a narrow steep-stair / steep-slope BLJ window where an
+/// unpaused ground frame between `A+Z` presses can carry Mario off the step,
+/// so a pause-buffered `START`-BLJ sibling variant should be offered alongside
+/// the fast unpaused chain.
+pub fn is_narrow_steep_blj(s: &St, kind: Kind) -> bool {
+    match kind {
+        Kind::Slope | Kind::WaterSlope | Kind::StepRiser | Kind::BlockedStep | Kind::Riser => true,
+        Kind::Fast => {
+            s.floor_normal[1] < 0.96
+                || (matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND) && s.forward_vel > -150.0)
+        }
+        Kind::Elevator | Kind::Ceiling | Kind::RisingFloor | Kind::Wall | Kind::Observed => false,
+    }
 }
 
 impl BljAny {
@@ -305,11 +338,15 @@ impl BljAny {
         } else {
             yaws.push(yaw);
         }
+        let want_pause = is_narrow_steep_blj(b, kind);
         for yaw in yaws {
             // OBRRT_BLJ_FAST: the Z-point bucket by frame (b is on the spot:
             // no approach side), the platform under b.
             let (slot, var) = if fast() { (b.floor_obj.filter(|_| kind == Kind::Elevator), (b.frame % 2) as u8) } else { (None, 0) };
-            out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(b.pos), kind, yaw, start: b.pos, riser: None, pin: None, scan: false, slot, var , objref: None, spot: None }));
+            out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(b.pos), kind, yaw, start: b.pos, riser: None, pin: None, scan: false, slot, var, objref: None, spot: None, pause_blj: false }));
+            if want_pause {
+                out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(b.pos), kind, yaw, start: b.pos, riser: None, pin: None, scan: false, slot, var, objref: None, spot: None, pause_blj: true }));
+            }
         }
     }
 
@@ -341,6 +378,7 @@ impl Objective for BljAny {
             }
             None => self.key_base(),
         };
+        let k = if self.pause_blj { format!("{k} pause") } else { k };
         if fast() { format!("{k} v{}", self.var) } else { k }
     }
     fn obj_weight(&self, b: &St) -> f64 {
@@ -512,14 +550,18 @@ impl BljAny {
             return Some(wall_overlay(c, self.start, false));
         }
         if let Some((r, mode)) = self.riser {
-            return Some(riser_overlay(r, mode, self.start, false));
+            return Some(riser_overlay(r, mode, self.start, false, self.pause_blj));
         }
         if self.scan {
-            return Some(scan_overlay(self.start, self.yaw, self.slot));
+            return Some(scan_overlay(self.start, self.yaw, self.slot, self.pause_blj));
         }
         // Run-up 0: start where Mario is (the rule stops him, turns him to
         // the facing and runs him out from there).
-        Some(blj::overlay(self.start, self.yaw, 0.0, None, 1000.0))
+        if self.pause_blj {
+            Some(blj::overlay_pause(self.start, self.yaw, 0.0, None, 1000.0))
+        } else {
+            Some(blj::overlay(self.start, self.yaw, 0.0, None, 1000.0))
+        }
     }
 }
 
@@ -595,7 +637,10 @@ fn riser_generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
             RMode::SideR => away - 0x4000,
         };
         let var = fast_var(b, p, yaw);
-        out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(p), kind: Kind::Riser, yaw, start: p, riser: Some((r, mode)), pin: None, scan: false, slot: None, var , objref: None, spot: None }));
+        out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(p), kind: Kind::Riser, yaw, start: p, riser: Some((r, mode)), pin: None, scan: false, slot: None, var, objref: None, spot: None, pause_blj: false }));
+        if mode == RMode::Stair {
+            out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(p), kind: Kind::Riser, yaw, start: p, riser: Some((r, mode)), pin: None, scan: false, slot: None, var, objref: None, spot: None, pause_blj: true }));
+        }
     }
 }
 
@@ -620,11 +665,11 @@ fn offset(g: obrrt_core::GamePad, max: i32) -> i32 {
 
 /// With `fast` (OBRRT_BLJ_FAST, under [`bljfast::overlay`]) the trajectory
 /// starts at the crouch slide (or mid-chain): that is the pose.
-fn riser_overlay(r: riser::Riser, mode: RMode, p: [f32; 3], fast: bool) -> PadOverlay {
+fn riser_overlay(r: riser::Riser, mode: RMode, p: [f32; 3], fast: bool, pause_blj: bool) -> PadOverlay {
     use obrrt_core::GamePad;
     use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
     let away = r.away_yaw();
-    super::pausebuf::maybe_min(PadOverlay::keyed(move |traj, played, g| {
+    let core = PadOverlay::keyed(move |traj, played, g| {
         let s = traj.last().unwrap();
         let held_a = played.last().is_some_and(|q| q.button & A_BUTTON != 0);
         let pose = if fast { Some(0) } else { traj.iter().position(|t| t.action == ACT_IDLE && t.forward_vel == 0.0 && t.hdist(p) < RISER_POSE) };
@@ -688,7 +733,7 @@ fn riser_overlay(r: riser::Riser, mode: RMode, p: [f32; 3], fast: bool) -> PadOv
             // over the next step, ref/blj-conditions.md 2.2), or the 5th
             // landing frame (the last chance).
             let foot = s.pos[1] <= r.ylo + 2.0;
-            let press = !held_a && s.forward_vel < 0.0 && ((foot && g.button & A_BUTTON != 0) || landed_for >= 4);
+            let press = !held_a && s.forward_vel < 0.0 && (pause_blj || (foot && g.button & A_BUTTON != 0) || landed_for >= 4);
             if press {
                 let (x, y) = back(offset(g, 0x3000));
                 return (GamePad::new(Z_TRIG | A_BUTTON, x, y), true);
@@ -703,7 +748,12 @@ fn riser_overlay(r: riser::Riser, mode: RMode, p: [f32; 3], fast: bool) -> PadOv
             return (GamePad::new(Z_TRIG, 0, 0), false);
         }
         (GamePad::new(0, 0, 0), false)
-    }), 180.0)
+    });
+    if pause_blj {
+        super::pausebuf::wrap_pause_blj(core, super::pausebuf::PAUSE_BLJ_MIN_SPEED)
+    } else {
+        super::pausebuf::maybe_blj(core)
+    }
 }
 
 // ---- The Wall clause (OBRRT_BLJ_WALLS=1; default off) ----
@@ -767,7 +817,7 @@ fn wall_generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     near.sort_by(|x, y| b.hdist(x.1).total_cmp(&b.hdist(y.1)).then(x.1[0].total_cmp(&y.1[0])).then(x.1[2].total_cmp(&y.1[2])));
     for (c, p) in near.into_iter().take(WALL_PER_STATE) {
         let var = fast_var(b, p, c.face_yaw());
-        out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(p), kind: Kind::Wall, yaw: c.face_yaw(), start: p, riser: Some((c.riser, RMode::Wall)), pin: Some(*c), scan: false, slot: None, var , objref: None, spot: None }));
+        out.push(Arc::new(BljAny { zone: b.zone(), cell: cell(p), kind: Kind::Wall, yaw: c.face_yaw(), start: p, riser: Some((c.riser, RMode::Wall)), pin: Some(*c), scan: false, slot: None, var, objref: None, spot: None, pause_blj: false }));
     }
 }
 
@@ -799,9 +849,9 @@ fn pin_sched(fv: f32) -> i32 {
 fn wall_overlay(c: riser::Corner, p: [f32; 3], fast: bool) -> PadOverlay {
     use obrrt_core::GamePad;
     use obrrt_core::buttons::{A_BUTTON, Z_TRIG};
-    let setup = riser_overlay(c.riser, RMode::Wall, p, fast);
+    let setup = riser_overlay(c.riser, RMode::Wall, p, fast, false);
     let face0 = c.face_yaw();
-    super::pausebuf::maybe_min(PadOverlay::keyed(move |traj, played, g| {
+    super::pausebuf::maybe_blj(PadOverlay::keyed(move |traj, played, g| {
         let s = traj.last().unwrap();
         let pose = if fast { Some(0) } else { traj.iter().position(|t| t.action == ACT_IDLE && t.forward_vel == 0.0 && t.hdist(p) < RISER_POSE) };
         let Some(kp) = pose else { return setup.pad_keyed(traj, played, g) };
@@ -841,7 +891,7 @@ fn wall_overlay(c: riser::Corner, p: [f32; 3], fast: bool) -> PadOverlay {
             return (GamePad::new(Z_TRIG, x, y), false);
         }
         (GamePad::new(0, 0, 0), false)
-    }), 180.0)
+    }))
 }
 
 /// The press offset whose sideways strain (10 sin(off) a frame over the
@@ -867,7 +917,7 @@ fn scan_generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     for c in cands {
         let yaw = c.yaw.unwrap_or(b.yaw as i32 + 0x4000 * (b.frame % 4) as i32);
         let var = fast_var(b, c.start, yaw);
-        let o = BljAny { zone: b.zone(), cell: cell(c.anchor), kind: c.kind, yaw, start: c.start, riser: c.riser, pin: c.pin, scan: true, slot: c.slot, var, objref: c.obj, spot: None };
+        let o = BljAny { zone: b.zone(), cell: cell(c.anchor), kind: c.kind, yaw, start: c.start, riser: c.riser, pin: c.pin, scan: true, slot: c.slot, var, objref: c.obj, spot: None, pause_blj: false };
         let el = c.slot.and_then(|sl| b.objects().iter().find(|x| x.slot == sl).map(|x| (x.bhv_name(), x.home)));
         scan::note_emit(c.kind, &o.key(), b.zone(), el);
         let mut o = o;
@@ -880,7 +930,11 @@ fn scan_generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
             };
             o.spot = Some(spots::note(b.zone(), &owner, &format!("{:?}", c.kind), local, ly, c.start, src, b.frame, None, true));
         }
+        let want_pause = matches!(c.kind, Kind::Slope | Kind::WaterSlope | Kind::StepRiser | Kind::BlockedStep | Kind::Riser);
         out.push(Arc::new(o));
+        if want_pause {
+            out.push(Arc::new(BljAny { pause_blj: true, ..o }));
+        }
     }
 }
 
@@ -891,9 +945,13 @@ const SCAN_ARRIVE: f32 = 100.0;
 /// The scan's slope / ceiling / elevator overlay: the genome (the GA, the
 /// controller steering to the spot) until Mario reaches the spot (stands on
 /// the platform object, for an elevator), then the BLJ rule
-/// ([`blj::overlay`], run-up 0) from there, on the trajectory since.
-fn scan_overlay(p: [f32; 3], yaw: i32, slot: Option<u16>) -> PadOverlay {
-    let fixed = blj::overlay(p, yaw, 0.0, None, 1000.0);
+/// ([`blj::overlay`] or [`blj::overlay_pause`], run-up 0) from there, on the trajectory since.
+fn scan_overlay(p: [f32; 3], yaw: i32, slot: Option<u16>, pause_blj: bool) -> PadOverlay {
+    let fixed = if pause_blj {
+        blj::overlay_pause(p, yaw, 0.0, None, 1000.0)
+    } else {
+        blj::overlay(p, yaw, 0.0, None, 1000.0)
+    };
     PadOverlay::keyed(move |traj, played, g| {
         let k = match slot {
             Some(sl) => traj.iter().position(|t| t.floor_obj == Some(sl) && t.action & ACT_FLAG_AIR == 0),
@@ -901,7 +959,12 @@ fn scan_overlay(p: [f32; 3], yaw: i32, slot: Option<u16>) -> PadOverlay {
         };
         let Some(k) = k else { return (g, false) };
         if slot.is_some() {
-            return blj::overlay(traj[k].pos, yaw, 0.0, None, 1000.0).pad_keyed(&traj[k..], &played[k..], g);
+            let ov = if pause_blj {
+                blj::overlay_pause(traj[k].pos, yaw, 0.0, None, 1000.0)
+            } else {
+                blj::overlay(traj[k].pos, yaw, 0.0, None, 1000.0)
+            };
+            return ov.pad_keyed(&traj[k..], &played[k..], g);
         }
         fixed.pad_keyed(&traj[k..], &played[k..], g)
     })
@@ -924,7 +987,9 @@ impl BljAny {
         let (chain, params) = if let Some(c) = self.pin {
             (wall_overlay(c, self.start, true), bljfast::RISER)
         } else if let Some((r, mode)) = self.riser {
-            (riser_overlay(r, mode, self.start, true), if matches!(mode, RMode::SideL | RMode::SideR) { bljfast::SIDE } else { bljfast::RISER })
+            (riser_overlay(r, mode, self.start, true, self.pause_blj), if matches!(mode, RMode::SideL | RMode::SideR) { bljfast::SIDE } else { bljfast::RISER })
+        } else if self.pause_blj {
+            (blj::overlay_pause(self.start, self.yaw, 0.0, None, 1000.0), bljfast::OPEN)
         } else {
             (blj::overlay(self.start, self.yaw, 0.0, None, 1000.0), bljfast::OPEN)
         };
@@ -943,5 +1008,106 @@ impl BljAny {
         // Ceilings: the fan's facing, chosen at generation (kept in yaw).
         let yaw = if r.kind == Kind::Ceiling { self.yaw } else { yaw };
         Some(BljAny { start, yaw, riser, pin, objref: None, ..*self })
+    }
+}
+
+#[cfg(test)]
+mod mild_slope_tests {
+    use super::*;
+    use crate::extra::tech::testkit::{ACT_WALKING, st};
+    use obrrt_core::layout::LEVEL_JRB;
+
+    #[test]
+    fn blj_ok_fires_on_jrb_mild_metal_cap_slope_and_stays_false_on_flat_ground() {
+        // JRB Metal Cap BLJ slope: ny = 0.88 (tan = 0.54 >= 0.45), normal points +Z (down = 0).
+        let ny = 0.88f32;
+        let nz = (1.0f32 - ny * ny).sqrt();
+        let mut s_metal = st(LEVEL_JRB, 1, [-5037.0, 1126.0, -521.0], ACT_WALKING);
+        s_metal.water_level = 1024;
+        s_metal.floor_y = 1126.0;
+        s_metal.floor_normal = [0.0, ny, nz];
+        s_metal.mario_flags = 0x0000_0004; // MARIO_METAL_CAP
+        s_metal.yaw = 0; // facing downhill (+Z)
+        assert_eq!(
+            blj_ok(&s_metal).map(|(k, _)| k),
+            Some(Kind::Slope),
+            "Metal Cap facing downhill on JRB ny=0.88 slope must trigger blj_ok(Kind::Slope)"
+        );
+
+        // Also fires mid-reverse-LJ (`fv <= -16`) on a mild slope (`ny = 0.90`, `tan = 0.484`) even without Metal Cap.
+        let mut s_lj = st(LEVEL_JRB, 1, [-5037.0, 1126.0, -521.0], ACT_LONG_JUMP);
+        s_lj.water_level = 1024;
+        s_lj.floor_y = 1126.0;
+        s_lj.floor_normal = [0.0, 0.90, (1.0f32 - 0.81).sqrt()];
+        s_lj.forward_vel = -22.0;
+        assert_eq!(blj_ok(&s_lj).map(|(k, _)| k), Some(Kind::Slope));
+
+        // Flat ground (`ny = 1.0` and `ny = 0.97`): must NEVER fire!
+        let mut s_flat = s_metal.clone();
+        s_flat.floor_normal = [0.0, 1.0, 0.0];
+        assert!(blj_ok(&s_flat).is_none(), "flat ground must not trigger mild-slope BLJ");
+
+        let mut s_gentle = s_metal.clone();
+        s_gentle.floor_normal = [0.0, 0.97, (1.0f32 - 0.97 * 0.97).sqrt()];
+        assert!(blj_ok(&s_gentle).is_none(), "ny=0.97 must not trigger mild-slope BLJ");
+    }
+
+    #[test]
+    fn bljany_emits_pause_blj_variant_on_narrow_steep_stairs_and_skips_wide_elevators() {
+        use obrrt_core::buttons::{A_BUTTON, START_BUTTON, Z_TRIG};
+        use obrrt_core::GamePad;
+
+        // 1. Narrow steep-stair / slope window (like BitS BLJ2 y=3860..3899, fv=-48):
+        // generates BOTH fast unpaused and pause-buffered START-BLJ sibling variants!
+        let mut s_steep = st(21, 1, [7190.0, 3880.0, -795.0], ACT_LONG_JUMP_LAND);
+        s_steep.floor_y = 3880.0;
+        s_steep.floor_type = 0x15; // NOT_SLIPPERY
+        s_steep.floor_normal = [0.0, 0.70, (1.0f32 - 0.49).sqrt()];
+        s_steep.forward_vel = -48.0;
+        s_steep.play_mode = 0;
+
+        let mut objs = Vec::new();
+        BljAny::generate(&s_steep, &mut objs);
+        let normal = objs.iter().find(|o| !o.key().ends_with(" pause")).expect("must emit fast unpaused BljAny");
+        let paused = objs.iter().find(|o| o.key().ends_with(" pause")).expect("must emit pause-BLJ BljAny variant");
+
+        // Fast variant stays unpaused by default (no START injected when genome B == 0).
+        let ov_norm = normal.pad_overlay().unwrap();
+        let p_norm = ov_norm.pad(&[s_steep.clone()], &[], GamePad::new(0, 0, 127));
+        assert_eq!(p_norm.button, Z_TRIG | A_BUTTON);
+
+        // Pause variant injects START (0x1000) on press frame, then plays [Z, Z|START, Z],
+        // then re-arms A+Z+START on frame 4!
+        let ov_pause = paused.pad_overlay().unwrap();
+        let p0 = ov_pause.pad(&[s_steep.clone()], &[], GamePad::new(0, 0, 127));
+        assert_eq!(p0.button, Z_TRIG | A_BUTTON | START_BUTTON);
+        let mut played = vec![p0];
+        let mut traj = vec![s_steep.clone()];
+        for expected in crate::extra::tech::pausebuf::TAIL {
+            let mut sp = s_steep.clone();
+            sp.play_mode = 2;
+            traj.push(sp);
+            let p = ov_pause.pad(&traj, &played, GamePad::new(0, 0, 127));
+            assert_eq!(p.button, expected);
+            played.push(p);
+        }
+        let mut s4 = s_steep.clone();
+        s4.forward_vel = -72.0;
+        s4.play_mode = 0;
+        traj.push(s4);
+        let p4 = ov_pause.pad(&traj, &played, GamePad::new(0, 0, 127));
+        assert_eq!(p4.button, Z_TRIG | A_BUTTON | START_BUTTON);
+
+        // 2. Wide flat elevator (Kind::Elevator): must NOT emit pause-BLJ variant (keeps wide BLJs fast!).
+        let mut s_elev = st(9, 1, [1591.0, 300.0, 4552.0], ACT_WALKING);
+        s_elev.floor_normal = [0.0, 1.0, 0.0];
+        s_elev.floor_obj_vy = Some(10.0);
+        let mut elev_objs = Vec::new();
+        BljAny::generate(&s_elev, &mut elev_objs);
+        assert!(!elev_objs.is_empty());
+        assert!(
+            elev_objs.iter().all(|o| !o.key().ends_with(" pause")),
+            "wide flat elevator must not spawn pause-BLJ variant"
+        );
     }
 }

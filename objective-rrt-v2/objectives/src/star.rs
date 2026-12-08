@@ -14,10 +14,10 @@
 //! target, `set_y_home_to_pos` / `set_home_to_mario` for the others) and
 //! succeeds only on that star being collected.
 
-use obrrt_core::buttons::Z_TRIG;
+use obrrt_core::buttons::{B_BUTTON, Z_TRIG};
 use obrrt_core::geo::{self, Tri};
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING};
-use obrrt_core::{Eta, Mem, Obj, ObjId, Objective, St, dist, frames_for};
+use obrrt_core::{Eta, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, St, dist, frames_for};
 
 /// `ACT_GROUND_POUND` (sm64.h).
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
@@ -42,19 +42,35 @@ fn gp_catch() -> bool {
     *ON.get_or_init(|| !obrrt_core::flags::var("OBRRT_GP_CATCH").is_ok_and(|v| v == "0"))
 }
 
-/// Frames from an airborne star grab at `s` to the landing that starts the
-/// dance (ACT_FALL_AFTER_STAR_GRAB's fall onto `floor_y`); 0 on the ground.
-fn fall_frames(s: &St) -> usize {
-    if s.action & ACT_FLAG_AIR == 0 || s.floor_y <= -10000.0 {
-        return 0;
+/// Estimated frames to land from height `y_above_floor` and vertical speed `vy`
+/// under SM64 `ACT_FALL_AFTER_STAR_GRAB` gravity (`g = -4.0 u/f²`, terminal `-75.0 u/f`).
+pub fn est_fall_frames(y_above_floor: f32, vy: f32) -> f64 {
+    if y_above_floor <= 0.0 {
+        return 0.0;
     }
-    let (mut y, mut vy, mut t) = (s.pos[1], s.vel[1], 0);
-    while y > s.floor_y && t < 150 {
-        vy = (vy - 3.2).max(-65.0);
-        y += vy;
+    let (mut y, mut v, mut t) = (y_above_floor, vy, 0u32);
+    while y > 0.0 && t < 150 {
+        v = (v - 4.0).max(-75.0);
+        y += v;
         t += 1;
     }
-    t
+    t as f64
+}
+
+/// Frames from an airborne star grab at `s` to the landing that starts the
+/// dance (`ACT_FALL_AFTER_STAR_GRAB`'s fall onto `floor_y`); 0 on the ground or in water.
+pub fn fall_frames(s: &St) -> usize {
+    if (s.action & ACT_FLAG_AIR) == 0 || (s.action & ACT_FLAG_SWIMMING) != 0 || s.floor_y <= -10000.0 {
+        return 0;
+    }
+    est_fall_frames(s.pos[1] - s.floor_y, s.vel[1]) as usize
+}
+
+/// Estimated landing (star-dance start) frame for an air grab at `touch_frame`:
+/// `touch_frame + est_fall_frames(y - floor_y, vy)` so GP / low-Y grabs beat rising DJ grabs.
+#[allow(dead_code)]
+pub fn air_grab_landing_frame(touch_frame: u32, s: &St) -> f64 {
+    touch_frame as f64 + fall_frames(s) as f64
 }
 
 /// Precomputed cylinder touch candidates `(touch_pos, est_fall_frames)` around a star's
@@ -82,8 +98,7 @@ fn sample_cylinder_touches(star_pos: [f32; 3], floors: &[Tri]) -> Vec<([f32; 3],
         let fall_est = if fy <= -10000.0 {
             40.0
         } else {
-            let drop = (ty - fy).max(0.0) as f64;
-            (2.0 * drop / 3.2).sqrt()
+            est_fall_frames((ty - fy).max(0.0), 0.0)
         };
         out.push(([cx, ty, cz], fall_est));
     }
@@ -120,6 +135,38 @@ pub fn best_touch_point(s: &St, star_pos: [f32; 3], candidates: &[([f32; 3], f64
     ([star_pos[0], ty, star_pos[2]], 0.0)
 }
 
+/// Whether `s` is in the elevated-star ground-pound proximity zone:
+/// airborne (`y > floor_y + 40`), horizontally close (`hdist <= 100`),
+/// elevated star (`star_y - floor_y > 60`), and at or above `star_y - 80`
+/// (e.g. WMOTR #119 `star_y=1950, floor_y=1669`, `y >= 1870`).
+pub fn in_elevated_gp_zone(s: &St, star_pos: [f32; 3]) -> bool {
+    (s.action & ACT_FLAG_AIR) != 0
+        && (s.action & ACT_FLAG_SWIMMING) == 0
+        && s.action != ACT_GROUND_POUND
+        && s.floor_y > -10000.0
+        && s.pos[1] > s.floor_y + 40.0
+        && star_pos[1] - s.floor_y > 60.0
+        && s.hdist(star_pos) <= 100.0
+        && s.pos[1] >= star_pos[1] - 80.0
+}
+
+/// Overlay for elevated dry stars: injects `Z_TRIG` ground-pound (`vy = -50`, 2f landing)
+/// inside [`in_elevated_gp_zone`] (unless already holding `Z` or genome opts out with `B`),
+/// marking those approach frames as GA key frames so the GA discovers fast-landing GP grabs
+/// instead of `+40f` `ACT_FALL_AFTER_STAR_GRAB` upward catches.
+fn elevated_gp_overlay(star_pos: [f32; 3]) -> PadOverlay {
+    PadOverlay::keyed(move |traj, played, g| {
+        let Some(s) = traj.last() else {
+            return (g, false);
+        };
+        let held_z = played.last().is_some_and(|p| (p.button & Z_TRIG) != 0);
+        if in_elevated_gp_zone(s, star_pos) && !held_z && (g.button & B_BUTTON) == 0 {
+            return (GamePad::new(g.button | Z_TRIG, g.stick_x, g.stick_y), true);
+        }
+        (g, false)
+    })
+}
+
 pub struct Collect {
     id: ObjId,
     pos: [f32; 3],
@@ -132,6 +179,12 @@ pub struct Collect {
     spawning: bool,
     /// The Grand Star (see `grand_star`).
     grand: bool,
+    /// True when Mario starts swimming or the star lies below water level:
+    /// enables the `27.55 u/f` breaststroke cadence overlay in water.
+    underwater: bool,
+    /// True for nearby elevated dry stars (`hdist <= 1200`, `star_y - floor_y > 60`):
+    /// attaches [`elevated_gp_overlay`] so GA discovers fast-landing GP grabs.
+    elevated_gp: bool,
 }
 
 /// A star object that flies in with a spawn cutscene (see the module doc).
@@ -239,7 +292,17 @@ impl Collect {
         } else {
             Vec::new()
         };
-        Collect { id: o.id, pos, touches, zone: b.zone(), star, spawning: spawning(o), grand: grand_star(o) }
+        let underwater = (b.action & ACT_FLAG_SWIMMING) != 0 || (b.water_level as f32) > pos[1];
+        let is_spawning = spawning(o);
+        let is_grand = grand_star(o);
+        let elevated_gp = gp_catch()
+            && !underwater
+            && !is_grand
+            && !is_spawning
+            && b.hdist(pos) <= 1200.0
+            && (b.floor_y > -10000.0 && pos[1] - b.floor_y > 60.0
+                || touches.iter().any(|(_, f)| *f > 0.0));
+        Collect { id: o.id, pos, touches, zone: b.zone(), star, spawning: is_spawning, grand: is_grand, underwater, elevated_gp }
     }
 
     fn here(&self, s: &St) -> bool {
@@ -295,8 +358,24 @@ impl Objective for Collect {
         if s.zone() != self.zone {
             return Eta::Lost;
         }
-        let (target, fall_est) = self.aim(s);
-        Eta::Frames(frames_for(crate::walk::dist(s, target).max(s.dist(target))) + fall_est)
+        let (target, static_fall) = self.aim(s);
+        let fall_est = if (s.action & ACT_FLAG_AIR) != 0
+            && (s.action & ACT_FLAG_SWIMMING) == 0
+            && s.floor_y > -10000.0
+            && s.dist(target) < 500.0
+        {
+            let live = est_fall_frames((s.pos[1] - s.floor_y).max(0.0), s.vel[1]);
+            if s.vel[1] <= -30.0 {
+                // Active downward slam (e.g. Ground Pound vy = -50): use actual fast fall!
+                live
+            } else {
+                static_fall.max(live)
+            }
+        } else {
+            static_fall
+        };
+        let turn_eta = crate::extra::tech::swim::swim_turn_eta(s, target);
+        Eta::Frames(frames_for(crate::walk::dist(s, target).max(s.dist(target))) + fall_est + turn_eta)
     }
     fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
         // G06: the dance starts on landing, so an airborne grab costs its
@@ -330,12 +409,27 @@ impl Objective for Collect {
         if !gp_catch() || s.action & ACT_FLAG_AIR == 0 || s.action == ACT_GROUND_POUND {
             return 0;
         }
+        if in_elevated_gp_zone(s, self.pos) {
+            return Z_TRIG;
+        }
         let above = self.pos[1] - s.pos[1];
         let reach = (60.0 + s.forward_vel.abs()).min(250.0);
         if (-180.0..=220.0).contains(&above) && s.hdist(self.pos) < reach { Z_TRIG } else { 0 }
     }
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone && self.here(s)
+    }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        self.star
+    }
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        if self.underwater {
+            Some(crate::extra::tech::swim::breaststroke_overlay())
+        } else if self.elevated_gp {
+            Some(elevated_gp_overlay(self.pos))
+        } else {
+            None
+        }
     }
     fn kinship(&self) -> u32 {
         10
@@ -439,5 +533,229 @@ mod tests {
         let cands_tiny = sample_cylinder_touches(star_pos, &tiny_step);
         let (tiny_p, _) = best_touch_point(&s, star_pos, &cands_tiny);
         assert!(tiny_p[0] < -50.0, "must NOT walk around star for a 2u floor gain: {tiny_p:?}");
+    }
+
+    #[test]
+    fn underwater_star_collect_attaches_breaststroke_overlay_and_exposes_target_star() {
+        use crate::extra::tech::swim::{ACT_BREASTSTROKE, ACT_SWIMMING_END};
+        use obrrt_core::GamePad;
+        use obrrt_core::buttons::A_BUTTON;
+        use obrrt_core::layout::LEVEL_DDD;
+
+        let mut ddd_s6 = obj("bhvStar", 1, [2000.0, -3500.0, -3000.0], 0, 0);
+        ddd_s6.beh_params = 5 << 24; // DDD S6 (bit 0x20)
+        let mut dry_star = obj("bhvStar", 2, [0.0, 500.0, 0.0], 0, 0);
+        dry_star.beh_params = 0 << 24;
+
+        let mut b = st(LEVEL_DDD, [2800.0, -126.0, -4000.0], vec![ddd_s6.clone(), dry_star.clone()]);
+        b.area = 2;
+        b.course = 9;
+        b.water_level = 0;
+
+        let wet_collect = Collect::new(&b, &ddd_s6);
+        assert_eq!(wet_collect.target_star(), Some((9, 5)));
+        let ov = wet_collect.pad_overlay().expect("submerged star must attach breaststroke overlay");
+
+        let mut swim_st = b.clone();
+        swim_st.action = ACT_BREASTSTROKE;
+        swim_st.action_timer = 3;
+        assert_ne!(ov.pad(&[swim_st.clone()], &[], GamePad::new(0, 15, -40)).button & A_BUTTON, 0);
+        swim_st.action_timer = 9;
+        assert_eq!(ov.pad(&[swim_st.clone()], &[], GamePad::new(A_BUTTON, 15, -40)).button & A_BUTTON, 0);
+        swim_st.action = ACT_SWIMMING_END;
+        swim_st.action_timer = 7;
+        assert_ne!(ov.pad(&[swim_st], &[], GamePad::new(0, 15, -40)).button & A_BUTTON, 0);
+
+        // Dry star above water while Mario is dry -> no overlay overhead.
+        let dry_collect = Collect::new(&b, &dry_star);
+        assert_eq!(dry_collect.target_star(), Some((9, 0)));
+        assert!(dry_collect.pad_overlay().is_none());
+    }
+
+    #[test]
+    fn air_grab_landing_eta_ranks_wmotr_gp_grab_ahead_of_earlier_rising_dj() {
+        use obrrt_core::layout::{ACT_FALL_AFTER_STAR_GRAB, LEVEL_WMOTR};
+
+        // WMOTR red-coin star above spawn platform (floor_y = 1669).
+        let mut star = obj("bhvSpawnedStar", 7, [-160.0, 1950.0, -470.0], 3, 0);
+        star.beh_params = 0;
+        let mut base = st(LEVEL_WMOTR, [-145.0, 1669.0, -385.0], vec![star.clone()]);
+        base.course = 24;
+        base.floor_y = 1669.0;
+        let collect = Collect::new(&base, &star);
+
+        // Candidate: touches 1f earlier (f=126267) from a rising DOUBLE_JUMP (y=1866, vy=+30).
+        let mut dj = base.clone();
+        dj.frame = 126267;
+        dj.action = ACT_FALL_AFTER_STAR_GRAB;
+        dj.pos = [-145.0, 1866.0, -385.0];
+        dj.vel = [0.0, 30.0, 0.0];
+
+        // Incumbent: touches 1f later (f=126268) from a GROUND_POUND (y=1759, vy=-50) -> lands in 2f!
+        let mut gp = base.clone();
+        gp.frame = 126268;
+        gp.action = ACT_FALL_AFTER_STAR_GRAB;
+        gp.pos = [-145.0, 1759.0, -385.0];
+        gp.vel = [0.0, -50.0, 0.0];
+
+        // 1. Estimated landing frame (touch_frame + est_fall_frames with g=-4): GP beats DJ by >12f!
+        let gp_land = air_grab_landing_frame(gp.frame, &gp);
+        let dj_land = air_grab_landing_frame(dj.frame, &dj);
+        assert!(
+            gp_land + 12.0 < dj_land,
+            "GP air-grab landing ({gp_land:.1}) must strictly beat 1f-earlier rising DJ ({dj_land:.1})"
+        );
+        assert!(
+            gp.frame as f64 + collect.done_frames(&gp, &Mem::default()) + 12.0
+                < dj.frame as f64 + collect.done_frames(&dj, &Mem::default())
+        );
+
+        // 2. Approach ETA (before touch) also penalizes rising DJ vs descending GP!
+        let mut dj_app = dj.clone();
+        dj_app.action = ACT_FLAG_AIR;
+        let mut gp_app = gp.clone();
+        gp_app.action = ACT_FLAG_AIR;
+        let (Eta::Frames(e_dj), Eta::Frames(e_gp)) = (
+            collect.eta(&dj_app, &base, &mut Mem::default()),
+            collect.eta(&gp_app, &base, &mut Mem::default()),
+        ) else {
+            panic!("expected finite approach ETAs");
+        };
+        assert!(
+            e_gp + 10.0 < e_dj,
+            "GP approach ETA ({e_gp:.2}) must strictly beat rising DJ approach ETA ({e_dj:.2})"
+        );
+    }
+
+    #[test]
+    fn air_grab_landing_ranks_low_y_ahead_of_earlier_high_y_for_ccm_s2_and_wf_s4() {
+        use obrrt_core::layout::{ACT_FALL_AFTER_STAR_GRAB, LEVEL_CCM, LEVEL_WF};
+
+        // CCM S2 (floor_y = -4675): high grab 2f earlier at y=-4360 (vy=+12) vs low grab at y=-4459 (vy=-20)
+        let mut ccm_star = obj("bhvSpawnedStar", 5, [3500.0, -4300.0, 4650.0], 3, 0);
+        ccm_star.beh_params = 1 << 24;
+        let mut ccm_base = st(LEVEL_CCM, [3500.0, -4675.0, 4650.0], vec![ccm_star.clone()]);
+        ccm_base.course = 4;
+        ccm_base.floor_y = -4675.0;
+        let ccm_col = Collect::new(&ccm_base, &ccm_star);
+
+        let mut ccm_high = ccm_base.clone();
+        ccm_high.frame = 7560;
+        ccm_high.action = ACT_FALL_AFTER_STAR_GRAB;
+        ccm_high.pos = [3500.0, -4360.0, 4650.0];
+        ccm_high.vel = [0.0, 12.0, 0.0];
+
+        let mut ccm_low = ccm_base.clone();
+        ccm_low.frame = 7562;
+        ccm_low.action = ACT_FALL_AFTER_STAR_GRAB;
+        ccm_low.pos = [3500.0, -4459.0, 4650.0];
+        ccm_low.vel = [0.0, -20.0, 0.0];
+
+        assert!(
+            air_grab_landing_frame(ccm_low.frame, &ccm_low) < air_grab_landing_frame(ccm_high.frame, &ccm_high),
+            "CCM S2 low grab must land earlier than 2f-earlier high grab"
+        );
+        assert!(
+            ccm_low.frame as f64 + ccm_col.done_frames(&ccm_low, &Mem::default())
+                < ccm_high.frame as f64 + ccm_col.done_frames(&ccm_high, &Mem::default())
+        );
+
+        // WF S4 (floor_y = 256): high grab 2f earlier at y=470.5 vs low grab at y=320.5
+        let mut wf_star = obj("bhvStar", 6, [0.0, 400.0, 0.0], 0, 0);
+        wf_star.beh_params = 3 << 24;
+        let mut wf_base = st(LEVEL_WF, [0.0, 256.0, 0.0], vec![wf_star.clone()]);
+        wf_base.course = 2;
+        wf_base.floor_y = 256.0;
+        let wf_col = Collect::new(&wf_base, &wf_star);
+
+        let mut wf_high = wf_base.clone();
+        wf_high.frame = 19950;
+        wf_high.action = ACT_FALL_AFTER_STAR_GRAB;
+        wf_high.pos = [0.0, 470.5, 0.0];
+        wf_high.vel = [0.0, 0.0, 0.0];
+
+        let mut wf_low = wf_base.clone();
+        wf_low.frame = 19952;
+        wf_low.action = ACT_FALL_AFTER_STAR_GRAB;
+        wf_low.pos = [0.0, 320.5, 0.0];
+        wf_low.vel = [0.0, 0.0, 0.0];
+
+        assert!(
+            air_grab_landing_frame(wf_low.frame, &wf_low) < air_grab_landing_frame(wf_high.frame, &wf_high),
+            "WF S4 low grab (y=320.5) must land earlier than 2f-earlier high grab (y=470.5)"
+        );
+        assert!(
+            wf_low.frame as f64 + wf_col.done_frames(&wf_low, &Mem::default())
+                < wf_high.frame as f64 + wf_col.done_frames(&wf_high, &Mem::default())
+        );
+    }
+
+    #[test]
+    fn elevated_star_gp_overlay_emits_z_and_ranks_gp_ahead_of_upward_grab_at_same_y() {
+        use obrrt_core::layout::{ACT_FALL_AFTER_STAR_GRAB, LEVEL_WMOTR};
+
+        // WMOTR #119 elevated star (`star_y = 1950`, `floor_y = 1669`).
+        let mut star = obj("bhvSpawnedStar", 7, [-160.0, 1950.0, -470.0], 3, 0);
+        star.beh_params = 0;
+        let mut base = st(LEVEL_WMOTR, [-145.0, 1669.0, -385.0], vec![star.clone()]);
+        base.course = 24;
+        base.floor_y = 1669.0;
+        let collect = Collect::new(&base, &star);
+
+        // 1. At identical elevated y = 1876, downward GP (`vy = -50`) strictly beats upward (`vy = +20`)
+        //    in BOTH done_frames and approach ETA!
+        let mut gp_grab = base.clone();
+        gp_grab.action = ACT_FALL_AFTER_STAR_GRAB;
+        gp_grab.pos = [-155.0, 1876.0, -460.0];
+        gp_grab.vel = [0.0, -50.0, 0.0];
+        let mut up_grab = gp_grab.clone();
+        up_grab.vel = [0.0, 20.0, 0.0];
+        assert!(
+            collect.done_frames(&gp_grab, &Mem::default()) + 10.0
+                < collect.done_frames(&up_grab, &Mem::default()),
+            "GP grab (vy=-50) must outrank upward grab (vy=+20) at same y=1876"
+        );
+        let mut gp_air = gp_grab.clone();
+        gp_air.action = ACT_GROUND_POUND;
+        let mut up_air = up_grab.clone();
+        up_air.action = ACT_FLAG_AIR;
+        let (Eta::Frames(e_gp), Eta::Frames(e_up)) = (
+            collect.eta(&gp_air, &base, &mut Mem::default()),
+            collect.eta(&up_air, &base, &mut Mem::default()),
+        ) else {
+            panic!("expected finite ETAs");
+        };
+        assert!(
+            e_gp + 8.0 < e_up,
+            "GP approach ETA ({e_gp:.2}) must outrank upward approach ETA ({e_up:.2}) at same y=1876"
+        );
+
+        // 2. Elevated-star overlay & steer_button cleanly emit Z_TRIG in the proximity zone
+        //    (`y > floor_y + 40`, `hdist <= 100`, `star_y - floor_y > 60`, `y >= star_y - 80`),
+        //    stay quiet outside it, and allow B opt-out!
+        let ov = collect.pad_overlay().expect("nearby elevated dry star must attach GP overlay");
+        let mut in_zone = base.clone();
+        in_zone.action = ACT_FLAG_AIR;
+        in_zone.pos = [-155.0, 1876.0, -460.0]; // hdist = 11.2 <= 100, y = 1876 >= 1870
+        assert!(in_elevated_gp_zone(&in_zone, star.pos));
+        assert_eq!(collect.steer_button(&in_zone), Z_TRIG);
+        let (pad_z, key_z) = ov.pad_keyed(&[in_zone.clone()], &[], GamePad::new(0, 0, -127));
+        assert_eq!(pad_z.button & Z_TRIG, Z_TRIG);
+        assert!(key_z);
+
+        // Genome B opt-out suppresses forced Z_TRIG so non-GP grabs remain discoverable.
+        let (pad_opt_out, key_opt_out) = ov.pad_keyed(&[in_zone.clone()], &[], GamePad::new(B_BUTTON, 0, -127));
+        assert_eq!(pad_opt_out.button & Z_TRIG, 0);
+        assert!(!key_opt_out);
+
+        // Outside horizontal proximity (hdist = 180 > 100) or too low (y = 1800 < 1870): no Z_TRIG injected.
+        let mut far = in_zone.clone();
+        far.pos = [-340.0, 1876.0, -470.0];
+        assert!(!in_elevated_gp_zone(&far, star.pos));
+        assert_eq!(ov.pad(&[far], &[], GamePad::new(0, 0, -127)).button & Z_TRIG, 0);
+        let mut low = in_zone;
+        low.pos = [-155.0, 1800.0, -460.0];
+        assert!(!in_elevated_gp_zone(&low, star.pos));
+        assert_eq!(ov.pad(&[low], &[], GamePad::new(0, 0, -127)).button & Z_TRIG, 0);
     }
 }

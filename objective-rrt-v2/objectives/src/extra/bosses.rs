@@ -64,6 +64,14 @@ const ACT_HOLDING_BOWSER: u32 = 0x0000_0391;
 const ACT_RELEASING_BOWSER: u32 = 0x0000_0392;
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
 const ACT_GROUND_POUND_LAND: u32 = 0x0080_023C;
+const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+const ACT_SLIDE_KICK: u32 = 0x0180_08AA;
+const ACT_SLIDE_KICK_SLIDE: u32 = 0x0080_045A;
+const ACT_DIVE: u32 = 0x0188_088A;
+const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+const ACT_JUMP_KICK: u32 = 0x0180_08AC;
+const ACT_MOVE_PUNCHING: u32 = 0x0080_0457;
+const ACT_PUNCHING: u32 = 0x0380_0320;
 const ACT_FLAG_INVULNERABLE: u32 = 0x0002_0000;
 
 // Whomp actions (whomp.inc.c, `sWhompActions`).
@@ -564,6 +572,96 @@ impl Objective for WhompPound {
     common!();
 }
 
+/// Big Boo death slide parameters from SM64 decomp (`boo.inc.c:264-303`,
+/// `behavior_data.c:2969`): on lethal hit (`oHealth: 1 -> 0`) Big Boo slides at
+/// `40.0 u/f` along `gMarioObject->oMoveAngleYaw` (`oWallHitboxRadius = 30.0`)
+/// and dies immediately on `OBJ_MOVE_HIT_WALL` (as early as `oTimer = 1`, `-30f`
+/// vs open-air `oTimer > 30` = 31 frames!). Shared by all 3 Big Boos
+/// (`bhvGhostHuntBigBoo`, `bhvMerryGoRoundBigBoo`, `bhvBalconyBigBoo`) and small Boos.
+const BOO_DEATH_SPEED: f32 = 40.0;
+const BOO_DEATH_MAX_FRAMES: f64 = 31.0;
+const BOO_WALL_RADIUS: f32 = 30.0;
+const BOO_WALL_SEARCH_R: f32 = 1280.0;
+/// `mem.flags` bit for `BigBooHit`: Big Boo entered lethal `BIG_BOO_HURT` (`hp == 0`).
+const BIG_BOO_LETHAL_HIT: u32 = 1 << 0;
+
+/// Nearest static wall face facing a Boo at `pos` within `max_dist`, plus optional
+/// corner-bisector normal when a second wall forms an adjacent corner (`hdist2 <= hdist1 + 120`).
+fn nearest_boo_wall(zone: (u16, u8), pos: [f32; 3], max_dist: f32) -> Option<(obrrt_core::geo::WallHit, [f32; 2])> {
+    obrrt_core::geo::want_static_floors();
+    let walls = obrrt_core::geo::static_walls(zone)?;
+    let hits = obrrt_core::geo::nearby_walls(&walls, pos, max_dist, -60.0, 260.0);
+    let first = *hits.first()?;
+    let mut best_n = first.normal;
+    if let Some(second) = hits.get(1)
+        && second.hdist <= first.hdist + 120.0
+    {
+        let dot = first.normal[0] * second.normal[0] + first.normal[1] * second.normal[1];
+        // Distinct walls forming a corner (neither parallel nor opposite): bisect into the corner
+        // so any strike within ±45° hits a wall on frame 1!
+        if (-0.6..=0.75).contains(&dot) {
+            let sx = first.normal[0] + second.normal[0];
+            let sz = first.normal[1] + second.normal[1];
+            let sl = sx.hypot(sz);
+            if sl > 0.2 {
+                best_n = [sx / sl, sz / sl];
+            }
+        }
+    }
+    Some((first, best_n))
+}
+
+/// Estimated frames (`1.0..=31.0`) for a lethally-hit Boo at `pos` knocked along
+/// `travel_yaw` (`oForwardVel = 40 u/f`, `oWallHitboxRadius = 30`) to trigger
+/// `OBJ_MOVE_HIT_WALL` instant death (`boo_update_during_death`) against static
+/// walls in `zone`. Returns `31.0` when knocked into open air or without static walls.
+pub fn boo_wall_cancel_frames(zone: (u16, u8), pos: [f32; 3], travel_yaw: i32) -> f64 {
+    obrrt_core::geo::want_static_floors();
+    let Some(walls) = obrrt_core::geo::static_walls(zone) else {
+        return BOO_DEATH_MAX_FRAMES;
+    };
+    let hits = obrrt_core::geo::nearby_walls(&walls, pos, BOO_WALL_SEARCH_R, -60.0, 260.0);
+    if hits.is_empty() {
+        return BOO_DEATH_MAX_FRAMES;
+    }
+    let rad = (travel_yaw as i16) as f32 * std::f32::consts::TAU / 65536.0;
+    let u = [rad.sin(), rad.cos()];
+    let mut best = BOO_DEATH_MAX_FRAMES;
+    for h in hits {
+        let into = -(u[0] * h.normal[0] + u[1] * h.normal[1]);
+        if into <= 0.25 {
+            continue;
+        }
+        let sd = ((pos[0] - h.point[0]) * h.normal[0] + (pos[2] - h.point[2]) * h.normal[1]).max(0.0);
+        let ray_d = (sd - BOO_WALL_RADIUS).max(0.0) / into;
+        if ray_d > BOO_WALL_SEARCH_R {
+            continue;
+        }
+        let hx = pos[0] + ray_d * u[0];
+        let hz = pos[2] + ray_d * u[1];
+        // Reject glancing rays that pass well outside the sampled wall face.
+        if (hx - h.point[0]).hypot(hz - h.point[2]) > 480.0 && sd > 60.0 {
+            continue;
+        }
+        let frames = (ray_d / BOO_DEATH_SPEED).ceil().clamp(1.0, BOO_DEATH_MAX_FRAMES as f32) as f64;
+        if frames < best {
+            best = frames;
+        }
+    }
+    best
+}
+
+/// Best achievable wall-cancel death time (`1.0..=31.0`) from a Boo's current `pos`
+/// if knocked straight into the nearest static wall.
+pub fn boo_min_wall_frames(zone: (u16, u8), pos: [f32; 3]) -> f64 {
+    let Some((w, _)) = nearest_boo_wall(zone, pos, BOO_WALL_SEARCH_R) else {
+        return BOO_DEATH_MAX_FRAMES;
+    };
+    ((w.hdist - BOO_WALL_RADIUS).max(0.0) / BOO_DEATH_SPEED)
+        .ceil()
+        .clamp(1.0, BOO_DEATH_MAX_FRAMES as f32) as f64
+}
+
 // ---------------------------------------------------------------------------
 // Big Boo.
 
@@ -602,12 +700,51 @@ impl Objective for BigBooHit {
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget { population: 24, generations: 6, horizon: 240 })
     }
-    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
-        let hurt = |o0: &Obj, o: &Obj| (o.action == BIG_BOO_HURT && o0.action != BIG_BOO_HURT) || o.action == BIG_BOO_DEAD;
-        let o = match self.f.hit(s, start, hurt) {
-            Ok(o) => o,
-            Err(e) => return e,
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
+        let Some(o0) = self.f.get(start) else {
+            return Eta::Lost;
         };
+        if s.zone() != self.f.zone {
+            return Eta::Lost;
+        }
+        let lethal_start = o0.health == 1;
+        let o = match self.f.get(s) {
+            Some(o) => o,
+            None => {
+                // `bhvBalconyBigBoo` & `bhvMerryGoRoundBigBoo` delete themselves on frame 1 of
+                // `big_boo_act_4` right after spawning their star (`boo.inc.c:666`).
+                let star_out = s.time_stop != 0 || s.objects().iter().any(crate::star::spawned_star);
+                return if lethal_start && ((mem.flags & BIG_BOO_LETHAL_HIT) != 0 || star_out) {
+                    Eta::Done
+                } else {
+                    Eta::Lost
+                };
+            }
+        };
+        if o.action == BIG_BOO_DEAD {
+            return Eta::Done;
+        }
+        if lethal_start {
+            if o.action == BIG_BOO_HURT && o.health == 0 {
+                // Lethal hit landed! Wait for `BIG_BOO_DEAD` (or star-spawn `time_stop != 0`)
+                // so a 1-frame `OBJ_MOVE_HIT_WALL` wall-cancel kill finishes 30f earlier than
+                // an open-air 31-frame death slide!
+                if s.time_stop != 0 || s.objects().iter().any(crate::star::spawned_star) {
+                    return Eta::Done;
+                }
+                mem.flags |= BIG_BOO_LETHAL_HIT;
+                let elapsed = mem.f[0];
+                mem.f[0] = elapsed + 1.0;
+                let wall_rem = boo_wall_cancel_frames(s.zone(), o.pos, o.yaw);
+                let timer_rem = (BOO_DEATH_MAX_FRAMES - elapsed).max(1.0);
+                return Eta::Frames(wall_rem.min(timer_rem));
+            }
+        } else {
+            let hp_known = (1..=4).contains(&o0.health);
+            if (hp_known && o.health < o0.health) || (o.action == BIG_BOO_HURT && o0.action != BIG_BOO_HURT) {
+                return Eta::Done;
+            }
+        }
         if waiting_for_minions(s, o) {
             return Eta::Lost;
         }
@@ -629,7 +766,77 @@ impl Objective for BigBooHit {
         } else {
             frames_for(dist(s.pos, o.pos))
         };
-        Eta::Frames(to + wait + PUNCH_FRAMES + rest)
+        // Wall-cancel death-frame shaping:
+        // - On Hit #3 (`hp == 1`): include predicted post-hit death frames (`1..31f`), smoothly
+        //   evaluating Mario's strike yaw `s.yaw` as Mario lines up (`<= 450u`) so lining up
+        //   a 1-frame wall-knockback strike drops ETA by up to -30f!
+        // - On Hit #2 (`hp == 2`): gently reward pushing/herding Big Boo closer to a wall
+        //   so Hit #3 starts right beside the wall for an instant 1-frame cancel.
+        let wall_term = if o.health == 1 {
+            let min_wf = boo_min_wall_frames(s.zone(), o.pos);
+            let d = s.hdist(o.pos);
+            if d <= 260.0 {
+                boo_wall_cancel_frames(s.zone(), o.pos, s.yaw as i32)
+            } else if d <= 450.0 {
+                0.5 * boo_wall_cancel_frames(s.zone(), o.pos, s.yaw as i32) + 0.5 * min_wf
+            } else {
+                min_wf
+            }
+        } else if o.health == 2 {
+            0.35 * boo_min_wall_frames(s.zone(), o.pos)
+        } else {
+            0.0
+        };
+        // Explicit Ground Pound ETA penalty during Hit #2 and Hit #3 (`hp in 1..=2`):
+        // ACT_GROUND_POUND / ACT_GROUND_POUND_LAND zeroes horizontal velocity and adds ~20f
+        // landing lag, whereas pass-through attacks (ACT_CROUCH_SLIDE / ACT_SLIDE_KICK /
+        // ACT_JUMP_KICK / ACT_DIVE) keep momentum straight through Big Boo.
+        let gp_pen = if (1..=2).contains(&o.health)
+            && matches!(s.action, ACT_GROUND_POUND | ACT_GROUND_POUND_LAND)
+        {
+            30.0
+        } else {
+            0.0
+        };
+        Eta::Frames(to + wait + PUNCH_FRAMES + rest + wall_term + gp_pen)
+    }
+    fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
+        // Prefer zero-knockback pass-through attacks (ACT_CROUCH_SLIDE / ACT_SLIDE_KICK /
+        // ACT_JUMP_KICK / ACT_DIVE with forward speed preserved) over high-lag
+        // ACT_GROUND_POUND (~18f lag, fv=0) and backward-knockback ACT_MOVE_PUNCHING (fv=-40),
+        // especially on Hit #2 / Hit #3 where immediate post-hit traversal to 2F saves 25-30f
+        // before time_stop=0x4a!
+        let boo = self.f.get(s);
+        let final_hit = boo.is_none_or(|o| o.action == BIG_BOO_DEAD || o.health == 0);
+        // On Hit #2 completion (`o.action == BIG_BOO_HURT && o.health == 1`), prefer knocking
+        // Big Boo toward a nearby wall (`herd_pen = 0`) over knocking it into open air so
+        // Hit #3 can trigger an instant 1-frame wall-cancel death!
+        let herd_pen = match boo {
+            Some(o) if o.action == BIG_BOO_HURT && o.health == 1 && obrrt_core::geo::static_walls(s.zone()).is_some() => {
+                (boo_wall_cancel_frames(s.zone(), o.pos, o.yaw) - 1.0).max(0.0) * 0.25
+            }
+            _ => 0.0,
+        };
+        let passthrough = matches!(
+            s.action,
+            ACT_CROUCH_SLIDE
+                | ACT_SLIDE_KICK
+                | ACT_SLIDE_KICK_SLIDE
+                | ACT_JUMP_KICK
+                | ACT_DIVE
+                | ACT_DIVE_SLIDE
+        ) && s.forward_vel >= 12.0;
+        if passthrough {
+            return herd_pen;
+        }
+        let base = if matches!(s.action, ACT_GROUND_POUND | ACT_GROUND_POUND_LAND) {
+            24.0
+        } else if matches!(s.action, ACT_MOVE_PUNCHING | ACT_PUNCHING) || s.forward_vel < 0.0 {
+            10.0
+        } else {
+            ((12.0 - s.forward_vel.max(0.0)).max(0.0) * 0.4) as f64
+        };
+        (if final_hit { base + 3.0 } else { base }) + herd_pen
     }
     fn success_value(&self) -> f64 {
         10.0
@@ -644,13 +851,43 @@ impl Objective for BigBooHit {
             let away_yaw = yaw_between(o.pos, s.pos);
             return Some(offset(s.pos, away_yaw, 250.0, 0.0, 0.0));
         }
+        // Wall-cancel staging on Hit #2 / Hit #3 (`hp in 1..=2`): approach from the open side
+        // opposite the nearest static wall / corner (`+220u` along wall normal) so Mario's strike
+        // yaw (`s.yaw`) knocks Big Boo straight into the wall for a 1-frame instant death!
+        if (1..=2).contains(&o.health)
+            && let Some((w, n)) = nearest_boo_wall(s.zone(), o.pos, 900.0)
+            && w.hdist <= 900.0
+        {
+            let d = s.hdist(o.pos);
+            let open_side = (s.pos[0] - o.pos[0]) * n[0] + (s.pos[2] - o.pos[2]) * n[1];
+            if d > 260.0 || (open_side < 40.0 && d > 170.0) {
+                return Some([o.pos[0] + 220.0 * n[0], o.pos[1], o.pos[2] + 220.0 * n[1]]);
+            }
+            return Some(o.pos);
+        }
         if s.hdist(o.pos) > 260.0 { Some(offset(o.pos, o.yaw, 0.0, 220.0, 0.0)) } else { Some(o.pos) }
     }
     fn steer_button(&self, s: &St) -> u16 {
-        match self.f.get(s) {
-            Some(o) if s.hdist(o.pos) < 280.0 && o.interact_type != 0 => B_BUTTON,
-            _ => 0,
+        let Some(o) = self.f.get(s) else {
+            return 0;
+        };
+        if o.interact_type == 0 {
+            return 0;
         }
+        let d = s.hdist(o.pos);
+        // Zero-knockback pass-through: on grounded high-speed approach (d <= 320u, fv >= 12),
+        // prefer Z (ACT_CROUCH_SLIDE) or Z+B (ACT_SLIDE_KICK) over punching/ground-pounding!
+        if !in_air(s) && d <= 320.0 && (s.pos[1] - o.pos[1]).abs() < 220.0 && s.forward_vel >= 12.0 {
+            if matches!(s.action, ACT_CROUCH_SLIDE | ACT_SLIDE_KICK | ACT_SLIDE_KICK_SLIDE | ACT_DIVE_SLIDE) {
+                return 0;
+            }
+            return if o.health <= 1 || s.forward_vel >= 24.0 {
+                Z_TRIG
+            } else {
+                Z_TRIG | B_BUTTON
+            };
+        }
+        if d < 280.0 { B_BUTTON } else { 0 }
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
@@ -1548,6 +1785,198 @@ mod tests {
         };
         assert_eq!(gen_(1), 0);
         assert_eq!(gen_(4), 1);
+    }
+
+    #[test]
+    fn big_boo_hit_prefers_zero_knockback_passthrough_over_gp_and_punch() {
+        let mut boo_o = obj("bhvGhostHuntBigBoo", 5, [1000.0, 50.0, 1000.0], 1, 1);
+        boo_o.interact_type = 1; // tangible
+        let mut fast = st(4, [750.0, 0.0, 1000.0], vec![boo_o.clone()]); // d = 250u <= 320u
+        fast.forward_vel = 36.0;
+        let hit = BigBooHit { f: Fight::new(&fast, &boo_o, None) };
+
+        // Grounded fast approach (fv >= 24 or Hit #3 hp==1): Z_TRIG (ACT_CROUCH_SLIDE).
+        assert_eq!(hit.steer_button(&fast), Z_TRIG);
+
+        // Moderate grounded approach on Hit #2 (12 <= fv < 24, hp == 2): Z_TRIG | B_BUTTON (ACT_SLIDE_KICK).
+        let mut boo_hp2 = boo_o.clone();
+        boo_hp2.health = 2;
+        let mut mid = st(4, [750.0, 0.0, 1000.0], vec![boo_hp2.clone()]);
+        mid.forward_vel = 16.0;
+        let hit2 = BigBooHit { f: Fight::new(&mid, &boo_hp2, None) };
+        assert_eq!(hit2.steer_button(&mid), Z_TRIG | B_BUTTON);
+
+        // Already in ACT_CROUCH_SLIDE: release buttons so momentum carries straight through.
+        let mut sliding = fast.clone();
+        sliding.action = ACT_CROUCH_SLIDE;
+        assert_eq!(hit.steer_button(&sliding), 0);
+
+        // Airborne or slow standing approach: falls back to B_BUTTON (never Ground Pound!).
+        let mut air = fast.clone();
+        air.action = ACT_FLAG_AIR;
+        assert_eq!(hit.steer_button(&air), B_BUTTON);
+        let mut slow = fast.clone();
+        slow.forward_vel = 4.0;
+        assert_eq!(hit.steer_button(&slow), B_BUTTON);
+
+        // done_frames strictly prefers zero-knockback pass-through over punch and ground pound!
+        let mut dead_boo = boo_o.clone();
+        dead_boo.action = BIG_BOO_DEAD;
+        dead_boo.health = 0;
+        let mk_done = |act: u32, fv: f32| {
+            let mut s = st(4, [1000.0, 0.0, 1000.0], vec![dead_boo.clone()]);
+            s.action = act;
+            s.forward_vel = fv;
+            s
+        };
+        let mem = Mem::default();
+        let df_cs = hit.done_frames(&mk_done(ACT_CROUCH_SLIDE, 41.4), &mem);
+        let df_sk = hit.done_frames(&mk_done(ACT_SLIDE_KICK, 32.0), &mem);
+        let df_jk = hit.done_frames(&mk_done(ACT_JUMP_KICK, 28.0), &mem);
+        let df_punch = hit.done_frames(&mk_done(ACT_MOVE_PUNCHING, -40.0), &mem);
+        let df_gp = hit.done_frames(&mk_done(ACT_GROUND_POUND, 0.0), &mem);
+        assert_eq!(df_cs, 0.0);
+        assert_eq!(df_sk, 0.0);
+        assert_eq!(df_jk, 0.0);
+        assert!(df_punch > df_cs + 10.0, "punch={df_punch} cs={df_cs}");
+        assert!(df_gp > df_punch, "gp={df_gp} punch={df_punch}");
+
+        // BigBooHit::eta penalizes ACT_GROUND_POUND / ACT_GROUND_POUND_LAND when hp <= 2
+        // so pass-through attacks strictly outrank ground pound during Hit #2 and Hit #3!
+        for hp in [2i32, 1i32] {
+            let mut b = boo_o.clone();
+            b.health = hp;
+            let s0 = st(4, [800.0, 0.0, 1000.0], vec![b.clone()]);
+            let h = BigBooHit { f: Fight::new(&s0, &b, None) };
+            let mk_s = |act: u32, fv: f32| {
+                let mut s = st(4, [950.0, 20.0, 1000.0], vec![b.clone()]);
+                s.action = act;
+                s.forward_vel = fv;
+                s
+            };
+            let eta_cs = h.eta(&mk_s(ACT_CROUCH_SLIDE, 36.0), &s0, &mut Mem::default()).frames();
+            let eta_sk = h.eta(&mk_s(ACT_SLIDE_KICK, 30.0), &s0, &mut Mem::default()).frames();
+            let eta_jk = h.eta(&mk_s(ACT_JUMP_KICK, 26.0), &s0, &mut Mem::default()).frames();
+            let eta_dive = h.eta(&mk_s(ACT_DIVE, 32.0), &s0, &mut Mem::default()).frames();
+            let eta_gp = h.eta(&mk_s(ACT_GROUND_POUND, 0.0), &s0, &mut Mem::default()).frames();
+            let eta_gpl = h.eta(&mk_s(ACT_GROUND_POUND_LAND, 0.0), &s0, &mut Mem::default()).frames();
+            assert!(eta_gp >= eta_cs + 25.0, "hp={hp}: gp={eta_gp} cs={eta_cs}");
+            assert!(eta_gpl >= eta_sk + 25.0, "hp={hp}: gpl={eta_gpl} sk={eta_sk}");
+            assert!(eta_gp >= eta_jk + 25.0, "hp={hp}: gp={eta_gp} jk={eta_jk}");
+            assert!(eta_gp >= eta_dive + 25.0, "hp={hp}: gp={eta_gp} dive={eta_dive}");
+        }
+    }
+
+    #[test]
+    fn big_boo_wall_cancel_steers_wall_opposite_and_rewards_instant_death_across_all_three_big_boos() {
+        use obrrt_core::geo::Tri;
+
+        // Synthetic test zone (995, 1) with an East wall at x = 1500 facing -X (normal = [-1, 0, 0]).
+        let wall_east = vec![
+            Tri {
+                v: [[1500.0, -100.0, 600.0], [1500.0, 500.0, 600.0], [1500.0, 500.0, 1400.0]],
+                n: [-1.0, 0.0, 0.0],
+                kind: 0,
+                room: 0,
+            },
+            Tri {
+                v: [[1500.0, -100.0, 600.0], [1500.0, 500.0, 1400.0], [1500.0, -100.0, 1400.0]],
+                n: [-1.0, 0.0, 0.0],
+                kind: 0,
+                room: 0,
+            },
+        ];
+        obrrt_core::geo::insert_static_surfaces((995, 1), vec![], wall_east, vec![]);
+
+        // Big Boo sitting 65u west of the East wall (x = 1435, wall at x = 1500, radius = 30 -> 1f cancel!).
+        let boo_pos = [1435.0, 50.0, 1000.0];
+        let yaw_into_wall: i32 = 0x4000; // +X (into East wall)
+        let yaw_away_wall: i32 = -0x4000; // -X (into open room)
+        assert_eq!(boo_wall_cancel_frames((995, 1), boo_pos, yaw_into_wall), 1.0);
+        assert_eq!(boo_wall_cancel_frames((995, 1), boo_pos, yaw_away_wall), BOO_DEATH_MAX_FRAMES);
+
+        for bhv in ["bhvGhostHuntBigBoo", "bhvMerryGoRoundBigBoo", "bhvBalconyBigBoo"] {
+            let mut boo_hp1 = obj(bhv, 5, boo_pos, 1, 1);
+            boo_hp1.interact_type = 1; // tangible
+            let mut start = st(995, [1100.0, 0.0, 1000.0], vec![boo_hp1.clone()]);
+            start.yaw = yaw_into_wall as i16;
+            let hit = BigBooHit { f: Fight::new(&start, &boo_hp1, None) };
+
+            // 1. steer_target stages Mario on the open (-X) side of Big Boo opposite the East wall!
+            let tgt = hit.steer_target(&start).expect("steer_target");
+            assert!(
+                tgt[0] < boo_pos[0] - 150.0,
+                "{bhv}: steer_target must stage on open (-X) side opposite East wall, got {tgt:?}"
+            );
+
+            // 2. Pre-hit ETA strongly favors facing INTO the wall (+X) over facing AWAY (-X) by ~30f!
+            let mut s_into = st(995, [1260.0, 0.0, 1000.0], vec![boo_hp1.clone()]);
+            s_into.yaw = yaw_into_wall as i16;
+            let mut s_away = s_into.clone();
+            s_away.yaw = yaw_away_wall as i16;
+            let e_into = hit.eta(&s_into, &start, &mut Mem::default()).frames();
+            let e_away = hit.eta(&s_away, &start, &mut Mem::default()).frames();
+            assert!(
+                e_away >= e_into + 25.0,
+                "{bhv}: wall-cancel approach yaw must beat open-air yaw by >=25f: into={e_into:.1} away={e_away:.1}"
+            );
+
+            // 3. On lethal Hit #3 (`action = BIG_BOO_HURT, health = 0`), eta does NOT stop early:
+            //    knocked into wall -> 1f ETA -> BIG_BOO_DEAD (or deleted + star) -> Eta::Done!
+            //    knocked into open air -> 31f ETA (still NOT Done!).
+            let mut dying_wall = boo_hp1.clone();
+            dying_wall.action = BIG_BOO_HURT;
+            dying_wall.health = 0;
+            dying_wall.yaw = yaw_into_wall;
+            let mut dying_open = dying_wall.clone();
+            dying_open.yaw = yaw_away_wall;
+
+            let s_dying_wall = st(995, [1380.0, 0.0, 1000.0], vec![dying_wall]);
+            let s_dying_open = st(995, [1380.0, 0.0, 1000.0], vec![dying_open]);
+            let mut mem_w = Mem::default();
+            let mut mem_o = Mem::default();
+            let ew = hit.eta(&s_dying_wall, &start, &mut mem_w);
+            let eo = hit.eta(&s_dying_open, &start, &mut mem_o);
+            assert_eq!(ew, Eta::Frames(1.0), "{bhv}: wall-bound lethal slide should be 1f from Done");
+            assert_eq!(eo, Eta::Frames(31.0), "{bhv}: open-air lethal slide should be 31f from Done");
+
+            // Next frame: BIG_BOO_DEAD (`action = 4`) OR deleted (Balcony/MGR Big Boo) -> Eta::Done!
+            let mut dead_boo = boo_hp1.clone();
+            dead_boo.action = BIG_BOO_DEAD;
+            dead_boo.health = 0;
+            assert_eq!(
+                hit.eta(&st(995, [1380.0, 0.0, 1000.0], vec![dead_boo]), &start, &mut mem_w),
+                Eta::Done
+            );
+            assert_eq!(
+                hit.eta(&st(995, [1380.0, 0.0, 1000.0], vec![]), &start, &mut mem_w),
+                Eta::Done,
+                "{bhv}: deleted Big Boo after lethal hit must count as Done, not Lost"
+            );
+
+            // 4. Hit #2 (`hp: 2 -> 1`) done_frames rewards herding Big Boo toward the wall!
+            let mut boo_hp2 = obj(bhv, 5, [1250.0, 50.0, 1000.0], 1, 2);
+            boo_hp2.interact_type = 1;
+            let s_hp2 = st(995, [1000.0, 0.0, 1000.0], vec![boo_hp2.clone()]);
+            let hit2 = BigBooHit { f: Fight::new(&s_hp2, &boo_hp2, None) };
+            let mut h2_wall = boo_hp2.clone();
+            h2_wall.action = BIG_BOO_HURT;
+            h2_wall.health = 1;
+            h2_wall.yaw = yaw_into_wall;
+            let mut h2_open = h2_wall.clone();
+            h2_open.yaw = yaw_away_wall;
+            let mut st_h2_wall = st(995, [1200.0, 0.0, 1000.0], vec![h2_wall]);
+            st_h2_wall.action = ACT_CROUCH_SLIDE;
+            st_h2_wall.forward_vel = 30.0;
+            let mut st_h2_open = st(995, [1200.0, 0.0, 1000.0], vec![h2_open]);
+            st_h2_open.action = ACT_CROUCH_SLIDE;
+            st_h2_open.forward_vel = 30.0;
+            assert!(
+                hit2.done_frames(&st_h2_wall, &Mem::default()) + 4.0
+                    < hit2.done_frames(&st_h2_open, &Mem::default()),
+                "{bhv}: Hit #2 herding toward wall must outrank open-air knockback"
+            );
+        }
     }
 
     /// `Bowser::Defeated`: B3 pre-positions 560u toward `(0, y, 0)` (clamped to

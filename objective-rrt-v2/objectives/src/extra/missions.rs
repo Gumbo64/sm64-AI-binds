@@ -112,6 +112,7 @@ fn reach_radius(kind: SpotKind) -> f32 {
 
 pub struct ReachSpot {
     spot: &'static Spot,
+    underwater: bool,
 }
 
 /// JRB's "Blast to the Stone Pillar" star in JP (and SH): a bare `bhvStar`
@@ -192,7 +193,13 @@ impl Objective for ReachSpot {
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
         let p = self.spot;
-        reach_eta(s, p.zone(), p.pos, reach_radius(p.kind), (p.course, p.index))
+        match reach_eta(s, p.zone(), p.pos, reach_radius(p.kind), (p.course, p.index)) {
+            Eta::Frames(f) => Eta::Frames(f + crate::extra::tech::swim::swim_turn_eta(s, p.pos)),
+            e => e,
+        }
+    }
+    fn pad_overlay(&self) -> Option<obrrt_core::PadOverlay> {
+        self.underwater.then(crate::extra::tech::swim::breaststroke_overlay)
     }
     fn success_value(&self) -> f64 {
         5.0
@@ -205,6 +212,9 @@ impl Objective for ReachSpot {
     }
     fn exists_in(&self, s: &St) -> bool {
         s.level as u32 == self.spot.level && !s.has_star(self.spot.course, self.spot.index)
+    }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((self.spot.course, self.spot.index))
     }
 }
 
@@ -268,6 +278,9 @@ impl Objective for ReachLoadedStar {
     fn exists_in(&self, s: &St) -> bool {
         // Without objects, it can't be told; keep it.
         s.zone() == self.zone && !s.has_star(self.course, self.index) && (s.objects.is_none() || self.here(s))
+    }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((self.course, self.index))
     }
 }
 
@@ -375,6 +388,9 @@ impl Objective for Counter {
     }
     fn exists_in(&self, s: &St) -> bool {
         s.level as u32 == self.spot.level && !s.has_star(self.spot.course, self.spot.index)
+    }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((self.spot.course, self.spot.index))
     }
 }
 
@@ -617,6 +633,9 @@ impl Objective for SecretTour {
     }
     fn exists_in(&self, s: &St) -> bool {
         s.level as u32 == self.spot.level && !s.has_star(self.spot.course, self.spot.index)
+    }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((self.spot.course, self.spot.index))
     }
 }
 
@@ -1024,7 +1043,8 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     }
     for spot in table::SPOTS.iter().chain([&JP_JRB_PILLAR]).filter(|p| p.level == level && !b.has_star(p.course, p.index)) {
         if spot.act_ok(b) {
-            out.push(Arc::new(ReachSpot { spot }));
+            let underwater = crate::extra::tech::swim::is_swimming_unarmored(b);
+            out.push(Arc::new(ReachSpot { spot, underwater }));
         }
         let count = match spot.kind {
             SpotKind::RedCoinStar => Some(Count::RedCoins),
@@ -1113,5 +1133,70 @@ mod tests {
         let (met, etas) = fold(&PssUnder21, &[start, at(1620, end)]);
         assert_eq!(met, None);
         assert!(etas[1] == Eta::Lost);
+    }
+
+    #[test]
+    fn reach_star_gated_off_when_star_bit_already_owned() {
+        use crate::extra::tech::testkit::{obj, with};
+
+        // CCM (level 5, course 4): mask 0x47 owns S1/S2/S3 + 100c (0x40), leaving S4(0x08)/S6(0x20).
+        let mut s = st(LEVEL_CCM, 1, [0.0, 0.0, 0.0], ACT_WALKING);
+        s.course_stars[3] = 0x47;
+        // Add a far loaded 100c star (beh_params >> 24 == 6 -> bit 0x40, already owned!).
+        let mut s100 = obj("bhvSpawnedStarNoLevelExit", 12, [6000.0, 0.0, 0.0], 0, 0);
+        s100.interact_type = INTERACT_STAR_OR_KEY;
+        s100.beh_params = 6u32 << 24;
+        let s_with_100c = with(s.clone(), vec![s100]);
+
+        let mut out = Vec::new();
+        generate_level(&s_with_100c, &mut out);
+        // 100c star (index 6 = 0x40) MUST NOT be emitted by ReachLoadedStar or ReachStar!
+        assert!(
+            !out.iter().any(|o| o.key().contains("4-6")),
+            "already-owned 100c star bit 0x40 must never emit ReachStar/ReachLoadedStar: {:?}",
+            out.iter().map(|o| (o.kind(), o.key())).collect::<Vec<_>>()
+        );
+        // S6 (index 5 = 0x20, WALL KICKS WILL WORK) is unowned -> emitted.
+        assert!(
+            out.iter().any(|o| o.kind() == "Mission::ReachStar" && o.key().contains("4-5")),
+            "unowned CCM S6 should still emit Mission::ReachStar"
+        );
+
+        // Once bit 0x20 (index 5) is also set (mask = 0x67), Mission::ReachStar for 4-5 MUST be gated off!
+        let mut s_owned = s_with_100c;
+        s_owned.course_stars[3] = 0x67;
+        let mut out2 = Vec::new();
+        generate_level(&s_owned, &mut out2);
+        assert!(
+            !out2.iter().any(|o| o.kind() == "Mission::ReachStar" && o.key().contains("4-5")),
+            "already-owned star bit 0x20 must gate off Mission::ReachStar"
+        );
+    }
+
+    #[test]
+    fn reach_red_coin_star_attaches_breaststroke_overlay_when_swimming_unarmored() {
+        use crate::extra::tech::swim::ACT_BREASTSTROKE;
+        use obrrt_core::layout::LEVEL_SA;
+
+        let mut wet = st(LEVEL_SA, 1, [0.0, -500.0, 0.0], ACT_BREASTSTROKE);
+        wet.water_level = 0;
+        wet.red_coins = 8;
+        let mut out = Vec::new();
+        generate_level(&wet, &mut out);
+        let rc_star = out
+            .iter()
+            .find(|o| o.kind() == "Mission::ReachRedCoinStar")
+            .expect("SA must emit Mission::ReachRedCoinStar");
+        assert!(rc_star.pad_overlay().is_some(), "Mission::ReachRedCoinStar must attach breaststroke overlay when swimming");
+
+        let mut metal = wet.clone();
+        metal.mario_flags = 0x0000_0004;
+        let mut out_metal = Vec::new();
+        generate_level(&metal, &mut out_metal);
+        let rc_metal = out_metal
+            .iter()
+            .find(|o| o.kind() == "Mission::ReachRedCoinStar")
+            .expect("SA metal must emit Mission::ReachRedCoinStar");
+        assert!(rc_metal.pad_overlay().is_none(), "Metal Cap must NOT attach breaststroke overlay");
     }
 }

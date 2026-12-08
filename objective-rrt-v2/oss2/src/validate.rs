@@ -92,6 +92,7 @@ const KNOWN_DIRECTIVE_PREFIXES: &[&str] = &[
     "BowserStage",
     "Bully",
     "Cannon",
+    "Inverse",
     "Cap",
     "CapSwitch",
     "Ccm",
@@ -165,6 +166,7 @@ const KNOWN_DIRECTIVE_PREFIXES: &[&str] = &[
     "Star",
     "StarDoor",
     "SunSpot",
+    "Swim",
     "Tech",
     "Teleporter",
     "Tornado",
@@ -259,6 +261,45 @@ fn check_directive_pattern(pat: &str, path: &str, findings: &mut Vec<Finding>) {
     }
 }
 
+/// Core directives that are almost always a silent bug when disabled globally at
+/// `config` or `Root` scope (e.g. `"Star::Collect": 0.0` silently preventing star grabs
+/// on later stages).
+const ROOT_CORE_DIRECTIVES: &[&str] = &["Star::Collect", "Star::*", "Speed::ReachRoute"];
+
+fn check_root_core_disabled_weights(obj: &serde_json::Map<String, Value>, path: &str, findings: &mut Vec<Finding>) {
+    for (k, v) in obj {
+        if ROOT_CORE_DIRECTIVES.contains(&k.as_str()) && v.as_f64() == Some(0.0) {
+            findings.push(Finding {
+                severity: Severity::Warning,
+                code: "root_core_directive_disabled",
+                path: format!("{path}.{k}"),
+                message: format!("core directive `{k}` is set to 0.0 at root/config scope"),
+                hint: format!(
+                    "Disabling `{k}` globally blocks it on all stages unless explicitly overridden; restrict `0.0` to a specific Stage's `params.directive_weights` if intended."
+                ),
+            });
+        }
+    }
+}
+
+fn check_root_core_excluded(arr: &[Value], path: &str, findings: &mut Vec<Finding>) {
+    for (i, v) in arr.iter().enumerate() {
+        if let Some(s) = v.as_str()
+            && ROOT_CORE_DIRECTIVES.contains(&s)
+        {
+            findings.push(Finding {
+                severity: Severity::Warning,
+                code: "root_core_directive_disabled",
+                path: format!("{path}[{i}]"),
+                message: format!("core directive `{s}` is listed in root/config `exclude_directives`"),
+                hint: format!(
+                    "Excluding `{s}` globally prevents GA from ever proposing it; remove it from `exclude_directives` or suppress it per-Stage."
+                ),
+            });
+        }
+    }
+}
+
 fn check_weights_map(obj: &serde_json::Map<String, Value>, path: &str, findings: &mut Vec<Finding>) {
     for (k, v) in obj {
         check_directive_pattern(k, path, findings);
@@ -291,6 +332,11 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "max_keys",
     "min_stars",
     "max_stars",
+    "min_coins",
+    "max_coins",
+    "min_boss_hp",
+    "max_boss_hp",
+    "boss_bhv",
     "require_ddd_sub",
     "grid_log2",
     "y_grid_log2",
@@ -311,10 +357,12 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "coin_acts",
     "key_ttc_speed",
     "key_water_step",
+    "bound_directives",
     "directive_weights",
     "directive_rules",
     "route_share",
     "stage_bonus",
+    "min_frames",
     "max_frames",
     "max_zone_frames",
     "progress",
@@ -336,12 +384,18 @@ struct StageFilter {
     max_stars: i16,
     min_keys: u8,
     max_keys: u8,
+    min_coins: i16,
+    max_coins: i16,
+    min_boss_hp: i32,
+    max_boss_hp: i32,
     /// `None` = don't care; `Some(b)` = DDD sub star (course_stars[8] bit 0) must equal `b`.
     require_ddd_sub: Option<bool>,
+    min_frames: Option<u32>,
+    max_frames: Option<u32>,
 }
 
 impl StageFilter {
-    /// True if every `(level, area, stars, keys)` matched by `other` is ALREADY
+    /// True if every `(level, area, stars, keys, coins, boss_hp)` matched by `other` is ALREADY
     /// matched by `self` (so `other` is completely shadowed if it comes later).
     fn subsumes(&self, other: &StageFilter) -> bool {
         if self.level != other.level {
@@ -361,6 +415,36 @@ impl StageFilter {
             && self.max_stars >= other.max_stars
             && self.min_keys <= other.min_keys
             && self.max_keys >= other.max_keys
+            && self.min_coins <= other.min_coins
+            && self.max_coins >= other.max_coins
+            && self.min_boss_hp <= other.min_boss_hp
+            && self.max_boss_hp >= other.max_boss_hp
+            && self.min_frames.unwrap_or(0) <= other.min_frames.unwrap_or(0)
+    }
+
+    /// True if there exists at least one `(level, area, stars, keys, coins, boss_hp)` matched by both.
+    fn overlaps(&self, other: &StageFilter) -> bool {
+        if self.level != other.level {
+            return false;
+        }
+        if let (Some(a), Some(b)) = (self.area, other.area)
+            && a != b
+        {
+            return false;
+        }
+        if let (Some(a), Some(b)) = (self.require_ddd_sub, other.require_ddd_sub)
+            && a != b
+        {
+            return false;
+        }
+        self.min_stars <= other.max_stars
+            && other.min_stars <= self.max_stars
+            && self.min_keys <= other.max_keys
+            && other.min_keys <= self.max_keys
+            && self.min_coins <= other.max_coins
+            && other.min_coins <= self.max_coins
+            && self.min_boss_hp <= other.max_boss_hp
+            && other.min_boss_hp <= self.max_boss_hp
     }
 }
 
@@ -386,6 +470,12 @@ fn collect_authored_names(node: &Value, out: &mut Vec<String>) {
 
 fn walk_directives(node: &Value, path: &str, findings: &mut Vec<Finding>) {
     if let Some(p) = node.get("params").and_then(Value::as_object) {
+        if let Some(raw) = p.get("bound_directives")
+            && let Err(e) = objective_scattershot::objective::parse_bindings(raw) {
+            findings.push(Finding { severity: Severity::Error, code: "invalid_bound_directive",
+                path: format!("{path}.params.bound_directives"), message: e.to_string(),
+                hint: "Supply an array of {kind, target, weight} bindings. Movement bindings may include an explicit next_target.".into() });
+        }
         if let Some(dw) = p.get("directive_weights").and_then(Value::as_object) {
             check_weights_map(dw, &format!("{path}.params.directive_weights"), findings);
         }
@@ -416,9 +506,22 @@ fn walk_directives(node: &Value, path: &str, findings: &mut Vec<Finding>) {
                     findings.push(Finding {
                         severity: Severity::Error,
                         code: "impossible_rule_range",
-                        path: rpath,
+                        path: rpath.clone(),
                         message: format!("directive rule has min_coins={lo} > max_coins={hi}"),
                         hint: "Ensure min_coins <= max_coins so the rule can fire.".into(),
+                    });
+                }
+                let min_bhp = r.get("min_boss_hp").and_then(Value::as_i64);
+                let max_bhp = r.get("max_boss_hp").and_then(Value::as_i64);
+                if let (Some(lo), Some(hi)) = (min_bhp, max_bhp)
+                    && lo > hi
+                {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: "impossible_rule_range",
+                        path: rpath,
+                        message: format!("directive rule has min_boss_hp={lo} > max_boss_hp={hi}"),
+                        hint: "Ensure min_boss_hp <= max_boss_hp so the rule can fire.".into(),
                     });
                 }
             }
@@ -465,6 +568,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
     if let Some(cfg) = val.get("config").and_then(Value::as_object) {
         if let Some(dw) = cfg.get("directive_weights").and_then(Value::as_object) {
             check_weights_map(dw, "config.directive_weights", &mut findings);
+            check_root_core_disabled_weights(dw, "config.directive_weights", &mut findings);
         }
         if let Some(ex) = cfg.get("exclude_directives").and_then(Value::as_array) {
             for (i, v) in ex.iter().enumerate() {
@@ -472,10 +576,19 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     check_directive_pattern(s, &format!("config.exclude_directives[{i}]"), &mut findings);
                 }
             }
+            check_root_core_excluded(ex, "config.exclude_directives", &mut findings);
         }
     }
     let root_val = val.get("atlas").unwrap_or(&val);
     let root_label = root_val.get("name").and_then(Value::as_str).unwrap_or("atlas");
+    if let Some(p) = root_val.get("params").and_then(Value::as_object) {
+        if let Some(dw) = p.get("directive_weights").and_then(Value::as_object) {
+            check_root_core_disabled_weights(dw, &format!("{root_label}.params.directive_weights"), &mut findings);
+        }
+        if let Some(ex) = p.get("exclude_directives").and_then(Value::as_array) {
+            check_root_core_excluded(ex, &format!("{root_label}.params.exclude_directives"), &mut findings);
+        }
+    }
     walk_directives(root_val, root_label, &mut findings);
 
     let tree = match Tree::load(raw) {
@@ -486,7 +599,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 code: "tree_load",
                 path: atlas_path.to_string(),
                 message: format!("failed to build Atlas tree: {e}"),
-                hint: "Check facet `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchFacet, MoneybagDupeFacet, CorkBoxDupeFacet, CloneHoldFacet, Tech*, ...) and parameter types.".into(),
+                hint: "Check facet `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchFacet, MoneybagDupeFacet, CorkBoxDupeFacet, CloneHoldFacet, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, Tech*, ...) and parameter types.".into(),
             });
             return finish(atlas_path, None, 0, 0, false, findings);
         }
@@ -524,6 +637,97 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         }
     }
 
+    // Validate explicit `"boundary": true`, `"stitch_mode"`, and `"port_fields"` annotations.
+    for inst in &tree.insts {
+        let label = inst.name.clone().unwrap_or_else(|| format!("{}#{}", inst.kind, inst.id));
+        if inst.boundary_explicit {
+            if inst.kind == "Root" {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "boundary_on_root",
+                    path: label.clone(),
+                    message: "Root facet marked `boundary: true` includes global stars/pos in BoundaryKey".into(),
+                    hint: "Remove `boundary: true` from Root; `Stage` entries and `stitch`-enabled facets are included automatically.".into(),
+                });
+            } else if inst.fields.is_empty() {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "boundary_empty_fields",
+                    path: label.clone(),
+                    message: format!("facet `{}` marked `boundary: true` emits zero key fields", inst.kind),
+                    hint: "Only mark facets that write key fields (e.g. RngLens, Stage, Side, CapState) as `boundary: true`.".into(),
+                });
+            }
+        }
+        if let Some(sm) = inst.stitch_mode_explicit {
+            if inst.kind == "Root" {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "stitch_mode_on_root",
+                    path: label.clone(),
+                    message: "Root facet declares explicit `stitch_mode`".into(),
+                    hint: "Declare `stitch_mode` on `Stage` (`\"hard\"`) or mid-course choke facets like `RngLens` (`\"soft\"`), not `Root`.".into(),
+                });
+            } else if inst.kind == "RngLens" && sm.is_hard() {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "hard_stitch_on_rng_lens",
+                    path: label.clone(),
+                    message: "mid-course `RngLens` declares `stitch_mode: \"hard\"`".into(),
+                    hint: "Mid-course checkpoints keep kinematics/objects across the cut; use `stitch_mode: \"soft\"`.".into(),
+                });
+            }
+        }
+        if !inst.port_fields.is_empty() {
+            let mut seen_pf = HashSet::new();
+            for pf in &inst.port_fields {
+                if let Err(msg) = pf.validate() {
+                    findings.push(Finding {
+                        severity: Severity::Error,
+                        code: "invalid_port_field",
+                        path: format!("{label}.port_fields"),
+                        message: msg,
+                        hint: "Use valid `PortField` entries (e.g. `gt_mod:64`, `zone`, `exit_from_level`, `rng_seed`, `caps`, `keys`).".into(),
+                    });
+                }
+                if !seen_pf.insert(pf.clone()) {
+                    findings.push(Finding {
+                        severity: Severity::Warning,
+                        code: "duplicate_port_field",
+                        path: format!("{label}.port_fields"),
+                        message: format!("duplicate `PortField` `{pf:?}` in `port_fields`"),
+                        hint: "Remove duplicate entries from `port_fields`.".into(),
+                    });
+                }
+            }
+        }
+        if inst.kind == "RngLens" {
+            let lv = inst.params.get("level").and_then(Value::as_u64);
+            let has_targets = inst
+                .params
+                .get("target_seeds")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+            let ctrl_only = inst
+                .params
+                .get("controllable_only")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
+            if matches!(lv, Some(6 | 16 | 26)) && has_targets && !ctrl_only {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "hub_rng_lens_not_controllable_only",
+                    path: label.clone(),
+                    message: format!(
+                        "hub RngLens `{label}` (level={}) sets `target_seeds` without `controllable_only: true`",
+                        lv.unwrap()
+                    ),
+                    hint: "Set `\"controllable_only\": true` on hub RngLens facets so `target_seeds` only match after `ACT_EXIT_AIRBORNE` / exit sparkles finish and Mario regains control.".into(),
+                });
+            }
+        }
+    }
+
     // Inspect all Stage nodes: missing level, impossible bounds, shadowing, stage_bonus consistency, and self-match.
     let mut stages: Vec<StageFilter> = Vec::new();
     let mut with_bonus = 0usize;
@@ -539,7 +743,9 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         if let Some(obj) = p.as_object() {
             for k in obj.keys() {
                 if !KNOWN_STAGE_PARAMS.contains(&k.as_str()) {
-                    let hint = if k.contains("::") {
+                    let hint = if matches!(k.as_str(), "boundary" | "stitch_mode" | "port_fields") {
+                        format!("`{k}` is a top-level facet field (sibling of `kind`/`params`), not inside `params` — move `\"{k}\"` up one level.")
+                    } else if k.contains("::") {
                         format!("`{k}` looks like a Directive name — move it inside `params.directive_weights` so serde doesn't silently ignore it!")
                     } else {
                         format!("Check spelling against `scattershot::objectives::progress::Stage` fields (unknown Stage param `{k}` is silently ignored by serde).")
@@ -570,7 +776,16 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         let max_stars = p.get("max_stars").and_then(Value::as_i64).unwrap_or(120) as i16;
         let min_keys = p.get("min_keys").and_then(Value::as_u64).unwrap_or(0) as u8;
         let max_keys = p.get("max_keys").and_then(Value::as_u64).unwrap_or(2) as u8;
+        let min_coins = p.get("min_coins").and_then(Value::as_i64).unwrap_or(i16::MIN as i64) as i16;
+        let max_coins = p.get("max_coins").and_then(Value::as_i64).unwrap_or(i16::MAX as i64) as i16;
+        let min_boss_hp_opt = p.get("min_boss_hp").and_then(Value::as_i64).map(|v| v as i32);
+        let max_boss_hp_opt = p.get("max_boss_hp").and_then(Value::as_i64).map(|v| v as i32);
+        let min_boss_hp = min_boss_hp_opt.unwrap_or(0);
+        let max_boss_hp = max_boss_hp_opt.unwrap_or(i32::MAX);
+        let boss_bhv = p.get("boss_bhv").and_then(Value::as_str);
         let require_ddd_sub = p.get("require_ddd_sub").and_then(Value::as_bool);
+        let min_frames = p.get("min_frames").and_then(Value::as_u64).map(|v| v as u32);
+        let max_frames = p.get("max_frames").and_then(Value::as_u64).map(|v| v as u32);
         let stage_bonus = tree.group_stage_bonus(inst.id);
 
         if min_stars > max_stars {
@@ -589,6 +804,35 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 path: name.clone(),
                 message: format!("Stage `{name}` has min_keys={min_keys} > max_keys={max_keys}"),
                 hint: "Ensure min_keys <= max_keys (SM64 keys are 0..=2).".into(),
+            });
+        }
+        if min_coins > max_coins {
+            findings.push(Finding {
+                severity: Severity::Error,
+                code: "stage_impossible_range",
+                path: name.clone(),
+                message: format!("Stage `{name}` has min_coins={min_coins} > max_coins={max_coins}"),
+                hint: "Ensure min_coins <= max_coins.".into(),
+            });
+        }
+        if min_boss_hp > max_boss_hp {
+            findings.push(Finding {
+                severity: Severity::Error,
+                code: "stage_impossible_range",
+                path: name.clone(),
+                message: format!("Stage `{name}` has min_boss_hp={min_boss_hp} > max_boss_hp={max_boss_hp}"),
+                hint: "Ensure min_boss_hp <= max_boss_hp.".into(),
+            });
+        }
+        if let (Some(lo), Some(hi)) = (min_frames, max_frames)
+            && lo > hi
+        {
+            findings.push(Finding {
+                severity: Severity::Error,
+                code: "stage_impossible_range",
+                path: name.clone(),
+                message: format!("Stage `{name}` has min_frames={lo} > max_frames={hi}"),
+                hint: "Ensure min_frames <= max_frames.".into(),
             });
         }
         if let Some(b) = stage_bonus {
@@ -615,8 +859,30 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             max_stars,
             min_keys,
             max_keys,
+            min_coins,
+            max_coins,
+            min_boss_hp,
+            max_boss_hp,
             require_ddd_sub,
+            min_frames,
+            max_frames,
         };
+        if let Some(prev) = stages.iter().find(|prev| prev.max_frames.is_some() && prev.overlaps(&sf)) {
+            let mf = prev.max_frames.unwrap();
+            findings.push(Finding {
+                severity: Severity::Warning,
+                code: "stage_max_frames_overlap",
+                path: name.clone(),
+                message: format!(
+                    "Stage `{name}` overlaps earlier sibling Stage `{}` which sets `max_frames={mf}`; `max_frames` prunes frames instead of falling through to `{name}`",
+                    prev.name
+                ),
+                hint: format!(
+                    "Separate `{}` and `{name}` by state filters (e.g. `min_stars`/`max_stars`, `min_coins`/`max_coins`, or `min_boss_hp`/`max_boss_hp`) instead of relying on `max_frames` for stage handoff.",
+                    prev.name
+                ),
+            });
+        }
         if let Some(prev) = stages.iter().find(|prev| prev.subsumes(&sf)) {
             findings.push(Finding {
                 severity: Severity::Error,
@@ -627,19 +893,54 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     area, min_stars, max_stars, min_keys, max_keys, prev.name
                 ),
                 hint: format!(
-                    "Move `{name}` BEFORE `{}` in `atlas.children`, or narrow `{}`'s star/key/area filter so the two stages are disjoint.",
+                    "Move `{name}` BEFORE `{}` in `atlas.children`, or narrow `{}`'s star/key/area/boss_hp filter so the two stages are disjoint.",
                     prev.name, prev.name
                 ),
             });
-        } else if min_stars <= max_stars && min_keys <= max_keys {
+        } else if min_stars <= max_stars
+            && min_keys <= max_keys
+            && min_coins <= max_coins
+            && min_boss_hp <= max_boss_hp
+            && min_frames.unwrap_or(0) <= max_frames.unwrap_or(u32::MAX)
+        {
             // Probe Tree::group() with a synthetic state at the stage's lower bound.
             let mut probe = St::default();
             probe.level = level;
             probe.area = area.unwrap_or(1);
             probe.stars = min_stars;
             probe.keys = min_keys;
+            probe.coins = min_coins.max(0);
+            probe.frame = min_frames.unwrap_or(0);
             if require_ddd_sub == Some(true) {
                 probe.course_stars[8] |= 1;
+            }
+            if min_boss_hp_opt.is_some() || max_boss_hp_opt.is_some() {
+                let mut objs = Vec::new();
+                if min_boss_hp > 0 {
+                    let bname = boss_bhv.unwrap_or("bhvGhostHuntBigBoo");
+                    if let Some(bhv) = obrrt_core::bhv_addr(bname) {
+                        objs.push(obrrt_core::Obj {
+                            id: obrrt_core::ObjId { bhv, home: [0, 0, 0] },
+                            slot: 1,
+                            bhv,
+                            pos: [0.0; 3],
+                            home: [0.0; 3],
+                            interact_type: 0,
+                            interact_status: 0,
+                            action: 1,
+                            health: min_boss_hp,
+                            value: 0,
+                            loot_coins: 0,
+                            beh_params: 0,
+                            held_state: 0,
+                            intangible_timer: 0,
+                            yaw: 0,
+                            pitch_roll: [0; 2],
+                            raw_1ac: [0; 4],
+                        });
+                    }
+                }
+                probe.objects = Some(std::sync::Arc::new(objs));
             }
             let matched = tree.group(&probe) as usize;
             if matched != inst.id {
@@ -714,6 +1015,8 @@ fn finish(
 pub fn validate_atlas_file(atlas_path: &str) -> Result<ValidationReport> {
     let raw = std::fs::read_to_string(atlas_path)
         .map_err(|e| anyhow::anyhow!("reading atlas {atlas_path}: {e}"))?;
+    let dir = std::path::Path::new(atlas_path).parent().unwrap_or(std::path::Path::new("."));
+    let raw = crate::rng_lut::expand_atlas(&raw, dir)?;
     Ok(validate_atlas_str(atlas_path, &raw))
 }
 
@@ -779,5 +1082,263 @@ mod tests {
         ] } }"#;
         let rep = validate_atlas_str("rt.json", raw);
         assert!(!rep.findings.iter().any(|f| f.code == "unknown_stage_param"), "{:?}", rep.findings);
+    }
+
+    #[test]
+    fn validate_boundary_warnings() {
+        let raw = r#"{ "atlas": { "kind": "Root", "boundary": true, "children": [
+            { "kind": "Stage", "name": "S", "params": { "level": 6, "boundary": true } }
+        ] } }"#;
+        let rep = validate_atlas_str("bd.json", raw);
+        let codes: Vec<&str> = rep.findings.iter().map(|f| f.code).collect();
+        assert!(codes.contains(&"boundary_on_root"), "{:?}", rep.findings);
+        assert!(codes.contains(&"unknown_stage_param"), "{:?}", rep.findings);
+    }
+
+    #[test]
+    fn validate_stitch_mode_and_port_fields() {
+        let ok_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            {
+                "kind": "Stage",
+                "name": "Hub",
+                "stitch_mode": "hard",
+                "port_fields": ["zone", "exit_from_level", "caps", "keys", "gt_mod:64", "rng_seed"],
+                "params": { "level": 6, "area": 1 }
+            }
+        ] } }"#;
+        let rep_ok = validate_atlas_str("ok_ports.json", ok_raw);
+        assert!(rep_ok.ok, "{:?}", rep_ok.findings);
+        assert_eq!(rep_ok.warnings, 0, "{:?}", rep_ok.findings);
+
+        let bad_raw = r#"{ "atlas": { "kind": "Root", "stitch_mode": "hard", "children": [
+            {
+                "kind": "Stage",
+                "name": "BadPort",
+                "port_fields": ["zone", "zone", "gt_mod:15"],
+                "params": { "level": 6, "stitch_mode": "hard" }
+            }
+        ] } }"#;
+        let rep_bad = validate_atlas_str("bad_ports.json", bad_raw);
+        assert!(!rep_bad.ok, "gt_mod:15 must be a validation error");
+        let codes: Vec<&str> = rep_bad.findings.iter().map(|f| f.code).collect();
+        assert!(codes.contains(&"invalid_port_field"), "{:?}", rep_bad.findings);
+        assert!(codes.contains(&"duplicate_port_field"), "{:?}", rep_bad.findings);
+        assert!(codes.contains(&"stitch_mode_on_root"), "{:?}", rep_bad.findings);
+        assert!(codes.contains(&"unknown_stage_param"), "{:?}", rep_bad.findings);
+    }
+
+    #[test]
+    fn validate_stage_min_max_coins_disjoint_and_impossible_range() {
+        let ok_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "C0_49", "params": { "level": 22, "min_coins": 0, "max_coins": 49, "stage_bonus": 10 } },
+            { "kind": "Stage", "name": "C50_99", "params": { "level": 22, "min_coins": 50, "max_coins": 99, "stage_bonus": 20 } }
+        ] } }"#;
+        let rep_ok = validate_atlas_str("coins_ok.json", ok_raw);
+        assert!(rep_ok.ok, "{:?}", rep_ok.findings);
+        assert_eq!(rep_ok.warnings, 0, "{:?}", rep_ok.findings);
+
+        let bad_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "BadCoins", "params": { "level": 22, "min_coins": 80, "max_coins": 40, "stage_bonus": 10 } }
+        ] } }"#;
+        let rep_bad = validate_atlas_str("coins_bad.json", bad_raw);
+        assert!(!rep_bad.ok, "min_coins > max_coins must fail validation");
+        assert!(rep_bad.findings.iter().any(|f| f.code == "stage_impossible_range"));
+    }
+
+    #[test]
+    fn validate_boss_hp_disjoint_and_max_frames_overlap_warning() {
+        // 1. Disjoint min_boss_hp / max_boss_hp sibling Stages validate cleanly with zero errors/warnings!
+        let ok_boss = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "BigBooFight", "params": { "level": 4, "area": 1, "min_stars": 26, "max_stars": 26, "min_boss_hp": 1, "stage_bonus": 100 } },
+            { "kind": "Stage", "name": "BigBooClimb", "params": { "level": 4, "area": 1, "min_stars": 26, "max_stars": 26, "max_boss_hp": 0, "stage_bonus": 150 } }
+        ] } }"#;
+        let rep_ok = validate_atlas_str("boss_ok.json", ok_boss);
+        assert!(rep_ok.ok, "{:?}", rep_ok.findings);
+        assert_eq!(rep_ok.warnings, 0, "{:?}", rep_ok.findings);
+
+        // 2. Overlapping sibling Stages where Stage 1 relies on `max_frames` MUST emit `stage_max_frames_overlap` WARNING!
+        let warn_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "Phase1", "params": { "level": 4, "area": 1, "min_stars": 26, "max_stars": 26, "max_frames": 30700, "stage_bonus": 100 } },
+            { "kind": "Stage", "name": "Phase2", "params": { "level": 4, "area": 1, "min_stars": 26, "max_stars": 27, "stage_bonus": 150 } }
+        ] } }"#;
+        let rep_warn = validate_atlas_str("max_frames_overlap.json", warn_raw);
+        assert!(
+            rep_warn.findings.iter().any(|f| f.severity == Severity::Warning && f.code == "stage_max_frames_overlap"),
+            "expected stage_max_frames_overlap warning: {:?}",
+            rep_warn.findings
+        );
+    }
+
+    #[test]
+    fn validate_stage_min_frames_range_and_probe() {
+        // 1. Valid min_frames <= max_frames passes validation with zero errors or warnings!
+        let ok_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "PostTS", "params": { "level": 4, "area": 1, "min_stars": 26, "max_stars": 26, "min_frames": 31162, "max_frames": 31240, "stage_bonus": 150 } }
+        ] } }"#;
+        let rep_ok = validate_atlas_str("min_frames_ok.json", ok_raw);
+        assert!(rep_ok.ok, "{:?}", rep_ok.findings);
+        assert_eq!(rep_ok.warnings, 0, "{:?}", rep_ok.findings);
+
+        // 2. min_frames > max_frames MUST emit `stage_impossible_range` error!
+        let bad_raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "BadFrames", "params": { "level": 4, "area": 1, "min_frames": 31250, "max_frames": 31200, "stage_bonus": 150 } }
+        ] } }"#;
+        let rep_bad = validate_atlas_str("min_frames_bad.json", bad_raw);
+        assert!(!rep_bad.ok, "min_frames > max_frames must fail validation");
+        assert!(
+            rep_bad.findings.iter().any(|f| f.severity == Severity::Error && f.code == "stage_impossible_range"),
+            "expected stage_impossible_range error: {:?}",
+            rep_bad.findings
+        );
+    }
+
+    #[test]
+    fn validate_wallkick_climb_bound_directive_and_eligibility() {
+        use rand::SeedableRng;
+        use rand::rngs::SmallRng;
+        use std::collections::BTreeMap;
+        use std::sync::Arc;
+
+        let raw = r#"{ "atlas": { "kind": "Root", "children": [
+            { "kind": "Stage", "name": "BBH_2F_Climb", "params": {
+                "level": 4, "area": 1, "stage_bonus": 150,
+                "directive_weights": { "WallKick::Climb": 24.0, "Inverse::GoTo": 8.0, "Inverse::Wallkick": 8.0 },
+                "bound_directives": [
+                    { "kind": "WallKick::Climb", "weight": 24.0, "target": { "kind": "Box", "min": [1480, 819, 1050], "max": [1700, 940, 1300] } },
+                    { "kind": "Inverse::Wallkick", "weight": 8.0, "target": { "kind": "Box", "min": [1480, 819, 1050], "max": [1700, 940, 1300] } },
+                    { "kind": "Inverse::GoTo", "weight": 8.0, "target": { "kind": "Box", "min": [1480, 819, 1050], "max": [1700, 940, 1300] } }
+                ]
+            } }
+        ] } }"#;
+        let rep = validate_atlas_str("wk_bound.json", raw);
+        assert!(rep.ok, "WallKick::Climb in bound_directives must validate cleanly: {:?}", rep.findings);
+
+        let tree = crate::objective::Tree::load(raw).unwrap();
+        let st = obrrt_core::St {
+            level: 4,
+            area: 1,
+            course: 5,
+            action: 0x0400_0440,
+            pos: [1186.0, 0.0, 1158.0],
+            floor_y: 0.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        let active: Vec<_> = tree
+            .active_bindings(&st, 1, None, &tree.key(&st))
+            .map(|b| b.kind.name())
+            .collect();
+        assert_eq!(active, ["WallKick::Climb", "Inverse::Wallkick", "Inverse::GoTo"]);
+
+        // Bind WallKick::Climb directly and verify ga::eligible_with_bindings suppresses
+        // unbound Registry WallKick::Climb and preserves strong eligibility alongside Inverse::GoTo!
+        let vol = obrrt_core::target::TargetVolume::Box {
+            min: [1480.0, 819.0, 1050.0],
+            max: [1700.0, 940.0, 1300.0],
+        }
+        .explicit()
+        .unwrap();
+        let bound_wk: Arc<dyn obrrt_core::Objective> =
+            Arc::new(obrrt_objectives::extra::tech::wallkick::Climb::bound(&st, vol, 24.0).unwrap());
+        let mut rng = SmallRng::seed_from_u64(7);
+        let cands = crate::ga::eligible_with_bindings(
+            &st,
+            &mut rng,
+            Some(&BTreeMap::new()),
+            None,
+            Some(&tree),
+            None,
+            true,
+            false,
+            false,
+            vec![bound_wk],
+        );
+        let wk_cands: Vec<_> = cands.iter().filter(|(o, _)| o.kind() == "WallKick::Climb").collect();
+        assert_eq!(wk_cands.len(), 1, "bound WallKick::Climb must replace unbound Registry WallKick::Climb");
+        assert!(wk_cands[0].0.key().contains("bound"));
+        assert!(wk_cands[0].1 > 0.0);
+    }
+
+    #[test]
+    fn validate_warns_on_root_disabled_core_directives_and_hub_rng_lens_without_controllable_only() {
+        let bad = r#"{
+            "version": "jp",
+            "config": {
+                "directive_weights": { "Star::Collect": 0.0 }
+            },
+            "atlas": {
+                "kind": "Root",
+                "name": "WarnRoot",
+                "params": { "exclude_directives": ["Speed::ReachRoute"] },
+                "children": [
+                    {
+                        "kind": "Stage",
+                        "name": "HubStage",
+                        "params": { "level": 6, "area": 2, "stage_bonus": 100 },
+                        "children": [
+                            {
+                                "kind": "RngLens",
+                                "name": "HubRngNoCtrl",
+                                "params": { "level": 6, "area": 2, "target_seeds": [38207] }
+                            }
+                        ]
+                    }
+                ]
+            }
+        }"#;
+        let rep = validate_atlas_str("warn_checks.json", bad);
+        assert!(rep.ok, "warnings should not fail validation: {:?}", rep.findings);
+        let codes: Vec<&str> = rep.findings.iter().map(|f| f.code).collect();
+        assert_eq!(
+            codes.iter().filter(|&&c| c == "root_core_directive_disabled").count(),
+            2,
+            "expected both config Star::Collect=0.0 and root exclude Speed::ReachRoute warnings: {codes:?}"
+        );
+        assert!(
+            codes.contains(&"hub_rng_lens_not_controllable_only"),
+            "expected hub_rng_lens_not_controllable_only warning: {codes:?}"
+        );
+
+        // Clean version: Stage-scoped Star::Collect=0.0 + hub RngLens with controllable_only=true -> 0 warnings!
+        let clean = r#"{
+            "version": "jp",
+            "config": {
+                "directive_weights": { "Star::Collect": 40.0 }
+            },
+            "atlas": {
+                "kind": "Root",
+                "name": "CleanRoot",
+                "params": {},
+                "children": [
+                    {
+                        "kind": "Stage",
+                        "name": "HubStage",
+                        "params": {
+                            "level": 6,
+                            "area": 2,
+                            "stage_bonus": 100,
+                            "directive_weights": { "Star::Collect": 0.0 }
+                        },
+                        "children": [
+                            {
+                                "kind": "RngLens",
+                                "name": "HubRngCtrl",
+                                "params": {
+                                    "level": 6,
+                                    "area": 2,
+                                    "target_seeds": [38207],
+                                    "controllable_only": true
+                                }
+                            }
+                        ]
+                    }
+                ]
+            }
+        }"#;
+        let rep_clean = validate_atlas_str("clean_checks.json", clean);
+        assert!(rep_clean.ok && rep_clean.warnings == 0, "unexpected findings: {:?}", rep_clean.findings);
     }
 }

@@ -48,7 +48,7 @@ const SKY_PLACES: &[(u32, u8, [f32; 3], f32)] = &[
     (LEVEL_BOB, 1, [3072.0, 4097.0, -2559.0], 350.0),   // BoB floating island
     (LEVEL_BOB, 1, [-540.0, 4280.0, -3300.0], 450.0),   // BoB summit
     (LEVEL_SSL, 1, [-1930.0, 2970.0, -1480.0], 350.0),  // SSL pyramid top
-    (LEVEL_WMOTR, 1, [-300.0, 1280.0, -2800.0], 350.0), // WMotR star platform
+    (LEVEL_WMOTR, 1, [-160.0, 1950.0, -470.0], 350.0),  // WMotR red-coin star above spawn platform
     (LEVEL_TOTWC, 1, [0.0, 1500.0, 0.0], 350.0),        // TotWC red-coin center
 ];
 
@@ -546,5 +546,20 @@ mod tests {
         let fly_over = wing_st(LEVEL_BOB, [0.0, 600.0, 2900.0], ACT_FLYING, 180.0);
         let pad_over = ov.pad(&[fly_over], &[], GamePad::new(Z_TRIG, 0, 0));
         assert_eq!(pad_over.button, Z_TRIG);
+    }
+
+    #[test]
+    fn wmotr_sky_landmark_targets_red_coin_star_location() {
+        let s = wing_st(LEVEL_WMOTR, [1000.0, 1500.0, 1000.0], ACT_FLYING, 120.0);
+        let mut out = Vec::new();
+        HyperFly::generate(&s, &mut out);
+        assert!(
+            out.iter().any(|o| o.steer_target(&s) == Some([-160.0, 1950.0, -470.0])),
+            "WMotR HyperFly should target red-coin star at (-160, 1950, -470)"
+        );
+        assert!(
+            !out.iter().any(|o| o.steer_target(&s) == Some([-300.0, 1280.0, -2800.0])),
+            "stale WMotR star platform (-300, 1280, -2800) must no longer be generated"
+        );
     }
 }

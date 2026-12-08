@@ -18,8 +18,28 @@ use sm64_ai::noise::Variant;
 pub enum TrialGoal {
     Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26] },
     Keys { n: u8, zone: Option<(u16, u8)> },
+    /// `coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]]`:
+    /// the in-level coin counter (`st.coins`) reaches `N` (optionally while in
+    /// zone `L.A` and not busy, inside the inclusive order-free box, and without
+    /// consuming/despawning object pool slot `SLOT` [with optional low-24-bit
+    /// behavior pointer `BHV`] at or after `--trial-from`).
+    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)> },
+    /// `dialog[@L.A][+coins:LO..HI][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]][+near:SLOT:R]`:
+    /// Mario enters `ACT_READING_NPC_DIALOG` (`0x2000_1306`, even though busy)
+    /// in optional zone `L.A`, with `st.coins` in `[min_coins..=max_coins]`,
+    /// optional bounding box, optional live object guard (`+keep:`), and
+    /// optional 3D distance check (`dist(Mario, obj[SLOT]) <= R`) at dialog entry.
+    Dialog {
+        zone: Option<(u16, u8)>,
+        min_coins: i16,
+        max_coins: i16,
+        bbox: Option<[i16; 6]>,
+        keep_obj: Option<(u16, Option<u32>)>,
+        near_obj: Option<(u16, u16)>,
+    },
     Zone { level: u16, area: u8 },
     DddSub,
+    GrandStar,
     Ending,
     Credits,
 }
@@ -53,9 +73,11 @@ fn parse_course_idx(s: &str) -> anyhow::Result<usize> {
         "CAKE" => Ok(24),
         "CASTLE" => Ok(25),
         _ => {
-            let idx: usize = s.parse().map_err(|_| anyhow::anyhow!("unknown course '{s}'"))?;
-            anyhow::ensure!(idx < 26, "course index {idx} out of range 0..26");
-            Ok(idx)
+            // Numeric course IDs follow SM64's gCurrCourseNum convention:
+            // 0 = CASTLE secret stars (index 25), 1..=25 = 1-based courses (1=BOB, ..., 14=TTC, ..., 19=PSS -> course_stars[18], 25=CAKE -> course_stars[24]).
+            let course: usize = s.parse().map_err(|_| anyhow::anyhow!("unknown course '{s}'"))?;
+            anyhow::ensure!(course <= 25, "course number {course} out of range 0..=25");
+            Ok(if course == 0 { 25 } else { course - 1 })
         }
     }
 }
@@ -81,6 +103,9 @@ impl TrialGoal {
         };
         if s == "ddd" {
             return Ok(TrialGoal::DddSub);
+        }
+        if s == "grandstar" || s == "grand-star" {
+            return Ok(TrialGoal::GrandStar);
         }
         if s == "ending" {
             return Ok(TrialGoal::Ending);
@@ -113,14 +138,139 @@ impl TrialGoal {
             };
             return Ok(TrialGoal::Keys { n, zone });
         }
+        if let Some(rest) = s.strip_prefix("coins:") {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let mut bbox = None;
+            let mut keep_obj = None;
+            for mod_spec in parts {
+                if let Some(b) = mod_spec.strip_prefix("box:") {
+                    let v: Vec<i16> = b.split(',').map(|x| x.trim().parse::<i16>()).collect::<Result<_, _>>()?;
+                    anyhow::ensure!(v.len() == 6, "coins goal +box: needs x0,y0,z0,x1,y1,z1, got '{b}'");
+                    bbox = Some([v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]), v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5])]);
+                } else if let Some(k) = mod_spec.strip_prefix("keep:") {
+                    let (slot_s, bhv) = match k.split_once(':') {
+                        Some((ss, bs)) => {
+                            let hex = bs.strip_prefix("0x").or_else(|| bs.strip_prefix("0X"))
+                                .ok_or_else(|| anyhow::anyhow!("coins goal +keep: behavior must be 0x... hex, got '{bs}'"))?;
+                            let b = u32::from_str_radix(hex, 16)
+                                .map_err(|_| anyhow::anyhow!("coins goal +keep: invalid hex behavior '{bs}'"))?;
+                            (ss, Some(b))
+                        }
+                        None => (k, None),
+                    };
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("coins goal +keep: invalid object slot '{slot_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "coins goal +keep: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    keep_obj = Some((slot, bhv));
+                } else {
+                    anyhow::bail!("coins goal: unknown modifier '+{mod_spec}' (expected +box:... or +keep:SLOT[:0xBHV])");
+                }
+            }
+            let (n, zone) = match head.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (head.parse()?, None),
+            };
+            return Ok(TrialGoal::Coins { n, zone, bbox, keep_obj });
+        }
+        if let Some(rest) = s.strip_prefix("dialog") {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let zone = if head.is_empty() {
+                None
+            } else if let Some(zs) = head.strip_prefix('@') {
+                Some(parse_zone(zs)?)
+            } else {
+                anyhow::bail!("dialog goal: expected dialog[@L.A][+coins:LO..HI][+box:...][+keep:...], got '{s}'");
+            };
+            let mut min_coins = 0i16;
+            let mut max_coins = i16::MAX;
+            let mut bbox = None;
+            let mut keep_obj = None;
+            let mut near_obj = None;
+            for mod_spec in parts {
+                if let Some(cs) = mod_spec.strip_prefix("coins:") {
+                    if let Some((lo_s, hi_s)) = cs.split_once("..") {
+                        min_coins = lo_s.parse()?;
+                        max_coins = hi_s.parse()?;
+                    } else {
+                        min_coins = cs.parse()?;
+                    }
+                    anyhow::ensure!(min_coins <= max_coins, "dialog goal +coins: min > max in '{cs}'");
+                } else if let Some(b) = mod_spec.strip_prefix("box:") {
+                    let v: Vec<i16> = b.split(',').map(|x| x.trim().parse::<i16>()).collect::<Result<_, _>>()?;
+                    anyhow::ensure!(v.len() == 6, "dialog goal +box: needs x0,y0,z0,x1,y1,z1, got '{b}'");
+                    bbox = Some([v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]), v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5])]);
+                } else if let Some(k) = mod_spec.strip_prefix("keep:") {
+                    let (slot_s, bhv) = match k.split_once(':') {
+                        Some((ss, bs)) => {
+                            let hex = bs.strip_prefix("0x").or_else(|| bs.strip_prefix("0X"))
+                                .ok_or_else(|| anyhow::anyhow!("dialog goal +keep: behavior must be 0x... hex, got '{bs}'"))?;
+                            let b = u32::from_str_radix(hex, 16)
+                                .map_err(|_| anyhow::anyhow!("dialog goal +keep: invalid hex behavior '{bs}'"))?;
+                            (ss, Some(b))
+                        }
+                        None => (k, None),
+                    };
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("dialog goal +keep: invalid object slot '{slot_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "dialog goal +keep: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    keep_obj = Some((slot, bhv));
+                } else if let Some(ns) = mod_spec.strip_prefix("near:") {
+                    let (slot_s, r_s) = ns.split_once(':')
+                        .ok_or_else(|| anyhow::anyhow!("dialog goal +near: needs SLOT:RADIUS, got '{ns}'"))?;
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("dialog goal +near: invalid object slot '{slot_s}'"))?;
+                    let radius: u16 = r_s.parse()
+                        .map_err(|_| anyhow::anyhow!("dialog goal +near: invalid radius '{r_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "dialog goal +near: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    anyhow::ensure!(radius > 0, "dialog goal +near: radius must be > 0");
+                    near_obj = Some((slot, radius));
+                } else {
+                    anyhow::bail!("dialog goal: unknown modifier '+{mod_spec}'");
+                }
+            }
+            return Ok(TrialGoal::Dialog { zone, min_coins, max_coins, bbox, keep_obj, near_obj });
+        }
         if let Some(rest) = s.strip_prefix("zone:") {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | zone:L.A | ddd | ending | credits, got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
     }
 
-    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26]) -> bool {
+    /// Object pool slot (and optional behavior pointer) that must remain active
+    /// on every frame at or after `--trial-from`.
+    pub fn keep_obj(self) -> Option<(u16, Option<u32>)> {
+        match self {
+            TrialGoal::Coins { keep_obj, .. } | TrialGoal::Dialog { keep_obj, .. } => keep_obj,
+            _ => None,
+        }
+    }
+
+    /// Optional `(slot, max_radius)` proximity check required on dialog entry.
+    pub fn near_obj(self) -> Option<(u16, u16)> {
+        match self {
+            TrialGoal::Dialog { near_obj, .. } => near_obj,
+            _ => None,
+        }
+    }
+
+    /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
+    /// The CLI also reports the first arrival before that gate.
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16) -> bool {
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {
             if o == 0 {
@@ -147,12 +297,42 @@ impl TrialGoal {
             TrialGoal::Keys { n, zone } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
             }
+            TrialGoal::Coins { n, zone, bbox, .. } => {
+                coins >= n
+                    && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+                    && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
+            }
+            TrialGoal::Dialog { zone, min_coins, max_coins, bbox, .. } => {
+                key.contains(&(0, 250, 1))
+                    && coins >= min_coins
+                    && coins <= max_coins
+                    && zone.is_none_or(|(zl, za)| lv == zl && ar == za)
+                    && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
+            }
             TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
             TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
+            TrialGoal::GrandStar => {
+                use objective_scattershot::objectives::progress::ROOT_GRAND_STAR;
+                stars >= 120 && lv == 34 && ar == 1 && key.contains(&(0, ROOT_GRAND_STAR, 1))
+            }
             TrialGoal::Ending => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
             TrialGoal::Credits => keys >= 1 && stars >= 16 && is_credits,
         }
     }
+
+    /// Returns `Some(req_stars)` when this goal constrains specific course star bitmasks.
+    pub fn required_star_bits(self) -> Option<[u8; 26]> {
+        match self {
+            TrialGoal::Stars { req_stars, .. } if req_stars.iter().any(|&b| b != 0) => Some(req_stars),
+            _ => None,
+        }
+    }
+}
+
+/// True iff every non-zero bitmask in `req_stars` is set in `star_bits`.
+#[inline]
+pub fn req_stars_satisfied(req_stars: &[u8; 26], star_bits: &[u8; 26]) -> bool {
+    req_stars.iter().enumerate().all(|(i, &req)| req == 0 || (star_bits[i] & req) == req)
 }
 
 /// Which states of a GA expansion are offered to the archive.
@@ -237,6 +417,9 @@ pub struct Config {
     pub async_workers: bool,
     /// `--save-budget-mb <MB>`: save-state RAM cap (0 = unbounded).
     pub save_budget_mb: usize,
+    /// `--forbid-buttons` / `--hold-buttons`: hard button constraints applied to every
+    /// search-generated input (`noise`, `fitted`, `press_through`, `ga`, `Inverse::*`).
+    pub buttons: obrrt_core::ButtonConstraints,
 }
 
 fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
@@ -274,6 +457,7 @@ impl Config {
             trial_goal: None,
             async_workers: false,
             save_budget_mb: crate::archive::DEFAULT_SAVE_BUDGET_MB,
+            buttons: obrrt_core::ButtonConstraints::default(),
         }
     }
 

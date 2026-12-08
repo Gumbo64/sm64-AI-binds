@@ -770,9 +770,6 @@ impl Objective for Race {
     }
 }
 
-/// `bhvKoopaRaceEndpoint`'s `value` once Mario has won and the star is still to come (core/src/read.rs).
-const KTQ_WON: i32 = 11;
-
 /// `KoopaRace::Await`: Mario has won (the endpoint's status 1), and Koopa the Quick is still running up: stay
 /// alive and in the course until he gets to the flag and waits (KOOPA_THE_QUICK_ACT_AFTER_RACE), where
 /// `KoopaRace::Claim` takes over (the dialog, then the star: koopa_the_quick_act_after_race). Without it the
@@ -797,7 +794,7 @@ impl Objective for KtqAwait {
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone
             && star_missing(s, self.star)
-            && s.find(self.goal).is_some_and(|g| g.value == KTQ_WON)
+            && s.find(self.goal).is_some_and(|g| g.value == obrrt_core::KOOPA_RACE_WON)
             && s.find(self.racer).is_some_and(|r| r.action != KTQ_ACT_AFTER_RACE)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
@@ -813,7 +810,7 @@ impl Objective for KtqAwait {
         if r.action == KTQ_ACT_AFTER_RACE {
             return Eta::Done;
         }
-        if g.value != KTQ_WON {
+        if g.value != obrrt_core::KOOPA_RACE_WON {
             return Eta::Lost;
         }
         Eta::Frames(frames_for(dist(r.pos, g.pos)))
@@ -829,7 +826,7 @@ impl Objective for KtqAwait {
         s.find(self.goal).map(|g| g.pos)
     }
     fn exists_in(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.find(self.goal).is_some_and(|g| g.value == KTQ_WON)
+        s.zone() == self.zone && s.find(self.goal).is_some_and(|g| g.value == obrrt_core::KOOPA_RACE_WON)
     }
     fn kinship(&self) -> u32 {
         10
@@ -989,6 +986,24 @@ const MOTHER_RADIUS: f32 = 300.0;
 /// Picking the baby up: the punch-grab and act_picking_up (~10 frames), as
 /// kinghits' GRAB_FRAMES without the lining up.
 const BABY_GRAB_FRAMES: f64 = 12.0;
+/// CCM steep-slope butt-slide shortcut entry (`y=2933`, `3.8u`-wide slope below cabin cliff
+/// `(-1188, 3267, -575)`) and mid-slope high-speed point (`fv -> 100`) down to Mama Penguin.
+const CCM_STEEP_SLOPE_TOP: [f32; 3] = [-1257.0, 2933.0, -500.0];
+const CCM_STEEP_SLOPE_MID: [f32; 3] = [-1717.0, 838.0, 531.0];
+const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
+const ACT_HOLD_BUTT_SLIDE: u32 = 0x0084_0454;
+const ACT_BUTT_SLIDE_AIR: u32 = 0x0300_088E;
+const ACT_HOLD_BUTT_SLIDE_AIR: u32 = 0x0100_08A2;
+const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+/// Mandatory `ACT_PLACING_DOWN` (`0x00000387`) frames forced after `DIALOG_058`
+/// when Mario triggers `tuxies_mother_act_1` still holding Baby Penguin instead
+/// of releasing via 0-frame `ACT_CROUCH_SLIDE` (`Z` press) right before dialog.
+const TUXIE_PLACING_DOWN_PENALTY: f64 = 25.0;
+
+#[inline]
+fn is_butt_slide(action: u32) -> bool {
+    matches!(action, ACT_BUTT_SLIDE | ACT_HOLD_BUTT_SLIDE | ACT_BUTT_SLIDE_AIR | ACT_HOLD_BUTT_SLIDE_AIR)
+}
 
 /// `Tuxie::ReturnBaby`: Mario holding the right baby (bhvSmallPenguin with
 /// the mother's 2nd behaviour byte) within 300 of Tuxie's mother switches
@@ -1014,6 +1029,44 @@ impl ReturnBaby {
 
     fn holding_baby(&self, s: &St) -> bool {
         s.held().is_some_and(|h| h.id.home == self.baby_home)
+    }
+
+    /// True on the exact hands-free `Z` (`ACT_CROUCH_SLIDE`) pre-dialog drop
+    /// right inside/beside Mother Penguin's 300u trigger radius, where Mario has
+    /// already released the baby (`s.holding == false`) while `b.held_state != 0`
+    /// (`HELD_DROPPED`/`HELD_THROWN`) or mid-crouch-slide awaiting `m.action == 1`.
+    fn baby_crouch_dropped_at_mother(&self, s: &St, b: &Obj, m_pos: [f32; 3]) -> bool {
+        dist(b.pos, m_pos) < MOTHER_RADIUS + 120.0
+            && (b.held_state != 0 || s.action == ACT_CROUCH_SLIDE)
+    }
+
+    fn steep_slope_active(&self, s: &St, m_pos: [f32; 3]) -> bool {
+        self.zone == (LEVEL_CCM as u16, 1) && m_pos[1] < -2000.0 && s.pos[1] > 500.0
+    }
+
+    fn holding_eta(&self, s: &St, m_pos: [f32; 3]) -> f64 {
+        let direct_d = (s.dist(m_pos) - MOTHER_RADIUS).max(0.0);
+        if !self.steep_slope_active(s, m_pos) {
+            return frames_for(direct_d);
+        }
+        if is_butt_slide(s.action) {
+            // Once locked into `ACT_HOLD_BUTT_SLIDE` on the steep mountain slope, Mario
+            // accelerates rapidly from entry speed (~20..50) to ~95 u/f. Modeling average
+            // remaining slide pace as `64 + 0.28 * (|fv| - 20)` keeps ETA strictly faster
+            // than pre-slide `via_slope` (58 u/f) even at realistic low entry speeds
+            // (`fv = 20..55`), eliminating the +36..+47f cabin-roof-edge stall cliff!
+            let pace = 64.0 + 0.28 * (s.forward_vel.abs().clamp(20.0, 100.0) - 20.0) as f64;
+            return direct_d as f64 / pace;
+        }
+        let airborne = (s.action & obrrt_core::layout::ACT_FLAG_AIR) != 0;
+        let freefall_pen = if airborne && s.pos[1] > 1800.0 { 30.0 } else { 0.0 };
+        let direct_eta = frames_for(direct_d) + freefall_pen;
+        if s.pos[1] > 2400.0 && s.hdist(CCM_STEEP_SLOPE_TOP) < 1200.0 {
+            let via_slope = frames_for(s.dist(CCM_STEEP_SLOPE_TOP))
+                + ((dist(CCM_STEEP_SLOPE_TOP, m_pos) - MOTHER_RADIUS).max(0.0) as f64 / 58.0);
+            return direct_eta.min(via_slope);
+        }
+        direct_eta
     }
 }
 
@@ -1057,10 +1110,23 @@ impl Objective for ReturnBaby {
             return Eta::Done;
         }
         if self.holding_baby(s) {
-            return Eta::Frames(frames_for((s.dist(m.pos) - MOTHER_RADIUS).max(0.0)));
+            return Eta::Frames(self.holding_eta(s, m.pos));
         }
         let Some(b) = self.baby(s) else { return Eta::Lost };
+        if self.baby_crouch_dropped_at_mother(s, b, m.pos) {
+            // Baby was just released via hands-free `Z` (`ACT_CROUCH_SLIDE`) right
+            // beside Mother Penguin — awaiting `m.action == 1` next frame with 0f
+            // `ACT_PLACING_DOWN` tax; do NOT slap `+BABY_GRAB_FRAMES`!
+            return Eta::Frames(0.5);
+        }
         Eta::Frames(frames_for(s.dist(b.pos)) + BABY_GRAB_FRAMES + frames_for((dist(b.pos, m.pos) - MOTHER_RADIUS).max(0.0)))
+    }
+    fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
+        if self.holding_baby(s) || s.holding {
+            TUXIE_PLACING_DOWN_PENALTY
+        } else {
+            0.0
+        }
     }
     fn success_value(&self) -> f64 {
         20.0
@@ -1072,11 +1138,44 @@ impl Objective for ReturnBaby {
         obrrt_core::Arrival::Stop
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        if self.holding_baby(s) { s.find(self.mother).map(|m| m.pos) } else { self.baby(s).map(|b| b.pos) }
+        if self.holding_baby(s) {
+            let m = s.find(self.mother)?;
+            if self.steep_slope_active(s, m.pos) {
+                if !is_butt_slide(s.action) && s.pos[1] > 2800.0 && s.hdist(CCM_STEEP_SLOPE_TOP) < 1200.0 {
+                    return Some(CCM_STEEP_SLOPE_TOP);
+                }
+                if is_butt_slide(s.action) && s.pos[1] > 1200.0 && s.hdist(CCM_STEEP_SLOPE_MID) < 1800.0 {
+                    return Some(CCM_STEEP_SLOPE_MID);
+                }
+            }
+            Some(m.pos)
+        } else {
+            self.baby(s).map(|b| b.pos)
+        }
     }
     fn steer_button(&self, s: &St) -> u16 {
+        if self.holding_baby(s) {
+            // In hands-free carry near Mother Penguin, press `Z_TRIG` while grounded
+            // and moving to trigger 0-frame `ACT_CROUCH_SLIDE` pre-dialog release
+            // (skips 25f `ACT_PLACING_DOWN`; ignored harmlessly in `ACT_HOLD_WALKING`).
+            if let Some(m) = s.find(self.mother)
+                && (s.action & obrrt_core::layout::ACT_FLAG_AIR) == 0
+                && !is_butt_slide(s.action)
+                && s.forward_vel > 8.0
+                && s.dist(m.pos) < MOTHER_RADIUS + 80.0
+            {
+                return obrrt_core::buttons::Z_TRIG;
+            }
+            return 0;
+        }
         match self.baby(s) {
-            Some(b) if !s.holding && s.dist(b.pos) < 180.0 => B_BUTTON,
+            Some(b)
+                if !s.holding
+                    && s.dist(b.pos) < 180.0
+                    && s.find(self.mother).is_none_or(|m| !self.baby_crouch_dropped_at_mother(s, b, m.pos)) =>
+            {
+                B_BUTTON
+            }
             _ => 0,
         }
     }
@@ -1311,7 +1410,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
                 if !star_missing(b, star) {
                     continue;
                 }
-                if g.value == KTQ_WON {
+                if g.value == obrrt_core::KOOPA_RACE_WON {
                     // Won, KtQ still on his way: wait for him (KoopaRace::Await), then KTQ_CLAIM.
                     out.push(Arc::new(KtqAwait { racer: o.id, goal: g.id, zone: b.zone(), star }));
                 } else if o.action == KTQ_ACT_RACE {
@@ -1404,6 +1503,177 @@ mod tests {
         assert_eq!(met, Some(4), "{etas:?}");
         let f: Vec<f64> = etas.iter().map(|e| e.frames()).collect();
         assert!(f.windows(2).all(|w| w[1] < w[0]), "ETA not decreasing: {f:?}");
+    }
+
+    #[test]
+    fn return_baby_prefers_ccm_steep_slope_butt_slide_over_cliff_freefall() {
+        let mother = obj("bhvTuxiesMother", 3, [3310.0, -4653.0, 4731.0], 0, 0);
+        let baby = obj("bhvSmallPenguin", 5, [-850.0, 3350.0, -850.0], 0, 0);
+        let mk = |pos: [f32; 3], action: u32, fv: f32| {
+            let mut s = with(st(LEVEL_CCM, 1, pos, action), vec![mother.clone(), baby.clone()]);
+            s.holding = true;
+            s.held_slot = Some(5);
+            s.forward_vel = fv;
+            s
+        };
+        let rb = ReturnBaby {
+            baby_home: baby.id.home,
+            mother: mother.id,
+            zone: (LEVEL_CCM as u16, 1),
+            star: (4, 1),
+        };
+        let start = mk([-850.0, 3350.0, -850.0], ACT_WALKING, 20.0);
+        // On cabin roof holding baby -> steer_target guides to steep-slope entry, not off the cliff!
+        assert_eq!(rb.steer_target(&start), Some(CCM_STEEP_SLOPE_TOP));
+
+        let mut mem = Mem::default();
+        let e_roof = rb.eta(&start, &start, &mut mem).frames();
+        // Slow horizontal cliff freefall toward Mama (y=2933, closer in 3D Euclidean distance!)
+        let freefall = mk([0.0, 2933.0, 400.0], ACT_FREEFALL, 24.0);
+        let e_freefall = rb.eta(&freefall, &start, &mut mem).frames();
+        // Steep-slope ACT_HOLD_BUTT_SLIDE lock-on at y=2933 (-1257, 2933, -500) building speed (fv=65)
+        let slide_top = mk(CCM_STEEP_SLOPE_TOP, ACT_HOLD_BUTT_SLIDE, 65.0);
+        let e_slide_top = rb.eta(&slide_top, &start, &mut mem).frames();
+        // Steep-slope mid-run at (-1717, 838, 531) at fv=95
+        let slide_mid = mk(CCM_STEEP_SLOPE_MID, ACT_HOLD_BUTT_SLIDE, 95.0);
+        let e_slide_mid = rb.eta(&slide_mid, &start, &mut mem).frames();
+
+        assert!(
+            e_slide_top + 50.0 < e_freefall,
+            "steep-slope butt-slide ({e_slide_top:.1}) must strongly beat horizontal cliff freefall ({e_freefall:.1})"
+        );
+        assert!(
+            e_slide_mid < e_slide_top && e_slide_top < e_roof,
+            "steep-slope descent must decrease monotonically: roof={e_roof:.1} -> top={e_slide_top:.1} -> mid={e_slide_mid:.1}"
+        );
+        assert_eq!(rb.steer_target(&slide_top), Some(CCM_STEEP_SLOPE_MID));
+        // Once down near Mama (y <= 500), steer directly to Mama!
+        let near_mama = mk([2800.0, -4500.0, 4400.0], ACT_WALKING, 24.0);
+        assert_eq!(rb.steer_target(&near_mama), Some(mother.pos));
+    }
+
+    #[test]
+    fn return_baby_butt_slide_entry_from_cabin_roof_is_monotonic_at_low_entry_speed() {
+        let mother = obj("bhvTuxiesMother", 3, [3310.0, -4653.0, 4731.0], 0, 0);
+        let baby = obj("bhvSmallPenguin", 5, [-850.0, 3350.0, -850.0], 0, 0);
+        let mk = |pos: [f32; 3], action: u32, fv: f32| {
+            let mut s = with(st(LEVEL_CCM, 1, pos, action), vec![mother.clone(), baby.clone()]);
+            s.holding = true;
+            s.held_slot = Some(5);
+            s.forward_vel = fv;
+            s
+        };
+        let rb = ReturnBaby {
+            baby_home: baby.id.home,
+            mother: mother.id,
+            zone: (LEVEL_CCM as u16, 1),
+            star: (4, 1),
+        };
+        let mut mem = Mem::default();
+        let roof_edge = mk([-1188.0, 3267.0, -575.0], ACT_WALKING, 24.0);
+        let above_slope = mk(CCM_STEEP_SLOPE_TOP, ACT_FREEFALL, 20.0);
+        // Realistic initial butt-slide landing speed (fv=20..40) must immediately beat
+        // hovering on the cabin roof edge or above the slope (no +36..+47f ETA cliff!).
+        let slide_fv20 = mk(CCM_STEEP_SLOPE_TOP, ACT_HOLD_BUTT_SLIDE, 20.0);
+        let slide_fv40 = mk(CCM_STEEP_SLOPE_TOP, ACT_HOLD_BUTT_SLIDE, 40.0);
+        let slide_fv65 = mk(CCM_STEEP_SLOPE_TOP, ACT_HOLD_BUTT_SLIDE, 65.0);
+
+        let e_edge = rb.eta(&roof_edge, &roof_edge, &mut mem).frames();
+        let e_above = rb.eta(&above_slope, &roof_edge, &mut mem).frames();
+        let e_s20 = rb.eta(&slide_fv20, &roof_edge, &mut mem).frames();
+        let e_s40 = rb.eta(&slide_fv40, &roof_edge, &mut mem).frames();
+        let e_s65 = rb.eta(&slide_fv65, &roof_edge, &mut mem).frames();
+
+        assert!(
+            e_edge > e_above && e_above > e_s20 && e_s20 > e_s40 && e_s40 > e_s65,
+            "cabin-roof -> butt-slide entry must decrease monotonically: edge={e_edge:.1} above={e_above:.1} s20={e_s20:.1} s40={e_s40:.1} s65={e_s65:.1}"
+        );
+    }
+
+    #[test]
+    fn return_baby_rewards_hands_free_crouch_drop_and_penalizes_holding_placing_down() {
+        let m_pos = [3310.0, -4653.0, 4731.0];
+        let mother = |act: i32| obj("bhvTuxiesMother", 3, m_pos, act, 0);
+        let mk_baby = |pos: [f32; 3], held_state: u32| {
+            let mut b = obj("bhvSmallPenguin", 5, pos, 5, 0);
+            b.id.home = [-850, 3350, -850];
+            b.held_state = held_state;
+            b
+        };
+        let m0 = mother(0);
+        let rb = ReturnBaby {
+            baby_home: [-850, 3350, -850],
+            mother: m0.id,
+            zone: (LEVEL_CCM as u16, 1),
+            star: (4, 1),
+        };
+        let mut mem = Mem::default();
+        let start = {
+            let mut s = with(
+                st(LEVEL_CCM, 1, [3000.0, -4653.0, 4500.0], ACT_WALKING),
+                vec![m0.clone(), mk_baby([3000.0, -4653.0, 4500.0], 1)],
+            );
+            s.holding = true;
+            s.held_slot = Some(5);
+            s.forward_vel = 28.0;
+            s
+        };
+
+        // 1. Approaching Mother Penguin grounded in hands-free carry -> steer_button presses Z_TRIG!
+        let mut near_hold = with(
+            st(LEVEL_CCM, 1, [3180.0, -4653.0, 4630.0], ACT_WALKING),
+            vec![m0.clone(), mk_baby([3180.0, -4653.0, 4630.0], 1)],
+        );
+        near_hold.frame = 10;
+        near_hold.holding = true;
+        near_hold.held_slot = Some(5);
+        near_hold.forward_vel = 28.0;
+        assert_eq!(rb.steer_button(&near_hold), obrrt_core::buttons::Z_TRIG);
+
+        // 2. Exact Z crouch-slide drop frame (`s.holding = false`, `b.held_state = 3` HELD_DROPPED,
+        //    `m.action = 0` at d=136u from Mother): must NOT slap +BABY_GRAB_FRAMES (+12f) and must
+        //    NOT press B_BUTTON to re-grab the just-dropped baby!
+        let mut crouch_drop = with(
+            st(LEVEL_CCM, 1, [3200.0, -4653.0, 4650.0], ACT_CROUCH_SLIDE),
+            vec![m0.clone(), mk_baby([3200.0, -4653.0, 4650.0], 3)],
+        );
+        crouch_drop.frame = 11;
+        crouch_drop.holding = false;
+        crouch_drop.held_slot = None;
+        let e_drop = rb.eta(&crouch_drop, &start, &mut mem).frames();
+        assert!(e_drop <= 1.0, "crouch-dropped baby beside Mother must not get +BABY_GRAB_FRAMES: got {e_drop}");
+        assert_eq!(rb.steer_button(&crouch_drop), 0, "must not press B to re-grab crouch-dropped baby");
+
+        // Accidental HELD_FREE drop far from Mother still pays +BABY_GRAB_FRAMES!
+        let mut far_drop = with(
+            st(LEVEL_CCM, 1, [2000.0, -4653.0, 3500.0], ACT_WALKING),
+            vec![m0.clone(), mk_baby([2000.0, -4653.0, 3500.0], 0)],
+        );
+        far_drop.frame = 11;
+        assert!(rb.eta(&far_drop, &start, &mut mem).frames() > BABY_GRAB_FRAMES);
+
+        // 3. On `m.action == 1` (DIALOG_058): both reach Eta::Done, but hands-free (`!holding`)
+        //    has `done_frames == 0.0` while still-holding pays the full +25.0f ACT_PLACING_DOWN tax!
+        let mut done_free = with(
+            st(LEVEL_CCM, 1, [3200.0, -4653.0, 4650.0], ACT_CROUCH_SLIDE),
+            vec![mother(1), mk_baby([3200.0, -4653.0, 4650.0], 0)],
+        );
+        done_free.frame = 12;
+        done_free.holding = false;
+        done_free.held_slot = None;
+
+        let mut done_holding = with(
+            st(LEVEL_CCM, 1, [3200.0, -4653.0, 4650.0], ACT_WALKING),
+            vec![mother(1), mk_baby([3200.0, -4653.0, 4650.0], 1)],
+        );
+        done_holding.frame = 12;
+        done_holding.holding = true;
+        done_holding.held_slot = Some(5);
+
+        assert!(rb.eta(&done_free, &start, &mut mem).done());
+        assert!(rb.eta(&done_holding, &start, &mut mem).done());
+        assert_eq!(rb.done_frames(&done_free, &mem), 0.0);
+        assert_eq!(rb.done_frames(&done_holding, &mem), TUXIE_PLACING_DOWN_PENALTY);
     }
 
     #[test]

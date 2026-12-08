@@ -243,6 +243,9 @@ impl Objective for Enter {
     fn kind(&self) -> &'static str {
         "Painting::Enter"
     }
+    fn target_level(&self) -> Option<u16> {
+        Some(self.painting.dest as u16)
+    }
     fn key(&self) -> String {
         match self.progress {
             Some(p) => format!("Painting {} p{:016x}", self.painting.name, p),

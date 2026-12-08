@@ -8,6 +8,8 @@ pub mod dyngeo;
 pub mod features;
 pub mod flags;
 pub mod geo;
+pub mod rng;
+pub mod target;
 pub mod king;
 pub mod layout;
 pub mod mover;
@@ -24,6 +26,11 @@ pub use state_hash::{CourseProfile, StateHashInfo, read_state_hash, state_hash_u
 pub use records::earliest_near;
 pub use version::Version;
 pub use sm64_binds::{GamePad, buttons};
+
+/// Mario has grabbed the Grand Star (`ACT_JUMBO_STAR_CUTSCENE`).
+pub const ACT_JUMBO_STAR_CUTSCENE: u32 = 0x1909;
+/// Mario is squished under a dynamic ceiling/crusher (`ACT_SQUISHED`, `sm64.h`).
+pub const ACT_SQUISHED: u32 = 0x0002_0339;
 
 static EARLY_DIALOG_END: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
@@ -59,6 +66,9 @@ impl std::fmt::Display for ObjId {
     }
 }
 
+/// Race endpoint `Obj::value` after Mario wins, before Koopa spawns his star.
+pub const KOOPA_RACE_WON: i32 = 11;
+
 /// One object in the game's object pool, as an objective sees it.
 #[derive(Debug, Clone)]
 pub struct Obj {
@@ -83,6 +93,8 @@ pub struct Obj {
     pub intangible_timer: i32,
     /// Facing yaw (`oFaceAngleYaw`), 0..65536 with 0 facing +z.
     pub yaw: i32,
+    /// Unclamped object face pitch and roll (collision rotation uses their low 16 bits).
+    pub pitch_roll: [i32; 2],
     /// The four s16 fields at 0x1AC..0x1B4 (rawData words 0x49-0x4A),
     /// behaviour-specific. The racing penguin's: oRacingPenguinFinalTextbox,
     /// oRacingPenguinMarioWon, oRacingPenguinReachedBottom,
@@ -133,9 +145,13 @@ pub struct St {
     pub water_level: i16,
     /// The camera's yaw: the stick is relative to it.
     pub cam_yaw: i16,
+    /// Camera selection flags (`sSelectionFlags`): bit 0 toggles Lakitu (`0x0005`) vs Mario (`0x0004`) camera via `R_TRIG`.
+    pub cam_selection: u16,
     pub action: u32,
     pub mario_flags: u32,
     pub holding: bool,
+    /// Last rendered held-object position, which can persist through a zone change.
+    pub holp: [f32; 3],
     /// Pool slot of the held object.
     pub held_slot: Option<u16>,
     /// Red coins collected in this course.
@@ -152,6 +168,8 @@ pub struct St {
     /// Mario's health, 0x000 to 0x880; `>> 8` is the number of wedges.
     pub health: i16,
     pub play_mode: i16,
+    /// `sDelayedWarpOp` (`WARP_OP_NONE = 0`; non-zero when a delayed/death warp is armed).
+    pub delayed_warp_op: i16,
     pub transition: i16,
     /// Open dialog (`gDialogID`), -1 if none; whether it ends in a yes/no
     /// choice (`gLastDialogResponse`).
@@ -193,17 +211,31 @@ pub struct St {
     /// The floor's normal (`floor->normal`); [0, 0, 0] when there is none.
     /// `floor_normal[1]` is the slope's cosine (1 = flat).
     pub floor_normal: [f32; 3],
+    /// The ceiling's normal (`ceil->normal`); [0, 0, 0] when there is none.
+    /// `ceil_normal[1]` > -0.5 indicates a steep ceiling (`act_squished` slide).
+    pub ceil_normal: [f32; 3],
     /// Pool slot of the object the floor belongs to (`floor->object`, a
     /// moving or solid object's collision), `None` for level geometry.
     pub floor_obj: Option<u16>,
+    /// Pool slot of the object the ceiling belongs to (`ceil->object`, e.g.
+    /// Thwomp/Whomp/Grindel/TTC moving geometry), `None` for level geometry.
+    pub ceil_obj: Option<u16>,
     /// That object's `oVelY` and `oPosY`. Platforms that rise by setting
     /// oPosY directly leave oVelY at 0; the rise per frame is then the
     /// difference of `floor_obj_y` (or `floor_y`) between frames.
     pub floor_obj_vy: Option<f32>,
     pub floor_obj_y: Option<f32>,
+    /// `squishTimer` (`gMarioStates + 0xB4`): 0 = normal, 0xFF = actively
+    /// squished in `ACT_SQUISHED`, 1..=30 = post-squish pancake penalty
+    /// (blocks B/Z, disables double jump, quarters stick magnitude).
+    pub squish_timer: u8,
     /// `actionTimer`: frames in the current action for actions that count
     /// it (e.g. the long-jump landing's A window).
     pub action_timer: u16,
+    pub action_state: u16,
+    pub prev_action: u32,
+    /// Reference yaw for the cannon's signed ±quarter-turn aiming range.
+    pub cannon_base_yaw: Option<i16>,
     /// Frames left on Mario's cap (`MARIO_capTimer`, 0 without a timed cap): the wing/metal/vanish cap's window.
     pub cap_timer: u16,
     /// Normal of the wall Mario last collided with (`m->wall`), if any. The
@@ -222,6 +254,8 @@ pub struct St {
     pub rng_seed: u16,
     /// Current global frame counter (`gGlobalTimer`).
     pub global_timer: u32,
+    /// Active time-stop bitmask (`gTimeStopState`, e.g. `0x4a` star-spawn freeze, `0x42` dialog).
+    pub time_stop: u32,
     pub objects: Option<Arc<Vec<Obj>>>,
 }
 
@@ -279,6 +313,16 @@ impl St {
 
     pub fn action_has(&self, flag: u32) -> bool {
         self.action & flag != 0
+    }
+
+    /// Vertical clearance between Mario's ceiling and floor (`ceilHeight - floorHeight`).
+    pub fn ceil_gap(&self) -> f32 {
+        self.ceil_y - self.floor_y
+    }
+
+    /// Whether Mario is currently in `ACT_SQUISHED` (`0x0002_0339`).
+    pub fn is_squished(&self) -> bool {
+        self.action == ACT_SQUISHED
     }
 
     /// Whether the player is in control: normal play, not in a cutscene,
@@ -748,6 +792,13 @@ pub trait Objective: Send + Sync {
 
     // ---- hints ----
 
+    /// Analytic input proposals evaluated as ordinary first-generation individuals.
+    fn gen0_seeds(&self, _start: &St) -> Vec<Vec<GamePad>> { Vec::new() }
+
+    /// Analytic proposals whose world-space stick needs the live camera or
+    /// contact state. Replay them once to record raw first-generation inputs.
+    fn gen0_policies(&self, _start: &St) -> Vec<(usize, PadPolicy)> { Vec::new() }
+
     /// A fixed way to play it (menus, macros) instead of the controller.
     fn fixed(&self) -> Option<Budget> {
         None
@@ -850,6 +901,39 @@ pub trait Objective: Send + Sync {
     fn exists_in(&self, _s: &St) -> bool {
         true
     }
+    /// Optional `(course, index)` (1-based course, 0-based star index `0..=6`)
+    /// targeted by this directive (e.g. `Star::Collect`). Used by `oss2` to
+    /// gate out wrong-star directives when `--trial-goal` pins `req_stars`.
+    fn target_star(&self) -> Option<(i16, u8)> {
+        None
+    }
+    /// Optional destination SM64 level ID targeted by a hub/warp entrance
+    /// directive (e.g. `Painting::Enter`, `BowserStage::Enter`,
+    /// `SecretEntrance::Enter`, `TtcClock::EnterAt`, `Tech::Climb3F`,
+    /// `Tech::EndlessStairsBlj`). Used by `oss2` to focus castle-hub GA
+    /// budget on the `--trial-goal` destination level.
+    fn target_level(&self) -> Option<u16> {
+        None
+    }
+    /// Optional destination SM64 `(level, area)` zone targeted by a hub/warp
+    /// entrance directive. Defaults to `(level, 1)` when `target_level()` is set.
+    fn target_zone(&self) -> Option<(u16, u8)> {
+        self.target_level().map(|l| (l, 1))
+    }
+    /// Whether this directive can lead toward a concrete non-hub destination
+    /// `goal_level` when Mario is currently in a castle hub (`L6 / L16 / L26`).
+    ///
+    /// Default: if `target_zone()` is `Some((dest, _))` and `dest` is a non-hub
+    /// level, returns `dest == goal_level`. Multi-destination gateways such as
+    /// `StarDoor::Enter` override this to allow prerequisite doors on the path
+    /// to `goal_level` (and room-exit doors when Mario is currently inside a
+    /// gated room) while suppressing unrelated doors.
+    fn allows_hub_target(&self, _st: &St, goal_level: u16) -> bool {
+        match self.target_zone() {
+            Some((dest, _)) if !matches!(dest, 6 | 16 | 26) => dest == goal_level,
+            _ => true,
+        }
+    }
     /// The game versions this objective applies to; empty (the default) =
     /// every version. Tag only objectives that rely on version-specific game
     /// behaviour; generators drop the ones tagged for other versions
@@ -902,5 +986,99 @@ pub mod hooks {
         if let Some(f) = NODE.get() {
             f(id, parent, st);
         }
+    }
+}
+
+/// Hard controller button constraints applied to every search-generated input:
+/// forbidden bits are always cleared, held bits are always set.
+/// Used for strict `0xA` (`forbid = A_BUTTON`) and `0.5xA` (`hold = A_BUTTON`) searches.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ButtonConstraints {
+    pub forbid: u16,
+    pub hold: u16,
+}
+
+impl ButtonConstraints {
+    pub fn new(forbid: u16, hold: u16) -> anyhow::Result<Self> {
+        anyhow::ensure!(
+            forbid & hold == 0,
+            "--forbid-buttons (0x{forbid:04x}) and --hold-buttons (0x{hold:04x}) overlap on 0x{:04x}",
+            forbid & hold
+        );
+        Ok(Self { forbid, hold })
+    }
+
+    pub const fn is_empty(self) -> bool {
+        self.forbid == 0 && self.hold == 0
+    }
+
+    #[inline]
+    pub const fn apply(self, mut pad: GamePad) -> GamePad {
+        pad.button = (pad.button & !self.forbid) | (self.hold & !self.forbid);
+        pad
+    }
+}
+
+/// Parse a button mask specification like `A`, `A,Z`, `B,C-UP`, or `0x8000`
+/// into an N64 controller `u16` bitmask.
+pub fn parse_button_mask(spec: &str) -> anyhow::Result<u16> {
+    let trimmed = spec.trim();
+    anyhow::ensure!(!trimmed.is_empty(), "button mask cannot be empty");
+    if matches!(trimmed.to_ascii_lowercase().as_str(), "none" | "off") {
+        return Ok(0);
+    }
+    let mut mask: u16 = 0;
+    for raw in trimmed.split(',') {
+        let tok = raw.trim();
+        anyhow::ensure!(!tok.is_empty(), "empty token in button mask {spec:?}");
+        let bit: u16 = if let Some(hex) = tok.strip_prefix("0x").or_else(|| tok.strip_prefix("0X")) {
+            u16::from_str_radix(hex, 16)
+                .map_err(|_| anyhow::anyhow!("invalid hex button mask {tok:?}"))?
+        } else if tok.chars().all(|c| c.is_ascii_digit()) {
+            tok.parse::<u16>()
+                .map_err(|_| anyhow::anyhow!("invalid numeric button mask {tok:?} (must fit in u16)"))?
+        } else {
+            match tok.to_ascii_uppercase().as_str() {
+                "A" | "A_BUTTON" => buttons::A_BUTTON,
+                "B" | "B_BUTTON" => buttons::B_BUTTON,
+                "Z" | "Z_TRIG" => buttons::Z_TRIG,
+                "START" | "S" | "START_BUTTON" => buttons::START_BUTTON,
+                "DU" | "DUP" | "D-UP" | "D_UP" | "U_JPAD" => buttons::U_JPAD,
+                "DD" | "DDOWN" | "D-DOWN" | "D_DOWN" | "D_JPAD" => buttons::D_JPAD,
+                "DL" | "DLEFT" | "D-LEFT" | "D_LEFT" | "L_JPAD" => buttons::L_JPAD,
+                "DR" | "DRIGHT" | "D-RIGHT" | "D_RIGHT" | "R_JPAD" => buttons::R_JPAD,
+                "L" | "L_TRIG" => buttons::L_TRIG,
+                "R" | "R_TRIG" => buttons::R_TRIG,
+                "CU" | "CUP" | "C-UP" | "C_UP" | "U_CBUTTONS" => buttons::U_CBUTTONS,
+                "CD" | "CDOWN" | "C-DOWN" | "C_DOWN" | "D_CBUTTONS" => buttons::D_CBUTTONS,
+                "CL" | "CLEFT" | "C-LEFT" | "C_LEFT" | "L_CBUTTONS" => buttons::L_CBUTTONS,
+                "CR" | "CRIGHT" | "C-RIGHT" | "C_RIGHT" | "R_CBUTTONS" => buttons::R_CBUTTONS,
+                _ => anyhow::bail!("unknown button name {tok:?} in {spec:?} (expected A,B,Z,START,L,R,CU,CD,CL,CR,DU,DD,DL,DR or 0xMASK)"),
+            }
+        };
+        mask |= bit;
+    }
+    Ok(mask)
+}
+
+#[cfg(test)]
+mod button_constraint_tests {
+    use super::*;
+
+    #[test]
+    fn parse_and_apply_button_constraints() {
+        assert_eq!(parse_button_mask("A").unwrap(), buttons::A_BUTTON);
+        assert_eq!(parse_button_mask("a,z").unwrap(), buttons::A_BUTTON | buttons::Z_TRIG);
+        assert_eq!(parse_button_mask("0x8000").unwrap(), buttons::A_BUTTON);
+        assert_eq!(parse_button_mask("B,C-UP,0x0010").unwrap(), buttons::B_BUTTON | buttons::U_CBUTTONS | buttons::R_TRIG);
+        assert_eq!(parse_button_mask("none").unwrap(), 0);
+        assert!(parse_button_mask("").is_err());
+        assert!(parse_button_mask("NOPE").is_err());
+        assert!(ButtonConstraints::new(buttons::A_BUTTON, buttons::A_BUTTON).is_err());
+
+        let c = ButtonConstraints::new(buttons::A_BUTTON, buttons::Z_TRIG).unwrap();
+        let out = c.apply(GamePad::new(buttons::A_BUTTON | buttons::B_BUTTON, 42, -17));
+        assert_eq!(out.button, buttons::B_BUTTON | buttons::Z_TRIG);
+        assert_eq!((out.stick_x, out.stick_y), (42, -17));
     }
 }

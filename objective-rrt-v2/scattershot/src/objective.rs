@@ -16,6 +16,11 @@ use obrrt_core::St;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::port::{
+    CastleFloor, DEFAULT_SOFT_BRIDGE_FRAMES, PortField, PortFieldValue, PortKey,
+    PortProjectContext, PortSpec, StitchMode, pack_zone, water_step_from_st,
+};
+
 pub type Key = Vec<(u16, u8, i32)>;
 
 /// Optional RNG matching strictness on a declarative soft stitch anchor.
@@ -128,6 +133,10 @@ pub trait Objective: Send + Sync {
     fn stage_bonus(&self, _st: &St) -> Option<i32> {
         None
     }
+    /// Optional cumulative Frame-0 lower bound declared on Stage (states with `frame < min_frames` do not match).
+    fn stage_min_frames(&self) -> Option<u32> {
+        None
+    }
     /// Optional cumulative Frame-0 time barrier declared on Stage (`frames > max_frames` pruned).
     fn stage_max_frames(&self) -> Option<u32> {
         None
@@ -168,6 +177,19 @@ pub struct Spec {
     pub name: Option<String>,
     #[serde(default)]
     pub doc: Option<String>,
+    /// Legacy alias marking this facet as a declarative segment boundary so its key
+    /// entries are projected by [`Tree::boundary_key`]. Prefer `stitch_mode` + `port_fields`.
+    #[serde(default)]
+    pub boundary: bool,
+    /// Declarative Markov stitchability contract (`"hard"` | `"soft"` | `{"soft": {"max_bridge_frames": N}}`).
+    /// When omitted: `Stage` groups default to `Hard`, `stitch`-enabled facets (e.g. `RngLens`)
+    /// default to `Soft`, and regular internal facets are non-ports (`None`).
+    #[serde(default)]
+    pub stitch_mode: Option<StitchMode>,
+    /// Optional explicit subset of [`PortField`]s projected at this facet boundary.
+    /// When empty, `Hard` ports default to hub/course warp fields and `Soft` ports anchor on `SoftLens(id)`.
+    #[serde(default)]
+    pub port_fields: Vec<PortField>,
     #[serde(default)]
     pub params: Value,
     #[serde(default)]
@@ -181,6 +203,20 @@ pub struct Inst {
     pub kind: String,
     pub name: Option<String>,
     pub doc: Option<String>,
+    /// Effective boundary flag (`spec.boundary || stitch_mode.is_some() || !port_fields.is_empty()`).
+    pub boundary: bool,
+    /// Explicit `"boundary": true` authored in the JSON spec (for validation/linting).
+    #[serde(skip)]
+    pub boundary_explicit: bool,
+    /// Effective stitchability mode for this facet (`None` for ordinary internal facets).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stitch_mode: Option<StitchMode>,
+    /// Explicit `"stitch_mode"` authored in the JSON spec (for validation/linting).
+    #[serde(skip)]
+    pub stitch_mode_explicit: Option<StitchMode>,
+    /// Optional explicit `port_fields` authored on this facet.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub port_fields: Vec<PortField>,
     pub params: Value,
     pub children: Vec<usize>,
     pub fields: Vec<&'static str>,
@@ -240,6 +276,8 @@ fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
 }
 
 pub struct Tree {
+    /// Parsed once. Facets still emit only key fields.
+    pub bindings: Vec<(usize, Vec<obrrt_core::target::BoundDirective>)>,
     pub insts: Vec<Inst>,
     pub objects: bool,
     /// Ids of the group objectives, in route (pre-order) order.
@@ -248,10 +286,31 @@ pub struct Tree {
     pub stitch_ids: Vec<(usize, StitchSpec)>,
     /// Precomputed ids of `RngLens` facets for O(1) spatial scoping of `Rng::Toggle`.
     pub rng_lens_ids: Vec<usize>,
+    /// Precomputed ids of `Busy` facets so `Tree::key_with_zone_frames` can detect
+    /// when `self.busy(st)` is true without an active `Busy` facet in the current branch.
+    pub busy_ids: Vec<u16>,
+    /// Precomputed per-objective boundary mask (`inst.boundary`) for O(1) `boundary_key` projection.
+    pub boundary_ids: Vec<bool>,
+    /// Fast-path flag: true iff any facet explicitly declared `stitch_mode` or `port_fields`.
+    pub has_custom_ports: bool,
     /// Top-level run config (populated from `"config"` when using split atlas files).
     pub config: RunConfig,
     /// The atlas file's `"version"` (None: unstamped, US).
     pub version: Option<String>,
+}
+
+pub fn parse_bindings(raw: &Value) -> Result<Vec<obrrt_core::target::BoundDirective>> {
+    raw.as_array()
+        .ok_or_else(|| anyhow::anyhow!("expected an array"))?
+        .iter()
+        .enumerate()
+        .map(|(i, v)| {
+            let b: obrrt_core::target::BoundDirective =
+                serde_json::from_value(v.clone()).map_err(|e| anyhow::anyhow!("[{i}]: {e}"))?;
+            b.validate().map_err(|e| anyhow::anyhow!("[{i}]: {e}"))?;
+            Ok(b)
+        })
+        .collect()
 }
 
 impl Tree {
@@ -276,7 +335,19 @@ impl Tree {
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
         let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
-        Ok(Tree { insts, objects, groups, stitch_ids, rng_lens_ids, config, version })
+        let busy_ids = insts.iter().filter(|i| i.kind == "Busy").map(|i| i.id as u16).collect();
+        let boundary_ids = insts.iter().map(|i| i.boundary).collect();
+        let has_custom_ports = insts
+            .iter()
+            .any(|i| i.stitch_mode_explicit.is_some() || !i.port_fields.is_empty());
+        let mut bindings = Vec::new();
+        for inst in &insts {
+            if let Some(raw) = inst.params.get("bound_directives") {
+                let directives = parse_bindings(raw).map_err(|e| anyhow::anyhow!("{} bound_directives: {e}", inst.name.as_deref().unwrap_or(&inst.kind)))?;
+                if !directives.is_empty() { bindings.push((inst.id, directives)); }
+            }
+        }
+        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, busy_ids, boundary_ids, has_custom_ports, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -285,9 +356,12 @@ impl Tree {
         self.groups.iter().find(|&&i| self.insts[i].obj.in_group(st)).map_or(0, |&i| i as u16)
     }
 
-    /// Whether any objective says `st` is busy (a door animation, a dialog, a menu).
+    /// Whether any objective says `st` is busy (a door animation, a dialog, a menu),
+    /// or Mario is frozen in a pure SM64 `TIME_STOP_ENABLED | TIME_STOP_MARIO_AND_DOORS`
+    /// cutscene (e.g. `0x4a` star-spawn / boss-death / switch cutscene).
     pub fn busy(&self, st: &St) -> bool {
         self.insts.iter().any(|i| i.obj.busy(st))
+            || crate::objectives::busy::is_pure_time_stop_cutscene(st)
     }
 
     /// Whether any active facet in the atlas tracks red coins for `st`.
@@ -394,6 +468,16 @@ impl Tree {
         self.insts.get(group).and_then(|inst| inst.params.get("stage_bonus").and_then(|v| v.as_i64()).map(|v| v as i32))
     }
 
+    /// Cumulative Frame-0 lower bound for `st` (from active Stage).
+    pub fn stage_min_frames(&self, st: &St) -> Option<u32> {
+        let g = self.group(st) as usize;
+        if g > 0 {
+            self.insts[g].obj.stage_min_frames()
+        } else {
+            None
+        }
+    }
+
     /// Cumulative Frame-0 time barrier for `st` (from active Stage).
     pub fn stage_max_frames(&self, st: &St) -> Option<u32> {
         let g = self.group(st) as usize;
@@ -412,6 +496,11 @@ impl Tree {
         } else {
             None
         }
+    }
+
+    /// Static cumulative Frame-0 lower bound configured on group id `group`.
+    pub fn group_min_frames(&self, group: usize) -> Option<u32> {
+        self.insts.get(group).and_then(|inst| inst.obj.stage_min_frames())
     }
 
     /// Static cumulative Frame-0 time barrier configured on group id `group`.
@@ -500,15 +589,207 @@ impl Tree {
         })
     }
 
+    /// Root and the selected Stage own bindings directly. A local facet is
+    /// active when it or one of its children contributed to the evaluated key.
+    pub fn active_bindings<'a>(
+        &'a self,
+        st: &St,
+        group: usize,
+        zone_frames: Option<u32>,
+        key: &'a [(u16, u8, i32)],
+    ) -> impl Iterator<Item = &'a obrrt_core::target::BoundDirective> {
+        // A gate such as Near can have zero fields and zero children. Observe
+        // its normal decision to open during a pure evaluation of this state.
+        let mut open = Vec::new();
+        if self
+            .bindings
+            .iter()
+            .any(|(id, _)| *id != 0 && self.insts[*id].fields.is_empty())
+        {
+            let mut cx = Cx {
+                insts: &self.insts,
+                st,
+                cur: 0,
+                key: Vec::new(),
+                absorbed: false,
+                zone_frames,
+                open: Some(&mut open),
+            };
+            self.insts[0].obj.eval(st, &mut cx);
+        }
+        self.bindings
+            .iter()
+            .filter(move |(id, _)| {
+                if *id == 0 || *id == group {
+                    return true;
+                }
+                let inst = &self.insts[*id];
+                let owner = self
+                    .groups
+                    .iter()
+                    .rev()
+                    .find(|&&stage| stage <= *id && *id < self.insts[stage].end);
+                !inst.obj.is_group()
+                    && owner.is_none_or(|&stage| stage == group)
+                    && (open.contains(id)
+                        || key
+                            .iter()
+                            .any(|&(facet, _, _)| (*id..inst.end).contains(&(facet as usize))))
+            })
+            .flat_map(|(_, bindings)| bindings)
+            .filter(|b| b.weight > 0.0)
+    }
+
     pub fn key(&self, st: &St) -> Key {
         self.key_with_zone_frames(st, None)
+    }
+
+    /// Whether objective `id` contributes to [`Tree::boundary_key`].
+    #[inline]
+    pub fn is_boundary(&self, id: usize) -> bool {
+        self.boundary_ids.get(id).copied().unwrap_or(false)
+    }
+
+    /// Returns the effective [`StitchMode`] of objective `id` (`None` for non-port facets).
+    #[inline]
+    pub fn stitch_mode(&self, id: usize) -> Option<StitchMode> {
+        self.insts.get(id).and_then(|i| i.stitch_mode)
+    }
+
+    /// Builds the effective [`PortSpec`] for objective `id` (respecting explicit
+    /// `stitch_mode` and `port_fields` when authored, with zero-boilerplate defaults).
+    pub fn port_spec(&self, id: usize) -> PortSpec {
+        let Some(inst) = self.insts.get(id) else {
+            return PortSpec::default_hard_hub();
+        };
+        let stitch = inst.stitch_mode.unwrap_or(StitchMode::Hard);
+        if !inst.port_fields.is_empty() {
+            return PortSpec::new(inst.port_fields.clone(), stitch);
+        }
+        match stitch {
+            StitchMode::Hard => {
+                let is_hub = inst
+                    .params
+                    .get("level")
+                    .and_then(|v| v.as_u64())
+                    .is_some_and(|l| matches!(l, 6 | 16 | 26));
+                if is_hub {
+                    PortSpec::default_hard_hub()
+                } else {
+                    PortSpec::default_hard_course()
+                }
+            }
+            StitchMode::Soft { max_bridge_frames } => {
+                PortSpec::soft_lens(id as u16, max_bridge_frames)
+            }
+        }
+    }
+
+    /// Projects `st` onto a canonical [`PortKey`] for the active Stage (and any active
+    /// `Soft` stitch facets in its subtree).
+    ///
+    /// Fast path: when no active soft lenses exist and the active Stage uses default
+    /// `Hard` port fields, projects directly without allocating intermediate facet keys.
+    pub fn port_key(&self, st: &St, exit_from_level: u16) -> (PortKey, StitchMode) {
+        let g = self.group(st) as usize;
+        let active_soft = self.stitch_facets(st);
+        let spec = if g > 0 {
+            self.port_spec(g)
+        } else if matches!(st.level, 6 | 16 | 26) {
+            PortSpec::default_hard_hub()
+        } else {
+            PortSpec::default_hard_course()
+        };
+
+        // Also check for any explicitly marked `stitch_mode: soft` child inside the active group.
+        let mut soft_ids: Vec<(u16, u16)> = active_soft
+            .iter()
+            .map(|&(id, sp)| (id, sp.bridge_frames.min(u16::MAX as u32) as u16))
+            .collect();
+        if self.has_custom_ports && g > 0 {
+            let g_end = self.insts[g].end;
+            for cid in (g + 1)..g_end {
+                if let Some(StitchMode::Soft { max_bridge_frames }) = self.insts[cid].stitch_mode_explicit
+                    && !soft_ids.iter().any(|&(id, _)| id == cid as u16)
+                {
+                    soft_ids.push((cid as u16, max_bridge_frames));
+                }
+            }
+        }
+
+        if soft_ids.is_empty() && !spec.fields.iter().any(|f| matches!(f, PortField::SoftLens(_))) {
+            let ctx = PortProjectContext {
+                exit_from_level,
+                facet_key: &[],
+                custom: None,
+                canonicalize_rng: false,
+            };
+            return (spec.project(st, &ctx), spec.stitch);
+        }
+
+        let full_key = self.key(st);
+        let ctx = PortProjectContext {
+            exit_from_level,
+            facet_key: &full_key,
+            custom: None,
+            canonicalize_rng: false,
+        };
+        let mut pk = spec.project(st, &ctx);
+        let mut mode = spec.stitch;
+        for &(sid, bridge) in &soft_ids {
+            let entries: Vec<(u16, u8, i32)> = full_key
+                .iter()
+                .copied()
+                .filter(|&(oid, _, _)| oid == sid)
+                .collect();
+            if !entries.is_empty() {
+                pk.insert(PortField::SoftLens(sid), PortFieldValue::FacetEntries(entries));
+                mode = StitchMode::Soft { max_bridge_frames: bridge };
+            }
+        }
+        (pk, mode)
+    }
+
+    /// Projects an already-evaluated full bucket `key` onto the exact subset of
+    /// entries emitted by `boundary`-marked facets (explicit `"boundary": true`,
+    /// `stitch_mode` / `port_fields` facets, `Stage` groups, and `stitch`-enabled facets).
+    pub fn boundary_key_from_key(&self, key: &[(u16, u8, i32)]) -> Key {
+        key.iter().copied().filter(|&(id, _, _)| self.is_boundary(id as usize)).collect()
+    }
+
+    /// Computes the exact subset of [`Tree::key`] belonging to `boundary`-marked facets.
+    pub fn boundary_key(&self, st: &St) -> Key {
+        self.boundary_key_with_zone_frames(st, None)
+    }
+
+    /// Computes [`Tree::boundary_key`] with an optional per-zone elapsed frame count.
+    pub fn boundary_key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
+        let full = self.key_with_zone_frames(st, zone_frames);
+        self.boundary_key_from_key(&full)
     }
 
     /// Computes the key for `st` with an optional per-zone elapsed frame count
     /// (`frames - entry_frames`) exposed to phase-aware lenses via [`Cx::zone_frames`].
     pub fn key_with_zone_frames(&self, st: &St, zone_frames: Option<u32>) -> Key {
-        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false, zone_frames };
+        let mut cx = Cx { insts: &self.insts, st, cur: 0, key: Vec::new(), absorbed: false, zone_frames, open: None };
         self.insts[0].obj.eval(st, &mut cx);
+        // Never allow a `busy` state (e.g. `time_stop = 0x4a` star-spawn cutscene) to
+        // alias and permanently dominate a later controllable `!busy` state at the same
+        // `(x, y, z)` bucket when the active Stage has no `Busy` child (e.g. `Busy` was
+        // only placed on a later Stage or omitted).
+        if self.busy(st) && !cx.key.iter().any(|(id, _, _)| self.busy_ids.contains(id)) {
+            let bk = crate::objectives::busy::busy_kind(st);
+            if bk != 0 {
+                cx.key.push((0, 251, bk));
+                if bk == 2 {
+                    cx.key.push((0, 252, st.dialog as i32));
+                }
+                if st.time_stop != 0 && matches!(bk, 1 | 2 | 5) {
+                    cx.key.push((0, 253, crate::objectives::busy::pack_time_stop_pos(st.pos)));
+                }
+                cx.key.sort_unstable();
+            }
+        }
         cx.key
     }
 }
@@ -526,11 +807,32 @@ fn add(spec: &Spec, insts: &mut Vec<Inst>) -> Result<usize> {
     if id > u16::MAX as usize || obj.fields().len() > 256 {
         bail!("too many objectives or fields");
     }
+    let boundary_explicit = spec.boundary;
+    let stitch_mode_explicit = spec.stitch_mode;
+    let stitch_mode = stitch_mode_explicit.or_else(|| {
+        if let Some(sp) = obj.stitch_spec() {
+            Some(StitchMode::Soft {
+                max_bridge_frames: sp.bridge_frames.min(u16::MAX as u32) as u16,
+            })
+        } else if obj.is_group() {
+            Some(StitchMode::Hard)
+        } else {
+            None
+        }
+    });
+    let boundary = boundary_explicit
+        || stitch_mode.is_some()
+        || !spec.port_fields.is_empty();
     insts.push(Inst {
         id,
         kind: spec.kind.clone(),
         name: spec.name.clone(),
         doc: spec.doc.clone(),
+        boundary,
+        boundary_explicit,
+        stitch_mode,
+        stitch_mode_explicit,
+        port_fields: spec.port_fields.clone(),
         params,
         children: Vec::new(),
         fields: obj.fields().to_vec(),
@@ -553,6 +855,7 @@ pub struct Cx<'a> {
     key: Key,
     /// Set by [`Cx::absorb`]: nothing more is written.
     absorbed: bool,
+    open: Option<&'a mut Vec<usize>>,
     /// Optional elapsed frames in the current zone (`frames - entry_frames`).
     pub zone_frames: Option<u32>,
 }
@@ -600,6 +903,9 @@ impl Cx<'_> {
     }
 
     pub fn all_children(&mut self) {
+        if !self.absorbed && let Some(open) = &mut self.open {
+            open.push(self.cur);
+        }
         for i in 0..self.n_children() {
             self.child(i);
         }

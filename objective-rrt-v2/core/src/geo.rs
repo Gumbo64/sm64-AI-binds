@@ -117,6 +117,7 @@ fn col_index(ix: i32, iz: i32) -> usize {
 }
 
 /// A static floor triangle: vertices, normal, type.
+#[derive(Clone)]
 pub struct Tri {
     pub v: [[f32; 3]; 3],
     pub n: [f32; 3],
@@ -636,22 +637,39 @@ pub fn read_floors(m: &[u8]) -> (Vec<Tri>, HashSet<u32>) {
     read_list(m, crate::layout::SPATIAL_PARTITION_FLOORS as usize)
 }
 
-/// Every static wall triangle in the partition, deduplicated.
+/// Every static wall triangle in the partition, deduplicated in exact per-ROM
+/// spatial-partition cell-list order (preserving the last-colliding wall order
+/// used by SM64's `find_wall_collisions` / `perform_air_step`).
 pub fn read_walls(m: &[u8]) -> Vec<Tri> {
     read_list(m, crate::layout::SPATIAL_PARTITION_WALLS as usize).0
 }
 
 fn read_list(m: &[u8], list: usize) -> (Vec<Tri>, HashSet<u32>) {
+    read_partition(m, partition(), list, |_| true)
+}
+
+/// Snapshot the moving partition for the quarter-step wall and floor probes.
+pub fn dynamic_faces(m: &[u8], list: usize) -> Vec<Tri> {
+    read_partition(m, crate::layout::addrs().gDynamicSurfacePartition as usize, list, |_| true).0
+}
+
+/// Read floor triangles belonging to one object in the live dynamic partition.
+pub fn platform_floors(m: &[u8], object: u32) -> Vec<Tri> {
+    read_partition(m, crate::layout::addrs().gDynamicSurfacePartition as usize, 0,
+        |surf| rd_u32(m, surf + SURFACE_OBJECT) == Some(object)).0
+}
+
+fn read_partition(m: &[u8], base: usize, list: usize, include: impl Fn(usize) -> bool) -> (Vec<Tri>, HashSet<u32>) {
     let mut seen = HashSet::new();
     let mut tris = Vec::new();
     for cell in 0..CELLS * CELLS {
-        let head = partition() + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
+        let head = base + cell * 24 + list * crate::layout::SURFACE_NODE_SIZE;
         let mut node = rd_u32(m, head).unwrap_or(0);
         let mut guard = 0;
         while node != 0 && guard < 100_000 {
             guard += 1;
             let Some(surf) = rd_u32(m, node as usize + 4) else { break };
-            if surf != 0 && seen.insert(surf) {
+            if surf != 0 && seen.insert(surf) && include(surf as usize) {
                 let s = surf as usize;
                 let v = |k: usize| -> Option<[f32; 3]> {
                     Some([rd_i16(m, s + k)? as f32, rd_i16(m, s + k + 2)? as f32, rd_i16(m, s + k + 4)? as f32])
@@ -825,6 +843,12 @@ pub fn observe(m: &[u8], st: &St) {
 // changes nothing in the game or the search.
 
 static WANT_FLOORS: AtomicBool = AtomicBool::new(false);
+static STATIC_GEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Generation counter bumped whenever static floor/wall/water snapshots are stored.
+pub fn static_geo_gen() -> usize {
+    STATIC_GEN.load(Ordering::Acquire)
+}
 
 fn floor_cache() -> &'static RwLock<HashMap<Zone, Arc<[Tri]>>> {
     static C: OnceLock<RwLock<HashMap<Zone, Arc<[Tri]>>>> = OnceLock::new();
@@ -882,7 +906,16 @@ pub fn observe_floors(m: &[u8], st: &St) {
         ceil_cache().write().unwrap().entry(zone).or_insert_with(|| read_ceils(m).into());
         water_cache().write().unwrap().entry(zone).or_insert_with(|| read_water(m).into());
         floor_cache().write().unwrap().entry(zone).or_insert_with(|| tris.into());
+        STATIC_GEN.fetch_add(1, Ordering::AcqRel);
     }
+}
+
+/// Installs static floor, wall, and water snapshots for `zone` (tests and diagnostics).
+pub fn insert_static_surfaces(zone: Zone, floors: Vec<Tri>, walls: Vec<Tri>, water: Vec<EnvBox>) {
+    wall_cache().write().unwrap().insert(zone, walls.into());
+    water_cache().write().unwrap().insert(zone, water.into());
+    floor_cache().write().unwrap().insert(zone, floors.into());
+    STATIC_GEN.fetch_add(1, Ordering::AcqRel);
 }
 
 /// Every static ceiling triangle in the partition, deduplicated.
@@ -968,6 +1001,208 @@ pub fn floor_below(tris: &[Tri], x: f32, z: f32, y_max: f32) -> Option<f32> {
         }
     }
     best
+}
+
+/// A static wall triangle hit near a query position.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WallHit {
+    /// Closest point on the wall triangle to the query torso height.
+    pub point: [f32; 3],
+    /// Centroid of the hit wall triangle (distinguishes concave vs convex corners).
+    pub center: [f32; 3],
+    /// Unit horizontal wall normal `[nx, nz]` pointing away from the wall toward Mario.
+    pub normal: [f32; 2],
+    /// Horizontal distance from query position to `point`.
+    pub hdist: f32,
+}
+
+/// Closest point on triangle `(a, b, c)` to point `p` (Ericson RTCD §5.1.5).
+pub fn closest_point_on_tri(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    let sub = |u: [f32; 3], v: [f32; 3]| [u[0] - v[0], u[1] - v[1], u[2] - v[2]];
+    let dot = |u: [f32; 3], v: [f32; 3]| u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return a;
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return b;
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        return [a[0] + v * ab[0], a[1] + v * ab[1], a[2] + v * ab[2]];
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return c;
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        return [a[0] + w * ac[0], a[1] + w * ac[1], a[2] + w * ac[2]];
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        return [b[0] + w * (c[0] - b[0]), b[1] + w * (c[1] - b[1]), b[2] + w * (c[2] - b[2])];
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w]
+}
+
+/// Static wall faces whose front side lies within `max_dist` horizontally of `pos`
+/// and vertically overlaps `[pos[1] + y_lo, pos[1] + y_hi]`, sorted nearest-first
+/// and deduplicated by wall plane.
+pub fn nearby_walls(walls: &[Tri], pos: [f32; 3], max_dist: f32, y_lo: f32, y_hi: f32) -> Vec<WallHit> {
+    let p_ref = [pos[0], pos[1] + 50.0, pos[2]];
+    let mut hits: Vec<WallHit> = Vec::new();
+    for t in walls {
+        if t.n[1].abs() >= 0.35 {
+            continue;
+        }
+        let nl = t.n[0].hypot(t.n[2]);
+        if nl <= 0.5 {
+            continue;
+        }
+        let y_min = t.v[0][1].min(t.v[1][1]).min(t.v[2][1]);
+        let y_max = t.v[0][1].max(t.v[1][1]).max(t.v[2][1]);
+        if y_max < pos[1] + y_lo || y_min > pos[1] + y_hi {
+            continue;
+        }
+        let x_min = t.v[0][0].min(t.v[1][0]).min(t.v[2][0]);
+        let x_max = t.v[0][0].max(t.v[1][0]).max(t.v[2][0]);
+        let z_min = t.v[0][2].min(t.v[1][2]).min(t.v[2][2]);
+        let z_max = t.v[0][2].max(t.v[1][2]).max(t.v[2][2]);
+        if pos[0] < x_min - max_dist || pos[0] > x_max + max_dist || pos[2] < z_min - max_dist || pos[2] > z_max + max_dist {
+            continue;
+        }
+        let n = [t.n[0] / nl, t.n[2] / nl];
+        // One-sided wall test: Mario must be on the front side (normal pointing toward Mario).
+        let sd = (pos[0] - t.v[0][0]) * n[0] + (pos[2] - t.v[0][2]) * n[1];
+        if sd < -10.0 || sd > max_dist {
+            continue;
+        }
+        let q = closest_point_on_tri(p_ref, t.v[0], t.v[1], t.v[2]);
+        if q[1] < pos[1] + y_lo || q[1] > pos[1] + y_hi {
+            continue;
+        }
+        let hd = (pos[0] - q[0]).hypot(pos[2] - q[2]);
+        if hd <= max_dist {
+            let center = [
+                (t.v[0][0] + t.v[1][0] + t.v[2][0]) / 3.0,
+                (t.v[0][1] + t.v[1][1] + t.v[2][1]) / 3.0,
+                (t.v[0][2] + t.v[1][2] + t.v[2][2]) / 3.0,
+            ];
+            hits.push(WallHit { point: q, center, normal: n, hdist: hd });
+        }
+    }
+    hits.sort_by(|a, b| a.hdist.total_cmp(&b.hdist));
+    let mut dedup: Vec<WallHit> = Vec::with_capacity(hits.len().min(8));
+    for h in hits {
+        let dup = dedup.iter().any(|e| {
+            let dot = e.normal[0] * h.normal[0] + e.normal[1] * h.normal[1];
+            let sep = (e.point[0] - h.point[0]).hypot(e.point[2] - h.point[2]);
+            dot > 0.96 && sep < 200.0
+        });
+        if !dup {
+            dedup.push(h);
+        }
+    }
+    dedup
+}
+
+/// Result of SM64's ROM-ordered `perform_air_step` wall-collision check
+/// (`find_wall_collisions` keeps the **last** colliding wall in the cell list,
+/// and triggers `AIR_STEP_HIT_WALL` / zeroes `fv` when the angle between
+/// Mario's facing yaw and that wall's outward normal exceeds `135°`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AirWallHit {
+    /// Unit horizontal outward normal `[nx, nz]` of the LAST colliding wall.
+    pub wall_normal: [f32; 2],
+    /// Angle (degrees, `0..=180`) between Mario's facing and `wall_normal`.
+    pub angle_deg: f32,
+    /// `true` when `angle_deg > 135.0` (exact `AIR_STEP_HIT_WALL` threshold).
+    pub hits_wall: bool,
+    /// Total number of colliding walls resolved in cell-list order.
+    pub num_walls: usize,
+}
+
+/// Simulates SM64's air-step wall-collision resolution (`radius = 50.0`,
+/// `offsetY = 50.0`) over `walls` in **exact slice (cell-list) order**,
+/// keeping the LAST colliding wall and testing the `> 135°` head-on bonk rule.
+///
+/// Captures JP vs US concave-corner differences (e.g. RR:S4 inside corner where
+/// JP orders z-walls before x-walls while US orders x-walls before z-walls).
+pub fn air_hit_wall_risk(walls: &[Tri], pos: [f32; 3], yaw: i16) -> Option<AirWallHit> {
+    const RADIUS: f32 = 50.0;
+    const OFFSET_Y: f32 = 50.0;
+    let mut x = pos[0];
+    let y = pos[1] + OFFSET_Y;
+    let mut z = pos[2];
+    let mut last_wall: Option<[f32; 2]> = None;
+    let mut num_walls = 0usize;
+
+    for t in walls {
+        if t.n[1].abs() >= 0.35 {
+            continue;
+        }
+        let nl = t.n[0].hypot(t.n[2]);
+        if nl <= 0.5 {
+            continue;
+        }
+        let y_min = t.v[0][1].min(t.v[1][1]).min(t.v[2][1]);
+        let y_max = t.v[0][1].max(t.v[1][1]).max(t.v[2][1]);
+        if y < y_min || y > y_max {
+            continue;
+        }
+        let nx = t.n[0] / nl;
+        let nz = t.n[2] / nl;
+        let sd = (x - t.v[0][0]) * nx + (z - t.v[0][2]) * nz;
+        if sd < -1.0 || sd > RADIUS + 0.5 {
+            continue;
+        }
+        let q = closest_point_on_tri([x, y, z], t.v[0], t.v[1], t.v[2]);
+        let hd = (x - q[0]).hypot(z - q[2]);
+        if hd > RADIUS + 0.5 || (q[1] - y).abs() > 2.0 {
+            continue;
+        }
+        let push = (RADIUS - sd).max(0.0);
+        x += nx * push;
+        z += nz * push;
+        num_walls += 1;
+        last_wall = Some([nx, nz]);
+    }
+
+    let wn = last_wall?;
+    let rad = yaw as f32 * std::f32::consts::TAU / 65536.0;
+    let fx = rad.sin();
+    let fz = rad.cos();
+    let dot = (fx * wn[0] + fz * wn[1]).clamp(-1.0, 1.0);
+    let angle_deg = dot.acos().to_degrees();
+    Some(AirWallHit {
+        wall_normal: wn,
+        angle_deg,
+        hits_wall: angle_deg > 135.0,
+        num_walls,
+    })
+}
+
+/// Zone-cached convenience wrapper around [`air_hit_wall_risk`] using the
+/// observed per-ROM static wall list for `zone`.
+pub fn air_hit_wall(zone: Zone, pos: [f32; 3], yaw: i16) -> Option<AirWallHit> {
+    let walls = static_walls(zone)?;
+    air_hit_wall_risk(&walls, pos, yaw)
 }
 
 #[cfg(test)]
@@ -1086,5 +1321,69 @@ mod tests {
             .collect();
         let d = Mesh::build_rooms(&door, true).path_dist(a, b).unwrap();
         assert!(d < 2000.0, "{d}");
+    }
+
+    #[test]
+    fn nearby_walls_front_side_height_and_corridor_dedup() {
+        // Two facing walls forming a corridor along Z: left wall at x=0 facing +X, right wall at x=400 facing -X.
+        let walls = vec![
+            Tri { v: [[0.0, 0.0, -500.0], [0.0, 500.0, -500.0], [0.0, 500.0, 500.0]], n: [1.0, 0.0, 0.0], kind: 0, room: 0 },
+            Tri { v: [[0.0, 0.0, -500.0], [0.0, 500.0, 500.0], [0.0, 0.0, 500.0]], n: [1.0, 0.0, 0.0], kind: 0, room: 0 },
+            Tri { v: [[400.0, 0.0, -500.0], [400.0, 500.0, 500.0], [400.0, 500.0, -500.0]], n: [-1.0, 0.0, 0.0], kind: 0, room: 0 },
+            Tri { v: [[400.0, 0.0, -500.0], [400.0, 0.0, 500.0], [400.0, 500.0, 500.0]], n: [-1.0, 0.0, 0.0], kind: 0, room: 0 },
+        ];
+        // Standing inside corridor at x=120: sees both walls, deduplicated to 2 hits (left nearest at 120, right at 280).
+        let hits = nearby_walls(&walls, [120.0, 100.0, 0.0], 350.0, -60.0, 220.0);
+        assert_eq!(hits.len(), 2, "{hits:?}");
+        assert!((hits[0].hdist - 120.0).abs() < 1.0);
+        assert!((hits[0].normal[0] - 1.0).abs() < 1e-4);
+        assert!((hits[1].hdist - 280.0).abs() < 1.0);
+        assert!((hits[1].normal[0] + 1.0).abs() < 1e-4);
+
+        // Behind the left wall (x=-100): neither wall faces Mario -> empty.
+        assert!(nearby_walls(&walls, [-100.0, 100.0, 0.0], 350.0, -60.0, 220.0).is_empty());
+        // Above wall height (y=900): outside height band -> empty.
+        assert!(nearby_walls(&walls, [120.0, 900.0, 0.0], 350.0, -60.0, 220.0).is_empty());
+    }
+
+    #[test]
+    fn air_hit_wall_risk_matches_jp_vs_us_concave_corner_wall_order() {
+        // Exact RR:S4 inside corner measured in REPORT_v38 (fable):
+        // Mario at (357, -996, 3929), yaw = -10788 (~-59.3 deg).
+        // Two walls:
+        //   - x = 307 wall, outward normal (+1, 0, 0) -> angle ~149 deg (> 135 -> AIR_STEP_HIT_WALL!)
+        //   - z = 3979 wall, outward normal (0, 0, -1) -> angle ~121 deg (<= 135 -> NO HIT!)
+        let x_wall = Tri {
+            v: [[307.0, -1100.0, 3700.0], [307.0, -1100.0, 4200.0], [307.0, -600.0, 3950.0]],
+            n: [1.0, 0.0, 0.0],
+            kind: 0,
+            room: 0,
+        };
+        let z_wall = Tri {
+            v: [[150.0, -1100.0, 3979.0], [650.0, -1100.0, 3979.0], [357.0, -600.0, 3979.0]],
+            n: [0.0, 0.0, -1.0],
+            kind: 0,
+            room: 0,
+        };
+        let pos = [357.0, -996.0, 3929.0];
+        let yaw: i16 = -10788;
+
+        // US cell-list order: x-wall first, z-wall last -> z-wall wins (121 deg -> no hit!).
+        let us_hit = air_hit_wall_risk(&[x_wall.clone(), z_wall.clone()], pos, yaw).unwrap();
+        assert_eq!(us_hit.num_walls, 2);
+        assert_eq!(us_hit.wall_normal, [0.0, -1.0]);
+        assert!((us_hit.angle_deg - 120.7).abs() < 1.0, "us angle={}", us_hit.angle_deg);
+        assert!(!us_hit.hits_wall, "US corner order must NOT trigger AIR_STEP_HIT_WALL");
+
+        // JP cell-list order: z-wall first, x-wall last -> x-wall wins (149 deg -> AIR_STEP_HIT_WALL!).
+        let jp_hit = air_hit_wall_risk(&[z_wall.clone(), x_wall.clone()], pos, yaw).unwrap();
+        assert_eq!(jp_hit.num_walls, 2);
+        assert_eq!(jp_hit.wall_normal, [1.0, 0.0]);
+        assert!((jp_hit.angle_deg - 149.3).abs() < 1.0, "jp angle={}", jp_hit.angle_deg);
+        assert!(jp_hit.hits_wall, "JP corner order MUST trigger AIR_STEP_HIT_WALL");
+
+        // On JP, steering yaw >= -8192 (e.g. -7000) stays <= 135 deg against the x-wall -> safe!
+        let jp_safe = air_hit_wall_risk(&[z_wall, x_wall], pos, -7000).unwrap();
+        assert!(!jp_safe.hits_wall, "yaw -7000 must clear the 135 deg bonk threshold (angle={})", jp_safe.angle_deg);
     }
 }

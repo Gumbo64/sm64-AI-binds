@@ -1,0 +1,1047 @@
+use crate::moves::{cannon, modes::pad, slope, water_air};
+use obrrt_core::buttons::{
+    A_BUTTON, B_BUTTON, L_CBUTTONS, R_CBUTTONS, R_TRIG, START_BUTTON, Z_TRIG,
+};
+use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLYING, ACT_IN_CANNON};
+use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
+use obrrt_core::{GamePad, PadPolicy, St, dist, frames_for, geo};
+
+const RAD: f32 = std::f32::consts::TAU / 65536.;
+const LONG_JUMP: u32 = 0x03000888;
+const LONG_LAND: u32 = 0x00000479;
+const CROUCH_SLIDE: u32 = 0x04808459;
+const AIR_HIT_WALL: u32 = 0x000008a7;
+const WALL_KICK_AIR: u32 = 0x03000886;
+const DIVE: u32 = 0x0188088a;
+const DOUBLE_LAND: u32 = 0x04000472;
+const WING_CAP: u32 = 8;
+const MAX_FRAMES: usize = 240;
+
+fn angle(x: f32, z: f32) -> i16 {
+    (x.atan2(z) / RAD).round() as i32 as i16
+}
+
+/// Exact SM64 N64 analog stick quantization (`adjust_analog_stick` in `game_init.c`).
+/// Returns `(stick_x, stick_y, stick_mag)` with deadzone `|raw| < 8` and `mag <= 64`.
+pub fn adjust_n64_stick(raw_x: i8, raw_y: i8) -> (f32, f32, f32) {
+    let adj = |v: i8| -> f32 {
+        if v <= -8 {
+            (v as i32 + 6) as f32
+        } else if v >= 8 {
+            (v as i32 - 6) as f32
+        } else {
+            0.0
+        }
+    };
+    let (mut sx, mut sy) = (adj(raw_x), adj(raw_y));
+    let mut mag = sx.hypot(sy);
+    if mag > 64.0 {
+        sx *= 64.0 / mag;
+        sy *= 64.0 / mag;
+        mag = 64.0;
+    }
+    (sx, sy, mag)
+}
+
+/// Exact SM64 `(intended_yaw, intended_mag)` produced by raw integer N64 `(raw_x, raw_y)`
+/// for a given `cam_yaw`. Returns `None` when inside the `±7` deadzone.
+pub fn intended_yaw_for_stick(raw_x: i8, raw_y: i8, cam_yaw: i16) -> Option<(i16, f32)> {
+    let (sx, sy, mag) = adjust_n64_stick(raw_x, raw_y);
+    if mag <= 0.0 {
+        return None;
+    }
+    let intended_mag = (mag / 64.0) * (mag / 64.0) * 32.0;
+    let rel = angle(sx, -sy);
+    Some((cam_yaw.wrapping_add(rel), intended_mag))
+}
+
+/// Find the exact integer N64 stick `(raw_x, raw_y)` that minimizes `|achieved_yaw - desired_yaw|`
+/// subject to `intended_mag >= min_mag` (max `32.0`). Returns `(raw_x, raw_y, signed_yaw_err)`.
+pub fn exact_stick_for_yaw(desired_yaw: i16, cam_yaw: i16, min_mag: f32) -> (i8, i8, i16) {
+    let rel = desired_yaw.wrapping_sub(cam_yaw) as f32 * RAD;
+    let (sin_r, cos_r) = rel.sin_cos();
+    let mut best = (0i8, -127i8, i16::MAX, f32::INFINITY);
+    let mut consider = |rx: i8, ry: i8| {
+        let Some((iyaw, imag)) = intended_yaw_for_stick(rx, ry, cam_yaw) else {
+            return;
+        };
+        if imag + 1e-4 < min_mag {
+            return;
+        }
+        let err = iyaw.wrapping_sub(desired_yaw);
+        let aerr = err.unsigned_abs();
+        let best_aerr = best.2.unsigned_abs();
+        let mag_pen = (32.0 - imag).abs();
+        if aerr < best_aerr || (aerr == best_aerr && mag_pen < best.3) {
+            best = (rx, ry, err, mag_pen);
+        }
+    };
+    // Cardinal / diagonal probes plus full-resolution sweep along both axes of the target ray.
+    for rx in [0i8, 127, -128] {
+        for ry in [0i8, 127, -128] {
+            consider(rx, ry);
+        }
+    }
+    for r in 8..=127 {
+        let rf = r as f32;
+        let x0 = (rf * sin_r).round() as i32;
+        let y0 = (-rf * cos_r).round() as i32;
+        for dx in -2..=2 {
+            let rx = (x0 + dx).clamp(-128, 127) as i8;
+            for dy in -2..=2 {
+                let ry = (y0 + dy).clamp(-128, 127) as i8;
+                consider(rx, ry);
+            }
+        }
+    }
+    (best.0, best.1, best.2)
+}
+
+/// Candidate plan for achieving an exact sub-angle `desired_yaw`, optionally using a 1-frame
+/// camera-rotation pre-step (`C-Left`, `C-Right`, or `R`) when `desired_yaw` falls inside a
+/// discrete N64 stick gap at the current `cam_yaw`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PreStepAnglePlan {
+    pub pre_pad: Option<GamePad>,
+    pub main_pad: GamePad,
+    pub achieved_yaw: i16,
+    pub yaw_error: i16,
+}
+
+/// Evaluate exact discrete N64 stick reachability for `desired_yaw`. If direct `(sx, sy)` at
+/// `s.cam_yaw` leaves `|err| > max_err` (e.g., inside the ±171 AU off-cardinal deadzone gap),
+/// evaluate 1-frame `C-Left`, `C-Right`, and `R` pre-camera-shift candidates that snap
+/// `desired_yaw` onto the discrete stick lattice.
+pub fn solve_sub_angle_with_camera_shift(
+    s: &St,
+    desired_yaw: i16,
+    max_err: u16,
+    min_mag: f32,
+    main_button: u16,
+) -> Vec<PreStepAnglePlan> {
+    let mut plans = Vec::new();
+    let (rx, ry, err) = exact_stick_for_yaw(desired_yaw, s.cam_yaw, min_mag);
+    plans.push(PreStepAnglePlan {
+        pre_pad: None,
+        main_pad: GamePad::new(main_button, rx, ry),
+        achieved_yaw: desired_yaw.wrapping_add(err),
+        yaw_error: err,
+    });
+    if err.unsigned_abs() <= max_err {
+        return plans;
+    }
+    // Canonical 1-frame Lakitu yaw shifts for C-Left (-22.5 deg / -0x1000), C-Right (+0x1000),
+    // and R camera toggle (shifts Lakitu toward Mario's facing + 180 deg).
+    let r_target_cam = s.yaw.wrapping_add(i16::MIN);
+    let r_delta = r_target_cam.wrapping_sub(s.cam_yaw).clamp(-0x0800, 0x0800);
+    let pre_shifts = [
+        (L_CBUTTONS, -0x1000i16),
+        (R_CBUTTONS, 0x1000i16),
+        (R_TRIG, if r_delta != 0 { r_delta } else { 0x0400 }),
+    ];
+    for (btn, dcam) in pre_shifts {
+        let shifted_cam = s.cam_yaw.wrapping_add(dcam);
+        let (sx, sy, serr) = exact_stick_for_yaw(desired_yaw, shifted_cam, min_mag);
+        if serr.unsigned_abs() < err.unsigned_abs() {
+            plans.push(PreStepAnglePlan {
+                pre_pad: Some(GamePad::new(btn, 0, 0)),
+                main_pad: GamePad::new(main_button, sx, sy),
+                achieved_yaw: desired_yaw.wrapping_add(serr),
+                yaw_error: serr,
+            });
+        }
+    }
+    plans.sort_by_key(|p| (p.yaw_error.unsigned_abs(), p.pre_pad.is_some()));
+    plans
+}
+
+/// Generate a legal `START` (`0x1000`) pause-buffer input sequence that pauses for
+/// `pause_frames` (minimum 1), unpauses with `START`, and delivers `action_pad` on
+/// frame 1 of unpause (useful for frame-1 button holds/releases and camera/RNG alignment).
+pub fn pause_buffer_plan(action_pad: GamePad, pause_frames: usize) -> Vec<GamePad> {
+    let hold = pause_frames.max(1);
+    let mut seq = Vec::with_capacity(hold + 3);
+    // Frame 0: trigger pause.
+    seq.push(GamePad::new(START_BUTTON, 0, 0));
+    // Intermediate pause frames (neutral, no START repeat).
+    for _ in 0..hold {
+        seq.push(GamePad::new(0, 0, 0));
+    }
+    // Unpause frame: press START while pre-positioning stick/buttons if desired.
+    seq.push(GamePad::new(START_BUTTON, action_pad.stick_x, action_pad.stick_y));
+    // Frame 1 of live gameplay after unpause: exact buffered action input.
+    seq.push(action_pad);
+    seq
+}
+
+/// Roots of dy = n*vy - g*n*(n-1)/2 (movement precedes gravity).
+/// After the first terminal-speed frame the descending inverse is linear.
+fn air_times(vy: f32, g: f32, dy: f32) -> Vec<f32> {
+    let b = vy + 0.5 * g;
+    let disc = b * b - 2. * g * dy;
+    if disc < 0. {
+        return vec![];
+    }
+    let terminal = ((vy + 75.) / g).ceil().max(0.);
+    let at_terminal = terminal * (vy - 0.5 * g * (terminal - 1.));
+    let mut roots = Vec::new();
+    for mut t in [(b - disc.sqrt()) / g, (b + disc.sqrt()) / g] {
+        if t > terminal {
+            t = terminal + (at_terminal - dy) / 75.;
+        }
+        if (0.5..=MAX_FRAMES as f32).contains(&t) && !roots.contains(&t) {
+            roots.push(t)
+        }
+    }
+    roots
+}
+
+/// Solve both axes in Mario's facing basis. Lateral stick adds up to 10u/f
+/// directly; longitudinal stick changes speed by up to 1.5u/f each frame.
+/// These are piecewise constant-drag proposals (the simulator handles crossings).
+pub(super) fn drift(
+    s: &St,
+    target: Point,
+    t: f32,
+    fv: f32,
+    long: bool,
+    yaw: i16,
+) -> Option<GamePad> {
+    let (sy, cy) = (yaw as f32 * RAD).sin_cos();
+    let [dx, _, dz] = sub(target, s.pos);
+    let along = dx * sy + dz * cy;
+    let side = (dx * cy - dz * sy) / (10. * t);
+    let drag = -0.35 * fv.signum()
+        + if fv < -16. {
+            2.
+        } else if fv > if long { 48. } else { 32. } {
+            -1.
+        } else {
+            0.
+        };
+    let accel = (2. * (along - t * fv) / (t * (t + 1.)) - drag) / 1.5;
+    let mag = side.hypot(accel);
+    if mag > 1.15 {
+        return None;
+    }
+    let rel = (yaw.wrapping_sub(s.cam_yaw) as f32) * RAD + side.atan2(accel);
+    let stick = 64. * mag.min(1.).sqrt();
+    Some(pad(A_BUTTON, stick * rel.sin(), -stick * rel.cos()))
+}
+
+fn kick_ready(s: &St) -> bool {
+    s.action == AIR_HIT_WALL && s.action_timer < 2 && s.prev_action & ACT_FLAG_AIR != 0
+}
+
+/// A kick can gain height but still come up short on horizontal travel. A
+/// dive on the following frame adds speed while preserving the kick's ascent.
+/// Use the target's vertical interval to time the change from acceleration
+/// to lateral correction, and remap the world stick through the live camera.
+pub(super) fn dive_policies(s: &St, volume: &Volume, kind: BoundKind) -> Vec<(usize, PadPolicy)> {
+    let kick = kick_ready(s);
+    if (kick && matches!(kind, BoundKind::Arc))
+        || (!kick
+            && (matches!(kind, BoundKind::Wallkick) || !matches!(s.action, WALL_KICK_AIR | DIVE)))
+    {
+        return vec![];
+    }
+    let target = volume.center();
+    let vy = if kick { 62. } else { s.vel[1] };
+    let near_y = volume.project([target[0], s.pos[1], target[2]])[1];
+    let bottom = volume.project([target[0], target[1] - 65536., target[2]])[1];
+    let dy = near_y - s.pos[1];
+    let roots = air_times(vy, 4., dy);
+    let Some(exit) = air_times(vy, 4., bottom - s.pos[1]).pop() else {
+        return vec![];
+    };
+    let enter = if dy > 0. {
+        let Some(t) = roots.first() else {
+            return vec![];
+        };
+        t.ceil() as usize
+    } else {
+        0
+    };
+    let limit = (exit.ceil() as usize + 2).clamp(2, 64);
+    if s.hdist(volume.project(s.pos)) > 48. * limit as f32 + 100. {
+        return vec![];
+    }
+    let yaw = if kick {
+        s.yaw.wrapping_add(i16::MIN)
+    } else {
+        s.yaw
+    };
+    let [dx, _, dz] = sub(target, s.pos);
+    let toward = angle(dx, dz).wrapping_sub(yaw) as f32 * RAD;
+    let dive = if kick {
+        Some(1)
+    } else {
+        (s.action != DIVE).then_some(0)
+    };
+    // Check the two integer frames around the continuous interval entry.
+    [enter, enter.saturating_sub(1)]
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, turn)| {
+            if i != 0 && turn == enter {
+                return None;
+            }
+            Some((
+                limit,
+                PadPolicy::new(move |traj, inputs| {
+                    let st = traj.last().unwrap();
+                    let n = inputs.len();
+                    let heading = if n < turn.max(usize::from(kick)) {
+                        yaw as f32 * RAD + toward.clamp(-0.6, 0.6)
+                    } else {
+                        let [x, _, z] = sub(target, st.pos);
+                        let (sin, cos) = (st.yaw as f32 * RAD).sin_cos();
+                        let lateral = x * cos - z * sin;
+                        // Reserve stick for forward acceleration while correcting
+                        // the lateral miss left by the wall or the incoming arc.
+                        st.yaw as f32 * RAD + (lateral / 10.).clamp(-1., 1.).atan2(0.75)
+                    };
+                    let rel = heading - st.cam_yaw as f32 * RAD;
+                    let button = (if n < turn || n == 0 && kick {
+                        A_BUTTON
+                    } else {
+                        0
+                    }) | if dive == Some(n) {
+                        A_BUTTON | B_BUTTON
+                    } else {
+                        0
+                    };
+                    GamePad::new(
+                        button,
+                        (95. * rel.sin()).round() as i8,
+                        (-95. * rel.cos()).round() as i8,
+                    )
+                }),
+            ))
+        })
+        .collect()
+}
+
+/// Estimate the residual approach after contact from the carried world-space
+/// slide vector. Heading penalizes a rollout that must turn before continuing.
+pub(super) fn rollout_cost(st: &St, target: &Volume) -> f64 {
+    let aim = target.project(st.pos);
+    let [dx, _, dz] = sub(aim, st.pos);
+    let distance = dx.hypot(dz);
+    if distance <= 0.01 {
+        return 0.;
+    }
+    let [vx, vz] = st.slide_vel;
+    let forward = (dx * vx + dz * vz) / distance;
+    let frames = ((dx * vx + dz * vz) / (vx * vx + vz * vz).max(1.)).clamp(0., 8.);
+    let end = add(st.pos, [vx * frames, 0., vz * frames]);
+    let (sin, cos) = (st.yaw as f32 * RAD).sin_cos();
+    let heading = (dx * sin + dz * cos) / distance;
+    let miss = frames_for(dist(end, target.project(end)));
+    let braking = if forward < 0. {
+        (-forward / 24.).min(2.)
+    } else {
+        0.
+    };
+    8. * miss / (8. + miss) + f64::from(1.5 * (1. - heading.clamp(-1., 1.)) + braking)
+}
+
+fn arc(
+    s: &St,
+    target: Point,
+    vy: f32,
+    fv: f32,
+    long: bool,
+    yaw: i16,
+    first: u16,
+) -> Vec<Vec<GamePad>> {
+    air_times(vy, if long { 2. } else { 4. }, target[1] - s.pos[1])
+        .into_iter()
+        .filter_map(|t| {
+            let p = drift(s, target, t, fv, long, yaw)?;
+            let mut pads = vec![p; t.round().max(1.) as usize];
+            pads[0].button = first;
+            Some(pads)
+        })
+        .collect()
+}
+
+pub(crate) fn flight_pads(s: &St, target: Point) -> Vec<GamePad> {
+    let mut model = water_air::Flyer::of(s);
+    let mut predicted = s.clone();
+    let mut pads = Vec::new();
+    let mut best = (dist(s.pos, target), 0);
+    for _ in 0..MAX_FRAMES {
+        predicted.pos = model.pos;
+        predicted.yaw = model.yaw;
+        predicted.pitch = model.pitch;
+        predicted.forward_vel = model.fv;
+        predicted.angle_vel = [model.pitch_vel, model.yaw_vel, 0];
+        let (cx, cy) = water_air::fly_pd(&predicted, target, false);
+        let p = pad(0, cx, cy);
+        // Quantize before evaluating the pitch/yaw response.
+        let adjusted =
+            |v: i8| (v as f32 - 6. * (v as f32).signum()) * ((v.unsigned_abs() >= 8) as u8 as f32);
+        water_air::fly_step(&mut model, adjusted(p.stick_x), adjusted(p.stick_y));
+        pads.push(p);
+        let miss = dist(model.pos, target);
+        if miss < best.0 {
+            best = (miss, pads.len())
+        }
+        if miss < 1. || (best.1 > 0 && pads.len() > best.1 + 24) {
+            break;
+        }
+    }
+    pads.truncate(best.1);
+    pads
+}
+
+fn turn_axis(mut delta: i32, x: bool, out: &mut Vec<GamePad>) {
+    while delta.abs() >= 15 {
+        let units = (delta as f32 / 10.).round().clamp(-64., 64.);
+        out.push(if x {
+            pad(0, -units, 0.)
+        } else {
+            pad(0, 0., -units)
+        });
+        delta -= units as i32 * 10;
+    }
+}
+
+pub(crate) fn cannon_pads(s: &St, target: Point) -> Vec<Vec<GamePad>> {
+    if s.action != ACT_IN_CANNON || s.action_state != 2 {
+        return Vec::new();
+    }
+    let [x, dy, z] = sub(target, s.pos);
+    let yaw = angle(x, z);
+    let reachable_yaw = s.cannon_base_yaw.map_or(yaw, |base| {
+        base.wrapping_add(yaw.wrapping_sub(base).clamp(-0x4000, 0x4000))
+    });
+    let wing = s.mario_flags & WING_CAP != 0;
+    let mut aims = Vec::new();
+    if reachable_yaw == yaw {
+        for root in [cannon::Root::Low, cannon::Root::High] {
+            if let Some(aim) = cannon::solve(x.hypot(z), dy, root) {
+                aims.push(aim);
+            }
+        }
+    }
+    if wing {
+        // At the apex n ≈ 100 sin(p). Solve the apex-height quadratic
+        // 5000 sin²(p) + 170 sin(p) = dy, then steer the remaining flight.
+        let sin = (2. * dy.max(0.)) / (170. + (170_f32.powi(2) + 20000. * dy.max(0.)).sqrt());
+        let pitch = (sin.min(1.).asin() / RAD).round() as i32;
+        aims.push((pitch.clamp(0, cannon::MAX_PITCH), f32::INFINITY));
+    }
+    let yaw = reachable_yaw;
+    let mut plans = Vec::new();
+    for (pitch, time) in aims {
+        let mut pads = Vec::new();
+        turn_axis(yaw.wrapping_sub(s.yaw) as i32, true, &mut pads);
+        turn_axis(pitch - s.pitch as i32, false, &mut pads);
+        pads.push(GamePad::new(A_BUTTON, 0, 0));
+        let vy = 100. * cannon::sins(pitch);
+        let apex = vy.floor() + 1.;
+        let hybrid = wing && time > apex;
+        let n = if hybrid { apex } else { time.round() };
+        if n > MAX_FRAMES as f32 {
+            continue;
+        }
+        pads.extend(std::iter::repeat_n(GamePad::new(0, 0, 0), n as usize));
+        if hybrid {
+            let (h, y) = cannon::at_frame(pitch, n);
+            let mut flying = s.clone();
+            flying.pos = add(
+                s.pos,
+                [
+                    h * cannon::sins(yaw as i32),
+                    y,
+                    h * cannon::coss(yaw as i32),
+                ],
+            );
+            flying.yaw = yaw;
+            flying.pitch = 0;
+            flying.angle_vel = [0; 3];
+            flying.action = ACT_FLYING;
+            flying.forward_vel = (100. * cannon::coss(pitch) - 0.05 * n).max(10.);
+            pads.extend(flight_pads(&flying, target));
+        }
+        if !plans.contains(&pads) {
+            plans.push(pads)
+        }
+    }
+    plans
+}
+
+/// Horizontal cross-section of a triangle at one of Mario's wall probe heights.
+fn wall_contacts(p: Point, w: &geo::Tri, r: f32) -> bool {
+    let mut cut = None;
+    for i in 0..3 {
+        let a = w.v[i];
+        let b = w.v[(i + 1) % 3];
+        if (a[1] > p[1]) == (b[1] > p[1]) {
+            continue;
+        }
+        let q = add(a, scale(sub(b, a), (p[1] - a[1]) / (b[1] - a[1])));
+        if let Some(prev) = cut {
+            let e = sub(q, prev);
+            let t = (dot(sub(p, prev), e) / dot(e, e).max(0.0001)).clamp(0., 1.);
+            return dist(p, add(prev, scale(e, t))) <= r;
+        }
+        cut = Some(q);
+    }
+    false
+}
+
+fn local(p: Point) -> Point {
+    p.map(|v| ((v.trunc().rem_euclid(65536.) as u16) as i16) as f32)
+}
+
+/// Invert a constant-speed release at quarter q. Mario faces away from the
+/// release ray. Every sampled position must clear both wall probe cylinders.
+fn release_speed(from: Point, target: Point, yaw: i16, q: u32, walls: &[geo::Tri]) -> Option<f32> {
+    let dir = [cannon::sins(yaw as i32), 0., cannon::coss(yaw as i32)];
+    let delta = sub(target, from);
+    let along = dot(delta, dir);
+    if along >= 0. || (delta[0] * dir[2] - delta[2] * dir[0]).abs() > 50. {
+        return None;
+    }
+    let speed = 4. * along / q as f32;
+    for step in 1..=q {
+        let p = local(add(from, scale(dir, speed * step as f32 / 4.)));
+        if p[0].abs() >= 8192.
+            || p[2].abs() >= 8192.
+            || walls.iter().any(|w| {
+                [30., 150.]
+                    .iter()
+                    .any(|&h| wall_contacts(add(p, [0., h, 0.]), w, 50.))
+            })
+        {
+            return None;
+        }
+    }
+    Some(speed)
+}
+
+pub(crate) fn blj_pads(s: &St, target: Point) -> Vec<Vec<GamePad>> {
+    let geometry = super::Collision {
+        walls: geo::static_walls(s.zone()).unwrap_or_default(),
+        floors: geo::static_floors(s.zone()).unwrap_or_default(),
+    };
+    blj_with_collision(s, target, &geometry)
+}
+
+fn blj_with_collision(s: &St, target: Point, geometry: &super::Collision) -> Vec<Vec<GamePad>> {
+    if !matches!(s.action, LONG_JUMP | LONG_LAND | CROUCH_SLIDE) || s.forward_vel >= -16. {
+        return vec![];
+    }
+    let walls = &geometry.walls;
+    let floors = &geometry.floors;
+    let mut plans = Vec::new();
+    for q in 1..=4 {
+        let Some(speed) = release_speed(s.pos, target, s.yaw, q, walls) else {
+            continue;
+        };
+        // In a two-frame re-jump cycle with full backwards stick and negative fv,
+        // air update adds 0.35 - 1.5 + 2 = 0.85 per frame. Invert the geometric
+        // recurrence v' = 1.5*v + 1.7 to pick the nearest release press.
+        let ratio = (speed + 3.4) / (s.forward_vel + 3.4);
+        if !(0.8..=1.5f32.powi(28)).contains(&ratio) {
+            continue;
+        }
+        let presses = (ratio.ln() / 1.5f32.ln()).round().max(0.) as usize;
+        // Rounding the inverse to whole presses changes each sample position.
+        // Check clearance again at the attainable speed, including PU floors.
+        let actual = (s.forward_vel + 3.4) * 1.5_f32.powi(presses as i32) - 3.4;
+        let dir = [cannon::sins(s.yaw as i32), 0., cannon::coss(s.yaw as i32)];
+        let end = add(s.pos, scale(dir, actual * q as f32 / 4.));
+        if release_speed(s.pos, end, s.yaw, q, walls).is_none()
+            || (!floors.is_empty() && {
+                (1..=q).any(|step| {
+                    let [x, y, z] = local(add(s.pos, scale(dir, actual * step as f32 / 4.)));
+                    geo::floor_below(floors, x, z, y + 78.).is_none()
+                })
+            })
+        {
+            continue;
+        }
+        let (sx, sy) = crate::moves::stick_dir(s, s.yaw as f32 * RAD + std::f32::consts::PI);
+        let mut pads = Vec::new();
+        if s.action == LONG_JUMP {
+            pads.push(GamePad::new(Z_TRIG, sx, sy))
+        }
+        for _ in 0..presses {
+            pads.push(GamePad::new(Z_TRIG | A_BUTTON, sx, sy));
+            pads.push(GamePad::new(Z_TRIG, sx, sy));
+        }
+        pads.push(GamePad::new(0, sx, sy));
+        if !plans.contains(&pads) {
+            plans.push(pads)
+        }
+    }
+    plans
+}
+
+/// Reflect the outgoing ray in the wall plane to recover the incoming heading.
+/// Only seed a kick when its quarter-step reaches the finite face at kick speed.
+fn wall_preimages(s: &St, target: Point, walls: &[geo::Tri]) -> Vec<Vec<GamePad>> {
+    let mut candidates = Vec::new();
+    for w in walls.iter() {
+        let n = [w.n[0], 0., w.n[2]];
+        let nn = dot(n, n);
+        if nn < 0.9 {
+            continue;
+        }
+        let wall = add(w.v[0], scale(n, 50. / nn.sqrt()));
+        let mirror = sub(target, scale(n, 2. * dot(sub(target, wall), n) / nn));
+        let ray = sub(mirror, s.pos);
+        let denom = dot(ray, n);
+        if denom >= -0.01 {
+            continue;
+        }
+        let t = dot(sub(wall, s.pos), n) / denom;
+        if !(0.0..1.).contains(&t) {
+            continue;
+        }
+        let mut hit = add(s.pos, scale(ray, t));
+        let d = s.hdist(hit);
+        let speed = s.forward_vel;
+        if speed <= 16. || d > speed * 16. {
+            continue;
+        }
+        let q = (4. * d / speed).ceil().max(1.) as usize;
+        let dt = q as f32 / 4.;
+        let g = if s.action == LONG_JUMP { 2. } else { 4. };
+        hit[1] = s.pos[1] + dt * s.vel[1] - 0.5 * g * dt * (dt - 1.);
+        if !wall_contacts(add(hit, [0., 150., 0.]), w, 51.) {
+            continue;
+        }
+        let incoming = angle(ray[0], ray[2]);
+        if incoming.wrapping_sub(s.yaw).unsigned_abs() > 0x1000
+            || -denom / (ray[0].hypot(ray[2]) * nn.sqrt()) < 0.71
+        {
+            continue;
+        }
+        let mut launch = s.clone();
+        launch.pos = hit;
+        let outgoing = angle(target[0] - hit[0], target[2] - hit[2]);
+        for kick in arc(
+            &launch,
+            target,
+            62.,
+            speed.max(24.),
+            false,
+            outgoing,
+            A_BUTTON,
+        ) {
+            let (x, y) = crate::moves::stick_dir(s, incoming as f32 * RAD);
+            let mut pads = vec![GamePad::new(0, x, y); q.div_ceil(4)];
+            pads.extend(kick);
+            candidates.push(pads);
+        }
+    }
+    candidates.sort_by_key(Vec::len);
+    candidates.truncate(2);
+    candidates
+}
+
+/// Reverse the engine's wall displacement along the horizontal normal. At
+/// contact the wall offset is r; all pre-push offsets in [-r,r] map there.
+/// Apply this twice in reverse order for a seam between two nonparallel faces.
+fn wall_inputs(after: Point, wall: &geo::Tri) -> Vec<Point> {
+    let normal = [wall.n[0], 0., wall.n[2]];
+    let norm2 = dot(normal, normal);
+    if norm2 < 0.98 || !wall_contacts(add(local(after), [0., 150., 0.]), wall, 52.) {
+        return Vec::new();
+    }
+    let offset = dot(sub(add(local(after), [0., 150., 0.]), wall.v[0]), wall.n);
+    if (offset - 50.).abs() > 2. {
+        return Vec::new();
+    }
+    [5., 35., 75.]
+        .map(|depth| sub(after, scale(normal, depth / norm2)))
+        .to_vec()
+}
+
+fn corner_preimages(s: &St, target: Point, walls: &[geo::Tri]) -> Vec<Vec<GamePad>> {
+    let mut plans = Vec::new();
+    for (i, last) in walls.iter().enumerate() {
+        for intermediate in wall_inputs(target, last) {
+            for first in walls[..i].iter().chain(&walls[i + 1..]) {
+                if dot(first.n, last.n).abs() > 0.95 {
+                    continue;
+                }
+                for before in wall_inputs(intermediate, first) {
+                    for q in 1..=4 {
+                        // The air stick updates once before all four quarter steps.
+                        // Stretch this quarter endpoint into its equivalent one-frame velocity.
+                        let frame_end = add(s.pos, scale(sub(before, s.pos), 4. / q as f32));
+                        if (frame_end[1] - s.pos[1] - s.vel[1]).abs() > 8. {
+                            continue;
+                        }
+                        if let Some(pad) = drift(
+                            s,
+                            frame_end,
+                            1.,
+                            s.forward_vel,
+                            s.action == LONG_JUMP,
+                            s.yaw,
+                        ) {
+                            let candidate = vec![pad];
+                            if !plans.contains(&candidate) {
+                                plans.push(candidate)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    plans
+}
+
+/// Invert the constant-grade braking leg. C-up keeps the braking action on
+/// a slippery downslope while the downhill acceleration builds hyperspeed.
+fn slope_release(s: &St, target: Point) -> Option<Vec<GamePad>> {
+    let n = s.floor_normal;
+    let (sx, cz) = (cannon::sins(s.yaw as i32), cannon::coss(s.yaw as i32));
+    let delta = sub(target, s.pos);
+    let signed = delta[0] * sx + delta[2] * cz;
+    let fv = s.forward_vel;
+    if signed * fv <= 0. || (delta[0] * cz - delta[2] * sx).abs() > 100. {
+        return None;
+    }
+    let hyper = matches!(s.action, 0x04000440 | CROUCH_SLIDE | 0x04000445)
+        && fv.abs() >= 100.
+        && n[1] < 0.85;
+    if !crate::moves::slide::brake_state(s) && !hyper {
+        return None;
+    }
+    let (slope, brake) = match s.floor_type {
+        0x15 | 0x37 | 0x7a => (0., 6.),
+        0x14 | 0x2a | 0x35 | 0x79 => (2.7, 1.4),
+        0x13 | 0x2e | 0x36 | 0x73..=0x75 | 0x78 => (5.3, 0.4),
+        _ if crate::moves::slide::slide_zone(s.zone()) => (5.3, 0.4),
+        _ => (1.7, 4.),
+    };
+    let downhill = if n[0] * sx + n[2] * cz > 0. { 1. } else { -1. };
+    let accel = downhill * n[0].hypot(n[2]) * slope * fv.signum() - brake;
+    let b = fv.abs() + accel * 0.5;
+    let disc = b * b + 2. * accel * signed.abs();
+    if disc < 0. {
+        return None;
+    }
+    let frames = (2. * signed.abs() / (b + disc.sqrt())).round();
+    if !(1.0..=240.0).contains(&frames) {
+        return None;
+    }
+    let mut pads = vec![GamePad::new(obrrt_core::buttons::U_CBUTTONS, 0, 0); frames as usize];
+    if s.action == CROUCH_SLIDE {
+        pads[0].button |= Z_TRIG;
+    }
+    pads.push(GamePad::new(A_BUTTON | B_BUTTON, 0, 0));
+    Some(pads)
+}
+
+pub(super) fn solve(
+    s: &St,
+    target: Point,
+    geometry: &super::Collision,
+    kind: BoundKind,
+) -> Vec<Vec<GamePad>> {
+    if s.action == ACT_IN_CANNON {
+        return if matches!(kind, BoundKind::InverseGoTo | BoundKind::Cannon) {
+            cannon_pads(s, target)
+        } else {
+            vec![]
+        };
+    }
+    if s.action == ACT_FLYING {
+        return if matches!(kind, BoundKind::InverseGoTo) {
+            vec![flight_pads(s, target)]
+        } else {
+            vec![]
+        };
+    }
+    let goto = matches!(kind, BoundKind::InverseGoTo);
+    let wall = goto || matches!(kind, BoundKind::Wallkick);
+    let ballistic = goto || matches!(kind, BoundKind::Arc);
+    let mut out = if goto {
+        blj_with_collision(s, target, geometry)
+    } else {
+        vec![]
+    };
+    let fv = s.forward_vel;
+    if kick_ready(s) && wall {
+        out.extend(arc(
+            s,
+            target,
+            62.,
+            fv.max(24.),
+            false,
+            s.yaw.wrapping_add(i16::MIN),
+            A_BUTTON,
+        ));
+    } else if s.action_has(ACT_FLAG_AIR) {
+        if ballistic && s.action != AIR_HIT_WALL {
+            out.extend(arc(
+                s,
+                target,
+                s.vel[1],
+                fv,
+                s.action == LONG_JUMP,
+                s.yaw,
+                A_BUTTON,
+            ));
+            if s.action != DIVE {
+                out.extend(arc(
+                    s,
+                    target,
+                    s.vel[1],
+                    (fv + 15.).min(48.),
+                    false,
+                    s.yaw,
+                    if goto { B_BUTTON } else { A_BUTTON | B_BUTTON },
+                ));
+            }
+        }
+        if wall {
+            out.extend(wall_preimages(s, target, &geometry.walls));
+        }
+        if goto {
+            out.extend(corner_preimages(s, target, &geometry.walls));
+        }
+    } else if ballistic {
+        if goto {
+            out.extend(slope_release(s, target));
+        }
+        let landing = if matches!(s.action, DOUBLE_LAND | 0x04000470 | 0x04000471) {
+            s.action
+        } else if s.action_timer < 5 {
+            s.prev_action
+        } else {
+            s.action
+        };
+        let (vy, v) = match landing {
+            DOUBLE_LAND if s.mario_flags & WING_CAP != 0 => (82., fv),
+            DOUBLE_LAND if fv > 20. => (69., fv * 0.8),
+            0x04000470 | 0x04000471 => (52. + fv * 0.25, fv * 0.8),
+            _ => (42. + fv * 0.25, fv * 0.8),
+        };
+        out.extend(arc(s, target, vy, v, false, s.yaw, A_BUTTON));
+        if fv > 10. {
+            for mut jump in arc(
+                s,
+                target,
+                30.,
+                (fv * 1.5).min(48.),
+                true,
+                s.yaw,
+                A_BUTTON | Z_TRIG,
+            ) {
+                if !matches!(s.action, LONG_LAND | CROUCH_SLIDE) {
+                    jump.insert(0, GamePad::new(Z_TRIG, 0, 0));
+                }
+                out.push(jump);
+            }
+        }
+        if goto && fv.abs() > 40. && s.floor_normal[1] > 0.01 && s.floor_normal[1] < 0.99 {
+            let n = (s.hdist(target) / fv.abs()).ceil().clamp(1., 60.) as usize;
+            if let Some(p) = slope::surf(s, target, 0)
+                .or_else(|| slope::slope_dive(s, target, 0))
+                .or_else(|| slope::steep_jump(s, target, 0))
+            {
+                let (x, y) = crate::moves::camera_stick(s, target);
+                let mut slides = vec![GamePad::new(0, x, y); n];
+                slides[0] = p;
+                out.push(slides);
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rollout_cost_prefers_aligned_slide_velocity_and_heading() {
+        let target = obrrt_core::target::TargetVolume::Box {
+            min: [-10., -10., 145.],
+            max: [10., 10., 155.],
+        }
+        .explicit()
+        .unwrap();
+        let forward = St {
+            slide_vel: [0., 20.],
+            ..St::default()
+        };
+        let still = St {
+            slide_vel: [0., 0.],
+            ..forward.clone()
+        };
+        let sideways = St {
+            slide_vel: [20., 0.],
+            ..forward.clone()
+        };
+        let backward = St {
+            slide_vel: [0., -20.],
+            ..forward.clone()
+        };
+        let facing_away = St {
+            yaw: i16::MIN,
+            ..forward.clone()
+        };
+        let score = |st| rollout_cost(st, &target);
+        assert!(score(&forward) < score(&still));
+        assert!(score(&forward) < score(&sideways));
+        assert!(score(&sideways) < score(&backward));
+        assert!(score(&forward) < score(&facing_away));
+    }
+    #[test]
+    fn inverse_air_roots_include_terminal_descent() {
+        for (vy, g, dy) in [(50., 4., 100.), (30., 2., -12000.)] {
+            for t in air_times(vy, g, dy) {
+                let n = t.min(((vy + 75.) / g).ceil());
+                let y = n * (vy - 0.5 * g * (n - 1.)) - 75. * (t - n);
+                assert!((y - dy).abs() < 0.1);
+            }
+        }
+        assert_eq!(air_times(50., 4., 100.).len(), 2);
+        assert!(air_times(30., 2., -12000.).len() == 1);
+        assert!(air_times(20., 4., 1000.).is_empty());
+    }
+    #[test]
+    fn discrete_cannon_inverse_produces_aim_fire_and_coast() {
+        let s = St {
+            action: ACT_IN_CANNON,
+            action_state: 2,
+            ..Default::default()
+        };
+        let (d, y) = cannon::at_frame(0x1600, 19.);
+        let plans = cannon_pads(&s, [0., y, d]);
+        let plan = plans.first().unwrap();
+        let fire = plan.iter().position(|p| p.button == A_BUTTON).unwrap();
+        assert!(plan[..fire].iter().any(|p| p.stick_y < 0));
+        assert_eq!(plan.len() - fire - 1, 19);
+    }
+    #[test]
+    fn wing_shot_can_bank_outside_regular_cannon_yaw_range() {
+        let mut s = St {
+            action: ACT_IN_CANNON,
+            action_state: 2,
+            cannon_base_yaw: Some(0),
+            ..Default::default()
+        };
+        let target = [0., 300., -1600.];
+        assert!(cannon_pads(&s, target).is_empty());
+        s.mario_flags = WING_CAP;
+        let plans = cannon_pads(&s, target);
+        assert!(plans.iter().any(|p| p.iter().any(|k| k.button == A_BUTTON)));
+    }
+
+    #[test]
+    fn inverse_blj_inserts_the_required_release_edges() {
+        let s = St {
+            level: 240,
+            area: 7,
+            action: LONG_LAND,
+            forward_vel: -100.,
+            ..Default::default()
+        };
+        let v = (s.forward_vel + 3.4) * 1.5_f32.powi(3) - 3.4;
+        assert!(blj_pads(&s, [0., 0., v]).iter().any(|p| {
+            p.iter().map(|p| p.button).collect::<Vec<_>>()
+                == [
+                    Z_TRIG | A_BUTTON,
+                    Z_TRIG,
+                    Z_TRIG | A_BUTTON,
+                    Z_TRIG,
+                    Z_TRIG | A_BUTTON,
+                    Z_TRIG,
+                    0,
+                ]
+        }));
+    }
+
+    #[test]
+    fn wall_preimage_uses_the_finite_triangle_and_marios_radius() {
+        let wall = geo::Tri {
+            v: [[0., 0., -300.], [0., 0., 300.], [0., 500., 0.]],
+            n: [1., 0., 0.],
+            kind: 0,
+            room: 0,
+        };
+        assert_eq!(wall_inputs([50., 10., 0.], &wall).len(), 3);
+        assert!(wall_inputs([50., 10., 500.], &wall).is_empty());
+        assert!(wall_inputs([5., 10., 0.], &wall).is_empty());
+    }
+
+    #[test]
+    fn blj_clearance_is_sampled_in_each_pu() {
+        let wall = geo::Tri {
+            v: [[-200., 0., -150.], [200., 0., -150.], [0., 400., -150.]],
+            n: [0., 0., 1.],
+            kind: 0,
+            room: 0,
+        };
+        assert_eq!(
+            release_speed([0.; 3], [0., 0., -600.], 0, 4, std::slice::from_ref(&wall)),
+            None
+        );
+        assert_eq!(
+            release_speed([0.; 3], [0., 0., -600.], 0, 1, std::slice::from_ref(&wall)),
+            Some(-2400.)
+        );
+        assert_eq!(
+            release_speed(
+                [0.; 3],
+                [0., 0., -65536. - 150.],
+                0,
+                1,
+                std::slice::from_ref(&wall)
+            ),
+            None
+        );
+    }
+
+    #[test]
+    fn discrete_n64_stick_sub_angle_and_pre_camera_shift_bridge_deadzone_gap() {
+        // Near +Z (cam_yaw = 0), desired_yaw = 80 AU sits squarely in the ±171 AU
+        // N64 stick deadzone gap (smallest nonzero stick_x is raw 8 -> adj 2, atan2(2, 121) ≈ 172 AU).
+        let s = St {
+            cam_yaw: 0,
+            yaw: 0x2000,
+            ..Default::default()
+        };
+        let (rx, ry, err) = exact_stick_for_yaw(80, 0, 32.0);
+        assert!(
+            err.unsigned_abs() >= 75,
+            "80 AU off cardinal should fall in the N64 deadzone gap, got ({rx},{ry}) err={err}"
+        );
+
+        let plans = solve_sub_angle_with_camera_shift(&s, 80, 16, 32.0, A_BUTTON);
+        assert!(
+            plans.len() >= 2,
+            "expected camera-shift pre-step candidates for unreachable sub-angle"
+        );
+        let best = plans[0];
+        assert!(best.pre_pad.is_some(), "best plan must use a 1-frame camera pre-step");
+        assert!(
+            best.yaw_error.unsigned_abs() <= 16,
+            "pre-shifted camera should snap 80 AU within <=16 AU, got err={}",
+            best.yaw_error
+        );
+        assert_eq!(best.main_pad.button, A_BUTTON);
+
+        // Verify pause buffering emits legal START toggle + buffered frame-1 action pad.
+        let buffered = pause_buffer_plan(best.main_pad, 2);
+        assert_eq!(buffered.len(), 5);
+        assert_eq!(buffered[0].button, START_BUTTON);
+        assert_eq!(buffered[1].button, 0);
+        assert_eq!(buffered[2].button, 0);
+        assert_eq!(buffered[3].button, START_BUTTON);
+        assert_eq!(buffered[4], best.main_pad);
+    }
+}

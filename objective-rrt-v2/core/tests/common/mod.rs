@@ -112,5 +112,29 @@ pub fn boot_into_bob(v: Version) -> Option<St> {
     let king = objs.iter().find(|o| o.bhv_name() == "bhvKingBobomb").unwrap();
     eprintln!("{v} King Bob-omb: slot {} pos {:?} health {} action {}", king.slot, king.pos, king.health, king.action);
     assert!(king.pos[1] > 2500.0, "{v}: King Bob-omb on the mountain ({:?})", king.pos);
+    assert!(!st.holding);
+    let body = addrs().gBodyStates as usize;
+    assert_eq!(
+        game.with_memory(|memory| u32::from_le_bytes(
+            memory[addrs().gMarioStates as usize + MARIO_marioBodyState..][..4]
+                .try_into().unwrap()
+        )),
+        body as u32
+    );
+    // Diagnostic writes exercise the two independent snapshot fields.
+    let marker = [23_f32, -456., 789.];
+    for (i, value) in marker.into_iter().enumerate() {
+        write(&mut game, body + BODY_heldObjLastPosition + 4 * i, &value.to_le_bytes());
+    }
+    let held = addrs().gObjectPool + u32::from(king.slot) * OBJECT_SIZE as u32;
+    write(&mut game, addrs().gMarioStates as usize + MARIO_heldObj, &held.to_le_bytes());
+    let snapshot = read_state(&game, st.frame, false);
+    assert!(snapshot.holding);
+    assert_eq!(snapshot.holp, marker);
+    warp(&mut game, LEVEL_CASTLE_GROUNDS as u8, 0x04);
+    let next_zone = idle_until_still(&mut game, st.frame, false);
+    assert_eq!(next_zone.level as u32, LEVEL_CASTLE_GROUNDS);
+    assert!(!next_zone.holding);
+    assert_eq!(next_zone.holp, marker);
     Some(st)
 }

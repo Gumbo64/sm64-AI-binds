@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use obrrt_core::St;
+use obrrt_core::{ACT_JUMBO_STAR_CUTSCENE, St};
 use serde::{Deserialize, Serialize};
 
 use super::util::pack_pos;
@@ -242,9 +242,16 @@ fn hash_course_stars(cs: &[u8; 25]) -> i32 {
     h as i32
 }
 
+/// Sparse Root field for the 120-star grab. Keep earlier Root field IDs stable.
+pub const ROOT_GRAND_STAR: u8 = 9;
+/// Sparse Root field tagged by `oss2::Archive` when `--trial-goal` pins `req_stars`
+/// and the state satisfies every required course bitmask, preventing faster wrong-star
+/// cells from sharing a bucket with or evicting `req_stars`-satisfying cells.
+pub const ROOT_TRIAL_REQ_STARS: u8 = 10;
+
 impl Objective for Root {
     fn fields(&self) -> &[&'static str] {
-        &["level", "keys", "stars", "pos", "red_coins", "holding", "ddd_sub", "save_bits", "star_set"]
+        &["level", "keys", "stars", "pos", "red_coins", "holding", "ddd_sub", "save_bits", "star_set", "grand_star", "req_stars"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -296,8 +303,53 @@ impl Objective for Root {
         if self.key_course_stars {
             cx.put(8, hash_course_stars(&st.course_stars));
         }
+        // The grab can otherwise alias an earlier busy state in the same position bucket.
+        if st.stars >= 120 && st.level == 34 && st.area == 1 && st.action == ACT_JUMBO_STAR_CUTSCENE {
+            cx.put(ROOT_GRAND_STAR.into(), 1);
+        }
         cx.all_children();
     }
+}
+
+const DEFAULT_BOSS_BHVS: &[&str] = &[
+    "bhvGhostHuntBigBoo",
+    "bhvBalconyBigBoo",
+    "bhvMerryGoRoundBigBoo",
+    "bhvBowser",
+    "bhvKingBobomb",
+    "bhvWhompKingBoss",
+    "bhvBigBully",
+    "bhvBigBullyWithMinions",
+    "bhvBigChillBully",
+    "bhvWigglerHead",
+    "bhvEyerokBoss",
+];
+
+/// Current live boss HP from `st.objects` (`0` when objects are loaded and the boss
+/// has `oHealth <= 0` or has already been defeated and deleted; `None` if objects were not read).
+pub fn boss_hp(st: &St, boss_bhv: Option<&str>) -> Option<i32> {
+    let objs = st.objects.as_deref()?;
+    let hp = objs
+        .iter()
+        .filter(|o| match boss_bhv {
+            Some(name) => obrrt_core::bhv_addr(name) == Some(o.bhv) || o.bhv_name() == name,
+            None => DEFAULT_BOSS_BHVS.contains(&o.bhv_name()),
+        })
+        .map(|o| o.health.max(0))
+        .max()
+        .unwrap_or(0);
+    Some(hp)
+}
+
+#[inline]
+fn matches_boss_hp(st: &St, min_hp: Option<i32>, max_hp: Option<i32>, boss_bhv: Option<&str>) -> bool {
+    if min_hp.is_none() && max_hp.is_none() {
+        return true;
+    }
+    let Some(hp) = boss_hp(st, boss_bhv) else {
+        return false;
+    };
+    min_hp.is_none_or(|lo| hp >= lo) && max_hp.is_none_or(|hi| hp <= hi)
 }
 
 /// Conditional spatial/state directive-weight rule inside a [`Stage`].
@@ -329,6 +381,12 @@ pub struct DirectiveRule {
     #[serde(default)]
     pub max_coins: Option<i16>,
     #[serde(default)]
+    pub min_boss_hp: Option<i32>,
+    #[serde(default)]
+    pub max_boss_hp: Option<i32>,
+    #[serde(default)]
+    pub boss_bhv: Option<String>,
+    #[serde(default)]
     pub weights: BTreeMap<String, f64>,
 }
 
@@ -349,11 +407,12 @@ impl DirectiveRule {
             })
             && self.min_coins.is_none_or(|c| st.coins >= c)
             && self.max_coins.is_none_or(|c| st.coins <= c)
+            && matches_boss_hp(st, self.min_boss_hp, self.max_boss_hp, self.boss_bhv.as_deref())
     }
 }
 
 /// Active in one level (and area), optionally gated by key count, star count,
-/// or DDD-sub state: a finer position if `grid_log2` is given, then every child.
+/// boss HP, or DDD-sub state: a finer position if `grid_log2` is given, then every child.
 #[derive(Deserialize)]
 pub struct Stage {
     pub level: u16,
@@ -367,6 +426,16 @@ pub struct Stage {
     pub min_stars: Option<i16>,
     #[serde(default)]
     pub max_stars: Option<i16>,
+    #[serde(default)]
+    pub min_coins: Option<i16>,
+    #[serde(default)]
+    pub max_coins: Option<i16>,
+    #[serde(default)]
+    pub min_boss_hp: Option<i32>,
+    #[serde(default)]
+    pub max_boss_hp: Option<i32>,
+    #[serde(default)]
+    pub boss_bhv: Option<String>,
     #[serde(default)]
     pub require_ddd_sub: Option<bool>,
     pub grid_log2: Option<u32>,
@@ -452,6 +521,11 @@ pub struct Stage {
     /// Optional explicit frontier stage progression bonus for this Stage.
     #[serde(default)]
     pub stage_bonus: Option<i32>,
+    /// Optional cumulative Frame-0 lower bound for this Stage (states with
+    /// `st.frame < min_frames` do not match this Stage, preventing earlier
+    /// seed frames from starving or evicting micro-segment starting cells).
+    #[serde(default)]
+    pub min_frames: Option<u32>,
     /// Optional cumulative Frame-0 time barrier for this Stage (states with
     /// `frames > max_frames` are pruned/not merged during search).
     #[serde(default)]
@@ -519,7 +593,11 @@ impl Stage {
             && self.max_keys.is_none_or(|k| st.keys <= k)
             && self.min_stars.is_none_or(|s| st.stars >= s)
             && self.max_stars.is_none_or(|s| st.stars <= s)
+            && self.min_coins.is_none_or(|c| st.coins >= c)
+            && self.max_coins.is_none_or(|c| st.coins <= c)
             && self.require_ddd_sub.is_none_or(|req| ((st.course_stars[8] & 1) != 0) == req)
+            && matches_boss_hp(st, self.min_boss_hp, self.max_boss_hp, self.boss_bhv.as_deref())
+            && self.min_frames.is_none_or(|f| st.frame >= f)
     }
 
     fn wants_red_coins(&self, st: &St) -> bool {
@@ -572,6 +650,12 @@ impl Objective for Stage {
     fn needs_objects(&self) -> bool {
         (self.key_red_coins && self.wants_red_coin_mask())
             || self.key_supply_sig
+            || self.min_boss_hp.is_some()
+            || self.max_boss_hp.is_some()
+            || self
+                .directive_rules
+                .iter()
+                .any(|r| r.min_boss_hp.is_some() || r.max_boss_hp.is_some())
             || self
                 .attached_tricks
                 .iter()
@@ -642,6 +726,10 @@ impl Objective for Stage {
 
     fn stage_bonus(&self, st: &St) -> Option<i32> {
         self.inside(st).then_some(self.stage_bonus).flatten()
+    }
+
+    fn stage_min_frames(&self) -> Option<u32> {
+        self.min_frames
     }
 
     fn stage_max_frames(&self) -> Option<u32> {
@@ -940,6 +1028,44 @@ mod tests {
         assert_eq!(tree.group_max_zone_frames(0), None);
         assert_eq!(tree.group_max_frames(999), None);
         assert_eq!(tree.group_max_zone_frames(999), None);
+    }
+
+    #[test]
+    fn stage_min_frames_skips_earlier_frames_and_matches_at_or_after() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "PostCutscene",
+                    "params": {
+                        "level": 4,
+                        "area": 1,
+                        "grid_log2": 7,
+                        "min_frames": 31162,
+                        "max_frames": 31240,
+                        "stage_bonus": 200
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert_eq!(tree.group_min_frames(1), Some(31162));
+        assert_eq!(tree.group_max_frames(1), Some(31240));
+
+        // Pre-window frame (e.g. f=31043 before time_stop=0x4a) must NOT match PostCutscene!
+        let mut early = st([1300.0, 0.0, 1000.0], 0.0, 4, 1, 26);
+        early.frame = 31043;
+        assert_eq!(tree.group(&early), 0, "frames < min_frames must fall through to Root");
+        assert_eq!(tree.stage_min_frames(&early), None);
+
+        // At and after min_frames (f=31162): matches PostCutscene Stage cleanly!
+        let mut at_min = early.clone();
+        at_min.frame = 31162;
+        assert_eq!(tree.group(&at_min), 1, "frame == min_frames must match Stage");
+        assert_eq!(tree.stage_min_frames(&at_min), Some(31162));
+        assert_eq!(tree.stage_max_frames(&at_min), Some(31240));
     }
 
     #[test]
@@ -1287,6 +1413,89 @@ mod tests {
         let s2 = with_objects(s2, rem6);
         let k2 = tree.key(&s2);
         assert_eq!(k2.iter().find(|e| e.0 == 1 && e.1 == 6).map(|e| e.2), Some(0xFA));
+    }
+
+    #[test]
+    fn stage_min_max_coins_filters_micro_stages() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "Stage", "name": "EarlyCoins", "params": { "level": 22, "min_coins": 0, "max_coins": 49, "stage_bonus": 10 } },
+                { "kind": "Stage", "name": "LateCoins", "params": { "level": 22, "min_coins": 50, "max_coins": 99, "stage_bonus": 20 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut s_early = st([0.0; 3], 0.0, 22, 1, 1);
+        s_early.coins = 35;
+        let mut s_late = s_early.clone();
+        s_late.coins = 62;
+        let mut s_done = s_early.clone();
+        s_done.coins = 100;
+
+        assert_eq!(tree.stage_bonus(&s_early), Some(10));
+        assert_eq!(tree.stage_bonus(&s_late), Some(20));
+        assert_eq!(tree.stage_bonus(&s_done), None);
+    }
+
+    #[test]
+    fn stage_and_directive_rule_boss_hp_gating_separates_fight_from_climb() {
+        let json = r#"{
+            "kind": "Root",
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "BBH_Fight",
+                    "params": {
+                        "level": 4,
+                        "area": 1,
+                        "min_stars": 26,
+                        "max_stars": 26,
+                        "min_boss_hp": 1,
+                        "stage_bonus": 100,
+                        "directive_weights": { "BigBoo::Hit": 24.0, "Inverse::GoTo": 0.0 }
+                    }
+                },
+                {
+                    "kind": "Stage",
+                    "name": "BBH_Climb",
+                    "params": {
+                        "level": 4,
+                        "area": 1,
+                        "min_stars": 26,
+                        "max_stars": 26,
+                        "max_boss_hp": 0,
+                        "stage_bonus": 150,
+                        "directive_rules": [
+                            { "max_boss_hp": 0, "weights": { "WallKick::Climb": 32.0, "Inverse::GoTo": 16.0 } }
+                        ]
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "boss_hp-gated stages must automatically enable object reading");
+
+        let mut base = st([1000.0, 0.0, 1200.0], 0.0, 4, 1, 0);
+        base.stars = 26;
+        let mut big_boo = crate::testutil::obj("bhvGhostHuntBigBoo", 80, [1100.0, 200.0, 1200.0]);
+        big_boo.health = 1;
+        let s_alive = crate::testutil::with_objects(base.clone(), vec![big_boo.clone()]);
+        assert_eq!(tree.stage_bonus(&s_alive), Some(100));
+        assert_eq!(tree.directive_weight(&s_alive, "BigBoo::Hit"), Some(24.0));
+        assert_eq!(tree.directive_weight(&s_alive, "Inverse::GoTo"), Some(0.0));
+
+        // Big Boo HP drops to 0 -> transitions cleanly to BBH_Climb!
+        big_boo.health = 0;
+        let s_dead = crate::testutil::with_objects(base.clone(), vec![big_boo]);
+        assert_eq!(tree.stage_bonus(&s_dead), Some(150));
+        assert_eq!(tree.directive_weight(&s_dead, "WallKick::Climb"), Some(32.0));
+        assert_eq!(tree.directive_weight(&s_dead, "Inverse::GoTo"), Some(16.0));
+
+        // Big Boo deleted after spawning star -> boss_hp == 0 -> stays in BBH_Climb!
+        let s_deleted = crate::testutil::with_objects(base, vec![]);
+        assert_eq!(tree.stage_bonus(&s_deleted), Some(150));
+        assert_eq!(tree.directive_weight(&s_deleted, "WallKick::Climb"), Some(32.0));
     }
 }
 

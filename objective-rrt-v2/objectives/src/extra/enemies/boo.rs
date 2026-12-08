@@ -112,9 +112,10 @@ impl Objective for HitFromBehind {
         if Self::finished(s, o) {
             return Eta::Done;
         }
-        if o.is_some_and(|o| o.action == 3) {
-            // Flying off: 30 frames (boo_update_during_death), then the dialog.
-            return Eta::Frames(DYING_FRAMES);
+        if let Some(o) = o.filter(|o| o.action == 3) {
+            // Flying off at 40 u/f: dies immediately on `OBJ_MOVE_HIT_WALL` (`boo_update_during_death`),
+            // else up to 31 frames before dialog/deletion.
+            return Eta::Frames(crate::extra::bosses::boo_wall_cancel_frames(s.zone(), o.pos, o.yaw));
         }
         if Self::dying(o) {
             return Eta::Frames(DIALOG_FRAMES);

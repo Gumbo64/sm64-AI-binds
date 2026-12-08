@@ -180,6 +180,37 @@ pub fn wrap_wallkick(inner: PadOverlay) -> PadOverlay {
     if m == Mode::Off { inner } else { wrap_wallkick_mode(inner, m) }
 }
 
+/// Minimum backward speed for narrow-stair / selective pause-buffered BLJ presses.
+/// Below this (`-14.0`) Mario has not yet reached the `-16` first-long-jump chain speed.
+pub const PAUSE_BLJ_MIN_SPEED: f32 = 14.0;
+
+/// Wraps `inner` with deterministic pause-buffered BLJ presses (`A+Z+START`,
+/// then 3-frame [`TAIL`] `[Z, Z+START, Z]`) from `min_spd` downward, unless
+/// explicitly disabled via `OBRRT_PAUSE_BUF=0`. Used for narrow steep-stair
+/// BLJ windows (e.g. `BitS BLJ2`) where an unpaused ground frame carries Mario
+/// off the step at `-48..-72`.
+pub fn wrap_pause_blj(inner: PadOverlay, min_spd: f32) -> PadOverlay {
+    if mode() == Mode::Off {
+        inner
+    } else {
+        wrap_mode(inner, min_spd, Mode::Always)
+    }
+}
+
+/// Wraps `inner` for standard BLJ overlays:
+/// - `Mode::Auto` (default): stays 100% unpaused unless the GA genome sets `B_BUTTON`
+///   on a press frame, and allows selective pause-buffering down to [`PAUSE_BLJ_MIN_SPEED`]
+///   (`14.0`) without adding frozen frames to wide-stair BLJs.
+/// - `Mode::Always` (`OBRRT_PAUSE_BUF=1`): forces pause buffering above [`min_speed`].
+/// - `Mode::Off` (`OBRRT_PAUSE_BUF=0`): passes `inner` through unchanged.
+pub fn maybe_blj(inner: PadOverlay) -> PadOverlay {
+    match mode() {
+        Mode::Off => inner,
+        Mode::Auto => wrap_mode(inner, PAUSE_BLJ_MIN_SPEED, Mode::Auto),
+        Mode::Always => wrap_mode(inner, min_speed(), Mode::Always),
+    }
+}
+
 /// Wraps `inner` with pause buffering above `min_spd` (`OBRRT_PAUSE_BUF=1` forced,
 /// default `auto` genome-selectable via `B` on BLJ press frames, `0` off).
 pub fn maybe_min(inner: PadOverlay, min_spd: f32) -> PadOverlay {

@@ -185,6 +185,19 @@ impl Lens {
     }
 }
 
+/// Effective horizontal speed for `Lens` bucketing: keeps `forward_vel`'s sign
+/// for negative BLJ speeds (`fv < -1.0`), while picking up pole-/slide-stored
+/// horizontal velocity (`vel[0].hypot(vel[2])`, e.g. BitFS pole slide with
+/// `fv == 0.0, vel == (146.6, 0, -146.6)` -> `hs = 207.3`) so dead `0`-speed
+/// drops never evict stored hyperspeed cells.
+#[inline]
+fn lens_hspeed(st: &St) -> f32 {
+    let hs = st.vel[0].hypot(st.vel[2]);
+    let fv = st.forward_vel;
+    let mag = fv.abs().max(hs);
+    if fv < -1.0 { -mag } else { mag }
+}
+
 impl Objective for Lens {
     fn fields(&self) -> &[&'static str] {
         &["pos", "hspeed", "yaw", "action", "payoff", "vspeed", "caught", "phase"]
@@ -209,7 +222,7 @@ impl Objective for Lens {
         if self.inside(st.pos) {
             cx.put(0, pack_pos(st.pos, self.grid_log2));
             if self.speed_step > 0.0 {
-                cx.put(1, bucket(st.forward_vel, self.speed_step));
+                cx.put(1, bucket(lens_hspeed(st), self.speed_step));
             }
             if self.vspeed_step > 0.0 {
                 cx.put(5, bucket(st.vel[1], self.vspeed_step));
@@ -231,9 +244,9 @@ impl Objective for Lens {
                 cx.put(7, bin);
             }
             cx.all_children();
-        } else if self.payoff_speed.is_some_and(|v| v > 0.0 && st.forward_vel.abs() > v) {
+        } else if self.payoff_speed.is_some_and(|v| v > 0.0 && lens_hspeed(st).abs() > v) {
             cx.put(4, 1);
-            cx.put(1, bucket(st.forward_vel, if self.speed_step > 0.0 { self.speed_step } else { 4.0 }));
+            cx.put(1, bucket(lens_hspeed(st), if self.speed_step > 0.0 { self.speed_step } else { 4.0 }));
         }
     }
 }
@@ -284,9 +297,9 @@ pub struct RngLens {
     /// `st.rng_seed` uniformly via 32-bit FNV-1a; `>= 65536` keys exact `rng_seed`.
     #[serde(default = "sixteen")]
     pub rng_buckets: u32,
-    /// Optional exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds):
+    /// Optional exact `gRandomSeed16` values at this lens's checkpoint:
     /// matching emits `hit = 1` (dedicated Milestone Lane) and exact `rng_seed`.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "sorted_target_seeds")]
     pub target_seeds: Vec<u16>,
     /// Optional `gGlobalTimer` modulo (`0` omits `gt`).
     #[serde(default)]
@@ -298,9 +311,22 @@ pub struct RngLens {
     pub while_param2: Option<u32>,
     pub min_coins: Option<i16>,
     pub max_coins: Option<i16>,
+    /// Optional inclusive star-count bounds, for lenses limited to a visit.
+    pub min_stars: Option<i16>,
+    pub max_stars: Option<i16>,
+    /// Skip cutscenes and menus when only the controllable approach matters.
+    #[serde(default)]
+    pub controllable_only: bool,
     /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
     #[serde(default)]
     pub stitch: Option<crate::objective::StitchSpec>,
+}
+
+fn sorted_target_seeds<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<u16>, D::Error> {
+    let mut seeds = Vec::<u16>::deserialize(input)?;
+    seeds.sort_unstable();
+    seeds.dedup();
+    Ok(seeds)
 }
 
 impl RngLens {
@@ -315,6 +341,17 @@ impl RngLens {
             return false;
         }
         if let Some(mc) = self.max_coins && (st.coins as i16) > mc {
+            return false;
+        }
+        if self.min_stars.is_some_and(|n| st.stars < n) || self.max_stars.is_some_and(|n| st.stars > n) {
+            return false;
+        }
+        if self.controllable_only
+            && (!st.controllable()
+                || (st.time_stop & super::busy::TIME_STOP_ENABLED) != 0
+                || st.delayed_warp_op != 0
+                || st.transition != 0)
+        {
             return false;
         }
         if let Some(name) = &self.while_object {
@@ -386,7 +423,7 @@ impl Objective for RngLens {
         if !self.active(st) {
             return;
         }
-        let is_hit = !self.target_seeds.is_empty() && self.target_seeds.contains(&st.rng_seed);
+        let is_hit = self.target_seeds.binary_search(&st.rng_seed).is_ok();
         let rng_val = if is_hit || self.rng_buckets >= 65_536 {
             i32::from(st.rng_seed)
         } else if self.rng_buckets > 0 {
@@ -413,10 +450,90 @@ impl Objective for RngLens {
     }
 }
 
+/// Keep the release box alive across the visit. Level loads can clear heldObj
+/// while leaving HOLP intact, so distinguish retained HOLP from held and ready.
+#[derive(Deserialize)]
+pub struct HolpLens {
+    pub min_stars: i16,
+    pub max_stars: i16,
+    pub level: u16,
+    pub target_box: ([f32; 3], [f32; 3]),
+}
+
+impl HolpLens {
+    pub(super) fn checked(self) -> anyhow::Result<Self> {
+        let (min, max) = self.target_box;
+        anyhow::ensure!(self.level > 0, "HolpLens requires a level");
+        anyhow::ensure!(
+            0 <= self.min_stars && self.min_stars <= self.max_stars && self.max_stars <= 120,
+            "HolpLens requires ordered star bounds within 0..120"
+        );
+        anyhow::ensure!(
+            (0..3).all(|i| min[i].is_finite() && max[i].is_finite() && min[i] <= max[i]),
+            "HolpLens requires finite ordered target_box bounds"
+        );
+        Ok(self)
+    }
+}
+
+impl Objective for HolpLens {
+    fn fields(&self) -> &[&'static str] {
+        &["holp"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level == self.level
+            && (self.min_stars..=self.max_stars).contains(&st.stars)
+            && in_box(st.holp, self.target_box.0, self.target_box.1)
+        {
+            cx.put(0, if st.holding { 2 } else { 1 });
+            cx.all_children();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::objective::Tree;
     use crate::testutil::st;
+
+    #[test]
+    fn holp_lens_retains_the_release_box_when_a_warp_clears_holding() {
+        use serde_json::json;
+        let facet = |level| json!({"kind":"HolpLens","params":{
+            "level":level, "min_stars":42, "max_stars":43,
+            "target_box":[[1,2,3],[11,12,13]]
+        }});
+        let spec = json!({"kind":"Root","children":[facet(6),facet(16)]});
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        assert!(!tree.objects);
+        let mut s = obrrt_core::St {
+            level: 6, area: 1, stars: 42, holding: true, holp: [1., 12., 3.],
+            ..Default::default()
+        };
+        let lanes = |s: &obrrt_core::St| tree.key(s).into_iter().filter(|&(id, _, _)| id > 0).collect::<Vec<_>>();
+        assert_eq!(lanes(&s), [(1, 0, 2)]);
+        s.level = 16;
+        s.area = 2;
+        s.pos = [3000., 1200., -3000.];
+        s.stars = 43;
+        s.holding = false;
+        assert_eq!(lanes(&s), [(2, 0, 1)]);
+        s.holding = true;
+        assert_eq!(lanes(&s), [(2, 0, 2)]);
+        for bad in [
+            obrrt_core::St { stars: 44, ..s.clone() },
+            obrrt_core::St { stars: 41, ..s.clone() },
+            obrrt_core::St { level: 7, ..s.clone() },
+            obrrt_core::St { holp: [0., 12., 3.], ..s.clone() },
+            obrrt_core::St { holp: [f32::NAN; 3], ..s.clone() },
+        ] {
+            assert!(lanes(&bad).is_empty());
+        }
+        let mut invalid = spec;
+        invalid["children"][0]["params"]["min_stars"] = json!(44);
+        assert!(Tree::load(&invalid.to_string()).is_err());
+    }
 
     #[test]
     fn phase_lens_emits_wrapped_phase_inside_and_nothing_outside() {
@@ -524,5 +641,103 @@ mod tests {
         let mut s_out = s_b.clone();
         s_out.pos[1] = 200.0;
         assert!(!tree.key(&s_out).iter().any(|e| e.0 == 1));
+    }
+
+    #[test]
+    fn rng_lens_controllable_only_skips_exit_airborne_time_stop_and_transitions() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "TTC_L6A2_TargetRng",
+                "params": {
+                    "level": 6,
+                    "area": 2,
+                    "center": [-205.0, 2253.0, 6700.0],
+                    "radius": 400.0,
+                    "rng_buckets": 16,
+                    "target_seeds": [38207],
+                    "controllable_only": true
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let has_lens = |s: &obrrt_core::St| tree.key(s).iter().any(|e| e.0 == 1);
+        let has_hit = |s: &obrrt_core::St| tree.key(s).iter().any(|e| e.0 == 1 && e.1 == 2 && e.2 == 1);
+
+        // Landed controllable IDLE in L6A2 with matching target seed -> fires & emits hit=1!
+        let mut landed = st([-205.0, 2253.0, 6700.0], 0.0, 6, 2, 2);
+        landed.action = 0x0C40_0201; // ACT_IDLE
+        landed.rng_seed = 38207; // 0x953f
+        assert!(has_lens(&landed) && has_hit(&landed));
+        assert!(tree.near_rng_lens(&landed, 0.0));
+
+        // Mid-course-exit ACT_EXIT_AIRBORNE (0x1926, sparkles still burning RNG!) -> skipped!
+        let mut exit_air = landed.clone();
+        exit_air.action = 0x0000_1926;
+        assert!(!has_lens(&exit_air), "ACT_EXIT_AIRBORNE must not trigger controllable_only RngLens");
+        assert!(!tree.near_rng_lens(&exit_air, 100.0));
+
+        // ACT_EXIT_LAND_SAVE_DIALOG (0x1327) -> skipped!
+        let mut exit_land = landed.clone();
+        exit_land.action = 0x0000_1327;
+        assert!(!has_lens(&exit_land), "ACT_EXIT_LAND_SAVE_DIALOG must not trigger controllable_only RngLens");
+
+        // Frozen by time_stop (e.g. 0x4a star-spawn or 0x42 cutscene) while action is still IDLE -> skipped!
+        let mut frozen = landed.clone();
+        frozen.time_stop = 0x4a;
+        assert!(!has_lens(&frozen), "time_stop=0x4a must not trigger controllable_only RngLens");
+
+        // Mid-warp delayed_warp_op or screen transition -> skipped!
+        let mut warping = landed.clone();
+        warping.delayed_warp_op = 1;
+        assert!(!has_lens(&warping));
+        let mut fading = landed.clone();
+        fading.transition = 1;
+        assert!(!has_lens(&fading));
+    }
+
+    #[test]
+    fn lens_speed_step_tracks_pole_stored_horizontal_velocity() {
+        let json = r#"{
+            "kind": "Lens",
+            "params": {
+                "center": [3890.0, -2042.0, 266.0],
+                "radius": 200.0,
+                "speed_step": 20.0,
+                "payoff_speed": 60.0
+            }
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let hspeed_of = |k: &[(u16, u8, i32)]| k.iter().find(|e| e.0 == 0 && e.1 == 1).map(|e| e.2);
+
+        // BitFS pole-stored hyperspeed: forward_vel == 0.0, vel == (146.6, 0, -146.6) (hs = 207.32).
+        let mut pole_stored = st([3890.0, -2042.0, 266.0], 0.0, 19, 1, 1);
+        pole_stored.vel = [146.6, 0.0, -146.6];
+        // Dead 0-speed drop at the exact same position.
+        let mut dead_drop = st([3890.0, -2042.0, 266.0], 0.0, 19, 1, 1);
+        dead_drop.vel = [0.0, 0.0, 0.0];
+
+        let k_stored = tree.key(&pole_stored);
+        let k_dead = tree.key(&dead_drop);
+        assert_ne!(
+            hspeed_of(&k_stored),
+            hspeed_of(&k_dead),
+            "pole-stored hs=207.3 must land in a different speed_step bucket than dead 0-speed drop"
+        );
+        assert_eq!(hspeed_of(&k_stored), Some(10)); // floor(207.32 / 20) == 10
+        assert_eq!(hspeed_of(&k_dead), Some(0));
+
+        // Negative BLJ speed preserves its negative sign.
+        let blj = st([3890.0, -2042.0, 266.0], -100.0, 19, 1, 1);
+        assert_eq!(hspeed_of(&tree.key(&blj)), Some(-5));
+
+        // Outside the lens, pole-stored speed > payoff_speed (60) also activates the payoff lane!
+        let mut outside_stored = pole_stored.clone();
+        outside_stored.pos = [5000.0, -2042.0, 266.0];
+        let k_out = tree.key(&outside_stored);
+        assert_eq!(k_out.iter().find(|e| e.0 == 0 && e.1 == 4).map(|e| e.2), Some(1));
+        assert_eq!(hspeed_of(&k_out), Some(10));
     }
 }

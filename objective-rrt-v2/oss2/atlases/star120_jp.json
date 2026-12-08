@@ -257,6 +257,51 @@
         },
         "children": [
           {
+            "kind": "RngLens",
+            "name": "PreWFPaintingRng",
+            "doc": "V014: JP M1 fast replay observes 0xd103 at f18420 on the controllable L6A1 approach. Preserve WF entry timing modulo 32.",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "center": [
+                260,
+                -215,
+                -4310
+              ],
+              "radius": 330,
+              "min_stars": 15,
+              "max_stars": 15,
+              "controllable_only": true,
+              "rng_buckets": 8,
+              "gt_mod": 32,
+              "target_seeds": [
+                53507
+              ]
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreBoBPaintingRng",
+            "doc": "V019: JP 2fv7 master observes 0x89a8 at f24120 on the controllable L6A1 approach.",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "center": [
+                -5000,
+                340,
+                -461
+              ],
+              "radius": 350,
+              "min_stars": 21,
+              "max_stars": 21,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [
+                35240
+              ]
+            }
+          },
+          {
             "kind": "Lens",
             "name": "LobbyBLJStairs",
             "params": {
@@ -1190,6 +1235,22 @@
         "name": "Course_BBH",
         "doc": "Phase 1 (Visits #23-28): Big Boo's Haunt (100c+S2 with ObjectCount Boos, S1-S6).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 2.0,
+              "target": {
+                "kind": "NearestDoor"
+              }
+            }
+          ],
           "level": 4,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -1275,6 +1336,20 @@
             "name": "BBHBigBoo",
             "params": {
               "max_dist": 1500
+            }
+          },
+          {
+            "kind": "Boss",
+            "name": "BBHGhostHuntBigBooFlight",
+            "doc": "Bucket Big Boo position/HP and Mario's bearing relative to it so the final hit can land where the dying boss flies freely (US: ~30f of flight lets Mario climb before the star camera; JP master hits it into the north wall at Z~1950 -> camera 2f later).",
+            "params": {
+              "bhv": "bhvGhostHuntBigBoo",
+              "boss_grid_log2": 9,
+              "step": 300,
+              "sectors": 8,
+              "rel_sectors": 8,
+              "spin_step": 1024,
+              "dy_step": 0
             }
           },
           {
@@ -1509,6 +1584,28 @@
         },
         "children": [
           {
+            "kind": "RngLens",
+            "name": "PreHMCPaintingRng",
+            "doc": "V041: JP 2fv7 master observes 0x6c64 at f65046 on the controllable L6A3 approach.",
+            "params": {
+              "level": 6,
+              "area": 3,
+              "center": [
+                1940,
+                -1060,
+                -2590
+              ],
+              "radius": 560,
+              "min_stars": 44,
+              "max_stars": 52,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "target_seeds": [
+                27748
+              ]
+            }
+          },
+          {
             "kind": "MipsCatch",
             "name": "BasementMips",
             "params": {
@@ -1613,6 +1710,29 @@
           "stage_bonus": 26
         },
         "children": [
+          {
+            "kind": "RngLens",
+            "name": "PreJRBPaintingRng",
+            "doc": "V062: JP 2fv7 master observes hub seed 0x649c at f83133 before the warp advances RNG to 0xf949. Preserve hub timer parity.",
+            "params": {
+              "level": 6,
+              "area": 1,
+              "center": [
+                4279,
+                522,
+                -133
+              ],
+              "radius": 180,
+              "min_stars": 68,
+              "max_stars": 68,
+              "controllable_only": true,
+              "rng_buckets": 16,
+              "gt_mod": 2,
+              "target_seeds": [
+                25756
+              ]
+            }
+          },
           {
             "kind": "Side",
             "name": "Phase2UpstairsKeyDoor",
@@ -2014,6 +2134,15 @@
         "name": "Course_CotMC",
         "doc": "Phase 2 (Visit #40): Cavern of the Metal Cap switch + 8 red coins.",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 28,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -2763,6 +2892,14 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "SquishState",
+            "name": "SSLSquish",
+            "params": {
+              "level": 8,
+              "area": 1
+            }
           }
         ]
       },
@@ -3322,6 +3459,16 @@
             "name": "PreRRPaintingRng",
             "doc": "Pre-RR 3F entry sphere (feeds multi-seed entry bank into V094 RR 100c).",
             "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "Painting",
+                    "course": 15
+                  }
+                }
+              ],
               "level": 6,
               "area": 2,
               "center": [
@@ -3340,6 +3487,16 @@
             "name": "PreTTCPaintingRng",
             "doc": "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC).",
             "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 3.0,
+                  "target": {
+                    "kind": "Painting",
+                    "course": 14
+                  }
+                }
+              ],
               "level": 6,
               "area": 2,
               "center": [
@@ -3510,6 +3667,14 @@
             "name": "TTMCannonFlight",
             "params": {
               "flight_step": 500.0
+            }
+          },
+          {
+            "kind": "DelayedWarp",
+            "name": "TTMDeathWarpArmed",
+            "params": {
+              "level": 36,
+              "area": 1
             }
           }
         ]
@@ -3710,6 +3875,22 @@
         "name": "Course_THI_Huge",
         "doc": "Phase 3 (Visits #75-80): Tiny-Huge Island Huge Island (100c+S3, ObjectCount Piranhas).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::Cannon",
+              "weight": 4.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 13,
           "area": 1,
           "grid_log2": 8,
@@ -3897,6 +4078,27 @@
               "grid_log2": 9,
               "yaw_sectors": 8
             }
+          },
+          {
+            "kind": "LooseCoin",
+            "name": "THIKoopaLooseCoin",
+            "doc": "Five-value Huge-Goomba coin vs Koopa-the-Quick's JP stop spot (7292,-1535,-6530). US 7310M walks into this coin on the input the Koopa dialog locks Mario, so the 100-coin and Koopa rewards spawn on the same input (US 96,555). Launch yaw 160-176 deg with speed >= 7 from the (6970,-4706) kill reaches the dialog zone.",
+            "params": {
+              "point": [
+                7292.0,
+                -1535.0,
+                -6530.0
+              ],
+              "level": 13,
+              "area": 1,
+              "min_coins": 85,
+              "max_coins": 99,
+              "step": 200.0,
+              "max_bucket": 10,
+              "near_step": 80.0,
+              "near_max": 6,
+              "near_gate": 700.0
+            }
           }
         ]
       },
@@ -3905,6 +4107,15 @@
         "name": "Course_THI_Tiny",
         "doc": "Phase 3: Tiny-Huge Island Tiny Island (S4 5 Secrets).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 13,
           "area": 2,
           "grid_log2": 8,
@@ -4040,6 +4251,15 @@
         "name": "Course_THI_Cave",
         "doc": "Phase 3: Tiny-Huge Island Wiggler Cave (S5 8 Red Coins, S6 Wiggler).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 13,
           "area": 3,
           "grid_log2": 8,
@@ -4500,6 +4720,14 @@
             "kind": "CannonEnter",
             "name": "WDWCannonEnter",
             "params": {}
+          },
+          {
+            "kind": "SquishState",
+            "name": "WDWSquish",
+            "params": {
+              "level": 11,
+              "area": 1
+            }
           }
         ]
       },
@@ -4627,6 +4855,14 @@
                 "rng_match": "any"
               }
             }
+          },
+          {
+            "kind": "SquishState",
+            "name": "WDWTownSquish",
+            "params": {
+              "level": 11,
+              "area": 2
+            }
           }
         ]
       },
@@ -4635,6 +4871,22 @@
         "name": "Course_RR",
         "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::Cannon",
+              "weight": 4.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 15,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -4684,7 +4936,6 @@
                 "RedCoin::Next": 20.0,
                 "RedCoin::Chain2": 12.0,
                 "RrSwing::Cross": 28.0,
-                "RrCarpet::Ride": 22.0,
                 "RrTriangles::Climb": 22.0,
                 "Cannon::Enter": 22.0,
                 "Cannon::Fire": 35.0,
@@ -4701,7 +4952,6 @@
           ],
           "directive_weights": {
             "RrSwing::Cross": 28.0,
-            "RrCarpet::Ride": 22.0,
             "RrTriangles::Climb": 22.0,
             "Cannon::Enter": 22.0,
             "Cannon::Fire": 35.0,
@@ -4895,6 +5145,14 @@
               "max_dist": 1000,
               "step": 350
             }
+          },
+          {
+            "kind": "SquishState",
+            "name": "RRSquish",
+            "params": {
+              "level": 15,
+              "area": 1
+            }
           }
         ]
       },
@@ -4903,6 +5161,15 @@
         "name": "Course_TTC",
         "doc": "Phase 3 (Visits #100-105): Tick Tock Clock with key_ttc_speed: true (100c+S6, S1-S5).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::GoTo",
+              "weight": 3.0,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 14,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -5019,6 +5286,14 @@
               "level": 14,
               "area": 1,
               "bhv": "bhvBobomb"
+            }
+          },
+          {
+            "kind": "SquishState",
+            "name": "TTCSquish",
+            "params": {
+              "level": 14,
+              "area": 1
             }
           },
           {
@@ -5237,10 +5512,8 @@
             "WingRed::Next": 24.0,
             "RedCoin::Next": 20.0,
             "Star::Collect": 24.0,
-            "Object::Break": 24.0,
-            "Npc::Talk": 24.0,
-            "Cannon::Enter": 28.0,
-            "Cannon::Fire": 45.0
+            "Tech::HyperFly": 30.0,
+            "Mission::ReachRedCoinStar": 30.0
           }
         },
         "children": [
@@ -5259,30 +5532,6 @@
               "max_dist": 1200,
               "emit_pos": false
             }
-          },
-          {
-            "kind": "CannonFire",
-            "name": "WMotRCannonFire",
-            "params": {}
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "WMotRCannonFlight",
-            "params": {}
-          },
-          {
-            "kind": "NpcTalk",
-            "name": "WMotRCannonBuddy",
-            "params": {
-              "bhv": "bhvBobombBuddyOpensCannon",
-              "max_dist": 1000,
-              "step": 350
-            }
-          },
-          {
-            "kind": "CannonEnter",
-            "name": "WMotRCannonEnter",
-            "params": {}
           }
         ]
       },

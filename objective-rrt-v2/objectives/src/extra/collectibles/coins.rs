@@ -21,7 +21,7 @@
 //!   just deletes it on landing, with no coins.
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
-use obrrt_core::layout::{ACT_FLYING, INTERACT_COIN};
+use obrrt_core::layout::{ACT_FLYING, INT_STATUS_INTERACTED, INTERACT_COIN, LEVEL_BOB, LEVEL_THI};
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, Precision, St, dist, frames_for};
 
 use super::common::{approach, find, gone};
@@ -148,6 +148,8 @@ pub struct RedNext {
     rank: u8,
     /// Relative softmax weight multiplier for portfolio rank > 0.
     weight_scale: f64,
+    /// True when generated while swimming without Metal Cap (attaches `breaststroke_overlay`).
+    underwater: bool,
 }
 
 /// Asymmetric SM64 physics-weighted travel cost from `a` to `b`:
@@ -302,7 +304,8 @@ impl RedNext {
     }
 
     fn make(b: &St, star: Option<(i16, u8)>, rank: u8, weight_scale: f64) -> RedNext {
-        let mut r = RedNext { zone: b.zone(), star, horizon: 450, rank, weight_scale };
+        let underwater = crate::extra::tech::swim::is_swimming_unarmored(b);
+        let mut r = RedNext { zone: b.zone(), star, horizon: 450, rank, weight_scale, underwater };
         let nearest_dist = r.nearest(b).map_or(f32::MAX, |p| b.dist(p));
         r.horizon = if nearest_dist < 1600.0 {
             200
@@ -452,10 +455,15 @@ impl Objective for RedNext {
             return Eta::Done;
         }
         // WDW's downtown: the coins' boxes break only on dry ground (rides/water.rs `town_drain_frames`).
-        match approach(s, self.nearest(s)) {
-            Eta::Frames(f) => Eta::Frames(f + crate::extra::rides::water::town_drain_frames(s)),
+        let tgt = self.nearest(s);
+        let turn_eta = tgt.map_or(0.0, |p| crate::extra::tech::swim::swim_turn_eta(s, p));
+        match approach(s, tgt) {
+            Eta::Frames(f) => Eta::Frames(f + turn_eta + crate::extra::rides::water::town_drain_frames(s)),
             e => e,
         }
+    }
+    fn pad_overlay(&self) -> Option<obrrt_core::PadOverlay> {
+        self.underwater.then(crate::extra::tech::swim::breaststroke_overlay)
     }
     fn start_bias(&self, s: &St) -> f64 {
         // v1 ranked by red coins left (2 heuristic units each), then the
@@ -507,6 +515,7 @@ pub struct RedChain2 {
     zone: (u16, u8),
     star: Option<(i16, u8)>,
     horizon: usize,
+    underwater: bool,
 }
 
 impl RedChain2 {
@@ -526,7 +535,8 @@ impl RedChain2 {
         }
         let primary = RedNext::new(b)?;
         let horizon = (primary.horizon + 120).min(600);
-        Some(RedChain2 { zone: b.zone(), star, horizon })
+        let underwater = crate::extra::tech::swim::is_swimming_unarmored(b);
+        Some(RedChain2 { zone: b.zone(), star, horizon, underwater })
     }
 
     fn best_pair(&self, s: &St) -> Option<([f32; 3], Option<[f32; 3]>, f32)> {
@@ -609,6 +619,7 @@ impl Objective for RedChain2 {
             return Eta::Lost;
         };
         let drain = crate::extra::rides::water::town_drain_frames(s);
+        let turn_eta = crate::extra::tech::swim::swim_turn_eta(s, c1);
         let d = if s.red_coins > start.red_coins {
             frames_for(s.dist(c1))
         } else {
@@ -617,7 +628,10 @@ impl Objective for RedChain2 {
             let _ = pair_cost;
             first + second
         };
-        Eta::Frames(d + drain)
+        Eta::Frames(d + turn_eta + drain)
+    }
+    fn pad_overlay(&self) -> Option<obrrt_core::PadOverlay> {
+        self.underwater.then(crate::extra::tech::swim::breaststroke_overlay)
     }
     fn start_bias(&self, s: &St) -> f64 {
         -(s.red_coins.clamp(0, 8) as f64) * RED_HAD_BIAS_FRAMES
@@ -778,8 +792,32 @@ impl Spawn100NearStar {
         Some(Spawn100NearStar { level: b.level, area: b.area, course })
     }
 
+    /// Follow the finish flag until the race is won, then Koopa's reward.
+    /// The reward positions are the two entries in sKoopaTheQuickProperties.
+    fn koopa_companion(s: &St, course: i16) -> Option<[f32; 3]> {
+        let (index, spawn) = match (s.level as u32, s.area, s.act) {
+            (LEVEL_BOB, 1, 2) => (1, [3030.0, 4500.0, -4600.0]),
+            (LEVEL_THI, 1, 3) => (2, [7100.0, -1300.0, -6000.0]),
+            _ => return None,
+        };
+        if s.has_star(course, index) {
+            return None;
+        }
+        if let Some(reward) = s.objects().iter().find(|o| {
+            matches!(o.bhv_name(), "bhvSpawnedStar" | "bhvStarSpawnCoordinates")
+                && o.beh_params >> 24 == u32::from(index)
+        }) {
+            return Some(crate::star::rest_pos(reward));
+        }
+        let flag = s.objects().iter().find(|o| o.bhv_name() == "bhvKoopaRaceEndpoint")?;
+        Some(if flag.value == obrrt_core::KOOPA_RACE_WON { spawn } else { flag.pos })
+    }
+
     /// Nearest uncollected companion star, red-coin anchor, or companion boss/race object in `s`'s area.
     pub fn companion_anchor(s: &St, course: i16) -> Option<[f32; 3]> {
+        if let Some(anchor) = Self::koopa_companion(s, course) {
+            return Some(anchor);
+        }
         let red_star = RedNext::red_star(s);
         let red_unowned = red_star.is_none_or(|(c, i)| !s.has_star(c, i));
         let mut best: Option<([f32; 3], f32)> = None;
@@ -815,15 +853,26 @@ impl Spawn100NearStar {
     }
 
     fn best_coin_near(s: &St, comp_pos: [f32; 3]) -> Option<([f32; 3], f64)> {
-        let srcs = crate::extra::missions::twostar::coin_sources_here(s);
-        if srcs.is_empty() {
-            return None;
+        let remaining = i32::from(100 - s.coins);
+        let travel = |p| frames_for(dist(s.pos, p)) + 0.9 * frames_for(dist(p, comp_pos));
+        if (1..=5).contains(&remaining) {
+            // Dropped yellow and blue coins can share a behavior. Only a live,
+            // tangible coin with enough actual value completes the pickup in one interaction.
+            let finisher = s.objects().iter().filter(|o| {
+                o.interact_type == INTERACT_COIN
+                    && o.value >= remaining
+                    && o.intangible_timer == 0
+                    && o.interact_status & INT_STATUS_INTERACTED == 0
+            }).map(|o| (o.pos, travel(o.pos)))
+                .min_by(|a, b| a.1.total_cmp(&b.1));
+            if finisher.is_some() {
+                return finisher;
+            }
         }
-        srcs.into_iter()
-            .map(|(c, _)| {
-                let score = frames_for(dist(s.pos, c)) + 0.9 * frames_for(dist(c, comp_pos));
-                (c, score)
-            })
+        // Keep directing Mario toward reachable coin sources when a single
+        // ready coin cannot finish the tour, e.g. an enemy or a coin switch.
+        crate::extra::missions::twostar::coin_sources_here(s).into_iter()
+            .map(|(p, _)| (p, travel(p)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 }
@@ -1739,6 +1788,45 @@ mod tests {
     }
 
     #[test]
+    fn spawn100_uses_live_coin_value_and_the_race_finish() {
+        for (level, course, act, flag_pos, spawn) in [
+            (LEVEL_THI, 13, 3, [7400.0, -1537.0, -6300.0], [7100.0, -1300.0, -6000.0]),
+            (LEVEL_BOB, 1, 2, [3304.0, 4242.0, -4603.0], [3030.0, 4500.0, -4600.0]),
+        ] {
+            let flag = obj("bhvKoopaRaceEndpoint", 1, flag_pos, 0, 0);
+            let mut yellow = obj("bhvMovingYellowCoin", 2, flag_pos, 0, 0);
+            yellow.pos[0] += 40.0;
+            yellow.interact_type = INTERACT_COIN;
+            yellow.value = 1;
+            let mut blue = yellow.clone();
+            blue.slot = 3;
+            blue.pos[0] += 160.0;
+            blue.value = 5;
+            let mut racer = obj("bhvKoopa", 4, flag_pos, 0, 0);
+            racer.pos[0] -= 5.0;
+            let mut s = st(level, flag_pos, vec![flag.clone(), racer.clone(), yellow.clone(), blue.clone()]);
+            s.course = course;
+            s.act = act;
+            s.coins = 95;
+            let directive = Spawn100NearStar { level: level as u16, area: 1, course };
+            assert_eq!(Spawn100NearStar::companion_anchor(&s, course), Some(flag_pos));
+            assert!(directive.base_criteria(&s));
+            assert_eq!(directive.steer_target(&s), Some(blue.pos));
+
+            let mut won = flag;
+            won.value = obrrt_core::KOOPA_RACE_WON;
+            s.objects = Some(std::sync::Arc::new(vec![won, racer, yellow.clone()]));
+            assert_eq!(Spawn100NearStar::companion_anchor(&s, course), Some(spawn));
+            assert_eq!(directive.steer_target(&s), Some(yellow.pos), "normal collect-and-return");
+            s.coins = 100;
+            s.pos = spawn;
+            let overlap = directive.done_frames(&s, &Mem::default());
+            s.pos[0] -= 1200.0;
+            assert!(overlap < directive.done_frames(&s, &Mem::default()));
+        }
+    }
+
+    #[test]
     fn moneybag_dupe_oscillate_tracks_sl_meadow_and_completes_on_coins() {
         use obrrt_core::layout::LEVEL_SL;
         let mb = obj("bhvMoneybag", 1, SL_MONEYBAG_SITE, 1, 0);
@@ -1752,5 +1840,45 @@ mod tests {
         let mut s_done = s0.clone();
         s_done.coins = 30;
         assert_eq!(d.eta(&s_done, &s0, &mut Mem::default()), Eta::Done);
+    }
+
+    #[test]
+    fn underwater_red_coin_and_chain2_attach_breaststroke_overlay_unless_dry_or_metal() {
+        use crate::extra::tech::swim::{ACT_BREASTSTROKE, ACT_SWIMMING_END};
+        use obrrt_core::GamePad;
+        use obrrt_core::buttons::A_BUTTON;
+        use obrrt_core::layout::LEVEL_SA;
+
+        let rc1 = obj("bhvRedCoin", 1, [400.0, -500.0, 0.0], 0, 0);
+        let rc2 = obj("bhvRedCoin", 2, [0.0, -500.0, 400.0], 0, 0);
+
+        // Wet unarmored -> overlay attached and enforces 7f hold / 7f release cadence!
+        let mut wet = st(LEVEL_SA, [0.0, -500.0, 0.0], vec![rc1.clone(), rc2.clone()]);
+        wet.action = ACT_BREASTSTROKE;
+        wet.water_level = 0;
+        let next_wet = RedNext::new(&wet).expect("RedNext wet");
+        let chain_wet = RedChain2::new(&wet).expect("RedChain2 wet");
+        let ov_next = next_wet.pad_overlay().expect("RedCoin::Next must attach breaststroke overlay when swimming");
+        assert!(chain_wet.pad_overlay().is_some(), "RedCoin::Chain2 must attach breaststroke overlay when swimming");
+
+        let mut stroke = wet.clone();
+        stroke.action_timer = 3;
+        assert_ne!(ov_next.pad(&[stroke.clone()], &[], GamePad::default()).button & A_BUTTON, 0);
+        stroke.action_timer = 9;
+        assert_eq!(ov_next.pad(&[stroke.clone()], &[], GamePad::new(A_BUTTON, 0, 0)).button & A_BUTTON, 0);
+        stroke.action = ACT_SWIMMING_END;
+        stroke.action_timer = 7;
+        assert_ne!(ov_next.pad(&[stroke], &[], GamePad::default()).button & A_BUTTON, 0);
+
+        // Dry -> None.
+        let dry = st(LEVEL_SA, [0.0, 200.0, 0.0], vec![rc1.clone(), rc2.clone()]);
+        assert!(RedNext::new(&dry).unwrap().pad_overlay().is_none());
+        assert!(RedChain2::new(&dry).unwrap().pad_overlay().is_none());
+
+        // Metal Cap underwater -> None.
+        let mut metal = wet.clone();
+        metal.mario_flags = 0x0000_0004;
+        assert!(RedNext::new(&metal).unwrap().pad_overlay().is_none());
+        assert!(RedChain2::new(&metal).unwrap().pad_overlay().is_none());
     }
 }
