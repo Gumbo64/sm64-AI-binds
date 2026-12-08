@@ -1105,7 +1105,7 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 
     // Keep coverage of existing RNG choke points and declarative stitch anchors.
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 32);
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 36);
     assert_eq!(t.stitch_ids.len(), 25);
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "bljany"));

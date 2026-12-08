@@ -14,6 +14,53 @@ pub const BUILTIN: &[(&str, &str)] = &[
     ("star120_jp", include_str!("../../engine/atlases/star120_jp.json")),
 ];
 
+const BUILTIN_BASINS: &[(&str, &str)] = &[
+    ("basins/jp_wf100c_rel940_180.json", include_str!("../../engine/atlases/basins/jp_wf100c_rel940_180.json")),
+    ("basins/ttc100c_gpu_op8_top512.json", include_str!("../../engine/atlases/basins/ttc100c_gpu_op8_top512.json")),
+];
+
+/// Inline any `BUILTIN_BASINS` referenced via `target_seeds_file` inside a shipped
+/// built-in atlas so `TempAtlas::builtin` produces a completely self-contained file
+/// with zero external path dependencies.
+fn expand_builtin_basins(text: &str) -> Result<String> {
+    if !text.contains("target_seeds_file") {
+        return Ok(text.to_owned());
+    }
+    let mut v: serde_json::Value = serde_json::from_str(text)?;
+    fn walk(node: &mut serde_json::Value) -> Result<()> {
+        if let Some(obj) = node.as_object_mut() {
+            if obj.get("kind").and_then(|k| k.as_str()) == Some("RngLens")
+                && let Some(params) = obj.get_mut("params").and_then(|p| p.as_object_mut())
+                && let Some(rel) = params.remove("target_seeds_file")
+                && !rel.is_null()
+            {
+                let rel = rel.as_str().context("builtin target_seeds_file must be a string")?;
+                let raw = BUILTIN_BASINS
+                    .iter()
+                    .find(|(k, _)| *k == rel)
+                    .map(|(_, data)| *data)
+                    .with_context(|| format!("unknown builtin basin {rel:?}"))?;
+                let parsed: serde_json::Value = serde_json::from_str(raw)?;
+                let seeds = parsed
+                    .get("target_seeds")
+                    .cloned()
+                    .unwrap_or(parsed);
+                params.insert("target_seeds".into(), seeds);
+            }
+            for child in obj.values_mut() {
+                walk(child)?;
+            }
+        } else if let Some(arr) = node.as_array_mut() {
+            for item in arr {
+                walk(item)?;
+            }
+        }
+        Ok(())
+    }
+    walk(&mut v)?;
+    Ok(serde_json::to_string(&v)?)
+}
+
 pub fn builtin(name: &str) -> Result<&'static str> {
     BUILTIN.iter().find(|(n, _)| *n == name).map(|(_, t)| *t).with_context(|| {
         format!("unknown built-in atlas {name:?} (have: {})", BUILTIN.iter().map(|(n, _)| *n).collect::<Vec<_>>().join(", "))
@@ -111,7 +158,8 @@ impl TempAtlas {
     }
 
     pub fn builtin(name: &str) -> Result<TempAtlas> {
-        TempAtlas::write(name, builtin(name)?)
+        let expanded = expand_builtin_basins(builtin(name)?)?;
+        TempAtlas::write(name, &expanded)
     }
 }
 
@@ -152,9 +200,11 @@ mod tests {
             assert!(ok(&format!(r#"{{"trick_pool": {}}}"#, serde_json::to_string(bad).unwrap())).is_err(), "{bad}");
         }
         assert!(check_fetched_atlas(r#"{"atlas": {"params": {"spots_file": "/dev/zero"}}}"#).is_err());
-        // The shipped atlases are clean.
+        assert!(check_fetched_atlas(r#"{"atlas": {"params": {"target_seeds_file": "basins/x.json"}}}"#).is_err());
+        // The shipped built-in atlases (after resolving embedded BUILTIN_BASINS) are clean.
         for (n, t) in BUILTIN {
-            check_fetched_atlas(t).unwrap_or_else(|e| panic!("{n}: {e}"));
+            let expanded = expand_builtin_basins(t).unwrap_or_else(|e| panic!("{n}: {e}"));
+            check_fetched_atlas(&expanded).unwrap_or_else(|e| panic!("{n}: {e}"));
         }
     }
 

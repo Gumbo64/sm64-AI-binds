@@ -709,18 +709,35 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 .get("target_seeds")
                 .and_then(Value::as_array)
                 .is_some_and(|a| !a.is_empty());
+            let has_gt_targets = inst
+                .params
+                .get("target_gt_mods")
+                .and_then(Value::as_array)
+                .is_some_and(|a| !a.is_empty());
+            let gt_mod = inst.params.get("gt_mod").and_then(Value::as_u64).unwrap_or(0);
+            if has_gt_targets && gt_mod == 0 {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "target_gt_mods_without_gt_mod",
+                    path: label.clone(),
+                    message: format!(
+                        "RngLens `{label}` sets `target_gt_mods` without a positive `gt_mod`"
+                    ),
+                    hint: "Set `\"gt_mod\": <N>` (> 0) so `target_gt_mods` can match `(gGlobalTimer / gt_step) % gt_mod`.".into(),
+                });
+            }
             let ctrl_only = inst
                 .params
                 .get("controllable_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            if matches!(lv, Some(6 | 16 | 26)) && has_targets && !ctrl_only {
+            if matches!(lv, Some(6 | 16 | 26)) && (has_targets || has_gt_targets) && !ctrl_only {
                 findings.push(Finding {
                     severity: Severity::Warning,
                     code: "hub_rng_lens_not_controllable_only",
                     path: label.clone(),
                     message: format!(
-                        "hub RngLens `{label}` (level={}) sets `target_seeds` without `controllable_only: true`",
+                        "hub RngLens `{label}` (level={}) sets `target_seeds`/`target_gt_mods` without `controllable_only: true`",
                         lv.unwrap()
                     ),
                     hint: "Set `\"controllable_only\": true` on hub Rngspatial Lenses so `target_seeds` only match after `ACT_EXIT_AIRBORNE` / exit sparkles finish and Mario regains control.".into(),

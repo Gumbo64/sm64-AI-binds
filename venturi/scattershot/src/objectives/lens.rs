@@ -301,6 +301,17 @@ pub struct RngLens {
     /// matching emits `hit = 1` (dedicated Milestone Lane) and exact `rng_seed`.
     #[serde(default, deserialize_with = "sorted_target_seeds")]
     pub target_seeds: Vec<u16>,
+    /// Optional path to a JSON file containing passing `target_seeds` (array of `u16`
+    /// or `{"target_seeds": [...]}`), resolved relative to the atlas directory by
+    /// `engine/src/rng_lut::expand_atlas` at load time.
+    #[serde(default)]
+    pub target_seeds_file: Option<String>,
+    /// Optional sorted passing `gGlobalTimer` phases (`(gGlobalTimer / gt_step) % gt_mod`).
+    /// When non-empty and `gt_mod > 0`, `hit = 1` requires the current `gt` phase to be in
+    /// `target_gt_mods` (combined with `target_seeds` when non-empty, or standalone when
+    /// `target_seeds` is empty for pure `gt`-phase passing basins).
+    #[serde(default, deserialize_with = "sorted_target_gt_mods")]
+    pub target_gt_mods: Vec<u32>,
     /// Optional `gGlobalTimer` modulo (`0` omits `gt`).
     #[serde(default)]
     pub gt_mod: u32,
@@ -327,6 +338,13 @@ fn sorted_target_seeds<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec
     seeds.sort_unstable();
     seeds.dedup();
     Ok(seeds)
+}
+
+fn sorted_target_gt_mods<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<u32>, D::Error> {
+    let mut mods = Vec::<u32>::deserialize(input)?;
+    mods.sort_unstable();
+    mods.dedup();
+    Ok(mods)
 }
 
 impl RngLens {
@@ -423,8 +441,18 @@ impl Objective for RngLens {
         if !self.active(st) {
             return;
         }
-        let is_hit = self.target_seeds.binary_search(&st.rng_seed).is_ok();
-        let rng_val = if is_hit || self.rng_buckets >= 65_536 {
+        let gt_phase = if self.gt_mod > 0 {
+            let step = self.gt_step.max(1);
+            Some((st.global_timer / step) % self.gt_mod)
+        } else {
+            None
+        };
+        let has_seed_targets = !self.target_seeds.is_empty();
+        let has_gt_targets = self.gt_mod > 0 && !self.target_gt_mods.is_empty();
+        let seed_match = !has_seed_targets || self.target_seeds.binary_search(&st.rng_seed).is_ok();
+        let gt_match = !has_gt_targets || gt_phase.is_some_and(|g| self.target_gt_mods.binary_search(&g).is_ok());
+        let is_hit = (has_seed_targets || has_gt_targets) && seed_match && gt_match;
+        let rng_val = if (has_seed_targets && is_hit) || self.rng_buckets >= 65_536 {
             i32::from(st.rng_seed)
         } else if self.rng_buckets > 0 {
             let h = obrrt_core::state_hash::fnv1a_32_step(
@@ -436,9 +464,8 @@ impl Objective for RngLens {
             0
         };
         cx.put(0, rng_val);
-        if self.gt_mod > 0 {
-            let step = self.gt_step.max(1);
-            cx.put(1, ((st.global_timer / step) % self.gt_mod) as i32);
+        if let Some(gt) = gt_phase {
+            cx.put(1, gt as i32);
         }
         if is_hit {
             cx.put(2, 1);
@@ -696,6 +723,77 @@ mod tests {
         let mut fading = landed.clone();
         fading.transition = 1;
         assert!(!has_lens(&fading));
+    }
+
+    #[test]
+    fn rng_lens_target_gt_mods_standalone_and_combined_with_target_seeds() {
+        // 1. Standalone pure gt-phase passing basin (no target_seeds):
+        let json_gt_only = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "PureGtBasin",
+                "params": {
+                    "level": 14,
+                    "center": [0.0, 0.0, 0.0],
+                    "radius": 500.0,
+                    "rng_buckets": 4,
+                    "gt_mod": 16,
+                    "gt_step": 2,
+                    "target_gt_mods": [7, 3, 7, 11]
+                }
+            }]
+        }"#;
+        let tree_gt = Tree::load(json_gt_only).unwrap();
+        let has_hit = |tree: &Tree, s: &obrrt_core::St| tree.key(s).iter().any(|e| e.0 == 1 && e.1 == 2 && e.2 == 1);
+
+        let mut s = st([0.0, 0.0, 0.0], 20.0, 14, 1, 1);
+        s.rng_seed = 0x4321;
+        s.global_timer = 14; // (14 / 2) % 16 = 7 -> hit!
+        let k_hit = tree_gt.key(&s);
+        assert!(has_hit(&tree_gt, &s), "gt phase 7 must trigger pure gt-phase passing basin hit");
+        // Pure gt-phase basin must NOT explode into exact 65536 rng_seed buckets (respects rng_buckets=4)!
+        let rng_bucket = k_hit.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2).unwrap();
+        assert!((0..4).contains(&rng_bucket), "pure gt basin must keep rng_buckets=4, got {rng_bucket}");
+
+        s.global_timer = 16; // (16 / 2) % 16 = 8 -> miss!
+        assert!(!has_hit(&tree_gt, &s), "gt phase 8 must NOT hit [3, 7, 11]");
+
+        // 2. Combined target_seeds AND target_gt_mods: BOTH must match!
+        let json_both = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "CombinedBasin",
+                "params": {
+                    "level": 14,
+                    "center": [0.0, 0.0, 0.0],
+                    "radius": 500.0,
+                    "rng_buckets": 16,
+                    "target_seeds": [4660, 22136],
+                    "gt_mod": 8,
+                    "gt_step": 1,
+                    "target_gt_mods": [2, 5]
+                }
+            }]
+        }"#;
+        let tree_both = Tree::load(json_both).unwrap();
+        let mut s2 = st([0.0, 0.0, 0.0], 20.0, 14, 1, 1);
+        s2.rng_seed = 4660;
+        s2.global_timer = 5; // seed OK, gt=5 OK -> hit + exact seed!
+        assert!(has_hit(&tree_both, &s2));
+        assert_eq!(tree_both.key(&s2).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(4660));
+
+        // Seed OK, gt=3 miss -> NOT hit!
+        s2.global_timer = 3;
+        assert!(!has_hit(&tree_both, &s2));
+
+        // Seed miss, gt=5 OK -> NOT hit!
+        s2.rng_seed = 9999;
+        s2.global_timer = 5;
+        assert!(!has_hit(&tree_both, &s2));
     }
 
     #[test]

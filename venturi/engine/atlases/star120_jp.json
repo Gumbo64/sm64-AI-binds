@@ -259,7 +259,7 @@
           {
             "kind": "RngLens",
             "name": "PreWFPaintingRng",
-            "doc": "V014: JP M1 fast replay observes 0xd103 at f18420 on the controllable L6A1 approach. Preserve WF entry timing modulo 32.",
+            "doc": "V014 WF:100c pre-painting choke (L6A1, 15*, 0xd103). Pair with JP_WF100c_MidRel940_Piranha2Rng (180/2048 = 8.79%) to crack WF:100c mid-level at 0f cost.",
             "params": {
               "level": 6,
               "area": 1,
@@ -1019,6 +1019,29 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "RngLens",
+            "name": "JP_WF100c_MidRel940_Piranha2Rng",
+            "doc": "GPU/WASM precomputed passing basin (180/2048 seeds = 8.79%) at L24A1 rel=940 Piranha #2 (f19412, 15*, 60..75c).",
+            "params": {
+              "level": 24,
+              "area": 1,
+              "center": [
+                3170.5,
+                3517.4,
+                -1152.0
+              ],
+              "radius": 350.0,
+              "min_stars": 15,
+              "max_stars": 15,
+              "min_coins": 60,
+              "max_coins": 75,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/jp_wf100c_rel940_180.json"
+            }
           }
         ]
       },
@@ -1671,6 +1694,29 @@
               ],
               "max_count": 2
             }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreLLLPaintingRng",
+            "doc": "Empirical gt-periodicity audit: LLL visits 1-5 have exact period gt_mod=8 (NOT 64!); LLL:100c has gt_mod=2.",
+            "params": {
+              "level": 6,
+              "area": 3,
+              "center": [
+                -1366.8,
+                -1177.0,
+                -3974.2
+              ],
+              "radius": 380.0,
+              "min_stars": 52,
+              "max_stars": 59,
+              "controllable_only": true,
+              "rng_buckets": 4,
+              "gt_mod": 8,
+              "target_seeds": [
+                15467
+              ]
+            }
           }
         ]
       },
@@ -1690,7 +1736,7 @@
           {
             "kind": "RngLens",
             "name": "PreJRBPaintingRng",
-            "doc": "V062: JP 2fv7 master observes hub seed 0x649c at f83133 before the warp advances RNG to 0xf949. Preserve hub timer parity.",
+            "doc": "JRB:100c pre-painting choke (L6A1, 68*, exact even parity gt_mod=2).",
             "params": {
               "level": 6,
               "area": 1,
@@ -3561,7 +3607,7 @@
           {
             "kind": "RngLens",
             "name": "PreTTCPaintingRng",
-            "doc": "Pre-TTC clock-face entry sphere (feeds multi-seed entry bank into V101..V105 TTC).",
+            "doc": "RTX 4080 Op 8 full 65,536-seed screen top-512 TTC:100c+S6 passing seeds plus master 0x7316 (basins/ttc100c_gpu_op8_top512.json).",
             "params": {
               "bound_directives": [
                 {
@@ -3582,8 +3628,12 @@
               ],
               "radius": 450.0,
               "grid_log2": 0,
-              "rng_buckets": 24,
-              "gt_mod": 0
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "min_stars": 112,
+              "max_stars": 112,
+              "controllable_only": true,
+              "target_seeds_file": "basins/ttc100c_gpu_op8_top512.json"
             }
           },
           {
@@ -3601,6 +3651,52 @@
               "speed_step": 40.0,
               "yaw_sectors": 4,
               "payoff_speed": 90.0
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreTHIPaintingRng",
+            "doc": "Empirical gt-periodicity audit: THI:100c exact period gt_mod=4 (also survives dgt=+1).",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [
+                -4950.1,
+                1306.0,
+                -3241.0
+              ],
+              "radius": 380.0,
+              "min_stars": 85,
+              "max_stars": 85,
+              "controllable_only": true,
+              "rng_buckets": 8,
+              "gt_mod": 4,
+              "target_seeds": [
+                35362
+              ]
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "PreSLPaintingRng",
+            "doc": "Empirical gt-periodicity audit: SL:100c Moneybag dupe exact period gt_mod=64; snow zone L10A1 yields Class B 0f toggles (stick_micro_1_3u + cam taps).",
+            "params": {
+              "level": 6,
+              "area": 2,
+              "center": [
+                3544.8,
+                1408.0,
+                -221.0
+              ],
+              "radius": 380.0,
+              "min_stars": 93,
+              "max_stars": 93,
+              "controllable_only": true,
+              "rng_buckets": 8,
+              "gt_mod": 64,
+              "target_seeds": [
+                16190
+              ]
             }
           }
         ]
