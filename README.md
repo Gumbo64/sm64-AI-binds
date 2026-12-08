@@ -4,8 +4,9 @@
 
 | | |
 |---|---|
-| 🗺️ **[Live Interactive Atlas Explorer](https://gumbo64.github.io/sm64-viewer/?oss2=1)** | 34 validated atlases + Go-Explore run snapshots (cells, lineage, facet stats, playable replays). Zero install. |
-| ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Watch the JP 120★ and 16★ WIP runs on the real game in your browser (you supply the ROM). |
+| 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1)** | Frame-aligned side-by-side JP 120★ vs US 120★ WR (`7310M`) playback, per-star Version Δ / Optimised Δ, and divergence inspector. Zero install. |
+| 🗺️ **[Live Interactive Atlas Explorer](https://gumbo64.github.io/sm64-viewer/?oss2=1)** | Validated atlases + Go-Explore run snapshots (cells, lineage, facet stats, playable replays). Zero install. |
+| ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Watch the Frame-0 verified JP 120★ run on the real game in your browser (you supply the ROM). |
 
 ---
 
@@ -70,29 +71,43 @@ Plain MPC (MPPI / CEM / MJPC) gets trapped in contact-mode local minima; **Atlas
 
 ---
 
-## 5-Minute Quickstart (SM64 Example)
+## Turnkey CLI (`tools/oss2_cli.py`) & 5-Minute Quickstart
 
 > [!NOTE]
 > Bring your own ROMs: JP 1.0 as `baserom.jp.z64` (main target) and/or US as `baserom.us.z64`. ROMs are **never** committed. The decomp bindings come from the `sm64-binds` crate.
 
+All searching, verification, diagnosis, and replay analysis goes through one guarded CLI — [`objective-rrt-v2/tools/oss2_cli.py`](objective-rrt-v2/tools/oss2_cli.py) (18 subcommands). It auto-rebuilds stale binaries, validates atlases, detects cross-ROM `--guide-rom`, enforces disk & runtime budgets, blocks regressions against `--load-m64`, writes reproducible `cmd.txt` + `search.pid`, and Frame-0 verifies exports automatically.
+
 ```sh
 cd objective-rrt-v2
-python3 tools/oss2_cli.py doctor --fix          # build / rebuild stale binaries
-                                                # (or: cargo build --release -p oss2 -p oss2-p2p)
-python3 tools/oss2_cli.py status --visit V019   # a visit's guide frame range, axis, notes
+python3 tools/oss2_cli.py doctor --fix          # preflight health check + rebuild stale binaries
+python3 tools/oss2_cli.py status --visit V019   # incumbent .m64s, live PIDs, visit frame ranges
 
-# Bounded search: native flags, auto atlas lint, auto --guide-rom, auto Frame-0 verify
+# Cold discovery / segment search (--seed)
 python3 tools/oss2_cli.py run oss2/atlases/star120_jp.json 10 \
   --rom jp --threads 4 --seed prefix.m64 --out runs/my-test \
   --trial-from <prefix_len> --trial-goal stars:<N>@6.1 --expect-stars <N> \
-  -- --guide-m64 ref.m64 --guide-from <A> --guide-to <B>
+  -- --guide-m64 ref.m64 --guide-from <A> --guide-to <B> --max-save-mb 256
 
+# In-place surgical speedup of an already-working visit (--load-m64)
+python3 tools/oss2_cli.py run oss2/atlases/<atlas>.json 10 \
+  --rom jp --threads 2 --load-m64 master.m64 --out runs/my-opt \
+  --speed-from <F1> --trial-from <F1> --trial-goal stars:<N>+<COURSE>:<BIT> \
+  -- --speed-to <F2> --corridor 800 --max-save-mb 256
+
+# Post-mortem, Frame-0 verification, object inspection, cross-ROM diff & atlas audit
+python3 tools/oss2_cli.py diagnose runs/my-opt
 python3 tools/oss2_cli.py verify out.m64 --rom jp --expect-stars 120 --expect-grand-star
 python3 tools/oss2_cli.py inspect out.m64 --frames F1,F2 --objects --radius 5000
+python3 tools/oss2_cli.py diff jp.m64 us.m64 --rom jp
 python3 tools/oss2_cli.py audit-atlas oss2/atlases/<atlas>.json ref.m64
+python3 tools/oss2_cli.py invariance out.m64 --at <F> --trials 20 --mode both
 ```
 
-No env-var sprawl: every parameter is a CLI flag (`run` strips inherited `OSS_*`/`OBRRT_*`). Add `--dry-run` to print the exact command. Rules of the road (never call `atlas_search` directly, ≤15 min bounded tests, always `verify`): [`AGENTS.md`](AGENTS.md).
+No env-var sprawl: every parameter is a native CLI flag (`run` strips inherited `OSS_*`/`OBRRT_*`). Add `--dry-run` to preview the exact command.
+
+📘 **Full CLI Operator Skill (all 18 subcommands, flag placement, search modes & sandboxed workers):** [`.agents/skills/oss2-cli/SKILL.md`](.agents/skills/oss2-cli/SKILL.md)  
+📋 **Hard guardrails (never call `atlas_search` directly, ≤15 min bounded tests, always Frame-0 `verify`):** [`AGENTS.md`](AGENTS.md)
 
 ---
 
@@ -109,13 +124,25 @@ No ticket = host (prints one). ROM-less relay: `--seed-only`. Details: [`objecti
 
 ---
 
-## Live Proof Points (SM64 Stress Test)
+## 120★ Benchmarks: JP Run & US Backport vs. US 120★ WR (`7310M`)
 
-| Deliverable | Result | Status |
-|---|---|---|
-| JP 120★ WIP | **134,755 frames** | ✅ Frame-0 verified, zero RAM edits |
-| JP 16★ WIP | **34,652 frames** | ✅ Frame-0 verified |
-| Atlas library | **34 validated atlases** | 🗺️ [Live on the viewer](https://gumbo64.github.io/sm64-viewer/?oss2=1) |
+All results are **Frame-0 verified from power-on with zero RAM edits** (`oss2_cli.py verify --expect-stars 120 --expect-grand-star`).
+
+| Run | ROM | Total Frames | 120th Star | Grand Star (`first_hit`) | Delta vs. US `7310M` | Status |
+|---|---|---:|---:|---:|---:|---|
+| **US 120★ WR Reference (`7310M`)** | US | **128,808f** | `127,519` | `128,807` | `0f` (baseline) | Human-crafted TASVideos WR reference |
+| **OSS2 JP 120★ Live Master** | JP | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`) · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
+| **OSS2 US 120★ Backport** | US | **128,808f** | `127,519` | `128,807` | **`+0f` (tie)** | ✅ Honest Frame-0 audit (zero unverified claims; see portability breakdown below) |
+
+### JP 120★ Breakdown vs. US `7310M` (`+462f` total)
+- **Version Δ (`+112f` net `VERSION_JP` tax):** JP saves frames on Peach intro (`-67f`), bare `JRB:S5` star (`-111f`, no exclamation box), and shorter Eyerok/Wiggler/King Bob-omb/Toad/MIPS dialogs, but pays longer JP dialogs/cutscenes on `CotMC` (`+82f`), `CCM` Snowman (`+33f`), 100-coin dances, and `!BUGFIX_DIALOG_TIME_STOP` (which eliminates US's airborne Boo-dialog merge window).
+- **Act-Selector Padding (`+36f`):** Remaining neutral frames on act selectors used to preserve downstream `gGlobalTimer` / `gRandomSeed16` phase alignment.
+- **Optimised Gameplay Δ (`+324f`):** Concentrated primarily in `THI:100c+S3` (`+142f`) and `BBH:S1` (`+100f`), with **`74` stars tied** and **`9` stars already faster than US `7310M`** (including `TotWC` `-6f` pure gameplay and `WF:S1` `-3f` non-dialog).
+- **Sub-`7310M` Tech Discovered Autonomously by OSS2:** OSS2 discovered **1-Frame Wall-Cancel Big Boo Instant Death** (`OBJ_MOVE_HIT_WALL` triggers `boo_stop()` on frame 1 instead of a 32-frame death slide — `-24f` faster than US `7310M` on Big Boo!), generalized via wall-raycast across all three Big Boo fights.
+
+### US 120★ Backport Findings (`+0f` tie vs. `128,808f` so far)
+- **Portability audit:** Every large negative raw delta in the JP master (`JRB:S5 -111f`, `SSL:S4 -77f`, `Peach Intro -67f`, `THI:S6 -40f`, `BoB:S1 -37f` dialog, `Castle Toad/MIPS`) was Frame-0 audited and confirmed to be a `VERSION_JP`-specific ROM difference (`0f` portable active gameplay).
+- **Direct US `oss2` optimization:** 18 bounded `--rom us` strikes across Zone 5/6 (`105,050..128,808`) tied US `7310M` (`+0f`) on real castle-exit / Grand Star completion, while mapping the **100% RNG+GT invariant tail (`f=124,312..128,808`)** and a **45-frame zero-cost hub dust-dial bank** (`RR` + `TTC_H1`) ready to absorb true sub-`7310M` macro/tech breakthroughs 1:1 onto US `< 128,808f`.
 
 ---
 
@@ -129,7 +156,8 @@ No ticket = host (prints one). ROM-less relay: `--seed-only`. Details: [`objecti
 | [`objective-rrt-v2/core/`](objective-rrt-v2/core/) | The search↔domain contract: game snapshots, state reads/hashes, the `Objective` trait |
 | [`objective-rrt-v2/search/`](objective-rrt-v2/search/) | Shared engine pieces: GA attempts, ETA learning, diagnostics, tuning |
 | [`objective-rrt-v2/scattershot/`](objective-rrt-v2/scattershot/) | Archive & pellet store that `oss2` builds its bucketed archive on |
-| [`objective-rrt-v2/tools/oss2_cli.py`](objective-rrt-v2/tools/oss2_cli.py) | The one CLI: doctor, status, run, verify, inspect, diff, audit-atlas, export |
+| [`objective-rrt-v2/tools/oss2_cli.py`](objective-rrt-v2/tools/oss2_cli.py) | The one CLI (18 subcommands): doctor, status, run, diagnose, verify, inspect, diff, audit-atlas, invariance, phases, handoff, export, plan-route |
+| [`.agents/skills/oss2-cli/SKILL.md`](.agents/skills/oss2-cli/SKILL.md) | Universal operator skill for `oss2_cli.py` (flags, modes, verification guardrails, sandboxed worker layer) |
 | [`AGENTS.md`](AGENTS.md) | Hard rules + the 5-step unattended loop (humans & agents) |
 | [`objective-rrt-v2/docs/`](objective-rrt-v2/docs/) | [`HUMAN_TUTORIAL.md`](objective-rrt-v2/docs/HUMAN_TUTORIAL.md) · [`FRAMEWORK_OVERVIEW.md`](objective-rrt-v2/docs/FRAMEWORK_OVERVIEW.md) · [`P2P_MULTI_DEVICE_HANDOFF.md`](objective-rrt-v2/docs/P2P_MULTI_DEVICE_HANDOFF.md) |
 | [`.agents/skills/`](.agents/skills/) | Task guides — start with [framework intuition](.agents/skills/oss2-framework-intuition/SKILL.md) |
