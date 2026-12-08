@@ -236,6 +236,31 @@ pub(crate) fn play_on_loaded(
     )
 }
 
+/// Whether 100-coin supply feasibility (`is_coin_feasible`) should prune a rollout at `cur_st`:
+/// - `false` if the rollout's `start_st` was ALREADY coin-infeasible (e.g. non-100c visits
+///   inside one-way sub-areas like `JRB:S1` `L12A2`, `LLL:S6`, `SSL_Pyramid`, `CCM:S1`, `TTM_Slide`),
+/// - `false` if `trial_goal` is `TrialGoal::Stars { req_stars, .. }` with a non-zero mask for
+///   `cur_st.course` that does NOT include the 100-coin star bit (`0x40`), e.g. `stars:61+JRB:1`,
+/// - `true` otherwise (genuine 100c visits, `TrialGoal::Coins`, or open-ended 120★ search starting feasible).
+#[inline]
+pub(crate) fn should_enforce_coin_feasibility(
+    trial_goal: Option<crate::config::TrialGoal>,
+    start_st: &St,
+    start_coin_sig: u16,
+    cur_st: &St,
+) -> bool {
+    if let Some(crate::config::TrialGoal::Stars { req_stars, .. }) = trial_goal {
+        if (1..=15).contains(&cur_st.course) {
+            let ci = (cur_st.course - 1) as usize;
+            let mask = req_stars[ci];
+            if mask != 0 && (mask & 0x40) == 0 {
+                return false;
+            }
+        }
+    }
+    objective_scattershot::objectives::coin_clusters::is_coin_feasible(start_st, start_coin_sig)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play_on_loaded_from(
     game: &mut SM64Game,
@@ -255,12 +280,18 @@ pub(crate) fn play_on_loaded_from(
     pin_terminal: bool,
     min_keep_frame: u32,
 ) -> Result<Rollout> {
-    let start_st = read_state(game, cell_frames, false);
+    let start_st = crate::speed::read_phase_state(
+        game,
+        cell_frames,
+        tree.objects && archive.enforce_stage_barriers,
+        obrrt_core::version::current(),
+    );
     let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let start_lives = start_st.lives;
     let mut entry_frames = archive.entry_frames(node);
     let start_node = &archive.nodes[node];
     let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
+    let start_coin_sig = coin_sig;
     let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
     // Frames a state found now would need replayed from its saved ancestor.
     let (mut replay, mut chained) = (archive.nodes[node].replay, 0);
@@ -355,6 +386,7 @@ pub(crate) fn play_on_loaded_from(
             && st.controllable()
             && !st.act_select
             && tree.tracks_coins(&st)
+            && should_enforce_coin_feasibility(archive.trial_goal, &start_st, start_coin_sig, &st)
             && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
         {
             inputs.truncate(t);
@@ -2406,11 +2438,17 @@ impl Search {
             self.archive.nodes[node].coin_sig,
             self.archive.nodes[node].area_mask,
         );
+        let start_coin_sig = coin_sig;
         let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0usize);
         let game = &mut self.coord_game;
         self.archive.restore(game, node)?;
         let version = obrrt_core::version::current();
-        let start_st = read_state(game, cell_frames, false);
+        let start_st = crate::speed::read_phase_state(
+            game,
+            cell_frames,
+            self.tree.objects && self.archive.enforce_stage_barriers,
+            version,
+        );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
         let mut inputs = Vec::with_capacity(wait + max_frames.min(last.saturating_sub(start_idx)));
@@ -2629,6 +2667,7 @@ impl Search {
                 && st.controllable()
                 && !st.act_select
                 && self.tree.tracks_coins(&st)
+                && should_enforce_coin_feasibility(self.archive.trial_goal, &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
             let gained_star_or_cap = st.stars > start_st.stars
                 || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
@@ -2846,11 +2885,17 @@ impl Search {
             self.archive.nodes[node].coin_sig,
             self.archive.nodes[node].area_mask,
         );
+        let start_coin_sig = coin_sig;
         let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0usize);
         let game = &mut self.coord_game;
         self.archive.restore(game, node)?;
         let version = obrrt_core::version::current();
-        let start_st = read_state(game, cell_frames, false);
+        let start_st = crate::speed::read_phase_state(
+            game,
+            cell_frames,
+            self.tree.objects && self.archive.enforce_stage_barriers,
+            version,
+        );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
         let min_j = start_idx.min(last);
@@ -2989,6 +3034,7 @@ impl Search {
                 && st.controllable()
                 && !st.act_select
                 && self.tree.tracks_coins(&st)
+                && should_enforce_coin_feasibility(self.archive.trial_goal, &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
             let gained_star_or_cap = st.stars > start_st.stars
                 || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
@@ -3452,11 +3498,17 @@ impl Search {
             self.archive.nodes[node].coin_sig,
             self.archive.nodes[node].area_mask,
         );
+        let start_coin_sig = coin_sig;
         let (mut replay, mut chained) = (self.archive.nodes[node].replay, 0usize);
         let game = &mut self.coord_game;
         self.archive.restore(game, node)?;
         let version = obrrt_core::version::current();
-        let start_st = read_state(game, cell_frames, false);
+        let start_st = crate::speed::read_phase_state(
+            game,
+            cell_frames,
+            self.tree.objects && self.archive.enforce_stage_barriers,
+            version,
+        );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
         let pre_len = prefix.len();
@@ -3558,6 +3610,7 @@ impl Search {
                 && st.controllable()
                 && !st.act_select
                 && self.tree.tracks_coins(&st)
+                && should_enforce_coin_feasibility(self.archive.trial_goal, &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
             let gained_star_or_cap = st.stars > start_st.stars
                 || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
@@ -3654,6 +3707,7 @@ impl Search {
                 && st.controllable()
                 && !st.act_select
                 && self.tree.tracks_coins(&st)
+                && should_enforce_coin_feasibility(self.archive.trial_goal, &start_st, start_coin_sig, &st)
                 && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig);
             let gained_star_or_cap = st.stars > start_st.stars
                 || ((st.save_flags & 0x0E) & !(start_st.save_flags & 0x0E)) != 0;
@@ -5028,5 +5082,76 @@ impl Search {
             (!m.is_empty()).then_some(m)
         };
         a.write_annotated(dir, Some(&extra))
+    }
+}
+
+#[cfg(test)]
+mod coin_feasibility_guard_tests {
+    use super::should_enforce_coin_feasibility;
+    use crate::config::TrialGoal;
+    use obrrt_core::St;
+
+    fn mk_course_st(level: u16, course: i16, area: u8, coins: i16, live_yellow_coins: usize) -> St {
+        let mut s = crate::testutil::st([0.0; 3], 0.0, level, area, 60);
+        s.course = course;
+        s.coins = coins;
+        s.action = 0x0400_0440; // ACT_WALKING (controllable)
+        let mut objs = Vec::with_capacity(live_yellow_coins + 1);
+        objs.push(crate::testutil::obj("bhvStar", 0, [0.0; 3]));
+        for i in 0..live_yellow_coins {
+            let mut c = crate::testutil::obj("bhvYellowCoin", (i + 1) as u16, [0.0; 3]);
+            c.interact_type = 0x0000_0010; // INTERACT_COIN
+            c.value = 1;
+            objs.push(c);
+        }
+        crate::testutil::with_objects(s, objs)
+    }
+
+    #[test]
+    fn coin_bad_feasibility_guard_respects_non_100c_subarea_and_trial_goal() {
+        // 1. Non-100c visit starting inside a coin-infeasible one-way sub-area
+        //    (e.g. SSL Pyramid L8A2 with 0 coins and only 12 live coins, or JRB L12A2 with depleted A1):
+        //    `is_coin_feasible(&start, sig)` is false -> MUST NOT enforce coin_bad pruning!
+        let start_ssl_a2 = mk_course_st(8, 8, 2, 0, 12);
+        assert!(
+            !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&start_ssl_a2, 0),
+            "SSL L8A2 one-way sub-area with 12 coins must be coin-infeasible"
+        );
+        assert!(
+            !should_enforce_coin_feasibility(None, &start_ssl_a2, 0, &start_ssl_a2),
+            "rollout starting in coin-infeasible sub-area must NOT be aborted by coin_bad"
+        );
+
+        let start_jrb_a2 = mk_course_st(12, 3, 2, 0, 4);
+        assert!(
+            !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&start_jrb_a2, 0xFFFF),
+            "JRB L12A2 with depleted A1 clusters must be coin-infeasible"
+        );
+        assert!(
+            !should_enforce_coin_feasibility(None, &start_jrb_a2, 0xFFFF, &start_jrb_a2),
+            "rollout starting coin-infeasible in JRB L12A2 must NOT be aborted by coin_bad"
+        );
+
+        // 2. Non-100c `--trial-goal stars:61+JRB:1` (req_stars[2] = 0x01, no 0x40 bit) starting
+        //    coin-feasible in JRB L12A1 (104 live coins): dropping below 100 reachable coins must NOT abort!
+        let start_jrb_a1 = mk_course_st(12, 3, 1, 0, 104);
+        assert!(objective_scattershot::objectives::coin_clusters::is_coin_feasible(&start_jrb_a1, 0));
+        let goal_s1 = TrialGoal::parse("stars:61+JRB:1").unwrap();
+        assert!(
+            !should_enforce_coin_feasibility(Some(goal_s1), &start_jrb_a1, 0, &start_jrb_a2),
+            "non-100c trial_goal without bit 0x40 must NOT enforce 100c coin feasibility"
+        );
+
+        // 3. Genuine 100c visit (`stars:62+JRB:4+JRB:7` with bit 0x40, OR open-ended None)
+        //    starting coin-feasible in L12A1: MUST still enforce coin_bad when dropping below 100 reachable coins!
+        let goal_100c = TrialGoal::parse("stars:62+JRB:4+JRB:7").unwrap();
+        assert!(
+            should_enforce_coin_feasibility(Some(goal_100c), &start_jrb_a1, 0, &start_jrb_a2),
+            "100c trial_goal (bit 0x40) starting feasible MUST still prune coin-infeasible transitions"
+        );
+        assert!(
+            should_enforce_coin_feasibility(None, &start_jrb_a1, 0, &start_jrb_a2),
+            "open-ended search starting coin-feasible MUST still prune coin-infeasible transitions"
+        );
     }
 }

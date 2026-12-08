@@ -1784,7 +1784,8 @@ impl Objective for ReachRoute<'_> {
         } else {
             objective_scattershot::objectives::coin_clusters::area_supply_sig(s)
         };
-        if self.tree.tracks_coins(s)
+        if self.target_final_coins >= 100
+            && self.tree.tracks_coins(s)
             && !has_100c_star(s)
             && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(s, cur_sig)
         {
@@ -2421,7 +2422,7 @@ fn transplant_guide_slice(
     let mut frame = start_frame;
     let mut pads = Vec::with_capacity(max_frames.min(last.saturating_sub(j)));
     let mut extra_frames = 0u64;
-    let mut cur_st = read_state(&w.ga.tmp, frame, false);
+    let mut cur_st = read_phase_state(&w.ga.tmp, frame, tree.objects, obrrt_core::version::current());
     let mut prev_level = cur_st.level;
     let mut coin_sig = start_coin_sig;
     let mut area_mask = start_area_mask;
@@ -2430,6 +2431,8 @@ fn transplant_guide_slice(
     );
     coin_sig = nsig;
     area_mask = namask;
+    let start_st = cur_st.clone();
+    let start_sig_init = coin_sig;
     let start_alive = cur_st.level != 1 && cur_st.alive() && !crate::search::is_death_action(cur_st.action);
     let lives0 = cur_st.lives;
     let stars0 = cur_st.stars;
@@ -2501,6 +2504,7 @@ fn transplant_guide_slice(
         let coin_bad = cur_st.controllable()
             && !cur_st.act_select
             && tree.tracks_coins(&cur_st)
+            && crate::search::should_enforce_coin_feasibility(cfg.trial_goal, &start_st, start_sig_init, &cur_st)
             && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&cur_st, coin_sig);
         if died || coin_bad {
             pads.pop();
@@ -2722,6 +2726,7 @@ pub(crate) fn try_analytical_rejoin(
                         continue;
                     }
                     if tree.tracks_coins(cur_st)
+                        && crate::search::should_enforce_coin_feasibility(cfg.trial_goal, &from_st, base_coin_sig, cur_st)
                         && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(
                             cur_st, cur_sig,
                         )
@@ -2756,6 +2761,7 @@ pub(crate) fn try_analytical_rejoin(
             && cur_st.controllable()
             && !cur_st.act_select
             && tree.tracks_coins(cur_st)
+            && crate::search::should_enforce_coin_feasibility(cfg.trial_goal, &from_st, base_coin_sig, cur_st)
             && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(cur_st, cur_sig)
         {
             return true;

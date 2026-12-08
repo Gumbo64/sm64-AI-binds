@@ -1757,6 +1757,9 @@
           "coin_step": 10,
           "key_coin_pareto": true,
           "stage_bonus": 28,
+          "directive_weights": {
+            "Swim::Breaststroke": 14.0
+          },
           "progress": {
             "kind": "axis",
             "axis": "x",
@@ -1881,6 +1884,9 @@
           "key_coin_pareto": true,
           "key_supply_sig": true,
           "stage_bonus": 29,
+          "directive_weights": {
+            "Swim::Breaststroke": 14.0
+          },
           "directive_rules": [
             {
               "has_100c": false,
@@ -3414,7 +3420,10 @@
           "key_red_coins": true,
           "key_red_coin_mask": true,
           "red_coin_star": 0,
-          "stage_bonus": 50
+          "stage_bonus": 50,
+          "directive_weights": {
+            "Swim::Breaststroke": 14.0
+          }
         },
         "children": [
           {
