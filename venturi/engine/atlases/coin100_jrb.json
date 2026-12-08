@@ -102,7 +102,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "JRBBlueSwitch", "params": { "level": 12, "area": 1 } },
+          { "kind": "BlueSwitchLens", "name": "JRBBlueSwitch", "params": { "level": 12, "area": 1 } },
           { "kind": "CapState", "name": "JRBCap", "params": { "timer_step": 150 } },
           { "kind": "StarCollect", "name": "JRBStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]

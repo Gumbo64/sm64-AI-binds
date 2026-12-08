@@ -173,7 +173,7 @@
         "children": [
           { "kind": "CapState", "name": "HMCCap", "params": { "timer_step": 150 } },
           { "kind": "PurpleSwitchPress", "name": "HMCPurpleSwitch", "params": { "step": 600, "max_dist": 1200 } },
-          { "kind": "BlueSwitchFacet", "name": "HMCBlueSwitch", "params": { "level": 7, "area": 1 } },
+          { "kind": "BlueSwitchLens", "name": "HMCBlueSwitch", "params": { "level": 7, "area": 1 } },
           { "kind": "StarCollect", "name": "HMCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]
       },

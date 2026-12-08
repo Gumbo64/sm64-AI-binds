@@ -76,7 +76,7 @@ W_BSMT_HMC = {
     "Tech::ToadHmcKnockback": 0.0,
 }
 
-# (edge, batch, start_m64, hub_facet, course_facet, target_L, target_A, kind, extra_weights)
+# (edge, batch, start_m64, hub_lens, course_lens, target_L, target_A, kind, extra_weights)
 EDGES = [
     # Batch A — Full 3F Clock-Room Triangle (L6A2)
     ("3f_ttc_to_rr",    "A", "v100.m64", "Upstairs_74to118", "Course_RR",    15, 1, "portal", W_RR),
@@ -94,14 +94,14 @@ EDGES = [
 ]
 
 
-def make_edge_atlas(out_path, hub_facet, course_facet, start_stars, extra_weights):
+def make_edge_atlas(out_path, hub_lens, course_lens, start_stars, extra_weights):
     d = json.load(open(STAR120_JP))
     kept = []
     for ch in d["atlas"]["children"]:
         nm = ch["name"]
         if nm in ALWAYS_KEEP:
             kept.append(ch)
-        elif nm == hub_facet:
+        elif nm == hub_lens:
             c = copy.deepcopy(ch)
             # Lock strictly to start_stars so NO earlier visit in the 120* prefix is loaded/expanded!
             c["params"]["min_stars"] = start_stars
@@ -109,17 +109,17 @@ def make_edge_atlas(out_path, hub_facet, course_facet, start_stars, extra_weight
             c["params"]["stage_bonus"] = 50
             dw_h = c["params"].setdefault("directive_weights", {})
             dw_h.update(extra_weights)
-            # Strip irrelevant sub-facets (e.g. Toads/MIPS/BLJ stairs) so search stays focused
+            # Strip irrelevant sub-lenses (e.g. Toads/MIPS/BLJ stairs) so search stays focused
             keep_subs = set()
-            if course_facet == "Course_TTC":
+            if course_lens == "Course_TTC":
                 keep_subs = {"TTCClockHand", "PreTTCPaintingRng"}
-            elif course_facet == "Course_RR":
+            elif course_lens == "Course_RR":
                 keep_subs = {"PreRRPaintingRng"}
-            elif course_facet == "Course_SSL":
+            elif course_lens == "Course_SSL":
                 keep_subs = {"PreSSLPaintingRng"}
             c["children"] = [sub for sub in c.get("children", []) if sub["name"] in keep_subs]
             kept.append(c)
-        elif nm == course_facet:
+        elif nm == course_lens:
             c = copy.deepcopy(ch)
             c["params"]["min_stars"] = start_stars
             c["params"]["max_stars"] = start_stars
@@ -242,7 +242,7 @@ def verify_edge_frame0(jp_gen, pre_pads, m64_path, target_L, target_A, is_ttc=Fa
 
 
 def solve_one_edge(jp_gen, hdr_jp, spec, explore_min=1.00, speedup_min=0.75):
-    edge, batch, start_m64, hub_facet, course_facet, target_L, target_A, kind, extra_w = spec
+    edge, batch, start_m64, hub_lens, course_lens, target_L, target_A, kind, extra_w = spec
     pre_path = os.path.join(CHAIN_DIR, start_m64)
     _, pre_pads = jc.load_m64(pre_path)
     start_f = len(pre_pads)
@@ -260,7 +260,7 @@ def solve_one_edge(jp_gen, hdr_jp, spec, explore_min=1.00, speedup_min=0.75):
     seed_m64 = os.path.join(work, "seed.m64")
     atlas_path = os.path.join(work, "atlas.json")
     jc.save_m64(seed_m64, hdr_jp, pre_pads)
-    make_edge_atlas(atlas_path, hub_facet, course_facet, start_stars, extra_w)
+    make_edge_atlas(atlas_path, hub_lens, course_lens, start_stars, extra_w)
 
     # Phase 1: Explore -> zone:target_L.target_A (strictly min_stars=start_stars!)
     dir1 = os.path.join(work, "p1")

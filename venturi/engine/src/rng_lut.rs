@@ -208,13 +208,13 @@ pub fn expand_atlas(schema: &str, atlas_dir: &Path) -> Result<String> {
     } else {
         &mut spec
     };
-    expand_facet(root, atlas_dir)?;
+    expand_lens(root, atlas_dir)?;
     Ok(serde_json::to_string_pretty(&spec)?)
 }
 
-fn expand_facet(facet: &mut Value, atlas_dir: &Path) -> Result<()> {
-    if facet["kind"] == "RngLens"
-        && let Some(params) = facet.get_mut("params").and_then(Value::as_object_mut)
+fn expand_lens(lens: &mut Value, atlas_dir: &Path) -> Result<()> {
+    if lens["kind"] == "RngLens"
+        && let Some(params) = lens.get_mut("params").and_then(Value::as_object_mut)
         && let Some(path) = params.remove("entry_rng_lut")
     {
         let path = atlas_dir.join(path.as_str().context("entry_rng_lut must be a path")?);
@@ -236,9 +236,9 @@ fn expand_facet(facet: &mut Value, atlas_dir: &Path) -> Result<()> {
         );
         params.insert("target_seeds".into(), serde_json::to_value(upstream)?);
     }
-    if let Some(children) = facet.get_mut("children").and_then(Value::as_array_mut) {
+    if let Some(children) = lens.get_mut("children").and_then(Value::as_array_mut) {
         for child in children {
-            expand_facet(child, atlas_dir)?;
+            expand_lens(child, atlas_dir)?;
         }
     }
     Ok(())

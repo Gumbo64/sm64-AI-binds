@@ -1964,7 +1964,7 @@ impl Search {
     /// cascading propagation, so ANY run can be sped up in one command!
     pub fn pipe_m64(&mut self, source: &str, inputs: Vec<GamePad>) -> Result<()> {
         use crate::speed::{Corridor, Route, Speed};
-        anyhow::ensure!(self.tree.insts[0].kind == "Root", "speedup mode needs an Atlas whose facet 0 is a Root");
+        anyhow::ensure!(self.tree.insts[0].kind == "Root", "speedup mode needs an Atlas whose lens 0 is a Root");
         anyhow::ensure!(!inputs.is_empty(), "{source}: empty .m64");
         let game = &mut self.workers[0].game;
         self.archive.restore(game, 0)?;
@@ -2139,7 +2139,7 @@ impl Search {
         use crate::speed::{Corridor, Route, Speed};
         anyhow::ensure!(
             self.tree.insts[0].kind == "Root",
-            "human-guide speedup mode needs an Atlas whose facet 0 is a Root"
+            "human-guide speedup mode needs an Atlas whose lens 0 is a Root"
         );
         anyhow::ensure!(!inputs.is_empty() && inputs.len() == sts.len(), "{source}: empty or mismatched guide slice");
         let route = Route::from_guide_for_version(source.to_string(), inputs, sts, &self.tree, guide_from..guide_to, guide_version);
@@ -3994,7 +3994,7 @@ impl Search {
                 }
             }
         }
-        // Phase 1b: Unified Anchor Suffix Cascades (Zone-Boundary + Declarative Soft Facet
+        // Phase 1b: Unified Anchor Suffix Cascades (Zone-Boundary + Declarative Soft Lens
         // Funnels governed by the 2-Stage Pareto Gate & Per-Anchor Empirical Bandit).
         while zone_budget > 0 {
             let Some((cell, aid)) = self.speed.as_mut().and_then(|sp| sp.pop_anchor(&mut self.rng)) else { break };
@@ -4026,7 +4026,7 @@ impl Search {
                         &[0, 1, 2, 3, 6, 10]
                     }
                 }
-                crate::speed::AnchorKind::SoftFacet { .. } => &[0, 1, 2],
+                crate::speed::AnchorKind::SoftLens { .. } => &[0, 1, 2],
             };
             let mut total_sim = 0u64;
             let mut total_improved = 0usize;
@@ -4051,10 +4051,10 @@ impl Search {
                     break;
                 }
             }
-            // Soft-funnel short GA bridge: if direct carry at a `SoftFacet` anchor drifted
+            // Soft-funnel short GA bridge: if direct carry at a `SoftLens` anchor drifted
             // early and `bridge_frames > 0`, run a fast bounded `ReachRoute` bridge across
             // `bridge_frames` and carry the downstream suffix!
-            if let crate::speed::AnchorKind::SoftFacet { bridge_frames, .. } = e_kind
+            if let crate::speed::AnchorKind::SoftLens { bridge_frames, .. } = e_kind
                 && bridge_frames > 0
                 && max_played < 120
                 && max_played < suffix.len()

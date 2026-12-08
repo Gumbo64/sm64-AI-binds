@@ -104,8 +104,8 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "TTCBlueSwitch", "params": { "level": 14, "area": 1 } },
-          { "kind": "CloneHoldFacet", "name": "TTCBobombClone", "params": { "level": 14, "area": 1, "bhv": "bhvBobomb" } },
+          { "kind": "BlueSwitchLens", "name": "TTCBlueSwitch", "params": { "level": 14, "area": 1 } },
+          { "kind": "CloneHoldLens", "name": "TTCBobombClone", "params": { "level": 14, "area": 1, "bhv": "bhvBobomb" } },
           { "kind": "Lens", "name": "TTCBLJStep", "params": { "center": [505, -4407, -721], "radius": 450, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
           { "kind": "StarCollect", "name": "TTCStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]

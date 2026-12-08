@@ -119,7 +119,7 @@ for ch in a["atlas"]["children"]:
                 },
             },
         ]
-        # Add KoopaRaceReachFlag & KoopaRaceClaim facets alongside BoBCap & BoBStar!
+        # Add KoopaRaceReachFlag & KoopaRaceClaim lenses alongside BoBCap & BoBStar!
         ch["children"] = [
             {"kind": "CapState", "name": "BoBCap", "params": {"timer_step": 150}},
             {"kind": "KoopaRaceReachFlag", "name": "BoBKoopaRace", "params": {"step": 300}},

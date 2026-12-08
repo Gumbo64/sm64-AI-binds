@@ -4,11 +4,11 @@
 //! Generalizing it to any subset of structured state fields unifies:
 //! - Hard engine zones (`Hub <-> Course` warps, painting transitions)
 //! - Castle-floor & pairwise `ExitFromLevel` banking ports
-//! - Soft mid-course stitch facets (`RngLens`, `THI 95c -> Koopa`, etc.)
+//! - Soft mid-course stitch lenses (`RngLens`, `THI 95c -> Koopa`, etc.)
 //! - Modular `GtMod(P)` (`P ∈ {1, 2, 4, 8, 16, 32, 64}`) phase ports
 //!
 //! Intentionally EXCLUDES noisy kinematics (`pos_voxel`, `vel`, `yaw_quad`, `health`)
-//! unless explicitly carried by a `Soft` bridge lens (`SoftLens(facet_id)`).
+//! unless explicitly carried by a `Soft` bridge lens (`SoftLens(lens_id)`).
 
 use std::collections::BTreeMap;
 
@@ -120,7 +120,7 @@ pub enum PortField {
     RedCoins,
     /// Regular coins collected in the current course.
     Coins,
-    /// Mid-course declarative soft stitch facet id (e.g. `RngLens` choke).
+    /// Mid-course declarative soft stitch lens id (e.g. `RngLens` choke).
     SoftLens(u16),
     /// Extensible user/atlas custom tag field.
     Custom(String),
@@ -371,10 +371,10 @@ impl PortSpec {
         }
     }
 
-    /// Standard Soft mid-course port anchored on a declarative lens facet id.
-    pub fn soft_lens(facet_id: u16, max_bridge_frames: u16) -> Self {
+    /// Standard Soft mid-course port anchored on a declarative spatial lens id.
+    pub fn soft_lens(lens_id: u16, max_bridge_frames: u16) -> Self {
         Self {
-            fields: vec![PortField::Zone, PortField::SoftLens(facet_id)],
+            fields: vec![PortField::Zone, PortField::SoftLens(lens_id)],
             stitch: StitchMode::Soft { max_bridge_frames },
         }
     }
@@ -395,8 +395,8 @@ impl PortSpec {
 pub struct PortProjectContext<'a> {
     /// Level Mario most recently exited from into the castle hub (`0` if unknown).
     pub exit_from_level: u16,
-    /// Optional evaluated facet entries `(obj_id, field, val)` for `SoftLens(id)`.
-    pub facet_key: &'a [(u16, u8, i32)],
+    /// Optional evaluated lens entries `(obj_id, field, val)` for `SoftLens(id)`.
+    pub lens_key: &'a [(u16, u8, i32)],
     /// Optional custom field values for `PortField::Custom(name)`.
     pub custom: Option<&'a BTreeMap<String, String>>,
     /// When `true`, canonicalizes `PortField::RngSeed` to `0` (when no downstream edge is RNG-pinned).
@@ -411,7 +411,7 @@ pub enum PortFieldValue {
     I32(i32),
     Bool(bool),
     StarBits([u8; 26]),
-    FacetEntries(Vec<(u16, u8, i32)>),
+    LensEntries(Vec<(u16, u8, i32)>),
     Text(String),
 }
 
@@ -518,8 +518,8 @@ fn project_field_from_st(field: &PortField, st: &St, ctx: &PortProjectContext<'_
         PortField::Coins => PortFieldValue::I32(st.coins as i32),
         PortField::SoftLens(id) => {
             let entries: Vec<(u16, u8, i32)> =
-                ctx.facet_key.iter().copied().filter(|&(oid, _, _)| oid == *id).collect();
-            PortFieldValue::FacetEntries(entries)
+                ctx.lens_key.iter().copied().filter(|&(oid, _, _)| oid == *id).collect();
+            PortFieldValue::LensEntries(entries)
         }
         PortField::Custom(name) => {
             let val = ctx

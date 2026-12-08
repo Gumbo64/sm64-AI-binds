@@ -1,5 +1,5 @@
 //! Live JP WASM verification of `St::{squish_timer, ceil_gap, ceil_normal, ceil_obj}`,
-//! `Tech::SquishCancel`, and the `SquishState` / `SquishCancel` facet against the real
+//! `Tech::SquishCancel`, and the `SquishState` / `SquishCancel` lens against the real
 //! TTC 100-coin squish cancels in `master_live_120star_jp.m64` around `f=121105` and `f=121159`.
 
 use std::path::{Path, PathBuf};
@@ -8,7 +8,7 @@ use obrrt_core::layout::ACT_IDLE;
 use obrrt_core::{ACT_SQUISHED, Eta, fold, read_state};
 use obrrt_objectives::extra::tech::squishcancel::{SquishCancel, under_steep_surface};
 use objective_scattershot::objective::Tree;
-use objective_scattershot::objectives::facets120::squish_state_bin;
+use objective_scattershot::objectives::lenses120::squish_state_bin;
 
 fn find_asset(relative: &str) -> Option<PathBuf> {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -18,7 +18,7 @@ fn find_asset(relative: &str) -> Option<PathBuf> {
 }
 
 #[test]
-fn ttc_live_jp_wasm_squish_cancel_and_facet_bins() -> anyhow::Result<()> {
+fn ttc_live_jp_wasm_squish_cancel_and_lens_bins() -> anyhow::Result<()> {
     let movie = find_asset("runs/ds_swarm/master_live_120star_jp.m64")
         .or_else(|| find_asset("venturi/runs/ds_swarm/master_live_120star_jp.m64"));
     let rom = find_asset("baserom.jp.z64");
@@ -65,7 +65,7 @@ fn ttc_live_jp_wasm_squish_cancel_and_facet_bins() -> anyhow::Result<()> {
             {"kind":"SquishState","name":"Squish","params":{"level":14,"area":1}}
         ]}"#,
     )?;
-    let facet_bin = |st: &obrrt_core::St| {
+    let lens_bin = |st: &obrrt_core::St| {
         tree.key(st).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)
     };
 
@@ -77,7 +77,7 @@ fn ttc_live_jp_wasm_squish_cancel_and_facet_bins() -> anyhow::Result<()> {
     assert!(s104.floor_obj.is_some() && s104.ceil_obj.is_some());
     assert!(SquishCancel::applies(s104), "must activate on pre-pinch frame {}", f_squish - 1);
     assert_eq!(squish_state_bin(s104), 0);
-    assert_eq!(facet_bin(s104), Some(0));
+    assert_eq!(lens_bin(s104), Some(0));
 
     // 2. Active squish frame (f_squish: ACT_SQUISHED, squishTimer == 0xFF, steep ceiling).
     let s105 = &trace[&f_squish];
@@ -88,7 +88,7 @@ fn ttc_live_jp_wasm_squish_cancel_and_facet_bins() -> anyhow::Result<()> {
     assert!(under_steep_surface(s105), "ceil_normal={:?}", s105.ceil_normal);
     assert!(SquishCancel::applies(s105), "must activate on ACT_SQUISHED frame {f_squish}");
     assert_eq!(squish_state_bin(s105), 1);
-    assert_eq!(facet_bin(s105), Some(1));
+    assert_eq!(lens_bin(s105), Some(1));
 
     // 3. 1-frame space-release cancel frame (f_squish + 1: ACT_WALKING, squishTimer == 0, zero damage).
     let s106 = &trace[&(f_squish + 1)];
@@ -114,7 +114,7 @@ fn ttc_live_jp_wasm_squish_cancel_and_facet_bins() -> anyhow::Result<()> {
     assert_eq!(s159.squish_timer, 0);
     assert_eq!(s159.health, s158.health);
     assert_eq!(squish_state_bin(s159), 3);
-    assert_eq!(facet_bin(s159), Some(3));
+    assert_eq!(lens_bin(s159), Some(3));
 
     let (met_same_frame, etas_sf) = fold(&SquishCancel, &[s158.clone(), s159.clone()]);
     assert_eq!(met_same_frame, Some(1), "same-frame squish cancel f={f_instant} must be met");

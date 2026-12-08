@@ -1,9 +1,9 @@
-//! Universal Locational Trick & Facet Pool loader and atlas auto-attachment
+//! Universal Locational Trick & Lens Pool loader and atlas auto-attachment
 //! (`tricks/sm64_tricks.json`, `schema_version: 2`).
 //!
 //! Resolves locational tricks by `(level, area)` against `Stage` nodes during
 //! [`Tree::load`](crate::objective::Tree::load), deduplicating attached child
-//! facets (`Lens`, `Side`, `BossHit`, `MipsCatch`, `WhompKingPound`, etc.) by
+//! lenses (`Lens`, `Side`, `BossHit`, `MipsCatch`, `WhompKingPound`, etc.) by
 //! `name` and attaching dynamic [`ResolvedStageTrick`] weight/rule entries to
 //! each matching `Stage`.
 
@@ -126,7 +126,7 @@ fn caps_bitmask(caps: &[String]) -> u32 {
 }
 
 impl TrickRequirements {
-    /// Static compatibility check at `Tree::load` time so facets are only
+    /// Static compatibility check at `Tree::load` time so lenses are only
     /// attached to stages whose static bounds overlap this trick's requirements.
     #[allow(clippy::too_many_arguments)]
     pub fn compatible_with_stage(
@@ -369,7 +369,7 @@ pub struct TrickEntry {
     #[serde(default)]
     pub directive_rules: Vec<DirectiveRule>,
     #[serde(default)]
-    pub facets: Vec<Spec>,
+    pub lenses: Vec<Spec>,
 }
 
 /// Lightweight runtime entry attached to a `Stage` for dynamic directive
@@ -411,7 +411,7 @@ struct TrickPoolFile {
     tricks: Vec<TrickEntry>,
 }
 
-/// Parsed universal locational trick & facet pool.
+/// Parsed universal locational trick & lens pool.
 #[derive(Clone)]
 pub struct TrickPool {
     tricks: Vec<TrickEntry>,
@@ -486,8 +486,8 @@ impl TrickPool {
 pub struct AttachedPoolSummary {
     pub stages_modified: usize,
     pub tricks_attached: usize,
-    pub facets_added: usize,
-    pub facets_deduped: usize,
+    pub lenses_added: usize,
+    pub lenses_deduped: usize,
     pub attached_ids: Vec<String>,
 }
 
@@ -640,15 +640,15 @@ fn attach_stage_recursive(
             let mut resolved: Vec<ResolvedStageTrick> = Vec::with_capacity(selected.len());
 
             for trick in selected {
-                for facet in &trick.facets {
-                    if let Some(ref fname) = facet.name {
+                for lens in &trick.lenses {
+                    if let Some(ref fname) = lens.name {
                         if !existing_names.insert(fname.clone()) {
-                            summary.facets_deduped += 1;
+                            summary.lenses_deduped += 1;
                             continue;
                         }
                     }
-                    spec.children.push(facet.clone());
-                    summary.facets_added += 1;
+                    spec.children.push(lens.clone());
+                    summary.lenses_added += 1;
                 }
                 summary.tricks_attached += 1;
                 summary.attached_ids.push(trick.id.clone());
@@ -670,7 +670,7 @@ fn attach_stage_recursive(
     Ok(())
 }
 
-/// Walks `Stage` nodes in `atlas`, attaching matching pool tricks' facets
+/// Walks `Stage` nodes in `atlas`, attaching matching pool tricks' lenses
 /// (deduplicated by child `name`) and recording their dynamic
 /// `directive_weights` / `directive_rules` in `Stage.params._resolved_tricks`.
 ///
@@ -700,30 +700,30 @@ mod tests {
     use crate::testutil::{obj, st, with_objects};
 
     #[test]
-    fn embedded_pool_loads_and_all_facets_build_cleanly() {
+    fn embedded_pool_loads_and_all_lenses_build_cleanly() {
         let pool = TrickPool::builtin();
         assert!(
             pool.tricks().len() >= 30,
             "expected >= 30 tricks in embedded v2 pool, got {}",
             pool.tricks().len()
         );
-        let mut total_facets = 0usize;
+        let mut total_lenses = 0usize;
         for trick in pool.tricks() {
-            for facet in &trick.facets {
-                crate::objectives::build(&facet.kind, &facet.params).unwrap_or_else(|e| {
+            for lens in &trick.lenses {
+                crate::objectives::build(&lens.kind, &lens.params).unwrap_or_else(|e| {
                     panic!(
-                        "trick {:?} facet {:?} (kind {:?}) failed to build: {e}",
-                        trick.id, facet.name, facet.kind
+                        "trick {:?} lens {:?} (kind {:?}) failed to build: {e}",
+                        trick.id, lens.name, lens.kind
                     )
                 });
-                total_facets += 1;
+                total_lenses += 1;
             }
         }
-        assert!(total_facets >= 35, "expected rich facet library, got {total_facets}");
+        assert!(total_lenses >= 35, "expected rich lens library, got {total_lenses}");
     }
 
     #[test]
-    fn static_filtering_by_zone_stars_tags_ids_and_facet_dedup() {
+    fn static_filtering_by_zone_stars_tags_ids_and_lens_dedup() {
         let json = r#"{
             "name": "PoolFilterTest",
             "version": "us",
@@ -797,13 +797,13 @@ mod tests {
                 .any(|c| c.name.as_deref() == Some("LobbyBLJ")),
             "excluded lobby_lblj_8star must not attach"
         );
-        assert_eq!(summary.facets_deduped, 1);
+        assert_eq!(summary.lenses_deduped, 1);
 
         // Lobby_HighStar (min_stars=10): lobby_jrb_3star_blj has max_stars=2, so it must NOT attach!
         let lobby_high = &atlas.children[1];
         assert!(
             lobby_high.children.is_empty(),
-            "Lobby_HighStar should not receive low-star BLJ facets"
+            "Lobby_HighStar should not receive low-star BLJ lenses"
         );
 
         // Grounds_0Star: gets grounds_lakitu_skip (CastleDoor Side), NOT grounds_moat_warp_blj (excluded tag "moatwarp").
@@ -968,7 +968,7 @@ mod tests {
         let tree = Tree::load(json).unwrap();
         // Root + 2 Stages = exactly 3 instances, zero auto-attached lenses or sides.
         assert_eq!(tree.insts.len(), 3);
-        assert!(!tree.objects, "no object-requiring facets should be added");
+        assert!(!tree.objects, "no object-requiring lenses should be added");
 
         let mut s_lll = st([85.0, 335.0, -2833.0], 0.0, 22, 2, 1);
         s_lll.health = 0x880;

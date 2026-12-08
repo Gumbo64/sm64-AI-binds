@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 V075 THI:S2 30/30 RNG+GT solver using seed_past_goombas.m64 (30/30 EXACT Goomba-free!)
-+ star120_jp.json's TechThiBlj + TechHyperWalk facets (1T nice -n 10).
++ star120_jp.json's TechThiBlj + TechHyperWalk lenses (1T nice -n 10).
 """
 import json, os, shutil, struct, subprocess, sys, time
 sys.path.insert(0, os.path.abspath("tools/jp_port"))

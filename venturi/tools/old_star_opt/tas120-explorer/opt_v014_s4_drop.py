@@ -37,7 +37,7 @@ def make_s4_atlas(out_path):
             c["params"]["min_stars"] = 16
             c["params"]["max_stars"] = 17
             c["params"]["stage_bonus"] = 100
-            # Keep only WFStar sub-facet so search focuses 100% on reaching S4!
+            # Keep only WFStar sub-lens so search focuses 100% on reaching S4!
             c["children"] = [sub for sub in c.get("children", []) if sub["name"] in ("WFStar",)]
             c["params"]["directive_rules"] = [
                 {

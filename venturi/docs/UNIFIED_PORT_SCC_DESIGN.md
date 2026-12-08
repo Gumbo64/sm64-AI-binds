@@ -1,6 +1,6 @@
 # Unified Projected-Port, STRIPS-Segment & Nested SCC DAG Architecture for Venturi
 
-This design reconciles **Engine Zones**, **Banking Zones**, **Soft Facets (`RngLens`)**, **16★ Cross-Map Star Swaps**, **120★ Visit Reordering**, and **Same-Course Painting-Loop Reordering (`SL`/`CCM`/`JRB`)** into one minimal, leak-free architecture — explicitly fixing all 6 design issues surfaced during the `feat/boundary-segments` (`7c53efb`) prototype.
+This design reconciles **Engine Zones**, **Banking Zones**, **Soft Lenses (`RngLens`)**, **16★ Cross-Map Star Swaps**, **120★ Visit Reordering**, and **Same-Course Painting-Loop Reordering (`SL`/`CCM`/`JRB`)** into one minimal, leak-free architecture — explicitly fixing all 6 design issues surfaced during the `feat/boundary-segments` (`7c53efb`) prototype.
 
 ---
 
@@ -35,7 +35,7 @@ pub enum PortField {
     StarBits,           // Exact 26-course bitmask (used by 120★ StarBitset goals)
     GtMod(u8),          // Exact gGlobalTimer % P, P ∈ {1, 2, 4, 8, 32, 64} (replaces lossy gt/15!)
     Rng,                // gRandomSeed16 (canonicalized to 0 when no future edge is RNG-pinned)
-    SoftLens(u16),      // Mid-course declarative stitch facet (e.g. THI 95c / RngLens)
+    SoftLens(u16),      // Mid-course declarative stitch lens (e.g. THI 95c / RngLens)
 }
 
 /// Markov / stitchability contract: what happens to fields NOT in `mask`?

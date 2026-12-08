@@ -160,7 +160,7 @@
       "params": {}
      },
      {
-      "kind": "CloneHoldFacet",
+      "kind": "CloneHoldLens",
       "name": "TTMCloneHold",
       "params": {
        "level": 36,

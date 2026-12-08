@@ -236,7 +236,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "SSLBlueSwitch", "params": { "level": 8, "area": 2 } },
+          { "kind": "BlueSwitchLens", "name": "SSLBlueSwitch", "params": { "level": 8, "area": 2 } },
           { "kind": "ObjectCount", "name": "SSLSecrets", "params": { "bhv": ["bhvHiddenStarTrigger"], "max_count": 5 } },
           { "kind": "StarCollect", "name": "SSLPyramidStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]

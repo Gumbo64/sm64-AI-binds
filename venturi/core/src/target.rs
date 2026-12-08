@@ -1,5 +1,5 @@
 //! Atlas target expressions and resolved three-dimensional collision volumes.
-//! A Stage or facet may include the following in its atlas parameters:
+//! A Stage or lens may include the following in its atlas parameters:
 //! ```json
 //! {"bound_directives": [{"kind": "Inverse::GoTo", "weight": 3,
 //!   "target": {"kind": "Cylinder", "x": 40, "z": 60, "r": 80, "y_min": 5, "y_max": 120}}]}

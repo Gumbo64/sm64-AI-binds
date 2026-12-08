@@ -57,13 +57,13 @@ for k in range(180):
 
 C.save_m64(ACT_SEED, hdr, out)
 
-# Build focused Merry-Go-Round atlas (restrict Boos facet to bhvMerryGoRoundBoo + add BigBoo + coins!)
+# Build focused Merry-Go-Round atlas (restrict Boos lens to bhvMerryGoRoundBoo + add BigBoo + coins!)
 d = json.load(open(os.path.join(OUT_TOOL, "atlas_v027_mgr.json")))
 for ch in d["atlas"]["children"]:
     if ch.get("name") == "Course_BBH":
         ch["params"]["grid_log2"] = 8
         ch["params"]["y_grid_log2"] = 8
-        # Replace children with clean Merry-Go-Round facets
+        # Replace children with clean Merry-Go-Round lenses
         ch["children"] = [
             {
                 "kind": "ObjectCount",

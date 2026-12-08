@@ -211,7 +211,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "HMCBlueSwitch",
             "params": {
               "level": 7,

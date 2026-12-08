@@ -5,23 +5,23 @@
 | | |
 |---|---|
 | 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1)** | Frame-aligned side-by-side JP 120★ vs US 120★ WR (`7310M`) playback, per-star Version Δ / Optimised Δ, and divergence inspector. Zero install. |
-| 🗺️ **[Live Interactive Atlas Explorer](https://gumbo64.github.io/sm64-viewer/?oss2=1)** | Validated atlases + Go-Explore run snapshots (cells, lineage, facet stats, playable replays). Zero install. |
+| 🗺️ **[Live Interactive Atlas Explorer](https://gumbo64.github.io/sm64-viewer/?oss2=1)** | Validated atlases + Go-Explore run snapshots (cells, lineage, lens stats, playable replays). Zero install. |
 | ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Watch the Frame-0 verified JP 120★ run on the real game in your browser (you supply the ROM). |
 
 ---
 
-## How Venturi Works (Atlas = Run Config · Top-Down Facets · Bottom-Up Directives)
+## How Venturi Works (Atlas = Run Config · Top-Down Lenses · Bottom-Up Directives)
 
 ```
- Atlas JSON (run config) ──▶ Facets (top-down map) + Directives (bottom-up macros) ──▶ Adaptive Loop ──▶ Frame-0 .m64
+ Atlas JSON (run config) ──▶ Lenses (top-down map) + Directives (bottom-up macros) ──▶ Adaptive Loop ──▶ Frame-0 .m64
 ```
 
 | Pillar | Direction | What it does |
 |---|---|---|
-| **Atlas (Run Config)** | **Declares the run** | A single JSON run config describing *which* **Facets** and *which* **Directives** (with stage filters, `stage_bonus`, weights, and rules) are active in each phase of a 120★ run. Validated atlases ship in [`venturi/engine/atlases/`](venturi/engine/atlases/). |
-| **Facets & Bucketing** | **Top-down** (state map) | Facets partition and collapse the game's state space modularly from the top down into discrete `BucketKey` cells (quantized `(x,y,z)`, action phase, coins, `PhaseLens`, `RngLens`, `Busy` cutscene separation, …). The archive keeps one strong state per cell, with Pareto tiers so a fast-but-damaged state never evicts a healthy one. |
+| **Atlas (Run Config)** | **Declares the run** | A single JSON run config describing *which* **Lenses** and *which* **Directives** (with stage filters, `stage_bonus`, weights, and rules) are active in each phase of a 120★ run. Validated atlases ship in [`venturi/engine/atlases/`](venturi/engine/atlases/). |
+| **Lenses & Bucketing** | **Top-down** (state map) | Lenses partition and collapse the game's state space modularly from the top down into discrete `BucketKey` cells (quantized `(x,y,z)`, action phase, coins, `PhaseLens`, `RngLens`, `Busy` cutscene separation, …). The archive keeps one strong state per cell, with Pareto tiers so a fast-but-damaged state never evicts a healthy one. |
 | **Directives & ETA** | **Bottom-up** (macros) | Directives are reusable, short-horizon SM64 **controller macros** (wall-kick, BLJ, grab, coin tour, door skip, boss wall-cancel, RNG toggle, …) run by a bandit + GA from any cell. Each generates real N64 inputs and returns `Eta::Done`, `Frames(f)`, or `Lost` so dead branches die immediately. |
-| **Unified Adaptive Loop** | **Meets in the middle** | Top-down Facets remember *where* search has reached and pick frontier cells; bottom-up Directives push *out* from those cells with real physics inputs — combining **cold exploration** (`--seed`), **cross-ROM guide grafting** (`--guide-m64`), and **in-place corridor speedup** (`--load-m64`) in one loop. |
+| **Unified Adaptive Loop** | **Meets in the middle** | Top-down Lenses remember *where* search has reached and pick frontier cells; bottom-up Directives push *out* from those cells with real physics inputs — combining **cold exploration** (`--seed`), **cross-ROM guide grafting** (`--guide-m64`), and **in-place corridor speedup** (`--load-m64`) in one loop. |
 
 ---
 
@@ -104,7 +104,7 @@ All results are **Frame-0 verified from power-on with zero RAM edits** (`venturi
 
 | Path | What's there |
 |---|---|
-| [`venturi/engine/`](venturi/engine/README.md) | Core `atlas_search` engine (package `venturi`): atlas format, facets, directives, flags |
+| [`venturi/engine/`](venturi/engine/README.md) | Core `atlas_search` engine (package `venturi`): atlas format, lenses, directives, flags |
 | [`venturi/p2p/`](venturi/p2p/README.md) | `venturi-p2p` distributed search over iroh |
 | [`venturi/objectives/`](venturi/objectives/) | SM64 domain knowledge: one file per objective/Directive type (coins, doors, grabs, bosses, moves, …) |
 | [`venturi/core/`](venturi/core/) | The search↔domain contract: game snapshots, state reads/hashes, the `Objective` trait |

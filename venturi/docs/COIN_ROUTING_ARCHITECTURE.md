@@ -74,9 +74,9 @@ Empirical audit of `tasvideos-7310M-120star.m64` (all 128,808 frames replayed li
    - Reject states with `s.coins + live_area_supply(s) + reachable_other_areas(s, node.coin_sig) + dupe_slack(s) < 100`.
    - Counts all missing sources (`bhvBoo*`, huge `bhvGoomba`, `bhvPokey`, `bhvMrI`, `bhvBigPiranha`, `bhvMoneybag`, `bhvCrazyBox`, `bhvCorkBox`, `bhvCoinFormation.value`, active/unpressed `bhvBlueCoinSwitch`).
    - Respects one-way area splits (SSL Pyramid, CCM Slide) and sets `dupe_slack = +100` whenever any `repeatable: true` cluster is alive.
-4. **Localized Trick & Micro-Facet Composition**:
-   - `BlueSwitchFacet` (`active_blue_mask: u8`, `timer_bin = oTimer/40`) active ONLY during the 240f switch window (`< 400` cells).
-   - `MoneybagDupeFacet` / `CorkBoxDupeFacet` / `CloneHoldFacet` active ONLY inside local `~1000u` trigger spheres (`< 200` cells); the global Pareto `(coins, frames)` frontier carries their coin surplus across the entire stage.
+4. **Localized Trick & Micro-Lens Composition**:
+   - `BlueSwitchLens` (`active_blue_mask: u8`, `timer_bin = oTimer/40`) active ONLY during the 240f switch window (`< 400` cells).
+   - `MoneybagDupeLens` / `CorkBoxDupeLens` / `CloneHoldLens` active ONLY inside local `~1000u` trigger spheres (`< 200` cells); the global Pareto `(coins, frames)` frontier carries their coin surplus across the entire stage.
 
 ### 3.3 Coin-Order-Independent Speedup Mode (`engine/src/speed.rs`)
 1. Record `coins: i16`, `supply_sig: u16`, and per-cluster suffix demand `suffix_cluster_coins` on `RoutePt`.

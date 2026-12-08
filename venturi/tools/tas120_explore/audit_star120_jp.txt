@@ -1,6 +1,6 @@
 game version: us
 === ATLAS TAS NON-LOOPING AUDIT ===
-Atlas:             engine/atlases/star120_jp.json (169 Facets)
+Atlas:             engine/atlases/star120_jp.json (169 Lenses)
 TAS:               /workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64 (128808 total, 124991 active, 75604 controllable, stars=120, keys=1)
 Buckets visited:   23637 distinct (20676 controllable, 25432 transitions, 5.29x compression)
 Dwell fidelity:    mean=4.91f | p50=2f | p95=16f | max=155f

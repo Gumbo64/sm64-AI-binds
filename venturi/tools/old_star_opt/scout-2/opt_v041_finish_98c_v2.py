@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finish #3 V041 HMC:100c+S2 HUMAN PATH from v041_human_98c_rc7.m64 (f=77973, c=98, rc=7, pos=(6662,1111,6847)):
 Keep ALL inside-red-coin-room mobility directives ON (Pole::Climb, Platform::Ride, Platform::ApexJump, RedCoin::Next, Star::Collect, Mission::ReachRedCoinStar)
-and keep Drop-2 HMCElevator + HMCPoles + HMCStar facets, while ONLY blocking Door::Enter & Hmc::MetalSwitch so Mario NEVER leaves the red-coin room!
+and keep Drop-2 HMCElevator + HMCPoles + HMCStar lenses, while ONLY blocking Door::Enter & Hmc::MetalSwitch so Mario NEVER leaves the red-coin room!
 """
 import json
 import os
@@ -118,7 +118,7 @@ def main():
                     "Platform::Ride": 60.0,
                 })},
             ]
-            # Keep Drop-2 HMCElevator, HMCPoleNear, HMCStar facets!
+            # Keep Drop-2 HMCElevator, HMCPoleNear, HMCStar lenses!
         elif c["name"] == "Basement_33to74":
             c["params"]["min_stars"] = 46
             c["params"]["max_stars"] = 46

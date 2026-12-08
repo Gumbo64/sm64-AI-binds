@@ -195,7 +195,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "WDWMainBlueSwitch", "params": { "level": 11, "area": 1 } },
+          { "kind": "BlueSwitchLens", "name": "WDWMainBlueSwitch", "params": { "level": 11, "area": 1 } },
           { "kind": "ObjectCount", "name": "WDWSecrets", "params": { "bhv": ["bhvHiddenStarTrigger"], "max_count": 5 } },
           { "kind": "StarCollect", "name": "WDWStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]
@@ -294,7 +294,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "WDWTownBlueSwitch", "params": { "level": 11, "area": 2 } },
+          { "kind": "BlueSwitchLens", "name": "WDWTownBlueSwitch", "params": { "level": 11, "area": 2 } },
           { "kind": "ObjectCount", "name": "WDWTownCrates", "params": { "bhv": ["bhvBreakableBox"], "max_count": 8 } },
           { "kind": "CapState", "name": "WDWTownCap", "params": { "timer_step": 150 } },
           { "kind": "StarCollect", "name": "WDWTownStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }

@@ -1,5 +1,5 @@
 === ATLAS TAS NON-LOOPING AUDIT ===
-Atlas:             /workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/scouts/scout-4/star120_jp_expanded_proposal.json (291 Facets)
+Atlas:             /workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/scouts/scout-4/star120_jp_expanded_proposal.json (291 Lenses)
 TAS:               /workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/7310M-120star-jp-continuous.m64 (147446 total, 144650 active, 101241 controllable, stars=96, keys=1)
 Buckets visited:   26746 distinct (23691 controllable, 28799 transitions, 5.41x compression)
 Dwell fidelity:    mean=5.02f | p50=2f | p95=16f | max=185f

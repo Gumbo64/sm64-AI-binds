@@ -389,7 +389,7 @@ impl PortState {
                     .port_key
                     .get(f)
                     .cloned()
-                    .unwrap_or(PortFieldValue::FacetEntries(Vec::new())),
+                    .unwrap_or(PortFieldValue::LensEntries(Vec::new())),
             };
             out.insert(f.clone(), v);
         }

@@ -13,7 +13,7 @@ pub mod tech_misc;
 pub mod boss;
 pub mod busy;
 pub mod coin_clusters;
-pub mod facets120;
+pub mod lenses120;
 pub mod lens;
 pub mod progress;
 pub mod util;
@@ -35,19 +35,19 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "Side" => Box::new(serde_json::from_value::<lens::Side>(p)?),
         "Busy" => Box::new(serde_json::from_value::<busy::Busy>(p)?),
         "Boss" => Box::new(serde_json::from_value::<boss::Boss>(p)?),
-        "ClockHand" => Box::new(serde_json::from_value::<facets120::ClockHand>(p)?),
-        "CapState" => Box::new(serde_json::from_value::<facets120::CapState>(p)?),
-        "ObjectCount" => Box::new(serde_json::from_value::<facets120::ObjectCount>(p)?),
-        "LooseCoin" => Box::new(serde_json::from_value::<facets120::LooseCoin>(p)?),
-        "BlueSwitchFacet" => Box::new(serde_json::from_value::<facets120::BlueSwitchFacet>(p)?),
-        "MoneybagDupeFacet" => Box::new(serde_json::from_value::<facets120::MoneybagDupeFacet>(p)?),
-        "CorkBoxDupeFacet" => Box::new(serde_json::from_value::<facets120::CorkBoxDupeFacet>(p)?),
-        "CloneHoldFacet" => Box::new(serde_json::from_value::<facets120::CloneHoldFacet>(p)?),
-        "SquishState" | "SquishCancel" => Box::new(serde_json::from_value::<facets120::SquishState>(p)?),
-        "BooDialogMerge" => Box::new(serde_json::from_value::<facets120::BooDialogMerge>(p)?),
-        "KoopaRace" => Box::new(serde_json::from_value::<facets120::KoopaRace>(p)?),
-        "BigBooHitPos" => Box::new(serde_json::from_value::<facets120::BigBooHitPos>(p)?),
-        "DelayedWarp" => Box::new(serde_json::from_value::<facets120::DelayedWarp>(p)?),
+        "ClockHand" => Box::new(serde_json::from_value::<lenses120::ClockHand>(p)?),
+        "CapState" => Box::new(serde_json::from_value::<lenses120::CapState>(p)?),
+        "ObjectCount" => Box::new(serde_json::from_value::<lenses120::ObjectCount>(p)?),
+        "LooseCoin" => Box::new(serde_json::from_value::<lenses120::LooseCoin>(p)?),
+        "BlueSwitchLens" => Box::new(serde_json::from_value::<lenses120::BlueSwitchLens>(p)?),
+        "MoneybagDupeLens" => Box::new(serde_json::from_value::<lenses120::MoneybagDupeLens>(p)?),
+        "CorkBoxDupeLens" => Box::new(serde_json::from_value::<lenses120::CorkBoxDupeLens>(p)?),
+        "CloneHoldLens" => Box::new(serde_json::from_value::<lenses120::CloneHoldLens>(p)?),
+        "SquishState" | "SquishCancel" => Box::new(serde_json::from_value::<lenses120::SquishState>(p)?),
+        "BooDialogMerge" => Box::new(serde_json::from_value::<lenses120::BooDialogMerge>(p)?),
+        "KoopaRace" => Box::new(serde_json::from_value::<lenses120::KoopaRace>(p)?),
+        "BigBooHitPos" => Box::new(serde_json::from_value::<lenses120::BigBooHitPos>(p)?),
+        "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         _ => {
             // The ported families, each with its own kinds.
             let families: [fn(&str, &Value) -> Option<Result<Box<dyn Objective>>>; 10] = [

@@ -117,7 +117,7 @@ def make_v057_atlas(work_dir: str, min_tophole_coins: int = 53) -> str:
             c["params"]["max_stars"] = 63
             c["params"]["stage_bonus"] = 120
             c["params"]["coin_step"] = 5
-            # Keep ALL 6 Pyramid facets (BlueSwitch, Secrets, PyramidSecrets, Star, Elevator, Rng)!
+            # Keep ALL 6 Pyramid lenses (BlueSwitch, Secrets, PyramidSecrets, Star, Elevator, Rng)!
             c["params"]["directive_rules"] = [
                 {
                     "has_100c": False,

@@ -262,7 +262,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "WDWTownBlueSwitch",
             "params": {
               "level": 11,
@@ -300,7 +300,7 @@
       {
         "kind": "Stage",
         "name": "Upstairs_74to118",
-        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand facet, TTM, THI, SL, WDW, RR, TTC).",
+        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand lens, TTM, THI, SL, WDW, RR, TTC).",
         "params": {
           "level": 6,
           "area": 2,

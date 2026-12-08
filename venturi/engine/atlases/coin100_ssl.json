@@ -86,7 +86,7 @@
           ]
         },
         "children": [
-          { "kind": "CorkBoxDupeFacet", "name": "SSLCorkBox", "params": { "level": 8, "area": 1, "pos": [-3800.0, 100.0, 5200.0], "radius": 1800.0 } },
+          { "kind": "CorkBoxDupeLens", "name": "SSLCorkBox", "params": { "level": 8, "area": 1, "pos": [-3800.0, 100.0, 5200.0], "radius": 1800.0 } },
           { "kind": "CapState", "name": "SSLCap", "params": { "timer_step": 150 } },
           {
             "kind": "ObjectCount",
@@ -136,7 +136,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "SSLBlueSwitch", "params": { "level": 8, "area": 2 } },
+          { "kind": "BlueSwitchLens", "name": "SSLBlueSwitch", "params": { "level": 8, "area": 2 } },
           { "kind": "PhaseLens", "name": "SSLPyramidElevator", "params": { "center": [0, 3000, -1000], "radius": 900, "phase_step": 30, "phase_bins": 8 } },
           { "kind": "StarCollect", "name": "SSLPyramidStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]

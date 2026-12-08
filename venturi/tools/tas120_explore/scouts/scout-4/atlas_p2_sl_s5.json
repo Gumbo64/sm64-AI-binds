@@ -164,7 +164,7 @@
             }
           },
           {
-            "kind": "MoneybagDupeFacet",
+            "kind": "MoneybagDupeLens",
             "name": "SLMoneybagDupe",
             "params": {
               "level": 10,

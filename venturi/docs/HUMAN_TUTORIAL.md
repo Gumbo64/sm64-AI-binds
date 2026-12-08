@@ -34,7 +34,7 @@ bash tools/venturi_cli_smoketest.sh
 
 1. A **TAS** is a list of controller inputs, one per frame, stored in an `.m64` file. If you replay the same inputs from power-on, you get the same game, exactly.
 2. Finding fast input lists is a **search** over an astronomically large tree. Venturi keeps an **archive** of interesting game states ("cells") and keeps branching from the most promising ones (Go-Explore style).
-3. What counts as "the same kind of state" is decided by the **atlas**: a JSON tree of **facets** that turn a game state into a bucket key (which level, which star count, roughly where Mario is, how many coins...). One bucket keeps only its best state.
+3. What counts as "the same kind of state" is decided by the **atlas**: a JSON tree of **lenses** that turn a game state into a bucket key (which level, which star count, roughly where Mario is, how many coins...). One bucket keeps only its best state.
 4. Which way to push is decided by **directives** (goals like "collect that coin", "talk to that NPC", "long-jump toward the star"), each with an **ETA** (estimated frames to finish). A genetic algorithm and bandits pick which directive to try from which cell.
 5. Finished pieces ("visits", one course trip each) are **stitched** into a full 120-star run, and every deliverable must replay **from frame 0 with zero memory edits**.
 
@@ -235,15 +235,15 @@ How to read it:
 - **Controllable loops** = the reference left a bucket and later came back to the *same* bucket. In a search, the later (better) state would fight the earlier one for the same slot. Keep it **below about 1%**. Fix it by keying the missing progress (coins, red-coin mask, an object count) or a finer grid where the loop happens. `-- --dump START..END` prints the frames of a loop so you can see what changed.
 - **Compression** about 3–6x is healthy. Below 2x means too fine (memory explodes); above 10x means too coarse.
 
-**Deeper:** `venturi-atlas-design`, `venturi-facets-bucketing`.
+**Deeper:** `venturi-atlas-design`, `venturi-lenses-bucketing`.
 
 ---
 
-## Lesson 4: add your own facet and directive
+## Lesson 4: add your own lens and directive
 
 This lesson changes Rust code. On the shared swarm machine only the engine owner runs `cargo`. On your own checkout you can.
 
-1. **Facet** (bucketing): copy a small existing facet in `scattershot/src/objectives/` (for example a `Lens`), give it a new `kind` name, emit 1–3 small integer key fields, and register it where the others are registered. Rule of thumb: every key field must be **bounded** (quantize and cap it) so cells can't explode.
+1. **Lens** (bucketing): copy a small existing lens in `scattershot/src/objectives/` (for example a `Lens`), give it a new `kind` name, emit 1–3 small integer key fields, and register it where the others are registered. Rule of thumb: every key field must be **bounded** (quantize and cap it) so cells can't explode.
 2. **Directive** (goal + ETA) in `objectives/src/`: implement the goal check (`Eta::Done` when reached, `Eta::Lost` when impossible, otherwise an estimate of frames left) and an input generator. Keep ETA monotone: getting closer must never increase the ETA.
 3. **Unit test** next to similar tests, then:
    ```bash
@@ -252,7 +252,7 @@ This lesson changes Rust code. On the shared swarm machine only the engine owner
    ```
 4. **Smoke test**: a 1–2 minute search limited to your directive (`--only-kinds MyKind::Name`) from a seed just before it applies. Then check with `atlas_audit run --dir ...` that cells actually progressed.
 
-**Deeper:** `venturi-facets-bucketing`, `venturi-directives-eta` (includes the "Star::Collect hijack" bandit trap and SM64 action pitfalls).
+**Deeper:** `venturi-lenses-bucketing`, `venturi-directives-eta` (includes the "Star::Collect hijack" bandit trap and SM64 action pitfalls).
 
 ---
 
@@ -316,15 +316,15 @@ You need four things from the new game, in this order:
 
 Then build up in the same order this repo did:
 1. A Frame-0 verifier (the equivalent of `venturi_cli.py verify`).
-2. A coarse atlas: one Stage per level or area, plus menu facets.
-3. Spatial and progress facets.
+2. A coarse atlas: one Stage per level or area, plus menu lenses.
+3. Spatial and progress lenses.
 4. 3–5 core directives with honest ETAs.
 5. `atlas_audit tas` on a human replay: 0f root fallthrough and under 1% loops **before** any long search.
 6. Search, then speedup and guide grafting.
 7. RNG/timer invariance and portfolio stitching.
 8. GPU batching, and only for embarrassingly parallel screening.
 
-Anti-patterns: searching before auditing the atlas, trusting un-replayed results, RAM-edited "proofs", unbounded facet keys, and per-step GPU calls.
+Anti-patterns: searching before auditing the atlas, trusting un-replayed results, RAM-edited "proofs", unbounded lens keys, and per-step GPU calls.
 
 **Deeper:** `.agents/skills/venturi-porting-new-game/SKILL.md`, `docs/FRAMEWORK_OVERVIEW.md`.
 

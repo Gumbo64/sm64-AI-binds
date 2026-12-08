@@ -315,17 +315,17 @@ Event candidates ranked by mask cheapness (calls between E1 and E2 = Δ_mid you 
 
 ## 5. Master Glitch & Advanced Tech Tracking Table
 
-Columns: `C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status`.
+Columns: `C Source | Exact RAM Signature | Venturi Lens/Directive Needed | 120★ EV | ABC EV | Status`.
 EVs are **estimates** (marked `~`) — verify with `venturi_cli.py diff --rom jp` before banking. Status codes: `REF`=in US 7310M reference (mineable), `JP-OK`=legal on JP incumbent, `JP-ONLY`, `RESEARCH`, `PARITY`=emulator-vs-N64 risk, `N/A`=out of category.
 
 ### 5.1 Geometry / Collision
 
-| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Lens/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | Quarter-step wall clip (speed clip) | `mario_step.c` (4 substeps/frame; `ref/techniques/glitches.md:18-21`) | `fv/4` step > wall thickness+50 in one substep; wall cell-border miss | GA `fv>48` axis + `Tech::WallClip` corner-snap lens | ~0 (route already fast) | high | REF (BLJ spots in 2026 TAS, `timing.md:30-33`) |
 | Quantum tunneling (wall seam) | `ref/techniques/glitches.md:28-34` (surface_collision projection seam) | float pos on seam fails both wall inequalities | 1-D position sweep lens (`0.05u` manifold snap) | ~50-200f (BoB gate/TTM wall/CCM seam) | med | RESEARCH |
 | Misalignment (corner snap 78u) | `ref/ukikipedia/Misalignment.md:16-22` (int floor-detect vs float walls) | floor hitbox extends 1×1 past wall hitbox at convex corners | `Tech::CornerSnap` directive + ETA shaping for ledge shortcuts | ~10-50f/spot, several spots | high | RESEARCH |
-| Pedro Spot (quarter-step cancel) | `Pedro_Spot.md:9-19` (floor≤160 under ceiling, 1-2u apart) | land-in-spot: quarter step cancelled yet "landed" → jump+GP allowed | static catalog facet `BucketPedroSpot`; RLB needs lava-boost action chain | 0 (no 120★ spot practical) | high (RLB BitFS/VCUTM list `Pedro_Spot.md:27-40`) | RESEARCH |
+| Pedro Spot (quarter-step cancel) | `Pedro_Spot.md:9-19` (floor≤160 under ceiling, 1-2u apart) | land-in-spot: quarter step cancelled yet "landed" → jump+GP allowed | static catalog lens `BucketPedroSpot`; RLB needs lava-boost action chain | 0 (no 120★ spot practical) | high (RLB BitFS/VCUTM list `Pedro_Spot.md:27-40`) | RESEARCH |
 | Water seam (stand underwater) | `Water_seam.md:14-16`; waterbox edge-only collision | float-exact pos between flush waterboxes; no swim state | position-only lens, JRB/CG | ~0 | med | RESEARCH |
 | Hangable-ceiling upwarp | `Upwarp.md:16-17` | jump into ceiling edge under higher hangable ceiling → snap to hang | `Tech::CeilingHang` snap lens | ~0-30f | med | RESEARCH |
 | Ledge-grab clip | `ref/techniques/glitches.md:37-40` (`check_ledge_grab`, mario_step.c) | air step into wall, vy≤0, wall within 30 not 150 → floor 60 into wall → placed on it | `Tech::LedgeGrab` frame-precise lens | ~10-100f (WF tower alt) | high | REF (used in WF ABC notes) |
@@ -334,59 +334,59 @@ EVs are **estimates** (marked `~`) — verify with `venturi_cli.py diff --rom jp
 
 ### 5.2 Actions / Movement (hyperspeed family)
 
-| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Lens/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | BLJ / LBLJ / SBLJ | braking/backward-accel actions (`ref/techniques/glitches.md:21` blj_ok) | negative `forwardVel` compounding per A-press; START every other frame (pause-buffered) | already native: GA `fv` axis + `--guide-m64`; `rephase_master.py` for act-select pads | large (already core) | core | REF (`timing.md:31-33`: 2026 TAS 1264 START edges) |
 | Hyperspeed walking / grinding / punch/kick/slide-kick family | `ref/techniques/glitches.md` + `List_of_RTA_tricks.md` | sustained `fv` above action caps via repeated action cancels | `Tech::SpeedKeep` directive (avoid zeroing frames) | ~100-500f combined | high | REF |
 | C^ hyperspeed | `C^_Hyperspeed.md:14-18` (slippery slope 0x13 + C-up) | first-person-entry accel while facing ±90° | slope-type lens `SURFACE_0x13` + C-up input directive | ~0-100f (BoB slope) | med | RESEARCH |
-| 10k glitch | `10k_glitch.md:19-23` (braking mult `.92+(.01+v/10⁴)cos(dYaw)`) | braking on slippery slope with v≥20k → reflected −speed (−8× at 90k) | needs PU-speed staging facet | ~0 (no 120★ need) | situational | RESEARCH |
+| 10k glitch | `10k_glitch.md:19-23` (braking mult `.92+(.01+v/10⁴)cos(dYaw)`) | braking on slippery slope with v≥20k → reflected −speed (−8× at 90k) | needs PU-speed staging lens | ~0 (no 120★ need) | situational | RESEARCH |
 | Wind hyperspeed | `mario_step.c:191-222` (push `3.2+GT%4` idle; fv-scaled moving) | wind-floor push accumulates in idle/braking states | `Stage` filter on wind floors (sl/ttm/ccm/thi/bits/rr) + GT%4 parity pin | ~0-200f (THI/RR wind) | med | RESEARCH |
-| Bully battery | `bully.inc.c` + `Bully_battery.md:21-45` (ratio 3·73/53, squish-cancel cap bypass) | OOB bully speed ×3^n per exchange; knockback cap bypass via squish state | object-distance facet + `Tech::SquishCancel` action chain | ~0 (LLL volcano alt) | high (LLL Elevator Tour 0xA, BitFS theory) | RESEARCH |
-| Wiggler hyperspeed | `wiggler.inc.c:255-294` + `Wiggler_Hyperspeed.md:14` | ceiling-pushed bounce preserves/grows `fv` each frame | ceiling-height zone facet (arena sides) | ~0 | med | RESEARCH |
-| Backward/forward shell hyperspeed | `Backward_Shell_Hyperspeed.md:14-24` | shell on steep slope → backward accel unbounded | slope facet + shell-ride action guard | ~0-100f (BoB/SL shell lines) | high (5 stars listed) | REF (SL/BoB shell strats known RTA) |
+| Bully battery | `bully.inc.c` + `Bully_battery.md:21-45` (ratio 3·73/53, squish-cancel cap bypass) | OOB bully speed ×3^n per exchange; knockback cap bypass via squish state | object-distance lens + `Tech::SquishCancel` action chain | ~0 (LLL volcano alt) | high (LLL Elevator Tour 0xA, BitFS theory) | RESEARCH |
+| Wiggler hyperspeed | `wiggler.inc.c:255-294` + `Wiggler_Hyperspeed.md:14` | ceiling-pushed bounce preserves/grows `fv` each frame | ceiling-height zone lens (arena sides) | ~0 | med | RESEARCH |
+| Backward/forward shell hyperspeed | `Backward_Shell_Hyperspeed.md:14-24` | shell on steep slope → backward accel unbounded | slope lens + shell-ride action guard | ~0-100f (BoB/SL shell lines) | high (5 stars listed) | REF (SL/BoB shell strats known RTA) |
 | Pedro RLB | (see 5.1 Pedro) | lava-boost landing in Pedro spot re-boosts from remote floor | lava-boost action + spot catalog | 0 | high | RESEARCH |
-| Star bounce cancel | `spawn_star.inc.c:42-43` (30-frame linear flight → 1-frame overshoot = 1/30 dist), `:64-75` flight arc, `:78-89` bounce (vy 20→-10, below-home check) + `Star_Bounce_Cancel.md:9-24` | spawned star ends >600u below target → first bounce frame fails above-home check → bounce skipped (**41f**), 300-600u → 2f early | **new `StarSpawnHeight` facet**: flag star spawns with ΔY>600 into star-dance-exit overlap planning; pairs with `stars:N+COURSE:BIT` busy-frame goals | ~40-400f (≈10-20 spawnable stars × 41f) | same | JP-OK (deterministic geometry, no RNG) |
+| Star bounce cancel | `spawn_star.inc.c:42-43` (30-frame linear flight → 1-frame overshoot = 1/30 dist), `:64-75` flight arc, `:78-89` bounce (vy 20→-10, below-home check) + `Star_Bounce_Cancel.md:9-24` | spawned star ends >600u below target → first bounce frame fails above-home check → bounce skipped (**41f**), 300-600u → 2f early | **new `StarSpawnHeight` lens**: flag star spawns with ΔY>600 into star-dance-exit overlap planning; pairs with `stars:N+COURSE:BIT` busy-frame goals | ~40-400f (≈10-20 spawnable stars × 41f) | same | JP-OK (deterministic geometry, no RNG) |
 | Speed conservation / VSC | `Speed_conservation.md`, `Vertical_Speed_Conservation.md` | action-transition frames that skip the zeroing step | `Tech::SpeedKeep`/`Tech::VSC` directive pair | ~100-500f cumulative | high | REF |
 
 ### 5.3 Objects / Pool (HOLP, cloning, adoption, transports)
 
-| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Lens/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
-| Cloning (delayed grab) | `Cloning.md:59-123` (2-frame punch-grab window, VS-slot table), object `oHeldState`/slot refs | Mario holds a *slot*, not an object; new spawner loads inherit the grab (`oHeldState==HELD_HELD` + stale slot index) | object-slot-count facet (`BucketSlots`) + grab-frame directive; RngLens unaffected (clones stop updating → **stop burning RNG**) | ~0-100f (dup coins on 100c visits) | core (remote star collection `Cloning.md:181-187`) | JP-OK |
-| Transport cloning | `Transport_cloning.md:11-15` (5 pushers: Goomba/Spiny/Wiggler/moving Koopa/Skeeter) | pushee goes to HOLP Y + avg XZ; pusher to avg XZ | HOLP-position facet + pusher proximity directive | ~0 | high (multi-object HOLP economy) | RESEARCH |
-| Object adoption | `Object_adoption.md:11-19` (field 0x1B decrement on parent-slot reuse) | spiny death decrements *new* parent's `0x1B` (size/model fields) | slot-churn facet (THI lakitu zone) | ~0 | med (THI punchable giant goomba; RR bob-omb model swap) | RESEARCH |
-| Scuttlebug raising | `scuttlebug.inc.c:26-118` (lunge `:53-66`, spawner radius `:124`) + `Enemy_Manipulation.md:54` | deactivation mid-lunge preserves `oVelY`; reactivation re-lunges from air | activation-radius zone facet + iterative-height directive | ~0 | very high (WfRR platform) | RESEARCH |
+| Cloning (delayed grab) | `Cloning.md:59-123` (2-frame punch-grab window, VS-slot table), object `oHeldState`/slot refs | Mario holds a *slot*, not an object; new spawner loads inherit the grab (`oHeldState==HELD_HELD` + stale slot index) | object-slot-count lens (`BucketSlots`) + grab-frame directive; RngLens unaffected (clones stop updating → **stop burning RNG**) | ~0-100f (dup coins on 100c visits) | core (remote star collection `Cloning.md:181-187`) | JP-OK |
+| Transport cloning | `Transport_cloning.md:11-15` (5 pushers: Goomba/Spiny/Wiggler/moving Koopa/Skeeter) | pushee goes to HOLP Y + avg XZ; pusher to avg XZ | HOLP-position lens + pusher proximity directive | ~0 | high (multi-object HOLP economy) | RESEARCH |
+| Object adoption | `Object_adoption.md:11-19` (field 0x1B decrement on parent-slot reuse) | spiny death decrements *new* parent's `0x1B` (size/model fields) | slot-churn lens (THI lakitu zone) | ~0 | med (THI punchable giant goomba; RR bob-omb model swap) | RESEARCH |
+| Scuttlebug raising | `scuttlebug.inc.c:26-118` (lunge `:53-66`, spawner radius `:124`) + `Enemy_Manipulation.md:54` | deactivation mid-lunge preserves `oVelY`; reactivation re-lunges from air | activation-radius zone lens + iterative-height directive | ~0 | very high (WfRR platform) | RESEARCH |
 | Scuttlebug transportation | `scuttlebug.inc.c` + `Enemy_Manipulation.md:58-60` | Mario-hit sets home to interaction point | hit-frame directive + home-field tracking | ~0 | very high (BBH/HMC) | RESEARCH |
-| Goomba chase extension / escort | `goomba.inc.c:166-172` (bug comment), `:184-193` | wall/edge/obj collision keeps chase state; target yaw keeps updating | collision-adjacency facet | ~0 | high (JRB blue-coin block; THI mainland `Enemy_Manipulation.md:48`) | RESEARCH |
+| Goomba chase extension / escort | `goomba.inc.c:166-172` (bug comment), `:184-193` | wall/edge/obj collision keeps chase state; target yaw keeps updating | collision-adjacency lens | ~0 | high (JRB blue-coin block; THI mainland `Enemy_Manipulation.md:48`) | RESEARCH |
 | Fly Guy size manipulation | `fly_guy.inc.c:166-171` (timer-reset bug comment) | repeated out-of-angle resets shrink scale past regrow | angle-window directive | 0 | med | RESEARCH |
-| Chuckya Wrong Throw | `chuckya.inc.c:15-43` (anchor throw `:42`), `Chuckya_Wrong_Throw.md:19-27` | anchor point = Chuckya's render-time position; thrown Mario spawns at anchor | camera-facing facet (BCA staging) + `GT%50` refresh pin (`chuckya.inc.c:56`) | ~0-200f (BitS HOLP skips) | high | RESEARCH |
-| Breaking-disappearing Cork Box | `corkbox.inc.c:42-61` (respawner) + page `:9-25` | break frame == inactivity-despawn frame → 3 coins + respawn (no slot bloat) | timer-alignment facet (despawn countdown) | ~0 | high (SSL 100c core) | RESEARCH |
-| Hat-in-hand / hands-free | referenced by `Breaking-disappearing_Cork_Box_glitch.md:11` and glitch sidebar `Cloning.md:320` (Action Bugs) | held-object state persists without a held object; Z-drops from anywhere | held-state guard facet | ~0 | high | RESEARCH (sidebar-verified only) |
-| HOLP (held-object load position) | `Transport_cloning.md:13`, `Spawning_displacement.md:41` usage | Mario's held-object spawn coordinates latch while unrendered (blink `mario.c:1636-1640` pause-buffer trick) | HOLP-latch facet + pause-parity directive | ~0 | core | JP-OK |
-| Time stop movement (J1.0) | `Time_stop.md:33-41` (proximity + holdable textboxes) | queued textbox sets time-stop flags while Mario airborne/free | dialog-object facet; ROM revision check needed | ~0-100f (0.0 Koopa races on all versions: `:57`) | high | **JP-ONLY (J1.0)** — verify our JP ROM revision |
-| Spawning displacement | `Spawning_displacement.md:9-29` (JP exclusive) | 1-frame platform displacement at level exit overwrite → displaced spawn | exit-while-standing-on-moving-object facet | ~100-300f (TTC re-entry ×3 in 120★, `:23-29`) | core (3 A-presses saved) | **JP-ONLY** — incumbent advantage vs US ref! |
-| Teleport/platform-release displacement | `Spawning_displacement.md:33-41` | cloned teleporter/moving platform moves during warp → displaced arrival | clone-staging facet | ~0 | med (WDW teleport; WF vertical PU `:41`) | RESEARCH |
+| Chuckya Wrong Throw | `chuckya.inc.c:15-43` (anchor throw `:42`), `Chuckya_Wrong_Throw.md:19-27` | anchor point = Chuckya's render-time position; thrown Mario spawns at anchor | camera-facing lens (BCA staging) + `GT%50` refresh pin (`chuckya.inc.c:56`) | ~0-200f (BitS HOLP skips) | high | RESEARCH |
+| Breaking-disappearing Cork Box | `corkbox.inc.c:42-61` (respawner) + page `:9-25` | break frame == inactivity-despawn frame → 3 coins + respawn (no slot bloat) | timer-alignment lens (despawn countdown) | ~0 | high (SSL 100c core) | RESEARCH |
+| Hat-in-hand / hands-free | referenced by `Breaking-disappearing_Cork_Box_glitch.md:11` and glitch sidebar `Cloning.md:320` (Action Bugs) | held-object state persists without a held object; Z-drops from anywhere | held-state guard lens | ~0 | high | RESEARCH (sidebar-verified only) |
+| HOLP (held-object load position) | `Transport_cloning.md:13`, `Spawning_displacement.md:41` usage | Mario's held-object spawn coordinates latch while unrendered (blink `mario.c:1636-1640` pause-buffer trick) | HOLP-latch lens + pause-parity directive | ~0 | core | JP-OK |
+| Time stop movement (J1.0) | `Time_stop.md:33-41` (proximity + holdable textboxes) | queued textbox sets time-stop flags while Mario airborne/free | dialog-object lens; ROM revision check needed | ~0-100f (0.0 Koopa races on all versions: `:57`) | high | **JP-ONLY (J1.0)** — verify our JP ROM revision |
+| Spawning displacement | `Spawning_displacement.md:9-29` (JP exclusive) | 1-frame platform displacement at level exit overwrite → displaced spawn | exit-while-standing-on-moving-object lens | ~100-300f (TTC re-entry ×3 in 120★, `:23-29`) | core (3 A-presses saved) | **JP-ONLY** — incumbent advantage vs US ref! |
+| Teleport/platform-release displacement | `Spawning_displacement.md:33-41` | cloned teleporter/moving platform moves during warp → displaced arrival | clone-staging lens | ~0 | med (WDW teleport; WF vertical PU `:41`) | RESEARCH |
 
 ### 5.4 Warps / Death Exits / Star-Overlap
 
-| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Lens/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
-| Star Dance Clip (SDC) | `Star_Dance_Clip.md:9-33` (star-grab → dance action can ledge-grab) | star-dance action inherits ledge-grab capability from dive-recover-adjacent states | dance-ledge proximity facet | ~100-300f (CCM 100c slide chain `:30`) | core | REF |
-| Death exits / death-plane skip | playbook `:14` (`ACT_FALL_AFTER_STAR_GRAB` death-plane skip) | star-grab freefall exits past null-floor OOB before death plane | exit-frame facet on star-grab fall | ~0-50f (course-exit shortcuts) | med | JP-OK |
+| Star Dance Clip (SDC) | `Star_Dance_Clip.md:9-33` (star-grab → dance action can ledge-grab) | star-dance action inherits ledge-grab capability from dive-recover-adjacent states | dance-ledge proximity lens | ~100-300f (CCM 100c slide chain `:30`) | core | REF |
+| Death exits / death-plane skip | playbook `:14` (`ACT_FALL_AFTER_STAR_GRAB` death-plane skip) | star-grab freefall exits past null-floor OOB before death plane | exit-frame lens on star-grab fall | ~0-50f (course-exit shortcuts) | med | JP-OK |
 | MIPS Clip (30-star door) | `MIPS_Clip.md:9-45`; `mips.inc.c` (JP gravity 2.5 `:38`, fv 45 `:134`) | held MIPS clips through door hitbox via punch-grab position | door-clip lens (wooden door staging `:27`) | 0 in 120★ (stars already ≥30) | 0/1★ cats | JP-OK |
-| Remote star collection (cloned star) | `Cloning.md:181-187` | spawned star cloned via loading zone; collect at HOLP | star-slot facet + `STAR_DANCE_EXIT` busy-frame goal (`stars:N+COURSE:BIT`) | ~0 | high | RESEARCH |
-| 100-coin star overlap | `interaction.c:754-756` (star on collect frame) + `spawn_star.inc.c:50-52` (time-stop freeze) | star spawn freezes objects; collect-frame = trigger frame | coin-count facet: pre-collect 99 at door/warp overlap; RngLens pin streams | ~0-200f (skip dance via exit overlap) | med | JP-OK |
+| Remote star collection (cloned star) | `Cloning.md:181-187` | spawned star cloned via loading zone; collect at HOLP | star-slot lens + `STAR_DANCE_EXIT` busy-frame goal (`stars:N+COURSE:BIT`) | ~0 | high | RESEARCH |
+| 100-coin star overlap | `interaction.c:754-756` (star on collect frame) + `spawn_star.inc.c:50-52` (time-stop freeze) | star spawn freezes objects; collect-frame = trigger frame | coin-count lens: pre-collect 99 at door/warp overlap; RngLens pin streams | ~0-200f (skip dance via exit overlap) | med | JP-OK |
 
 ### 5.5 Camera / Menus / Audio / System
 
-| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Lens/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | Pause buffering (GT parity + input insert) | `game_init.c:352,414,709` (GT++ while paused); `techniques/timing.md:15-37` | START-edge inserts non-updating frames; GT parity flips | already modeled (rephase/pad tools); add explicit `GT%N` parity objective where it matters (drawbridge/snufit) | ~50-200f (drawbridge ±7f each LLL visit; Hoot regrab) | med | REF (2026 TAS: 1264 START edges `timing.md:30`) |
-| Menu Timer Storage | `Menu_timer_storage.md:9-31` (shared scroll timer, restart-at-8 rule) | scroll timer ≥10 → 2-option scroll in 2f | menu-frame facet (save-screen routing + camera switch) | ~1f/camera-switch + save-screen consistency | same | JP-OK |
-| Behind Camera Anywhere (BCA) | staging requirement in `Chuckya_Wrong_Throw.md:21`; `techniques/timing.md` (camera section) | object unrendered while still updating | camera-visibility facet (anchor/Wrong-Throw staging) | ~0 | med | RESEARCH |
-| Text redirection | `Text_redirection.md:14` (textbox → idle action, speed conserved, joystick re-aims) | idle-action speed redirect on textbox close | textbox-proximity facet + angle-snapping directive | ~0-100f (Secret Aquarium line; high-speed turns) | med | JP-OK |
-| Double red coin sound (JP) | `Double_Red_Coin_Sound_Glitch.md:9-13` | sound-spawner unload on same frame sound ends → restart sound (JP only) | lag-frame alignment facet | 0 (cosmetic) | 0 | JP-ONLY (cosmetic) |
-| Camera lakitu phase | `camera_lakitu.inc.c` (no RNG; GT-driven) | camera lag affects `oDistanceToMario` sampling of enemies | camera-phase facet for render-gated behaviors (Wrong Throw) | ~0 | med | RESEARCH |
+| Menu Timer Storage | `Menu_timer_storage.md:9-31` (shared scroll timer, restart-at-8 rule) | scroll timer ≥10 → 2-option scroll in 2f | menu-frame lens (save-screen routing + camera switch) | ~1f/camera-switch + save-screen consistency | same | JP-OK |
+| Behind Camera Anywhere (BCA) | staging requirement in `Chuckya_Wrong_Throw.md:21`; `techniques/timing.md` (camera section) | object unrendered while still updating | camera-visibility lens (anchor/Wrong-Throw staging) | ~0 | med | RESEARCH |
+| Text redirection | `Text_redirection.md:14` (textbox → idle action, speed conserved, joystick re-aims) | idle-action speed redirect on textbox close | textbox-proximity lens + angle-snapping directive | ~0-100f (Secret Aquarium line; high-speed turns) | med | JP-OK |
+| Double red coin sound (JP) | `Double_Red_Coin_Sound_Glitch.md:9-13` | sound-spawner unload on same frame sound ends → restart sound (JP only) | lag-frame alignment lens | 0 (cosmetic) | 0 | JP-ONLY (cosmetic) |
+| Camera lakitu phase | `camera_lakitu.inc.c` (no RNG; GT-driven) | camera lag affects `oDistanceToMario` sampling of enemies | camera-phase lens for render-gated behaviors (Wrong Throw) | ~0 | med | RESEARCH |
 
 ---
 
@@ -397,7 +397,7 @@ EVs are **estimates** (marked `~`) — verify with `venturi_cli.py diff --rom jp
 | Pre-painting entry-seed pin (Amp phases, Goomba turn parities, bomp/sliding-platform phases `rnd*100` at init) | `RngLens target_seeds` on a **pre-painting (level 6/16/26)** lens; dial with `tools/rng_reorder.py`, `mine_toggle_bank.py`, `rng_composer.py` |
 | 65,114-bit multi-event masks (§4 table) | `tools/gpu_matrix/` + `tools/tas120_explore/rng_toggles/` on `:18099` (start sidecar if down) |
 | TTC FAST=1 unpinned route | `--guide-m64` FAST-entry guide; stage filter `gTTCSpeedSetting==TTC_SPEED_FAST` (playbook `423c748e` precedent) |
-| Star spawn height → bounce cancel EV | `--trial-goal stars:N+COURSE:BIT` busy-frame form + new `StarSpawnHeight` facet (see `ALGO_PROPOSAL.md`) |
+| Star spawn height → bounce cancel EV | `--trial-goal stars:N+COURSE:BIT` busy-frame form + new `StarSpawnHeight` lens (see `ALGO_PROPOSAL.md`) |
 | Bowser 1-call attack pins | native `--trial-goal grandstar` (`fcd2fdc`) — no more 743f overshoot |
 | JP-only Spawning Displacement mining vs US ref | `venturi_cli.py diff --rom jp` per-visit on TTC visits; `Route::guide_anchor` phase-aware BBH analog for TTC re-entry |
 | N64 v0 overlap UB parity | `venturi_cli.py invariance FILE --at F --until F --trials 20 --mode both --report-coins` around enemy-contact frames |

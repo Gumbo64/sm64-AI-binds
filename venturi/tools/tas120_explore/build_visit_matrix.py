@@ -26,11 +26,11 @@ FORENSIC = {
     3:  ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+47.4u) entering Racing Penguin 0x20001306 (rel=322); DONE in pace33"),
     11: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+33.0u) entering Whomp King 0x20001306 (rel=327); DONE in pace33"),
     18: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+47.0u) entering King Bob-omb 0x20001306 (rel=362); solved in chain/v018.m64 + battletest PASS"),
-    19: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+49.7u) entering Koopa the Quick 0x20001306 (rel=146) + 100c; needs KoopaRace facet/splice"),
+    19: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+49.7u) entering Koopa the Quick 0x20001306 (rel=146) + 100c; needs KoopaRace lens/splice"),
     23: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() / Big Boo dialog 0x20001306 (rel=475, 2.9u)"),
     59: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+19.3u) entering Eyerok 0x20001306 (rel=577); battletest PASS in atlas_search"),
     69: ("Needs Re-search", 2, "Family A: Post-Ukiki dialog (dlgs=[79,80]) 3u drift (rel=425) + death-exit; battletest PASS in atlas_search"),
-    77: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+73.3u) entering Koopa the Quick 0x20001306 (rel=1107) + 100c; needs KoopaRace facet/splice"),
+    77: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+73.3u) entering Koopa the Quick 0x20001306 (rel=1107) + 100c; needs KoopaRace lens/splice"),
     80: ("Needs Re-search", 2, "Family A: JP mario_ready_to_speak() +1f (+18.5u) entering Wiggler 0x20001306 (rel=625); battletest PASS in atlas_search"),
 
     # --- Family A (but Lockstep STILL PASSES 3/3 trivially!) ---
@@ -232,7 +232,7 @@ def main():
     lines.append("1. **Family A — `mario_ready_to_speak()` +1f JP Auto-Dialog Entry (`ACT_READING_AUTOMATIC_DIALOG` `0x20001306`, `Axis 2 = 2`)**:")
     lines.append("   - **Root cause**: On US, `mario_ready_to_speak()` accepts landing/walking actions 1 frame earlier than JP (`#ifdef VERSION_US`), so JP takes 1 extra frame (`+18..73u`) before freezing into `0x20001306`.")
     lines.append("   - **Visits**: `V002`, `V003`, `V011` (already done), **`V018 BoB S1`** (already in `chain/v018.m64`), **`V019 BoB 100c+S2`**, **`V023 BBH S1`**, **`V059 SSL Eyerok`** (battletest PASS), **`V069 TTM Ukiki`** (battletest PASS), **`V077 THI 100c+S3`**, **`V080 THI Wiggler`** (battletest PASS). *(Also affects `V037 Bowser 2` & `V108 Bowser 3`, which STILL pass `Trivial`!)*")
-    lines.append("   - **General Fix / Shortcut**: Releasing stick / braking 1 frame earlier (`u_trigger - 1`) before the NPC dialog trigger makes JP freeze at the exact US coordinate! For full re-search on `V019`/`V077`, add a `KoopaRace` facet/directive in `star120_jp.json`.")
+    lines.append("   - **General Fix / Shortcut**: Releasing stick / braking 1 frame earlier (`u_trigger - 1`) before the NPC dialog trigger makes JP freeze at the exact US coordinate! For full re-search on `V019`/`V077`, add a `KoopaRace` lens/directive in `star120_jp.json`.")
     lines.append("2. **Family B — JP Wall-Bonk `fv = 0` & Steep Wall-Kick Bonk (`#ifdef VERSION_JP`, `Axis 2 = 3` — MAJOR PHYSICS DIFF)**:")
     lines.append("   - **Root cause**: On JP, wall contact in air (`ACT_RIDING_SHELL_JUMP`, `ACT_SLIDE_KICK`) zeroes `forwardVel -> 0.0` (US preserves `fv`), and steep high-speed wall-kicks bonk (`ACT_BACKWARD_AIR_KB`) instead of entering `ACT_AIR_HIT_WALL` (`0x8a7`).")
     lines.append("   - **Visits (ONLY 3 in the entire 120★ TAS!)**: **`V053 LLL 100c+S5`** (`rel=325`, shell jump wall touch `fv: 61.7->0`), **`V096 RR S4`** (`rel=206`, slide-kick wall touch `fv: 50.9->0`, `-12.4` double-jump `vy`), **`V107 BitS`** (`rel=540`, `fv=395` BLJ wall-kick bonks).")
@@ -250,9 +250,9 @@ def main():
     lines.append("   - **1-frame `ACT_READING_AUTOMATIC_DIALOG` (`0x20001306`) brake lookahead**: when US is about to enter `0x20001306` on frame `u+1`, test neutral/opposite stick on JP frame `j` to eliminate the `+18..73u` JP overshoot across **Family A** (`V018`, `V019`, `V023`, `V059`, `V077`, `V080`)!")
     lines.append("   - **Carry-over state awareness**: remember `m->slideYaw` / `m->slideVelX/Z` and `sSelectionFlags` persist across level warps in SM64.")
     lines.append("2. **Rust `star120_jp.json` / `objectives` (for `@venturi-engine` Pass 1 & Pass 2)**:")
-    lines.append("   - **`KoopaRace` facet/directive (`Course_BoB` `V019` + `Course_THI_Huge` `V077`)**: the ONLY missing course-mechanic facet among all 15 remaining `Needs Re-search` visits! Tracks `bhvKoopa` race phase (`waiting -> racing -> at_flag -> post_race_dialog -> star_spawned`) + `bhvKoopaRaceEndpoint` flag proximity.")
+    lines.append("   - **`KoopaRace` lens/directive (`Course_BoB` `V019` + `Course_THI_Huge` `V077`)**: the ONLY missing course-mechanic lens among all 15 remaining `Needs Re-search` visits! Tracks `bhvKoopa` race phase (`waiting -> racing -> at_flag -> post_race_dialog -> star_spawned`) + `bhvKoopaRaceEndpoint` flag proximity.")
     lines.append("   - **Optional `KoopaShell` ride helper (`Course_LLL` `V053`)**: if `V053` needs full re-search around the JP shell wall-bonk (`rel=325`), a shell-mount/ride preference speeds up LLL 100c.")
-    lines.append("   - *(All other `Needs Re-search` visits — `V018`, `V023`, `V027`, `V038`, `V047`, `V059`, `V069`, `V074`, `V080`, `V096`, `V107` — ALREADY have full facet/directive coverage in `star120_jp.json`!)*")
+    lines.append("   - *(All other `Needs Re-search` visits — `V018`, `V023`, `V027`, `V038`, `V047`, `V059`, `V069`, `V074`, `V080`, `V096`, `V107` — ALREADY have full lens/directive coverage in `star120_jp.json`!)*")
     lines.append("")
 
     lines.append("## 4. Full 109-Visit 2-Axis Table (`V000..V108`)")

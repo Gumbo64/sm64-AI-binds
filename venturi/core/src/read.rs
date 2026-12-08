@@ -328,7 +328,7 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                     m.i32(o + OBJ_oTimer)
                 } else if bhv_name(bhv) == Some("bhvKoopa") {
                     // Koopa the Quick's previous waypoint flags (`oPathedPrevWaypointFlags`, 0x104,
-                    // koopa.inc.c) for the `KoopaRace` facet alongside `oFaceAngleYaw` (`o.yaw`).
+                    // koopa.inc.c) for the `KoopaRace` lens alongside `oFaceAngleYaw` (`o.yaw`).
                     m.i32(o + 0x104)
                 } else if matches!(bhv_name(bhv), Some("bhvJetStreamWaterRing" | "bhvMantaRayWaterRing")) {
                     // Water ring sequence index (`oWaterRingIndex`, 0x110, water_ring.inc.c).

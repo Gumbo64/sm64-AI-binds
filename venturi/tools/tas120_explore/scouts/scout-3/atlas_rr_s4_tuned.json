@@ -197,7 +197,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "RRBlueSwitch",
             "params": {
               "level": 15,

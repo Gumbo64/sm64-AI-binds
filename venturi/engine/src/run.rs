@@ -80,7 +80,7 @@ pub struct Args {
     pub guide_to: Option<u32>,
     /// `--keep-guide`: keep the guide attached when an incumbent or live route reaches the goal.
     pub keep_guide: bool,
-    /// `--validate-atlas`: lint the Atlas JSON (syntax, facets, directives,
+    /// `--validate-atlas`: lint the Atlas JSON (syntax, lenses, directives,
     /// stage filters, shadowing, stage_bonus) and exit without running search.
     pub validate_atlas: bool,
     /// `--json`: emit machine-readable JSON (used with `--validate-atlas`).
@@ -187,7 +187,7 @@ pub fn atlas_search_help() -> &'static str {
         "  --no-auto-speed              Never enter auto-speedup epochs or live-promote into solved regime\n",
         "  --promote-under <frames>     Only live-promote a goal completion strictly under <frames>\n",
         "  --grid-add <k>               Coarsen every atlas grid_log2 by k\n",
-        "  --params <json>              Override facet params per kind: '{\"Lens\": {\"yaw_sectors\": 4}}'\n",
+        "  --params <json>              Override lens params per kind: '{\"Lens\": {\"yaw_sectors\": 4}}'\n",
         "  --policy-seed                Seed route GA with inventory policies (build feature policy-seed)\n",
         "  --forbid-buttons <MASK|CSV>  Always clear buttons on generated inputs (e.g. A, A,Z, 0x8000 for 0xA)\n",
         "  --hold-buttons <MASK|CSV>    Always hold buttons on generated inputs (e.g. A for 0.5xA)\n\n",

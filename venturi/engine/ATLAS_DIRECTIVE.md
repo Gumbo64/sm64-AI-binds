@@ -8,8 +8,8 @@ To eliminate the ambiguity of calling both sides "objectives", we split the arch
 
 | Concept | Old Name | Role | Artifacts |
 | :--- | :--- | :--- | :--- |
-| **`Atlas`** | Scattershot Schema | Hierarchical tree of **`Facet`s** that compresses SM64's continuous state space into canonical discrete **`BucketKey`s**. Shared identically by both exploration and speedup for a route (e.g., 16-star). | `atlases/star16.json` |
-| **`Facet`** | Key-writing Objective | One node in an `Atlas` (`Root`, `Stage`, `Lens`, `Side`, `Boss`, `Near`, `Star`, `Door`, `Busy`, ...). Evaluates top-down: child `Facet`s run only when their parent gates them on, emitting `(facet_id, field, value)` tuples into the `BucketKey`. | Inside `atlases/*.json` |
+| **`Atlas`** | Scattershot Schema | Hierarchical tree of **`Lens`s** that compresses SM64's continuous state space into canonical discrete **`BucketKey`s**. Shared identically by both exploration and speedup for a route (e.g., 16-star). | `atlases/star16.json` |
+| **`Lens`** | Key-writing Objective | One node in an `Atlas` (`Root`, `Stage`, `Lens`, `Side`, `Boss`, `Near`, `Star`, `Door`, `Busy`, ...). Evaluates top-down: child `Lens`s run only when their parent gates them on, emitting `(lens_id, field, value)` tuples into the `BucketKey`. | Inside `atlases/*.json` |
 | **`Bucket` / `BucketKey`** | Archive Cell / Key | One entry in the archive holding the **fastest verified Frame-0 savestate & input lineage** ever reaching that `BucketKey` (strict first-or-faster DP invariant). | `runs/<run>/cells.jsonl`, `tree.bin` |
 | **`Directive`** | RRT Objective / Spec | RRT-style sampling direction operator `(eligibility gate, multi-phase shaped ETA, steering/overlay hints, GA budget, success test)` that drives Mario from one `Bucket` into new or faster `BucketKey`s via multi-gamma regret GA. | `obrrt-objectives` + `directives/*.json` (`OBRRT_SPEC`) |
 

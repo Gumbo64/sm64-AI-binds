@@ -128,7 +128,7 @@ impl Cell {
 
 /// A discrete milestone lane inside a Stage group (e.g. `PostPound.extra=2`,
 /// `RedCoins=5`, `Bowser.held=1`, `Mips.held=1`, `Door50.side=1`), grouping
-/// spatial buckets that share the same non-spatial Facet signature so rare
+/// spatial buckets that share the same non-spatial Lens signature so rare
 /// multi-step progress states never get drowned out by thousands of walking cells.
 pub struct Lane {
     pub prog: i32,
@@ -431,32 +431,32 @@ pub struct Archive {
     /// Sampling groups by objective id, and the route order of each.
     pub groups: Vec<Group>,
     rank: Vec<u16>,
-    /// Per-Facet bitmask of discrete milestone fields (non-spatial/non-distance)
+    /// Per-Lens bitmask of discrete milestone fields (non-spatial/non-distance)
     /// used to partition each Stage into Milestone Lanes for 3-level selection.
     milestone_masks: Vec<u32>,
-    /// Per-Facet flag: true iff this Facet is a `StarCollect` facet (so states
+    /// Per-Lens flag: true iff this Lens is a `StarCollect` lens (so states
     /// standing right next to an uncollected spawned star get a dedicated
     /// high-priority Near-Star Milestone Lane).
     star_collect_ids: Vec<bool>,
-    /// Per-Facet flag: true iff this Facet is a `Boss` facet (so lower boss HP
+    /// Per-Lens flag: true iff this Lens is a `Boss` lens (so lower boss HP
     /// and spawned Bowser Keys / Grand Star strictly outrank tail-holding).
     boss_ids: Vec<bool>,
-    /// Per-Facet flag: true iff this Facet is a `PurpleSwitchPress` facet (so
+    /// Per-Lens flag: true iff this Lens is a `PurpleSwitchPress` lens (so
     /// pressed temporary-staircase switches get a high-priority Milestone Lane).
     switch_ids: Vec<bool>,
-    /// Per-Facet flag: true iff this Facet is a `Stage` facet (so per-Stage
+    /// Per-Lens flag: true iff this Lens is a `Stage` lens (so per-Stage
     /// star-gated `red_coins` field 4 contributes to `rc_bonus`).
     stage_ids: Vec<bool>,
-    /// Per-Facet flag: true iff this Facet is a `Lens` facet (field 4 = `payoff`).
+    /// Per-Lens flag: true iff this Lens is a `Lens` node (field 4 = `payoff`).
     lens_ids: Vec<bool>,
-    /// Per-Facet flag: true iff this Facet is a `Busy` facet (field 0 = `7` is `ACT_IN_CANNON`,
+    /// Per-Lens flag: true iff this Lens is a `Busy` lens (field 0 = `7` is `ACT_IN_CANNON`,
     /// which gets its own high-priority Milestone Lane so cannon entries immediately trigger `Cannon::Fire`).
     busy_ids: Vec<bool>,
-    /// Per-Facet optional field index for `held` / `carrying` (local holding).
+    /// Per-Lens optional field index for `held` / `carrying` (local holding).
     held_fields: Vec<Option<u8>>,
-    /// Per-Facet optional `max_count` for `ObjectCount` facets (field 0 = remaining count -> `(max_count - count) * 10`).
+    /// Per-Lens optional `max_count` for `ObjectCount` lenses (field 0 = remaining count -> `(max_count - count) * 10`).
     object_count_max: Vec<Option<i32>>,
-    /// Per-Facet optional `max_hp` for field-0 HP boss facets (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
+    /// Per-Lens optional `max_hp` for field-0 HP boss lenses (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
     hp_boss_max: Vec<Option<i32>>,
     /// Per-Stage optional explicit frontier progression bonus from the Atlas.
     stage_bonuses: Vec<Option<i32>>,
@@ -714,7 +714,7 @@ impl Archive {
         self
     }
 
-    /// Sets per-Facet `Busy` flags so `ACT_IN_CANNON` (`Busy=7`) cells get their own
+    /// Sets per-Lens `Busy` flags so `ACT_IN_CANNON` (`Busy=7`) cells get their own
     /// Milestone Lane and immediately trigger `Cannon::Fire`.
     pub fn with_busy_ids(mut self, busy_ids: Vec<bool>) -> Archive {
         self.busy_ids = busy_ids;
@@ -741,7 +741,7 @@ impl Archive {
     }
 
     /// Sets countdown `sub_prog` bonuses for `ObjectCount` (remaining objects) and
-    /// non-Bowser field-0 HP boss facets (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
+    /// non-Bowser field-0 HP boss lenses (`EyerokPunchEye`, `WigglerStomp`, `WhompKingPound`, `BigBooHit`).
     pub fn with_countdown_bonuses(
         mut self,
         object_count_max: Vec<Option<i32>>,

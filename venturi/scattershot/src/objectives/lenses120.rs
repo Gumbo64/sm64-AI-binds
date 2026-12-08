@@ -1,4 +1,4 @@
-//! Opt-in 120-star Facets: TTC clock-hand phase, timed cap state, and active
+//! Opt-in 120-star Lenses: TTC clock-hand phase, timed cap state, and active
 //! object counts for multi-object stars.
 
 use obrrt_core::{St, bhv_addr};
@@ -38,7 +38,7 @@ pub fn clock_roll_to_ttc_speed(roll: u16) -> i32 {
     }
 }
 
-/// Passive TTC clock-face facet for Castle Upstairs (`L6 A2`).
+/// Passive TTC clock-face lens for Castle Upstairs (`L6 A2`).
 ///
 /// Active only within `radius` of `center` (defaults to the TTC clock face
 /// `[-205, 2500, 7000]`, radius `1000`). Reads `bhvClockMinuteHand`'s
@@ -171,7 +171,7 @@ impl Objective for ObjectCount {
 /// Goomba's sliding coin on the input the Koopa-the-Quick dialog locks him
 /// (READING_NPC_DIALOG is intangible), so the coin pays out on the first
 /// tangible input, which is also the input Koopa spawns the reward. Both star
-/// cutscenes then run at once. Without this facet every launch direction
+/// cutscenes then run at once. Without this lens every launch direction
 /// shares one archive cell and the search cannot keep the few launches that
 /// slide toward Koopa's stop point.
 ///
@@ -379,8 +379,8 @@ mod tests {
     }
 
     #[test]
-    fn blue_switch_facet_keys_window_only() {
-        let json = r#"{"kind":"BlueSwitchFacet","params":{"level":4,"area":1}}"#;
+    fn blue_switch_lens_keys_window_only() {
+        let json = r#"{"kind":"BlueSwitchLens","params":{"level":4,"area":1}}"#;
         let tree = crate::objective::Tree::load(json).unwrap();
         // Inactive switch & hidden coins -> emits nothing.
         let inactive = with_objects(
@@ -424,8 +424,8 @@ mod tests {
     }
 
     #[test]
-    fn moneybag_and_corkbox_dupe_facets() {
-        let mb_json = r#"{"kind":"MoneybagDupeFacet","params":{"level":10,"area":1,"pos":[-2550.0,1150.0,-3900.0],"radius":800.0}}"#;
+    fn moneybag_and_corkbox_dupe_lenses() {
+        let mb_json = r#"{"kind":"MoneybagDupeLens","params":{"level":10,"area":1,"pos":[-2550.0,1150.0,-3900.0],"radius":800.0}}"#;
         let mb_tree = crate::objective::Tree::load(mb_json).unwrap();
         let far = with_objects(
             st([0.0, 0.0, 0.0], 0.0, 10, 1, 0),
@@ -444,7 +444,7 @@ mod tests {
         assert_eq!(km.iter().find(|e| e.1 == 1).map(|e| e.2), Some(1));
         assert_eq!(km.iter().find(|e| e.1 == 2).map(|e| e.2), Some(1));
 
-        let cb_json = r#"{"kind":"CorkBoxDupeFacet","params":{"level":12,"area":1}}"#;
+        let cb_json = r#"{"kind":"CorkBoxDupeLens","params":{"level":12,"area":1}}"#;
         let cb_tree = crate::objective::Tree::load(cb_json).unwrap();
         let mut bx = obj("bhvBreakableBox", 7, [10.0, 0.0, 10.0]);
         bx.action = 1;
@@ -459,8 +459,8 @@ mod tests {
     }
 
     #[test]
-    fn clone_hold_facet_tracks_held_and_clones() {
-        let json = r#"{"kind":"CloneHoldFacet","params":{"level":14,"area":1,"bhv":"bhvBobomb"}}"#;
+    fn clone_hold_lens_tracks_held_and_clones() {
+        let json = r#"{"kind":"CloneHoldLens","params":{"level":14,"area":1,"bhv":"bhvBobomb"}}"#;
         let tree = crate::objective::Tree::load(json).unwrap();
         let mut b1 = obj("bhvBobomb", 3, [0.0, 0.0, 0.0]);
         b1.action = 2;
@@ -474,12 +474,12 @@ mod tests {
     }
 
     #[test]
-    fn clone_hold_facet_gates_child_lens_only_while_holding_or_cloning() {
+    fn clone_hold_lens_gates_child_lens_only_while_holding_or_cloning() {
         let json = r#"{
             "kind": "Root",
             "params": { "grid_log2": 10 },
             "children": [{
-                "kind": "CloneHoldFacet",
+                "kind": "CloneHoldLens",
                 "name": "HoldBabyGate",
                 "params": { "level": 5, "area": 1, "bhv": "bhvSmallPenguin" },
                 "children": [{
@@ -497,20 +497,20 @@ mod tests {
         let tree = crate::objective::Tree::load(json).unwrap();
         let baby = obj("bhvSmallPenguin", 5, [3200.0, -4653.0, 4650.0]);
 
-        // Empty-handed Mario inside MotherPenguinLens -> CloneHoldFacet is inactive and
+        // Empty-handed Mario inside MotherPenguinLens -> CloneHoldLens is inactive and
         // gates the child Lens off (0 child entries, preventing empty-handed bloat!).
         let empty = with_objects(st([3200.0, -4653.0, 4650.0], 25.0, 5, 1, 0), vec![baby.clone()]);
         let k_empty = tree.key(&empty);
-        assert!(!k_empty.iter().any(|e| e.0 == 1), "empty-handed must not fire CloneHoldFacet");
+        assert!(!k_empty.iter().any(|e| e.0 == 1), "empty-handed must not fire CloneHoldLens");
         assert!(!k_empty.iter().any(|e| e.0 == 2), "empty-handed must not populate child Lens");
 
-        // Holding Baby Penguin inside MotherPenguinLens -> BOTH CloneHoldFacet and child Lens fire!
+        // Holding Baby Penguin inside MotherPenguinLens -> BOTH CloneHoldLens and child Lens fire!
         let mut holding = empty.clone();
         holding.holding = true;
         holding.held_slot = Some(5);
         let k_hold = tree.key(&holding);
-        assert!(k_hold.iter().any(|e| e.0 == 1 && e.1 == 0 && e.2 == 1), "CloneHoldFacet must fire when holding");
-        assert!(k_hold.iter().any(|e| e.0 == 2), "CloneHoldFacet must forward to child Lens when active");
+        assert!(k_hold.iter().any(|e| e.0 == 1 && e.1 == 0 && e.2 == 1), "CloneHoldLens must fire when holding");
+        assert!(k_hold.iter().any(|e| e.0 == 2), "CloneHoldLens must forward to child Lens when active");
     }
 }
 
@@ -526,14 +526,14 @@ fn dist_sq_3(a: [f32; 3], b: [f32; 3]) -> f32 {
 /// ONLY during the ~240f switch window (`bhvBlueCoinSwitch.action > 0` or any
 /// `bhvHiddenBlueCoin.action == 2`). Zero key overhead outside the window.
 #[derive(Debug, Clone, Deserialize)]
-pub struct BlueSwitchFacet {
+pub struct BlueSwitchLens {
     #[serde(default)]
     pub level: Option<u16>,
     #[serde(default)]
     pub area: Option<u8>,
 }
 
-impl Objective for BlueSwitchFacet {
+impl Objective for BlueSwitchLens {
     fn fields(&self) -> &[&'static str] {
         &["switch_act", "active_blue_mask"]
     }
@@ -575,7 +575,7 @@ impl Objective for BlueSwitchFacet {
 /// Keys moneybag dupe phase, remaining live moneybags, and nearby spawned yellow
 /// coins (e.g. SL 100c moneybag dupe).
 #[derive(Debug, Clone, Deserialize)]
-pub struct MoneybagDupeFacet {
+pub struct MoneybagDupeLens {
     #[serde(default)]
     pub level: Option<u16>,
     #[serde(default)]
@@ -586,7 +586,7 @@ pub struct MoneybagDupeFacet {
     pub radius: Option<f32>,
 }
 
-impl Objective for MoneybagDupeFacet {
+impl Objective for MoneybagDupeLens {
     fn fields(&self) -> &[&'static str] {
         &["moneybag_phase", "live_bags", "nearby_coins"]
     }
@@ -640,7 +640,7 @@ impl Objective for MoneybagDupeFacet {
 
 /// Keys cork box breakable dupe state (held / action + nearby spawned coins).
 #[derive(Debug, Clone, Deserialize)]
-pub struct CorkBoxDupeFacet {
+pub struct CorkBoxDupeLens {
     #[serde(default)]
     pub level: Option<u16>,
     #[serde(default)]
@@ -651,7 +651,7 @@ pub struct CorkBoxDupeFacet {
     pub radius: Option<f32>,
 }
 
-impl Objective for CorkBoxDupeFacet {
+impl Objective for CorkBoxDupeLens {
     fn fields(&self) -> &[&'static str] {
         &["cork_state", "nearby_coins"]
     }
@@ -700,7 +700,7 @@ impl Objective for CorkBoxDupeFacet {
 
 /// Keys object holding & cloning windows (e.g. Bob-omb cloning in TTC / TTM).
 #[derive(Debug, Clone, Deserialize)]
-pub struct CloneHoldFacet {
+pub struct CloneHoldLens {
     #[serde(default)]
     pub level: Option<u16>,
     #[serde(default)]
@@ -709,7 +709,7 @@ pub struct CloneHoldFacet {
     pub bhv: Option<String>,
 }
 
-impl Objective for CloneHoldFacet {
+impl Objective for CloneHoldLens {
     fn fields(&self) -> &[&'static str] {
         &["holding", "held_action", "clone_count"]
     }
@@ -760,7 +760,7 @@ pub fn squish_state_bin(st: &St) -> i32 {
     }
 }
 
-/// Compact 4-bin anti-bloat facet (`SquishState`, alias `SquishCancel`) so
+/// Compact 4-bin anti-bloat lens (`SquishState`, alias `SquishCancel`) so
 /// atlases can cleanly separate active squishes, `squishTimer` pancake
 /// penalties, and instant squish-cancel states (e.g. TTC cancels, Bully
 /// Battery, hard-fall recovery) without archive bloat.
@@ -951,7 +951,7 @@ pub fn boo_dialog_air_bin(st: &St, floor_y_ref: Option<f32>) -> i32 {
     }
 }
 
-/// Facet tracking Boo dialog merges (`!BUGFIX_DIALOG_TIME_STOP`: two Boos
+/// Lens tracking Boo dialog merges (`!BUGFIX_DIALOG_TIME_STOP`: two Boos
 /// reaching `oAction == 4` simultaneously so their `DIALOG_107`s merge, cutting
 /// `-51f` to `-100f+`) while separating Mario's airborne/ledge height so a
 /// grounded merge cannot evict an airborne/ledge merge.
@@ -1183,7 +1183,7 @@ fn default_koopa_yaw_step() -> i32 {
     2048
 }
 
-/// Zero-bloat opt-in facet for Koopa the Quick (BoB `level=9` by default, or
+/// Zero-bloat opt-in lens for Koopa the Quick (BoB `level=9` by default, or
 /// THI `level=13`): keys `(koopa_yaw_bucket, wp_flags)` while `bhvKoopa` is
 /// active before/during the race (`action != 6`), separating fast-Koopa yaw
 /// (`<= 59,750`, `-49f`!) from slower yaw so fast-Koopa cells survive `DIALOG_005`.
@@ -1262,7 +1262,7 @@ fn default_big_boo_z_split() -> f32 {
     1300.0
 }
 
-/// Zero-bloat 2-bin opt-in facet (`Z < 1300` vs `Z >= 1300`) active ONLY when
+/// Zero-bloat 2-bin opt-in lens (`Z < 1300` vs `Z >= 1300`) active ONLY when
 /// `bhvBalconyBigBoo` or `bhvGhostHuntBigBoo` has `hit_count == 2` (`oHealth == 1`,
 /// `oAction != 4`) so South-knocked Hit #2 (`-43f` open-air Hit #3!) is never
 /// evicted by North-wall-pinned Hit #2.
@@ -1324,7 +1324,7 @@ impl Objective for BigBooHitPos {
 }
 
 #[cfg(test)]
-mod koopa_and_big_boo_facet_tests {
+mod koopa_and_big_boo_lens_tests {
     use super::*;
     use crate::objective::Tree;
     use crate::testutil::{obj, st, with_objects};
@@ -1413,7 +1413,7 @@ mod koopa_and_big_boo_facet_tests {
     }
 }
 
-/// Zero-bloat 1-bit death-warp / delayed-warp preservation facet (`sDelayedWarpOp != 0`).
+/// Zero-bloat 1-bit death-warp / delayed-warp preservation lens (`sDelayedWarpOp != 0`).
 ///
 /// On death-warp stars (e.g. `TTM:S2`), unarmed states grab the star earlier and
 /// would otherwise evict death-warp-armed states before losing `+114f` in
@@ -1451,12 +1451,12 @@ impl Objective for DelayedWarp {
 }
 
 #[cfg(test)]
-mod delayed_warp_facet_tests {
+mod delayed_warp_lens_tests {
     use crate::objective::Tree;
     use crate::testutil::st;
 
     #[test]
-    fn delayed_warp_facet_separates_armed_vs_unarmed_zero_bloat() {
+    fn delayed_warp_lens_separates_armed_vs_unarmed_zero_bloat() {
         let json = r#"{
             "kind": "Root",
             "params": { "grid_log2": 10 },
@@ -1474,7 +1474,7 @@ mod delayed_warp_facet_tests {
 
         let k_un = tree.key(&unarmed);
         let k_ar = tree.key(&armed);
-        assert!(!k_un.iter().any(|e| e.0 == 1), "unarmed state must emit zero facet entries (zero bloat)");
+        assert!(!k_un.iter().any(|e| e.0 == 1), "unarmed state must emit zero lens entries (zero bloat)");
         assert_eq!(k_ar.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(1));
         assert_ne!(k_un, k_ar, "armed and unarmed states must land in distinct buckets");
 

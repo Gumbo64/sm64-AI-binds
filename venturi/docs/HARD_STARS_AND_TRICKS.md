@@ -24,8 +24,8 @@ All battle-tests below ran isolated from exact `7310M` entry prefixes (`--mode e
 | `v047_mips2` | V047 | Castle Basement MIPS 2 (`>=50*`) | **PASS** | `52/52@6.3`, `best=62459` (`d=+321f`, `Mips::Catch 106/234`) | `MipsCatch` handles `COLLECTED_MIPS_STAR_2` |
 | `v059_ssl_eyerok` + `_arena` | V059 | SSL S4: 4 Pillars -> `TopHole` -> `WarpFloor` -> Eyerok | **PASS** | Full visit reached `8.3` (`TopHole 7/373`, `WarpFloor 26/591`); Arena **PASS** `66/66@6.3`, `best=76435` (`Eyerok::PunchEye 1037/1410`, `Star::Collect 94/94`) | `pyramid.rs` `!has_star(8,3)` + `archive.rs` `ObjectCount`/`Eyerok` `sub_prog` + `bosses.rs` `EyerokWake` gate (`0/247` -> `1037/1410`!) |
 | `v069_ttm_s2_death` | V069 | TTM S2 Ukiki Hold + Wind Pit Death-Exit | **PASS** | `76/76@6.2`, `best=87544` (`d=+223f`, `SURFACE_VERTICAL_WIND` doom) | `Course_TTM` `+Y` progress + `fastexit.rs` vertical wind |
-| `v080_thi_wiggler` + `_cave` | V080 | THI S6: Tiny Drain -> Huge Hole -> Cave Wiggler | **PASS** | Full visit reached `13.3` (`WarpHole 222/476`, `WIGGLER_SHRINK` `45` cells); Cave **PASS** `89/89@6.2`, `best=100855` (`d=+230f`, `Wiggler::Stomp 1498/1502`, `Star::Collect 874/874`) | `THIDrain` facet + `WigglerStomp` preserves `WIGGLER_SHRINK`/`hp=1` + `archive.rs` boss `sub_prog` (`0` -> `874/874`!) |
-| `v100_ttc_clock_entry` | V100 | Upstairs `6.2` -> `ClockHand` + `TtcClock::EnterAt` -> TTC | **PASS** | `zone:14.1`, `best=119852` (`TtcClock::EnterAt 408/441` = `93%`) | `ClockHand` facet + `TtcClock::EnterAt` |
+| `v080_thi_wiggler` + `_cave` | V080 | THI S6: Tiny Drain -> Huge Hole -> Cave Wiggler | **PASS** | Full visit reached `13.3` (`WarpHole 222/476`, `WIGGLER_SHRINK` `45` cells); Cave **PASS** `89/89@6.2`, `best=100855` (`d=+230f`, `Wiggler::Stomp 1498/1502`, `Star::Collect 874/874`) | `THIDrain` lens + `WigglerStomp` preserves `WIGGLER_SHRINK`/`hp=1` + `archive.rs` boss `sub_prog` (`0` -> `874/874`!) |
+| `v100_ttc_clock_entry` | V100 | Upstairs `6.2` -> `ClockHand` + `TtcClock::EnterAt` -> TTC | **PASS** | `zone:14.1`, `best=119852` (`TtcClock::EnterAt 408/441` = `93%`) | `ClockHand` lens + `TtcClock::EnterAt` |
 | `v108_bowser3_ending` | V108 | Bowser 3 (`120*`) -> 3 Bomb Throws -> Grand Star -> Ending | **PASS** | `120/120`, `Ending` (`16.1`) reached (`GrabTail 6/7`, `ThrowAtBomb 249/349`, `GrandStar 803/1691`) | Post-`DIALOG_093` entry + `stars:120@16.1` goal |
 | `v036_bitfs` | V036 | BitFS 8 Red Coins + Pipe (`bitfs` spline) | **7/8 Reds** | `RedCoin::Next 341/971`, `Mission::BowserCourse 419/1082`, `7/8` reds in 60–120s | `Bowser2` suppressed `<41*` + spline progress; needs longer horizon for 8th red |
 | `v009_totwc` | V009 | TotWC Wing Cap Switch Skip + 8 Wing Reds | **Switch + 6/8r** | `CapSwitch::CutsceneSkip 711/737 (96.5%)`, `WingRed::Next 41/593`, `6/8` reds in 120s | `OBRRT_FLY=1` + `WingRed::Next`; last 2 reds need altitude recovery / longer run |
@@ -42,7 +42,7 @@ All **15/15** 100-coin visits in `7310M` collect `100c` (`star_idx=6`, `NO_EXIT`
 | **BBH** (`V27`, `100c -> S2`) | **PASS EXACT** (`37,558f`, `100c` **-56f** at `37,262f`, `100C_FIRST=True`) | **57c** (`12/14` Boos cleared; `require_100c_first` blocks early S2 exit) | `20hb` Blue Switch & 2F Boos sit behind closed `bhvDoor`s (`BlueCoinSwitch::Press 0/102`) |
 | **SSL** (`V57`, `100c -> S6`) | **PASS EXACT** (`73,557f`, archive `105c`, `100C_FIRST=True`) | **84c** (P6 fixed! Wing Cap + `53c` A1 + Pyramid `SSLBlueSwitch`) | Needs `>=57c` in A1 before 1-way Pyramid A2; `RedCoin::Next` skips already-owned S5 reds (`+14c`) |
 | **JRB** (`V62`, `100c -> S4`, `+4c` slack) | **PASS EXACT** (`80,004f`, `100C_FIRST=True`) | **PASS 2-STAR (`100C_FIRST=True`)** (`86,140f` v5: `100c` FIRST -> `S6` SECOND -> Lobby `69*`; v4 `94c + 8r`) | Full Route-Free 2-star + Hub Exit verified on SM64's tightest coin-slack course (`30hb` switch + Metal Cap) |
-| **SL** (`V81`, `100c -> S5`) | **PASS EXACT** (`102,381f`, archive `102c`, `100C_FIRST=True`) | **63c** (`SLMoneybagDupeFacet` triggered; `60c` in 90s Batch 8) | Needs Rapid Moneybag Duplication oscillation or Igloo A2 (`+38c`) without Act Select `area=2` sink |
+| **SL** (`V81`, `100c -> S5`) | **PASS EXACT** (`102,381f`, archive `102c`, `100C_FIRST=True`) | **63c** (`SLMoneybagDupeLens` triggered; `60c` in 90s Batch 8) | Needs Rapid Moneybag Duplication oscillation or Igloo A2 (`+38c`) without Act Select `area=2` sink |
 | **TTC** (`V101`, `100c -> S6`, `ttc_spd=2`) | **PASS EXACT** (`121,777f`, `ttc_spd=[2]`, `100c` **-3f** at `121,544f`, `100C_FIRST=True`) | **30c + 8/8 reds** (Batch 8: `19c + 4r` in 90s) | `BlueCoinSwitch::Press 0/81` over `TTC_SPEED_RANDOM` moving cogs (see §2) |
 | **DDD** (`V30`, `100c -> S3`, `+6c` slack) | Reference (`2,757f`, `30hb` switch + A2 poles) | **37c** in 90s (`Coins::ClusterTour 29/85`) | Multi-area A1->A2 underwater + mandatory `30hb` Blue Switch |
 
@@ -110,7 +110,7 @@ Replaying `7310M` with a tiny `d ∈ {1, 2, 3, 5, 10}` frame idle wait at the **
 
 ---
 
-## 4. Verified Engine, Facet, Directive & Atlas Changes Landed
+## 4. Verified Engine, Lens, Directive & Atlas Changes Landed
 
 Every bug below was empirically caught by battle-tests / peer runs, implemented by `@venturi-engine`, unit-tested (`378/378` green), and re-verified live in WASM:
 
@@ -124,7 +124,7 @@ Every bug below was empirically caught by battle-tests / peer runs, implemented 
 4. **SSL `Pyramid::TopHole` & WMotR Wing/Cannon (`pyramid.rs`, `warps/table.rs`, `coins.rs`)**:
    - `Pyramid::TopHole` now checks `!has_star(8, 3)` (Eyerok S4) in addition to `!has_star(8, 5)` (S6), unblocking `7310M`'s S6-before-S4 order (`TopHole 7/373` -> `WarpFloor 26/591` -> `8.3`).
    - Added `("wmotr_high", [-2700, 4800, -4400], (23, 0))` to `CANNON_TARGETS`, high-Y coin preference in `WingRed::target_coin` for `LEVEL_WMOTR`, and wing-cap guard on `RedCoin::Chain2` in `LEVEL_WMOTR`/`LEVEL_TOTWC`.
-5. **HMC S3 Grate Guard & Missing Atlas Facets/Door Bits (`star.rs`, `ga.rs`, `star120_jp.json`)**:
+5. **HMC S3 Grate Guard & Missing Atlas Lenses/Door Bits (`star.rs`, `ga.rs`, `star120_jp.json`)**:
    - `star_blocked` guards HMC S3 `(6, 2)` while underwater `bhvFloorSwitchGrills` is unpressed (`v043_hmc_s3_death` `0/158` -> **`38/162` PASS**!).
    - Added `HMCPurpleSwitch`, `THIDrain`, `Bobomb::GateClip` (`8x`), `Cap::Collect`/`Fly::Start` (`4.5x`), and updated `star120_jp.json` `key_save_mask` from `520094478` (`0x1F00030E`) -> **`521207758` (`0x1F10FFCE`)** to include all `SAVE_FLAG_UNLOCKED_*` door bits (from `@star16-runner` catch!).
 6. **100-Coin Route-Free Chaining & Strict 100c-First Ordering (`coin_clusters.rs`, `ga.rs`, `archive.rs`, `coins.rs`, `progress.rs`, `search.rs`, `star120_jp.json`)**:
@@ -144,7 +144,7 @@ See **`docs/JP120_VISIT_MATRIX.md`** (and `tools/tas120_explore/jp_visit_matrix_
 - **Axis 1 (Stitching Difficulty)**: `67 Trivial` (`56` left in `V014..V108`, incl. `V029 VCutM SBLJ`, `V037 Bowser 2`, `V063 JRB S2`, `V108 Bowser 3`), `9 Almost Trivial` (`V024 BBH`, `V048..V052 LLL` pure `gGlobalTimer`, `V040 CotMC` `TIME_STOP_DIALOG` `0x42`, `V082 SL`, `V087 WDW`), `8 RNG Manip` (`V026`, `V057`, `V070`, `V075`, `V079`, `V081`, `V091`, `V094`), `8 Extreme RNG Manip` (`V014`, `V041`, `V062` RNG+GT; `V101..V105` `TTC_SPEED_RANDOM`), **`17 Needs Re-search`** (**ONLY `14` left in `V014..V108`**), `0 Impossible`.
 - **Axis 2 (JP-vs-US Version Diff)**: `70` identical (`0`), `20` dialog/TimeStop only (`1`), `15` minor JP diff (`2`), **`4` major JP physics/mechanic diff (`3`)**: `V038` (`fv=-269` MIPS1 slide-grab), `V053` (`ACT_RIDING_SHELL_JUMP` wall touch zeroes `fv: 61.7->0`), `V096` (`ACT_SLIDE_KICK` wall touch zeroes `fv: 50.9->0`), `V107` (`fv=395` BLJ wall-kick bonks `ACT_BACKWARD_AIR_KB` vs US `ACT_AIR_HIT_WALL`).
 - **4 Root-Cause Families for all `Needs Re-search` visits**:
-  - **Family A** (`mario_ready_to_speak()` +1f JP auto-dialog entry `0x20001306`, `Axis 2=2`): `V002, V003, V011` (done), `V018, V019, V023, V059, V069, V077, V080` (+ `V037, V108` which still pass `Trivial`). Missing facet in `star120_jp.json`: **`KoopaRace`** for `V019 BoB` & `V077 THI`.
+  - **Family A** (`mario_ready_to_speak()` +1f JP auto-dialog entry `0x20001306`, `Axis 2=2`): `V002, V003, V011` (done), `V018, V019, V023, V059, V069, V077, V080` (+ `V037, V108` which still pass `Trivial`). Missing lens in `star120_jp.json`: **`KoopaRace`** for `V019 BoB` & `V077 THI`.
   - **Family B** (JP wall-bonk `fv=0` & steep wall-kick bonk, `Axis 2=3`): `V053 LLL 100c`, `V096 RR S4`, `V107 BitS`.
   - **Family C** (Castle Hub NPCs, `Axis 2=2..3`): `V038 MIPS1+Toad1`, `V047 MIPS2`, `V074 Toad2`.
   - **Family D** (BBH platform/collision, `Axis 2=2`): `V027 BBH 100c+S2` (`rel=1461`).
@@ -154,6 +154,6 @@ See **`docs/JP120_VISIT_MATRIX.md`** (and `tools/tas120_explore/jp_visit_matrix_
 ## 6. Remaining Future Engine Frontiers (Optional Longer-Horizon / Specialized Tricks)
 
 1. **V029 VCutM -> Castle Grounds PU-SBLJ (`Tech::VcutmBasementSblj`)**: Dedicated speed-conservation PU directive across `L18 -> L16` moat water-jump into the undrained Basement Moat Door (for `venturi` full-run Bowser 1 skip; `jp120-pace` handles via `jp_visit_opt`).
-2. **SL Rapid Moneybag Duplication Oscillation Directive**: `SLMoneybagDupeFacet` already keys the `(-2550, 1150, -3900)` sphere; a dedicated `800u`-boundary oscillation micro-directive would let Route-Free SL skip Igloo A2 like `7310M`.
+2. **SL Rapid Moneybag Duplication Oscillation Directive**: `SLMoneybagDupeLens` already keys the `(-2550, 1150, -3900)` sphere; a dedicated `800u`-boundary oscillation micro-directive would let Route-Free SL skip Igloo A2 like `7310M`.
 3. **BBH Closed-Door Coin Routing & WF Hoot Ride**: In Route-Free 100c, BBH needs door-opening transitions to reach `20hb` Blue Switch & 2F Boos (`BlueCoinSwitch::Press 0/102`), and WF's last 2 reds on the Floating Isle need `Hoot::Ride` / plank knockdown.
 4. **Wing-Cap Altitude Recovery (`TotWC` / `WMotR`)**: `v009_totwc` (`6/8` reds) and `v106_wmotr` (`4/8` reds + cannon) work reliably in 1–2 min; adding a dive-swoop height-gain fallback when all remaining red coins have `E(s, p) < 0` will close out 8/8 reds even faster.

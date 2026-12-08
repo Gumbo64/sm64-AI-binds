@@ -4,7 +4,7 @@ How to collapse exponential multi-stage RNG search (`m · n -> m + n`, `x · y �
 
 ---
 
-## 1. `RngLens` Facet (`scattershot/src/objectives/lens.rs`)
+## 1. `RngLens` Lens (`scattershot/src/objectives/lens.rs`)
 
 Add an `RngLens` child under any `Stage` (or `Root`) to keep multiple distinct `gRandomSeed16` values (and optional `gGlobalTimer` phases) alive side-by-side at a choke point without overwriting each other:
 

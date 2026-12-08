@@ -40,7 +40,7 @@ fn atlas_audit_help() -> &'static str {
         "  atlas_audit tas      --atlas <atlas.json> --m64 <tas.m64> [OPTIONS]\n",
         "  atlas_audit run      --dir <run_dir> [OPTIONS]\n\n",
         "SUBCOMMANDS:\n",
-        "  validate   Static linter for Atlas JSON (syntax, facet kinds, directive typos,\n",
+        "  validate   Static linter for Atlas JSON (syntax, lens kinds, directive typos,\n",
         "             stage filters, shadowed stages, mixed stage_bonus). Exits non-zero on error.\n",
         "    --atlas <file>             Atlas JSON path (required)\n",
         "    --json                     Emit machine-readable JSON report\n\n",
@@ -305,7 +305,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
         }
         let report = serde_json::json!({
             "atlas": atlas_path,
-            "facets": tree.insts.len(),
+            "lenses": tree.insts.len(),
             "m64": m64_path,
             "rom_version": rom_version,
             "total_frames": pads.len(),
@@ -342,7 +342,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     }
 
     println!("=== ATLAS TAS NON-LOOPING AUDIT ===");
-    println!("Atlas:             {atlas_path} ({} Facets)", tree.insts.len());
+    println!("Atlas:             {atlas_path} ({} Lenses)", tree.insts.len());
     println!("TAS:               {m64_path} ({} total, {active_frames} active, {ctrl_frames} controllable, stars={max_stars}, keys={max_keys})", pads.len());
     if from.is_some() || to.is_some() {
         println!("Audit window:      {first}..={last}");

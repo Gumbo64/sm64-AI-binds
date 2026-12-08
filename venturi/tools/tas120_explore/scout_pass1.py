@@ -3,9 +3,9 @@
 
 Tests the highest-risk remaining Pass-1 stars on LIVE JP ROM (`baserom.jp.z64`):
   1. V107 BitS:S1 (8 reds + BitSPipe) — checks JP A2=3 steep wall-kick bonk impact + min_stars gate!
-  2. TTC STOPPED (`ttc_speed=0`) S1/S2/S4/S5 — checks Thwomp/MovingBars reachability + facets!
+  2. TTC STOPPED (`ttc_speed=0`) S1/S2/S4/S5 — checks Thwomp/MovingBars reachability + lenses!
   3. V096 RR:S4 (Swingin' in the Breeze) — checks JP A2=3 slide-kick wall-bonk + rr.rs pendulum!
-  4. V087 WDW:S3 (Secrets in the Shallows & Sky) — checks SecretTour + water.rs facets!
+  4. V087 WDW:S3 (Secrets in the Shallows & Sky) — checks SecretTour + water.rs lenses!
 """
 import copy
 import json

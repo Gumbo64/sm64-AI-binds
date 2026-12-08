@@ -111,8 +111,8 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "WFBlueSwitch", "params": { "level": 24, "area": 1 } },
-          { "kind": "CorkBoxDupeFacet", "name": "WFCorkBox", "params": { "level": 24, "area": 1, "pos": [2600.0, 256.0, 5000.0], "radius": 1600.0 } },
+          { "kind": "BlueSwitchLens", "name": "WFBlueSwitch", "params": { "level": 24, "area": 1 } },
+          { "kind": "CorkBoxDupeLens", "name": "WFCorkBox", "params": { "level": 24, "area": 1, "pos": [2600.0, 256.0, 5000.0], "radius": 1600.0 } },
           { "kind": "StarCollect", "name": "WFStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]
       },

@@ -558,7 +558,7 @@
       "Course_TTC"
     ],
     "goal": "zone:14.1",
-    "doc": "Castle Upstairs 6.2 -> ClockHand facet + TtcClock::EnterAt -> TTC 14.1.",
+    "doc": "Castle Upstairs 6.2 -> ClockHand lens + TtcClock::EnterAt -> TTC 14.1.",
     "entry_frame": 119607,
     "exit_frame": 120038,
     "duration": 312,

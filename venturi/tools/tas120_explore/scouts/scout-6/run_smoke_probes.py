@@ -22,7 +22,7 @@ ATLAS_OUT.mkdir(parents=True, exist_ok=True)
 
 
 def build_scoped_atlas(full_atlas: dict, stage_names: list[str], out_path: Path):
-    """Extract exact Stage nodes from star120_jp.json preserving all facets/rules/config."""
+    """Extract exact Stage nodes from star120_jp.json preserving all lenses/rules/config."""
     a = copy.deepcopy(full_atlas)
     base_children = []
     wanted = set(stage_names)
@@ -30,7 +30,7 @@ def build_scoped_atlas(full_atlas: dict, stage_names: list[str], out_path: Path)
         if ch["kind"] != "Stage":
             base_children.append(ch)
         elif ch["name"] in wanted:
-            # Keep exact star120_jp.json facets/directive_rules/weights; widen star gates for isolated test
+            # Keep exact star120_jp.json lenses/directive_rules/weights; widen star gates for isolated test
             ch["params"].pop("min_stars", None)
             ch["params"].pop("max_stars", None)
             ch["params"].pop("min_keys", None)

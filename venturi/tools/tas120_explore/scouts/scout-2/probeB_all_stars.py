@@ -37,7 +37,7 @@ def make_probe_atlas(name, dw_stage, extra_tech=None, include_rng=True, y_offset
             c["params"]["progress"] = {
                 "kind": "axis", "axis": "y", "offset": y_offset, "step": 400.0, "weight": 4
             }
-            # Ensure PoleClimb / PlatformRide / BlueCoinSwitchPress facets? Let's test WITH current facets first!
+            # Ensure PoleClimb / PlatformRide / BlueCoinSwitchPress lenses? Let's test WITH current lenses first!
         elif c["name"] == "Upstairs_74to118":
             c["params"]["min_stars"] = 0
             c["params"]["max_stars"] = 120

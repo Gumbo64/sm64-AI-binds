@@ -500,11 +500,11 @@ mod tests {
     #[test]
     fn holp_lens_retains_the_release_box_when_a_warp_clears_holding() {
         use serde_json::json;
-        let facet = |level| json!({"kind":"HolpLens","params":{
+        let lens = |level| json!({"kind":"HolpLens","params":{
             "level":level, "min_stars":42, "max_stars":43,
             "target_box":[[1,2,3],[11,12,13]]
         }});
-        let spec = json!({"kind":"Root","children":[facet(6),facet(16)]});
+        let spec = json!({"kind":"Root","children":[lens(6),lens(16)]});
         let tree = Tree::load(&spec.to_string()).unwrap();
         assert!(!tree.objects);
         let mut s = obrrt_core::St {

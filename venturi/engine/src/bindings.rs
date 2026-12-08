@@ -1,4 +1,4 @@
-//! Resolve bindings only when expanding a cell, using its evaluated facet key
+//! Resolve bindings only when expanding a cell, using its evaluated lens key
 //! and the human guide's local anchor (guide and search frame numbers can differ).
 use crate::{
     archive::{Archive, Cell},
@@ -160,7 +160,7 @@ mod tests {
     }
 
     #[test]
-    fn binding_scope_matches_stage_and_emitting_facet_without_changing_key() {
+    fn binding_scope_matches_stage_and_emitting_lens_without_changing_key() {
         let b = json!({"kind":"Inverse::GoTo","weight":2.0,"target":{"kind":"NearestCoin"}});
         let mut spec = json!({"kind":"Root","children":[{"kind":"Stage","params":{"level":24},"children":[{"kind":"Busy"}]}]});
         let st = St {

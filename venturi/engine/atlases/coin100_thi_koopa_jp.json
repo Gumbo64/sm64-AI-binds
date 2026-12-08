@@ -1,7 +1,7 @@
 {
  "name": "Coin100ThiKoopaJp",
  "version": "jp",
- "doc": "coin100_thi_jp + facets of star120_jp for level 13; raised: {'KoopaRace::ReachFlag': 34.0, 'KoopaRace::Await': 40.0, 'KoopaRace::Claim': 70.0, 'Npc::Talk': 20.0, 'Tech::HyperWalk': 24.0, 'Tech::ThiBlj': 40.0}",
+ "doc": "coin100_thi_jp + lenses of star120_jp for level 13; raised: {'KoopaRace::ReachFlag': 34.0, 'KoopaRace::Await': 40.0, 'KoopaRace::Claim': 70.0, 'Npc::Talk': 20.0, 'Tech::HyperWalk': 24.0, 'Tech::ThiBlj': 40.0}",
  "config": {
   "tech": "all,-moatwarp",
   "tech_explore": "all,-moatwarp,-fastexit",
@@ -199,7 +199,7 @@
     },
     "children": [
      {
-      "kind": "BlueSwitchFacet",
+      "kind": "BlueSwitchLens",
       "name": "THITinyBlueSwitch",
       "params": {
        "level": 13,
@@ -400,7 +400,7 @@
     },
     "children": [
      {
-      "kind": "BlueSwitchFacet",
+      "kind": "BlueSwitchLens",
       "name": "THIHugeBlueSwitch",
       "params": {
        "level": 13,

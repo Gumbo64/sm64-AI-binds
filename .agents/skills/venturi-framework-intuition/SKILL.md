@@ -8,11 +8,11 @@ description: Master entry-point guide to the Objective-RRT v2 (Venturi) TAS sear
 Objective-RRT v2 (**Venturi**) is a deterministic, state-archive speedrun search and replay-synthesis framework built around four cooperating ideas:
 
 1. **Atlas & Stages (Macro Map)**: Partition the game into explicit stages (zones, star ranges, coin ranges, caps, sub-goals) so search never confuses early-game states with late-game states.
-2. **Facets & Bucketing (State Compression)**: Quantize each simulator state into a discrete archive cell `(stage, spatial/progress/phase/RNG key)`. Keep only the **fastest** (or Pareto-optimal) savestate per cell.
+2. **Lenses & Bucketing (State Compression)**: Quantize each simulator state into a discrete archive cell `(stage, spatial/progress/phase/RNG key)`. Keep only the **fastest** (or Pareto-optimal) savestate per cell.
 3. **Directives & ETA (Macro-Actions)**: Instead of random per-frame button mashing, expand cells with structured multi-frame controllers (**Directives**) parameterized by a small GA/bandit genome and scored by an **ETA** (`Eta::Done`, `Eta::Lost`, or dense shaping).
 4. **Unified Adaptive Search, Grafting & Exact-Reconvergence Stitching**: `atlas_search` runs **one unified adaptive loop** (no `--mode explore`/`--mode speedup` split): unsolved runs auto-explore (`~88%` frontier/directives + `~12%` light subtree propagation, `dominated()` OFF), `--guide-m64` blends explore + cross-ROM grafting, and loading a route (`--load-m64`/`--pipe`) or reaching the goal live mid-run auto-promotes into adaptive speedup (`~55%` ReachRoute GA + `~25%` off-route explore + `~20%` propagation/cascades, `dominated()` ON). For multi-visit runs, stitch independently optimized visits end-to-end using **coarse-to-fine RNG/GT dialing** and **multi-solution portfolio DP**.
 
-> **Mental Model**: Think of Venturi as **Go-Explore + structured macro-actions + exact deterministic replay compiler**. The archive prevents forgetting progress; Facets decide which states are "distinct enough" to keep; Directives supply domain physics competence; and Frame-0 replay verification guarantees every reported frame count is 100% real.
+> **Mental Model**: Think of Venturi as **Go-Explore + structured macro-actions + exact deterministic replay compiler**. The archive prevents forgetting progress; Lenses decide which states are "distinct enough" to keep; Directives supply domain physics competence; and Frame-0 replay verification guarantees every reported frame count is 100% real.
 
 ---
 
@@ -22,7 +22,7 @@ Objective-RRT v2 (**Venturi**) is a deterministic, state-archive speedrun search
 |---|---|---|
 | Starting ANY session, or before ANY search | (this skill + `AGENTS.md`) | `python3 tools/venturi_cli.py doctor --fix`, then `python3 tools/venturi_cli.py run ...` |
 | Designing, fixing, or linting an atlas JSON; diagnosing root fallthrough or loops | `venturi-atlas-design` | `./target/release/atlas_search --validate-atlas <atlas.json>` and `./target/release/atlas_audit tas <atlas.json> <ref.m64>` |
-| Adding or debugging archive buckets, cell starvation, phase/RNG/coin Pareto keys | `venturi-facets-bucketing` | Edit facets in `engine/src/` & verify with `atlas_audit` + `cargo test` |
+| Adding or debugging archive buckets, cell starvation, phase/RNG/coin Pareto keys | `venturi-lenses-bucketing` | Edit lenses in `engine/src/` & verify with `atlas_audit` + `cargo test` |
 | Writing, tuning, or unit-testing a Directive, ETA, bandit cooling, or GA axis | `venturi-directives-eta` | `cargo test -p obrrt-objectives` + short `atlas_search` smoke probe |
 | Verifying `.m64` Frame-0, fixing `0x400` headers, testing `#211` invariance, diffing JP vs US replays | `venturi-replay-analysis` | `python3 tools/venturi_cli.py verify|invariance|diff|inspect|fix-header ...` |
 | Looking up SM64 physics, PUs, wall-kicks, object-slot cloning, TTC clock, or `VERSION_JP` vs `VERSION_US` diffs | `sm64-engine-physics-jp-us` | Reference tables + `sm64-binds-jp/sm64-port/src/` |
@@ -43,7 +43,7 @@ These rules prevent the most expensive mistakes made by both automated agents an
    - Orient with `python3 tools/venturi_cli.py status [--visit V019]` (incumbent `.m64`s, live search PIDs, a visit's US 7310M frame range = `--guide-from/--guide-to`).
    - Launch searches with `python3 tools/venturi_cli.py run <atlas> <minutes> --out runs/<new_dir> [--trial-from F --trial-goal stars:N@L.A | --speed-from F] [--rng-targets 0x89a8] ... -- <atlas_search flags>`, never `./target/release/atlas_search` directly (recipes below that show the raw binary are for read-only linting/reference; a stale raw binary exits with code 3). The wrapper rebuilds stale binaries, lints the atlas, adds `--guide-rom` for cross-ROM guides, refuses `>15` min without `--allow-long`, writes `search.pid` + a reproducible `cmd.txt` (env + command), and Frame-0 verifies the export. Add `--dry-run` to see the exact env + command first. `--guide-from/--guide-to` are guide-movie (US) frames.
    - First run 5-15 min. If the log still says `best=-` (or 0f saved), STOP and diagnose (`inspect --objects`, `audit-atlas`, the log's `ga tried/met` and directive stats). Never relaunch the same failing command for hours.
-   - Never write a new search program (beam search, GA, hill climber, new Rust crate). Fix the atlas, facets, directives or RNG targets instead.
+   - Never write a new search program (beam search, GA, hill climber, new Rust crate). Fix the atlas, lenses, directives or RNG targets instead.
 
 1. **Frame-0 Truth Only — Never Fake RAM Edits**:
    - A `.m64` is only valid if it replays **continuously from frame 0 (power-on)** on the target ROM (`baserom.jp.z64` or `baserom.us.z64`) with **zero RAM writes**, exact `0x400` header (`crc1=0x4eaa3d0e, country=0x004a` for JP), and exact expected star/course save bits.
@@ -135,7 +135,7 @@ $PY tools/venturi_cli.py diff <jp.m64> <us.m64> --rom-a jp --rom-b us --from-a <
 | Symptom | Most Likely Root Cause | Fast Fix |
 |---|---|---|
 | `atlas_search` stalls with `ga met 0` | Missing stage filter (`min_stars`/`max_stars`), wrong `--trial-from`, or dead directive weight | Run `atlas_audit tas` + inspect `stats.json` (`groups`, `ga.kinds`). |
-| Good state gets overwritten by slower/worse state | Facet bucket collides distinct physics states (e.g., diagonal vs pure `-Z` `slideVel`, or missing cap/phase key) | Split the bucket in the stage facet (`venturi-facets-bucketing`). |
+| Good state gets overwritten by slower/worse state | Lens bucket collides distinct physics states (e.g., diagonal vs pure `-Z` `slideVel`, or missing cap/phase key) | Split the bucket in the stage lens (`venturi-lenses-bucketing`). |
 | `atlas_search` ignores a later visit after `--load-m64` | Seed loaded earlier cells in the same stage (`Course_RR` from `V095` hijacking `V096`) | Pass `--speed-from` / `--trial-from` or narrow `min_stars`/`max_stars` on the temp atlas. |
 | `.m64` works from savestate but desyncs from Frame 0 | Wrong `0x400` ROM header, hidden RAM write, or entry `(rng, gt, sf)` mismatch | Run `venturi_cli.py verify` + `venturi_cli.py fix-header --rom jp`. |
 | `ModuleNotFoundError: No module named 'sm64_binds'` | A raw script (not `venturi_cli.py`, which auto-re-execs) was run with system `/usr/bin/python3` | Use `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python`. |
@@ -161,7 +161,7 @@ Before claiming any `.m64`, atlas, or engine change is complete:
 
 All framework skills live in `/workspaces/sm64-combined/.agents/skills/`:
 - [`venturi-atlas-design`](file:///workspaces/sm64-combined/.agents/skills/venturi-atlas-design/SKILL.md) — Atlas layout, stage filters, `atlas_audit` loop/root-fallthrough testing, search, route-optimization and guide recipes.
-- [`venturi-facets-bucketing`](file:///workspaces/sm64-combined/.agents/skills/venturi-facets-bucketing/SKILL.md) — State-archive bucketing theory, spatial/phase/RNG/Pareto facets, anti-bloat & eviction prevention.
+- [`venturi-lenses-bucketing`](file:///workspaces/sm64-combined/.agents/skills/venturi-lenses-bucketing/SKILL.md) — State-archive bucketing theory, spatial/phase/RNG/Pareto lenses, anti-bloat & eviction prevention.
 - [`venturi-directives-eta`](file:///workspaces/sm64-combined/.agents/skills/venturi-directives-eta/SKILL.md) — Directives, ETA design, bandit cooling, GA axes, analytical solvers, unit & WASM smoke testing.
 - [`venturi-replay-analysis`](file:///workspaces/sm64-combined/.agents/skills/venturi-replay-analysis/SKILL.md) — `venturi_cli.py`, `jp_core.py`, Frame-0 verification, cross-ROM diffs, object-slot tracing, `#211` invariance, viewers.
 - [`sm64-engine-physics-jp-us`](file:///workspaces/sm64-combined/.agents/skills/sm64-engine-physics-jp-us/SKILL.md) — SM64 physics, PUs, wall-kicks, star cloning, TTC clock, complete `VERSION_JP` vs `VERSION_US` reference.

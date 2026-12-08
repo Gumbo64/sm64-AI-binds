@@ -271,7 +271,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "DDDBlueSwitch",
             "params": {
               "level": 23,

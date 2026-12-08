@@ -884,7 +884,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "WFBlueSwitch",
             "params": {
               "level": 24,
@@ -1411,7 +1411,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "BBHBlueSwitch",
             "params": {
               "level": 4,
@@ -1949,7 +1949,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "DDDBlueSwitch",
             "params": {
               "level": 23,
@@ -2280,7 +2280,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "HMCBlueSwitch",
             "params": {
               "level": 7,
@@ -3021,7 +3021,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "SSLBlueSwitch",
             "params": {
               "level": 8,
@@ -3149,7 +3149,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "JRBBlueSwitch",
             "params": {
               "level": 12,
@@ -3372,7 +3372,7 @@
       {
         "kind": "Stage",
         "name": "Upstairs_74to118",
-        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand facet, TTM, THI, SL, WDW, RR, TTC).",
+        "doc": "Phase 3 (74-117*): Castle Upstairs hub (Toad 2/3, WDW painting y-height lens, TTC ClockHand lens, TTM, THI, SL, WDW, RR, TTC).",
         "params": {
           "level": 6,
           "area": 2,
@@ -3605,7 +3605,7 @@
             "params": {}
           },
           {
-            "kind": "CloneHoldFacet",
+            "kind": "CloneHoldLens",
             "name": "TTMCloneHold",
             "params": {
               "level": 36,
@@ -4404,7 +4404,7 @@
             }
           },
           {
-            "kind": "MoneybagDupeFacet",
+            "kind": "MoneybagDupeLens",
             "name": "SLMoneybagDupe",
             "params": {
               "level": 10,
@@ -4799,7 +4799,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "WDWTownBlueSwitch",
             "params": {
               "level": 11,
@@ -5003,7 +5003,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "RRBlueSwitch",
             "params": {
               "level": 15,
@@ -5272,7 +5272,7 @@
             }
           },
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "TTCBlueSwitch",
             "params": {
               "level": 14,
@@ -5280,7 +5280,7 @@
             }
           },
           {
-            "kind": "CloneHoldFacet",
+            "kind": "CloneHoldLens",
             "name": "TTCCloneHold",
             "params": {
               "level": 14,

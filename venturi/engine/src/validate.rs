@@ -2,13 +2,13 @@
 //! `atlas_audit validate`).
 //!
 //! Catches the failure modes that silently break search or waste compute:
-//! - Invalid JSON syntax or unknown Facet `kind`s (`Tree::load` errors)
+//! - Invalid JSON syntax or unknown Lens `kind`s (`Tree::load` errors)
 //! - Unknown / mistyped Directive names in `directive_weights`, `directive_rules`,
 //!   or `exclude_directives` (with nearest-prefix typo suggestions)
 //! - `Stage` nodes missing `level`, with impossible `min_* > max_*` ranges, or
 //!   shadowed (unreachable) by an earlier sibling `Stage`
 //! - Mixed explicit/implicit `stage_bonus` (which causes legacy 16-star bonus
-//!   heuristics to fire on unannotated stages) or duplicate facet names
+//!   heuristics to fire on unannotated stages) or duplicate lens names
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -40,7 +40,7 @@ pub struct ValidationReport {
     pub atlas_path: String,
     pub ok: bool,
     pub version: Option<String>,
-    pub facet_count: usize,
+    pub lens_count: usize,
     pub stage_count: usize,
     pub needs_objects: bool,
     pub errors: usize,
@@ -53,9 +53,9 @@ impl ValidationReport {
         let status = if self.ok { "PASS" } else { "FAIL" };
         println!("=== ATLAS VALIDATION ({status}): {} ===", self.atlas_path);
         println!(
-            "Version: {} | Facets: {} | Stages: {} | Objects: {} | Errors: {} | Warnings: {}",
+            "Version: {} | Lenses: {} | Stages: {} | Objects: {} | Errors: {} | Warnings: {}",
             self.version.as_deref().unwrap_or("us (default)"),
-            self.facet_count,
+            self.lens_count,
             self.stage_count,
             self.needs_objects,
             self.errors,
@@ -448,7 +448,7 @@ impl StageFilter {
     }
 }
 
-/// Collects the `name` of every facet node (object with a `kind`) written in the atlas JSON.
+/// Collects the `name` of every lens node (object with a `kind`) written in the atlas JSON.
 fn collect_authored_names(node: &Value, out: &mut Vec<String>) {
     match node {
         Value::Object(obj) => {
@@ -599,7 +599,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 code: "tree_load",
                 path: atlas_path.to_string(),
                 message: format!("failed to build Atlas tree: {e}"),
-                hint: "Check facet `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchFacet, MoneybagDupeFacet, CorkBoxDupeFacet, CloneHoldFacet, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, Tech*, ...) and parameter types.".into(),
+                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, Tech*, ...) and parameter types.".into(),
             });
             return finish(atlas_path, None, 0, 0, false, findings);
         }
@@ -617,9 +617,9 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         }
     }
 
-    // Duplicate facet names check. Only names AUTHORED in the JSON are checked:
-    // `Tree::load` auto-attaches trick-pool facets per Stage (deduped by name within
-    // each Stage), so the same trick facet legitimately appears under several Stages.
+    // Duplicate lens names check. Only names AUTHORED in the JSON are checked:
+    // `Tree::load` auto-attaches trick-pool lenses per Stage (deduped by name within
+    // each Stage), so the same trick lens legitimately appears under several Stages.
     let mut authored_names = Vec::new();
     collect_authored_names(root_val, &mut authored_names);
     let mut seen_names = HashSet::new();
@@ -630,8 +630,8 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     severity: Severity::Warning,
                     code: "duplicate_name",
                     path: n.clone(),
-                    message: format!("duplicate facet name `{n}`"),
-                    hint: "Give every Facet a unique `name` so `atlas_audit` and viewer logs are unambiguous.".into(),
+                    message: format!("duplicate lens name `{n}`"),
+                    hint: "Give every Lens a unique `name` so `atlas_audit` and viewer logs are unambiguous.".into(),
                 });
             }
         }
@@ -646,16 +646,16 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     severity: Severity::Warning,
                     code: "boundary_on_root",
                     path: label.clone(),
-                    message: "Root facet marked `boundary: true` includes global stars/pos in BoundaryKey".into(),
-                    hint: "Remove `boundary: true` from Root; `Stage` entries and `stitch`-enabled facets are included automatically.".into(),
+                    message: "Root lens marked `boundary: true` includes global stars/pos in BoundaryKey".into(),
+                    hint: "Remove `boundary: true` from Root; `Stage` entries and `stitch`-enabled lenses are included automatically.".into(),
                 });
             } else if inst.fields.is_empty() {
                 findings.push(Finding {
                     severity: Severity::Warning,
                     code: "boundary_empty_fields",
                     path: label.clone(),
-                    message: format!("facet `{}` marked `boundary: true` emits zero key fields", inst.kind),
-                    hint: "Only mark facets that write key fields (e.g. RngLens, Stage, Side, CapState) as `boundary: true`.".into(),
+                    message: format!("lens `{}` marked `boundary: true` emits zero key fields", inst.kind),
+                    hint: "Only mark lenses that write key fields (e.g. RngLens, Stage, Side, CapState) as `boundary: true`.".into(),
                 });
             }
         }
@@ -665,8 +665,8 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     severity: Severity::Warning,
                     code: "stitch_mode_on_root",
                     path: label.clone(),
-                    message: "Root facet declares explicit `stitch_mode`".into(),
-                    hint: "Declare `stitch_mode` on `Stage` (`\"hard\"`) or mid-course choke facets like `RngLens` (`\"soft\"`), not `Root`.".into(),
+                    message: "Root lens declares explicit `stitch_mode`".into(),
+                    hint: "Declare `stitch_mode` on `Stage` (`\"hard\"`) or mid-course choke lenses like `RngLens` (`\"soft\"`), not `Root`.".into(),
                 });
             } else if inst.kind == "RngLens" && sm.is_hard() {
                 findings.push(Finding {
@@ -722,7 +722,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                         "hub RngLens `{label}` (level={}) sets `target_seeds` without `controllable_only: true`",
                         lv.unwrap()
                     ),
-                    hint: "Set `\"controllable_only\": true` on hub RngLens facets so `target_seeds` only match after `ACT_EXIT_AIRBORNE` / exit sparkles finish and Mario regains control.".into(),
+                    hint: "Set `\"controllable_only\": true` on hub Rngspatial Lenses so `target_seeds` only match after `ACT_EXIT_AIRBORNE` / exit sparkles finish and Mario regains control.".into(),
                 });
             }
         }
@@ -744,7 +744,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
             for k in obj.keys() {
                 if !KNOWN_STAGE_PARAMS.contains(&k.as_str()) {
                     let hint = if matches!(k.as_str(), "boundary" | "stitch_mode" | "port_fields") {
-                        format!("`{k}` is a top-level facet field (sibling of `kind`/`params`), not inside `params` — move `\"{k}\"` up one level.")
+                        format!("`{k}` is a top-level lens field (sibling of `kind`/`params`), not inside `params` — move `\"{k}\"` up one level.")
                     } else if k.contains("::") {
                         format!("`{k}` looks like a Directive name — move it inside `params.directive_weights` so serde doesn't silently ignore it!")
                     } else {
@@ -992,7 +992,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
 fn finish(
     atlas_path: &str,
     version: Option<String>,
-    facet_count: usize,
+    lens_count: usize,
     stage_count: usize,
     needs_objects: bool,
     findings: Vec<Finding>,
@@ -1003,7 +1003,7 @@ fn finish(
         atlas_path: atlas_path.to_string(),
         ok: errors == 0,
         version,
-        facet_count,
+        lens_count,
         stage_count,
         needs_objects,
         errors,

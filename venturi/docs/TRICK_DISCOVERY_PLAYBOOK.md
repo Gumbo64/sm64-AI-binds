@@ -59,7 +59,7 @@ On 100-coin courses (`BBH`, `THI`, `HMC`, `JRB`, `SSL`, `BoB`, `WDW`, `SL`) and 
 3. **Verify the Legal Trajectory in WASM (`--seed` + `venturi`):**
    - Re-verify the discovered jackpot seed(s) in clean WASM (zero RAM pokes during the course!), hand off to seeded `venturi` to tighten Mario's movement around the zero-detour coin stream.
 4. **Legally Dial the Entry Seed From Frame 0:**
-   - Use our merged `tools/rng_reorder.py`, `mine_toggle_bank.py`, nonlinear `rng_composer.py`, and pre-painting hub `RngLens` facets to hit the jackpot entry seed (or any seed in its GPU-discovered passing set!) with **100% Frame-0 legal controller inputs and zero RAM edits**.
+   - Use our merged `tools/rng_reorder.py`, `mine_toggle_bank.py`, nonlinear `rng_composer.py`, and pre-painting hub `RngLens` lenses to hit the jackpot entry seed (or any seed in its GPU-discovered passing set!) with **100% Frame-0 legal controller inputs and zero RAM edits**.
 
 ---
 
@@ -105,10 +105,10 @@ Whenever no local or displaced source exists in the target zone, check **cross-z
 2. **Hands-Free, Cloning & "Invisible / Portable Chuckya" Glitches:**
    - Canceling a hold via warp/water/ledge/damage transition decouples Mario's hold state (**Hands-Free**) or duplicates the object in memory (**Cloning**).
    - **Chuckya Cross-Area / Invisible Chuckya (e.g. WDW downtown / warp transitions):** Carrying or cloning a Chuckya across loading/water/area transitions can render it **invisible** (unloaded/mismatched model or limbo state) or snap it via HOLP/spawn coordinates while preserving physics/grab/push interactions; **Transport Cloning** (releasing a clone while pushed by another entity) teleports both to the midpoint coordinate!
-   - **Routing implication for `venturi`:** Cross-level HOLP / Hands-Free setups couple **two zones into one** — the setup visit must carry a `HolpTarget(x, y, z)` post-condition (extra Facet/Stage constraint in Zone A) so Zone B starts with the required persistent HOLP already armed!
+   - **Routing implication for `venturi`:** Cross-level HOLP / Hands-Free setups couple **two zones into one** — the setup visit must carry a `HolpTarget(x, y, z)` post-condition (extra Lens/Stage constraint in Zone A) so Zone B starts with the required persistent HOLP already armed!
 
 ### Hook into `venturi` (2-Layer Split)
-- **Stage/Facet curried lambda (`bound_directives`):** Declares the *need* + weight — e.g. `(reach_volume(TargetVolume))(state)` or `(cross_wall(slab, need_dp_or_vn))(state)`.
+- **Stage/Lens curried lambda (`bound_directives`):** Declares the *need* + weight — e.g. `(reach_volume(TargetVolume))(state)` or `(cross_wall(slab, need_dp_or_vn))(state)`.
 - **Premade Source-Specific Inverse Directives:** Each implements one concrete source (`Inverse::Arc`, `Inverse::Cannon`, `Inverse::Fly`, `Inverse::Wallclip`, `Inverse::PusherClip`, `Inverse::EnemyLure`, `Inverse::DamageBoost`, `Inverse::HolpSetup`) and injects closed-form gen-0 GA / overlay candidates.
 
 ---
@@ -117,7 +117,7 @@ Whenever no local or displaced source exists in the target zone, check **cross-z
 
 Permanent index of every core capability in our Venturi toolbox (implemented or queued across `--worktree` engine cycles):
 
-1. **Curried `bound_directives` + 3-Mode `TargetVolume` (Stage/Facet level, keeping Facets pure):**
+1. **Curried `bound_directives` + 3-Mode `TargetVolume` (Stage/Lens level, keeping Lenses pure):**
    - Dynamic RAM/live-geometry (`Painting`, `NearestDoor`, `Warp`, `ActiveStar`, `NearestCoin`, `Platform`), Guide-derived (`GuideTransition`), and Explicit 3D (`Box`, `Slab`, `Cylinder`) — **always full 3D volumes, never single center points**.
 2. **Premade Source-Specific Inverse Directives (Overlay / GA Gen-0 Candidates):**
    - `Inverse::Arc` (free-flight LJ/TJ/DJ/Dive + stick-drift cones),

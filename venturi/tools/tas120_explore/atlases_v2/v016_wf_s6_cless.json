@@ -191,7 +191,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "WFBlueSwitch",
             "params": {
               "level": 24,

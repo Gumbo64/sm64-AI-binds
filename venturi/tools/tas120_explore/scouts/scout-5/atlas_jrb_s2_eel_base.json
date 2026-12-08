@@ -155,7 +155,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "JRBBlueSwitch",
             "params": {
               "level": 12,

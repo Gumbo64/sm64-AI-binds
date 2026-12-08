@@ -2179,7 +2179,7 @@ mod tests {
     }
 
     #[test]
-    fn scenario3_mid_level_soft_facet_subsegment_splice() {
+    fn scenario3_mid_level_soft_lens_subsegment_splice() {
         let atlas_json = r#"{
             "kind": "Root",
             "params": { "grid_log2": 10 },

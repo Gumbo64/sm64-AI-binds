@@ -787,7 +787,7 @@ impl Objective for TechThiBlj {
     }
 }
 
-/// `Tech::VcutmBasementSblj`: multi-level facet preserving the VCutM (`L18A1`) SBLJ
+/// `Tech::VcutmBasementSblj`: multi-level lens preserving the VCutM (`L18A1`) SBLJ
 /// `slideVel` conservation ladder (`-16` up to `-15M`, uncapped log1.5 rungs) AND
 /// separating `stored_speed >= 500k` / dry-PU states inside Castle Grounds (`L16A1`)
 /// from ordinary 0-speed VCutM pit exits so the speed-conserved lineage is never evicted!
@@ -1191,7 +1191,7 @@ mod tests {
     }
 
     #[test]
-    fn vcutm_basement_sblj_facet_separates_stored_speed_and_pu_stages() {
+    fn vcutm_basement_sblj_lens_separates_stored_speed_and_pu_stages() {
         let j = schema("TechVcutmBasementSblj", r#"{"grid_log2": 8}"#);
 
         // 1. Normal walking in L16A1 (0 stored speed): silent (zero bloat).

@@ -110,7 +110,7 @@ def main():
                     "Mission::ReachRedCoinStar": 120.0,
                 })},
             ]
-            # Keep only MrICircle + HMCStar facets!
+            # Keep only MrICircle + HMCStar lenses!
             c["children"] = [
                 {"kind": "MrICircle", "name": "HMCMrI", "params": {}},
                 {"kind": "StarCollect", "name": "HMCStar", "params": {"step": 500, "max_dist": 1200, "emit_pos": False}},

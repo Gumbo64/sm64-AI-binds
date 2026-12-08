@@ -34,7 +34,7 @@
 - **Static Atlas Linter (`engine/src/validate.rs`)**: `atlas_search --validate-atlas <atlas.json> [--json]` and `atlas_audit validate --atlas <atlas.json>` check JSON schema, typoed directives (Levenshtein fix hints), misplaced `Stage.params` keys, missing `Stage.level`, impossible `min_* > max_*` bounds, shadowed stages, and `stage_bonus` hazards.
 - **Reference-Replay Loop Gate (`engine/src/bin/atlas_audit.rs`)**: `atlas_audit tas --max-root-frames 0 --max-loop-pct 1.5 --json` enforces `0f` root fallthrough & low controllable loops in 1 command.
 - **Iroh P2P (`p2p/`, `target/release/venturi-p2p`)**: Fixed, unit + `relay.rs` + `prefix_ingest` tested, and **live 2-peer Iroh ticket smoke-tested** (`fetched 5/5` and `6/6`, exchanging replays & exporting `.m64`s cleanly).
-- **New SM64 Tech Directives & Facets**: `Tech::ThiBlj` (`thiblj.rs`), `Tech::VcutmBasementSblj` (`vcutm_sblj.rs` w/ `ACT_WATER_PUNCH` NW bank climb & dry-PU isosceles hop solver), JP `Jrb::PillarCannonless`/`PillarHyper`, `star120_jp.json` (`325` facets, `49/49` stages, `0f` root fallthrough).
+- **New SM64 Tech Directives & Lenses**: `Tech::ThiBlj` (`thiblj.rs`), `Tech::VcutmBasementSblj` (`vcutm_sblj.rs` w/ `ACT_WATER_PUNCH` NW bank climb & dry-PU isosceles hop solver), JP `Jrb::PillarCannonless`/`PillarHyper`, `star120_jp.json` (`325` lenses, `49/49` stages, `0f` root fallthrough).
 - **Release binaries rebuilt & ready**: `target/release/{atlas_search, atlas_audit, venturi-p2p}`.
 
 ### Python Turnkey CLI & Human Docs
@@ -49,7 +49,7 @@
 ### All 9 Agent Skills (Synced in BOTH `/workspaces/sm64-combined/.agents/skills/` AND `/workspaces/sm64-combined/sm64-AI-binds/.agents/skills/`)
 1. `venturi-framework-intuition/SKILL.md` (Start Here + decision tree + golden rules)
 2. `venturi-atlas-design/SKILL.md` (Atlas anatomy + `atlas_audit tas` loop testing)
-3. `venturi-facets-bucketing/SKILL.md` (General bucketing theory & anti-bloat guardrails)
+3. `venturi-lenses-bucketing/SKILL.md` (General bucketing theory & anti-bloat guardrails)
 4. `venturi-directives-eta/SKILL.md` (Directive/ETA design, bandit cooling & testing)
 5. `venturi-stitching-reordering/SKILL.md` (Exact reconvergence, `k!` reorder, `mod 4` parity, `phase_tails`, Portfolio DP)
 6. `venturi-gpu-tooling/SKILL.md` (RTX 4080 Triton sidecar `:18099`, `atlas_gpu_bench`, `tools/gpu_matrix/`)

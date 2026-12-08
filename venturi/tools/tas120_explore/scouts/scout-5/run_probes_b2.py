@@ -30,7 +30,7 @@ def check_cells_rc(run_dir, stage_id, rc_field=4, extra_id=None):
 def main():
     gen = SM64GameGenerator.from_file(C.JP_ROM)
 
-    # 1. SSL:S6 Pyramid Interior WITH SecretTriggerTouch facet!
+    # 1. SSL:S6 Pyramid Interior WITH SecretTriggerTouch lens!
     def patch_ssl_pyr(node):
         node["children"].append({
             "kind": "SecretTriggerTouch",

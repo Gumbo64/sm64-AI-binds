@@ -101,7 +101,7 @@
           ]
         },
         "children": [
-          { "kind": "MoneybagDupeFacet", "name": "SLMoneybagDupeFacet", "params": { "level": 10, "area": 1, "pos": [-2550.0, 1150.0, -3900.0], "radius": 900.0 } },
+          { "kind": "MoneybagDupeLens", "name": "SLMoneybagDupeLens", "params": { "level": 10, "area": 1, "pos": [-2550.0, 1150.0, -3900.0], "radius": 900.0 } },
           { "kind": "Lens", "name": "SLMoneybagDupe", "params": { "center": [-2550, 1150, -3900], "radius": 900, "grid_log2": 7, "speed_step": 32, "yaw_sectors": 8, "payoff_speed": 90 } },
           { "kind": "StarCollect", "name": "SLStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]

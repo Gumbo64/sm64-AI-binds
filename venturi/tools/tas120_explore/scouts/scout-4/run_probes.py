@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Slice 4 (scout-4) fast JP smoke probes (2T max, 45s each):
-1. V077 THI:S3 Koopa Race (with boosted Koopa facets/weights)
+1. V077 THI:S3 Koopa Race (with boosted Koopa lenses/weights)
 2. V081 SL:S5 8 Red Coins (with missing key_red_coins/key_red_coin_mask/red_coin_star=4 added!)
 3. V087 WDW:S3 Secrets in Shallows & Sky (with ObjectCount(bhvHiddenStarTrigger) + SecretTriggerTouch added!)
 4. WDW Cannon::Fire post-#101 (with NpcTalk(Buddy) + ObjectCount(bhvCannonClosed) + CannonEnter + CannonFire!)
@@ -196,7 +196,7 @@ def main():
         "WarpHole::Enter": 0.0,
         "Pipe::Enter": 0.0,
     }
-    # Add uncapped NpcTalk facet for bhvKoopa so approaching Koopa is keyed from >1200u too!
+    # Add uncapped NpcTalk lens for bhvKoopa so approaching Koopa is keyed from >1200u too!
     thi_huge["children"].append({
         "kind": "NpcTalk",
         "name": "THIKoopaApproach",

@@ -98,7 +98,7 @@ def main():
                 f"stars:{st + 1}", 3.5, use_gpu=True, use_geo=True, load_run=prev_solve,
             )
             if not best:
-                # Try one more warm round with ALL Course_WDW facets (not stripped!)
+                # Try one more warm round with ALL Course_WDW lenses (not stripped!)
                 a_full = H.build_visit_atlas(
                     ["Course_WDW"], os.path.join(w, "atlas_full.json"), st, st + 1, hub=(6, 2),
                     dw_extra={"Secrets::Tour": 90.0, "SecretTrigger::Touch": 80.0, "Block::Push": 60.0, "WdwWater::Lower": 60.0, "WdwWater::Raise": 55.0, "Mission::ReachHiddenStar": 120.0},

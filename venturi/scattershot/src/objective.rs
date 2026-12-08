@@ -37,7 +37,7 @@ fn default_stitch_bridge_frames() -> u32 {
     24
 }
 
-/// Optional declarative soft mid-zone stitch configuration on a facet (e.g. `RngLens`).
+/// Optional declarative soft mid-zone stitch configuration on a lens (e.g. `RngLens`).
 /// Strictly optional — never a hard barrier or dominance ceiling.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct StitchSpec {
@@ -47,7 +47,7 @@ pub struct StitchSpec {
     /// Optional RNG matching policy (`"any"`, `"bucket"`, or `"exact"`).
     #[serde(default)]
     pub rng_match: RngMatch,
-    /// Optional explicit arrival match radius in world units (defaults to facet's own region radius / 450u).
+    /// Optional explicit arrival match radius in world units (defaults to lens's own region radius / 450u).
     #[serde(default)]
     pub radius: Option<f32>,
 }
@@ -85,17 +85,17 @@ pub trait Objective: Send + Sync {
     fn busy(&self, _st: &St) -> bool {
         false
     }
-    /// Whether this facet tracks red coins for `st` (e.g. a stage pursuing a
+    /// Whether this lens tracks red coins for `st` (e.g. a stage pursuing a
     /// red-coin star). Used to gate red-coin directives so non-red-coin stages
     /// never chase stray red coins.
     fn tracks_red_coins(&self, _st: &St) -> bool {
         false
     }
-    /// Whether this facet tracks regular coins for `st` (100-coin stars).
+    /// Whether this lens tracks regular coins for `st` (100-coin stars).
     fn tracks_coins(&self, _st: &St) -> bool {
         false
     }
-    /// Whether this facet can track regular coins on any stage.
+    /// Whether this lens can track regular coins on any stage.
     fn tracks_coins_anywhere(&self) -> bool {
         false
     }
@@ -149,7 +149,7 @@ pub trait Objective: Send + Sync {
     fn stage_progress(&self) -> Option<&crate::objectives::progress::StageProgress> {
         None
     }
-    /// The game versions this facet applies to (empty, the default: every
+    /// The game versions this lens applies to (empty, the default: every
     /// version); on another version it is never evaluated (writes nothing).
     fn versions(&self) -> &[obrrt_core::Version] {
         &[]
@@ -158,7 +158,7 @@ pub trait Objective: Send + Sync {
     fn stitch_spec(&self) -> Option<StitchSpec> {
         None
     }
-    /// Whether `st` currently activates this soft stitch facet (inside its 3D choke + conditions).
+    /// Whether `st` currently activates this soft stitch lens (inside its 3D choke + conditions).
     fn stitch_active(&self, _st: &St) -> bool {
         false
     }
@@ -177,16 +177,16 @@ pub struct Spec {
     pub name: Option<String>,
     #[serde(default)]
     pub doc: Option<String>,
-    /// Legacy alias marking this facet as a declarative segment boundary so its key
+    /// Legacy alias marking this lens as a declarative segment boundary so its key
     /// entries are projected by [`Tree::boundary_key`]. Prefer `stitch_mode` + `port_fields`.
     #[serde(default)]
     pub boundary: bool,
     /// Declarative Markov stitchability contract (`"hard"` | `"soft"` | `{"soft": {"max_bridge_frames": N}}`).
-    /// When omitted: `Stage` groups default to `Hard`, `stitch`-enabled facets (e.g. `RngLens`)
-    /// default to `Soft`, and regular internal facets are non-ports (`None`).
+    /// When omitted: `Stage` groups default to `Hard`, `stitch`-enabled lenses (e.g. `RngLens`)
+    /// default to `Soft`, and regular internal lenses are non-ports (`None`).
     #[serde(default)]
     pub stitch_mode: Option<StitchMode>,
-    /// Optional explicit subset of [`PortField`]s projected at this facet boundary.
+    /// Optional explicit subset of [`PortField`]s projected at this lens boundary.
     /// When empty, `Hard` ports default to hub/course warp fields and `Soft` ports anchor on `SoftLens(id)`.
     #[serde(default)]
     pub port_fields: Vec<PortField>,
@@ -208,13 +208,13 @@ pub struct Inst {
     /// Explicit `"boundary": true` authored in the JSON spec (for validation/linting).
     #[serde(skip)]
     pub boundary_explicit: bool,
-    /// Effective stitchability mode for this facet (`None` for ordinary internal facets).
+    /// Effective stitchability mode for this lens (`None` for ordinary internal lenses).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stitch_mode: Option<StitchMode>,
     /// Explicit `"stitch_mode"` authored in the JSON spec (for validation/linting).
     #[serde(skip)]
     pub stitch_mode_explicit: Option<StitchMode>,
-    /// Optional explicit `port_fields` authored on this facet.
+    /// Optional explicit `port_fields` authored on this lens.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub port_fields: Vec<PortField>,
     pub params: Value,
@@ -276,22 +276,22 @@ fn lookup_weight(map: &BTreeMap<String, f64>, kind: &str) -> Option<f64> {
 }
 
 pub struct Tree {
-    /// Parsed once. Facets still emit only key fields.
+    /// Parsed once. Lenses still emit only key fields.
     pub bindings: Vec<(usize, Vec<obrrt_core::target::BoundDirective>)>,
     pub insts: Vec<Inst>,
     pub objects: bool,
     /// Ids of the group objectives, in route (pre-order) order.
     pub groups: Vec<usize>,
-    /// Precomputed ids of facets declaring declarative soft `stitch` anchors.
+    /// Precomputed ids of lenses declaring declarative soft `stitch` anchors.
     pub stitch_ids: Vec<(usize, StitchSpec)>,
-    /// Precomputed ids of `RngLens` facets for O(1) spatial scoping of `Rng::Toggle`.
+    /// Precomputed ids of `RngLens` lenses for O(1) spatial scoping of `Rng::Toggle`.
     pub rng_lens_ids: Vec<usize>,
-    /// Precomputed ids of `Busy` facets so `Tree::key_with_zone_frames` can detect
-    /// when `self.busy(st)` is true without an active `Busy` facet in the current branch.
+    /// Precomputed ids of `Busy` lenses so `Tree::key_with_zone_frames` can detect
+    /// when `self.busy(st)` is true without an active `Busy` lens in the current branch.
     pub busy_ids: Vec<u16>,
     /// Precomputed per-objective boundary mask (`inst.boundary`) for O(1) `boundary_key` projection.
     pub boundary_ids: Vec<bool>,
-    /// Fast-path flag: true iff any facet explicitly declared `stitch_mode` or `port_fields`.
+    /// Fast-path flag: true iff any lens explicitly declared `stitch_mode` or `port_fields`.
     pub has_custom_ports: bool,
     /// Top-level run config (populated from `"config"` when using split atlas files).
     pub config: RunConfig,
@@ -364,17 +364,17 @@ impl Tree {
             || crate::objectives::busy::is_pure_time_stop_cutscene(st)
     }
 
-    /// Whether any active facet in the atlas tracks red coins for `st`.
+    /// Whether any active lens in the atlas tracks red coins for `st`.
     pub fn tracks_red_coins(&self, st: &St) -> bool {
         self.insts.iter().any(|i| i.obj.tracks_red_coins(st))
     }
 
-    /// Whether any active facet in the atlas tracks regular coins for `st`.
+    /// Whether any active lens in the atlas tracks regular coins for `st`.
     pub fn tracks_coins(&self, st: &St) -> bool {
         self.insts.iter().any(|i| i.obj.tracks_coins(st))
     }
 
-    /// Whether any facet in the atlas tracks coins on any stage (100c / coin pareto / supply_sig).
+    /// Whether any lens in the atlas tracks coins on any stage (100c / coin pareto / supply_sig).
     pub fn tracks_coins_anywhere(&self) -> bool {
         self.insts.iter().any(|i| i.obj.tracks_coins_anywhere())
     }
@@ -438,7 +438,7 @@ impl Tree {
     }
 
     /// Speedup `ReachRoute` share for `st`: explicit Stage `route_share`, else
-    /// auto-detected `0.25` for any Stage containing a `Boss` child facet.
+    /// auto-detected `0.25` for any Stage containing a `Boss` child lens.
     pub fn route_share(&self, st: &St) -> Option<f64> {
         let g = self.group(st) as usize;
         if g > 0 {
@@ -523,7 +523,7 @@ impl Tree {
         self.insts.iter().map(|inst| inst.obj.stage_progress().cloned()).collect()
     }
 
-    /// Whether group id `group` has a `Boss` child facet or explicit `route_share`.
+    /// Whether group id `group` has a `Boss` child lens or explicit `route_share`.
     pub fn group_route_share(&self, group: usize) -> Option<f64> {
         let inst = self.insts.get(group)?;
         if let Some(p) = inst.params.get("route_share").and_then(|v| v.as_f64()) {
@@ -545,9 +545,9 @@ impl Tree {
         rank
     }
 
-    /// Active declarative soft stitch facets for `st` (only checks facets that
+    /// Active declarative soft stitch lenses for `st` (only checks lenses that
     /// opted into `stitch`, restricted to the active Stage subtree or Root).
-    pub fn stitch_facets(&self, st: &St) -> Vec<(u16, StitchSpec)> {
+    pub fn stitch_lenses(&self, st: &St) -> Vec<(u16, StitchSpec)> {
         if self.stitch_ids.is_empty() {
             return Vec::new();
         }
@@ -563,12 +563,12 @@ impl Tree {
         out
     }
 
-    /// Whether the atlas declares any `RngLens` facet anywhere.
+    /// Whether the atlas declares any `RngLens` lens anywhere.
     pub fn has_any_rng_lens(&self) -> bool {
         !self.rng_lens_ids.is_empty()
     }
 
-    /// Whether Stage `group` declares at least one `RngLens` child facet.
+    /// Whether Stage `group` declares at least one `RngLens` child lens.
     pub fn stage_has_rng_lens(&self, group: usize) -> bool {
         let Some(inst) = self.insts.get(group) else { return false };
         let end = inst.end;
@@ -589,7 +589,7 @@ impl Tree {
         })
     }
 
-    /// Root and the selected Stage own bindings directly. A local facet is
+    /// Root and the selected Stage own bindings directly. A local lens is
     /// active when it or one of its children contributed to the evaluated key.
     pub fn active_bindings<'a>(
         &'a self,
@@ -634,7 +634,7 @@ impl Tree {
                     && (open.contains(id)
                         || key
                             .iter()
-                            .any(|&(facet, _, _)| (*id..inst.end).contains(&(facet as usize))))
+                            .any(|&(lens, _, _)| (*id..inst.end).contains(&(lens as usize))))
             })
             .flat_map(|(_, bindings)| bindings)
             .filter(|b| b.weight > 0.0)
@@ -650,7 +650,7 @@ impl Tree {
         self.boundary_ids.get(id).copied().unwrap_or(false)
     }
 
-    /// Returns the effective [`StitchMode`] of objective `id` (`None` for non-port facets).
+    /// Returns the effective [`StitchMode`] of objective `id` (`None` for non-port lenses).
     #[inline]
     pub fn stitch_mode(&self, id: usize) -> Option<StitchMode> {
         self.insts.get(id).and_then(|i| i.stitch_mode)
@@ -686,13 +686,13 @@ impl Tree {
     }
 
     /// Projects `st` onto a canonical [`PortKey`] for the active Stage (and any active
-    /// `Soft` stitch facets in its subtree).
+    /// `Soft` stitch lenses in its subtree).
     ///
     /// Fast path: when no active soft lenses exist and the active Stage uses default
-    /// `Hard` port fields, projects directly without allocating intermediate facet keys.
+    /// `Hard` port fields, projects directly without allocating intermediate lens keys.
     pub fn port_key(&self, st: &St, exit_from_level: u16) -> (PortKey, StitchMode) {
         let g = self.group(st) as usize;
-        let active_soft = self.stitch_facets(st);
+        let active_soft = self.stitch_lenses(st);
         let spec = if g > 0 {
             self.port_spec(g)
         } else if matches!(st.level, 6 | 16 | 26) {
@@ -720,7 +720,7 @@ impl Tree {
         if soft_ids.is_empty() && !spec.fields.iter().any(|f| matches!(f, PortField::SoftLens(_))) {
             let ctx = PortProjectContext {
                 exit_from_level,
-                facet_key: &[],
+                lens_key: &[],
                 custom: None,
                 canonicalize_rng: false,
             };
@@ -730,7 +730,7 @@ impl Tree {
         let full_key = self.key(st);
         let ctx = PortProjectContext {
             exit_from_level,
-            facet_key: &full_key,
+            lens_key: &full_key,
             custom: None,
             canonicalize_rng: false,
         };
@@ -743,7 +743,7 @@ impl Tree {
                 .filter(|&(oid, _, _)| oid == sid)
                 .collect();
             if !entries.is_empty() {
-                pk.insert(PortField::SoftLens(sid), PortFieldValue::FacetEntries(entries));
+                pk.insert(PortField::SoftLens(sid), PortFieldValue::LensEntries(entries));
                 mode = StitchMode::Soft { max_bridge_frames: bridge };
             }
         }
@@ -751,13 +751,13 @@ impl Tree {
     }
 
     /// Projects an already-evaluated full bucket `key` onto the exact subset of
-    /// entries emitted by `boundary`-marked facets (explicit `"boundary": true`,
-    /// `stitch_mode` / `port_fields` facets, `Stage` groups, and `stitch`-enabled facets).
+    /// entries emitted by `boundary`-marked lenses (explicit `"boundary": true`,
+    /// `stitch_mode` / `port_fields` lenses, `Stage` groups, and `stitch`-enabled lenses).
     pub fn boundary_key_from_key(&self, key: &[(u16, u8, i32)]) -> Key {
         key.iter().copied().filter(|&(id, _, _)| self.is_boundary(id as usize)).collect()
     }
 
-    /// Computes the exact subset of [`Tree::key`] belonging to `boundary`-marked facets.
+    /// Computes the exact subset of [`Tree::key`] belonging to `boundary`-marked lenses.
     pub fn boundary_key(&self, st: &St) -> Key {
         self.boundary_key_with_zone_frames(st, None)
     }

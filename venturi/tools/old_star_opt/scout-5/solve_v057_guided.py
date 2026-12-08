@@ -45,7 +45,7 @@ def make_drop2_guided_atlas(path):
             p["key_coin_pareto"] = False
             p["key_supply_sig"] = False
             p["stage_bonus"] = 90
-            # Keep ALL Drop-2 high-leverage facets!
+            # Keep ALL Drop-2 high-leverage lenses!
             c["children"] = [
                 sub for sub in c.get("children", [])
                 if sub["name"] in ("SSLCap", "SSLPillars", "SSLPillarNear", "SSLOasisEnemies", "SSLShellNear", "SSLPreTopHoleRng")

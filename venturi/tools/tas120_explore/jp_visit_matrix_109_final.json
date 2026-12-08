@@ -530,7 +530,7 @@
       "match_all_pass": false,
       "match_rng_pass": null,
       "match_gt_pass": null,
-      "note": "Family A: JP mario_ready_to_speak() +1f (+49.7u) entering Koopa the Quick 0x20001306 (rel=146) + 100c; needs KoopaRace facet/splice"
+      "note": "Family A: JP mario_ready_to_speak() +1f (+49.7u) entering Koopa the Quick 0x20001306 (rel=146) + 100c; needs KoopaRace lens/splice"
     },
     {
       "visit_idx": 20,
@@ -1973,7 +1973,7 @@
       "match_all_pass": false,
       "match_rng_pass": null,
       "match_gt_pass": null,
-      "note": "Family A: JP mario_ready_to_speak() +1f (+73.3u) entering Koopa the Quick 0x20001306 (rel=1107) + 100c; needs KoopaRace facet/splice"
+      "note": "Family A: JP mario_ready_to_speak() +1f (+73.3u) entering Koopa the Quick 0x20001306 (rel=1107) + 100c; needs KoopaRace lens/splice"
     },
     {
       "visit_idx": 78,

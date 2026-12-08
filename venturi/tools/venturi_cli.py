@@ -1560,7 +1560,7 @@ def cmd_audit_atlas(args):
         "distinct_buckets": (r"Buckets visited:\s*([\d,]+) distinct", int),
         "compression_x": (r"([\d.]+)x compression", float),
         "dwell_p95_frames": (r"p95=([\d.]+)f", float),
-        "facets": (r"\((\d+) Facets\)", int),
+        "lenses": (r"\((\d+) Lenses\)", int),
     }
     for key, (pat, conv) in pats.items():
         m = re.search(pat, out)
@@ -2274,7 +2274,7 @@ def child_env_for_search(environ):
 # replay summary + incumbent regression check (used by `run` and `diagnose`)
 # ---------------------------------------------------------------------------------------------
 def _trial_busy(st):
-    """Mirror the atlas Busy facet, including its controllable cannon lane."""
+    """Mirror the atlas Busy lens, including its controllable cannon lane."""
     if st.in_save_menu() or st.act_select or st.in_blocking_dialog():
         return True
     if st.action == 0x1371:  # ACT_IN_CANNON
@@ -3132,7 +3132,7 @@ def cmd_run(args):
         targeted = [l for l in lenses if l[2] > 0]
         if not targeted:
             sys.stderr.write(
-                f"[venturi_cli] WARN: {atlas} has {len(lenses)} RngLens facets "
+                f"[venturi_cli] WARN: {atlas} has {len(lenses)} Rngspatial Lenses "
                 f"({len(hub)} pre-painting/hub, {len(in_level)} in-level) and ALL have empty target_seeds.\n"
                 "  For RNG-pinned visits, use the seed observed at the hub checkpoint in a hub lens.\n"
                 "  Use course-entry seeds in lenses at the corresponding course checkpoint.\n"

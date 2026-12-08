@@ -1,7 +1,7 @@
 # Objective-RRT v2 (Venturi) Framework Overview
 
 > [!TIP]
-> **New here and a human?** Start with the hands-on course in [HUMAN_TUTORIAL.md](HUMAN_TUTORIAL.md). It has 7 lessons (verify/diff/watch, search and export, atlas design, custom facets and directives, stitching and the GPU, P2P, porting), each with copy-paste commands and expected output.
+> **New here and a human?** Start with the hands-on course in [HUMAN_TUTORIAL.md](HUMAN_TUTORIAL.md). It has 7 lessons (verify/diff/watch, search and export, atlas design, custom lenses and directives, stitching and the GPU, P2P, porting), each with copy-paste commands and expected output.
 
 **Objective-RRT v2 (`venturi`)** is a deterministic, archive-driven Tool-Assisted Speedrun (TAS) search, optimization, and full-run compilation framework developed in `/workspaces/sm64-combined/sm64-AI-binds/venturi/`.
 
@@ -22,7 +22,7 @@ Long-horizon TAS synthesis (`130,000+` frames at 30 Hz, 32-bit input space per f
 | Layer | Responsibility | Key Mechanism |
 |---|---|---|
 | **1. Atlas & Stages** | Macro task decomposition | Hierarchical JSON graph of `Stage` nodes filtered by `(zone, star_range, coin_range, caps)` so search progresses monotonically without phase confusion. |
-| **2. Facets & Bucketing** | Smart state compression | Quantized spatial/progress keys + targeted local lenses (`PhaseLens`, `RngLens`, `ClockHand`, bounded `coin_pareto` fronts) that keep *only* meaningfully distinct states within a strict `save_budget_mb`. |
+| **2. Lenses & Bucketing** | Smart state compression | Quantized spatial/progress keys + targeted local lenses (`PhaseLens`, `RngLens`, `ClockHand`, bounded `coin_pareto` fronts) that keep *only* meaningfully distinct states within a strict `save_budget_mb`. |
 | **3. Directives & ETA** | Physics-competent macro-actions | Multi-frame parameterized controllers (e.g., `RrSwing::Cross`, `RedCoin::Next`, `Bowser::GrabTail`, `Tech::Door50Blj`) driven by a bandit + small-genome GA and pruned immediately via `Eta::Done` / `Eta::Lost`. |
 | **4. Unified Adaptive Loop, Grafting & Portfolio DP Stitching** | Tightening & global continuity | One unified adaptive `atlas_search` loop (auto-explore -> auto-promote when solved, `--load-m64` route optimization, `--guide-m64` cross-ROM grafting), Iroh P2P multi-peer sharing (`venturi-p2p`), coarse-to-fine RNG/GT dialing, and `MultiSolutionPortfolioDP`. |
 
@@ -33,7 +33,7 @@ Long-horizon TAS synthesis (`130,000+` frames at 30 Hz, 32-bit input space per f
 ```mermaid
 flowchart TD
     Sim["Deterministic Headless Simulator (SM64 WASM JP/US + Fast Savestates)"]
-    Atlas["Atlas JSON (Stages, Filters, Facets, Directive Weights)"]
+    Atlas["Atlas JSON (Stages, Filters, Lenses, Directive Weights)"]
     Audit["atlas_audit tas (Reference Replay: 0f Root Fallthrough & Loop Check)"]
     Search["atlas_search (Unified Adaptive Loop: Explore / --guide-m64 / --load-m64 Auto-Promote)"]
     P2P["venturi-p2p (Iroh P2P Multi-Peer Replay Sharing)"]
@@ -136,7 +136,7 @@ Because the archive, bandit/GA loop, corridor speedup, reference auditor, and po
 2. **Bootstrap Order (9 Steps)**:
    1. Minimal `St` + standalone Frame-0 verifier (`verify`).
    2. Coarse `Stage` / Atlas graph + `--validate-atlas` linter.
-   3. Core spatial & progress Facets (split buckets *only* where future reachability differs).
+   3. Core spatial & progress Lenses (split buckets *only* where future reachability differs).
    4. 3–5 core Directives (`Move`, `Tech`, `Interact`, `Menu`, `Collect`) with crisp `Eta::Done` / `Eta::Lost`.
    5. **Mandatory Gate**: Run `atlas_audit tas` on a reference/human replay -> enforce `0f` root fallthrough and diagnose missing keys from controllable loops.
    6. Wire `explore` archive + low-floor directive bandit/GA.
@@ -155,7 +155,7 @@ For the complete simulator contract, backend throughput table, readiness checkli
 |---|---|
 | [`venturi-framework-intuition`](file:///workspaces/sm64-combined/.agents/skills/venturi-framework-intuition/SKILL.md) | **Start here** — mental model, decision tree, golden rules, quick-start commands, validation checklist. |
 | [`venturi-atlas-design`](file:///workspaces/sm64-combined/.agents/skills/venturi-atlas-design/SKILL.md) | Atlas structure, stage filters, `atlas_audit` loop & root-fallthrough testing, explore/speedup/guide recipes. |
-| [`venturi-facets-bucketing`](file:///workspaces/sm64-combined/.agents/skills/venturi-facets-bucketing/SKILL.md) | Bucketing theory, spatial/phase/RNG/Pareto facets, eviction & archive-bloat prevention. |
+| [`venturi-lenses-bucketing`](file:///workspaces/sm64-combined/.agents/skills/venturi-lenses-bucketing/SKILL.md) | Bucketing theory, spatial/phase/RNG/Pareto lenses, eviction & archive-bloat prevention. |
 | [`venturi-directives-eta`](file:///workspaces/sm64-combined/.agents/skills/venturi-directives-eta/SKILL.md) | Writing, tuning, and unit-testing Directives, `Eta`, bandit cooling, GA axes, and analytical solvers. |
 | [`venturi-replay-analysis`](file:///workspaces/sm64-combined/.agents/skills/venturi-replay-analysis/SKILL.md) | `tools/venturi_cli.py` & `jp_core.py` runbook: Frame-0 verify, `0x400` headers, cross-ROM diffs, `#211` invariance, viewers. |
 | [`sm64-engine-physics-jp-us`](file:///workspaces/sm64-combined/.agents/skills/sm64-engine-physics-jp-us/SKILL.md) | SM64 physics, PUs, wall-kicks, star cloning, TTC clock, and verified `VERSION_JP` vs `VERSION_US` diffs. |

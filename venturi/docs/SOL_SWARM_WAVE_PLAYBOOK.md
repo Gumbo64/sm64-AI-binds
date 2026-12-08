@@ -37,14 +37,14 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
 | **1–2** | `fable` / `sol` | Macro Stitcher / Floor Order | `high` | Splice verified wins into live 120★ JP master; whole-floor macro order (e.g. M1 / Basement) — prevents restitching collisions |
 | **3–4** | `fable` / `sol` | Per-Course Creative + Movement | `medium`–`high` | Disjoint courses mixing regular movement/bucket tightening **and** creative per-course strats (wide-basin RNG-free 100c routes, 0f dust/camera RNG toggles, death exits, custom per-course atlases) |
 | **1** | `deepseek` | Low-Level Movement / Bucket Tightening | `-` | Clean single-visit `--load-m64` movement tightening, bucket fixes, deterministic replay probes |
-| **1** | `fable` or `sol` (`--worktree`) | Engine / Directives / Facets | `high` | Fix real bugs & `ALGO_PROPOSAL.md`s from prior waves (broken directives, missing facets, pre-painting `RngLens`, validator/CLI fixes), with Rust unit tests |
+| **1** | `fable` or `sol` (`--worktree`) | Engine / Directives / Lenses | `high` | Fix real bugs & `ALGO_PROPOSAL.md`s from prior waves (broken directives, missing lenses, pre-painting `RngLens`, validator/CLI fixes), with Rust unit tests |
 
 ---
 
 ## 3. Model Tiering & Desperation Policy
 - **Model tiering (if mixing cheaper models later):**
   - Cheaper/lighter tiers (e.g. DeepSeek when budget-constrained): low-level movement tightening, bucket tuning, single-visit `--load-m64` speedups, deterministic replay/splicing.
-  - Frontier tier (`gpt-6.2-sol`): balanced mix across smart bucket/atlas fixes, RNG-free wide-basin invention, 0f toggles, death exits, floor reordering, and Rust directive/facet upgrades.
+  - Frontier tier (`gpt-6.2-sol`): balanced mix across smart bucket/atlas fixes, RNG-free wide-basin invention, 0f toggles, death exits, floor reordering, and Rust directive/lens upgrades.
 - **Desperation = consecutive dry waves (`dry_waves`), NEVER remaining frame gap:**
   - `+2000f` is often easier to cut than `+20f`.
   - `dry_waves` resets to `0` whenever a wave lands a verified Frame-0 master speedup or verified high-EV segment/engine breakthrough.
@@ -58,7 +58,7 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
 2. **Star reordering + 0f dust/particle/camera RNG toggles** (`tools/tas120_explore/rng_toggles/mine_toggle_bank.py`, `tools/gpu_matrix/rng_composer.py`, `tools/gpu_matrix/dp_stitcher.py`, RTX 4080 GPU sidecar on `127.0.0.1:18099`).
 3. **Lessening RNG dependence:** Invent wide-basin / RNG-free 100c routes & coin paths (verified via `venturi_cli.py invariance ... --mode both`).
 4. **Regular movement & trick tightening** via `venturi_cli.py run` (`--load-m64` in-place or `venturi_cli.py slice` + `--seed` + `--guide-m64`).
-5. **Smarter Atlas / Bucket / Facet / Directive design:** Report `ATLAS_CHANGE:` (validated copy passing `atlas_audit validate`), `ALGO_PROPOSAL:` (`<worker_dir>/ALGO_PROPOSAL.md`), and `FEEDBACK:` (CLI/tooling gaps).
+5. **Smarter Atlas / Bucket / Lens / Directive design:** Report `ATLAS_CHANGE:` (validated copy passing `atlas_audit validate`), `ALGO_PROPOSAL:` (`<worker_dir>/ALGO_PROPOSAL.md`), and `FEEDBACK:` (CLI/tooling gaps).
 
 ---
 

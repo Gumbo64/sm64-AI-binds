@@ -1,6 +1,6 @@
 [package]
 name = "venturi"
-description = "Venturi: modular Facet-tree Go-Explore + Directive GA search engine for SM64."
+description = "Venturi: modular Lens-tree Go-Explore + Directive GA search engine for SM64."
 version.workspace = true
 edition.workspace = true
 

@@ -267,7 +267,7 @@ SCENARIOS = [
         "entry_offset": -120,
         "stages": ["Upstairs_74to118", "Course_TTC"],
         "goal": "zone:14.1",
-        "doc": "Castle Upstairs 6.2 -> ClockHand facet + TtcClock::EnterAt -> TTC 14.1.",
+        "doc": "Castle Upstairs 6.2 -> ClockHand lens + TtcClock::EnterAt -> TTC 14.1.",
     },
     {
         "name": "v059_ssl_eyerok_arena",
@@ -539,11 +539,11 @@ def apply_v2_upgrades(atlas_obj: dict, scenario: dict, visit: dict):
             "Star::Collect": 36.0,
         }
 
-    # 6. HMC S3..S5: ensure PurpleSwitchPress facet + boost MetalSwitch + Elevator + Tech::FastExit
+    # 6. HMC S3..S5: ensure PurpleSwitchPress lens + boost MetalSwitch + Elevator + Tech::FastExit
     elif name in ("v043_hmc_s3_death", "v044_hmc_s4_death", "v045_hmc_s5_death"):
         if not any(ch.get("kind") == "PurpleSwitchPress" for ch in by_name["Course_HMC"]["children"]):
             by_name["Course_HMC"]["children"].append(
-                {"kind": "PurpleSwitchPress", "name": "HMCMetalSwitchFacet", "params": {"step": 600, "max_dist": 1200}}
+                {"kind": "PurpleSwitchPress", "name": "HMCMetalSwitchLens", "params": {"step": 600, "max_dist": 1200}}
             )
         w = {
             "Hmc::MetalSwitch": 32.0,

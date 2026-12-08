@@ -108,7 +108,7 @@ def solve_rr_edge(jp_gen, hdr_jp, edge, start_m64, seed_m64, mins=1.00):
 
 
 def speedup_polish_edge(jp_gen, hdr_jp, spec, mins=0.55):
-    edge, batch, start_m64, hub_facet, course_facet, target_L, target_A, kind, extra_w = spec
+    edge, batch, start_m64, hub_lens, course_lens, target_L, target_A, kind, extra_w = spec
     out_m64 = os.path.join(OUT_ROOT, f"{edge}.m64")
     if not os.path.exists(out_m64):
         print(f"[POLISH {edge}] SKIP (missing {out_m64})", flush=True)
@@ -142,7 +142,7 @@ def speedup_polish_edge(jp_gen, hdr_jp, spec, mins=0.55):
     atlas_path = os.path.join(work, "atlas.json")
     jc.save_m64(load_m64, hdr_jp, cur_load_pads)
     w_use = W_RR_CLEAN if target_L == 15 else extra_w
-    hm.make_edge_atlas(atlas_path, hub_facet, course_facet, start_stars, w_use)
+    hm.make_edge_atlas(atlas_path, hub_lens, course_lens, start_stars, w_use)
 
     env = dict(os.environ)
     env["RAYON_NUM_THREADS"] = "1"
@@ -223,7 +223,7 @@ def main():
     print("\n================ FINAL FRAME-0 JP WASM VERIFICATION ================", flush=True)
     records = []
     for spec in hm.EDGES:
-        edge, batch, start_m64, hub_facet, course_facet, target_L, target_A, kind, _ = spec
+        edge, batch, start_m64, hub_lens, course_lens, target_L, target_A, kind, _ = spec
         out_m64 = os.path.join(OUT_ROOT, f"{edge}.m64")
         if not os.path.exists(out_m64):
             print(f"  [MISSING] {edge}", flush=True)

@@ -156,7 +156,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "THITinyBlueSwitch", "params": { "level": 13, "area": 2 } },
+          { "kind": "BlueSwitchLens", "name": "THITinyBlueSwitch", "params": { "level": 13, "area": 2 } },
           { "kind": "StarCollect", "name": "THITinyStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]
       },
@@ -269,7 +269,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "THIHugeBlueSwitch", "params": { "level": 13, "area": 1 } },
+          { "kind": "BlueSwitchLens", "name": "THIHugeBlueSwitch", "params": { "level": 13, "area": 1 } },
           { "kind": "StarCollect", "name": "THIHugeStar", "params": { "step": 600, "max_dist": 1200, "emit_pos": false } }
         ]
       },

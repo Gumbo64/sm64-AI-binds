@@ -356,7 +356,7 @@ impl FightPhase {
     }
 }
 
-/// Read the object pool in Ghost Hunt even when the atlas has no object facets.
+/// Read the object pool in Ghost Hunt even when the atlas has no object lenses.
 pub(crate) fn read_phase_state(game: &sm64_binds::SM64Game, frame: u32, objects: bool, version: obrrt_core::Version) -> St {
     let st = obrrt_core::read_state_for_version(game, frame, objects, version);
     if !objects && ghost_hunt(&st) {
@@ -469,8 +469,8 @@ pub enum AnchorKind {
     ZoneEntry,
     /// Declarative soft mid-zone anchor (e.g. `RngLens` with `stitch: {...}`);
     /// strictly optional — never a hard barrier or dominance ceiling.
-    SoftFacet {
-        facet_id: u16,
+    SoftLens {
+        lens_id: u16,
         bridge_frames: u32,
         rng_match: RngMatch,
     },
@@ -484,7 +484,7 @@ impl AnchorKind {
 }
 
 /// A unified stitch anchor indexed along a [`Route`]: either a built-in
-/// deterministic zone-entry funnel or a declarative soft mid-zone facet anchor
+/// deterministic zone-entry funnel or a declarative soft mid-zone lens anchor
 /// (`RngLens`, etc.), carrying exact per-segment and suffix star-mask metadata
 /// for optional-star skip-ahead, redundant-visit skip, and star-mask disjointness.
 pub struct Anchor {
@@ -540,7 +540,7 @@ pub struct Route {
     /// Grand Star grabbed), if it gets there: the route's milestones stop at the
     /// entry to the final fight, and a run that stops there is not a completion.
     pub end_frame: Option<u32>,
-    /// Unified stitch anchors (both built-in `ZoneEntry` and declarative `SoftFacet` anchors)
+    /// Unified stitch anchors (both built-in `ZoneEntry` and declarative `SoftLens` anchors)
     /// in chronological route order.
     pub anchors: Vec<Anchor>,
     /// Final star count and exact star bitmask at the end of the reference route.
@@ -577,7 +577,7 @@ pub struct Route {
     /// Exact `ACT_RIDING_SHELL_JUMP`/`FALL` -> `ACT_RIDING_SHELL_GROUND` landing frames
     /// (`t + 1`) at `>= MIN_SHELL_SPEED` where a 1-frame `A` rejump preserves `> 64 u/f`.
     pub shell_landing_frames: Vec<u32>,
-    /// Precomputed `RngLens` facet ids from the active atlas tree so `Speed::dominated`
+    /// Precomputed `RngLens` lens ids from the active atlas tree so `Speed::dominated`
     /// never wipes distinct `RngLens` buckets (alternate RNG states / `target_seeds`) at the same frame.
     pub rng_lens_ids: Vec<u16>,
 }
@@ -767,9 +767,9 @@ impl Route {
                     }
                 }
                 // Declarative soft mid-zone anchors (e.g. `RngLens` with `stitch: {...}`):
-                // emit one entry anchor per contiguous pass through the facet!
+                // emit one entry anchor per contiguous pass through the lens!
                 if s.controllable() && !s.modal() && !tree.stitch_ids.is_empty() {
-                    let cur_soft = tree.stitch_facets(s);
+                    let cur_soft = tree.stitch_lenses(s);
                     let cur_ids: HashSet<u16> = cur_soft.iter().map(|&(fid, _)| fid).collect();
                     active_soft.retain(|fid| cur_ids.contains(fid));
                     for (fid, spec) in cur_soft {
@@ -781,7 +781,7 @@ impl Route {
                                 .insts
                                 .get(fid as usize)
                                 .and_then(|i| i.name.as_deref())
-                                .unwrap_or("SoftFacet");
+                                .unwrap_or("SoftLens");
                             let rng_bucket = key
                                 .iter()
                                 .find(|e| e.0 == fid && e.1 == 0)
@@ -789,8 +789,8 @@ impl Route {
                             anchors.push(Anchor {
                                 id: aid,
                                 idx: t,
-                                kind: AnchorKind::SoftFacet {
-                                    facet_id: fid,
+                                kind: AnchorKind::SoftLens {
+                                    lens_id: fid,
                                     bridge_frames: spec.bridge_frames,
                                     rng_match: spec.rng_match,
                                 },
@@ -3979,7 +3979,7 @@ impl Speed {
 
     /// Whether cell `c` is strictly dominated by all known exits of its
     /// `(zone, stars, keys, ddd_sub)` place on the route.
-    /// Cells partitioned by an active `RngLens` facet are NEVER pruned by exit-frame
+    /// Cells partitioned by an active `RngLens` lens are NEVER pruned by exit-frame
     /// domination so `--load-m64` preserves distinct RNG buckets & `target_seeds` hits!
     pub fn dominated(&self, a: &Archive, c: &Cell) -> bool {
         if c.dominated || self.route.guide_mode {
@@ -4056,7 +4056,7 @@ impl Speed {
     }
 
     /// Check if `cell` reached any compatible route [`Anchor`] (built-in `ZoneEntry`
-    /// OR declarative soft `SoftFacet`), applying:
+    /// OR declarative soft `SoftLens`), applying:
     /// 1. Optional-star skip-ahead & star-mask disjointness guard;
     /// 2. Redundant-visit skip (skipping any anchor whose segment is already owned
     ///    when a later compatible anchor exists in the same zone);
@@ -4113,11 +4113,11 @@ impl Speed {
                         }
                     }
                 }
-                AnchorKind::SoftFacet { facet_id, rng_match, .. } => {
+                AnchorKind::SoftLens { lens_id, rng_match, .. } => {
                     let cell_rng_bucket = c
                         .key
                         .iter()
-                        .find(|en| en.0 == facet_id && en.1 == 0)
+                        .find(|en| en.0 == lens_id && en.1 == 0)
                         .map_or((c.rng_seed % 16) as i32, |en| en.2);
                     let rng_ok = match rng_match {
                         RngMatch::Any => true,
@@ -4676,7 +4676,7 @@ impl Speed {
                 let st = &self.anchor_states[i];
                 let kind = match an.kind {
                     AnchorKind::ZoneEntry => "zone_entry",
-                    AnchorKind::SoftFacet { .. } => "soft_facet",
+                    AnchorKind::SoftLens { .. } => "soft_lens",
                 };
                 json!({
                     "id": i,
@@ -4752,7 +4752,7 @@ impl Speed {
             "anchors": {
                 "total": r.anchors.len(),
                 "zone_entries": zone_cnt,
-                "soft_facets": soft_cnt,
+                "soft_lenss": soft_cnt,
                 "queue": self.anchor_queue.len(),
                 "top": top_anchors,
             },
@@ -6712,7 +6712,7 @@ mod tests {
         }
         let inputs = vec![GamePad::default(); sts.len()];
         let route = Route::new("loaded-rng".into(), 0, inputs, &sts, &tree);
-        assert!(!route.rng_lens_ids.is_empty(), "Route must capture RngLens facet ids");
+        assert!(!route.rng_lens_ids.is_empty(), "Route must capture Rngspatial Lens ids");
         let sp = Speed::new(route);
 
         let sv = dummy_save();

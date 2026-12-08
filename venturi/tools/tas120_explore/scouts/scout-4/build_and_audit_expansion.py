@@ -19,7 +19,7 @@ def near(name, bhvs, radius, child):
     return {"kind": "Near", "name": name, "params": {"bhv": bhvs, "radius": radius}, "children": [child]}
 
 
-# Curated, Near-gated, bounded-cardinality facet additions keyed by Stage name:
+# Curated, Near-gated, bounded-cardinality lens additions keyed by Stage name:
 ADDITIONS = {
     # ==================== TIER 1: TOP HIGH-DELTA & COMPLEX COURSES ====================
     "Course_BoB": [
@@ -209,14 +209,14 @@ ADDITIONS = {
 
 
 def parse_audit(txt):
-    m_fac = re.search(r'\((\d+) Facets\)', txt)
+    m_fac = re.search(r'\((\d+) Lenses\)', txt)
     m_b = re.search(r'Buckets visited:\s+(\d+) distinct \((\d+) controllable, (\d+) transitions, ([0-9.]+)x compression\)', txt)
     m_cl = re.search(r'CONTROLLABLE LOOPS:\s+(\d+)', txt)
     stages = {}
     for m in re.finditer(r'^\s+(\S+)\s+:\s+(\d+)f /\s+(\d+) buckets =\s+([0-9.]+)x', txt, re.M):
         stages[m.group(1)] = (int(m.group(2)), int(m.group(3)), float(m.group(4)))
     return {
-        "facets": int(m_fac.group(1)) if m_fac else 0,
+        "lenses": int(m_fac.group(1)) if m_fac else 0,
         "distinct": int(m_b.group(1)) if m_b else 0,
         "ctrl_distinct": int(m_b.group(2)) if m_b else 0,
         "comp": float(m_b.group(4)) if m_b else 0.0,
@@ -229,12 +229,12 @@ def main():
     d = json.load(open(BASE_ATLAS))
     by_name = {c["name"]: c for c in d["atlas"]["children"] if c.get("kind") == "Stage"}
     added_count = 0
-    for sname, facets in ADDITIONS.items():
+    for sname, lenses in ADDITIONS.items():
         if sname not in by_name:
             print(f"WARN: stage {sname} not found!")
             continue
         existing = {c["name"] for c in by_name[sname].get("children", [])}
-        for f in facets:
+        for f in lenses:
             if f["name"] not in existing:
                 by_name[sname].setdefault("children", []).append(f)
                 added_count += 1
@@ -266,7 +266,7 @@ def main():
         b = parse_audit(open(base_txt_p).read())
         e = parse_audit(proc.stdout)
         print(f"\n=== {label} BEFORE vs AFTER (Near-gated) ===")
-        print(f"  Facets:      {b['facets']} -> {e['facets']} (+{e['facets']-b['facets']})")
+        print(f"  Lenses:      {b['lenses']} -> {e['lenses']} (+{e['lenses']-b['lenses']})")
         print(f"  Distinct:    {b['distinct']} -> {e['distinct']} (comp {b['comp']:.2f}x -> {e['comp']:.2f}x)")
         print(f"  Ctrl Loops:  {b['ctrl_loops']} -> {e['ctrl_loops']} ({e['ctrl_loops']-b['ctrl_loops']:+d})")
         for s in sorted(e["stages"]):

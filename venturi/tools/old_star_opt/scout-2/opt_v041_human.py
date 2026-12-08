@@ -186,7 +186,7 @@ def run_search(jp_gen, hdr, jp_prev, seed_p, n_seed):
                     "Mission::ReachStar": 0.0,
                 }},
             ]
-            # Ensure MrICircle facet is present!
+            # Ensure MrICircle lens is present!
             if not any(ch.get("kind") == "MrICircle" for ch in c.get("children", [])):
                 c.setdefault("children", []).append({"kind": "MrICircle", "name": "HMCMrI", "params": {}})
         elif c["name"] == "Basement_33to74":

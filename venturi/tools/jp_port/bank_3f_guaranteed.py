@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Bank ALL 4 remaining 3F Upstairs stars (TTC:S2, RR:S6, RR:100c -> RR 7/7!, TTC:100c -> TTC 7/7!):
-  1. TTC:S2   (108->109★): Verified w=780 STOPPED(3) from ckpt_108star_3f_floor + FULL Course_TTC facets (NO keep_children strip!).
+  1. TTC:S2   (108->109★): Verified w=780 STOPPED(3) from ckpt_108star_3f_floor + FULL Course_TTC lenses (NO keep_children strip!).
   2. RR:S6 (+100c!): 1s 05_rr_s4 walk from TTC exit (-205,2253,6700) + 30-RNG sweep on @coin100-runner's #236 v094_0x88bd_polished.m64 (19.75% exact RR:S6 island!!).
   3. RR:100c  (RR 7/7!): If not already grabbed with RR:S6, ratchet best c=80..99 v094/coin100_rr run -> --mode explore coin100_rr_jp.json!
   4. TTC:100c (TTC 7/7!): Dial SLOW(0), pick best RNG (c>=90 on coin100_ttc_jp_100star), slice at c=68 -> --mode explore coin100_ttc_jp.json!
@@ -80,10 +80,10 @@ def main():
     print(f"START 3F GUARANTEED CLOSER: {cur} -> {st}★ at {lvl}, missing={miss}", flush=True)
 
     # =========================================================================
-    # 1. TTC:S2 on STOPPED (3) — FULL Course_TTC facets (NO keep_children stripping!)
+    # 1. TTC:S2 on STOPPED (3) — FULL Course_TTC lenses (NO keep_children stripping!)
     # =========================================================================
     if "S2" in miss.get("TTC", []) and lvl == (6, 2):
-        print("\n=== 1. TTC:S2 on STOPPED (3) (FULL Course_TTC climbing facets!) ===", flush=True)
+        print("\n=== 1. TTC:S2 on STOPPED (3) (FULL Course_TTC climbing lenses!) ===", flush=True)
         w = os.path.join(OUT_DIR, "g3f_01_ttc_s2")
         epads, ep = dial_ttc_from_cur(jp_gen, hdr, cur, 2, 3, w)
         if epads:

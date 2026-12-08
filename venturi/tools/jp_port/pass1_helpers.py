@@ -172,7 +172,7 @@ def run_atlas_guided(
 
 
 def _load_star120_safe(path=None):
-    """Load star120_jp.json safely even if atlas_search binary is momentarily behind a new tech/facet."""
+    """Load star120_jp.json safely even if atlas_search binary is momentarily behind a new tech/lens."""
     d = json.load(open(path or STAR120_JP))
     cfg = d.get("config", {})
     if isinstance(cfg.get("tech_explore"), str):
@@ -190,7 +190,7 @@ def _load_star120_safe(path=None):
 
 def build_visit_atlas(
     course_stages, out_json, st0, tgt, hub=None, *,
-    dw_extra=None, extra_facets=None, stage_patch=None, keep_children=None,
+    dw_extra=None, extra_lenses=None, stage_patch=None, keep_children=None,
     star_collect=4.0, mission_star=4.0, base_atlas=None,
 ):
     """Build a focused single-course visit atlas with Star::Collect safely capped."""
@@ -222,8 +222,8 @@ def build_visit_atlas(
                     p.update(stage_patch[nm])
                 if keep_children and nm in keep_children:
                     n["children"] = [c for c in n.get("children", []) if c["name"] in keep_children[nm]]
-                if extra_facets and nm in extra_facets:
-                    n.setdefault("children", []).extend(extra_facets[nm])
+                if extra_lenses and nm in extra_lenses:
+                    n.setdefault("children", []).extend(extra_lenses[nm])
         for ch in n.get("children", []):
             patch(ch)
 

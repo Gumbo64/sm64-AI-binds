@@ -1,13 +1,13 @@
 ---
 name: venturi-porting-new-game
-description: Blueprint for porting or implementing the Objective-RRT v2 (Venturi) Atlas, Facet, Directive, Audit, and Stitching architecture on a brand-new game or simulator. Activate when adapting Venturi to another ROM, emulator, custom game engine, or deterministic physics simulator.
+description: Blueprint for porting or implementing the Objective-RRT v2 (Venturi) Atlas, Lens, Directive, Audit, and Stitching architecture on a brand-new game or simulator. Activate when adapting Venturi to another ROM, emulator, custom game engine, or deterministic physics simulator.
 ---
 
 # Porting Venturi to a New Game or Simulator
 
 Venturi's search engine (`venturi`: Atlas tree, bucketed Archive, Bandit/GA Directive runner, Speedup corridor, `atlas_audit`, and Portfolio DP stitcher) is **game-agnostic by design**. Only three thin layers are game-specific:
 1. The **Simulator Adapter** (deterministic step + fast savestates + state reader),
-2. The **Domain State & Facets** (minimal struct + spatial/progress/phase/RNG keys), and
+2. The **Domain State & Lenses** (minimal struct + spatial/progress/phase/RNG keys), and
 3. The **Domain Directives & ETA** (small library of structured multi-frame controllers).
 
 This guide gives the exact simulator contract, Day-0 bootstrap order, checklist, and anti-patterns so you can bring up a new game cleanly in days instead of months.
@@ -59,7 +59,7 @@ Follow this exact 9-step order. **Do not skip Step 5 (`atlas_audit`)** — it ca
         │
 2. Coarse Stage / Atlas Graph (zones + macro milestones)
         │
-3. Core Spatial & Progress Facets (grid + milestone keys)
+3. Core Spatial & Progress Lenses (grid + milestone keys)
         │
 4. 3–5 Core Movement & Interaction Directives + Eta::Done / Eta::Lost
         │
@@ -81,8 +81,8 @@ Follow this exact 9-step order. **Do not skip Step 5 (`atlas_audit`)** — it ca
    - Never trust search-reported frame counts without passing them through this standalone verifier.
 2. **Coarse Stage / Atlas Graph (`Day 1`)**:
    - Model each distinct level/room/phase as a `Stage` node filtered by `(zone, progress_range)` with explicit `min_progress`/`max_progress` caps so completed stages cannot steal expansions from active stages.
-   - Add a dry-run `--validate-atlas` linter immediately (checks JSON schema, unknown directives/facets, overlapping filters, starving `stage_bonus`).
-3. **Core Spatial & Progress Facets (`Day 1–2`)**:
+   - Add a dry-run `--validate-atlas` linter immediately (checks JSON schema, unknown directives/lenses, overlapping filters, starving `stage_bonus`).
+3. **Core Spatial & Progress Lenses (`Day 1–2`)**:
    - Start simple: quantized `(x, y, z)` grid (`grid_log2`), progress bitmask/count, and resource/item flags.
    - **Rule of thumb for splitting a bucket**: split ONLY when two states in the same bucket have **different future reachability** (e.g., velocity direction, momentum conservation, cap/powerup active, RNG/timer phase before a cycle-locked obstacle, or bounded `(resource, frame)` Pareto front for collection tasks).
    - Cap extreme coordinates (`|coord| <= max_valid`) to prevent out-of-bounds/PU archive bloat.
@@ -99,11 +99,11 @@ Follow this exact 9-step order. **Do not skip Step 5 (`atlas_audit`)** — it ca
      - Monotonic dense shaping distance/progress otherwise.
    - Unit-test each Directive on 3–5 saved start states (`hit rate >= 80%`) before putting it in an atlas.
 5. **Reference-Replay Audit (`atlas_audit tas`) (`Day 3`) — MANDATORY GATE**:
-   - Replay a human speedrun, casual playthrough, or existing TAS through your Atlas + Facets.
+   - Replay a human speedrun, casual playthrough, or existing TAS through your Atlas + Lenses.
    - Check three metrics:
      - **Root fallthrough = `0f`**: Every gameplay frame must match a concrete `Stage`, never fall through to the root catch-all bucket.
      - **Dwell & Compression**: Cells should neither be 1-frame-wide (archive explosion) nor 500-frame-wide (blind bucket where speedup cannot refine). Target ~5–30 frames per spatial cell.
-     - **Controllable loop %**: If a good replay visits the same cell twice while doing distinct tasks (e.g., before vs after flipping a switch), you are **missing a progress/state key** in that Stage's Facet! Add the key before running search.
+     - **Controllable loop %**: If a good replay visits the same cell twice while doing distinct tasks (e.g., before vs after flipping a switch), you are **missing a progress/state key** in that Stage's Lens! Add the key before running search.
 6. **Wire Explore Archive + Bandit/GA (`Day 4`)**:
    - Keep savestates only for frontier/milestone nodes within `save_budget_mb`; re-simulate from nearest saved ancestor when needed.
    - Use an adaptive bandit over Directives with a **low floor** (avoid high floors like `0.55` that let one easy directive hijack 90% of expansions!).
@@ -131,8 +131,8 @@ Follow this exact 9-step order. **Do not skip Step 5 (`atlas_audit`)** — it ca
 - [ ] Every core Directive has a unit/smoke test verifying `Eta::Done` and `Eta::Lost`.
 
 ### Fatal Anti-Patterns (Learned the Hard Way)
-- **Anti-Pattern 1 — "Just throw RL / raw per-frame GA at it"**: Raw button sequences cannot reliably discover multi-second chains of tech, menu navigation, and exact sub-pixel setups. Always factor search into **Stages + Facets + Directives**.
-- **Anti-Pattern 2 — Over-bucketing too early**: Adding raw velocity, yaw, RNG, and timer to every cell explodes the archive into millions of 1-visit cells and kills frontier selection. Keep global buckets coarse; add velocity/phase/RNG **PhaseLens / RngLens** facets ONLY at the exact bottleneck spots that need them.
+- **Anti-Pattern 1 — "Just throw RL / raw per-frame GA at it"**: Raw button sequences cannot reliably discover multi-second chains of tech, menu navigation, and exact sub-pixel setups. Always factor search into **Stages + Lenses + Directives**.
+- **Anti-Pattern 2 — Over-bucketing too early**: Adding raw velocity, yaw, RNG, and timer to every cell explodes the archive into millions of 1-visit cells and kills frontier selection. Keep global buckets coarse; add velocity/phase/RNG **PhaseLens / RngLens** lenses ONLY at the exact bottleneck spots that need them.
 - **Anti-Pattern 3 — Under-bucketing destructive collisions**: Conversely, letting a slower/bad-angle state evict a faster/good-angle state in the same cell (e.g., entering a slope at a bad heading, or holding 0 coins vs 50 coins) silently kills the winning branch. Diagnose with `atlas_audit tas` loop analysis.
 - **Anti-Pattern 4 — Greedy local optimization in coupled runs**: Picking the locally fastest segment `i` can push downstream segment `i+1` out of an RNG/timer window and cost `+1,000f` net. Keep Pareto portfolios and optimize globally with DP.
 - **Anti-Pattern 5 — Skipping Frame-0 verification**: Savestate-only tests hide header mismatches, uninitialized flags, and subtle upstream coupling bugs. Always verify continuous Frame-0 replay before archiving any result.

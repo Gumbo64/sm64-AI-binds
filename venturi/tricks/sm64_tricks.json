@@ -35,7 +35,7 @@
           }
         }
       ],
-      "facets": [
+      "lenses": [
         {
           "kind": "Side",
           "name": "CastleDoor",
@@ -69,7 +69,7 @@
         "Tech::MoatWarpBlj": 32.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "MoatBankBLJ",
@@ -119,7 +119,7 @@
         "Tech::Lblj": 28.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "LobbyBLJ",
@@ -200,7 +200,7 @@
         "Trick::BljClip::lobby_jrb_3star_blj": 28.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "JrbStairsBLJ",
@@ -230,14 +230,14 @@
         "radius": 1400.0
       },
       "execution": {
-        "type": "facet_only"
+        "type": "lens_only"
       },
       "directive_weights": {
         "Tech::BljAny": 16.0,
         "KeyDoor::Enter": 22.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "EastStepBLJ",
@@ -275,7 +275,7 @@
         "Tech::BljRun": 16.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "LobbyStepsCcmBLJ",
@@ -313,7 +313,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "LobbyCentreWfBLJ",
@@ -351,7 +351,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WfRoomBobBLJ",
@@ -384,7 +384,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "LobbyLeftPssBLJ",
@@ -422,7 +422,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "LobbySeamPssBLJ",
@@ -456,7 +456,7 @@
         "Tech::Door30Blj": 28.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BasementBLJ",
@@ -498,7 +498,7 @@
         "Mips::Catch": 20.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "MipsCatch",
           "name": "MipsState",
@@ -540,7 +540,7 @@
         "Mips::Catch": 20.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Side",
           "name": "StarDoor30_15",
@@ -616,7 +616,7 @@
         "Tech::Door50Blj": 24.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "Door50StairsBLJ",
@@ -654,7 +654,7 @@
         "Tech::Climb3F": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "Climb3FLanding",
@@ -697,7 +697,7 @@
           }
         }
       ],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "EndlessStairsBLJ",
@@ -728,7 +728,7 @@
         "Opener::Bob": 16.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BoBSpawnOpener",
@@ -763,7 +763,7 @@
         "Tech::BombClip": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Side",
           "name": "ChainChompGate",
@@ -797,7 +797,7 @@
         "IslandHop::Jump": 20.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BoBIslandHopLedge",
@@ -832,7 +832,7 @@
         "Boss::GrabRelease": 24.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "BossHit",
           "name": "BoBKingBobomb",
@@ -866,7 +866,7 @@
         "Tech::PoleRedirect": 16.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BoBElevatorBLJ",
@@ -899,7 +899,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BoBSlopeBLJ",
@@ -930,7 +930,7 @@
         "Tech::SpeedChain": 16.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BoBSpeedChainSlope",
@@ -961,7 +961,7 @@
         "Opener::Wf": 16.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WFOpenerWallKick",
@@ -996,7 +996,7 @@
         "Boss::WhompFast": 20.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "WhompKingPound",
           "name": "WFWhompFast",
@@ -1029,7 +1029,7 @@
         "Wf::Cless": 24.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WFClessCorner",
@@ -1062,7 +1062,7 @@
         "Wf::ClessBelow": 36.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WFClessBelowChimney",
@@ -1096,7 +1096,7 @@
         "Wf::TopKick": 20.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WFTopTowerKick",
@@ -1131,7 +1131,7 @@
         "Hoot::Fly": 0.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WFOwllessCage",
@@ -1165,7 +1165,7 @@
         "Tech::Blj": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "WFStairsWildBlueBLJ",
@@ -1199,7 +1199,7 @@
         "Jrb::PillarCannonless": 28.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "JrbStonePillar",
@@ -1233,7 +1233,7 @@
         "Jrb::PillarHyper": 28.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "JrbDockSlopeBLJ",
@@ -1264,7 +1264,7 @@
         "Jrb::CaveClip": 20.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Side",
           "name": "JrbCaveMouth",
@@ -1297,7 +1297,7 @@
         "Ccm::SlideSkip": 24.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "CCMSlideKickRim",
@@ -1330,7 +1330,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "CCMEastBLJ",
@@ -1363,7 +1363,7 @@
         "Tech::BljRun": 14.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "CCMPlateauBLJ",
@@ -1392,7 +1392,7 @@
         "Tech::PssAbcButtBounce": 28.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "PSS_BottomBounceLens",
@@ -1431,7 +1431,7 @@
         "Tech::PssAbcPillarPin": 24.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "PSS_HsgPillarLens",
@@ -1465,7 +1465,7 @@
         "Lll::VolcanoShortcut": 24.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "LLLVolcanoApron",
@@ -1532,7 +1532,7 @@
         "Trick::BljFlight::bitdw_ferris_blj": 22.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "FerrisBLJ",
@@ -1599,7 +1599,7 @@
         "Trick::BljFlight::bitfs_elevator_blj": 22.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BitFSElevatorBLJ",
@@ -1666,7 +1666,7 @@
         "Trick::BljFlight::bowser2_tilt_blj": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "Bowser2BLJ",
@@ -1733,7 +1733,7 @@
         "Trick::BljFlight::bits_ferris1_blj": 22.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BitSFerrisBLJ1",
@@ -1800,7 +1800,7 @@
         "Trick::BljFlight::bits_ferris2_blj": 26.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BitSFerrisBLJ2",
@@ -1834,7 +1834,7 @@
         "Tech::FastExit": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "BoBS6DeathExitDrop",
@@ -1868,7 +1868,7 @@
         "Tech::FastExit": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "HMCS3DeathExitDrop",
@@ -1902,7 +1902,7 @@
         "Tech::FastExit": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "HMCS4DeathExitDrop",
@@ -1936,7 +1936,7 @@
         "Tech::FastExit": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "HMCS5DeathExitDrop",
@@ -1970,7 +1970,7 @@
         "Tech::FastExit": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "HMCS6DeathExitDrop",
@@ -2004,7 +2004,7 @@
         "Tech::FastExit": 18.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "TTMS2DeathExitDrop",
@@ -2039,7 +2039,7 @@
         "Tech::BLJ": 22.0
       },
       "directive_rules": [],
-      "facets": [
+      "lenses": [
         {
           "kind": "Lens",
           "name": "VCutMSBLJLens",

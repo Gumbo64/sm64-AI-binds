@@ -682,7 +682,7 @@ fn write_grids_cells_by_area_and_position() {
 }
 
 #[test]
-fn boundary_key_projects_explicit_stage_and_stitch_facets_only() {
+fn boundary_key_projects_explicit_stage_and_stitch_lenses_only() {
     let schema = r#"{
         "kind": "Root",
         "params": { "grid_log2": 10 },

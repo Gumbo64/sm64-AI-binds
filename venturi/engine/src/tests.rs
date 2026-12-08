@@ -1050,11 +1050,11 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     let mut names = std::collections::HashSet::new();
     for inst in &t.insts {
         if let Some(n) = &inst.name {
-            assert!(names.insert(n.clone()), "duplicate facet name in star120_jp.json: {n}");
+            assert!(names.insert(n.clone()), "duplicate lens name in star120_jp.json: {n}");
         }
     }
 
-    // Verify all 3 new 120-star facets + PhaseLens + Boss are present.
+    // Verify all 3 new 120-star lenses + PhaseLens + Boss are present.
     assert!(t.insts.iter().any(|i| i.kind == "ClockHand"));
     assert!(t.insts.iter().any(|i| i.kind == "CapState"));
     assert!(t.insts.iter().any(|i| i.kind == "ObjectCount"));

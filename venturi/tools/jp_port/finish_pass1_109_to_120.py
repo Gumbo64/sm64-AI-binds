@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Clean, zero-hack, monotonic Pass-1 closer (109★ -> 120★ + Bowser 3 Grand Star Ending!):
   Uses UNMODIFIED coin100_*_jp.json atlases (5-6m --mode explore + --load-run warm continuation!)
-  and FULL star120_jp.json stage facets (NO keep_children stripping, NO exclude_directives hacks!)
+  and FULL star120_jp.json stage lenses (NO keep_children stripping, NO exclude_directives hacks!)
   saving a verified continuous JP checkpoint after EVERY SINGLE STAR!
 """
 import json
@@ -110,7 +110,7 @@ def main():
                     print(f"  [WIN!!] RR:100c -> {st}★ at {lvl} RR_miss={miss.get('RR',[])} -> {cur}", flush=True)
 
     # =========================================================================
-    # 3. RR:S6 (RR 7/7!) — FULL Course_RR facets (NO keep_children strip!) + #149 Busy=7 cannon!
+    # 3. RR:S6 (RR 7/7!) — FULL Course_RR lenses (NO keep_children strip!) + #149 Busy=7 cannon!
     # =========================================================================
     if "S6" in miss.get("RR", []) and lvl == (6, 2):
         print("\n=== 3. RR:S6 (RR 7/7! FULL Course_RR + #149 Busy=7 cannon, 4.0m!) ===", flush=True)
@@ -149,10 +149,10 @@ def main():
                     print(f"  [WIN!!] SL -> {st}★ at {lvl} SL_miss={miss.get('SL',[])} -> {cur}", flush=True)
 
     # =========================================================================
-    # 5. WDW:S3 — FULL Course_WDW facets (4.0m!) -> unlocks Act 5!
+    # 5. WDW:S3 — FULL Course_WDW lenses (4.0m!) -> unlocks Act 5!
     # =========================================================================
     if "S3" in miss.get("WDW", []) and lvl == (6, 2):
-        print("\n=== 5. WDW:S3 (FULL Course_WDW facets, 4.0m!) ===", flush=True)
+        print("\n=== 5. WDW:S3 (FULL Course_WDW lenses, 4.0m!) ===", flush=True)
         w = os.path.join(OUT_DIR, "finp1_05_wdw_s3")
         epads, ep = enter_course_hub_bridge(jp_gen, hdr, cur, "Upstairs_74to118", "Course_WDW", 11, 3, w, goal_area=1, minutes=0.75, dw_extra={"StarDoor::*": 0.0, "Tech::Climb3F": 0.0})
         if epads:

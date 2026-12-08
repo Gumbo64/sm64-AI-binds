@@ -19,7 +19,7 @@ fn main() -> Result<()> {
     }
 
     let text = std::fs::read_to_string(format!("{dir}/cells.jsonl"))?;
-    // Pick cells in Facet 5 (PSS_HsgPillarLens) with lowest speed bucket (k[1]==1 -> k[2] == 0 or 1)!
+    // Pick cells in Lens 5 (PSS_HsgPillarLens) with lowest speed bucket (k[1]==1 -> k[2] == 0 or 1)!
     let mut cands = Vec::new();
     for line in text.lines() {
         let v: serde_json::Value = serde_json::from_str(line)?;
@@ -41,7 +41,7 @@ fn main() -> Result<()> {
         }
     }
     cands.sort();
-    println!("Found {} low-speed Facet-5 cells", cands.len());
+    println!("Found {} low-speed Lens-5 cells", cands.len());
 
     let game_gen = obrrt_core::version::generator_from_bytes(venturi::run::rom()?)?;
     for &(sb, frames, id, node_id) in cands.iter().take(25) {

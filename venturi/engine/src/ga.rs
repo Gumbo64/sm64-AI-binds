@@ -602,14 +602,14 @@ pub(crate) const RNG_LENS_APPROACH_MARGIN: f32 = 600.0;
 
 /// Spatial scoping of `Rng::Toggle`:
 /// - When explicit `--rng-targets` were passed, unlock `Rng::Toggle` inside courses
-///   (non-hub levels) and in any stage without `RngLens` facets so mid-course RNG
+///   (non-hub levels) and in any stage without `RngLens` lenses so mid-course RNG
 ///   branching (e.g. `L4A1` BBH:S6 `--rng-targets 0x807e`) is immediately eligible.
-/// - When the active Stage declares `RngLens` facet(s), ONLY offer `Rng::Toggle` when
+/// - When the active Stage declares `RngLens` lens(s), ONLY offer `Rng::Toggle` when
 ///   Mario is inside or approaching (`<= RNG_LENS_APPROACH_MARGIN`) an active `RngLens`
 ///   choke point (respecting its coin/level/area/object gates).
-/// - When the Stage has no `RngLens` facets and no `--rng-targets` were passed, offer
+/// - When the Stage has no `RngLens` lenses and no `--rng-targets` were passed, offer
 ///   `Rng::Toggle` only if the Stage explicitly sets a positive `Rng::Toggle` weight
-///   (or the atlas declares no `RngLens` facets at all).
+///   (or the atlas declares no `RngLens` lenses at all).
 pub(crate) fn rng_toggle_allowed(tree: Option<&Tree>, st: &St) -> bool {
     rng_toggle_allowed_with_targets(
         tree,
@@ -1740,7 +1740,7 @@ mod speedbuild_ga_tests {
             "Tech::SquishCancel must default to weight 0.0 in atlases that do not enable it"
         );
 
-        // Atlas explicitly enabling Tech::SquishCancel + SquishState facet validates & activates cleanly.
+        // Atlas explicitly enabling Tech::SquishCancel + SquishState lens validates & activates cleanly.
         let enabled_spec = json!({
             "kind": "Root",
             "children": [{

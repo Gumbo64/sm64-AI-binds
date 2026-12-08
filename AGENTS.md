@@ -7,7 +7,7 @@ Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/venturi_c
 
 ## Hard Bans (Zero Exceptions)
 
-1. **NEVER write new searchers or standalone Rust crates.** No beam searches, hill climbers, genetic algorithms, annealers, or `repair`/`stitch`/`reroll` crates. `venturi` (`atlas_search`) is the ONLY search engine. When a search stalls, fix the **atlas, facets, directives, or RNG targets** — not the search program.
+1. **NEVER write new searchers or standalone Rust crates.** No beam searches, hill climbers, genetic algorithms, annealers, or `repair`/`stitch`/`reroll` crates. `venturi` (`atlas_search`) is the ONLY search engine. When a search stalls, fix the **atlas, lenses, directives, or RNG targets** — not the search program.
 2. **NEVER call `./target/release/atlas_search` directly.** Always use `python3 tools/venturi_cli.py run ...` (it auto-rebuilds stale binaries, validates the atlas, fixes cross-ROM `--guide-rom`, guards disk space, writes exact PID files + a reproducible `cmd.txt`, and Frame-0 verifies the export). Recipes in `atlas_search --help` and older docs that call the binary directly are for reading flags only. Built-in guard: `atlas_search` / `atlas_audit` **exit with code 3** (`ERROR: ... is STALE`) when `engine/src` is newer than the binary. Fix it with `doctor --fix`, never `VENTURI_ALLOW_STALE=1`.
 3. **NEVER run >15 minutes blind.** First run a 5–15 min bounded test (`venturi_cli.py run` refuses >15 min without `--allow-long`). If it shows `best=-` or 0 frames saved, **STOP and diagnose** (`inspect --objects`, `diff`, `audit-atlas`). Never re-run the same failing command for 1–2 hours hoping it magically works.
 4. **NEVER "work around" a panic or crash in `venturi`.** First run `python3 tools/venturi_cli.py doctor --fix` (stale binaries cause fake bugs). If it still panics on a fresh binary, fix the bug in Rust and add a unit test.
@@ -43,7 +43,7 @@ Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/venturi_c
 5. **Verify or Pivot:**
    - **First, always:** `python3 tools/venturi_cli.py diagnose runs/<name>`. It exits 0 OK, 1 WARN, 2 FAIL. It flags: a false goal, a regression vs `--load-m64` (fewer stars, lost Grand Star, slower), `best=-`, 0f saved, broken directives, bandit hijack, stalled stages and low guide adherence. It also prints the exact `NEXT:` command. With `--load-m64`, `run` replays the incumbent itself and FAILS any export that regresses against it.
    - **Progress:** Verify from frame 0, measure exact delta vs incumbent, splice/export cleanly.
-   - **Stalled (`best=-` or 0f saved):** Read the log (`ga tried/met`, `directives`, `milestones`) + `inspect --objects` on the best cell, fix the **atlas / facet / directive / seed**, and re-test. Do NOT loop passively.
+   - **Stalled (`best=-` or 0f saved):** Read the log (`ga tried/met`, `directives`, `milestones`) + `inspect --objects` on the best cell, fix the **atlas / lens / directive / seed**, and re-test. Do NOT loop passively.
 
 ## Essential Commands Cheat Sheet
 
@@ -63,6 +63,6 @@ Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/venturi_c
 ## Deep Guides & Skills (Read the Relevant One Before Deep Work)
 
 - Entry point: `/workspaces/sm64-combined/.agents/skills/venturi-framework-intuition/SKILL.md`
-- Atlas / Facets / Directives: `venturi-atlas-design`, `venturi-facets-bucketing`, `venturi-directives-eta`
+- Atlas / Lenses / Directives: `venturi-atlas-design`, `venturi-lenses-bucketing`, `venturi-directives-eta`
 - Stitching / Reordering / RNG: `venturi-stitching-reordering`, `venturi-gpu-tooling`, `venturi-replay-analysis`, `sm64-engine-physics-jp-us`
 - Human tutorial & current state: `docs/HUMAN_TUTORIAL.md`, `docs/FRAMEWORK_OVERVIEW.md`, `docs/SWARM_HANDOFF_FINAL.md`

@@ -1,4 +1,4 @@
-//! Universal Locational Trick & Facet Pool (`tricks/sm64_tricks.json`,
+//! Universal Locational Trick & Lens Pool (`tricks/sm64_tricks.json`,
 //! `schema_version: 2`, backward-compatible with `schema_version: 1`) and
 //! free-form quarter-step BLJ objectives (`Trick::BljClip::<id>`,
 //! `Trick::BljFlight::<id>`).
@@ -314,7 +314,7 @@ pub enum TrickExecution {
         directives: Vec<String>,
         env_flags: HashMap<String, String>,
     },
-    FacetOnly,
+    LensOnly,
 }
 
 #[derive(Debug, Clone)]
@@ -542,7 +542,7 @@ fn include_disabled_tricks() -> bool {
 }
 
 /// Generates data-driven BLJ trick objectives for `b`'s zone from [`TrickPool::global`].
-/// Native and facet-only entries are skipped here so they do not duplicate
+/// Native and lens-only entries are skipped here so they do not duplicate
 /// compiled `extra::tech` directives.
 pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     obrrt_core::geo::want_static_floors();
@@ -1186,7 +1186,7 @@ fn parse_trick_v2(v: &Value) -> Result<TrickSpec, String> {
                 env_flags,
             }
         }
-        "facet_only" => TrickExecution::FacetOnly,
+        "lens_only" => TrickExecution::LensOnly,
         other => return Err(format!("unknown execution type {other:?}")),
     };
 

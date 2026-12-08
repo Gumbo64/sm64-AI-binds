@@ -46,7 +46,7 @@ ATLASES_DIR = os.path.abspath(os.environ.get("VENTURI_ATLASES_DIR") or os.path.j
 
 LIVE_THRESHOLD_S = 45.0
 
-# Known SM64 landmark coordinates for Quest / Boss / Collectible facets when
+# Known SM64 landmark coordinates for Quest / Boss / Collectible lenses when
 # a run hasn't visited them yet (or to provide reference anchors).
 KNOWN_LANDMARKS = {
     "BoBChompPost": {"pos": [1460, 768, 1280], "radius": 450, "note": "Chain Chomp Post (BoB)"},
@@ -405,7 +405,7 @@ class ParsedRun:
         stage_ids = set()
         lens_ids = set()
         side_ids = set()
-        prio_facet_ids = set()
+        prio_lens_ids = set()
         root_grid = 10
         if 0 in self.by_id:
             root_grid = int((self.by_id[0].get("params") or {}).get("grid_log2", 10))
@@ -425,7 +425,7 @@ class ParsedRun:
             if kind == "Side":
                 side_ids.add(oid)
             if kind not in ("Root", "Stage", "Busy"):
-                prio_facet_ids.add(oid)
+                prio_lens_ids.add(oid)
             gl = params.get("grid_log2")
             ygl = params.get("y_grid_log2")
             for fidx, fname in enumerate(fields):
@@ -553,13 +553,13 @@ class ParsedRun:
                         health = None
                         coins = None
                         busy = False
-                        is_prio_facet = False
+                        is_prio_lens = False
 
                         best_pos_grid = 999
                         best_pos_val = None
                         best_pos_ygrid = 999
 
-                        facet_mask = 0
+                        lens_mask = 0
                         member_mask = 0
                         payoff_mask = 0
                         svals = None
@@ -572,7 +572,7 @@ class ParsedRun:
                                 continue
                             oid, fidx, val = entry[0], entry[1], entry[2]
                             bit = 1 << oid
-                            facet_mask |= bit
+                            lens_mask |= bit
                             if oid == 0:
                                 member_mask |= bit
                                 if fidx == 0:
@@ -600,8 +600,8 @@ class ParsedRun:
                                     if svals is None:
                                         svals = {}
                                     svals[oid] = int(val)
-                                if oid in prio_facet_ids:
-                                    is_prio_facet = True
+                                if oid in prio_lens_ids:
+                                    is_prio_lens = True
                                 if oid in busy_ids and fidx == 0 and val != 0:
                                     busy = True
                                 elif oid in modal_ids:
@@ -690,8 +690,8 @@ class ParsedRun:
                                 "cell_id": cid,
                             })
 
-                        # Accumulate per-node stats by iterating set bits of facet_mask
-                        fm = facet_mask
+                        # Accumulate per-node stats by iterating set bits of lens_mask
+                        fm = lens_mask
                         has_pos = best_pos_val is not None
                         while fm:
                             lsb = fm & -fm
@@ -780,7 +780,7 @@ class ParsedRun:
                             "stage_id": stage_id,
                             "deepest_id": deepest_id,
                             "zone": zone,
-                            "_prio": is_prio_facet or red_coins > 0,
+                            "_prio": is_prio_lens or red_coins > 0,
                         }
                         zb = cells_by_zone.get(zone)
                         if zb is None:
@@ -820,7 +820,7 @@ class ParsedRun:
             pmm = cell_member_mask.get(pid, 0) if (pid is not None and pid >= 0) else 0
             acc_get = acc.get
 
-            # best_cell for active facets
+            # best_cell for active lenses
             m = mm
             while m:
                 lsb = m & -m
@@ -832,7 +832,7 @@ class ParsedRun:
                     if cur is None or frames < cur["frames"]:
                         ra["best_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-            # entered facets: in child but not parent
+            # entered lenses: in child but not parent
             entered = mm & ~pmm
             while entered:
                 lsb = entered & -entered
@@ -844,7 +844,7 @@ class ParsedRun:
                     if cur is None or frames < cur["frames"]:
                         ra["enter_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-            # left facets: in parent but not child
+            # left lenses: in parent but not child
             if pmm:
                 left = pmm & ~mm
                 while left:
@@ -894,7 +894,7 @@ class ParsedRun:
                             if cur is None or frames < cur["frames"]:
                                 ra["cross_0_to_1_cell"] = make_ref(cid, node_id, frames, stars_val, keys_val, zone, on_best)
 
-        # Pass 1: full archive replays (fallback when a facet is not visited on best run)
+        # Pass 1: full archive replays (fallback when a lens is not visited on best run)
         for cid, tup in all_cells_by_id.items():
             record_cell_replays(archive_acc, cid, tup, False)
 
@@ -925,7 +925,7 @@ class ParsedRun:
             chosen["on_best_run"] = visited_on_best
             replay_acc[oid] = chosen
 
-        self.facet_replays = replay_acc
+        self.lens_replays = replay_acc
 
         # Finalize node_stats
         self.node_stats = {}
@@ -1183,11 +1183,11 @@ def list_atlases():
         if not isinstance(data, dict):
             continue
         stages = 0
-        facets = 0
+        lenses = 0
 
         def walk(node):
-            nonlocal stages, facets
-            facets += 1
+            nonlocal stages, lenses
+            lenses += 1
             if node.get("kind") == "Stage":
                 stages += 1
             for ch in node.get("children") or []:
@@ -1200,7 +1200,7 @@ def list_atlases():
             "doc": data.get("doc"),
             "params": data.get("params") or {},
             "stages_count": stages,
-            "facets_count": facets,
+            "lenses_count": lenses,
             "mtime": mtime_ns / 1e9,
         })
     with _atlases_cache_lock:
@@ -1210,7 +1210,7 @@ def list_atlases():
 
 
 def build_tree_from_objectives(objs, by_id):
-    """Build nested tree directly from objectives.json (exact facet IDs guaranteed)."""
+    """Build nested tree directly from objectives.json (exact lens IDs guaranteed)."""
     if not objs:
         return None
     root_obj = by_id.get(0) or objs[0]
@@ -1221,7 +1221,7 @@ def build_tree_from_objectives(objs, by_id):
         return {
             "id": o["id"],
             "kind": o.get("kind", "Unknown"),
-            "name": o.get("name", f"Facet_{oid}"),
+            "name": o.get("name", f"Lens_{oid}"),
             "doc": o.get("doc"),
             "params": o.get("params") or {},
             "fields": o.get("fields") or [],
@@ -1232,7 +1232,7 @@ def build_tree_from_objectives(objs, by_id):
 
 
 def atlas_tree_of(doc):
-    """Root facet node of an atlas/schema JSON: `{name, version, doc, config, atlas: {...}}`
+    """Root lens node of an atlas/schema JSON: `{name, version, doc, config, atlas: {...}}`
     files keep it under "atlas" (bare `{kind: Root, children}` trees are returned as-is).
     The wrapper's doc is carried onto the root when the root has none."""
     if isinstance(doc, dict) and isinstance(doc.get("atlas"), dict):
@@ -1255,7 +1255,7 @@ def assign_ids_to_schema_tree(schema_tree):
         return {
             "id": oid,
             "kind": node.get("kind", "Unknown"),
-            "name": node.get("name", f"Facet_{oid}"),
+            "name": node.get("name", f"Lens_{oid}"),
             "doc": node.get("doc"),
             "params": node.get("params") or {},
             "fields": [],
@@ -1317,12 +1317,12 @@ def enrich_atlas_tree(tree_node, node_stats=None, parent_stage=None):
 def extract_global_config(tree):
     root_params = tree.get("params") or {}
     stages_summary = []
-    total_facets = 0
+    total_lenses = 0
     kind_counts = {}
 
     def walk(n):
-        nonlocal total_facets
-        total_facets += 1
+        nonlocal total_lenses
+        total_lenses += 1
         k = n.get("kind", "Unknown")
         kind_counts[k] = kind_counts.get(k, 0) + 1
         if k == "Stage":
@@ -1366,7 +1366,7 @@ def extract_global_config(tree):
         "key_save_mask": root_params.get("key_save_mask", 0),
         "key_course_stars": bool(root_params.get("key_course_stars", False)),
         "raw_params": root_params,
-        "total_facets": total_facets,
+        "total_lenses": total_lenses,
         "total_stages": len(stages_summary),
         "kind_counts": kind_counts,
         "stages": stages_summary,
@@ -1538,10 +1538,10 @@ def get_run_data_payload(run_name: str, level=None, area=None, max_cells: int = 
     else:
         selected = zone_cells
 
-    # Compact facet legend for client-side key decoding
-    facets_map = {}
+    # Compact lens legend for client-side key decoding
+    lenses_map = {}
     for o in parsed.objs:
-        facets_map[str(o["id"])] = {
+        lenses_map[str(o["id"])] = {
             "id": o["id"],
             "name": o.get("name"),
             "kind": o.get("kind"),
@@ -1570,7 +1570,7 @@ def get_run_data_payload(run_name: str, level=None, area=None, max_cells: int = 
         "lineage": lineage,
         "zones": parsed.zones,
         "milestones": parsed.milestones[:80],
-        "facets_map": facets_map,
+        "lenses_map": lenses_map,
         "operators": stats.get("operators"),
         "ga": stats.get("ga"),
         "groups": stats.get("groups"),
@@ -1721,22 +1721,22 @@ class VenturiVizHandler(BaseHTTPRequestHandler):
                 raw_key = read_cell_raw_key(run_dir, int(cid_s))
                 return self.send_json(200, {"run": run_name, "id": int(cid_s), "raw_key": raw_key})
 
-            if path == "/api/venturi/facet_replays":
+            if path == "/api/venturi/lens_replays":
                 run_name = q.get("run", [""])[0]
-                facet_s = q.get("facet", [None])[0]
-                if not run_name or facet_s is None:
-                    return self.send_json(400, {"error": "Missing required query params: run, facet"})
+                lens_s = q.get("lens", [None])[0]
+                if not run_name or lens_s is None:
+                    return self.send_json(400, {"error": "Missing required query params: run, lens"})
                 parsed = get_parsed_run(run_name)
                 if parsed is None:
                     return self.send_json(404, {"error": f"Run not found: {run_name}"})
-                fid = int(facet_s)
+                fid = int(lens_s)
                 obj = parsed.by_id.get(fid)
                 if obj is None:
-                    return self.send_json(404, {"error": f"Facet {fid} not found in run {run_name}"})
-                ra = parsed.facet_replays.get(fid) or {}
+                    return self.send_json(404, {"error": f"Lens {fid} not found in run {run_name}"})
+                ra = parsed.lens_replays.get(fid) or {}
                 return self.send_json(200, {
                     "run": run_name,
-                    "facet_id": fid,
+                    "lens_id": fid,
                     "name": obj.get("name"),
                     "kind": obj.get("kind"),
                     "replays": {k: v for k, v in ra.items() if v is not None},

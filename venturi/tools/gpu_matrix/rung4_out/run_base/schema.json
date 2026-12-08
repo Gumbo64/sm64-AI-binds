@@ -135,7 +135,7 @@
         },
         "children": [
           {
-            "kind": "BlueSwitchFacet",
+            "kind": "BlueSwitchLens",
             "name": "TTCBlueSwitch",
             "params": {
               "level": 14,
@@ -143,7 +143,7 @@
             }
           },
           {
-            "kind": "CloneHoldFacet",
+            "kind": "CloneHoldLens",
             "name": "TTCBobombClone",
             "params": {
               "level": 14,

@@ -102,7 +102,7 @@
           ]
         },
         "children": [
-          { "kind": "BlueSwitchFacet", "name": "BBHBlueSwitch", "params": { "level": 4, "area": 1 } },
+          { "kind": "BlueSwitchLens", "name": "BBHBlueSwitch", "params": { "level": 4, "area": 1 } },
           { "kind": "CapState", "name": "BBHCap", "params": { "timer_step": 150 } },
           {
             "kind": "ObjectCount",

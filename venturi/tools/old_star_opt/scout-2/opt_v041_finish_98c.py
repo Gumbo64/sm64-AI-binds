@@ -168,7 +168,7 @@ def main():
     shutil.rmtree(run2, ignore_errors=True); os.makedirs(run2, exist_ok=True)
     best2 = os.path.join(run2, "best.m64")
 
-    # Re-enable MrICircle + standard HMC facets for speedup!
+    # Re-enable MrICircle + standard HMC lenses for speedup!
     d2 = json.load(open(STAR120))
     d2["config"]["tech"] = "all"
     d2["atlas"]["children"] = [c for c in d2["atlas"]["children"] if c["name"] in keep]

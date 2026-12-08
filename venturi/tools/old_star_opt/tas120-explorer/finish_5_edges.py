@@ -79,7 +79,7 @@ def walk_wp(g, sj, pads, waypoints, target_L, target_A, jump_every=0, max_per_wp
     return sj.level == target_L and sj.area == target_A
 
 
-def explore_guided(jp_gen, hdr_jp, edge, start_m64, seed_m64, hub_facet, course_facet, target_L, target_A, extra_w, guide_m64, guide_rom, g_from, g_to, mins=0.80):
+def explore_guided(jp_gen, hdr_jp, edge, start_m64, seed_m64, hub_lens, course_lens, target_L, target_A, extra_w, guide_m64, guide_rom, g_from, g_to, mins=0.80):
     _, pre_pads = jc.load_m64(os.path.join(CHAIN_DIR, start_m64))
     _, seed_pads = jc.load_m64(seed_m64)
     start_f = len(pre_pads)
@@ -92,7 +92,7 @@ def explore_guided(jp_gen, hdr_jp, edge, start_m64, seed_m64, hub_facet, course_
     os.makedirs(work, exist_ok=True)
     atlas_path = os.path.join(work, "atlas.json")
     best_m64 = os.path.join(work, "best.m64")
-    hm.make_edge_atlas(atlas_path, hub_facet, course_facet, start_stars, extra_w)
+    hm.make_edge_atlas(atlas_path, hub_lens, course_lens, start_stars, extra_w)
 
     env = dict(os.environ)
     env["RAYON_NUM_THREADS"] = "1"

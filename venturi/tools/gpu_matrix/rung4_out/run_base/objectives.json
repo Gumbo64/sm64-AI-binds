@@ -166,7 +166,7 @@
   },
   {
     "id": 6,
-    "kind": "BlueSwitchFacet",
+    "kind": "BlueSwitchLens",
     "name": "TTCBlueSwitch",
     "doc": null,
     "params": {
@@ -181,7 +181,7 @@
   },
   {
     "id": 7,
-    "kind": "CloneHoldFacet",
+    "kind": "CloneHoldLens",
     "name": "TTCBobombClone",
     "doc": null,
     "params": {
