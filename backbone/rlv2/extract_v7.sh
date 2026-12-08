@@ -4,8 +4,8 @@
 # runs/q15-pw1-s3 and legs-fast-king-walk-s3 (the follower's test traces).
 cd /workspaces/sm64-combined/sm64-AI-binds
 D=backbone/rlv2/dataset_v2
-V2=objective-rrt-v2
-for m in logs/kingloop/best-fast-king-blj-tas.ramp0 logs/kingloop/best-fast-king-tree-d logs/kingloop/best-fast-king-superjump-c oss2/runs/legs-speed-blj-fresh-s1/route oss2/runs/legs-fast-king-walk-s1/route; do
+V2=venturi
+for m in logs/kingloop/best-fast-king-blj-tas.ramp0 logs/kingloop/best-fast-king-tree-d logs/kingloop/best-fast-king-superjump-c venturi/runs/legs-speed-blj-fresh-s1/route venturi/runs/legs-fast-king-walk-s1/route; do
   n=$(echo $m | tr '/' '_')
   [ -d backbone/data/v7/r-$n/s0 ] || $D tas baserom.us.z64 $V2/$m.m64 backbone/data/v7/r-$n 2>&1 | tail -1
 done

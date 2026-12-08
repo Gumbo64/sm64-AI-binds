@@ -4,11 +4,11 @@ to land SW right next to BoB:S2 (3025, -4608) -> 0x20001306 -> +1f Coin #100 ove
 Also tests walking baseline (do_lj=False) with fixed Jump+GP on BOTH s22 and s23!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 IN_M64 = sys.argv[1] if len(sys.argv) > 1 else f'{BASE}/tools/old_star_opt/scout-6/v019_7310m_summit_99c_LEGAL.m64'
 OUT_PREFIX = sys.argv[2] if len(sys.argv) > 2 else 'v019'
 

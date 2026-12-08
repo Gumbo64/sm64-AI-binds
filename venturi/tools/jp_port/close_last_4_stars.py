@@ -22,7 +22,7 @@ from bank_thi_117_118 import enter_thi_huge_2f, build_thi_ratchet_atlas, export_
 from splice_pass1_109_to_120 import extract_donor_course_slice
 from blitz_115_to_120_ending import verify_full_120_ending
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 PASS1_OUT = os.path.join(ROOT, "runs/jp120_pass1_full.m64")
 CONTINUOUS_OUT = os.path.join(ROOT, "tools/jp_port/7310M-120star-jp-continuous.m64")
@@ -122,7 +122,7 @@ def main():
             ready_m64 = H.ready_for_atlas(jp_gen, hdr, ep_m64, os.path.join(w, "seed_ready.m64"))
             # UNMODIFIED coin100_thi_jp.json (exact atlas that won coin100_thi_jp_v2 in 185s!)
             a_unmod = H.build_coin100_atlas(
-                os.path.join(ROOT, "oss2/atlases/coin100_thi_jp.json"),
+                os.path.join(ROOT, "engine/atlases/coin100_thi_jp.json"),
                 os.path.join(w, "atlas_thi100_unmod.json"), st, st + 1, hub=(6, 2),
             )
             best = H.run_atlas_v2(ready_m64, a_unmod, os.path.join(w, "solve_r1"), f"stars:{st + 1}", 4.5, use_gpu=True, use_geo=True)

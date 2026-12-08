@@ -2,7 +2,7 @@
 """Scan V041 pass rate with nudge1294 over (a) dgt in [0..63] with us_rng, (b) random rng with jp_gt!"""
 import ctypes, json, os, random, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

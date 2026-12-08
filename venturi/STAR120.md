@@ -9,7 +9,7 @@ Working notes for the 120-star goal (set 2026-11-09). Keep this current: it is w
 - No inputs from the TAS anywhere in the result. Explore routing and trajectories ourselves within each zone. Imposing prerequisites (wing cap, switches) is fine.
 - Improve the tree search: macro objectives (100-coin stars and the like), RRT algorithm changes, micro improvements (input overlays).
 - Ideal: RRT* for this game, where a section can be shortened and the saving propagates. Informed RRT* is an option. The game is not holonomic, so these don't apply directly.
-- The objective-scattershot schema (oss2/schemas/star120.json) has per-star preconditions: use it to cut distractions, at some cost in novelty.
+- The objective-scattershot schema (venturi/schemas/star120.json) has per-star preconditions: use it to cut distractions, at some cost in novelty.
 
 ## Architecture: RRT* over funnels
 

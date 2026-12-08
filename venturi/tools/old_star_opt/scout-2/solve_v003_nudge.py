@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fine delta nudge on L5A1+90..118 for 0f-wait V003 clear on seed_v003_from_2590.m64!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

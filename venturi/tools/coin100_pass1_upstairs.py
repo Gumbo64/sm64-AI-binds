@@ -22,10 +22,10 @@ import subprocess
 import sys
 import time
 
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "runs/pass1_upstairs"
 ATLAS_BIN = ROOT / "target/release/atlas_search"
-STAR120 = ROOT / "oss2/atlases/star120_jp.json"
+STAR120 = ROOT / "engine/atlases/star120_jp.json"
 WASM = "/workspaces/sm64-combined/sm64-binds-jp/WASM/sm64_headless.jp.wasm"
 
 sys.path.insert(0, str(ROOT / "tools/jp_port"))

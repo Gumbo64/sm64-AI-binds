@@ -16,7 +16,7 @@ from concurrent.futures import ProcessPoolExecutor
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(BASE_DIR, "tools"))
-import oss2_cli
+import venturi_cli
 
 HUB_LEVELS = {6, 16, 26}  # Castle inside, grounds, courtyard
 
@@ -60,8 +60,8 @@ def rng_signed_delta(ref_seed, test_seed):
     return d
 
 def discover_visits(m64_path, rom="jp"):
-    hdr, pads = oss2_cli.read_m64(m64_path)
-    emu = oss2_cli.Emu(rom)
+    hdr, pads = venturi_cli.read_m64(m64_path)
+    emu = venturi_cli.Emu(rom)
     visits = []
     in_course = False
     entry_f = None
@@ -126,11 +126,11 @@ _G_ROM = None
 
 def _init_worker(m64_path, rom):
     global _G_PADS, _G_ROM
-    _, _G_PADS = oss2_cli.read_m64(m64_path)
+    _, _G_PADS = venturi_cli.read_m64(m64_path)
     _G_ROM = rom
 
 def _probe_visit_batch(visit_list):
-    emu = oss2_cli.Emu(_G_ROM)
+    emu = venturi_cli.Emu(_G_ROM)
     pads = _G_PADS
     cur_f = 0
     results = []
@@ -141,7 +141,7 @@ def _probe_visit_batch(visit_list):
         ef = v["entry_f"]
         xf = v["exit_f"]
         if ef < cur_f:
-            emu = oss2_cli.Emu(_G_ROM)
+            emu = venturi_cli.Emu(_G_ROM)
             cur_f = 0
         for f in range(cur_f, ef):
             emu.step(pads[f])

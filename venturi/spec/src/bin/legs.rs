@@ -20,8 +20,8 @@
 //! Deterministic for a seed: every attempt's rng comes from (seed, leg,
 //! parent, try); parents run in parallel (rayon) and are merged in order.
 //!
-//! Writes to DIR (default ../oss2/runs/legs-<name>-s<seed>, served by
-//! oss2's serve.py): route.m64 (raw from power-on), route.json, paths.json,
+//! Writes to DIR (default ../venturi/runs/legs-<name>-s<seed>, served by
+//! venturi's serve.py): route.m64 (raw from power-on), route.json, paths.json,
 //! regions.json, summary.json.
 
 use std::sync::{Arc, Mutex};
@@ -1029,7 +1029,7 @@ fn main() -> Result<()> {
         l.stable_frames = 0;
     }
     let (start_inputs, start_desc) = source_inputs(doc.get("start").ok_or_else(|| anyhow!("$.start: missing"))?, &root, "$.start")?;
-    let out_dir = out_dir.unwrap_or_else(|| format!("{root}/oss2/runs/legs-{name}-s{seed}"));
+    let out_dir = out_dir.unwrap_or_else(|| format!("{root}/venturi/runs/legs-{name}-s{seed}"));
     std::fs::create_dir_all(&out_dir)?;
 
     let game_gen = obrrt_core::version::generator(&rom)?;

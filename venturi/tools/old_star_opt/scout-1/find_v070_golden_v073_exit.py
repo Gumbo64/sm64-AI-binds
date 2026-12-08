@@ -7,7 +7,7 @@ Pre-filters by predicted V073 exit IDX BEFORE running crs_2255 (10x faster!).
 """
 import json, math, os, struct, sys, time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 sys.path.insert(0, os.path.join(ROOT, "runs/old_star_opt/scout-1/v066_v073_bridge"))
 import jp_core as C

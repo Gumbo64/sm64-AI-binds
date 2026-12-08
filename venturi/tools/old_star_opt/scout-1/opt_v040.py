@@ -5,11 +5,11 @@
 3. Underwater (RC5 -> RC6 -> RC7 -> RC8 -> STAR 44 -> L6A3): Tangent-optimized Metal Mario walking (0x44f2) + optimal Star jump!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 random.seed(4040)
 
 def yaw_diff(a, b): return (a - b + 32768) % 65536 - 32768

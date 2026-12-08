@@ -8,7 +8,7 @@ Also test clean SL snow-wait (at V083/V084/V085/V086) so we can hit +0..+5000t c
 import sys, json, math
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "runs/old_star_opt/scout-6/2f_onpace"
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc

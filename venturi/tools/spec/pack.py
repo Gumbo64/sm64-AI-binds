@@ -233,11 +233,11 @@ def main():
         for title, path in [("Landmark tips", os.path.join(HERE, "LANDMARK_TIPS.md")),
                             ("Spec format", os.path.join(HERE, "FORMAT.md")),
                             ("Landmark routes and the loop", os.path.join(HERE, "README.md")),
-                            ("Schema (bins) kinds and params: oss2", os.path.join(V2, "oss2", "README.md")),
+                            ("Schema (bins) kinds and params: venturi", os.path.join(V2, "venturi", "README.md")),
                             ("Schema kinds: objective-scattershot PORTING.md", os.path.join(V2, "..", "objective-scattershot", "PORTING.md"))]:
             if os.path.exists(path):
                 txt = open(path).read()
-                if "oss2" in path:
+                if "venturi" in path:
                     m = re.search(r"## Key coarseness.*?(?=\n## )", txt, re.S)
                     txt = m.group(0) if m else txt
                 w(f"## {title} ({os.path.relpath(path, V2)})\n")

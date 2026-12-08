@@ -24,7 +24,7 @@ EFFORT="${5:-high}"
 MODE="${6:-}"
 
 REPO="/workspaces/sm64-combined/sm64-AI-binds"
-ROOT="$REPO/objective-rrt-v2"
+ROOT="$REPO/venturi"
 WDIR="$ROOT/runs/ds_swarm/$WORKER_ID"
 mkdir -p "$WDIR"
 
@@ -34,12 +34,12 @@ WORKDIR="$ROOT"
 SHARED_NOTES="$ROOT/runs/ds_swarm/shared_notes"
 mkdir -p "$SHARED_NOTES"
 BIND_ARGS=(--bind "$WDIR" "$WDIR" --bind "$SHARED_NOTES" "$SHARED_NOTES")
-SLOT_ARCHIVE="${OSS2_SLOT_ARCHIVE_DIR:-}"
+SLOT_ARCHIVE="${VENTURI_SLOT_ARCHIVE_DIR:-}"
 if [ -n "$SLOT_ARCHIVE" ]; then
   mkdir -p "$SLOT_ARCHIVE"
   BIND_ARGS+=(--bind "$SLOT_ARCHIVE" "$SLOT_ARCHIVE")
 fi
-SOFT_GRACE_S="${OSS2_SOFT_GRACE_SECS:-300}"
+SOFT_GRACE_S="${VENTURI_SOFT_GRACE_SECS:-300}"
 HARD_TIMEOUT_S=$(( TIMEOUT_S + SOFT_GRACE_S ))
 SOFT_EPOCH=$(( $(date +%s) + TIMEOUT_S ))
 HARD_EPOCH=$(( SOFT_EPOCH + SOFT_GRACE_S ))
@@ -47,8 +47,8 @@ RUNTIME_HEADER="[RUNTIME HANDOFF & BUCKET CONTINUITY]
 - Writable worker dir: $WDIR
 - Writable shared notes dropbox (cross-slot dossiers/scans ONLY; never touch master_live): $SHARED_NOTES
 - Soft check-in budget: ${TIMEOUT_S}s (epoch ${SOFT_EPOCH}; sentinel file $WDIR/.soft_checkin will be written then). Hard cutoff: +${SOFT_GRACE_S}s later (epoch ${HARD_EPOCH}). Before starting any new >5m search, check [ -f \"$WDIR/.soft_checkin\" ] or remaining time; once soft check-in fires, wrap up your current splice/verification, save best .m64 + HANDOFF.md + REPORT.md, and exit 0 cleanly!
-- Persistent bucket continuity: ${SLOT_ARCHIVE:+Pass --load-run $SLOT_ARCHIVE/run (if tree.bin exists) and write/sync your best compact search run to $SLOT_ARCHIVE/run so buckets NEVER reset across check-ins! }Shared archive: $ROOT/runs/ds_swarm/shared_archive/star120_jp/run.${OSS2_PREV_WORKER_DIR:+
-- Previous check-in dir for this slot: $OSS2_PREV_WORKER_DIR (read HANDOFF.md / REPORT.md first so you continue seamlessly without repeating work!).}
+- Persistent bucket continuity: ${SLOT_ARCHIVE:+Pass --load-run $SLOT_ARCHIVE/run (if tree.bin exists) and write/sync your best compact search run to $SLOT_ARCHIVE/run so buckets NEVER reset across check-ins! }Shared archive: $ROOT/runs/ds_swarm/shared_archive/star120_jp/run.${VENTURI_PREV_WORKER_DIR:+
+- Previous check-in dir for this slot: $VENTURI_PREV_WORKER_DIR (read HANDOFF.md / REPORT.md first so you continue seamlessly without repeating work!).}
 ---
 "
 PROMPT="${RUNTIME_HEADER}${PROMPT}"

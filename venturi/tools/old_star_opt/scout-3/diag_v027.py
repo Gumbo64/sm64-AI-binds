@@ -5,7 +5,7 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 
@@ -13,8 +13,8 @@ jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 
 # Load v026.m64 (continuous JP checkpoint before V027)
-hdr, v026_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v026.m64")
-_, v027_cur_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v027.m64")
+hdr, v026_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v026.m64")
+_, v027_cur_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v027.m64")
 print(f"chain/v026.m64 len={len(v026_pads)}, chain/v027.m64 len={len(v027_cur_pads)} (cur visit len={len(v027_cur_pads)-len(v026_pads)})")
 
 # Inspect end of v026.m64 on JP
@@ -25,7 +25,7 @@ for p in v026_pads:
 print(f"End of v026.m64 (JP): f={len(v026_pads)} lvl={sj.level}.{sj.area} act={sj.act} stars={sj.stars} pos=({sj.pos[0]:.1f},{sj.pos[1]:.1f},{sj.pos[2]:.1f}) action=0x{sj.action:08x} rng=0x{sj.rng:04x} gt={sj.gt}")
 
 # Load V027 route info + rust_v027_entry.json
-d = json.load(open("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/rust_v027_entry.json"))
+d = json.load(open("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/rust_v027_entry.json"))
 print(f"rust_v027_entry: entry_f={d['entry_frame']} exit_f={d['exit_frame']} budget={d['frame_budget']} expected_next={d['expected_next_level']}.{d['expected_next_area']}")
 
 # Also check US v026->v027 transition in 7310M!

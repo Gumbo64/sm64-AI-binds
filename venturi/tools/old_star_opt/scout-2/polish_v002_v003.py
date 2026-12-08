@@ -4,7 +4,7 @@
 2) Check if 0..8f micro-tweaks right before Star 5 hit EXACT US exit_rng=0x4169 (rd4169=0)!
 3) Measure #211 GT invariance on V002 and V002+V003!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

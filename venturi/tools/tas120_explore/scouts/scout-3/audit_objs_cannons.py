@@ -4,11 +4,11 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator
 import jp_core as C
 
-SCOUT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/scouts/scout-3"
+SCOUT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/scouts/scout-3"
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 
 

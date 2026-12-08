@@ -1,9 +1,9 @@
 import os, sys, math, ctypes, json
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sr = json.load(open(f"{ROOT}/tools/jp_port/sync_report.json"))
 vlist = sr["per_visit_audit"]
 for v in vlist:

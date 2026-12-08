@@ -20,12 +20,12 @@ import subprocess
 import sys
 import time
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
-ATLAS_SRC = os.path.join(BASE, "oss2/atlases/star120_jp.json")
+ATLAS_SRC = os.path.join(BASE, "engine/atlases/star120_jp.json")
 ATLAS_SEARCH = os.path.join(BASE, "target/release/atlas_search")
 OUT_DIR = os.path.join(BASE, "runs/old_star_opt/tas120-explorer/ttc_rocket")
 SEED_15C = os.path.join(OUT_DIR, "_v101_fast1_stage1.m64")

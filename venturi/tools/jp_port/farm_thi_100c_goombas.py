@@ -19,7 +19,7 @@ import castle_nav as CN
 import pass1_helpers as H
 from clear_upstairs_2f import ensure_upstairs_2f
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 BHV_WARP_PIPE = 0x7F51D0

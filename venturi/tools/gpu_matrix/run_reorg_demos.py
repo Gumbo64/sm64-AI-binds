@@ -22,15 +22,15 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
 from gpu_matrix.solve_hub_edges import fix_jp_m64_header, make_hub_edge_atlas, verify_edge_frame0
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = os.path.join(BASE_DIR, "target/release/atlas_search")
-STAR120_ATLAS = os.path.join(BASE_DIR, "oss2/atlases/star120_jp.json")
+STAR120_ATLAS = os.path.join(BASE_DIR, "engine/atlases/star120_jp.json")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 US_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64"
 US_M64 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64"

@@ -4,10 +4,10 @@
 import json
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "tools/old_star_opt/scout-6/atlas_v019_speedup.json"
 
-a = json.loads((ROOT / "oss2/atlases/coin100_bob_jp.json").read_text())
+a = json.loads((ROOT / "engine/atlases/coin100_bob_jp.json").read_text())
 a["name"] = "V019SpeedupJP"
 a["doc"] = "Speedup atlas for chain/v019.m64 (24924->40281f): Stage 1 BoB:S2 (21★) + Stage 2 BoB:100c+S5 (22..23★) -> 6.1 (24★)."
 

@@ -8,11 +8,11 @@ using the EXACT 7310M summit overlap right on top of BoB:S2 (3025, 4500, -4608)!
 5. Exact 7310M Jump+GP on BOTH BoB:100c (+4f, 1f fall!) and BoB:S2 (+4f, 1f fall!) -> L6A1 (23*) -> V022 (24*)!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 IN_M64 = f'{BASE}/tools/old_star_opt/scout-1/v018_v019_weld_99c_seed.m64'
 
 def yaw_diff(a, b): return (a - b + 32768) % 65536 - 32768

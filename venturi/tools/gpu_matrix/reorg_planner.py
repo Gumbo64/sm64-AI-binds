@@ -24,14 +24,14 @@ from dataclasses import asdict, dataclass
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 
 from gpu_matrix.state_hash import RNG_CYCLE_LEN, RNG_INDEX, RNG_FROM_INDEX, rng_distance
 from gpu_matrix.rng_transplant import gpu_sidecar_op8_screen
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 TEL_PATH = os.path.join(BASE_DIR, "tools/gpu_matrix/reorg_telemetry.json")
 PROG_PATH = os.path.join(BASE_DIR, "tools/jp_port/chain/progress.json")
 FREE_WIN_PATH = os.path.join(BASE_DIR, "tools/tas120_explore/scouts/scout-2/res_free_rng_windows.json")

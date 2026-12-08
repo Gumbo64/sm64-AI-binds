@@ -2,7 +2,7 @@
 """Pinpoint exact V041 divergence at rel=1310..1340 AND test pre-load RNG/GT match + exact frame trace."""
 import ctypes, json, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

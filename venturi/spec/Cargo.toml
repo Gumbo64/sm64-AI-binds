@@ -1,6 +1,6 @@
 [package]
 name = "obrrt-spec"
-description = "Declarative (JSON) objectives for objective-rrt-v2, interpreted by one generic Objective, plus a route-replay validator."
+description = "Declarative (JSON) objectives for venturi, interpreted by one generic Objective, plus a route-replay validator."
 version.workspace = true
 edition.workspace = true
 

@@ -11,7 +11,7 @@ import pathlib
 import pickle
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from jp_core import (
     JP, MARIO_action, MARIO_faceAngle, MARIO_forwardVel, MARIO_numCoins,
     MARIO_numStars, MARIO_pos, MARIO_vel, OBJ_activeFlags, OBJ_behavior,

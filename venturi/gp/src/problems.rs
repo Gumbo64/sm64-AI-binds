@@ -96,7 +96,7 @@ fn along(p: [f32; 3], yaw: i16, d: f32) -> [f32; 3] {
     [p[0] + d * r.sin(), p[1], p[2] + d * r.cos()]
 }
 
-/// Builds a problem from its case file; `root` is objective-rrt-v2.
+/// Builds a problem from its case file; `root` is venturi.
 pub fn load(name: &str, root: &str, gen_gen: &SM64GameGenerator, skip_test: bool) -> Result<Problem> {
     // GP_CASES: another case file for this problem.
     let file = std::env::var("GP_CASES").unwrap_or_else(|_| format!("{root}/gp/cases/{name}.txt"));

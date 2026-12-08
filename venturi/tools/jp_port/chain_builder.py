@@ -15,17 +15,17 @@ from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 from splicer import SplicerPool, run_lockstep_eval
 
-RUST_BIN = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/target/release/jp_visit_opt"
-ATLAS_BIN = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/target/release/atlas_search"
-STAR120_JP_ATLAS = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/oss2/atlases/star120_jp.json"
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+RUST_BIN = "/workspaces/sm64-combined/sm64-AI-binds/venturi/target/release/jp_visit_opt"
+ATLAS_BIN = "/workspaces/sm64-combined/sm64-AI-binds/venturi/target/release/atlas_search"
+STAR120_JP_ATLAS = "/workspaces/sm64-combined/sm64-AI-binds/venturi/engine/atlases/star120_jp.json"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 
 
 def _make_visit_atlas(work_dir, us_max_coins=0, target_level=None, relax_all_stars=False, level_name=None, st0=None, tgt_stars=None):
     """Create a visit-tuned copy of star120_jp.json (or dedicated coin100_<lvl>_jp.json) in work_dir."""
     dedicated = None
     if us_max_coins >= 100 and level_name:
-        cand = os.path.join(OBRRT_ROOT, "oss2", "atlases", f"coin100_{level_name.lower()}_jp.json")
+        cand = os.path.join(OBRRT_ROOT, "venturi", "atlases", f"coin100_{level_name.lower()}_jp.json")
         if os.path.exists(cand):
             dedicated = cand
     with open(dedicated or STAR120_JP_ATLAS) as f:
@@ -109,7 +109,7 @@ def run_atlas_hub_bridge(
     hdr, jp_prefix_pads, jp_gen, cj, pre_hub_j_chunks,
     target_level, target_area, target_act, vi, minutes=0.65,
 ):
-    """4-thread Rust oss2 atlas_search hub bridge: walk from any hub spot into target_level.target_area."""
+    """4-thread Rust venturi atlas_search hub bridge: walk from any hub spot into target_level.target_area."""
     if not os.path.exists(ATLAS_BIN) or not os.path.exists(STAR120_JP_ATLAS):
         return False, None
     work_dir = os.path.join(OBRRT_ROOT, "runs", f"jp120_pass1_hub_v{vi:03d}")
@@ -137,7 +137,7 @@ def run_atlas_hub_bridge(
         "--out", work_dir,
         "--export-m64", best_m64,
     ]
-    print(f"    [S6B OSS2 HUB] V{vi:03d}: 4-thread atlas_search goal={goal} act={target_act} ({minutes:.2f}m)...", flush=True)
+    print(f"    [S6B Venturi HUB] V{vi:03d}: 4-thread atlas_search goal={goal} act={target_act} ({minutes:.2f}m)...", flush=True)
     try:
         subprocess.run(cmd, cwd=OBRRT_ROOT, env=env, capture_output=True, text=True, timeout=int(minutes * 60 + 45))
     except subprocess.TimeoutExpired:
@@ -192,7 +192,7 @@ def run_atlas_search_visit(
     visit, exp_next, exp_next_area, req_sb, req_sf, jp_cs0, jp_sf0,
     us_max_coins=0, minutes=1.0, extra_prefix_tuples=None, tag="entry",
 ):
-    """General 4-thread Rust oss2 atlas_search fallback on baserom.jp.z64 using star120_jp.json."""
+    """General 4-thread Rust venturi atlas_search fallback on baserom.jp.z64 using star120_jp.json."""
     if not os.path.exists(ATLAS_BIN) or not os.path.exists(STAR120_JP_ATLAS):
         return False, None, "atlas_missing"
     vi = visit["visit_idx"]
@@ -250,7 +250,7 @@ def run_atlas_search_visit(
         "--out", work_dir,
         "--export-m64", best_m64,
     ]
-    print(f"    [S5B OSS2 {tag}] V{vi:03d} {visit['level_name']}: 4-thread Rust atlas_search goal={goal} from={len(seed_pads)} ({minutes:.2f}m)...", flush=True)
+    print(f"    [S5B Venturi {tag}] V{vi:03d} {visit['level_name']}: 4-thread Rust atlas_search goal={goal} from={len(seed_pads)} ({minutes:.2f}m)...", flush=True)
     t0 = time.time()
     try:
         proc = subprocess.run(cmd, cwd=OBRRT_ROOT, env=env, capture_output=True, text=True, timeout=int(minutes * 60 + 45))
@@ -259,7 +259,7 @@ def run_atlas_search_visit(
     dt = time.time() - t0
     if not os.path.exists(best_m64):
         tail_err = (proc.stderr or proc.stdout or "").strip().splitlines()[-2:]
-        print(f"    [S5B OSS2 ERR] V{vi:03d} rc={proc.returncode} {' | '.join(tail_err)}", flush=True)
+        print(f"    [S5B Venturi ERR] V{vi:03d} rc={proc.returncode} {' | '.join(tail_err)}", flush=True)
         return False, None, f"no_best_m64_rc{proc.returncode}"
     _, out_pads = C.load_m64(best_m64)
     if len(out_pads) <= len(seed_pads):
@@ -318,10 +318,10 @@ def run_atlas_search_visit(
             prev_btn = mp.button
     ok = _s5b_passed(sj)
     if ok:
-        print(f"    [S5B OSS2 WIN {tag}] V{vi:03d} in {dt:.1f}s (jp_len={len(jp_tuples)}f, st={sj.stars})", flush=True)
+        print(f"    [S5B Venturi WIN {tag}] V{vi:03d} in {dt:.1f}s (jp_len={len(jp_tuples)}f, st={sj.stars})", flush=True)
         return True, jp_tuples, "ok"
     tail_out = [ln.strip() for ln in (proc.stdout or "").splitlines() if "best" in ln.lower() or "goal" in ln.lower() or "hit" in ln.lower()][-2:]
-    print(f"    [S5B OSS2 MISS {tag}] V{vi:03d} in {dt:.1f}s (lvl={sj.level} a={sj.area} st={sj.stars} c={sj.coins}) {' | '.join(tail_out)}", flush=True)
+    print(f"    [S5B Venturi MISS {tag}] V{vi:03d} in {dt:.1f}s (lvl={sj.level} a={sj.area} st={sj.stars} c={sj.coins}) {' | '.join(tail_out)}", flush=True)
     return False, None, f"verify_fail_lvl{sj.level}_st{sj.stars}"
 
 
@@ -1279,7 +1279,7 @@ def solve_visit(
             if r_res is not None:
                 return r_res
 
-    # Strategy 5B fallback: General 4-thread Rust oss2 atlas_search on baserom.jp.z64 (star120_jp.json)!
+    # Strategy 5B fallback: General 4-thread Rust venturi atlas_search on baserom.jp.z64 (star120_jp.json)!
     if hdr is not None and jp_prefix_pads is not None and os.path.exists(ATLAS_BIN):
         # First try starting right before the first divergence if we have a clean lockstep prefix from entry!
         s5b_pre = None
@@ -1303,10 +1303,10 @@ def solve_visit(
             )
             if ok_a:
                 return {
-                    "passed": True, "method": "S5B_oss2_atlas_prefix", "cp_used": "entry",
+                    "passed": True, "method": "S5B_venturi_atlas_prefix", "cp_used": "entry",
                     "jp_tuples": jp_a, "end_dist": 0.0,
                 }
-        has_ded = us_max_coins >= 100 and os.path.exists(os.path.join(OBRRT_ROOT, "oss2", "atlases", f"coin100_{visit['level_name'].lower()}_jp.json"))
+        has_ded = us_max_coins >= 100 and os.path.exists(os.path.join(OBRRT_ROOT, "venturi", "atlases", f"coin100_{visit['level_name'].lower()}_jp.json"))
         ok_a, jp_a, msg_a = run_atlas_search_visit(
             hdr, jp_prefix_pads, jp_gen, cj, j_entry_chunks,
             visit, exp_next, exp_next_area, req_sb, req_sf, jp_cs0, jp_sf0,
@@ -1315,7 +1315,7 @@ def solve_visit(
         )
         if ok_a:
             return {
-                "passed": True, "method": "S5B_oss2_atlas", "cp_used": "entry",
+                "passed": True, "method": "S5B_venturi_atlas", "cp_used": "entry",
                 "jp_tuples": jp_a, "end_dist": 0.0,
             }
 
@@ -1513,7 +1513,7 @@ def main():
                         sess._step_jp(GamePad(b, sx, sy))
                     print(f"    [S6 WIN] Bridged into V{vi:03d} ({v['level_name']} act={v['act']}) in {len(s6['jp_tuples'])}f!", flush=True)
                 else:
-                    # Fallback S6B: 4-thread Rust oss2 atlas_search hub bridge!
+                    # Fallback S6B: 4-thread Rust venturi atlas_search hub bridge!
                     ok_h, hub_tuples = run_atlas_hub_bridge(
                         hdr, list(sess.jp_pads[:pre_hub_j_len]), jp_gen, cj_scratch, pre_hub_j_chunks,
                         v["level"], v.get("entry_area"), v.get("act", 0), vi, minutes=0.65,

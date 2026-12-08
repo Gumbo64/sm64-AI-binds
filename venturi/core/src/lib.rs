@@ -902,7 +902,7 @@ pub trait Objective: Send + Sync {
         true
     }
     /// Optional `(course, index)` (1-based course, 0-based star index `0..=6`)
-    /// targeted by this directive (e.g. `Star::Collect`). Used by `oss2` to
+    /// targeted by this directive (e.g. `Star::Collect`). Used by `venturi` to
     /// gate out wrong-star directives when `--trial-goal` pins `req_stars`.
     fn target_star(&self) -> Option<(i16, u8)> {
         None
@@ -910,7 +910,7 @@ pub trait Objective: Send + Sync {
     /// Optional destination SM64 level ID targeted by a hub/warp entrance
     /// directive (e.g. `Painting::Enter`, `BowserStage::Enter`,
     /// `SecretEntrance::Enter`, `TtcClock::EnterAt`, `Tech::Climb3F`,
-    /// `Tech::EndlessStairsBlj`). Used by `oss2` to focus castle-hub GA
+    /// `Tech::EndlessStairsBlj`). Used by `venturi` to focus castle-hub GA
     /// budget on the `--trial-goal` destination level.
     fn target_level(&self) -> Option<u16> {
         None

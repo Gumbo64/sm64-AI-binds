@@ -1,7 +1,7 @@
 # Hybrid round: the policy inventory inside a per-start GA
 
 Files: `src/hybrid.rs`, `src/bin/hybrid.rs` (feature `ga`), `runs/hybrid/` (queues, logs, JSON, `compare.py`, `RESULTS.md` = all tables, `lib/` = frozen copy of the library used).
-Run from objective-rrt-v2: `hybrid <rom> <problem> pink|seeded|repolicy|market|polish|policy|wseed|wplain [--seeds 3] [--threads 2] [--budgets ...] [--scale s --pink p]`.
+Run from venturi: `hybrid <rom> <problem> pink|seeded|repolicy|market|polish|policy|wseed|wplain [--seeds 3] [--threads 2] [--budgets ...] [--scale s --pink p]`.
 
 ## What was built
 My own anytime GA over open-loop pad sequences (steady state, pop 16, exact emulator-frame accounting, snapshots at 20k/50k/150k/560k frames per start,

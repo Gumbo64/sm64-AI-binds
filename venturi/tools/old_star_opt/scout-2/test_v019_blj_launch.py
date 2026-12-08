@@ -2,7 +2,7 @@
 """Finish V019 cliff BLJ from Stage 2 LOCKED k=306 (dp=3.8u at k=346!!):
 Auto-press Z+A on EVERY ACT_LONG_JUMP_LAND (0x00000479) during k=330..358 + sweep stick/A-stop frame -> launch to (6286, 2506, -4777) -> k580z < 1000 (-45f Koopa bridge!)"""
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

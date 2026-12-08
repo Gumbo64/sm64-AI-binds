@@ -26,7 +26,7 @@ from clear_upstairs_2f import ensure_upstairs_2f
 from close_last_4_stars import verify_full_120_ending, PASS1_OUT, CONTINUOUS_OUT
 from splice_pass1_109_to_120 import extract_donor_course_slice, make_gp_pads
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 

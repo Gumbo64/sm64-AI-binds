@@ -7,11 +7,11 @@ import subprocess
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = os.path.join(ROOT, "tools/old_star_opt/scout-2")
 OUT_DIR = os.path.join(ROOT, "runs/old_star_opt/scout-2")
 ATLAS_BIN = os.path.join(ROOT, "target/release/atlas_search")
-STAR120 = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+STAR120 = os.path.join(ROOT, "engine/atlases/star120_jp.json")
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator

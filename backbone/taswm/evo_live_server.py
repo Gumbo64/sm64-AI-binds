@@ -1,6 +1,6 @@
 """Interactive Real-SM64 Anytime Frontier Scattershot & Live Sampling Server (`evo_live_server.py`, port 8092).
 
-Supports TWO modes via `sm64-viewer` (`?evo=`, proxied through `oss2/tools/serve.py` at `/oss/api/evo/*`):
+Supports TWO modes via `sm64-viewer` (`?evo=`, proxied through `engine/tools/serve.py` at `/oss/api/evo/*`):
   1. **Proper Anytime Frontier-Expanding Scattershot Search** (`/api/evo/search/start`, `/step`, `/stop`):
      - User picks ANY Start point (snaps to real power-on savestate) and ANY 3D Goal point on the SM64 mesh!
      - Maintains a persistent real-SM64 savestate frontier tree per model (`pink`, `v8`, `v8_1`, `v9`, `v9_ei`, `v10`):
@@ -50,7 +50,7 @@ CI_WK_TMR             = 12
 def _eval_gamma_chop(dists_kt: np.ndarray, same_lv: np.ndarray, d0_k: np.ndarray,
                      gammas=GA_GAMMAS, regret_n: int = 20, death_pen: float = 200.0,
                      return_curves: bool = False):
-    """Exact vectorized port of `objective-rrt-v2/search/src/ga.rs::regret_best`!
+    """Exact vectorized port of `venturi/search/src/ga.rs::regret_best`!
 
     For each exponential discount rate `gamma in (0.98, 0.99, 0.995)` and each arm `k`:
       - `eta[k, t] = dists_kt[k, t] / 35.0` (estimated frames to target), `r[k, t] = eta[k, t-1] - eta[k, t]`

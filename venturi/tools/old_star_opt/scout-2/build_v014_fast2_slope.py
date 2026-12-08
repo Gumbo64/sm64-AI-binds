@@ -3,7 +3,7 @@
 Eliminate the z=1074 wall bonk at k=43 by steering straight through (2020, 1020) onto the slope at fv=35..48!
 """
 import math, os, sys, time
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = os.path.join(ROOT, "tools/old_star_opt/scout-2")
 OUT  = os.path.join(ROOT, "runs/old_star_opt/scout-2")
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))

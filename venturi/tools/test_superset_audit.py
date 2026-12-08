@@ -3,7 +3,7 @@ from dataclasses import replace
 import unittest
 
 import superset_audit as sa
-from oss2_cli import jc
+from venturi_cli import jc
 
 
 def mk_frame(

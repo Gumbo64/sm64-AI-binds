@@ -5,7 +5,7 @@ with early-abort after Post 1 (k=1220) and Post 5 (k=1555) to find the MINIMUM-d
 import random, sys, time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

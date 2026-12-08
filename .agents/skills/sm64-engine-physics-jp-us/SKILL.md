@@ -5,7 +5,7 @@ description: Reference for the SM64 engine mechanics that matter for TAS search 
 
 # SM64 Engine & JP-vs-US Physics Reference
 
-Facts marked **(verified)** were measured live on the JP/US WASM cores in this repo. Everything else is decomp knowledge; confirm it with `tools/oss2_cli.py inspect` / `diff` before relying on it. The source paths refer to the SM64 decomp (`src/game/...`).
+Facts marked **(verified)** were measured live on the JP/US WASM cores in this repo. Everything else is decomp knowledge; confirm it with `tools/venturi_cli.py inspect` / `diff` before relying on it. The source paths refer to the SM64 decomp (`src/game/...`).
 
 ## 1. Time, RNG, boot
 
@@ -13,7 +13,7 @@ Facts marked **(verified)** were measured live on the JP/US WASM cores in this r
 - **Boot:** JP takes **1,579** frames to the first controllable frame on the optimal boot, US **1,646** (`jp_core.boot_us_and_jp`) **(verified)**. JP-vs-US diffs therefore start at `--from-a 1646 --from-b 1579`.
 - **RNG** is `gRandomSeed16`, a 16-bit LFSR-like sequence with a **cycle of 65,114 values**. Positions are compared as indices on that cycle ("t" in board posts, e.g. `+261t`). Anything that calls `random_u16()` advances it: dust particles, sparkles from coins, Goomba/Fly Guy AI, Bob-omb fuses, TTC `RANDOM` platforms, Pokeys. Mario standing in `ACT_IDLE` with no particles consumes **zero** RNG, which is how timer-only waits ("GT waits") work without touching RNG.
 - **Mod-4 parity:** many hub actions advance RNG in multiples of 4. In `L6A2`, dust/GP/dive/slide-kick all advance it by `0 mod 4` **(verified)**, so a target seed with the wrong parity cannot be reached by those dials. The fix is to change the parity *before* the hub (see the stitching skill).
-- **`#211` invariance** checks whether a segment cares about RNG or GT. Run `tools/oss2_cli.py invariance --mode rng|gt|both`.
+- **`#211` invariance** checks whether a segment cares about RNG or GT. Run `tools/venturi_cli.py invariance --mode rng|gt|both`.
 
 ## 2. Movement core
 
@@ -70,14 +70,14 @@ Facts marked **(verified)** were measured live on the JP/US WASM cores in this r
 | Star spawns (reported, V065) | A JP star appeared "bare" (different spawn/cutscene timing than US), as reported on the board; not re-verified here | Locate the star live (`jc.scan_jp_objects`) instead of hard-coding the US position or timing |
 | RNG | Same generator and cycle on both; values diverge as soon as any RNG consumer differs | Dial JP RNG to the US target seed at choke points (see stitching skill) |
 
-When you find a new difference, add a row here with the visit ID, the frame, and how you verified it (`oss2_cli.py diff --rom-a us --rom-b jp ...` output).
+When you find a new difference, add a row here with the visit ID, the frame, and how you verified it (`venturi_cli.py diff --rom-a us --rom-b jp ...` output).
 
 ## 9. Quick verification snippets
 
 ```bash
 # compare JP vs US around a suspected physics difference
-python3 tools/oss2_cli.py diff us.m64 jp.m64 --rom-a us --rom-b jp --from-a 94628 --from-b 133074 --max-frames 400 --fields pos,action,fvel
+python3 tools/venturi_cli.py diff us.m64 jp.m64 --rom-a us --rom-b jp --from-a 94628 --from-b 133074 --max-frames 400 --fields pos,action,fvel
 # state + nearby objects at a frame
-python3 tools/oss2_cli.py inspect jp.m64 --frames 133500 --objects --radius 1500
+python3 tools/venturi_cli.py inspect jp.m64 --frames 133500 --objects --radius 1500
 ```
-RAM addresses for JP/US are in `../oss2-replay-analysis/references/ram_map.md`.
+RAM addresses for JP/US are in `../venturi-replay-analysis/references/ram_map.md`.

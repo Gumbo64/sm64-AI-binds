@@ -14,7 +14,7 @@ Follows 7310M's EXACT natural clockwise loop starting at rel=1185 (c=28, pos=[-4
 Saves incremental checkpoint after EVERY hop -> runs/old_star_opt/scout-5/v057_nudge_ckpt.json!
 """
 import ctypes, json, math, os, random, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/scout-5"))
 import jp_core as jc

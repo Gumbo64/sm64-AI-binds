@@ -6,8 +6,8 @@ import shutil
 import subprocess
 import time
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
-SRC_ATLAS = os.path.join(OBRRT, "oss2/atlases/coin100_bbh.json")
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
+SRC_ATLAS = os.path.join(OBRRT, "engine/atlases/coin100_bbh.json")
 OUT_TOOL = os.path.join(OBRRT, "tools/old_star_opt/scout-3")
 OUT_RUN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v027_tail_r2")
 SEED = os.path.join(OUT_TOOL, "v027_prefix_w0_c43_rel1445.m64")

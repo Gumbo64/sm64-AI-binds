@@ -4,7 +4,7 @@ fly directly into BC#1 (2059.8, 2556.0, -885.7) -> race to RC#8 (1277, 1350) -> 
 CUTSCENE CANCEL -> low-GP 100c star -> post100 at r~1360..1390 (-120f+ vs fast2)!!
 """
 import math, os, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 OUT  = f"{BASE}/runs/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")

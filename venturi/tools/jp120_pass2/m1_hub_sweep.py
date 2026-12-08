@@ -20,11 +20,11 @@ import subprocess
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_ROOT = os.path.join(ROOT, "runs/jp120_pass2/hub_opt")
 os.makedirs(OUT_ROOT, exist_ok=True)
 ATLAS_BIN = os.path.join(ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(ROOT, "engine/atlases/star120_jp.json")
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from gpu_matrix import ensure_paths

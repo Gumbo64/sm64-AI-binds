@@ -7,11 +7,11 @@ Tests 3 fast paths from +1763 to x=1998 (or x=1588) Wall-Kick -> Direct Dive -> 
 Saves runs/old_star_opt/scout-1/v023_opt_v2.m64 when verified faster than v023_opt.m64 (1,997f)!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 A_BTN, B_BTN, Z_BTN = 0x8000, 0x4000, 0x2000
 
 def yaw_diff(a, b): return (a - b + 32768) % 65536 - 32768

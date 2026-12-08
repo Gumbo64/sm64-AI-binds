@@ -2,7 +2,7 @@
 """Slice-5 Batch 2 fix-verification JP probes (strictly 2 CPU threads, 45-60s each)."""
 import json, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT_DIR = os.path.join(OBRRT_ROOT, "tools/tas120_explore/scouts/scout-5")
 sys.path.insert(0, SCOUT_DIR)
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))

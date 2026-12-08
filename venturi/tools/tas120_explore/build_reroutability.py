@@ -12,7 +12,7 @@ Outputs:
 import json
 import os
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 MATRIX_PATH = os.path.join(BASE, "tools/tas120_explore/jp_visit_matrix_109_final.json")
 FACTS_PATH = os.path.join(BASE, "tools/tas120_explore/visit_facts_109.json")
 OUT_JSON = os.path.join(BASE, "tools/tas120_explore/jp120_reroutability_109.json")
@@ -488,7 +488,7 @@ def main():
     lines.append("| **5** | **`V081 SL 100c+S5`** | `RNG Manip` (`100c` relies on Rapid Moneybag Duplication oscillation) | **Pair `SL:100c -> S6` (Into the Igloo)** — Igloo A2 holds `38c` (incl. 2 Blue Coins) with Vanish Cap already unlocked (`V000`), zero Moneybag dupe needed! | Makes Pass-1 & Route-Free `SL 100c` trivial to find. |")
     lines.append("| **6** | **`V041 HMC 100c+S2`** | `Extreme RNG` (`rng + gt`) + elevator red-coin backtracking | **Pair `HMC:100c -> S1` (Dorrie)** (**ALREADY VERIFIED** in `runs/coin100_hmc_jp_v7/best.m64` `#59`!), collect `S2` solo! | Proven live (`47★` landed!). |")
     lines.append("| **7** | **`V014 WF 100c+S4`** | `Extreme RNG` (`rng + gt`) + Floating Isle red coins | **Pair `WF:100c -> S6` (cannonless wall-blast)** (**ALREADY VERIFIED** Route-Free 2-star in 41s `#40`!), collect `S4` reds solo! | Turns `Extreme RNG` into a 41s `atlas_search` solve. |")
-    lines.append("| **8** | **`V096 RR S4` & `V107 BitS`** | **`A2=3` MAJOR JP PHYSICS**: wall-touch `fv=0` (`V096`) & steep BLJ wall-kick bonk (`V107`) | **Within-visit line reroute**: `V096` avoid wall contact during slide-kick (or use carpet/pole); `V107` take non-steep wall-kick / normal platform cycle (`atlas_search` `BitSMovingPlats`). *(Also note: `V029 VCutM SBLJ` ALREADY passes `Trivial 3/3` in upgraded `LockstepSession`, so no need to add Bowser 1 unless doing pure Route-Free `oss2`!)* | Resolves the final two `A2=3` physics visits cleanly. |")
+    lines.append("| **8** | **`V096 RR S4` & `V107 BitS`** | **`A2=3` MAJOR JP PHYSICS**: wall-touch `fv=0` (`V096`) & steep BLJ wall-kick bonk (`V107`) | **Within-visit line reroute**: `V096` avoid wall contact during slide-kick (or use carpet/pole); `V107` take non-steep wall-kick / normal platform cycle (`atlas_search` `BitSMovingPlats`). *(Also note: `V029 VCutM SBLJ` ALREADY passes `Trivial 3/3` in upgraded `LockstepSession`, so no need to add Bowser 1 unless doing pure Route-Free `venturi`!)* | Resolves the final two `A2=3` physics visits cleanly. |")
     lines.append("")
 
     lines.append("## 3. All 15 Courses: `100c` Companion-Star Pairing Matrix (Strict `100c-First`)")

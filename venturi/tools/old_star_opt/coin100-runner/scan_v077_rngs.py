@@ -6,7 +6,7 @@ Early-aborts at r=166 (c < 5) and r=185 (c < 10) to finish all 65,114 states in 
 Saves all r=1107 passing seeds with c >= 50 (plus exact step distance from Frame-0 0x74e7).
 """
 import ctypes, json, math, multiprocessing as mp, pathlib, struct, sys, time
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

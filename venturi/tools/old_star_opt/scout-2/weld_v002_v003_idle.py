@@ -2,7 +2,7 @@
 """Use w23's clean ACT_IDLE state before Star 4 (with v002_fast_seed's -9f L6A1->L5A2 entry AND w23's own 10/10 GT L6A1->L5A2 entry!)
 Sweep w=0..45 neutral wait + w_act=0..8 on V003 act select -> test v3s1[7334:] + w23[7122:]!"""
 import struct, sys
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

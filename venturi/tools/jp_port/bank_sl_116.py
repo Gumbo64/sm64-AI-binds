@@ -18,7 +18,7 @@ import castle_nav as CN
 import pass1_helpers as H
 from splice_pass1_109_to_120 import extract_donor_course_slice, try_splice_on_entry, make_gp_pads
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 
@@ -97,7 +97,7 @@ def main():
         "Coins::ClusterTour": 110.0,
     }
     a_sl100 = H.build_coin100_atlas(
-        os.path.join(ROOT, "oss2/atlases/coin100_sl_jp.json"),
+        os.path.join(ROOT, "engine/atlases/coin100_sl_jp.json"),
         os.path.join(w, "atlas_sl_100c_nored.json"), st0, st0 + 1, hub=(6, 2), dw_extra=dw_sl,
     )
 
@@ -121,7 +121,7 @@ def main():
     ready_m64 = H.ready_for_atlas(jp_gen, hdr, ep_m64, os.path.join(w, "sl_ready.m64"))
     print("\n=== STAGE A: Enter 10.2 Igloo (goal=stars:115@10.2) ===", flush=True)
     a_igloo = H.build_coin100_atlas(
-        os.path.join(ROOT, "oss2/atlases/coin100_sl_jp.json"),
+        os.path.join(ROOT, "engine/atlases/coin100_sl_jp.json"),
         os.path.join(w, "atlas_igloo.json"), st0, st0 + 1, hub=(6, 2),
         dw_extra={"WarpHole::Enter": 250.0, "RedCoin::Next": 0.0, "RedCoin::Chain2": 0.0},
     )

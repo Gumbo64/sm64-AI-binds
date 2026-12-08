@@ -14,14 +14,14 @@ import subprocess
 import sys
 import time
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
 ATLAS_BIN = os.path.join(BASE, "target/release/atlas_search")
 AUDIT_BIN = os.path.join(BASE, "target/release/atlas_audit")
-STAR120_JP = os.path.join(BASE, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(BASE, "engine/atlases/star120_jp.json")
 CHAIN_DIR = os.path.join(BASE, "tools/jp_port/chain")
 OUT_DIR = os.path.join(BASE, "runs/old_star_opt/tas120-explorer/ttc_exact")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}

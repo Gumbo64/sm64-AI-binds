@@ -3,7 +3,7 @@
 1) Pre-screen Baby Penguin (obj[64]) at L5A1+104 (only 105f!) -> only run full V003 tail when held==True & roof-edge cleared!
 2) Vary w=0..12 ACT_IDLE frames + 80 tiny Star-4 walk angle/dust variations (+0..+3f!) on BOTH fastL6_idle (V002~2594f) AND origL6_idle (V002~2603f, 10/10 GT)!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

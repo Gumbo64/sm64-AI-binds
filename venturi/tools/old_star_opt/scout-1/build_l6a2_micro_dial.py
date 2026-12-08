@@ -9,11 +9,11 @@ runs/old_star_opt/scout-1/ttc_random2/:
      is viable or if 1/65,114 exact chain + 3F reorder + L6A2 micro-dial is strictly optimal).
 """
 import sys, os, json, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 OUT_DIR = f'{BASE}/runs/old_star_opt/scout-1/ttc_random2'
 os.makedirs(OUT_DIR, exist_ok=True)

@@ -2,7 +2,7 @@
 """Take the 12+ roof_slide hits at V002 <= 2614f (fastL6) and <= 2623f (origL6 10/10 GT),
 apply gentle mountain-slide PD onto w23's tp[118..280] so ALL of them reach Mother Penguin DIALOG_58 -> optimal Star 5 grab+exit!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

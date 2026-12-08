@@ -13,7 +13,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BB = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(HERE, "lib"))  # v2's sm64env, not the venv's v1 build
 sys.path.insert(0, BB)
-V2 = os.path.normpath(os.path.join(BB, "..", "objective-rrt-v2"))
+V2 = os.path.normpath(os.path.join(BB, "..", "venturi"))
 ROM = os.path.normpath(os.path.join(BB, "..", "baserom.us.z64"))
 ENV = {"OBRRT_MOVES": "1", "OBRRT_MOVE_GA": "1", "OBRRT_MOVE_GA_EXTRA": "1", "OBRRT_MOVES_MODES": "1", "OBRRT_MOVES_EXTRA": "1",
        "OBRRT_MOVES_SEEDED": "1", "OBRRT_CALM": "1", "OBRRT_LAKITU_ARC": "1", "OBRRT_PAINTING_FAST": "1", "OBRRT_GP_CATCH": "1",

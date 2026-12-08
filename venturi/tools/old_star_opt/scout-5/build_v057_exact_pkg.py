@@ -9,7 +9,7 @@
 """
 import ctypes, json, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5/v057_exact_rng")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C

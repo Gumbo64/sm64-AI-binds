@@ -1,0 +1,2591 @@
+//! The GA expansion (GA share): venturi's open-loop GA, with its
+//! discounted-ETA fitness, from a cell's state towards one objective that
+//! obrrt-objectives' `Registry` generates there.
+//!
+//! 1. Restore the cell's state (in the GA worker's `base`) and read it with
+//!    objects.
+//! 2. Generate v2 objectives (`Registry::generate`) and keep those that may
+//!    start here: `base_criteria`, `exists_in`, a finite `start_eta`, not
+//!    modal. (A busy cell never gets here: it is a press-through pellet; a
+//!    modal state or one with no objective falls back to a pellet.)
+//! 3. Pick one with probability ∝ `obj_weight` × (with GA learning, on by
+//!    default) its kind's success rate in this run, (succ + 1) / (tried + 2),
+//!    from the kind table as of the batch's start (so it is deterministic).
+//! 4. Run `obrrt_search::ga::Worker::attempt_full` from that state with
+//!    obrrt2's `GaParams` (budgets from the objective's `ga_budget`, else
+//!    16 / 5 / 150 with 3x generations: up to 36 000 simulated frames).
+//! 5. Harvest (winner|ends|all): replay the winner's committed inputs (the
+//!    attempt's segments: up to its fitness maximum, plus the automatic tail)
+//!    from the cell with the pellet's own key/merge code, keying every state;
+//!    with `ends` also each last-generation rollout's end state, with `all`
+//!    every state along those rollouts. The last generation is taken through
+//!    ga.rs's dense-add collector (`last_gen`, with a "new" test that accepts
+//!    everything and no saves): its genomes come back as candidates' inputs.
+//!    Every rollout's states go through the archive's merge exactly as a
+//!    pellet's (key, first-or-faster, sparse saves by `replay_max`); the cell
+//!    is credited once for the whole expansion.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use anyhow::Result;
+use obrrt_core::{Generator, Objective, St, read_state, start_eta};
+use obrrt_search::dense::Modes;
+use obrrt_search::ga::DenseReq;
+use obrrt_search::store::Delta;
+use rand::Rng;
+use rand::rngs::SmallRng;
+use serde_json::{Value, json};
+use sm64_binds::{GamePad, SM64Game, SaveState};
+
+use crate::archive::{Archive, Rollout};
+use crate::config::{Config, Harvest};
+use crate::inputs::{Operator, plan};
+use crate::objective::Tree;
+use crate::search::{Worker, play_on};
+
+/// Per objective kind: GA expansions towards it, those that met it, those
+/// that added or improved another cell, cells added and improved, frames.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct KindStats {
+    pub tried: u64,
+    pub met: u64,
+    pub succ: u64,
+    pub added: u64,
+    pub improved: u64,
+    pub frames: u64,
+}
+
+impl KindStats {
+    /// Learned weight multiplier: strongly rewards Directives that actually
+    /// *complete* (`met`) so impossible/0%-met Directives decay quickly instead
+    /// of hogging budget merely by wandering into adjacent buckets.
+    pub fn rate(&self) -> f64 {
+        (self.met as f64 + 0.15 * self.succ as f64 + 1.0) / (self.tried as f64 + 2.0)
+    }
+
+    /// True when a directive has proven persistently unproductive in this stage/run:
+    /// `tried >= 20 && met == 0`, or `tried >= 30 && met / tried < 2%`.
+    pub fn is_dead_throttled(&self) -> bool {
+        (self.tried >= 20 && self.met == 0)
+            || (self.tried >= 30 && (self.met as f64) / (self.tried as f64) < 0.02)
+    }
+
+    pub fn json(&self) -> Value {
+        json!({"tried": self.tried, "met": self.met, "succ": self.succ, "added": self.added, "improved": self.improved, "frames": self.frames, "rate": self.rate()})
+    }
+}
+
+/// Minimum explicit Atlas `directive_weights` value (`atlas_w >= 10.0`) that qualifies
+/// an eligible directive kind for minimum-share protection against dominant high-`obj_weight`
+/// kinds (`Star::Collect`, `BowserStage::Enter`, etc.) in `--load-m64` speed mode.
+const EXPLICIT_HIGH_WEIGHT_MIN: f64 = 10.0;
+/// Fair trial budget before an explicitly high-weighted directive (`atlas_w >= 10.0`) with
+/// `met == 0` loses its minimum-share floor and cools down cleanly.
+const EXPLICIT_HIGH_WEIGHT_TRIALS: u64 = 25;
+/// Maximum combined share reserved for under-floored explicitly high-weighted kinds, and
+/// per-kind floor cap, so dominant working kinds (`Star::Collect`, etc.) retain >= 55%.
+const EXPLICIT_FLOOR_COMBINED_CAP: f64 = 0.45;
+const EXPLICIT_FLOOR_PER_KIND_CAP: f64 = 0.15;
+
+/// Applies a proportional minimum selection share floor to active, explicitly high-weighted
+/// directive kinds (`atlas_w >= 10.0`, not yet past their fair 25-try dead-cooling budget)
+/// so low-`obj_weight` tech directives (`Tech::BljAny`, `WallKick::Climb`, etc.) are never
+/// starved below ~0.5% by high-`obj_weight` / multi-instance `Star::Collect` or
+/// `BowserStage::Enter` candidates. Preserves relative weights within every kind and across
+/// all non-floored kinds.
+fn apply_explicit_high_weight_floors(
+    scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)>,
+) -> Vec<(Arc<dyn Objective>, f64)> {
+    let total_w: f64 = scored.iter().map(|(_, w, _)| *w).sum();
+    if total_w <= 0.0 {
+        return scored.into_iter().map(|(o, w, _)| (o, w)).collect();
+    }
+    let mut kind_w: BTreeMap<&'static str, f64> = BTreeMap::new();
+    let mut boost_aw: BTreeMap<&'static str, f64> = BTreeMap::new();
+    for (o, w, floor_aw) in &scored {
+        *kind_w.entry(o.kind()).or_insert(0.0) += *w;
+        if let Some(aw) = *floor_aw {
+            let entry = boost_aw.entry(o.kind()).or_insert(0.0);
+            if aw > *entry {
+                *entry = aw;
+            }
+        }
+    }
+    if boost_aw.is_empty() {
+        return scored.into_iter().map(|(o, w, _)| (o, w)).collect();
+    }
+    let sum_aw: f64 = boost_aw.values().sum();
+    if sum_aw <= 0.0 {
+        return scored.into_iter().map(|(o, w, _)| (o, w)).collect();
+    }
+    let mut under: BTreeMap<&'static str, f64> = BTreeMap::new();
+    let mut under_floor_sum = 0.0;
+    let mut under_orig_sum = 0.0;
+    for (&k, &aw) in &boost_aw {
+        let kw = kind_w.get(k).copied().unwrap_or(0.0);
+        if kw <= 0.0 {
+            continue;
+        }
+        let target_share = (EXPLICIT_FLOOR_COMBINED_CAP * (aw / sum_aw)).min(EXPLICIT_FLOOR_PER_KIND_CAP);
+        if kw / total_w < target_share {
+            under.insert(k, target_share);
+            under_floor_sum += target_share;
+            under_orig_sum += kw;
+        }
+    }
+    if under.is_empty() {
+        return scored.into_iter().map(|(o, w, _)| (o, w)).collect();
+    }
+    let rest_w = total_w - under_orig_sum;
+    if rest_w <= 0.0 || under_floor_sum >= 0.95 {
+        return scored.into_iter().map(|(o, w, _)| (o, w)).collect();
+    }
+    let new_total = rest_w / (1.0 - under_floor_sum);
+    let mut scales: BTreeMap<&'static str, f64> = BTreeMap::new();
+    for (k, target_share) in under {
+        let kw = kind_w[k];
+        scales.insert(k, (target_share * new_total) / kw);
+    }
+    scored
+        .into_iter()
+        .map(|(o, w, _)| {
+            let s = scales.get(o.kind()).copied().unwrap_or(1.0);
+            (o, w * s)
+        })
+        .collect()
+}
+
+/// Computes `(effective_fm, effective_m)` for a directive given its stage/global
+/// [`KindStats`], atlas weight `fm`, and frontier focus flags.
+///
+/// - Fresh / untried directives (`ks` is `None` or `tried < 20`) are never starved.
+/// - Dead directives (`tried >= 20 && met == 0`, or `tried >= 30 && met/tried < 2%`)
+///   are aggressively cooled to `<= 0.02` with `fm` capped at `1.0` so GA budget
+///   flows immediately to working movement & proactive tech directives.
+pub(crate) fn kind_bandit_mult(
+    ks: Option<&KindStats>,
+    fm: f64,
+    frontier_focus: bool,
+    star_far_or_pre100c: bool,
+) -> (f64, f64) {
+    let raw_m = ks.map_or(1.0, KindStats::rate);
+    if ks.is_some_and(KindStats::is_dead_throttled) {
+        return (fm.min(1.0), (raw_m * 0.02).min(0.02));
+    }
+    let dead_kind = ks.is_some_and(|s| s.tried >= 8 && s.met == 0);
+    let floor_ok = !dead_kind && !star_far_or_pre100c;
+    if frontier_focus && floor_ok && fm >= 6.0 {
+        (fm, raw_m.max(0.55))
+    } else if frontier_focus && floor_ok && fm >= 4.0 {
+        (fm, raw_m.max(0.15))
+    } else {
+        (fm, raw_m)
+    }
+}
+
+/// Parses `(course, index)` from `Mission::ReachStar` / `Mission::ReachBox` /
+/// `Mission::ReachRedCoinStar` / `Mission::ReachHiddenStar` / `Mission::ReachLoadedStar`
+/// objective keys (`"Mission {course}-{index} (...)"` or `"LoadedStar {course}-{index} ..."`).
+fn mission_star_target(kind: &str, key: &str) -> Option<(i16, u8)> {
+    let rest = match kind {
+        "Mission::ReachStar"
+        | "Mission::ReachBox"
+        | "Mission::ReachRedCoinStar"
+        | "Mission::ReachHiddenStar" => key.strip_prefix("Mission ")?,
+        "Mission::ReachLoadedStar" => key.strip_prefix("LoadedStar ")?,
+        _ => return None,
+    };
+    let pair = rest.split_whitespace().next()?;
+    let (c, i) = pair.split_once('-')?;
+    Some((c.parse().ok()?, i.parse().ok()?))
+}
+
+/// Returns `true` if a `(course, index)` star target is already owned in
+/// `st.course_stars` OR conflicts with a `TrialGoal::Stars` required course
+/// bitmask when no spare stars remain (`st.stars + missing_cnt >= n`).
+pub(crate) fn star_target_gated_off(
+    course: i16,
+    index: u8,
+    st: &St,
+    trial_goal: Option<crate::config::TrialGoal>,
+) -> bool {
+    if index <= 6 && st.has_star(course, index) {
+        return true;
+    }
+    if let Some(crate::config::TrialGoal::Stars { n, req_stars, .. }) = trial_goal {
+        if (1..=25).contains(&course) && index <= 6 {
+            let req = req_stars[course as usize - 1];
+            if req != 0 {
+                let owned = st.course_stars[course as usize - 1];
+                let missing = req & !owned;
+                let missing_cnt = missing.count_ones() as i16;
+                let bit = 1u8 << index;
+                if missing != 0 && (missing & bit) == 0 && st.stars + missing_cnt >= n {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Returns `true` if a `Mission::Reach*` star directive targets a star bit that is
+/// already owned in `st.course_stars` OR would conflict with a `TrialGoal::Stars`
+/// required course bitmask (e.g. chasing `CCM:S6` during a `stars:6+CCM:0x08` trial).
+pub(crate) fn mission_star_gated_off(
+    kind: &str,
+    key: &str,
+    st: &St,
+    trial_goal: Option<crate::config::TrialGoal>,
+) -> bool {
+    let Some((course, index)) = mission_star_target(kind, key) else {
+        return false;
+    };
+    star_target_gated_off(course, index, st, trial_goal)
+}
+
+/// Returns the 0-based red-coin star bitmask (`1 << index`) for SM64 course `1..=24`,
+/// or `0` if the course has no red-coin star (e.g. PSS = 19).
+#[inline]
+fn course_red_coin_star_bit(course: i16) -> u8 {
+    match course {
+        1..=5 => 1 << 3,          // BoB, WF, JRB, CCM, BBH: S4 (0x08)
+        6 => 1 << 1,              // HMC: S2 (0x02)
+        7 | 9 | 12 | 15 => 1 << 2, // LLL, DDD, TTM, RR: S3 (0x04)
+        8 | 10 | 11 | 13 => 1 << 4, // SSL, SL, WDW, THI: S5 (0x10)
+        14 => 1 << 5,             // TTC: S6 (0x20)
+        16..=18 | 20..=24 => 1,   // BitDW, BitFS, BitS, CotMC, TotWC, VCutM, WMotR, SA: S1 (0x01)
+        _ => 0,
+    }
+}
+
+/// Returns the concrete non-hub `(level, area)` target zone pinned by `trial_goal`
+/// when Mario is navigating a castle hub (`L6 / L16 / L26`) directly into one
+/// destination level (never triggers on multi-course runs like `stars:16@21.1`
+/// starting from 0 stars, or when the goal itself is inside a castle hub).
+fn hub_hard_target_zone(
+    st: &St,
+    trial_goal: Option<crate::config::TrialGoal>,
+) -> Option<(u16, u8)> {
+    let tg = trial_goal?;
+    let zone = match tg {
+        crate::config::TrialGoal::Zone { level, area } => Some((level, area)),
+        crate::config::TrialGoal::Coins { zone, .. }
+        | crate::config::TrialGoal::Dialog { zone, .. } => zone,
+        crate::config::TrialGoal::Stars { n, zone: Some((gl, ga)), req_stars } => {
+            let need = n.saturating_sub(st.stars);
+            if need <= 0 {
+                Some((gl, ga))
+            } else {
+                let c = obrrt_core::course_of_level(gl as u32);
+                let single_course_req =
+                    (1..=25i16).all(|ci| ci == c || req_stars[ci as usize - 1] == 0);
+                let max_stars_in_course = if (1..=15).contains(&c) {
+                    7
+                } else if c > 0 {
+                    1
+                } else {
+                    0
+                };
+                if single_course_req && need <= max_stars_in_course {
+                    Some((gl, ga))
+                } else {
+                    None
+                }
+            }
+        }
+        crate::config::TrialGoal::Keys { n, zone: Some((gl, ga)) } if st.keys >= n => {
+            Some((gl, ga))
+        }
+        _ => None,
+    }?;
+    if matches!(zone.0, 6 | 16 | 26) {
+        None
+    } else {
+        Some(zone)
+    }
+}
+
+/// Returns `true` when `o` is a hub entrance, gated castle star door, or
+/// BitS-only hub climb directive that cannot lead toward the concrete non-hub
+/// destination pinned by `trial_goal` (e.g. RR/TTC/BitS entrances, 50★/70★
+/// doors on 3F, or `Tech::Climb3F` during `--trial-goal zone:31.1` WMOTR).
+pub(crate) fn hub_target_gated_off(
+    o: &dyn Objective,
+    st: &St,
+    trial_goal: Option<crate::config::TrialGoal>,
+) -> bool {
+    if !matches!(st.level, 6 | 16 | 26) {
+        return false;
+    }
+    let Some((goal_level, _goal_area)) = hub_hard_target_zone(st, trial_goal) else {
+        return false;
+    };
+    let okind = o.kind();
+    if !matches!(
+        okind,
+        "SecretEntrance::Enter"
+            | "Painting::Enter"
+            | "BowserStage::Enter"
+            | "StarDoor::Enter"
+            | "Door::Enter"
+            | "TtcClock::EnterAt"
+            | "BbhEntrance::Enter"
+            | "SunSpot::Stand"
+            | "Tech::Climb3F"
+            | "Tech::EndlessStairsBlj"
+    ) {
+        return false;
+    }
+    !o.allows_hub_target(st, goal_level)
+}
+
+/// Trial-goal directive focus multiplier:
+/// 1. In Castle hubs (`L6 / L16 / L26`) when `--trial-goal` targets a specific
+///    course/Bowser/secret level `goal_level`, down-weight `TtcClock::EnterAt`
+///    (when `goal_level != 14`) and `Painting::Enter` / `BowserStage::Enter` /
+///    `SecretEntrance::Enter` / `StarDoor::Enter` / `Tech::Climb3F` targeting a
+///    different level to `0.02x..0.05x`.
+/// 2. Inside a course when `TrialGoal::Stars` pins specific `req_stars` with no
+///    spare stars left (`st.stars + missing_cnt >= n`):
+///    - If `100c` (`0x40`) is NOT required, down-weight unrelated coin-farming
+///      directives (`Coins::ClusterTour`, `Coins::Milestone`, `Coins::Reach100`,
+///      `TwoStar::CoinRun`, etc.) to `0.15x`.
+///    - If neither `100c` nor the course's red-coin star is required, down-weight
+///      unrelated red-coin directives (`RedCoin::*`, `RedCoins::*`, etc.) to `0.15x`.
+pub(crate) fn trial_goal_focus_mult(
+    o: &dyn Objective,
+    st: &St,
+    trial_goal: Option<crate::config::TrialGoal>,
+) -> f64 {
+    let Some(tg) = trial_goal else {
+        return 1.0;
+    };
+    let okind = o.kind();
+
+    // 1. Castle-hub destination focus (e.g. `hub103` -> `stars:104@15.1` RR).
+    let hub_target = match tg {
+        crate::config::TrialGoal::Stars { n, zone: Some((gl, _)), .. } => Some((gl, st.stars >= n)),
+        crate::config::TrialGoal::Keys { n, zone: Some((gl, _)) } => Some((gl, st.keys >= n)),
+        crate::config::TrialGoal::Zone { level: gl, .. } => Some((gl, true)),
+        _ => None,
+    };
+    if let Some((goal_level, goal_count_met)) = hub_target
+        && matches!(st.level, 6 | 16 | 26)
+        && !matches!(goal_level, 6 | 16 | 26)
+    {
+        let wrong_ttc = okind == "TtcClock::EnterAt" && goal_level != 14;
+        let wrong_hub_dir = matches!(
+            okind,
+            "Painting::Enter"
+                | "BowserStage::Enter"
+                | "SecretEntrance::Enter"
+                | "StarDoor::Enter"
+                | "BbhEntrance::Enter"
+                | "SunSpot::Stand"
+                | "Tech::Climb3F"
+                | "Tech::EndlessStairsBlj"
+        ) && !o.allows_hub_target(st, goal_level);
+        if wrong_ttc || wrong_hub_dir {
+            return if goal_count_met { 0.02 } else { 0.05 };
+        }
+    }
+
+    // 2. In-course required-star focus (e.g. `TTM:S2` `stars:76+TTM:0x02`).
+    if let crate::config::TrialGoal::Stars { n, req_stars, .. } = tg
+        && (1..=25).contains(&st.course)
+    {
+        let req = req_stars[st.course as usize - 1];
+        if req != 0 {
+            let owned = st.course_stars[st.course as usize - 1];
+            let missing = req & !owned;
+            let missing_cnt = missing.count_ones() as i16;
+            if missing != 0 && st.stars + missing_cnt >= n {
+                let needs_100c = (missing & 0x40) != 0;
+                let red_bit = course_red_coin_star_bit(st.course);
+                let needs_red = red_bit != 0 && (missing & red_bit) != 0;
+                if !needs_100c
+                    && matches!(
+                        okind,
+                        "Coins::ClusterTour"
+                            | "Coins::Milestone"
+                            | "Coins::Reach100"
+                            | "Coins::Spawn100NearStar"
+                            | "TwoStar::CoinRun"
+                            | "TwoStar::WingRing"
+                            | "CoinFormation::Sweep"
+                            | "Moneybag::DupeOscillate"
+                    )
+                {
+                    return 0.15;
+                }
+                if !needs_red
+                    && !needs_100c
+                    && matches!(
+                        okind,
+                        "RedCoin::Next"
+                            | "RedCoin::Chain2"
+                            | "RedCoins::Collect"
+                            | "RedCoin::Ride"
+                            | "WdwRed::Collect"
+                            | "WingRed::Collect"
+                    )
+                {
+                    return 0.15;
+                }
+            }
+        }
+    }
+
+    1.0
+}
+
+/// The GA's totals.
+#[derive(Default, Clone, Copy, Debug)]
+pub struct GaStats {
+    /// GA batches.
+    pub batches: u64,
+    /// GA expansions run (one objective tried each), and pellets made instead
+    /// (modal state, or no objective could start there).
+    pub expansions: u64,
+    pub fallbacks: u64,
+    /// Objectives that could start, summed over expansions.
+    pub eligible: u64,
+    pub met: u64,
+    /// Expansions that added or improved another cell.
+    pub succ: u64,
+    pub added: u64,
+    pub improved: u64,
+    /// Expansions dropped because their source was replaced earlier in the batch.
+    pub stale: u64,
+    pub frames: u64,
+}
+
+/// A GA expansion's result: its rollouts (all from `src`) for the archive,
+/// or a fallback pellet (`op` not `Ga`).
+pub struct GaOut {
+    pub src: usize,
+    pub p: f32,
+    pub op: Operator,
+    pub parts: Vec<Rollout>,
+    pub kind: Option<&'static str>,
+    pub met: bool,
+    pub eligible: usize,
+    /// Every frame emulated: the attempt's and the harvest replays.
+    pub frames: u64,
+}
+
+fn frontier_kind_mult(kind: &str, allow_coins: bool) -> f64 {
+    if allow_coins
+        && matches!(
+            kind,
+            "Coins::ClusterTour"
+                | "Coins::Spawn100NearStar"
+                | "Coins::Reach100"
+                | "Coins::Milestone"
+                | "CoinFormation::Sweep"
+                | "TwoStar::CoinRun"
+                | "TwoStar::WingRing"
+        )
+    {
+        return 2.5;
+    }
+    if matches!(
+        kind,
+        "Coin::Collect"
+            | "CoinFormation::Sweep"
+            | "Coins::Milestone"
+            | "Coins::Reach100"
+            | "OneUp::Collect"
+            | "OneUpTrigger::Touch"
+            | "Heart::Spin"
+            | "Mario::PosDist"
+            | "Mario::Settle"
+            | "Post::Circle"
+            | "Pole::Climb"
+            | "Sign::Read"
+            | "Teleporter::Enter"
+            | "TripleJumpWallKick::Climb"
+            | "WallKick::Climb"
+            | "WallKick::SideFlip"
+            | "WallKick::Chain"
+    ) {
+        return 0.08;
+    }
+    if matches!(kind, "Enemy::Defeat" | "Object::Grab" | "Bobomb::Throw") {
+        return 0.18;
+    }
+    if matches!(kind, "Platform::Ride" | "Platform::Board") {
+        return 0.90;
+    }
+    if kind == "Door::Enter" {
+        return 0.45;
+    }
+    if kind.starts_with("SecretEntrance::")
+        || kind.starts_with("BowserStage::")
+        || kind.starts_with("Pipe::")
+        || kind.starts_with("KeyDoor::")
+        || kind.starts_with("Zone::")
+        || kind.starts_with("Bowser::")
+        || kind.starts_with("Mips::")
+        || kind.starts_with("KoopaRace::")
+        || kind.starts_with("WdwWater::")
+        || matches!(
+            kind,
+            "Mission::BowserCourse"
+                | "Mission::DddSubBoard"
+                | "PurpleSwitch::Press"
+                | "Npc::Talk"
+                | "Tech::Door30Blj"
+                | "Tech::MipsDoor1Clip"
+                | "Tech::MipsClip"
+                | "Tech::Door50Blj"
+                | "Tech::Climb3F"
+                | "Tech::EndlessStairsBlj"
+                | "CapSwitch::CutsceneSkip"
+                | "CapSwitch::Press"
+                | "TtcClock::EnterAt"
+                | "WingRed::Next"
+                | "Tech::ToadHmcKnockback"
+                | "Tech::FastExit"
+                | "Tech::ThiBlj"
+                | "Tech::VcutmBasementSblj"
+                | "Bobomb::GateClip"
+        )
+    {
+        return 8.0;
+    }
+    if kind.starts_with("WarpFloor::") {
+        return 3.5;
+    }
+    if kind.starts_with("WarpHole::") {
+        return 1.5;
+    }
+    if kind.starts_with("Star::")
+        || kind.starts_with("Boss::")
+        || kind.starts_with("WhompKing::")
+        || kind.starts_with("BigBully::")
+        || kind.starts_with("Bully::")
+        || kind.starts_with("Klepto::")
+        || kind.starts_with("Hmc::")
+        || kind.starts_with("Pyramid::")
+        || kind.starts_with("PyramidPillar::")
+        || kind.starts_with("Pillar::")
+        || kind.starts_with("SecretTrigger::")
+        || kind.starts_with("Secrets::")
+        || kind.starts_with("StarDoor::")
+        || kind.starts_with("Painting::")
+        || kind.starts_with("Warp::")
+        || kind.starts_with("Tuxie::")
+        || kind.starts_with("PenguinRace::")
+        || kind.starts_with("RedCoin::")
+        || kind.starts_with("Mission::")
+        || matches!(
+            kind,
+            "Post::Pound" | "Tech::Lblj" | "Tech::WfClimb" | "Cap::Collect" | "Fly::Start"
+        )
+    {
+        return 4.5;
+    }
+    1.0
+}
+
+/// The objectives that may start from `st`, with their pick weights.
+pub fn eligible(st: &St, rng: &mut SmallRng, kinds: Option<&BTreeMap<&'static str, KindStats>>) -> Vec<(Arc<dyn Objective>, f64)> {
+    eligible_focused(st, rng, kinds, None, false, true, true)
+}
+
+/// Approach margin (world units) around an active `RngLens` choke point within which
+/// `Rng::Toggle` GA rollouts are offered (~15-20 frames of approach at run/LJ speed).
+pub(crate) const RNG_LENS_APPROACH_MARGIN: f32 = 600.0;
+
+/// Spatial scoping of `Rng::Toggle`:
+/// - When explicit `--rng-targets` were passed, unlock `Rng::Toggle` inside courses
+///   (non-hub levels) and in any stage without `RngLens` facets so mid-course RNG
+///   branching (e.g. `L4A1` BBH:S6 `--rng-targets 0x807e`) is immediately eligible.
+/// - When the active Stage declares `RngLens` facet(s), ONLY offer `Rng::Toggle` when
+///   Mario is inside or approaching (`<= RNG_LENS_APPROACH_MARGIN`) an active `RngLens`
+///   choke point (respecting its coin/level/area/object gates).
+/// - When the Stage has no `RngLens` facets and no `--rng-targets` were passed, offer
+///   `Rng::Toggle` only if the Stage explicitly sets a positive `Rng::Toggle` weight
+///   (or the atlas declares no `RngLens` facets at all).
+pub(crate) fn rng_toggle_allowed(tree: Option<&Tree>, st: &St) -> bool {
+    rng_toggle_allowed_with_targets(
+        tree,
+        st,
+        obrrt_objectives::extra::tech::rng_grind::has_rng_targets(),
+    )
+}
+
+pub(crate) fn rng_toggle_allowed_with_targets(
+    tree: Option<&Tree>,
+    st: &St,
+    has_explicit_targets: bool,
+) -> bool {
+    let Some(t) = tree else { return true };
+    if has_explicit_targets && !matches!(st.level, 6 | 16 | 26) {
+        return true;
+    }
+    let g = t.group(st) as usize;
+    if g > 0 && t.stage_has_rng_lens(g) {
+        return t.near_rng_lens(st, RNG_LENS_APPROACH_MARGIN);
+    }
+    if has_explicit_targets {
+        return true;
+    }
+    if t.stage_directive_weight(st, "Rng::Toggle").is_some_and(|w| w > 0.0) {
+        return true;
+    }
+    !t.has_any_rng_lens()
+}
+
+/// `--only-kinds`: strict allowlist of directive kinds, installed once at
+/// startup by `run` (None = every kind).
+static ONLY_KINDS: std::sync::OnceLock<Option<Vec<String>>> = std::sync::OnceLock::new();
+
+/// Installs the `--only-kinds` allowlist (first call wins; later calls are ignored).
+pub fn set_only_kinds(kinds: Option<Vec<String>>) {
+    let _ = ONLY_KINDS.set(kinds.filter(|v| !v.is_empty()));
+}
+
+pub fn eligible_focused(
+    st: &St,
+    rng: &mut SmallRng,
+    kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    tree: Option<&Tree>,
+    frontier_focus: bool,
+    allow_red_coins: bool,
+    allow_coins: bool,
+) -> Vec<(Arc<dyn Objective>, f64)> {
+    eligible_with_bindings(
+        st, rng, kinds, None, tree, None, frontier_focus, allow_red_coins, allow_coins, Vec::new(),
+    )
+}
+
+fn kind_alias(kind: &str) -> Option<&'static str> {
+    match kind {
+        "Tech::BrakingHsg" => Some("Tech::CUpBrakingHsg"),
+        "Tech::CUpBrakingHsg" => Some("Tech::BrakingHsg"),
+        _ => None,
+    }
+}
+
+fn is_snap_excluded(kind: &str) -> bool {
+    matches!(
+        kind,
+        "Inverse::GoTo"
+            | "Inverse::Arc"
+            | "Inverse::Wallkick"
+            | "Inverse::Wallclip"
+            | "Inverse::PusherClip"
+            | "Inverse::EnemyLure"
+            | "Inverse::Cannon"
+            | "Inverse::SpeedBuild"
+            | "Tech::HyperWalk"
+            | "Tech::BljRun"
+            | "Tech::Blj"
+            | "Tech::ThiBlj"
+            | "Tech::VcutmBasementSblj"
+            | "Tech::BrakingHsg"
+            | "Tech::CUpBrakingHsg"
+            | "Tech::HyperCrawl"
+            | "Tech::HyperWalkBuild"
+            | "Tech::HyperHoldWalk"
+            | "Tech::HyperShell"
+            | "Tech::SlopeCarryRedirect"
+            | "Tech::SquishCancel"
+            | "Tech::BooOverlap"
+            | "Tech::ShellRejump"
+            | "Swim::Breaststroke"
+    )
+}
+
+#[inline]
+pub(crate) fn matches_directive_entry(pattern: &str, okind: &str) -> bool {
+    obrrt_objectives::kind_matches_pattern(pattern, okind)
+        || kind_alias(okind).is_some_and(|a| obrrt_objectives::kind_matches_pattern(pattern, a))
+}
+
+/// True when the incumbent route has shell-riding frames inside the active speed/trial window,
+/// boosting `Tech::ShellRejump`'s directive weight (`5x`) so shell visits focus on preserving >64 u/f.
+pub(crate) fn route_has_shell_boost(route: Option<&crate::speed::Route>, cfg: &Config) -> bool {
+    let Some(r) = route else {
+        return false;
+    };
+    if r.guide_mode {
+        return false;
+    }
+    let from = cfg.speed.from_frame.max(cfg.trial_from);
+    r.has_shell_frames_in_window(from, cfg.speed.to_frame)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn eligible_with_bindings(
+    st: &St,
+    rng: &mut SmallRng,
+    kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    stage_kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    tree: Option<&Tree>,
+    trial_goal: Option<crate::config::TrialGoal>,
+    frontier_focus: bool,
+    allow_red_coins: bool,
+    allow_coins: bool,
+    bindings: Vec<Arc<dyn Objective>>,
+) -> Vec<(Arc<dyn Objective>, f64)> {
+    eligible_with_bindings_opts(
+        st,
+        rng,
+        kinds,
+        stage_kinds,
+        tree,
+        trial_goal,
+        frontier_focus,
+        allow_red_coins,
+        allow_coins,
+        bindings,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn eligible_with_bindings_opts(
+    st: &St,
+    rng: &mut SmallRng,
+    kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    stage_kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    tree: Option<&Tree>,
+    trial_goal: Option<crate::config::TrialGoal>,
+    frontier_focus: bool,
+    allow_red_coins: bool,
+    allow_coins: bool,
+    bindings: Vec<Arc<dyn Objective>>,
+    shell_window_boost: bool,
+) -> Vec<(Arc<dyn Objective>, f64)> {
+    if st.modal() {
+        return Vec::new();
+    }
+    // Optional strict allowlist of directive kinds (`--only-kinds Tech::PssAbcButtBounce,Tech::PssAbcBrakingHs`).
+    let only_kinds = ONLY_KINDS.get().and_then(|v| v.as_deref());
+    let require_100c = tree.is_some_and(|t| t.require_100c_first(st));
+    let pre_100c_course = (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
+    // When a bound `Inverse::GoTo`, `Inverse::Wallkick`, or `WallKick::Climb` aims >250u
+    // above Mario (e.g. BBH 2F balcony overhang), boost `WallKick::*` /
+    // `TripleJumpWallKick::Climb` eligibility so wall-kick climbs are not starved to ~0.1%.
+    let has_bound_wallkick = bindings.iter().any(|b| b.kind() == "WallKick::Climb");
+    let high_goto_target = bindings.iter().any(|b| {
+        matches!(b.kind(), "Inverse::GoTo" | "Inverse::Wallkick" | "WallKick::Climb")
+            && b.steer_target(st).is_some_and(|p| p[1] - st.pos[1] > 250.0)
+    });
+    // OBRRT_SPEC: plus the declarative objectives (none when unset).
+    // When a Stage explicitly binds `WallKick::Climb` to a target volume, suppress
+    // unbound `Registry` `WallKick::Climb` instances so Mario climbs the target wall
+    // instead of random nearby walls.
+    let scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)> = (obrrt_objectives::Registry
+        .generate(st, rng)
+        .into_iter()
+        .filter(|o| !(has_bound_wallkick && o.kind() == "WallKick::Climb"))
+        .chain(obrrt_spec::extra(st))
+        .chain(bindings))
+        .filter_map(|o| {
+            let okind = o.kind();
+            let is_100c_star = okind == "Star::Collect" && o.key().starts_with("Star100c ");
+            if pre_100c_course
+                && okind == "Star::Collect"
+                && !is_100c_star
+                && (require_100c || (allow_coins && st.coins >= 100))
+            {
+                // Strict 100c-first ordering: never target a course-exiting regular star
+                // before obtaining the course's 100-coin star!
+                return None;
+            }
+            if !allow_red_coins
+                && matches!(
+                    okind,
+                    "RedCoin::Next"
+                        | "RedCoin::Chain2"
+                        | "RedCoin::Ride"
+                        | "RedCoins::CollectNext"
+                        | "WingRed::Next"
+                        | "Mission::ReachRedCoinStar"
+                )
+            {
+                return None;
+            }
+            if !allow_coins
+                && matches!(
+                    okind,
+                    "Coins::Reach100"
+                        | "Coins::Milestone"
+                        | "Coins::ClusterTour"
+                        | "Coins::Spawn100NearStar"
+                        | "CoinFormation::Sweep"
+                        | "BlueCoinSwitch::Chain"
+                        | "Moneybag::DupeOscillate"
+                        | "TwoStar::CoinRun"
+                        | "TwoStar::WingRing"
+                )
+            {
+                return None;
+            }
+            if okind == "Rng::Toggle" && !rng_toggle_allowed(tree, st) {
+                return None;
+            }
+            if let Some(t) = tree
+                && t.exclude_directives()
+                    .iter()
+                    .any(|pat| matches_directive_entry(pat, okind))
+            {
+                return None;
+            }
+            if let Some(ref allow) = only_kinds {
+                if !allow.iter().any(|pat| matches_directive_entry(pat, okind)) {
+                    return None;
+                }
+            }
+            if o.modal() || !o.base_criteria(st) || !o.exists_in(st) {
+                return None;
+            }
+            if mission_star_gated_off(okind, &o.key(), st, trial_goal)
+                || o.target_star().is_some_and(|(c, i)| star_target_gated_off(c, i, st, trial_goal))
+                || hub_target_gated_off(o.as_ref(), st, trial_goal)
+            {
+                return None;
+            }
+            let eta0 = start_eta(o.as_ref(), st);
+            if !eta0.is_finite() {
+                return None;
+            }
+            let eff_ks = stage_kinds
+                .and_then(|sk| sk.get(o.kind()))
+                .filter(|s| s.tried >= 8)
+                .or_else(|| kinds.and_then(|k| k.get(o.kind())));
+            let raw_m = eff_ks.map_or(1.0, KindStats::rate);
+            // Declarative per-Stage directive weights declared in the Atlas JSON take precedence
+            // (0.0 cleanly disables a directive in that Stage; works in both explore and speedup).
+            // Never let a generic `Star::Collect: 0.0` rule accidentally suppress the spawned 100c star itself!
+            let raw_atlas_w = tree.and_then(|t| {
+                t.directive_weight(st, okind)
+                    .or_else(|| kind_alias(okind).and_then(|a| t.directive_weight(st, a)))
+            });
+            let atlas_w = if pre_100c_course && is_100c_star && raw_atlas_w.is_some_and(|w| w <= 0.0) {
+                Some(40.0)
+            } else {
+                raw_atlas_w
+            };
+            if atlas_w.is_some_and(|w| w <= 0.0) {
+                return None;
+            }
+            // Opt-in techniques with default weight 0.0 in existing atlases unless
+            // explicitly enabled via `directive_weights` (or `--only-kinds`).
+            if matches!(okind, "Tech::SquishCancel" | "Tech::BooOverlap")
+                && tree.is_some()
+                && atlas_w.is_none()
+                && only_kinds.is_none()
+            {
+                return None;
+            }
+            let stage_declarative = okind.starts_with("Inverse::") || tree.is_some_and(|t| {
+                t.stage_bonus(st).is_some()
+                    || t.stage_directive_weight(st, okind).is_some()
+                    || kind_alias(okind).is_some_and(|a| t.stage_directive_weight(st, a).is_some())
+            });
+            let mut fm = atlas_w.unwrap_or_else(|| if frontier_focus && !okind.starts_with("Inverse::") { frontier_kind_mult(okind, allow_coins) } else { 1.0 });
+            // Fast strict-16-star hub routing (legacy fallback ONLY for non-declarative stages
+            // that do not declare per-Stage `stage_bonus` or `directive_weights`, preserving
+            // 100% compatibility for `star16.json` while never interfering with `star120_jp.json`):
+            if frontier_focus && !stage_declarative && st.keys == 0 {
+                let k = o.kind();
+                if st.level == 6 && st.area == 1 && st.stars >= 9 {
+                    let behind_8star = obrrt_objectives::extra::tech::lblj::behind_door(st);
+                    let in_bob_room = st.pos[0] < -3100.0 && st.pos[2] > -1600.0;
+                    let in_ccm_room = st.pos[0] < -1500.0 && st.pos[2] < -1150.0 && st.pos[1] < 350.0;
+                    if behind_8star {
+                        // Actually inside the BitDW corridor behind the 8* door: ONLY enter BitDW!
+                        if k == "BowserStage::Enter" {
+                            fm = 32.0;
+                        } else {
+                            return None;
+                        }
+                    } else if in_bob_room {
+                        // Inside BoB room at 9*: exit wooden door into Lobby!
+                        if k == "Door::Enter" {
+                            fm = 32.0;
+                        } else {
+                            fm = 0.05;
+                        }
+                    } else if in_ccm_room {
+                        // Inside CCM room at 9*: exit CCM 3* StarDoor back into Lobby!
+                        if k == "StarDoor::Enter"
+                            && o.steer_target(st).is_some_and(|p| p[0] < -1500.0 && p[1] < 350.0)
+                        {
+                            fm = 32.0;
+                        } else {
+                            fm = 0.05;
+                        }
+                    } else if k == "StarDoor::Enter"
+                        && o.steer_target(st).is_some_and(|p| p[0] < -2000.0 && p[1] > 350.0)
+                    {
+                        fm = 32.0;
+                    } else if k == "BowserStage::Enter" {
+                        fm = 12.0;
+                    } else if matches!(k, "StarDoor::Enter" | "Painting::Enter" | "SecretEntrance::Enter") {
+                        return None;
+                    } else {
+                        fm = 0.05;
+                    }
+                } else if st.level == 6 && st.area == 1 && st.stars >= 1 && st.stars < 9 {
+                    let okey = o.key().to_lowercase();
+                    let pss_stars = st.course_stars[18].count_ones();
+                    let wf_stars = st.course_stars[1].count_ones();
+                    let ccm_stars = st.course_stars[3].count_ones();
+                    let in_wf_room = st.pos[0] > 350.0 && st.pos[2] < -1074.0 && st.pos[1] < 350.0;
+                    let in_ccm_room = st.pos[0] < -1500.0 && st.pos[2] < -1150.0 && st.pos[1] < 350.0;
+                    let in_pss_room = st.pos[1] > 400.0 && st.pos[2] < -1074.0;
+                    if okey.contains("jrb") || okey.contains("bob") {
+                        return None;
+                    } else if in_wf_room {
+                        // Collect 4 fast WF stars (Wall, Whomp, Wild Blue, Top of Fortress) right here!
+                        if wf_stars < 4 {
+                            if k == "Painting::Enter" {
+                                fm = 32.0;
+                            } else {
+                                return None;
+                            }
+                        } else if k == "StarDoor::Enter" {
+                            fm = 32.0;
+                        } else {
+                            return None;
+                        }
+                    } else if in_ccm_room {
+                        // Collect 2 fast CCM stars (Slide + Tuxie) right here!
+                        if ccm_stars < 2 {
+                            if k == "Painting::Enter" {
+                                fm = 32.0;
+                            } else {
+                                return None;
+                            }
+                        } else if k == "StarDoor::Enter" {
+                            fm = 32.0;
+                        } else {
+                            return None;
+                        }
+                    } else if in_pss_room {
+                        if pss_stars < 2 {
+                            if k == "SecretEntrance::Enter" {
+                                fm = 32.0;
+                            } else {
+                                return None;
+                            }
+                        } else if matches!(k, "StarDoor::Enter" | "Door::Enter") {
+                            fm = 32.0;
+                        } else {
+                            return None;
+                        }
+                    } else if wf_stars < 4 {
+                        // Head straight to WF!
+                        if k == "Painting::Enter" && okey.contains("wf") {
+                            fm = 32.0;
+                        } else if k == "StarDoor::Enter"
+                            && o.steer_target(st).is_some_and(|p| p[0] > 0.0 && p[1] < 350.0 && p[2] < -500.0)
+                        {
+                            fm = 32.0;
+                        } else if matches!(k, "StarDoor::Enter" | "Painting::Enter" | "SecretEntrance::Enter") {
+                            return None;
+                        } else {
+                            fm = 0.05;
+                        }
+                    } else if ccm_stars < 2 {
+                        // After WF stars (7*), head straight to CCM for Stars #8 & #9!
+                        if k == "Painting::Enter" && okey.contains("ccm") {
+                            fm = 32.0;
+                        } else if k == "StarDoor::Enter"
+                            && o.steer_target(st).is_some_and(|p| p[0] < -1500.0 && p[1] < 350.0)
+                        {
+                            fm = 32.0;
+                        } else if matches!(k, "StarDoor::Enter" | "Painting::Enter" | "SecretEntrance::Enter") {
+                            return None;
+                        } else {
+                            fm = 0.05;
+                        }
+                    } else if k == "Door::Enter" {
+                        fm = 0.05;
+                    }
+                } else if st.level == 27 {
+                    let has_box = st.has_star(19, 0);
+                    let has_fast = st.has_star(19, 1);
+                    if has_box && k == "Object::Break" {
+                        return None;
+                    }
+                    if has_fast && k == "Mission::PssUnder21" {
+                        return None;
+                    }
+                    if has_box && !has_fast {
+                        if matches!(k, "Mission::PssUnder21" | "Mission::PssSlideFinish" | "Star::Collect") {
+                            fm = 26.0;
+                        } else {
+                            fm = 0.25;
+                        }
+                    }
+                }
+            }
+            if frontier_focus && !stage_declarative && st.level == 6 && st.keys == 1 && st.stars >= 8 && st.stars < 15 {
+                let k = o.kind();
+                if st.area == 1 {
+                    // Lobby with Key 1 & >=8*: go straight down Basement KeyDoor!
+                    if matches!(k, "KeyDoor::Enter" | "Door::Enter") {
+                        fm = 24.0;
+                    } else {
+                        fm = 0.02;
+                    }
+                } else if st.area == 3 {
+                    // Basement <15*: grab Basement Toad (free ~300f star!), then fast LLL (2*), HMC (2*), and SSL (1-2*)!
+                    let okey = o.key().to_lowercase();
+                    let hmc_stars = st.course_stars[5].count_ones();
+                    let lll_stars = st.course_stars[6].count_ones();
+                    let ssl_stars = st.course_stars[7].count_ones();
+                    if (okey.contains("hmc") && hmc_stars >= 2)
+                        || (okey.contains("lll") && lll_stars >= 2)
+                        || (okey.contains("ssl") && ssl_stars >= 2)
+                        || okey.contains("ddd")
+                    {
+                        return None;
+                    }
+                    if k == "Star::Collect" {
+                        // Immediately collect Basement Toad's spawned star!
+                        fm = 40.0;
+                    } else if k == "Npc::Talk" {
+                        fm = 32.0;
+                    } else if matches!(k, "Painting::Enter" | "WarpFloor::Enter" | "SecretEntrance::Enter") {
+                        fm = 28.0;
+                    } else if k == "Door::Enter" {
+                        fm = 12.0;
+                    } else if matches!(k, "KeyDoor::Enter" | "StarDoor::Enter") {
+                        fm = 0.02;
+                    }
+                }
+            }
+            if frontier_focus && !stage_declarative && st.level == 22 && st.area == 1 && st.stars == 14 && !st.has_star(7, 3) {
+                let k = o.kind();
+                if matches!(k, "Star::Collect" | "Mission::ReachStar") {
+                    fm = 32.0;
+                } else if k == "RedCoin::Next" && st.red_coins > 0 {
+                    // Already mid-red-coin run: preserve RedCoin::Next priority.
+                } else if k == "WarpHole::Enter" {
+                    return None;
+                } else {
+                    fm = 0.10;
+                }
+            }
+            // Castle hub phase routing for CastleGrounds, Lobby_Key1/2, Basement_MipsClip/PostSub/Key2,
+            // Upstairs_Key2, BitDW/BitFS/BitS, and DDD Area 1 now live declaratively in the Atlas JSON
+            // (`Stage.directive_weights` + `Stage.directive_rules`).
+            // DDD Area 2 dynamic switch-state gating:
+            // dock purple `!` switch -> climbing the spawned block staircase ->
+            // grabbing the star on top of Bowser's Sub!
+            if frontier_focus && !stage_declarative && st.level == 23 && st.area == 2 && !st.has_star(9, 0) {
+                let k = o.kind();
+                let sw_on = st.objects().iter().any(|ob| ob.bhv_name() == "bhvFloorSwitchHiddenObjects" && ob.action != 0);
+                if sw_on || st.pos[1] >= 180.0 {
+                    if matches!(k, "Mission::DddSubBoard" | "Star::Collect") {
+                        fm = 22.0;
+                    } else {
+                        fm = 0.05;
+                    }
+                } else if k == "PurpleSwitch::Press" {
+                    fm = 20.0;
+                } else if matches!(k, "Chest::Open" | "WaterRing::SwimThrough" | "RedCoin::Next" | "WarpFloor::Enter") {
+                    fm = 0.05;
+                }
+            }
+            fm *= trial_goal_focus_mult(o.as_ref(), st, trial_goal);
+            if okind == "Rng::Toggle"
+                && obrrt_objectives::extra::tech::rng_grind::has_rng_targets()
+                && !matches!(st.level, 6 | 16 | 26)
+                && tree.is_none_or(|t| t.stage_directive_weight(st, "Rng::Toggle").is_none())
+            {
+                fm = fm.max(4.0);
+            }
+            if okind == "Tech::ShellRejump" && shell_window_boost {
+                fm *= 5.0;
+            }
+            let high_wk_boost = high_goto_target
+                && matches!(
+                    okind,
+                    "WallKick::Climb" | "WallKick::SideFlip" | "TripleJumpWallKick::Climb" | "WallKick::Redirect"
+                );
+            if high_wk_boost {
+                fm = fm.max(6.0) * 3.0;
+            }
+            // Optional near-star boost declared on the Atlas Root (`near_star_boost: [max_eta, weight]`).
+            let near_star = tree.and_then(|t| t.near_star_boost());
+            let star_far_or_pre100c =
+                o.kind() == "Star::Collect" && ((allow_coins && st.coins < 100 && !is_100c_star) || eta0 > 200.0);
+            let (fm, m) = if frontier_focus
+                && o.kind() == "Star::Collect"
+                && near_star.is_some_and(|(max_e, _)| eta0 < max_e)
+                && atlas_w != Some(0.0)
+                && !(allow_coins && st.coins < 100 && !is_100c_star)
+                && !eff_ks.is_some_and(KindStats::is_dead_throttled)
+            {
+                (near_star.unwrap().1, raw_m.max(0.35))
+            } else if high_wk_boost && (atlas_w.is_some_and(|w| w >= 8.0) || (okind == "WallKick::Climb" && has_bound_wallkick)) {
+                // Explicitly upweighted or stage-bound wall-kick directives under a high (>250u)
+                // target keep a bounded exploration floor so dead-throttling doesn't starve them to 0.1%.
+                (fm, raw_m.max(0.15))
+            } else {
+                kind_bandit_mult(eff_ks, fm, frontier_focus, star_far_or_pre100c)
+            };
+            let w = o.obj_weight(st) * m * fm;
+            let explicit_dead = eff_ks.is_some_and(|s| {
+                (s.tried >= EXPLICIT_HIGH_WEIGHT_TRIALS && s.met == 0)
+                    || (s.tried >= 35 && (s.met as f64) / (s.tried as f64) < 0.02)
+            });
+            let floor_aw = atlas_w
+                .filter(|&aw| aw >= EXPLICIT_HIGH_WEIGHT_MIN && !star_far_or_pre100c && !explicit_dead);
+            (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
+        })
+        .collect();
+    apply_explicit_high_weight_floors(scored)
+}
+
+/// Index drawn with probability ∝ weight.
+fn pick(weights: impl Iterator<Item = f64> + Clone, rng: &mut SmallRng) -> usize {
+    let total: f64 = weights.clone().sum();
+    let mut x = rng.random::<f64>() * total;
+    let mut last = 0;
+    for (i, w) in weights.enumerate() {
+        last = i;
+        if x < w {
+            return i;
+        }
+        x -= w;
+    }
+    last
+}
+
+/// One GA expansion of cell `src` (see the module doc).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn expand(
+    w: &mut Worker,
+    archive: &Archive,
+    tree: &Tree,
+    cfg: &Config,
+    kinds: &BTreeMap<&'static str, KindStats>,
+    stage_kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    guide: Option<&crate::speed::Route>,
+    mut src: usize,
+    mut rng: SmallRng,
+) -> Result<GaOut> {
+    let mut cell = &archive.cells[src];
+    let mut p = cell.p();
+    archive.restore(&mut w.ga.base, cell.node as usize)?;
+    let mut st = read_state(&w.ga.base, cell.frames, true);
+    let allow_red_coins = tree.tracks_red_coins(&st);
+    let allow_coins = tree.tracks_coins(&st);
+    let bindings = crate::bindings::objectives(&w.ga.base, &st, tree, archive, cell, guide);
+    let shell_boost = route_has_shell_boost(guide, cfg);
+    let cands = eligible_with_bindings_opts(
+        &st,
+        &mut rng,
+        cfg.ga.learn.then_some(kinds),
+        cfg.ga.learn.then_some(stage_kinds).flatten(),
+        Some(tree),
+        archive.trial_goal,
+        cfg.frontier_bias > 0.0,
+        allow_red_coins,
+        allow_coins,
+        bindings,
+        shell_boost,
+    );
+    if cands.is_empty() {
+        let (op, inputs) = plan(archive, cfg, src, &mut rng);
+        let r = w.play(archive, tree, cfg, src, inputs, false)?;
+        let frames = r.inputs.len() as u64;
+        return Ok(GaOut { src, p, op, parts: vec![r], kind: None, met: false, eligible: 0, frames });
+    }
+    let (obj, _) = &cands[pick(cands.iter().map(|c| c.1), &mut rng)];
+    let obj: Arc<dyn Objective> = if obj.kind() == "Tech::ShellRejump"
+        && let Some(r) = guide.filter(|r| !r.guide_mode)
+    {
+        let rc = r.ref_coins_slice(st.frame, 130);
+        Arc::new(obrrt_objectives::extra::tech::shell_rejump::ShellRejump::new(&st).with_ref_coins(rc))
+    } else {
+        obj.clone()
+    };
+
+    // Goal-guided closest-bucket snap (RRT-style frontier jump inside the Atlas!):
+    // Once a Directive is chosen, snap from the sampled cell to the controllable bucket
+    // in the Stage (same `(keys, stars, ddd_sub)` — and same lane only for counter/hold
+    // Directives like `RedCoin::Next`, `Tech::MipsClip`, `Bowser::ThrowAtBomb`!) that is
+    // physically closest to the Directive's steer target (with a visit penalty).
+    if cfg.frontier_bias > 0.0
+        && !is_snap_excluded(obj.kind())
+        && rng.random_bool(0.88)
+        && let Some(tgt) = obj.steer_target(&st)
+    {
+        let grp = &archive.groups[cell.group as usize];
+        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
+        let stay_in_lane = matches!(
+            obj.kind(),
+            "RedCoin::Next"
+                | "RedCoin::Chain2"
+                | "RedCoin::Ride"
+                | "WingRed::Next"
+                | "Hmc::DriveCoin"
+                | "Mission::ReachRedCoinStar"
+                | "Secrets::Tour"
+                | "SecretTrigger::Touch"
+                | "Mission::ReachHiddenStar"
+                | "Pyramid::TopHole"
+                | "PyramidPillar::Touch"
+                | "Tech::MipsDoor1Clip"
+                | "Tech::MipsClip"
+                | "Bowser::ThrowAtBomb"
+                | "Tuxie::ReturnBaby"
+        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
+            || st.holding
+            || keep_coins;
+        let pool: &[u32] = if stay_in_lane {
+            grp.lanes
+                .get(cell.lane as usize)
+                .map(|l| l.cells.as_slice())
+                .filter(|c| !c.is_empty())
+                .unwrap_or(&grp.cells)
+        } else {
+            &grp.cells
+        };
+        let my_prog = crate::speed::progress(cell);
+        let mut best_cand: Option<(usize, f32)> = None;
+        let path_guide = if obj.kind() == "Mission::BowserCourse" {
+            obrrt_objectives::extra::slides::bowser_path(st.level as u32)
+        } else if obj.kind() == "Tech::MipsDoor1Clip" {
+            Some(obrrt_objectives::extra::slides::mips_north())
+        } else if obj.kind() == "Tech::MipsClip" {
+            Some(obrrt_objectives::extra::slides::mips_clip())
+        } else if obj.kind() == "Mission::DddSubBoard" {
+            Some(obrrt_objectives::extra::slides::ddd_sub())
+        } else if obj.kind() == "Mission::CcmSlideFinish" {
+            Some(obrrt_objectives::extra::slides::ccm())
+        } else if obj.kind() == "Mission::PssSlideFinish" {
+            Some(obrrt_objectives::extra::slides::pss())
+        } else {
+            None
+        };
+        for &cid in pool {
+            let i = cid as usize;
+            let c = &archive.cells[i];
+            if c.busy
+                || c.dominated
+                || !archive.in_search_window(c.frames, cfg.speed.from_frame, cfg.speed.to_frame)
+                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
+                || (keep_coins && c.coins < cell.coins)
+            {
+                continue;
+            }
+            let score = if let Some(sp) = path_guide {
+                let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
+                let max_off = if st.level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
+                if pr.off > max_off {
+                    continue;
+                }
+                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
+            } else {
+                let dx = c.pos[0] as f32 - tgt[0];
+                let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
+                let dz = c.pos[2] as f32 - tgt[2];
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
+            };
+            if best_cand.is_none_or(|(_, bs)| score < bs) {
+                best_cand = Some((i, score));
+            }
+        }
+        if let Some((best_i, _)) = best_cand
+            && best_i != src
+        {
+            let c2 = &archive.cells[best_i];
+            archive.restore(&mut w.ga.tmp, c2.node as usize)?;
+            let st2 = read_state(&w.ga.tmp, c2.frames, true);
+            if !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj.as_ref(), &st2).is_finite() {
+                // `copy_from` (NOT `sync_from`) so `w.ga.base` never installs a
+                // userfaultfd DirtyTracker that traps on subsequent `restore()` writes.
+                w.ga.base.copy_from(&w.ga.tmp)?;
+                src = best_i;
+                cell = c2;
+                p = cell.p();
+                st = st2;
+            }
+        }
+    }
+
+    let novel = |_: u64, _: u32| true;
+    let pack = |_: &SaveState| Delta::none();
+    let req = DenseReq {
+        modes: Modes { last_gen: true, ..Default::default() },
+        grid: 64.0,
+        cap: 0,
+        novel: &novel,
+        // No saves: the harvest replays the inputs itself.
+        replay_max: u32::MAX,
+        start_dist: 0,
+        pack: &pack,
+    };
+    let dense = (cfg.ga.harvest != Harvest::Winner).then_some(&req);
+    let att = w.ga.attempt_full(&[obj.as_ref()], &st, None, &mut rng, cfg.ga.params, None, dense)?;
+    let met = att.segments.first().is_some_and(|s| s.success);
+    let mut frames = att.frames;
+
+    // The rollouts to merge: the winner's committed inputs, then (ends / all)
+    // each last-generation rollout's.
+    let mut runs: Vec<(Vec<GamePad>, bool)> = Vec::new();
+    let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+    if !winner.is_empty() {
+        runs.push((winner, true));
+    }
+    if let Some(d) = &att.dense {
+        for c in &d.cands {
+            if !c.inputs.is_empty() {
+                runs.push((c.inputs.clone(), cfg.ga.harvest == Harvest::All));
+            }
+        }
+    }
+    let mut parts = Vec::with_capacity(runs.len());
+    let g = &mut w.ga;
+    for (inputs, every) in runs {
+        g.tmp.sync_from(&g.base)?;
+        frames += inputs.len() as u64;
+        parts.push(play_on(&mut g.tmp, archive, tree, cfg, src, inputs, false, every)?);
+    }
+    Ok(GaOut { src, p, op: Operator::Ga, parts, kind: Some(obj.kind()), met, eligible: cands.len(), frames })
+}
+
+/// Self-contained Directive GA job planned on the coordinator and executed
+/// 100% lock-free on an async worker thread.
+pub(crate) struct DirectivePlan {
+    pub src: usize,
+    pub node: usize,
+    pub frames: u32,
+    pub p: f32,
+    pub busy: bool,
+    pub start_zone: u32,
+    pub save: SaveState,
+    pub obj: Arc<dyn Objective>,
+    pub eligible: usize,
+}
+
+/// Coordinator-side planner for async Directive GA jobs. Assumes `game` already
+/// holds cell `src`'s state; may snap `src` to a closer frontier bucket when
+/// `cfg.frontier_bias > 0.0`.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_directive_job(
+    game: &mut SM64Game,
+    archive: &Archive,
+    tree: &Tree,
+    cfg: &Config,
+    kinds: &BTreeMap<&'static str, KindStats>,
+    stage_kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    guide: Option<&crate::speed::Route>,
+    mut src: usize,
+    rng: &mut SmallRng,
+) -> Result<Option<DirectivePlan>> {
+    let mut cell = &archive.cells[src];
+    let st = read_state(game, cell.frames, true);
+    let allow_red_coins = tree.tracks_red_coins(&st);
+    let allow_coins = tree.tracks_coins(&st);
+    let bindings = crate::bindings::objectives(game, &st, tree, archive, cell, guide);
+    let shell_boost = route_has_shell_boost(guide, cfg);
+    let cands = eligible_with_bindings_opts(
+        &st,
+        rng,
+        cfg.ga.learn.then_some(kinds),
+        cfg.ga.learn.then_some(stage_kinds).flatten(),
+        Some(tree),
+        archive.trial_goal,
+        cfg.frontier_bias > 0.0,
+        allow_red_coins,
+        allow_coins,
+        bindings,
+        shell_boost,
+    );
+    if cands.is_empty() {
+        return Ok(None);
+    }
+    let (obj, _) = &cands[pick(cands.iter().map(|c| c.1), rng)];
+    let obj: Arc<dyn Objective> = if obj.kind() == "Tech::ShellRejump"
+        && let Some(r) = guide.filter(|r| !r.guide_mode)
+    {
+        let rc = r.ref_coins_slice(st.frame, 130);
+        Arc::new(obrrt_objectives::extra::tech::shell_rejump::ShellRejump::new(&st).with_ref_coins(rc))
+    } else {
+        obj.clone()
+    };
+    let eligible = cands.len();
+
+    if cfg.frontier_bias > 0.0
+        && !is_snap_excluded(obj.kind())
+        && rng.random_bool(0.88)
+        && let Some(tgt) = obj.steer_target(&st)
+    {
+        let grp = &archive.groups[cell.group as usize];
+        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
+        let stay_in_lane = matches!(
+            obj.kind(),
+            "RedCoin::Next"
+                | "RedCoin::Chain2"
+                | "RedCoin::Ride"
+                | "WingRed::Next"
+                | "Hmc::DriveCoin"
+                | "Mission::ReachRedCoinStar"
+                | "Secrets::Tour"
+                | "SecretTrigger::Touch"
+                | "Mission::ReachHiddenStar"
+                | "Pyramid::TopHole"
+                | "PyramidPillar::Touch"
+                | "Tech::MipsDoor1Clip"
+                | "Tech::MipsClip"
+                | "Bowser::ThrowAtBomb"
+                | "Tuxie::ReturnBaby"
+        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
+            || st.holding
+            || keep_coins;
+        let pool: &[u32] = if stay_in_lane {
+            grp.lanes
+                .get(cell.lane as usize)
+                .map(|l| l.cells.as_slice())
+                .filter(|c| !c.is_empty())
+                .unwrap_or(&grp.cells)
+        } else {
+            &grp.cells
+        };
+        let my_prog = crate::speed::progress(cell);
+        let mut best_cand: Option<(usize, f32)> = None;
+        let path_guide = if obj.kind() == "Mission::BowserCourse" {
+            obrrt_objectives::extra::slides::bowser_path(st.level as u32)
+        } else if obj.kind() == "Tech::MipsDoor1Clip" {
+            Some(obrrt_objectives::extra::slides::mips_north())
+        } else if obj.kind() == "Tech::MipsClip" {
+            Some(obrrt_objectives::extra::slides::mips_clip())
+        } else if obj.kind() == "Mission::DddSubBoard" {
+            Some(obrrt_objectives::extra::slides::ddd_sub())
+        } else if obj.kind() == "Mission::CcmSlideFinish" {
+            Some(obrrt_objectives::extra::slides::ccm())
+        } else if obj.kind() == "Mission::PssSlideFinish" {
+            Some(obrrt_objectives::extra::slides::pss())
+        } else {
+            None
+        };
+        for &cid in pool {
+            let i = cid as usize;
+            let c = &archive.cells[i];
+            if c.busy
+                || c.dominated
+                || !archive.in_search_window(c.frames, cfg.speed.from_frame, cfg.speed.to_frame)
+                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
+                || (keep_coins && c.coins < cell.coins)
+            {
+                continue;
+            }
+            let score = if let Some(sp) = path_guide {
+                let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
+                let max_off = if st.level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
+                if pr.off > max_off {
+                    continue;
+                }
+                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
+            } else {
+                let dx = c.pos[0] as f32 - tgt[0];
+                let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
+                let dz = c.pos[2] as f32 - tgt[2];
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
+            };
+            if best_cand.is_none_or(|(_, bs)| score < bs) {
+                best_cand = Some((i, score));
+            }
+        }
+        if let Some((best_i, _)) = best_cand
+            && best_i != src
+        {
+            let c2 = &archive.cells[best_i];
+            let backup = game.save_state();
+            archive.restore(game, c2.node as usize)?;
+            let st2 = read_state(game, c2.frames, true);
+            if !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj.as_ref(), &st2).is_finite() {
+                src = best_i;
+                cell = c2;
+                let _ = st2;
+            } else {
+                game.load_state(&backup)?;
+            }
+        }
+    }
+    let node = cell.node as usize;
+    Ok(Some(DirectivePlan {
+        src,
+        node,
+        frames: cell.frames,
+        p: cell.p(),
+        busy: cell.busy,
+        start_zone: archive.nodes[node].zone,
+        save: game.save_state(),
+        obj,
+        eligible,
+    }))
+}
+
+/// Coordinator-side planner that launches `Tech::ShellRejump` directly from an incumbent
+/// `JUMP/FALL -> GROUND` shell-landing seed (`Speed::shell_seeds`), attaching the incumbent's
+/// exact coin curve so the GA stays on the 100-coin line while fixing missed 1f re-jumps.
+pub(crate) fn plan_shell_rejump_seed_job(
+    game: &mut SM64Game,
+    archive: &Archive,
+    tree: &Tree,
+    seed: &crate::speed::ShellLandingSeed,
+) -> Result<Option<DirectivePlan>> {
+    use obrrt_objectives::extra::tech::shell_rejump::ShellRejump;
+    if let Some(allow) = ONLY_KINDS.get().and_then(|v| v.as_deref())
+        && !allow.iter().any(|pat| matches_directive_entry(pat, "Tech::ShellRejump"))
+    {
+        return Ok(None);
+    }
+    if tree
+        .exclude_directives()
+        .iter()
+        .any(|pat| matches_directive_entry(pat, "Tech::ShellRejump"))
+    {
+        return Ok(None);
+    }
+    archive.restore(game, seed.node)?;
+    let st = read_state(game, seed.frame, true);
+    if !ShellRejump::applies(&st) {
+        return Ok(None);
+    }
+    if tree.directive_weight(&st, "Tech::ShellRejump").is_some_and(|w| w <= 0.0) {
+        return Ok(None);
+    }
+    let obj: Arc<dyn Objective> = Arc::new(ShellRejump::new(&st).with_ref_coins(seed.ref_coins.clone()));
+    Ok(Some(DirectivePlan {
+        src: seed.src,
+        node: seed.node,
+        frames: seed.frame,
+        p: seed.p,
+        busy: false,
+        start_zone: seed.start_zone,
+        save: game.save_state(),
+        obj,
+        eligible: 1,
+    }))
+}
+
+/// Lock-free worker execution of a [`DirectivePlan`]. Returns `(runs, kind, met, sim_frames)`.
+pub(crate) fn run_directive_job(
+    w: &mut Worker,
+    cfg: &Config,
+    save: &SaveState,
+    cell_frames: u32,
+    obj: &dyn Objective,
+    mut rng: SmallRng,
+) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
+    w.ga.base.load_state(save)?;
+    let st = read_state(&w.ga.base, cell_frames, true);
+    let novel = |_: u64, _: u32| true;
+    let pack = |_: &SaveState| Delta::none();
+    let req = DenseReq {
+        modes: Modes { last_gen: true, ..Default::default() },
+        grid: 64.0,
+        cap: 0,
+        novel: &novel,
+        replay_max: u32::MAX,
+        start_dist: 0,
+        pack: &pack,
+    };
+    let dense = (cfg.ga.harvest != Harvest::Winner).then_some(&req);
+    let att = w.ga.attempt_full(&[obj], &st, None, &mut rng, cfg.ga.params, None, dense)?;
+    let met = att.segments.first().is_some_and(|s| s.success);
+    let mut runs: Vec<(Vec<GamePad>, bool)> = Vec::new();
+    let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
+    if !winner.is_empty() {
+        runs.push((winner, true));
+    }
+    if let Some(d) = &att.dense {
+        for c in &d.cands {
+            if !c.inputs.is_empty() {
+                runs.push((c.inputs.clone(), cfg.ga.harvest == Harvest::All));
+            }
+        }
+    }
+    Ok((runs, obj.kind(), met, att.frames))
+}
+
+#[cfg(test)]
+mod speedbuild_ga_tests {
+    use super::*;
+    use rand::SeedableRng;
+    use serde_json::json;
+
+    #[test]
+    fn braking_hsg_alias_and_snap_exclusions_work() {
+        for k in [
+            "Inverse::SpeedBuild",
+            "Tech::BrakingHsg",
+            "Tech::CUpBrakingHsg",
+            "Tech::HyperCrawl",
+            "Tech::HyperWalkBuild",
+            "Tech::HyperHoldWalk",
+            "Tech::HyperShell",
+            "Tech::SlopeCarryRedirect",
+        ] {
+            assert!(is_snap_excluded(k), "{k} must be excluded from closest-bucket snap");
+        }
+        assert_eq!(kind_alias("Tech::BrakingHsg"), Some("Tech::CUpBrakingHsg"));
+        assert_eq!(kind_alias("Tech::CUpBrakingHsg"), Some("Tech::BrakingHsg"));
+
+        // Legacy atlas using `Tech::CUpBrakingHsg` in `exclude_directives` suppresses `Tech::BrakingHsg`!
+        let excluded_spec = json!({
+            "kind": "Root",
+            "params": { "exclude_directives": ["Tech::CUpBrakingHsg"] },
+            "children": [{ "kind": "Stage", "params": { "level": 24 } }]
+        });
+        let tree_ex = Tree::load(&excluded_spec.to_string()).unwrap();
+        let mut st = St {
+            level: 24,
+            area: 1,
+            pos: [0.0, 500.0, 0.0],
+            floor_y: 500.0,
+            floor_type: 0x13,
+            floor_normal: [0.0, 0.90, (1.0f32 - 0.81).sqrt()],
+            action: 0x0400_0445, // ACT_BRAKING
+            forward_vel: 40.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(Vec::new()));
+        let mut rng = SmallRng::seed_from_u64(42);
+        // Baseline: without exclusion, Tech::BrakingHsg IS eligible!
+        let base_spec = json!({
+            "kind": "Root",
+            "children": [{ "kind": "Stage", "params": { "level": 24 } }]
+        });
+        let tree_base = Tree::load(&base_spec.to_string()).unwrap();
+        let cands_base = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_base), None, true, false, false, vec![]);
+        assert!(
+            cands_base.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
+            "baseline stage must include Tech::BrakingHsg on steep ice"
+        );
+        let cands_ex = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_ex), None, true, false, false, vec![]);
+        assert!(
+            !cands_ex.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
+            "exclude_directives: [Tech::CUpBrakingHsg] must exclude Tech::BrakingHsg"
+        );
+
+        // Legacy atlas using `Tech::CUpBrakingHsg: 0.0` in Stage `directive_weights` also disables `Tech::BrakingHsg`!
+        let zero_spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 24,
+                    "directive_weights": { "Tech::CUpBrakingHsg": 0.0 }
+                }
+            }]
+        });
+        let tree_zero = Tree::load(&zero_spec.to_string()).unwrap();
+        let cands_zero = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_zero), None, true, false, false, vec![]);
+        assert!(
+            !cands_zero.iter().any(|(o, _)| o.kind() == "Tech::BrakingHsg"),
+            "directive_weights Tech::CUpBrakingHsg: 0.0 must disable Tech::BrakingHsg"
+        );
+    }
+
+    #[test]
+    fn squish_cancel_is_opt_in_by_default_and_activates_when_enabled_in_atlas() {
+        assert!(is_snap_excluded("Tech::SquishCancel"));
+
+        let mut sq = St {
+            level: 14,
+            area: 1,
+            pos: [761.0, -4496.0, -856.0],
+            floor_y: -4510.0,
+            ceil_y: -4424.2,
+            floor_normal: [0.60, 0.53, -0.60],
+            ceil_normal: [0.64, -0.46, -0.62],
+            floor_obj: Some(10),
+            ceil_obj: Some(11),
+            action: obrrt_core::ACT_SQUISHED,
+            squish_timer: 0xFF,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        sq.objects = Some(Arc::new(Vec::new()));
+
+        let mut rng = SmallRng::seed_from_u64(7);
+
+        // Existing atlas without Tech::SquishCancel in directive_weights -> default weight 0.0 (disabled).
+        let default_spec = json!({
+            "kind": "Root",
+            "children": [{ "kind": "Stage", "params": { "level": 14, "area": 1 } }]
+        });
+        let tree_default = Tree::load(&default_spec.to_string()).unwrap();
+        let cands_default =
+            eligible_with_bindings(&sq, &mut rng, None, None, Some(&tree_default), None, true, false, false, vec![]);
+        assert!(
+            !cands_default.iter().any(|(o, _)| o.kind() == "Tech::SquishCancel"),
+            "Tech::SquishCancel must default to weight 0.0 in atlases that do not enable it"
+        );
+
+        // Atlas explicitly enabling Tech::SquishCancel + SquishState facet validates & activates cleanly.
+        let enabled_spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 14,
+                    "area": 1,
+                    "directive_weights": { "Tech::SquishCancel": 16.0 }
+                },
+                "children": [
+                    { "kind": "SquishState", "name": "Squish", "params": { "level": 14, "area": 1 } }
+                ]
+            }]
+        });
+        let report = crate::validate::validate_atlas_str("squish_test", &enabled_spec.to_string());
+        assert!(report.ok, "atlas with SquishState + Tech::SquishCancel must validate: {:?}", report.findings);
+
+        let tree_enabled = Tree::load(&enabled_spec.to_string()).unwrap();
+        let cands_enabled =
+            eligible_with_bindings(&sq, &mut rng, None, None, Some(&tree_enabled), None, true, false, false, vec![]);
+        assert!(
+            cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::SquishCancel" && *w > 0.0),
+            "Tech::SquishCancel must activate with positive weight when enabled in atlas"
+        );
+    }
+
+    #[test]
+    fn boo_overlap_is_opt_in_by_default_and_activates_when_enabled_in_atlas() {
+        assert!(is_snap_excluded("Tech::BooOverlap"));
+
+        let b_addr = obrrt_core::bhv_addr("bhvGhostHuntBoo").unwrap();
+        let mk_boo = |slot: u16, pos: [f32; 3]| obrrt_core::Obj {
+            id: obrrt_core::ObjId { bhv: b_addr, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+            slot,
+            bhv: b_addr,
+            pos,
+            home: pos,
+            interact_type: 0,
+            interact_status: 0,
+            action: 1,
+            health: 1,
+            value: 0,
+            loot_coins: 0,
+            beh_params: 0,
+            held_state: 0,
+            intangible_timer: 0,
+            yaw: 0,
+            pitch_roll: [0; 2],
+            raw_1ac: [0; 4],
+        };
+        let mut st = St {
+            level: 4, // BBH
+            area: 1,
+            act: 1,
+            course: 5,
+            pos: [-1450.0, 0.0, 220.0],
+            floor_y: 0.0,
+            action: 0x0400_0440,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(vec![
+            mk_boo(10, [-1400.0, 80.0, 200.0]),
+            mk_boo(11, [-1520.0, 80.0, 260.0]),
+        ]));
+
+        let mut rng = SmallRng::seed_from_u64(13);
+        let default_spec = json!({
+            "kind": "Root",
+            "children": [{ "kind": "Stage", "params": { "level": 4, "area": 1 } }]
+        });
+        let tree_default = Tree::load(&default_spec.to_string()).unwrap();
+        let cands_default =
+            eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_default), None, true, false, false, vec![]);
+        assert!(
+            !cands_default.iter().any(|(o, _)| o.kind() == "Tech::BooOverlap"),
+            "Tech::BooOverlap must default to weight 0.0 in atlases that do not enable it"
+        );
+
+        let enabled_spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 4,
+                    "area": 1,
+                    "directive_weights": { "Tech::BooOverlap": 14.0 }
+                },
+                "children": [
+                    { "kind": "BooDialogMerge", "name": "BBHMerge", "params": { "level": 4, "area": 1 } }
+                ]
+            }]
+        });
+        let report = crate::validate::validate_atlas_str("boo_overlap_test", &enabled_spec.to_string());
+        assert!(report.ok, "atlas with BooDialogMerge + Tech::BooOverlap must validate: {:?}", report.findings);
+
+        let tree_enabled = Tree::load(&enabled_spec.to_string()).unwrap();
+        let cands_enabled =
+            eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_enabled), None, true, false, false, vec![]);
+        assert!(
+            cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::BooOverlap" && *w > 0.0),
+            "Tech::BooOverlap must activate with positive weight when enabled in atlas"
+        );
+    }
+
+    #[test]
+    fn exclude_directives_supports_prefix_wildcards() {
+        assert!(matches_directive_entry("MrI::*", "MrI::Circle"));
+        assert!(matches_directive_entry("RrCarpet::*", "RrCarpet::Ride"));
+        assert!(matches_directive_entry("Tech::*", "Tech::BrakingHsg"));
+        assert!(!matches_directive_entry("MrI::*", "Star::Collect"));
+        assert!(!matches_directive_entry("RrCarpet::*", "RrSwing::Cross"));
+
+        // Prefix wildcard `Tech::*` in `exclude_directives` suppresses `Tech::BrakingHsg`!
+        let wildcard_spec = json!({
+            "kind": "Root",
+            "params": { "exclude_directives": ["Tech::*", "MrI::*", "RrCarpet::*"] },
+            "children": [{ "kind": "Stage", "params": { "level": 24 } }]
+        });
+        let report = crate::validate::validate_atlas_str("wildcard_ex", &wildcard_spec.to_string());
+        assert!(report.ok && report.warnings == 0, "wildcard exclude_directives must validate cleanly: {:?}", report.findings);
+
+        let tree_ex = Tree::load(&wildcard_spec.to_string()).unwrap();
+        let mut st = St {
+            level: 24,
+            area: 1,
+            pos: [0.0, 500.0, 0.0],
+            floor_y: 500.0,
+            floor_type: 0x13,
+            floor_normal: [0.0, 0.90, (1.0f32 - 0.81).sqrt()],
+            action: 0x0400_0445,
+            forward_vel: 40.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(Vec::new()));
+        let mut rng = SmallRng::seed_from_u64(42);
+        let cands = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree_ex), None, true, false, false, vec![]);
+        assert!(
+            !cands.iter().any(|(o, _)| o.kind().starts_with("Tech::")),
+            "exclude_directives: [Tech::*] must exclude every Tech::* directive"
+        );
+    }
+
+    #[test]
+    fn dead_directive_cooling_throttles_without_starving_fresh_or_healthy() {
+        // Fresh / untried directive: never starved!
+        let (fm_fresh, m_fresh) = kind_bandit_mult(None, 10.0, true, false);
+        assert_eq!(fm_fresh, 10.0);
+        assert!(m_fresh >= 0.55);
+
+        // Warming directive (<20 tries, met=0): loses 0.55 floor after 8 tries, not yet hard-throttled.
+        let warm = KindStats { tried: 12, met: 0, succ: 4, ..Default::default() };
+        assert!(!warm.is_dead_throttled());
+        let (fm_warm, m_warm) = kind_bandit_mult(Some(&warm), 10.0, true, false);
+        assert_eq!(fm_warm, 10.0);
+        assert!(m_warm > 0.05 && m_warm < 0.55);
+
+        // Dead directive (`tried >= 20 && met == 0`, even with high succ & high static fm=20.0):
+        // aggressively throttled to <= 0.02!
+        let dead = KindStats { tried: 59, met: 0, succ: 59, ..Default::default() };
+        assert!(dead.is_dead_throttled());
+        let (fm_dead, m_dead) = kind_bandit_mult(Some(&dead), 20.0, true, false);
+        assert!(fm_dead * m_dead <= 0.02, "dead directive effective weight too high: {}", fm_dead * m_dead);
+
+        // Chronic <2% directive (`tried=60, met=1` -> 1.67% < 2%): aggressively throttled!
+        let chronic = KindStats { tried: 60, met: 1, succ: 30, ..Default::default() };
+        assert!(chronic.is_dead_throttled());
+        let (fm_ch, m_ch) = kind_bandit_mult(Some(&chronic), 16.0, true, false);
+        assert!(fm_ch * m_ch <= 0.02, "chronic <2% directive effective weight too high: {}", fm_ch * m_ch);
+
+        // Healthy directive (`tried=30, met=5` -> 16.7%): keeps full atlas weight & frontier floor!
+        let healthy = KindStats { tried: 30, met: 5, succ: 10, ..Default::default() };
+        assert!(!healthy.is_dead_throttled());
+        let (fm_ok, m_ok) = kind_bandit_mult(Some(&healthy), 12.0, true, false);
+        assert_eq!(fm_ok, 12.0);
+        assert!(m_ok >= 0.55);
+    }
+
+    #[test]
+    fn mission_reach_star_gated_off_for_owned_bit_or_conflicting_trial_goal() {
+        let mut st = St {
+            level: 5, // CCM
+            area: 1,
+            course: 4,
+            stars: 5,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.course_stars[3] = 0x47; // S1, S2, S3, 100c (0x40) owned
+
+        // Already-owned bit (index 6 = 0x40) is always gated off.
+        assert!(mission_star_gated_off("Mission::ReachStar", "Mission 4-6 (100 COINS)", &st, None));
+        assert!(mission_star_gated_off("Mission::ReachStar", "Mission 4-0 (SLIP SLIDIN)", &st, None));
+        // Unowned S6 (index 5 = 0x20) is allowed without a conflicting trial goal...
+        assert!(!mission_star_gated_off("Mission::ReachStar", "Mission 4-5 (WALL KICKS WILL WORK)", &st, None));
+        // ...but MUST be gated off during a `stars:6+CCM:0x08` trial (only 1 star left, must be bit 0x08)!
+        let mut req_stars = [0u8; 26];
+        req_stars[3] = 0x08;
+        let tg = crate::config::TrialGoal::Stars { n: 6, zone: None, req_stars };
+        assert!(mission_star_gated_off("Mission::ReachStar", "Mission 4-5 (WALL KICKS WILL WORK)", &st, Some(tg)));
+        assert!(!mission_star_gated_off("Mission::ReachRedCoinStar", "Mission 4-3 (FROSTY SLIDE)", &st, Some(tg)));
+    }
+
+    #[test]
+    fn star_collect_gated_off_when_trial_goal_requires_different_course_star() {
+        use obrrt_core::layout::{INTERACT_STAR_OR_KEY, LEVEL_DDD};
+        use obrrt_core::{Obj, ObjId};
+
+        let mk_star = |slot: u16, pos: [f32; 3], idx: u32| -> Obj {
+            let bhv = obrrt_core::bhv_addr("bhvStar").unwrap_or(1);
+            Obj {
+                id: ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+                slot,
+                bhv,
+                pos,
+                home: pos,
+                interact_type: INTERACT_STAR_OR_KEY,
+                interact_status: 0,
+                action: 0,
+                health: 0,
+                value: 0,
+                loot_coins: 0,
+                beh_params: idx << 24,
+                held_state: 0,
+                intangible_timer: 0,
+                yaw: 0,
+                pitch_roll: [0; 2],
+                raw_1ac: [0; 4],
+            }
+        };
+
+        // DDD A2 with closer uncollected DDD:S1 (bit 0x01) AND target DDD:S6 (bit 0x20).
+        let ddd_s1 = mk_star(1, [2700.0, -300.0, -3900.0], 0);
+        let ddd_s6 = mk_star(2, [2000.0, -3500.0, -3000.0], 5);
+        let st = St {
+            level: LEVEL_DDD as u16,
+            area: 2,
+            act: 6,
+            course: 9,
+            stars: 37,
+            pos: [2800.0, -400.0, -4000.0],
+            water_level: 0,
+            action: 0x3000_24D0, // ACT_BREASTSTROKE
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(Arc::new(vec![ddd_s1.clone(), ddd_s6.clone()])),
+            ..Default::default()
+        };
+
+        let mut req_stars = [0u8; 26];
+        req_stars[8] = 0x20; // DDD (course 9 -> index 8), S6 (bit 0x20)
+        let tg = crate::config::TrialGoal::Stars { n: 38, zone: None, req_stars };
+
+        let mut rng = SmallRng::seed_from_u64(42);
+        let cands = eligible_with_bindings(
+            &st,
+            &mut rng,
+            None,
+            None,
+            None,
+            Some(tg),
+            false,
+            false,
+            false,
+            Vec::new(),
+        );
+
+        let star_targets: Vec<(i16, u8)> = cands
+            .iter()
+            .filter(|(o, _)| o.kind() == "Star::Collect")
+            .filter_map(|(o, _)| o.target_star())
+            .collect();
+        assert!(
+            !star_targets.contains(&(9, 0)),
+            "Star::Collect must skip closer wrong star DDD:S1 (0x01) during DDD:0x20 trial: {star_targets:?}"
+        );
+        assert!(
+            star_targets.contains(&(9, 5)),
+            "Star::Collect must keep required target star DDD:S6 (0x20): {star_targets:?}"
+        );
+    }
+
+    #[test]
+    fn trial_goal_focus_downweights_wrong_hub_entrances_and_unrelated_course_coins() {
+        use obrrt_core::layout::{LEVEL_CASTLE, LEVEL_RR, LEVEL_TTM};
+        use obrrt_objectives::extra::tech::star120::TtcClockEnterAt;
+
+        // 1. Hub103 (`stars:104@15.1` = RR): TtcClock::EnterAt and non-RR paintings are crushed,
+        //    while RR painting stays at full 1.0x!
+        let hub_st = St {
+            level: LEVEL_CASTLE as u16,
+            area: 2,
+            stars: 104,
+            keys: 2,
+            pos: [-200.0, 2900.0, 0.0],
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(Arc::new(Vec::new())),
+            ..Default::default()
+        };
+        let tg_rr = crate::config::TrialGoal::Stars {
+            n: 104,
+            zone: Some((LEVEL_RR as u16, 1)),
+            req_stars: [0; 26],
+        };
+        let ttc_clock = TtcClockEnterAt::new(0);
+        assert!(
+            trial_goal_focus_mult(&ttc_clock, &hub_st, Some(tg_rr)) <= 0.05,
+            "TtcClock::EnterAt must be down-weighted when trial goal targets RR (L15)"
+        );
+        let ttc_tg = crate::config::TrialGoal::Stars {
+            n: 104,
+            zone: Some((14, 1)),
+            req_stars: [0; 26],
+        };
+        assert_eq!(
+            trial_goal_focus_mult(&ttc_clock, &hub_st, Some(ttc_tg)),
+            1.0,
+            "TtcClock::EnterAt must keep 1.0x when trial goal targets TTC (L14)"
+        );
+
+        let mut rng = SmallRng::seed_from_u64(1);
+        let hub_objs = obrrt_objectives::Registry.generate(&hub_st, &mut rng);
+        let enter_rr = hub_objs
+            .iter()
+            .find(|o| o.kind() == "Painting::Enter" && o.target_level() == Some(LEVEL_RR as u16))
+            .expect("RR Painting::Enter generated in Castle Upstairs");
+        let enter_ttm = hub_objs
+            .iter()
+            .find(|o| o.kind() == "Painting::Enter" && o.target_level() == Some(LEVEL_TTM as u16))
+            .expect("TTM Painting::Enter generated in Castle Upstairs");
+        assert_eq!(trial_goal_focus_mult(enter_rr.as_ref(), &hub_st, Some(tg_rr)), 1.0);
+        assert!(trial_goal_focus_mult(enter_ttm.as_ref(), &hub_st, Some(tg_rr)) <= 0.05);
+
+        // 2. In-course TTM:S2 (`stars:76+TTM:0x02`): unrelated Coins::* and RedCoin::* drop to 0.15x,
+        //    while Ukiki::FollowToCage (and 100c trials) stay at 1.0x!
+        struct Stub(&'static str);
+        impl Objective for Stub {
+            fn kind(&self) -> &'static str { self.0 }
+            fn key(&self) -> String { self.0.to_string() }
+            fn obj_weight(&self, _: &St) -> f64 { 10.0 }
+            fn base_criteria(&self, _: &St) -> bool { true }
+            fn eta(&self, _: &St, _: &St, _: &mut obrrt_core::Mem) -> obrrt_core::Eta { obrrt_core::Eta::Frames(10.0) }
+        }
+        let ttm_st = St {
+            level: LEVEL_TTM as u16,
+            area: 1,
+            course: 12,
+            stars: 75,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        let mut req_s2 = [0u8; 26];
+        req_s2[11] = 0x02; // TTM S2 (Ukiki)
+        let tg_s2 = crate::config::TrialGoal::Stars { n: 76, zone: None, req_stars: req_s2 };
+        assert_eq!(trial_goal_focus_mult(&Stub("Coins::ClusterTour"), &ttm_st, Some(tg_s2)), 0.15);
+        assert_eq!(trial_goal_focus_mult(&Stub("Coins::Reach100"), &ttm_st, Some(tg_s2)), 0.15);
+        assert_eq!(trial_goal_focus_mult(&Stub("TwoStar::CoinRun"), &ttm_st, Some(tg_s2)), 0.15);
+        assert_eq!(trial_goal_focus_mult(&Stub("RedCoin::Next"), &ttm_st, Some(tg_s2)), 0.15);
+        assert_eq!(trial_goal_focus_mult(&Stub("Ukiki::FollowToCage"), &ttm_st, Some(tg_s2)), 1.0);
+
+        // When 100c (0x40) IS required, Coins::* and RedCoin::* keep 1.0x!
+        let mut req_100c = [0u8; 26];
+        req_100c[11] = 0x40;
+        let tg_100c = crate::config::TrialGoal::Stars { n: 76, zone: None, req_stars: req_100c };
+        assert_eq!(trial_goal_focus_mult(&Stub("Coins::ClusterTour"), &ttm_st, Some(tg_100c)), 1.0);
+        assert_eq!(trial_goal_focus_mult(&Stub("RedCoin::Next"), &ttm_st, Some(tg_100c)), 1.0);
+    }
+
+    #[test]
+    fn shell_rejump_gets_5x_weight_boost_when_incumbent_window_has_shell_frames() {
+        use obrrt_core::layout::LEVEL_LLL;
+        use obrrt_objectives::extra::tech::shell_rejump::ACT_RIDING_SHELL_GROUND;
+
+        let st = St {
+            level: LEVEL_LLL as u16,
+            area: 1,
+            course: 7,
+            stars: 57,
+            coins: 71,
+            pos: [4641.6, 15.5, -3583.8],
+            action: ACT_RIDING_SHELL_GROUND,
+            forward_vel: 66.08,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(Arc::new(Vec::new())),
+            ..Default::default()
+        };
+        let mut rng = SmallRng::seed_from_u64(7);
+        let cands_base = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), false);
+        let cands_boost = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), true);
+        let w_base = cands_base
+            .iter()
+            .find(|(o, _)| o.kind() == "Tech::ShellRejump")
+            .map(|(_, w)| *w)
+            .expect("Tech::ShellRejump eligible");
+        let w_boost = cands_boost
+            .iter()
+            .find(|(o, _)| o.kind() == "Tech::ShellRejump")
+            .map(|(_, w)| *w)
+            .expect("Tech::ShellRejump eligible with boost");
+        assert!(
+            ((w_boost / w_base) - 5.0).abs() < 1e-6,
+            "expected exact 5x shell-window boost: base={w_base}, boosted={w_boost}"
+        );
+    }
+
+    #[test]
+    fn req_stars_filters_wrong_star_in_mission_reach_star_and_swim_breaststroke() {
+        use obrrt_core::layout::{INTERACT_STAR_OR_KEY, LEVEL_DDD};
+        use obrrt_objectives::extra::tech::swim::ACT_BREASTSTROKE;
+
+        // DDD Area 2 underwater: closer wrong star DDD:S1 (0x01) + farther required star DDD:S6 (0x20).
+        let mk_star = |slot: u16, pos: [f32; 3], idx: u32| obrrt_core::Obj {
+            id: obrrt_core::ObjId { bhv: 1, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+            slot,
+            bhv: 1,
+            pos,
+            home: pos,
+            interact_type: INTERACT_STAR_OR_KEY,
+            interact_status: 0,
+            action: 0,
+            health: 0,
+            value: 0,
+            loot_coins: 0,
+            beh_params: idx << 24,
+            held_state: 0,
+            intangible_timer: 0,
+            yaw: 0,
+            pitch_roll: [0; 2],
+            raw_1ac: [0; 4],
+        };
+        let ddd_s1 = mk_star(1, [2000.0, -500.0, -3500.0], 0);
+        let ddd_s6 = mk_star(2, [2000.0, -3500.0, -3000.0], 5);
+
+        let st = St {
+            level: LEVEL_DDD as u16,
+            area: 2,
+            course: 9,
+            act: 6,
+            stars: 37,
+            pos: [2400.0, -400.0, -3800.0],
+            water_level: 0,
+            floor_y: -4500.0,
+            action: ACT_BREASTSTROKE,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(Arc::new(vec![ddd_s1, ddd_s6])),
+            ..Default::default()
+        };
+
+        let mut req_stars = [0u8; 26];
+        req_stars[8] = 0x20; // DDD S6 (bit 0x20)
+        let tg = crate::config::TrialGoal::Stars { n: 38, zone: None, req_stars };
+
+        let mut rng = SmallRng::seed_from_u64(42);
+        let cands = eligible_with_bindings(
+            &st,
+            &mut rng,
+            None,
+            None,
+            None,
+            Some(tg),
+            false,
+            false,
+            false,
+            Vec::new(),
+        );
+
+        let swim_stars: Vec<Option<(i16, u8)>> = cands
+            .iter()
+            .filter(|(o, _)| o.kind() == "Swim::Breaststroke")
+            .map(|(o, _)| o.target_star())
+            .collect();
+        assert!(
+            !swim_stars.contains(&Some((9, 0))),
+            "Swim::Breaststroke must gate off wrong star DDD:S1 (9,0) during DDD:0x20 trial: {swim_stars:?}"
+        );
+        assert!(
+            swim_stars.contains(&Some((9, 5))),
+            "Swim::Breaststroke must keep required star DDD:S6 (9,5): {swim_stars:?}"
+        );
+        assert!(
+            swim_stars.contains(&None),
+            "Swim::Breaststroke OpenWater must remain eligible: {swim_stars:?}"
+        );
+
+        let mission_stars: Vec<(i16, u8)> = cands
+            .iter()
+            .filter(|(o, _)| o.kind() == "Mission::ReachStar")
+            .filter_map(|(o, _)| o.target_star())
+            .collect();
+        assert!(
+            !mission_stars.contains(&(9, 0)),
+            "Mission::ReachStar must gate off wrong star DDD:S1 (9,0): {mission_stars:?}"
+        );
+        assert!(
+            mission_stars.contains(&(9, 5)),
+            "Mission::ReachStar must keep required star DDD:S6 (9,5): {mission_stars:?}"
+        );
+    }
+
+    #[test]
+    fn high_inverse_goto_target_boosts_wallkick_climb_against_starvation() {
+        struct HighGoTo;
+        impl Objective for HighGoTo {
+            fn kind(&self) -> &'static str {
+                "Inverse::GoTo"
+            }
+            fn key(&self) -> String {
+                "InverseGoTo (4, 1) BBH2F".into()
+            }
+            fn obj_weight(&self, _: &St) -> f64 {
+                12.0
+            }
+            fn base_criteria(&self, _: &St) -> bool {
+                true
+            }
+            fn eta(&self, _: &St, _: &St, _: &mut obrrt_core::Mem) -> obrrt_core::Eta {
+                obrrt_core::Eta::Frames(30.0)
+            }
+            fn steer_target(&self, _: &St) -> Option<[f32; 3]> {
+                Some([1200.0, 768.0, 1200.0]) // +768u (>250u) above Mario!
+            }
+        }
+
+        let atlas = r#"{
+            "kind": "Root",
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "BBH_Climb",
+                    "params": {
+                        "level": 4,
+                        "area": 1,
+                        "directive_weights": { "WallKick::Climb": 32.0, "Inverse::GoTo": 1.0 }
+                    }
+                }
+            ]
+        }"#;
+        let tree = crate::objective::Tree::load(atlas).unwrap();
+        let st = St {
+            level: 4,
+            area: 1,
+            course: 5,
+            action: 0x0400_0440, // ACT_WALKING (supported, grounded)
+            pos: [1186.0, 0.0, 1158.0],
+            floor_y: 0.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        // Simulate WallKick::Climb having 25 tries / 0 met (dead-throttled) vs Inverse::GoTo 100/80.
+        let mut kinds = BTreeMap::new();
+        kinds.insert("WallKick::Climb", KindStats { tried: 25, met: 0, succ: 2, ..Default::default() });
+        kinds.insert("Inverse::GoTo", KindStats { tried: 100, met: 80, succ: 90, ..Default::default() });
+
+        let mut rng = SmallRng::seed_from_u64(42);
+        let cands = eligible_with_bindings(
+            &st,
+            &mut rng,
+            Some(&kinds),
+            None,
+            Some(&tree),
+            None,
+            true,
+            false,
+            false,
+            vec![Arc::new(HighGoTo)],
+        );
+        let wk_w: f64 = cands.iter().filter(|(o, _)| o.kind() == "WallKick::Climb").map(|(_, w)| *w).sum();
+        let goto_w: f64 = cands.iter().filter(|(o, _)| o.kind() == "Inverse::GoTo").map(|(_, w)| *w).sum();
+        assert!(wk_w > 0.0 && goto_w > 0.0, "both WallKick::Climb ({wk_w}) and Inverse::GoTo ({goto_w}) must be eligible");
+        assert!(
+            wk_w >= goto_w * 0.25,
+            "explicitly upweighted WallKick::Climb ({wk_w:.3}) must not be starved below 25% of high Inverse::GoTo ({goto_w:.3})"
+        );
+    }
+
+    #[test]
+    fn hub_target_zone_filters_wmotr_entrances_doors_and_climb3f_while_keeping_unrestricted_mode() {
+        use obrrt_core::layout::{
+            INTERACT_DOOR, INTERACT_WARP, LEVEL_BITS, LEVEL_CASTLE, LEVEL_RR, LEVEL_TTC,
+            LEVEL_WMOTR, SAVE_FLAG_HAVE_KEY_2,
+        };
+        use obrrt_core::{Obj, ObjId, bhv_addr};
+
+        let mk_obj = |slot: u16, name: &'static str, interact_type: u32, pos: [f32; 3], beh_params: u32| {
+            let bhv = bhv_addr(name).unwrap_or_else(|| panic!("unknown bhv {name}"));
+            Obj {
+                slot,
+                id: ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] },
+                bhv,
+                interact_type,
+                pos,
+                home: pos,
+                beh_params,
+                interact_status: 0,
+                action: 0,
+                health: 0,
+                value: 0,
+                loot_coins: 0,
+                held_state: 0,
+                intangible_timer: 0,
+                yaw: 0,
+                pitch_roll: [0; 2],
+                raw_1ac: [0; 4],
+            }
+        };
+        let hub_objects = Arc::new(vec![
+            mk_obj(1, "bhvWarp", INTERACT_WARP, [3002.0, 2816.0, 5886.0], 0x0F00_0000),      // wmotr
+            mk_obj(2, "bhvWarp", INTERACT_WARP, [-230.0, 4813.0, -3352.0], 0x0F00_0000),     // bits
+            mk_obj(3, "bhvStarDoor", INTERACT_DOOR, [-281.0, 2253.0, 4762.0], 50 << 24),     // 50* door
+            mk_obj(4, "bhvStarDoor", INTERACT_DOOR, [-281.0, 3174.0, 3772.0], 70 << 24),     // 70* door
+        ]);
+        let st_3f = St {
+            level: LEVEL_CASTLE as u16,
+            area: 2,
+            stars: 118,
+            keys: 2,
+            save_flags: SAVE_FLAG_HAVE_KEY_2,
+            action: 0x0400_0440, // ACT_WALKING
+            pos: [-196.0, 2253.0, 6697.0],
+            floor_y: 2253.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            objects: Some(hub_objects.clone()),
+            ..Default::default()
+        };
+
+        // 1. `--trial-goal zone:31.1` (WMOTR) on 3F: emits WMOTR SecretEntrance,
+        //    suppresses RR/TTC paintings, TtcClock, BitS warp, 50*/70* doors, and Tech::Climb3F!
+        let tg_wmotr = Some(crate::config::TrialGoal::Zone { level: LEVEL_WMOTR as u16, area: 1 });
+        let mut rng = SmallRng::seed_from_u64(7);
+        let cands_wmotr = eligible_with_bindings(&st_3f, &mut rng, None, None, None, tg_wmotr, false, false, false, vec![]);
+        assert!(
+            cands_wmotr.iter().any(|(o, _)| o.kind() == "SecretEntrance::Enter" && o.target_zone() == Some((LEVEL_WMOTR as u16, 1))),
+            "zone:31.1 must emit SecretEntrance::Enter(wmotr)"
+        );
+        assert!(
+            !cands_wmotr.iter().any(|(o, _)| o.kind() == "Painting::Enter" && matches!(o.target_level(), Some(l) if l == LEVEL_RR as u16 || l == LEVEL_TTC as u16)),
+            "zone:31.1 must suppress RR/TTC Painting::Enter"
+        );
+        assert!(
+            !cands_wmotr.iter().any(|(o, _)| o.kind() == "TtcClock::EnterAt"),
+            "zone:31.1 must suppress TtcClock::EnterAt"
+        );
+        assert!(
+            !cands_wmotr.iter().any(|(o, _)| o.kind() == "BowserStage::Enter"),
+            "zone:31.1 must suppress BowserStage::Enter(bits)"
+        );
+        assert!(
+            !cands_wmotr.iter().any(|(o, _)| matches!(o.kind(), "StarDoor::Enter" | "Door::Enter")),
+            "zone:31.1 on 3F must suppress 50* and 70* doors"
+        );
+        assert!(
+            !cands_wmotr.iter().any(|(o, _)| o.kind() == "Tech::Climb3F"),
+            "zone:31.1 must suppress BitS-only Tech::Climb3F on 3F"
+        );
+
+        // 2. Same `--trial-goal zone:31.1` from 2F (y=1203, z=1800): MUST keep prerequisite 50* StarDoor,
+        //    while suppressing 70* StarDoor and unrelated 2F paintings!
+        let mut st_2f = st_3f.clone();
+        st_2f.pos = [-200.0, 1203.0, 1800.0];
+        st_2f.floor_y = 1203.0;
+        let cands_2f = eligible_with_bindings(&st_2f, &mut rng, None, None, None, tg_wmotr, false, false, false, vec![]);
+        assert!(
+            cands_2f.iter().any(|(o, _)| o.kind() == "StarDoor::Enter" && o.target_zone().is_none()),
+            "zone:31.1 from 2F must keep prerequisite 50* StarDoor"
+        );
+        assert!(
+            !cands_2f.iter().any(|(o, _)| o.kind() == "StarDoor::Enter" && o.target_zone() == Some((LEVEL_BITS as u16, 1))),
+            "zone:31.1 from 2F must still suppress 70* BitS StarDoor"
+        );
+        assert!(
+            !cands_2f.iter().any(|(o, _)| o.kind() == "Painting::Enter"),
+            "zone:31.1 from 2F must suppress unrelated 2F/3F paintings"
+        );
+
+        // 3. Near the BitS warp (`[-230, 4813, -2500]`): `zone:31.1` suppresses BowserStage::Enter,
+        //    while `zone:21.1` and unrestricted (`None` / `zone:6.2`) emit it!
+        let mut st_bits_top = st_3f.clone();
+        st_bits_top.pos = [-230.0, 4813.0, -2500.0];
+        st_bits_top.floor_y = 4813.0;
+        let cands_bits_wmotr = eligible_with_bindings(&st_bits_top, &mut rng, None, None, None, tg_wmotr, false, false, false, vec![]);
+        assert!(
+            !cands_bits_wmotr.iter().any(|(o, _)| o.kind() == "BowserStage::Enter"),
+            "zone:31.1 must suppress BowserStage::Enter(bits) even right next to it"
+        );
+        let tg_bits = Some(crate::config::TrialGoal::Zone { level: LEVEL_BITS as u16, area: 1 });
+        let cands_bits_ok = eligible_with_bindings(&st_bits_top, &mut rng, None, None, None, tg_bits, false, false, false, vec![]);
+        assert!(
+            cands_bits_ok.iter().any(|(o, _)| o.kind() == "BowserStage::Enter" && o.target_level() == Some(LEVEL_BITS as u16)),
+            "zone:21.1 must emit BowserStage::Enter(bits)"
+        );
+
+        // 4. Unspecified target (`None`) or hub target (`zone:6.2`): keeps everything unrestricted!
+        for tg in [None, Some(crate::config::TrialGoal::Zone { level: LEVEL_CASTLE as u16, area: 2 })] {
+            let cands = eligible_with_bindings(&st_3f, &mut rng, None, None, None, tg, false, false, false, vec![]);
+            assert!(cands.iter().any(|(o, _)| o.kind() == "SecretEntrance::Enter" && o.target_zone() == Some((LEVEL_WMOTR as u16, 1))));
+            assert!(cands.iter().any(|(o, _)| o.kind() == "Painting::Enter" && o.target_level() == Some(LEVEL_RR as u16)));
+            assert!(cands.iter().any(|(o, _)| o.kind() == "StarDoor::Enter" && o.target_zone() == Some((LEVEL_BITS as u16, 1))));
+            assert!(cands.iter().any(|(o, _)| o.kind() == "Tech::Climb3F"));
+            let cands_top = eligible_with_bindings(&st_bits_top, &mut rng, None, None, None, tg, false, false, false, vec![]);
+            assert!(cands_top.iter().any(|(o, _)| o.kind() == "BowserStage::Enter" && o.target_level() == Some(LEVEL_BITS as u16)));
+        }
+    }
+
+    #[test]
+    fn explicit_high_weight_tech_directives_resist_speed_and_star_starvation() {
+        use obrrt_core::layout::{INTERACT_STAR_OR_KEY, LEVEL_TTC};
+
+        let atlas = r#"{
+            "kind": "Root",
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "TTC_Tech",
+                    "params": {
+                        "level": 14,
+                        "area": 1,
+                        "directive_weights": {
+                            "Star::Collect": 40.0,
+                            "Tech::BljAny": 44.0,
+                            "WallKick::Climb": 48.0,
+                            "*": 0.05
+                        }
+                    }
+                }
+            ]
+        }"#;
+        let tree = crate::objective::Tree::load(atlas).unwrap();
+
+        // TTC state with multiple stars + steep non-slippery slope (BljAny eligible) + grounded (WallKick::Climb eligible).
+        let mut s1 = crate::testutil::obj("bhvStar", 1, [200.0, 200.0, 0.0]);
+        s1.interact_type = INTERACT_STAR_OR_KEY;
+        s1.beh_params = 0 << 24;
+        let mut s2 = crate::testutil::obj("bhvStar", 2, [400.0, 400.0, 0.0]);
+        s2.interact_type = INTERACT_STAR_OR_KEY;
+        s2.beh_params = 1 << 24;
+        let mut s3 = crate::testutil::obj("bhvStar", 3, [-200.0, 600.0, 0.0]);
+        s3.interact_type = INTERACT_STAR_OR_KEY;
+        s3.beh_params = 2 << 24;
+
+        let mut st = St {
+            level: LEVEL_TTC as u16,
+            area: 1,
+            course: 14,
+            action: 0x0400_0440, // ACT_WALKING
+            pos: [0.0, 0.0, 0.0],
+            floor_y: 0.0,
+            floor_type: 0x15, // NOT_SLIPPERY
+            floor_normal: [0.0, 0.55, (1.0f32 - 0.55 * 0.55).sqrt()], // steep slope -> BljAny Kind::Slope
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(vec![s1, s2, s3]));
+
+        // Simulate Speed::ReachRoute (500 tries, high yield) + Star::Collect (400 tries, high yield)
+        // alongside Tech::BljAny (2 tries, 0 met) and WallKick::Climb (0 tries).
+        let mut kinds = BTreeMap::new();
+        kinds.insert("Speed::ReachRoute", KindStats { tried: 500, met: 420, succ: 450, ..Default::default() });
+        kinds.insert("Star::Collect", KindStats { tried: 400, met: 320, succ: 360, ..Default::default() });
+        kinds.insert("Tech::BljAny", KindStats { tried: 2, met: 0, succ: 1, ..Default::default() });
+
+        let mut rng = SmallRng::seed_from_u64(17);
+        let cands = eligible_with_bindings(
+            &st,
+            &mut rng,
+            Some(&kinds),
+            None,
+            Some(&tree),
+            None,
+            true,
+            false,
+            false,
+            vec![],
+        );
+        let total_w: f64 = cands.iter().map(|(_, w)| *w).sum();
+        let blj_w: f64 = cands.iter().filter(|(o, _)| o.kind() == "Tech::BljAny").map(|(_, w)| *w).sum();
+        let wk_w: f64 = cands.iter().filter(|(o, _)| o.kind() == "WallKick::Climb").map(|(_, w)| *w).sum();
+        let star_w: f64 = cands.iter().filter(|(o, _)| o.kind() == "Star::Collect").map(|(_, w)| *w).sum();
+
+        assert!(blj_w > 0.0 && wk_w > 0.0 && star_w > 0.0, "all three kinds must be eligible: blj={blj_w} wk={wk_w} star={star_w}");
+        let blj_share = blj_w / total_w;
+        let wk_share = wk_w / total_w;
+        assert!(
+            blj_share >= 0.08,
+            "explicitly high-weighted Tech::BljAny must receive >=8% share (got {:.2}%)",
+            blj_share * 100.0
+        );
+        assert!(
+            wk_share >= 0.08,
+            "explicitly high-weighted WallKick::Climb must receive >=8% share (got {:.2}%)",
+            wk_share * 100.0
+        );
+
+        // Once Tech::BljAny fails a full 25-try budget (`tried=26, met=0`), it cools cleanly!
+        kinds.insert("Tech::BljAny", KindStats { tried: 26, met: 0, succ: 5, ..Default::default() });
+        let cands_dead = eligible_with_bindings(
+            &st,
+            &mut rng,
+            Some(&kinds),
+            None,
+            Some(&tree),
+            None,
+            true,
+            false,
+            false,
+            vec![],
+        );
+        let dead_total: f64 = cands_dead.iter().map(|(_, w)| *w).sum();
+        let dead_blj: f64 = cands_dead.iter().filter(|(o, _)| o.kind() == "Tech::BljAny").map(|(_, w)| *w).sum();
+        assert!(
+            dead_blj / dead_total < 0.01,
+            "dead Tech::BljAny (26/0) must cool cleanly below 1% (got {:.2}%)",
+            (dead_blj / dead_total) * 100.0
+        );
+    }
+}

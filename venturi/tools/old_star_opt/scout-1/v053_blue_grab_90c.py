@@ -3,11 +3,11 @@
 scoop up Object #140 (+5c blue coin!) via Blue-Coin Magnet -> c=74 -> rejoin 7310M shell line ->
 enter Volcano (22.2) with 90c! And dump all active coins in Volcano (22.2)."""
 import sys, math, time, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

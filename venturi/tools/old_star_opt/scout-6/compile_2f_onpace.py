@@ -17,7 +17,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools" / "jp_port"))
 sys.path.insert(0, str(ROOT / "runs/old_star_opt/tas120-explorer/2f_exact_rng"))
 import jp_core as jc

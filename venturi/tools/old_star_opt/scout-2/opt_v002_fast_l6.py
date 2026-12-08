@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build fastest 10/10 GT-invariant V002 (~2,590..2,592f = +28..+30f vs US 2,562f!) and weld + optimize V003!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

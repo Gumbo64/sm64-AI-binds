@@ -6,7 +6,7 @@ import os
 import sys
 import time
 
-JP_PORT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port"
+JP_PORT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port"
 if JP_PORT_DIR not in sys.path:
     sys.path.insert(0, JP_PORT_DIR)
 

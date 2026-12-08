@@ -4,11 +4,11 @@ Run straight NORTH during the 31f Big Boo death shrink so Mario is ALREADY at ~(
 when cutscene starts (or climbs to 2F BEFORE/RIGHT AFTER cutscene!) -> East Wall-Kick -> Star S1 -> L26A1!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 CKPT = f'{BASE}/runs/old_star_opt/scout-1/v023_hit3_ne_dead.m64'
 
 def yaw_diff(a, b):

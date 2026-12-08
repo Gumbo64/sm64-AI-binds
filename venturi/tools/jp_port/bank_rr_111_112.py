@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jp_core as C
 import pass1_helpers as H
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 
@@ -23,7 +23,7 @@ def main():
     w1 = os.path.join(CLEANUP, "rr_111_from_99c")
     os.makedirs(w1, exist_ok=True)
     atlas_rr100 = H.build_coin100_atlas(
-        os.path.join(ROOT, "oss2/atlases/coin100_rr_jp.json"),
+        os.path.join(ROOT, "engine/atlases/coin100_rr_jp.json"),
         os.path.join(w1, "atlas_rr_100c.json"),
         st0, st0 + 1, hub=(6, 2),
     )

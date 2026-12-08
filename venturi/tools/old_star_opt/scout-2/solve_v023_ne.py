@@ -3,7 +3,7 @@
 Hit East Wall (x=1998) at z <= 1020, y >= 430 -> Wall-Kick NW directly onto 2F balcony (z<=869, y=819) -> Dive straight into S1 (1069.6, 903.7, 269.3) -> L26A1!
 Target: dur <= 1,950f (-30f+ vs v023_opt_v2 1,980f!)"""
 import sys, math, struct
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

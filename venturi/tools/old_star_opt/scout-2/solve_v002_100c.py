@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Two-stage exact CCM slide sync (Stage 1: u+966..1085 c=30, Stage 2: u+1150..1338 c=52 & dp<0.002u) -> FULL V002+V003!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

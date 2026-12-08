@@ -6,7 +6,7 @@ the WF painting at (256, -306, -4650), then tests every seed through verbatim 73
 """
 import json, math, os, random, shutil, struct, sys, time
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -20,8 +20,8 @@ import routes as R
 OUT = os.path.join(R.BB, "logs", "rlv2", "seed")
 LEGS = os.path.join(R.V2, "builds", "legs13", "legs")
 PY = os.path.join(R.BB, ".venv", "bin", "python")
-S = "oss2/runs/legs-speed-blj-fresh-s1/route.m64"
-W = "oss2/runs/legs-fast-king-walk-s1/route.m64"
+S = "venturi/runs/legs-speed-blj-fresh-s1/route.m64"
+W = "venturi/runs/legs-fast-king-walk-s1/route.m64"
 K = "logs/kingloop/best-fast-king-blj-tas.ramp0.m64"
 CASES = [("fast-king-walk.json", W, "ChompSide", 2746), ("fast-king-walk.json", W, "PoleBase", 2819), ("fast-king-speed-blj.json", S, "SpeedChain", 2360),
          ("fast-king-speed-blj.json", S, "Blj", 2521), ("fast-king-speed-blj.json", S, "Climb", 2682), ("fast-king-walk.json", W, "Hill1", 2437),

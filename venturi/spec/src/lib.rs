@@ -12,7 +12,7 @@
 //! frame; flags bit 0 initialised, bit 1 `done` held last frame).
 //!
 //! Hooks (`OBRRT_SPEC=<file.json or dir>`): [`wrap`] adds the specs to a
-//! generator (obrrt2), [`extra`] lists them for one state (oss2). Unset,
+//! generator (obrrt2), [`extra`] lists them for one state (venturi). Unset,
 //! neither changes anything.
 
 pub mod actions;
@@ -642,7 +642,7 @@ pub fn from_env() -> Result<Option<&'static [Arc<Spec>]>> {
     Ok(SPECS.get().unwrap().as_deref())
 }
 
-/// The specs that apply at `b` (empty with `OBRRT_SPEC` unset). For oss2's
+/// The specs that apply at `b` (empty with `OBRRT_SPEC` unset). For venturi's
 /// GA, whose eligible list is built from Registry directly. Panics on a bad
 /// spec file (load it with [`from_env`] at startup to fail early).
 pub fn extra(b: &St) -> Vec<Arc<dyn Objective>> {

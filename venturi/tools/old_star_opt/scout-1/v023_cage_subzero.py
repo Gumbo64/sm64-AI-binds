@@ -4,7 +4,7 @@ Every single w=0..20 jumps straight into the BBH cage at rel=524+w with 0.000u d
 skips BOTH extra JP DIALOG_107s (Boo #3 & Boo #5) -> DIRECT SUB-ZERO ~1,810f (-32f, SAVING ~495f!!) or fast post-dlg108!!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
@@ -17,7 +17,7 @@ def st_yaw(ty, cy, mag=127):
     return max(-128, min(127, int(round(mag * math.sin(r))))), max(-128, min(127, int(round(-mag * math.cos(r)))))
 def yto(px, pz, tx, tz): return int(round(math.atan2(tx - px, tz - pz) * 32768.0 / math.pi))
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 hdr22, pads22 = C.load_m64(f'{BASE}/tools/jp_port/chain/v022.m64')

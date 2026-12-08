@@ -10,8 +10,8 @@ use anyhow::{Context, Result, ensure};
 use crate::fetch;
 
 pub const BUILTIN: &[(&str, &str)] = &[
-    ("star16_moatwarp_jp", include_str!("../../oss2/atlases/star16_moatwarp_jp.json")),
-    ("star120_jp", include_str!("../../oss2/atlases/star120_jp.json")),
+    ("star16_moatwarp_jp", include_str!("../../engine/atlases/star16_moatwarp_jp.json")),
+    ("star120_jp", include_str!("../../engine/atlases/star120_jp.json")),
 ];
 
 pub fn builtin(name: &str) -> Result<&'static str> {
@@ -85,7 +85,7 @@ impl TempAtlas {
     pub fn write(stem: &str, text: &str) -> Result<TempAtlas> {
         check_atlas_text(text)?;
         ensure!(!stem.is_empty() && stem.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'), "bad atlas name");
-        let dir = std::env::temp_dir().join(format!("oss2-p2p-{}-{:08x}", std::process::id(), rand::random::<u32>()));
+        let dir = std::env::temp_dir().join(format!("venturi-p2p-{}-{:08x}", std::process::id(), rand::random::<u32>()));
         let mut b = std::fs::DirBuilder::new();
         #[cfg(unix)]
         {

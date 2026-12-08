@@ -554,9 +554,9 @@ def align_and_verify_m64(
             "note": "start_type=1 clip requires --anchor-m64 <power_on.m64> to replay from Frame 0 in WASM",
         }
 
-    # Import oss2_cli / sm64_binds lazily (re-exec if running outside project venv).
+    # Import venturi_cli / sm64_binds lazily (re-exec if running outside project venv).
     try:
-        from oss2_cli import Emu, read_m64
+        from venturi_cli import Emu, read_m64
     except ImportError as exc:
         raise StToolsError(
             f"WASM replay verification requires the project venv ({_VENVS[0]}): {exc}"
@@ -654,7 +654,7 @@ EXPORT m64p_error CALL PluginGetVersion(m64p_plugin_type *t, int *v, int *a, con
     if (t) *t = M64PLUGIN_GFX;
     if (v) *v = 0x020000;
     if (a) *a = 0x020200;
-    if (n) *n = "oss2-headless-gfx";
+    if (n) *n = "venturi-headless-gfx";
     if (c) *c = 0;
     return M64ERR_SUCCESS;
 }
@@ -695,7 +695,7 @@ EXPORT m64p_error CALL PluginGetVersion(m64p_plugin_type *t, int *v, int *a, con
     if (t) *t = M64PLUGIN_AUDIO;
     if (v) *v = 0x020000;
     if (a) *a = 0x020000;
-    if (n) *n = "oss2-headless-audio";
+    if (n) *n = "venturi-headless-audio";
     if (c) *c = 0;
     return M64ERR_SUCCESS;
 }
@@ -760,7 +760,7 @@ EXPORT m64p_error CALL PluginGetVersion(m64p_plugin_type *t, int *v, int *a, con
     if (t) *t = M64PLUGIN_INPUT;
     if (v) *v = 0x020000;
     if (a) *a = 0x020100;
-    if (n) *n = "oss2-headless-input";
+    if (n) *n = "venturi-headless-input";
     if (c) *c = 0;
     return M64ERR_SUCCESS;
 }
@@ -795,7 +795,7 @@ EXPORT void CALL RenderCallback(void) {}
 def _ensure_headless_plugins() -> tuple[Path, Path, Path]:
     """Compile and cache the tiny dummy GFX/Audio + M64-Input plugins for libmupen64plus."""
     digest = hashlib.sha256(_HEADLESS_PLUGIN_C.encode()).hexdigest()[:12]
-    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "oss2_st_tools" / digest
+    cache = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "venturi_st_tools" / digest
     cache.mkdir(parents=True, exist_ok=True)
     paths = [cache / f"{tag}.so" for tag in ("gfx", "audio", "input")]
     if all(p.exists() for p in paths):
@@ -874,7 +874,7 @@ def make_st(
     for p in (gfx, aud, inp, rsp):
         p.PluginStartup.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
 
-    with tempfile.TemporaryDirectory(prefix="oss2_m64p_") as cfg_dir:
+    with tempfile.TemporaryDirectory(prefix="venturi_m64p_") as cfg_dir:
         rc = core.CoreStartup(
             0x020001, cfg_dir.encode(), MUPEN64PLUS_DATA_DIR.encode(),
             None, inp.headless_debug_cb, None, inp.headless_state_cb,

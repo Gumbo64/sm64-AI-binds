@@ -1,0 +1,612 @@
+//! Search settings in one place. Search PARAMETERS come from typed CLI flags
+//! (`run::Args` -> `run::config_from_args`), never from `OSS_*` env vars: env
+//! vars silently swallow typos, leak across shells and hide from `--help`.
+//! Only host/container settings stay env ([`ENV_KEEP`], plus `RAYON_NUM_THREADS`,
+//! `VENTURI_ALLOW_STALE`, `SM64_ROM`); [`env_warnings`] flags everything else.
+//! obrrt2's own GA knobs (`OBRRT_GA_SCALE`, `OBRRT_GA_NEW`, `OBRRT_PINK`,
+//! `OBRRT_GA_BUDGET`) are still read as the sibling crates read them.
+
+use crate::archive::Entry;
+use obrrt_search::ga::{Fitness, GaParams};
+use sm64_ai::noise::Variant;
+
+/// Optional Branch-and-Bound time-trial goal (`--trial-goal`):
+/// once any rollout hits this goal at frame `F`, `trial_cap` tightens to `F`
+/// and every subsequent rollout is pruned at `frames >= trial_cap` while all
+/// workers hammer `[trial_from .. trial_cap)` to drive `F` as low as possible!
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrialGoal {
+    Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26] },
+    Keys { n: u8, zone: Option<(u16, u8)> },
+    /// `coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]]`:
+    /// the in-level coin counter (`st.coins`) reaches `N` (optionally while in
+    /// zone `L.A` and not busy, inside the inclusive order-free box, and without
+    /// consuming/despawning object pool slot `SLOT` [with optional low-24-bit
+    /// behavior pointer `BHV`] at or after `--trial-from`).
+    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)> },
+    /// `dialog[@L.A][+coins:LO..HI][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]][+near:SLOT:R]`:
+    /// Mario enters `ACT_READING_NPC_DIALOG` (`0x2000_1306`, even though busy)
+    /// in optional zone `L.A`, with `st.coins` in `[min_coins..=max_coins]`,
+    /// optional bounding box, optional live object guard (`+keep:`), and
+    /// optional 3D distance check (`dist(Mario, obj[SLOT]) <= R`) at dialog entry.
+    Dialog {
+        zone: Option<(u16, u8)>,
+        min_coins: i16,
+        max_coins: i16,
+        bbox: Option<[i16; 6]>,
+        keep_obj: Option<(u16, Option<u32>)>,
+        near_obj: Option<(u16, u16)>,
+    },
+    Zone { level: u16, area: u8 },
+    DddSub,
+    GrandStar,
+    Ending,
+    Credits,
+}
+
+fn parse_course_idx(s: &str) -> anyhow::Result<usize> {
+    match s.to_ascii_uppercase().as_str() {
+        "BOB" => Ok(0),
+        "WF" => Ok(1),
+        "JRB" => Ok(2),
+        "CCM" => Ok(3),
+        "BBH" => Ok(4),
+        "HMC" => Ok(5),
+        "LLL" => Ok(6),
+        "SSL" => Ok(7),
+        "DDD" => Ok(8),
+        "SL" => Ok(9),
+        "WDW" => Ok(10),
+        "TTM" => Ok(11),
+        "THI" => Ok(12),
+        "TTC" => Ok(13),
+        "RR" => Ok(14),
+        "BITDW" => Ok(15),
+        "BITFS" => Ok(16),
+        "BITS" => Ok(17),
+        "PSS" => Ok(18),
+        "COTMC" => Ok(19),
+        "TOTWC" => Ok(20),
+        "VCUTM" => Ok(21),
+        "WMOTR" => Ok(22),
+        "SA" => Ok(23),
+        "CAKE" => Ok(24),
+        "CASTLE" => Ok(25),
+        _ => {
+            // Numeric course IDs follow SM64's gCurrCourseNum convention:
+            // 0 = CASTLE secret stars (index 25), 1..=25 = 1-based courses (1=BOB, ..., 14=TTC, ..., 19=PSS -> course_stars[18], 25=CAKE -> course_stars[24]).
+            let course: usize = s.parse().map_err(|_| anyhow::anyhow!("unknown course '{s}'"))?;
+            anyhow::ensure!(course <= 25, "course number {course} out of range 0..=25");
+            Ok(if course == 0 { 25 } else { course - 1 })
+        }
+    }
+}
+
+fn parse_star_mask(s: &str) -> anyhow::Result<u8> {
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        let mask = u8::from_str_radix(hex, 16)
+            .map_err(|_| anyhow::anyhow!("invalid hex star mask '{s}'"))?;
+        anyhow::ensure!(mask != 0, "hex star mask '{s}' must be non-zero");
+        Ok(mask)
+    } else {
+        let star: u8 = s.parse().map_err(|_| anyhow::anyhow!("invalid star number '{s}'"))?;
+        anyhow::ensure!((1..=7).contains(&star), "star number must be 1..=7, got {star}");
+        Ok(1u8 << (star - 1))
+    }
+}
+
+impl TrialGoal {
+    pub fn parse(s: &str) -> anyhow::Result<TrialGoal> {
+        let parse_zone = |z: &str| -> anyhow::Result<(u16, u8)> {
+            let (l, a) = z.split_once('.').ok_or_else(|| anyhow::anyhow!("zone needs L.A, got {z}"))?;
+            Ok((l.parse()?, a.parse()?))
+        };
+        if s == "ddd" {
+            return Ok(TrialGoal::DddSub);
+        }
+        if s == "grandstar" || s == "grand-star" {
+            return Ok(TrialGoal::GrandStar);
+        }
+        if s == "ending" {
+            return Ok(TrialGoal::Ending);
+        }
+        if s == "credits" {
+            return Ok(TrialGoal::Credits);
+        }
+        if let Some(rest) = s.strip_prefix("stars:") {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let (n, zone) = match head.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (head.parse()?, None),
+            };
+            let mut req_stars = [0u8; 26];
+            for spec in parts {
+                let (course_s, bit_s) = spec.split_once(':').ok_or_else(|| {
+                    anyhow::anyhow!("star filter needs COURSE:BIT, got '{spec}'")
+                })?;
+                let ci = parse_course_idx(course_s)?;
+                let mask = parse_star_mask(bit_s)?;
+                req_stars[ci] |= mask;
+            }
+            return Ok(TrialGoal::Stars { n, zone, req_stars });
+        }
+        if let Some(rest) = s.strip_prefix("keys:") {
+            let (n, zone) = match rest.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (rest.parse()?, None),
+            };
+            return Ok(TrialGoal::Keys { n, zone });
+        }
+        if let Some(rest) = s.strip_prefix("coins:") {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let mut bbox = None;
+            let mut keep_obj = None;
+            for mod_spec in parts {
+                if let Some(b) = mod_spec.strip_prefix("box:") {
+                    let v: Vec<i16> = b.split(',').map(|x| x.trim().parse::<i16>()).collect::<Result<_, _>>()?;
+                    anyhow::ensure!(v.len() == 6, "coins goal +box: needs x0,y0,z0,x1,y1,z1, got '{b}'");
+                    bbox = Some([v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]), v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5])]);
+                } else if let Some(k) = mod_spec.strip_prefix("keep:") {
+                    let (slot_s, bhv) = match k.split_once(':') {
+                        Some((ss, bs)) => {
+                            let hex = bs.strip_prefix("0x").or_else(|| bs.strip_prefix("0X"))
+                                .ok_or_else(|| anyhow::anyhow!("coins goal +keep: behavior must be 0x... hex, got '{bs}'"))?;
+                            let b = u32::from_str_radix(hex, 16)
+                                .map_err(|_| anyhow::anyhow!("coins goal +keep: invalid hex behavior '{bs}'"))?;
+                            (ss, Some(b))
+                        }
+                        None => (k, None),
+                    };
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("coins goal +keep: invalid object slot '{slot_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "coins goal +keep: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    keep_obj = Some((slot, bhv));
+                } else {
+                    anyhow::bail!("coins goal: unknown modifier '+{mod_spec}' (expected +box:... or +keep:SLOT[:0xBHV])");
+                }
+            }
+            let (n, zone) = match head.split_once('@') {
+                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
+                None => (head.parse()?, None),
+            };
+            return Ok(TrialGoal::Coins { n, zone, bbox, keep_obj });
+        }
+        if let Some(rest) = s.strip_prefix("dialog") {
+            let mut parts = rest.split('+');
+            let head = parts.next().unwrap_or("");
+            let zone = if head.is_empty() {
+                None
+            } else if let Some(zs) = head.strip_prefix('@') {
+                Some(parse_zone(zs)?)
+            } else {
+                anyhow::bail!("dialog goal: expected dialog[@L.A][+coins:LO..HI][+box:...][+keep:...], got '{s}'");
+            };
+            let mut min_coins = 0i16;
+            let mut max_coins = i16::MAX;
+            let mut bbox = None;
+            let mut keep_obj = None;
+            let mut near_obj = None;
+            for mod_spec in parts {
+                if let Some(cs) = mod_spec.strip_prefix("coins:") {
+                    if let Some((lo_s, hi_s)) = cs.split_once("..") {
+                        min_coins = lo_s.parse()?;
+                        max_coins = hi_s.parse()?;
+                    } else {
+                        min_coins = cs.parse()?;
+                    }
+                    anyhow::ensure!(min_coins <= max_coins, "dialog goal +coins: min > max in '{cs}'");
+                } else if let Some(b) = mod_spec.strip_prefix("box:") {
+                    let v: Vec<i16> = b.split(',').map(|x| x.trim().parse::<i16>()).collect::<Result<_, _>>()?;
+                    anyhow::ensure!(v.len() == 6, "dialog goal +box: needs x0,y0,z0,x1,y1,z1, got '{b}'");
+                    bbox = Some([v[0].min(v[3]), v[1].min(v[4]), v[2].min(v[5]), v[0].max(v[3]), v[1].max(v[4]), v[2].max(v[5])]);
+                } else if let Some(k) = mod_spec.strip_prefix("keep:") {
+                    let (slot_s, bhv) = match k.split_once(':') {
+                        Some((ss, bs)) => {
+                            let hex = bs.strip_prefix("0x").or_else(|| bs.strip_prefix("0X"))
+                                .ok_or_else(|| anyhow::anyhow!("dialog goal +keep: behavior must be 0x... hex, got '{bs}'"))?;
+                            let b = u32::from_str_radix(hex, 16)
+                                .map_err(|_| anyhow::anyhow!("dialog goal +keep: invalid hex behavior '{bs}'"))?;
+                            (ss, Some(b))
+                        }
+                        None => (k, None),
+                    };
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("dialog goal +keep: invalid object slot '{slot_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "dialog goal +keep: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    keep_obj = Some((slot, bhv));
+                } else if let Some(ns) = mod_spec.strip_prefix("near:") {
+                    let (slot_s, r_s) = ns.split_once(':')
+                        .ok_or_else(|| anyhow::anyhow!("dialog goal +near: needs SLOT:RADIUS, got '{ns}'"))?;
+                    let slot: u16 = slot_s.parse()
+                        .map_err(|_| anyhow::anyhow!("dialog goal +near: invalid object slot '{slot_s}'"))?;
+                    let radius: u16 = r_s.parse()
+                        .map_err(|_| anyhow::anyhow!("dialog goal +near: invalid radius '{r_s}'"))?;
+                    anyhow::ensure!(
+                        (slot as u32) < obrrt_core::layout::OBJECT_POOL_CAPACITY,
+                        "dialog goal +near: object slot {slot} out of range 0..{}",
+                        obrrt_core::layout::OBJECT_POOL_CAPACITY
+                    );
+                    anyhow::ensure!(radius > 0, "dialog goal +near: radius must be > 0");
+                    near_obj = Some((slot, radius));
+                } else {
+                    anyhow::bail!("dialog goal: unknown modifier '+{mod_spec}'");
+                }
+            }
+            return Ok(TrialGoal::Dialog { zone, min_coins, max_coins, bbox, keep_obj, near_obj });
+        }
+        if let Some(rest) = s.strip_prefix("zone:") {
+            let (level, area) = parse_zone(rest)?;
+            return Ok(TrialGoal::Zone { level, area });
+        }
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
+    }
+
+    /// Object pool slot (and optional behavior pointer) that must remain active
+    /// on every frame at or after `--trial-from`.
+    pub fn keep_obj(self) -> Option<(u16, Option<u32>)> {
+        match self {
+            TrialGoal::Coins { keep_obj, .. } | TrialGoal::Dialog { keep_obj, .. } => keep_obj,
+            _ => None,
+        }
+    }
+
+    /// Optional `(slot, max_radius)` proximity check required on dialog entry.
+    pub fn near_obj(self) -> Option<(u16, u16)> {
+        match self {
+            TrialGoal::Dialog { near_obj, .. } => near_obj,
+            _ => None,
+        }
+    }
+
+    /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
+    /// The CLI also reports the first arrival before that gate.
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16) -> bool {
+        let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
+        for &(o, f, v) in key {
+            if o == 0 {
+                match f {
+                    0 => la = v,
+                    1 => keys = v,
+                    2 => stars = v,
+                    6 => ddd = v,
+                    _ => {}
+                }
+            }
+        }
+        let (lv, ar) = ((la >> 8) as u16, (la & 0xFF) as u8);
+        let is_peach_ending = crate::speed::is_peach_ending(lv, ar, busy, pos);
+        let is_credits = lv == 25;
+        match self {
+            TrialGoal::Stars { n, zone, req_stars } => {
+                stars >= n as i32
+                    && zone.is_none_or(|(zl, za)| {
+                        lv == zl && ar == za && (!busy || (n >= 16 && is_peach_ending))
+                    })
+                    && req_stars.iter().enumerate().all(|(i, &req)| req == 0 || (star_bits[i] & req) == req)
+            }
+            TrialGoal::Keys { n, zone } => {
+                keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+            }
+            TrialGoal::Coins { n, zone, bbox, .. } => {
+                coins >= n
+                    && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
+                    && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
+            }
+            TrialGoal::Dialog { zone, min_coins, max_coins, bbox, .. } => {
+                key.contains(&(0, 250, 1))
+                    && coins >= min_coins
+                    && coins <= max_coins
+                    && zone.is_none_or(|(zl, za)| lv == zl && ar == za)
+                    && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
+            }
+            TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
+            TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
+            TrialGoal::GrandStar => {
+                use objective_scattershot::objectives::progress::ROOT_GRAND_STAR;
+                stars >= 120 && lv == 34 && ar == 1 && key.contains(&(0, ROOT_GRAND_STAR, 1))
+            }
+            TrialGoal::Ending => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
+            TrialGoal::Credits => keys >= 1 && stars >= 16 && is_credits,
+        }
+    }
+
+    /// Returns `Some(req_stars)` when this goal constrains specific course star bitmasks.
+    pub fn required_star_bits(self) -> Option<[u8; 26]> {
+        match self {
+            TrialGoal::Stars { req_stars, .. } if req_stars.iter().any(|&b| b != 0) => Some(req_stars),
+            _ => None,
+        }
+    }
+}
+
+/// True iff every non-zero bitmask in `req_stars` is set in `star_bits`.
+#[inline]
+pub fn req_stars_satisfied(req_stars: &[u8; 26], star_bits: &[u8; 26]) -> bool {
+    req_stars.iter().enumerate().all(|(i, &req)| req == 0 || (star_bits[i] & req) == req)
+}
+
+/// Which states of a GA expansion are offered to the archive.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Harvest {
+    /// Every state along the winner's committed inputs (what obrrt2 keeps as
+    /// the attempt's segment, cut at its fitness maximum, plus the automatic
+    /// tail through cutscenes).
+    Winner,
+    /// Those, and the end state of every rollout of the GA's last generation.
+    Ends,
+    /// Those, and every state along every last-generation rollout.
+    All,
+}
+
+impl Harvest {
+    pub fn name(self) -> &'static str {
+        match self {
+            Harvest::Winner => "winner",
+            Harvest::Ends => "ends",
+            Harvest::All => "all",
+        }
+    }
+}
+
+/// The GA expansion's settings.
+#[derive(Clone, Copy, Debug)]
+pub struct GaConfig {
+    /// GA share (0; `atlas_search`: 0.95): the share of expansions made by the GA; the rest are
+    /// pellets as in objective-scattershot. Decided per batch (all of a
+    /// batch's expansions are GA or none are), so the threads stay balanced: a
+    /// GA expansion plays ~200x a pellet's frames.
+    pub share: f64,
+    /// by frames: `share` is the share of emulated frames instead
+    /// (a GA batch whenever GA frames so far < share x all frames).
+    pub by_frames: bool,
+    /// winner|ends|all (winner).
+    pub harvest: Harvest,
+    /// (always on): weight objectives by `obj_weight` x their
+    /// kind's success rate in this run, (successes + 1) / (expansions + 2),
+    /// a success being an expansion that added or improved another cell.
+    pub learn: bool,
+    /// The GA's own parameters, as obrrt2 uses them.
+    pub params: GaParams,
+}
+
+#[derive(Clone, Copy)]
+pub struct Config {
+    /// How the random inputs of a rollout correlate over time (pink by default).
+    pub variant: Variant,
+    /// A state gets a full save only when rebuilding it would replay more than
+    /// this many frames from its nearest saved ancestor; the others are rebuilt
+    /// by replaying inputs (the game is deterministic). Measured flat from 64 to
+    /// 128; 128 uses half the memory of 64.
+    pub replay_max: u32,
+    /// Share of rollouts whose noise is fitted to the inputs that led to the
+    /// source cell; the rest start fresh.
+    pub fit_prob: f64,
+    /// Frames of earlier inputs the noise is fitted to.
+    pub fit_frames: usize,
+    /// Candidates drawn per Thompson selection.
+    pub candidates: usize,
+    /// Two-level selection: a stage group first, then a cell in it.
+    pub grouped: bool,
+    /// frontier bias (0.0; `atlas_search`: 0.98): probability of biasing Stage & Bucket selection
+    /// toward the leading frontier (highest `(keys, stars, stage_rank)` buckets)
+    /// so long multi-star campaigns push forward instead of farming early levels.
+    pub frontier_bias: f64,
+    /// Rollout length range, in frames.
+    pub min_len: usize,
+    pub max_len: usize,
+    pub ga: GaConfig,
+    /// Speed mode's switches (`--corridor`, `--select route`, `--ga-target`,
+    /// `--prop`, `--speed-from/-to`, `--speed-explore`; see `speed`).
+    pub speed: crate::speed::SpeedConfig,
+    /// `--trial-from <frame>`: only sample cells with `frames >= trial_from`.
+    pub trial_from: u32,
+    /// `--trial-goal <spec>`: Branch-and-Bound time-trial target.
+    pub trial_goal: Option<TrialGoal>,
+    /// A3C-style asynchronous worker streaming (no per-batch straggler
+    /// barrier; coordinator merges & re-feeds each worker immediately).
+    pub async_workers: bool,
+    /// `--save-budget-mb <MB>`: save-state RAM cap (0 = unbounded).
+    pub save_budget_mb: usize,
+    /// `--forbid-buttons` / `--hold-buttons`: hard button constraints applied to every
+    /// search-generated input (`noise`, `fitted`, `press_through`, `ga`, `Inverse::*`).
+    pub buttons: obrrt_core::ButtonConstraints,
+}
+
+fn env<T: std::str::FromStr>(name: &str) -> Option<T> {
+    obrrt_core::flags::var(name).ok().and_then(|s| s.parse().ok())
+}
+
+/// obrrt2's GA parameters: `Config::default` in search/src/engine.rs with
+/// run/src/main.rs's environment switches (as run/src/goalbench.rs reads them).
+pub fn obrrt2_ga_params() -> GaParams {
+    let get = |k: &str| obrrt_core::flags::var(k).ok();
+    GaParams {
+        scale: env("OBRRT_GA_SCALE").unwrap_or(3.0),
+        fitness: Fitness::Steps,
+        new_ops: get("OBRRT_GA_NEW").is_none_or(|v| v == "1"),
+        pink: env("OBRRT_PINK").unwrap_or(0.0),
+        per_objective_budget: get("OBRRT_GA_BUDGET").is_some_and(|v| v == "1"),
+    }
+}
+
+impl Config {
+    pub fn new(variant: Variant) -> Config {
+        Config {
+            variant,
+            replay_max: 128,
+            fit_prob: 0.75,
+            fit_frames: 256,
+            candidates: 256,
+            grouped: true,
+            frontier_bias: 0.0,
+            min_len: 60,
+            max_len: 200,
+            ga: GaConfig { share: 0.0, by_frames: false, harvest: Harvest::Winner, learn: true, params: obrrt2_ga_params() },
+            speed: crate::speed::SpeedConfig { ga_seed: true, ..Default::default() },
+            trial_from: 0,
+            trial_goal: None,
+            async_workers: false,
+            save_budget_mb: crate::archive::DEFAULT_SAVE_BUDGET_MB,
+            buttons: obrrt_core::ButtonConstraints::default(),
+        }
+    }
+
+    /// `atlas_search`'s unified adaptive defaults (formerly forced through
+    /// `OSS_GA=0.95 OSS_GA_BY=frames OSS_GA_HARVEST=winner OSS_FRONTIER=0.98
+    /// OSS_ASYNC=1 OSS_CORRIDOR=0` env defaults). Search parameters are then
+    /// overridden by typed CLI flags (see `run::config_from_args`), never by env.
+    pub fn unified(variant: Variant) -> Config {
+        let mut c = Config::new(variant);
+        c.frontier_bias = 0.98;
+        c.ga.share = 0.95;
+        c.ga.by_frames = true;
+        c.ga.harvest = Harvest::Winner;
+        c.async_workers = true;
+        c
+    }
+}
+
+/// `--select route|registry|flat`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Select {
+    /// Speedup samples along the loaded route.
+    Route,
+    /// The normal grouped Thompson selection (explicitly, so regime changes keep it).
+    Registry,
+    /// Ungrouped (flat) cell selection.
+    Flat,
+}
+
+impl Select {
+    pub fn parse(s: &str) -> anyhow::Result<Select> {
+        match s {
+            "route" => Ok(Select::Route),
+            "registry" => Ok(Select::Registry),
+            "flat" => Ok(Select::Flat),
+            _ => anyhow::bail!("--select: route, registry or flat, not {s:?}"),
+        }
+    }
+}
+
+/// `--ga-target route|hybrid|registry`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GaTarget {
+    Route,
+    Hybrid,
+    Registry,
+}
+
+impl GaTarget {
+    pub fn parse(s: &str) -> anyhow::Result<GaTarget> {
+        match s {
+            "route" => Ok(GaTarget::Route),
+            "hybrid" => Ok(GaTarget::Hybrid),
+            "registry" => Ok(GaTarget::Registry),
+            _ => anyhow::bail!("--ga-target: route, hybrid or registry, not {s:?}"),
+        }
+    }
+}
+
+/// Strict boolean: `1/true/yes/on` or `0/false/no/off` (case-insensitive);
+/// anything else is an error (no more `v != "0"` turning `false` into true).
+pub fn parse_bool(name: &str, v: &str) -> anyhow::Result<bool> {
+    match v.trim().to_ascii_lowercase().as_str() {
+        "1" | "true" | "yes" | "on" => Ok(true),
+        "0" | "false" | "no" | "off" => Ok(false),
+        _ => anyhow::bail!("{name}: expected 1/true/yes/on or 0/false/no/off, not {v:?}"),
+    }
+}
+
+/// Strict numeric/env read: `Ok(None)` when unset or empty, an error (never a
+/// silent default) when set to something that does not parse.
+pub fn env_parse<T: std::str::FromStr>(name: &str) -> anyhow::Result<Option<T>>
+where
+    T::Err: std::fmt::Display,
+{
+    match obrrt_core::flags::var(name) {
+        Ok(v) if !v.trim().is_empty() => {
+            v.trim().parse().map(Some).map_err(|e| anyhow::anyhow!("{name}={v:?}: {e}"))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// Strict boolean env read (see [`parse_bool`]); `Ok(None)` when unset or empty.
+pub fn env_bool(name: &str) -> anyhow::Result<Option<bool>> {
+    match obrrt_core::flags::var(name) {
+        Ok(v) if !v.trim().is_empty() => parse_bool(name, &v).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Environment variables `atlas_search` still honours (host/container settings).
+pub const ENV_KEEP: &[&str] = &[
+    "OSS_ROM",
+    "OSS_GPU_SIDECAR",
+    "OSS_GPU_N_TRAJ",
+    "OSS_GPU_HORIZON",
+    "OSS_GPU_TOP_K",
+    "OSS_MATRIX_SECS_PER_CELL",
+    "OSS_INSPECT_STRIDE",
+    "OSS_ROOT",
+    "OSS_RARE",
+];
+
+/// Deprecated parameter env vars still read for ONE cycle with a loud warning
+/// (a CLI flag always wins): `(env, flag)`.
+pub const ENV_DEPRECATED: &[(&str, &str)] = &[
+    ("OSS_TRIAL_FROM", "--trial-from"),
+    ("OSS_TRIAL_GOAL", "--trial-goal"),
+    ("OSS_SPEED_FROM", "--speed-from"),
+    ("OSS_SAVE_BUDGET_MB", "--save-budget-mb"),
+];
+
+/// Former parameter env vars that are now IGNORED (promoted to flags): `(env, flag)`.
+pub const ENV_RETIRED: &[(&str, &str)] = &[
+    ("OSS_SPEED_TO", "--speed-to"),
+    ("OSS_CORRIDOR", "--corridor"),
+    ("OSS_PROP", "--prop"),
+    ("OSS_SPEED_EXPLORE", "--speed-explore"),
+    ("OSS_SELECT", "--select"),
+    ("OSS_GA_TARGET", "--ga-target"),
+    ("OSS_ONLY_KINDS", "--only-kinds"),
+    ("OSS_AUTO_SPEED", "--no-auto-speed"),
+    ("OSS_MAX_SAVE_MB", "--max-save-mb"),
+    ("OSS_GRID_ADD", "--grid-add"),
+    ("OSS_PARAMS", "--params"),
+    ("OSS_POLICY_SEED", "--policy-seed"),
+    ("OBRRT_RNG_TARGETS", "--rng-targets"),
+    ("OBRRT_SPEC", "--directives"),
+];
+
+/// Warnings for every `OSS_*` variable (plus the retired `OBRRT_*` ones above)
+/// in `vars` that `atlas_search` will not use as the caller probably expects:
+/// retired (ignored, use the flag) or unknown (a typo like `OSS_TRIAL_GOALS`, or a deleted knob). Pure, for tests.
+pub fn env_warnings<I: IntoIterator<Item = (String, String)>>(vars: I) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut keys: Vec<(String, String)> = vars.into_iter().collect();
+    keys.sort();
+    for (k, v) in keys {
+        if ENV_DEPRECATED.iter().any(|(e, _)| *e == k) {
+            // Reported (with whether it was used) by `run::config_from_args`.
+            continue;
+        } else if let Some((_, flag)) = ENV_RETIRED.iter().find(|(e, _)| *e == k) {
+            out.push(format!("WARNING: {k}={v} is IGNORED (no longer read); pass {flag} instead"));
+        } else if k.starts_with("OSS_") && !ENV_KEEP.contains(&k.as_str()) {
+            out.push(format!(
+                "WARNING: unknown env var {k}={v} is IGNORED (typo or removed knob). Search parameters are CLI flags: see atlas_search --help"
+            ));
+        }
+    }
+    out
+}

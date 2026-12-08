@@ -447,7 +447,7 @@ class MatrixRunner:
         gpu_sidecar_addr: Optional[str] = None,
     ) -> List[str]:
         """Construct a ready-to-run command invoking prebuilt Rust `atlas_search` (<=4 threads)."""
-        bin_path = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/target/release/atlas_search"
+        bin_path = "/workspaces/sm64-combined/sm64-AI-binds/venturi/target/release/atlas_search"
         cmd = [
             "env",
             f"RAYON_NUM_THREADS={min(threads, 4)}",

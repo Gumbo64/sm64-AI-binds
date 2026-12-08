@@ -4,11 +4,11 @@ Every wait frame w=0..20 at rel=385 keeps Mario's L26A1 trajectory 100% intact w
 from the 9 Courtyard Boos -> skips BOTH extra JP DIALOG_107s (rel 1069 & 1421) -> -102f ahead of v023_opt.m64!!
 """
 import sys
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 hdr22, pads22 = C.load_m64(f'{BASE}/tools/jp_port/chain/v022.m64')

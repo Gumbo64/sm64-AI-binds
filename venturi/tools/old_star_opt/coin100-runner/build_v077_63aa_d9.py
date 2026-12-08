@@ -7,7 +7,7 @@
 5. Kill East Plateau [29] (only 520u away! +5c -> 65c) + 78f Canyon Cross + DIALOG 9 -> r_d9_end <= 1,465!"""
 import ctypes, math, pathlib, random, sys
 
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 sys.path.insert(0, str(ROOT / "tools/old_star_opt/coin100-runner"))
 import jp_core as jc

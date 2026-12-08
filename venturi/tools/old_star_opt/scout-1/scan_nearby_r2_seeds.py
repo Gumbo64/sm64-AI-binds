@@ -5,11 +5,11 @@ Checks how far each seed progresses on verbatim US 7310M pads (max Y reached, mi
 so we immediately see which nearby seeds are 1..15f away from a full Frame-0 verified RANDOM=2 pass!
 """
 import sys, os, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 
 def rng_step(x):

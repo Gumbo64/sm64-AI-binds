@@ -3,7 +3,7 @@
 import json
 import os
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CHAIN_DIR = os.path.join(BASE_DIR, "tools/jp_port/chain")
 OUT_PATH = os.path.join(BASE_DIR, "tools/gpu_matrix/hub_matrix_manifest.json")
 

@@ -15,8 +15,8 @@ import random
 import struct
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-3")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-3")
 import jp_core
 import solve_v087_wdw_s3 as sv87
 from sm64_binds.Sm64Game import GamePad

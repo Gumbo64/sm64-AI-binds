@@ -14,12 +14,12 @@ import sys
 import time
 from typing import Any, Dict
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 from gpu_matrix.dp_stitcher import MultiSolutionPortfolioDP
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_JSON = os.path.join(ROOT, "tools/gpu_matrix/visit_portfolio.json")
 
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test Leg 3 of V096 lower Donut-Ramp route: BLJ up tri[412..413] ramp from (-1418.7, -1935.0, 6282.0) at r=247 to (-1400..-2400, -1116, 4619..5233) OR straight to Star 4 (-5850, -700, 4950)!"""
 import sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

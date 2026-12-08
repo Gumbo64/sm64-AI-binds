@@ -1,7 +1,7 @@
 {
   "rom": "jp",
-  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/jp120_v057_seed.m64",
-  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_jp_v057.json",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/jp120_v057_seed.m64",
+  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/rng_toggles/bank_jp_v057.json",
   "sites_loaded": 25,
   "zero_f_sites": 25,
   "slice_frames": 5927,

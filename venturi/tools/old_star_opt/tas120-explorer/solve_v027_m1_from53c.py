@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

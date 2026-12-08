@@ -1,12 +1,12 @@
 [package]
-name = "oss2-p2p"
-description = "oss2 over iroh: peers swap replays and each tunes into the peers whose replays improve its own buckets."
+name = "venturi-p2p"
+description = "Venturi over iroh: peers swap replays and each tunes into the peers whose replays improve its own buckets."
 version.workspace = true
 edition.workspace = true
 
 [[bin]]
-name = "oss2-p2p"
-path = "src/bin/oss2-p2p.rs"
+name = "venturi-p2p"
+path = "src/bin/venturi-p2p.rs"
 
 [dependencies]
 obrrt-core.workspace = true
@@ -16,7 +16,7 @@ serde.workspace = true
 serde_json.workspace = true
 sm64-binds.workspace = true
 lz4_flex.workspace = true
-oss2 = { path = "../oss2" }
+venturi = { path = "../engine" }
 iroh = "1.5"
 iroh-gossip = "0.103"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }

@@ -1,5 +1,5 @@
 //! A long-lived, resumable rolling-horizon controller for agent-driven runs
-//! (objective-rrt-v2/agent, `ar`). The curiosity GA's control (population
+//! (venturi/agent, `ar`). The curiosity GA's control (population
 //! 128, 600-frame plans, one frame committed per generation, a persistent
 //! shifted population, pink noise) with v2's objectives as the fitness: the
 //! per-frame reward is the current stage's ETA decrease, discounted by γ per

@@ -7,7 +7,7 @@ centered at (-2048, 1536, -1024), base y=1280, square [-2559..-1536] x [-1535..-
 """
 import argparse, json, math, os, random, struct, sys, time
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/scout-5"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/tas120-explorer"))

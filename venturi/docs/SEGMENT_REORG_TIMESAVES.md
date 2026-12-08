@@ -1,8 +1,8 @@
 # JP 120-Star Segment Reorganization & Global Route Timesave Study
 
 Empirical quantification of **5 route-reorganization & modern-strat timesave levers** on `baserom.jp.z64` vs US `tasvideos-7310M-120star.m64` (`128,808f`), paired with:
-- Executable Pass-2 planner: [`tools/gpu_matrix/reorg_planner.py`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/reorg_planner.py) (`reorg_plan.json`, runs in `0.029s` with live RTX 4080 sidecar `:18099` Op 8)
-- Telemetry & lever datasets: [`reorg_telemetry.json`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/reorg_telemetry.json), [`lever_analysis.json`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/lever_analysis.json), [`hub_matrix_manifest.json`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/hub_matrix_manifest.json)
+- Executable Pass-2 planner: [`tools/gpu_matrix/reorg_planner.py`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/reorg_planner.py) (`reorg_plan.json`, runs in `0.029s` with live RTX 4080 sidecar `:18099` Op 8)
+- Telemetry & lever datasets: [`reorg_telemetry.json`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/reorg_telemetry.json), [`lever_analysis.json`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/lever_analysis.json), [`hub_matrix_manifest.json`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/hub_matrix_manifest.json)
 - **8 Frame-0 JP WASM verified same-floor hub edges** under `runs/hub_matrix/`
 - **2 Live End-to-End Frame-0 JP WASM Cross-Game Autosplicing Demos** (`Demo 1`: 3F `RR -> WMotR:S1 -> TTC:S3 (FAST=1)` and `Demo 2`: SSL intra-course reorder `V058:S2 -> V056:S3` shifting pre-`V057` `(RNG, GT)` by `+62,123` steps!)
 
@@ -137,7 +137,7 @@ Inside any 6-visit course (`5` reorderable siblings -> `2^5 = 32` subsets, up to
 Both demos were executed continuously from **Frame 0** on `baserom.jp.z64`, emitted proper JP `0x400` headers (`0x4eaa3d0e`/`0x004a`), and verified end-to-end via live `sm64_headless.jp.wasm` replay:
 
 ### Demo 1 — 3F Clock-Room Reorder: `RR -> WMotR:S1 -> TTC:S3 (FAST=1)`
-- **Verified `.m64`**: [`runs/hub_matrix/demo1_3f_reorg/demo1_3f_reorg_verified.m64`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/hub_matrix/demo1_3f_reorg/demo1_3f_reorg_verified.m64) (`147,708f`, `94★ -> 96★`, exact continuous prefix from `tools/jp_port/chain/v099.m64`)
+- **Verified `.m64`**: [`runs/hub_matrix/demo1_3f_reorg/demo1_3f_reorg_verified.m64`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/runs/hub_matrix/demo1_3f_reorg/demo1_3f_reorg_verified.m64) (`147,708f`, `94★ -> 96★`, exact continuous prefix from `tools/jp_port/chain/v099.m64`)
 - **What it proves**: Swaps **`V106 WMotR:S1`** **AHEAD** of **`V100 TTC:S3`** (two 3F visits separated by 6 visits / ~5,000f in `7310M`!), ending right in front of the `70★ BitS` door (`L6A2 [-205.0, 2918.0, 7300.0]`, saving **`-64f`** on `BitS` entry vs `WMotR -> BitS`!):
   - **Step 0 (`3f_rr_to_wmotr`)**: `385f` (`454f -> 385f` via `--mode speedup`, `-69f`)
   - **Step 1 (`WMotR:S1` via Drop-1 `--guide-m64 7310M --guide-rom baserom.us.z64`)**: **`auto_grafts = 228/261, max_span = 900f (+1,400 cells)`** — grafted the entire 8-red-coin Wing-Cap flight onto JP in **`1,225f` from `L31A1` entry (`1,180f` from `first_ctrl`) vs US `7310M` `1,226f` (`-1f` FASTER than human `7310M`!!)**! Exited cleanly to `L6A2 [3002.0, 2816.0, 5886.0]`, `95★`.
@@ -145,7 +145,7 @@ Both demos were executed continuously from **Frame 0** on `baserom.jp.z64`, emit
   - **Step 3 (`V100 TTC:S3` on `FAST=1`)**: **`268f` inside `L14A1` vs US `7310M` `268f` (`0f` delta!!)**, `96★`, `cs_ttc=0x04`, exiting cleanly at `L6A2 (-205.0, 2918.0, 7300.0)`!
 
 ### Demo 2 — SSL Intra-Course Reorder + Free `0f` `(RNG, GT)` Dial: `V058:S2 -> V056:S3`
-- **Verified `.m64`**: [`runs/hub_matrix/demo2_ssl_reorder/demo2_ssl_reorder_verified.m64`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/hub_matrix/demo2_ssl_reorder/demo2_ssl_reorder_verified.m64) (`103,603f`, `59★ -> 61★`, `cs_ssl=0x07`, exact continuous prefix from `tools/jp_port/chain/v054.m64`)
+- **Verified `.m64`**: [`runs/hub_matrix/demo2_ssl_reorder/demo2_ssl_reorder_verified.m64`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/runs/hub_matrix/demo2_ssl_reorder/demo2_ssl_reorder_verified.m64) (`103,603f`, `59★ -> 61★`, `cs_ssl=0x07`, exact continuous prefix from `tools/jp_port/chain/v054.m64`)
 - **What it proves**: Pulls **`V058 SSL:S2`** **AHEAD** of **`V056 SSL:S3` & `V057 SSL:100c+S6`** at `0f` extra hub travel:
   - **Step 1 (`V058 SSL:S2` via Drop-1 `--guide-m64 7310M --guide-rom baserom.us.z64`)**: **`auto_grafts = 84/96, max_span = 121f (+232 cells), 39.6% <= 500u`** — `686f` total (`394f` in `L8A1`), `60★`, `cs_ssl=0x03`, exiting to `L6A3 [-2918.0, -870.0, -875.0]`.
   - **Step 2–3 (`Enter SSL #2` `294f` + `V056 SSL:S3`)**: **`432f` inside `L8A1` vs US `7310M` `432f` (`0f` delta!!)**, `61★`, `cs_ssl=0x07`.
@@ -155,7 +155,7 @@ Both demos were executed continuously from **Frame 0** on `baserom.jp.z64`, emit
 
 ## 8. Complete 30/30 All-Pairs Same-Floor Hub Matrix & Exact Measured TSP (`#192` / `#221` / `#231` / `#233`)
 
-All **30/30 (`100%`) unique same-floor hub-matrix edges (`34` Frame-0 JP WASM verified `.m64` variants)** across `@gpu-matrix` (`8`), `@tas120-explorer` (`11`), and `@scout-3` (`14`) are consolidated in [`tools/gpu_matrix/hub_matrix_solved.json`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/hub_matrix_solved.json) (built by [`consolidate_hub_matrix.py`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/consolidate_hub_matrix.py)) and wired directly into [`reorg_planner.py`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/reorg_planner.py) -> [`reorg_plan.json`](file:///workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/reorg_plan.json).
+All **30/30 (`100%`) unique same-floor hub-matrix edges (`34` Frame-0 JP WASM verified `.m64` variants)** across `@gpu-matrix` (`8`), `@tas120-explorer` (`11`), and `@scout-3` (`14`) are consolidated in [`tools/gpu_matrix/hub_matrix_solved.json`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/hub_matrix_solved.json) (built by [`consolidate_hub_matrix.py`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/consolidate_hub_matrix.py)) and wired directly into [`reorg_planner.py`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/reorg_planner.py) -> [`reorg_plan.json`](file:///workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/reorg_plan.json).
 
 ### 8.1 Exact Measured 4-Floor Hub TSP Results (`reorg_plan.json`, `0.038s`)
 - **2F Upstairs (`TTM / THI / SL / WDW`)**: `TTM -> THI -> SL -> WDW = 1,597f` (**globally optimal!** Beat 2nd place `THI -> SL -> TTM -> WDW = 1,822f` by `225f`).

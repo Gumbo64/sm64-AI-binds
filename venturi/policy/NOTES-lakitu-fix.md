@@ -1,6 +1,6 @@
 # Lakitu hill overlay: box-landing fixes (hill::overlay)
 
-Files: `objective-rrt/objectives/src/extra/tech/lakituskip.rs` and the v2 copy `objective-rrt-v2/objectives/src/extra/tech/lakituskip.rs` (same edits to `pub mod hill`; the two copies differ elsewhere). Originals: `/tmp/claude-1000/lakfix/lakituskip.v{1,2}.orig`.
+Files: `objective-rrt/objectives/src/extra/tech/lakituskip.rs` and the v2 copy `venturi/objectives/src/extra/tech/lakituskip.rs` (same edits to `pub mod hill`; the two copies differ elsewhere). Originals: `/tmp/claude-1000/lakfix/lakituskip.v{1,2}.orig`.
 
 ## Rule (decomp, camera_lakitu.inc.c + mario_actions_cutscene.c)
 `camera_lakitu_intro_act_trigger_cutscene` tests Mario's object position (x -544..545, y > 800, z -2000..-177) every frame; `set_mario_npc_dialog` succeeds only if `mario_ready_to_speak`: action group STATIONARY or MOVING (or WAITING_FOR_DIALOG). Airborne-group actions (jumps, kicks, DIVE, ROLLOUT, SLIDE_KICK incl. its bounce) are safe; any landing action or slide whose end-of-frame position is in the box is caught.

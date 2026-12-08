@@ -4,11 +4,11 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator
 import jp_core as C
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 
 
 def verify_and_trim(in_m64, out_m64, prev_chain_m64, cur_chain_m64, us_len, req_stars, req_bbh_mask, target_lvl=26, target_area=1):

@@ -71,11 +71,11 @@
     ],
     "iterations": null,
     "frames_total": 8708293,
-    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v069_ttm_s2_death_v2/best.m64",
+    "best_run_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/battletest_v069_ttm_s2_death_v2/best.m64",
     "returncode": 0,
     "wall_secs": 47.6,
     "highlights": [
-      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v069_ttm_s2_death.m64: loaded 4544 Atlas buckets",
+      "load-m64 (explore): /workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v069_ttm_s2_death.m64: loaded 4544 Atlas buckets",
       "trial (Stars { n: 76, zone: Some((6, 2)) } from=86389): best=-",
       "trial (Stars { n: 76, zone: Some((6, 2)) } from=86389): best=-",
       "trial (Stars { n: 76, zone: Some((6, 2)) } from=86389): best=-",
@@ -84,7 +84,7 @@
       "trial (Stars { n: 76, zone: Some((6, 2)) } from=86389): best=87544f (cell=5466)",
       "trial (Stars { n: 76, zone: Some((6, 2)) } from=86389): best=87544f (cell=5466)",
       "trial (Stars { n: 76, zone: Some((6, 2)) } from=86389): best=87544f (cell=5466)",
-      "exported /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/battletest_v069_ttm_s2_death_v2/best.m64: cell=5466 frames=87544 stars=76 keys=1"
+      "exported /workspaces/sm64-combined/sm64-AI-binds/venturi/runs/battletest_v069_ttm_s2_death_v2/best.m64: cell=5466 frames=87544 stars=76 keys=1"
     ]
   }
 ]

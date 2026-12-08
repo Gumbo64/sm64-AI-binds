@@ -3,7 +3,7 @@
 import json
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator
 

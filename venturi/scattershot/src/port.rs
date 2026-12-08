@@ -63,7 +63,7 @@ impl CastleFloor {
     }
 }
 
-/// Packs `(level, area)` into the canonical OSS2 `zone` u32.
+/// Packs `(level, area)` into the canonical Venturi `zone` u32.
 #[inline]
 pub const fn pack_zone(level: u16, area: u8) -> u32 {
     ((level as u32) << 8) | (area as u32)

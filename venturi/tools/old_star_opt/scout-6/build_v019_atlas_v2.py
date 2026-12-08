@@ -5,10 +5,10 @@
 import json
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "tools/old_star_opt/scout-6/atlas_v019_bob_100c_s2_v2.json"
 
-a = json.loads((ROOT / "oss2/atlases/coin100_bob_jp.json").read_text())
+a = json.loads((ROOT / "engine/atlases/coin100_bob_jp.json").read_text())
 a["name"] = "V019BoB100cS2JP"
 a["doc"] = "Single-visit JP V019 BoB:100c (first) + S2 Koopa Race (second, cannonless!)."
 

@@ -315,12 +315,12 @@ Event candidates ranked by mask cheapness (calls between E1 and E2 = Δ_mid you 
 
 ## 5. Master Glitch & Advanced Tech Tracking Table
 
-Columns: `C Source | Exact RAM Signature | OSS2 Facet/Directive Needed | 120★ EV | ABC EV | Status`.
-EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` before banking. Status codes: `REF`=in US 7310M reference (mineable), `JP-OK`=legal on JP incumbent, `JP-ONLY`, `RESEARCH`, `PARITY`=emulator-vs-N64 risk, `N/A`=out of category.
+Columns: `C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status`.
+EVs are **estimates** (marked `~`) — verify with `venturi_cli.py diff --rom jp` before banking. Status codes: `REF`=in US 7310M reference (mineable), `JP-OK`=legal on JP incumbent, `JP-ONLY`, `RESEARCH`, `PARITY`=emulator-vs-N64 risk, `N/A`=out of category.
 
 ### 5.1 Geometry / Collision
 
-| Glitch | C Source | Exact RAM Signature | OSS2 Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | Quarter-step wall clip (speed clip) | `mario_step.c` (4 substeps/frame; `ref/techniques/glitches.md:18-21`) | `fv/4` step > wall thickness+50 in one substep; wall cell-border miss | GA `fv>48` axis + `Tech::WallClip` corner-snap lens | ~0 (route already fast) | high | REF (BLJ spots in 2026 TAS, `timing.md:30-33`) |
 | Quantum tunneling (wall seam) | `ref/techniques/glitches.md:28-34` (surface_collision projection seam) | float pos on seam fails both wall inequalities | 1-D position sweep lens (`0.05u` manifold snap) | ~50-200f (BoB gate/TTM wall/CCM seam) | med | RESEARCH |
@@ -334,7 +334,7 @@ EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` b
 
 ### 5.2 Actions / Movement (hyperspeed family)
 
-| Glitch | C Source | Exact RAM Signature | OSS2 Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | BLJ / LBLJ / SBLJ | braking/backward-accel actions (`ref/techniques/glitches.md:21` blj_ok) | negative `forwardVel` compounding per A-press; START every other frame (pause-buffered) | already native: GA `fv` axis + `--guide-m64`; `rephase_master.py` for act-select pads | large (already core) | core | REF (`timing.md:31-33`: 2026 TAS 1264 START edges) |
 | Hyperspeed walking / grinding / punch/kick/slide-kick family | `ref/techniques/glitches.md` + `List_of_RTA_tricks.md` | sustained `fv` above action caps via repeated action cancels | `Tech::SpeedKeep` directive (avoid zeroing frames) | ~100-500f combined | high | REF |
@@ -350,7 +350,7 @@ EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` b
 
 ### 5.3 Objects / Pool (HOLP, cloning, adoption, transports)
 
-| Glitch | C Source | Exact RAM Signature | OSS2 Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | Cloning (delayed grab) | `Cloning.md:59-123` (2-frame punch-grab window, VS-slot table), object `oHeldState`/slot refs | Mario holds a *slot*, not an object; new spawner loads inherit the grab (`oHeldState==HELD_HELD` + stale slot index) | object-slot-count facet (`BucketSlots`) + grab-frame directive; RngLens unaffected (clones stop updating → **stop burning RNG**) | ~0-100f (dup coins on 100c visits) | core (remote star collection `Cloning.md:181-187`) | JP-OK |
 | Transport cloning | `Transport_cloning.md:11-15` (5 pushers: Goomba/Spiny/Wiggler/moving Koopa/Skeeter) | pushee goes to HOLP Y + avg XZ; pusher to avg XZ | HOLP-position facet + pusher proximity directive | ~0 | high (multi-object HOLP economy) | RESEARCH |
@@ -369,7 +369,7 @@ EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` b
 
 ### 5.4 Warps / Death Exits / Star-Overlap
 
-| Glitch | C Source | Exact RAM Signature | OSS2 Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | Star Dance Clip (SDC) | `Star_Dance_Clip.md:9-33` (star-grab → dance action can ledge-grab) | star-dance action inherits ledge-grab capability from dive-recover-adjacent states | dance-ledge proximity facet | ~100-300f (CCM 100c slide chain `:30`) | core | REF |
 | Death exits / death-plane skip | playbook `:14` (`ACT_FALL_AFTER_STAR_GRAB` death-plane skip) | star-grab freefall exits past null-floor OOB before death plane | exit-frame facet on star-grab fall | ~0-50f (course-exit shortcuts) | med | JP-OK |
@@ -379,7 +379,7 @@ EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` b
 
 ### 5.5 Camera / Menus / Audio / System
 
-| Glitch | C Source | Exact RAM Signature | OSS2 Facet/Directive Needed | 120★ EV | ABC EV | Status |
+| Glitch | C Source | Exact RAM Signature | Venturi Facet/Directive Needed | 120★ EV | ABC EV | Status |
 |---|---|---|---|---|---|---|
 | Pause buffering (GT parity + input insert) | `game_init.c:352,414,709` (GT++ while paused); `techniques/timing.md:15-37` | START-edge inserts non-updating frames; GT parity flips | already modeled (rephase/pad tools); add explicit `GT%N` parity objective where it matters (drawbridge/snufit) | ~50-200f (drawbridge ±7f each LLL visit; Hoot regrab) | med | REF (2026 TAS: 1264 START edges `timing.md:30`) |
 | Menu Timer Storage | `Menu_timer_storage.md:9-31` (shared scroll timer, restart-at-8 rule) | scroll timer ≥10 → 2-option scroll in 2f | menu-frame facet (save-screen routing + camera switch) | ~1f/camera-switch + save-screen consistency | same | JP-OK |
@@ -390,7 +390,7 @@ EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` b
 
 ---
 
-## 6. OSS2 tooling cross-map (how to act on this atlas)
+## 6. Venturi tooling cross-map (how to act on this atlas)
 
 | Finding | Tool / flag |
 |---|---|
@@ -399,9 +399,9 @@ EVs are **estimates** (marked `~`) — verify with `oss2_cli.py diff --rom jp` b
 | TTC FAST=1 unpinned route | `--guide-m64` FAST-entry guide; stage filter `gTTCSpeedSetting==TTC_SPEED_FAST` (playbook `423c748e` precedent) |
 | Star spawn height → bounce cancel EV | `--trial-goal stars:N+COURSE:BIT` busy-frame form + new `StarSpawnHeight` facet (see `ALGO_PROPOSAL.md`) |
 | Bowser 1-call attack pins | native `--trial-goal grandstar` (`fcd2fdc`) — no more 743f overshoot |
-| JP-only Spawning Displacement mining vs US ref | `oss2_cli.py diff --rom jp` per-visit on TTC visits; `Route::guide_anchor` phase-aware BBH analog for TTC re-entry |
-| N64 v0 overlap UB parity | `oss2_cli.py invariance FILE --at F --until F --trials 20 --mode both --report-coins` around enemy-contact frames |
-| Post-run proof | `oss2_cli.py verify FILE --rom jp --expect-stars 120 --expect-grand-star` |
+| JP-only Spawning Displacement mining vs US ref | `venturi_cli.py diff --rom jp` per-visit on TTC visits; `Route::guide_anchor` phase-aware BBH analog for TTC re-entry |
+| N64 v0 overlap UB parity | `venturi_cli.py invariance FILE --at F --until F --trials 20 --mode both --report-coins` around enemy-contact frames |
+| Post-run proof | `venturi_cli.py verify FILE --rom jp --expect-stars 120 --expect-grand-star` |
 
 ## 7. Open questions (next-slot actions)
 

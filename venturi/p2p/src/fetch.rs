@@ -33,7 +33,7 @@ pub async fn get_text(url: &str, max: usize) -> Result<String> {
         .timeout(TIMEOUT)
         .connect_timeout(Duration::from_secs(10))
         .redirect(reqwest::redirect::Policy::limited(3))
-        .user_agent("oss2-p2p")
+        .user_agent("venturi-p2p")
         .build()?;
     let mut r = client.get(u).send().await.with_context(|| format!("could not reach {shown} (check the URL and your network)"))?;
     ensure!(r.status().is_success(), "{shown} answered {}", r.status());

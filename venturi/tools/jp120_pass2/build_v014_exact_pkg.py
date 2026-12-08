@@ -17,7 +17,7 @@ import os
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 PKG_DIR = os.path.join(ROOT, "runs/jp120_pass2/v014_exact_rng")
 os.makedirs(PKG_DIR, exist_ok=True)
 

@@ -4,11 +4,11 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator
 import jp_core as C
 
-OUT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-3"
+OUT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-3"
 
 
 class CourseDialogLockstep(C.LockstepSession):
@@ -59,8 +59,8 @@ def main():
     jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
     us_gen = SM64GameGenerator.from_file(C.US_ROM)
 
-    hdr, v022_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v022.m64")
-    _, v023_cur = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v023.m64")
+    hdr, v022_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v022.m64")
+    _, v023_cur = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v023.m64")
     _, us_all = C.load_m64(C.US_M64)
 
     g_jp = jp_gen.create_game()
@@ -101,7 +101,7 @@ def main():
 
     print(f"Final u={sess.u_idx} j={len(sess.jp_pads)} JP st={sess.sj.stars} lvl={sess.sj.level}.{sess.sj.area} bbh=0x{sess.sj.course_stars[4]:02x} d={math.dist(sess.sj.pos, sess.su.pos):.1f}")
     if sess.sj.stars == 27 and sess.sj.level == 26:
-        out_full = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/old_star_opt/scout-3/v023_bbh_s1_opt.m64"
+        out_full = "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/old_star_opt/scout-3/v023_bbh_s1_opt.m64"
         C.save_m64(out_full, hdr, sess.jp_pads)
         print(f"DIRECT PASS!! Saved {out_full}!")
 

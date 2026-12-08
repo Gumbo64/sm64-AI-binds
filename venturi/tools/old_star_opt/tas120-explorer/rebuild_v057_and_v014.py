@@ -5,7 +5,7 @@ and finally run unified Frame-0 JP WASM verification on ALL 3 deliverables!
 """
 import os, struct, subprocess, sys
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/tas120-explorer"))
 import jp_core as jc

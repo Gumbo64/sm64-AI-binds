@@ -39,7 +39,7 @@ sm = R.setup()
 E = 8
 pool = R.make_pool(sm, E + 1, a.threads)
 cases = [("tas-bob-speed-blj", os.path.join(R.V2, L.TAS), (22397, 22640), 22397, 243),
-         ("walk-route-bob", os.path.join(R.V2, "oss2/runs/legs-fast-king-walk-s3/route.m64"), None, None, 800),
+         ("walk-route-bob", os.path.join(R.V2, "venturi/runs/legs-fast-king-walk-s3/route.m64"), None, None, 800),
          ("q15-s3-first-star", os.path.join(R.V2, "runs/q15-pw1-s3/frontier-k0-s1.m64"), None, None, 1600)]
 for name, path, win, st, H in cases:
     tp = L.TracePool(pool, E, [path], every=8, skip_common=False, tas_window=win, name=name)

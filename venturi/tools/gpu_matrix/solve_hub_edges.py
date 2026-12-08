@@ -12,12 +12,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from typing import Any, Dict, List, Optional
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = os.path.join(BASE_DIR, "target/release/atlas_search")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 HUB_MATRIX_DIR = os.path.join(BASE_DIR, "runs/hub_matrix")

@@ -4,11 +4,11 @@ When JP tracks US within d < 0.3u & same action & same coins, steps exact US pad
 Whenever a wall-bonk / edge / coin / drift occurs, backs up 5 frames and runs a short
 beam search (B=12) to stay locked onto US (pos, fv, yaw, action, coins)!"""
 import sys, math, time
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

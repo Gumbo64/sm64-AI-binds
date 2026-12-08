@@ -8,7 +8,7 @@ Plan:
   3) Optimal win-dialog mash -> grab 100th coin (+1f after dialog!) -> grab 100c star (st22) -> optimal DIALOG_13 mash -> instant S2 grab (st23) -> L6A1!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 OUT  = f"{BASE}/runs/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")

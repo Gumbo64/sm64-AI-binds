@@ -5,11 +5,11 @@
   Target 2: V101 (0x7316) -> unlocks V101->V102->V103->V104->V105 (~+12f!)
 """
 import sys, os, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator
 
-ROOT = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+ROOT = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 
 def rng_step(x):
     if x == 0x560A: x = 0

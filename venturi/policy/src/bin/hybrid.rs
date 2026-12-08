@@ -1,7 +1,7 @@
 //! hybrid <rom> <problem> <variant> [--seeds n] [--threads n] [--budgets 20000,50000,150000,560000]
 //!        [--cands a,b,c] [--draws k] [--pop n] [--out file.json] [--lib dir,dir]
 //! variants: pink | seeded | repolicy | market | polish | policy   (V0..V4, P)
-//! Run from objective-rrt-v2. Needs the `ga` feature.
+//! Run from venturi. Needs the `ga` feature.
 #[cfg(not(feature = "ga"))]
 fn main() {
     eprintln!("build with --features ga");

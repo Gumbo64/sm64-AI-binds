@@ -18,11 +18,11 @@ import subprocess
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = os.path.join(ROOT, "runs/jp120_pass2")
 os.makedirs(OUT_DIR, exist_ok=True)
 ATLAS_BIN = os.path.join(ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(ROOT, "engine/atlases/star120_jp.json")
 
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.path.insert(0, os.path.join(ROOT, "runs/old_star_opt/scout-3/v027_exact_rng"))

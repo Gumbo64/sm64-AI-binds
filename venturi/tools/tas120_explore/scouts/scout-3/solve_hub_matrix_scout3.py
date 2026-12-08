@@ -16,10 +16,10 @@ import sys
 import time
 from typing import Any, Dict, List, Optional
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = os.path.join(BASE_DIR, "target/release/atlas_search")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 CHAIN_DIR = os.path.join(BASE_DIR, "tools/jp_port/chain")

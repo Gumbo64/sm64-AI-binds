@@ -13,13 +13,13 @@ Combines BOTH #308/#329 breakthroughs + zero-sf-flip ordering (V095 before V097!
   - RR -> 70★Door -> BitS L21A1 -> V107_BitS (BitS=0x01) -> V108_Bowser3 GRAND STAR (0x1909)!
 """
 import sys, os, json, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/old_star_opt/scout-1/ttc_random2')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/old_star_opt/scout-1/ttc_random2')
 import jp_core as C
 import apply_v102_v105_r2 as R2
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+ROOT = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 OUT_DIR = f'{ROOT}/runs/old_star_opt/scout-1/ttc_random2'
 A_BTN, B_BTN, Z_BTN = 0x8000, 0x4000, 0x2000
 NEUT = GamePad(0, 0, 0)

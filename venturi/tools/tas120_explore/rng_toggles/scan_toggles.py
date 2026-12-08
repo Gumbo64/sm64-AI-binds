@@ -13,11 +13,11 @@ Usage: scan_toggles.py --workers 4 --step 8 [--visits 17,18] [--horizon 40]
 """
 import argparse, ctypes, json, multiprocessing as mp, os, struct, sys, time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = os.path.join(BASE, "tools/tas120_explore/rng_toggles")
 
 # ---- exact SM64 random_u16 ----

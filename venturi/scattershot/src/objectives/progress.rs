@@ -244,7 +244,7 @@ fn hash_course_stars(cs: &[u8; 25]) -> i32 {
 
 /// Sparse Root field for the 120-star grab. Keep earlier Root field IDs stable.
 pub const ROOT_GRAND_STAR: u8 = 9;
-/// Sparse Root field tagged by `oss2::Archive` when `--trial-goal` pins `req_stars`
+/// Sparse Root field tagged by `venturi::Archive` when `--trial-goal` pins `req_stars`
 /// and the state satisfies every required course bitmask, preventing faster wrong-star
 /// cells from sharing a bucket with or evicting `req_stars`-satisfying cells.
 pub const ROOT_TRIAL_REQ_STARS: u8 = 10;
@@ -482,7 +482,7 @@ pub struct Stage {
     #[serde(default)]
     pub key_coins: bool,
     /// Marks a 100-coin Stage for bounded Pareto `(coins, frames)` retention in
-    /// `oss2::archive` (emits field 9 `coin_pareto` = exact `st.coins` while the
+    /// `venturi::archive` (emits field 9 `coin_pareto` = exact `st.coins` while the
     /// course's 100-coin star is uncollected).
     #[serde(default)]
     pub key_coin_pareto: bool,

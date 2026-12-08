@@ -15,7 +15,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
@@ -52,7 +52,7 @@ def build_s5_spawned_seed() -> tuple[bytes, Path]:
 
 
 def build_relay_atlas(out_path: Path):
-    a = json.loads((ROOT / "oss2/atlases/coin100_bob_jp.json").read_text())
+    a = json.loads((ROOT / "engine/atlases/coin100_bob_jp.json").read_text())
     a["name"] = "V019RelayBoB100cS5"
     a["config"]["exclude_directives"] = ["Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait", "Post::Pound"]
     dw = a["config"]["directive_weights"]
@@ -180,7 +180,7 @@ def extract_node_m64(run_dir: Path, target_node: int, jp_hdr: bytes, out_m64: Pa
     n_frames = len(raw_pads) // 4
     # Patch frame count in header (offset 0x18 = num_samples / vi_count, 0x0c = frames)
     hdr = bytearray(jp_hdr)
-    # Write standard M64: header + raw 4-byte pads (same byte order as oss2 write_m64_pads!)
+    # Write standard M64: header + raw 4-byte pads (same byte order as venturi write_m64_pads!)
     # Verify byte order by comparing first 4 frames vs seed!
     out_m64.write_bytes(bytes(hdr) + raw_pads)
     return n_frames

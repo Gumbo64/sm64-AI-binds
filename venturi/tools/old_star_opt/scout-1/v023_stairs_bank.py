@@ -3,11 +3,11 @@
 -> Jump onto y=106 stairs (976, 106, 775) -> Double Jump to East Upper Wall (1588, 500, 470) -> WK -> 2F -> Star 27 -> L26A1!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 def yaw_diff(a, b): return (a - b + 32768) % 65536 - 32768
 def cam_yaw(g):
     ptr = struct.unpack('<I', g.read_memory(C.JP['gCamera'], 4))[0]

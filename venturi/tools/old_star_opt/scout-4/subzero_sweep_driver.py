@@ -1,11 +1,11 @@
 import os, sys, json, time, shutil, struct, ctypes, random, subprocess
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds import SM64GameGenerator
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = f"{ROOT}/target/release/atlas_search"
-ATLAS_JSON = f"{ROOT}/oss2/atlases/star120_jp.json"
+ATLAS_JSON = f"{ROOT}/engine/atlases/star120_jp.json"
 JP_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.jp.z64"
 BANK_DIR = f"{ROOT}/runs/old_star_opt/scout-4/subzero_bank"
 LEDGER_PATH = f"{BANK_DIR}/ledger.json"

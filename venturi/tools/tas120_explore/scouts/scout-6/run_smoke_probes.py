@@ -11,10 +11,10 @@ import subprocess
 import time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 ATLAS_SEARCH = ROOT / "target/release/atlas_search"
-STAR120 = ROOT / "oss2/atlases/star120_jp.json"
+STAR120 = ROOT / "engine/atlases/star120_jp.json"
 SCOUT_DIR = ROOT / "tools/tas120_explore/scouts/scout-6"
 SEEDS_DIR = SCOUT_DIR / "seeds"
 ATLAS_OUT = SCOUT_DIR / "atlases"

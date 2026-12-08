@@ -1,5 +1,5 @@
 {
-  "m64_path": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/coin100_ssl_jp_v14/best.m64",
+  "m64_path": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/coin100_ssl_jp_v14/best.m64",
   "course": "SSL",
   "entry_frame": 104534,
   "visit_frames": 12186,

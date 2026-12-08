@@ -4,11 +4,11 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 
-OUT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/scouts/scout-3"
+OUT_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/scouts/scout-3"
 os.makedirs(OUT_DIR, exist_ok=True)
 
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
@@ -120,20 +120,20 @@ def dump_interesting_objs(g, label):
 
 # 1. RR S4 seed (Act 4 from stuck_v096_seed.m64)
 g1, sj1, n1 = step_into_course(
-    "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/stuck_v096_seed.m64",
+    "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/stuck_v096_seed.m64",
     15, 4, os.path.join(OUT_DIR, "seed_rr_s4.m64")
 )
 print(f"seed_rr_s4.m64: n={n1} lvl={sj1.level}.{sj1.area} act={sj1.act} stars={sj1.stars} pos=({sj1.pos[0]:.0f},{sj1.pos[1]:.0f},{sj1.pos[2]:.0f}) rr_mask=0x{sj1.course_stars[14]:02x}")
 
 # 2. RR S6 seed (Act 6 from stuck_v094_seed.m64)
 g2, sj2, n2 = step_into_course(
-    "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/stuck_v094_seed.m64",
+    "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/stuck_v094_seed.m64",
     15, 6, os.path.join(OUT_DIR, "seed_rr_s6_entry.m64")
 )
 print(f"seed_rr_s6_entry.m64: n={n2} lvl={sj2.level}.{sj2.area} act={sj2.act} stars={sj2.stars} pos=({sj2.pos[0]:.0f},{sj2.pos[1]:.0f},{sj2.pos[2]:.0f}) rr_mask=0x{sj2.course_stars[14]:02x}")
 
 # 3. WMotR seed (slice v106.m64 at frame 146258)
-hdr, pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v106.m64")
+hdr, pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v106.m64")
 w_pads = pads[:146258]
 C.save_m64(os.path.join(OUT_DIR, "seed_wmotr.m64"), hdr, w_pads)
 g3 = jp_gen.create_game()

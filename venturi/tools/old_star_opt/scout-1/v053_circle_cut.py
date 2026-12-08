@@ -2,11 +2,11 @@
 """Cut the rel=288..337 flat-platform circle on y=307 slightly tighter so JP arrives at rel=338/367
 at d < 0.1u (ZERO lag!) after the 1f da=-1700 rel=280 wall-bonk bypass, then replay ALL of V053!"""
 import sys, math
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

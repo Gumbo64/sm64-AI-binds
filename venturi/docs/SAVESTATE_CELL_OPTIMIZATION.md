@@ -1,6 +1,6 @@
-# Save-State & Cell Storage Optimization (`oss2`)
+# Save-State & Cell Storage Optimization (`venturi`)
 
-Comprehensive profiling, shipped lossless optimizations, and RAM-vs-FPS / disk-I/O / context-aware eviction analysis for `oss2` (`atlas_search` / `archive.rs` / `store.rs` / `search.rs`).
+Comprehensive profiling, shipped lossless optimizations, and RAM-vs-FPS / disk-I/O / context-aware eviction analysis for `venturi` (`atlas_search` / `archive.rs` / `store.rs` / `search.rs`).
 
 ---
 
@@ -8,7 +8,7 @@ Comprehensive profiling, shipped lossless optimizations, and RAM-vs-FPS / disk-I
 
 Before this work, a live 2-thread JP `star16` run (`runs/star16_wr_jp_e16`, `71,352` cells, `8,756` checkpoints) reported `save_bytes = 1,011 MB` while process RSS sat at **`4,675 MB`** (`4.6×` larger, with `4,400 MB` in glibc's single `[heap]` mapping).
 
-Instrumenting `stats.json` via `oss2/src/memstats.rs` (`mallinfo2()` + `/proc/self/statm`) and `Archive::mem_breakdown()` on an 8-minute baseline benchmark (2-thread JP `star16_1trip_jp.json` resumed from `runs/star16_wr_jp_e13`, `53,406` cells, `79,080` nodes, `6,281` checkpoints) isolated **every byte**:
+Instrumenting `stats.json` via `engine/src/memstats.rs` (`mallinfo2()` + `/proc/self/statm`) and `Archive::mem_breakdown()` on an 8-minute baseline benchmark (2-thread JP `star16_1trip_jp.json` resumed from `runs/star16_wr_jp_e13`, `53,406` cells, `79,080` nodes, `6,281` checkpoints) isolated **every byte**:
 
 | Component | Baseline (`base`) | Optimized (`opt`) | Share of Live Heap |
 |---|---:|---:|---:|
@@ -36,7 +36,7 @@ Instrumenting `stats.json` via `oss2/src/memstats.rs` (`mallinfo2()` + `/proc/se
 
 ## 2. Shipped Lossless Optimizations (`100%` Bit-Exact Verified)
 
-All changes live in `oss2/src/{store.rs,archive.rs,search.rs,memstats.rs}` with **382/382 unit tests passing** and bit-exact verification across 400 real JP checkpoints (`oss2/examples/save_bench.rs`):
+All changes live in `engine/src/{store.rs,archive.rs,search.rs,memstats.rs}` with **382/382 unit tests passing** and bit-exact verification across 400 real JP checkpoints (`venturi/examples/save_bench.rs`):
 
 1. **Zero-Allocation `Packer::restore_into` (`store.rs`)**:
    - Loads the immutable `Arc<SaveState>` area reference directly into `SM64Game`, then XOR-writes only the dirty 4 KB pages straight into WASM linear memory via `game.wasm_parts()`.
@@ -50,7 +50,7 @@ All changes live in `oss2/src/{store.rs,archive.rs,search.rs,memstats.rs}` with 
 5. **Immediate Save Reclamation for Dominated Cells (`archive.rs`)**:
    - When healthy states dominate damaged cells or `thin_coin_pareto` prunes interior coin-Pareto points, the newly dominated cell's node is immediately pushed to `pending_free` so unused checkpoint saves are freed at batch end.
 6. **Zero-Allocation Buffered `write_annotated` (`archive.rs`)**:
-   - Replaces per-cell `serde_json::json!({...}).to_string()` + `Vec<[i32; 3]>` allocations with direct `write!` streaming into a `256 KB` `BufWriter` (and `256 KB` buffered batch writes for `tree.bin`), eliminating `50k–500k` short-lived allocations per checkpoint save while staying 100% schema-compatible with `atlas_audit` and `oss2_viz_server.py`.
+   - Replaces per-cell `serde_json::json!({...}).to_string()` + `Vec<[i32; 3]>` allocations with direct `write!` streaming into a `256 KB` `BufWriter` (and `256 KB` buffered batch writes for `tree.bin`), eliminating `50k–500k` short-lived allocations per checkpoint save while staying 100% schema-compatible with `atlas_audit` and `venturi_viz_server.py`.
 7. **Bounded Context-Aware Save Eviction + Transparent Ancestor-Replay (`archive.rs`)**:
    - Enabled via `OSS_SAVE_BUDGET_MB=<MB>` (default `0` = unbounded; preserved across `fresh_like` epochs) and `OSS_REMAT_FRAMES=<frames>` (default `512`).
    - `Archive::restore()` transparently walks parent pointers to the nearest retained saved ancestor, replays the intermediate edges, and automatically queues a re-materialized save when a hot node replays `> remat_frames`.
@@ -207,6 +207,6 @@ Re-running all four save budgets **sequentially** (zero concurrent compile noise
 
 ### 6.2 `#81` Rust Integration Summary
 - **`obrrt_core::state_hash`** (`core/src/state_hash.rs`): canonical 64-bit FNV-1a `StateHash` + 32-bit `extract_moving_obj_sig` bit-exact with `tools/gpu_matrix/state_hash.py` (both golden test vectors verified).
-- **`atlas_search --matrix-seeds <dir>`** (`oss2/src/matrix.rs`): reads `manifest.json`, deduplicates by 64-bit `StateHash`, runs short-horizon Directive GA (+ optional GPU Op 9 seeds) within `horizon_frames`, verifies from Frame 0, exports `.m64`s, and emits `matrix_results.jsonl`.
-- **Batched GPU Triton Ops 8 & 9** (`oss2/src/gpu_seed.rs`): zero-dep binary TCP client + `GpuScattershotSeedSource` wired into `obrrt_search::ga::SeedSource` via `OSS_GPU_SIDECAR=127.0.0.1:18099`.
+- **`atlas_search --matrix-seeds <dir>`** (`engine/src/matrix.rs`): reads `manifest.json`, deduplicates by 64-bit `StateHash`, runs short-horizon Directive GA (+ optional GPU Op 9 seeds) within `horizon_frames`, verifies from Frame 0, exports `.m64`s, and emits `matrix_results.jsonl`.
+- **Batched GPU Triton Ops 8 & 9** (`engine/src/gpu_seed.rs`): zero-dep binary TCP client + `GpuScattershotSeedSource` wired into `obrrt_search::ga::SeedSource` via `OSS_GPU_SIDECAR=127.0.0.1:18099`.
 

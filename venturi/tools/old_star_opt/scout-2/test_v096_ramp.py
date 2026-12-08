@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test V096 RR:S4 JP-legal lower-route landing on tri[412..413] ramp (-1816..-1202, -1935..-1116, 5233..6257) with ZERO RAM edits!"""
 import sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

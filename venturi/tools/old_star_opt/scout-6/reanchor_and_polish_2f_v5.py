@@ -5,7 +5,7 @@ and tighten Seg 3 V091 (target gp<=2, saving ~-150..-240f -> sub-136,000f 120/12
 import sys, json, time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "runs/old_star_opt/scout-6/2f_onpace"
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 sys.path.insert(0, str(ROOT / "runs/old_star_opt/scout-1/v094_exact_and_subzero"))

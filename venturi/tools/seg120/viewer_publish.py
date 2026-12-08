@@ -325,7 +325,7 @@ def main():
              'stars': board(s, sc, hist),
              'progress': f'obrrt2/campaign-{A.name}-progress.json',
              'table': {'columns': ['Run', 'Ends with', 'Route frames', 'Game time', 'Searched', 'What it shows'], 'rows': rows, 'highlight': [0],
-                       'note': f"Searched: emulator frames run by the tree searches that made the run. Refreshed by objective-rrt-v2/tools/seg120/viewer_publish.py; the first row is campaign {A.name} at {when}."}}
+                       'note': f"Searched: emulator frames run by the tree searches that made the run. Refreshed by venturi/tools/seg120/viewer_publish.py; the first row is campaign {A.name} at {when}."}}
     if A.dry_run:
         print(json.dumps(entry, indent=2, ensure_ascii=False)); shutil.rmtree(tmp); return
     OUT.mkdir(exist_ok=True)

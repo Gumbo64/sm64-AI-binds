@@ -1,7 +1,7 @@
 """WorldCRL: Whole-Level Typed-Geometry + All-Objects Hard-Negative Contrastive Quasimetric Encoder.
 
 Designed strictly to run OUTSIDE SM64's 30Hz rollout loop (called once per newly-inserted frontier cell
-at ~0.15ms/cell using cached per-zone geometry tokens!), preserving 100% of `oss2` / `SaveFork` / GA
+at ~0.15ms/cell using cached per-zone geometry tokens!), preserving 100% of `venturi` / `SaveFork` / GA
 40,000 FPS speed & versatility while replacing blind Euclidean distance with a true SM64 geodesic metric!
 
 Architecture (`~5.8M` params):

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run independent OSS2 worker queues.
+"""Run independent Venturi worker queues.
 
 JSON format: {"slots": [{"slot_id": "sol1", "model": "gpt-6.2-sol",
 "effort": "high", "mode": "ro", "task_queue": ["prompt.txt"],
@@ -78,7 +78,7 @@ def provider(model):
 
 
 def fallback(model):
-    skip_codex = os.environ.get("OSS2_SKIP_CODEX_FALLBACK", "").lower() in ("1", "true", "yes")
+    skip_codex = os.environ.get("VENTURI_SKIP_CODEX_FALLBACK", "").lower() in ("1", "true", "yes")
     if provider(model) == "claude":
         if "fable" in model:
             return "opus"
@@ -309,14 +309,14 @@ class Pool:
         shutil.rmtree(backup, ignore_errors=True)
 
     async def finish(self, worker_dir, mode):
-        env = dict(os.environ, OSS2_MERGE_NO_REBUILD="1")
+        env = dict(os.environ, VENTURI_MERGE_NO_REBUILD="1")
         merge_rc, _ = await self.command(
             [str(self.tools / "merge_wave_buckets.sh"), str(self.atlas), str(self.shared), str(worker_dir)], env=env)
         if merge_rc:
             self.log(f"{worker_dir.name}: merge failed ({merge_rc}), worker archives retained")
         verified, failed = 0, 0
         for movie in artifacts(worker_dir, "master*.m64"):
-            rc, _ = await self.command([sys.executable, str(self.tools / "oss2_cli.py"), "verify", str(movie),
+            rc, _ = await self.command([sys.executable, str(self.tools / "venturi_cli.py"), "verify", str(movie),
                                         "--rom", "jp", "--expect-stars", "120", "--expect-grand-star"])
             verified += rc == 0
             failed += rc != 0
@@ -369,12 +369,12 @@ class Pool:
                 run_env = dict(
                     os.environ,
                     KEEP_RUN="1",
-                    OSS2_SLOT_POOL_WORKTREE="1",
-                    OSS2_SLOT_ARCHIVE_DIR=str(slot_archive),
-                    OSS2_SOFT_GRACE_SECS=str(grace),
+                    VENTURI_SLOT_POOL_WORKTREE="1",
+                    VENTURI_SLOT_ARCHIVE_DIR=str(slot_archive),
+                    VENTURI_SOFT_GRACE_SECS=str(grace),
                 )
                 if prev_worker_dir is not None:
-                    run_env["OSS2_PREV_WORKER_DIR"] = str(prev_worker_dir)
+                    run_env["VENTURI_PREV_WORKER_DIR"] = str(prev_worker_dir)
                 rc, _ = await self.command(cmd, env=run_env)
                 quota = quota_error(worker_dir / "worker.log")
                 self._preserve_slot_archive(worker_dir, slot_archive)
@@ -445,7 +445,7 @@ class Pool:
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("config", type=Path, help="JSON or TSV slot pool configuration")
-    parser.add_argument("--atlas", type=Path, default=ROOT / "oss2/atlases/star120_jp.json",
+    parser.add_argument("--atlas", type=Path, default=ROOT / "engine/atlases/star120_jp.json",
                         help="atlas for shared archive merges")
     parser.add_argument("--pool-id", default=f"pool{datetime.now(timezone.utc):%Y%m%dT%H%M%S}_{os.getpid()}",
                         help="unique prefix for this invocation's worker directories")

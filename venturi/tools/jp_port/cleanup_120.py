@@ -20,9 +20,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = os.path.join(OBRRT_ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT_ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT_ROOT, "engine/atlases/star120_jp.json")
 OUT_DIR = os.path.join(OBRRT_ROOT, "runs/jp120_cleanup")
 
 COURSE_NAMES = ["BoB","WF","JRB","CCM","BBH","HMC","LLL","SSL","DDD","SL","WDW","TTM","THI","TTC","RR"]
@@ -221,7 +221,7 @@ def build_enter_atlas(course, out_json, st0, hub_area=2):
 def build_course_only_atlas(course, out_json, mode, st0, tgt, extra_weights=None):
     """ZERO HUB STAGE for st0: 100% of expansions stay inside Course_<course> until stars >= tgt!"""
     if mode == "coin100":
-        ded = os.path.join(OBRRT_ROOT, "oss2/atlases", f"coin100_{course.lower()}_jp.json")
+        ded = os.path.join(OBRRT_ROOT, "engine/atlases", f"coin100_{course.lower()}_jp.json")
         if os.path.exists(ded):
             d = json.load(open(ded))
             def patch_ded(n):

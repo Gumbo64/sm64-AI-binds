@@ -244,7 +244,7 @@ mod tests {
 
     #[test]
     fn cache_round_trips_and_is_keyed() {
-        let dir = std::env::temp_dir().join(format!("oss2-bestcache-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("venturi-bestcache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let key = SecretKey::generate();
         let pads: Vec<GamePad> = (0..300).map(|i| GamePad::new(i as u16, 1, 2)).collect();

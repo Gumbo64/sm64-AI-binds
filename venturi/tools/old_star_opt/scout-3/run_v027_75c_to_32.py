@@ -6,14 +6,14 @@ import shutil
 import subprocess
 import time
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOL = os.path.join(OBRRT, "tools/old_star_opt/scout-3")
 OUT_RUN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v027_75c_to_32")
 SEED = os.path.join(OUT_TOOL, "v027_75c_54276_freshmgr.m64")
 ATLAS = os.path.join(OUT_TOOL, "atlas_v027_75c_to_32.json")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 
-d = json.load(open(os.path.join(OBRRT, "oss2/atlases/coin100_bbh.json")))
+d = json.load(open(os.path.join(OBRRT, "engine/atlases/coin100_bbh.json")))
 d["version"] = "jp"
 dw = d["config"]["directive_weights"]
 dw["MerryGoRound::Enter"] = 55.0

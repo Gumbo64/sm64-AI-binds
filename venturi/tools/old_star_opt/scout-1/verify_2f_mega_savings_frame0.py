@@ -13,7 +13,7 @@ from apply_v075_fast import dial_v075_from_thi_exit
 from apply_v087_v088_fast import dial_v087_from_sl_exit, dial_v088_from_wdw_exit
 from apply_v094_exact import apply_v093_and_v094, rng_dist
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = f"{ROOT}/runs/old_star_opt/scout-1/v094_exact_and_subzero"
 NEUT = GamePad(0, 0, 0)
 

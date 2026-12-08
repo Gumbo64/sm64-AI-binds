@@ -1,4 +1,4 @@
-# Builds standalone oss2-p2p archives and attaches them to a GitHub release.
+# Builds standalone venturi-p2p archives and attaches them to a GitHub release.
 # Runs only by hand (workflow_dispatch) or when a tag p2p-v* is pushed.
 #
 # No ROM is used or shipped: the build does not read one, and the packaging
@@ -90,16 +90,16 @@ jobs:
           restore-keys: p2p-${{ matrix.target }}-
 
       # The workspace needs only crates.io plus the in-repo path crates
-      # (../rust, core, search, objectives, spec, scattershot, oss2).
+      # (../rust, core, search, objectives, spec, scattershot, venturi).
       # Do not add --locked: Cargo.lock lists sm64-binds as a local patch.
       - name: Build
         working-directory: venturi
-        run: cargo build --release -p oss2-p2p --target ${{ matrix.target }}
+        run: cargo build --release -p venturi-p2p --target ${{ matrix.target }}
 
       - name: Smoke test
         working-directory: venturi
         run: |
-          exe=target/${{ matrix.target }}/release/oss2-p2p
+          exe=target/${{ matrix.target }}/release/venturi-p2p
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --help >/dev/null
 
@@ -109,27 +109,27 @@ jobs:
           EXT: ${{ matrix.ext }}
         run: |
           set -eu
-          out="dist/oss2-p2p"
+          out="dist/venturi-p2p"
           mkdir -p "$out/atlases"
-          exe="venturi/target/$TARGET/release/oss2-p2p"
+          exe="venturi/target/$TARGET/release/venturi-p2p"
           if [ "$EXT" = zip ]; then
             cp "$exe.exe" "$out/"
           else
             cp "$exe" "$out/"
             cp venturi/p2p/deploy/join.sh "$out/"
-            chmod +x "$out/oss2-p2p" "$out/join.sh"
+            chmod +x "$out/venturi-p2p" "$out/join.sh"
             # Also a release file of its own, for `curl ... | bash`.
             if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then cp venturi/p2p/deploy/join.sh dist/; fi
           fi
-          cp venturi/oss2/atlases/*.json "$out/atlases/"
+          cp venturi/engine/atlases/*.json "$out/atlases/"
           cp venturi/p2p/README.md "$out/README.md"
-          name="oss2-p2p-$TARGET.$EXT"
+          name="venturi-p2p-$TARGET.$EXT"
           cd dist
           if [ "$EXT" = zip ]; then
-            7z a -tzip "$name" oss2-p2p >/dev/null
+            7z a -tzip "$name" venturi-p2p >/dev/null
             listing=$(7z l -slt "$name" | grep '^Path = ' || true)
           else
-            tar -czf "$name" oss2-p2p
+            tar -czf "$name" venturi-p2p
             listing=$(tar -tzf "$name")
           fi
           if printf '%s\n' "$listing" | grep -Ei '\.(z64|v64|n64|key)$'; then
@@ -146,9 +146,9 @@ jobs:
       - name: Upload archive
         uses: actions/upload-artifact@v4
         with:
-          name: oss2-p2p-${{ matrix.target }}
+          name: venturi-p2p-${{ matrix.target }}
           path: |
-            dist/oss2-p2p-${{ matrix.target }}.*
+            dist/venturi-p2p-${{ matrix.target }}.*
             dist/join.sh
           if-no-files-found: error
           retention-days: 14
@@ -203,6 +203,6 @@ jobs:
             gh release upload "$tag" dist/* --clobber
           else
             gh release create "$tag" dist/* $draft_flag --target "$SHA" \
-              --title "oss2-p2p $tag" \
-              --notes "Standalone oss2-p2p builds. Bring your own SM64 ROM. Each archive has a .sha256 file; join.sh checks it when it downloads. See venturi/p2p/README.md."
+              --title "venturi-p2p $tag" \
+              --notes "Standalone venturi-p2p builds. Bring your own SM64 ROM. Each archive has a .sha256 file; join.sh checks it when it downloads. See venturi/p2p/README.md."
           fi

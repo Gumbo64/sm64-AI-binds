@@ -26,7 +26,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5/exact_rng_packages")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools"))
 

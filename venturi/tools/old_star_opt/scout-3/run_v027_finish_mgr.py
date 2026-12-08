@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import time
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 PREV_RUN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v027_speedup_win")
 PREV_ATLAS = os.path.join(OBRRT, "tools/old_star_opt/scout-3/atlas_v027_speedup_win.json")
 OUT_TOOL = os.path.join(OBRRT, "tools/old_star_opt/scout-3")

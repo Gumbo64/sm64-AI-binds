@@ -22,7 +22,7 @@ import sys
 import time
 from typing import Dict, List, Optional, Tuple
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = os.path.join(ROOT, "runs/jp120_pass2")
 os.makedirs(OUT_DIR, exist_ok=True)
 

@@ -4,11 +4,11 @@ import os
 import struct
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 RUN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v027_75c_speedup")
 TREE = os.path.join(RUN, "tree.bin")
 OUT_M64 = os.path.join(OBRRT, "tools/old_star_opt/scout-3/v027_75c_fastmgr.m64")

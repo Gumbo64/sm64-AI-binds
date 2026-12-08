@@ -5,7 +5,7 @@ Mario arrives at summit at r=2041 with c=99 (17f BEFORE Koopa!), while Koopa has
 clears the k=543 bridge (-45f!), and arrives at summit at r=2058!!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

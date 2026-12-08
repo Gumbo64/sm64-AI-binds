@@ -3,7 +3,7 @@
 from k=0..1860 so Mario hits k=164 wall-kick & k=353 BLJ ON TIME AND Koopa clears bridge at k=543 (-45f!).
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

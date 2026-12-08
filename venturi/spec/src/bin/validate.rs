@@ -8,7 +8,7 @@
 //!     [--from FRAME] [--to FRAME] [--jump FRAMES] [--json OUT] [--rom FILE]
 //!
 //! The route is power-on -> the node (default: the earliest node with the
-//! most stars, as oss2's --pipe), read with obrrt-search's read_tree_bin and
+//! most stars, as venturi's --pipe), read with obrrt-search's read_tree_bin and
 //! walked parent by parent like nodepath. Prints a short report; writes the
 //! JSON one to --json (default <run_dir name>-validate.json in the cwd).
 

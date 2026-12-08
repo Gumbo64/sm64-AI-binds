@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """Human-guided (--guide-m64 7310M) 1T nice -n 10 speedup for #2 V057 SSL:100c+S6!
-Uses @oss2-engine's Drop 1 (#174) cross-ROM human-path tracking + automatic segment grafting
+Uses @venturi-engine's Drop 1 (#174) cross-ROM human-path tracking + automatic segment grafting
 against US 7310M (u=71022..73558) starting from our Frame-0 verified v057_opt.m64 (112,136f)!
 Also checks if the exported .m64 enters L8A2 TopHole earlier with >=57c and splices verbatim 1,179f L8A2!
 """
 import argparse, copy, json, os, shutil, struct, subprocess, sys, time
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator
 
 ATLAS_BIN = os.path.join(BASE, "target/release/atlas_search")
-STAR120_JP = os.path.join(BASE, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(BASE, "engine/atlases/star120_jp.json")
 OUT_ROOT = os.path.join(BASE, "runs/old_star_opt/tas120-explorer")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}
 PRE_LEN = 104205

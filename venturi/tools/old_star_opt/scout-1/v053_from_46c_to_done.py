@@ -2,11 +2,11 @@
 """Continue from v053_magnet_volc_46c.m64 (backed up 28f to clean ground before rel=742 bonk, 0 coins lost!)
 -> rel=1082 Blue-Coin Magnet (+5c Object #140!) -> rel=1361 Volcano (92/92c!) -> 579f 7310M Volcano Lockstep!"""
 import sys, math, time, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

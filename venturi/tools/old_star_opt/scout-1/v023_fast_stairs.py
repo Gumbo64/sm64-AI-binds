@@ -7,11 +7,11 @@ Tests BOTH v023_hit3_north.m64 (rel_post=1764) AND v023_hit3_ne_dead.m64 (rel=16
 Saves as runs/old_star_opt/scout-1/v023_opt_fast.m64 (preserving v023_opt.m64 Pareto variant if different!)
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 CKPT3 = f'{BASE}/runs/old_star_opt/scout-1/v023_hit3_north.m64'
 
 def yaw_diff(a, b):

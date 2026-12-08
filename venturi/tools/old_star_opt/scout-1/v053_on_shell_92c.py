@@ -8,11 +8,11 @@ Waypoints (all ON SHELL, zero lava damage!):
   5. Volcano hole [0, 102, 0] -> enter 22.2 with c=92, hp=0x880!
   6. Verbatim 7310M 579f Volcano Lockstep (u=67595..68179, d=0.00u) -> 58* @ 6.3!"""
 import sys, math, time, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 hdr52, pads52 = C.load_m64(f'{BASE}/tools/jp_port/chain/v052.m64')
 _, pads85 = C.load_m64(f'{BASE}/runs/old_star_opt/scout-1/v053_slip_best_85c.m64')

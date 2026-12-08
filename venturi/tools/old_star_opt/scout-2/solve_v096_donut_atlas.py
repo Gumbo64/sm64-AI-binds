@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Solve V096 RR:S4 via Lower Donut-Ramp route using 1T atlas_search from r=239 (-1083.7, -1935.0, 6282.0) -> stars:92@6.2!"""
 import json, os, subprocess, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
@@ -50,7 +50,7 @@ def main():
     print(f"Saved seed {seed_path}: len={n_seed} (r={r_seed}) pos={tuple(round(v,1) for v in s.pos)} act=0x{s.action:08x} st={s.stars}", flush=True)
 
     # Build laser-focused Course_RR atlas for Star 4 (-5850, -700, 4950) via steps (-1400,-1750,6100)->(-1610,-1494,5800)->(-1400,-1238,5500)->(-1800,-1116,4900)->(-3557,-809,4619)->Star4!
-    d = json.load(open(f"{BASE}/oss2/atlases/star120_jp.json"))
+    d = json.load(open(f"{BASE}/engine/atlases/star120_jp.json"))
     d["config"]["tech"] = "all"
     keep = {"Busy", "Dialog", "SaveMenu", "ActSelect", "Course_RR", "Upstairs_74to118"}
     d["atlas"]["children"] = [c for c in d["atlas"]["children"] if c["name"] in keep]

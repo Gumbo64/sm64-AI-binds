@@ -66,7 +66,7 @@ def gpu_sidecar_op8_screen(
     seeds: Sequence[int],
     top_k: int = 0,
 ) -> Tuple[Optional[Dict[int, Tuple[int, int, Tuple[float, ...]]]], float]:
-    """Query live `oss2_gpu_sidecar.py` Op 8 (`GPU_RNG_SCREEN`) over TCP."""
+    """Query live `venturi_gpu_sidecar.py` Op 8 (`GPU_RNG_SCREEN`) over TCP."""
     host, port_s = addr.rsplit(":", 1)
     port = int(port_s)
     seeds_u32 = [int(s) & 0xFFFF for s in seeds]

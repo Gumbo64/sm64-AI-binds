@@ -4,7 +4,7 @@ Sweeps all 4 live JP Pokeys (+20c) + 5-coin line (-5920,200,-920) (+5c) + RC#7 (
 """
 import json, math, os, struct, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOLS = os.path.join(OBRRT_ROOT, "tools/old_star_opt/scout-5")
 OUT_RUNS = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))

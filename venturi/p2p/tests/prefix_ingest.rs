@@ -5,24 +5,24 @@
 //! ignored by default:
 //!
 //! ```sh
-//! RAYON_NUM_THREADS=1 cargo test --release -p oss2-p2p --test prefix_ingest -- --ignored --nocapture
+//! RAYON_NUM_THREADS=1 cargo test --release -p venturi-p2p --test prefix_ingest -- --ignored --nocapture
 //! ```
 //!
 //! `P2P_REPLAYS=<dir>` adds cases from `.m64` files there (`fast16_5star.m64`
 //! extended by `fast16_key1_raw.m64`, and `fast16_p1.m64` then the first 12k
-//! frames of `best_16star_oss2.m64`), if present.
+//! frames of `best_16star_venturi.m64`), if present.
 
 use std::time::Instant;
 
-use oss2::config::Config;
-use oss2::objective::Tree;
-use oss2::search::Search;
-use oss2_p2p::bridge::{ingest_pads, shared_prefix};
+use venturi::config::Config;
+use venturi::objective::Tree;
+use venturi::search::Search;
+use venturi_p2p::bridge::{ingest_pads, shared_prefix};
 use sm64_ai::noise::Variant;
 use sm64_ai::util::skip_menu_pads;
 use sm64_binds::{GamePad, SM64GameGenerator};
 
-const ATLAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../oss2/atlases/bob_rush.json");
+const ATLAS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../engine/atlases/bob_rush.json");
 
 fn search(games: &SM64GameGenerator) -> Search {
     let tree = Tree::load(&std::fs::read_to_string(ATLAS).unwrap()).unwrap();
@@ -30,7 +30,7 @@ fn search(games: &SM64GameGenerator) -> Search {
 }
 
 /// Every cell's key and frames, in index order.
-fn cells(s: &Search) -> Vec<(Vec<oss2::archive::Entry>, u32)> {
+fn cells(s: &Search) -> Vec<(Vec<venturi::archive::Entry>, u32)> {
     s.archive.cells.iter().map(|c| (c.key.to_vec(), c.frames)).collect()
 }
 
@@ -90,7 +90,7 @@ fn case(games: &SM64GameGenerator, name: &str, first: &[GamePad], second: &[Game
 #[test]
 #[ignore = "needs the ROM"]
 fn prefix_ingest_matches_a_full_seed() {
-    let games = obrrt_core::version::generator_from_bytes(oss2::run::rom().unwrap()).unwrap();
+    let games = obrrt_core::version::generator_from_bytes(venturi::run::rom().unwrap()).unwrap();
     let menu = skip_menu_pads();
     let a: Vec<GamePad> = menu.iter().copied().chain(wander(1, 3000)).collect();
     let b: Vec<GamePad> = menu.iter().copied().chain(wander(2, 3000)).collect();
@@ -106,12 +106,12 @@ fn prefix_ingest_matches_a_full_seed() {
     case(&games, "prefix", &a, &a[..menu.len() + 1000]);
 
     if let Ok(dir) = std::env::var("P2P_REPLAYS") {
-        let m64 = |f: &str| oss2::util::load_m64(&format!("{dir}/{f}")).ok();
+        let m64 = |f: &str| venturi::util::load_m64(&format!("{dir}/{f}")).ok();
         if let (Some(x), Some(y)) = (m64("fast16_5star.m64"), m64("fast16_key1_raw.m64")) {
             case(&games, "fast16_5star -> fast16_key1_raw", &x, &y);
         }
-        if let (Some(x), Some(y)) = (m64("fast16_p1.m64"), m64("best_16star_oss2.m64")) {
-            case(&games, "fast16_p1 -> best_16star_oss2[..12000]", &x, &y[..12000.min(y.len())]);
+        if let (Some(x), Some(y)) = (m64("fast16_p1.m64"), m64("best_16star_venturi.m64")) {
+            case(&games, "fast16_p1 -> best_16star_venturi[..12000]", &x, &y[..12000.min(y.len())]);
         }
     }
 }

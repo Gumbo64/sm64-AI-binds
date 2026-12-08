@@ -3032,56 +3032,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7e036b411754132fd6b74e94b74e9a13c5cf606fa93d1885c35860d3060820b1"
 
 [[package]]
-name = "oss2"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "lz4_flex",
- "objective-scattershot",
- "obrrt-core",
- "obrrt-objectives",
- "obrrt-policy",
- "obrrt-search",
- "obrrt-spec",
- "rand 0.9.5",
- "rand_distr",
- "rayon",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "sm64-binds",
- "sm64_ai",
- "zstd",
-]
-
-[[package]]
-name = "oss2-p2p"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "blake3",
- "data-encoding",
- "futures-lite",
- "iroh",
- "iroh-blobs",
- "iroh-gossip",
- "libc",
- "lz4_flex",
- "obrrt-core",
- "oss2",
- "postcard",
- "rand 0.9.5",
- "rand_distr",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "sm64-binds",
- "sm64_ai",
- "tokio",
-]
-
-[[package]]
 name = "papaya"
 version = "0.2.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4878,6 +4828,56 @@ name = "valuable"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ba73ea9cf16a25df0c8caa16c51acb937d5712a8429db78a3ee29d5dcacd3a65"
+
+[[package]]
+name = "venturi"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "lz4_flex",
+ "objective-scattershot",
+ "obrrt-core",
+ "obrrt-objectives",
+ "obrrt-policy",
+ "obrrt-search",
+ "obrrt-spec",
+ "rand 0.9.5",
+ "rand_distr",
+ "rayon",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "sm64-binds",
+ "sm64_ai",
+ "zstd",
+]
+
+[[package]]
+name = "venturi-p2p"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "blake3",
+ "data-encoding",
+ "futures-lite",
+ "iroh",
+ "iroh-blobs",
+ "iroh-gossip",
+ "libc",
+ "lz4_flex",
+ "obrrt-core",
+ "postcard",
+ "rand 0.9.5",
+ "rand_distr",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sm64-binds",
+ "sm64_ai",
+ "tokio",
+ "venturi",
+]
 
 [[package]]
 name = "version_check"

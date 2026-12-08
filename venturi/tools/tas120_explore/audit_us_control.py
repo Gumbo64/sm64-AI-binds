@@ -23,11 +23,11 @@ import struct
 import sys
 import time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SR_PATH = os.path.join(BASE, "tools/jp_port/sync_report.json")
 JP_PROBE_PATH = os.path.join(BASE, "tools/tas120_explore/jp_visit_matrix_109.json")
 JP_FINAL_PATH = os.path.join(BASE, "tools/tas120_explore/jp_visit_matrix_109_final.json")

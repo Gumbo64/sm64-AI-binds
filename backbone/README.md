@@ -72,10 +72,10 @@ What each point label ("Objectives that made the states here") means in a race:
 A follow run has one chain: `inverse` (model inputs) and `reference`
 (the reference's inputs, used in dialogs, menus and cutscenes).
 
-## rlv2: route RL and the trace follower (objective-rrt-v2)
+## rlv2: route RL and the trace follower (venturi)
 
-`rlv2/` uses `objective-rrt-v2/pyenv` built privately into `rlv2/lib/sm64env.so`
-(from a source snapshot in `objective-rrt-v2/builds/rl-src`, target `builds/rl-target`; the venv's
+`rlv2/` uses `venturi/pyenv` built privately into `rlv2/lib/sm64env.so`
+(from a source snapshot in `venturi/builds/rl-src`, target `builds/rl-target`; the venv's
 `sm64env` stays v1's). MLflow experiment `sm64-rl`. Launch with `rlv2/launch.sh <name> <log> <cmd...>`
 (detached, nice 5, real PID in `run/rlv2/<name>.pid`).
 

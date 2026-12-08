@@ -23,7 +23,7 @@ from clear_upstairs_2f import ensure_upstairs_2f
 from splice_pass1_109_to_120 import extract_donor_course_slice, try_splice_on_entry, make_gp_pads, read_cs_byte
 from blitz_115_to_120_ending import verify_full_120_ending
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 PASS1_OUT = os.path.join(ROOT, "runs/jp120_pass1_full.m64")
 CONTINUOUS_OUT = os.path.join(ROOT, "tools/jp_port/7310M-120star-jp-continuous.m64")
@@ -130,7 +130,7 @@ def main():
                 cur, st, lvl, miss = save_ckpt(jp_gen, hdr, tmp_w, "thi_100c", want_exit_course=(lvl_w[0] != 6))
             else:
                 a_thi100 = H.build_coin100_atlas(
-                    os.path.join(ROOT, "oss2/atlases/coin100_thi_jp.json"),
+                    os.path.join(ROOT, "engine/atlases/coin100_thi_jp.json"),
                     os.path.join(w, "atlas_thi_100c.json"), st, st + 1, hub=(6, 2),
                 )
                 best = None
@@ -192,7 +192,7 @@ def main():
                 cur, st, lvl, miss = save_ckpt(jp_gen, hdr, tmp_w, "sl_100c", want_exit_course=(lvl_w[0] != 6))
             else:
                 a_sl100 = H.build_coin100_atlas(
-                    os.path.join(ROOT, "oss2/atlases/coin100_sl_jp.json"),
+                    os.path.join(ROOT, "engine/atlases/coin100_sl_jp.json"),
                     os.path.join(w, "atlas_sl_100c.json"), st, st + 1, hub=(6, 2),
                 )
                 ready_m64 = H.ready_for_atlas(jp_gen, hdr, ep_m64, os.path.join(w, "seed_ready.m64"))

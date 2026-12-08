@@ -1,6 +1,6 @@
-# 100-Coin & Red-Coin Routing Architecture (`objective-rrt-v2`)
+# 100-Coin & Red-Coin Routing Architecture (`venturi`)
 
-Empirical audit of `tasvideos-7310M-120star.m64` (all 128,808 frames replayed live in SM64 WASM), local Ukikipedia coin-dupe mechanics, current `oss2`/`scattershot`/`obrrt-objectives` audit, and unified architecture for ordered, unordered, and coin-dupe-aware routing.
+Empirical audit of `tasvideos-7310M-120star.m64` (all 128,808 frames replayed live in SM64 WASM), local Ukikipedia coin-dupe mechanics, current `venturi`/`scattershot`/`obrrt-objectives` audit, and unified architecture for ordered, unordered, and coin-dupe-aware routing.
 
 ---
 
@@ -78,7 +78,7 @@ Empirical audit of `tasvideos-7310M-120star.m64` (all 128,808 frames replayed li
    - `BlueSwitchFacet` (`active_blue_mask: u8`, `timer_bin = oTimer/40`) active ONLY during the 240f switch window (`< 400` cells).
    - `MoneybagDupeFacet` / `CorkBoxDupeFacet` / `CloneHoldFacet` active ONLY inside local `~1000u` trigger spheres (`< 200` cells); the global Pareto `(coins, frames)` frontier carries their coin surplus across the entire stage.
 
-### 3.3 Coin-Order-Independent Speedup Mode (`oss2/src/speed.rs`)
+### 3.3 Coin-Order-Independent Speedup Mode (`engine/src/speed.rs`)
 1. Record `coins: i16`, `supply_sig: u16`, and per-cluster suffix demand `suffix_cluster_coins` on `RoutePt`.
 2. In `ReachRoute::eta`, when `!s.has_star(course, 6)` and `target.coins < 100`, require:
    - `s.coins >= target.coins + overlap_loss(s, target)` AND `s.coins + rem_max(s) >= 100`.

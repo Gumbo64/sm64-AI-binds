@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """TEST FULL BIT-EXACT V002 + V003 REPLAY ON JP WITH ENTRY RNG SHIFTED BY -40 TICKS + exA=1 dive=823!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

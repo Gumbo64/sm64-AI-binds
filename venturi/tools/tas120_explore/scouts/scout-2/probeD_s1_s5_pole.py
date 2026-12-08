@@ -4,7 +4,7 @@ import json
 import os
 import sys
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT = os.path.join(ROOT, "tools/tas120_explore/scouts/scout-2")
 sys.path.insert(0, SCOUT)
 from probeB_all_stars import make_probe_atlas, run_probe

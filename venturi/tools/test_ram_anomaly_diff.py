@@ -12,7 +12,7 @@ from contextlib import redirect_stdout
 from unittest.mock import patch
 
 import ram_anomaly_diff as ram
-from oss2_cli import jc
+from venturi_cli import jc
 from tas120_explore.rng_toggles.mine_toggle_bank import RNG_INDEX
 
 

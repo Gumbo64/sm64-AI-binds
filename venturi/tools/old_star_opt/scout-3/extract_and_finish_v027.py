@@ -8,11 +8,11 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 TREE_BIN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v027_finish_mgr/tree.bin")
 OUT_TOOL = os.path.join(OBRRT, "tools/old_star_opt/scout-3")
 OUT_RUN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v027_mgr_clean")
@@ -46,8 +46,8 @@ print(f"Extracted node {node}: {n_frames} frames!")
 
 # Convert to GamePads (M64 format: button u16 LE? Wait: check tree.bin GamePad endianness vs M64!)
 # Let's check against chain/v026.m64 first 50 frames!
-hdr, v026_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v026.m64")
-# In oss2, GamePad is [u8; 4] = m64 format (big-endian u16 buttons, i8 sx, i8 sy)!
+hdr, v026_pads = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v026.m64")
+# In venturi, GamePad is [u8; 4] = m64 format (big-endian u16 buttons, i8 sx, i8 sy)!
 pads = []
 for i in range(n_frames):
     b0, b1, sx, sy = struct.unpack_from("<BBbb", pad_bytes, i * 4)

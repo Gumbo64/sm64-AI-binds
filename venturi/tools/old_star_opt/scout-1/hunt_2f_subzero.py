@@ -9,15 +9,15 @@ from `tools/jp_port/chain/vXXX.m64`, then independently verifies:
   4. Strictly sub-zero (< 0f vs 2021 US 7310M!) -> saves to `runs/old_star_opt/scout-1/v094_exact_and_subzero/`
 """
 import json, os, shutil, struct, subprocess, sys, time
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+ROOT = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 OUT_DIR = f'{ROOT}/runs/old_star_opt/scout-1/v094_exact_and_subzero'
 WORK_ROOT = f'{ROOT}/runs/scout_scout-1_2f_subzero'
 ATLAS_BIN = f'{ROOT}/target/release/atlas_search'
-BASE_ATLAS = f'{ROOT}/oss2/atlases/star120_jp.json'
+BASE_ATLAS = f'{ROOT}/engine/atlases/star120_jp.json'
 os.makedirs(OUT_DIR, exist_ok=True)
 os.makedirs(WORK_ROOT, exist_ok=True)
 

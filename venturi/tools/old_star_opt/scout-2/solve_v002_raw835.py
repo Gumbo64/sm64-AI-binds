@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Warm-start u+966..1028 -> dp<0.01u (100% raw US u+0..835, exact fk=826/obj[8]/penguin!), then micro-nudge u+1028..1046 for c=29 & dp<0.001 -> FULL V002+V003!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Trace 7310M BitS trajectory (US) + JP divergence around rel=540, and inspect where v107_entry stalled."""
 import sys, json, math
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 
 # 1. Inspect 7310M US trajectory in BitS (126232..127700)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)

@@ -10,7 +10,7 @@ import os
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 sys.path.insert(0, os.path.join(ROOT, "tools/old_star_opt/scout-3"))
 import jp_core as C

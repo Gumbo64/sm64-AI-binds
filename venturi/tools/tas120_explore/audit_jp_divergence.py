@@ -42,7 +42,7 @@ import struct
 import sys
 import time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
@@ -277,7 +277,7 @@ def run_trial(us_gen, jp_gen, g_us, g_jp, us_pads, visit, sp,
 
 def main():
     t0 = time.time()
-    sr = json.load(open("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/sync_report.json"))["per_visit_audit"]
+    sr = json.load(open("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/sync_report.json"))["per_visit_audit"]
     route = json.load(open(jc.ROUTE_JSON))["visits"]
     assert len(sr) == 109 and len(route) == 109
 
@@ -542,7 +542,7 @@ def main():
     print("Axis 1 (Stitching Difficulty):", a1_counts)
     print("Axis 2 (JP-vs-US Version Diff):", a2_counts)
 
-    out_path = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/jp_visit_matrix_109.json"
+    out_path = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/jp_visit_matrix_109.json"
     with open(out_path, "w") as fp:
         json.dump({"axis1_counts": a1_counts, "axis2_counts": a2_counts, "visits": results}, fp, indent=2)
     print("Saved:", out_path)

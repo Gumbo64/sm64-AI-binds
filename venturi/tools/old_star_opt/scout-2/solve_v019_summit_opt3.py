@@ -5,7 +5,7 @@
   3) After DIALOG_13 ends, sweep direct walk vs long-jump (Z+A) vs dive-rollout straight into S2 (3025, 4500, -4608)!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 OUT  = f"{BASE}/runs/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")

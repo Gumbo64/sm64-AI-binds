@@ -6,9 +6,9 @@ use std::time::Duration;
 
 use anyhow::Result;
 use iroh::EndpointAddr;
-use oss2_p2p::bridge::{Feedback, Publish, Round};
-use oss2_p2p::node::{Config, Node};
-use oss2_p2p::score::Delta;
+use venturi_p2p::bridge::{Feedback, Publish, Round};
+use venturi_p2p::node::{Config, Node};
+use venturi_p2p::score::Delta;
 use sm64_binds::GamePad;
 use tokio::time::timeout;
 
@@ -27,7 +27,7 @@ async fn relayed_replays_outlive_their_author() -> Result<()> {
     assert_eq!((r.from, &r.pads), (a.addr.id, &pads));
     // It reached a stage for B: worth relaying.
     let delta = Delta { reached: 1, ..Default::default() };
-    eb.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames: 300, groups: vec![1], slice: false, class: oss2_p2p::bridge::Class::Feed })?;
+    eb.fb.send(Feedback { from: r.from, hash: r.hash, delta, frames: 300, groups: vec![1], slice: false, class: venturi_p2p::bridge::Class::Feed })?;
     timeout(Duration::from_secs(10), async {
         while b.stats().relayed == 0 {
             tokio::time::sleep(Duration::from_millis(50)).await;

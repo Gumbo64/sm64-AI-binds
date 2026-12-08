@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Fix 1-frame JP overshoot before DIALOG_58 (u+570..581) so V003 spawns Star 5 at US (3157,-4300,5127) and clears in <= 892f!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

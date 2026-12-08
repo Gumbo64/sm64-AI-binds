@@ -7,7 +7,7 @@ Core architectural principles:
    - Local-window forward projection [node.pt_idx .. node.pt_idx + 14] prevents early-route and
      late-route states from colliding on loops or boss fights (e.g., before vs. after grabbing King Bob-omb!).
    - Phase key includes dynamic interaction state: (pt_bin, h_bin, level, area, holding, red_coins, stars, keys).
-3. Gap-Driven Selection & Soft-Funnel Cascade Propagation (inspired by oss2 + dense PD tracking):
+3. Gap-Driven Selection & Soft-Funnel Cascade Propagation (inspired by venturi + dense PD tracking):
    - Tracks `lead(pi) = ref_frame(pi) - best_frame(pi)` along the backbone.
    - Prioritizes frontier nodes where a lead exists but hasn't propagated downstream (`lead(pi) - lead(pi+6)`).
    - Propagates leads via BOTH verbatim suffix splice AND Closed-Loop Pure-Pursuit PD bridges (preserving
@@ -161,7 +161,7 @@ class MonotonicBackboneFrontier:
         self.h_bin = h_bin
         self.max_nodes = max_nodes
         self.cells = {}
-        # Best (earliest) arrival frame per waypoint index `pi` (for oss2-style gap computation!)
+        # Best (earliest) arrival frame per waypoint index `pi` (for venturi-style gap computation!)
         self.best_f_at_pi = self.pt_frames.copy()
 
     def project_local(self, pos_xyz: np.ndarray, min_pi: int, max_pi: int):
@@ -228,7 +228,7 @@ class MonotonicBackboneFrontier:
         return True
 
     def pick_start(self, rng: np.random.Generator):
-        """oss2-inspired Gap-Driven UCB selection:
+        """venturi-inspired Gap-Driven UCB selection:
         Prioritizes nodes with a positive lead over seed that hasn't propagated 6 waypoints ahead yet!"""
         items = list(self.cells.items())
         weights = []

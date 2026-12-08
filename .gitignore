@@ -41,7 +41,7 @@ venturi/runs/
 venturi/logs/
 venturi/builds/
 venturi/core.*
-objective-rrt-v2/agent/sessions/
+venturi/agent/sessions/
 backbone/rlv2/dataset_v2
 backbone/rlv2/lib/*.so
 backbone/taswm/ckpt/

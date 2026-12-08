@@ -1,17 +1,17 @@
-# oss2-p2p: oss2 over iroh
+# venturi-p2p: venturi over iroh
 
 ## Run on Any Device (30 seconds)
 
 You need two things: your own SM64 ROM (we never ship one) and a ticket from a
 running peer. Everything else is downloaded. Release files are named
-`oss2-p2p-<target>.tar.gz` (`.zip` on Windows) and come with a `.sha256` file;
+`venturi-p2p-<target>.tar.gz` (`.zip` on Windows) and come with a `.sha256` file;
 `join.sh` checks it and stops on a mismatch.
 
 | Device | Command |
 |---|---|
 | Linux, macOS (Apple silicon), WSL | in the folder with your ROM: `curl -fsSL https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download/join.sh \| bash -s -- <ticket>` |
-| Windows | unzip the release, put the ROM in that folder, then in a terminal there: `.\oss2-p2p.exe --join <ticket> --builtin-atlas star120_jp` |
-| Docker (amd64, arm64) | `docker run --rm -v ./baserom.jp.z64:/rom.z64:ro oss2-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp` |
+| Windows | unzip the release, put the ROM in that folder, then in a terminal there: `.\venturi-p2p.exe --join <ticket> --builtin-atlas star120_jp` |
+| Docker (amd64, arm64) | `docker run --rm -v ./baserom.jp.z64:/rom.z64:ro venturi-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp` |
 | Raspberry Pi, ARM cloud (64-bit Linux) | same as Linux |
 | Android (Termux) | no direct binary: see below |
 
@@ -30,19 +30,19 @@ To read the script first, download it or see `p2p/deploy/join.sh`. The ticket ca
   `--priority low|normal`. The save-state memory cap is `--save-budget-mb`.
 - **Starting a swarm.** Run without a ticket; the first line prints one. For a
   ticket that survives restarts, keep the node key and write the ticket out:
-  `oss2-p2p --secret-key seed.key --ticket-out ticket.txt ...`. Publish
+  `venturi-p2p --secret-key seed.key --ticket-out ticket.txt ...`. Publish
   `ticket.txt` as plain text and others can use `--join-url`. A small always-on
   box can run `--seed-only --topic sm64-jp` (use the topic your peers use). Keep `seed.key` private and out of git.
 - **No release yet?** Until the first `p2p-v*` release is published the download
-  fails. `join.sh` says so and uses a local `target/release/oss2-p2p` if there
-  is one. Build it with `cargo build --release -p oss2-p2p` in
-  `venturi/`. `OSS2_RELEASE_URL` points the script at another location.
+  fails. `join.sh` says so and uses a local `target/release/venturi-p2p` if there
+  is one. Build it with `cargo build --release -p venturi-p2p` in
+  `venturi/`. `VENTURI_RELEASE_URL` points the script at another location.
 - **Android (Termux).** The Linux release is built for glibc and does not run
   on Termux. Either install Debian with `proot-distro` and run `join.sh` there,
-  or build with Termux's own Rust and set `OSS2_BIN`. Neither is tested yet.
+  or build with Termux's own Rust and set `VENTURI_BIN`. Neither is tested yet.
 - **Docker image.** Build it from the repository root:
-  `docker buildx build -f venturi/p2p/deploy/Dockerfile -t oss2-p2p .`
-  Add `-v oss2-data:/data` to keep a key and ticket between runs.
+  `docker buildx build -f venturi/p2p/deploy/Dockerfile -t venturi-p2p .`
+  Add `-v venturi-data:/data` to keep a key and ticket between runs.
 - **Builds.** The release workflow is `.github/workflows/release-p2p.yml`
   (manual run or a `p2p-v*` tag). It builds Linux x86_64 and aarch64, macOS
   arm64 and Windows x86_64.
@@ -50,7 +50,7 @@ To read the script first, download it or see `p2p/deploy/join.sh`. The ticket ca
 
 ## What it does
 
-Every peer runs its own oss2 search: its own atlas, goal and seed. Peers
+Every peer runs its own venturi search: its own atlas, goal and seed. Peers
 publish the replays that gave them something new and play other peers'
 replays through their own archive. No peer's claims are trusted. A replay is
 worth exactly what it does to *your* buckets, and each peer is tuned in or out
@@ -59,21 +59,21 @@ another game, or just after a different goal: a peer whose replays don't help
 you costs a few kiloframes of the explore share and is then ignored.
 
 ```sh
-cargo build --release -p oss2-p2p
+cargo build --release -p venturi-p2p
 # first peer: prints `p2p: endpoint <id> ticket <ticket>`
-target/release/oss2-p2p --atlas oss2/atlases/star16.json 60
+target/release/venturi-p2p --atlas engine/atlases/star16.json 60
 # others: same arguments as atlas_search, plus --join
-target/release/oss2-p2p --join <ticket> --atlas oss2/atlases/bob_rush.json 60
+target/release/venturi-p2p --join <ticket> --atlas engine/atlases/bob_rush.json 60
 ```
 
 `--local` skips iroh's relays and DNS lookup (same machine or LAN). Without it,
 peers find each other through n0's relays and hole punching, so a ticket works
-across NATs. All p2p options are listed in `src/bin/oss2-p2p.rs`. Everything
-else is passed to `atlas_search`'s parser (`oss2::run::atlas_args`).
+across NATs. All p2p options are listed in `src/bin/venturi-p2p.rs`. Everything
+else is passed to `atlas_search`'s parser (`venturi::run::atlas_args`).
 
-## How it fits in oss2
+## How it fits in venturi
 
-Three small changes in oss2:
+Three small changes in venturi:
 - `run::run_with` takes a per-step hook.
 - `atlas_search`'s argument and env defaults moved into `run::atlas_args`.
 - `Search::seed_from(cell, inputs)` plays from a cell as `Search::seed` plays
@@ -94,12 +94,12 @@ the rest. `tests/prefix_ingest.rs` checks this against `Search::seed`.
 
 Peers choose the addresses your node connects to, including ones on your own network, so use a firewall or a separate machine for a public swarm.
 
-- **Gossip** (`iroh-gossip`, topic `blake3("oss2-p2p/v1/" + --topic)`): each
+- **Gossip** (`iroh-gossip`, topic `blake3("venturi-p2p/v1/" + --topic)`): each
   publish round broadcasts one signed `Announce` (its best replay, plus the
   author's address). This is light sampling and discovery. The signature
   attributes the replay to its author, not to whoever relayed it. An announce
   also carries the replay's zone and the frame it entered it (see below).
-- **Feeds** (ALPN `oss2-p2p/2`, one QUIC bi stream per request):
+- **Feeds** (ALPN `venturi-p2p/2`, one QUIC bi stream per request):
   `Feed { since, max }` returns a peer's newer signed announces (its last
   512): its own replays and the others' replays it relays, plus its 3
   best-rated peers (peer exchange).
@@ -210,7 +210,7 @@ is the news.
 
 ### Solved-route optimization
 
-`--load-m64 route.m64` runs the hook too (OSS2's unified adaptive loop auto-promotes
+`--load-m64 route.m64` runs the hook too (Venturi's unified adaptive loop auto-promotes
 to solved-route optimization). Persistent-tree epochs may start a fresh archive (`Search::reset_for_speedup`); the bridge notices
 (fewer nodes or replacements than at its last step) and starts over from it.
 

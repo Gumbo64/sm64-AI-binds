@@ -44,7 +44,7 @@ fn init_env() {
 }
 
 /// Enable or disable `twostar` (`Coins::ClusterTour`, `TwoStar::CoinRun`, `TwoStar::WingRing`,
-/// `coins_plan_eta`, `wip_coins`) at runtime — called automatically by `oss2` when an Atlas
+/// `coins_plan_eta`, `wip_coins`) at runtime — called automatically by `venturi` when an Atlas
 /// declares `key_coin_pareto` or `key_coins`, or via `OBRRT_TWOSTAR=1`.
 pub fn set_enabled(on: bool) {
     init_env();

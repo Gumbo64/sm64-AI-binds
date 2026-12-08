@@ -2,7 +2,7 @@
 """Create clean JP course-entry seeds for HMC Act 2 (from chain/v040) and SSL Act 6 (from chain/v056)."""
 import math, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT_DIR = os.path.join(OBRRT_ROOT, "tools/tas120_explore/scouts/scout-5")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C

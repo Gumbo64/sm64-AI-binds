@@ -12,7 +12,7 @@ Route (100% static coins + 4 Pokey Blue Coins, ZERO red coins, ZERO RNG manip, r
 Saves incremental checkpoint after EVERY hop -> runs/old_star_opt/scout-5/v057_direct57c_ckpt.json!
 """
 import ctypes, json, math, os, random, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/scout-5"))
 import jp_core as jc

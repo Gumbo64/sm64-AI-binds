@@ -139,7 +139,7 @@ def main():
             if "100c" in miss.get("WDW", []) or "S5" in miss.get("WDW", []):
                 seed = dp_path if (max_c >= 30 and gain < need) else ep
                 tgt = st + (int("100c" in miss.get("WDW", [])) + int("S5" in miss.get("WDW", [])))
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, tgt, hub=(6, 2), dw_extra={"Teleporter::Enter": 0.0, "Teleporter::*": 0.0})
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, tgt, hub=(6, 2), dw_extra={"Teleporter::Enter": 0.0, "Teleporter::*": 0.0})
                 out = run_atlas_v2(seed, a, os.path.join(w, "solve"), f"stars:{tgt}", 3.0, use_gpu=True, use_geo=True)
                 if not out and tgt > st + 1:
                     out = run_atlas_v2(seed, a, os.path.join(w, "solve_1"), f"stars:{st+1}", 2.0, use_gpu=True, use_geo=True)
@@ -176,7 +176,7 @@ def main():
                     print(f"  [WIN!! DONOR] SL:100c -> {st}★ at {lvl} -> {cur}", flush=True)
             if "100c" in miss.get("SL", []):
                 tgt = st + int("100c" in miss.get("SL", [])) + int("S5" in miss.get("SL", []))
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas_100c.json"), st, tgt, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas_100c.json"), st, tgt, hub=(6, 2))
                 out = run_atlas_v2(ep, a, os.path.join(w, "solve_100c"), f"stars:{tgt}", 3.0, use_gpu=True, use_geo=True)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out)
@@ -252,7 +252,7 @@ def main():
                     print(f"  [WIN!! DONOR] THI:100c -> {st}★ at {lvl} (THI 7/7 COMPLETE!) -> {cur}", flush=True)
             if "100c" in miss.get("THI", []):
                 seed = dp_path if max_c >= 30 else ep
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_v2(seed, a, os.path.join(w, "solve"), f"stars:{st+1}", 3.0, use_gpu=True, use_geo=True)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=True)

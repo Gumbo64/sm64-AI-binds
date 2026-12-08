@@ -6,17 +6,17 @@ import os
 import sys
 import time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
 from gpu_matrix.state_hash import RNG_INDEX, RNG_CYCLE_LEN
 
-OUT_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/reorg_telemetry.json"
-FACTS_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/visit_facts_109.json"
-MATRIX_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/jp_visit_matrix_109_final.json"
-REROUTE_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/jp120_reroutability_109.json"
-PROG_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/progress.json"
+OUT_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/reorg_telemetry.json"
+FACTS_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/visit_facts_109.json"
+MATRIX_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/jp_visit_matrix_109_final.json"
+REROUTE_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/jp120_reroutability_109.json"
+PROG_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/progress.json"
 
 
 def main():

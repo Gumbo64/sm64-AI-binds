@@ -11,7 +11,7 @@ import math
 import os
 import sys
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = os.path.join(ROOT, "tools/old_star_opt/scout-2")
 OUT_DIR = os.path.join(ROOT, "runs/old_star_opt/scout-2/v041_human")
 os.makedirs(OUT_DIR, exist_ok=True)

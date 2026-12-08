@@ -1,9 +1,9 @@
 import os, sys, ctypes, struct
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds import SM64GameGenerator
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 M64 = f"{ROOT}/runs/old_star_opt/scout-4/v053_opt.m64"
 _, p52 = jp_core.load_m64(f"{ROOT}/tools/jp_port/chain/v052.m64")
 raw = open(M64, "rb").read()

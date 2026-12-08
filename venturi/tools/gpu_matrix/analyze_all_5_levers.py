@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
@@ -21,9 +21,9 @@ from gpu_matrix.state_hash import (
 )
 from gpu_matrix.rng_transplant import gpu_sidecar_op8_screen
 
-TEL_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/reorg_telemetry.json"
-OUT_JSON = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/lever_analysis.json"
-FREE_WIN_PATH = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/scouts/scout-2/res_free_rng_windows.json"
+TEL_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/reorg_telemetry.json"
+OUT_JSON = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/lever_analysis.json"
+FREE_WIN_PATH = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/scouts/scout-2/res_free_rng_windows.json"
 
 
 def analyze_lever1_3f(tel):

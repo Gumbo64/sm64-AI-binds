@@ -8,11 +8,11 @@
      -> saves runs/old_star_opt/scout-1/ttc_random2/v102_v105_r2_locked_mid.m64!
 """
 import sys, os, json, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+ROOT = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 OUT_DIR = f'{ROOT}/runs/old_star_opt/scout-1/ttc_random2'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 A_BTN, B_BTN, Z_BTN = 0x8000, 0x4000, 0x2000

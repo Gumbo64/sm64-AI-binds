@@ -5,12 +5,12 @@ import os
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 from gpu_matrix import solve_hub_edges as she
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CHAIN_DIR = os.path.join(BASE_DIR, "tools/jp_port/chain")
 OUT_ROOT = os.path.join(BASE_DIR, "runs/hub_matrix/gpu-matrix")
 os.makedirs(OUT_ROOT, exist_ok=True)

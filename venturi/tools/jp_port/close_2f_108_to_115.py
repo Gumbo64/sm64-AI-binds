@@ -129,7 +129,7 @@ def main():
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, sp, want_exit_course=True)
             else:
                 sr = ready_for_atlas(jp_gen, hdr, sp, os.path.join(w, "sl_ready.m64"))
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_guided(sr, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.5, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=d_spawn + max(0, k_keep - 30), guide_to=(os.path.getsize(donor) - 1024) // 4)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)
@@ -159,7 +159,7 @@ def main():
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, sp, want_exit_course=True)
             else:
                 sr = ready_for_atlas(jp_gen, hdr, sp, os.path.join(w, "thi_ready.m64"))
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_guided(sr, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.0, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=d_spawn + max(0, k_keep - 30), guide_to=(os.path.getsize(donor) - 1024) // 4)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)
@@ -241,7 +241,7 @@ def main():
             sp = os.path.join(w, "wdw_splice.m64")
             _, d_spawn, k_keep, won = splice_pre_divergence(jp_gen, hdr, epads, donor, 11, sp, cushion=25)
             sr = ready_for_atlas(jp_gen, hdr, sp, os.path.join(w, "wdw_ready.m64"))
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
             ad = json.load(open(a))
             ad["config"].setdefault("exclude_directives", []).append("Teleporter::Enter")
             json.dump(ad, open(a, "w"))

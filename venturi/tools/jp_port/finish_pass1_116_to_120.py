@@ -3,7 +3,7 @@
 
 1. THI:100c (117★):
    - Fresh 13.1 Act 1 entry (right next to the Huge Goombas & NW pipe!).
-   - UNMODIFIED proven oss2/atlases/coin100_thi_jp.json (ONLY updating min_stars=116, max_stars=117,
+   - UNMODIFIED proven engine/atlases/coin100_thi_jp.json (ONLY updating min_stars=116, max_stars=117,
      coin_step=6 — keeping ALL proven directive_rules, key_supply_sig, key_coin_pareto, and Pipe/WarpHole!).
    - Run 4.5m pure explore (GPU+geo), and if needed warm --load-run continuation (3.5m) so ALL
      13.1 / 13.2 / 13.3 frontier cells stay alive together!
@@ -21,13 +21,13 @@ import pass1_helpers as H
 from bank_thi_117_118 import enter_thi_huge_2f
 from clear_upstairs_2f import ensure_upstairs_2f
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 
 def build_clean_coin100_thi_atlas(out_json, st0, tgt, coin_step=6):
     """EXACT proven coin100_thi_jp.json — ONLY update min_stars/max_stars and coin_step!"""
-    d = json.load(open(os.path.join(ROOT, "oss2/atlases/coin100_thi_jp.json")))
+    d = json.load(open(os.path.join(ROOT, "engine/atlases/coin100_thi_jp.json")))
     for ch in d["atlas"]["children"]:
         if ch.get("kind") == "Stage":
             p = ch["params"]

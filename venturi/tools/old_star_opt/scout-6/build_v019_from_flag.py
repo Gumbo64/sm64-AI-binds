@@ -5,7 +5,7 @@ import json
 import sys
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 
@@ -18,7 +18,7 @@ seed_path = OUT_DIR / "v019_flag_won.m64"
 jc.save_m64(str(seed_path), hdr, seed_pads)
 print(f"Saved {seed_path}: len={len(seed_pads)} (+{len(seed_pads)-24924}f from v018.m64)")
 
-a = json.loads((ROOT / "oss2/atlases/coin100_bob_jp.json").read_text())
+a = json.loads((ROOT / "engine/atlases/coin100_bob_jp.json").read_text())
 a["name"] = "V019FromFlagJP"
 a["doc"] = "Single-visit JP V019 from flag-won summit (27610f): 100c FIRST -> KoopaRace::Claim S2 SECOND -> 6.1 (23★)."
 

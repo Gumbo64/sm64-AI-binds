@@ -11,7 +11,7 @@ Uses task-1087's proven Hop1 (T=44f, SW Pokey kill) + Hop2a (T=12f, [-5920,72,-7
 Saves incremental checkpoint -> runs/old_star_opt/scout-5/v057_ckpt_45c.json!
 """
 import ctypes, json, math, os, random, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/scout-5"))
 import jp_core as jc

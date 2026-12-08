@@ -24,13 +24,13 @@ import subprocess
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
 ATLAS_BIN = os.path.join(ROOT, "target/release/atlas_search")
-ATLAS_JSON = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+ATLAS_JSON = os.path.join(ROOT, "engine/atlases/star120_jp.json")
 CHAIN_DIR = os.path.join(ROOT, "tools/jp_port/chain")
 BANK_DIR = os.path.join(ROOT, "runs/old_star_opt/scout-3/subzero_1f_hsj")
 LEDGER_PATH = os.path.join(BANK_DIR, "ledger.json")

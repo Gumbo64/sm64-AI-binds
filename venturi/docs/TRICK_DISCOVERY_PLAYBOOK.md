@@ -1,8 +1,8 @@
-# SM64 Analytical Trick-Discovery Playbook ("Manifold → Seeded OSS2")
+# SM64 Analytical Trick-Discovery Playbook ("Manifold → Seeded Venturi")
 
 Generalizable 6-stage methodology distilled from our `423c748e` **RNG-free `FAST=1` TTC Pendulum Rocket** breakthrough (`525f` to `y=+5,883`, `-5,900f` vs climb, `20/20` RNG-free) and `0be66a9c` **PSS 0.5xA Butt-Bounce** analysis.
 
-Use this whenever ordinary Go-Explore (`oss2`) or route-stitching stalls — major SM64 tricks live on **thin codimension-1 manifolds** (a `0.05u` corner snap, a 1-frame `fv/4` quarter-step clearance, a specific `vy` bounce or coin-spawn tangent) that random stick mutations have `< 10^-6` odds of stumbling into.
+Use this whenever ordinary Go-Explore (`venturi`) or route-stitching stalls — major SM64 tricks live on **thin codimension-1 manifolds** (a `0.05u` corner snap, a 1-frame `fv/4` quarter-step clearance, a specific `vy` bounce or coin-spawn tangent) that random stick mutations have `< 10^-6` odds of stumbling into.
 
 ---
 
@@ -15,7 +15,7 @@ Inspect `sm64-binds/sm64-port/src/game/` (`mario_step.c`, `mario_actions_airborn
 - Object spawners & timers (exact `gGlobalTimer` modulo cycles, `random_u16()` call sites, coin initial velocity/yaw formulas).
 
 ### Stage 2 — Map the Exact 3D Collision & Object Geometry
-Dump actual floor/wall/ceiling triangles (`levels/<course>/areas/*/collision.inc.c`) and live object positions/velocities/yaws (`python3 tools/oss2_cli.py inspect FILE --frames F1,F2 --objects --radius 5000`):
+Dump actual floor/wall/ceiling triangles (`levels/<course>/areas/*/collision.inc.c`) and live object positions/velocities/yaws (`python3 tools/venturi_cli.py inspect FILE --frames F1,F2 --objects --radius 5000`):
 - Identify wall-corner snap intersections, null-floor OOB boundaries (for death exits), non-obvious bounceable slopes, and deterministic moving-object crossing frames (e.g., `FAST=1` giant pendulum crossing `+3860` at `rel=110` vs US `RANDOM=2` `rel=125`).
 - Check approach side (`+Z` vs `-Z`, wall normal orientation) — approaching a corner from the wrong side silently hits the adjacent triangle!
 
@@ -31,14 +31,14 @@ Turn the 200-frame problem into a tiny 1D/2D deterministic sweep (or RTX 4080 Tr
 - Tune `A`-release offset (`a_off`), 1-frame early brake (`B`/`Z`), or 65,536-seed GPU coin-scatter / RNG pre-screening in milliseconds to hit the manifold cleanly.
 - Verify the manifold entry is **100% controller-input legal** (zero RAM pokes except for initial one-shot diagnosis!).
 
-### Stage 5 — Hand Off to Seeded `oss2` (With Custom `Lens` / `Tech::*` Directive)
+### Stage 5 — Hand Off to Seeded `venturi` (With Custom `Lens` / `Tech::*` Directive)
 Never try to hand-script the entire rest of the star once you're on the manifold!
-- Export the exact manifold-entry state via `oss2_cli.py slice` / deterministic script and launch `oss2_cli.py run --seed <manifold.m64> --trial-from <F> --trial-goal ... --threads 4`!
-- Add a tight spatial `Lens` / `Stage` (or a new shaped `Tech::*` directive in `obrrt-objectives` via `--worktree`) so `oss2`'s 700k FPS WASM search turns the raw physics breakthrough into a full star grab and tightens every frame around it.
+- Export the exact manifold-entry state via `venturi_cli.py slice` / deterministic script and launch `venturi_cli.py run --seed <manifold.m64> --trial-from <F> --trial-goal ... --threads 4`!
+- Add a tight spatial `Lens` / `Stage` (or a new shaped `Tech::*` directive in `obrrt-objectives` via `--worktree`) so `venturi`'s 700k FPS WASM search turns the raw physics breakthrough into a full star grab and tightens every frame around it.
 
 ### Stage 6 — Lock In Frame-0 Verification & `#211` Invariance
-- Run `python3 tools/oss2_cli.py verify FILE --rom jp --expect-stars N` (zero RAM edits!).
-- Run `python3 tools/oss2_cli.py invariance FILE --at <entry_f> --until <exit_f> --trials 20 --mode both`.
+- Run `python3 tools/venturi_cli.py verify FILE --rom jp --expect-stars N` (zero RAM edits!).
+- Run `python3 tools/venturi_cli.py invariance FILE --at <entry_f> --until <exit_f> --trials 20 --mode both`.
 - **Prefer RNG-free / wide-basin manifolds** (like `FAST=1` TTC!): an RNG-free strat that ties or beats US is worth 10× more than a 1/65,114 trick because it unpins upstream splices across the whole 120★ run!
 
 ---
@@ -56,8 +56,8 @@ On 100-coin courses (`BBH`, `THI`, `HMC`, `JRB`, `SSL`, `BoB`, `WDW`, `SL`) and 
    - Run a GPU Triton shift-intersection across all $i \in [0, 65113]$ and feasible intermediate call counts $\Delta_{12} \in [\Delta_{\min}, \Delta_{\max}]$:
      $$\text{good}_1[i] \;\land\; \text{good}_2[(i + \Delta_{12}) \bmod 65114] \;\land\; \dots$$
    - This immediately outputs **both** the exact jackpot starting seed `i` **and** the exact required intermediate RNG count $\Delta_{12}$ (telling you whether to keep/kill an intermediate object in slot 2/3, or inject `k` dust puffs between $E_1$ and $E_2$!).
-3. **Verify the Legal Trajectory in WASM (`--seed` + `oss2`):**
-   - Re-verify the discovered jackpot seed(s) in clean WASM (zero RAM pokes during the course!), hand off to seeded `oss2` to tighten Mario's movement around the zero-detour coin stream.
+3. **Verify the Legal Trajectory in WASM (`--seed` + `venturi`):**
+   - Re-verify the discovered jackpot seed(s) in clean WASM (zero RAM pokes during the course!), hand off to seeded `venturi` to tighten Mario's movement around the zero-detour coin stream.
 4. **Legally Dial the Entry Seed From Frame 0:**
    - Use our merged `tools/rng_reorder.py`, `mine_toggle_bank.py`, nonlinear `rng_composer.py`, and pre-painting hub `RngLens` facets to hit the jackpot entry seed (or any seed in its GPU-discovered passing set!) with **100% Frame-0 legal controller inputs and zero RAM edits**.
 
@@ -105,17 +105,17 @@ Whenever no local or displaced source exists in the target zone, check **cross-z
 2. **Hands-Free, Cloning & "Invisible / Portable Chuckya" Glitches:**
    - Canceling a hold via warp/water/ledge/damage transition decouples Mario's hold state (**Hands-Free**) or duplicates the object in memory (**Cloning**).
    - **Chuckya Cross-Area / Invisible Chuckya (e.g. WDW downtown / warp transitions):** Carrying or cloning a Chuckya across loading/water/area transitions can render it **invisible** (unloaded/mismatched model or limbo state) or snap it via HOLP/spawn coordinates while preserving physics/grab/push interactions; **Transport Cloning** (releasing a clone while pushed by another entity) teleports both to the midpoint coordinate!
-   - **Routing implication for `oss2`:** Cross-level HOLP / Hands-Free setups couple **two zones into one** — the setup visit must carry a `HolpTarget(x, y, z)` post-condition (extra Facet/Stage constraint in Zone A) so Zone B starts with the required persistent HOLP already armed!
+   - **Routing implication for `venturi`:** Cross-level HOLP / Hands-Free setups couple **two zones into one** — the setup visit must carry a `HolpTarget(x, y, z)` post-condition (extra Facet/Stage constraint in Zone A) so Zone B starts with the required persistent HOLP already armed!
 
-### Hook into `oss2` (2-Layer Split)
+### Hook into `venturi` (2-Layer Split)
 - **Stage/Facet curried lambda (`bound_directives`):** Declares the *need* + weight — e.g. `(reach_volume(TargetVolume))(state)` or `(cross_wall(slab, need_dp_or_vn))(state)`.
 - **Premade Source-Specific Inverse Directives:** Each implements one concrete source (`Inverse::Arc`, `Inverse::Cannon`, `Inverse::Fly`, `Inverse::Wallclip`, `Inverse::PusherClip`, `Inverse::EnemyLure`, `Inverse::DamageBoost`, `Inverse::HolpSetup`) and injects closed-form gen-0 GA / overlay candidates.
 
 ---
 
-## 6. Master OSS2 Inversion & Engine Toolbox Checklist
+## 6. Master Venturi Inversion & Engine Toolbox Checklist
 
-Permanent index of every core capability in our OSS2 toolbox (implemented or queued across `--worktree` engine cycles):
+Permanent index of every core capability in our Venturi toolbox (implemented or queued across `--worktree` engine cycles):
 
 1. **Curried `bound_directives` + 3-Mode `TargetVolume` (Stage/Facet level, keeping Facets pure):**
    - Dynamic RAM/live-geometry (`Painting`, `NearestDoor`, `Warp`, `ActiveStar`, `NearestCoin`, `Platform`), Guide-derived (`GuideTransition`), and Explicit 3D (`Box`, `Slab`, `Cylinder`) — **always full 3D volumes, never single center points**.
@@ -135,8 +135,8 @@ Permanent index of every core capability in our OSS2 toolbox (implemented or que
    - `HolpLens` (visit-scoped `heldObjLastPosition` target-box carryover linking Zone A setup → Zone B release).
 5. **Segment `RngLut` Hashmap (`2-byte` affine + `128 KB` `u16[65536]` nonlinear + `f⁻¹`):**
    - Hooked into `Archive::transplant_subtree`, `tools/rng_reorder.py`, and backward `RngLens` propagation (built strictly on finalized `<= +5f` visits/hubs).
-6. **Cold On-Disk `K=3` Lazy Bucket Porting (`oss2/src/archive.rs`):**
-   - Normal `oss2` search sees ONLY 1 live champion per bucket (zero sampling dilution / RAM bloat).
+6. **Cold On-Disk `K=3` Lazy Bucket Porting (`engine/src/archive.rs`):**
+   - Normal `venturi` search sees ONLY 1 live champion per bucket (zero sampling dilution / RAM bloat).
    - Cold sidecar stores up to `K=3` diverse traces (Champion + RNG-diverse + Action-diverse, ~48 B/bucket).
    - Mass star reorders / faster prefixes attach O(1) `Unported(pending_root)`; first touch or dominance check lazily replays `#1` (waterfalling to `#2 → #3` only on failure/drift, re-inserting drifted-but-alive cells into their actual bucket, and never letting an unmaterialized ghost bucket reject a live verified cell).
 7. **Precision Sub-Angles, Pause-Buffering, 3-Way Braking HSG & Convex-Corner Boosts:**

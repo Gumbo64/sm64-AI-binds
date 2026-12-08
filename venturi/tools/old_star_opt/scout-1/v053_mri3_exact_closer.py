@@ -5,11 +5,11 @@
 3. Stage 2b: steers into 8-coin ring [6766,307,1410] (u=67391) -> tracks US 7310M u=67391..67594 -> Volcano 22.2 (c=92, hp=0x880)!
 4. Splices verbatim 579f 7310M Volcano (u=67595..68179, d=0.00u) -> 58* @ L6A3 -> continuous Frame-0 JP WASM verify!"""
 import sys, math, time, struct, shutil, os
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

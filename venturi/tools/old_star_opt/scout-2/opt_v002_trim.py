@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Shave L6A1 (-9f) and DIALOG_13/142/56 -> STAR 4 off tas120-explorer/v002_opt.m64, and check V002 exit RNGs!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

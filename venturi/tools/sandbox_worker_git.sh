@@ -4,7 +4,7 @@ setup_worker_worktree() {
   local branch="worker/$WORKER_ID"
   local wt="$WDIR/wt"
   local gitdir worker_git key value
-  if [ "${OSS2_SLOT_POOL_WORKTREE:-0}" = 1 ]; then
+  if [ "${VENTURI_SLOT_POOL_WORKTREE:-0}" = 1 ]; then
     worker_git="$WDIR/worker.git"
     git clone --quiet --bare --shared -- "$REPO" "$worker_git"
     for key in user.name user.email core.autocrlf; do
@@ -20,5 +20,5 @@ setup_worker_worktree() {
     gitdir=$(git -C "$wt" rev-parse --git-dir)
     BIND_ARGS+=(--bind "$gitdir" "$gitdir")
   fi
-  WORKDIR="$wt/objective-rrt-v2"
+  WORKDIR="$wt/venturi"
 }

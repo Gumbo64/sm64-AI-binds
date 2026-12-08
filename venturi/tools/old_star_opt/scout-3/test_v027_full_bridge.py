@@ -5,15 +5,15 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-3")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-3")
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 from build_v027_in_mgr import steer_pad
 
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
-_, v026 = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v026.m64")
+_, v026 = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v026.m64")
 _, us_all = C.load_m64(C.US_M64)
 
 # First: check if US 7310M MGR [u=36739..37559] (post East MGR Door!) replays 0.00u exact on JP!

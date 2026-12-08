@@ -183,7 +183,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.pool.swarm.exists())
 
     async def test_real_flock_serializes_merge_and_preserves_archive_on_failure(self):
-        tools = fake_tools(self.root, {"oss2_cli.py": '''
+        tools = fake_tools(self.root, {"venturi_cli.py": '''
             import os
             from pathlib import Path
             import sys
@@ -242,7 +242,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         subprocess.run(
             ["bash", "-c", 'source "$1"; REPO="$2"; WDIR="$3"; WORKER_ID=engine; setup_worker_worktree',
              "_", str(pool.TOOLS / "sandbox_worker_git.sh"), str(self.root), str(worker)],
-            check=True, env=dict(os.environ, OSS2_SLOT_POOL_WORKTREE="1"), capture_output=True)
+            check=True, env=dict(os.environ, VENTURI_SLOT_POOL_WORKTREE="1"), capture_output=True)
         checkout = worker / "wt"
         self.assertEqual(git(checkout, "branch", "--show-current"), "worker/engine")
         git(checkout, "commit", "-qm", "engine changes", "--allow-empty")
@@ -252,7 +252,7 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         later = (worker / "export.bundle").stat().st_mtime + 1
         os.utime(bad_bundle, (later, later))
         (worker / "master-test.m64").touch()
-        fake_tools(self.root, {"merge_wave_buckets.sh": "#!/bin/sh\nexit 0\n", "oss2_cli.py": '''
+        fake_tools(self.root, {"merge_wave_buckets.sh": "#!/bin/sh\nexit 0\n", "venturi_cli.py": '''
             import sys
             assert sys.argv[1] == "verify"
             assert sys.argv[2].endswith("master-test.m64")
@@ -317,9 +317,9 @@ class PoolTests(unittest.IsolatedAsyncioTestCase):
         self.pool.finish = AsyncMock(side_effect=finish)
         self.assertTrue(await self.pool.run_slot(slot("gpt-6.2-sol", slot_id="persist", max_runs=2)))
         self.assertEqual(len(seen_envs), 2)
-        self.assertEqual(seen_envs[0]["OSS2_SOFT_GRACE_SECS"], "300")
-        self.assertNotIn("OSS2_PREV_WORKER_DIR", seen_envs[0])
-        self.assertTrue(seen_envs[1]["OSS2_PREV_WORKER_DIR"].endswith("test_persist_001_01"))
+        self.assertEqual(seen_envs[0]["VENTURI_SOFT_GRACE_SECS"], "300")
+        self.assertNotIn("VENTURI_PREV_WORKER_DIR", seen_envs[0])
+        self.assertTrue(seen_envs[1]["VENTURI_PREV_WORKER_DIR"].endswith("test_persist_001_01"))
         preserved = self.pool.slot_archive_dir("persist") / "run" / "tree.bin"
         self.assertEqual(preserved.read_bytes(), b"buckets-test_persist_002_01")
 

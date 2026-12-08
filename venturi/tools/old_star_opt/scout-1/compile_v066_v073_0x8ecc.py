@@ -9,7 +9,7 @@ Option A SUPER-JACKPOT window ([62,500..64,200], ~-1,000f live 120★ master sav
 """
 import hashlib, json, math, os, struct, sys, time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 sys.path.insert(0, os.path.join(ROOT, "runs/old_star_opt/scout-1/v066_v073_bridge"))
 import jp_core as C

@@ -9,7 +9,7 @@ from sm64_binds import SM64GameGenerator, GamePad
 # ---------------------------------------------------------------------------
 # Paths & ROMs
 # ---------------------------------------------------------------------------
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 US_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64"
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 US_M64 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64"

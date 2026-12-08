@@ -2,7 +2,7 @@
 """Slice-5 Batch 3 final probes (2T, 60s each): SSL:S6 end-to-end (8.1->8.2->S6) & HMC:S2 without Star::Collect noise."""
 import json, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT_DIR = os.path.join(OBRRT_ROOT, "tools/tas120_explore/scouts/scout-5")
 sys.path.insert(0, SCOUT_DIR)
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))

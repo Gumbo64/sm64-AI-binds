@@ -13,7 +13,7 @@
     "100c",
     "S6"
   ],
-  "results_jsonl": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/gpu_matrix/ttc_v101_matrix_seeds/matrix_results.jsonl",
+  "results_jsonl": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/gpu_matrix/ttc_v101_matrix_seeds/matrix_results.jsonl",
   "seeds": [
     {
       "start_hash": "TTC:cc808fd746ee78fc",

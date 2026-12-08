@@ -6,7 +6,7 @@ use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
 
-/// The objective-rrt-v2 directory (relative paths in sessions resolve here).
+/// The venturi directory (relative paths in sessions resolve here).
 pub const ROOT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
 /// The ROM when none is given: `SM64_ROM`, else the US ROM (obrrt_core::version).
 pub fn default_rom() -> String {

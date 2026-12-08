@@ -8,14 +8,14 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds.Sm64Game import GamePad
 
 US_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64"
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 US_M64 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64"
-CHAIN = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain"
+CHAIN = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain"
 
 
 def steer(sj, tx, tz, btn=0, mag=80.0):
@@ -79,7 +79,7 @@ def main():
     run_lockstep_probe("V075_THI_S2 (from v074)", gen_us, us_pads, 92660, 93180, gen_jp, g74, p74)
 
     # 2. V087 WDW:S3 from runs/hub_matrix/scout-3/2f_thi_to_wdw.m64 (stop at exact first L11A2 Act Select!)
-    _, p_wdw = jp_core.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/hub_matrix/scout-3/2f_thi_to_wdw.m64")
+    _, p_wdw = jp_core.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/hub_matrix/scout-3/2f_thi_to_wdw.m64")
     g_wdw = gen_jp.create_game(); sj_w = jp_core.FastState(g_wdw, jp_core.JP)
     p_wdw_pre = []
     for i, p in enumerate(p_wdw):

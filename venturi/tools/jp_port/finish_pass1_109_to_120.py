@@ -72,7 +72,7 @@ def main():
         print("\n=== 1. TTC:100c (TTC 7/7! Warm --load-run 82c -> fresh 5m fallback) ===", flush=True)
         w = os.path.join(OUT_DIR, "finp1_01_ttc_100c")
         os.makedirs(w, exist_ok=True)
-        a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+        a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
         out = None
         warm_dir = os.path.join(OUT_DIR, "v94_02_ttc_100c/solve")
         warm_seed = os.path.join(OUT_DIR, "v94_02_ttc_100c/ttc_c72_seed.m64")
@@ -101,7 +101,7 @@ def main():
         w = os.path.join(OUT_DIR, "finp1_02_rr_100c")
         epads, ep = enter_rr_reliable(jp_gen, hdr, cur, 1, w)
         if epads:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
             out = run_atlas_v2(ep, a, os.path.join(w, "solve"), f"stars:{st+1}", 5.5, use_gpu=True, use_geo=True)
             if out:
                 ckpt = save_win(jp_gen, hdr, out, st, "rr100c")
@@ -138,7 +138,7 @@ def main():
         w = os.path.join(OUT_DIR, "finp1_04_sl")
         epads, ep = enter_course_hub_bridge(jp_gen, hdr, cur, "Upstairs_74to118", "Course_SL", 10, 1, w, goal_area=1, minutes=0.75, dw_extra={"Door::Enter": 35.0, "StarDoor::*": 0.0, "Tech::Climb3F": 0.0})
         if epads:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
             out = run_atlas_v2(ep, a, os.path.join(w, "solve"), f"stars:{st+need}", 5.5, use_gpu=True, use_geo=True)
             if not out and need > 1:
                 out = run_atlas_v2(ep, a, os.path.join(w, "solve_1"), f"stars:{st+1}", 2.5, use_gpu=True, use_geo=True, load_run=os.path.join(w, "solve"))
@@ -178,7 +178,7 @@ def main():
         w = os.path.join(OUT_DIR, "finp1_06_wdw")
         epads, ep = enter_course_hub_bridge(jp_gen, hdr, cur, "Upstairs_74to118", "Course_WDW", 11, act_w, w, goal_area=1, minutes=0.75, dw_extra={"StarDoor::*": 0.0, "Tech::Climb3F": 0.0})
         if epads:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
             out = run_atlas_v2(ep, a, os.path.join(w, "solve"), f"stars:{st+need}", 5.5, use_gpu=True, use_geo=True)
             if not out and need > 1:
                 out = run_atlas_v2(ep, a, os.path.join(w, "solve_1"), f"stars:{st+1}", 2.5, use_gpu=True, use_geo=True, load_run=os.path.join(w, "solve"))
@@ -196,7 +196,7 @@ def main():
         w = os.path.join(OUT_DIR, "finp1_07_thi_100c")
         epads, ep = enter_course_hub_bridge(jp_gen, hdr, cur, "Upstairs_74to118", "Course_THI_Huge", 13, 1, w, goal_area=1, minutes=1.0, dw_extra={"Door::Enter": 40.0, "StarDoor::*": 0.0, "Tech::Climb3F": 0.0})
         if epads:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
             out = run_atlas_v2(ep, a, os.path.join(w, "solve"), f"stars:{st+1}", 5.5, use_gpu=True, use_geo=True)
             if out:
                 ckpt = save_win(jp_gen, hdr, out, st, "thi100c")

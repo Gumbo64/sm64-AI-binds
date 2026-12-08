@@ -5,7 +5,7 @@ Splices at rel=509 (ACT_IDLE right after Big Boo dies in L26A1 Courtyard):
   - Direct (0 extra): verbatim v023_opt_v2 (1,980f, 16.7% direct pass!)
   - Universal dial: ngp=0..4 stationary GPs + neutral wait w=0..40 at rel=509 -> verbatim dive_into_cage (51f) -> Act 1 Select -> verbatim 1,346f L4A1 course (32/32 All-GT, 11% natural RNG density)!"""
 import json, os, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

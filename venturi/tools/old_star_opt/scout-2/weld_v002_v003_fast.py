@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test 0..20f L6A1 micro-dials from v002_fast_seed (2,590f) AND v002_opt (2,599f, 10/10 GT) into v3s1[7334:] verbatim -> V002+V003 <= 3,505f!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

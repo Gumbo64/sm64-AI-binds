@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ultimate V018 finish: US-style rim-clip double-dive (fv=48) to (1940..2020,-4500) before DIALOG_116 -> 83f JP DIALOG_116 -> Frame-1 Star Grab -> L6A1!"""
 import json, math, os, re, sys
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

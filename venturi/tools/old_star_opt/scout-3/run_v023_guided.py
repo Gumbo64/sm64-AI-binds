@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import time
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOL = os.path.join(OBRRT, "tools/old_star_opt/scout-3")
 OUT_RUN = os.path.join(OBRRT, "runs/old_star_opt/scout-3/v023_guided")
 LOAD_M64 = os.path.join(OBRRT, "tools/jp_port/chain/v023.m64")

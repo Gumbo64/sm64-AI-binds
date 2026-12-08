@@ -123,7 +123,7 @@
    "name": "Ledge2",
    "zone": "bob",
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "phases": [
     {
@@ -179,7 +179,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -211,7 +211,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -234,7 +234,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -481,7 +481,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob",
    "stable_frames": 0

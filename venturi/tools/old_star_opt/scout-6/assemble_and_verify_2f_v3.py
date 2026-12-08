@@ -7,7 +7,7 @@ live #367 apply_3f_v3 straight to 120/120* Grand Star (L34A1 act=0x1909)!
 import sys, json, struct, time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "runs/old_star_opt/scout-6/2f_onpace"
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 sys.path.insert(0, str(ROOT / "runs/old_star_opt/scout-1/v094_exact_and_subzero"))

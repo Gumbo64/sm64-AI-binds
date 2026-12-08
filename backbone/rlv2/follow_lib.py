@@ -32,14 +32,14 @@ def movies(pattern_list):
 
 TRAIN = ["runs/q8-g995-s1/first-*.m64", "runs/q8-g995-s1/frontier-*.m64", "runs/q8-g995-s2/first-*.m64", "runs/q8-g995-s2/frontier-*.m64",
          "runs/q8-g995-s3/first-*.m64", "runs/q8-g995-s3/frontier-*.m64", "runs/q15-pw1-s1/first-*.m64", "runs/q15-pw1-s1/frontier-*.m64",
-         "runs/q15-pw1-s2/first-*.m64", "runs/q15-pw1-s2/frontier-*.m64", "logs/kingloop/best-*.m64", "oss2/runs/legs-speed-blj-fresh-s1/route.m64",
-         "oss2/runs/legs-fast-king-s1/route.m64", "oss2/runs/legs-bob-king-s1/route.m64", "oss2/runs/legs-bob-chomp-s1/route.m64"]
-HELD_OUT = ["runs/q15-pw1-s3/frontier-*.m64", "runs/q15-pw1-s3/first-*.m64", "oss2/runs/legs-fast-king-walk-s3/route.m64"]
+         "runs/q15-pw1-s2/first-*.m64", "runs/q15-pw1-s2/frontier-*.m64", "logs/kingloop/best-*.m64", "venturi/runs/legs-speed-blj-fresh-s1/route.m64",
+         "venturi/runs/legs-fast-king-s1/route.m64", "venturi/runs/legs-bob-king-s1/route.m64", "venturi/runs/legs-bob-chomp-s1/route.m64"]
+HELD_OUT = ["runs/q15-pw1-s3/frontier-*.m64", "runs/q15-pw1-s3/first-*.m64", "venturi/runs/legs-fast-king-walk-s3/route.m64"]
 TAS = "ref/tas/full-120star-2026-U.m64"
 # The fast round. Whole routes held out: King 3557 and the route it was mended
 # from, a stretch of the TAS with the BoB speed chain + BLJ, whole TAS levels.
 FAST_TRAIN = ["logs/kingloop/best-fast-king-hits.m64", "logs/kingloop/best-fast-king-tree-d.m64", "logs/kingloop/best-fast-king-superjump-c.m64",
-              "logs/kingloop/best-fast-king-two-trees.m64", "logs/mend/q15-s2-star4-8562.m64", "oss2/runs/legs-speed-blj-fresh-s1/route.m64"]
+              "logs/kingloop/best-fast-king-two-trees.m64", "logs/mend/q15-s2-star4-8562.m64", "venturi/runs/legs-speed-blj-fresh-s1/route.m64"]
 FAST_HELD = ["logs/mend/king-3557.m64", "logs/kingloop/best-fast-king-blj-tas.ramp0.m64"]
 TAS_HELD_WINDOW = (22397, 22800)
 TAS_HELD_LEVELS = (11, 22)
@@ -222,7 +222,7 @@ def fast_sets(pool, gid, every_train, nodes, seed=7):
             s = int(r[0]) + 1646
             wins.append((f"TAS-lv{lv[r[0]]}-{s}", tas[: s + len(r)], s))
     held = tree_movies("runs/q15-pw1-s3", 40, np.random.default_rng(11))
-    va = TracePool(pool, gid, movies(FAST_HELD) + wins + movies(["oss2/runs/legs-fast-king-walk-s3/route.m64"]) + held, every=every_train // 3 if every_train else 0, name="fast-held")
+    va = TracePool(pool, gid, movies(FAST_HELD) + wins + movies(["venturi/runs/legs-fast-king-walk-s3/route.m64"]) + held, every=every_train // 3 if every_train else 0, name="fast-held")
     return tr, va
 
 

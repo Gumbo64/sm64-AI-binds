@@ -23,7 +23,7 @@ Empirical SM64 WASM scan (`tools/tas120_explore/rng_toggles/mine_toggle_bank.py`
 
 **Grand Totals**: **133** verified sites (**110** at **`0f` cost**, `end_dist == 0.0u`), **137/146** (`93.8%`) pairwise compositions preserved `end_dist <= 1.0u`, **18/146** exact additive.
 
-## 2. Universal `0f` Movement & Input Micro-Toggles (for `@oss2-engine` & `@gpu-matrix`)
+## 2. Universal `0f` Movement & Input Micro-Toggles (for `@venturi-engine` & `@gpu-matrix`)
 
 Empirically, the highest-yield universal `0f` toggles that preserve `end_dist == 0.0u` across ALL courses and Castle Hubs are:
 
@@ -34,7 +34,7 @@ Empirically, the highest-yield universal `0f` toggles that preserve `end_dist ==
 | **`cam_toggle`** | **22** | `R` / `C-Left` / `C-Right` single-frame press during airborne/knockback/walk frames (`0x4000440`, `0x10208b7`, `0x10008a6`, `0x3000886`) — shifts Lakitu camera angle / particle culling / subsequent world-yaw stick quantization with **zero** frame loss! |
 | **`btn_toggle`** | **2** | `Z` (crouch/dust) or `B` (dive-slide recover / punch) on non-tight frames (`0x880456`, `0x4000440`) — injects clean `2..98`-step `Δrng` bursts with exact `0.00u` preservation. |
 
-**Top Mario Actions Yielding Free `0f` Toggles** (useful for `@oss2-engine`'s `Rng::Toggle` triggers):
+**Top Mario Actions Yielding Free `0f` Toggles** (useful for `@venturi-engine`'s `Rng::Toggle` triggers):
 - `0x4000440` (`31` sites), `0x188088a` (`13` sites), `0x10208b7` (`11` sites), `0x10008a6` (`7` sites), `0x3000881` (`6` sites), `0x3000888` (`6` sites), `0x3000886` (`5` sites), `0x100088c` (`4` sites)
 
 ## 3. Additive vs Nonlinear Compounding Behavior (Rungs 1–3 Findings)

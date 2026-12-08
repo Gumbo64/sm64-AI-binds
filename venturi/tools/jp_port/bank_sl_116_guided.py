@@ -12,12 +12,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jp_core as C
 import pass1_helpers as H
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 
 def make_uncapped_sl_atlas(out_json, st0, tgt):
-    d = json.load(open(os.path.join(ROOT, "oss2/atlases/coin100_sl_jp.json")))
+    d = json.load(open(os.path.join(ROOT, "engine/atlases/coin100_sl_jp.json")))
     dw = d["config"]["directive_weights"]
     dw["RedCoin::Next"] = 0.0
     dw["RedCoin::Chain2"] = 0.0
@@ -76,7 +76,7 @@ def main():
     # Attempt 2: Guide Stage A into 10.2 Igloo via sl_v8[131058:132200] (1,112f!) -> then unmodified coin100_sl_jp.json!
     donor_v8 = os.path.join(ROOT, "runs/coin100_sl_jp_v8/best.m64")
     a_ig = H.build_coin100_atlas(
-        os.path.join(ROOT, "oss2/atlases/coin100_sl_jp.json"),
+        os.path.join(ROOT, "engine/atlases/coin100_sl_jp.json"),
         os.path.join(w, "atlas_ig.json"), st0, st0 + 1, hub=(6, 2),
         dw_extra={"RedCoin::Next": 0.0, "RedCoin::Chain2": 0.0, "WarpHole::Enter": 150.0},
     )

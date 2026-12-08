@@ -1,6 +1,6 @@
 {
   "rom": "jp",
-  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain_v58/stuck_v094_seed.m64",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain_v58/stuck_v094_seed.m64",
   "target_visit": 94,
   "target_frame": 138286,
   "window_start_frame": 129786,

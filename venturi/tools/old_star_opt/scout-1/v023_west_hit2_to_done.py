@@ -5,11 +5,11 @@
 Target: dur ~ 1,910..1,920f (-77..-87f vs v023_opt 1,997f, +68..+78f vs US 1,842f)!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 CKPT = f'{BASE}/runs/old_star_opt/scout-1/v023_hit1_ckpt.m64'
 random.seed(42)
 

@@ -4,11 +4,11 @@ First creates/loads v023_hit1_ckpt.m64 (at u=30781 eq, right on Hit #1 with BB80
 then runs 50f Stage B -> US u=30831 (696.6, 12.0, 1651.2, BB80 act=3 Hit #2!) -> verbatim pads_u[30832..31156]!
 """
 import sys, os, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 CKPT = f'{BASE}/runs/old_star_opt/scout-1/v023_hit1_ckpt.m64'
 random.seed(101)
 

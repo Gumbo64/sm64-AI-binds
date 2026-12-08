@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import live_geom_analyzer as geo
-from oss2_cli import Emu, WASM, build_header, jc, load_power_on_movie
+from venturi_cli import Emu, WASM, build_header, jc, load_power_on_movie
 
 
 CELL = geo.cell_at(0, 0)

@@ -101,7 +101,7 @@ def main():
         if ep:
             donor = os.path.join(OBRRT_ROOT, "runs/coin100_wdw_jp_v8/best.m64")
             g0, g1 = find_jp_course_window(jp_gen, donor, 11)
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
             # Hard-exclude Teleporter::Enter so WDW purple warp never hijacks rollouts!
             ad = json.load(open(a))
             ad["config"].setdefault("exclude_directives", []).append("Teleporter::Enter")
@@ -155,7 +155,7 @@ def main():
         if ep:
             donor = os.path.join(OBRRT_ROOT, "runs/coin100_sl_jp_v8/best.m64")
             g0, g1 = find_jp_course_window(jp_gen, donor, 10)
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
             out = run_atlas_guided(ep, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.5, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=g0, guide_to=g1)
             if out:
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)
@@ -202,7 +202,7 @@ def main():
         if ep:
             donor = os.path.join(OBRRT_ROOT, "runs/coin100_thi_jp_v2/thi_82star.m64")
             g0, g1 = find_jp_course_window(jp_gen, donor, 13)
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
             out = run_atlas_guided(ep, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.5, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=g0, guide_to=g1)
             if out:
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

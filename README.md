@@ -18,7 +18,7 @@
 
 | Pillar | Direction | What it does |
 |---|---|---|
-| **Atlas (Run Config)** | **Declares the run** | A single JSON run config describing *which* **Facets** and *which* **Directives** (with stage filters, `stage_bonus`, weights, and rules) are active in each phase of a 120★ run. Validated atlases ship in [`venturi/oss2/atlases/`](venturi/oss2/atlases/). |
+| **Atlas (Run Config)** | **Declares the run** | A single JSON run config describing *which* **Facets** and *which* **Directives** (with stage filters, `stage_bonus`, weights, and rules) are active in each phase of a 120★ run. Validated atlases ship in [`venturi/engine/atlases/`](venturi/engine/atlases/). |
 | **Facets & Bucketing** | **Top-down** (state map) | Facets partition and collapse the game's state space modularly from the top down into discrete `BucketKey` cells (quantized `(x,y,z)`, action phase, coins, `PhaseLens`, `RngLens`, `Busy` cutscene separation, …). The archive keeps one strong state per cell, with Pareto tiers so a fast-but-damaged state never evicts a healthy one. |
 | **Directives & ETA** | **Bottom-up** (macros) | Directives are reusable, short-horizon SM64 **controller macros** (wall-kick, BLJ, grab, coin tour, door skip, boss wall-cancel, RNG toggle, …) run by a bandit + GA from any cell. Each generates real N64 inputs and returns `Eta::Done`, `Frames(f)`, or `Lost` so dead branches die immediately. |
 | **Unified Adaptive Loop** | **Meets in the middle** | Top-down Facets remember *where* search has reached and pick frontier cells; bottom-up Directives push *out* from those cells with real physics inputs — combining **cold exploration** (`--seed`), **cross-ROM guide grafting** (`--guide-m64`), and **in-place corridor speedup** (`--load-m64`) in one loop. |
@@ -30,7 +30,7 @@
 > [!NOTE]
 > Bring your own ROMs: JP 1.0 as `baserom.jp.z64` (main target) and/or US as `baserom.us.z64`. ROMs are **never** committed. The decomp bindings come from the `sm64-binds` crate.
 
-All searching, verification, diagnosis, and replay analysis goes through one guarded CLI — [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) (18 subcommands; [`oss2_cli.py`](venturi/tools/oss2_cli.py) remains as a compatible alias). It auto-rebuilds stale binaries, validates atlases, detects cross-ROM `--guide-rom`, enforces disk & runtime budgets, blocks regressions against `--load-m64`, writes reproducible `cmd.txt` + `search.pid`, and Frame-0 verifies exports automatically.
+All searching, verification, diagnosis, and replay analysis goes through one guarded CLI — [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) (18 subcommands). It auto-rebuilds stale binaries, validates atlases, detects cross-ROM `--guide-rom`, enforces disk & runtime budgets, blocks regressions against `--load-m64`, writes reproducible `cmd.txt` + `search.pid`, and Frame-0 verifies exports automatically.
 
 ```sh
 cd venturi
@@ -38,13 +38,13 @@ python3 tools/venturi_cli.py doctor --fix          # preflight health check + re
 python3 tools/venturi_cli.py status --visit V019   # incumbent .m64s, live PIDs, visit frame ranges
 
 # Cold discovery / segment search (--seed)
-python3 tools/venturi_cli.py run oss2/atlases/star120_jp.json 10 \
+python3 tools/venturi_cli.py run engine/atlases/star120_jp.json 10 \
   --rom jp --threads 4 --seed prefix.m64 --out runs/my-test \
   --trial-from <prefix_len> --trial-goal stars:<N>@6.1 --expect-stars <N> \
   -- --guide-m64 ref.m64 --guide-from <A> --guide-to <B> --max-save-mb 256
 
 # In-place surgical speedup of an already-working visit (--load-m64)
-python3 tools/venturi_cli.py run oss2/atlases/<atlas>.json 10 \
+python3 tools/venturi_cli.py run engine/atlases/<atlas>.json 10 \
   --rom jp --threads 2 --load-m64 master.m64 --out runs/my-opt \
   --speed-from <F1> --trial-from <F1> --trial-goal stars:<N>+<COURSE>:<BIT> \
   -- --speed-to <F2> --corridor 800 --max-save-mb 256
@@ -54,24 +54,24 @@ python3 tools/venturi_cli.py diagnose runs/my-opt
 python3 tools/venturi_cli.py verify out.m64 --rom jp --expect-stars 120 --expect-grand-star
 python3 tools/venturi_cli.py inspect out.m64 --frames F1,F2 --objects --radius 5000
 python3 tools/venturi_cli.py diff jp.m64 us.m64 --rom jp
-python3 tools/venturi_cli.py audit-atlas oss2/atlases/<atlas>.json ref.m64
+python3 tools/venturi_cli.py audit-atlas engine/atlases/<atlas>.json ref.m64
 python3 tools/venturi_cli.py invariance out.m64 --at <F> --trials 20 --mode both
 ```
 
 No env-var sprawl: every parameter is a native CLI flag (`run` strips inherited `OSS_*`/`OBRRT_*`). Add `--dry-run` to preview the exact command.
 
-📘 **Full CLI Operator Skill (all 18 subcommands, flag placement, search modes & sandboxed workers):** [`.agents/skills/oss2-cli/SKILL.md`](.agents/skills/oss2-cli/SKILL.md)  
+📘 **Full CLI Operator Skill (all 18 subcommands, flag placement, search modes & sandboxed workers):** [`.agents/skills/venturi-cli/SKILL.md`](.agents/skills/venturi-cli/SKILL.md)  
 📋 **Hard guardrails (never call `atlas_search` directly, ≤15 min bounded tests, always Frame-0 `verify`):** [`AGENTS.md`](AGENTS.md)
 
 ---
 
-## Distributed Multi-Device Search (`oss2-p2p` over Iroh)
+## Distributed Multi-Device Search (`venturi-p2p` over Iroh)
 
 Every peer runs its own search, shares replays that found something new, and re-verifies everyone else's replays locally — no peer is trusted.
 
 ```sh
 curl -fsSL https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download/join.sh | bash -s -- <ticket>
-docker run --rm -v ./baserom.jp.z64:/rom.z64:ro oss2-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp
+docker run --rm -v ./baserom.jp.z64:/rom.z64:ro venturi-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp
 ```
 
 No ticket = host (prints one). ROM-less relay: `--seed-only`. Details: [`venturi/p2p/README.md`](venturi/p2p/README.md).
@@ -104,16 +104,16 @@ All results are **Frame-0 verified from power-on with zero RAM edits** (`venturi
 
 | Path | What's there |
 |---|---|
-| [`venturi/oss2/`](venturi/oss2/README.md) | Core `atlas_search` engine (package `oss2`): atlas format, facets, directives, flags |
-| [`venturi/p2p/`](venturi/p2p/README.md) | `oss2-p2p` distributed search over iroh |
+| [`venturi/engine/`](venturi/engine/README.md) | Core `atlas_search` engine (package `venturi`): atlas format, facets, directives, flags |
+| [`venturi/p2p/`](venturi/p2p/README.md) | `venturi-p2p` distributed search over iroh |
 | [`venturi/objectives/`](venturi/objectives/) | SM64 domain knowledge: one file per objective/Directive type (coins, doors, grabs, bosses, moves, …) |
 | [`venturi/core/`](venturi/core/) | The search↔domain contract: game snapshots, state reads/hashes, the `Objective` trait |
 | [`venturi/search/`](venturi/search/) | Shared engine pieces: GA attempts, ETA learning, diagnostics, tuning |
 | [`venturi/scattershot/`](venturi/scattershot/) | Archive & pellet store that Venturi builds its bucketed archive on |
-| [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) | The one CLI (18 subcommands; `oss2_cli.py` alias): doctor, status, run, diagnose, verify, inspect, diff, audit-atlas, invariance, phases, handoff, export, plan-route |
-| [`.agents/skills/oss2-cli/SKILL.md`](.agents/skills/oss2-cli/SKILL.md) | Universal operator skill for the CLI (flags, modes, verification guardrails, sandboxed worker layer) |
+| [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) | The one CLI (18 subcommands): doctor, status, run, diagnose, verify, inspect, diff, audit-atlas, invariance, phases, handoff, export, plan-route |
+| [`.agents/skills/venturi-cli/SKILL.md`](.agents/skills/venturi-cli/SKILL.md) | Universal operator skill for the CLI (flags, modes, verification guardrails, sandboxed worker layer) |
 | [`AGENTS.md`](AGENTS.md) | Hard rules + the 5-step unattended loop (humans & agents) |
 | [`venturi/docs/`](venturi/docs/) | [`HUMAN_TUTORIAL.md`](venturi/docs/HUMAN_TUTORIAL.md) · [`FRAMEWORK_OVERVIEW.md`](venturi/docs/FRAMEWORK_OVERVIEW.md) · [`P2P_MULTI_DEVICE_HANDOFF.md`](venturi/docs/P2P_MULTI_DEVICE_HANDOFF.md) |
-| [`.agents/skills/`](.agents/skills/) | Task guides — start with [framework intuition](.agents/skills/oss2-framework-intuition/SKILL.md) |
+| [`.agents/skills/`](.agents/skills/) | Task guides — start with [framework intuition](.agents/skills/venturi-framework-intuition/SKILL.md) |
 
 <sub>Legacy code lives in tags: [`archive/pre-oss2-master`](https://github.com/Gumbo64/sm64-AI-binds/tree/archive/pre-oss2-master) (condensed obrrt2) and [`archive/pre-condense`](https://github.com/Gumbo64/sm64-AI-binds/tree/archive/pre-condense) (v1 RRT / scattershot).</sub>

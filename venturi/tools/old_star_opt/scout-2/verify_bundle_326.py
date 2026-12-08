@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Independent continuous Frame-0 JP WASM verifier for all #326 deliverables (baserom.jp.z64, ZERO RAM writes)."""
 import os, struct, sys
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 sys.path.insert(0, f"{BASE}/runs/old_star_opt/scout-2/v023_exact_rng")
 import jp_core as C

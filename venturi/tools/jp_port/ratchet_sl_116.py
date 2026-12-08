@@ -15,12 +15,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import jp_core as C
 import pass1_helpers as H
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 
 def build_sl_ratchet_atlas(out_json, st0, tgt):
-    d = json.load(open(os.path.join(ROOT, "oss2/atlases/coin100_sl_jp.json")))
+    d = json.load(open(os.path.join(ROOT, "engine/atlases/coin100_sl_jp.json")))
     dw = d["config"]["directive_weights"]
     dw["WarpHole::Enter"] = 0.0
     dw["Warp::*"] = 0.0

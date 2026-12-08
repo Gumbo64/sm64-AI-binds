@@ -17,7 +17,7 @@ use iroh::{EndpointAddr, PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 use sm64_binds::GamePad;
 
-pub const ALPN: &[u8] = b"oss2-p2p/3";
+pub const ALPN: &[u8] = b"venturi-p2p/3";
 
 /// What an [`Entry`] is. Only `NEW` claims to be news (and is scored as such).
 pub const KIND_NEW: u8 = 0;

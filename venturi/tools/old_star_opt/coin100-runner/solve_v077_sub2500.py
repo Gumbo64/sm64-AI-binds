@@ -3,7 +3,7 @@
 gp_turbo [29] (~45f) -> fast NW-aligned return (~30f) -> 78f Canyon Cross (w_yaw=12 direct to Koopa!) -> tight A-mash DIALOG 9 -> r_d9 <= 1,535f!"""
 import ctypes, math, os, pathlib, sys
 
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 sys.path.insert(0, str(ROOT / "tools/old_star_opt/coin100-runner"))
 import jp_core as jc

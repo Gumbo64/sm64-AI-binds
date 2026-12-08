@@ -5,7 +5,7 @@ Zero RAM edits, bit-exact v076_s1s2_prefix.m64 prefix (from v077_39f5_r1252.m64)
 """
 import ctypes, math, pathlib, random, sys
 
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 sys.path.insert(0, str(ROOT / "tools/old_star_opt/coin100-runner"))
 import jp_core as jc

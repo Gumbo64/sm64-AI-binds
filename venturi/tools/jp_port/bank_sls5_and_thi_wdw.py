@@ -156,7 +156,7 @@ def main():
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, sp, want_exit_course=True)
             else:
                 seed = sp if k_keep > 200 else ep
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 ad = json.load(open(a))
                 ad["config"].setdefault("exclude_directives", []).append("Teleporter::Enter")
                 json.dump(ad, open(a, "w"))
@@ -215,7 +215,7 @@ def main():
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, sp, want_exit_course=True)
             else:
                 seed = sp if k_keep > 200 else ep
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_v2(seed, a, os.path.join(w, "solve"), f"stars:{st+1}", 3.0, use_gpu=True, use_geo=True)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

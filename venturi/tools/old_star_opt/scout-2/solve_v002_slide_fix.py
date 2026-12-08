@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Hold A 1-3 extra frames on u+809..811 -> air-dive at u+823/824 -> fv >= 43.2 at DIALOG_55 -> 0.00u sync at u+1028 -> FULL V002+V003!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

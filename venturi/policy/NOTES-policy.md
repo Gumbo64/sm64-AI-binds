@@ -63,7 +63,7 @@ Earlier runs (builtin skills only, 12-25 min): speed best 14/15 train, 9-10/21 t
 2. Training on more diverse starts (speed2 helped test only for the LLM policies; GA-evolved ones overfit the 15-44 starts).
 3. Using `(ahead ...)` what-if and object-collision-aware landing to choose between kick and double jump.
 
-## Commands (run from objective-rrt-v2; binary runs/policy4.bin)
+## Commands (run from venturi; binary runs/policy4.bin)
 `policy <rom> <problem> gen --dir D --minutes M --threads N` | `eval <id|file.pol> --dir D -v` | `inv list|report|retire <id> --reason|revive <id>|eval file.pol [--admit]|sample <id> --draws N`
 | `ga --pink P --scale S --seeds N --out file.json`.  Scripts: runs/baseline/queue.sh, runs/final.sh.
 

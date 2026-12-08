@@ -6,7 +6,7 @@
   - Exact 3-stage ES+Lockstep recovery at r=926, r=965, r=1035 -> 0.00u error at r=1075 (c=88, rc=7)!
 """
 import math, os, random, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

@@ -1,6 +1,6 @@
 {
   "rom": "jp",
-  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/jp120_v057_seed.m64",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/jp120_v057_seed.m64",
   "target_visit": 57,
   "target_frame": 104534,
   "window_start_frame": 96034,

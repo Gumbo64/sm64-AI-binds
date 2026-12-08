@@ -7,13 +7,13 @@ Expected: ~60-70f to S4 -> ~20,520f (vd ~ +189f, ~165f saved out of +354f!).
 """
 import copy, json, math, os, shutil, struct, subprocess, sys
 
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
 ATLAS_BIN = os.path.join(BASE, "target/release/atlas_search")
-STAR120_JP = os.path.join(BASE, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(BASE, "engine/atlases/star120_jp.json")
 OUT_ROOT = os.path.join(BASE, "runs/old_star_opt/tas120-explorer")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}
 PRE_LEN = 18496

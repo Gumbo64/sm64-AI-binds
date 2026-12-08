@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
-members = ["core", "search", "objectives", "run", "oss2", "p2p", "spec", "gp", "policy", "agent"]
-# oss2 (scattershot v2) is built with `-p oss2`; plain `cargo build` leaves it out.
-# p2p (oss2 over iroh, p2p/README.md) is built with `-p oss2-p2p`.
+members = ["core", "search", "objectives", "run", "engine", "p2p", "spec", "gp", "policy", "agent"]
+# venturi engine is built with `-p venturi`; plain `cargo build` leaves it out.
+# p2p (venturi over iroh, p2p/README.md) is built with `-p venturi-p2p`.
 # spec (declarative JSON objectives, OBRRT_SPEC; tools/spec/) is built with `-p obrrt-spec`.
 # agent (`ar`, agent-driven routes; agent/README.md) is built with `-p obrrt-agent`.
 # pyenv/ (the sm64env Python extension) is parked: not a member, not committed.

@@ -4,7 +4,7 @@ AND stay on verbatim us_pads for rel=1017..1185 (still collecting all 4 red coin
 now with ALL FOUR +5c Pokey blue coins alive on the desert floor at rel=1195!).
 """
 import ctypes, math, os, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

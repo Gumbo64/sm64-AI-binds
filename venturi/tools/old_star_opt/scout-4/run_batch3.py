@@ -1,11 +1,11 @@
 import os, sys, json, time, shutil, struct, ctypes, random, subprocess
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-4")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-4")
 import jp_core
 from sm64_binds import SM64GameGenerator
 from subzero_sweep_driver import verify_and_audit, load_ledger, save_ledger, BANK_DIR, ATLAS_BIN, ATLAS_JSON, JP_ROM
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 gen = SM64GameGenerator.from_file(JP_ROM)
 
 def first_hit(pads, n0, end_l, end_a, end_st):

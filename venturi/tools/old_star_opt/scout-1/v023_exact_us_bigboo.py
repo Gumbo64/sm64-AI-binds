@@ -3,11 +3,11 @@
 Target: dur ~ 1,914f (+72f vs US 1,842f, SAVING ~391f vs OPT3 2,305f!)
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 random.seed(2026)
 
 def yaw_diff(a, b):

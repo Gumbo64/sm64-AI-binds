@@ -23,7 +23,7 @@ from eval_follow import Args
 from train_follow import Games, choose, do_act
 
 ROUTES = [("king-3557 (held out)", "logs/mend/king-3557.m64", None), ("ramp0-3610 (held out)", "logs/kingloop/best-fast-king-blj-tas.ramp0.m64", None),
-          ("tas-bob (held out)", L.TAS, L.TAS_HELD_WINDOW), ("walk-s3 (held out)", "oss2/runs/legs-fast-king-walk-s3/route.m64", None),
+          ("tas-bob (held out)", L.TAS, L.TAS_HELD_WINDOW), ("walk-s3 (held out)", "venturi/runs/legs-fast-king-walk-s3/route.m64", None),
           ("q15-s3-star1 (held out)", "runs/q15-pw1-s3/frontier-k0-s1.m64", None), ("q15-s2-8562 (trained on)", "logs/mend/q15-s2-star4-8562.m64", None)]
 
 

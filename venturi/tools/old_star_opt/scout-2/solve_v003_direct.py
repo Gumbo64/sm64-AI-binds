@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Steer 15u into Baby Penguin on u+391..399, align to US slide u+400..440, finish DIALOG_58 + 1-jump Star 5 grab -> V002+V003 ~3,488f!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -1,7 +1,7 @@
 {
   "rom": "us",
   "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
-  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_us_v026.json",
+  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/rng_toggles/bank_us_v026.json",
   "sites_loaded": 7,
   "zero_f_sites": 4,
   "slice_frames": 2149,

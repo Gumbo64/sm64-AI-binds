@@ -6,10 +6,10 @@ use std::time::Duration;
 
 use anyhow::Result;
 use iroh::EndpointAddr;
-use oss2_p2p::bridge::{BestOffer, Class, Feedback, Inbound, Publish, Round};
-use oss2_p2p::node::{Config, Ends, Node};
-use oss2_p2p::score::Delta;
-use oss2_p2p::wire::{KIND_COMPLETION, KIND_FRONTIER};
+use venturi_p2p::bridge::{BestOffer, Class, Feedback, Inbound, Publish, Round};
+use venturi_p2p::node::{Config, Ends, Node};
+use venturi_p2p::score::Delta;
+use venturi_p2p::wire::{KIND_COMPLETION, KIND_FRONTIER};
 use sm64_binds::GamePad;
 use tokio::time::{sleep, timeout};
 

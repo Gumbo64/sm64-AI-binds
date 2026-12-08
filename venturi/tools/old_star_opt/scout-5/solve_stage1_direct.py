@@ -7,7 +7,7 @@
 4. Replay rel=1028..1185 verbatim in JP WASM -> verify c1185=28c, ALL 4 +5c Pokey blue coins (SW, NW, E, SE) at +0f!
 """
 import ctypes, json, math, os, random, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/scout-5"))
 import jp_core as jc

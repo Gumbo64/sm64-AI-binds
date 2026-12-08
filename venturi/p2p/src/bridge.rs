@@ -1,4 +1,4 @@
-//! The search side, run from oss2's per-step hook (`run::run_with`) on the
+//! The search side, run from venturi's per-step hook (`run::run_with`) on the
 //! coordinator thread.
 //!
 //! - In: plays peers' replays while foreign frames stay under `budget` of the
@@ -22,8 +22,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use oss2::archive::Archive;
-use oss2::search::Search;
+use venturi::archive::Archive;
+use venturi::search::Search;
 use sm64_binds::GamePad;
 use tokio::sync::mpsc;
 
@@ -262,7 +262,7 @@ struct Job {
     class: Class,
     kind: u8,
     /// A replay claimed to be a completion is checked for the Grand Star after it is played.
-    check: Option<oss2::search::GoalCheck>,
+    check: Option<venturi::search::GoalCheck>,
     pads: Arc<Vec<GamePad>>,
     /// The next slice plays the first `end` frames (what is already ours is skipped).
     end: usize,
@@ -405,7 +405,7 @@ impl Bridge {
         Bridge { o, rx, fb, out, initialized: false, last: Snap::default(), foreign: HashSet::new(), foreign_groups: HashSet::new(), last_pub: Instant::now(), round_frames: 0, foreign_gain: 0.0, foreign_frames: 0, kids: false, seen: (0, 0), route_best: HashMap::new(), side_rx: None, job: None, best_tx: None, view: None, best_fp: [None; 2], last_best_check: Instant::now(), played_best: VecDeque::new(), recent_tips: VecDeque::new(), rng: rand::SeedableRng::from_os_rng(), last_refresh: Instant::now(), refresh_frames: 0 }
     }
 
-    fn sync_baseline(&mut self, a: &Archive, frames: u64, speed: Option<&oss2::speed::Speed>) {
+    fn sync_baseline(&mut self, a: &Archive, frames: u64, speed: Option<&venturi::speed::Speed>) {
         let now = (a.nodes.len(), a.replaced);
         if !self.initialized {
             // Snapshot any pre-loaded seeds / route.m64 so round 1 doesn't
@@ -433,7 +433,7 @@ impl Bridge {
         self.seen = now;
     }
 
-    fn maybe_publish(&mut self, a: &Archive, frames: u64, speed: Option<&oss2::speed::Speed>) {
+    fn maybe_publish(&mut self, a: &Archive, frames: u64, speed: Option<&venturi::speed::Speed>) {
         if self.last_pub.elapsed() >= self.o.period {
             self.last_pub = Instant::now();
             let total = self.o.weights.gain(&measure(&self.last, a, &self.o.weights));
@@ -617,7 +617,7 @@ impl Bridge {
         if !failed
             && job.class == Class::Best
             && job.kind == wire::KIND_COMPLETION
-            && let Ok(ck) = oss2::search::GoalCheck::new(s, job.pads.clone())
+            && let Ok(ck) = venturi::search::GoalCheck::new(s, job.pads.clone())
         {
             job.check = Some(ck);
             self.job = Some(job);
@@ -713,7 +713,7 @@ impl Bridge {
     /// Speed mode: the replays to the route milestones our own search now
     /// reaches sooner (a new record above all). They go first, whatever
     /// [`Bridge::pick`] makes of them: a record is the point of speed mode.
-    fn route_leads_of(&mut self, a: &Archive, speed: Option<&oss2::speed::Speed>) -> Vec<Publish> {
+    fn route_leads_of(&mut self, a: &Archive, speed: Option<&venturi::speed::Speed>) -> Vec<Publish> {
         let Some(sp) = speed else { return Vec::new() };
         let mut out = Vec::new();
         for m in &sp.route.milestones {
@@ -870,7 +870,7 @@ mod tests {
         assert!(tip_nodes(|n| line[n as usize], &[0, 1, 2, 3], 3).is_empty());
     }
     use super::*;
-    use oss2::archive::Found;
+    use venturi::archive::Found;
     use sm64_binds::SaveState;
 
     fn dummy_save() -> SaveState {

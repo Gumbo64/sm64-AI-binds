@@ -57,7 +57,7 @@ def v7_sources():
     """v2-era data biased to fast play (rlv2/extract_v7.sh): TAS, best routes
     (no nodes, like the TAS), a little of two v2 trees."""
     import glob as _g
-    v2 = os.path.join(HERE, "..", "objective-rrt-v2", "runs")
+    v2 = os.path.join(HERE, "..", "venturi", "runs")
     out = []
     for d in sorted(_g.glob(os.path.join(HERE, "data", "v7", "*"))):
         run = os.path.basename(d)

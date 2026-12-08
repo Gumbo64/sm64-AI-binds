@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.abspath("tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_BASE = f"{ROOT}/runs/old_star_opt/scout-1/v094_exact_and_subzero"
 WORK = f"{ROOT}/runs/scout_scout-1_v078_tsp"
 os.makedirs(OUT_BASE, exist_ok=True)

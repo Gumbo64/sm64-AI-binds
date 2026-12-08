@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use util::*;
 
 const USAGE: &str = "\
-ar — agent-driven SM64 routes (objective-rrt-v2/agent; README.md, AGENT.md)
+ar — agent-driven SM64 routes (venturi/agent; README.md, AGENT.md)
 Session: --s NAME, or $AR_SESSION, or the last `ar new`/`ar use` (agent/sessions/.current).
 
   new NAME [--start JSON] [--threads N] [--window W] [--set key=value]...

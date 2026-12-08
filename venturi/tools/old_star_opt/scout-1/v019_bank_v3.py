@@ -4,11 +4,11 @@ Tests START_F in (27260, 27262, 27264) (grab_f=27318..27325!) + immediate Dive/L
 (targeting dlg7=27393..27413!) + Long-Jump + GP onto BoB:S2 (1f fall!) -> L6A1 (23*) -> V022 (24*)!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 IN_M64 = f'{BASE}/tools/old_star_opt/scout-6/v019_7310m_summit_99c_LEGAL.m64'
 
 def yaw_diff(a, b):

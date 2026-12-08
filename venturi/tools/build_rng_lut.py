@@ -50,7 +50,7 @@ def pad_bytes(pads):
 
 
 def content_key(segment, rom_digest, anchor):
-    digest = hashlib.sha256(b"oss2-rnglut-v1\0")
+    digest = hashlib.sha256(b"venturi-rnglut-v1\0")
     digest.update(bytes.fromhex(rom_digest))
     digest.update(bytes.fromhex(anchor))
     digest.update(segment)
@@ -163,7 +163,7 @@ _worker = None
 
 
 def _init_worker(rom, anchor, pads, motion):
-    from oss2_cli import Emu, jc
+    from venturi_cli import Emu, jc
 
     global _worker
     _worker = _Replay(Emu(rom), anchor, pads, motion, jc.restore_mutable)
@@ -184,7 +184,7 @@ def _atomic(path, data):
 
 
 def build(movie, start, end, out, rom, delta_frames=None, workers=4):
-    from oss2_cli import CliError, Emu, ROM_FILE, WASM, detect_rom, jc, read_m64
+    from venturi_cli import CliError, Emu, ROM_FILE, WASM, detect_rom, jc, read_m64
     from sm64_binds import GamePad
 
     try:

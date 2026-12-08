@@ -1,4 +1,4 @@
-# Unified Projected-Port, STRIPS-Segment & Nested SCC DAG Architecture for OSS2
+# Unified Projected-Port, STRIPS-Segment & Nested SCC DAG Architecture for Venturi
 
 This design reconciles **Engine Zones**, **Banking Zones**, **Soft Facets (`RngLens`)**, **16★ Cross-Map Star Swaps**, **120★ Visit Reordering**, and **Same-Course Painting-Loop Reordering (`SL`/`CCM`/`JRB`)** into one minimal, leak-free architecture — explicitly fixing all 6 design issues surfaced during the `feat/boundary-segments` (`7c53efb`) prototype.
 
@@ -161,7 +161,7 @@ flowchart LR
 
 ---
 
-## 5. Primitive 4: Live Coupling Into `oss2` & `InverseRefFollow`
+## 5. Primitive 4: Live Coupling Into `venturi` & `InverseRefFollow`
 
 1. **`Archive` `RoutePolicy` Hook (kills the legacy 16★ landmine in `archive.rs:2031-2094`):**
    - `Archive` takes `Option<Arc<dyn RoutePolicy>>`:
@@ -180,7 +180,7 @@ flowchart LR
 1. **Step 1 (Engine hygiene — already 80% done on `feat/boundary-segments`):**
    - Drop `boundary: true` from `Spec`; keep exact `gt_mod64: u8` (`global_timer & 63`) across `archive.rs` / `speed.rs` / `search.rs`.
    - Fix `Pre*PaintingRng` in `star120_jp.json` to use `missing_star` instead of single-star `min_stars == max_stars`.
-2. **Step 2 (`oss2/src/segment.rs` v2):**
+2. **Step 2 (`engine/src/segment.rs` v2):**
    - Upgrade prototype with `PortField` + `StitchMode::{Hard, Soft}`, `RngTransition::Opaque`, `ExitFromLevel`, 2D Pareto `HubDial`, and the 3-level **Nested SCC Condensation DAG** solver (`Course SCC -> Floor SCC -> Macro DAG`).
 3. **Step 3 (`Archive` `RoutePolicy` hook + CLI `plan-route`):**
-   - Wire `RoutePolicy` into `Archive::add_cell` (removing the legacy 16★ fallback trap) and expose `oss2_cli.py plan-route` so workers can query the SCC DAG directly to bank any segment win in milliseconds.
+   - Wire `RoutePolicy` into `Archive::add_cell` (removing the legacy 16★ fallback trap) and expose `venturi_cli.py plan-route` so workers can query the SCC DAG directly to bank any segment win in milliseconds.

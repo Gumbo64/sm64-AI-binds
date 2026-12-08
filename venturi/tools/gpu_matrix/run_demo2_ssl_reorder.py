@@ -12,7 +12,7 @@ import json
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
@@ -93,7 +93,7 @@ def main():
 
     # Step 3: Autosplice V056 SSL:S3 (Inside Ancient Pyramid, 7310M u=70545..71020, 476f) SECOND! (60* -> 61* @ L6A3, bit 0x04)
     # Include Course_SSL AND Course_SSL_Pyramid in atlas!
-    base = json.load(open("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/oss2/atlases/star120_jp.json"))
+    base = json.load(open("/workspaces/sm64-combined/sm64-AI-binds/venturi/engine/atlases/star120_jp.json"))
     stages = []
     for ch in base["atlas"]["children"]:
         if ch.get("name") in ("Course_SSL", "Course_SSL_Pyramid"):

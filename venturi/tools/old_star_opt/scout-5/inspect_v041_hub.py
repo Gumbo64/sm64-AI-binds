@@ -2,7 +2,7 @@
 """Inspect Basement 6.3 frames between chain/v040 (75203) and HMC entry (75513) in chain/v042.m64."""
 import ctypes, json, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

@@ -1,6 +1,6 @@
 # Hardest 120-Star Visits, Tricks, RNG Restitching & Verified Battle-Test Catalog
 
-Empirical audit of `tasvideos-7310M-120star.m64` (`128,808f`, `109` visits, `120` stars + Bowser 3 Grand Star Ending), `tools/jp_port/sync_report.json` (`75/109` Stage 1+2 pass, `34` repair bundles), `STAR120-AUDIT.md`, and live SM64 WASM battle-tests across `oss2`, `scattershot`, and `obrrt-objectives` (`tools/tas120_explore/battletest_harness.py`, `32` scenarios, `374/374` Rust unit tests green).
+Empirical audit of `tasvideos-7310M-120star.m64` (`128,808f`, `109` visits, `120` stars + Bowser 3 Grand Star Ending), `tools/jp_port/sync_report.json` (`75/109` Stage 1+2 pass, `34` repair bundles), `STAR120-AUDIT.md`, and live SM64 WASM battle-tests across `venturi`, `scattershot`, and `obrrt-objectives` (`tools/tas120_explore/battletest_harness.py`, `32` scenarios, `374/374` Rust unit tests green).
 
 ---
 
@@ -72,12 +72,12 @@ Replaying `7310M` with a tiny `d ∈ {1, 2, 3, 5, 10}` frame idle wait at the **
 | **V101** | **TTC 100c+S6** | 2★ | **2** | 2★ / 100c | **0★ / 0c** | 0★ / 0c | 0★ / 0c | 0★ / 0c | 0★ / 0c | **`TTC_SPEED_RANDOM`: 1,189 RNG ticks in 1,388 ctrl frames!** |
 | **V102–105** | TTC S4/S1/S2/S5 | 1★ | **2** | 1★ / 0c | **0★ / 0c** | 0★ / 0c | 0★ / 0c | 0★ / 0c | 0★ / 0c | `TTC_SPEED_RANDOM`: spawn cog angle desyncs at `rel=115`! |
 
-### TTC `TTC_SPEED_RANDOM` (`V101–V105`) Deep Diagnostic (for `@jp120-pace` & `oss2`)
+### TTC `TTC_SPEED_RANDOM` (`V101–V105`) Deep Diagnostic (for `@jp120-pace` & `venturi`)
 - **Exact entry RNGs in `7310M`**: `V100` (`ttc_spd=1`, `0x3270`), `V101` (`ttc_spd=2`, `0x7316` -> `0x96af` at `first_ctrl=120389`, `rel=83`), `V102` (`0x953f`), `V103` (`0xea26`), `V104` (`0x9907`), `V105` (`0x5a07`).
 - **Why micro-waits cannot restitch `TTC_SPEED_RANDOM`**: `V101` executes **`1,189` `gRandomSeed16` ticks across `1,388` controllable frames**. Any `d ∈ {1, 2, 3, 5}f` shift at *any* checkpoint (`first_ctrl`, `post_blj_top`, `mid_blue_sw`, or even `late_reds` at `97c`) loses **both** stars (`0/4` survival): moving cogs/treadmills/spinners integrate different random angular velocities every tick.
 - **What works**:
   1. For `jp120-pace`: either align `gRandomSeed16` via a 1–3f hub wait prior to TTC entry so the spawn cog `(761, -4525, -856)` angle matches at `rel=115`, or re-optimize the first `120..180f` landing onto the BLJ step `(505, -4407, -721)` in `jp_visit_opt`.
-  2. For `oss2` speedup: GA repair bridges onto **static ledges** survive (never try to replay onto mid-air moving cogs after a time shift); post-100c `-3f` (`TTC`) / `-56f` (`BBH`) improvements must align with the Bob-omb star-clone drop (`rel=1104..1240`) / Big Boo intangibility phase.
+  2. For `venturi` speedup: GA repair bridges onto **static ledges** survive (never try to replay onto mid-air moving cogs after a time shift); post-100c `-3f` (`TTC`) / `-56f` (`BBH`) improvements must align with the Bob-omb star-clone drop (`rel=1104..1240`) / Big Boo intangibility phase.
 
 ---
 
@@ -112,11 +112,11 @@ Replaying `7310M` with a tiny `d ∈ {1, 2, 3, 5, 10}` frame idle wait at the **
 
 ## 4. Verified Engine, Facet, Directive & Atlas Changes Landed
 
-Every bug below was empirically caught by battle-tests / peer runs, implemented by `@oss2-engine`, unit-tested (`378/378` green), and re-verified live in WASM:
+Every bug below was empirically caught by battle-tests / peer runs, implemented by `@venturi-engine`, unit-tested (`378/378` green), and re-verified live in WASM:
 
-1. **Geodesic & Flight Defaults (`oss2/src/run.rs`)**: Added `OBRRT_GEO=1`, `OBRRT_GEO_STEER=1`, `OBRRT_FLY=1` to `atlas_search` defaults — immediately unlocked `v017`, `v018` (`Boss::GrabRelease 133/148`), `v038` (`Mips::Catch 177/219`), `v043–v045`, `v059`, `v080`, `v106`.
+1. **Geodesic & Flight Defaults (`engine/src/run.rs`)**: Added `OBRRT_GEO=1`, `OBRRT_GEO_STEER=1`, `OBRRT_FLY=1` to `atlas_search` defaults — immediately unlocked `v017`, `v018` (`Boss::GrabRelease 133/148`), `v038` (`Mips::Catch 177/219`), `v043–v045`, `v059`, `v080`, `v106`.
 2. **Cap `!` Box Wait-Until-Worn (`objectives/src/breakable.rs`)**: Fixed archive domination bug where breaking a Wing/Metal/Vanish Cap `!` box returned `Eta::Done` at `o.action >= 5` *before* Mario wore the cap (`CapState=0` discarded by pre-break cell). Now steers to spawned cap and finishes only on `(s.mario_flags & cap_flag) != 0` (`v040_cotmc` `Star::Collect`: `0/173` -> **`51/51` PASS**; `v106_wmotr` Wing Cap cells: `0` -> **`2,276`**).
-3. **Boss Dying-Cutscene Preservation & Countdown `sub_prog` (`scattershot/src/objectives/bosses.rs`, `oss2/src/archive.rs`)**:
+3. **Boss Dying-Cutscene Preservation & Countdown `sub_prog` (`scattershot/src/objectives/bosses.rs`, `engine/src/archive.rs`)**:
    - `WigglerStomp` preserves `WIGGLER_SHRINK` / `hp==1` as `(0, 1), (1, 2)` until star spawn (`v080_thi_wiggler_cave`: `0` -> **`Star::Collect 874/874` PASS**!).
    - `EyerokPunchEye` keys `total_hp` across both `bhvEyerokHand`s + preserves `EYEROK_HAND_DIE`, plus `EyerokPunchEye` is gated on `!bhvEyerokBoss.action < 3` and `EyerokWake` bumped `5.0 -> 25.0` (`v059_ssl_eyerok_arena`: `Eyerok::PunchEye` `0/247` -> **`1,037/1,410`**, `Star::Collect 94/94` **PASS**!).
    - `WhompKingPound` & `BigBooHit` preserve dying states (`WHOMP_DIE`, `BIG_BOO_DEAD`).
@@ -131,7 +131,7 @@ Every bug below was empirically caught by battle-tests / peer runs, implemented 
    - Fixed `P6` Act Select fade-in `is_coin_feasible` pruning (`transition != 0` guard).
    - Fixed `ga.rs` `stay_in_lane` + `c.coins >= cell.coins` snap bug, `archive.rs` 5c Pareto lane `coins_bonus` (`0..120`), and `Coins::ClusterTour::eta` cluster-switch penalty.
    - Added `DirectiveRule` (`has_100c`, `min_coins`, `max_coins`) + `Stage.require_100c_first: true` across all 27 coin-tracking Stages in `star120_jp.json` and all 6 `coin100_*.json` atlases.
-7. **Optimal No-Bounce / Lower-Hitbox Cylinder Star Grabs & `Coins::Spawn100NearStar` (`objectives/src/star.rs`, `coins.rs`, `scattershot/src/objectives/busy.rs`, `oss2/src/search.rs`, `star120_jp.json`)**:
+7. **Optimal No-Bounce / Lower-Hitbox Cylinder Star Grabs & `Coins::Spawn100NearStar` (`objectives/src/star.rs`, `coins.rs`, `scattershot/src/objectives/busy.rs`, `engine/src/search.rs`, `star120_jp.json`)**:
    - `OBRRT_GP_CATCH=1` (on by default) + `Coins::Spawn100NearStar` (`90..=99c`, weight `36.0`) spawn 100c star right next to the companion star.
    - `Collect` evaluates 9 cylinder touch candidates (`r=105u`, `low_y=star_y-150u` clamped to `geo::static_floors`) picking `argmin(travel + fall_est)` on dry air/ground (center when underwater).
    - Separated `ACT_FALL_AFTER_STAR_GRAB` (`Busy=6`) from `ACT_STAR_DANCE_*` (`Busy=5`) and settled neutral frames in `play_on_loaded` so grounded/GP-catch grabs beat earlier high-altitude grabs (immediately yielded WF Route-Free **PASS 2-STAR** in 41s with `0f` grounded fall!).
@@ -153,7 +153,7 @@ See **`docs/JP120_VISIT_MATRIX.md`** (and `tools/tas120_explore/jp_visit_matrix_
 
 ## 6. Remaining Future Engine Frontiers (Optional Longer-Horizon / Specialized Tricks)
 
-1. **V029 VCutM -> Castle Grounds PU-SBLJ (`Tech::VcutmBasementSblj`)**: Dedicated speed-conservation PU directive across `L18 -> L16` moat water-jump into the undrained Basement Moat Door (for `oss2` full-run Bowser 1 skip; `jp120-pace` handles via `jp_visit_opt`).
+1. **V029 VCutM -> Castle Grounds PU-SBLJ (`Tech::VcutmBasementSblj`)**: Dedicated speed-conservation PU directive across `L18 -> L16` moat water-jump into the undrained Basement Moat Door (for `venturi` full-run Bowser 1 skip; `jp120-pace` handles via `jp_visit_opt`).
 2. **SL Rapid Moneybag Duplication Oscillation Directive**: `SLMoneybagDupeFacet` already keys the `(-2550, 1150, -3900)` sphere; a dedicated `800u`-boundary oscillation micro-directive would let Route-Free SL skip Igloo A2 like `7310M`.
 3. **BBH Closed-Door Coin Routing & WF Hoot Ride**: In Route-Free 100c, BBH needs door-opening transitions to reach `20hb` Blue Switch & 2F Boos (`BlueCoinSwitch::Press 0/102`), and WF's last 2 reds on the Floating Isle need `Hoot::Ride` / plank knockdown.
 4. **Wing-Cap Altitude Recovery (`TotWC` / `WMotR`)**: `v009_totwc` (`6/8` reds) and `v106_wmotr` (`4/8` reds + cannon) work reliably in 1–2 min; adding a dive-swoop height-gain fallback when all remaining red coins have `E(s, p) < 0` will close out 8/8 reds even faster.

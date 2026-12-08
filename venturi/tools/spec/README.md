@@ -15,11 +15,11 @@ A separate experiment for a Eureka-style loop: an LLM writes objective specs (JS
 | Example landmark routes | `tools/spec/routes/bob-chomp.json`, `tools/spec/routes/bob-king.json` |
 | GA breadth: QD archive, several γ | `search/src/qd.rs` (`OBRRT_GA_QD`, `OBRRT_GA_GAMMAS`), `search/src/gammaset.rs` (`OBRRT_GAMMA_SET`) |
 
-Build: `nice -n 10 cargo build --release -p obrrt-spec` (binaries `spec-validate`, `legs`); obrrt2 and oss2 as before. `spec` is a workspace member but not a default member.
+Build: `nice -n 10 cargo build --release -p obrrt-spec` (binaries `spec-validate`, `legs`); obrrt2 and venturi as before. `spec` is a workspace member but not a default member.
 
 ## Hooks (all off by default; off = byte-identical)
 
-- `OBRRT_SPEC=<file.json or dir>`: obrrt2 (`run/src/main.rs`: `obrrt_spec::wrap(Arc::new(Registry))`) adds the specs to what `Registry` generates; oss2's GA eligible list (`oss2/src/ga.rs`) gets them too (`obrrt_spec::extra`), loaded and checked at oss2's start. A spec is generated from every b in a listed zone, outside dialogs and menus, whose gate holds (one pool entry per spec and variant). `OBRRT_SPEC_RUN=<run dir>` resolves `{"node": id}` targets for obrrt2.
+- `OBRRT_SPEC=<file.json or dir>`: obrrt2 (`run/src/main.rs`: `obrrt_spec::wrap(Arc::new(Registry))`) adds the specs to what `Registry` generates; venturi's GA eligible list (`engine/src/ga.rs`) gets them too (`obrrt_spec::extra`), loaded and checked at venturi's start. A spec is generated from every b in a listed zone, outside dialogs and menus, whose gate holds (one pool entry per spec and variant). `OBRRT_SPEC_RUN=<run dir>` resolves `{"node": id}` targets for obrrt2.
 - `OBRRT_GA_QD=1`, `OBRRT_GA_GAMMAS=...`, `OBRRT_GA_QD_ADD=1`, `OBRRT_GAMMA_SET=...`: see "GA breadth" below.
 - Checked: nodes.csv and tree.bin byte-identical to builds/v2h/obrrt2 with all of them unset (2 threads, 2 M frames, tools/screen.sh's env with the P arm, OBRRT_MEM_MB=1500, seed 1).
 
@@ -29,7 +29,7 @@ Build: `nice -n 10 cargo build --release -p obrrt-spec` (binaries `spec-validate
 spec-validate <spec.json|dir> <run_dir> [--node ID] [--schema SCHEMA.json] [--from F] [--to F] [--jump X] [--trace N] [--json OUT]
 ```
 
-Replays the run's best route (the earliest node with the most stars, as oss2's `--pipe`; or the path to `--node`) from power-on with `read_tree_bin` and nodepath's walk, reading objects every frame. Per spec (variant):
+Replays the run's best route (the earliest node with the most stars, as venturi's `--pipe`; or the path to `--node`) from power-on with `read_tree_bin` and nodepath's walk, reading objects every frame. Per spec (variant):
 
 - **gate**: the first controllable, non-modal route state where it holds; that state is the start the ETA folds from (a fresh `Mem`), as obrrt2 would start it.
 - **done**: where it reaches Done, and `expect`'s first frame (the milestone the route actually reached) with Done − expect. More than 30 frames apart is a problem.
@@ -37,14 +37,14 @@ Replays the run's best route (the earliest node with the most stars, as oss2's `
 - **calibration**: actual frames left ÷ ETA every 5th frame from the start to Done (to `expect` if never Done): median, p10, p90, and the start ETA vs the actual frames. A median outside 0.5-2 is a problem.
 - **ETA jumps**: a rise of more than `--jump` (30) frames from one frame to the next.
 - **Lost on the route**: a bug when the route did it (it re-arms at the next gate-holding state and says so).
-- **schema** (`--schema`, oss2 bins JSON): distinct keys over the segment from the start to Done, keys per 100 frames, and per phase transition whether the frames before and after it share a key (states the spec separates that one cell would merge).
+- **schema** (`--schema`, venturi bins JSON): distinct keys over the segment from the start to Done, keys per 100 frames, and per phase transition whether the frames before and after it share a key (states the spec separates that one cell would merge).
 - `--trace N`: every N-th (frame, phase, ETA, frames left, position, node).
 
 It prints a short report and writes the JSON one (`--json`, default `<run>-validate.json`): per spec `gate`, `done`, `expect`, `done_minus_expect`, `phases`, `calibration`, `jumps`, `lost`, `schema`, `problems`, `ok`.
 
 ### The example specs on two routes
 
-`spec-validate tools/spec/examples/bob runs/q2-star-s2 --node 12430 --schema oss2/schemas/star120.json` (q2-star-s2 pounds the post; its first star at 3316) and the same on `runs/q6-p-s1 --node 15157` (which clips the gate and never pounds):
+`spec-validate tools/spec/examples/bob runs/q2-star-s2 --node 12430 --schema venturi/schemas/star120.json` (q2-star-s2 pounds the post; its first star at 3316) and the same on `runs/q6-p-s1 --node 15157` (which clips the gate and never pounds):
 
 | Spec | q2-star-s2 | q6-p-s1 |
 |---|---|---|
@@ -61,7 +61,7 @@ Iterations that got there: EnterBob's single phase had median 2.25 (the warp aft
 tools/spec/pack.py RUN_DIR --from MILESTONE --to MILESTONE [--node ID] [--out brief.md] [--validate report.json] [--no-docs]
 ```
 
-MILESTONE: `f<frame>`, `n<id>`, `stars=<n>`, `zone=<level[:area]>` (names work), `flag=<course>:<hex>`, `start`, `end`. The brief has: the segment's start and end states (zone, position, stars, action by name, star flags); the route's nodes in the segment (frame, Δ, zone, position, action, the `via` objective; `~d` = dense); the objects in each zone from the decomp level scripts (`OBJECT`/`OBJECT_WITH_ACTS` in script.c with their acts, `MACRO_OBJECT` via macro_presets.h, `SPECIAL_OBJECT` in collision.inc.c); optionally a validator report; FORMAT.md, this README, oss2's key-coarseness section and objective-scattershot's PORTING.md; and the ref/ lines that mention the level (by short name and decomp dir). E.g. `pack.py runs/q2-star-s2 --node 12430 --from zone=bob:1 --to stars=1` (~35 kB without docs).
+MILESTONE: `f<frame>`, `n<id>`, `stars=<n>`, `zone=<level[:area]>` (names work), `flag=<course>:<hex>`, `start`, `end`. The brief has: the segment's start and end states (zone, position, stars, action by name, star flags); the route's nodes in the segment (frame, Δ, zone, position, action, the `via` objective; `~d` = dense); the objects in each zone from the decomp level scripts (`OBJECT`/`OBJECT_WITH_ACTS` in script.c with their acts, `MACRO_OBJECT` via macro_presets.h, `SPECIAL_OBJECT` in collision.inc.c); optionally a validator report; FORMAT.md, this README, venturi's key-coarseness section and objective-scattershot's PORTING.md; and the ref/ lines that mention the level (by short name and decomp dir). E.g. `pack.py runs/q2-star-s2 --node 12430 --from zone=bob:1 --to stars=1` (~35 kB without docs).
 
 ## The Eureka loop
 
@@ -138,7 +138,7 @@ Per beam state (in parallel, merged in order): one attempt; the winner if it met
 
 The run dir is written as the run goes (atomically: tmp, then rename): route.json, paths.json, regions.json, summary.json and route.m64 after every leg, and every 30 s within a leg route.json (the solved legs plus the running one: `"status": "running"`, `ga_frames` so far, `best_eta_left`, `best_done_frame`; also under `running`), paths.json (the running leg's `legs[i].best_so_far: {points, parent}`) and route.m64 (power-on to the best state so far). Top level `"live": true` and `"updated": <unix s>`; `"live": false` at the end. Output only: the search never reads it. Finished legs have `"status": "done"` or `"failed"`.
 
-### Outputs (DIR, default `oss2/runs/legs-<name>-s<seed>/`)
+### Outputs (DIR, default `venturi/runs/legs-<name>-s<seed>/`)
 
 | file | content |
 |---|---|
@@ -148,7 +148,7 @@ The run dir is written as the run goes (atomically: tmp, then rename): route.jso
 | `regions.json` | the legs of the best path as timeline regions: `[{"from", "to", "label", "note", "color"}]`, sm64-viewer's `normalizeRegions` format; the viewer's `regionsFor` reads a `regions.json` next to any .m64 that `public/replays/index.json` doesn't annotate |
 | `summary.json` | `totals` |
 
-Viewer: oss2's `tools/serve.py` (port 8091, the viewer's `/oss` proxy) serves `oss2/runs/<run>/`, so `http://localhost:5173/sm64-viewer/?m64=/oss/runs/legs-<name>-s<seed>/route.m64` plays the route. The viewer's Routes page, `http://localhost:5173/sm64-viewer/?routes=` (the runs, from serve.py's `/api/routes`) and `?routes=<run>` (the leg table, the map of every beam candidate's path, the references and the landmarks, a frame slider, Play route), shows the runs.
+Viewer: venturi's `tools/serve.py` (port 8091, the viewer's `/oss` proxy) serves `venturi/runs/<run>/`, so `http://localhost:5173/sm64-viewer/?m64=/oss/runs/legs-<name>-s<seed>/route.m64` plays the route. The viewer's Routes page, `http://localhost:5173/sm64-viewer/?routes=` (the runs, from serve.py's `/api/routes`) and `?routes=<run>` (the leg table, the map of every beam candidate's path, the references and the landmarks, a frame slider, Play route), shows the runs.
 
 ## GA breadth (search/src/qd.rs, search/src/gammaset.rs)
 
@@ -194,7 +194,7 @@ The open GA's fitness is the best prefix of the discounted ETA decrease, so what
 - Every configuration solves all 8 legs; QD off has one candidate per leg (the winner), so its beam is 1 wide. QD's beam is what helps: 1825 vs 1976 at beam 1 (QD) and 2041 (off). With the 4 γ's, γ 0.98-0.999 kept a different best than γ 0.99 in a few Done bins per leg (e.g. Ramp 12 / 11 / 15 of 203) and two of the kept beam states came from γ 0.98 / 0.995 / 0.999, but the total (1849) was not better than one γ (1825) on this seed.
 - The run with QD and 4 γ reproduced exactly with the earlier binary (1849), and two runs of one seed gave identical route.m64 and route.json (determinism check at 16 / 4, beam 2).
 - route.m64 (QD) replays from power-on to the star at frame 3471 (ref 3316: +155), back in the lobby at 3833. Most of the loss is the Lakitu dialog (+186: the ref uses the Lakitu skip, which no spec expresses) and ChompPost.
-- Viewer: `http://localhost:5173/sm64-viewer/?m64=/oss/runs/legs-bob-chomp-qd-s1/route.m64` (copies in oss2/runs/legs-bob-chomp-qd-s1 and -off-s1).
+- Viewer: `http://localhost:5173/sm64-viewer/?m64=/oss/runs/legs-bob-chomp-qd-s1/route.m64` (copies in venturi/runs/legs-bob-chomp-qd-s1 and -off-s1).
 - These five runs used the earlier `"dialogs": "stop"` rule (a dialog after 30 frames of ETA progress). With the current rule (any dialog; changed for the King), QD seed 1 failed at ChompPost (two of three pounds, ETA 27 left after 8 attempts and 4 retries) and seed 2 solved the route in **1880** frames (Bridge 114, CastleDoor 326, BobPainting 429, Ramp 341, Elevator 46, ChompHill 41, ChompPost 248, GateStar 335): `?m64=/oss/runs/legs-bob-chomp-qd-s2/route.m64`. ChompPost is the fragile leg at this budget.
 - The 2026 120-star TAS doesn't do BoB this way (none of the legs' Dones fold on its first 12 000 frames), and the BoB IL TASes (ref/tas/il-bob-chomp-*, il-bob-king-3110) start from savestates, so they can't be replayed from power-on; their times are 9.97 s (Chomp gate, a clip) and 31.10 s (King).
 **legs on bob-king** (tools/spec/routes/bob-king.json: 10 legs from runs/q8-g995-s3's BoB spawn node 2426 (frame 2504): 8 path landmarks taken from that run's route, the fight (grab ×3 / hit ×3 read from the King's health, his dialogs pressed through), the star; QD with the 4 γ, default budget, beam 4, seed 1):
@@ -228,7 +228,7 @@ Per leg (chomp, before → full moves → + regret): Bridge 114 → 116 → 114,
 
 **REGRET obrrt2 smoke** (5 M frames, grounds root, P arm): off 1286 nodes (the castle entered), `OBRRT_GA_REGRET=60` 1138 nodes (not entered in 5 M); `OBRRT_KING_LANDING=1` gives the off run's tree exactly (the King isn't reached in 5 M, the switch reads nothing else).
 
-**fast-king** (TAS boot → Hill Lakitu skip → castle → BoB painting → … → King's star; stitched references; 128 / 60, QD + 4 γ, REGRET 60, beam 4, 2-4 threads; runs in oss2/runs/legs-fast-king-*, live):
+**fast-king** (TAS boot → Hill Lakitu skip → castle → BoB painting → … → King's star; stitched references; 128 / 60, QD + 4 γ, REGRET 60, beam 4, 2-4 threads; runs in venturi/runs/legs-fast-king-*, live):
 
 | leg | reference | best so far | run |
 |---|---|---|---|

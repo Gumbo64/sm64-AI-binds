@@ -9,9 +9,9 @@ import os
 import re
 import subprocess
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT_DIR = os.path.join(OBRRT, "tools/tas120_explore/scouts/scout-4")
-BASE_ATLAS = os.path.join(OBRRT, "oss2/atlases/star120_jp.json")
+BASE_ATLAS = os.path.join(OBRRT, "engine/atlases/star120_jp.json")
 AUDIT_BIN = os.path.join(OBRRT, "target/release/atlas_audit")
 
 

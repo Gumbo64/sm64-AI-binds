@@ -6,7 +6,7 @@ or Lost, discounted per frame (a decision holds its pad for 1, 2, 4 or 8
 frames: SMDP). Resets from savestates along demonstrations, the leg's end
 first, moving back. Behaviour cloning of the demos before and during PPO.
 
-    .venv/bin/python rlv2/train_rl.py --route fast-king-walk.json --demo oss2/runs/legs-fast-king-walk-s1/route.m64 \
+    .venv/bin/python rlv2/train_rl.py --route fast-king-walk.json --demo venturi/runs/legs-fast-king-walk-s1/route.m64 \
         --legs ChompSide --frames 3000000 --name walk-chomp
 """
 

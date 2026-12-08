@@ -6,9 +6,9 @@ set -e
 src="$(cd "$(dirname "$0")/.." && pwd)"; dst=/workspaces/sm64-combined/agentws/$1
 mkdir -p "$dst"
 rsync -a --delete --exclude target --exclude runs --exclude logs --exclude builds --exclude target-agent \
-  --exclude 'policy/*' --include 'policy/' --exclude 'oss2/*' --exclude 'agent/*' --exclude pyenv/target --exclude scattershot/target \
+  --exclude 'policy/*' --include 'policy/' --exclude 'venturi/*' --exclude 'agent/*' --exclude pyenv/target --exclude scattershot/target \
   "$src/Cargo.toml" "$src/Cargo.lock" "$src/core" "$src/search" "$src/objectives" "$src/run" "$src/spec" "$src/gp" "$src/pyenv" "$src/scattershot" "$dst/"
 ln -sfn "$(readlink -f "$src/ref")" "$dst/ref"
-for m in policy oss2 agent; do mkdir -p "$dst/$m"; rsync -a "$src/$m/Cargo.toml" "$src/$m/src" "$dst/$m/"; done
+for m in policy venturi agent; do mkdir -p "$dst/$m"; rsync -a "$src/$m/Cargo.toml" "$src/$m/src" "$dst/$m/"; done
 ln -sfn "$src/../rust" /workspaces/sm64-combined/agentws/rust 2>/dev/null || true
 echo "$dst"

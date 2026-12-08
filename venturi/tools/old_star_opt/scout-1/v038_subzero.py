@@ -5,11 +5,11 @@ grabs MIPS #41 via standing punch, converges onto US 7310M MIPS-clip trajectory
 (u=53028..53153), executes JP shorter Toad1 dialog + Tech::ToadHmcKnockback -> L7A2!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 
 def cam_yaw(g, sym):
     ptr = struct.unpack('<I', g.read_memory(sym['gCamera'], 4))[0]

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Surgical JP exact-reconvergence for V107 BitS:S1 (rel=524..1468 -> Bowser 3 L34A1 at +2f!)."""
 import ctypes, json, math, pathlib, random, sys
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

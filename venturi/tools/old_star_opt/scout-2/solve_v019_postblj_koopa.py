@@ -4,7 +4,7 @@
 - k=470..495: minimal flight nudge that flips Koopa at k=543 (K580z < 600, -45f!) while keeping c=11!
 - k=495..640: Wing Cap CD re-locking (pos, vel, yaw, pitch, coins) onto REF k=640 -> replay w19[640..1827] VERBATIM -> summit r=2041 with c=99 & Koopa -45f early!"""
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

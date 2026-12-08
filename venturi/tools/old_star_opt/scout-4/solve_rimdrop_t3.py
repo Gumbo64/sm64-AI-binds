@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Solve Step 3: Clean run->crouch->Backflip at dt=52 -> KBB2=(2,0,0) at dt=84 -> 8f 1-frame west-rim drop Throw #3!"""
 import json, math, os, re, sys
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

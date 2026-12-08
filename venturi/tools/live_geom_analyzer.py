@@ -22,7 +22,7 @@ import subprocess
 import struct
 import sys
 
-from oss2_cli import ATLAS_AUDIT, ROM_FILE, CliError, Emu, jc, load_power_on_movie, replay_window
+from venturi_cli import ATLAS_AUDIT, ROM_FILE, CliError, Emu, jc, load_power_on_movie, replay_window
 
 
 BOUNDARY = 8192
@@ -1046,7 +1046,7 @@ def slope_motion(tri, velocity, terrain):
 
 
 def solve_window(args, rom):
-    """Use the live OSS2 binder and score each raw gen-0 plan in a separate replay."""
+    """Use the live Venturi binder and score each raw gen-0 plan in a separate replay."""
     command = [ATLAS_AUDIT, "inverse", "--m64", args.m64, "--rom", ROM_FILE[rom],
                "--from", str(args.first), "--to", str(args.last), "--target", json.dumps(args.target),
                "--kind", args.kind]

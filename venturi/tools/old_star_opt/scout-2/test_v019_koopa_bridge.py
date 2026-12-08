@@ -4,7 +4,7 @@ with speed storage preserved, then re-latching onto w19 itself (JP->JP LockstepS
 so Mario arrives at the summit at r=2040 with c=99 while Koopa arrives at r=2058 (-45f!).
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

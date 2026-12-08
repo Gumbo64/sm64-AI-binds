@@ -11,7 +11,7 @@ Fix:
   3) Talk to Koopa at earliest possible frame (r~2058..2072) -> grab 100th coin -> st22 -> optimal DIALOG_13 mash -> st23 -> L6A1!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 OUT  = f"{BASE}/runs/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")

@@ -6,11 +6,11 @@ in RANDOM=2 on JP baserom.jp.z64!
 3. Tests US exact RNG, GT invariance, and a 1,000-seed RNG sample for BOTH V102 and V105!
 """
 import sys, os, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 US_ROM = '/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64'
 

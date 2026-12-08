@@ -5,11 +5,11 @@
 3. Climb to 2F via exact East Wall-Kick (1588, 465+, 515) DURING Big Boo's 31f death shrink -> Star S1 -> L26A1!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 
 def yaw_diff(a, b):
     return (a - b + 32768) % 65536 - 32768

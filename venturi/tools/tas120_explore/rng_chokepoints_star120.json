@@ -1,5 +1,5 @@
 {
-  "doc": "Verified mid-level RngLens choke-point coordinates & Rng::Toggle directive rules for oss2/atlases/star120_jp.json and oss2/examples/gen_star120.rs. Extracted empirically from tasvideos-7310M-120star.m64 + us_control_109.json (#76) + Rung 4 mid-TTC validation (#109).",
+  "doc": "Verified mid-level RngLens choke-point coordinates & Rng::Toggle directive rules for engine/atlases/star120_jp.json and venturi/examples/gen_star120.rs. Extracted empirically from tasvideos-7310M-120star.m64 + us_control_109.json (#76) + Rung 4 mid-TTC validation (#109).",
   "design_rules": {
     "grid_log2": 0,
     "passive_rng_gt_keys": true,

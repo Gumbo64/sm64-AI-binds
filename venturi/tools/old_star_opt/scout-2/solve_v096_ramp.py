@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Prototype Leg 1 + Leg 2 of V096 RR:S4 Lower Donut-Ramp Route on baserom.jp.z64 (ZERO RAM edits!)."""
 import sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

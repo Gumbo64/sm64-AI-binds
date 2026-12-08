@@ -23,7 +23,7 @@ from bank_3f_ttc_rr import dial_ttc_from_cur
 from bank_rr_v094_and_ttc100c import walk_to_rr_ledge
 from blitz_115_to_120_ending import verify_full_120_ending
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 PASS1_OUT = os.path.join(ROOT, "runs/jp120_pass1_full.m64")
 CONTINUOUS_OUT = os.path.join(ROOT, "tools/jp_port/7310M-120star-jp-continuous.m64")

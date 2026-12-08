@@ -5,14 +5,14 @@ adjusted (d77, d81) to match the gt phase; this replicates compile_master_120sta
 (without its stale 136,150f asserts). Usage: splice_2f_into_master.py <2f.m64> <out.m64>"""
 import sys, itertools
 import ctypes
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as C
 from sm64_binds import GamePad
 def read_save_stars_bytes(sj):
     raw = bytearray(ctypes.string_at(sj.base + C.JP["gSaveBuffer"] + C.SAVE_FILE_COURSE_STARS - 1, 25))
     for i in range(1, 16): raw[i] &= 0x7F
     return bytes(raw)
-R = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/"
+R = "/workspaces/sm64-combined/sm64-AI-binds/venturi/"
 MASTER = R + "runs/pass2_compile/master_pass2_120star_jp.m64"
 V5 = R + "runs/old_star_opt/scout-6/2f_onpace/fast_2f_all4_onpace_v5.m64"
 V073_END = 96607; ANCHOR = 97685

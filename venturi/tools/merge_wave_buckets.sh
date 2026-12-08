@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Merge all OSS2 worker `run/` archive buckets from a completed wave into one
+# Merge all Venturi worker `run/` archive buckets from a completed wave into one
 # persistent shared archive (`runs/ds_swarm/shared_archive/<atlas_stem>/run`)
 # using native `atlas_search --load-run ... --iterations 1`, then prune the
 # per-worker `run/` dirs so disk stays healthy (>18 GB free).
@@ -10,7 +10,7 @@
 #   tools/merge_wave_buckets.sh <atlas.json> <shared_out_dir> [--transplant-run <manifest>] <worker_dir_1> ...
 #
 # Example:
-#   tools/merge_wave_buckets.sh oss2/atlases/star120_jp.json \
+#   tools/merge_wave_buckets.sh engine/atlases/star120_jp.json \
 #     runs/ds_swarm/shared_archive/star120_jp \
 #     runs/ds_swarm/wave5_*
 
@@ -86,7 +86,7 @@ fi
 for wdir in "$@"; do
   [ -d "$wdir" ] || continue
   while IFS= read -r rdir; do
-    # Only merge non-empty OSS2 run dirs
+    # Only merge non-empty Venturi run dirs
     if [ -f "$rdir/tree.bin" ]; then
       if ! is_port_source "$rdir"; then
         LOAD_ARGS+=(--load-run "$rdir")
@@ -104,13 +104,13 @@ fi
 TMP_OUT="${SHARED_OUT}.merging"
 rm -rf "$TMP_OUT"
 MERGE_FLAGS=()
-if [ "${OSS2_MERGE_NO_REBUILD:-0}" = 1 ]; then
+if [ "${VENTURI_MERGE_NO_REBUILD:-0}" = 1 ]; then
   MERGE_FLAGS+=(--no-rebuild)
 fi
-unset OSS2_MERGE_NO_REBUILD
+unset VENTURI_MERGE_NO_REBUILD
 
 echo "[merge_wave_buckets] Merging ${#FOUND_RUNS[@]} worker archive(s) into $SHARED_OUT ..."
-timeout 180 python3 tools/oss2_cli.py run "$ATLAS" 2 \
+timeout 180 python3 tools/venturi_cli.py run "$ATLAS" 2 \
   --rom jp --threads 4 --out "$TMP_OUT" \
   --save-budget-mb 512 "${MERGE_FLAGS[@]}" "${LOAD_ARGS[@]}" "${PORT_ARGS[@]}" -- \
   --iterations 1 --max-save-mb 512 || true

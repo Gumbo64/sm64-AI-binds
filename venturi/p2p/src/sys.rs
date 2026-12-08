@@ -1,4 +1,4 @@
-//! Friendly resource defaults for `oss2-p2p` (the `atlas_search` binary keeps
+//! Friendly resource defaults for `venturi-p2p` (the `atlas_search` binary keeps
 //! its own): threads, OS priority and the save-state RAM budget.
 //!
 //! Linux and the generic unix `setpriority` path are tested; the macOS

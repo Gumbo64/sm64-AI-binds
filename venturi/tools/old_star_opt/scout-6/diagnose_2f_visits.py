@@ -9,7 +9,7 @@ import struct
 import sys
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools" / "jp_port"))
 sys.path.insert(0, str(ROOT / "runs" / "old_star_opt" / "scout-6" / "v091_exact_rng"))
 

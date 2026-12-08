@@ -7,7 +7,7 @@ For each candidate, run verbatim 7310M Lockstep to rel=1200 and measure:
 - total coins if all alive blue coins are scooped (base_1200 + 2c_red_1259 + 5*n_blue_coins)!
 """
 import ctypes, math, os, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -5,7 +5,7 @@ Also dumps remaining L8A1 coins/Pokeys in seed_v057_c40.m64 and seed_v057_c46.m6
 """
 import ctypes, json, math, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_DIR = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5/v057_exact_rng")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C

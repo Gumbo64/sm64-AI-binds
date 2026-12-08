@@ -1,6 +1,6 @@
-# OSS2 Subagent Wave Playbook (`gpt-6.2-sol` + Coordinator)
+# Venturi Subagent Wave Playbook (`gpt-6.2-sol` + Coordinator)
 
-Persistent runbook for launching, reviewing, merging, and compounding multi-worker OSS2 optimization waves toward beating US 120★ (`128,808f` Grand Star `first_hit`, Frame-0 verified, zero RAM edits).
+Persistent runbook for launching, reviewing, merging, and compounding multi-worker Venturi optimization waves toward beating US 120★ (`128,808f` Grand Star `first_hit`, Frame-0 verified, zero RAM edits).
 
 ---
 
@@ -22,15 +22,15 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
 ## 7. Live Model Specialty & ROI Tracker (Updated Every Wave)
 | Model | Best Observed Specialty | Measured Usage / ROI | Status |
 |---|---|---|---|
-| `gpt-6.2-astra` | Hard 3D geometric routing, BLJ/death-exit/coin-overlap atlases, Rust directives & engine (`--worktree`) | Smoke-tested OK; deploying Wave 7+ (`oss2` dominates wall clock so slower tokens have ~0 penalty) | **ACTIVE (Primary Codex)** |
+| `gpt-6.2-astra` | Hard 3D geometric routing, BLJ/death-exit/coin-overlap atlases, Rust directives & engine (`--worktree`) | Smoke-tested OK; deploying Wave 7+ (`venturi` dominates wall clock so slower tokens have ~0 penalty) | **ACTIVE (Primary Codex)** |
 | `gpt-6.2-sol` | Rust engine/directive upgrades (2/2 clean unit-tested bundles!), forensic diffing, fast iterative replay/search (`134,563f`, TTM `-163f`, JRB `-121f`, BBH `-182f`) | Very high ROI & fast turns | **ACTIVE (Codex speed/failover)** |
 | `fable` (Claude) | Long-horizon 120★ macro compounding (`134,499f` live WR!) & multi-course floor compilers (Basement US order) | High ROI on macro splicing | **ACTIVE (2× per wave)** |
 | `opus` (Claude) | Direct drop-in for `fable` slots once `fable`-specific usage runs out | Smoke-tested OK (`claude-opus-5-5`) | **STANDBY (fable failover)** |
-| `opencode-go/glm-5.4` | Over-indexed on ad-hoc Python micro-scripts instead of `oss2` | **Wave 5:** `+38%` rolling, `+15%` weekly, `+7%` monthly → **0 verified wins** | **DROPPED (poor ROI)** |
-| `opencode-go/glm-5.3` | Discounted (`$0.56/$1.76`) `oss2` in-course tightening + clean diagnosis | **Wave 6:** ONLY `+2%` rolling, `+1%` weekly, `+1%` monthly (19× cheaper than `glm-5.4`!) — found JRB V062 ship-top `+249f` bottleneck & beat incumbent (`-8f` and climbing) | **PROVEN HIGH-ROI** |
+| `opencode-go/glm-5.4` | Over-indexed on ad-hoc Python micro-scripts instead of `venturi` | **Wave 5:** `+38%` rolling, `+15%` weekly, `+7%` monthly → **0 verified wins** | **DROPPED (poor ROI)** |
+| `opencode-go/glm-5.3` | Discounted (`$0.56/$1.76`) `venturi` in-course tightening + clean diagnosis | **Wave 6:** ONLY `+2%` rolling, `+1%` weekly, `+1%` monthly (19× cheaper than `glm-5.4`!) — found JRB V062 ship-top `+249f` bottleneck & beat incumbent (`-8f` and climbing) | **PROVEN HIGH-ROI** |
 | `opencode-go/qwen4-max` | Combinatorial/math scripting + targeted tightening (1-worker ROI test) | **Wave 7:** testing live | **TESTING (Wave 7)** |
 | `opencode-go/gemini-4-argon` | Queued single-worker ROI test on OpenCode Go | Pending | **QUEUED (Wave 8)** |
-| `opencode-go/deepseek-v4.1-flash` | High-speed single-visit `oss2` runs (`-297f` V078, `-155f` CCM S4, `-35f` THI 100c) | `$0.12/$0.48/$0.0024` cached (~80× cheaper; near-infinite) | **SLACK FALLBACK (`>=90%` OC)** |
+| `opencode-go/deepseek-v4.1-flash` | High-speed single-visit `venturi` runs (`-297f` V078, `-155f` CCM S4, `-35f` THI 100c) | `$0.12/$0.48/$0.0024` cached (~80× cheaper; near-infinite) | **SLACK FALLBACK (`>=90%` OC)** |
 
 | Count | Provider | Role | Effort | Scope |
 |---|---|---|---|---|
@@ -56,8 +56,8 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
 ## 4. Shared Optimization Avenues (Appended to Every Worker Prompt)
 1. **Copied + newly invented strats** (modern 2021–2026 movement, boss strats, net-positive death exits, cross-course fusions).
 2. **Star reordering + 0f dust/particle/camera RNG toggles** (`tools/tas120_explore/rng_toggles/mine_toggle_bank.py`, `tools/gpu_matrix/rng_composer.py`, `tools/gpu_matrix/dp_stitcher.py`, RTX 4080 GPU sidecar on `127.0.0.1:18099`).
-3. **Lessening RNG dependence:** Invent wide-basin / RNG-free 100c routes & coin paths (verified via `oss2_cli.py invariance ... --mode both`).
-4. **Regular movement & trick tightening** via `oss2_cli.py run` (`--load-m64` in-place or `oss2_cli.py slice` + `--seed` + `--guide-m64`).
+3. **Lessening RNG dependence:** Invent wide-basin / RNG-free 100c routes & coin paths (verified via `venturi_cli.py invariance ... --mode both`).
+4. **Regular movement & trick tightening** via `venturi_cli.py run` (`--load-m64` in-place or `venturi_cli.py slice` + `--seed` + `--guide-m64`).
 5. **Smarter Atlas / Bucket / Facet / Directive design:** Report `ATLAS_CHANGE:` (validated copy passing `atlas_audit validate`), `ALGO_PROPOSAL:` (`<worker_dir>/ALGO_PROPOSAL.md`), and `FEEDBACK:` (CLI/tooling gaps).
 
 ---
@@ -80,11 +80,11 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
    - Launches all workers in parallel with `KEEP_RUN=1` (keeps `run/` dirs until merge).
    - Waits for all workers & collects exit codes.
    - Runs `tools/merge_wave_buckets.sh` to merge every worker's `run/` archive buckets into `runs/ds_swarm/shared_archive/<atlas_stem>/run` (`--save-budget-mb 2048`), then prunes per-worker `run/` dirs so disk stays `>= 18 GB` free.
-   - Auto-verifies candidate `master*.m64` (120★ + Grand Star) and `best.m64` files from Frame 0 (`oss2_cli.py verify --rom jp`).
+   - Auto-verifies candidate `master*.m64` (120★ + Grand Star) and `best.m64` files from Frame 0 (`venturi_cli.py verify --rom jp`).
    - Extracts `RESULT_M64` / `SAVED_F` / `ATLAS_CHANGE` / `ALGO_PROPOSAL` / `FEEDBACK` lines and prints `git diff --stat obrrt-v2..worker/<id>` for every `--worktree` branch.
    - Appends wave metrics to `runs/ds_swarm/wave_ledger.tsv`.
 4. **Coordinator Post-Wave Checklist (Neon):**
-   - Review `git diff obrrt-v2..worker/<id>` -> run `cargo test -j4 -p oss2 -p oss2-p2p -p obrrt-objectives` + `doctor --fix` + `oss2_cli_smoketest.sh` -> merge clean upgrades into `obrrt-v2` (never unsupervised!) and report every merged modular/algorithmic change.
+   - Review `git diff obrrt-v2..worker/<id>` -> run `cargo test -j4 -p venturi -p venturi-p2p -p obrrt-objectives` + `doctor --fix` + `venturi_cli_smoketest.sh` -> merge clean upgrades into `obrrt-v2` (never unsupervised!) and report every merged modular/algorithmic change.
    - Promote any Frame-0 verified 120★ Grand Star `.m64` that beats the current incumbent (`runs/ds_swarm/master_live_120star_jp.m64`, starting from `134,755f`).
    - Update `dry_waves` (reset to `0` on verified improvement, else `+1`).
    - Seed the next wave with the new incumbent, merged engine/atlases, and `runs/ds_swarm/shared_archive/.../run`!
@@ -92,12 +92,12 @@ Per-course creative strats do **not** conflict (disjoint courses); only whole-ru
 ---
 
 ## 6. Hard Bans (Zero Exceptions — Mirrors `AGENTS.md`)
-- NEVER write custom searchers/GAs/beam-searches/Rust crates (`oss2` is the only search engine).
-- NEVER call `./target/release/atlas_search` directly (always `python3 tools/oss2_cli.py run ...`).
-- NEVER claim a timesave without Frame-0 `oss2_cli.py verify --rom jp` (zero RAM edits).
+- NEVER write custom searchers/GAs/beam-searches/Rust crates (`venturi` is the only search engine).
+- NEVER call `./target/release/atlas_search` directly (always `python3 tools/venturi_cli.py run ...`).
+- NEVER claim a timesave without Frame-0 `venturi_cli.py verify --rom jp` (zero RAM edits).
 - NEVER commit ROMs (`*.z64/*.v64/*.n64`), `*.key`, `.claude/`, or legacy lockfiles.
 - NEVER kill processes with `pkill -f` / `pgrep -f`.
-- Keep disk free `>= 18 GB` (`oss2_cli.py run` refuses `< 15 GB`).
+- Keep disk free `>= 18 GB` (`venturi_cli.py run` refuses `< 15 GB`).
 
 ### Pool v1–v3 Live Update (`2026-12-05T20:27Z`)
 - **Verified JP 120★ Master:** **`129,993f`** (`runs/ds_swarm/master_live_120star_jp.m64`, Frame-0 `RESULT PASS`, `-4,762f` total saved — **only `+1,185f` behind US `128,808f`!**).

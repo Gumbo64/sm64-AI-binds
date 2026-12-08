@@ -5,11 +5,11 @@ converges Stage 2A (u=53051) -> Stage 2B (u=53077, fv~34.85!) -> Stage 2C (u=531
 -> verbatim 2-wall-kick MIPS HMC-door clip -> Toad1 -> JP shorter dialog -> Tech::ToadHmcKnockback -> L7A2!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 random.seed(17)
 
 def cam_yaw(g, sym):

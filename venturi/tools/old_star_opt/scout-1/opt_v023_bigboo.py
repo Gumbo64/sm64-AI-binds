@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Optimize V023 BBH:S1 Big Boo fight (+1549..end) with fast Hit #2 (NW) + Hit #3 (ENE) + US 32f pre-cutscene wall-kick climb."""
 import sys, math
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 us_gen = SM64GameGenerator.from_file(jc.US_ROM)
 jp_gen = SM64GameGenerator.from_file(jc.JP_ROM)
 

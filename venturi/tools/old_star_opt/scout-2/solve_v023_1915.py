@@ -3,7 +3,7 @@
 Uses clean chain/v021 prefix + Stage 1 West Hit #2 -> BB80=(757,60,1134) -> Hit #3 NE + 32f flight + East WK -> 2F S1 -> L26A1 (0x192b)!
 """
 import sys, math, struct, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

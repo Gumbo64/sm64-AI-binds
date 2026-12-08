@@ -7,10 +7,10 @@ import subprocess
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT = os.path.join(ROOT, "tools/tas120_explore/scouts/scout-2")
 ATLAS_BIN = os.path.join(ROOT, "target/release/atlas_search")
-STAR120 = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+STAR120 = os.path.join(ROOT, "engine/atlases/star120_jp.json")
 HUB_SEED = os.path.join(SCOUT, "seed_jp_hub_ttc_clock.m64")
 
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))

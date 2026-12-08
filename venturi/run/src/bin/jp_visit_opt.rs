@@ -37,7 +37,7 @@ use sm64_binds::{SM64Game, SM64GameGenerator, SaveState};
 const DEFAULT_JP_ROM: &str = "/workspaces/sm64-combined/baserom.jp.z64";
 const DEFAULT_US_M64: &str = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64";
 const DEFAULT_JRB_SAVESTATE: &str =
-    "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/063_JRB_sS2.bin";
+    "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/063_JRB_sS2.bin";
 
 #[allow(dead_code)]
 const JP_ADDR_TIME_STOP: u32 = 0xb1f0b8;

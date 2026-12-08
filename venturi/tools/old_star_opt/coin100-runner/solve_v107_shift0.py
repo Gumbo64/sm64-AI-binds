@@ -8,7 +8,7 @@ Strategy:
   4. Micro-lock rel=749..808 -> 809 and rel=845..862 -> 863 -> replays VERBATIM at 0.00u to RC#7, RC#8, STAR BitS:S1 (rel=1286), and Bowser 3 (L34A1)!
 """
 import ctypes, json, math, pathlib, random, sys
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

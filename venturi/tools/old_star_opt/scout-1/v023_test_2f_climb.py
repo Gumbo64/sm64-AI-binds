@@ -5,11 +5,11 @@
 3. Clean Double-Jump (0x03000881) into East Wall (1588, 465, 515) -> Wall-Kick (y=879) -> 2F (y=819) -> Star S1 (980, 1100, 250) -> L26A1!
 """
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 CKPT1 = f'{BASE}/runs/old_star_opt/scout-1/v023_hit1_ckpt.m64'
 CKPT3 = f'{BASE}/runs/old_star_opt/scout-1/v023_hit3_north.m64'
 

@@ -5,11 +5,11 @@ steers Mario at BLJ speed directly to US u=30777 (1126.7, 0.0, 1998.0, fv=-239.8
 then replays verbatim US 7310M Big Boo 3-hit + 2F wall-kick star grab + L26A1 exit (u=30777..31156)!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 random.seed(42)
 
 def yaw_diff(a, b):

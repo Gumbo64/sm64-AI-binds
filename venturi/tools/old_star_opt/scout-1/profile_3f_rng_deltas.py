@@ -3,13 +3,13 @@
 across 5 entry RNGs to see which visits have constant vs RNG-dependent tick counts (and mod-4 shifts!).
 """
 import sys, os, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools')
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core
 def save_snapshot(gen, g): return jp_core.dump_mutable(gen, g)
 def load_snapshot(gen, g, snap): jp_core.restore_mutable(gen, g, snap)
 
-ROOT = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+ROOT = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 
 def rng_step(x):
     if x == 0x560A: x = 0

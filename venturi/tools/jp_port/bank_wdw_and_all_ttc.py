@@ -111,7 +111,7 @@ def main():
                 continue
         # Fallback: Drop-2 --guide-m64 with OSS_SELECT=route + OSS_SPEED_EXPLORE=0.65!
         if is_100c:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + want, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + want, hub=(6, 2))
         else:
             a = build_visit_atlas({"Course_TTC"}, os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2), star_collect=20.0, mission_star=10.0, keep_children={"Course_TTC": {"TTCStar"}})
         out = run_atlas_guided(ep, a, os.path.join(w, "solve"), f"stars:{st+want}", 2.0, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=max(0, g0 - 15), guide_to=g1)

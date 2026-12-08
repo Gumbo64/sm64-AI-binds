@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run 60s 1T nice -n 10 atlas_search --mode speedup on v023_opt_v2.m64 from f=43963 (Big Boo Hit #3 + 2F climb -> stars:27@26.1)!"""
 import json, os, subprocess, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator
@@ -14,7 +14,7 @@ def main():
     seed_m64 = f"{BASE}/runs/old_star_opt/scout-1/v023_opt_v2.m64"
 
     # Build lightweight copy of star120_jp.json focused on BBH S1
-    with open(f"{BASE}/oss2/atlases/star120_jp.json") as f:
+    with open(f"{BASE}/engine/atlases/star120_jp.json") as f:
         d = json.load(f)
     with open(atlas_json, "w") as f:
         json.dump(d, f)

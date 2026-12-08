@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator
@@ -25,7 +25,7 @@ OUT_RUNS = ROOT / "runs/old_star_opt/scout-6"
 
 
 def build_atlas(out_path: Path, stage_mode: str = "coins"):
-    a = json.loads((ROOT / "oss2/atlases/coin100_bob_jp.json").read_text())
+    a = json.loads((ROOT / "engine/atlases/coin100_bob_jp.json").read_text())
     a["name"] = f"V019From90c_{stage_mode}"
     a["config"]["exclude_directives"] = [
         "Sign::Read", "OneUp::Collect", "OneUpTrigger::Touch", "Mario::Wait",

@@ -1,7 +1,7 @@
 {
   "rom": "jp",
-  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain_v58/stuck_v101_seed.m64",
-  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_jp_v101.json",
+  "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain_v58/stuck_v101_seed.m64",
+  "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/rng_toggles/bank_jp_v101.json",
   "sites_loaded": 22,
   "zero_f_sites": 16,
   "slice_frames": 6659,

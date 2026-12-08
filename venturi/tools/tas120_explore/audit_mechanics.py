@@ -3,7 +3,7 @@
 import json
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator
 
@@ -12,7 +12,7 @@ def main():
     with open(jc.ROUTE_JSON) as f:
         route = json.load(f)
     visits = route["visits"]
-    with open("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/sync_report.json") as f:
+    with open("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/sync_report.json") as f:
         sr = json.load(f)
     sr_map = {v["visit_idx"]: v for v in sr["per_visit_audit"]}
 

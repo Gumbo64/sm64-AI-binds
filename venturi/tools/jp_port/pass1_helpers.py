@@ -21,9 +21,9 @@ from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 import castle_nav as N
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = os.path.join(OBRRT_ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT_ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT_ROOT, "engine/atlases/star120_jp.json")
 OUT_DIR = os.path.join(OBRRT_ROOT, "runs/jp120_cleanup")
 COURSE_NAMES = ["BoB","WF","JRB","CCM","BBH","HMC","LLL","SSL","DDD","SL","WDW","TTM","THI","TTC","RR"]
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}
@@ -489,7 +489,7 @@ def enter_course_hub_bridge(jp_gen, hdr, seed_m64, hub_stage_name, course_stage_
 
 
 def export_tree_node_m64(run_dir, node_id, hdr, out_m64):
-    """Export ANY node_id directly from oss2 tree.bin into a valid JP 0x400-header .m64 in ~50ms."""
+    """Export ANY node_id directly from venturi tree.bin into a valid JP 0x400-header .m64 in ~50ms."""
     data = open(os.path.join(run_dir, "tree.bin"), "rb").read()
     (count,) = struct.unpack_from("<I", data, 0)
     pos, recs = 4, []

@@ -41,7 +41,7 @@ def main():
             _, spads = C.load_m64(seed)
             for p in spads: g.step_game(p)
             print(f"  [RATCHET 82c] node=13474 f={len(spads)} lvl={s.level}.{s.area} c={s.coins} pos=({s.pos[0]:.0f},{s.pos[1]:.0f},{s.pos[2]:.0f})", flush=True)
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
             out = run_atlas_v2(seed, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.0, use_gpu=True, use_geo=True)
             if out:
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

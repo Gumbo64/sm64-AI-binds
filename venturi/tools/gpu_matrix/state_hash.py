@@ -311,7 +311,7 @@ class StateHash:
 
     Canonical 64-bit hash (`hash_u64`): standard 64-bit FNV-1a over the fixed 20-byte LE tuple
     `struct.pack("<hhhhHHII", level, area, act, ttc_speed, rng_seed, 0, gt_phase, obj_sig_u32)`
-    so Python (`tools/gpu_matrix`) and Rust (`oss2`) compute bit-for-bit identical 64-bit keys
+    so Python (`tools/gpu_matrix`) and Rust (`venturi`) compute bit-for-bit identical 64-bit keys
     with zero external hashing crates.
     """
 
@@ -366,7 +366,7 @@ def canonical_state_hash_u64(
     gt_phase: int,
     obj_sig_u32: int,
 ) -> int:
-    """Bit-exact 64-bit canonical StateHash shared between Python and Rust `oss2`."""
+    """Bit-exact 64-bit canonical StateHash shared between Python and Rust `venturi`."""
     buf = struct.pack(
         "<hhhhHHII",
         int(level),
@@ -452,7 +452,7 @@ _MAX_OBJECTS = 240
 def extract_moving_obj_sig_u32(mem: bytes, layout: Dict[str, int], max_slots: int = _MAX_OBJECTS) -> int:
     """Compute a deterministic 32-bit FNV-1a signature over active moving objects in `gObjectPool`.
 
-    Matches Rust `oss2` object signature hashing: iterates `slot in 0..240`, skips slots with
+    Matches Rust `venturi` object signature hashing: iterates `slot in 0..240`, skips slots with
     `activeFlags == 0` or `(timer == 0 && action == 0 && yaw == 0)`, and feeds `<Iiiiiii`
     `(bhv, action, timer, round(px), round(py), round(pz), (yaw & 0xFFFF) >> 4)` into FNV-1a 32.
     """

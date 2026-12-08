@@ -4,7 +4,7 @@
   "us_boot_frames": 1646,
   "boot_savings_frames": -67,
   "continuous_stage12": {
-    "m64_path": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/7310M-120star-jp-stage12.m64",
+    "m64_path": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/7310M-120star-jp-stage12.m64",
     "jp_total_frames": 4172,
     "boot_frames": 1579,
     "visits_passed_continuous": 2,
@@ -179,8 +179,8 @@
       },
       "root_cause": "CCM baby penguin RNG push + 100c coin scatter",
       "frame_budget": 2310,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/002_CCM_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/002_CCM_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/002_CCM_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/002_CCM_s100c.bin"
     },
     {
       "visit_idx": 3,
@@ -226,8 +226,8 @@
       },
       "root_cause": "CCM Tuxie's Mother JP star spawn coords (3500 vs 3167)",
       "frame_budget": 640,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/003_CCM_sS2.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/003_CCM_sS2.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/003_CCM_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/003_CCM_sS2.bin"
     },
     {
       "visit_idx": 4,
@@ -525,8 +525,8 @@
       },
       "root_cause": "WF Whomp King BUGFIX_DIALOG_TIME_STOP (+1f stop pos)",
       "frame_budget": 1020,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/011_WF_sS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/011_WF_sS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/011_WF_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/011_WF_sS1.bin"
     },
     {
       "visit_idx": 12,
@@ -623,8 +623,8 @@
       },
       "root_cause": "WF 100-coin scatter / enemy RNG",
       "frame_budget": 1583,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/014_WF_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/014_WF_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/014_WF_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/014_WF_s100c.bin"
     },
     {
       "visit_idx": 15,
@@ -789,8 +789,8 @@
       },
       "root_cause": "BoB King Bob-omb BUGFIX_DIALOG_TIME_STOP / throw timing",
       "frame_budget": 1091,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/018_BoB_sS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/018_BoB_sS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/018_BoB_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/018_BoB_sS1.bin"
     },
     {
       "visit_idx": 19,
@@ -849,8 +849,8 @@
       },
       "root_cause": "BoB 100-coin scatter / enemy RNG",
       "frame_budget": 2517,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/019_BoB_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/019_BoB_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/019_BoB_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/019_BoB_s100c.bin"
     },
     {
       "visit_idx": 20,
@@ -1014,8 +1014,8 @@
       },
       "root_cause": "BBH hyperspeed / BLJ or object phase/RNG",
       "frame_budget": 1253,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/023_BBH_sS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/023_BBH_sS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/023_BBH_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/023_BBH_sS1.bin"
     },
     {
       "visit_idx": 24,
@@ -1179,8 +1179,8 @@
       },
       "root_cause": "BBH 100-coin scatter / enemy RNG",
       "frame_budget": 2435,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/027_BBH_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/027_BBH_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/027_BBH_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/027_BBH_s100c.bin"
     },
     {
       "visit_idx": 28,
@@ -1247,8 +1247,8 @@
       },
       "root_cause": "VCutM hyperspeed / BLJ or object phase/RNG",
       "frame_budget": 387,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/029_VCutM_snostar.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/029_VCutM_snostar.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/029_VCutM_snostar.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/029_VCutM_snostar.bin"
     },
     {
       "visit_idx": 30,
@@ -1512,8 +1512,8 @@
       },
       "root_cause": "Bowser2 Bowser AI RNG / bomb throw timing",
       "frame_budget": 1056,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/037_Bowser2_snostar.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/037_Bowser2_snostar.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/037_Bowser2_snostar.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/037_Bowser2_snostar.bin"
     },
     {
       "visit_idx": 38,
@@ -1563,8 +1563,8 @@
       },
       "root_cause": "MIPS JP speed / rabbit RNG & pathing",
       "frame_budget": 1283,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/038_Castle_sMIPS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/038_Castle_sMIPS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/038_Castle_sMIPS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/038_Castle_sMIPS1.bin"
     },
     {
       "visit_idx": 39,
@@ -1643,8 +1643,8 @@
       },
       "root_cause": "CotMC dialog ([130]) time-stop / post-dialog phase",
       "frame_budget": 702,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/040_CotMC_sS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/040_CotMC_sS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/040_CotMC_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/040_CotMC_sS1.bin"
     },
     {
       "visit_idx": 41,
@@ -1691,8 +1691,8 @@
       },
       "root_cause": "HMC 100-coin scatter / enemy RNG",
       "frame_budget": 2668,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/041_HMC_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/041_HMC_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/041_HMC_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/041_HMC_s100c.bin"
     },
     {
       "visit_idx": 42,
@@ -1865,8 +1865,8 @@
       },
       "root_cause": "MIPS JP speed / rabbit RNG & pathing",
       "frame_budget": 739,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/047_Castle_sMIPS2.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/047_Castle_sMIPS2.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/047_Castle_sMIPS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/047_Castle_sMIPS2.bin"
     },
     {
       "visit_idx": 48,
@@ -2155,8 +2155,8 @@
       },
       "root_cause": "LLL drawbridge / volcano / globalTimer phase",
       "frame_budget": 1988,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/053_LLL_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/053_LLL_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/053_LLL_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/053_LLL_s100c.bin"
     },
     {
       "visit_idx": 54,
@@ -2278,8 +2278,8 @@
       },
       "root_cause": "SSL 100-coin scatter / enemy RNG",
       "frame_budget": 2289,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/057_SSL_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/057_SSL_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/057_SSL_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/057_SSL_s100c.bin"
     },
     {
       "visit_idx": 58,
@@ -2361,8 +2361,8 @@
       },
       "root_cause": "SSL Eyerok boss RNG / dialog phase",
       "frame_budget": 1509,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/059_SSL_sS4.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/059_SSL_sS4.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/059_SSL_sS4.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/059_SSL_sS4.bin"
     },
     {
       "visit_idx": 60,
@@ -2457,8 +2457,8 @@
       },
       "root_cause": "JRB sliding box / ship / Metal Cap timing",
       "frame_budget": 2281,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/062_JRB_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/062_JRB_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/062_JRB_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/062_JRB_s100c.bin"
     },
     {
       "visit_idx": 63,
@@ -2502,8 +2502,8 @@
       },
       "root_cause": "JRB sliding box / ship / Metal Cap timing",
       "frame_budget": 878,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/063_JRB_sS2.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/063_JRB_sS2.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/063_JRB_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/063_JRB_sS2.bin"
     },
     {
       "visit_idx": 64,
@@ -2701,8 +2701,8 @@
       },
       "root_cause": "TTM dialog ([79, 80]) time-stop / post-dialog phase",
       "frame_budget": 933,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/069_TTM_sS2.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/069_TTM_sS2.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/069_TTM_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/069_TTM_sS2.bin"
     },
     {
       "visit_idx": 70,
@@ -2749,8 +2749,8 @@
       },
       "root_cause": "TTM 100-coin scatter / enemy RNG",
       "frame_budget": 2594,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/070_TTM_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/070_TTM_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/070_TTM_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/070_TTM_s100c.bin"
     },
     {
       "visit_idx": 71,
@@ -2872,8 +2872,8 @@
       },
       "root_cause": "Castle hub BLJ / Toad approach alignment",
       "frame_budget": 736,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/074_Castle_sToad2.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/074_Castle_sToad2.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/074_Castle_sToad2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/074_Castle_sToad2.bin"
     },
     {
       "visit_idx": 75,
@@ -2993,8 +2993,8 @@
       },
       "root_cause": "THI 100-coin scatter / enemy RNG",
       "frame_budget": 2266,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/077_THI_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/077_THI_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/077_THI_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/077_THI_s100c.bin"
     },
     {
       "visit_idx": 78,
@@ -3103,8 +3103,8 @@
       },
       "root_cause": "THI Wiggler boss dialog / bounce timing",
       "frame_budget": 1366,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/080_THI_sS6.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/080_THI_sS6.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/080_THI_sS6.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/080_THI_sS6.bin"
     },
     {
       "visit_idx": 81,
@@ -3151,8 +3151,8 @@
       },
       "root_cause": "SL 100-coin scatter / enemy RNG",
       "frame_budget": 1413,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/081_SL_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/081_SL_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/081_SL_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/081_SL_s100c.bin"
     },
     {
       "visit_idx": 82,
@@ -3424,8 +3424,8 @@
       },
       "root_cause": "WDW 100-coin scatter / enemy RNG",
       "frame_budget": 1837,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/091_WDW_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/091_WDW_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/091_WDW_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/091_WDW_s100c.bin"
     },
     {
       "visit_idx": 92,
@@ -3550,8 +3550,8 @@
       },
       "root_cause": "RR 100-coin scatter / enemy RNG",
       "frame_budget": 2114,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/094_RR_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/094_RR_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/094_RR_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/094_RR_s100c.bin"
     },
     {
       "visit_idx": 95,
@@ -3620,8 +3620,8 @@
       },
       "root_cause": "RR object RNG / globalTimer phase",
       "frame_budget": 472,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/096_RR_sS4.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/096_RR_sS4.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/096_RR_sS4.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/096_RR_sS4.bin"
     },
     {
       "visit_idx": 97,
@@ -3768,8 +3768,8 @@
       },
       "root_cause": "TTC clock-hand / globalTimer phase & RNG",
       "frame_budget": 1471,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/101_TTC_s100c.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/101_TTC_s100c.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/101_TTC_s100c.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/101_TTC_s100c.bin"
     },
     {
       "visit_idx": 102,
@@ -3813,8 +3813,8 @@
       },
       "root_cause": "TTC clock-hand / globalTimer phase & RNG",
       "frame_budget": 446,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/102_TTC_sS4.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/102_TTC_sS4.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/102_TTC_sS4.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/102_TTC_sS4.bin"
     },
     {
       "visit_idx": 103,
@@ -3858,8 +3858,8 @@
       },
       "root_cause": "TTC clock-hand / globalTimer phase & RNG",
       "frame_budget": 322,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/103_TTC_sS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/103_TTC_sS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/103_TTC_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/103_TTC_sS1.bin"
     },
     {
       "visit_idx": 104,
@@ -3903,8 +3903,8 @@
       },
       "root_cause": "TTC clock-hand / globalTimer phase & RNG",
       "frame_budget": 335,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/104_TTC_sS2.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/104_TTC_sS2.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/104_TTC_sS2.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/104_TTC_sS2.bin"
     },
     {
       "visit_idx": 105,
@@ -3948,8 +3948,8 @@
       },
       "root_cause": "TTC clock-hand / globalTimer phase & RNG",
       "frame_budget": 364,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/105_TTC_sS5.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/105_TTC_sS5.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/105_TTC_sS5.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/105_TTC_sS5.bin"
     },
     {
       "visit_idx": 106,
@@ -4020,8 +4020,8 @@
       },
       "root_cause": "BitS hyperspeed / BLJ or object phase/RNG",
       "frame_budget": 1468,
-      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/107_BitS_sS1.json",
-      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/repairs/107_BitS_sS1.bin"
+      "repair_bundle_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/107_BitS_sS1.json",
+      "repair_bundle_bin": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/repairs/107_BitS_sS1.bin"
     },
     {
       "visit_idx": 108,

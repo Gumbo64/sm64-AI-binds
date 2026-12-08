@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Complete V096 RR:S4 Lower Donut-Ramp -> Edge-Cancel MegaDive -> Pivot Beam -> Rollout -> Jump-Dive -> Star 4 -> L6A2 on baserom.jp.z64!"""
 import sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

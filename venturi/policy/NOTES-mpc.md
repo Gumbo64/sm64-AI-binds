@@ -1,7 +1,7 @@
 # mpc: derivative-free stick refinement (notes)
 
 Code: `src/mpc.rs` (optimisers, scorers, `Refiner`), `src/bin/mpc_check.rs` (experiments; auto-discovered bin).
-Raw outputs: `runs/mpc/*.txt`. Run: `mpc_check <rom> curve|smooth|loop|info <problem> ...` from the objective-rrt-v2 root.
+Raw outputs: `runs/mpc/*.txt`. Run: `mpc_check <rom> curve|smooth|loop|info <problem> ...` from the venturi root.
 
 ## What it is
 A plan is x in [-1,1]^D: `knots` piecewise-linear knots over the horizon, each an angle offset from a reference direction

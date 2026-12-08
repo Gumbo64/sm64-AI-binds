@@ -149,7 +149,7 @@ def main():
                 continue
         # Fallback: #174 --guide-m64 auto-grafting from exact JP donor!
         if is_100c:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + want, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + want, hub=(6, 2))
         else:
             a = build_visit_atlas({"Course_TTC"}, os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2), star_collect=15.0, mission_star=10.0, keep_children={"Course_TTC": {"TTCStar"}})
         out = run_atlas_guided(ep, a, os.path.join(w, "solve"), f"stars:{st+want}", 2.0, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=max(0, g0 - 15), guide_to=g1)
@@ -236,7 +236,7 @@ def main():
                     _, pads, st, lvl, _, _, _, _, miss = inspect_m64(jp_gen, cur)
                     print(f"  [WIN!! DONOR] RR:100c -> {st}★ at {lvl} -> {cur}", flush=True)
             if "100c" in miss.get("RR", []):
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_guided(ep, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.5, guide_m64=donor, guide_rom=C.JP_ROM, guide_from=g0, guide_to=g1)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=True)

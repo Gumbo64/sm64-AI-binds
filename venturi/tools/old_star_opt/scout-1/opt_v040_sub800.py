@@ -4,11 +4,11 @@ Part 1: Test wider splice u0=494..503 on both east83 (d6=596.5) and s5_73 + chec
 Part 2: Direct ES polish on RC5->RC6->RC7->RC8->STAR44 (starting from best) to shave every remaining frame!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 def yaw_diff(a, b): return (a - b + 32768) % 65536 - 32768
 def cam_yaw(g):
     ptr = struct.unpack('<I', g.read_memory(C.JP['gCamera'], 4))[0]

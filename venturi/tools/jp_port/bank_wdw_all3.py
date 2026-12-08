@@ -10,7 +10,7 @@ import castle_nav as CN
 import pass1_helpers as H
 from splice_pass1_109_to_120 import extract_donor_course_slice, try_splice_on_entry, make_gp_pads
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 
@@ -25,7 +25,7 @@ def main():
     w1 = os.path.join(CLEANUP, "wdw_112_from_95c")
     os.makedirs(w1, exist_ok=True)
     a_w100 = H.build_coin100_atlas(
-        os.path.join(ROOT, "oss2/atlases/coin100_wdw_jp.json"),
+        os.path.join(ROOT, "engine/atlases/coin100_wdw_jp.json"),
         os.path.join(w1, "atlas_wdw_100c.json"),
         st0, st0 + 1, hub=(6, 2),
     )

@@ -6,11 +6,11 @@
 3. Check whether V102 (0x953f) -> V103 (0xea26) -> V104 (0x9907) -> V105 (0x5a07) chains at +0f on JP!
 """
 import sys, os, json, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 A_BTN, B_BTN, Z_BTN, S_BTN = 0x8000, 0x4000, 0x2000, 0x1000
 

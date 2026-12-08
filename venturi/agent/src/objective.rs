@@ -1,4 +1,4 @@
-//! Objective selectors, resolved to objective-rrt-v2 objectives at a state.
+//! Objective selectors, resolved to venturi objectives at a state.
 //!
 //! - native (the default and preferred): `{"native": "Star::Collect", "key": "bob", "near": [x,y,z], "within": 800}`:
 //!   of what `Registry::generate` offers at the state, the kind's objective

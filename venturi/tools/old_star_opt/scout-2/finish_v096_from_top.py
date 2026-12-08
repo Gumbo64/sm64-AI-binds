@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Finish V096 RR:S4 from v096_on_top_seed.m64 (r=343, (-1594,-1119,5237)) -> Star 4 (-5850,-700,4950) -> L6A2 via 45s 1T atlas_search, then polish ALL of r=124..end via speedup!"""
 import json, os, subprocess, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
@@ -15,7 +15,7 @@ def main():
     print(f"Loaded on-top seed: len={n_seed} (r={n_seed-143102})", flush=True)
 
     # Build razor-sharp Course_RR atlas restricted strictly to stars 91..92!
-    d = json.load(open(f"{BASE}/oss2/atlases/star120_jp.json"))
+    d = json.load(open(f"{BASE}/engine/atlases/star120_jp.json"))
     d["config"]["tech"] = "all"
     keep = {"Busy", "Dialog", "SaveMenu", "ActSelect", "Course_RR", "Upstairs_74to118"}
     d["atlas"]["children"] = [c for c in d["atlas"]["children"] if c["name"] in keep]

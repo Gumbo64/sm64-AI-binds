@@ -20,7 +20,7 @@ import struct
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from gpu_matrix import ensure_paths
 ensure_paths()

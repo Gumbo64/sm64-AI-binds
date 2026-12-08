@@ -76,7 +76,7 @@ the recorded entry context, including non-RNG state that the scan held fixed.
 
 Set `entry_rng_lut` in the pre-painting `RngLens` parameters to a map path
 relative to the atlas. With this parameter present, `target_seeds` refers to
-downstream seeds and OSS2 expands it to the corresponding pre-painting seeds.
+downstream seeds and Venturi expands it to the corresponding pre-painting seeds.
 The map can be a `.rnglut.bin` or its metadata JSON. In the reorder manifest,
 `rng_luts` maps visit IDs to `entry` and `body` metadata files. These maps
 predict RNG across the permutation so the live compiler can try hits first.
@@ -84,7 +84,7 @@ Full live replay still decides which permutations can be exported.
 
 ## Porting archive buckets to an updated prefix
 
-Pass `--transplant-run manifest.json` to `oss2_cli.py run` or supply it after
+Pass `--transplant-run manifest.json` to `venturi_cli.py run` or supply it after
 the shared output argument to `tools/merge_wave_buckets.sh`. Paths in the
 manifest are relative to the manifest file. Use the source input-tree node
 from the `node` field in `cells.jsonl` and an input frame in the new movie
@@ -102,7 +102,7 @@ that reaches the corresponding live state.
 The optional `rng_gate` object supplies a LUT metadata path in `lut`, its
 source `end_node`, and acceptable `exit_seeds` as decimal integers. Use it
 when those exit seeds are a requirement for this port. The source and target
-anchors must match in movement state. OSS2 replays at most the primary and
+anchors must match in movement state. Venturi replays at most the primary and
 two cold backup traces when it first touches a pending bucket. The regular
 archive compares the resulting verified states. Keep the complete exported
 run directory together when resuming it so its disk-backed traces travel with

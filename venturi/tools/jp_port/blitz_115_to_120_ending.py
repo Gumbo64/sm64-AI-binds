@@ -259,7 +259,7 @@ def main():
                 sp = os.path.join(w1b, "ttc_mid_seed.m64")
                 os.makedirs(w1b, exist_ok=True)
                 C.save_m64(sp, hdr, epads + dp[d_spawn : d_spawn + 1800])
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w1b, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w1b, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_guided(sp, a, os.path.join(w1b, "solve"), f"stars:{st+1}", 2.5, guide_m64=donor_ttc, guide_rom=C.JP_ROM, guide_from=d_spawn + 1770, guide_to=d_len)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)
@@ -309,7 +309,7 @@ def main():
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, sp, want_exit_course=True)
             else:
                 sr = ready_for_atlas(jp_gen, hdr, sp, os.path.join(w, "rr100c_ready.m64"))
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_guided(sr, a, os.path.join(w, "solve"), f"stars:{st+1}", 2.5, guide_m64=donor_rr, guide_rom=C.JP_ROM, guide_from=d_sp + max(0, k_keep - 30), guide_to=d_len)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

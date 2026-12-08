@@ -3,7 +3,7 @@
 //! policy <rom> <problem> eval <id|file.pol> [--dir D]            one rollout per start (train/val/test)
 //! policy <rom> <problem> inv list [--status active|retired] | report | eval <file.pol> [--admit]
 //!                            | retire <id> --reason "..." | revive <id>
-//! Run from objective-rrt-v2. Inventory dir default policy/runs/inventory.
+//! Run from venturi. Inventory dir default policy/runs/inventory.
 
 use anyhow::{Result, bail};
 use obrrt_gp::problems::load;

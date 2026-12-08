@@ -4,7 +4,7 @@
 2) Immediate Backflip (Z+A) OR Sideflip into East Wall (x=1998, y=450..540, z=850..1030) -> Wall-Kick at k <= 30 (pre-ts74!) OR k=149..165!
 3) Tight midair dive straight into S1 (1069.6, 903.7, 269.3) at low height for 116f ground Star-Dance exit -> L26A1!"""
 import sys, math, struct
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

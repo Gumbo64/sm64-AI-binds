@@ -8,14 +8,14 @@ import math
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds.Sm64Game import GamePad
 
 US_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64"
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 US_M64 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64"
-CHAIN = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain"
+CHAIN = "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain"
 
 
 def steer(sj, tx, tz, btn=0, mag=80.0):

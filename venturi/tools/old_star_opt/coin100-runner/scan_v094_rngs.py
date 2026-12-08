@@ -5,7 +5,7 @@ Early-exit pruning at rel=378 (Goomba check, ~76% pruned in 334f), rel=520, rel=
 Runs across N_WORKERS=2 (nice -n 10) and dumps passing RNGs (c==100 and c>=97) to v094_passing_rngs.json.
 """
 import ctypes, json, multiprocessing as mp, pathlib, sys, time
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT_JSON = ROOT / "tools/old_star_opt/coin100-runner/v094_passing_rngs.json"
 WASM_JP = "/workspaces/sm64-combined/sm64-binds-jp/WASM/sm64_headless.jp.wasm"
 sys.path.insert(0, str(ROOT / "tools/jp_port"))

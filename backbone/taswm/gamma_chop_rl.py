@@ -1,7 +1,7 @@
 """Online Exponential-Gamma Regret Prefix-Chop Policy Optimizer (`gamma_chop_rl.py` -> `BackboneV16-GammaChop`).
 
 Directly trains the backbone's OWN 16f CVAE + 1f precision policy heads (NO separate RL head!) using
-the EXACT `objective-rrt-v2/search/src/ga.rs::regret_best` exponential-gamma prefix-chop fitness:
+the EXACT `venturi/search/src/ga.rs::regret_best` exponential-gamma prefix-chop fitness:
   - Rolls out K=24 parallel 192f candidates in real SM64 (`sm64env.Pool`) across 12 strictly training-movie
     tasks (`full-120star-2026-U.m64`, ZERO leakage from held-out `full-70star-U.m64`!).
   - Evaluates EVERY arm with multi-gamma (`0.98, 0.99, 0.995`) discounted ETA decrease + 24f regret lookahead:

@@ -34,7 +34,7 @@ from gpu_matrix.rng_transplant import gpu_sidecar_op8_screen  # noqa: E402
 
 ATLAS_BIN = os.path.join(OBRRT_V2, "target", "release", "atlas_search")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
-BASE_TTC_ATLAS = os.path.join(OBRRT_V2, "oss2", "atlases", "coin100_ttc.json")
+BASE_TTC_ATLAS = os.path.join(OBRRT_V2, "venturi", "atlases", "coin100_ttc.json")
 TTC_SEED_M64 = os.path.join(THIS_DIR, "ttc_v101_matrix_seeds", "seeds", "s000_spawn_w9.m64")
 OUT_ROOT = os.path.join(THIS_DIR, "rung4_out")
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Grab JP Star 5 obj[87] @ (3501.6, -4300.0, 4653.4) from j+771 via instant sideflip/wallkick/jump -> V003 ~895..905f!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

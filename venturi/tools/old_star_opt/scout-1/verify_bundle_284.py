@@ -7,11 +7,11 @@ for scout-1's #284/#287 4-visit Pass-2 bundle:
 (Plus verifies Pareto backups v023_opt.m64 & v023_opt_ne.m64 are intact.)
 """
 import sys, os, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 gen = SM64GameGenerator.from_file(C.JP_ROM)
 
 # Deterministic 10-seed #211 perturbation sets (diverse non-zero RNG values & GT offsets)

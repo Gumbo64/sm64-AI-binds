@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Solve V023 Hit #3 @ j=1640 (no GP stun!) -> 2F climb -> S1 -> L26A1 on exact US RNG 0x20df!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

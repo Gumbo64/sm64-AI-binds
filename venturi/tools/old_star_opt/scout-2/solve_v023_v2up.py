@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test grafting v023_opt_v2's own 2F east-wall climb onto r=1643 (Hit #3 -> 32f Boo death flight -> 2F before ts=74!)."""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

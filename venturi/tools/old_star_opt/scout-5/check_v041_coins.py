@@ -2,7 +2,7 @@
 """1) List closest remaining coins/enemies in HMC at 77867f; 2) Test real Basement 6.3 RNG tweaks for 98..100c at rel=2340!"""
 import ctypes, json, math, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOLS = os.path.join(OBRRT_ROOT, "tools/old_star_opt/scout-5")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C
@@ -18,7 +18,7 @@ def main():
 
     # 1. Inspect coin objects remaining in HMC at 77867f using sm64_binds / core?
     # Let's check what coin clusters exist in HMC from levels.json and compare with where Mario went!
-    lvls = json.load(open(os.path.join(OBRRT_ROOT, "oss2/tools/analysis/levels.json")))
+    lvls = json.load(open(os.path.join(OBRRT_ROOT, "engine/tools/analysis/levels.json")))
     hmc = next(l for l in lvls["levels"] if l["id"] == 7)
     mpos = (6123.0, 0.0, 4979.0)
     coin_objs = []

@@ -90,7 +90,7 @@ mod tests {
     use super::*;
 
     fn tmpdir(name: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("oss2-keyfile-{name}-{}", std::process::id()));
+        let d = std::env::temp_dir().join(format!("venturi-keyfile-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d

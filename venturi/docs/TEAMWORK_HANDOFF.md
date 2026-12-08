@@ -1,4 +1,4 @@
-# `/teamwork` Handoff: SM64 120-Star JP Port & `oss2` Infrastructure
+# `/teamwork` Handoff: SM64 120-Star JP Port & `venturi` Infrastructure
 
 Generated at handoff on `obrrt-v2` in `/workspaces/sm64-combined/sm64-AI-binds`.
 
@@ -12,23 +12,23 @@ Generated at handoff on `obrrt-v2` in `/workspaces/sm64-combined/sm64-AI-binds`.
   - US: `/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64`
   - Reference US 120-star TAS (`128,808` frames): `/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64`
   - Python WASM venv: `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python3`
-- **Untouched dirty files from the prior concurrent `oss2` agent** (check `git status -s` before editing/committing):
+- **Untouched dirty files from the prior concurrent `venturi` agent** (check `git status -s` before editing/committing):
   - `objectives/src/extra/tech/jrbcless.rs`
   - `objectives/src/extra/tech/moatwarp.rs`
   - `objectives/src/tricks/{mod,qstep}.rs`
-  - `oss2/atlases/{star16_crackhex,star16_1trip}.json`
-  - `oss2/src/search.rs`
-  - `oss2/tools/oss2_viz_server.py`
+  - `engine/atlases/{star16_crackhex,star16_1trip}.json`
+  - `engine/src/search.rs`
+  - `engine/tools/venturi_viz_server.py`
   - `search/src/ga.rs`
   - `tricks/sm64_tricks.json`
 
 ### Completed & Committed Engine / Atlas / Directive Infrastructure
 - **`0cea6aa`**: Live WASM directive battle-test fixes (`Lll::VolcanoShortcut` 4/5 140f, `Tech::Door50Blj` 4/5 316f, `Tech::HyperFly` Launch 10/10 / DiveGain 5/5 / Target-BoB, `Bowser::GrabTail` B1 & B3 5/5 hitless via real `Registry::generate`) + `docs/COIN_ROUTING_ARCHITECTURE.md`.
-- **`94b55f8`**: 120-star JP Core/Facets (`St::ttc_speed` / `gTTCSpeedSetting`, `bhvClockMinuteHand` in `Obj::value`, `ClockHand` / `CapState` / `ObjectCount` facets, `Stage::key_ttc_speed`, `key_water_step`, `key_coin_pareto` bounded 6-point `(coins, frames)` Pareto frontier in `archive.rs`, 120-star unblocks in `ga.rs`/`archive.rs`, coin-order-independent + death-exit unblocks in `speed.rs`) + `oss2/atlases/star120_jp.json` (47 stages across 4 macro-phases, `"version": "jp"`).
-- **`459eb1e`**: New 120-star directives (`CapSwitch::CutsceneSkip`, `Npc::Talk` speed storage, `Tech::ToadHmcKnockback`, `TtcClock::EnterAt`, `Tech::FastExit` + `SURFACE_VERTICAL_WIND`, `WingRed::Next` + momentum/verticality-weighted `RedCoin::Next`, `Menu::SelectAct` earlier acts, expanded `CANNON_TARGETS`), Layer-1 edgebug/ledgebug `moves/` (`100u` ledge drop, `EdgeHop`/`SafeLand` 1f graze, `ACT_LEDGE_GRAB` 1f `Z`-cancel), and live WASM `star120` tests (`obrrt-objectives` 155/155, `oss2` 46/46).
+- **`94b55f8`**: 120-star JP Core/Facets (`St::ttc_speed` / `gTTCSpeedSetting`, `bhvClockMinuteHand` in `Obj::value`, `ClockHand` / `CapState` / `ObjectCount` facets, `Stage::key_ttc_speed`, `key_water_step`, `key_coin_pareto` bounded 6-point `(coins, frames)` Pareto frontier in `archive.rs`, 120-star unblocks in `ga.rs`/`archive.rs`, coin-order-independent + death-exit unblocks in `speed.rs`) + `engine/atlases/star120_jp.json` (47 stages across 4 macro-phases, `"version": "jp"`).
+- **`459eb1e`**: New 120-star directives (`CapSwitch::CutsceneSkip`, `Npc::Talk` speed storage, `Tech::ToadHmcKnockback`, `TtcClock::EnterAt`, `Tech::FastExit` + `SURFACE_VERTICAL_WIND`, `WingRed::Next` + momentum/verticality-weighted `RedCoin::Next`, `Menu::SelectAct` earlier acts, expanded `CANNON_TARGETS`), Layer-1 edgebug/ledgebug `moves/` (`100u` ledge drop, `EdgeHop`/`SafeLand` 1f graze, `ACT_LEDGE_GRAB` 1f `Z`-cancel), and live WASM `star120` tests (`obrrt-objectives` 155/155, `venturi` 46/46).
 - **`2376940` + latest**: 14-thread native Rust JP Visit Optimizer (`run/src/bin/jp_visit_opt.rs`, release binary `target/release/jp_visit_opt`).
 
-### Two Small Pending Hookups in `oss2/src/search.rs` (owned by the `oss2` worker)
+### Two Small Pending Hookups in `engine/src/search.rs` (owned by the `venturi` worker)
 1. **Milestone masks (~line 330)**: keep `Stage.coin_pareto` and `ClockHand` passive (out of `milestone_masks`), allow `Stage.coins`:
    ```rust
    || (inst.kind == "Stage" && matches!(fname, "health" | "coin_pareto"))
@@ -100,5 +100,5 @@ Generated at handoff on `obrrt-v2` in `/workspaces/sm64-combined/sm64-AI-binds`.
    - Tightens CotMC (`+168f -> ~+75f`), SSL Eyerok (`-15f -> ~-65f`), THI Wiggler (`+395f -> ~-15f`), fixes V29 VCutM2 `end_area==3` check, solves remaining Basement/Upstairs/TTC/MIPS/BitS repair bundles, and integrates `jp_visit_opt` cleanly.
 3. **`jp120-fullchain`** (takes over from `star33_jp_onpace.m64` in `tools/jp_port/chain/`):
    - Chains continuously from 33★ through Basement (`33->74★`, plugging in `v065_JRB_sS5 -109f`), Upstairs (`74->118★`, matching TTC `gTTCSpeedSetting`), and Endgame (`118->120★ + Bowser 3 Grand Star`), verifying final continuous power-on JP `.m64 <= 128,808f`.
-4. **`oss2-engine`** (or merge with existing `oss2` work, `workspace: "share"`):
-   - Applies the 2 `oss2/src/search.rs` hookups, implements `COIN_ROUTING_ARCHITECTURE.md` cluster supply signatures / `Coins::ClusterTour` / `RedCoin::Chain2`, adds death-exit entries to `tricks/sm64_tricks.json`, and runs `atlas_audit` on `star120_jp.json` once the JP `.m64` lands.
+4. **`venturi-engine`** (or merge with existing `venturi` work, `workspace: "share"`):
+   - Applies the 2 `engine/src/search.rs` hookups, implements `COIN_ROUTING_ARCHITECTURE.md` cluster supply signatures / `Coins::ClusterTour` / `RedCoin::Chain2`, adds death-exit entries to `tricks/sm64_tricks.json`, and runs `atlas_audit` on `star120_jp.json` once the JP `.m64` lands.

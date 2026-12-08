@@ -144,7 +144,7 @@ def _held_paths():
             s = int(r[0]) + 1646
             wins.append((f"TAS-lv{lv[r[0]]}-{s}", tas[: s + len(r)], s))
     tree = L.tree_movies("runs/q15-pw1-s3", 40, np.random.default_rng(11))
-    return L.movies(L.FAST_HELD) + wins + L.movies(["oss2/runs/legs-fast-king-walk-s3/route.m64"]) + tree
+    return L.movies(L.FAST_HELD) + wins + L.movies(["venturi/runs/legs-fast-king-walk-s3/route.m64"]) + tree
 
 
 def is_fast(tp, t, H):

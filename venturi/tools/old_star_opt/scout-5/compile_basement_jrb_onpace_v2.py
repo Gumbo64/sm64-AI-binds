@@ -30,7 +30,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 sys.path.insert(0, os.path.join(ROOT, "tools/old_star_opt/scout-5"))
 sys.path.insert(0, os.path.join(ROOT, "runs/old_star_opt/scout-5/exact_rng_packages"))

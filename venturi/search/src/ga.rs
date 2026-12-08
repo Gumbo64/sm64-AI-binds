@@ -9,7 +9,7 @@
 //! first `OBRRT_RH_K` frames committed, every plan shifted and re-planned
 //! (the curiosity GA's loop, rust/src/population.rs).
 
-/// The agent tools' long-lived rolling-horizon controller (objective-rrt-v2/agent).
+/// The agent tools' long-lived rolling-horizon controller (venturi/agent).
 pub mod rhstep;
 
 use std::cmp::Ordering;

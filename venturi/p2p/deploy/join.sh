@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# join.sh: download oss2-p2p, check that a ROM is present, join a swarm.
+# join.sh: download venturi-p2p, check that a ROM is present, join a swarm.
 #
-#   ./join.sh [ROM_FILE] [TICKET_OR_URL] [oss2-p2p options...]
+#   ./join.sh [ROM_FILE] [TICKET_OR_URL] [venturi-p2p options...]
 #   curl -fsSL https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download/join.sh | bash -s -- <ticket>
 #
 # Linux, macOS (Apple silicon), WSL. Needs curl or wget, tar and a sha256 tool.
@@ -9,13 +9,13 @@
 # the current directory, its parent, or $HOME, or pass it as the first argument.
 #
 # Environment:
-#   OSS2_RELEASE_URL  base URL that holds the release files (default below)
-#   OSS2_HOME         cache directory (default ~/.cache/oss2-p2p)
-#   OSS2_UPDATE=1     download again even if a cached copy exists
-#   OSS2_BIN          run this binary and skip downloading
-#   OSS2_TICKET       ticket to join (same as the TICKET argument)
-#   OSS2_JOIN_URL     URL of a plain-text ticket (same as an https:// argument)
-#   OSS_ROM           ROM path (read by oss2-p2p itself)
+#   VENTURI_RELEASE_URL  base URL that holds the release files (default below)
+#   VENTURI_HOME         cache directory (default ~/.cache/venturi-p2p)
+#   VENTURI_UPDATE=1     download again even if a cached copy exists
+#   VENTURI_BIN          run this binary and skip downloading
+#   VENTURI_TICKET       ticket to join (same as the TICKET argument)
+#   VENTURI_JOIN_URL     URL of a plain-text ticket (same as an https:// argument)
+#   OSS_ROM           ROM path (read by venturi-p2p itself)
 
 set -eu
 
@@ -23,8 +23,8 @@ set -eu
 # way through `curl | bash`, nothing runs.
 main() {
 
-RELEASE_URL="${OSS2_RELEASE_URL:-https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download}"
-CACHE="${OSS2_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/oss2-p2p}"
+RELEASE_URL="${VENTURI_RELEASE_URL:-https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download}"
+CACHE="${VENTURI_HOME:-${XDG_CACHE_HOME:-$HOME/.cache}/venturi-p2p}"
 DEFAULT_ATLAS="star120_jp"
 
 say() { printf '%s\n' "$*" >&2; }
@@ -32,14 +32,14 @@ die() { code=$1; shift; say "join.sh: $*"; exit "$code"; }
 
 usage() {
     cat >&2 <<'USAGE'
-usage: join.sh [ROM_FILE] [TICKET_OR_URL] [oss2-p2p options...]
+usage: join.sh [ROM_FILE] [TICKET_OR_URL] [venturi-p2p options...]
 
   ROM_FILE        your own SM64 ROM (.z64, .v64 or .n64). Optional if one is in
                   the current directory, its parent, or $HOME.
   TICKET_OR_URL   a ticket printed by another peer, or an https:// URL that
                   serves one as plain text. Without it you start a new swarm.
 
-Anything else goes to oss2-p2p, e.g. --threads 2 --priority normal --local.
+Anything else goes to venturi-p2p, e.g. --threads 2 --priority normal --local.
 With no atlas option the JP 120-star atlas is used (needs a JP ROM).
 See p2p/README.md ("Run on Any Device").
 USAGE
@@ -62,8 +62,8 @@ esac
 
 # --- arguments ----------------------------------------------------------
 rom=""
-ticket="${OSS2_TICKET:-}"
-join_url="${OSS2_JOIN_URL:-}"
+ticket="${VENTURI_TICKET:-}"
+join_url="${VENTURI_JOIN_URL:-}"
 have_atlas=0
 have_join=0
 have_rom_opt=0
@@ -139,7 +139,7 @@ sha256_of() {
 }
 
 local_binary() {
-    for c in "./target/release/oss2-p2p" "$script_dir/../../target/release/oss2-p2p" "./venturi/target/release/oss2-p2p"; do
+    for c in "./target/release/venturi-p2p" "$script_dir/../../target/release/venturi-p2p" "./venturi/target/release/venturi-p2p"; do
         if [ -x "$c" ]; then printf '%s' "$c"; return 0; fi
     done
     return 1
@@ -147,15 +147,15 @@ local_binary() {
 
 download() { # download TARGET -> sets bin, returns non-zero on a missing release
     t=$1
-    name="oss2-p2p-$t.tar.gz"
-    tmp=$(mktemp -d "${TMPDIR:-/tmp}/oss2-join.XXXXXX")
+    name="venturi-p2p-$t.tar.gz"
+    tmp=$(mktemp -d "${TMPDIR:-/tmp}/venturi-join.XXXXXX")
     trap 'rm -rf "$tmp"' EXIT
     say "join.sh: downloading $RELEASE_URL/$name"
     if ! fetch "$RELEASE_URL/$name" "$tmp/$name" || ! fetch "$RELEASE_URL/$name.sha256" "$tmp/$name.sha256"; then
         say "join.sh: could not download the release from $RELEASE_URL"
         say "  No release may be published yet, or you are offline."
-        say "  Set OSS2_RELEASE_URL to another location, or build locally:"
-        say "    cargo build --release -p oss2-p2p   (inside venturi/)"
+        say "  Set VENTURI_RELEASE_URL to another location, or build locally:"
+        say "    cargo build --release -p venturi-p2p   (inside venturi/)"
         rm -rf "$tmp"; trap - EXIT
         return 1
     fi
@@ -170,21 +170,21 @@ download() { # download TARGET -> sets bin, returns non-zero on a missing releas
     fi
     mkdir -p "$tmp/x"
     tar -xzf "$tmp/$name" -C "$tmp/x"
-    [ -f "$tmp/x/oss2-p2p/oss2-p2p" ] || die 3 "archive does not contain oss2-p2p/oss2-p2p"
+    [ -f "$tmp/x/venturi-p2p/venturi-p2p" ] || die 3 "archive does not contain venturi-p2p/venturi-p2p"
     rm -rf "$CACHE/$t"
     mkdir -p "$CACHE"
-    mv "$tmp/x/oss2-p2p" "$CACHE/$t"
-    chmod +x "$CACHE/$t/oss2-p2p"
-    bin="$CACHE/$t/oss2-p2p"
+    mv "$tmp/x/venturi-p2p" "$CACHE/$t"
+    chmod +x "$CACHE/$t/venturi-p2p"
+    bin="$CACHE/$t/venturi-p2p"
     rm -rf "$tmp"; trap - EXIT
     return 0
 }
 
-if [ -n "${OSS2_BIN:-}" ]; then
-    [ -x "$OSS2_BIN" ] || die 2 "OSS2_BIN=$OSS2_BIN is not an executable file"
-    bin=$OSS2_BIN
+if [ -n "${VENTURI_BIN:-}" ]; then
+    [ -x "$VENTURI_BIN" ] || die 2 "VENTURI_BIN=$VENTURI_BIN is not an executable file"
+    bin=$VENTURI_BIN
 elif [ "$os" = "Darwin" ] && [ -z "$target" ]; then
-    bin=$(local_binary) || die 2 "no prebuilt binary for Intel Macs. Build it: cargo build --release -p oss2-p2p"
+    bin=$(local_binary) || die 2 "no prebuilt binary for Intel Macs. Build it: cargo build --release -p venturi-p2p"
 elif [ "$is_android" = 1 ]; then
     bin=$(local_binary) || {
         say "join.sh: this looks like Android (Termux). The release binary is built for glibc"
@@ -194,27 +194,27 @@ elif [ "$is_android" = 1 ]; then
         say "       proot-distro login debian"
         say "     (Untested here; phones are slow and hot, so use --threads 2.)"
         say "  2) Build in Termux: pkg install rust git, then"
-        say "       cargo build --release -p oss2-p2p   (inside venturi/)"
-        say "     and rerun this script from that checkout, or set OSS2_BIN."
+        say "       cargo build --release -p venturi-p2p   (inside venturi/)"
+        say "     and rerun this script from that checkout, or set VENTURI_BIN."
         exit 2
     }
 elif [ -z "$target" ]; then
     case "$os" in
-        MINGW*|MSYS*|CYGWIN*) die 2 "on Windows unzip the release and run: oss2-p2p.exe --join <ticket> --builtin-atlas star120_jp" ;;
+        MINGW*|MSYS*|CYGWIN*) die 2 "on Windows unzip the release and run: venturi-p2p.exe --join <ticket> --builtin-atlas star120_jp" ;;
     esac
-    bin=$(local_binary) || die 2 "no prebuilt binary for $os/$arch. Build it: cargo build --release -p oss2-p2p"
+    bin=$(local_binary) || die 2 "no prebuilt binary for $os/$arch. Build it: cargo build --release -p venturi-p2p"
 else
     if [ -f /etc/alpine-release ] || ls /lib/ld-musl-* >/dev/null 2>&1; then
         say "join.sh: this system uses musl (Alpine). The release binary needs glibc."
         say "  Use a Debian/Ubuntu container, or build locally."
     fi
-    cached="$CACHE/$target/oss2-p2p"
-    if [ -x "$cached" ] && [ "${OSS2_UPDATE:-0}" != 1 ]; then
+    cached="$CACHE/$target/venturi-p2p"
+    if [ -x "$cached" ] && [ "${VENTURI_UPDATE:-0}" != 1 ]; then
         bin=$cached
     elif download "$target"; then
         :
     else
-        bin=$(local_binary) || die 2 "no release download and no local build (target/release/oss2-p2p). See above."
+        bin=$(local_binary) || die 2 "no release download and no local build (target/release/venturi-p2p). See above."
         say "join.sh: using the local build $bin"
     fi
 fi
@@ -234,7 +234,7 @@ else
 fi
 if [ "$have_rom" = 0 ]; then
     say "join.sh: no ROM found."
-    say "FIX: oss2-p2p needs your own Super Mario 64 ROM (JP for the default atlas, US for US atlases)."
+    say "FIX: venturi-p2p needs your own Super Mario 64 ROM (JP for the default atlas, US for US atlases)."
     say "FIX: copy it next to where you run this (.z64, .v64 or .n64 all work),"
     say "FIX: or run ./join.sh /path/to/rom.z64 ..., or set OSS_ROM=/path/to/rom.z64."
     exit 4

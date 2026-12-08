@@ -5,7 +5,7 @@ Generate 500+ unique L5A1 RNGs at +0..+16f cost via:
   2) Inside V003 L6A1 run (before painting jump!): 0..+2f micro-dust/skid tweaks (skid/turn/A-tap) that reach L5A1 with IDENTICAL Mario spawn (0.0u!) and BRAND-NEW L5A1 RNG!
 Test EVERY unique L5A1 RNG against BOTH v3s1[7334:] (620f) AND w23[7122:] (621f)!!"""
 import struct, sys
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

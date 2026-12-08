@@ -22,12 +22,12 @@ import json
 import os
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 from gpu_matrix.state_hash import RNG_INDEX, RNG_CYCLE_LEN
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_JSON = os.path.join(ROOT, "runs/gpu_matrix_opt/v041_hmc/v041_basement_dial_plan.json")
 os.makedirs(os.path.dirname(OUT_JSON), exist_ok=True)
 

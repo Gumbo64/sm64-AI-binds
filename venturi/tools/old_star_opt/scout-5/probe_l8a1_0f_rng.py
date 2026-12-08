@@ -4,7 +4,7 @@ any 0f toggle shifts L8A1 RNG while preserving exact pos (d=0.00u!) -> boosting 
 from 2c -> 6..9c AND/OR hitting SW Pokey at rel=1011 automatically!
 """
 import ctypes, math, os, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 sys.path.insert(0, os.path.join(BASE, "tools/old_star_opt/scout-5"))
 import jp_core as jc

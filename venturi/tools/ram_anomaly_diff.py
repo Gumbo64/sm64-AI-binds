@@ -17,7 +17,7 @@ import math
 from pathlib import Path
 import struct
 
-from oss2_cli import (ACT_NAMES, CliError, Emu, forward_rng_calls, jc, load_power_on_movie,
+from venturi_cli import (ACT_NAMES, CliError, Emu, forward_rng_calls, jc, load_power_on_movie,
                       replay_window)
 
 

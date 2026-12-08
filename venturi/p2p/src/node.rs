@@ -1,4 +1,4 @@
-//! The network side: an iroh endpoint running gossip and the oss2-p2p
+//! The network side: an iroh endpoint running gossip and the venturi-p2p
 //! protocol (see `wire`) and iroh-blobs, tasks that fetch, poll, publish and score, and the
 //! channels to the search thread (see `bridge`).
 
@@ -489,7 +489,7 @@ struct Shared {
 
 impl std::fmt::Debug for Shared {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("oss2-p2p")
+        f.write_str("venturi-p2p")
     }
 }
 
@@ -855,7 +855,7 @@ pub fn parse_ticket(s: &str) -> Result<EndpointAddr> {
 }
 
 pub fn topic_id(name: &str) -> TopicId {
-    TopicId::from_bytes(*blake3::hash(format!("oss2-p2p/v1/{name}").as_bytes()).as_bytes())
+    TopicId::from_bytes(*blake3::hash(format!("venturi-p2p/v1/{name}").as_bytes()).as_bytes())
 }
 
 impl Node {

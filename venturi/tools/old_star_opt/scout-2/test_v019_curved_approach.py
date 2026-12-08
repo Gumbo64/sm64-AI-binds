@@ -4,7 +4,7 @@ heading ENE -> JP's 1 extra slide frame lands Mario AT EXACT US (-4191.8, 5523.7
 fv ~ 50.6 and koopa_yaw ~ -5790 -> replay US 7310M inputs -> Koopa clears bridge (-45f!)!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

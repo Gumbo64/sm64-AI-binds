@@ -3,7 +3,7 @@
 for runs/old_star_opt/scout-2/v019_bob_100c_s2_welded_fast.m64 (copied from v019_sp4_best.m64).
 """
 import shutil, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT  = f"{BASE}/runs/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

@@ -116,7 +116,7 @@ def main():
             if won:
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, sp, want_exit_course=True)
             else:
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_sl_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_v2(seed, a, os.path.join(w, "solve"), f"stars:{st+1}", 3.5, use_gpu=True, use_geo=True)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)
@@ -168,7 +168,7 @@ def main():
         w = os.path.join(OUT_DIR, "e2f_04_wdw_100c_s5")
         epads, ep = enter_course_hub_bridge(jp_gen, hdr, cur, "Upstairs_74to118", "Course_WDW", 11, 5, w, goal_area=1, minutes=0.75)
         if epads:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_wdw_jp.json"), os.path.join(w, "atlas.json"), st, st + need, hub=(6, 2))
             ad = json.load(open(a))
             ad["config"].setdefault("exclude_directives", []).append("Teleporter::Enter")
             json.dump(ad, open(a, "w"))
@@ -194,7 +194,7 @@ def main():
         w = os.path.join(OUT_DIR, "e2f_05_thi_100c")
         epads, ep = enter_course_hub_bridge(jp_gen, hdr, cur, "Upstairs_74to118", "Course_THI_Tiny", 13, 2, w, goal_area=2, minutes=0.75, dw_extra={"Door::Enter": 35.0})
         if epads:
-            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+            a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_thi_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
             out = run_atlas_v2(ep, a, os.path.join(w, "solve"), f"stars:{st+1}", 3.5, use_gpu=True, use_geo=True)
             if out:
                 fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

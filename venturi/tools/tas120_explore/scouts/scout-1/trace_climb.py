@@ -2,11 +2,11 @@
 """1) Trace 7310M rel=250..420 (first switchback bottleneck)
    2) Trace runs/jp120_pass1_v107_prefix/best.m64 (how JP atlas_search climbed BitS to Bowser 3 pipe!)"""
 import sys
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 
 # Part 1: 7310M rel=240..420
 us_gen = SM64GameGenerator.from_file(C.US_ROM)

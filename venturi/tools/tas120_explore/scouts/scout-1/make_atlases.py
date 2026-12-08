@@ -3,9 +3,9 @@
 import json, copy
 from pathlib import Path
 
-BASE = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+BASE = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = BASE / "tools/tas120_explore/scouts/scout-1"
-star120 = json.loads((BASE / "oss2/atlases/star120_jp.json").read_text())
+star120 = json.loads((BASE / "engine/atlases/star120_jp.json").read_text())
 
 # Map stage name -> node
 stages_by_name = {c["name"]: c for c in star120["atlas"]["children"]}

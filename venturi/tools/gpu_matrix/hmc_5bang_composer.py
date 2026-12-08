@@ -18,14 +18,14 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
 from gpu_matrix.state_hash import RNG_INDEX, RNG_CYCLE_LEN, save_snapshot, load_snapshot
 from gpu_matrix.solve_hub_edges import fix_jp_m64_header
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CHAIN_DIR = os.path.join(BASE_DIR, "tools/jp_port/chain")
 OUT_DIR = os.path.join(BASE_DIR, "runs/gpu_matrix_opt/v041_hmc")
 SCOUT2_PASSING = os.path.join(BASE_DIR, "tools/old_star_opt/scout-2/v041_passing_rngs.json")

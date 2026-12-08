@@ -8,9 +8,9 @@ import subprocess
 import sys
 import time
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 ATLAS_BIN = os.path.join(OBRRT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT, "engine/atlases/star120_jp.json")
 JP_ROM = "/workspaces/sm64-combined/baserom.jp.z64"
 SCOUT_DIR = os.path.join(OBRRT, "tools/tas120_explore/scouts/scout-3")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}

@@ -4,11 +4,11 @@
 -> VERBATIM US pads_u[30782..31156] -> L26A1 27* at dur ~ 1,913f (+71f, SAVING 392f vs OPT3!!)!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 random.seed(7)
 
 def yaw_diff(a, b):

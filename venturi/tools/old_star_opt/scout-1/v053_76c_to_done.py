@@ -3,11 +3,11 @@
 using live nearest-active-coin targeting for 8-coin ring (76->84) + 5-coin line (84->89) + 3 Volcano coins (89->92)
 -> ON-SHELL Volcano 22.2 (c=92, hp=0x880) -> verbatim 579f 7310M Volcano (d=0.00u) -> 58* @ L6A3!"""
 import sys, math, time, struct, shutil, os
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 
 hdr52, pads52 = C.load_m64(f'{BASE}/tools/jp_port/chain/v052.m64')

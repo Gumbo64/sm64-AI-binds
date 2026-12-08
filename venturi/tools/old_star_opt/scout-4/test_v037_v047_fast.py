@@ -1,9 +1,9 @@
 import sys, ctypes, math
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 gen = SM64GameGenerator.from_file(jp_core.JP_ROM)
 
 # === 1. V037 Bowser 2: test earlier throw (r=488..512) & eliminating +9f JP lag at r=674..684 ===

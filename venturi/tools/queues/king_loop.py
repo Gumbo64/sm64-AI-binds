@@ -6,7 +6,7 @@ route.m64: the first frame with a star in BoB. A new best per template becomes t
 reference + OBRRT_GA_KEEP_SEED, so legs still on it can't get worse). No improvement raises the budget.
 
 Job kinds in turn: refine the global best; the same with --window 3; refine the other templates' bests (fresh if they
-have none); a fresh run of a template. Results: logs/king_loop.txt, logs/kingloop/best-*.m64, oss2/runs/legs-kingloop-*.
+have none); a fresh run of a template. Results: logs/king_loop.txt, logs/kingloop/best-*.m64, venturi/runs/legs-kingloop-*.
 """
 import csv, json, os, shutil, signal, subprocess, sys, time
 os.chdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
@@ -104,7 +104,7 @@ def note_partial(s, tpl, out, name):
     return True
 
 def start(s, j):
-    out = f"oss2/runs/legs-{j['name']}"; os.makedirs(out, exist_ok=True)
+    out = f"venturi/runs/legs-{j['name']}"; os.makedirs(out, exist_ok=True)
     rf = route_file(s, j["tpl"], j["refine"], j["mult"], j["name"])
     cmd = ["nice", "-n", "5", LEGS, rf, "--out", out, "--beam", "4", "--seed", str(j["n"] + 1)]
     if j["window"] > 1: cmd += ["--window", str(j["window"])]
@@ -119,7 +119,7 @@ def main():
     if not s["best"]:
         for tpl, runs in (("fast-king-hits", ["legs-fast-king-hits-s1", "legs-fast-king-hits-s2", "legs-fast-king-hits-m-s1", "legs-fast-king-hits-m-s2"]),):
             for r in runs:
-                consider(s, tpl, f"oss2/runs/{r}/route.m64", r)
+                consider(s, tpl, f"venturi/runs/{r}/route.m64", r)
         save(s)
     running = []
     signal.signal(signal.SIGTERM, lambda *_: ([os.killpg(x["p"].pid, signal.SIGTERM) for x in running], sys.exit(0)))

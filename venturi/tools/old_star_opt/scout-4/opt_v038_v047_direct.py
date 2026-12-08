@@ -1,11 +1,11 @@
 import sys, shutil
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-4")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-4")
 import jp_core
 from sm64_binds import SM64GameGenerator, GamePad
 from subzero_sweep_driver import verify_and_audit, load_ledger, save_ledger, BANK_DIR
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 gen = SM64GameGenerator.from_file(jp_core.JP_ROM)
 
 # === 1. V038 MIPS 1 + Toad 1: shave -2f on MIPS1 dialog (r=359) AND -2f on Toad1 dialog (r=838) ===

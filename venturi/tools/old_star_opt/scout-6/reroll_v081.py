@@ -5,12 +5,12 @@ model's object events (coin count, Moneybag/coin object positions, Mario positio
 first mismatch (small stick changes / one-frame button toggles), keep any change that extends the match, repeat.
 env: BASE (m64 giving the real entry up to L10A2), L10A2 (frame), SEED, TLIM, OUT (json), WAIT (optional extra64)"""
 import sys, os, json, time, random, struct
-sys.path.insert(0,"/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0,"/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/runs/old_star_opt/tas120-explorer/2f_exact_rng")
+sys.path.insert(0,"/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0,"/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/old_star_opt/tas120-explorer/2f_exact_rng")
 import jp_core as jc
 from sm64_binds import GamePad
 from apply_v081_exact import build_v081_from_l10a2
-R="/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/"
+R="/workspaces/sm64-combined/sm64-AI-binds/venturi/"
 BASE=os.environ.get("BASE",R+"runs/juggle/inv/thi4_port/best_thi4us.m64"); L10A2=int(os.environ.get("L10A2","106336"))
 SEED=int(os.environ.get("SEED","1")); TLIM=float(os.environ.get("TLIM","600")); OUT=os.environ["OUT"]
 rnd=random.Random(SEED)

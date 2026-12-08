@@ -14,11 +14,11 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 US_M64 = Path("/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64")
 US_ROM = Path("/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64")
 JP_ROM = Path("/workspaces/sm64-combined/baserom.jp.z64")
-STAR120_ATLAS = ROOT / "oss2/atlases/star120_jp.json"
+STAR120_ATLAS = ROOT / "engine/atlases/star120_jp.json"
 ROUTE_JSON = ROOT / "docs/star120_7310m_route.json"
 ATLAS_SEARCH = ROOT / "target/release/atlas_search"
 

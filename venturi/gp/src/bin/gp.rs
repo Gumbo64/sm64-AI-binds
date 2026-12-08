@@ -4,7 +4,7 @@
 //! gp <rom> <problem> evolve <out dir> [--seed n] [--pop n] [--gens n] [--threads n]
 //!     [--init file[,file]] [--adf n] [--parsimony x] [--tournament n] [--budget M]
 //!
-//! Run from objective-rrt-v2. Program files are in lang.rs's text form.
+//! Run from venturi. Program files are in lang.rs's text form.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

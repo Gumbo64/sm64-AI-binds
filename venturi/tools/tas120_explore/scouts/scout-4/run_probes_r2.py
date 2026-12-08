@@ -16,10 +16,10 @@ import subprocess
 import sys
 import time
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT_DIR = os.path.join(OBRRT, "tools/tas120_explore/scouts/scout-4")
 ATLAS_BIN = os.path.join(OBRRT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT, "engine/atlases/star120_jp.json")
 
 sys.path.insert(0, os.path.join(OBRRT, "tools/jp_port"))
 import jp_core as C

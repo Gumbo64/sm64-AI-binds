@@ -7,10 +7,10 @@ and touch the flag FIRST (KoopaRace::ReachFlag won=1) in ~700-1000f!
 import json
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "tools/old_star_opt/scout-6/atlas_v019_stage1_flag.json"
 
-a = json.loads((ROOT / "oss2/atlases/coin100_bob_jp.json").read_text())
+a = json.loads((ROOT / "engine/atlases/coin100_bob_jp.json").read_text())
 a["name"] = "V019Stage1Flag"
 a["doc"] = "Fast cannonless climb to BoB summit flag to lock KoopaRace won=1 before collecting 100c."
 

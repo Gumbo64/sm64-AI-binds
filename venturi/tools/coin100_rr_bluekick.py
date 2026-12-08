@@ -13,7 +13,7 @@ import ctypes
 import math
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from jp_core import (JP, MARIO_numCoins, MARIO_pos, MARIO_action, MARIO_faceAngle, MARIO_forwardVel,
                      _base_ptr, load_m64, save_m64, dump_mutable, restore_mutable)
 from sm64_binds import SM64GameGenerator, GamePad

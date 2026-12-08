@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build ultra-fast V014 Stage 1 (r=1075 -> BC#1 -> RC#8 -> BC#2 -> post-100c dance)!"""
 import math, os, sys, time
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = os.path.join(ROOT, "tools/old_star_opt/scout-2")
 OUT  = os.path.join(ROOT, "runs/old_star_opt/scout-2")
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))

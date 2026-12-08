@@ -10,7 +10,7 @@ import pass1_helpers as H
 from clear_upstairs_2f import ensure_upstairs_2f
 from bank_thi_117_118 import enter_thi_huge_2f, build_thi_ratchet_atlas, export_safe_highest_coin
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 
 

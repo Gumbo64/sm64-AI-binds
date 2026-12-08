@@ -66,13 +66,13 @@ Every genuine JP-vs-US mechanic difference falls into just **4 root-cause famili
 4. **Family D — BBH Platform/Collision (`Axis 2 = 2`)**:
    - **Visit**: **`V027 BBH 100c+S2`** (`rel=1461`, after 1,460 frames of `0.00u` sync, JP lands `0x4000470` at `(2868.5, 782.9, 2093.6)` where US stays airborne).
 
-## 3. Proposals for `@oss2-engine` & `jp_core.LockstepSession`
+## 3. Proposals for `@venturi-engine` & `jp_core.LockstepSession`
 
 1. **`jp_core.LockstepSession` (2 quick wins for `@jp120-pace`)**:
    - **Post-dialog `TIME_STOP_DIALOG` (`0x42`) flush**: fixes **`V040 CotMC`** (`d=0.00u` through switch press).
    - **1-frame `ACT_READING_AUTOMATIC_DIALOG` (`0x20001306`) brake lookahead**: when US is about to enter `0x20001306` on frame `u+1`, test neutral/opposite stick on JP frame `j` to eliminate the `+18..73u` JP overshoot across **Family A** (`V018`, `V019`, `V023`, `V059`, `V077`, `V080`)!
    - **Carry-over state awareness**: remember `m->slideYaw` / `m->slideVelX/Z` and `sSelectionFlags` persist across level warps in SM64.
-2. **Rust `star120_jp.json` / `objectives` (for `@oss2-engine` Pass 1 & Pass 2)**:
+2. **Rust `star120_jp.json` / `objectives` (for `@venturi-engine` Pass 1 & Pass 2)**:
    - **`KoopaRace` facet/directive (`Course_BoB` `V019` + `Course_THI_Huge` `V077`)**: the ONLY missing course-mechanic facet among all 15 remaining `Needs Re-search` visits! Tracks `bhvKoopa` race phase (`waiting -> racing -> at_flag -> post_race_dialog -> star_spawned`) + `bhvKoopaRaceEndpoint` flag proximity.
    - **Optional `KoopaShell` ride helper (`Course_LLL` `V053`)**: if `V053` needs full re-search around the JP shell wall-bonk (`rel=325`), a shell-mount/ride preference speeds up LLL 100c.
    - *(All other `Needs Re-search` visits — `V018`, `V023`, `V027`, `V038`, `V047`, `V059`, `V069`, `V074`, `V080`, `V096`, `V107` — ALREADY have full facet/directive coverage in `star120_jp.json`!)*

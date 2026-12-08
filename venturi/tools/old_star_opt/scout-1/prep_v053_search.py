@@ -3,11 +3,11 @@
    2) Build V053 LLL:100c+S5 atlas from #149's updated star120_jp.json."""
 import sys, os, json, copy, math
 from pathlib import Path
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = Path('/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2')
+BASE = Path('/workspaces/sm64-combined/sm64-AI-binds/venturi')
 OUT_SCRIPTS = BASE / 'tools/old_star_opt/scout-1'
 OUT_RUNS = BASE / 'runs/old_star_opt/scout-1'
 
@@ -107,7 +107,7 @@ C.save_m64(str(seed_path), hdr_j, pads_j + all_pads)
 print(f'Saved {seed_path}: total_f={len(pads_j)+len(all_pads)} (+{len(all_pads)}f from v052) z={sj.level}.{sj.area} c={sj.coins} rc={sj.red_coins} st={sj.stars} fv={sj.fvel:.1f} act=0x{sj.action:x}')
 
 # --- Part 2: Build V053 atlas from #149's updated star120_jp.json ---
-star120 = json.loads((BASE / 'oss2/atlases/star120_jp.json').read_text())
+star120 = json.loads((BASE / 'engine/atlases/star120_jp.json').read_text())
 by_name = {c['name']: c for c in star120['atlas']['children']}
 core = [copy.deepcopy(by_name[n]) for n in ('Busy', 'Dialog', 'SaveMenu', 'ActSelect')]
 

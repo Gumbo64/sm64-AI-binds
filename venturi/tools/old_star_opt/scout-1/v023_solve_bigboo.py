@@ -7,11 +7,11 @@ Starts from OPT3 rel=1462 + A-held rel=1463 (pos=(-461,0,-1485), fv=-258.3):
 3. Mashes JP DIALOG_108 (46f) -> replays verbatim US 7310M Big Boo 3-hit + 2F star grab + L26A1!
 """
 import sys, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 random.seed(101)
 
 def yaw_diff(a, b):

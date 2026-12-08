@@ -1,12 +1,12 @@
 import os, sys, json, time, shutil
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-4")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-4")
 import jp_core
 from sm64_binds import SM64GameGenerator
 from run_batch3 import run_targeted
 from subzero_sweep_driver import load_ledger, JP_ROM
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 
 # Check exact V100 chain file and V049/V050 end states
 gen = SM64GameGenerator.from_file(JP_ROM)

@@ -3,7 +3,7 @@
 import os
 import sys
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT = os.path.join(ROOT, "tools/tas120_explore/scouts/scout-2")
 sys.path.insert(0, os.path.join(ROOT, "tools/jp_port"))
 import jp_core as jc

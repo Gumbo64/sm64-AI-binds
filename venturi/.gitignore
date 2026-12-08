@@ -16,7 +16,7 @@ core.*
 *.z64
 *.v64
 *.n64
-# oss2-p2p identity keys
+# venturi-p2p identity keys
 *.key
 tools/**/*.m64
 tools/**/*.bin

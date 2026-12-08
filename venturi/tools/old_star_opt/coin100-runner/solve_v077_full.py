@@ -6,7 +6,7 @@ v076_s1s2_prefix.m64 -> L6A2 3 GPs + 6 dust frames -> exact 0x39f5 entry).
 """
 import ctypes, json, math, pathlib, random, struct, sys
 
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -4,10 +4,10 @@ import copy
 import json
 from pathlib import Path
 
-ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 OUT = ROOT / "tools/old_star_opt/scout-6/atlas_v019_bob_100c_s2.json"
 
-full = json.loads((ROOT / "oss2/atlases/star120_jp.json").read_text())
+full = json.loads((ROOT / "engine/atlases/star120_jp.json").read_text())
 a = copy.deepcopy(full)
 
 # Keep base helpers + Course_BoB + Lobby_0to33 (exit at 23★!)

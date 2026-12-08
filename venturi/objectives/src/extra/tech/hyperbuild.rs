@@ -927,7 +927,7 @@ impl Objective for SlopeCarryRedirect {
             }
 
             // Mechanism 1: common_landing_action (zero friction on ANY slope + wall-hit preserves fv!).
-            // MUST guard against ACT_*_LAND_STOP same-frame zeroing trap (`oss2-directives-eta`):
+            // MUST guard against ACT_*_LAND_STOP same-frame zeroing trap (`venturi-directives-eta`):
             // cancel on `action_timer >= 5` (LONG_JUMP_LAND) / `>= 3` (JUMP/DOUBLE_JUMP/FREEFALL_LAND),
             // AND explicitly drive non-zero stick if already in `ACT_*_LAND_STOP`!
             if is_landing_action(s.action) {

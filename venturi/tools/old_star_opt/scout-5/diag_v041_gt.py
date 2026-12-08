@@ -2,7 +2,7 @@
 """Check exact V041 failure point after rel=1345 AND test exact gt=55084 + gt mod period!"""
 import ctypes, json, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator

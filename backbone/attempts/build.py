@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Attempt dataset from objective-rrt-v2 runs: one row per GA attempt (events.jsonl) joined with the node it
+"""Attempt dataset from venturi runs: one row per GA attempt (events.jsonl) joined with the node it
 started from (nodes.csv), with labels known only in hindsight.
 
     build.py OUT.parquet [RUNS_DIR]
@@ -16,7 +16,7 @@ import csv, json, os, sys, collections
 import numpy as np, pandas as pd
 csv.field_size_limit(10**8)
 OUT = sys.argv[1]
-RUNS = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../objective-rrt-v2/runs')
+RUNS = sys.argv[2] if len(sys.argv) > 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), '../../venturi/runs')
 
 
 def group(name):

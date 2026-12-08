@@ -18,7 +18,7 @@ if os.environ.get("TASWM_COLAB") == "1":
     RUNS_DIR = "/content/drive/MyDrive/taswm/runs_xl"
 else:
     ORIG = "/workspaces/sm64-combined/sm64-AI-binds"
-    V2 = os.path.join(ORIG, "objective-rrt-v2")
+    V2 = os.path.join(ORIG, "venturi")
     ROM = os.path.join(ORIG, "baserom.us.z64")
     ARCHIVE_WM = "/workspaces/sm64-combined/archive/papers-lab/sm64-AI-binds/backbone/wm"
     ARCHIVE_DATA = "/workspaces/sm64-combined/archive/papers-lab/wmdata"

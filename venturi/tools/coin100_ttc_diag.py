@@ -10,7 +10,7 @@ import json
 import os
 import sys
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE_DIR, "tools/jp_port"))
 
 from sm64_binds import GamePad, SM64GameGenerator

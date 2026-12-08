@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build, Frame-0 verify, and #211-audit runs/old_star_opt/coin100-runner/v107_reconv.m64."""
 import ctypes, json, pathlib, struct, sys
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

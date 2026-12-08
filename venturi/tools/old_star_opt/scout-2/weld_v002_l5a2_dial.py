@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Wait w=0..45 on flat ground at f=6643 (pre-STAR4) in v002_fast_seed.m64 + w_act=0..6 -> test v3s1 + w23!"""
 import struct, sys
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

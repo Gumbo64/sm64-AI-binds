@@ -4,13 +4,13 @@ import ctypes
 import math
 import sys
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator, GamePad
 import jp_core as C
 
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
-_, v026 = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain/v026.m64")
+_, v026 = C.load_m64("/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain/v026.m64")
 _, us_all = C.load_m64(C.US_M64)
 
 # Step 1: Run lockstep from v026 (u=34685) to BBH spawn u=35167 (rel=0), match US rng (diagnostic to isolate Family-D bridge!), then advance to u=36567 (rel=1400)!

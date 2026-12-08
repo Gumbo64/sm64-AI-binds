@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """superset_audit.py -- Full 120-star JP-vs-US gameplay vs cutscene/transition audit.
 
-Replays a JP power-on .m64 and a US reference .m64 once each using `oss2_cli.Emu` +
+Replays a JP power-on .m64 and a US reference .m64 once each using `venturi_cli.Emu` +
 `jp_core.FastState`, aligns all 120 stars by canonical `(course, star_bit)` regardless of
 visit order, splits every star into `controllable_frames` vs `uncontrollable_frames` to
 expose the JP-Adjusted Fair Par (`delta_gameplay` vs `delta_cutscene`), extracts fine
@@ -29,16 +29,16 @@ if __name__ == "__main__":
     try:
         import sm64_binds  # noqa: F401
     except ImportError:
-        if os.environ.get("OSS2_CLI_REEXEC") != "1":
+        if os.environ.get("VENTURI_CLI_REEXEC") != "1":
             for _py in (
                 "/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python",
                 "/workspaces/sm64-combined/sm64-binds-jp/python/.venv/bin/python3",
             ):
                 if os.path.exists(_py):
-                    os.environ["OSS2_CLI_REEXEC"] = "1"
+                    os.environ["VENTURI_CLI_REEXEC"] = "1"
                     os.execv(_py, [_py, os.path.abspath(sys.argv[0])] + sys.argv[1:])
 
-from oss2_cli import COURSES, Emu, jc, load_power_on_movie  # noqa: E402
+from venturi_cli import COURSES, Emu, jc, load_power_on_movie  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -621,7 +621,7 @@ def segment_frame_stream(samples: Iterable[FrameSample], rom: str, path: str) ->
 # Live WASM Single-Pass Replay
 # ---------------------------------------------------------------------------
 def replay_movie_to_audit(path: str, rom: Optional[str] = None) -> RunAudit:
-    """Replay a power-on `.m64` once using `oss2_cli.Emu` + `jp_core.FastState`."""
+    """Replay a power-on `.m64` once using `venturi_cli.Emu` + `jp_core.FastState`."""
     detected_rom, pads, _ = load_power_on_movie(path, rom)
     emu = Emu(detected_rom)
     st = emu.st

@@ -2,7 +2,7 @@
 """Diagnose exact V041 (HMC:100c+S2) & V040 (CotMC:S1) divergence from chain/v040.m64 & chain/v039.m64."""
 import json, os, struct, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import ctypes
 import jp_core as C

@@ -114,7 +114,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -146,7 +146,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -154,7 +154,7 @@
    "name": "EastPath",
    "zone": "bob",
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "doc": "PoleBase -> Ledge1 -> Ledge2 as one leg: the path is SURFACE_NOISE_SLIPPERY (0x2A, ny ~0.82), so no stop on it (LANDMARK_TIPS 17, 20). Waypoints are latched phases passed while moving; Done on Ledge2's stable ground (snapped).",
    "budget": {
@@ -255,7 +255,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -287,7 +287,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -310,7 +310,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -469,7 +469,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   },
@@ -494,7 +494,7 @@
     }
    ],
    "reference": {
-    "m64": "oss2/runs/legs-bob-king-qd4-s1/route.m64"
+    "m64": "venturi/runs/legs-bob-king-qd4-s1/route.m64"
    },
    "zone": "bob"
   }

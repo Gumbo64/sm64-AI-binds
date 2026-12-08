@@ -1,4 +1,4 @@
-//! Viewer data for sm64-viewer's agent-route page (served by oss2's
+//! Viewer data for sm64-viewer's agent-route page (served by venturi's
 //! tools/serve.py under /ar/<session>/):
 //!
 //! - `viewer.json`: the session at a glance: commit tree (every branch, with

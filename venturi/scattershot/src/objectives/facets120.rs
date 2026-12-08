@@ -43,7 +43,7 @@ pub fn clock_roll_to_ttc_speed(roll: u16) -> i32 {
 /// Active only within `radius` of `center` (defaults to the TTC clock face
 /// `[-205, 2500, 7000]`, radius `1000`). Reads `bhvClockMinuteHand`'s
 /// `Obj::value` (`oFaceAngleRoll`), emitting SM64's exact 4 TTC speed sectors
-/// (`speed`) and optional angular subdivisions (`phase`, default 8) so `oss2`
+/// (`speed`) and optional angular subdivisions (`phase`, default 8) so `venturi`
 /// keys the exact clock-hand entry phase without `PhaseLens` drift or
 /// `sub_prog` inflation.
 #[derive(Deserialize)]

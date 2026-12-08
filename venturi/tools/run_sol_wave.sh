@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Full-auto OSS2 sandboxed Codex wave runner:
+# Full-auto Venturi sandboxed Codex wave runner:
 #   1. Launches all workers listed in <wave_spec.tsv> in parallel via codex_sandbox_worker.sh
 #      with KEEP_RUN=1 so worker archive buckets are preserved until merge.
 #   2. Waits for all workers cleanly.
 #   3. Merges all worker `run/` archive buckets into runs/ds_swarm/shared_archive/<atlas_stem>/run
 #      via tools/merge_wave_buckets.sh, then prunes per-worker `run/` dirs (disk guard).
-#   4. Auto-runs Frame-0 `oss2_cli.py verify` on candidate `master*.m64` (120★ + Grand Star).
+#   4. Auto-runs Frame-0 `venturi_cli.py verify` on candidate `master*.m64` (120★ + Grand Star).
 #   5. Summarizes worker outputs (RESULT_M64, SAVED_F, ATLAS_CHANGE, ALGO_PROPOSAL, FEEDBACK)
 #      and git diff stats for any `--worktree` branches (`worker/<id>`) for coordinator review.
 #   6. Logs wave results into runs/ds_swarm/wave_ledger.tsv.
@@ -21,10 +21,10 @@ set -euo pipefail
 WAVE_ID="${1:?usage: run_sol_wave.sh <wave_id> <timeout_secs> <wave_spec.tsv> [merge_atlas_json]}"
 TIMEOUT_S="${2:?missing timeout_secs}"
 SPEC_FILE="${3:?missing wave_spec.tsv}"
-MERGE_ATLAS="${4:-oss2/atlases/star120_jp.json}"
+MERGE_ATLAS="${4:-engine/atlases/star120_jp.json}"
 
 REPO="/workspaces/sm64-combined/sm64-AI-binds"
-ROOT="$REPO/objective-rrt-v2"
+ROOT="$REPO/venturi"
 cd "$ROOT"
 
 [ -f "$SPEC_FILE" ] || { echo "ERROR: spec file not found: $SPEC_FILE" >&2; exit 2; }
@@ -84,7 +84,7 @@ N="${#IDS[@]}"
 [ "$N" -gt 0 ] || { echo "ERROR: no workers in $SPEC_FILE" >&2; exit 2; }
 
 # Preflight: ensure fresh binaries & GPU sidecar status
-python3 tools/oss2_cli.py doctor --fix >/dev/null
+python3 tools/venturi_cli.py doctor --fix >/dev/null
 echo "=== LAUNCHING WAVE $WAVE_ID ($N workers, timeout=${TIMEOUT_S}s) ==="
 date -u +"start_utc=%Y-%m-%dT%H:%M:%SZ"
 df -h /workspaces/sm64-combined | tail -n 1
@@ -148,7 +148,7 @@ for i in "${!IDS[@]}"; do
   while IFS= read -r mfile; do
     [ -f "$mfile" ] || continue
     echo "  [verify 120★] $mfile"
-    vout=$(python3 tools/oss2_cli.py verify "$mfile" --rom jp --expect-stars 120 --expect-grand-star 2>&1 || true)
+    vout=$(python3 tools/venturi_cli.py verify "$mfile" --rom jp --expect-stars 120 --expect-grand-star 2>&1 || true)
     echo "$vout" | tail -n 6
     if echo "$vout" | grep -q "PASS"; then
       fhit=$(echo "$vout" | grep -oE 'grand_star[^0-9]*[0-9]+' | grep -oE '[0-9]+' | tail -n 1 || true)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Climb V096 stepping blocks (-1935 -> -1750 -> -1494 -> -1238 -> -1116) cleanly on baserom.jp.z64 and cross to Star 4!"""
 import sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

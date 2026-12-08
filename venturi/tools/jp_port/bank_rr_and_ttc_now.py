@@ -157,7 +157,7 @@ def main():
                         seed_rr = os.path.join(w1b, f"rr_c{mc}_seed.m64")
                         C.save_m64(seed_rr, hdr, out_s[:max(len(ep2), c_idx - 60)])
                         print(f"  [RR100c SPLICE] spliced to c={mc} (f={max(len(ep2), c_idx - 60)})!", flush=True)
-                    a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_rr_jp.json"), os.path.join(w1b, "atlas.json"), st, st + 1, hub=(6, 2))
+                    a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_rr_jp.json"), os.path.join(w1b, "atlas.json"), st, st + 1, hub=(6, 2))
                     out = run_atlas_v2(seed_rr, a, os.path.join(w1b, "solve"), f"stars:{st+1}", 3.0, use_gpu=True, use_geo=True)
                     if out:
                         fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

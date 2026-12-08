@@ -83,7 +83,7 @@ def validate_intervals(visits, movie_length):
 
 
 def _core():
-    from oss2_cli import CliError, Emu, detect_rom, jc, read_m64
+    from venturi_cli import CliError, Emu, detect_rom, jc, read_m64
     return CliError, Emu, detect_rom, jc, read_m64
 
 
@@ -372,7 +372,7 @@ def _verify_candidate(order, original, baselines, candidate, movie, level, hub, 
 
 
 def _visit_luts(paths, directory, visits, traces, pads):
-    from oss2_cli import ROM_FILE
+    from venturi_cli import ROM_FILE
 
     known = {visit.id for visit in visits}
     if paths.keys() - known:
@@ -493,7 +493,7 @@ def reorder(args):
                     continue
                 candidate = directory / "candidate.m64"
                 _movie(candidate, hdr, movie, jc)
-                verification = [sys.executable, str(Path(__file__).with_name("oss2_cli.py")),
+                verification = [sys.executable, str(Path(__file__).with_name("venturi_cli.py")),
                                 "verify", str(candidate), "--rom", "jp", "--expect-stars",
                                 str(final.stars)]
                 if grand:

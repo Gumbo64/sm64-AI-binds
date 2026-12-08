@@ -1,0 +1,318 @@
+//! Batched GPU Triton Sidecar client (Ops 8 & 9) + `obrrt_search::ga::SeedSource`.
+//!
+//! Wire protocol matches `engine/tools/venturi_gpu_sidecar.py` (`#82`):
+//! - Request framing:  `<II` `(op: u32, payload_len: u32)` + `payload`
+//! - Reply framing:    `<I`  `(reply_len: u32)` + `reply`
+//! - **Op 8 (`GPU_RNG_SCREEN`)**: screens up to 65,536 RNG seeds on RTX GPU in `< 1 ms`.
+//! - **Op 9 (`GPU_MARIO_SCATTERSHOT`)**: screens 65,536 × H Mario trajectories on GPU in
+//!   `~0.08 ms` and returns top `K` ready-to-step `GamePad` action sequences as GA Gen-0
+//!   seeds (zero per-pellet TCP calls!).
+
+use std::cell::RefCell;
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use obrrt_core::{Objective, St};
+use obrrt_search::ga::SeedSource;
+use rand::Rng;
+use rand::rngs::SmallRng;
+use sm64_binds::{GamePad, SM64Game, SaveState};
+
+pub const OP_INFO: u32 = 1;
+pub const OP_STATS: u32 = 6;
+pub const OP_GPU_RNG_SCREEN: u32 = 8;
+pub const OP_GPU_MARIO_SCATTERSHOT: u32 = 9;
+
+#[inline]
+pub fn unpack_pad(w: u32) -> GamePad {
+    let button = (w >> 16) as u16;
+    let sx = ((w >> 8) & 0xFF) as u8 as i8;
+    let sy = (w & 0xFF) as u8 as i8;
+    GamePad::new(button, sx, sy)
+}
+
+#[derive(Clone, Debug)]
+pub struct RngScreenEntry {
+    pub start_rng: u32,
+    pub end_rng: u32,
+    pub obj_sig: u32,
+    pub scores: [f32; 5],
+}
+
+#[derive(Clone, Debug)]
+pub struct ScattershotTraj {
+    pub best_dist: f32,
+    pub best_frame: u32,
+    pub prng_seed: u32,
+    pub pads: Vec<GamePad>,
+}
+
+#[derive(Default)]
+pub struct GpuSidecarStats {
+    pub op8_calls: AtomicU64,
+    pub op9_calls: AtomicU64,
+    pub op9_seeds: AtomicU64,
+    pub gpu_us: AtomicU64,
+    pub errors: AtomicU64,
+}
+
+thread_local! {
+    static TL_STREAM: RefCell<Option<(String, TcpStream)>> = const { RefCell::new(None) };
+}
+
+pub struct GpuSidecarClient {
+    addr: String,
+    pub stats: Arc<GpuSidecarStats>,
+}
+
+impl GpuSidecarClient {
+    pub fn new(addr: impl Into<String>) -> Self {
+        Self { addr: addr.into(), stats: Arc::new(GpuSidecarStats::default()) }
+    }
+
+    pub fn call(&self, op: u32, payload: &[u8]) -> Result<Vec<u8>> {
+        TL_STREAM.with(|cell| -> Result<Vec<u8>> {
+            let mut slot = cell.borrow_mut();
+            let need_connect = match slot.as_ref() {
+                Some((a, _)) if a == &self.addr => false,
+                _ => true,
+            };
+            if need_connect {
+                let s = TcpStream::connect(&self.addr)
+                    .with_context(|| format!("connect GPU sidecar {}", self.addr))?;
+                let _ = s.set_nodelay(true);
+                let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
+                let _ = s.set_write_timeout(Some(Duration::from_secs(5)));
+                *slot = Some((self.addr.clone(), s));
+            }
+            let res = (|| -> Result<Vec<u8>> {
+                let stream = &mut slot.as_mut().unwrap().1;
+                let mut hdr = [0u8; 8];
+                hdr[0..4].copy_from_slice(&op.to_le_bytes());
+                hdr[4..8].copy_from_slice(&(payload.len() as u32).to_le_bytes());
+                stream.write_all(&hdr)?;
+                if !payload.is_empty() {
+                    stream.write_all(payload)?;
+                }
+                let mut len_b = [0u8; 4];
+                stream.read_exact(&mut len_b)?;
+                let rlen = u32::from_le_bytes(len_b) as usize;
+                let mut out = vec![0u8; rlen];
+                if rlen > 0 {
+                    stream.read_exact(&mut out)?;
+                }
+                Ok(out)
+            })();
+            if res.is_err() {
+                *slot = None;
+            }
+            res
+        })
+    }
+
+    /// **Op 8 (`GPU_RNG_SCREEN`)**: screens `seeds` (or all `0..65535` when empty)
+    /// over `horizon` frames and returns `(gpu_us, entries)`.
+    pub fn rng_screen(
+        &self,
+        course_id: u32,
+        horizon: u32,
+        top_k: u32,
+        seeds: &[u32],
+    ) -> Result<(u32, Vec<RngScreenEntry>)> {
+        let mut req = Vec::with_capacity(16 + seeds.len() * 4);
+        req.extend_from_slice(&course_id.to_le_bytes());
+        req.extend_from_slice(&horizon.to_le_bytes());
+        req.extend_from_slice(&top_k.to_le_bytes());
+        req.extend_from_slice(&(seeds.len() as u32).to_le_bytes());
+        for &s in seeds {
+            req.extend_from_slice(&s.to_le_bytes());
+        }
+        let rep = self.call(OP_GPU_RNG_SCREEN, &req)?;
+        if rep.len() < 8 {
+            bail!("Op 8 reply too short ({} B)", rep.len());
+        }
+        let gpu_us = u32::from_le_bytes(rep[0..4].try_into().unwrap());
+        let m_out = u32::from_le_bytes(rep[4..8].try_into().unwrap()) as usize;
+        if rep.len() < 8 + m_out * 32 {
+            bail!("Op 8 truncated reply: {} < {}", rep.len(), 8 + m_out * 32);
+        }
+        let mut out = Vec::with_capacity(m_out);
+        for i in 0..m_out {
+            let b = &rep[8 + i * 32..8 + (i + 1) * 32];
+            out.push(RngScreenEntry {
+                start_rng: u32::from_le_bytes(b[0..4].try_into().unwrap()),
+                end_rng: u32::from_le_bytes(b[4..8].try_into().unwrap()),
+                obj_sig: u32::from_le_bytes(b[8..12].try_into().unwrap()),
+                scores: [
+                    f32::from_le_bytes(b[12..16].try_into().unwrap()),
+                    f32::from_le_bytes(b[16..20].try_into().unwrap()),
+                    f32::from_le_bytes(b[20..24].try_into().unwrap()),
+                    f32::from_le_bytes(b[24..28].try_into().unwrap()),
+                    f32::from_le_bytes(b[28..32].try_into().unwrap()),
+                ],
+            });
+        }
+        self.stats.op8_calls.fetch_add(1, Ordering::Relaxed);
+        self.stats.gpu_us.fetch_add(gpu_us as u64, Ordering::Relaxed);
+        Ok((gpu_us, out))
+    }
+
+    /// **Op 9 (`GPU_MARIO_SCATTERSHOT`)**: runs `n_trajectories` × `horizon`
+    /// physics rollouts on GPU and returns `(gpu_us, top_k trajectories)`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn mario_scattershot(
+        &self,
+        init_pos: [f32; 3],
+        init_vel: [f32; 3],
+        goal_pos: [f32; 3],
+        floor_y: f32,
+        wall_lim: f32,
+        cam_yaw_rad: f32,
+        goal_radius: f32,
+        n_trajectories: u32,
+        horizon: u32,
+        top_k: u32,
+        seed: u32,
+    ) -> Result<(u32, Vec<ScattershotTraj>)> {
+        let mut req = [0u8; 68];
+        let floats = [
+            init_pos[0], init_pos[1], init_pos[2],
+            init_vel[0], init_vel[1], init_vel[2],
+            goal_pos[0], goal_pos[1], goal_pos[2],
+            floor_y, wall_lim, cam_yaw_rad, goal_radius,
+        ];
+        for (i, f) in floats.iter().enumerate() {
+            req[i * 4..i * 4 + 4].copy_from_slice(&f.to_le_bytes());
+        }
+        req[52..56].copy_from_slice(&n_trajectories.to_le_bytes());
+        req[56..60].copy_from_slice(&horizon.to_le_bytes());
+        req[60..64].copy_from_slice(&top_k.to_le_bytes());
+        req[64..68].copy_from_slice(&seed.to_le_bytes());
+
+        let rep = self.call(OP_GPU_MARIO_SCATTERSHOT, &req)?;
+        if rep.len() < 12 {
+            bail!("Op 9 reply too short ({} B)", rep.len());
+        }
+        let gpu_us = u32::from_le_bytes(rep[0..4].try_into().unwrap());
+        let k_out = u32::from_le_bytes(rep[4..8].try_into().unwrap()) as usize;
+        let h_out = u32::from_le_bytes(rep[8..12].try_into().unwrap()) as usize;
+        let stride = 12 + 4 * h_out;
+        if rep.len() < 12 + k_out * stride {
+            bail!("Op 9 truncated reply: {} < {}", rep.len(), 12 + k_out * stride);
+        }
+        let mut out = Vec::with_capacity(k_out);
+        for i in 0..k_out {
+            let b = &rep[12 + i * stride..12 + (i + 1) * stride];
+            let best_dist = f32::from_le_bytes(b[0..4].try_into().unwrap());
+            let best_frame = u32::from_le_bytes(b[4..8].try_into().unwrap());
+            let prng_seed = u32::from_le_bytes(b[8..12].try_into().unwrap());
+            let mut pads = Vec::with_capacity(h_out);
+            for t in 0..h_out {
+                let w = u32::from_le_bytes(b[12 + t * 4..16 + t * 4].try_into().unwrap());
+                pads.push(unpack_pad(w));
+            }
+            out.push(ScattershotTraj { best_dist, best_frame, prng_seed, pads });
+        }
+        self.stats.op9_calls.fetch_add(1, Ordering::Relaxed);
+        self.stats.op9_seeds.fetch_add(out.len() as u64, Ordering::Relaxed);
+        self.stats.gpu_us.fetch_add(gpu_us as u64, Ordering::Relaxed);
+        Ok((gpu_us, out))
+    }
+}
+
+/// Installs batched Op 9 GPU scattershot screening into `obrrt_search::ga::SeedSource`.
+/// Called once per GA Gen-0 (zero per-pellet TCP calls); falls back cleanly on errors.
+pub struct GpuScattershotSeedSource {
+    pub client: Arc<GpuSidecarClient>,
+    pub n_trajectories: u32,
+    pub horizon: u32,
+    pub top_k: u32,
+}
+
+impl GpuScattershotSeedSource {
+    /// Sidecar tuning from the host env (`OSS_GPU_N_TRAJ`, `OSS_GPU_HORIZON`,
+    /// `OSS_GPU_TOP_K`); a malformed value is an error, never a silent default.
+    pub fn new(addr: impl Into<String>) -> anyhow::Result<Self> {
+        use crate::config::env_parse;
+        let n_trajectories = env_parse("OSS_GPU_N_TRAJ")?.unwrap_or(65_536);
+        let horizon = env_parse("OSS_GPU_HORIZON")?.unwrap_or(64);
+        let top_k = env_parse("OSS_GPU_TOP_K")?.unwrap_or(8);
+        Ok(Self { client: Arc::new(GpuSidecarClient::new(addr)), n_trajectories, horizon, top_k })
+    }
+}
+
+impl SeedSource for GpuScattershotSeedSource {
+    fn seeds(
+        &self,
+        _base: &mut SM64Game,
+        start: &St,
+        _save: &SaveState,
+        stage: &dyn Objective,
+        rng: &mut SmallRng,
+    ) -> Vec<(Vec<GamePad>, u64)> {
+        let Some(goal) = stage.steer_target(start) else {
+            return Vec::new();
+        };
+        let cam_yaw_rad = start.cam_yaw as f32 * std::f32::consts::PI / 32768.0;
+        let seed: u32 = rng.random();
+        match self.client.mario_scattershot(
+            start.pos,
+            start.vel,
+            goal,
+            start.floor_y,
+            8192.0,
+            cam_yaw_rad,
+            120.0,
+            self.n_trajectories,
+            self.horizon,
+            self.top_k,
+            seed,
+        ) {
+            Ok((_, trajs)) => trajs.into_iter().map(|t| (t.pads, 0u64)).collect(),
+            Err(_) => {
+                self.client.stats.errors.fetch_add(1, Ordering::Relaxed);
+                Vec::new()
+            }
+        }
+    }
+}
+
+/// Checks `OSS_GPU_SIDECAR=<host:port>` and installs [`GpuScattershotSeedSource`]
+/// into `obrrt_search::ga` if reachable (logs once; an unreachable sidecar
+/// never fails a run, a malformed `OSS_GPU_*` value does).
+pub fn maybe_install_from_env() -> anyhow::Result<Option<Arc<GpuSidecarClient>>> {
+    let Some(addr) = obrrt_core::flags::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let src = Arc::new(GpuScattershotSeedSource::new(addr.clone())?);
+    match src.client.call(OP_INFO, &[]) {
+        Ok(_) => {
+            let client = src.client.clone();
+            obrrt_search::ga::set_seed_source(Some(src));
+            obrrt_search::ga::set_policy_seed(Some(true));
+            println!("GPU sidecar connected at {addr} (Op 9 Gen-0 SeedSource active)");
+            Ok(Some(client))
+        }
+        Err(e) => {
+            eprintln!("warning: OSS_GPU_SIDECAR={addr} unreachable ({e}); running CPU-only");
+            Ok(None)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unpack_pad_matches_sidecar_wire_encoding() {
+        // A_BUTTON (0x8000), stick_x = -64 (0xC0), stick_y = 127 (0x7F)
+        let w: u32 = (0x8000u32 << 16) | (0xC0u32 << 8) | 0x7Fu32;
+        let p = unpack_pad(w);
+        assert_eq!((p.button, p.stick_x, p.stick_y), (0x8000, -64, 127));
+    }
+}

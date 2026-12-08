@@ -5,7 +5,7 @@ WHILE ALREADY PITCHING UP so y >= ref_ys[rel] across the rel=1015..1020 sand dun
 and re-converge EXACTLY onto ref_1028 so verbatim rel=1028..1185 hits NW Pokey + all 4 red + 4 pillar coins (c1185=28, ALL 4 BLUE COINS)!
 """
 import ctypes, json, math, os, random, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test walk + Long Jump (Z+A) on u+802..826 to hit EXACT fk=826, rng=0xe5ef (0t error!) AND fv >= 45.0!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -4,11 +4,11 @@ Starts from v053_seed_74c_fast.m64[:94371+725] (rel=725, u=66672, c=19, d<10u, h
 tracks US 7310M u=66672..67594 -> Volcano 22.2 with STRICT coin matching (c == 92, hp >= 0x480),
 then splices verbatim 7310M 579f Volcano (u=67595..68179, d=0.00u) -> 58* @ 6.3 and Frame-0 verifies!"""
 import sys, math, time, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Solve V023 BBH:S1 (Ghost Hunt) exact US 7310M replay on JP WASM (~1,914f, -65f vs v023_opt_v2)."""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

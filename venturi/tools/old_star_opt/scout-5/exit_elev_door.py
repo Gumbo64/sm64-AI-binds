@@ -2,7 +2,7 @@
 """Walk Mario from v041_93c_8rc_seed.m64 (77867f, 93c, 8/8rc) out the elevator door (3818, 205, 760) -> z < 500!"""
 import math, os, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOLS = os.path.join(OBRRT_ROOT, "tools/old_star_opt/scout-5")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C

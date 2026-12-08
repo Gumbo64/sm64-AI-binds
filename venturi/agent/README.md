@@ -3,7 +3,7 @@
 An LLM agent (Claude Code) drives SM64 by keeping a **sliding window of objectives** filled. A background daemon solves them with the **rolling-horizon GA**: population 128, 600-frame plans, one frame committed per generation, a persistent shifted population, pink noise, and γ 0.99 per frame on the objective's ETA. Everything is recorded: inputs (as a commit tree), the objective history, **every GA generation's population**, sparse checkpoints and events. The agent can inspect any state, rewind to any frame or commit, branch, scrap objectives, and re-seed populations. How an agent should drive it is in [AGENT.md](AGENT.md).
 
 ```
-cd objective-rrt-v2
+cd venturi
 CARGO_TARGET_DIR=target-agent nice -n 10 cargo build --release -p obrrt-agent --bin ar
 AR=target-agent/release/ar
 $AR new bob1 --threads 8                    # start: the TAS boot (menus only), castle grounds in control
@@ -52,7 +52,7 @@ Nothing is deleted. A rewind keeps the work in progress as an `abandoned` commit
 
 | selector | meaning |
 |---|---|
-| `{"native": KIND, "key": "sub\|alt", "near": [x,y,z], "within": R}` | an objective-rrt-v2 objective (`objectives/OBJECTIVES.md`, 142 kinds) as `Registry::generate` offers it at the state. Of that kind, the key must contain `key` (alternatives in order), it must be startable there, and it must have a finite ETA. Picks the nearest `near` by steer target, else the lowest ETA. Once resolved it is kept; an objective the Registry stops offering (it only makes object objectives within 5000) stays usable. `ar objectives` lists what is offered |
+| `{"native": KIND, "key": "sub\|alt", "near": [x,y,z], "within": R}` | an venturi objective (`objectives/OBJECTIVES.md`, 142 kinds) as `Registry::generate` offers it at the state. Of that kind, the key must contain `key` (alternatives in order), it must be startable there, and it must have a finite ETA. Picks the nearest `near` by steer target, else the lowest ETA. Once resolved it is kept; an objective the Registry stops offering (it only makes object objectives within 5000) stays usable. `ar objectives` lists what is offered |
 | `{"lambda": TEMPLATE \| "libname", "args": {...}}` | **Objective(b)**: a spec template bound at the base state b, when it becomes the front objective (again after a rewind). `"=EXPR"` strings are expressions; `"$name"` is an arg. Variables: `x y z yaw fv vy floor_y stars coins red_coins health frame level area`. Functions: `sin cos atan2` (degrees), `sqrt abs min max`. The zone defaults to b's. Templates live in `agent/lib/` (`ar lib add/list/show/retire`; retired ones stay on disk) |
 | `{"spec": {...}}` | a spec objective, written on the fly (`../tools/spec/FORMAT.md`: phases, targets, predicates, penalties) |
 | `{"goto": [x,y,z], "zone": Z, "r": 150, "grounded": true}` | inside the sphere; with `grounded`, standing or moving on the ground, controllable. `Z` is a zone as in tools/spec/FORMAT.md: `"castle"` (or `"lobby"`) is inside the castle (level 6), `"grounds"` the castle grounds (level 16), `"castle:1"` the lobby's area 1 |

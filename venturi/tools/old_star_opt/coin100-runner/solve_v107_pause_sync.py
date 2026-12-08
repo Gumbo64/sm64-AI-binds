@@ -7,7 +7,7 @@ Then replays rel=701..1286 (RC#5, RC#6, obj[41], RC#7, BLJ#3, RC#8, STAR BitS:S1
 mashes JP DIALOG 14 -> Bowser 3 (L34A1)!
 """
 import ctypes, json, math, pathlib, random, sys
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

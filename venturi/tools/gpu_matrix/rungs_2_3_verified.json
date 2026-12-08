@@ -1,8 +1,8 @@
 {
   "rung2_v101_0f": {
     "rom": "jp",
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port/chain_v58/stuck_v101_seed.m64",
-    "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_jp_v101.json",
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port/chain_v58/stuck_v101_seed.m64",
+    "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/rng_toggles/bank_jp_v101.json",
     "sites_loaded": 16,
     "zero_f_sites": 16,
     "slice_frames": 6384,
@@ -43,7 +43,7 @@
     "US_V014_WF": {
       "rom": "us",
       "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
-      "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_us_v014.json",
+      "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/rng_toggles/bank_us_v014.json",
       "sites_loaded": 7,
       "zero_f_sites": 6,
       "slice_frames": 2107,
@@ -77,7 +77,7 @@
     "US_V026_BBH": {
       "rom": "us",
       "seed_m64": "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64",
-      "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/rng_toggles/bank_us_v026.json",
+      "toggle_bank": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/rng_toggles/bank_us_v026.json",
       "sites_loaded": 7,
       "zero_f_sites": 4,
       "slice_frames": 2149,

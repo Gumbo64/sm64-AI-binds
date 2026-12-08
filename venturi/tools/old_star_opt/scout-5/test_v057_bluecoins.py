@@ -5,7 +5,7 @@
 3. Exact coin values of Oasis Goombas (slot=6,7,8 -> +1c each?) and static coins (-5920,72,-760..-920) and (-2290..-1970,768,-2180).
 """
 import ctypes, math, os, struct, sys
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

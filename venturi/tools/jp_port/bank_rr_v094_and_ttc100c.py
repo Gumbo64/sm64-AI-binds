@@ -174,7 +174,7 @@ def main():
                 else:
                     seed_p = os.path.join(w1b, f"rr_seed_c{mc}.m64")
                     C.save_m64(seed_p, hdr, out_s[:max(len(raw_ent2), c_idx - 100)] if mc >= 50 else raw_ent2)
-                    a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_rr_jp.json"), os.path.join(w1b, "atlas.json"), st, st + 1, hub=(6, 2))
+                    a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_rr_jp.json"), os.path.join(w1b, "atlas.json"), st, st + 1, hub=(6, 2))
                     out = run_atlas_v2(seed_p, a, os.path.join(w1b, "solve"), f"stars:{st+1}", 3.0, use_gpu=True, use_geo=True)
                     if out:
                         fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)
@@ -218,7 +218,7 @@ def main():
             else:
                 seed_p = os.path.join(w, "ttc_c72_seed.m64")
                 C.save_m64(seed_p, hdr, best_c72 if best_c >= 72 else epads)
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_v2(seed_p, a, os.path.join(w, "solve"), f"stars:{st+1}", 3.0, use_gpu=True, use_geo=True)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=False)

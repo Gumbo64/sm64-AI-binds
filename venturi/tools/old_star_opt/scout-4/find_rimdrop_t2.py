@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Find exact +0f 1-frame west-rim drop Throw #2 (k=4, KBB1=(1,0,0), Mp1<1298.0, ACT_DIVE onto summit, ty2 in ALL_ATAN2S)."""
 import math, os, re, sys
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

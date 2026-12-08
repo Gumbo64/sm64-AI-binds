@@ -8,11 +8,11 @@ Covers every reachable (102 + 4*k) tick slot in <= +15f by combining:
 Verifies every single dial entry + full V102 (0x953f) and V105 (0x5a07) replays on JP baserom.jp.z64!
 """
 import sys, os, json, math, struct, random
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 OUT_DIR = f'{BASE}/runs/old_star_opt/scout-1/ttc_random2'
 os.makedirs(OUT_DIR, exist_ok=True)

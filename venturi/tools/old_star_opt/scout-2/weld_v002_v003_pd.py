@@ -2,7 +2,7 @@
 """Fix V003 roof-edge clearance (score k=414 post-step against REF k=414 (-1043.0, 3448.7, -675.6) with y<3465 & held=1!)
 Tests v2fast_2590 (0f wait!) + fastL6_idle w=0..8 + origL6_idle w=0..8 -> FULL V002+V003 CLEAR!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

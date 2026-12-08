@@ -2,10 +2,10 @@
 """Slice-5 JP smoke probes (strictly 2 CPU threads, 45s each) for HMC:S2, SSL:S6, JRB:S4, JRB:S2."""
 import json, os, shutil, subprocess, sys, time
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SCOUT_DIR = os.path.join(OBRRT_ROOT, "tools/tas120_explore/scouts/scout-5")
 ATLAS_BIN = os.path.join(OBRRT_ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT_ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT_ROOT, "engine/atlases/star120_jp.json")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}
 
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))

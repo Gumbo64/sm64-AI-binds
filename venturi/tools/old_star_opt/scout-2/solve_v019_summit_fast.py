@@ -6,7 +6,7 @@ Mario stands at d_c = 25..65u BEFORE r=2116 -> talks to Koopa at r=2116..2118 (-
 grabs c=100 on r=2191..2193 (overlapping S2 cutscene!), grabs st22, DIALOG_13, S2 (st23) -> L6A1!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 OUT  = f"{BASE}/runs/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")

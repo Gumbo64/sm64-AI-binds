@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Solve exact +0f 1-frame west-rim drop Throw #2 by tuning p40/p41 pushout -> M44.x in [1298.002, 1298.095], d44 in [162.4, 163.5]!"""
 import json, math, os, re, sys
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

@@ -75,7 +75,7 @@ def main():
     index = [e for e in json.loads((VIEWER / "index.json").read_text()) if not e.get("title", "").startswith((PREFIX, TREE, "Mended: ", "Composed: "))]
     date = "2026-11-04T00:00:00Z"
     for title, run, important, doc in ROUTES:
-        d = HERE / "oss2/runs" / run
+        d = HERE / "venturi/runs" / run
         shutil.copyfile(d / "route.m64", out / f"{run}.m64")
         e = {"date": date, "title": PREFIX + title, "description": doc, "file": f"obrrt2/{run}.m64", "start": 1646, "regions": regions(json.load(open(d / "route.json")))}
         if important:

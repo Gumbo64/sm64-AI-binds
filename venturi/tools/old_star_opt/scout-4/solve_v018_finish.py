@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Complete V018 BoB:S1 from v018_after_t3.json -> Dive to star spawn -> JP DIALOG_116 mash -> Frame-1 bhvSpawnedStar catch -> Save Menu -> L6A1!"""
 import json, math, os, re, sys
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(OBRRT, "tools/jp_port"))
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

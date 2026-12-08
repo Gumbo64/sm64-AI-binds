@@ -9,11 +9,11 @@ import subprocess
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = os.path.join(ROOT, "tools/old_star_opt/scout-2")
 OUT_DIR = os.path.join(ROOT, "runs/old_star_opt/scout-2/v041_human")
 ATLAS_BIN = os.path.join(ROOT, "target/release/atlas_search")
-STAR120 = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+STAR120 = os.path.join(ROOT, "engine/atlases/star120_jp.json")
 US_M64 = "/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64"
 US_ROM = "/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64"
 os.makedirs(OUT_DIR, exist_ok=True)

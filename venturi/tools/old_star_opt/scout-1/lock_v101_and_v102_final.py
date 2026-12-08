@@ -4,11 +4,11 @@
   Part B: Lock V102 (L14A2 rng == 0x953f, spd == 2) via (V097,V099) -> RR-to-TTC -> V101_slow0 -> TTC micro-dial!
 """
 import sys, os, json, math, struct, itertools
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-ROOT = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+ROOT = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 OUT_DIR = f'{ROOT}/runs/old_star_opt/scout-1/ttc_random2'
 A_BTN, B_BTN, Z_BTN = 0x8000, 0x4000, 0x2000
 NEUT = GamePad(0, 0, 0)

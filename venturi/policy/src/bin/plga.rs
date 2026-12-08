@@ -1,7 +1,7 @@
 //! plga <rom> <problem> run   [--seeds n] [--threads n] [--budgets a,b,c,d] [--lib dir] [--pool a,b,c|all] [--pop n]
 //!                            [--nomarket] [--no-fine] [--mpc] [--no-seed0] [--no-eps] [--no-tune] [--no-repol] [--lib2 dir] [--rows file.tsv] [--genomes file] [--out file.json]
 //! plga <rom> <problem> adapt [--lib dir] [--n starts]     closed-loop property check (later segment re-reacts)
-//! Run from objective-rrt-v2. Needs the `ga` feature. Genome = list of (policy + args/seed | pink seed, hold frames).
+//! Run from venturi. Needs the `ga` feature. Genome = list of (policy + args/seed | pink seed, hold frames).
 #[cfg(not(feature = "ga"))]
 fn main() {
     eprintln!("build with --features ga");

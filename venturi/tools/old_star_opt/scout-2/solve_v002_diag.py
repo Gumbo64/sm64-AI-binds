@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Diagnostic: with exA=1 dive=823 + entry=0xa0b9, test (A) synced DIALOG_55 + 0xe5ef at u+835 vs (B) raw 0x9682!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

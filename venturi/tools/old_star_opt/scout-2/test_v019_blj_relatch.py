@@ -4,7 +4,7 @@
 - Stage 2 (k=229..306): block+single CD onto REF k=305 (dp306 < 5u, act=0x04808459)
 - Stage 3 (k=307..360): CD onto REF k=355 (pos=(3017.5, 852.0, 3992.1), BLJ launch!) -> replay k=361..1827 -> c>=99 & k580z<1000!"""
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

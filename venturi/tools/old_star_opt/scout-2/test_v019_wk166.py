@@ -5,7 +5,7 @@ tracks w19 across flat ground k=184..305 (catching up 1f!) -> hits k=306..353 BL
 Koopa clears k=543 bridge (-45f!) -> arrives at summit at r=2058 while Mario has c=99 at r=2040!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

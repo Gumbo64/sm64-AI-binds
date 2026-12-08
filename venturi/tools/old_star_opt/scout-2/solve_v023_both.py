@@ -5,7 +5,7 @@
 2) v023_opt_v2.m64 (ts74 ends rel=1769, Mario at (908, 50, 1765)!):
    Test fast Dive-Rollout / LJ + East Wall-Kick OR North Wall-Kick / Stairs -> beat v023_opt_v2's rel_wk=1830 & star=1863 -> dur <= 1955f!"""
 import sys, math, struct
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """V019 BoB:100c+S2 Exact 1-Frame Overlap via braking `back` frames before `thr_hf=8, lj=True`'s proven `early=True` Coin #100 touch!"""
 import sys, math, struct
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 IN_M64 = f'{BASE}/tools/old_star_opt/scout-6/v019_7310m_summit_99c_LEGAL.m64'
 
 def yaw_diff(a, b):

@@ -5,7 +5,7 @@
 - k=228..1827: hits BLJ at k=307..354 -> Koopa clears k=543 bridge (-45f!) -> arrives at summit r=2058 with c=99!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

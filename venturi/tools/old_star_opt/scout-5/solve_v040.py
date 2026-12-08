@@ -2,7 +2,7 @@
 """Solve #12 V040 CotMC:S1 (+373f -> ~0..+10f!) continuously from tools/jp_port/chain/v039.m64!"""
 import json, os, struct, sys
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_RUNS = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5")
 sys.path.insert(0, os.path.join(OBRRT_ROOT, "tools/jp_port"))
 import jp_core as C

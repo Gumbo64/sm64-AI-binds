@@ -2,11 +2,11 @@
 """Time-slip exact reconvergence from v053_zslip_progress.m64[:94371+874] (+0f, u=66821, c=32/32, d=22.6u)!
 Tracks US 7310M u=66821..67594 -> Mr. I #2 (+5c) -> Volcano 22.2 (c=92, hp=0x880) -> verbatim 579f Volcano!"""
 import sys, math, time, struct, shutil, os
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

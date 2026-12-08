@@ -2,11 +2,11 @@
 """1) Test if 7310M V053 Volcano (22.2, rel=1360..1944, 584f) is 100% Trivial Lockstep on JP from arbitrary GT/RNG!
    2) Save clean continuous rel=451 (22c, riding shell!) seed from chain/v052.m64 for 1T atlas_search!"""
 import sys, math
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

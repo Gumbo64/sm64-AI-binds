@@ -1,9 +1,9 @@
 import os, sys, struct, shutil, ctypes, random
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core
 from sm64_binds import SM64GameGenerator
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 SRC = f"{ROOT}/tools/old_star_opt/scout-4/v096_ballistic_seed.m64"
 DST = f"{ROOT}/runs/old_star_opt/scout-4/v096_rr_s4_onpace.m64"
 V95 = f"{ROOT}/tools/jp_port/chain/v095.m64"

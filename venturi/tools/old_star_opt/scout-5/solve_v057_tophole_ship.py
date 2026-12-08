@@ -7,11 +7,11 @@
 """
 import copy, json, os, shutil, subprocess, sys, time
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOLS = os.path.join(OBRRT_ROOT, "tools/old_star_opt/scout-5")
 OUT_RUNS = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5")
 ATLAS_BIN = os.path.join(OBRRT_ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT_ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT_ROOT, "engine/atlases/star120_jp.json")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}
 PRE_LEN = 104205
 US_VISIT_LEN = 2536

@@ -21,7 +21,7 @@ import pass1_helpers as H
 from close_last_4_stars import verify_full_120_ending, PASS1_OUT, CONTINUOUS_OUT
 from splice_pass1_109_to_120 import make_gp_pads
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CLEANUP = os.path.join(ROOT, "runs/jp120_cleanup")
 IN_CKPT = os.path.join(CLEANUP, "ckpt_119star_rr_s6.m64")
 

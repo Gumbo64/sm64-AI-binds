@@ -4,9 +4,9 @@
 use std::time::Duration;
 
 use anyhow::Result;
-use oss2_p2p::bridge::{Publish, Round};
-use oss2_p2p::keyfile;
-use oss2_p2p::node::{self, Config, Node};
+use venturi_p2p::bridge::{Publish, Round};
+use venturi_p2p::keyfile;
+use venturi_p2p::node::{self, Config, Node};
 use sm64_binds::GamePad;
 use tokio::time::timeout;
 
@@ -20,7 +20,7 @@ fn cfg(key: Option<iroh::SecretKey>, port: u16, join: Vec<iroh::EndpointAddr>) -
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn restart_keeps_endpoint_id_and_old_ticket_works() -> Result<()> {
-    let dir = std::env::temp_dir().join(format!("oss2-identity-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("venturi-identity-{}", std::process::id()));
     std::fs::create_dir_all(&dir)?;
     let keyf = dir.join("seed.key");
     // A free port to keep across the restart (local tickets carry addresses).

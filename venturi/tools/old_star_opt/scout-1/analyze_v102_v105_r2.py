@@ -6,11 +6,11 @@
 4. Check exact distance from V104 JP exit (0x1f5a) -> V105 (0x5a07) [114 ticks] and V102 JP exit (0xf8fb) -> V103 (0xea26) [122 ticks].
 """
 import sys, os, struct, json
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 US_TAS = '/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64'
 US_ROM = '/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64'
 

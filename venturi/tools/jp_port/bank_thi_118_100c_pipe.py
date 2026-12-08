@@ -12,7 +12,7 @@ import os
 import pathlib
 import sys
 
-ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2")
+ROOT = pathlib.Path("/workspaces/sm64-combined/sm64-AI-binds/venturi")
 sys.path.insert(0, str(ROOT / "tools/jp_port"))
 sys.path.insert(0, str(ROOT / "tools/old_star_opt/coin100-runner"))
 
@@ -176,7 +176,7 @@ def main():
         if run.coins() < 100:
             import json
             a_path = str(CLEANUP / "atlas_thi_118_tiny_close.json")
-            d = json.load(open(str(ROOT / "oss2/atlases/coin100_thi_jp.json")))
+            d = json.load(open(str(ROOT / "engine/atlases/coin100_thi_jp.json")))
             for ch in d["atlas"]["children"]:
                 if ch.get("kind") == "Stage":
                     p = ch["params"]

@@ -20,8 +20,8 @@ OUT = os.path.join(R.BB, "logs", "rlv2", "seed2")
 Q2 = "logs/mend/q15-s2-star4-8492.m64"
 Q3 = "logs/mend/q15-s3-star5-11672.m64"
 K = "logs/mend/king-3541.m64"
-S = "oss2/runs/legs-speed-blj-fresh-s1/route.m64"
-W = "oss2/runs/legs-fast-king-walk-s1/route.m64"
+S = "venturi/runs/legs-speed-blj-fresh-s1/route.m64"
+W = "venturi/runs/legs-fast-king-walk-s1/route.m64"
 RT = os.path.join(R.V2, "tools", "spec", "routes")
 # name, source movie, start frame, leg: (route file, leg name) or end frame (a stretch: reach the route's position there)
 GROUPS = {

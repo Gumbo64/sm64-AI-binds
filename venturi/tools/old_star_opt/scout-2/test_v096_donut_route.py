@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Test V096 RR:S4 lower-route jump from y=-1116 platform directly onto (-690,-1935,6257) OR Donut Blocks (230/25/-179, -2089, 6564) OR (332..844, -1935..-1526, 6257) on baserom.jp.z64!"""
 import sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad

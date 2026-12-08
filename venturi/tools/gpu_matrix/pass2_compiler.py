@@ -27,7 +27,7 @@ import sys
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
@@ -35,7 +35,7 @@ from gpu_matrix.dp_stitcher import MultiSolutionPortfolioDP
 from gpu_matrix.solve_hub_edges import fix_jp_m64_header
 from gpu_matrix.state_hash import save_snapshot, load_snapshot
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CHAIN = os.path.join(ROOT, "tools/jp_port/chain")
 PORTFOLIO_PATH = os.path.join(ROOT, "tools/gpu_matrix/visit_portfolio.json")
 OUT_DIR = os.path.join(ROOT, "runs/pass2_compile")
@@ -557,7 +557,7 @@ def try_guide_m64_bridge(
     target_stars = int(s_live.stars) + req_stars_delta
 
     # Derive focused single-visit atlas directly from star120_jp.json (read-only) so schema is 100% valid!
-    base_atlas_path = os.path.join(ROOT, "oss2/atlases/star120_jp.json")
+    base_atlas_path = os.path.join(ROOT, "engine/atlases/star120_jp.json")
     atlas = json.load(open(base_atlas_path))
     atlas["version"] = "jp"
     dw = atlas.setdefault("config", {}).setdefault("directive_weights", {})

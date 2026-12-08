@@ -1,11 +1,11 @@
 import os, sys, json, time, shutil
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/old_star_opt/scout-4")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/old_star_opt/scout-4")
 import jp_core
 from sm64_binds import SM64GameGenerator
 from subzero_sweep_driver import run_visit, load_ledger
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 
 # Auto-detect exact end state (end_l, end_a, end_st) for each chain visit before running!
 CANDS = [

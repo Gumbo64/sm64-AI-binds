@@ -4,7 +4,7 @@ Loads our clockwise v040_clockwise_seed.m64 (75202f) and guides it onto US 7310M
 (54390..54773) from post-DIALOG_011 (74700f) -> automatic cross-game segment grafting -> L6A3!"""
 import json, os, shutil, subprocess, sys, time
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOLS = os.path.join(OBRRT_ROOT, "tools/old_star_opt/scout-5")
 OUT_RUNS = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5")
 ATLAS_BIN = os.path.join(OBRRT_ROOT, "target/release/atlas_search")

@@ -11,7 +11,7 @@ import os
 import time
 from typing import Any, Dict, List
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_JSON = os.path.join(ROOT, "tools/gpu_matrix/hub_matrix_solved.json")
 
 # Canonical name mapping so tas120-explorer's `bsmt_*` / `3f_*` align cleanly with manifest edge_names

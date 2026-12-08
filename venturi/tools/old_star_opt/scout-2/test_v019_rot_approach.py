@@ -4,7 +4,7 @@ to trigger Koopa talk on r=99 or r=100 so JP's 1 extra slide frame lands Mario A
 with fv~50.6 and koopa_yaw~-5790, then replay US 7310M inputs -> Koopa clears bridge (-45f!)!
 """
 import math, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 WORK = f"{BASE}/tools/old_star_opt/scout-2"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc

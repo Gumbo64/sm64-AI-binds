@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """End-to-End Integration Test for:
-  1. `oss2/tools/oss2_gpu_sidecar.py` binary TCP protocol (Ops 1, 6, 7, 8, 9) on RTX 4080.
+  1. `engine/tools/venturi_gpu_sidecar.py` binary TCP protocol (Ops 1, 6, 7, 8, 9) on RTX 4080.
   2. `atlas_search --matrix-seeds <dir>` manifest export -> JSONL ingestion -> `solve_from_atlas_jsonl` DP.
-  3. Bit-exact 64-bit FNV-1a `StateHash` reference vectors (for Rust `oss2` cross-check!).
+  3. Bit-exact 64-bit FNV-1a `StateHash` reference vectors (for Rust `venturi` cross-check!).
 """
 
 from __future__ import annotations
@@ -19,12 +19,12 @@ import numpy as np
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.dirname(THIS_DIR)
-OSS2_TOOLS_DIR = os.path.abspath(os.path.join(TOOLS_DIR, "..", "oss2", "tools"))
-for p in (TOOLS_DIR, OSS2_TOOLS_DIR):
+VENTURI_TOOLS_DIR = os.path.abspath(os.path.join(TOOLS_DIR, "..", "venturi", "tools"))
+for p in (TOOLS_DIR, VENTURI_TOOLS_DIR):
     if p not in sys.path:
         sys.path.insert(0, p)
 
-import oss2_gpu_sidecar as sidecar  # noqa: E402
+import venturi_gpu_sidecar as sidecar  # noqa: E402
 from gpu_matrix.dp_stitcher import solve_from_atlas_jsonl  # noqa: E402
 from gpu_matrix.matrix_runner import MatrixRunner  # noqa: E402
 from gpu_matrix.state_hash import (  # noqa: E402

@@ -8,11 +8,11 @@ Also auto-splices verbatim 1,179f L8A2 onto any improved TopHole (>=57c) L8A2 en
 """
 import copy, json, os, shutil, struct, subprocess, sys, time
 
-OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT_ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_TOOLS = os.path.join(OBRRT_ROOT, "tools/old_star_opt/scout-5")
 OUT_RUNS = os.path.join(OBRRT_ROOT, "runs/old_star_opt/scout-5")
 ATLAS_BIN = os.path.join(OBRRT_ROOT, "target/release/atlas_search")
-STAR120_JP = os.path.join(OBRRT_ROOT, "oss2/atlases/star120_jp.json")
+STAR120_JP = os.path.join(OBRRT_ROOT, "engine/atlases/star120_jp.json")
 OPT1_M64 = os.path.join(OBRRT_ROOT, "runs/old_star_opt/tas120-explorer/v057_opt.m64")
 ALWAYS_KEEP = {"Busy", "Dialog", "SaveMenu", "ActSelect"}
 PRE_LEN = 104205

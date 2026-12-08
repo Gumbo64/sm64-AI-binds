@@ -14,9 +14,9 @@
     "duration": 438,
     "stars_before": 19,
     "stars_after": 20,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v017_bob_s6_death.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v017_bob_s6_death.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v017_bob_s6_death.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v017_bob_s6_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v017_bob_s6_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v017_bob_s6_death.json"
   },
   {
     "name": "v043_hmc_s3_death",
@@ -33,9 +33,9 @@
     "duration": 517,
     "stars_before": 47,
     "stars_after": 48,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v043_hmc_s3_death.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v043_hmc_s3_death.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v043_hmc_s3_death.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v043_hmc_s3_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v043_hmc_s3_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v043_hmc_s3_death.json"
   },
   {
     "name": "v044_hmc_s4_death",
@@ -52,9 +52,9 @@
     "duration": 509,
     "stars_before": 48,
     "stars_after": 49,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v044_hmc_s4_death.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v044_hmc_s4_death.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v044_hmc_s4_death.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v044_hmc_s4_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v044_hmc_s4_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v044_hmc_s4_death.json"
   },
   {
     "name": "v045_hmc_s5_death",
@@ -71,9 +71,9 @@
     "duration": 509,
     "stars_before": 49,
     "stars_after": 50,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v045_hmc_s5_death.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v045_hmc_s5_death.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v045_hmc_s5_death.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v045_hmc_s5_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v045_hmc_s5_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v045_hmc_s5_death.json"
   },
   {
     "name": "v046_hmc_s6_death",
@@ -90,9 +90,9 @@
     "duration": 509,
     "stars_before": 50,
     "stars_after": 51,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v046_hmc_s6_death.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v046_hmc_s6_death.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v046_hmc_s6_death.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v046_hmc_s6_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v046_hmc_s6_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v046_hmc_s6_death.json"
   },
   {
     "name": "v069_ttm_s2_death",
@@ -112,9 +112,9 @@
     "duration": 933,
     "stars_before": 75,
     "stars_after": 76,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v069_ttm_s2_death.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v069_ttm_s2_death.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v069_ttm_s2_death.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v069_ttm_s2_death.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v069_ttm_s2_death.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v069_ttm_s2_death.json"
   },
   {
     "name": "v029_vcutm_sblj",
@@ -132,9 +132,9 @@
     "duration": 387,
     "stars_before": 33,
     "stars_after": 33,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v029_vcutm_sblj.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v029_vcutm_sblj.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v029_vcutm_sblj.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v029_vcutm_sblj.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v029_vcutm_sblj.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v029_vcutm_sblj.json"
   },
   {
     "name": "v018_bob_s1_kbb",
@@ -151,9 +151,9 @@
     "duration": 1091,
     "stars_before": 20,
     "stars_after": 21,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v018_bob_s1_kbb.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v018_bob_s1_kbb.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v018_bob_s1_kbb.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v018_bob_s1_kbb.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v018_bob_s1_kbb.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v018_bob_s1_kbb.json"
   },
   {
     "name": "v037_bowser2",
@@ -170,9 +170,9 @@
     "duration": 1056,
     "stars_before": 41,
     "stars_after": 41,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v037_bowser2.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v037_bowser2.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v037_bowser2.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v037_bowser2.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v037_bowser2.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v037_bowser2.json"
   },
   {
     "name": "v040_cotmc",
@@ -190,9 +190,9 @@
     "duration": 702,
     "stars_before": 43,
     "stars_after": 44,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v040_cotmc.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v040_cotmc.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v040_cotmc.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v040_cotmc.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v040_cotmc.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v040_cotmc.json"
   },
   {
     "name": "v059_ssl_eyerok",
@@ -211,9 +211,9 @@
     "duration": 1509,
     "stars_before": 65,
     "stars_after": 66,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v059_ssl_eyerok.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v059_ssl_eyerok.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v059_ssl_eyerok.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v059_ssl_eyerok.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v059_ssl_eyerok.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v059_ssl_eyerok.json"
   },
   {
     "name": "v080_thi_wiggler",
@@ -232,9 +232,9 @@
     "duration": 1366,
     "stars_before": 88,
     "stars_after": 89,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v080_thi_wiggler.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v080_thi_wiggler.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v080_thi_wiggler.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v080_thi_wiggler.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v080_thi_wiggler.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v080_thi_wiggler.json"
   },
   {
     "name": "v030_ddd_100c_s3",
@@ -252,9 +252,9 @@
     "duration": 2757,
     "stars_before": 33,
     "stars_after": 35,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v030_ddd_100c_s3.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v030_ddd_100c_s3.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v030_ddd_100c_s3.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v030_ddd_100c_s3.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v030_ddd_100c_s3.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v030_ddd_100c_s3.json"
   },
   {
     "name": "v091_wdw_100c_s5",
@@ -272,9 +272,9 @@
     "duration": 1837,
     "stars_before": 100,
     "stars_after": 102,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v091_wdw_100c_s5.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v091_wdw_100c_s5.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v091_wdw_100c_s5.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v091_wdw_100c_s5.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v091_wdw_100c_s5.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v091_wdw_100c_s5.json"
   },
   {
     "name": "v094_rr_100c_s6",
@@ -291,9 +291,9 @@
     "duration": 2114,
     "stars_before": 104,
     "stars_after": 106,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v094_rr_100c_s6.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v094_rr_100c_s6.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v094_rr_100c_s6.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v094_rr_100c_s6.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v094_rr_100c_s6.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v094_rr_100c_s6.json"
   },
   {
     "name": "v101_ttc_100c_s6",
@@ -313,9 +313,9 @@
     "duration": 1471,
     "stars_before": 112,
     "stars_after": 114,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v101_ttc_100c_s6.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v101_ttc_100c_s6.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v101_ttc_100c_s6.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v101_ttc_100c_s6.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v101_ttc_100c_s6.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v101_ttc_100c_s6.json"
   },
   {
     "name": "v038_mips1",
@@ -331,9 +331,9 @@
     "duration": 1283,
     "stars_before": 41,
     "stars_after": 43,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v038_mips1.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v038_mips1.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v038_mips1.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v038_mips1.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v038_mips1.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v038_mips1.json"
   },
   {
     "name": "v047_mips2",
@@ -349,9 +349,9 @@
     "duration": 739,
     "stars_before": 51,
     "stars_after": 52,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v047_mips2.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v047_mips2.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v047_mips2.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v047_mips2.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v047_mips2.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v047_mips2.json"
   },
   {
     "name": "v081_sl_100c_s5",
@@ -369,9 +369,9 @@
     "duration": 1413,
     "stars_before": 89,
     "stars_after": 91,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v081_sl_100c_s5.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v081_sl_100c_s5.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v081_sl_100c_s5.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v081_sl_100c_s5.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v081_sl_100c_s5.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v081_sl_100c_s5.json"
   },
   {
     "name": "v106_wmotr",
@@ -388,9 +388,9 @@
     "duration": 1226,
     "stars_before": 118,
     "stars_after": 119,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v106_wmotr.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v106_wmotr.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v106_wmotr.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v106_wmotr.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v106_wmotr.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v106_wmotr.json"
   },
   {
     "name": "v107_bits",
@@ -407,9 +407,9 @@
     "duration": 1468,
     "stars_before": 119,
     "stars_after": 120,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v107_bits.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v107_bits.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v107_bits.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v107_bits.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v107_bits.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v107_bits.json"
   },
   {
     "name": "v000_vcutm",
@@ -426,9 +426,9 @@
     "duration": 832,
     "stars_before": 0,
     "stars_after": 1,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v000_vcutm.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v000_vcutm.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v000_vcutm.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v000_vcutm.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v000_vcutm.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v000_vcutm.json"
   },
   {
     "name": "v009_totwc",
@@ -445,9 +445,9 @@
     "duration": 683,
     "stars_before": 10,
     "stars_after": 11,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v009_totwc.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v009_totwc.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v009_totwc.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v009_totwc.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v009_totwc.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v009_totwc.json"
   },
   {
     "name": "v016_wf_s6_cless",
@@ -464,9 +464,9 @@
     "duration": 319,
     "stars_before": 18,
     "stars_after": 19,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v016_wf_s6_cless.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v016_wf_s6_cless.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v016_wf_s6_cless.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v016_wf_s6_cless.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v016_wf_s6_cless.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v016_wf_s6_cless.json"
   },
   {
     "name": "v015_wf_s5_owlless",
@@ -483,9 +483,9 @@
     "duration": 422,
     "stars_before": 17,
     "stars_after": 18,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v015_wf_s5_owlless.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v015_wf_s5_owlless.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v015_wf_s5_owlless.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v015_wf_s5_owlless.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v015_wf_s5_owlless.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v015_wf_s5_owlless.json"
   },
   {
     "name": "v036_bitfs",
@@ -502,9 +502,9 @@
     "duration": 1611,
     "stars_before": 40,
     "stars_after": 41,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v036_bitfs.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v036_bitfs.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v036_bitfs.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v036_bitfs.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v036_bitfs.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v036_bitfs.json"
   },
   {
     "name": "v049_lll_s6_volcano",
@@ -522,9 +522,9 @@
     "duration": 642,
     "stars_before": 53,
     "stars_after": 54,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v049_lll_s6_volcano.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v049_lll_s6_volcano.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v049_lll_s6_volcano.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v049_lll_s6_volcano.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v049_lll_s6_volcano.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v049_lll_s6_volcano.json"
   },
   {
     "name": "v070_ttm_100c_s3",
@@ -544,9 +544,9 @@
     "duration": 2594,
     "stars_before": 76,
     "stars_after": 78,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v070_ttm_100c_s3.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v070_ttm_100c_s3.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v070_ttm_100c_s3.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v070_ttm_100c_s3.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v070_ttm_100c_s3.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v070_ttm_100c_s3.json"
   },
   {
     "name": "v100_ttc_clock_entry",
@@ -564,9 +564,9 @@
     "duration": 312,
     "stars_before": 111,
     "stars_after": 112,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v100_ttc_clock_entry.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v100_ttc_clock_entry.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v100_ttc_clock_entry.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v100_ttc_clock_entry.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v100_ttc_clock_entry.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v100_ttc_clock_entry.json"
   },
   {
     "name": "v059_ssl_eyerok_arena",
@@ -584,9 +584,9 @@
     "duration": 1509,
     "stars_before": 65,
     "stars_after": 66,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v059_ssl_eyerok_arena.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v059_ssl_eyerok_arena.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v059_ssl_eyerok_arena.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v059_ssl_eyerok_arena.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v059_ssl_eyerok_arena.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v059_ssl_eyerok_arena.json"
   },
   {
     "name": "v080_thi_wiggler_cave",
@@ -604,9 +604,9 @@
     "duration": 1366,
     "stars_before": 88,
     "stars_after": 89,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v080_thi_wiggler_cave.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v080_thi_wiggler_cave.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v080_thi_wiggler_cave.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v080_thi_wiggler_cave.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v080_thi_wiggler_cave.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v080_thi_wiggler_cave.json"
   },
   {
     "name": "v108_bowser3_ending",
@@ -624,8 +624,8 @@
     "duration": 1109,
     "stars_before": 120,
     "stars_after": 120,
-    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/seeds/v108_bowser3_ending.m64",
-    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases/v108_bowser3_ending.json",
-    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/tas120_explore/atlases_v2/v108_bowser3_ending.json"
+    "seed_m64": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/seeds/v108_bowser3_ending.m64",
+    "atlas_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases/v108_bowser3_ending.json",
+    "atlas_v2_json": "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/tas120_explore/atlases_v2/v108_bowser3_ending.json"
   }
 ]

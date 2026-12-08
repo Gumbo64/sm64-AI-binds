@@ -37,9 +37,9 @@ test gp/movies/q16-off-s3-speedchain.m64 2580
 train ref/tas/full-120star-2026-U.m64 27406
 train ref/tas/full-120star-2026-U.m64 27428
 train ref/tas/full-120star-2026-U.m64 27451
-train oss2/runs/legs-speedchain-test3/route.m64 2435
-train oss2/runs/legs-speedchain-test3/route.m64 2459
-train oss2/runs/legs-speedchain-test3/route.m64 2483
+train venturi/runs/legs-speedchain-test3/route.m64 2435
+train venturi/runs/legs-speedchain-test3/route.m64 2459
+train venturi/runs/legs-speedchain-test3/route.m64 2483
 train ref/tas/full-120star-2012-U.m64 27680
 train ref/tas/full-120star-2012-U.m64 27699
 train ref/tas/full-120star-2012-U.m64 27718
@@ -49,9 +49,9 @@ train ref/tas/full-120star-2026-U.m64 24653
 train ref/tas/full-120star-rikku-U.m64 40555
 train ref/tas/full-120star-rikku-U.m64 40583
 train ref/tas/full-120star-rikku-U.m64 40612
-val oss2/runs/legs-speedchain-test2/route.m64 2434
-val oss2/runs/legs-speedchain-test2/route.m64 2458
-val oss2/runs/legs-speedchain-test2/route.m64 2483
+val venturi/runs/legs-speedchain-test2/route.m64 2434
+val venturi/runs/legs-speedchain-test2/route.m64 2458
+val venturi/runs/legs-speedchain-test2/route.m64 2483
 val ref/tas/full-120star-rikku-U.m64 41440
 val ref/tas/full-120star-rikku-U.m64 41463
 val ref/tas/full-120star-rikku-U.m64 41486

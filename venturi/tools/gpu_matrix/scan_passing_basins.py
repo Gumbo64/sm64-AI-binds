@@ -15,13 +15,13 @@ import sys
 import time
 from typing import Any, Dict, List, Tuple
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools")
 from gpu_matrix import ensure_paths
 ensure_paths()
 import jp_core
 from gpu_matrix.state_hash import RNG_INDEX, RNG_CYCLE_LEN, RNG_FROM_INDEX, save_snapshot, load_snapshot
 
-BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE_DIR = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 CHAIN_DIR = os.path.join(BASE_DIR, "tools/jp_port/chain")
 OUT_DIR = os.path.join(BASE_DIR, "runs/gpu_matrix_opt")
 os.makedirs(OUT_DIR, exist_ok=True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage 3: correct the tiny 2.8u penguin-bump offset on u+1345..1415 -> dp<0.002u -> FULL V002+V003 CLEAR!"""
 import struct, sys, math, json
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

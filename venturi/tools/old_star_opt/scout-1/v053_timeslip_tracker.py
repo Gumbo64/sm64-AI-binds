@@ -4,11 +4,11 @@ starting from our verified continuous v053_seed_rel452_23c.m64 (+739f, 23c, fv=6
 When JP lands 1f late on a 1-frame jump edge (like rel=462!), allows 1-frame JP step (dt=+1)
 so JP catches the jump pad cleanly and resumes tracking US 7310M at +1f offset!"""
 import sys, math, time
-sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port')
+sys.path.insert(0, '/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port')
 import jp_core as C
 from sm64_binds import SM64GameGenerator, GamePad
 
-BASE = '/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2'
+BASE = '/workspaces/sm64-combined/sm64-AI-binds/venturi'
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)
 us_gen = SM64GameGenerator.from_file(C.US_ROM)
 

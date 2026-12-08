@@ -3,7 +3,7 @@
 grid at H=256, seed 5, 128 starts) rebuilt from its data without a game pool, plus training and
 validation starts from its training movies (other runs than the held-out one).
 
-  cd objective-rrt-v2; ../backbone/.venv/bin/python gp/mkfollow.py
+  cd venturi; ../backbone/.venv/bin/python gp/mkfollow.py
 
 Writes gp/cases/follow.txt and the traces as raw movies in runs/gp/follow_movies/."""
 import os, random, subprocess, sys, csv, tempfile

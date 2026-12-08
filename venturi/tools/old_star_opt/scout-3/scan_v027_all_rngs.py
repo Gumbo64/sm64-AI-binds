@@ -6,11 +6,11 @@ import os
 import sys
 import time
 
-sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0, "/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 from sm64_binds import SM64GameGenerator
 import jp_core as C
 
-OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+OBRRT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 OUT_JSON = os.path.join(OBRRT, "tools/old_star_opt/scout-3/v027_passing_rngs.json")
 
 jp_gen = SM64GameGenerator.from_file(C.JP_ROM)

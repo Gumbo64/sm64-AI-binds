@@ -2,9 +2,9 @@
 """Sweep the L10A2 entry rng (master gt phase kept) for the OLD V081 inputs; success = same coins at checkpoints and (L6A2, sl 0x50, 91 stars) at the end.
 Usage: sweep_v081_entry_rng.py <lo_idx> <hi_idx> <out.tsv>   (idx = position in the 65114 rng cycle)"""
 import sys, struct
-sys.path.insert(0,"/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/tools/jp_port")
+sys.path.insert(0,"/workspaces/sm64-combined/sm64-AI-binds/venturi/tools/jp_port")
 import jp_core as jc
-R="/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2/"
+R="/workspaces/sm64-combined/sm64-AI-binds/venturi/"
 def rstep(x):
     if x == 0x560A: x = 0
     s0 = (x & 0xFF) << 8; s0 ^= x

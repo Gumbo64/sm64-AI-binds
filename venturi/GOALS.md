@@ -1,4 +1,4 @@
-# objective-rrt-v2: how objectives are written
+# venturi: how objectives are written
 
 v2 is a copy of objective-rrt. The engine (tree, pool, rate sampler, dense adds, model hooks, switches) is unchanged. Two things changed:
 
@@ -57,7 +57,7 @@ v1 had `base_heuristic = dist / 400`, `arrival_scale = 400`, `progress = -min di
 
 The search runs on the US or the JP ROM (`obrrt2 <rom>`, `SM64_ROM`; the version is detected from the ROM, `core/src/version.rs`). Objectives are the same on both. An objective that relies on version-specific behaviour says so with `Objective::versions()` (empty, the default, = every version); spec objectives take `"versions": "us" | "jp" | [...]`. Generators drop objectives tagged for another version. Tagged so far: JRB's stone-pillar star, an ! box in US and a bare star in JP (levels/jrb/script.c): `Mission::ReachBox` for it and `Jrb::PillarCannonless` / `Jrb::PillarHyper` are US only, a `Mission::ReachStar` spot JP only.
 
-Everything saved says its version: `game_version` in run directories (their tree.bin and raw .m64s), `"version"` in summary.json, stats.json, route.json, agent sessions and oss2 atlases, the ROM CRC and country code in oss2's .m64 headers. Missing = US. Loading a run, session or tree of another version than the game's fails; an atlas of another version only warns. Memory addresses are per version (`core/src/layout/`, `tools/gen_layout.py us|jp <map>`).
+Everything saved says its version: `game_version` in run directories (their tree.bin and raw .m64s), `"version"` in summary.json, stats.json, route.json, agent sessions and venturi atlases, the ROM CRC and country code in venturi's .m64 headers. Missing = US. Loading a run, session or tree of another version than the game's fails; an atlas of another version only warns. Memory addresses are per version (`core/src/layout/`, `tools/gen_layout.py us|jp <map>`).
 
 ## Scope: castle + BoB only
 
@@ -104,7 +104,7 @@ Off, nodes.csv and tree.bin are byte-identical to before; events.jsonl only gain
 `OBRRT_POSTIME=near` (default): PosTime no longer targets b itself. From each b, `OBRRT_POSTIME_N` (2) candidate points are drawn like PosDist's (r 300–2500, random angle, dy −300..900); a candidate is kept only if some tree node in b's zone and progress context (keys, stars, collected set with OBRRT_STARSET_KEY) has been within 150 of it, and its deadline is that record (the earliest such frame, minus `OBRRT_POSTIME_MARGIN`). Done = within 150 before the deadline; Lost past it, or when even 60 u/frame can't make it; ETA `frames_for(dist)`. Starts only from b's context. Key: zone, context, the point's 400-unit cell and the deadline's `OBRRT_POSTIME_BUCKET` (10 frames) bucket, so a tighter record is a new pool entry. `OBRRT_PACE` still applies its ladder deadline on top (rung hashed from b and the point).
 
 - **Records** (core/src/records.rs): `obrrt_core::earliest_near(zone, ctx, p, radius)`, read-only, on a per-(zone, context) grid of 256-unit cells holding (frame, position) sorted by frame; a query checks exact distances over the overlapped cells. The search builds it only when the generator asks (`Generator::wants_records`), adds every node in `Tree::add` (merge order, so generation in the plan phase sees a deterministic tree) and installs it on the planning thread. Counted in `mem_bytes` and `OBRRT_MEM_DIAG`, not in the save budget.
-- **Default change:** this alters v2's default trees (extra RNG draws per b, different PosTime objectives). Runs comparable with builds/v2g and earlier need `OBRRT_POSTIME=self` (the old PosTime at b; byte-identical to v2g). Drivers that keep no records (labs, oss2) fall back to the old PosTime.
+- **Default change:** this alters v2's default trees (extra RNG draws per b, different PosTime objectives). Runs comparable with builds/v2g and earlier need `OBRRT_POSTIME=self` (the old PosTime at b; byte-identical to v2g). Drivers that keep no records (labs, venturi) fall back to the old PosTime.
 
 ## Free setups (`OBRRT_FREE_SETUP=1`, objectives/src/extra/tech/freesetup.rs; off by default)
 

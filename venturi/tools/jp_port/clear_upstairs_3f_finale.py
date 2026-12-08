@@ -189,7 +189,7 @@ def main():
                     print(f"  [WIN!! DONOR] RR:100c -> {st}★ at {lvl} (RR 7/7 COMPLETE!) -> {cur}", flush=True)
             if "100c" in miss.get("RR", []):
                 seed = dp_path if max_c >= 30 else ep
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_rr_jp.json"), os.path.join(w, "atlas.json"), st, st + 1, hub=(6, 2))
                 out = run_atlas_v2(seed, a, os.path.join(w, "solve"), f"stars:{st+1}", 3.0, use_gpu=True, use_geo=True)
                 if out:
                     fp, st1, lvl1 = settle_state(jp_gen, hdr, out, want_exit_course=True)
@@ -226,7 +226,7 @@ def main():
             w_fb = os.path.join(OUT_DIR, "p1_3f_04b_ttc_100c_stopped")
             epads, ep = nav_ttc(jp_gen, hdr, cur, 6, desired_speed=3, work_dir=w_fb)
             if epads:
-                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "oss2/atlases/coin100_ttc_jp.json"), os.path.join(w_fb, "atlas.json"), st, st + 2, hub=(6, 2))
+                a = build_coin100_atlas(os.path.join(OBRRT_ROOT, "engine/atlases/coin100_ttc_jp.json"), os.path.join(w_fb, "atlas.json"), st, st + 2, hub=(6, 2))
                 out = run_atlas_v2(ep, a, os.path.join(w_fb, "solve"), f"stars:{st+2}", 3.5, use_gpu=True, use_geo=True)
                 if not out:
                     out = run_atlas_v2(ep, a, os.path.join(w_fb, "solve_1"), f"stars:{st+1}", 2.5, use_gpu=True, use_geo=True)

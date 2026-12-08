@@ -8,7 +8,7 @@ import struct
 import sys
 import time
 
-ROOT = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+ROOT = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{ROOT}/tools/jp_port")
 
 import jp_core as jc

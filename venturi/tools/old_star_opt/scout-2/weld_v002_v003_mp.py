@@ -2,7 +2,7 @@
 """1) Verify finish_from_dialog58() on w23 (w=50) to confirm exact Star 5 pos + -12..-18f V003 trim!
 2) Generate 300+ unique L5A1 entry RNGs at V002 <= 2616f (fastL6_idle) and V002 <= 2624f (origL6_idle, 10/10 GT) via w=0..16 + dust/action tweaks right before Star 4 -> find mp==1 -> finish_from_dialog58 -> SAVE SUB-3500f V002+V003!"""
 import struct, sys, math
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, f"{BASE}/tools/jp_port")
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad

@@ -7,7 +7,7 @@ Find a 0f micro-nudge in rel=995..1025 around us_pads so JP:
 Result: ALL FOUR +5c Pokey blue coins (SW, NW, E, SE = +20c!) alive on the desert floor at rel=1185 with +0f!
 """
 import ctypes, json, math, os, random, struct, sys, time
-BASE = "/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2"
+BASE = "/workspaces/sm64-combined/sm64-AI-binds/venturi"
 sys.path.insert(0, os.path.join(BASE, "tools/jp_port"))
 import jp_core as jc
 from sm64_binds import SM64GameGenerator, GamePad
