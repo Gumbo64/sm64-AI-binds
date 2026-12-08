@@ -1484,3 +1484,175 @@ mod delayed_warp_lens_tests {
         assert!(!tree.key(&castle).iter().any(|e| e.0 == 1));
     }
 }
+
+fn default_obj_slot_key_active_state() -> bool {
+    true
+}
+
+#[inline]
+fn is_spawned_star_obj(o: &obrrt_core::Obj) -> bool {
+    (o.interact_type & obrrt_core::layout::INTERACT_STAR_OR_KEY) != 0
+        || matches!(
+            o.bhv_name(),
+            "bhvStarSpawnCoordinates" | "bhvStar" | "bhvSpawnedStar" | "bhvSpawnedStarNoLevelExit"
+        )
+}
+
+/// General SM64 object-slot state Lens for slot-manipulation tricks (e.g.
+/// `TTM:100c` `obj[60]` Bob-omb -> Red Coin Star slot-teleport where waiting
+/// ~10f frees slot 60 on Red Coin #8 spawn, teleporting `TTM:S3` ~1,900u closer).
+///
+/// Zero-bloat when `st.red_coins < min_red_coins` (emits nothing / inactive).
+/// When active:
+/// - `slot_state` (field 0, when `key_active_state` is true):
+///   - `0`: `objects[slot]` is freed (inactive / absent from pool),
+///   - `1 + o.action.clamp(0, 15)`: `objects[slot]` is active (non-star),
+///   - `100 + o.action.clamp(0, 15)`: `objects[slot]` has been reallocated to a star.
+/// - `red_star_dist` (field 1, when `key_red_star_dist_bin` is `Some(bin)` > 0):
+///   distance bin of the spawned red-coin star (preferring `bhvStarSpawnCoordinates`
+///   or a star occupying `slot`) to Mario, or `-1` if no star is spawned yet.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ObjSlotLens {
+    /// Object pool slot index (`0..240`, e.g. `60` for `TTM:100c` Bob-omb).
+    pub slot: usize,
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    /// Minimum `st.red_coins` required to activate (zero bloat before red-coin end).
+    #[serde(default)]
+    pub min_red_coins: Option<u8>,
+    /// Bucket `objects[slot]` freed (`0`) vs active (`1 + oAction`) vs star-reallocated (`100 + oAction`).
+    #[serde(default = "default_obj_slot_key_active_state")]
+    pub key_active_state: bool,
+    /// Optional distance bin (world units) of the spawned red-coin star to Mario.
+    #[serde(default)]
+    pub key_red_star_dist_bin: Option<f32>,
+}
+
+impl Objective for ObjSlotLens {
+    fn fields(&self) -> &[&'static str] {
+        &["slot_state", "red_star_dist"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
+            return;
+        }
+        if self.min_red_coins.is_some_and(|m| st.red_coins < m as i16) {
+            return;
+        }
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let slot_obj = objs.iter().find(|o| o.slot as usize == self.slot);
+        let mut emitted = false;
+        if self.key_active_state {
+            let state = match slot_obj {
+                None => 0,
+                Some(o) if is_spawned_star_obj(o) => 100 + o.action.clamp(0, 15),
+                Some(o) => 1 + o.action.clamp(0, 15),
+            };
+            cx.put(0, state);
+            emitted = true;
+        }
+        if let Some(bin) = self.key_red_star_dist_bin
+            && bin.is_finite()
+            && bin > 0.0
+        {
+            let star = slot_obj
+                .filter(|o| is_spawned_star_obj(o))
+                .or_else(|| objs.iter().find(|o| o.bhv_name() == "bhvStarSpawnCoordinates"))
+                .or_else(|| {
+                    objs.iter()
+                        .filter(|o| is_spawned_star_obj(o))
+                        .min_by(|a, b| dist(st.pos, a.pos).total_cmp(&dist(st.pos, b.pos)))
+                });
+            let d_bin = match star {
+                Some(o) => ((dist(st.pos, o.pos) / bin).floor() as i32).clamp(0, 64),
+                None => -1,
+            };
+            cx.put(1, d_bin);
+            emitted = true;
+        }
+        if emitted {
+            cx.all_children();
+        }
+    }
+}
+
+#[cfg(test)]
+mod obj_slot_lens_tests {
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn obj_slot_lens_separates_active_vs_freed_slot_and_zero_bloats_below_min_red_coins() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "ObjSlotLens",
+                    "name": "TTMSlot60",
+                    "params": {
+                        "level": 36,
+                        "area": 1,
+                        "slot": 60,
+                        "min_red_coins": 6,
+                        "key_active_state": true,
+                        "key_red_star_dist_bin": 500.0
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "ObjSlotLens must request object scanning");
+
+        let mut bobomb = obj("bhvBobomb", 60, [-1603.0, -1657.0, -2716.0]);
+        bobomb.action = 2; // BOBOMB_ACT_CHASE_MARIO
+
+        // red_coins < 6 -> emits nothing (zero bloat).
+        let mut s_early = with_objects(st([-1600.0, -1650.0, -2700.0], 0.0, 36, 1, 76), vec![bobomb.clone()]);
+        s_early.red_coins = 5;
+        assert!(
+            !tree.key(&s_early).iter().any(|e| e.0 == 1),
+            "ObjSlotLens must stay silent below min_red_coins=6"
+        );
+
+        // red_coins >= 6 with active Bob-omb in slot 60 vs freed slot 60 -> distinct buckets!
+        let mut s_active = s_early.clone();
+        s_active.red_coins = 6;
+        let mut s_freed = with_objects(st([-1600.0, -1650.0, -2700.0], 0.0, 36, 1, 76), vec![]);
+        s_freed.red_coins = 6;
+
+        let k_active = tree.key(&s_active);
+        let k_freed = tree.key(&s_freed);
+        assert_eq!(k_active.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(3));
+        assert_eq!(k_freed.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(0));
+        assert_ne!(k_active, k_freed, "active vs freed slot 60 must occupy distinct buckets");
+
+        // Star reallocated into slot 60 (teleport ~1,900u closer) vs distant non-teleported star -> distinct!
+        let mut star_close = obj("bhvStarSpawnCoordinates", 60, [-1603.0, -1657.0, -2716.0]);
+        star_close.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
+        star_close.action = 1;
+        let mut star_far = obj("bhvStarSpawnCoordinates", 95, [-3250.0, -2500.0, -3700.0]);
+        star_far.interact_type = obrrt_core::layout::INTERACT_STAR_OR_KEY;
+        star_far.action = 1;
+
+        let mut s_tp = with_objects(st([-1600.0, -1650.0, -2700.0], 0.0, 36, 1, 76), vec![star_close]);
+        s_tp.red_coins = 8;
+        let mut s_notp = with_objects(st([-1600.0, -1650.0, -2700.0], 0.0, 36, 1, 76), vec![bobomb, star_far]);
+        s_notp.red_coins = 8;
+
+        let k_tp = tree.key(&s_tp);
+        let k_notp = tree.key(&s_notp);
+        assert_eq!(k_tp.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(101));
+        assert_eq!(k_tp.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2), Some(0));
+        assert_eq!(k_notp.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(3));
+        assert!(k_notp.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2).unwrap() >= 4);
+        assert_ne!(k_tp, k_notp, "slot-teleported star must stay in distinct bucket from non-teleported star");
+    }
+}

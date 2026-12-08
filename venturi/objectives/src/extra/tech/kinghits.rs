@@ -301,7 +301,7 @@ mod tests {
             pitch: 0,
             angle_vel: [0; 3],
             water_level: -11000,
-            cam_yaw: 0, cam_selection: 0,
+            cam_yaw: 0, cam_selection: 0, cam_movement_flags: 0,
             action: 0x0C40_0201, // ACT_IDLE
             mario_flags: 0,
             holding, holp: [0.; 3],

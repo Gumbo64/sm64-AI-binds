@@ -73,6 +73,7 @@ pub mod boo_overlap;
 mod lllvolcano;
 pub mod rng_grind;
 pub mod rr_carpet_blj;
+pub mod ledgeskip;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -140,6 +141,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
     if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
     if enabled("rrcarpetblj") { rr_carpet_blj::RrCarpetBlj::generate(b, out); }
+    if enabled("ledgeskip") { ledgeskip::generate_level(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
     waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
@@ -473,6 +475,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::RrCarpetBlj: Rainbow Ride Star #2 (Big House) rising-carpet BLJ at x=-1576, z=-70.82 with Trap-1 ceiling/floor guard (y>=2051), Trap-2 OOB guard, deterministic 0x2000 0.98x speed dialing, PU(-2,-2) launch, 0/1/2-decel 180-deg return, and Big House GP star grab",
     tags: &[Tag::Location, Tag::Star],
     course: Some(15),
+}, Technique {
+    name: "ledgeskip",
+    description: "Tech::LedgeSkip: generalized ledge-grab skip targeting 17f ACT_LEDGE_GRAB/ACT_LEDGE_CLIMB_FAST pockets via dive-rollout, jump-kick, wall-kick, double-jump, or sideflip air-cancel directly onto higher floors within 300u (dy 40..320)",
+    tags: &[Tag::Movement],
+    course: None,
 }];
 
 static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();
@@ -589,7 +596,7 @@ pub(crate) mod testkit {
             pitch: 0,
             angle_vel: [0; 3],
             water_level: -11000,
-            cam_yaw: 0, cam_selection: 0,
+            cam_yaw: 0, cam_selection: 0, cam_movement_flags: 0,
             action,
             mario_flags: 0,
             holding: false,

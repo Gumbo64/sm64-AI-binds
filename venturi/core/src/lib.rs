@@ -147,6 +147,9 @@ pub struct St {
     pub cam_yaw: i16,
     /// Camera selection flags (`sSelectionFlags`): bit 0 toggles Lakitu (`0x0005`) vs Mario (`0x0004`) camera via `R_TRIG`.
     pub cam_selection: u16,
+    /// Camera movement flags (`gCameraMovementFlags`): bit 1 (`0x0002`, `CAM_MOVE_ZOOMED_OUT`)
+    /// absorbs the first `U_CBUTTONS` (`C-UP`) press under Lakitu Cam (`cf=0x0`) before entering C-Up mode.
+    pub cam_movement_flags: u16,
     pub action: u32,
     pub mario_flags: u32,
     pub holding: bool,

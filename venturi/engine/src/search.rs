@@ -2644,6 +2644,7 @@ impl Search {
                 route.pts[j].cam_selection,
                 route.guide_mode,
                 prev_r_trig,
+                crate::speed::upcoming_u_cbuttons(&route, j),
                 &self.cfg,
             );
             prev_r_trig = (pad.button & obrrt_core::buttons::R_TRIG) != 0;
