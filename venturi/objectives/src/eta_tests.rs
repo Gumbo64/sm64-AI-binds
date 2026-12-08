@@ -20,7 +20,7 @@ fn st(level: u32, area: u8, pos: [f32; 3]) -> St {
         pitch: 0,
         angle_vel: [0; 3],
         water_level: -11000,
-        cam_yaw: 0, cam_selection: 0,
+        cam_yaw: 0, cam_selection: 0, cam_movement_flags: 0,
         action: ACT_IDLE,
         mario_flags: 0,
         holding: false,

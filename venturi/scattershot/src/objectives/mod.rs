@@ -48,6 +48,7 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "KoopaRace" => Box::new(serde_json::from_value::<lenses120::KoopaRace>(p)?),
         "BigBooHitPos" => Box::new(serde_json::from_value::<lenses120::BigBooHitPos>(p)?),
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
+        "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
         _ => {
             // The ported families, each with its own kinds.
             let families: [fn(&str, &Value) -> Option<Result<Box<dyn Objective>>>; 10] = [

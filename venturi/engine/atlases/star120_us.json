@@ -869,7 +869,7 @@
       {
         "kind": "Stage",
         "name": "Course_WF",
-        "doc": "Phase 1 (Visits #11-16): Whomp's Fortress (100c+S4, Whomp King, Owlless, Cannonless).",
+        "doc": "Phase 1 (Visits #11-16): Whomp's Fortress (100c+S4, Whomp King, Owlless, Cannonless; Tower y=5376 17f ledge-skip pocket).",
         "params": {
           "level": 24,
           "grid_log2": 8,
@@ -887,7 +887,8 @@
             "Wf::Cless": 20.0,
             "Wf::TopKick": 18.0,
             "Boss::WhompFast": 20.0,
-            "Star::Collect": 24.0
+            "Star::Collect": 24.0,
+            "Tech::LedgeSkip": 6.0
           },
           "directive_rules": [
             {
@@ -1064,7 +1065,7 @@
       {
         "kind": "Stage",
         "name": "Course_BoB",
-        "doc": "Phase 1 (Visits #17-22): Bob-omb Battlefield (100c+S2, S6 DeathExit, Wing/BLJ, 8r).",
+        "doc": "Phase 1 (Visits #17-22): Bob-omb Battlefield (100c+S2, S6 DeathExit gated by pre-KB Bob-omb delayed-warp trigger, Wing/BLJ, 8r).",
         "params": {
           "level": 9,
           "grid_log2": 8,
@@ -1814,7 +1815,7 @@
       {
         "kind": "Stage",
         "name": "Course_DDD",
-        "doc": "Phase 2 (Visits #30-35): Dire, Dire Docks Area 1 (100c+S3 tight +6c slack, S1-S6).",
+        "doc": "Phase 2 (Visits #30-35): Dire, Dire Docks Area 1 (100c+S3 tight +6c slack, S1-S6; Swim::Breaststroke pre-plunge entry-yaw shaping).",
         "params": {
           "level": 23,
           "area": 1,
@@ -1937,7 +1938,7 @@
       {
         "kind": "Stage",
         "name": "Course_DDD_Sub",
-        "doc": "Phase 2: Dire, Dire Docks Area 2 (Sub Star 1, Poles 8r + 100c, Chests, Jet Stream).",
+        "doc": "Phase 2: Dire, Dire Docks Area 2 (Sub Star 1, Poles 8r + 100c, Chests, Jet Stream; S6 NE OOB clip z<=-4095 + pre-plunge yaw).",
         "params": {
           "level": 23,
           "area": 2,
@@ -2064,7 +2065,7 @@
       {
         "kind": "Stage",
         "name": "Course_BitFS",
-        "doc": "Phase 2 (Visit #36): BitFS 8 Red Coins + pipe to Bowser 2 with declarative Spline progress.",
+        "doc": "Phase 2 (Visit #36): BitFS 8 Red Coins + pipe to Bowser 2 with declarative Spline progress (17f ledge-skip pockets).",
         "params": {
           "level": 19,
           "grid_log2": 8,
@@ -2078,7 +2079,8 @@
             "Mission::ReachRedCoinStar": 24.0,
             "Star::Collect": 24.0,
             "Pipe::Enter": 22.0,
-            "Mission::BowserCourse": 20.0
+            "Mission::BowserCourse": 20.0,
+            "Tech::LedgeSkip": 6.0
           },
           "progress": {
             "kind": "spline",
@@ -2507,7 +2509,7 @@
       {
         "kind": "Stage",
         "name": "Course_LLL",
-        "doc": "Phase 2 (Visits #48-53): Lethal Lava Land exterior (100c+S5 shell, 8r, Bullies).",
+        "doc": "Phase 2 (Visits #48-53): Lethal Lava Land exterior (100c+S5 shell, 8r, Bullies; 17f ledge-skip pockets).",
         "params": {
           "level": 22,
           "area": 1,
@@ -2569,7 +2571,8 @@
           ],
           "key_supply_sig": true,
           "directive_weights": {
-            "Shell::Ride": 14.0
+            "Shell::Ride": 14.0,
+            "Tech::LedgeSkip": 6.0
           }
         },
         "children": [
@@ -2791,7 +2794,7 @@
       {
         "kind": "Stage",
         "name": "Course_SSL",
-        "doc": "Phase 2 (Visits #54-60): Shifting Sand Land exterior (100c+S6 wing Pokeys, Klepto, 4 Pillars, 8r).",
+        "doc": "Phase 2 (Visits #54-60): Shifting Sand Land exterior (100c+S6 wing Pokeys, Klepto, 4 Pillars, 8r; 17f ledge-skip pockets).",
         "params": {
           "level": 8,
           "area": 1,
@@ -2860,7 +2863,10 @@
               }
             }
           ],
-          "key_supply_sig": true
+          "key_supply_sig": true,
+          "directive_weights": {
+            "Tech::LedgeSkip": 6.0
+          }
         },
         "children": [
           {
@@ -3763,7 +3769,7 @@
       {
         "kind": "Stage",
         "name": "Course_TTM",
-        "doc": "Phase 3 (Visits #68-73): Tall, Tall Mountain exterior (100c+S3, S2 DeathExit, Ukiki).",
+        "doc": "Phase 3 (Visits #68-73): Tall, Tall Mountain exterior (100c+S3 obj[60] Bob-omb 10f wait -> Red Coin Star slot-teleport, S2 DeathExit via sDelayedWarpOp, Ukiki).",
         "params": {
           "level": 36,
           "area": 1,
@@ -3907,6 +3913,18 @@
             "params": {
               "level": 36,
               "area": 1
+            }
+          },
+          {
+            "kind": "ObjSlotLens",
+            "name": "TTMBobombSlot60",
+            "doc": "Separates active vs freed Bob-omb obj[60] when red_coins >= 6 so TTM:100c preserves the 10f wait -> Red Coin Star slot-teleport (~1,900u closer).",
+            "params": {
+              "level": 36,
+              "area": 1,
+              "slot": 60,
+              "min_red_coins": 6,
+              "key_active_state": true
             }
           }
         ]
@@ -5101,7 +5119,7 @@
       {
         "kind": "Stage",
         "name": "Course_RR",
-        "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding).",
+        "doc": "Phase 3 (Visits #94-99): Rainbow Ride (100c+S6, 8r, PhaseLens carpet boarding; S2 Carpet BLJ PU(-2,0) y>=2051 slot=161 gate + GP roof cancel; 100c/S4 17f ledge-skip pockets).",
         "params": {
           "bound_directives": [
             {
@@ -5188,7 +5206,9 @@
             "Cannon::Enter": 22.0,
             "Cannon::Fire": 35.0,
             "Npc::Talk": 18.0,
-            "Object::Break": 20.0
+            "Object::Break": 20.0,
+            "Tech::LedgeSkip": 6.0,
+            "Tech::RrCarpetBlj": 8.0
           }
         },
         "children": [

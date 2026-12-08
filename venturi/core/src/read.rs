@@ -143,6 +143,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             water_level: m.i16(mario + MARIO_waterLevel),
             cam_yaw: m.i16(a.gLakituState as usize + LAKITU_yaw),
             cam_selection: m.i16(a.sSelectionFlags as usize) as u16,
+            cam_movement_flags: m.i16(a.gCameraMovementFlags as usize) as u16,
             action: m.u32(mario + MARIO_action),
             mario_flags: m.u32(mario + MARIO_flags),
             holding: m.u32(mario + MARIO_heldObj) != 0,

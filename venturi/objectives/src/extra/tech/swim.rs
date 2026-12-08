@@ -21,7 +21,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use obrrt_core::buttons::A_BUTTON;
-use obrrt_core::layout::{ACT_FLAG_SWIMMING, INTERACT_STAR_OR_KEY};
+use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING, INTERACT_STAR_OR_KEY};
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St, dist};
 
 /// Global speed-mode toggle set when `--load-m64` route speedup is active,
@@ -85,6 +85,39 @@ pub fn swim_turn_eta(s: &St, target: [f32; 3]) -> f64 {
     let tyaw = dx.atan2(dz) * (65536.0 / TAU);
     let dyaw = (tyaw.round() as i32 - s.yaw as i32) as i16 as f64;
     0.20 * swim_turn_frames_raw(dyaw, s.angle_vel[1])
+}
+
+/// Pre-plunge entry-yaw ETA overhead (in frames) for water / OOB clip entries
+/// (e.g. `DDD:S6` NE corner `z <= -4000`, `y = +215.3` ramp where entering at
+/// `yaw = -28,658` forces `39f` of `16/f²` underwater turning to `-17,098`).
+/// Because `ACT_WATER_PLUNGE` zeroes `angleVel[1]`, Mario's entry `s.yaw`
+/// directly determines the underwater turn frames owed after plunging.
+pub fn pre_plunge_entry_yaw_eta(s: &St, target: [f32; 3]) -> f64 {
+    let dx = target[0] - s.pos[0];
+    let dz = target[2] - s.pos[2];
+    if dx.hypot(dz) < 40.0 {
+        return 0.0;
+    }
+    let tyaw = dx.atan2(dz) * (65536.0 / TAU);
+    let dyaw = (tyaw.round() as i32 - s.yaw as i32) as i16 as f64;
+    0.35 * swim_turn_frames_raw(dyaw, 0)
+}
+
+/// True when Mario is unarmored, right above a real water surface (airborne or
+/// ramp-exiting within `[water_level - 40, water_level + 420]`), and about to
+/// plunge toward a submerged star/target.
+#[inline]
+pub fn is_pre_plunge_above_water(s: &St) -> bool {
+    if is_swimming_unarmored(s) || (s.mario_flags & MARIO_METAL_CAP) != 0 || !s.alive() || !s.controllable() {
+        return false;
+    }
+    if s.water_level <= -10000 {
+        return false;
+    }
+    let wl = s.water_level as f32;
+    let in_band = s.pos[1] >= wl - 40.0 && s.pos[1] <= wl + 420.0;
+    let plunging_or_ramp = (s.action & ACT_FLAG_AIR) != 0 || s.floor_y <= wl + 260.0;
+    in_band && plunging_or_ramp
 }
 
 /// SM64 underwater actions (`include/sm64.h`).
@@ -158,11 +191,15 @@ pub fn breaststroke_overlay() -> PadOverlay {
 ///   swim laterally off the roof and dive into deeper open water instead of ramming the roof!
 /// - `OpenWater`: free-direction heading / obstacle-bypass travel at `27.55 u/f` (rewards
 ///   any net 3D displacement + sustained breaststroke velocity so GA curves freely around walls).
+/// - `PrePlunge`: airborne or ramp-exiting above water toward a submerged star; shapes
+///   entry yaw closer to the underwater target heading while crossing the water/OOB boundary,
+///   then seamlessly transitions into `27.55 u/f` breaststroke upon plunge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SwimMode {
     StarApproach,
     DepthDive { start_floor_y: i32 },
     OpenWater,
+    PrePlunge,
 }
 
 /// Lightweight water-travel directive using `breaststroke_overlay()` so unguided
@@ -194,7 +231,7 @@ impl Breaststroke {
             })
             .filter_map(|o| {
                 let d = dist(b.pos, o.pos);
-                (220.0..=4500.0).contains(&d).then_some((o.pos, crate::star::star_of(b, o), d))
+                (220.0..=7500.0).contains(&d).then_some((o.pos, crate::star::star_of(b, o), d))
             })
             .collect();
         stars.sort_by(|a, b| a.2.total_cmp(&b.2));
@@ -298,6 +335,27 @@ impl Breaststroke {
         }
     }
 
+    pub fn pre_plunge_for(b: &St, star_pos: [f32; 3], star: Option<(i16, u8)>) -> Self {
+        let q = |v: f32| (v / 256.0).round() as i32 * 256;
+        let suffix = star.map_or_else(String::new, |(c, i)| format!(" {c}-{i}"));
+        let key = format!(
+            "Swim::Breaststroke plunge ({},{},{}){suffix}",
+            q(star_pos[0]),
+            q(star_pos[1]),
+            q(star_pos[2])
+        );
+        Breaststroke {
+            zone: b.zone(),
+            mode: SwimMode::PrePlunge,
+            target: star_pos,
+            star,
+            start_pos: b.pos,
+            start_frame: b.frame,
+            speed_mode: speed_mode(),
+            key,
+        }
+    }
+
     pub fn with_speed_mode(mut self, on: bool) -> Self {
         self.speed_mode = on;
         self
@@ -330,13 +388,58 @@ impl Objective for Breaststroke {
             SwimMode::StarApproach => 14.0,
             SwimMode::DepthDive { .. } => 15.0,
             SwimMode::OpenWater => 12.0,
+            SwimMode::PrePlunge => 10.0,
         }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && is_swimming_unarmored(s) && s.alive() && s.controllable()
+        if s.zone() != self.zone || !s.alive() || !s.controllable() {
+            return false;
+        }
+        match self.mode {
+            SwimMode::PrePlunge => is_pre_plunge_above_water(s) || is_swimming_unarmored(s),
+            _ => is_swimming_unarmored(s),
+        }
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
-        if s.zone() != self.zone || !s.alive() || !is_swimming_unarmored(s) {
+        if s.zone() != self.zone || !s.alive() {
+            return Eta::Lost;
+        }
+        if self.mode == SwimMode::PrePlunge {
+            let wl = s.water_level as f32;
+            let d = dist(s.pos, self.target);
+            let dt = s.frame.saturating_sub(start.frame) as f32;
+            if is_swimming_unarmored(s) {
+                if d <= 150.0 {
+                    return Eta::Done;
+                }
+                let start_d = dist(start.pos, self.target);
+                let traveled = (start_d - d).max(0.0);
+                let turn_eta = swim_turn_eta(s, self.target);
+                let speed_pen = if s.forward_vel < 24.0 {
+                    ((24.0 - s.forward_vel.max(0.0)) as f64) * 0.18
+                } else {
+                    0.0
+                };
+                if !self.speed_mode && s.pos[1] < wl - 80.0 && traveled >= 350.0 {
+                    return Eta::Done;
+                }
+                let plane_lag = if self.speed_mode {
+                    (dt as f64 - (traveled as f64) / (OPTIMAL_SWIM_SPEED as f64)).max(0.0)
+                } else {
+                    0.0
+                };
+                return Eta::Frames((d / OPTIMAL_SWIM_SPEED) as f64 + plane_lag + turn_eta + speed_pen);
+            }
+            if (s.mario_flags & MARIO_METAL_CAP) != 0 || s.water_level <= -10000 || s.pos[1] > wl + 600.0 {
+                return Eta::Lost;
+            }
+            let above_water = (s.pos[1] - wl).max(0.0);
+            let entry_yaw_pen = pre_plunge_entry_yaw_eta(s, self.target);
+            return Eta::Frames(
+                (above_water / 30.0) as f64 + (d / OPTIMAL_SWIM_SPEED) as f64 + entry_yaw_pen,
+            );
+        }
+        if !is_swimming_unarmored(s) {
             return Eta::Lost;
         }
         let d = dist(s.pos, self.target);
@@ -403,6 +506,7 @@ impl Objective for Breaststroke {
                 let eff = (disp_rem * 0.75 + d.min(900.0) * 0.25) / OPTIMAL_SWIM_SPEED;
                 Eta::Frames(eff as f64 + turn_eta + speed_pen)
             }
+            SwimMode::PrePlunge => unreachable!("handled above"),
         }
     }
     fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
@@ -411,7 +515,9 @@ impl Objective for Breaststroke {
         }
         let dt = s.frame.saturating_sub(self.start_frame) as f64;
         let traveled = match self.mode {
-            SwimMode::StarApproach => (dist(self.start_pos, self.target) - dist(s.pos, self.target)).max(0.0) as f64,
+            SwimMode::StarApproach | SwimMode::PrePlunge => {
+                (dist(self.start_pos, self.target) - dist(s.pos, self.target)).max(0.0) as f64
+            }
             SwimMode::DepthDive { .. } | SwimMode::OpenWater => dist(s.pos, self.start_pos) as f64,
         };
         (dt - traveled / (OPTIMAL_SWIM_SPEED as f64)).max(0.0)
@@ -453,6 +559,10 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
                 }
             }
             out.push(Arc::new(Breaststroke::open_water(b)));
+        }
+    } else if is_pre_plunge_above_water(b) {
+        for (star_pos, star, _) in Breaststroke::submerged_stars(b) {
+            out.push(Arc::new(Breaststroke::pre_plunge_for(b, star_pos, star)));
         }
     }
 }
@@ -666,5 +776,49 @@ mod tests {
         arr_slow.frame = 43;
         assert!(obj.done_frames(&arr_fast, &mem) < 0.5);
         assert!(obj.done_frames(&arr_slow, &mem) > 6.0);
+    }
+
+    #[test]
+    fn swim_pre_plunge_entry_yaw_rewards_aligned_water_entry_for_ddd_s6() {
+        use crate::extra::tech::testkit::{obj, with};
+
+        // DDD:S6 NE corner ramp (y=+215.3, z=-4020, wl=0) plunging toward submerged cage star (-2030, -3700, -2780).
+        // Target swim yaw from (2800, -4020) toward (0, -4095) is ~ -16,384 (-90 deg, -X).
+        let mut star = obj("bhvStar", 1, [0.0, -3700.0, -4095.0], 0, 0);
+        star.interact_type = INTERACT_STAR_OR_KEY;
+        star.beh_params = 5 << 24;
+        let mut ramp = with(st(LEVEL_DDD, 2, [2800.0, 215.0, -4020.0], ACT_WALKING), vec![star]);
+        ramp.water_level = 0;
+        ramp.floor_y = 215.0;
+        ramp.yaw = -28_658; // 7310M awkward yaw requiring ~39f of 16/f^2 underwater turn
+
+        let mut out = Vec::new();
+        generate_level(&ramp, &mut out);
+        assert_eq!(out.len(), 1, "pre-plunge ramp above water with submerged star must emit Swim::Breaststroke PrePlunge");
+        let dir = &out[0];
+        assert_eq!(dir.kind(), "Swim::Breaststroke");
+        assert!(dir.key().contains("plunge"), "got {}", dir.key());
+
+        let mut mem = Mem::default();
+        let Eta::Frames(e_bad_yaw) = dir.eta(&ramp, &ramp, &mut mem) else {
+            panic!("expected finite pre-plunge ETA");
+        };
+
+        // Same position/height, but entering closer to target swim yaw (-17,098) -> strictly better ETA!
+        let mut better_yaw = ramp.clone();
+        better_yaw.yaw = -17_098;
+        let Eta::Frames(e_good_yaw) = dir.eta(&better_yaw, &ramp, &mut mem) else {
+            panic!("expected finite pre-plunge ETA");
+        };
+        assert!(
+            e_good_yaw < e_bad_yaw - 8.0,
+            "aligned pre-plunge entry yaw ({e_good_yaw:.2}) must strictly beat -28,658 yaw ({e_bad_yaw:.2})"
+        );
+
+        // Seamless transition once submerged into breaststroke swimming toward star -> Eta::Done on arrival.
+        let mut submerged = better_yaw.clone();
+        submerged.action = ACT_BREASTSTROKE;
+        submerged.pos = [0.0, -3700.0, -4095.0];
+        assert_eq!(dir.eta(&submerged, &ramp, &mut mem), Eta::Done);
     }
 }

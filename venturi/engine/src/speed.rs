@@ -75,11 +75,26 @@ pub fn turned_for_state(p: GamePad, ref_cam_yaw: i16, cur: &St) -> GamePad {
     }
 }
 
-/// Synchronize `R_TRIG` camera parity during cross-ROM / cross-`cam_selection` guide
-/// grafting (`route.guide_mode`):
-/// 1. When `sSelectionFlags` bit 2 (`0x0004`, Lakitu Mario vs Lakitu Stop) disagrees,
-///    **strip** `R_TRIG` so pressing `R_TRIG` in Lakitu Stop (`cf=0`) never triggers a
-///    ~17,000-unit Fixed/Stop camera snap when transplanting from Lakitu Mario (`cf=4`).
+/// True if `U_CBUTTONS` (`0x0008`, `C-UP`) appears in `route.inputs[j+1..=j+15]`.
+#[inline]
+pub(crate) fn upcoming_u_cbuttons(route: &Route, j: usize) -> bool {
+    let start = j + 1;
+    let end = (j + 15).min(route.inputs.len().saturating_sub(1));
+    start <= end
+        && (start..=end).any(|k| (route.inputs[k].button & obrrt_core::buttons::U_CBUTTONS) != 0)
+}
+
+/// Synchronize `R_TRIG` / `U_CBUTTONS` camera parity during cross-ROM /
+/// cross-`cam_selection` guide grafting (`route.guide_mode`):
+/// 1. When `sSelectionFlags` bit 2 (`0x0004`, Lakitu Mario vs Lakitu Stop) disagrees:
+///    - **Strip** `R_TRIG` so pressing `R_TRIG` in Lakitu Stop (`cf=0`) never triggers a
+///      ~17,000-unit Fixed/Stop camera snap when transplanting from Lakitu Mario (`cf=4`).
+///    - If `U_CBUTTONS` (`0x0008`) appears in the next `1..=15` route frames,
+///      `(cur.cam_movement_flags & 0x0002) != 0` (`CAM_MOVE_ZOOMED_OUT`),
+///      `(cur.action & 0x0400_0000) == 0` (`!ACT_FLAG_ALLOW_FIRST_PERSON`), and
+///      `U_CBUTTONS` was NOT held on the previous frame, inject `U_CBUTTONS` once
+///      to clear `CAM_MOVE_ZOOMED_OUT` so the upcoming `C-UP` landing-cancel
+///      (`INPUT_FIRST_PERSON`) fires identically under `cf=0x0`.
 /// 2. Otherwise, when bit 2 matches and bit 0 (`0x0001`, Lakitu/Mario toggle) differs,
 ///    emit a single `R_TRIG` edge (`!prev_r_trig`) to align camera parity.
 pub(crate) fn sync_guide_camera_button(
@@ -88,18 +103,25 @@ pub(crate) fn sync_guide_camera_button(
     ref_cam_selection: u16,
     guide_mode: bool,
     prev_r_trig: bool,
+    upcoming_u_cbuttons: bool,
     cfg: &Config,
 ) -> GamePad {
+    const CAM_MOVE_ZOOMED_OUT: u16 = 0x0002;
+    const ACT_FLAG_ALLOW_FIRST_PERSON: u32 = 0x0400_0000;
     if guide_mode
         && cur.controllable()
         && !cur.modal()
         && ((cur.cam_selection ^ ref_cam_selection) & 0x0004) != 0
     {
-        return cfg.buttons.apply(GamePad::new(
-            pad.button & !obrrt_core::buttons::R_TRIG,
-            pad.stick_x,
-            pad.stick_y,
-        ));
+        let mut btn = pad.button & !obrrt_core::buttons::R_TRIG;
+        if upcoming_u_cbuttons
+            && (cur.cam_movement_flags & CAM_MOVE_ZOOMED_OUT) != 0
+            && (cur.action & ACT_FLAG_ALLOW_FIRST_PERSON) == 0
+            && (cur.prev_button & obrrt_core::buttons::U_CBUTTONS) == 0
+        {
+            btn |= obrrt_core::buttons::U_CBUTTONS;
+        }
+        return cfg.buttons.apply(GamePad::new(btn, pad.stick_x, pad.stick_y));
     }
     if guide_mode
         && cur.controllable()
@@ -2226,7 +2248,15 @@ pub(crate) fn guide_transplant_step_pad(
         ref_pad
     };
     let pad = cfg.buttons.apply(rot);
-    sync_guide_camera_button(pad, cur, rp.cam_selection, route.guide_mode, prev_r_trig, cfg)
+    sync_guide_camera_button(
+        pad,
+        cur,
+        rp.cam_selection,
+        route.guide_mode,
+        prev_r_trig,
+        upcoming_u_cbuttons(route, j),
+        cfg,
+    )
 }
 
 /// Along-track phase re-sync for cross-camera / drifted guide transplants:
@@ -2989,6 +3019,7 @@ fn carry_and_repair(
                 route.pts[j].cam_selection,
                 route.guide_mode,
                 prev_r_trig,
+                upcoming_u_cbuttons(route, j),
                 cfg,
             );
             prev_r_trig = (pad.button & obrrt_core::buttons::R_TRIG) != 0;
@@ -6645,17 +6676,17 @@ mod tests {
         let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
         let mut cur = at(100, 0.0, 13, 76);
         cur.cam_selection = 0x0005;
-        let synced = sync_guide_camera_button(rot, &cur, 0x0004, true, false, &cfg);
+        let synced = sync_guide_camera_button(rot, &cur, 0x0004, true, false, false, &cfg);
         assert_ne!(synced.button & R_TRIG, 0);
         // No double-press on consecutive frame!
-        let held = sync_guide_camera_button(rot, &cur, 0x0004, true, true, &cfg);
+        let held = sync_guide_camera_button(rot, &cur, 0x0004, true, true, false, &cfg);
         assert_eq!(held.button & R_TRIG, 0);
         // Silent when flags already match or outside guide_mode or synthetic 0 flags.
         cur.cam_selection = 0x0004;
-        assert_eq!(sync_guide_camera_button(rot, &cur, 0x0004, true, false, &cfg).button & R_TRIG, 0);
+        assert_eq!(sync_guide_camera_button(rot, &cur, 0x0004, true, false, false, &cfg).button & R_TRIG, 0);
         cur.cam_selection = 0x0005;
-        assert_eq!(sync_guide_camera_button(rot, &cur, 0x0004, false, false, &cfg).button & R_TRIG, 0);
-        assert_eq!(sync_guide_camera_button(rot, &cur, 0, true, false, &cfg).button & R_TRIG, 0);
+        assert_eq!(sync_guide_camera_button(rot, &cur, 0x0004, false, false, false, &cfg).button & R_TRIG, 0);
+        assert_eq!(sync_guide_camera_button(rot, &cur, 0, true, false, false, &cfg).button & R_TRIG, 0);
     }
 
     #[test]
@@ -7409,18 +7440,18 @@ mod tests {
         let mut cur = at(100, 0.0, 14, 112);
         let pad_with_r = GamePad::new(B_BUTTON | R_TRIG, -46, -34);
         cur.cam_selection = 0x0000; // Lakitu Stop (`cf=0`)
-        let stripped = sync_guide_camera_button(pad_with_r, &cur, 0x0005, true, false, &cfg);
+        let stripped = sync_guide_camera_button(pad_with_r, &cur, 0x0005, true, false, false, &cfg);
         assert_eq!(stripped.button & R_TRIG, 0, "cf=0 vs cf=5 must strip R_TRIG to prevent 17k snap");
         assert_ne!(stripped.button & B_BUTTON, 0, "other buttons must remain intact");
-        let stripped_cf4 = sync_guide_camera_button(pad_with_r, &cur, 0x0004, true, false, &cfg);
+        let stripped_cf4 = sync_guide_camera_button(pad_with_r, &cur, 0x0004, true, false, false, &cfg);
         assert_eq!(stripped_cf4.button & R_TRIG, 0, "cf=0 vs cf=4 must strip R_TRIG");
         // Bit 2 matches (`0x0005` vs `0x0004`): bit 0 still injects `R_TRIG`!
         cur.cam_selection = 0x0005;
-        let bit0_sync = sync_guide_camera_button(GamePad::new(0, 10, -20), &cur, 0x0004, true, false, &cfg);
+        let bit0_sync = sync_guide_camera_button(GamePad::new(0, 10, -20), &cur, 0x0004, true, false, false, &cfg);
         assert_ne!(bit0_sync.button & R_TRIG, 0, "matching bit 2 with differing bit 0 must still sync R_TRIG");
         // Outside guide_mode, pad is untouched.
         cur.cam_selection = 0x0000;
-        assert_eq!(sync_guide_camera_button(pad_with_r, &cur, 0x0005, false, false, &cfg), pad_with_r);
+        assert_eq!(sync_guide_camera_button(pad_with_r, &cur, 0x0005, false, false, false, &cfg), pad_with_r);
 
         // 2. `guide_transplant_step_pad` bounded closed-loop heading feedback when `cur.cam_yaw != rp.cam_yaw`:
         let mut sts = Vec::new();
@@ -7854,5 +7885,78 @@ mod tests {
                 "j={j} (1..=3f before launch) must preserve exact rotated_pad stick even with 30u lateral drift"
             );
         }
+    }
+
+    #[test]
+    fn cross_cam_zoomed_out_lookahead_injects_u_cbuttons_only_when_all_guards_hold() {
+        use obrrt_core::buttons::{A_BUTTON, R_TRIG, U_CBUTTONS};
+
+        const ACT_JUMP: u32 = 0x0300_0880; // airborne: ACT_FLAG_ALLOW_FIRST_PERSON (0x0400_0000) == 0
+        const ACT_JUMP_LAND: u32 = 0x0400_0470; // grounded: ACT_FLAG_ALLOW_FIRST_PERSON != 0
+        const CAM_MOVE_ZOOMED_OUT: u16 = 0x0002;
+
+        let tree = Tree::load(ROOT).unwrap();
+        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        let base_pad = GamePad::new(A_BUTTON | R_TRIG, 20, -40);
+
+        let mut cur = at(100, 0.0, 15, 105);
+        cur.cam_selection = 0x0000; // Lakitu Cam (cf=0x0) vs guide Mario Cam (cf=0x4)
+        cur.cam_movement_flags = CAM_MOVE_ZOOMED_OUT;
+        cur.action = ACT_JUMP;
+        cur.prev_button = 0;
+
+        // 1. All 4 guards met -> injects U_CBUTTONS AND still strips R_TRIG!
+        let out = sync_guide_camera_button(base_pad, &cur, 0x0004, true, false, true, &cfg);
+        assert_ne!(out.button & U_CBUTTONS, 0, "must inject U_CBUTTONS to clear CAM_MOVE_ZOOMED_OUT");
+        assert_eq!(out.button & R_TRIG, 0, "must still strip R_TRIG on bit-2 mismatch");
+        assert_ne!(out.button & A_BUTTON, 0, "must keep existing action buttons");
+
+        // 2. Guard A: NOT zoomed out (`cam_movement_flags & 0x0002 == 0`) -> no U_CBUTTONS!
+        let mut not_zoomed = cur.clone();
+        not_zoomed.cam_movement_flags = 0;
+        let out_nz = sync_guide_camera_button(base_pad, &not_zoomed, 0x0004, true, false, true, &cfg);
+        assert_eq!(out_nz.button & U_CBUTTONS, 0);
+
+        // 3. Guard B: same cam_selection bit 2 (`0x0004` vs `0x0004`) -> no U_CBUTTONS!
+        let mut same_cam = cur.clone();
+        same_cam.cam_selection = 0x0004;
+        let out_sc = sync_guide_camera_button(base_pad, &same_cam, 0x0004, true, false, true, &cfg);
+        assert_eq!(out_sc.button & U_CBUTTONS, 0);
+
+        // 4. Guard C: no upcoming U_CBUTTONS -> no U_CBUTTONS!
+        let out_nu = sync_guide_camera_button(base_pad, &cur, 0x0004, true, false, false, &cfg);
+        assert_eq!(out_nu.button & U_CBUTTONS, 0);
+
+        // 5. Guard D: action allows first person (`ACT_JUMP_LAND`, 0x0400_0000) -> no U_CBUTTONS!
+        let mut allow_fp = cur.clone();
+        allow_fp.action = ACT_JUMP_LAND;
+        let out_fp = sync_guide_camera_button(base_pad, &allow_fp, 0x0004, true, false, true, &cfg);
+        assert_eq!(out_fp.button & U_CBUTTONS, 0);
+
+        // 6. Guard E: U_CBUTTONS was already held on previous frame -> no double press!
+        let mut prev_u = cur.clone();
+        prev_u.prev_button = U_CBUTTONS;
+        let out_pu = sync_guide_camera_button(base_pad, &prev_u, 0x0004, true, false, true, &cfg);
+        assert_eq!(out_pu.button & U_CBUTTONS, 0);
+
+        // 7. End-to-end `guide_transplant_step_pad` + `upcoming_u_cbuttons` 1..=15f lookahead window!
+        let mut sts = Vec::new();
+        let mut ins = Vec::new();
+        for f in 0..25u32 {
+            let mut s = at(f, 0.0, 15, 105);
+            s.action = ACT_JUMP;
+            s.cam_selection = 0x0004;
+            sts.push(s);
+            let btn = if f == 20 { U_CBUTTONS } else { 0 };
+            ins.push(GamePad::new(btn, 0, 60));
+        }
+        let mut route = Route::new("guide".into(), 0, ins, &sts, &tree);
+        route.guide_mode = true;
+        // At j=4, f=20 is 16 frames ahead (outside 1..=15) -> false!
+        assert!(!upcoming_u_cbuttons(&route, 4));
+        assert_eq!(guide_transplant_step_pad(&cur, &route, 4, false, &cfg).button & U_CBUTTONS, 0);
+        // At j=5, f=20 is 15 frames ahead (inside 1..=15) -> injects U_CBUTTONS!
+        assert!(upcoming_u_cbuttons(&route, 5));
+        assert_ne!(guide_transplant_step_pad(&cur, &route, 5, false, &cfg).button & U_CBUTTONS, 0);
     }
 }

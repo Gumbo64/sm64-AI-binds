@@ -17,7 +17,7 @@ pub(super) fn mk(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor
         pitch: 0,
         angle_vel: [0; 3],
         water_level: -11000,
-        cam_yaw: 0, cam_selection: 0,
+        cam_yaw: 0, cam_selection: 0, cam_movement_flags: 0,
         action,
         mario_flags: 0,
         holding: false,
