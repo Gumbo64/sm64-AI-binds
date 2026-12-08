@@ -112,10 +112,11 @@ Run `python3 tools/venturi_cli.py <command> --help` for full flag details.
 ## 4. Hard Verification & Anti-Failure Guardrails
 
 1. **Stale binary guard (exit code `3`):** `atlas_search` / `atlas_audit` refuse to run if `engine/src` is newer than `target/release/`. Always fix with `venturi_cli.py doctor --fix` — never `VENTURI_ALLOW_STALE=1`.
-2. **Never run `> 15 min` blind:** Always start with a `5–15 min` run. If `diagnose` shows `best=-` or `0f saved`, **STOP and diagnose** (`inspect --objects`, `diff`, `audit-atlas`) — fix the atlas, lens, directive, or RNG target instead of re-running blindly.
-3. **Every claimed timesave MUST pass Frame-0 verification:** `venturi_cli.py verify <file.m64> --rom jp --expect-stars 120 --expect-grand-star` (`RESULT PASS`, zero RAM edits).
-4. **Keep `> 20 GB` disk free:** Always pass `--max-save-mb 256` and prune temporary `runs/<x>/run/` binary archive directories once winning `.m64`s are exported.
-5. **Never use `pkill -f` / `pgrep -f`:** Always kill only your own search PID from `runs/<x>/search.pid`.
+2. **ROM-matched atlas & default `audit-atlas` gates:** `venturi_cli.py run` rejects any atlas whose `"version"` (`"jp"`/`"us"`) mismatches `--rom`. `venturi_cli.py audit-atlas` enforces `rom_match`, `max_root_frames=0`, and `max_loop_pct=1.0` **by default** (no silent `RESULT PASS` on looping atlases). Always use `engine/atlases/star120_us.json` for US and `engine/atlases/star120_jp.json` for JP; if using a focused sub-atlas, window-audit it first with `--from F1 --to F2`.
+3. **Never run `> 15 min` blind:** Always start with a `5–15 min` run. If `diagnose` shows `best=-` or `0f saved`, **STOP and diagnose** (`inspect --objects`, `diff`, `audit-atlas`) — fix the atlas, lens, directive, or RNG target instead of re-running blindly.
+4. **Every claimed timesave MUST pass Frame-0 verification:** `venturi_cli.py verify <file.m64> --rom jp --expect-stars 120 --expect-grand-star` (`RESULT PASS`, zero RAM edits).
+5. **Keep `> 20 GB` disk free:** Always pass `--max-save-mb 256` and prune temporary `runs/<x>/run/` binary archive directories once winning `.m64`s are exported.
+6. **Never use `pkill -f` / `pgrep -f`:** Always kill only your own search PID from `runs/<x>/search.pid`.
 
 ---
 

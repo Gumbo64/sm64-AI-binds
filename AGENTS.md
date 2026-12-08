@@ -25,8 +25,8 @@ Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/venturi_c
 2. **Pick ONE concrete bottleneck** with a measured frame delta (don't guess; check `docs/SWARM_HANDOFF_FINAL.md`, `venturi_cli.py diff`, and `venturi_cli.py status --visit V019` for a visit's US frame range, axis and notes).
 3. **Diagnose BEFORE searching (2 min max):**
    - Check why a star/object/RNG fails with `venturi_cli.py inspect FILE --frames F1,F2 --objects --radius 5000`.
-   - Check atlas health with `venturi_cli.py audit-atlas ATLAS REF.m64`.
-   - If the visit is RNG-pinned (100-coin visits, e.g. BoB `0x89a8`, HMC `0x6c64`): course entry RNG is decided in the castle hub **before the painting**, so set `target_seeds` on a **pre-painting (level 6/16/26) `RngLens`** in the atlas JSON. In-level lenses cannot pin entry RNG. `--rng-targets` only drives the `Rng::Toggle` directive and does NOT fill RngLens `target_seeds`. Or use `tools/gpu_matrix/` + `tools/tas120_explore/rng_toggles/` (start GPU sidecar `:18099` if needed).
+   - Check atlas health with `venturi_cli.py audit-atlas ATLAS REF.m64` (enforces ROM match, `0f` root fallthrough, and `<= 1.0%` controllable loops by default; add `--from F1 --to F2` for focused sub-atlases). Always use a ROM-matched full atlas (`engine/atlases/star120_us.json` for US, `engine/atlases/star120_jp.json` for JP) — never run a JP atlas on US or unaudited throwaway micro-atlases!
+   - If the visit is RNG-pinned (100-coin visits, e.g. BoB `0x89a8` JP / `0x88a4` US, HMC `0x6c64`): course entry RNG is decided in the castle hub **before the painting**, so set `target_seeds` on a **pre-painting (level 6/16/26) `RngLens`** matching the **last controllable frame** before painting warp (fade particles on `L6A1`/`L6A2` can burn RNG before course entry). In-level lenses cannot pin entry RNG. `--rng-targets` only drives the `Rng::Toggle` directive and does NOT fill RngLens `target_seeds`. Or use `tools/gpu_matrix/` + `tools/tas120_explore/rng_toggles/` (start GPU sidecar `:18099` if needed).
 4. **Run a SHORT bounded search (5–15 min):**
    ```bash
    python3 tools/venturi_cli.py run engine/atlases/<atlas>.json 10 \

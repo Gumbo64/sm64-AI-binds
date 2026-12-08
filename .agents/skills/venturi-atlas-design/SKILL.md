@@ -13,12 +13,15 @@ All commands run from `sm64-AI-binds/venturi/`. Never run `cargo`; ask `@venturi
 
 ```bash
 cd /workspaces/sm64-combined/sm64-AI-binds/venturi
-# 1. Start from the closest existing atlas (same course / same ROM) -- never from scratch
+# 1. Start from the ROM-matched full atlas (`engine/atlases/star120_us.json` for US, `star120_jp.json` for JP) -- never reuse a JP atlas on US or hand-roll unaudited micro-atlases
 cp engine/atlases/coin100_ttc_jp.json engine/atlases/coin100_mynew_jp.json        # then edit
 # 2. Lint (syntax, unknown lens kinds, directive typos, shadowed stages, mixed stage_bonus)
 ./target/release/atlas_audit validate --atlas engine/atlases/coin100_mynew_jp.json
-# 3. Loop + fallthrough audit against a reference replay that does what you want
-python3 tools/venturi_cli.py audit-atlas engine/atlases/coin100_mynew_jp.json ref.m64 --max-root-frames 0 --max-loop-pct 1.0
+# 3. Loop + fallthrough + ROM-match audit against a reference replay (defaults enforce rom_match, 0f root fallthrough, <=1.0% loops; use --from/--to for focused sub-atlases)
+python3 tools/venturi_cli.py audit-atlas engine/atlases/coin100_mynew_jp.json ref.m64
+# Full 120-star ROM-matched baselines:
+#   US: python3 tools/venturi_cli.py audit-atlas engine/atlases/star120_us.json /workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64 --rom us
+#   JP: python3 tools/venturi_cli.py audit-atlas engine/atlases/star120_jp.json runs/pass2_compile/master_pass2_120star_jp.m64 --rom jp
 # 4. Short bounded search (2 threads, 5-10 min) -- see section 5
 # 5. Export + Frame-0 verify the result (quote first_hit, not file length)
 ./target/release/atlas_audit run --dir runs/my_run --export-m64 best.m64 --verify
@@ -136,5 +139,6 @@ A search or export ends when the goal (star count, level exit, end zone) is firs
 | Overlapping Basement stages (`star16.json`) | A later Stage never gets cells | Disjoint star/key/area windows |
 | Coin bucketing with plain `coin_step` | Coin-rich and coin-poor branches collide; 100c runs stall at about 90 | `key_coin_pareto` + `key_supply_sig` (bounded Pareto per cell) |
 | Feasibility pruning during fades/act select | Valid states pruned while object lists are empty | Gate pruning on `!busy`. Engine fix was "P6"; ask `@venturi-engine` if you see it again |
-| Wrong ROM | Search runs but nothing matches the reference | `"version"` plus `--rom` / `OSS_ROM` must agree |
+| Wrong ROM / JP atlas on US | Search runs on JP `RngLens` seeds & star order, silently missing US 100c targets | Always use `engine/atlases/star120_us.json` for US and `engine/atlases/star120_jp.json` for JP. Both `venturi_cli.py audit-atlas` and `venturi_cli.py run` enforce `atlas["version"] == --rom` |
+| Unaudited throwaway micro-atlas | Ad-hoc 5 KB micro-atlas loops inside its own window (`17x` coarse bucketing) and hides savings | Prefer the full ROM-matched atlas (`star120_us.json` / `star120_jp.json`) with `--load-m64 --speed-from/--speed-to`. If writing a focused sub-atlas, ALWAYS run `audit-atlas ... --from F1 --to F2` and verify `0f` root fallthrough and `<= 1.0%` loops |
 | Diagonal vs pure-axis speed mixed in one stage | Good states evicted by worse ones that share the stage | Separate stages or lens params (see `venturi-lenses-bucketing`) |

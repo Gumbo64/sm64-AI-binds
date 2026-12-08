@@ -572,6 +572,48 @@ class AuditWindowTests(unittest.TestCase):
             self.assertIn("invalid audit window", json.loads(out.getvalue().splitlines()[0])["error"])
             audit.assert_not_called()
 
+    def test_audit_atlas_default_gates_and_rom_match(self):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.object(venturi_cli, "read_m64", return_value=(None, [None] * 100)),
+            patch.object(venturi_cli, "detect_rom", return_value=("us", None, [])),
+            patch.object(venturi_cli.os.path, "exists", return_value=True),
+        ):
+            jp_atlas = Path(tmp, "jp.json")
+            jp_atlas.write_text(json.dumps({"version": "jp"}))
+            us_atlas = Path(tmp, "us.json")
+            us_atlas.write_text(json.dumps({"version": "us"}))
+
+            # 1. ROM mismatch must fail even if metrics pass
+            with (
+                patch.object(venturi_cli.subprocess, "run", return_value=SimpleNamespace(
+                    stdout="ROOT FALLTHROUGH: 0f\nCONTROLLABLE LOOPS: 10 (0.50%) FAIL\n", stderr="", returncode=0)),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(venturi_cli.main(["audit-atlas", str(jp_atlas), "ref.m64", "--no-validate", "--json"]), 1)
+                res = json.loads(out.getvalue())
+                self.assertIs(res["gates"]["rom_match"], False)
+
+            # 2. Default max_loop_pct=1.0 gate fails when loops > 1.0%
+            with (
+                patch.object(venturi_cli.subprocess, "run", return_value=SimpleNamespace(
+                    stdout="ROOT FALLTHROUGH: 0f\nCONTROLLABLE LOOPS: 800 (1.05%) FAIL\n", stderr="", returncode=0)),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(venturi_cli.main(["audit-atlas", str(us_atlas), "ref.m64", "--no-validate", "--json"]), 1)
+                res = json.loads(out.getvalue())
+                self.assertIs(res["gates"]["max_loop_pct"], False)
+
+            # 3. Clean ROM-matched atlas <= 1.0% loops and 0 root fallthrough passes
+            with (
+                patch.object(venturi_cli.subprocess, "run", return_value=SimpleNamespace(
+                    stdout="ROOT FALLTHROUGH: 0f\nCONTROLLABLE LOOPS: 700 (0.92%) FAIL\n", stderr="", returncode=0)),
+                redirect_stdout(io.StringIO()) as out,
+            ):
+                self.assertEqual(venturi_cli.main(["audit-atlas", str(us_atlas), "ref.m64", "--no-validate", "--json"]), 0)
+                res = json.loads(out.getvalue())
+                self.assertTrue(res["pass"])
+
 
 class CourseIndexAndButtonMaskTests(unittest.TestCase):
     def test_trial_goal_numeric_course_id_matches_sm64_one_based_pss(self):

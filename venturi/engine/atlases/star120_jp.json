@@ -420,6 +420,21 @@
             "params": {
               "max_dist": 1400
             }
+          },
+          {
+            "kind": "Lens",
+            "name": "CourtyardChaseYaw",
+            "params": {
+              "center": [
+                -800,
+                100,
+                -1900
+              ],
+              "radius": 1600,
+              "grid_log2": 8,
+              "speed_step": 0,
+              "yaw_sectors": 4
+            }
           }
         ]
       },
@@ -1459,46 +1474,6 @@
             ]
           },
           {
-            "kind": "Near",
-            "name": "BBHBooksNear1",
-            "params": {
-              "bhv": [
-                "bhvBookSwitch"
-              ],
-              "radius": 900.0
-            },
-            "children": [
-              {
-                "kind": "BookPunch",
-                "name": "BBHBook1",
-                "params": {
-                  "index": 1,
-                  "step": 300
-                }
-              }
-            ]
-          },
-          {
-            "kind": "Near",
-            "name": "BBHBooksNear2",
-            "params": {
-              "bhv": [
-                "bhvBookSwitch"
-              ],
-              "radius": 900.0
-            },
-            "children": [
-              {
-                "kind": "BookPunch",
-                "name": "BBHBook2",
-                "params": {
-                  "index": 2,
-                  "step": 300
-                }
-              }
-            ]
-          },
-          {
             "kind": "MrICircle",
             "name": "BBHMrI",
             "params": {}
@@ -2095,6 +2070,21 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "BitFSMidPolesPlats",
+            "params": {
+              "center": [
+                3500,
+                -1100,
+                200
+              ],
+              "radius": 1500,
+              "grid_log2": 8,
+              "phase_step": 20,
+              "phase_bins": 8
+            }
           }
         ]
       },
@@ -2406,6 +2396,37 @@
               "grid_log2": 7,
               "phase_step": 30,
               "phase_bins": 8
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "HMCElevatorShaft",
+            "params": {
+              "center": [
+                -4550,
+                -4800,
+                4000
+              ],
+              "radius": 700,
+              "grid_log2": 8,
+              "speed_step": 0,
+              "yaw_sectors": 4,
+              "vspeed_step": 40
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "HMCBoulderTunnelYaw",
+            "params": {
+              "center": [
+                -4200,
+                -3200,
+                -4700
+              ],
+              "radius": 800,
+              "grid_log2": 8,
+              "speed_step": 0,
+              "yaw_sectors": 4
             }
           }
         ]
@@ -2900,6 +2921,26 @@
               "level": 8,
               "area": 1
             }
+          },
+          {
+            "kind": "Lens",
+            "name": "SSLWingCapColumn",
+            "params": {
+              "min": [
+                -600,
+                1500,
+                -8800
+              ],
+              "max": [
+                800,
+                13200,
+                -7400
+              ],
+              "grid_log2": 8,
+              "speed_step": 0,
+              "vspeed_step": 40,
+              "yaw_sectors": 0
+            }
           }
         ]
       },
@@ -3078,6 +3119,21 @@
               "step": 600,
               "max_dist": 1200,
               "emit_pos": false
+            }
+          },
+          {
+            "kind": "PhaseLens",
+            "name": "SSLEyerokArenaPhase",
+            "params": {
+              "center": [
+                0,
+                -1300,
+                -3300
+              ],
+              "radius": 1200,
+              "grid_log2": 8,
+              "phase_step": 20,
+              "phase_bins": 8
             }
           }
         ]
@@ -5692,6 +5748,30 @@
               "sectors": 8,
               "spin_step": 1024,
               "dy_step": 0
+            }
+          },
+          {
+            "kind": "StarCollect",
+            "name": "Bowser3GrandStar",
+            "params": {
+              "step": 400,
+              "max_dist": 3000,
+              "emit_pos": false
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Bowser3ArenaYaw",
+            "params": {
+              "center": [
+                0,
+                450,
+                0
+              ],
+              "radius": 2400,
+              "grid_log2": 8,
+              "speed_step": 0,
+              "yaw_sectors": 4
             }
           }
         ]

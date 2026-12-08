@@ -1510,9 +1510,10 @@ def cmd_audit_atlas(args):
         raise CliError(f"atlas not found: {args.atlas}")
     try:
         with open(args.atlas) as f:
-            json.load(f)
+            atlas_doc = json.load(f)
     except json.JSONDecodeError as e:
         raise CliError(f"atlas JSON syntax error: {e}\nFIX: fix the JSON (trailing commas / missing quotes are the usual cause).")
+    atlas_version = str(atlas_doc.get("version") or "").strip().lower() if isinstance(atlas_doc, dict) else ""
     hdr, pads = read_m64(args.ref_m64)
     rom, _, problems = detect_rom(hdr, len(pads), args.rom)
     first = 0 if args.from_frame is None else args.from_frame
@@ -1568,12 +1569,20 @@ def cmd_audit_atlas(args):
             metrics[key] = conv(m.group(1).replace(",", "")) if conv is not str else m.group(1)
     ok = proc.returncode == 0
     gates = {}
-    if args.max_root_frames is not None:
-        gates["max_root_frames"] = metrics.get("root_fallthrough_frames", 10**9) <= args.max_root_frames
-    if args.max_loop_pct is not None:
-        gates["max_loop_pct"] = metrics.get("controllable_loop_pct", 100.0) <= args.max_loop_pct
+    if atlas_version in ("jp", "us"):
+        gates["rom_match"] = (atlas_version == rom)
+    eff_max_root = 0 if args.max_root_frames is None else args.max_root_frames
+    eff_max_loop = 1.0 if args.max_loop_pct is None else args.max_loop_pct
+    if "root_fallthrough_frames" in metrics and eff_max_root >= 0:
+        gates["max_root_frames"] = metrics["root_fallthrough_frames"] <= eff_max_root
+    elif args.max_root_frames is not None and eff_max_root >= 0:
+        gates["max_root_frames"] = False
+    if "controllable_loop_pct" in metrics and eff_max_loop < 100.0:
+        gates["max_loop_pct"] = metrics["controllable_loop_pct"] <= eff_max_loop
+    elif args.max_loop_pct is not None and eff_max_loop < 100.0:
+        gates["max_loop_pct"] = False
     ok = ok and all(gates.values())
-    result = {"atlas": args.atlas, "ref_m64": args.ref_m64, "rom": rom, "command": " ".join(cmd),
+    result = {"atlas": args.atlas, "atlas_version": atlas_version or None, "ref_m64": args.ref_m64, "rom": rom, "command": " ".join(cmd),
               "OSS_ROM": env["OSS_ROM"], "returncode": proc.returncode, "parsed_metrics": metrics, "gates": gates,
               "validate": validate,
               "pass": bool(ok), "output": out if args.json else None, "header_problems": problems}
@@ -1587,6 +1596,8 @@ def cmd_audit_atlas(args):
         print(f"PARSED {metrics}" if metrics else "PARSED (no metrics recognised; read the raw output above)")
         if gates:
             print(f"GATES  {gates}")
+        if gates.get("rom_match") is False:
+            print(f"ERROR  atlas version='{atlas_version}' != ref ROM '{rom}' (use a ROM-matched atlas, e.g. engine/atlases/star120_{rom}.json)")
         print(f"RESULT {'PASS' if ok else 'FAIL'} (atlas_audit exit {proc.returncode})")
     return 0 if ok else 1
 
@@ -3112,7 +3123,19 @@ def cmd_run(args):
             raise CliError(f"Stale release binaries {stale}. Run `venturi_cli.py doctor --fix` or drop --no-rebuild.")
         rebuild_release_bins(stale)
 
-    # 2. Validate atlas before burning CPU
+    # 2. Validate atlas + ROM version match before burning CPU
+    try:
+        with open(atlas) as af:
+            atlas_doc = json.load(af)
+    except json.JSONDecodeError as e:
+        raise CliError(f"Atlas JSON syntax error in {atlas}: {e}")
+    atlas_version = str(atlas_doc.get("version") or "").strip().lower() if isinstance(atlas_doc, dict) else ""
+    if atlas_version in ("jp", "us") and atlas_version != rom_tag:
+        raise CliError(
+            f"Atlas ROM mismatch: {atlas} has version='{atlas_version}', but --rom is '{rom_tag}'.\n"
+            f"WHY: JP and US have different pre-painting RngLens target_seeds, star orders, and physics.\n"
+            f"FIX: Use a ROM-matched atlas (e.g. engine/atlases/star120_{rom_tag}.json) or update \"version\": \"{rom_tag}\"."
+        )
     audit_bin = os.path.join(BASE_DIR, "target", "release", "atlas_audit")
     val = subprocess.run([audit_bin, "validate", atlas], cwd=BASE_DIR, capture_output=True, text=True)
     if val.returncode != 0:
@@ -4188,8 +4211,8 @@ def main(argv=None):
     sp.add_argument("--from-frame0", action="store_true", help="audit from frame 0 instead of the default course-entry start")
     sp.add_argument("--from", dest="from_frame", type=int, help="first audited frame, inclusive. Replay starts at power-on")
     sp.add_argument("--to", dest="to_frame", type=int, help="last audited frame, inclusive (default: movie end)")
-    sp.add_argument("--max-root-frames", type=int, help="fail if ROOT FALLTHROUGH frames exceed this (healthy: 0)")
-    sp.add_argument("--max-loop-pct", type=float, help="fail if CONTROLLABLE LOOPS %% exceeds this (swarm bar: 1.0)")
+    sp.add_argument("--max-root-frames", type=int, help="fail if ROOT FALLTHROUGH frames exceed this (default: 0; pass -1 to disable)")
+    sp.add_argument("--max-loop-pct", type=float, help="fail if CONTROLLABLE LOOPS %% exceeds this (default: 1.0; pass 100 to disable)")
     sp.add_argument("--threads", type=int, default=2, help="RAYON_NUM_THREADS if not already set (default 2)")
     sp.add_argument("--no-validate", action="store_true", help="skip the `atlas_audit validate` lint that runs first")
     sp.add_argument("extra", nargs="*", help="extra args after `--` are passed to atlas_audit")
