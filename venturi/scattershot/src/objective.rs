@@ -362,6 +362,7 @@ impl Tree {
     pub fn busy(&self, st: &St) -> bool {
         self.insts.iter().any(|i| i.obj.busy(st))
             || crate::objectives::busy::is_pure_time_stop_cutscene(st)
+            || st.action == obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB
     }
 
     /// Whether any active lens in the atlas tracks red coins for `st`.
@@ -783,6 +784,10 @@ impl Tree {
                 cx.key.push((0, 251, bk));
                 if bk == 2 {
                     cx.key.push((0, 252, st.dialog as i32));
+                }
+                if bk == 6 {
+                    cx.key.push((0, 254, crate::objectives::busy::star_fall_frames_for_state(st)));
+                    cx.key.push((0, 255, crate::objectives::busy::star_fall_y_bin(st)));
                 }
                 if st.time_stop != 0 && matches!(bk, 1 | 2 | 5) {
                     cx.key.push((0, 253, crate::objectives::busy::pack_time_stop_pos(st.pos)));

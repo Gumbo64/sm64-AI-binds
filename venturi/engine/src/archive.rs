@@ -2314,6 +2314,12 @@ impl Archive {
                     .find_map(|&(id2, f2, v2)| (id2 == id && f2 == 2 && v2 > 0).then_some(v2 as u32))
                     .unwrap_or(0);
             }
+            if id == 0 && f == 251 && v == 6 {
+                return key
+                    .iter()
+                    .find_map(|&(id2, f2, v2)| (id2 == 0 && f2 == 254 && v2 > 0).then_some(v2 as u32))
+                    .unwrap_or(0);
+            }
         }
         0
     }

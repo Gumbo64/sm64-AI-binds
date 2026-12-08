@@ -3221,6 +3221,9 @@
           "key_coin_pareto": true,
           "key_supply_sig": true,
           "stage_bonus": 48,
+          "directive_weights": {
+            "Tech::BljAny": 14.0
+          },
           "directive_rules": [
             {
               "has_100c": false,

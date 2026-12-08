@@ -94,9 +94,33 @@ pub fn star_fall_landing_frames(y_above_floor: f32, vy: f32) -> i32 {
     t
 }
 
+/// Remaining freefall landing frames for `ACT_FALL_AFTER_STAR_GRAB` (`0x00001904`).
+/// Over a void (`floor_y <= -10000`), returns the max cap (`60`) so void falls never
+/// alias `0f` grounded grabs or get zero `star_fall_penalty`.
+#[inline]
+pub fn star_fall_frames_for_state(st: &St) -> i32 {
+    if st.floor_y > -10000.0 {
+        star_fall_landing_frames(st.pos[1] - st.floor_y, st.vel[1])
+    } else {
+        60
+    }
+}
+
+/// Coarse height-above-floor bin (`0..=8`, `48u` per bin; `8` over void) emitted ONLY
+/// during `ACT_FALL_AFTER_STAR_GRAB` (`0x00001904`) so high-`y` grabs never evict
+/// lower-`y` / GP grabs even when vertical velocity produces identical `fall_frames`.
+#[inline]
+pub fn star_fall_y_bin(st: &St) -> i32 {
+    if st.floor_y > -10000.0 {
+        ((st.pos[1] - st.floor_y).max(0.0) / 48.0).min(8.0) as i32
+    } else {
+        8
+    }
+}
+
 impl Objective for Busy {
     fn fields(&self) -> &[&'static str] {
-        &["busy", "dialog", "fall_frames", "ts_pos"]
+        &["busy", "dialog", "fall_frames", "ts_pos", "fall_y_bin"]
     }
 
     fn busy(&self, st: &St) -> bool {
@@ -115,12 +139,8 @@ impl Objective for Busy {
             }
             6 => {
                 cx.put(0, 6);
-                let fall = if st.floor_y > -10000.0 {
-                    star_fall_landing_frames(st.pos[1] - st.floor_y, st.vel[1])
-                } else {
-                    0
-                };
-                cx.put(2, fall);
+                cx.put(2, star_fall_frames_for_state(st));
+                cx.put(4, star_fall_y_bin(st));
             }
             k => {
                 cx.put(0, k);
@@ -147,7 +167,7 @@ mod tests {
         dance.action = 0x0000_1302; // ACT_STAR_DANCE_EXIT
         assert!(tree.busy(&fall));
         assert!(tree.busy(&dance));
-        assert_eq!(tree.key(&fall), vec![(0, 0, 6), (0, 2, 0)]);
+        assert_eq!(tree.key(&fall), vec![(0, 0, 6), (0, 2, 0), (0, 4, 0)]);
         assert_eq!(tree.key(&dance), vec![(0, 0, 5)]);
 
         let mut cannon = fall.clone();
@@ -191,6 +211,42 @@ mod tests {
             star_fall_landing_frames(wf_high.pos[1] - wf_high.floor_y, 0.0)
                 > star_fall_landing_frames(wf_low.pos[1] - wf_low.floor_y, 0.0)
         );
+        // High-y (`y - floor = 200u`) vs low-y (`y - floor = 10u`) `ACT_FALL_AFTER_STAR_GRAB`
+        // must produce distinct Busy keys (`fall_frames` AND `fall_y_bin`), and void falls
+        // (`floor_y = -11000`) must never collide with grounded `y - floor = 0`!
+        let mut high200 = st([0.0, 200.0, 0.0], 0.0, 14, 1, 0);
+        high200.action = obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
+        high200.floor_y = 0.0;
+        let mut low10 = high200.clone();
+        low10.pos[1] = 10.0;
+        let k_hi = tree.key(&high200);
+        let k_lo = tree.key(&low10);
+        assert_ne!(k_hi, k_lo, "y-floor=200u and y-floor=10u must have distinct Busy keys");
+        assert_eq!(k_hi.iter().find(|e| e.1 == 4).map(|e| e.2), Some(4));
+        assert_eq!(k_lo.iter().find(|e| e.1 == 4).map(|e| e.2), Some(0));
+
+        // Even with identical `fall_frames` (high GP vy=-40 vs low slow descent), `fall_y_bin` separates them!
+        let mut high_gp = high200.clone();
+        high_gp.vel[1] = -40.0; // fall_frames = 4, y_bin = 4
+        let mut low_slow = high200.clone();
+        low_slow.pos[1] = 40.0; // fall_frames = 4, y_bin = 0
+        assert_eq!(
+            star_fall_landing_frames(high_gp.pos[1] - high_gp.floor_y, high_gp.vel[1]),
+            star_fall_landing_frames(low_slow.pos[1] - low_slow.floor_y, low_slow.vel[1]),
+        );
+        assert_ne!(tree.key(&high_gp), tree.key(&low_slow), "fall_y_bin must separate different heights even at same fall_frames");
+
+        // Void fall (`floor_y = -11000`) must get high sentinel (60, 8), never colliding with grounded (0, 0).
+        let mut void_fall = high200.clone();
+        void_fall.floor_y = -11000.0;
+        let mut grounded_fall = high200.clone();
+        grounded_fall.pos[1] = 0.0;
+        assert_ne!(tree.key(&void_fall), tree.key(&grounded_fall));
+        assert_eq!(tree.key(&void_fall), vec![(0, 0, 6), (0, 2, 60), (0, 4, 8)]);
+
+        // Fallback no-Busy tree also separates high-y vs low-y `ACT_FALL_AFTER_STAR_GRAB`.
+        let tree_no_busy = Tree::load(r#"{"kind": "Root", "params": {"grid_log2": 10}}"#).unwrap();
+        assert_ne!(tree_no_busy.key(&high200), tree_no_busy.key(&low10));
     }
 
     #[test]
@@ -231,15 +287,16 @@ mod tests {
         assert!(!tree.busy(&normal));
         assert!(tree.key(&normal).is_empty());
 
-        // ACT_FALL_AFTER_STAR_GRAB still uses fall_frames (field 2) unchanged even if time_stop != 0.
+        // ACT_FALL_AFTER_STAR_GRAB still uses fall_frames (field 2) + fall_y_bin (field 4) even if time_stop != 0.
         let mut fall = st([1385.0, 462.0, 1048.0], 0.0, 4, 1, 26);
         fall.action = obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB;
         fall.floor_y = 0.0;
         fall.time_stop = 0x4a;
         let k_fall = tree.key(&fall);
-        assert_eq!(k_fall.len(), 2);
+        assert_eq!(k_fall.len(), 3);
         assert_eq!(k_fall[0], (0, 0, 6));
         assert_eq!(k_fall[1].1, 2);
+        assert_eq!(k_fall[2], (0, 4, 8));
     }
 
     #[test]
