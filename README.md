@@ -1,6 +1,6 @@
 # OSS2 — Objective-RRT v2
 
-**A declarative Go-Explore engine for long-horizon, contact-rich planning in any deterministic simulator. Super Mario 64 is the stress test; the output is a Frame-0 verified trajectory.**
+**A declarative Go-Explore TAS search and optimization engine for Super Mario 64 120★. Every result is a Frame-0 verified `.m64` replay with zero RAM edits.**
 
 | | |
 |---|---|
@@ -10,64 +10,21 @@
 
 ---
 
-## How OSS2 Works (30-Second Overview)
+## How OSS2 Works (Atlases, Facets, Directives & Adaptive Loop)
 
 ```
- JSON Atlas ──▶ Facets (BucketKey) ──▶ Directives + ETA ──▶ Unified Adaptive Loop ──▶ Frame-0 Verified Trajectories
- (stages,        (which states count      (short-horizon skills,   (explore → graft guide →     (.m64 replays, zero RAM
-  goals,          as "different";          bandit + GA; Eta =       speed up, one loop)          edits, stitched by a
+ JSON Atlas ──▶ Facets (BucketKey) ──▶ Directives + ETA ──▶ Unified Adaptive Loop ──▶ Frame-0 Verified .m64
+ (stages,        (which states count      (short-horizon skills,   (explore → graft guide →     (zero RAM edits,
+  goals,          as "different";          bandit + GA; Eta =       speed up, one loop)          stitched by a
   weights)        Pareto archive)          Done / Frames(f) / Lost)                              portfolio DP)
 ```
 
 | Pillar | What it does |
 |---|---|
-| **Atlas & Stages** | A JSON tree of `Stage` filters (course, star window, cap/key progress, …) splits a run into phases. Per-stage `stage_bonus`, directive weights and rules steer effort. 34 validated atlases ship in [`oss2/atlases/`](objective-rrt-v2/oss2/atlases/). |
-| **Facets & Bucketing** | Facets decide when two states are "different" (quantized position, action phase, coins, `PhaseLens`, `RngLens`, …). The archive keeps one strong state per cell; Pareto buckets stop a fast-but-fragile state from evicting a valid one. |
-| **Directives & ETA** | Short-horizon skills (wall-kick, BLJ, grab, coin tour, door skip, RNG toggle, …) run by a bandit + GA. Each reports `Eta::Done`, `Frames(f)` or `Lost`, so dead branches die instantly. |
-| **Unified Adaptive Loop** | **Explore** an unsolved segment from a seed → **graft a guide** (`--guide-m64`, even cross-ROM US→JP: follow while states match, recover locally when they diverge) → **speed up** a loaded route (`--load-m64`) with exact reconvergence. |
-
----
-
-## Beyond SM64: Porting OSS2 to MuJoCo, Robotics & Any Simulator
-
-Nothing in the search core (Atlas tree, bucketed archive, Directive runner, speedup corridor, `atlas_audit`, portfolio stitcher) knows about Mario. A port means writing three thin layers — **simulator adapter, Facets, Directive library** — not touching the engine.
-
-**The simulator contract (3 methods):**
-
-| Method | Purpose | MuJoCo equivalent |
-|---|---|---|
-| `step(action)` | Bit-exact deterministic advance | `mj_step` (fixed `timestep` & solver settings, no host noise) |
-| `save_state()` / `load_state()` | Fast snapshot/restore of mutable state (target < 200 µs) | `mj_getState` / `mj_setState` (`mjSTATE_INTEGRATION`) |
-| `read_state()` | Small fixed-size POD struct for Facets & ETA | body/site poses, `cvel`, contacts, sensors |
-
-> [!IMPORTANT]
-> **Check determinism, don't assume it:** replay N steps from t=0 and from a mid-run snapshot, and require identical state hashes. Works with MuJoCo/MJX, Brax, Genesis, Bullet, Isaac (deterministic mode) or any custom engine.
-
-| OSS2 concept | SM64 (this repo) | MuJoCo / Robotics | General Planning |
-|---|---|---|---|
-| **Atlas & Stages** | Courses, star windows, key progress | Contact-mode graph: approach → grasp → reorient → insert | Subgoal / phase decomposition |
-| **Facets & BucketKey** | Quantized `(x,y,z)`, action phase, `RngLens` | EE/object pose, contact bitmask, slip regime | State abstraction, novelty cells |
-| **Directives & ETA** | Wall-kick, BLJ, coin tour | Motion primitives (reach, pivot, balance recovery); `Lost` = fall/drop | Options / macro-actions + cost-to-go |
-| **Adaptive Loop** | Graft the US TAS onto JP, then tighten frames | **Cross-embodiment demo grafting** (teleop/mocap onto a new morphology), then tighten time/energy | Discovery → demo-guided search → trajopt |
-| **Verified Output** | Frame-0 `.m64`, `visit_portfolio.json` | Diverse, physically valid trajectories for **BC / diffusion / RL dataset synthesis** | Trajectory dataset synthesis |
-
-### Live Replanning for Robotics (Atlas-Guided MPC)
-
-For closed-loop robotics under slip, disturbances, and sim-to-real mismatch, keep the exact same **Atlas, Facets, and Directives**, and swap one-shot open-loop commit for **receding-horizon re-sampling**:
-
-1. **Sync to live state:** `load_state(s_real)` from robot sensors / state estimation.
-2. **Locate stage & next subgoal:** `Tree::key(s_real)` maps the live state into the Atlas (automatically catching fallbacks, e.g. dropped grasp → `Approach`) and picks the nearest forward archive anchor (the robotics equivalent of `ReachRoute`).
-3. **Re-sample short horizon (`0.3s–1.5s`) at 10–50 Hz:** run Directive-seeded GA / CEM / MPPI from `s_real`, warm-started by shifting the previous tick's plan (GPU-batched in MuJoCo MJX / Warp / Brax).
-4. **Execute `1..k` control steps, observe, repeat** — while an optional slow background loop keeps expanding the global Atlas whenever obstacles or objects move macroscopically.
-
-Plain MPC (MPPI / CEM / MJPC) gets trapped in contact-mode local minima; **Atlas-Guided MPC** gives short-horizon sampling global topological guidance and recovery memory.
-
-**Where OSS2 shines vs doesn't:**
-- ✅ **Shines** at long-horizon, sparse-reward, contact-rich planning, demonstration synthesis, and Atlas-guided online replanning.
-- ⚠️ **Needs** a fast deterministic simulator with save/restore (`load_state` from real sensors for closed-loop MPC — never runs raw rollouts on physical hardware).
-- ⚠️ **Requires domain scaffolding:** a new domain needs a minimal Atlas and 3–5 core Directives first; for ultra-low-latency deployment without a live sim, distill the trajectories into a BC / diffusion / RL policy.
-
-📘 Porting blueprint: [`.agents/skills/oss2-porting-new-game/SKILL.md`](.agents/skills/oss2-porting-new-game/SKILL.md)
+| **Atlas & Stages** | A JSON tree of `Stage` filters (course, star window, cap/key progress, boss HP, …) splits a run into phases. Per-stage `stage_bonus`, directive weights and rules steer search effort. Validated atlases ship in [`oss2/atlases/`](objective-rrt-v2/oss2/atlases/). |
+| **Facets & Bucketing** | Facets decide when two states count as "different" (quantized `(x,y,z)`, action phase, coins, `PhaseLens`, `RngLens`, `Busy` cutscene separation, …). The archive keeps one strong state per cell; Pareto tiers prevent a fast-but-damaged state from evicting a healthy one. |
+| **Directives & ETA** | Short-horizon SM64 skills (wall-kick, BLJ, grab, coin tour, door skip, boss wall-cancel, RNG toggle, …) selected by a bandit + GA. Each reports `Eta::Done`, `Frames(f)`, or `Lost` so dead branches die immediately. |
+| **Unified Adaptive Loop** | **Explore** an unsolved segment from a `--seed` prefix → **graft a guide** (`--guide-m64`, even cross-ROM US→JP: follow while states match, recover locally when they diverge) → **speed up** a loaded route (`--load-m64`) in place with exact reconvergence. |
 
 ---
 
