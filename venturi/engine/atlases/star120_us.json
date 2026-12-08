@@ -1616,11 +1616,12 @@
               "max_stars": 44,
               "controllable_only": true,
               "rng_buckets": 16,
-              "gt_mod": 64,
+              "gt_mod": 0,
               "target_seeds": [
                 27748
               ]
-            }
+            },
+            "doc": "US HMC:100c (V041): Class C mid-level 0f absorber (stick_-8_+0 at f57236) removes gt-1 completely (gt_mod=0); target 0x6c64 at L6A3 44*."
           },
           {
             "kind": "MipsCatch",
@@ -1729,15 +1730,16 @@
                 -3974
               ],
               "radius": 450,
-              "min_stars": 57,
-              "max_stars": 57,
+              "min_stars": 52,
+              "max_stars": 59,
               "controllable_only": true,
               "rng_buckets": 16,
-              "gt_mod": 32,
+              "gt_mod": 8,
               "target_seeds": [
                 43629
               ]
-            }
+            },
+            "doc": "US 7310M LLL visits 1-5 exact period gt_mod=8 (LLL:100c gt_mod=2); GPU Reorg DP proves moving SSL before HMC/LLL absorbs gt-1 across all 6 LLL visits."
           }
         ]
       },
@@ -1772,9 +1774,11 @@
               "rng_buckets": 16,
               "gt_mod": 2,
               "target_seeds": [
-                21366
+                21366,
+                63817
               ]
-            }
+            },
+            "doc": "US 7310M JRB:100c exact period gt_mod=2 (even parity); placing V063(S2)+V066(S6) before JRB:100c absorbs gt-1 mod 64 & mod 128."
           },
           {
             "kind": "Side",
@@ -3657,10 +3661,9 @@
               "grid_log2": 0,
               "rng_buckets": 24,
               "gt_mod": 0,
-              "target_seeds": [
-                29462
-              ]
-            }
+              "target_seeds_file": "basins/ttc100c_gpu_op8_top512.json"
+            },
+            "doc": "RTX 4080 Op 8 full 65,536-seed screen top-512 TTC:100c+S6 passing seeds plus 7310M 0x7316 (basins/ttc100c_gpu_op8_top512.json)."
           },
           {
             "kind": "Lens",
@@ -3716,11 +3719,12 @@
               "max_stars": 84,
               "controllable_only": true,
               "rng_buckets": 16,
-              "gt_mod": 2,
+              "gt_mod": 4,
               "target_seeds": [
                 35362
               ]
-            }
+            },
+            "doc": "US 7310M THI:100c exact period gt_mod=4 (also passes dgt=+1)."
           },
           {
             "kind": "RngLens",
@@ -3740,9 +3744,11 @@
               "rng_buckets": 16,
               "gt_mod": 64,
               "target_seeds": [
+                16190,
                 48433
               ]
-            }
+            },
+            "doc": "US 7310M SL:100c exact period gt_mod=64; snow zone L10A1 yields 20 unique Class B 0f exit deltas (stick_micro_1_3u + cam taps)."
           },
           {
             "kind": "RngLens",

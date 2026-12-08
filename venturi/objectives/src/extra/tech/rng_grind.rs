@@ -8,14 +8,17 @@
 //! - In castle hubs (`L6`/`L16`/`L26`): ground/slide dust wiggle, hop/dive-rollout
 //!   dust burst, and water splash jitter.
 //! - Inside non-hub courses (`!is_hub_level(level)`): `MidLevelZeroF` `0f`-preserving
-//!   perturbations via `midlevel_zero_f_overlay()`:
-//!   * 1-frame camera taps (`L_CBUTTONS`, `R_CBUTTONS`, `D_CBUTTONS`, safe `U_CBUTTONS`
-//!     when `!ACT_FLAG_ALLOW_FIRST_PERSON`, and safe `R_TRIG` only when `cam_selection & 0x0004 != 0`
-//!     so `cam_bit2` / `cf=0x0` Fixed-cam snap is never triggered),
-//!   * tiny `±1..±3` stick micro-wiggles on grounded/skid/water/air frames to toggle
-//!     dust/smoke/splash RNG ticks at `0f` time cost,
-//!   * safe airborne / star-dance / cutscene button taps that burn/shift RNG without
-//!     altering Mario's trajectory.
+//!   perturbations via `midlevel_zero_f_overlay()`, calibrated to empirical mid-level
+//!   telemetry (`runs/gpu_gates/midlevel_0f_survey.json`):
+//!   * **`stick_micro_1_3u`** (`±1..±3u` 1f micro-nudge — 71.6% preserved, #1 cleanest
+//!     universal shift across all courses) + **`stick_wiggle_2f`** (`+d, -d` zero-net
+//!     2f wiggle — #1 overall mid-level + exit shift yield),
+//!   * **snow-zone 1-frame camera taps** (`L_CBUTTONS`, `R_CBUTTONS`, `D_CBUTTONS`, safe
+//!     `U_CBUTTONS` when `!ACT_FLAG_ALLOW_FIRST_PERSON`, and safe `R_TRIG` only when
+//!     `cam_selection & 0x0004 != 0`) gated onto snow zones (`L5A1` CCM & `L10A1` SL,
+//!     where snow-particle camera shifts fire, avoiding wasted taps in non-snow courses),
+//!   * safe star-dance / cutscene button taps that burn/shift RNG without altering
+//!     Mario's trajectory.
 //!
 //! Optional `atlas_search --rng-targets <hex,hex,...>` (or decimal) prioritizes hitting
 //! exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds).
@@ -52,6 +55,14 @@ static RNG_TARGETS: OnceLock<Vec<u16>> = OnceLock::new();
 #[inline]
 pub fn is_hub_level(level: u16) -> bool {
     matches!(level, 6 | 16 | 26)
+}
+
+/// True for snow-particle zones (`L5A1` CCM exterior & `L10A1` SL exterior) where
+/// 1-frame camera taps empirically shift snow-particle RNG (`12` shifts in `88f` on
+/// `L10A1` vs `0` shifts in non-snow courses `WF`/`SSL`/`HMC`).
+#[inline]
+pub fn is_snow_zone(level: u16, area: u8) -> bool {
+    (level == 5 && area == 1) || (level == 10 && area == 1)
 }
 
 /// True during star-dance or non-modal cutscene actions where trajectory is locked
@@ -99,32 +110,49 @@ pub fn safe_midlevel_cam_tap(s: &St, prev_btn: u16, phase: usize) -> u16 {
     }
 }
 
-/// Applies a tiny zero-net-drift `±1..±3` stick micro-wiggle on controllable
-/// grounded/skid/water/air frames (leaves stick untouched on star-dance/cutscene frames).
+/// Applies a zero-net-drift stick micro-perturbation on controllable grounded/skid/water/air
+/// frames (leaving stick untouched on star-dance/cutscene frames):
+/// - Primary (`step_idx % 10 < 6`): `stick_micro_1_3u` (`±1..±3u` paired micro-nudges,
+///   71.6% preservation across courses).
+/// - Secondary (`step_idx % 10 >= 6`): `stick_wiggle_2f` (`+d, -d` zero-net 2f wiggles
+///   `±8u` / `±12u`, #1 mid-level + exit shift yield & Class C `gt-1` absorber).
 #[inline]
 pub fn midlevel_stick_micro_wiggle(s: &St, step_idx: usize, g: GamePad) -> (i8, i8) {
     if !s.controllable() || is_star_dance_or_cutscene(s) {
         return (g.stick_x, g.stick_y);
     }
-    // Paired (+d, -d) micro-deltas in ±1..±3 so net displacement cancels over adjacent frames.
-    const DELTAS: [(i8, i8); 6] = [(1, 0), (-1, 0), (0, 2), (0, -2), (3, -1), (-3, 1)];
+    const DELTAS: [(i8, i8); 10] = [
+        (1, 0),
+        (-1, 0),
+        (0, 2),
+        (0, -2),
+        (3, -1),
+        (-3, 1),
+        (8, 0),
+        (-8, 0),
+        (0, 12),
+        (0, -12),
+    ];
     let (dx, dy) = DELTAS[step_idx % DELTAS.len()];
     (g.stick_x.saturating_add(dx), g.stick_y.saturating_add(dy))
 }
 
 /// Mid-level `0f`-preserving RNG perturbation step:
 /// - Strips `START_BUTTON` (never flips `cam_bit2`).
-/// - Applies `±1..±3` stick micro-wiggles on controllable grounded/skid/water/air frames.
-/// - Injects safe 1-frame camera taps (`L_CBUTTONS`/`R_CBUTTONS`/`D_CBUTTONS`/safe `U_CBUTTONS`/safe `R_TRIG`)
-///   on grounded/skid/water (`step_idx % 4 == 1`) and airborne/star-dance/cutscene (`step_idx % 3 == 1`) frames.
+/// - Applies `stick_micro_1_3u` + `stick_wiggle_2f` on all controllable non-hub frames.
+/// - Gates 1-frame camera taps (`L_CBUTTONS`/`R_CBUTTONS`/`D_CBUTTONS`/safe `U_CBUTTONS`/safe `R_TRIG`)
+///   strictly onto snow zones (`L5A1` CCM, `L10A1` SL) and trajectory-locked star-dance/cutscene frames.
 pub fn midlevel_zero_f_pad(s: &St, prev_btn: u16, step_idx: usize, g: GamePad) -> (GamePad, bool) {
     let (sx, sy) = midlevel_stick_micro_wiggle(s, step_idx, g);
     let mut btn = g.button & !buttons::START_BUTTON;
-    let tap_due = if !s.controllable() || is_star_dance_or_cutscene(s) || s.action_has(ACT_FLAG_AIR) {
-        step_idx % 3 == 1
-    } else {
-        step_idx % 4 == 1
-    };
+    let in_dance = !s.controllable() || is_star_dance_or_cutscene(s);
+    let cam_allowed = in_dance || is_snow_zone(s.level, s.area);
+    let tap_due = cam_allowed
+        && if in_dance || s.action_has(ACT_FLAG_AIR) {
+            step_idx % 3 == 1
+        } else {
+            step_idx % 4 == 1
+        };
     let tap = if tap_due {
         safe_midlevel_cam_tap(s, prev_btn, (s.frame as usize).wrapping_add(step_idx))
     } else {
@@ -361,7 +389,11 @@ impl Objective for RngToggle {
         match self.mode {
             ToggleMode::JumpDust if s.action == ACT_WALKING && (s.frame % 10 == 0) => buttons::A_BUTTON,
             ToggleMode::WaterSplash if s.action_has(ACT_FLAG_SWIMMING) && (s.frame % 6 == 0) => buttons::A_BUTTON,
-            ToggleMode::MidLevelZeroF if s.frame % 4 == 1 => safe_midlevel_cam_tap(s, s.prev_button, s.frame as usize),
+            ToggleMode::MidLevelZeroF
+                if s.frame % 4 == 1 && (is_snow_zone(s.level, s.area) || is_star_dance_or_cutscene(s)) =>
+            {
+                safe_midlevel_cam_tap(s, s.prev_button, s.frame as usize)
+            }
             _ => 0,
         }
     }
@@ -418,22 +450,49 @@ mod tests {
         assert_eq!(out_hub.len(), 2);
         assert!(out_hub.iter().all(|o| !o.key().contains("mid0f")));
 
-        // 2. Grounded micro-wiggle stays within ±1..±3 stick units, strips START, and respects R_TRIG & U_CBUTTONS guards!
-        let mut gnd = st(9, [0.0, 0.0, 0.0], vec![]);
-        gnd.action = ACT_WALKING; // has ACT_FLAG_ALLOW_FIRST_PERSON (0x0400_0000)
-        gnd.cam_selection = 0x0000; // cf=0x0 -> R_TRIG must NOT be emitted!
+        // 2. Non-snow course (L9 BoB / L24 WF): applies stick_micro_1_3u (±1..3) + stick_wiggle_2f (±8/±12)
+        //    with ZERO wasted camera taps and strips START!
+        let mut nonsnow = st(24, [0.0, 0.0, 0.0], vec![]);
+        nonsnow.action = ACT_WALKING;
+        nonsnow.cam_selection = 0x0004;
         let base_pad = GamePad::new(buttons::START_BUTTON, 40, 80);
+        for step in 0..10usize {
+            nonsnow.frame = step as u32;
+            let (p, changed) = midlevel_zero_f_pad(&nonsnow, 0, step, base_pad);
+            assert!(changed);
+            assert_eq!(p.button & buttons::START_BUTTON, 0, "must never press START");
+            assert_eq!(p.button & CAM_TAP_MASK, 0, "non-snow controllable course must NOT waste camera taps");
+            let dx = (p.stick_x as i32 - 40).abs();
+            let dy = (p.stick_y as i32 - 80).abs();
+            let mag = dx.max(dy);
+            if step < 6 {
+                assert!((1..=3).contains(&mag), "stick_micro_1_3u must be ±1..±3, got ({dx},{dy})");
+            } else {
+                assert!(mag == 8 || mag == 12, "stick_wiggle_2f must be ±8 or ±12, got ({dx},{dy})");
+            }
+        }
+        // Adjacent pairs in stick_micro_1_3u & stick_wiggle_2f cancel to exact zero net impulse!
+        for pair in (0..10usize).step_by(2) {
+            let (p0, _) = midlevel_zero_f_pad(&nonsnow, 0, pair, GamePad::new(0, 40, 80));
+            let (p1, _) = midlevel_zero_f_pad(&nonsnow, 0, pair + 1, GamePad::new(0, 40, 80));
+            assert_eq!((p0.stick_x as i32 - 40) + (p1.stick_x as i32 - 40), 0);
+            assert_eq!((p0.stick_y as i32 - 80) + (p1.stick_y as i32 - 80), 0);
+        }
+
+        // 3. Snow zone (L10A1 SL): emits BOTH stick micro-wiggles AND safe 1f camera taps
+        //    (respecting !ACT_FLAG_ALLOW_FIRST_PERSON for U_CBUTTONS and cf!=0x0 for R_TRIG)!
+        let mut snow = st(10, [0.0, 0.0, 0.0], vec![]);
+        snow.area = 1;
+        snow.action = ACT_WALKING; // has ACT_FLAG_ALLOW_FIRST_PERSON (0x0400_0000)
+        snow.cam_selection = 0x0000; // cf=0x0 -> R_TRIG must NOT be emitted!
         for phase in 0..10usize {
-            gnd.frame = phase as u32;
-            let (p, changed) = midlevel_zero_f_pad(&gnd, 0, 1, base_pad);
+            snow.frame = phase as u32;
+            let (p, changed) = midlevel_zero_f_pad(&snow, 0, 1, base_pad);
             assert!(changed);
             assert_eq!(p.button & buttons::START_BUTTON, 0, "must never press START");
             assert_eq!(p.button & buttons::U_CBUTTONS, 0, "must not press U_CBUTTONS on ACT_WALKING");
             assert_eq!(p.button & buttons::R_TRIG, 0, "must not press R_TRIG under cf=0x0");
             assert_ne!(p.button & (buttons::L_CBUTTONS | buttons::R_CBUTTONS | buttons::D_CBUTTONS), 0);
-            let dx = (p.stick_x as i32 - 40).abs();
-            let dy = (p.stick_y as i32 - 80).abs();
-            assert!((1..=3).contains(&(dx.max(dy))), "micro-wiggle must be ±1..±3, got ({dx},{dy})");
         }
 
         // Under cf=0x4 (cam_selection & 0x0004 != 0) & airborne (!ACT_FLAG_ALLOW_FIRST_PERSON):
@@ -444,7 +503,7 @@ mod tests {
         // Consecutive-frame guard: no double tap when previous frame already tapped a cam button!
         assert_eq!(safe_midlevel_cam_tap(&course_air, buttons::L_CBUTTONS, 0), 0);
 
-        // 3. Star-dance cutscene in non-hub course: generates MidLevelZeroF, keeps stick untouched,
+        // 4. Star-dance cutscene in non-hub course: generates MidLevelZeroF, keeps stick untouched,
         //    emits safe camera tap, and completes immediately on RNG mutation!
         let mut dance = st(14, [0.0, 500.0, 0.0], vec![]);
         dance.action = ACT_STAR_DANCE_EXIT;
