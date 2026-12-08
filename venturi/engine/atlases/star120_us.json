@@ -1069,6 +1069,7 @@
           "level": 9,
           "grid_log2": 8,
           "y_grid_log2": 8,
+          "key_delayed_warp": true,
           "key_red_coins": true,
           "key_red_coin_mask": true,
           "red_coin_star": 3,
