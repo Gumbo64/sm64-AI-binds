@@ -195,11 +195,14 @@ pub(crate) fn pad_digest(pads: &[GamePad]) -> String {
     format!("{:x}", hash.finalize())
 }
 
-/// On a pre-painting RngLens, target_seeds names the desired output seeds
-/// when entry_rng_lut is present. Resolve paths relative to the atlas and
-/// replace those targets with the union of their preimages.
+/// Expand external `RngLens` references relative to `atlas_dir`:
+/// 1. `target_seeds_file`: loads a JSON array of `u16` (or `{"target_seeds": [...]}`
+///    with optional hex strings like `"0x89a8"`), merges with any inline `target_seeds`,
+///    sorts & dedups, and stores into `params.target_seeds`.
+/// 2. `entry_rng_lut`: replaces downstream `target_seeds` with the sorted, deduped
+///    union of their preimages through the LUT.
 pub fn expand_atlas(schema: &str, atlas_dir: &Path) -> Result<String> {
-    if !schema.contains("entry_rng_lut") {
+    if !schema.contains("entry_rng_lut") && !schema.contains("target_seeds_file") {
         return Ok(schema.to_owned());
     }
     let mut spec: Value = serde_json::from_str(schema)?;
@@ -212,29 +215,104 @@ pub fn expand_atlas(schema: &str, atlas_dir: &Path) -> Result<String> {
     Ok(serde_json::to_string_pretty(&spec)?)
 }
 
+fn parse_seed_value(v: &Value) -> Result<u16> {
+    if let Some(n) = v.as_u64() {
+        return u16::try_from(n).with_context(|| format!("seed {n} out of u16 range"));
+    }
+    if let Some(s) = v.as_str() {
+        let t = s.trim();
+        let parsed = if let Some(hex) = t.strip_prefix("0x").or_else(|| t.strip_prefix("0X")) {
+            u16::from_str_radix(hex, 16)
+        } else {
+            t.parse::<u16>()
+        };
+        return parsed.with_context(|| format!("invalid seed string {t:?}"));
+    }
+    anyhow::bail!("seed entry must be a u16 integer or hex/decimal string, got {v}");
+}
+
+fn load_target_seeds_file(path: &Path) -> Result<Vec<u16>> {
+    let raw = std::fs::read_to_string(path)
+        .with_context(|| format!("reading target_seeds_file {}", path.display()))?;
+    let val: Value = serde_json::from_str(&raw)
+        .with_context(|| format!("parsing target_seeds_file {}", path.display()))?;
+    let arr = match &val {
+        Value::Array(a) => a,
+        Value::Object(map) => map
+            .get("target_seeds")
+            .and_then(Value::as_array)
+            .with_context(|| {
+                format!(
+                    "target_seeds_file {} object must contain array field `target_seeds`",
+                    path.display()
+                )
+            })?,
+        _ => anyhow::bail!(
+            "target_seeds_file {} must be a JSON array or {{\"target_seeds\": [...]}}",
+            path.display()
+        ),
+    };
+    let mut seeds = Vec::with_capacity(arr.len());
+    for entry in arr {
+        seeds.push(parse_seed_value(entry)?);
+    }
+    seeds.sort_unstable();
+    seeds.dedup();
+    ensure!(
+        !seeds.is_empty(),
+        "target_seeds_file {} contains no seeds",
+        path.display()
+    );
+    Ok(seeds)
+}
+
 fn expand_lens(lens: &mut Value, atlas_dir: &Path) -> Result<()> {
     if lens["kind"] == "RngLens"
         && let Some(params) = lens.get_mut("params").and_then(Value::as_object_mut)
-        && let Some(path) = params.remove("entry_rng_lut")
     {
-        let path = atlas_dir.join(path.as_str().context("entry_rng_lut must be a path")?);
-        let lut = RngLut::load(&path).with_context(|| format!("loading {}", path.display()))?;
-        let targets: Vec<u16> = serde_json::from_value(
-            params
-                .remove("target_seeds")
-                .context("entry_rng_lut requires downstream target_seeds")?,
-        )?;
-        let mut upstream: Vec<u16> = targets
-            .into_iter()
-            .flat_map(|seed| lut.preimage(seed).iter().copied())
-            .collect();
-        upstream.sort_unstable();
-        upstream.dedup();
-        ensure!(
-            !upstream.is_empty(),
-            "entry_rng_lut cannot reach any downstream target seed"
-        );
-        params.insert("target_seeds".into(), serde_json::to_value(upstream)?);
+        // Step 1: resolve `target_seeds_file` first so `entry_rng_lut` can invert the
+        // entire GPU-precomputed passing basin when both are present.
+        if let Some(file_val) = params.remove("target_seeds_file")
+            && !file_val.is_null()
+        {
+            let rel = file_val
+                .as_str()
+                .context("target_seeds_file must be a path string")?;
+            let path = atlas_dir.join(rel);
+            let mut merged = load_target_seeds_file(&path)?;
+            if let Some(existing) = params.remove("target_seeds") {
+                if let Some(arr) = existing.as_array() {
+                    for entry in arr {
+                        merged.push(parse_seed_value(entry)?);
+                    }
+                }
+            }
+            merged.sort_unstable();
+            merged.dedup();
+            params.insert("target_seeds".into(), serde_json::to_value(merged)?);
+        }
+
+        // Step 2: resolve `entry_rng_lut` preimage expansion.
+        if let Some(path) = params.remove("entry_rng_lut") {
+            let path = atlas_dir.join(path.as_str().context("entry_rng_lut must be a path")?);
+            let lut = RngLut::load(&path).with_context(|| format!("loading {}", path.display()))?;
+            let targets: Vec<u16> = serde_json::from_value(
+                params
+                    .remove("target_seeds")
+                    .context("entry_rng_lut requires downstream target_seeds")?,
+            )?;
+            let mut upstream: Vec<u16> = targets
+                .into_iter()
+                .flat_map(|seed| lut.preimage(seed).iter().copied())
+                .collect();
+            upstream.sort_unstable();
+            upstream.dedup();
+            ensure!(
+                !upstream.is_empty(),
+                "entry_rng_lut cannot reach any downstream target seed"
+            );
+            params.insert("target_seeds".into(), serde_json::to_value(upstream)?);
+        }
     }
     if let Some(children) = lens.get_mut("children").and_then(Value::as_array_mut) {
         for child in children {
@@ -295,5 +373,65 @@ mod tests {
             serde_json::from_str::<Value>(&expanded).unwrap()["children"][0]["params"]["target_seeds"],
             serde_json::json!([0, 22026])
         );
+    }
+
+    #[test]
+    fn target_seeds_file_expands_array_object_and_chains_with_entry_rng_lut() {
+        let dir = std::env::temp_dir().join(format!("venturi-seeds-file-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+
+        // 1. Plain JSON array of u16 (+ hex strings), merged with inline target_seeds.
+        let arr_path = dir.join("basin_arr.json");
+        std::fs::write(&arr_path, r#"[4660, "0x89a8", 4660]"#).unwrap();
+        let schema1 = serde_json::json!({
+            "atlas": {
+                "kind": "Root",
+                "children": [{
+                    "kind": "RngLens",
+                    "params": {
+                        "level": 9,
+                        "center": [0, 0, 0],
+                        "radius": 200,
+                        "target_seeds_file": "basin_arr.json",
+                        "target_seeds": [100]
+                    }
+                }]
+            }
+        });
+        let exp1 = expand_atlas(&schema1.to_string(), &dir).unwrap();
+        let v1: Value = serde_json::from_str(&exp1).unwrap();
+        assert_eq!(
+            v1["atlas"]["children"][0]["params"]["target_seeds"],
+            serde_json::json!([100, 4660, 0x89a8])
+        );
+        assert!(v1["atlas"]["children"][0]["params"].get("target_seeds_file").is_none());
+
+        // 2. Object format `{"target_seeds": [...]}` chained BEFORE `entry_rng_lut`!
+        let obj_path = dir.join("basin_obj.json");
+        std::fs::write(&obj_path, r#"{"meta": "gpu", "target_seeds": [57460]}"#).unwrap(); // 0xe074 == 57460
+        let lut_path = dir.join("step1.rnglut.bin");
+        std::fs::write(&lut_path, 1u16.to_le_bytes()).unwrap();
+        let schema2 = serde_json::json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "RngLens",
+                "params": {
+                    "level": 6,
+                    "center": [0, 0, 0],
+                    "radius": 200,
+                    "target_seeds_file": "basin_obj.json",
+                    "entry_rng_lut": "step1.rnglut.bin"
+                }
+            }]
+        });
+        let exp2 = expand_atlas(&schema2.to_string(), &dir).unwrap();
+        let tree = crate::objective::Tree::load(&exp2).unwrap();
+        let mut st = crate::testutil::st([0.0; 3], 0.0, 6, 1, 0);
+        st.rng_seed = 22026;
+        assert!(tree.key(&st).contains(&(1, 2, 1)), "preimage of target_seeds_file seed 0xe074 must hit");
+        st.rng_seed = 0xe074;
+        assert!(!tree.key(&st).contains(&(1, 2, 1)));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

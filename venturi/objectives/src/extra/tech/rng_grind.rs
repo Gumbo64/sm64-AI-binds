@@ -5,9 +5,17 @@
 //!
 //! Tracks forward travel along Mario's heading while injecting minimal `0f` /
 //! `1–3f` universal SM64 RNG micro-toggles:
-//! - Ground/slide dust & stick-angle micro-wiggle (`PARTICLE_DUST`)
-//! - Short jump / dive-rollout landing dust (`+2..6` RNG ticks)
-//! - Swimming stroke / splash angle jitter (`PARTICLE_WATER_SPLASH`)
+//! - In castle hubs (`L6`/`L16`/`L26`): ground/slide dust wiggle, hop/dive-rollout
+//!   dust burst, and water splash jitter.
+//! - Inside non-hub courses (`!is_hub_level(level)`): `MidLevelZeroF` `0f`-preserving
+//!   perturbations via `midlevel_zero_f_overlay()`:
+//!   * 1-frame camera taps (`L_CBUTTONS`, `R_CBUTTONS`, `D_CBUTTONS`, safe `U_CBUTTONS`
+//!     when `!ACT_FLAG_ALLOW_FIRST_PERSON`, and safe `R_TRIG` only when `cam_selection & 0x0004 != 0`
+//!     so `cam_bit2` / `cf=0x0` Fixed-cam snap is never triggered),
+//!   * tiny `±1..±3` stick micro-wiggles on grounded/skid/water/air frames to toggle
+//!     dust/smoke/splash RNG ticks at `0f` time cost,
+//!   * safe airborne / star-dance / cutscene button taps that burn/shift RNG without
+//!     altering Mario's trajectory.
 //!
 //! Optional `atlas_search --rng-targets <hex,hex,...>` (or decimal) prioritizes hitting
 //! exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds).
@@ -15,7 +23,7 @@
 use std::sync::{Arc, OnceLock};
 
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING};
-use obrrt_core::{Eta, GaBudget, Mem, Objective, St, buttons};
+use obrrt_core::{Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, St, buttons};
 
 const ACT_WALKING: u32 = 0x0400_0440;
 const ACT_TURNING_AROUND: u32 = 0x0000_0443;
@@ -23,11 +31,120 @@ const ACT_DECELERATING: u32 = 0x0400_044A;
 const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
 const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
 const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+const ACT_STAR_DANCE_EXIT: u32 = 0x0000_1302;
+const ACT_STAR_DANCE_NO_EXIT: u32 = 0x0000_1303;
+const ACT_STAR_DANCE_WATER: u32 = 0x0000_1307;
+const ACT_FALL_AFTER_STAR_GRAB: u32 = 0x0000_1904;
+const ACT_FLAG_ALLOW_FIRST_PERSON: u32 = 0x0400_0000;
+
+const CAM_TAP_MASK: u16 = buttons::L_CBUTTONS
+    | buttons::R_CBUTTONS
+    | buttons::D_CBUTTONS
+    | buttons::U_CBUTTONS
+    | buttons::R_TRIG;
 
 const HORIZON: usize = 36;
 const MIN_FORWARD_TRAVEL: f32 = 110.0;
 
 static RNG_TARGETS: OnceLock<Vec<u16>> = OnceLock::new();
+
+/// True for Castle hub levels (`L6` Inside Castle, `L16` Castle Grounds, `L26` Castle Courtyard).
+#[inline]
+pub fn is_hub_level(level: u16) -> bool {
+    matches!(level, 6 | 16 | 26)
+}
+
+/// True during star-dance or non-modal cutscene actions where trajectory is locked
+/// and safe camera/button taps can shift RNG at guaranteed `0f` cost.
+#[inline]
+pub fn is_star_dance_or_cutscene(s: &St) -> bool {
+    !s.modal()
+        && (matches!(
+            s.action,
+            ACT_STAR_DANCE_EXIT
+                | ACT_STAR_DANCE_NO_EXIT
+                | ACT_STAR_DANCE_WATER
+                | ACT_FALL_AFTER_STAR_GRAB
+        ) || !s.controllable())
+}
+
+/// Chooses a safe 1-frame camera tap (`0` if any camera button was held on `prev_btn`).
+/// Never presses `START_BUTTON`, never presses `U_CBUTTONS` during `ACT_FLAG_ALLOW_FIRST_PERSON`,
+/// and never presses `R_TRIG` under `cf=0x0` (`cam_selection & 0x0004 == 0`).
+#[inline]
+pub fn safe_midlevel_cam_tap(s: &St, prev_btn: u16, phase: usize) -> u16 {
+    if (prev_btn & CAM_TAP_MASK) != 0 {
+        return 0;
+    }
+    let allow_c_up = (s.action & ACT_FLAG_ALLOW_FIRST_PERSON) == 0 || is_star_dance_or_cutscene(s);
+    let allow_r_trig = (s.cam_selection & 0x0004) != 0;
+    match phase % 5 {
+        0 => buttons::L_CBUTTONS,
+        1 => buttons::R_CBUTTONS,
+        2 => buttons::D_CBUTTONS,
+        3 => {
+            if allow_c_up {
+                buttons::U_CBUTTONS
+            } else {
+                buttons::L_CBUTTONS
+            }
+        }
+        _ => {
+            if allow_r_trig {
+                buttons::R_TRIG
+            } else {
+                buttons::R_CBUTTONS
+            }
+        }
+    }
+}
+
+/// Applies a tiny zero-net-drift `±1..±3` stick micro-wiggle on controllable
+/// grounded/skid/water/air frames (leaves stick untouched on star-dance/cutscene frames).
+#[inline]
+pub fn midlevel_stick_micro_wiggle(s: &St, step_idx: usize, g: GamePad) -> (i8, i8) {
+    if !s.controllable() || is_star_dance_or_cutscene(s) {
+        return (g.stick_x, g.stick_y);
+    }
+    // Paired (+d, -d) micro-deltas in ±1..±3 so net displacement cancels over adjacent frames.
+    const DELTAS: [(i8, i8); 6] = [(1, 0), (-1, 0), (0, 2), (0, -2), (3, -1), (-3, 1)];
+    let (dx, dy) = DELTAS[step_idx % DELTAS.len()];
+    (g.stick_x.saturating_add(dx), g.stick_y.saturating_add(dy))
+}
+
+/// Mid-level `0f`-preserving RNG perturbation step:
+/// - Strips `START_BUTTON` (never flips `cam_bit2`).
+/// - Applies `±1..±3` stick micro-wiggles on controllable grounded/skid/water/air frames.
+/// - Injects safe 1-frame camera taps (`L_CBUTTONS`/`R_CBUTTONS`/`D_CBUTTONS`/safe `U_CBUTTONS`/safe `R_TRIG`)
+///   on grounded/skid/water (`step_idx % 4 == 1`) and airborne/star-dance/cutscene (`step_idx % 3 == 1`) frames.
+pub fn midlevel_zero_f_pad(s: &St, prev_btn: u16, step_idx: usize, g: GamePad) -> (GamePad, bool) {
+    let (sx, sy) = midlevel_stick_micro_wiggle(s, step_idx, g);
+    let mut btn = g.button & !buttons::START_BUTTON;
+    let tap_due = if !s.controllable() || is_star_dance_or_cutscene(s) || s.action_has(ACT_FLAG_AIR) {
+        step_idx % 3 == 1
+    } else {
+        step_idx % 4 == 1
+    };
+    let tap = if tap_due {
+        safe_midlevel_cam_tap(s, prev_btn, (s.frame as usize).wrapping_add(step_idx))
+    } else {
+        0
+    };
+    btn |= tap;
+    let changed = tap != 0 || sx != g.stick_x || sy != g.stick_y;
+    (GamePad::new(btn, sx, sy), changed)
+}
+
+/// Reusable `PadOverlay` for non-hub `MidLevelZeroF` `Rng::Toggle` rollouts.
+pub fn midlevel_zero_f_overlay() -> PadOverlay {
+    PadOverlay::keyed(|traj, played, g| {
+        let Some(s) = traj.last() else {
+            return (g, false);
+        };
+        let prev_btn = played.last().map_or(s.prev_button, |p| p.button);
+        midlevel_zero_f_pad(s, prev_btn, played.len(), g)
+    })
+}
 
 /// Parses `0x89a8,0x6c64` (hex or decimal `gRandomSeed16` values). Strict: any
 /// token that is not a u16 is an error (no silent drop of typos).
@@ -62,14 +179,17 @@ pub fn has_rng_targets() -> bool {
     !rng_targets().is_empty()
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ToggleMode {
-    /// Ground/slide stick micro-wiggle + dust trigger (0f–1f cost).
+    /// Ground/slide stick micro-wiggle + dust trigger (0f–1f cost, castle hub).
     DustWiggle,
     /// Brief hop/dive-rollout dust burst (+2..6 RNG calls, 1–2f cost).
     JumpDust,
     /// Water splash / swim stroke jitter.
     WaterSplash,
+    /// Non-hub `0f`-preserving mid-level perturbations: safe 1-frame camera taps,
+    /// `±1..±3` stick micro-wiggles, and safe airborne/star-dance/cutscene button taps.
+    MidLevelZeroF,
 }
 
 pub struct RngToggle {
@@ -82,11 +202,39 @@ pub struct RngToggle {
 
 impl RngToggle {
     pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
-        if !b.controllable() || b.modal() || b.level == 1 {
+        if b.modal() || b.level == 1 || !b.alive() {
             return;
         }
         let rad = b.yaw as f32 * std::f32::consts::TAU / 65536.0;
         let heading = [rad.sin(), rad.cos()];
+
+        if !is_hub_level(b.level) {
+            if !b.controllable() && !is_star_dance_or_cutscene(b) {
+                return;
+            }
+            if b.controllable() && !b.action_has(ACT_FLAG_SWIMMING) && !b.action_has(ACT_FLAG_AIR) && b.forward_vel >= 16.0 {
+                // Keep 2 directives on fast non-hub ground: JumpDust + primary MidLevelZeroF.
+                out.push(Arc::new(RngToggle {
+                    zone: b.zone(),
+                    start_pos: b.pos,
+                    heading,
+                    start_rng: b.rng_seed,
+                    mode: ToggleMode::JumpDust,
+                }));
+            }
+            out.push(Arc::new(RngToggle {
+                zone: b.zone(),
+                start_pos: b.pos,
+                heading,
+                start_rng: b.rng_seed,
+                mode: ToggleMode::MidLevelZeroF,
+            }));
+            return;
+        }
+
+        if !b.controllable() {
+            return;
+        }
         let mode = if b.action_has(ACT_FLAG_SWIMMING) {
             ToggleMode::WaterSplash
         } else if matches!(b.action, ACT_CROUCH_SLIDE | ACT_BUTT_SLIDE | ACT_DIVE_SLIDE | ACT_DECELERATING | ACT_TURNING_AROUND) {
@@ -139,6 +287,7 @@ impl Objective for RngToggle {
             ToggleMode::DustWiggle => "dust",
             ToggleMode::JumpDust => "jump",
             ToggleMode::WaterSplash => "swim",
+            ToggleMode::MidLevelZeroF => "mid0f",
         };
         format!("RngToggle {:?} {} {:04x}", self.zone, m, self.start_rng)
     }
@@ -151,7 +300,20 @@ impl Objective for RngToggle {
     }
 
     fn base_criteria(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.controllable() && !s.modal()
+        if s.zone() != self.zone || s.modal() || !s.alive() {
+            return false;
+        }
+        match self.mode {
+            ToggleMode::MidLevelZeroF => s.controllable() || is_star_dance_or_cutscene(s),
+            _ => s.controllable(),
+        }
+    }
+
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        match self.mode {
+            ToggleMode::MidLevelZeroF => Some(midlevel_zero_f_overlay()),
+            _ => None,
+        }
     }
 
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -162,9 +324,13 @@ impl Objective for RngToggle {
         if s.zone() != self.zone || !s.alive() {
             return Eta::Lost;
         }
-        let fwd = self.forward_progress(s);
         let mutated = self.rng_mutated(s);
-        let moving = s.forward_vel >= 14.0 || s.action_has(ACT_FLAG_SWIMMING);
+        // During trajectory-locked star-dance / cutscene frames, any RNG shift is guaranteed 0f cost.
+        if self.mode == ToggleMode::MidLevelZeroF && !s.controllable() && is_star_dance_or_cutscene(s) {
+            return if mutated { Eta::Done } else { Eta::Frames(12.0) };
+        }
+        let fwd = self.forward_progress(s);
+        let moving = s.forward_vel >= 14.0 || s.action_has(ACT_FLAG_SWIMMING) || s.action_has(ACT_FLAG_AIR);
         let elapsed = s.frame.saturating_sub(start.frame);
         if mutated && (fwd >= MIN_FORWARD_TRAVEL || (elapsed >= 6 && moving && fwd >= 40.0)) {
             return Eta::Done;
@@ -179,12 +345,13 @@ impl Objective for RngToggle {
 
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         let base_yaw = self.heading[0].atan2(self.heading[1]);
-        // Alternate ±30° micro-offset every 4 frames to trigger dust/skid RNG
-        // while preserving net forward travel along `heading`.
+        // Hub modes use wider dust wiggle; MidLevelZeroF preserves near-straight heading
+        // (±0.03 rad) while its overlay applies ±1..±3 stick micro-wiggles + 1f cam taps.
         let jitter = match self.mode {
             ToggleMode::DustWiggle => if (s.frame / 4) % 2 == 0 { 0.45 } else { -0.45 },
             ToggleMode::JumpDust => if (s.frame / 6) % 2 == 0 { 0.25 } else { -0.25 },
             ToggleMode::WaterSplash => if (s.frame / 5) % 2 == 0 { 0.35 } else { -0.35 },
+            ToggleMode::MidLevelZeroF => if (s.frame / 2) % 2 == 0 { 0.03 } else { -0.03 },
         };
         let a = base_yaw + jitter;
         Some([s.pos[0] + 600.0 * a.sin(), s.pos[1], s.pos[2] + 600.0 * a.cos()])
@@ -194,6 +361,7 @@ impl Objective for RngToggle {
         match self.mode {
             ToggleMode::JumpDust if s.action == ACT_WALKING && (s.frame % 10 == 0) => buttons::A_BUTTON,
             ToggleMode::WaterSplash if s.action_has(ACT_FLAG_SWIMMING) && (s.frame % 6 == 0) => buttons::A_BUTTON,
+            ToggleMode::MidLevelZeroF if s.frame % 4 == 1 => safe_midlevel_cam_tap(s, s.prev_button, s.frame as usize),
             _ => 0,
         }
     }
@@ -212,7 +380,7 @@ mod tests {
         s0.rng_seed = 0x1234;
         let mut out = Vec::new();
         RngToggle::generate_level(&s0, &mut out);
-        assert_eq!(out.len(), 2, "ground moving emits JumpDust + DustWiggle");
+        assert_eq!(out.len(), 2, "ground moving emits JumpDust + MidLevelZeroF");
         let obj = &out[0];
         assert_eq!(obj.kind(), "Rng::Toggle");
 
@@ -227,5 +395,74 @@ mod tests {
         let mut moved = same_rng;
         moved.rng_seed = 0x5678;
         assert!(matches!(obj.eta(&moved, &s0, &mut mem), Eta::Done));
+    }
+
+    #[test]
+    fn midlevel_zero_f_emits_safe_cam_taps_micro_wiggles_and_star_dance_taps() {
+        // 1. Non-hub course (L14 TTC) emits MidLevelZeroF with pad_overlay; hub (L6) keeps DustWiggle.
+        let mut course_air = st(14, [0.0, 500.0, 0.0], vec![]);
+        course_air.action = 0x0300_0880; // ACT_JUMP (airborne, !ACT_FLAG_ALLOW_FIRST_PERSON)
+        course_air.cam_selection = 0x0000; // cf=0x0 (Lakitu Stop: R_TRIG unsafe!)
+        course_air.rng_seed = 0x1111;
+        let mut out_air = Vec::new();
+        RngToggle::generate_level(&course_air, &mut out_air);
+        assert_eq!(out_air.len(), 1);
+        assert!(out_air[0].key().contains("mid0f"));
+        assert!(out_air[0].pad_overlay().is_some());
+
+        let mut hub = st(6, [0.0, 0.0, 0.0], vec![]);
+        hub.action = ACT_WALKING;
+        hub.forward_vel = 32.0;
+        let mut out_hub = Vec::new();
+        RngToggle::generate_level(&hub, &mut out_hub);
+        assert_eq!(out_hub.len(), 2);
+        assert!(out_hub.iter().all(|o| !o.key().contains("mid0f")));
+
+        // 2. Grounded micro-wiggle stays within ±1..±3 stick units, strips START, and respects R_TRIG & U_CBUTTONS guards!
+        let mut gnd = st(9, [0.0, 0.0, 0.0], vec![]);
+        gnd.action = ACT_WALKING; // has ACT_FLAG_ALLOW_FIRST_PERSON (0x0400_0000)
+        gnd.cam_selection = 0x0000; // cf=0x0 -> R_TRIG must NOT be emitted!
+        let base_pad = GamePad::new(buttons::START_BUTTON, 40, 80);
+        for phase in 0..10usize {
+            gnd.frame = phase as u32;
+            let (p, changed) = midlevel_zero_f_pad(&gnd, 0, 1, base_pad);
+            assert!(changed);
+            assert_eq!(p.button & buttons::START_BUTTON, 0, "must never press START");
+            assert_eq!(p.button & buttons::U_CBUTTONS, 0, "must not press U_CBUTTONS on ACT_WALKING");
+            assert_eq!(p.button & buttons::R_TRIG, 0, "must not press R_TRIG under cf=0x0");
+            assert_ne!(p.button & (buttons::L_CBUTTONS | buttons::R_CBUTTONS | buttons::D_CBUTTONS), 0);
+            let dx = (p.stick_x as i32 - 40).abs();
+            let dy = (p.stick_y as i32 - 80).abs();
+            assert!((1..=3).contains(&(dx.max(dy))), "micro-wiggle must be ±1..±3, got ({dx},{dy})");
+        }
+
+        // Under cf=0x4 (cam_selection & 0x0004 != 0) & airborne (!ACT_FLAG_ALLOW_FIRST_PERSON):
+        // both safe U_CBUTTONS (phase%5==3) and safe R_TRIG (phase%5==4) are allowed!
+        course_air.cam_selection = 0x0004;
+        assert_eq!(safe_midlevel_cam_tap(&course_air, 0, 3), buttons::U_CBUTTONS);
+        assert_eq!(safe_midlevel_cam_tap(&course_air, 0, 4), buttons::R_TRIG);
+        // Consecutive-frame guard: no double tap when previous frame already tapped a cam button!
+        assert_eq!(safe_midlevel_cam_tap(&course_air, buttons::L_CBUTTONS, 0), 0);
+
+        // 3. Star-dance cutscene in non-hub course: generates MidLevelZeroF, keeps stick untouched,
+        //    emits safe camera tap, and completes immediately on RNG mutation!
+        let mut dance = st(14, [0.0, 500.0, 0.0], vec![]);
+        dance.action = ACT_STAR_DANCE_EXIT;
+        dance.rng_seed = 0x2222;
+        let mut out_dance = Vec::new();
+        RngToggle::generate_level(&dance, &mut out_dance);
+        assert_eq!(out_dance.len(), 1);
+        assert!(out_dance[0].key().contains("mid0f"));
+
+        let (p_dance, ch) = midlevel_zero_f_pad(&dance, 0, 1, GamePad::new(0, 0, 0));
+        assert!(ch);
+        assert_eq!((p_dance.stick_x, p_dance.stick_y), (0, 0), "star-dance must leave stick untouched");
+        assert_ne!(p_dance.button & CAM_TAP_MASK, 0, "star-dance must emit safe 1f camera tap");
+
+        let mut mem = Mem::default();
+        assert!(matches!(out_dance[0].eta(&dance, &dance, &mut mem), Eta::Frames(_)));
+        let mut dance_mut = dance.clone();
+        dance_mut.rng_seed = 0x3333;
+        assert_eq!(out_dance[0].eta(&dance_mut, &dance, &mut mem), Eta::Done);
     }
 }
