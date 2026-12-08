@@ -357,6 +357,7 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "coin_acts",
     "key_ttc_speed",
     "key_water_step",
+    "key_delayed_warp",
     "bound_directives",
     "directive_weights",
     "directive_rules",

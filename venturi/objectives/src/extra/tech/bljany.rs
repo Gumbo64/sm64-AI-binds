@@ -192,8 +192,12 @@ fn slides_below(floor_type: i16) -> (bool, f32) {
 pub fn blj_ok(s: &St) -> Option<(Kind, i32)> {
     let more = enabled("bljkinds");
     let grounded = s.action & ACT_FLAG_AIR == 0 || matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND);
+    const MARIO_METAL_CAP: u32 = 0x0000_0004;
+    let has_metal = (s.mario_flags & MARIO_METAL_CAP) != 0;
     let water = s.water_level as f32;
-    let under = if more { s.pos[1] < water - 100.0 } else { s.pos[1] < water };
+    // Metal Cap walks/long-jumps on underwater slopes (e.g. JRB & DDD ocean floor),
+    // so only unarmored Mario is blocked below `water_level`.
+    let under = !has_metal && if more { s.pos[1] < water - 100.0 } else { s.pos[1] < water };
     if !s.controllable() || s.holding || !grounded || under {
         return None;
     }
@@ -224,16 +228,16 @@ pub fn blj_ok(s: &St) -> Option<(Kind, i32)> {
     if not_slippery && rise >= 1.25 && ny > 0.2924 {
         return Some((Kind::Slope, down));
     }
-    // Mild non-slippery slopes (e.g. JRB's Metal Cap BLJ ramp, ny ~ 0.85..0.90, tan >= 0.45):
-    // allow when already reversing in LJ/crouch-slide (`fv <= -16`) OR facing downhill with
-    // Metal Cap / non-slippery floor, while staying strictly off flat ground (`ny > 0.91`).
+    // Mild non-slippery / Metal Cap slopes (e.g. JRB's Metal Cap BLJ ramp, tan >= 0.35,
+    // ny <= 0.945): allow when already reversing in LJ/crouch-slide (`fv <= -16`) OR facing
+    // downhill with Metal Cap / non-slippery floor, while staying strictly off flat/gentle
+    // ground (`tan < 0.30` / `ny > 0.945`) to avoid bloat.
     const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
-    const MARIO_METAL_CAP: u32 = 0x0000_0004;
-    if ny > 0.2924 && ny <= 0.91 && rise >= 0.45 {
+    if ny > 0.2924 && ny <= 0.945 && rise >= 0.35 {
         let reversing = matches!(s.action, ACT_LONG_JUMP | ACT_LONG_JUMP_LAND | ACT_CROUCH_SLIDE)
             && s.forward_vel <= -16.0;
         let facing_downhill = (s.yaw.wrapping_sub(down as i16)).unsigned_abs() <= 0x3000;
-        let metal_or_firm = (s.mario_flags & MARIO_METAL_CAP) != 0 || not_slippery;
+        let metal_or_firm = has_metal || not_slippery;
         if reversing || (facing_downhill && metal_or_firm) {
             return Some((Kind::Slope, down));
         }
@@ -1019,7 +1023,7 @@ mod mild_slope_tests {
 
     #[test]
     fn blj_ok_fires_on_jrb_mild_metal_cap_slope_and_stays_false_on_flat_ground() {
-        // JRB Metal Cap BLJ slope: ny = 0.88 (tan = 0.54 >= 0.45), normal points +Z (down = 0).
+        // 1. JRB Metal Cap BLJ slope above water: ny = 0.88 (tan = 0.54 >= 0.35), normal +Z (down = 0).
         let ny = 0.88f32;
         let nz = (1.0f32 - ny * ny).sqrt();
         let mut s_metal = st(LEVEL_JRB, 1, [-5037.0, 1126.0, -521.0], ACT_WALKING);
@@ -1034,22 +1038,41 @@ mod mild_slope_tests {
             "Metal Cap facing downhill on JRB ny=0.88 slope must trigger blj_ok(Kind::Slope)"
         );
 
-        // Also fires mid-reverse-LJ (`fv <= -16`) on a mild slope (`ny = 0.90`, `tan = 0.484`) even without Metal Cap.
+        // 2. JRB milder underwater Metal Cap slope (`pos[1] < water_level`, ny = 0.93, tan = 0.395 >= 0.35).
+        let mut s_uw_metal = s_metal.clone();
+        s_uw_metal.pos[1] = 200.0;
+        s_uw_metal.floor_y = 200.0;
+        s_uw_metal.floor_normal = [0.0, 0.93, (1.0f32 - 0.93 * 0.93).sqrt()];
+        assert_eq!(
+            blj_ok(&s_uw_metal).map(|(k, _)| k),
+            Some(Kind::Slope),
+            "Underwater Metal Cap on JRB ny=0.93 (tan=0.395) slope must trigger blj_ok(Kind::Slope)"
+        );
+
+        // 3. Underwater WITHOUT Metal Cap must remain blocked!
+        let mut s_uw_unarmored = s_uw_metal.clone();
+        s_uw_unarmored.mario_flags = 0;
+        assert!(
+            blj_ok(&s_uw_unarmored).is_none(),
+            "Unarmored underwater state must not trigger mild-slope BLJ"
+        );
+
+        // 4. Mid-reverse-LJ (`fv <= -16`) on a mild slope (`ny = 0.93`, `tan = 0.395`) even without Metal Cap.
         let mut s_lj = st(LEVEL_JRB, 1, [-5037.0, 1126.0, -521.0], ACT_LONG_JUMP);
         s_lj.water_level = 1024;
         s_lj.floor_y = 1126.0;
-        s_lj.floor_normal = [0.0, 0.90, (1.0f32 - 0.81).sqrt()];
+        s_lj.floor_normal = [0.0, 0.93, (1.0f32 - 0.93 * 0.93).sqrt()];
         s_lj.forward_vel = -22.0;
         assert_eq!(blj_ok(&s_lj).map(|(k, _)| k), Some(Kind::Slope));
 
-        // Flat ground (`ny = 1.0` and `ny = 0.97`): must NEVER fire!
+        // 5. Flat ground (`ny = 1.0`, `tan = 0.0`) and gentle slope (`ny = 0.97`, `tan = 0.25 < 0.30`): NEVER fire!
         let mut s_flat = s_metal.clone();
         s_flat.floor_normal = [0.0, 1.0, 0.0];
         assert!(blj_ok(&s_flat).is_none(), "flat ground must not trigger mild-slope BLJ");
 
         let mut s_gentle = s_metal.clone();
         s_gentle.floor_normal = [0.0, 0.97, (1.0f32 - 0.97 * 0.97).sqrt()];
-        assert!(blj_ok(&s_gentle).is_none(), "ny=0.97 must not trigger mild-slope BLJ");
+        assert!(blj_ok(&s_gentle).is_none(), "ny=0.97 (tan=0.25) must not trigger mild-slope BLJ");
     }
 
     #[test]

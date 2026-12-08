@@ -1849,13 +1849,13 @@ fn cmd_repair_bench(
                 // Build camera-turned seed (exact carry_and_repair logic)
                 gaw.tmp.load_state(&c.save)?;
                 let mut rseed = Vec::with_capacity(c.gate.saturating_sub(c.anchor));
-                let mut rcam = c.st.cam_yaw;
+                let mut rst = c.st.clone();
                 let mut rfr = c.start_frame;
                 for k in c.anchor..c.gate {
-                    let q = turned(route.inputs[k + 1], route.pts[k].cam_yaw as i32 - rcam as i32);
+                    let q = venturi::speed::turned_for_state(route.inputs[k + 1], route.pts[k].cam_yaw, &rst);
                     gaw.tmp.step_game(q)?;
                     rfr += 1;
-                    rcam = read_state(&gaw.tmp, rfr, false).cam_yaw;
+                    rst = read_state(&gaw.tmp, rfr, false);
                     rseed.push(q);
                 }
                 total_emu += rseed.len() as u64;

@@ -6949,16 +6949,26 @@ mod tests {
         let ref_pad = GamePad::new(A_BUTTON, 0, 120);
         let ref_cam: i16 = 0;
 
-        // 1. Unarmored swimming: Mario-relative stick MUST NOT be rotated by cam_yaw!
+        // 1. Unarmored swimming (`ACT_BREASTSTROKE`, `ACT_SWIMMING_END`, `ACT_FLUTTER_KICK`,
+        //    `ACT_WATER_IDLE`): Mario-relative stick MUST NOT be rotated by cam_yaw!
         let mut swim_cur = st([0.0, -500.0, 0.0], 27.5, 23, 2, 0);
         swim_cur.action = ACT_BREASTSTROKE;
         swim_cur.mario_flags = 0;
         swim_cur.cam_yaw = 16384; // 90° camera difference
-        assert_eq!(
-            turned_for_state(ref_pad, ref_cam, &swim_cur),
-            ref_pad,
-            "unarmored swimming must NOT rotate Mario-relative (yaw, pitch) stick by cam_yaw"
-        );
+        for act in [
+            ACT_BREASTSTROKE,
+            obrrt_objectives::extra::tech::swim::ACT_SWIMMING_END,
+            obrrt_objectives::extra::tech::swim::ACT_FLUTTER_KICK,
+            0x3000_22C0, // ACT_WATER_IDLE
+        ] {
+            let mut s = swim_cur.clone();
+            s.action = act;
+            assert_eq!(
+                turned_for_state(ref_pad, ref_cam, &s),
+                ref_pad,
+                "unarmored swimming (act={act:#x}) must NOT rotate Mario-relative (yaw, pitch) stick by cam_yaw"
+            );
+        }
 
         // Also verify guide_transplant_step_pad preserves raw stick underwater.
         let tree = Tree::load(r#"{"kind":"Root","params":{"grid_log2":10}}"#).unwrap();
@@ -6980,13 +6990,15 @@ mod tests {
         assert_eq!(metal_pad, turned(ref_pad, ref_cam as i32 - metal_cur.cam_yaw as i32));
         assert!(metal_pad.stick_x.abs() > 80, "Metal Cap must rotate 90° stick into stick_x: {metal_pad:?}");
 
-        // 3. Dry land walking: normal camera-relative stick rotation!
-        let mut land_cur = st([0.0, 0.0, 0.0], 20.0, 23, 2, 0);
-        land_cur.action = 0x0400_0440; // ACT_WALKING
-        land_cur.cam_yaw = 16384;
-        let land_pad = turned_for_state(ref_pad, ref_cam, &land_cur);
-        assert_eq!(land_pad, turned(ref_pad, ref_cam as i32 - land_cur.cam_yaw as i32));
-        assert!(land_pad.stick_x.abs() > 80, "Dry land must rotate 90° stick into stick_x: {land_pad:?}");
+        // 3. Dry land walking & airborne jump: normal camera-relative stick rotation!
+        for act in [0x0400_0440u32, 0x0300_0880u32] {
+            let mut land_cur = st([0.0, 0.0, 0.0], 20.0, 23, 2, 0);
+            land_cur.action = act;
+            land_cur.cam_yaw = 16384;
+            let land_pad = turned_for_state(ref_pad, ref_cam, &land_cur);
+            assert_eq!(land_pad, turned(ref_pad, ref_cam as i32 - land_cur.cam_yaw as i32));
+            assert!(land_pad.stick_x.abs() > 80, "act={act:#x} must rotate 90° stick into stick_x: {land_pad:?}");
+        }
     }
 
     #[test]

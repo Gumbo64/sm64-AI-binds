@@ -508,6 +508,10 @@ pub struct Stage {
     /// when `step > 0` and `st.water_level > -10000` (e.g. WDW water height).
     #[serde(default)]
     pub key_water_step: Option<i16>,
+    /// Key 1-bit `delayed_warp = i32::from(st.delayed_warp_op != 0)` (`sDelayedWarpOp`)
+    /// in field 11 (`delayed_warp`) to preserve death-warp-armed states (e.g. `TTM:S2`).
+    #[serde(default)]
+    pub key_delayed_warp: bool,
     /// Declarative per-Stage directive weight multipliers (exact kind, `"Prefix::*"`, or `"*"`).
     /// Setting `0.0` excludes a directive inside this Stage.
     #[serde(default)]
@@ -640,6 +644,7 @@ impl Objective for Stage {
             "water_level",
             "coin_pareto",
             "supply_sig",
+            "delayed_warp",
         ]
     }
 
@@ -813,6 +818,9 @@ impl Objective for Stage {
             && st.water_level > -10000
         {
             cx.put(8, (st.water_level as i32).div_euclid(step as i32));
+        }
+        if self.key_delayed_warp {
+            cx.put(11, i32::from(st.delayed_warp_op != 0));
         }
         cx.all_children();
     }
@@ -1347,6 +1355,36 @@ mod tests {
         assert_eq!(tree.key(&wdw).iter().find(|e| e.0 == 2 && e.1 == 8).map(|e| e.2), Some(-1));
         wdw.water_level = -11000;
         assert!(!tree.key(&wdw).iter().any(|e| e.0 == 2 && e.1 == 8));
+    }
+
+    #[test]
+    fn stage_key_delayed_warp_separates_death_warp_armed_from_unarmed() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "Stage", "name": "Course_TTM", "params": { "level": 36, "area": 1, "grid_log2": 8, "key_delayed_warp": true } },
+                { "kind": "Stage", "name": "Course_BoB", "params": { "level": 9, "area": 1, "grid_log2": 8 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(!tree.objects, "key_delayed_warp reads sDelayedWarpOp without object scanning");
+
+        let mut unarmed = st([2886.0, 1536.0, 785.0], 0.0, 36, 1, 75);
+        unarmed.delayed_warp_op = 0;
+        let mut armed = unarmed.clone();
+        armed.delayed_warp_op = 0x12; // WARP_OP_DEATH
+
+        let k_un = tree.key(&unarmed);
+        let k_ar = tree.key(&armed);
+        assert_eq!(k_un.iter().find(|e| e.0 == 1 && e.1 == 11).map(|e| e.2), Some(0));
+        assert_eq!(k_ar.iter().find(|e| e.0 == 1 && e.1 == 11).map(|e| e.2), Some(1));
+        assert_ne!(k_un, k_ar, "death-warp-armed state must not collide with unarmed state");
+
+        // Default key_delayed_warp=false on other stages omits field 11 (zero bloat).
+        let mut bob_armed = st([0.0; 3], 0.0, 9, 1, 1);
+        bob_armed.delayed_warp_op = 0x12;
+        assert!(!tree.key(&bob_armed).iter().any(|e| e.0 == 2 && e.1 == 11));
     }
 
     #[test]
