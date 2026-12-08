@@ -1753,9 +1753,9 @@ def cmd_export(args):
 # Idiot-proofing helpers: source freshness, preflight doctor, safe search launcher
 # ---------------------------------------------------------------------------------------------
 _BIN_CRATE_DEPS = {  # keep in sync with CRATES in engine/src/build_guard.rs
-    "atlas_search": ["core", "search", "objectives", "scattershot", "spec", "venturi"],
-    "atlas_audit": ["core", "search", "objectives", "scattershot", "spec", "venturi"],
-    "venturi-p2p": ["core", "search", "objectives", "scattershot", "spec", "venturi", "p2p"],
+    "atlas_search": ["core", "search", "objectives", "scattershot", "spec", "engine"],
+    "atlas_audit": ["core", "search", "objectives", "scattershot", "spec", "engine"],
+    "venturi-p2p": ["core", "search", "objectives", "scattershot", "spec", "engine", "p2p"],
 }
 
 
@@ -1780,7 +1780,7 @@ def _newest_source(crates):
 def check_binary_freshness(bin_name):
     """Return dict describing whether target/release/<bin_name> exists and is newer than its sources."""
     bp = os.path.join(BASE_DIR, "target", "release", bin_name)
-    crates = _BIN_CRATE_DEPS.get(bin_name, ["venturi"])
+    crates = _BIN_CRATE_DEPS.get(bin_name, ["engine"])
     src_m, src_p = _newest_source(crates)
     if not os.path.isfile(bp):
         return {"bin": bin_name, "path": bp, "exists": False, "stale": True,
