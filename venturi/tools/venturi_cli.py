@@ -1903,31 +1903,39 @@ def _gpu_sidecar_status(host=GPU_SIDECAR_HOST, port=GPU_SIDECAR_PORT):
     return out
 
 
-def _ensure_gpu_sidecar(addr=GPU_SIDECAR_ADDR, *, auto_start=True, wait_s=10.0):
+def _ensure_gpu_sidecar(addr=GPU_SIDECAR_ADDR, *, auto_start=True, wait_s=30.0):
     host, port = _parse_host_port(addr)
     if _gpu_sidecar_alive(host, port):
         return True, f"{host}:{port}", None
     if not auto_start:
-        return False, f"{host}:{port}", "sidecar down (auto_start disabled)"
+        return False, f"{host}:{port}", "sidecar down (will auto-start on launch)"
     if not os.path.isfile(GPU_VENV_PY) or not os.path.isfile(GPU_SIDECAR_SCRIPT):
         return False, f"{host}:{port}", f"missing GPU venv ({GPU_VENV_PY}) or script ({GPU_SIDECAR_SCRIPT})"
     log_dir = os.path.join(BASE_DIR, "runs")
     os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, ".gpu_sidecar.log")
-    with open(log_path, "ab") as lf:
-        subprocess.Popen(
-            [GPU_VENV_PY, GPU_SIDECAR_SCRIPT, "--host", host, "--port", str(port)],
-            cwd=BASE_DIR,
-            stdin=subprocess.DEVNULL,
-            stdout=lf,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    deadline = time.time() + wait_s
-    while time.time() < deadline:
+    log_path = os.path.join(log_dir, f".gpu_sidecar_{port}.log")
+    lock_path = os.path.join(log_dir, f".gpu_sidecar_{port}.lock")
+    import fcntl
+    with open(lock_path, "w") as lockf:
+        fcntl.flock(lockf.fileno(), fcntl.LOCK_EX)
         if _gpu_sidecar_alive(host, port):
-            return True, f"{host}:{port}", f"auto-started (log: {log_path})"
-        time.sleep(0.25)
+            return True, f"{host}:{port}", None
+        with open(log_path, "ab") as lf:
+            proc = subprocess.Popen(
+                [GPU_VENV_PY, GPU_SIDECAR_SCRIPT, "--host", host, "--port", str(port)],
+                cwd=BASE_DIR,
+                stdin=subprocess.DEVNULL,
+                stdout=lf,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        deadline = time.time() + wait_s
+        while time.time() < deadline:
+            if _gpu_sidecar_alive(host, port):
+                return True, f"{host}:{port}", f"auto-started pid={proc.pid} (log: {log_path})"
+            if proc.poll() is not None:
+                return False, f"{host}:{port}", f"sidecar exited rc={proc.returncode} (see {log_path})"
+            time.sleep(0.25)
     return False, f"{host}:{port}", f"auto-start timed out after {wait_s}s (see {log_path})"
 
 
@@ -3323,6 +3331,9 @@ def cmd_run(args):
             child_env["OSS_GPU_SIDECAR"] = resolved_addr
             if gpu_note:
                 sys.stderr.write(f"[venturi_cli] GPU sidecar {resolved_addr} {gpu_note}; auto-linked.\n")
+        elif args.dry_run and os.path.isfile(GPU_VENV_PY) and os.path.isfile(GPU_SIDECAR_SCRIPT):
+            child_env["OSS_GPU_SIDECAR"] = resolved_addr
+            sys.stderr.write(f"[venturi_cli] NOTE: GPU sidecar {resolved_addr} is down now; will auto-start on real launch.\n")
         else:
             sys.stderr.write(f"[venturi_cli] WARN: GPU sidecar {resolved_addr} unavailable ({gpu_note}); continuing CPU-only.\n")
     knob_keys = sorted(k for k in child_env if k in CHILD_ENV_ALLOW)
@@ -4065,7 +4076,10 @@ GPU_SCRIPT_MAP = {
     "midlevel": os.path.join(BASE_DIR, "tools", "tas120_explore", "rng_toggles", "mine_midlevel_0f.py"),
     "basins": os.path.join(BASE_DIR, "tools", "gpu_matrix", "scan_passing_basins.py"),
     "reorg": os.path.join(BASE_DIR, "tools", "gpu_matrix", "reorg_planner.py"),
+    "screen": os.path.join(BASE_DIR, "tools", "gpu_matrix", "gpu_kernels.py"),
 }
+# Scripts that invoke PyTorch/Triton directly in-process (zero sidecar required!).
+GPU_INPROCESS_ACTIONS = {"mitm", "reorg", "screen"}
 
 
 def cmd_gpu(args):
@@ -4074,7 +4088,7 @@ def cmd_gpu(args):
         gs = _gpu_sidecar_status()
         if args.json:
             print(json.dumps(gs, indent=2))
-            return 0 if gs["up"] else 1
+            return 0 if (gs["up"] or bool(gs.get("nvidia"))) else 1
         print(f"Venturi GPU: {_format_gpu_line(gs)}")
         if gs.get("info"):
             print(f"  sidecar: {gs['info'].get('service')} device={gs['info'].get('device')} "
@@ -4082,7 +4096,7 @@ def cmd_gpu(args):
         if gs.get("stats"):
             st = gs["stats"]
             print(f"  uptime:  {st.get('uptime_s', 0):.1f}s | op8={st.get('op8_rng_screen')} | op9={st.get('op9_mario_scattershot')}")
-        return 0 if gs["up"] else 1
+        return 0 if (gs["up"] or bool(gs.get("nvidia"))) else 1
     if act == "start":
         up, addr, note = _ensure_gpu_sidecar(auto_start=True)
         gs = _gpu_sidecar_status()
@@ -4096,17 +4110,23 @@ def cmd_gpu(args):
     script = GPU_SCRIPT_MAP[act]
     if not os.path.isfile(script):
         raise CliError(f"GPU script not found: {script}")
-    py = GPU_VENV_PY if os.path.isfile(GPU_VENV_PY) else sys.executable
-    if act in ("midlevel", "basins"):
-        # WASM-heavy miners run in sm64-binds venv if GPU venv lacks wasmtime/sm64_binds;
-        # still ensure sidecar is running so they can hit :18099 immediately.
-        _ensure_gpu_sidecar(auto_start=True)
-        py = sys.executable
-    else:
-        _ensure_gpu_sidecar(auto_start=True)
-    cmd = [py, script] + list(args.extra or [])
     env = dict(os.environ)
-    env.setdefault("OSS_GPU_SIDECAR", GPU_SIDECAR_ADDR)
+    if os.path.isfile(GPU_VENV_PY):
+        env["VENTURI_GPU_PYTHON"] = GPU_VENV_PY
+    if act in GPU_INPROCESS_ACTIONS:
+        # Direct in-process CUDA/Triton execution: works immediately even if no sidecar was launched.
+        py = GPU_VENV_PY if os.path.isfile(GPU_VENV_PY) else sys.executable
+        if _gpu_sidecar_alive():
+            env.setdefault("OSS_GPU_SIDECAR", GPU_SIDECAR_ADDR)
+    else:
+        # WASM-heavy miners run in sm64-binds venv and get BOTH direct GPU python + auto-started :18099 sidecar.
+        up, resolved_addr, note = _ensure_gpu_sidecar(auto_start=True)
+        if up:
+            env.setdefault("OSS_GPU_SIDECAR", resolved_addr)
+            if note:
+                sys.stderr.write(f"[venturi_cli] GPU sidecar {resolved_addr} {note}\n")
+        py = sys.executable
+    cmd = [py, script] + list(args.extra or [])
     return subprocess.call(cmd, cwd=BASE_DIR, env=env)
 
 
@@ -4411,8 +4431,8 @@ def main(argv=None):
              "  venturi_cli.py gpu mitm -- --help    # run GPU 2^24 0f-toggle MITM solver\n"
              "  venturi_cli.py gpu midlevel -- --help # run mid-level 0f manip miner\n"
              "  venturi_cli.py gpu reorg -- --help   # run GPU hub-bridge / reorg planner")
-    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg"],
-                    help="GPU action or script to execute under the CUDA/Triton venv")
+    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen"],
+                    help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
 
     # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
