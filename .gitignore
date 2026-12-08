@@ -13,6 +13,7 @@ runs
 plots
 baserom.us.z64
 baserom.jp.z64
+*.m64
 curiosity_scoring.pkl
 # Backbone: datasets, checkpoints and experiment tracking (regenerated, far too large)
 backbone/data/

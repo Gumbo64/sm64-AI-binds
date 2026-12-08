@@ -78,15 +78,14 @@ No ticket = host (prints one). ROM-less relay: `--seed-only`. Details: [`venturi
 
 ---
 
-## 120★ Benchmarks: JP Run & US Backport vs. US 120★ WR (`7310M`)
+## 120★ Benchmark vs. US 120★ WR ([TASVideos 7310M](https://tasvideos.org/7310M))
 
-All results are **Frame-0 verified from power-on with zero RAM edits** (`venturi_cli.py verify --expect-stars 120 --expect-grand-star`).
+All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (`venturi_cli.py verify --expect-stars 120 --expect-grand-star`). Third-party `.m64` replays (including `7310M`) are `.gitignore`d and referenced directly rather than committed.
 
-| Run | ROM | Total Frames | 120th Star | Grand Star (`first_hit`) | Delta vs. US `7310M` | Status |
+| Run | ROM | Total Frames | 120th Star | Grand Star (`first_hit`) | Delta vs. US `7310M` | Source / Status |
 |---|---|---:|---:|---:|---:|---|
-| **US 120★ WR Reference (`7310M`)** | US | **128,808f** | `127,519` | `128,807` | `0f` (baseline) | Human-crafted TASVideos WR reference |
+| **US 120★ WR ([TASVideos 7310M](https://tasvideos.org/7310M))** | US | **128,808f** | `127,519` | `128,807` | `0f` (baseline) | Human-crafted WR by Alexpalix1, atmpas, Bretaigne, Crackhex, Krithalith, PlushSM64, FramePerfection, Superdavo0001, et al. ([full credits](https://tasvideos.org/7310M)) |
 | **Venturi JP 120★ Live Master** | JP | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`) · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
-| **Venturi US 120★ Backport** | US | **128,808f** | `127,519` | `128,807` | **`+0f` (tie)** | ✅ Honest Frame-0 audit (zero unverified claims; see portability breakdown below) |
 
 ### JP 120★ Breakdown vs. US `7310M` (`+462f` total)
 - **Version Δ (`+112f` net `VERSION_JP` tax):** JP saves frames on Peach intro (`-67f`), bare `JRB:S5` star (`-111f`, no exclamation box), and shorter Eyerok/Wiggler/King Bob-omb/Toad/MIPS dialogs, but pays longer JP dialogs/cutscenes on `CotMC` (`+82f`), `CCM` Snowman (`+33f`), 100-coin dances, and `!BUGFIX_DIALOG_TIME_STOP` (which eliminates US's airborne Boo-dialog merge window).
@@ -94,9 +93,13 @@ All results are **Frame-0 verified from power-on with zero RAM edits** (`venturi
 - **Optimised Gameplay Δ (`+324f`):** Concentrated primarily in `THI:100c+S3` (`+142f`) and `BBH:S1` (`+100f`), with **`74` stars tied** and **`9` stars already faster than US `7310M`** (including `TotWC` `-6f` pure gameplay and `WF:S1` `-3f` non-dialog).
 - **Sub-`7310M` Tech Discovered Autonomously by Venturi:** Venturi discovered **1-Frame Wall-Cancel Big Boo Instant Death** (`OBJ_MOVE_HIT_WALL` triggers `boo_stop()` on frame 1 instead of a 32-frame death slide — `-24f` faster than US `7310M` on Big Boo!), generalized via wall-raycast across all three Big Boo fights.
 
-### US 120★ Backport Findings (`+0f` tie vs. `128,808f` so far)
-- **Portability audit:** Every large negative raw delta in the JP master (`JRB:S5 -111f`, `SSL:S4 -77f`, `Peach Intro -67f`, `THI:S6 -40f`, `BoB:S1 -37f` dialog, `Castle Toad/MIPS`) was Frame-0 audited and confirmed to be a `VERSION_JP`-specific ROM difference (`0f` portable active gameplay).
-- **Direct US Venturi optimization:** 18 bounded `--rom us` strikes across Zone 5/6 (`105,050..128,808`) tied US `7310M` (`+0f`) on real castle-exit / Grand Star completion, while mapping the **100% RNG+GT invariant tail (`f=124,312..128,808`)** and a **45-frame zero-cost hub dust-dial bank** (`RR` + `TTC_H1`) ready to absorb true sub-`7310M` macro/tech breakthroughs 1:1 onto US `< 128,808f`.
+---
+
+## Credits & References
+
+- **SM64 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M)):** Alexpalix1 (PaLiX), atmpas, Bretaigne, lasplatte, circumark994, Crackhex, CeeSZee, DyllonStejGaming, elbertito, EpicRandomGamingChannel, AruaErueru (Eru), FeijoadaMolhada, fifdspence, FramePerfection, frkieran, Krithalith, manama314, mickeysony9193, PlushSM64, roblox8192-, sm64expert39, snark122, Superdavo0001, tesserakttesserakt, 魚肉金剛体, tjk113, and whym1010.
+- **Scattershot:** Krithalith (original SM64 Go-Explore / Scattershot algorithm).
+- **SM64 Engine & Tooling:** [SM64 Decompilation](https://github.com/n64decomp/sm64), branpk’s [Wafel](https://github.com/branpk/wafel), and the `sm64-binds` crate.
 
 ---
 
