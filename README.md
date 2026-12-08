@@ -10,20 +10,17 @@
 
 ---
 
-## How OSS2 Works (Atlases, Facets, Directives & Adaptive Loop)
+## How OSS2 Works (Atlas = Run Config · Top-Down Facets · Bottom-Up Directives)
 
 ```
- JSON Atlas ──▶ Facets (BucketKey) ──▶ Directives + ETA ──▶ Unified Adaptive Loop ──▶ Frame-0 Verified .m64
- (stages,        (which states count      (short-horizon skills,   (explore → graft guide →     (zero RAM edits,
-  goals,          as "different";          bandit + GA; Eta =       speed up, one loop)          stitched by a
-  weights)        Pareto archive)          Done / Frames(f) / Lost)                              portfolio DP)
+ Atlas JSON (run config) ──▶ Facets (top-down map) + Directives (bottom-up macros) ──▶ Adaptive Loop ──▶ Frame-0 .m64
 ```
 
 | Pillar | Direction | What it does |
 |---|---|---|
-| **Atlas & Stages** | **Top-down** (macro route) | A JSON tree of `Stage` filters (course, star window, cap/key progress, boss HP, …) decomposes a 120★ run into ordered phases. Per-stage `stage_bonus`, directive weights, and rules steer global effort. Validated atlases ship in [`oss2/atlases/`](objective-rrt-v2/oss2/atlases/). |
-| **Facets & Bucketing** | **Top-down** (state abstraction) | Facets partition the game's state space from the top down into discrete `BucketKey` cells (quantized `(x,y,z)`, action phase, coins, `PhaseLens`, `RngLens`, `Busy` cutscene separation, …). The archive keeps one strong state per cell, with Pareto tiers so a fast-but-damaged state never evicts a healthy one. |
-| **Directives & ETA** | **Bottom-up** (local macros) | Directives are reusable, short-horizon SM64 **controller macros** (wall-kick, BLJ, grab, coin tour, door skip, boss wall-cancel, RNG toggle, …) executed by a bandit + GA from any cell. Each generates real N64 inputs and returns `Eta::Done`, `Frames(f)`, or `Lost` so dead branches die immediately. |
+| **Atlas (Run Config)** | **Declares the run** | A single JSON run config describing *which* **Facets** and *which* **Directives** (with stage filters, `stage_bonus`, weights, and rules) are active in each phase of a 120★ run. Validated atlases ship in [`oss2/atlases/`](objective-rrt-v2/oss2/atlases/). |
+| **Facets & Bucketing** | **Top-down** (state map) | Facets partition the game's state space from the top down into discrete `BucketKey` cells (quantized `(x,y,z)`, action phase, coins, `PhaseLens`, `RngLens`, `Busy` cutscene separation, …). The archive keeps one strong state per cell, with Pareto tiers so a fast-but-damaged state never evicts a healthy one. |
+| **Directives & ETA** | **Bottom-up** (macros) | Directives are reusable, short-horizon SM64 **controller macros** (wall-kick, BLJ, grab, coin tour, door skip, boss wall-cancel, RNG toggle, …) run by a bandit + GA from any cell. Each generates real N64 inputs and returns `Eta::Done`, `Frames(f)`, or `Lost` so dead branches die immediately. |
 | **Unified Adaptive Loop** | **Meets in the middle** | Top-down Facets remember *where* search has reached and pick frontier cells; bottom-up Directives push *out* from those cells with real physics inputs — combining **cold exploration** (`--seed`), **cross-ROM guide grafting** (`--guide-m64`), and **in-place corridor speedup** (`--load-m64`) in one loop. |
 
 ---
