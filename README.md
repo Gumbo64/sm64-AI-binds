@@ -2,8 +2,6 @@
 
 **A declarative Go-Explore TAS search and optimization engine for Super Mario 64 120★ *(formerly Objective Scattershot / OSS2)*. Every result is a Frame-0 verified `.m64` replay with zero RAM edits.**
 
-> **Why "Venturi"?** Classic *Scattershot* blasts random input rollouts across flat buckets. Like a **Venturi tube** accelerating fluid through a tight constriction, **Venturi** collapses raw state space tightly and modularly through **Facet** trees and drives real physics inputs through that constricted corridor with **Directives**.
-
 | | |
 |---|---|
 | 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1)** | Frame-aligned side-by-side JP 120★ vs US 120★ WR (`7310M`) playback, per-star Version Δ / Optimised Δ, and divergence inspector. Zero install. |
