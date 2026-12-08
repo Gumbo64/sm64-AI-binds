@@ -1829,12 +1829,119 @@ def _list_running_searches():
     return out
 
 
-def _gpu_sidecar_alive(host="127.0.0.1", port=18099):
+GPU_SIDECAR_HOST = "127.0.0.1"
+GPU_SIDECAR_PORT = 18099
+GPU_SIDECAR_ADDR = f"{GPU_SIDECAR_HOST}:{GPU_SIDECAR_PORT}"
+GPU_VENV_PY = os.path.join(os.path.dirname(BASE_DIR), "backbone", ".venv", "bin", "python")
+GPU_SIDECAR_SCRIPT = os.path.join(BASE_DIR, "engine", "tools", "venturi_gpu_sidecar.py")
+
+
+def _parse_host_port(addr, default_host=GPU_SIDECAR_HOST, default_port=GPU_SIDECAR_PORT):
+    if not addr:
+        return default_host, default_port
+    if ":" in addr:
+        h, p = addr.rsplit(":", 1)
+        return h or default_host, int(p)
+    return addr, default_port
+
+
+def _gpu_sidecar_rpc(op, host=GPU_SIDECAR_HOST, port=GPU_SIDECAR_PORT, timeout=1.0):
+    with socket.create_connection((host, port), timeout=timeout) as s:
+        s.settimeout(timeout)
+        s.sendall(struct.pack("<II", op, 0))
+        hdr = b""
+        while len(hdr) < 4:
+            chunk = s.recv(4 - len(hdr))
+            if not chunk:
+                raise OSError("short reply header")
+            hdr += chunk
+        (n,) = struct.unpack("<I", hdr)
+        buf = b""
+        while len(buf) < n:
+            chunk = s.recv(n - len(buf))
+            if not chunk:
+                raise OSError("short reply body")
+            buf += chunk
+        return json.loads(buf.decode("utf-8"))
+
+
+def _gpu_sidecar_alive(host=GPU_SIDECAR_HOST, port=GPU_SIDECAR_PORT):
     try:
         with socket.create_connection((host, port), timeout=0.5):
             return True
     except OSError:
         return False
+
+
+def _gpu_sidecar_status(host=GPU_SIDECAR_HOST, port=GPU_SIDECAR_PORT):
+    out = {"addr": f"{host}:{port}", "up": False}
+    try:
+        info = _gpu_sidecar_rpc(1, host, port, timeout=1.0)
+        stats = _gpu_sidecar_rpc(6, host, port, timeout=1.0)
+        out["up"] = True
+        out["info"] = info
+        out["stats"] = stats
+    except Exception:
+        pass
+    try:
+        r = subprocess.run(
+            ["nvidia-smi", "--query-gpu=name,utilization.gpu,memory.used,memory.total",
+             "--format=csv,noheader,nounits"],
+            capture_output=True, text=True, timeout=2.0,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            parts = [x.strip() for x in r.stdout.strip().splitlines()[0].split(",")]
+            if len(parts) >= 4:
+                out["nvidia"] = {
+                    "name": parts[0],
+                    "util_pct": int(parts[1]),
+                    "mem_used_mib": int(parts[2]),
+                    "mem_total_mib": int(parts[3]),
+                }
+    except Exception:
+        pass
+    return out
+
+
+def _ensure_gpu_sidecar(addr=GPU_SIDECAR_ADDR, *, auto_start=True, wait_s=10.0):
+    host, port = _parse_host_port(addr)
+    if _gpu_sidecar_alive(host, port):
+        return True, f"{host}:{port}", None
+    if not auto_start:
+        return False, f"{host}:{port}", "sidecar down (auto_start disabled)"
+    if not os.path.isfile(GPU_VENV_PY) or not os.path.isfile(GPU_SIDECAR_SCRIPT):
+        return False, f"{host}:{port}", f"missing GPU venv ({GPU_VENV_PY}) or script ({GPU_SIDECAR_SCRIPT})"
+    log_dir = os.path.join(BASE_DIR, "runs")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, ".gpu_sidecar.log")
+    with open(log_path, "ab") as lf:
+        subprocess.Popen(
+            [GPU_VENV_PY, GPU_SIDECAR_SCRIPT, "--host", host, "--port", str(port)],
+            cwd=BASE_DIR,
+            stdin=subprocess.DEVNULL,
+            stdout=lf,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    deadline = time.time() + wait_s
+    while time.time() < deadline:
+        if _gpu_sidecar_alive(host, port):
+            return True, f"{host}:{port}", f"auto-started (log: {log_path})"
+        time.sleep(0.25)
+    return False, f"{host}:{port}", f"auto-start timed out after {wait_s}s (see {log_path})"
+
+
+def _format_gpu_line(gs):
+    nv = gs.get("nvidia")
+    nv_s = f"{nv['name']} util={nv['util_pct']}% vram={nv['mem_used_mib']}/{nv['mem_total_mib']}MiB" if nv else "no nvidia-smi"
+    if not gs.get("up"):
+        return f"DOWN ({gs['addr']} | {nv_s})"
+    st = gs.get("stats") or {}
+    op8 = st.get("op8_rng_screen") or {}
+    op9 = st.get("op9_mario_scattershot") or {}
+    ms = float(op8.get("total_gpu_ms", 0.0)) + float(op9.get("total_gpu_ms", 0.0))
+    return (f"UP ({gs['addr']} | {nv_s} | "
+            f"op8={op8.get('calls', 0)} op9={op9.get('calls', 0)} gpu_ms={ms:.1f})")
 
 
 AI_BINDS_DIR = os.path.dirname(BASE_DIR)          # .../sm64-AI-binds (its own git repo)
@@ -1876,7 +1983,10 @@ def cmd_doctor(args):
     free_gb = round(du.free / (1024 ** 3), 1)
     used_pct = round(100.0 * du.used / du.total, 1)
     procs = _list_running_searches()
-    gpu_up = _gpu_sidecar_alive()
+    if args.fix and not _gpu_sidecar_alive():
+        _ensure_gpu_sidecar(auto_start=True)
+    gpu_status = _gpu_sidecar_status()
+    gpu_up = gpu_status["up"]
     roms = {k: os.path.isfile(v) for k, v in ROM_FILE.items()}
     wasms = {k: os.path.isfile(v) for k, v in WASM.items()}
 
@@ -1917,7 +2027,7 @@ def cmd_doctor(args):
     ok = len(issues) == 0
     res = {
         "pass": ok, "binaries": bins, "disk_free_gb": free_gb, "disk_used_pct": used_pct,
-        "running_processes": procs, "gpu_sidecar_18099": gpu_up,
+        "running_processes": procs, "gpu_sidecar_18099": gpu_up, "gpu": gpu_status,
         "roms": roms, "wasms": wasms, "agents_md_in_sync": not agents, "issues": issues, "warnings": warnings,
     }
     if args.json:
@@ -1930,7 +2040,7 @@ def cmd_doctor(args):
         print(f"  bin  {b['bin']:14s} {st}")
     print(f"  disk {free_gb} GB free ({used_pct}% used)")
     print(f"  docs AGENTS.md copies {'in sync' if not agents else 'DRIFT'}")
-    print(f"  roms jp={'ok' if roms['jp'] else 'MISSING'} us={'ok' if roms['us'] else 'missing'} | gpu:18099={'up' if gpu_up else 'down'}")
+    print(f"  roms jp={'ok' if roms['jp'] else 'MISSING'} us={'ok' if roms['us'] else 'missing'} | gpu: {_format_gpu_line(gpu_status)}")
     if procs:
         print(f"  live processes ({len(procs)}):")
         for p in procs:
@@ -1985,7 +2095,8 @@ def _visit_rows(visit):
 
 
 def cmd_status(args):
-    res = {"incumbents": [], "running_processes": _list_running_searches()}
+    gpu_status = _gpu_sidecar_status()
+    res = {"incumbents": [], "running_processes": _list_running_searches(), "gpu": gpu_status}
     # Swarm worktrees live under the main checkout's runs/ds_swarm directory.
     shared_root, swarm, _ = BASE_DIR.partition("/runs/ds_swarm/")
     for label, rel, note in INCUMBENTS:
@@ -2022,6 +2133,7 @@ def cmd_status(args):
         print(f"  {inc['label']:38s} {size:>16s}  {inc['path']}")
         print(f"  {'':38s} {'':>16s}  ({inc['note']})")
     print("  NOTE: input counts are raw file lengths; quote `verify` first_hit for split times.")
+    print(f"  GPU sidecar: {_format_gpu_line(res['gpu'])}")
     procs = res["running_processes"]
     if procs:
         print(f"  live searches ({len(procs)}) -- do NOT kill others' runs; kill your own by PID from search.pid:")
@@ -2259,14 +2371,15 @@ def _parse_button_mask(flag, spec):
 
 
 # Host/container settings the search may inherit; every other OSS_* / VENTURI_* / OBRRT_* is stripped.
-CHILD_ENV_ALLOW = ("OSS_ROM", "VENTURI_ALLOW_STALE", "RAYON_NUM_THREADS", "OSS_GPU_SIDECAR")
+CHILD_ENV_ALLOW = ("OSS_ROM", "VENTURI_ALLOW_STALE", "RAYON_NUM_THREADS",
+                   "OSS_GPU_SIDECAR", "OSS_GPU_N_TRAJ", "OSS_GPU_HORIZON", "OSS_GPU_TOP_K")
 # atlas_search flags this wrapper always (or conditionally) passes itself: never also after `--`.
 WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-budget-mb", "--out",
                        "--export-m64", "--seed", "--load-m64", "--load-run", "--transplant-run",
                        "--trial-from", "--trial-goal",
                        "--speed-from", "--rng-targets", "--forbid-buttons", "--hold-buttons",
                        "--dry-run", "--allow-long", "--background",
-                       "--no-rebuild", "--expect-stars", "--expect-grand-star")
+                       "--no-rebuild", "--no-gpu", "--expect-stars", "--expect-grand-star")
 
 
 def child_env_for_search(environ):
@@ -3201,6 +3314,17 @@ def cmd_run(args):
             f"[venturi_cli] WARN: stripped inherited env var(s) {', '.join(stripped)} from the search.\n"
             "  Search parameters are native flags now (see `atlas_search --help`, pass them after `--`).\n"
         )
+    if getattr(args, "no_gpu", False):
+        child_env.pop("OSS_GPU_SIDECAR", None)
+    else:
+        gpu_addr = child_env.get("OSS_GPU_SIDECAR") or GPU_SIDECAR_ADDR
+        up, resolved_addr, gpu_note = _ensure_gpu_sidecar(gpu_addr, auto_start=not args.dry_run)
+        if up:
+            child_env["OSS_GPU_SIDECAR"] = resolved_addr
+            if gpu_note:
+                sys.stderr.write(f"[venturi_cli] GPU sidecar {resolved_addr} {gpu_note}; auto-linked.\n")
+        else:
+            sys.stderr.write(f"[venturi_cli] WARN: GPU sidecar {resolved_addr} unavailable ({gpu_note}); continuing CPU-only.\n")
     knob_keys = sorted(k for k in child_env if k in CHILD_ENV_ALLOW)
     env_prefix = " ".join(f"{k}={shlex.quote(child_env[k])}" for k in knob_keys)
     cmd_line = (env_prefix + " " if env_prefix else "") + " ".join(shlex.quote(c) for c in cmd)
@@ -3936,6 +4060,56 @@ def cmd_plan_route(args):
     return 0
 
 
+GPU_SCRIPT_MAP = {
+    "mitm": os.path.join(BASE_DIR, "tools", "gpu_matrix", "gpu_0f_mitm.py"),
+    "midlevel": os.path.join(BASE_DIR, "tools", "tas120_explore", "rng_toggles", "mine_midlevel_0f.py"),
+    "basins": os.path.join(BASE_DIR, "tools", "gpu_matrix", "scan_passing_basins.py"),
+    "reorg": os.path.join(BASE_DIR, "tools", "gpu_matrix", "reorg_planner.py"),
+}
+
+
+def cmd_gpu(args):
+    act = args.action
+    if act == "status":
+        gs = _gpu_sidecar_status()
+        if args.json:
+            print(json.dumps(gs, indent=2))
+            return 0 if gs["up"] else 1
+        print(f"Venturi GPU: {_format_gpu_line(gs)}")
+        if gs.get("info"):
+            print(f"  sidecar: {gs['info'].get('service')} device={gs['info'].get('device')} "
+                  f"rng_bit_exact={gs['info'].get('rng_bit_exact_65536')} ops={gs['info'].get('ops')}")
+        if gs.get("stats"):
+            st = gs["stats"]
+            print(f"  uptime:  {st.get('uptime_s', 0):.1f}s | op8={st.get('op8_rng_screen')} | op9={st.get('op9_mario_scattershot')}")
+        return 0 if gs["up"] else 1
+    if act == "start":
+        up, addr, note = _ensure_gpu_sidecar(auto_start=True)
+        gs = _gpu_sidecar_status()
+        if args.json:
+            print(json.dumps({"ok": up, "addr": addr, "note": note, "gpu": gs}, indent=2))
+            return 0 if up else 1
+        print(f"Venturi GPU start: {'OK' if up else 'FAIL'} ({addr}{'; ' + note if note else ''})")
+        print(f"  {_format_gpu_line(gs)}")
+        return 0 if up else 1
+
+    script = GPU_SCRIPT_MAP[act]
+    if not os.path.isfile(script):
+        raise CliError(f"GPU script not found: {script}")
+    py = GPU_VENV_PY if os.path.isfile(GPU_VENV_PY) else sys.executable
+    if act in ("midlevel", "basins"):
+        # WASM-heavy miners run in sm64-binds venv if GPU venv lacks wasmtime/sm64_binds;
+        # still ensure sidecar is running so they can hit :18099 immediately.
+        _ensure_gpu_sidecar(auto_start=True)
+        py = sys.executable
+    else:
+        _ensure_gpu_sidecar(auto_start=True)
+    cmd = [py, script] + list(args.extra or [])
+    env = dict(os.environ)
+    env.setdefault("OSS_GPU_SIDECAR", GPU_SIDECAR_ADDR)
+    return subprocess.call(cmd, cwd=BASE_DIR, env=env)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(
         prog="venturi_cli.py",
@@ -4013,6 +4187,7 @@ def main(argv=None):
     sp.add_argument("--allow-long", action="store_true",
                     help=f"allow >{BLIND_RUN_CAP_MIN}m run (only after a short run showed progress)")
     sp.add_argument("--no-rebuild", action="store_true", help="fail instead of auto-rebuilding stale release binaries")
+    sp.add_argument("--no-gpu", action="store_true", help="disable automatic RTX GPU sidecar linking (OSS_GPU_SIDECAR)")
     sp.add_argument("--background", action="store_true", help="launch detached and return immediately with PID")
     sp.add_argument("--dry-run", action="store_true", help="run every check and print the atlas_search command, launch nothing")
     # Everything after a bare `--` is forwarded verbatim to atlas_search (split off in main()).
@@ -4228,6 +4403,17 @@ def main(argv=None):
     sp.add_argument("--no-strict-rng", dest="strict_rng", action="store_false", default=True,
                     help="allow reordering across consecutive RNG-sensitive visits (shows relaxed phase shifts)")
     sp.add_argument("--limit", type=int, default=32, help="max phase-shift rows printed per course (default: 32)")
+
+    sp = add("gpu", cmd_gpu, "Inspect, start, or invoke RTX GPU sidecar & gate-trivialisation tools (auto-selects CUDA/Triton venv).",
+             "examples:\n"
+             "  venturi_cli.py gpu status            # RTX utilization + :18099 Op8/Op9 stats\n"
+             "  venturi_cli.py gpu start             # ensure :18099 Triton sidecar is running\n"
+             "  venturi_cli.py gpu mitm -- --help    # run GPU 2^24 0f-toggle MITM solver\n"
+             "  venturi_cli.py gpu midlevel -- --help # run mid-level 0f manip miner\n"
+             "  venturi_cli.py gpu reorg -- --help   # run GPU hub-bridge / reorg planner")
+    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg"],
+                    help="GPU action or script to execute under the CUDA/Triton venv")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
 
     # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken
