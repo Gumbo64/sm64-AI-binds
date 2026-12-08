@@ -80,7 +80,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
         out.push(Arc::new(MipsClip));
     }
     if Door50Blj::applies(b) {
-        out.push(Arc::new(Door50Blj));
+        out.push(Arc::new(Door50Blj::for_state(b)));
     }
     if Climb3F::applies(b) {
         out.push(Arc::new(Climb3F));
@@ -538,22 +538,48 @@ const D50_DOOR_OUT: [f32; 3] = [-997.0, 1203.0, 860.0];
 const D50_APPROACH: [f32; 3] = [-650.0, 1203.0, 920.0];
 const D50_START: [f32; 3] = [-300.0, 1203.0, 1800.0];
 const D50_GOAL: [f32; 3] = [-240.0, 2253.0, 5400.0];
-const D50_YAW: i32 = 32361; // exact TAS yaw facing -Z downhill on 2F->3F stairs
+const D50_YAW: i32 = 32361; // exact TAS yaw facing -Z downhill on 2F->3F stairs (16★/70★/BitS line)
+const D50_GOAL_TOAD: [f32; 3] = [-1584.0, 2253.0, 7157.0]; // 3F Toad #3 position (120★ diagonal line)
+const D50_YAW_TOAD: i32 = 30933; // US/JP 120-star TAS yaw angling directly toward 3F Toad #3
 
-pub struct Door50Blj;
+/// True on 120-star 2F->3F visits where 3F Toad Star #3 is still uncollected
+/// (`stars >= 70 && !has_toad_star_3`), so the stair BLJ angles diagonally to Toad.
+pub fn wants_toad_3(s: &St) -> bool {
+    s.stars >= 70 && !s.has_toad_star_3()
+}
+
+pub struct Door50Blj {
+    pub toad_line: bool,
+}
 
 impl Door50Blj {
-    fn applies(s: &St) -> bool {
+    pub fn for_state(s: &St) -> Self {
+        Self { toad_line: wants_toad_3(s) }
+    }
+
+    pub fn target_yaw(&self) -> i32 {
+        if self.toad_line { D50_YAW_TOAD } else { D50_YAW }
+    }
+
+    pub fn target_goal(&self) -> [f32; 3] {
+        if self.toad_line { D50_GOAL_TOAD } else { D50_GOAL }
+    }
+
+    pub fn applies(s: &St) -> bool {
+        let in_stairs_corridor =
+            (-600.0..=300.0).contains(&s.pos[0]) && s.pos[2] >= 1650.0;
+        let in_2f_approach = s.hdist(D50_START) < 2800.0
+            && (-1500.0..=1200.0).contains(&s.pos[0])
+            && s.pos[2] >= 0.0;
         s.level as u32 == LEVEL_CASTLE
             && s.area == 2
             && s.has_key_2()
-            && s.stars < 50
             && !in_3f_room(s)
             && !at_bits_top(s)
             && s.pos[1] < 2400.0
             && s.pos[2] < 4950.0
             && s.controllable()
-            && s.hdist(D50_START) < 2800.0
+            && (in_stairs_corridor || in_2f_approach)
     }
 }
 
@@ -574,14 +600,31 @@ impl Objective for Door50Blj {
     fn kinship(&self) -> u32 { 10 }
     fn success_value(&self) -> f64 { 15.0 }
     fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
-        if s.level as u32 == LEVEL_BITS || ((in_3f_room(s) || at_bits_top(s)) && s.alive()) {
-            return Eta::Done;
+        if self.toad_line {
+            if s.alive()
+                && (s.has_toad_star_3()
+                    || (in_3f_room(s) && s.hdist(D50_GOAL_TOAD) <= 300.0))
+            {
+                return Eta::Done;
+            }
+            if s.level as u32 != LEVEL_CASTLE || s.area != 2 || !s.alive() {
+                return Eta::Lost;
+            }
+            if in_3f_room(s) {
+                return Eta::Frames(frames_for(s.hdist(D50_GOAL_TOAD)));
+            }
+        } else {
+            if s.level as u32 == LEVEL_BITS || ((in_3f_room(s) || at_bits_top(s)) && s.alive()) {
+                return Eta::Done;
+            }
+            if s.level as u32 != LEVEL_CASTLE || s.area != 2 || !s.alive() {
+                return Eta::Lost;
+            }
         }
-        if s.level as u32 != LEVEL_CASTLE || s.area != 2 || !s.alive() {
-            return Eta::Lost;
-        }
+        let target_yaw = self.target_yaw();
+        let goal = self.target_goal();
         let sp = blj::chain_step(s, mem);
-        let pre = pre_point(D50_START, D50_YAW, 40.0);
+        let pre = pre_point(D50_START, target_yaw, 40.0);
         // Gate the BLJ-chain / quarter-step clip branches strictly on actually being in the
         // 50-star stairs region (upper balcony / stairs, not 2F entry foyer) or already at hyperspeed.
         let in_stairs_region =
@@ -589,9 +632,23 @@ impl Objective for Door50Blj {
                 || sp >= 60.0
                 || s.forward_vel <= -60.0;
         if in_stairs_region && blj::long_jumping(s) {
-            if let Some(q_eta) = qstep_clip_eta(5150.0 - s.pos[2], s.yaw as i32, D50_YAW, s.forward_vel, 320.0) {
+            let rem_axis = if self.toad_line {
+                s.hdist(goal)
+            } else {
+                5150.0 - s.pos[2]
+            };
+            if let Some(q_eta) = qstep_clip_eta(rem_axis, s.yaw as i32, target_yaw, s.forward_vel, 320.0) {
                 let bonus = if sp >= 180.0 && s.pos[2] > 1800.0 { 0.0 } else { 10.0 };
-                return Eta::Frames(q_eta + bonus);
+                let align_pen = if self.toad_line {
+                    // Reward lateral alignment toward D50_GOAL_TOAD so Mario lands near Toad, not x=-240.
+                    let dz = (D50_GOAL_TOAD[2] - D50_START[2]).max(1.0);
+                    let t = ((s.pos[2] - D50_START[2]) / dz).clamp(0.0, 1.0);
+                    let expected_x = D50_START[0] + t * (D50_GOAL_TOAD[0] - D50_START[0]);
+                    ((s.pos[0] - expected_x).abs() as f64) / 250.0
+                } else {
+                    0.0
+                };
+                return Eta::Frames(q_eta + bonus + align_pen);
             }
         }
         if !in_stairs_region {
@@ -624,10 +681,10 @@ impl Objective for Door50Blj {
     fn pad_overlay(&self) -> Option<PadOverlay> {
         // Continuous 2F->3F staircase: spot=None so every rising step presses Z+A, and
         // free_exit=false so the first long jump holds stick strictly BACK (+Z) onto the stairs!
-        Some(blj::staged_overlay_custom(D50_START, D50_YAW, 40.0, None, 460.0, false))
+        Some(blj::staged_overlay_custom(D50_START, self.target_yaw(), 40.0, None, 460.0, false))
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        let pre = pre_point(D50_START, D50_YAW, 40.0);
+        let pre = pre_point(D50_START, self.target_yaw(), 40.0);
         if !blj::long_jumping(s) && s.forward_vel > -100.0 {
             let in_stairwell = s.pos[0] < -780.0 && s.pos[2] > 940.0;
             if s.pos[1] < 1020.0 {
@@ -646,7 +703,7 @@ impl Objective for Door50Blj {
                 return Some(pre);
             }
         }
-        Some(blj::steer(s, D50_GOAL))
+        Some(blj::steer(s, self.target_goal()))
     }
     fn steer_button(&self, s: &St) -> u16 { blj::button(s) }
 }
@@ -821,6 +878,91 @@ mod endless_stairs_tests {
         // 2F floor (y=1203) and already at 70-star landing (y=3174) -> ineligible.
         assert!(!Climb3F::applies(&mk([-240.0, 1203.0, 5400.0])));
         assert!(!Climb3F::applies(&mk([-200.0, 3174.0, 3920.0])));
+    }
+
+    #[test]
+    fn door50_blj_applies_at_103_stars_on_2f_stairs_and_guards_3f_and_side_wings() {
+        let mk = |pos: [f32; 3], stars: i16| {
+            let mut s = st(LEVEL_CASTLE, 2, pos, ACT_WALKING);
+            s.stars = stars;
+            s.save_flags = obrrt_core::layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR;
+            s
+        };
+        // 120-star V093 2F->3F stair BLJ start & upper stairs (stars == 103) -> eligible!
+        let v093_start = mk([-260.0, 1203.0, 1729.0], 103);
+        assert!(
+            Door50Blj::applies(&v093_start),
+            "Tech::Door50Blj must activate at stars=103 on the 2F->3F stairs"
+        );
+        assert!(
+            Door50Blj::applies(&mk([-260.0, 2100.0, 4800.0], 103)),
+            "Tech::Door50Blj must remain eligible on the upper 2F->3F stairs before z=4950"
+        );
+        // Classic 16-star 2F entry & approach still eligible.
+        assert!(Door50Blj::applies(&mk([-946.0, 512.0, 2721.0], 16)));
+        assert!(Door50Blj::applies(&mk([-650.0, 1203.0, 920.0], 103)));
+
+        // Already in 3F (just past 50-star door or at Toad #3 z >= 7050): must NOT apply.
+        let in_3f = mk([-240.0, 2253.0, 5400.0], 103);
+        let at_toad3 = mk([-1500.0, 2253.0, 7157.0], 103);
+        assert!(!Door50Blj::applies(&in_3f));
+        assert!(!Door50Blj::applies(&at_toad3));
+
+        // 120-star pre-Toad3 (stars >= 70 && !TOAD_STAR_3) selects Toad diagonal yaw=30933 & goal=[-1584, 2253, 7157],
+        // whereas 16-star (stars < 50) and post-Toad3 (TOAD_STAR_3 set) preserve BitS yaw=32361 & goal=[-240, 2253, 5400]!
+        let d50_toad = Door50Blj::for_state(&v093_start);
+        assert!(d50_toad.toad_line);
+        assert_eq!(d50_toad.target_yaw(), D50_YAW_TOAD);
+        assert_eq!(d50_toad.target_goal(), D50_GOAL_TOAD);
+        assert!(matches!(d50_toad.eta(&at_toad3, &v093_start, &mut Mem::default()), Eta::Done));
+        // Landing at x=-240 (BitS center) in 3F is still finite (walking to Toad), NOT Done yet for Toad line:
+        assert!(matches!(d50_toad.eta(&in_3f, &v093_start, &mut Mem::default()), Eta::Frames(_)));
+
+        let s16 = mk([-946.0, 512.0, 2721.0], 16);
+        let d50_16 = Door50Blj::for_state(&s16);
+        assert!(!d50_16.toad_line);
+        assert_eq!(d50_16.target_yaw(), D50_YAW);
+        assert_eq!(d50_16.target_goal(), D50_GOAL);
+        assert!(matches!(d50_16.eta(&in_3f, &s16, &mut Mem::default()), Eta::Done));
+
+        let mut post_toad = v093_start.clone();
+        post_toad.stars = 104;
+        post_toad.save_flags |= obrrt_core::layout::SAVE_FLAG_COLLECTED_TOAD_STAR_3;
+        let d50_post = Door50Blj::for_state(&post_toad);
+        assert!(!d50_post.toad_line);
+        assert_eq!(d50_post.target_yaw(), D50_YAW);
+        assert_eq!(d50_post.target_goal(), D50_GOAL);
+        assert!(matches!(d50_post.eta(&in_3f, &post_toad, &mut Mem::default()), Eta::Done));
+
+        // 3F upper / Endless Stairs / BitS top: must NOT apply.
+        assert!(!Door50Blj::applies(&mk([-210.0, 3174.0, 2450.0], 103)));
+        assert!(!Door50Blj::applies(&mk([-230.0, 4813.0, -3000.0], 103)));
+
+        // Deep 2F side wings (SL mirror room, WDW room, TTM/THI north wing): must NOT fire spuriously.
+        assert!(!Door50Blj::applies(&mk([-2200.0, 1203.0, 1000.0], 103)));
+        assert!(!Door50Blj::applies(&mk([2000.0, 1203.0, 1000.0], 103)));
+        assert!(!Door50Blj::applies(&mk([-300.0, 1203.0, -500.0], 103)));
+
+        // Active 103-star stair BLJ produces finite decreasing ETA as negative speed builds,
+        // and Toad-yaw (30933) beats BitS-yaw (32361) on the Toad line!
+        let mut blj_slow = v093_start.clone();
+        blj_slow.pos = [-260.0, 1450.0, 2400.0];
+        blj_slow.action = 0x0300_0888; // ACT_LONG_JUMP
+        blj_slow.yaw = D50_YAW_TOAD as i16;
+        blj_slow.forward_vel = -120.0;
+        let mut blj_fast = blj_slow.clone();
+        blj_fast.forward_vel = -500.0;
+        let mut blj_bits_yaw = blj_fast.clone();
+        blj_bits_yaw.yaw = D50_YAW as i16;
+        let (Eta::Frames(e_slow), Eta::Frames(e_fast), Eta::Frames(e_wrong_yaw)) = (
+            d50_toad.eta(&blj_slow, &v093_start, &mut Mem::default()),
+            d50_toad.eta(&blj_fast, &v093_start, &mut Mem::default()),
+            d50_toad.eta(&blj_bits_yaw, &v093_start, &mut Mem::default()),
+        ) else {
+            panic!("expected finite ETAs during 103-star 2F->3F stair BLJ");
+        };
+        assert!(e_fast < e_slow - 2.0, "faster BLJ ({e_fast:.2}) must beat slower BLJ ({e_slow:.2})");
+        assert!(e_fast < e_wrong_yaw, "Toad yaw 30933 ({e_fast:.2}) must beat BitS yaw 32361 ({e_wrong_yaw:.2}) on Toad line");
     }
 }
 

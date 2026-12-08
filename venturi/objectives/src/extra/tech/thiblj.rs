@@ -37,7 +37,7 @@ use obrrt_core::buttons::{A_BUTTON, B_BUTTON, R_TRIG, START_BUTTON, Z_TRIG};
 use obrrt_core::layout::LEVEL_THI;
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St};
 
-use crate::inverse::{exact_stick_for_yaw, rotate_pad_for_cam_yaw};
+use crate::inverse::{exact_stick_for_yaw, rotate_pad_for_cam_yaw, stick_for_yaw_and_mag};
 
 use super::blj::{
     self, ACT_CROUCH_SLIDE, ACT_LONG_JUMP, ACT_LONG_JUMP_LAND, CHAIN_BUILT, M_ON, M_SEEN,
@@ -82,24 +82,15 @@ fn yaw_err(a: i32, b: i32) -> u16 {
     ((a - b) as i16).unsigned_abs()
 }
 
-/// Exact discrete N64 stick for world `target_yaw` and desired effective radius `r_scale` (`0..=32`,
-/// where `32.0` maps to full-tilt `r = 64` via `exact_stick_for_yaw`, and smaller values scale
-/// linearly `r = r_scale * 2.0` so low-speed precision approaches decelerate smoothly).
+/// Exact discrete N64 stick for world `target_yaw` and desired SM64 `intendedMag`
+/// (`r_scale` in `0..=32`, where `>= 31.5` maps to full-tilt via `exact_stick_for_yaw`,
+/// and smaller values solve the quadratic SM64 stick curve via `stick_for_yaw_and_mag`).
 fn stick_for_yaw_mag(target_yaw: i32, cam_yaw: i16, r_scale: f32) -> (i8, i8) {
     if r_scale >= 31.5 {
         let (rx, ry, _) = exact_stick_for_yaw(target_yaw as i16, cam_yaw, 31.5);
         return (rx, ry);
     }
-    let rel = (target_yaw as i16).wrapping_sub(cam_yaw) as f32 * std::f32::consts::TAU / 65536.0;
-    let r = (r_scale.clamp(0.0, 32.0) * 2.0).min(64.0);
-    let unadj = |v: f32| {
-        if v.abs() < 0.5 {
-            0i8
-        } else {
-            (v + 6.0 * v.signum()).round().clamp(-127.0, 127.0) as i8
-        }
-    };
-    (unadj(r * rel.sin()), unadj(-r * rel.cos()))
+    stick_for_yaw_and_mag(target_yaw as i16, cam_yaw, r_scale)
 }
 
 /// Huge Island area index inside `LEVEL_THI`.
@@ -378,15 +369,28 @@ fn overhang_seam_stick(s: &St, fv_next: f32, sw_gene: i32, front_branch: bool) -
     let dz_now = s.pos[2] - overhang_z_edge(s.pos[0]);
     let denom = (0.25 * (sy + (2.0 / 7.0) * cy)).max(0.1);
     let target_dz = if s.action == ACT_LONG_JUMP && fv_next <= -40.0 {
-        0.60
+        0.45
     } else if fv_next <= -40.0 {
-        0.90
+        0.65
+    } else if fv_next <= -20.0 {
+        0.35
     } else {
         0.85
     };
     let sw_center = (0.25 * fv_next * (cy - (2.0 / 7.0) * sy) + dz_now - target_dz) / denom;
     let sw = (sw_center + (sw_gene as f32 / 127.0) * 7.5).clamp(-9.95, 9.95);
-    let theta = (sw / 10.0).clamp(-0.995, 0.995).asin();
+    // Allow half/quarter-tilt pure-sideways sticks (matching TAS OVERHANG_CHAIN mag=7..17
+    // starting at sb=2->3 `fv_next <= -20.0`) with genome modulation between `min_r` and
+    // full-tilt `32.0` on both Back-NW and Front-NE branches so small `sw` does not inject
+    // ±1.5 u/f of unintended cos(rel) fv drift while full-tilt remains reachable.
+    let min_r = (sw.abs() * 3.2).clamp(6.0, 32.0);
+    let r_scale = if fv_next <= -20.0 {
+        let frac = ((sw_gene.abs() as f32) / 127.0).clamp(0.0, 1.0);
+        (min_r + frac * (32.0 - min_r)).clamp(6.0, 32.0)
+    } else {
+        32.0
+    };
+    let theta = (sw / (10.0 * (r_scale / 32.0))).clamp(-0.995, 0.995).asin();
     let theta_u = (theta * 32768.0 / std::f32::consts::PI).round() as i32;
     let wyaw = if !front_branch {
         // Back-NW branch: sin(PI - theta) = +sin(theta) = sw/10, cos <= 0.
@@ -395,7 +399,7 @@ fn overhang_seam_stick(s: &St, fv_next: f32, sw_gene: i32, front_branch: bool) -
         // Front-NE branch: sin(theta) = sw/10, cos >= 0.
         (s.yaw as i32).wrapping_add(theta_u)
     };
-    stick_for_yaw_mag(wyaw, s.cam_yaw, 32.0)
+    stick_for_yaw_mag(wyaw, s.cam_yaw, r_scale)
 }
 
 /// Dedicated deterministic-nominal + GA-perturbation overlay for Site 2 (`thi-overhang`):
@@ -411,9 +415,10 @@ fn overhang_seam_stick(s: &St, fv_next: f32, sw_gene: i32, front_branch: bool) -
 fn overhang_overlay(stop_speed: f32) -> PadOverlay {
     PadOverlay::keyed(move |traj, played, genome| {
         let s = traj.last().unwrap();
-        let held_a = played.last().is_some_and(|p| p.button & A_BUTTON != 0);
-        let held_z = played.last().is_some_and(|p| p.button & Z_TRIG != 0);
-        let held_r = played.last().is_some_and(|p| p.button & R_TRIG != 0);
+        let prev_btn = played.last().map_or(s.prev_button, |p| p.button);
+        let held_a = prev_btn & A_BUTTON != 0;
+        let held_z = prev_btn & Z_TRIG != 0;
+        let held_r = prev_btn & R_TRIG != 0;
         let mid_chain = long_jumping(&traj[0]) && traj[0].forward_vel < 0.0;
         let cs_idx = traj.iter().position(|t| t.action == ACT_CROUCH_SLIDE);
         let begun = mid_chain
@@ -434,13 +439,15 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
             if s.action == ACT_LONG_JUMP_LAND && -s.forward_vel >= stop_speed {
                 return (GamePad::new(0, 0, 0), true);
             }
-            let exact_nominal = traj[c0].hdist(OVERHANG_LAUNCH) < 1.5
-                && yaw_err(traj[c0].yaw as i32, OVERHANG_YAW) <= 120
+            let dz_c0 = traj[c0].pos[2] - overhang_z_edge(traj[c0].pos[0]);
+            let exact_nominal = traj[c0].hdist(OVERHANG_LAUNCH) < 6.0
+                && (-1.45..=-1.15).contains(&dz_c0)
+                && yaw_err(traj[c0].yaw as i32, OVERHANG_YAW) <= 150
                 && (12.0..=14.2).contains(&traj[c0].forward_vel);
             let bonked_qs1 = traj.get(c0 + 1).is_some_and(|t| {
                 t.action == ACT_LONG_JUMP && t.pos[1] <= -500.0 && t.vel[1] <= 0.0
             });
-            let cam_ok = ((traj[c0].cam_yaw as i32 - OVERHANG_CHAIN[0].3 as i32) as i16).unsigned_abs() <= 256;
+            let cam_ok = ((traj[c0].cam_yaw as i32 - OVERHANG_CHAIN[0].3 as i32) as i16).unsigned_abs() <= 600;
             let near_nominal = (exact_nominal && cam_ok) || bonked_qs1;
             let idx = traj.len() - 1 - c0;
             let use_chain = if near_nominal {
@@ -559,6 +566,16 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
         } else {
             let z_ray = tz + slope13 * (s.pos[0] - tx);
             let err_z = s.pos[2] - z_ray;
+            let rad = std::f32::consts::TAU / 65536.0;
+            // Far approach (`d_t >= 80`): strong 600 gain; final settling (`d_t < 80`):
+            // exact SM64 discrete-time `tau = 1.5f` damping so `err_z` decays smoothly
+            // onto `z_ray` with zero zig-zag overshoot before `x = tx`.
+            let (err_gain, err_clamp) = if d_t < 80.0 {
+                (sin13 / (1.5 * s.forward_vel.max(10.0) * rad), 2200.0)
+            } else {
+                (600.0, 1600.0)
+            };
+            let ty = aim_yaw + (err_z * err_gain).clamp(-err_clamp, err_clamp) as i32 + gx * 4;
             // Exact SM64 ground deceleration with neutral `(0, 0)` is -4.0 u/f -> stopping distance `(fv^2 - 169)/8`.
             let d_coast = ((s.forward_vel * s.forward_vel - 169.0) / 8.0).max(0.0);
             if s.forward_vel > 14.6 && d_t > 35.0 {
@@ -566,14 +583,12 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
                     && d_t > d_coast + 25.0
                     && (err_z.abs() > 1.0 || yaw_err(s.yaw as i32, aim_yaw) > 300)
                 {
-                    let ty = aim_yaw + (err_z * 600.0).clamp(-1600.0, 1600.0) as i32 + gx * 4;
                     let (sx, sy) = stick_tilt_yaw(ty, s.cam_yaw, 38.0);
                     (GamePad::new(r_btn, sx, sy), d_t <= 60.0)
                 } else {
                     (GamePad::new(r_btn, 0, 0), d_t <= 60.0)
                 }
             } else {
-                let ty = aim_yaw + (err_z * 600.0).clamp(-1600.0, 1600.0) as i32 + gx * 4;
                 let tilt = if s.forward_vel > 13.8 {
                     36.0
                 } else if s.forward_vel > 13.0 {
@@ -587,9 +602,11 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
                 let x_after_cs = s.pos[0] + (s.forward_vel - 0.9).max(0.0) * sin13;
                 let ye = yaw_err(s.yaw as i32, aim_yaw);
                 let tight_ok = x_after_cs >= tx - 0.5
+                    && x_after_cs <= tx + 12.0
                     && ye <= 35
                     && (12.7..=13.3).contains(&s.forward_vel);
                 let edge_fallback = x_after_cs >= tx - 0.5
+                    && x_after_cs <= tx + 24.0
                     && ye <= 250
                     && (10.5..=17.0).contains(&s.forward_vel);
                 let will_hit = matches!(s.action, ACT_WALKING | ACT_DECELERATING)
@@ -1161,5 +1178,125 @@ mod tests {
 
         // 3. Too far south (dz=-2.10 < -1.95): MUST NOT fire Z_TRIG prematurely!
         assert_eq!(ov.pad(&[mk_walk(-2.10)], &[], GamePad::new(0, 0, 0)).button & Z_TRIG, 0);
+    }
+
+    #[test]
+    fn overhang_halftilt_r_scale_upper_x_bound_and_prev_button_release() {
+        // 1. Adaptive half/quarter-tilt `r_scale` at `fv_next <= -20.0` (including the critical
+        //    sb=2->3 bridge `-27.0` / `-39.2` and high-speed `-85.0`) with small `sw`:
+        //    must produce `intendedMag < 20.0` (avoiding full-tilt ±1.5 u/f cos(rel) fv drift),
+        //    while genome modulation can still reach full-tilt `32.0` on both branches,
+        //    and `fv_next > -20.0` keeps full-tilt `32.0`.
+        let mut s = st(
+            LEVEL_THI,
+            THI_HUGE_AREA,
+            [-2385.6, -511.0, overhang_z_edge(-2385.6) + 0.70],
+            ACT_LONG_JUMP_LAND,
+        );
+        s.yaw = OVERHANG_YAW as i16;
+        s.cam_yaw = 5235;
+        s.forward_vel = -56.7;
+        // Pick sw_gene so `sw` is small (~2.0..3.5): !front_branch must use half/quarter-tilt!
+        let (sx_half, sy_half) = overhang_seam_stick(&s, -85.0, 20, false);
+        let (_, mag_half) = crate::inverse::intended_yaw_for_stick(sx_half, sy_half, s.cam_yaw)
+            .expect("half-tilt stick must be non-zero");
+        assert!(
+            (5.0..20.0).contains(&mag_half),
+            "expected half/quarter-tilt intendedMag in [5, 20) at fv=-85 !front_branch, got {mag_half:.2} ({sx_half}, {sy_half})"
+        );
+        // Critical sb=2->3 bridge (`fv_next = -27.0` and `-39.2` at x=-2377) must use half-tilt (< 32.0)
+        // and symmetrically cover the measured `dz ∈ [-0.50, +0.46]` ceiling-pin band!
+        let mut s_bridge = st(
+            LEVEL_THI,
+            THI_HUGE_AREA,
+            [-2377.0, -511.0, overhang_z_edge(-2377.0) + 0.113],
+            ACT_LONG_JUMP_LAND,
+        );
+        s_bridge.yaw = 13271;
+        s_bridge.cam_yaw = 5117;
+        s_bridge.forward_vel = -27.046;
+        for fv_bridge in [-27.0f32, -39.2f32] {
+            let (bx, by) = overhang_seam_stick(&s_bridge, fv_bridge, 0, false);
+            let (_, bmag) = crate::inverse::intended_yaw_for_stick(bx, by, s_bridge.cam_yaw)
+                .expect("bridge half-tilt stick must be non-zero");
+            assert!(
+                (5.0..20.0).contains(&bmag),
+                "expected half-tilt intendedMag in [5, 20) at fv_next={fv_bridge}, got {bmag:.2} ({bx}, {by})"
+            );
+        }
+        // Verify Quarter-Step 1 `dz1` swept across `sw_gene ∈ [-127, 127]` at x=-2377 covers [-0.50, +0.46].
+        let r = s_bridge.yaw as f32 * std::f32::consts::TAU / 65536.0;
+        let (sy, cy) = (r.sin(), r.cos());
+        let dz_now = s_bridge.pos[2] - overhang_z_edge(s_bridge.pos[0]);
+        let mut min_dz1 = f32::INFINITY;
+        let mut max_dz1 = f32::NEG_INFINITY;
+        for gene in [-127, -64, 0, 64, 127] {
+            let (gx, gy) = overhang_seam_stick(&s_bridge, -39.2, gene, false);
+            let (iyaw, imag) = crate::inverse::intended_yaw_for_stick(gx, gy, s_bridge.cam_yaw).unwrap();
+            let rel = (iyaw.wrapping_sub(s_bridge.yaw) as f32) * std::f32::consts::TAU / 65536.0;
+            let sw = 10.0 * rel.sin() * (imag / 32.0);
+            let dz1 = dz_now + 0.25 * (-39.2 * (cy - (2.0 / 7.0) * sy) - sw * (sy + (2.0 / 7.0) * cy));
+            min_dz1 = min_dz1.min(dz1);
+            max_dz1 = max_dz1.max(dz1);
+        }
+        assert!(
+            min_dz1 <= -0.50 && max_dz1 >= 0.46,
+            "sw_gene sweep at x=-2377 must cover dz1 in [-0.50, +0.46], got [{min_dz1:.3}, {max_dz1:.3}]"
+        );
+        // Both branches with high |sw_gene| modulate back up toward full-tilt 32.0.
+        for front in [false, true] {
+            let (sx_full, sy_full) = overhang_seam_stick(&s, -85.0, 127, front);
+            let (_, mag_full) = crate::inverse::intended_yaw_for_stick(sx_full, sy_full, s.cam_yaw)
+                .expect("full-tilt stick must be non-zero");
+            assert!(
+                mag_full >= 28.0,
+                "front={front} with |sw_gene|=127 must remain able to reach full-tilt, got {mag_full:.2}"
+            );
+        }
+        // Low-speed rung (`fv_next > -20.0`) preserves full-tilt 32.0.
+        let (sx_low, sy_low) = overhang_seam_stick(&s, -15.0, 0, false);
+        let (_, mag_low) = crate::inverse::intended_yaw_for_stick(sx_low, sy_low, s.cam_yaw)
+            .expect("low-speed stick must be non-zero");
+        assert!(mag_low >= 30.0, "fv_next > -20 must stay full-tilt, got {mag_low:.2}");
+
+        // 2. Upper bound `x_after_cs <= tx + 12.0` blocks overshot east crouch-slides (e.g. x=-2274.6)!
+        let spot = THI_SPOTS.iter().find(|sp| sp.name == "thi-overhang").unwrap();
+        let ov = ThiBlj { spot, mid_chain: false }.pad_overlay().unwrap();
+        let mut overshot = st(
+            LEVEL_THI,
+            THI_HUGE_AREA,
+            [-2285.0, -511.0, overhang_z_edge(-2285.0) - 1.55],
+            ACT_WALKING,
+        );
+        overshot.forward_vel = 13.0;
+        overshot.yaw = OVERHANG_YAW as i16;
+        overshot.cam_yaw = 5054;
+        overshot.cam_selection = 0x0004;
+        assert_eq!(
+            ov.pad(&[overshot], &[], GamePad::new(0, 0, 0)).button & Z_TRIG,
+            0,
+            "overshot x_after_cs > tx + 12.0 must NOT press Z_TRIG"
+        );
+
+        // 3. Resumed archive cell (`played.is_empty()`) respects `s.prev_button`:
+        //    if previous frame held A_BUTTON on ACT_LONG_JUMP_LAND, release A on frame 0 so
+        //    next frame registers INPUT_A_PRESSED cleanly; if A was not held, press A+Z immediately.
+        let mut mid = st(LEVEL_THI, THI_HUGE_AREA, [-2405.8, -511.0, 4725.9], ACT_LONG_JUMP_LAND);
+        mid.forward_vel = -180.0;
+        mid.yaw = OVERHANG_YAW as i16;
+        mid.cam_yaw = 5360;
+        mid.prev_button = A_BUTTON | Z_TRIG;
+        let p_rel = ov.pad(&[mid.clone()], &[], GamePad::new(0, 0, 0));
+        assert_eq!(
+            p_rel.button, Z_TRIG,
+            "resumed cell with prev_button holding A must release A on frame 0"
+        );
+        mid.prev_button = Z_TRIG;
+        let p_press = ov.pad(&[mid], &[], GamePad::new(0, 0, 0));
+        assert_eq!(
+            p_press.button,
+            A_BUTTON | Z_TRIG,
+            "resumed cell without A held must press A+Z on frame 0"
+        );
     }
 }

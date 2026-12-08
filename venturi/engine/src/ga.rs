@@ -550,6 +550,7 @@ fn frontier_kind_mult(kind: &str, allow_coins: bool) -> f64 {
                 | "Tech::ToadHmcKnockback"
                 | "Tech::FastExit"
                 | "Tech::ThiBlj"
+                | "Tech::RrCarpetBlj"
                 | "Tech::VcutmBasementSblj"
                 | "Bobomb::GateClip"
         )

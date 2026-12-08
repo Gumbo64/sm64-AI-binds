@@ -134,6 +134,28 @@ fn spot_versions(spot: &Spot) -> &'static [obrrt_core::Version] {
     }
 }
 
+/// True when `spot`'s actual star object is already loaded/spawned in `s` within
+/// `Star::Collect`'s handoff range, so `Star::Collect` (which owns `done_frames()`,
+/// cylinder-rim `best_touch_point()`, and `elevated_gp_overlay`) takes over cleanly
+/// instead of being starved by `Mission::ReachRedCoinStar` / `ReachHiddenStar` / `ReachStar`.
+fn spot_covered_by_star_collect(s: &St, spot: &Spot) -> bool {
+    let handoff_r = match spot.kind {
+        SpotKind::RedCoinStar | SpotKind::HiddenStar => FAR,
+        SpotKind::Star => 1200.0,
+        SpotKind::Box => return false,
+    };
+    if s.zone() != spot.zone() {
+        return false;
+    }
+    s.objects().iter().any(|o| {
+        (o.interact_type == INTERACT_STAR_OR_KEY || crate::star::spawned_star(o))
+            && !o.bhv_name().contains("Key")
+            && !crate::star::grand_star(o)
+            && (o.beh_params >> 24) as u8 == spot.index
+            && dist(o.pos, s.pos).min(dist(crate::star::rest_pos(o), s.pos)) <= handoff_r
+    })
+}
+
 impl ReachSpot {
     /// Whether the spot's star is (or, for boxes, can be made) there in `s`.
     fn ready(&self, s: &St) -> bool {
@@ -185,6 +207,7 @@ impl Objective for ReachSpot {
             && s.dist(p.pos) > reach_radius(p.kind)
             && self.ready(s)
             && !crate::star::star_blocked(s, p.course, p.index)
+            && !spot_covered_by_star_collect(s, p)
     }
     /// Frames to the spot; `Done` at the spot or with this star had (v1's
     /// success); out of the spot's zone without it: `Lost`.
@@ -1042,7 +1065,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
         return;
     }
     for spot in table::SPOTS.iter().chain([&JP_JRB_PILLAR]).filter(|p| p.level == level && !b.has_star(p.course, p.index)) {
-        if spot.act_ok(b) {
+        if spot.act_ok(b) && !spot_covered_by_star_collect(b, spot) {
             let underwater = crate::extra::tech::swim::is_swimming_unarmored(b);
             out.push(Arc::new(ReachSpot { spot, underwater }));
         }
@@ -1198,5 +1221,60 @@ mod tests {
             .find(|o| o.kind() == "Mission::ReachRedCoinStar")
             .expect("SA metal must emit Mission::ReachRedCoinStar");
         assert!(rc_metal.pad_overlay().is_none(), "Metal Cap must NOT attach breaststroke overlay");
+    }
+
+    #[test]
+    fn reach_red_coin_star_yields_to_star_collect_once_spawned_in_range() {
+        use crate::extra::tech::testkit::{obj, with};
+
+        // WMOTR (level 31, course 23, index 0): star rest pos = [-160, 1950, -470].
+        let star_pos = [-160.0, 1950.0, -470.0];
+        let mut spawned = obj("bhvStarSpawnCoordinates", 6, star_pos, 3, 0);
+        spawned.home = star_pos;
+        spawned.interact_type = INTERACT_STAR_OR_KEY;
+        spawned.beh_params = 0;
+
+        // 1. Inside Star::Collect + elevated_gp range (d = 900u <= 1200u):
+        //    Mission::ReachRedCoinStar MUST yield so Star::Collect owns the grab + GP overlay!
+        let mut near = st(LEVEL_WMOTR, 1, [-160.0, 1700.0, 430.0], ACT_WALKING);
+        near.floor_y = 1669.0;
+        near.red_coins = 8;
+        let near_with_star = with(near.clone(), vec![spawned.clone()]);
+        let mut out_near = Vec::new();
+        generate_level(&near_with_star, &mut out_near);
+        assert!(
+            !out_near.iter().any(|o| o.kind() == "Mission::ReachRedCoinStar"),
+            "Mission::ReachRedCoinStar must yield once WMOTR star is spawned within handoff range"
+        );
+        // Full Registry::generate still offers Star::Collect with elevated_gp_overlay!
+        use obrrt_core::Generator;
+        use rand::SeedableRng;
+        let all_near = crate::Registry.generate(&near_with_star, &mut rand::rngs::SmallRng::seed_from_u64(1));
+        let star_obj = all_near
+            .iter()
+            .find(|o| o.kind() == "Star::Collect")
+            .expect("Star::Collect must take over once WMOTR red-coin star is spawned");
+        assert!(star_obj.pad_overlay().is_some(), "Star::Collect must attach elevated_gp_overlay on WMOTR");
+        assert!(!all_near.iter().any(|o| o.kind() == "Mission::ReachRedCoinStar"));
+
+        // 2. While far across the void (d > FAR = 4500u, outside Star::Collect's OBJECT_RADIUS):
+        //    Mission::ReachRedCoinStar MUST remain active to guide Mario into Star::Collect range!
+        let mut far = st(LEVEL_WMOTR, 1, [-706.0, -1019.0, 4479.0], ACT_WALKING);
+        far.red_coins = 8;
+        let far_with_star = with(far, vec![spawned]);
+        let mut out_far = Vec::new();
+        generate_level(&far_with_star, &mut out_far);
+        assert!(
+            out_far.iter().any(|o| o.kind() == "Mission::ReachRedCoinStar"),
+            "Mission::ReachRedCoinStar must stay active when spawned star is > FAR (4500u) away"
+        );
+
+        // 3. Before the star object spawns (red_coins == 8, no star object yet): stays active.
+        let mut out_unspawned = Vec::new();
+        generate_level(&near, &mut out_unspawned);
+        assert!(
+            out_unspawned.iter().any(|o| o.kind() == "Mission::ReachRedCoinStar"),
+            "Mission::ReachRedCoinStar must remain active before the star object spawns"
+        );
     }
 }

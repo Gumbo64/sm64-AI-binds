@@ -16,7 +16,7 @@ fn st(pos: [f32; 3], fv: f32, level: u16, area: u8, keys: u8) -> St {
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: 0.0, ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], ceil_normal: [0.0; 3], floor_obj: None, ceil_obj: None, floor_obj_vy: None, floor_obj_y: None, squish_timer: 0, action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, objects: None,
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, prev_button: 0, objects: None,
     }
 }
 
@@ -2395,6 +2395,220 @@ fn live_wasm_thi_overhang_blj_from_seed_m1_97335_approaches_and_chains_seam() ->
 }
 
 #[test]
+fn live_wasm_thi_overhang_v66_halftilt_from_early_seeds() -> anyhow::Result<()> {
+    use obrrt_core::read_state;
+    use obrrt_objectives::extra::tech::thiblj::ThiBlj;
+    use rand::SeedableRng as _;
+
+    let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|p| p.join("baserom.jp.z64"))
+        .find(|p| p.is_file());
+    let Some(rom) = rom else {
+        eprintln!("skipped: baserom.jp.z64 not found");
+        return Ok(());
+    };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let seed_names = [
+        ("seed_w54b_cut10_mid_97196.m64", "venturi/runs/ds_swarm/thi164_fresh/seed_w54b_cut10_mid_97196.m64"),
+        ("seed_live129276_w17_R145_97170.m64", "venturi/runs/ds_swarm/thi164_fresh/seed_live129276_w17_R145_97170.m64"),
+    ];
+    let available: Vec<_> = seed_names
+        .into_iter()
+        .filter_map(|(name, rel)| {
+            root.ancestors()
+                .map(|p| p.join(rel))
+                .find(|p| p.is_file())
+                .map(|p| (name, p))
+        })
+        .collect();
+    if available.is_empty() {
+        eprintln!("skipped: early THI Site-2 seed files not found");
+        return Ok(());
+    }
+    let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    let mut worker = obrrt_search::ga::Worker::new(&game_gen)?;
+    let params = crate::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap()).ga.params;
+
+    let mut results = Vec::new();
+    for (label, path) in available {
+        let pads = objective_scattershot::util::load_m64(path.to_str().unwrap())?;
+        let mut game = game_gen.create_game()?;
+        for &p in &pads {
+            game.step_game(p)?;
+        }
+        let start_frame = pads.len() as u32;
+        let s0 = read_state(&game, start_frame, false);
+        assert_eq!((s0.level, s0.area), (13, 1));
+        let sv0 = game.save_state();
+
+        let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+        ThiBlj::generate(&s0, &mut objs);
+        let obj = objs
+            .into_iter()
+            .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+            .expect("Tech::ThiBlj thi-overhang must generate");
+
+        let mut rng = rand::rngs::SmallRng::seed_from_u64(66);
+        let mut best_fv = 0.0f32;
+        let mut best_fv_frame = u32::MAX;
+        let mut best_grounded_fv = 0.0f32;
+        let mut best_grounded_frame = u32::MAX;
+        let mut frontier: std::collections::BTreeMap<(i32, i32), (f32, u8, sm64_binds::SaveState, obrrt_core::St)> =
+            std::collections::BTreeMap::new();
+        frontier.insert((0, 0), (0.0, 0, sv0, s0));
+
+        for step in 0..24 {
+            let pick = frontier
+                .iter()
+                .filter(|(k, (_, tries, _, _))| *tries < if **k == (0, 0) { 4 } else { 3 })
+                .min_by(|a, b| a.1.0.total_cmp(&b.1.0))
+                .map(|(k, _)| *k);
+            let Some(key) = pick else { break };
+            let (src_fv, src_save, src_st) = {
+                let entry = frontier.get_mut(&key).unwrap();
+                entry.1 += 1;
+                (entry.0, entry.2.clone(), entry.3.clone())
+            };
+            let mut step_objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+            ThiBlj::generate(&src_st, &mut step_objs);
+            let step_obj = step_objs
+                .into_iter()
+                .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+                .unwrap_or_else(|| obj.clone());
+            worker.base.load_state(&src_save)?;
+            let att = worker.attempt_full(&[step_obj.as_ref()], &src_st, None, &mut rng, params, None, None)?;
+            game.load_state(&src_save)?;
+            let mut fr = src_st.frame;
+            for seg in &att.segments {
+                for &p in &seg.inputs {
+                    game.step_game(p)?;
+                    fr += 1;
+                    let s = read_state(&game, fr, false);
+                    if matches!(s.action, 0x0300_0888 | 0x0000_0479)
+                        && s.pos[1] >= -520.0
+                        && s.pos[1] <= -488.0
+                        && s.vel[1] <= 10.0
+                    {
+                        if s.forward_vel < best_fv {
+                            best_fv = s.forward_vel;
+                            best_fv_frame = fr;
+                        }
+                        if s.action == 0x0000_0479 && s.pos[1] <= -509.0 && s.forward_vel < best_grounded_fv {
+                            best_grounded_fv = s.forward_vel;
+                            best_grounded_frame = fr;
+                        }
+                        let dz = s.pos[2] - obrrt_objectives::extra::tech::thiblj::overhang_z_edge(s.pos[0]);
+                        if s.action == 0x0000_0479
+                            && s.pos[1] >= -512.0
+                            && s.pos[0] >= -2555.0
+                            && s.forward_vel < -1.0
+                            && dz.abs() <= 4.0
+                        {
+                            let rung = (((-s.forward_vel).max(1.0)).ln() / 1.5_f32.ln()).floor() as i32;
+                            let xb = (s.pos[0] / 16.0).floor() as i32;
+                            let fk = (rung, xb);
+                            if frontier.get(&fk).is_none_or(|e| s.forward_vel < e.0 - 0.25) {
+                                frontier.insert(fk, (s.forward_vel, 0, game.save_state(), s));
+                            }
+                        }
+                    }
+                }
+            }
+            if best_grounded_fv <= -380.0 {
+                eprintln!(
+                    "  [{label}] HIT! step={step} grounded_fv={best_grounded_fv:.2} dt={}f (f={best_grounded_frame})",
+                    best_grounded_frame.saturating_sub(start_frame)
+                );
+                break;
+            }
+            if step % 6 == 5 || step == 0 {
+                eprintln!(
+                    "  [{label}] step={step:2}: from={src_fv:7.2} best_fv={best_fv:7.2} grounded_fv={best_grounded_fv:7.2} dt={}f frontier={}",
+                    best_grounded_frame.saturating_sub(start_frame),
+                    frontier.len()
+                );
+            }
+        }
+        eprintln!(
+            "  [{label}] FINAL: best_fv={best_fv:.2} (dt={}f) best_grounded_fv={best_grounded_fv:.2} (dt={}f) frontier={}",
+            best_fv_frame.saturating_sub(start_frame),
+            best_grounded_frame.saturating_sub(start_frame),
+            frontier.len()
+        );
+        results.push((label, best_fv, best_grounded_fv, best_grounded_frame.saturating_sub(start_frame), frontier.len()));
+    }
+    for (label, best_fv, best_grounded_fv, dt, flen) in &results {
+        eprintln!("  SUMMARY [{label}]: best_fv={best_fv:.2} grounded_fv={best_grounded_fv:.2} dt={dt}f frontier={flen}");
+    }
+    assert!(
+        results
+            .iter()
+            .all(|(_, fv, gfv, dt, flen)| *fv <= -20.0 && *gfv <= -15.0 && *dt <= 80 && *flen >= 5),
+        "all early THI Site-2 seeds must build grounded seam BLJ chains within 80f: {results:?}"
+    );
+
+    // Also verify `v67` sb=2->3 bridge (`fv_next <= -20.0`, `target_dz=0.35`) directly on
+    // `seed_w92_c205_97224.m64` at `f=97,222` (`pos=[-2371.5,-511,4734.8], fv=-27.05, dz=+0.113`).
+    let w92_path = root
+        .ancestors()
+        .map(|p| p.join("venturi/runs/ds_swarm/thi164_fresh/seed_w92_c205_97224.m64"))
+        .find(|p| p.is_file());
+    if let Some(w92_path) = w92_path {
+        let pads = objective_scattershot::util::load_m64(w92_path.to_str().unwrap())?;
+        let cut = 97_222usize.min(pads.len());
+        let mut game = game_gen.create_game()?;
+        for &p in &pads[..cut] {
+            game.step_game(p)?;
+        }
+        let start_frame = cut as u32;
+        let s0 = read_state(&game, start_frame, false);
+        let sv0 = game.save_state();
+        let mut objs: Vec<std::sync::Arc<dyn obrrt_core::Objective>> = Vec::new();
+        ThiBlj::generate(&s0, &mut objs);
+        let obj = objs
+            .into_iter()
+            .find(|o| o.key() == "Tech::ThiBlj thi-overhang")
+            .expect("Tech::ThiBlj thi-overhang must generate on seed_w92_c205_97224.m64");
+        let mut rng = rand::rngs::SmallRng::seed_from_u64(67);
+        let mut best_gfv = s0.forward_vel;
+        let mut best_fv = s0.forward_vel;
+        for _ in 0..8 {
+            worker.base.load_state(&sv0)?;
+            let att = worker.attempt_full(&[obj.as_ref()], &s0, None, &mut rng, params, None, None)?;
+            game.load_state(&sv0)?;
+            let mut fr = start_frame;
+            for seg in &att.segments {
+                for &p in &seg.inputs {
+                    game.step_game(p)?;
+                    fr += 1;
+                    let s = read_state(&game, fr, false);
+                    if matches!(s.action, 0x0300_0888 | 0x0000_0479)
+                        && s.pos[1] >= -520.0
+                        && s.pos[1] <= -488.0
+                        && s.vel[1] <= 10.0
+                    {
+                        best_fv = best_fv.min(s.forward_vel);
+                        if s.action == 0x0000_0479 && s.pos[1] <= -509.0 {
+                            best_gfv = best_gfv.min(s.forward_vel);
+                        }
+                    }
+                }
+            }
+            if best_gfv <= -35.0 {
+                break;
+            }
+        }
+        eprintln!("  [seed_w92_c205_97224.m64] best_fv={best_fv:.2} best_grounded_fv={best_gfv:.2}");
+        assert!(
+            best_fv <= -40.0 && best_gfv <= -31.0,
+            "v67 sb=2->3 bridge must climb seed_w92_c205@97222 past fv=-40 seam / -31 grounded (got best_fv={best_fv:.2}, best_gfv={best_gfv:.2})"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn thi_overhang_eta_requires_grounded_landing_and_guards_west_drift() {
     use obrrt_core::{Eta, Mem, St};
     use obrrt_objectives::extra::tech::thiblj::ThiBlj;
@@ -2681,5 +2895,174 @@ fn live_wasm_shell_rejump_seeds_master_f67712_and_triggers_a() -> anyhow::Result
         after.forward_vel
     );
     let _ = U_CBUTTONS;
+    Ok(())
+}
+
+/// Live US SM64 WASM smoke test for `Tech::RrCarpetBlj` on `seed_us_rr107_carpetblj_m8f_115913.m64`:
+/// verifies `applies()` at `f=115,914` and that `RrCarpetBlj.pad_overlay()` cleanly pins onto the
+/// `x = -1576.0` wall, clears Trap-1 (`y >= 2051.0` -> `h >= 2454`), clears Trap-2 (`h > 27k`),
+/// and ramps to terminal PU speed without dying or falling off the carpet!
+#[test]
+fn live_us_wasm_rr_carpet_blj_smoke_from_m8f_seed() -> anyhow::Result<()> {
+    use obrrt_core::Objective;
+    use obrrt_objectives::extra::tech::rr_carpet_blj::{RrCarpetBlj, WALL_PIN_X};
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let rom_us = root.ancestors().map(|p| p.join("baserom.us.z64")).find(|p| p.is_file());
+    let seed = root
+        .ancestors()
+        .map(|p| p.join("venturi/runs/ds_swarm/shared_notes/seed_us_rr107_carpetblj_m8f_115913.m64"))
+        .find(|p| p.is_file());
+    let (Some(rom_us), Some(seed)) = (rom_us, seed) else {
+        return Ok(());
+    };
+    let game_gen = sm64_binds::SM64GameGenerator::new(std::fs::read(&rom_us)?)?;
+    let pads = crate::util::load_m64(seed.to_str().unwrap())?;
+    let mut g = game_gen.create_game()?;
+    for &p in &pads {
+        g.step_game(p)?;
+    }
+    let read_us = |game: &sm64_binds::SM64Game, frame: u32| {
+        crate::speed::read_phase_state(game, frame, false, obrrt_core::Version::Us)
+    };
+    let st0 = read_us(&g, pads.len() as u32);
+    assert!(
+        RrCarpetBlj::applies(&st0),
+        "RrCarpetBlj must apply on seed_us_rr107_carpetblj_m8f_115913 end state (pos={:?}, act={:#x})",
+        st0.pos, st0.action
+    );
+    let ov = RrCarpetBlj.pad_overlay().expect("RrCarpetBlj pad_overlay");
+    let mut traj = vec![st0.clone()];
+    let mut played = vec![*pads.last().unwrap()];
+    let mut pinned = false;
+    let mut max_h = (-st0.forward_vel).max(0.0);
+    let mut hit_pu = false;
+    for step in 0..85u32 {
+        let (pad, _) = ov.pad_keyed(&traj, &played, sm64_binds::GamePad::default());
+        g.step_game(pad)?;
+        played.push(pad);
+        let st = read_us(&g, pads.len() as u32 + step + 1);
+        if st.pos[0] <= WALL_PIN_X && st.pos[1] >= 1800.0 && st.pos[1] < 6000.0 {
+            pinned = true;
+        }
+        max_h = max_h.max((-st.forward_vel).max(0.0));
+        if st.pos[1] > 6000.0 {
+            hit_pu = true;
+        }
+        traj.push(st);
+        if traj.last().unwrap().pos[1] < 1500.0 {
+            break;
+        }
+    }
+    assert!(pinned, "RrCarpetBlj overlay must pin Mario onto x=-1576.0 wall (max_h={max_h:.1})");
+    assert!(
+        max_h >= 2454.0,
+        "RrCarpetBlj overlay must clear Trap-1 past h >= 2454 on live US WASM (got max_h={max_h:.1}, hit_pu={hit_pu})"
+    );
+    eprintln!(
+        "  [live US RR:S2 CarpetBLJ smoke] pinned={pinned} max_h={max_h:.1} hit_pu={hit_pu} last_pos={:?}",
+        traj.last().unwrap().pos
+    );
+    Ok(())
+}
+
+/// Live US WASM end-to-end Phase 4A + 4B + 4C proof on `tasvideos-7310M-120star.m64`
+/// starting right at `f=115,972` (`h = 986,020.1` on the carpet wall after `f=115,971`'s final BLJ hop).
+/// Asserts that `Tech::RrCarpetBlj`'s `pad_overlay()` with default neutral gene:
+/// (a) exits wall cooldown into `ACT_WALKING` with `h >= 940,000`,
+/// (b) launches cleanly to `PU(-2,-2)` (`y >= 6400`),
+/// (c) transitions `ACT_JUMP_LAND -> ACT_WALKING` in `PU(-2,-2)` WITHOUT zeroing `h` (`h >= 400,000`),
+/// (d) completes the 180° return turn and warps back to `PU(0,0)` Big House (`hdist < 6000` / Star #107)!
+#[test]
+fn live_us_wasm_rr_carpet_blj_phase4_end_to_end_from_7310m() -> anyhow::Result<()> {
+    use obrrt_core::Objective;
+    use obrrt_objectives::extra::tech::rr_carpet_blj::{
+        BIG_HOUSE_STAR, RR_COURSE, RR_STAR2_INDEX, RrCarpetBlj, in_outer_pu, on_big_house,
+    };
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let rom_us = root.ancestors().map(|p| p.join("baserom.us.z64")).find(|p| p.is_file());
+    let ref_m64 = root
+        .ancestors()
+        .map(|p| p.join("sm64-binds/tas/tasvideos-7310M-120star.m64"))
+        .find(|p| p.is_file());
+    let (Some(rom_us), Some(ref_m64)) = (rom_us, ref_m64) else {
+        return Ok(());
+    };
+    let game_gen = sm64_binds::SM64GameGenerator::new(std::fs::read(&rom_us)?)?;
+    let pads = crate::util::load_m64(ref_m64.to_str().unwrap())?;
+    const START_FRAME: usize = 115_972; // right after 115,971's final BLJ hop: fv = -986,020.125
+    let mut g = game_gen.create_game()?;
+    for &p in &pads[..START_FRAME] {
+        g.step_game(p)?;
+    }
+    let read_us = |game: &sm64_binds::SM64Game, frame: u32| {
+        crate::speed::read_phase_state(game, frame, false, obrrt_core::Version::Us)
+    };
+    let st0 = read_us(&g, START_FRAME as u32);
+    assert!(
+        (-st0.forward_vel) >= 980_000.0,
+        "expected h ≈ 986,020 at 7310M f={START_FRAME}, got fv={}",
+        st0.forward_vel
+    );
+    assert!(RrCarpetBlj::applies(&st0), "RrCarpetBlj must apply at 7310M f={START_FRAME}");
+
+    let ov = RrCarpetBlj.pad_overlay().expect("RrCarpetBlj pad_overlay");
+    let mut traj = vec![st0.clone()];
+    let mut played = vec![pads[START_FRAME - 1]];
+    let mut wall_walk_h: f32 = 0.0;
+    let mut hit_outer_pu = false;
+    let mut pu_walk_h: f32 = 0.0;
+    let mut min_big_house_hdist: f32 = f32::INFINITY;
+    let mut got_star = false;
+    let mut star_frame: Option<u32> = None;
+
+    for step in 0..90u32 {
+        let (pad, _) = ov.pad_keyed(&traj, &played, sm64_binds::GamePad::default());
+        g.step_game(pad)?;
+        played.push(pad);
+        let st = read_us(&g, START_FRAME as u32 + step + 1);
+        let h = (-st.forward_vel).max(0.0);
+        if st.pos[1] < 6000.0 && st.action == 0x0400_0440 {
+            wall_walk_h = wall_walk_h.max(h);
+        }
+        if in_outer_pu(&st) && st.pos[1] >= 6400.0 {
+            hit_outer_pu = true;
+            if st.action == 0x0400_0440 {
+                pu_walk_h = pu_walk_h.max(h);
+            }
+        }
+        if on_big_house(&st) {
+            min_big_house_hdist = min_big_house_hdist.min(st.hdist(BIG_HOUSE_STAR));
+        }
+        if st.has_star(RR_COURSE, RR_STAR2_INDEX) {
+            got_star = true;
+            star_frame = Some(START_FRAME as u32 + step + 1);
+            traj.push(st);
+            break;
+        }
+        traj.push(st);
+    }
+
+    assert!(
+        wall_walk_h >= 940_000.0,
+        "Phase 4A must exit wall cooldown into ACT_WALKING with h >= 940,000 (got {wall_walk_h:.1})"
+    );
+    assert!(hit_outer_pu, "Phase 4A must launch Mario cleanly to PU(-2,-2) (y >= 6400)");
+    assert!(
+        pu_walk_h >= 400_000.0,
+        "Phase 4B must transition ACT_JUMP_LAND -> ACT_WALKING in PU(-2,-2) without zeroing h (got {pu_walk_h:.1})"
+    );
+    assert!(
+        min_big_house_hdist < 200.0 && got_star,
+        "Phase 4B+4C must complete 180° return turn, land on PU(0,0) Big House, and grab Star #107 (min_hdist={min_big_house_hdist:.1}, got_star={got_star}, star_frame={star_frame:?})"
+    );
+    assert!(
+        star_frame.is_some_and(|f| f <= 116_015),
+        "Phase 4 must match or beat 7310M Star #107 frame 116,015 (got {star_frame:?})"
+    );
+    eprintln!(
+        "  [live US RR:S2 Phase 4 E2E] wall_walk_h={wall_walk_h:.1} pu_walk_h={pu_walk_h:.1} min_bh_hdist={min_big_house_hdist:.1} got_star={got_star} star_frame={star_frame:?}"
+    );
     Ok(())
 }

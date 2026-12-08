@@ -72,6 +72,7 @@ pub mod swim;
 pub mod boo_overlap;
 mod lllvolcano;
 pub mod rng_grind;
+pub mod rr_carpet_blj;
 
 /// Objectives from the technique files in this directory, per object near
 /// `b`. Each technique adds one line here, guarded by `enabled("name")`.
@@ -138,6 +139,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("boooverlap") { boo_overlap::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
     if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
+    if enabled("rrcarpetblj") { rr_carpet_blj::RrCarpetBlj::generate(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
     waterwarp::generate(b, out); // OBRRT_WATERWARP=1 only
 }
@@ -466,6 +468,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     description: "Tech::BooOverlap: align any bhvGhostHuntBoo / bhvMerryGoRoundBoo pair in BBH so both enter oAction==4 simultaneously (merging DIALOG_107, -51f to -100f+) while preserving airborne/ledge height",
     tags: &[Tag::Star, Tag::Location],
     course: Some(5),
+}, Technique {
+    name: "rrcarpetblj",
+    description: "Tech::RrCarpetBlj: Rainbow Ride Star #2 (Big House) rising-carpet BLJ at x=-1576, z=-70.82 with Trap-1 ceiling/floor guard (y>=2051), Trap-2 OOB guard, deterministic 0x2000 0.98x speed dialing, PU(-2,-2) launch, 0/1/2-decel 180-deg return, and Big House GP star grab",
+    tags: &[Tag::Location, Tag::Star],
+    course: Some(15),
 }];
 
 static ENABLED: OnceLock<HashSet<&'static str>> = OnceLock::new();
@@ -625,7 +632,7 @@ pub(crate) mod testkit {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, prev_button: 0,
             objects: Some(Arc::new(Vec::new())),
         }
     }

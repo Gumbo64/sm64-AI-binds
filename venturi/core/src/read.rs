@@ -125,6 +125,12 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
         } else {
             [f32::NAN; 3]
         };
+        let ctrl = m.u32(mario + MARIO_controller) as usize;
+        let prev_button = if ctrl != 0 && ctrl + CONTROLLER_buttonDown + 2 <= m.0.len() {
+            m.i16(ctrl + CONTROLLER_buttonDown) as u16
+        } else {
+            0
+        };
         let st = St {
             frame,
             pos: m.vec3(mario + MARIO_pos),
@@ -198,6 +204,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             rng_seed: m.i16(a.gRandomSeed16 as usize) as u16,
             global_timer: m.u32(a.gGlobalTimer as usize),
             time_stop: m.u32(a.gTimeStopState as usize),
+            prev_button,
             objects: objects.then(|| Arc::new(read_objects(&m))),
         };
         if objects {

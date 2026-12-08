@@ -373,7 +373,7 @@ mod tests {
             wall_normal: None,
             course_stars: [0; 25],
             save_flags: 0,
-            ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0,
+            ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, prev_button: 0,
             objects: None,
         }
     }

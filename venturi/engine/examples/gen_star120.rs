@@ -85,7 +85,7 @@ fn state(level: u16, area: u8, course: i16, pos: [f32; 3]) -> St {
         dialog_choice: false, menu_line: 0, menu_mode: -1, act_select: false, act_init: 0, act_cursor: 0,
         dialog_state: 0, dialog_last_page: false, menu_timer: 0, floor_y: pos[1], ceil_y: 20000.0, floor_type: 0,
         floor_normal: [0.0, 1.0, 0.0], ceil_normal: [0.0; 3], floor_obj: None, ceil_obj: None, floor_obj_vy: None, floor_obj_y: None, squish_timer: 0, action_timer: 0, action_state: 0, prev_action: 0, cannon_base_yaw: None, cap_timer: 0,
-        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, delayed_warp_op: 0, objects: Some(Arc::new(Vec::new())),
+        wall_normal: None, course_stars: [0; 25], save_flags: 0, ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, prev_button: 0, delayed_warp_op: 0, objects: Some(Arc::new(Vec::new())),
     }
 }
 

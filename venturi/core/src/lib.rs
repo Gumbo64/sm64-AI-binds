@@ -256,6 +256,8 @@ pub struct St {
     pub global_timer: u32,
     /// Active time-stop bitmask (`gTimeStopState`, e.g. `0x4a` star-spawn freeze, `0x42` dialog).
     pub time_stop: u32,
+    /// Controller buttons held on the frame that produced this state (`m->controller->buttonDown`).
+    pub prev_button: u16,
     pub objects: Option<Arc<Vec<Obj>>>,
 }
 
@@ -452,6 +454,11 @@ impl St {
     /// Whether Key 2 (Upstairs key) is held or the Upstairs key door is already unlocked.
     pub fn has_key_2(&self) -> bool {
         self.save_flags & (layout::SAVE_FLAG_HAVE_KEY_2 | layout::SAVE_FLAG_UNLOCKED_UPSTAIRS_DOOR) != 0
+    }
+
+    /// Whether Castle 3F Toad Star #3 (`SAVE_FLAG_COLLECTED_TOAD_STAR_3`, bit 26) is collected.
+    pub fn has_toad_star_3(&self) -> bool {
+        self.save_flags & layout::SAVE_FLAG_COLLECTED_TOAD_STAR_3 != 0
     }
 
     /// Whether star `index` (0-5 acts, 6 the 100-coin star) of `course` is

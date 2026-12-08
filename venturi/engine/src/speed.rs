@@ -75,8 +75,13 @@ pub fn turned_for_state(p: GamePad, ref_cam_yaw: i16, cur: &St) -> GamePad {
     }
 }
 
-/// Emit `R_TRIG` during cross-ROM guide grafting (`route.guide_mode`) when the live
-/// `sSelectionFlags` Lakitu/Mario camera bit (`0x0001`) differs from the guide frame's.
+/// Synchronize `R_TRIG` camera parity during cross-ROM / cross-`cam_selection` guide
+/// grafting (`route.guide_mode`):
+/// 1. When `sSelectionFlags` bit 2 (`0x0004`, Lakitu Mario vs Lakitu Stop) disagrees,
+///    **strip** `R_TRIG` so pressing `R_TRIG` in Lakitu Stop (`cf=0`) never triggers a
+///    ~17,000-unit Fixed/Stop camera snap when transplanting from Lakitu Mario (`cf=4`).
+/// 2. Otherwise, when bit 2 matches and bit 0 (`0x0001`, Lakitu/Mario toggle) differs,
+///    emit a single `R_TRIG` edge (`!prev_r_trig`) to align camera parity.
 pub(crate) fn sync_guide_camera_button(
     pad: GamePad,
     cur: &St,
@@ -85,6 +90,17 @@ pub(crate) fn sync_guide_camera_button(
     prev_r_trig: bool,
     cfg: &Config,
 ) -> GamePad {
+    if guide_mode
+        && cur.controllable()
+        && !cur.modal()
+        && ((cur.cam_selection ^ ref_cam_selection) & 0x0004) != 0
+    {
+        return cfg.buttons.apply(GamePad::new(
+            pad.button & !obrrt_core::buttons::R_TRIG,
+            pad.stick_x,
+            pad.stick_y,
+        ));
+    }
     if guide_mode
         && cur.controllable()
         && !cur.modal()
@@ -1844,7 +1860,7 @@ pub(crate) const PROP_HOP_MAX_SPAN: usize = 900;
 pub(crate) const PROP_STALE_GRACE: usize = 24;
 /// Abort inverse propagation after this many consecutive controllable frames
 /// that neither improve an archive bucket nor beat the reference frame.
-pub(crate) const PROP_STALE_CUTOFF: usize = 45;
+pub(crate) const PROP_STALE_CUTOFF: usize = 600;
 
 /// Tracks per-hop dominance early-cutoff during inverse reference following.
 #[derive(Default, Clone, Copy, Debug)]
@@ -2085,11 +2101,103 @@ pub(crate) fn guide_graft_coin_ok(
     !sensitive || cur_coins.saturating_add(2) >= guide_coins
 }
 
+/// Maximum closed-loop heading correction (`±0x0600` = `±8.4°`) applied by
+/// `guide_transplant_step_pad` when `cur.cam_yaw != rp.cam_yaw` and Mario has drifted
+/// `0.15..90.0u` horizontally from `rp.pos`.
+const GUIDE_TRANSPLANT_POS_CORR_MAX_YAW: i16 = 0x0600;
+
+/// Bounded closed-loop position-error heading correction for cross-camera guide
+/// transplants (`cur.cam_yaw != rp.cam_yaw`): nudges `rotated_pad`'s world `intended_yaw`
+/// by the differential lookahead angle `yaw(rp.pos + 2*rp.vel - cur.pos) - yaw(2*rp.vel)`
+/// clamped to `±0x0600` (`±8.4°`), preserving stick magnitude and producing zero offset
+/// when `cur.pos == rp.pos` (never fighting intentional human curves or air-braking).
+fn guide_transplant_pos_feedback_pad(cur: &St, rp: &RoutePt, rotated_pad: GamePad) -> GamePad {
+    if cur.cam_yaw == rp.cam_yaw
+        || (rotated_pad.stick_x == 0 && rotated_pad.stick_y == 0)
+        || obrrt_objectives::extra::tech::swim::is_swimming_unarmored(cur)
+    {
+        return rotated_pad;
+    }
+    let ex = rp.pos[0] - cur.pos[0];
+    let ez = rp.pos[2] - cur.pos[2];
+    let hdist = ex.hypot(ez);
+    if !(0.15..90.0).contains(&hdist) {
+        return rotated_pad;
+    }
+    let Some((ref_iyaw, ref_imag)) = obrrt_objectives::inverse::intended_yaw_for_stick(
+        rotated_pad.stick_x,
+        rotated_pad.stick_y,
+        cur.cam_yaw,
+    ) else {
+        return rotated_pad;
+    };
+    const RAD: f32 = std::f32::consts::TAU / 65536.0;
+    let to_yaw = |x: f32, z: f32| -> i16 { (x.atan2(z) / RAD).round() as i32 as i16 };
+
+    // Reference lookahead vector: `2.0 * rp.vel`, falling back to a 30u ray along
+    // `ref_iyaw` when the guide is starting from rest (`|2*rp.vel| < 4.0`).
+    let vx = 2.0 * rp.vel[0];
+    let vz = 2.0 * rp.vel[2];
+    let (base_x, base_z, base_yaw) = if vx.hypot(vz) >= 4.0 {
+        let by = to_yaw(vx, vz);
+        // Do not twist intentional braking / backward stick pulls (>90° from motion).
+        if ref_iyaw.wrapping_sub(by).unsigned_abs() > 0x4000 {
+            return rotated_pad;
+        }
+        (vx, vz, by)
+    } else {
+        let r = ref_iyaw as f32 * RAD;
+        (30.0 * r.sin(), 30.0 * r.cos(), ref_iyaw)
+    };
+    let tx = base_x + ex;
+    let tz = base_z + ez;
+    if tx.hypot(tz) <= 1e-3 {
+        return rotated_pad;
+    }
+    let corr = to_yaw(tx, tz)
+        .wrapping_sub(base_yaw)
+        .clamp(-GUIDE_TRANSPLANT_POS_CORR_MAX_YAW, GUIDE_TRANSPLANT_POS_CORR_MAX_YAW);
+    if corr == 0 {
+        return rotated_pad;
+    }
+    let target_yaw = ref_iyaw.wrapping_add(corr);
+    let (rx, ry) = if ref_imag >= 31.5 {
+        let (x, y, _) = obrrt_objectives::inverse::exact_stick_for_yaw(target_yaw, cur.cam_yaw, 31.5);
+        (x, y)
+    } else {
+        obrrt_objectives::inverse::stick_for_yaw_and_mag(target_yaw, cur.cam_yaw, ref_imag)
+    };
+    GamePad::new(rotated_pad.button, rx, ry)
+}
+
+/// True when the guide is currently grounded (`!rp.airborne && !rp.swimming`) and
+/// launches into a sustained (`>= 4` frames) airborne arc within the next `1..=3`
+/// frames. Applying a 2-frame lookahead lateral yaw twist (`±8.4°`) on these
+/// pre-launch frames locks a massive angular error into `faceAngle[1]` for the
+/// entire jump/dive/long-jump.
+fn guide_near_airborne_launch(route: &Route, j: usize) -> bool {
+    let Some(rp) = route.pts.get(j) else { return false };
+    if rp.airborne || rp.swimming {
+        return false;
+    }
+    let Some(air_start) = (1..=3)
+        .map(|dk| j + dk)
+        .find(|&idx| route.pts.get(idx).is_some_and(|p| p.airborne))
+    else {
+        return false;
+    };
+    let air_len = (air_start..route.pts.len().min(air_start + 4))
+        .take_while(|&idx| route.pts[idx].airborne)
+        .count();
+    air_len >= 4
+}
+
 /// Direct camera-yaw-rotated guide input-row transplant step: takes the verbatim
 /// human guide input `route.inputs[j + 1]`, rotates its stick strictly by
-/// `route.pts[j].cam_yaw - cur.cam_yaw` (via `rotate_pad_for_cam_yaw`), and
-/// synchronizes `R_TRIG` Lakitu/Mario camera selection parity without
-/// overwriting the human stick with synthetic inverse steering.
+/// `route.pts[j].cam_yaw - cur.cam_yaw` (via `rotate_pad_for_cam_yaw`), applies
+/// bounded closed-loop position-error feedback when `cur.cam_yaw != rp.cam_yaw`
+/// (suppressed on the 3 grounded frames before a sustained airborne launch),
+/// and synchronizes `R_TRIG` Lakitu/Mario camera selection parity.
 pub(crate) fn guide_transplant_step_pad(
     cur: &St,
     route: &Route,
@@ -2107,6 +2215,8 @@ pub(crate) fn guide_transplant_step_pad(
             && dist(cur.pos, rp.pos) <= 15.0
         {
             obrrt_objectives::inverse::backward_walk_lateral_pad(cur, rp.pos, r)
+        } else if !guide_near_airborne_launch(route, j) {
+            guide_transplant_pos_feedback_pad(cur, rp, r)
         } else {
             r
         };
@@ -2116,6 +2226,86 @@ pub(crate) fn guide_transplant_step_pad(
     };
     let pad = cfg.buttons.apply(rot);
     sync_guide_camera_button(pad, cur, rp.cam_selection, route.guide_mode, prev_r_trig, cfg)
+}
+
+/// Along-track phase re-sync for cross-camera / drifted guide transplants:
+/// when a minor 1–3f quarter-step graze makes Mario trail `route.pts[j]` by
+/// `30..=150u` during grounded motion (excluding `ACT_DIVE_SLIDE`, airborne, and
+/// swimming states, and never replaying a rising `A`/`B` action-button trigger!),
+/// pick the best `k in 1..=3` (without regressing below `min_j`, same zone,
+/// grounded non-dive-slide, and `cur.coins >= route.pts[j - k].coins`) where
+/// `dist(cur.pos, route.pts[j - k].pos) < ratio * dist(cur.pos, route.pts[j].pos)`
+/// (`ratio = 0.60` in steady-state `ACT_WALKING`, stricter `0.40` during timed
+/// landing animations so minor sub-frame grazes don't desync `actionTimer`)
+/// so subsequent curve inputs play at Mario's actual curve position.
+pub(crate) fn guide_transplant_phase_resync_j(
+    cur: &St,
+    route: &Route,
+    j: usize,
+    min_j: usize,
+) -> Option<usize> {
+    const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+    const ACT_TRIG_BTNS: u16 = obrrt_core::buttons::A_BUTTON | obrrt_core::buttons::B_BUTTON;
+    if j <= min_j || !cur.controllable() || cur.modal() {
+        return None;
+    }
+    let cur_air = (cur.action & obrrt_core::layout::ACT_FLAG_AIR) != 0;
+    let cur_swim = (cur.action & 0x0000_2000) != 0;
+    if cur_air || cur_swim || cur.action == ACT_DIVE_SLIDE {
+        return None;
+    }
+    let rp = route.pts.get(j)?;
+    if !rp.controllable || rp.airborne || rp.swimming || rp.action == ACT_DIVE_SLIDE {
+        return None;
+    }
+    let cz = crate::search::zone(cur);
+    if rp.phase.0 != cz {
+        return None;
+    }
+    let cur_d = dist(cur.pos, rp.pos);
+    let rv_mag = rp.vel[0].hypot(rp.vel[2]);
+    if !(25.0..=150.0).contains(&cur_d) {
+        return None;
+    }
+    // Require Mario to genuinely trail `rp.pos` along the route velocity vector
+    // (avoiding false resyncs on pure lateral curve offsets).
+    if rv_mag >= 4.0 {
+        let dot = (rp.pos[0] - cur.pos[0]) * rp.vel[0] + (rp.pos[2] - cur.pos[2]) * rp.vel[2];
+        if dot < 0.5 * cur_d * rv_mag {
+            return None;
+        }
+    }
+    let ratio_lim = if cur.action == ACT_WALKING && rp.action == ACT_WALKING {
+        0.60
+    } else {
+        0.40
+    };
+    let max_k = 3.min(j - min_j);
+    let mut best: Option<(usize, f32)> = None;
+    for k in 1..=max_k {
+        let cand_j = j - k;
+        let cp = &route.pts[cand_j];
+        if !cp.controllable || cp.phase.0 != cz || cp.airborne || cp.swimming || cp.action == ACT_DIVE_SLIDE {
+            continue;
+        }
+        if (cur.coins as i16) < cp.coins {
+            continue;
+        }
+        // Never step backward over a rising A/B action-button press (would replay jump/dive).
+        let has_rising_trigger = (cand_j..j).any(|idx| {
+            let prev_b = route.inputs.get(idx).map_or(0, |p| p.button);
+            let next_b = route.inputs.get(idx + 1).map_or(0, |p| p.button);
+            ((next_b & !prev_b) & ACT_TRIG_BTNS) != 0
+        });
+        if has_rising_trigger {
+            continue;
+        }
+        let cd = dist(cur.pos, cp.pos);
+        if cd < ratio_lim * cur_d && best.is_none_or(|(_, bd)| cd < bd) {
+            best = Some((cand_j, cd));
+        }
+    }
+    best.map(|(cj, _)| cj)
 }
 
 /// Default slice horizon for direct camera-yaw-rotated guide input-row transplants.
@@ -2178,8 +2368,11 @@ pub(crate) fn apply_guide_micro_repair(pads: &[GamePad], repair: GuideMicroRepai
 }
 
 /// Returns `true` when a verbatim guide transplant has followed cleanly for at least
-/// `10` frames and then suddenly diverges via a ground/air action mismatch (e.g.
-/// `ACT_WALKING -> ACT_FREEFALL` from a `<1u` ledge drift) or a sudden >45u position slip.
+/// `10` frames and then suddenly diverges via:
+/// - a ground/air action mismatch (e.g. `ACT_WALKING -> ACT_FREEFALL` from `<1u` ledge drift),
+/// - a step-edge / move-class action mismatch (`cur.action != rp.action` at `dp < 20.0`,
+///   ignoring benign walking/decelerating/turning-finish swaps), or
+/// - a sudden >45u position slip.
 pub(crate) fn guide_transplant_diverged(cur: &St, rp: &RoutePt, clean_streak: usize) -> bool {
     if clean_streak < 10 || !cur.controllable() || cur.modal() || !rp.controllable {
         return false;
@@ -2195,7 +2388,15 @@ pub(crate) fn guide_transplant_diverged(cur: &St, rp: &RoutePt, clean_streak: us
     let dx = cur.pos[0] - rp.pos[0];
     let dy = cur.pos[1] - rp.pos[1];
     let dz = cur.pos[2] - rp.pos[2];
-    dx * dx + dy * dy + dz * dz > 45.0 * 45.0
+    let d2 = dx * dx + dy * dy + dz * dz;
+    if d2 > 45.0 * 45.0 {
+        return true;
+    }
+    let is_walk_family = |a: u32| matches!(a, 0x0400_0440 | 0x0400_044A | 0x0000_0444);
+    rp.action != 0
+        && cur.action != rp.action
+        && d2 < 20.0 * 20.0
+        && !(is_walk_family(cur.action) && is_walk_family(rp.action))
 }
 
 /// Roll out up to `max_frames` verbatim camera-yaw-rotated guide input rows
@@ -2214,7 +2415,9 @@ fn transplant_guide_slice(
     start_area_mask: u8,
 ) -> Result<(Vec<GamePad>, u64)> {
     let last = route.pts.len().saturating_sub(1).min(route.inputs.len().saturating_sub(1));
-    let mut j = start_j.min(last);
+    let min_j = start_j.min(last);
+    let mut j = min_j;
+    let mut resync_cd = 0u32;
     let mut frame = start_frame;
     let mut pads = Vec::with_capacity(max_frames.min(last.saturating_sub(j)));
     let mut extra_frames = 0u64;
@@ -2268,6 +2471,12 @@ fn transplant_guide_slice(
         }
         if j >= last {
             break;
+        }
+        if resync_cd > 0 {
+            resync_cd -= 1;
+        } else if let Some(new_j) = guide_transplant_phase_resync_j(&cur_st, route, j, min_j) {
+            j = new_j;
+            resync_cd = 6;
         }
         let pad = guide_transplant_step_pad(&cur_st, route, j, prev_r_trig, cfg);
         prev_r_trig = (pad.button & obrrt_core::buttons::R_TRIG) != 0;
@@ -2377,10 +2586,10 @@ pub(crate) fn try_analytical_rejoin(
         start_coin_sig | objective_scattershot::objectives::coin_clusters::area_supply_sig(&from_st);
 
     let lo = (div_j + 8).min(last);
-    let hi = (div_j + 120).min(last);
-    let mut gates: Vec<usize> = Vec::with_capacity(5);
+    let hi = (div_j + 600).min(last);
+    let mut gates: Vec<usize> = Vec::with_capacity(6);
     let mut push_gate = |g: usize| {
-        if gates.len() >= 5 || g > last || g <= good_j + 4 || gates.contains(&g) {
+        if gates.len() >= 6 || g > last || g <= good_j + 4 || gates.contains(&g) {
             return;
         }
         let rp = &route.pts[g];
@@ -2396,7 +2605,28 @@ pub(crate) fn try_analytical_rejoin(
     if let Some(pg) = preferred_gate {
         push_gate(pg);
     }
-    // 1. Next landing (`airborne -> !airborne`) in same zone.
+    // 1. Closest spatial waypoint in `lo..=hi` (captures up to 600f skips/loops!).
+    let mut best_spatial: Option<(usize, f32)> = None;
+    for k in lo..=hi {
+        let rp = &route.pts[k];
+        if rp.phase.0 != from_zone {
+            break;
+        }
+        if !rp.controllable || k <= good_j + 4 {
+            continue;
+        }
+        if !route.guide_mode && good_frame + 2 >= rp.frame {
+            continue;
+        }
+        let d = dist(from_st.pos, rp.pos);
+        if best_spatial.is_none_or(|(_, bd)| d < bd) {
+            best_spatial = Some((k, d));
+        }
+    }
+    if let Some((k, _)) = best_spatial {
+        push_gate(k);
+    }
+    // 2. Next landing (`airborne -> !airborne`) in same zone.
     for k in lo..=hi {
         if route.pts[k].phase.0 != from_zone {
             break;
@@ -2406,7 +2636,7 @@ pub(crate) fn try_analytical_rejoin(
             break;
         }
     }
-    // 2. Next coin or red-coin pickup in same zone.
+    // 3. Next coin or red-coin pickup in same zone.
     for k in lo..=hi {
         if route.pts[k].phase.0 != from_zone {
             break;
@@ -2419,8 +2649,8 @@ pub(crate) fn try_analytical_rejoin(
             break;
         }
     }
-    // 3. Fixed cadence offsets `[div_j + 16, div_j + 36, div_j + 72]`.
-    for off in [16usize, 36, 72, 110] {
+    // 4. Sparse cadence offsets covering `[16 .. 600]`.
+    for off in [16usize, 48, 120, 300, 600] {
         push_gate((div_j + off).min(hi));
     }
     if gates.is_empty() {
@@ -6112,12 +6342,14 @@ mod tests {
 
     #[test]
     fn dominance_early_cutoff_aborts_slower_trajectory_and_keeps_faster_one() {
+        assert_eq!(PROP_STALE_CUTOFF, 600);
+
         // 1. Slower / non-improving trajectory: after PROP_STALE_GRACE (24) controllable frames,
-        //    PROP_STALE_CUTOFF (45) consecutive stale frames must trigger early cutoff promptly
-        //    at frame 69 (24 + 45) instead of burning a 500-frame suffix!
+        //    < 600 consecutive stale frames stays alive, and the 600th stale frame triggers cutoff
+        //    at frame 624 (24 + 600) instead of burning a 900-frame suffix!
         let mut dom_slow = DominanceTracker::default();
         let mut cutoff_at = None;
-        for f in 1..=500 {
+        for f in 1..=PROP_HOP_MAX_SPAN {
             if dom_slow.step(true, false, false) {
                 cutoff_at = Some(f);
                 break;
@@ -6126,22 +6358,37 @@ mod tests {
         assert_eq!(
             cutoff_at,
             Some(PROP_STALE_GRACE + PROP_STALE_CUTOFF),
-            "slower branch must terminate promptly at grace + cutoff"
+            "slower branch must terminate promptly at grace + 600"
         );
 
         // 2. Non-controllable frames (cutscenes/star dances/fades) must NOT advance stale_streak.
         let mut dom_modal = DominanceTracker::default();
-        for _ in 0..200 {
+        for _ in 0..700 {
             assert!(!dom_modal.step(false, false, false));
         }
         assert_eq!(dom_modal.ctrl_frames, 0);
         assert_eq!(dom_modal.stale_streak, 0);
 
-        // 3. Faster trajectory (beating either archive bucket or reference frame) must NEVER
+        // 3. Beating archive OR beating ref resets stale_streak to 0 and keeps the candidate alive.
+        let mut dom_reset = DominanceTracker::default();
+        for _ in 0..(PROP_STALE_GRACE + PROP_STALE_CUTOFF - 1) {
+            assert!(!dom_reset.step(true, false, false));
+        }
+        assert_eq!(dom_reset.stale_streak, PROP_STALE_CUTOFF - 1);
+        assert!(!dom_reset.step(true, true, false), "beat_archive must reset stale_streak");
+        assert_eq!(dom_reset.stale_streak, 0);
+        for _ in 0..(PROP_STALE_CUTOFF - 1) {
+            assert!(!dom_reset.step(true, false, false));
+        }
+        assert_eq!(dom_reset.stale_streak, PROP_STALE_CUTOFF - 1);
+        assert!(!dom_reset.step(true, false, true), "beat_ref must reset stale_streak");
+        assert_eq!(dom_reset.stale_streak, 0);
+
+        // 4. Faster trajectory (beating either archive bucket or reference frame) must NEVER
         //    prematurely abort across a full PROP_HOP_MAX_SPAN hop.
         let mut dom_fast = DominanceTracker::default();
         for f in 1..=PROP_HOP_MAX_SPAN {
-            let beat_archive = f % 30 == 0;
+            let beat_archive = f % 300 == 0;
             let beat_ref = f <= 400;
             assert!(
                 !dom_fast.step(true, beat_archive, beat_ref),
@@ -6149,7 +6396,7 @@ mod tests {
             );
         }
 
-        // 4. Resetting grace (after an analytical rejoin) restores the full grace + cutoff budget.
+        // 5. Resetting grace (after an analytical rejoin) restores the full grace + cutoff budget.
         let mut dom_rejoin = DominanceTracker::default();
         for _ in 0..(PROP_STALE_GRACE + PROP_STALE_CUTOFF - 1) {
             assert!(!dom_rejoin.step(true, false, false));
@@ -6204,15 +6451,20 @@ mod tests {
         let base_save = game.save_state();
         let base_frame = frame;
 
-        // Record a 240-frame incumbent route walking forward across Castle Grounds.
+        // Record a 700-frame incumbent route oscillating gently on flat Castle Grounds so all
+        // 700 frames stay controllable (exceeding PROP_STALE_GRACE + PROP_STALE_CUTOFF = 624).
         let tree = Tree::load(ROOT)?;
         let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
         let mut ref_inputs = vec![GamePad::default()];
         let mut ref_sts = vec![read_state(&game, base_frame, false)];
-        let run_pad = GamePad::new(0, 0, -127);
-        for k in 1..=240usize {
-            game.step_game(run_pad)?;
-            ref_inputs.push(run_pad);
+        for k in 1..=700usize {
+            let pad = if ((k - 1) / 25) % 2 == 0 {
+                GamePad::new(0, 70, 0)
+            } else {
+                GamePad::new(0, -70, 0)
+            };
+            game.step_game(pad)?;
+            ref_inputs.push(pad);
             ref_sts.push(read_state(&game, base_frame + k as u32, false));
         }
         let route = Route::new("grounds_inc".into(), 0, ref_inputs, &ref_sts, &tree);
@@ -6228,7 +6480,7 @@ mod tests {
         let mut rng = SmallRng::seed_from_u64(42);
 
         // Case A: SLOWER start (`start_frame = base_frame + 10 >= route.pts[j].frame`):
-        // dominance cutoff MUST abort around 69 frames instead of burning all 240 frames!
+        // dominance cutoff MUST abort around 624 frames instead of burning all 700 frames!
         w.ga.tmp.load_state(&base_save)?;
         let mut inv_slow = InverseCounters::default();
         let (slow_pads, _) = carry_and_repair(
@@ -6239,7 +6491,7 @@ mod tests {
             Vec::new(),
             base_frame + 10,
             0,
-            240,
+            700,
             0,
             0,
             &mut rng,
@@ -6247,13 +6499,14 @@ mod tests {
         )?;
         assert_eq!(inv_slow.dom_cutoffs, 1, "slower carry must record a dominance cutoff");
         assert!(
-            slow_pads.len() <= PROP_STALE_GRACE + PROP_STALE_CUTOFF + 5,
-            "slower carry should abort promptly (~69f), got {}f",
+            slow_pads.len() >= PROP_STALE_GRACE + PROP_STALE_CUTOFF
+                && slow_pads.len() <= PROP_STALE_GRACE + PROP_STALE_CUTOFF + 5,
+            "slower carry should abort right at ~624f, got {}f",
             slow_pads.len()
         );
 
         // Case B: FASTER start (`start_frame = base_frame - 5 < route.pts[j].frame`):
-        // beating reference frame all the way -> runs the full 240-frame suffix with 0 cutoffs!
+        // beating reference frame all the way -> runs the full 700-frame suffix with 0 cutoffs!
         w.ga.tmp.load_state(&base_save)?;
         let mut inv_fast = InverseCounters::default();
         let (fast_pads, _) = carry_and_repair(
@@ -6264,7 +6517,7 @@ mod tests {
             Vec::new(),
             base_frame - 5,
             0,
-            240,
+            700,
             0,
             0,
             &mut rng,
@@ -6273,9 +6526,73 @@ mod tests {
         assert_eq!(inv_fast.dom_cutoffs, 0, "faster carry must NOT trigger dominance cutoff");
         assert_eq!(
             fast_pads.len(),
-            240,
-            "faster carry should complete the entire 240f suffix, got {}f",
+            700,
+            "faster carry should complete the entire 700f suffix, got {}f",
             fast_pads.len()
+        );
+
+        // Case C: Verify `try_analytical_rejoin` 600f lookahead reaches a >250f downstream gate
+        // (beyond the old 120f cap) by building a 480f out-and-back loop that walks away for 180f
+        // and then steers cleanly back to `start_pos` around `k ≈ 360`.
+        game.load_state(&base_save)?;
+        let mut loop_inputs = vec![GamePad::default()];
+        let mut loop_sts = vec![read_state(&game, base_frame, false)];
+        let start_pos = loop_sts[0].pos;
+        for k in 1..=480usize {
+            let pad = if k <= 180 {
+                GamePad::new(0, 0, -127)
+            } else {
+                let cur = loop_sts.last().unwrap();
+                let rad = (start_pos[0] - cur.pos[0]).atan2(start_pos[2] - cur.pos[2]);
+                let aim = (rad * (65536.0 / std::f32::consts::TAU)).round() as i32 as i16;
+                let (sx, sy, _) = obrrt_objectives::inverse::exact_stick_for_yaw(aim, cur.cam_yaw, 31.5);
+                GamePad::new(0, sx, sy)
+            };
+            game.step_game(pad)?;
+            loop_inputs.push(pad);
+            loop_sts.push(read_state(&game, base_frame + k as u32, false));
+        }
+        // Confirm the out-and-back loop moves far away during `k <= 200` and returns near start around `k >= 320`.
+        let best_ret = (250..=480usize)
+            .min_by(|&a, &b| {
+                dist(loop_sts[a].pos, start_pos)
+                    .partial_cmp(&dist(loop_sts[b].pos, start_pos))
+                    .unwrap()
+            })
+            .unwrap();
+        assert!(
+            dist(loop_sts[best_ret].pos, start_pos) < 350.0,
+            "out-and-back loop should return near start at k={best_ret} (d={:.1}u)",
+            dist(loop_sts[best_ret].pos, start_pos)
+        );
+        let loop_route = Route::new("grounds_loop_600".into(), 0, loop_inputs, &loop_sts, &tree);
+        // Set `div_j = 30` (already moved far from start) so `lo = 38..=480` excludes the initial
+        // takeoff frames and forces `try_analytical_rejoin` to reach past `div_j + 120` into the
+        // `best_ret >= 250` return leg!
+        let mut sim_spent = 0u64;
+        let rejoin = try_analytical_rejoin(
+            &mut game,
+            &tree,
+            &loop_route,
+            &cfg,
+            &base_save,
+            base_frame,
+            0,
+            30,
+            480,
+            160.0,
+            0,
+            0,
+            false,
+            None,
+            &mut sim_spent,
+        );
+        let (bridge, matched_k, _) = rejoin
+            .expect("try_analytical_rejoin with 600f lookahead must skip directly onto the >250f return leg");
+        assert!(!bridge.is_empty());
+        assert!(
+            matched_k >= 250,
+            "expected 600f lookahead to match downstream return gate >= 250 (beyond old 120f cap), got {matched_k}"
         );
         Ok(())
     }
@@ -7058,6 +7375,466 @@ mod tests {
             assert!(st.forward_vel < -245.0, "master k={k}: expected fv < -245, got {:.2}", st.forward_vel);
             let pad = guide_transplant_step_pad(&st, &live_route, k, false, &cfg);
             g_m.step_game(pad).unwrap();
+        }
+    }
+
+    #[test]
+    fn cross_cam_selection_r_trig_strip_pos_feedback_and_live_ttc_blueswitch() {
+        use obrrt_core::buttons::{A_BUTTON, B_BUTTON, R_TRIG};
+        use obrrt_objectives::inverse::intended_yaw_for_stick;
+
+        let tree = Tree::load(ROOT).unwrap();
+        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+
+        // 1. `sync_guide_camera_button` strips `R_TRIG` when bit 2 (`0x0004`, Lakitu Stop vs
+        //    Lakitu Mario) disagrees, while preserving bit-0 sync when bit 2 matches!
+        let mut cur = at(100, 0.0, 14, 112);
+        let pad_with_r = GamePad::new(B_BUTTON | R_TRIG, -46, -34);
+        cur.cam_selection = 0x0000; // Lakitu Stop (`cf=0`)
+        let stripped = sync_guide_camera_button(pad_with_r, &cur, 0x0005, true, false, &cfg);
+        assert_eq!(stripped.button & R_TRIG, 0, "cf=0 vs cf=5 must strip R_TRIG to prevent 17k snap");
+        assert_ne!(stripped.button & B_BUTTON, 0, "other buttons must remain intact");
+        let stripped_cf4 = sync_guide_camera_button(pad_with_r, &cur, 0x0004, true, false, &cfg);
+        assert_eq!(stripped_cf4.button & R_TRIG, 0, "cf=0 vs cf=4 must strip R_TRIG");
+        // Bit 2 matches (`0x0005` vs `0x0004`): bit 0 still injects `R_TRIG`!
+        cur.cam_selection = 0x0005;
+        let bit0_sync = sync_guide_camera_button(GamePad::new(0, 10, -20), &cur, 0x0004, true, false, &cfg);
+        assert_ne!(bit0_sync.button & R_TRIG, 0, "matching bit 2 with differing bit 0 must still sync R_TRIG");
+        // Outside guide_mode, pad is untouched.
+        cur.cam_selection = 0x0000;
+        assert_eq!(sync_guide_camera_button(pad_with_r, &cur, 0x0005, false, false, &cfg), pad_with_r);
+
+        // 2. `guide_transplant_step_pad` bounded closed-loop heading feedback when `cur.cam_yaw != rp.cam_yaw`:
+        let mut sts = Vec::new();
+        let mut ins = Vec::new();
+        for f in 0..10u32 {
+            let mut s = at(f, 0.0, 14, 112);
+            s.pos = [0.0, 0.0, f as f32 * 16.0];
+            s.vel = [0.0, 0.0, 16.0];
+            s.forward_vel = 16.0;
+            s.action = ACT_WALKING;
+            s.cam_yaw = 4000;
+            s.cam_selection = 0x0004;
+            sts.push(s);
+            // Forward (+Z, world yaw = 0) at ref cam_yaw = 4000.
+            let (sx, sy, _) = obrrt_objectives::inverse::exact_stick_for_yaw(0, 4000, 31.5);
+            ins.push(GamePad::new(A_BUTTON, sx, sy));
+        }
+        let route = Route::from_guide_for_version("ttc_corr".into(), ins, &sts, &tree, 0..10, obrrt_core::Version::Jp);
+
+        // Drifted 4.0u west (`x = -4.0`) with different camera yaw (`cam_yaw = 0 != 4000`):
+        // must nudge intended_yaw eastward (`> 0`) within `±0x0600` (`±1536`)!
+        let mut drifted = sts[4].clone();
+        drifted.pos[0] = -4.0;
+        drifted.cam_yaw = 0;
+        drifted.cam_selection = 0x0000;
+        let nudged = guide_transplant_step_pad(&drifted, &route, 4, false, &cfg);
+        let (nyaw, nmag) = intended_yaw_for_stick(nudged.stick_x, nudged.stick_y, drifted.cam_yaw).unwrap();
+        assert!(
+            nyaw > 200 && nyaw <= GUIDE_TRANSPLANT_POS_CORR_MAX_YAW + 256,
+            "west drift must nudge heading eastward within ±0x0600, got nyaw={nyaw}"
+        );
+        assert!(nmag >= 30.0, "full-tilt magnitude must be preserved, got {nmag:.1}");
+
+        // Step-edge `cur.action != rp.action` at `dp < 20.0` triggers micro-repair while benign walk/decel does not.
+        let mut step_edge = sts[4].clone();
+        step_edge.pos[0] += 1.0;
+        step_edge.action = 0x0088_0456; // ACT_DIVE_SLIDE (grounded) vs ACT_WALKING (grounded)
+        assert!(guide_transplant_diverged(&step_edge, &route.pts[4], 10));
+        step_edge.action = 0x0400_044A; // ACT_DECELERATING (walk family)
+        assert!(!guide_transplant_diverged(&step_edge, &route.pts[4], 10));
+
+        // 3. Live JP SM64 WASM regression on `ttc_blueswitch_m4f_121415.m64` vs `master_live`:
+        //    verifies `R_TRIG` stripping + closed-loop heading feedback avoid the 17,000-unit
+        //    camera snap at `f=121,430` (`master@121,434`) and stay tightly locked past `f=121,435`!
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let rom = root.ancestors().map(|p| p.join("baserom.jp.z64")).find(|p| p.is_file());
+        let seed_m64 = root
+            .ancestors()
+            .map(|p| p.join("venturi/runs/ds_swarm/us_backport/jp_zone12/ttc_blueswitch_m4f_121415.m64"))
+            .find(|p| p.is_file());
+        let ref_m64 = root
+            .ancestors()
+            .map(|p| p.join("venturi/runs/ds_swarm/master_live_120star_jp.m64"))
+            .find(|p| p.is_file());
+        let (Some(rom), Some(seed_m64), Some(ref_m64)) = (rom, seed_m64, ref_m64) else {
+            return;
+        };
+        let game_gen = obrrt_core::version::generator(rom.to_str().unwrap()).unwrap();
+        let seed_pads = crate::util::load_m64(seed_m64.to_str().unwrap()).unwrap();
+        let ref_pads = crate::util::load_m64(ref_m64.to_str().unwrap()).unwrap();
+        let live_ver = obrrt_core::version::current();
+
+        // Build guide route from `master_live` f=121,420..121,455 (aligned with `seed@121,416`!).
+        let mut g_ref = game_gen.create_game().unwrap();
+        for &p in &ref_pads[..121_420] {
+            g_ref.step_game(p).unwrap();
+        }
+        let mut ref_sts = Vec::with_capacity(36);
+        let mut ref_slice = Vec::with_capacity(36);
+        ref_slice.push(GamePad::default());
+        for k in 0..35usize {
+            ref_sts.push(read_phase_state(&g_ref, (121_420 + k) as u32, false, live_ver));
+            let p = ref_pads[121_420 + k];
+            ref_slice.push(p);
+            g_ref.step_game(p).unwrap();
+        }
+        ref_sts.push(read_phase_state(&g_ref, 121_455, false, live_ver));
+        let live_route = Route::from_guide_for_version(
+            "master_live_ttc".into(),
+            ref_slice,
+            &ref_sts,
+            &tree,
+            121_420..121_455,
+            live_ver,
+        );
+
+        let mut g_s = game_gen.create_game().unwrap();
+        for &p in &seed_pads {
+            g_s.step_game(p).unwrap();
+        }
+        let mut prev_r = false;
+        let mut prev_cam_yaw: Option<i16> = None;
+        let mut max_cam_step = 0u16;
+        let mut max_pos_err_through_121431 = 0.0f32;
+        let mut err_at_121430 = f32::INFINITY;
+        for k in 0..20usize {
+            let st = read_phase_state(&g_s, (seed_pads.len() + k) as u32, false, live_ver);
+            let rp = &live_route.pts[k];
+            if let Some(pc) = prev_cam_yaw {
+                max_cam_step = max_cam_step.max(st.cam_yaw.wrapping_sub(pc).unsigned_abs());
+            }
+            prev_cam_yaw = Some(st.cam_yaw);
+            let pos_err = dist(st.pos, rp.pos);
+            if k <= 15 {
+                max_pos_err_through_121431 = max_pos_err_through_121431.max(pos_err);
+                assert_eq!(
+                    st.action, rp.action,
+                    "k={k} (f={}): action must match master_live through f=121,431",
+                    seed_pads.len() + k
+                );
+            }
+            if k == 14 {
+                err_at_121430 = pos_err;
+            }
+            let pad = guide_transplant_step_pad(&st, &live_route, k, prev_r, &cfg);
+            if k == 14 {
+                assert_eq!(
+                    pad.button & R_TRIG,
+                    0,
+                    "f=121,430 (cf=0 vs cf=5) must strip ref R_TRIG to prevent 17,000-unit camera snap"
+                );
+            }
+            prev_r = (pad.button & R_TRIG) != 0;
+            g_s.step_game(pad).unwrap();
+        }
+        assert!(
+            max_cam_step < 2000,
+            "must NOT hit 17,000-unit Fixed/Stop camera snap across f=121,416..121,436 (got max_cam_step={max_cam_step})"
+        );
+        assert!(
+            max_pos_err_through_121431 < 1.0 && err_at_121430 < 0.25,
+            "closed-loop heading feedback must lock TTC blueswitch through f=121,431 (got max={max_pos_err_through_121431:.2}u, at_121430={err_at_121430:.2}u)"
+        );
+    }
+
+    #[test]
+    fn guide_transplant_widened_feedback_phase_resync_and_live_us_blue_coins() {
+        use obrrt_core::buttons::{A_BUTTON, R_TRIG};
+        use obrrt_objectives::inverse::intended_yaw_for_stick;
+
+        let tree = Tree::load(ROOT).unwrap();
+        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+
+        // 1. Widened closed-loop feedback (`0.15..90.0u`): `hdist = 50.0u` (previously shut off
+        //    above 25u) now smoothly nudges heading toward `rp.pos + 2*rp.vel` within `±0x0600`!
+        let mut sts = Vec::new();
+        let mut ins = Vec::new();
+        for f in 0..15u32 {
+            let mut s = at(f, 0.0, 14, 112);
+            s.pos = [0.0, 0.0, f as f32 * 40.0];
+            s.vel = [0.0, 0.0, 40.0];
+            s.forward_vel = 40.0;
+            s.action = ACT_WALKING;
+            s.coins = 38 + (f as i16 / 3) * 5;
+            s.cam_yaw = 4000;
+            s.cam_selection = 0x0004;
+            sts.push(s);
+            let (sx, sy, _) = obrrt_objectives::inverse::exact_stick_for_yaw(0, 4000, 31.5);
+            ins.push(GamePad::new(A_BUTTON, sx, sy));
+        }
+        let route = Route::from_guide_for_version("ttc_resync".into(), ins, &sts, &tree, 0..15, obrrt_core::Version::Us);
+
+        let mut drifted50 = sts[8].clone();
+        drifted50.pos[0] = -50.0; // hdist = 50.0u in (25, 90)
+        drifted50.cam_yaw = 0;
+        drifted50.cam_selection = 0x0000;
+        let nudged50 = guide_transplant_step_pad(&drifted50, &route, 8, false, &cfg);
+        let (nyaw50, nmag50) = intended_yaw_for_stick(nudged50.stick_x, nudged50.stick_y, drifted50.cam_yaw).unwrap();
+        assert!(
+            nyaw50 > 500 && nyaw50 <= GUIDE_TRANSPLANT_POS_CORR_MAX_YAW + 256,
+            "hdist=50u west drift must nudge heading eastward within ±0x0600, got nyaw={nyaw50}"
+        );
+        assert!(nmag50 >= 30.0, "full-tilt stick magnitude preserved at hdist=50u, got {nmag50:.1}");
+
+        // 2. Along-track phase re-sync (`guide_transplant_phase_resync_j`):
+        //    Mario trails `j=8` by 2 frames (`pos = sts[6].pos`, `dist(j)=80u`, `dist(j-2)=0u < 0.6*80u`):
+        //    must re-sync to `Some(6)`! Also respects `min_j`, coin guard, and action class.
+        let mut lagged = sts[6].clone();
+        lagged.coins = sts[8].coins; // >= route.pts[6].coins
+        assert_eq!(guide_transplant_phase_resync_j(&lagged, &route, 8, 2), Some(6));
+        // Never regresses past `min_j`:
+        assert_eq!(guide_transplant_phase_resync_j(&lagged, &route, 8, 7), Some(7));
+        assert_eq!(guide_transplant_phase_resync_j(&lagged, &route, 8, 8), None);
+        // Coin guard blocks resync if `cur.coins < cp.coins`:
+        let mut low_coins = lagged.clone();
+        low_coins.coins = 0;
+        assert_eq!(guide_transplant_phase_resync_j(&low_coins, &route, 8, 2), None);
+        // Action class guard blocks ground->air resync:
+        let mut air_lag = lagged.clone();
+        air_lag.action = 0x0100_088C; // ACT_FREEFALL (airborne) vs grounded route
+        assert_eq!(guide_transplant_phase_resync_j(&air_lag, &route, 8, 2), None);
+        // Timed landing action (`ACT_FREEFALL_LAND`) requires strict `< 0.40 * cur_d`
+        // (accepts genuine 2f lag `cd=0`, rejects minor sub-frame `cd=0.50*cur_d`):
+        let mut land_sts = sts.clone();
+        for s in &mut land_sts {
+            s.action = 0x0400_0471; // ACT_FREEFALL_LAND
+        }
+        let land_route = Route::from_guide_for_version(
+            "ttc_land".into(),
+            route.inputs.clone(),
+            &land_sts,
+            &tree,
+            0..15,
+            obrrt_core::Version::Us,
+        );
+        let mut land_lag = land_sts[6].clone();
+        land_lag.coins = land_sts[8].coins;
+        assert_eq!(guide_transplant_phase_resync_j(&land_lag, &land_route, 8, 2), Some(6));
+        let mut land_sub = land_sts[8].clone();
+        land_sub.pos = [16.0, 0.0, 8.0 * 40.0 - 30.0]; // cur_d=34.0u, dist(j-1)=18.9u (0.56 > 0.40)
+        assert_eq!(guide_transplant_phase_resync_j(&land_sub, &land_route, 8, 2), None);
+
+        // 3. Live US SM64 WASM regression on `US_ttc_blueswitch_clean_120998.m64` vs `7310M`:
+        //    verifies widened feedback + along-track phase resync collect ALL 7 Blue Coins (`c=73`)!
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let rom_us = root.ancestors().map(|p| p.join("baserom.us.z64")).find(|p| p.is_file());
+        let seed_us = root
+            .ancestors()
+            .map(|p| p.join("venturi/runs/ds_swarm/us_backport/jp_zone12/US_ttc_blueswitch_clean_120998.m64"))
+            .find(|p| p.is_file());
+        let ref_us = std::path::Path::new("/workspaces/sm64-combined/sm64-binds/tas/tasvideos-7310M-120star.m64");
+        let (Some(rom_us), Some(seed_us), true) = (rom_us, seed_us, ref_us.is_file()) else {
+            return;
+        };
+        let rom_bytes = std::fs::read(&rom_us).unwrap();
+        let game_gen = sm64_binds::SM64GameGenerator::new(rom_bytes).unwrap();
+        let seed_pads = crate::util::load_m64(seed_us.to_str().unwrap()).unwrap();
+        let ref_pads = crate::util::load_m64(ref_us.to_str().unwrap()).unwrap();
+
+        // Build US guide route from `7310M` f=121,003..121,115 (aligned with `seed@120,999`!).
+        let mut g_ref = game_gen.create_game().unwrap();
+        for &p in &ref_pads[..121_003] {
+            g_ref.step_game(p).unwrap();
+        }
+        let mut ref_sts = Vec::with_capacity(113);
+        let mut ref_slice = Vec::with_capacity(113);
+        ref_slice.push(GamePad::default());
+        for k in 0..112usize {
+            ref_sts.push(read_phase_state(&g_ref, (121_003 + k) as u32, false, obrrt_core::Version::Us));
+            let p = ref_pads[121_003 + k];
+            ref_slice.push(p);
+            g_ref.step_game(p).unwrap();
+        }
+        ref_sts.push(read_phase_state(&g_ref, 121_115, false, obrrt_core::Version::Us));
+        let live_route = Route::from_guide_for_version(
+            "7310M_us_ttc".into(),
+            ref_slice,
+            &ref_sts,
+            &tree,
+            121_003..121_115,
+            obrrt_core::Version::Us,
+        );
+
+        let mut g_s = game_gen.create_game().unwrap();
+        for &p in &seed_pads {
+            g_s.step_game(p).unwrap();
+        }
+        let last = live_route.pts.len() - 1;
+        let mut j = 0usize;
+        let mut resync_cd = 0u32;
+        let mut resyncs = 0u32;
+        let mut prev_r = false;
+        let mut max_coins = 0i16;
+        let mut frame_c73 = None;
+        let mut min_dp_post_resync = f32::INFINITY;
+        // Mirror `play_guide_transplant`'s checkpoint + GUIDE_MICRO_REPAIRS probe on divergence.
+        let mut played: Vec<GamePad> = Vec::with_capacity(112);
+        let mut cp_ring: std::collections::VecDeque<(usize, sm64_binds::SaveState)> =
+            std::collections::VecDeque::with_capacity(4);
+        let mut clean_streak = 0usize;
+        let mut micro_repairs = 0usize;
+        let mut step = 0usize;
+        while j < last && step < 112 {
+            let st = read_phase_state(&g_s, (seed_pads.len() + step) as u32, false, obrrt_core::Version::Us);
+            if st.coins > max_coins {
+                max_coins = st.coins;
+                if max_coins >= 73 && frame_c73.is_none() {
+                    frame_c73 = Some(st.frame);
+                }
+            }
+            if resync_cd > 0 {
+                resync_cd -= 1;
+            } else if let Some(new_j) = guide_transplant_phase_resync_j(&st, &live_route, j, 0) {
+                j = new_j;
+                resync_cd = 6;
+                resyncs += 1;
+            }
+            if resyncs > 0 || step >= 90 {
+                min_dp_post_resync = min_dp_post_resync.min(dist(st.pos, live_route.pts[j].pos));
+            }
+            if step % 6 == 0 {
+                if cp_ring.len() >= 4 {
+                    cp_ring.pop_front();
+                }
+                cp_ring.push_back((played.len(), g_s.save_state()));
+            }
+            let pad = guide_transplant_step_pad(&st, &live_route, j, prev_r, &cfg);
+            prev_r = (pad.button & R_TRIG) != 0;
+            j += 1;
+            step += 1;
+            played.push(pad);
+            g_s.step_game(pad).unwrap();
+            let next_st = read_phase_state(&g_s, (seed_pads.len() + step) as u32, false, obrrt_core::Version::Us);
+            let rp_now = &live_route.pts[j];
+            if micro_repairs < 3
+                && guide_transplant_diverged(&next_st, rp_now, clean_streak)
+                && let Some(ci) = cp_ring.iter().rposition(|(plen, _)| (8..=20).contains(&(played.len() - plen)))
+            {
+                let (cp_len, cp_save) = (cp_ring[ci].0, cp_ring[ci].1.clone());
+                let base_slice = played[cp_len..].to_vec();
+                let orig_save = g_s.save_state();
+                let orig_d = dist(next_st.pos, rp_now.pos);
+                let mut best_rep: Option<(f32, Vec<GamePad>, sm64_binds::SaveState)> = None;
+                for &rep in &GUIDE_MICRO_REPAIRS {
+                    let cand = apply_guide_micro_repair(&base_slice, rep);
+                    g_s.load_state(&cp_save).unwrap();
+                    for &cpad in &cand {
+                        g_s.step_game(cpad).unwrap();
+                    }
+                    let ls = read_phase_state(&g_s, (seed_pads.len() + step) as u32, false, obrrt_core::Version::Us);
+                    let ld = dist(ls.pos, rp_now.pos);
+                    if ((ls.action & obrrt_core::layout::ACT_FLAG_AIR) != 0) == rp_now.airborne
+                        && ld <= 35.0
+                        && ld + 1.0 < orig_d
+                        && best_rep.as_ref().is_none_or(|(bd, _, _)| ld < *bd)
+                    {
+                        best_rep = Some((ld, cand, g_s.save_state()));
+                    }
+                }
+                micro_repairs += 1;
+                if let Some((_, win_pads, win_save)) = best_rep {
+                    played.truncate(cp_len);
+                    played.extend(win_pads);
+                    g_s.load_state(&win_save).unwrap();
+                    cp_ring.clear();
+                    clean_streak = 0;
+                } else {
+                    g_s.load_state(&orig_save).unwrap();
+                }
+            } else if dist(next_st.pos, rp_now.pos) <= 45.0
+                && ((next_st.action & obrrt_core::layout::ACT_FLAG_AIR) != 0) == rp_now.airborne
+            {
+                clean_streak += 1;
+            } else {
+                clean_streak = 0;
+            }
+        }
+        assert!(
+            max_coins >= 73 && frame_c73.is_some_and(|f| f <= 121_098),
+            "v67b phase resync + widened feedback + micro-repair must collect all 7 Blue Coins (c=73) on US_ttc_blueswitch_clean_120998.m64 (got c={max_coins}, frame_c73={frame_c73:?}, resyncs={resyncs}, micro_repairs={micro_repairs}, min_dp={min_dp_post_resync:.2}u)"
+        );
+    }
+
+    #[test]
+    fn guide_near_airborne_launch_gates_pre_launch_yaw_feedback() {
+        let tree = Tree::load(ROOT).unwrap();
+        let cfg = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+
+        // Synthetic route: grounded `ACT_WALKING` on `j=0..=5`, sustained airborne `ACT_DIVE` on `j=6..=15`.
+        let mut sts = Vec::new();
+        let mut ins = Vec::new();
+        for f in 0..16u32 {
+            let mut s = at(f, 0.0, 14, 112);
+            s.pos = [0.0, 0.0, f as f32 * 40.0];
+            s.vel = [0.0, 0.0, 40.0];
+            s.forward_vel = 40.0;
+            s.yaw = 0;
+            s.cam_yaw = 4000;
+            s.cam_selection = 0x0004;
+            s.action = if f >= 6 { 0x0188_088A } else { ACT_WALKING };
+            sts.push(s);
+            let (sx, sy, _) = obrrt_objectives::inverse::exact_stick_for_yaw(0, 4000, 31.5);
+            ins.push(GamePad::new(0, sx, sy));
+        }
+        let route = Route::from_guide_for_version(
+            "pre_air_launch".into(),
+            ins.clone(),
+            &sts,
+            &tree,
+            0..16,
+            obrrt_core::Version::Us,
+        );
+
+        assert!(!guide_near_airborne_launch(&route, 2), "4 frames before launch must NOT be gated");
+        for j in 3..=5 {
+            assert!(guide_near_airborne_launch(&route, j), "j={j} (1..=3 frames before >=4f air) must be gated");
+        }
+        assert!(!guide_near_airborne_launch(&route, 6), "already-airborne frame must NOT be gated");
+
+        // Short 2-frame micro-hop (`j=6..=7` airborne only) must NOT be gated.
+        let mut hop_sts = sts.clone();
+        for f in 8..16 {
+            hop_sts[f].action = ACT_WALKING;
+        }
+        let hop_route = Route::from_guide_for_version(
+            "micro_hop".into(),
+            ins,
+            &hop_sts,
+            &tree,
+            0..16,
+            obrrt_core::Version::Us,
+        );
+        for j in 3..=5 {
+            assert!(!guide_near_airborne_launch(&hop_route, j), "2-frame micro-hop must NOT trigger gate at j={j}");
+        }
+
+        // With 30u lateral offset and cross-camera `cam_yaw=0` (same `cam_selection=0x0004` so R_TRIG is a no-op):
+        // - `j=2` STILL applies closed-loop lateral feedback (`step != rotated_pad`),
+        // - `j=3..=5` suppress feedback and preserve exact `rotated_pad` yaw!
+        let make_offset = |j: usize| {
+            let mut cur = sts[j].clone();
+            cur.pos[0] = -30.0;
+            cur.cam_yaw = 0;
+            cur
+        };
+        let cur2 = make_offset(2);
+        let rot2 = turned_for_state(route.inputs[3], route.pts[2].cam_yaw, &cur2);
+        let out2 = guide_transplant_step_pad(&cur2, &route, 2, false, &cfg);
+        assert_ne!(
+            (out2.stick_x, out2.stick_y),
+            (rot2.stick_x, rot2.stick_y),
+            "j=2 (outside 3f launch window) must still apply closed-loop lateral feedback"
+        );
+        for j in 3..=5 {
+            let cur = make_offset(j);
+            let expected = turned_for_state(route.inputs[j + 1], route.pts[j].cam_yaw, &cur);
+            let got = guide_transplant_step_pad(&cur, &route, j, false, &cfg);
+            assert_eq!(
+                (got.stick_x, got.stick_y),
+                (expected.stick_x, expected.stick_y),
+                "j={j} (1..=3f before launch) must preserve exact rotated_pad stick even with 30u lateral drift"
+            );
         }
     }
 }

@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 /// Workspace crates `atlas_search` / `atlas_audit` are built from (relative to the workspace root).
-const CRATES: &[&str] = &["core", "search", "objectives", "scattershot", "spec", "venturi"];
+const CRATES: &[&str] = &["core", "search", "objectives", "scattershot", "spec", "engine"];
 
 /// Newest `.rs` / `Cargo.toml` under `root` (skipping `target/`), with its path.
 fn newest(root: &Path, best: &mut Option<(SystemTime, PathBuf)>) {
@@ -104,14 +104,14 @@ mod tests {
         touch(&exe, t0);
         // Older source: fresh.
         touch(&dir.join("engine/src/lib.rs"), t0 - Duration::from_secs(50));
-        assert!(stale_by(&exe, &dir, &["venturi"]).is_none());
+        assert!(stale_by(&exe, &dir, &["engine"]).is_none());
         // A newer file under target/ or a non-source file does not count.
-        touch(&dir.join("venturi/target/x.rs"), t0 + Duration::from_secs(500));
-        touch(&dir.join("venturi/notes.md"), t0 + Duration::from_secs(500));
-        assert!(stale_by(&exe, &dir, &["venturi"]).is_none());
+        touch(&dir.join("engine/target/x.rs"), t0 + Duration::from_secs(500));
+        touch(&dir.join("engine/notes.md"), t0 + Duration::from_secs(500));
+        assert!(stale_by(&exe, &dir, &["engine"]).is_none());
         // A newer .rs source: stale, and it names the file.
         touch(&dir.join("engine/src/speed.rs"), t0 + Duration::from_secs(300));
-        let (secs, p) = stale_by(&exe, &dir, &["venturi"]).unwrap();
+        let (secs, p) = stale_by(&exe, &dir, &["engine"]).unwrap();
         assert!((299..=301).contains(&secs), "{secs}");
         assert!(p.ends_with("engine/src/speed.rs"));
         let _ = std::fs::remove_dir_all(&dir);

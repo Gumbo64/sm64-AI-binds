@@ -60,7 +60,7 @@ pub(super) fn mk(zone: u16, action: u32, pos: [f32; 3], fv: f32, yaw: i16, floor
         wall_normal: None,
         course_stars: [0; 25],
         save_flags: 0,
-        ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0,
+        ttc_speed: 0, rng_seed: 0, global_timer: 0, time_stop: 0, prev_button: 0,
         objects: None,
     }
 }

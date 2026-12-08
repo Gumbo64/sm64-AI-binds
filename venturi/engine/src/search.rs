@@ -2415,7 +2415,9 @@ impl Search {
         let start_lives = start_st.lives;
         let mut inputs = Vec::with_capacity(wait + max_frames.min(last.saturating_sub(start_idx)));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
-        let mut j = start_idx.min(last);
+        let min_j = start_idx.min(last);
+        let mut j = min_j;
+        let mut resync_cd = 0u32;
         let mut off_streak = 0usize;
         let mut zone_streak = 0usize;
         let mut sync_hold = 0u32;
@@ -2590,6 +2592,12 @@ impl Search {
             if j >= last {
                 break;
             }
+            if resync_cd > 0 {
+                resync_cd -= 1;
+            } else if let Some(new_j) = crate::speed::guide_transplant_phase_resync_j(&cur_st, &route, j, min_j) {
+                j = new_j;
+                resync_cd = 6;
+            }
             let step_t = inputs.len();
             let raw_pad = crate::speed::inverse_step_pad(&cur_st, &route, j, last, &self.cfg);
             let pad = crate::speed::sync_guide_camera_button(
@@ -2685,7 +2693,8 @@ impl Search {
                                 chained,
                             });
                             cur_st = st;
-                            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, false) {
+                            let beat_ref = !route.guide_mode && frames < rp.frame;
+                            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
                                 dom_cutoffs += 1;
                                 break;
                             }
@@ -2778,7 +2787,8 @@ impl Search {
             }
             let recorded = record_state!(game, st, step_t, frames);
             cur_st = st;
-            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, false) {
+            let beat_ref = !route.guide_mode && j < route.pts.len() && frames < route.pts[j].frame;
+            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
                 dom_cutoffs += 1;
                 break;
             }
@@ -2843,7 +2853,9 @@ impl Search {
         let start_st = read_state(game, cell_frames, false);
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
-        let mut j = start_idx.min(last);
+        let min_j = start_idx.min(last);
+        let mut j = min_j;
+        let mut resync_cd = 0u32;
         let mut inputs = Vec::with_capacity(max_frames.min(last.saturating_sub(j)));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut cur_st = start_st.clone();
@@ -2948,6 +2960,12 @@ impl Search {
             if j >= last {
                 break;
             }
+            if resync_cd > 0 {
+                resync_cd -= 1;
+            } else if let Some(new_j) = crate::speed::guide_transplant_phase_resync_j(&cur_st, &route, j, min_j) {
+                j = new_j;
+                resync_cd = 6;
+            }
             let step_t = inputs.len();
             let pad = crate::speed::guide_transplant_step_pad(&cur_st, &route, j, prev_r_trig, &self.cfg);
             prev_r_trig = (pad.button & obrrt_core::buttons::R_TRIG) != 0;
@@ -3011,6 +3029,7 @@ impl Search {
                     dx * dx + dy * dy + dz * dz
                 };
                 let cur_air_bad = died || (((st.action & obrrt_core::layout::ACT_FLAG_AIR) != 0) != rp_now.airborne);
+                let cur_act_bad = cur_air_bad || (rp_now.action != 0 && st.action != rp_now.action);
                 let mut best_repair: Option<(f32, Vec<GamePad>)> = None;
                 for &rep in &crate::speed::GUIDE_MICRO_REPAIRS {
                     let cand_pads = crate::speed::apply_guide_micro_repair(&base_slice, rep);
@@ -3036,11 +3055,12 @@ impl Search {
                     if rep_air != rp_now.airborne {
                         continue;
                     }
+                    let rep_act_fixed = rp_now.action != 0 && cur_act_bad && last_s.action == rp_now.action;
                     let dx = last_s.pos[0] - rp_now.pos[0];
                     let dy = last_s.pos[1] - rp_now.pos[1];
                     let dz = last_s.pos[2] - rp_now.pos[2];
                     let d2 = dx * dx + dy * dy + dz * dz;
-                    if d2 <= 35.0 * 35.0 && (cur_air_bad || d2 + 1.0 < cur_d2) {
+                    if d2 <= 35.0 * 35.0 && (cur_air_bad || rep_act_fixed || d2 + 1.0 < cur_d2) {
                         if best_repair.as_ref().is_none_or(|(bd2, _)| d2 < *bd2) {
                             best_repair = Some((d2, cand_pads));
                         }
@@ -3123,7 +3143,7 @@ impl Search {
                     } else {
                         off_streak = 0;
                         let st_air = (st.action & obrrt_core::layout::ACT_FLAG_AIR) != 0;
-                        if !st.modal() && st_air == rp.airborne && d2 <= 35.0 * 35.0 {
+                        if !st.modal() && st_air == rp.airborne && d2 <= 45.0 * 45.0 {
                             clean_streak += 1;
                             if clean_streak >= 4 && (clean_streak % 4 == 0) {
                                 if cp_ring.len() >= 4 {
