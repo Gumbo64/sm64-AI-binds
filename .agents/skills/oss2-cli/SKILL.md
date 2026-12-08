@@ -9,7 +9,7 @@ description: Complete operator manual for `tools/oss2_cli.py` — the single tur
 
 Working directory for all commands:
 ```sh
-cd /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2
+cd /workspaces/sm64-combined/sm64-AI-binds/venturi
 ```
 `python3 tools/oss2_cli.py ...` auto-re-execs into the project virtualenv (`sm64-binds/python/.venv/bin/python`).
 

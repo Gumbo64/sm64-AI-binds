@@ -1,20 +1,14 @@
-# oss2: scattershot v2
+# Venturi (`oss2` engine — formerly Objective Scattershot)
 
 > **NOTE (env-var cleanup):** the `OSS_*` env knobs in this research log are HISTORICAL. Search
 > parameters are now native `atlas_search` flags (`--corridor`, `--select route|registry|flat`,
 > `--ga-target`, `--prop`, `--speed-from/--speed-to`, `--trial-from/--trial-goal`, `--grid-add`,
-> `--params`, ...; see `atlas_search --help`), launched via `python3 tools/oss2_cli.py run`. GA share
+> `--params`, ...; see `atlas_search --help`), launched via `python3 tools/venturi_cli.py run` (or `tools/oss2_cli.py`). GA share
 > / by-frames / harvest / frontier are fixed unified defaults (`Config::unified`); `OSS_GA_LEARN`,
 > `OSS_GA_SEED`, `OSS_REPLAY_MAX`, `OSS_FIT`, `OSS_K`, `OSS_KEEP_STALE` were removed. `atlas_search`
 > warns on any `OSS_*` variable it does not use.
 
-> **Beyond SM64:** this engine (Atlas/Stages, Facet bucketing, Directive + `Eta` GA, adaptive
-> explore → guide → speedup loop) has no Mario-specific code. Only the simulator adapter (`core/`) and the
-> Directive library (`objectives/`) are SM64-specific. Any deterministic simulator with
-> `step` / `save_state`+`load_state` / `read_state` can host it, e.g. MuJoCo (`mj_getState`/`mj_setState`),
-> Brax, Genesis or a custom engine. See [README § OSS2 as a general framework](../../README.md#oss2-as-a-general-search-and-trajectory-optimization-framework-mujoco-robotics-and-beyond),
-> [`docs/FRAMEWORK_OVERVIEW.md`](../docs/FRAMEWORK_OVERVIEW.md) and
-> [`oss2-porting-new-game`](../../.agents/skills/oss2-porting-new-game/SKILL.md).
+See the top-level [Venturi README](../../README.md), [`docs/FRAMEWORK_OVERVIEW.md`](../docs/FRAMEWORK_OVERVIEW.md), and [`.agents/skills/oss2-cli/SKILL.md`](../../.agents/skills/oss2-cli/SKILL.md) for current usage.
 
 objective-scattershot (`../../objective-scattershot`) with its random-input rollouts ("pellets") replaced or mixed with objective-rrt-v2's GA, whose fitness is the discounted decrease of a generated objective's per-state ETA.
 

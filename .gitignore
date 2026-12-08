@@ -35,6 +35,12 @@ backbone/run/rlv2/
 *.pid
 
 # Generated data and binaries (too large for git)
+venturi/agent/sessions/
+venturi/target/
+venturi/runs/
+venturi/logs/
+venturi/builds/
+venturi/core.*
 objective-rrt-v2/agent/sessions/
 backbone/rlv2/dataset_v2
 backbone/rlv2/lib/*.so

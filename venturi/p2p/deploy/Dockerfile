@@ -3,8 +3,8 @@
 #
 # Build from the repository root (sm64-AI-binds/), because the workspace uses
 # the ../rust crate:
-#   docker buildx build -f objective-rrt-v2/p2p/deploy/Dockerfile -t oss2-p2p .
-#   docker buildx build --platform linux/amd64,linux/arm64 -f objective-rrt-v2/p2p/deploy/Dockerfile -t oss2-p2p .
+#   docker buildx build -f venturi/p2p/deploy/Dockerfile -t oss2-p2p .
+#   docker buildx build --platform linux/amd64,linux/arm64 -f venturi/p2p/deploy/Dockerfile -t oss2-p2p .
 #
 # Run (JP ROM, join a swarm, keep the node key so a seed's ticket survives restarts):
 #   docker run --rm -v ./baserom.jp.z64:/rom.z64:ro -v oss2-data:/data \
@@ -19,8 +19,8 @@
 FROM rust:1-bookworm AS build
 WORKDIR /src
 COPY rust ./rust
-COPY objective-rrt-v2 ./objective-rrt-v2
-WORKDIR /src/objective-rrt-v2
+COPY venturi ./venturi
+WORKDIR /src/venturi
 RUN cargo build --release -p oss2-p2p \
  && mkdir -p /out && cp target/release/oss2-p2p /out/ \
  && cp -r oss2/atlases /out/atlases

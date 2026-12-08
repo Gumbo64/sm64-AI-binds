@@ -1,6 +1,6 @@
 [package]
 name = "oss2"
-description = "Scattershot v2: objective-scattershot's archive and pellets, with objective-rrt-v2's ETA GA as an expansion operator."
+description = "Venturi (formerly OSS2 / Objective Scattershot): modular Facet-tree Go-Explore + Directive GA search engine for SM64."
 version.workspace = true
 edition.workspace = true
 

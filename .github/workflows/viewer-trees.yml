@@ -1,7 +1,7 @@
 # Publish search-tree snapshots to https://sm64-trees.pages.dev (a Cloudflare Pages project the
 # sm64-viewer reads from). Self-contained on purpose so it can move.
 #
-# The trees are produced here (objective-rrt-v2 runs + tools/export_tree.py). Needs the repository
+# The trees are produced here (venturi runs + tools/export_tree.py). Needs the repository
 # secrets CLOUDFLARE_API_TOKEN (Account > Cloudflare Pages > Edit) and CLOUDFLARE_ACCOUNT_ID.
 # Self-contained: to move it, copy this file and add those two secrets in the other repo.
 name: Viewer trees

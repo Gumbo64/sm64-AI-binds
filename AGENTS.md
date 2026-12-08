@@ -1,9 +1,9 @@
-# Agent & Unattended Run Guardrails (`sm64-combined`)
+# Agent & Unattended Run Guardrails (`Venturi` / `sm64-AI-binds`)
 
 Read this BEFORE running any command, launching any search, or editing any file.
-Working directory for all OSS2 work: `/workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2`.
-Python: `python3 tools/oss2_cli.py ...` auto-re-execs into the project venv. Raw scripts need `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python`.
-`CLAUDE.md` is a symlink to this file. Edit `AGENTS.md` only (and copy it to `sm64-AI-binds/AGENTS.md`).
+Working directory for all Venturi (formerly OSS2) work: `venturi/` (inside `sm64-AI-binds`).
+Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/oss2_cli.py`) auto-re-execs into the project venv. Raw scripts need `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python`.
+`CLAUDE.md` is a symlink to this file. Edit `AGENTS.md` only.
 
 ## Hard Bans (Zero Exceptions)
 
@@ -18,9 +18,9 @@ Python: `python3 tools/oss2_cli.py ...` auto-re-execs into the project venv. Raw
 
 1. **Preflight:**
    ```bash
-   cd /workspaces/sm64-combined/sm64-AI-binds/objective-rrt-v2
-   python3 tools/oss2_cli.py doctor --fix
-   python3 tools/oss2_cli.py status            # incumbent .m64s + live search PIDs (never kill others' PIDs)
+   cd venturi
+   python3 tools/venturi_cli.py doctor --fix
+   python3 tools/venturi_cli.py status            # incumbent .m64s + live search PIDs (never kill others' PIDs)
    ```
 2. **Pick ONE concrete bottleneck** with a measured frame delta (don't guess; check `docs/SWARM_HANDOFF_FINAL.md`, `oss2_cli.py diff`, and `oss2_cli.py status --visit V019` for a visit's US frame range, axis and notes).
 3. **Diagnose BEFORE searching (2 min max):**

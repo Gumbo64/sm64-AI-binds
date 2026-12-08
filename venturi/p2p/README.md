@@ -36,12 +36,12 @@ To read the script first, download it or see `p2p/deploy/join.sh`. The ticket ca
 - **No release yet?** Until the first `p2p-v*` release is published the download
   fails. `join.sh` says so and uses a local `target/release/oss2-p2p` if there
   is one. Build it with `cargo build --release -p oss2-p2p` in
-  `objective-rrt-v2/`. `OSS2_RELEASE_URL` points the script at another location.
+  `venturi/`. `OSS2_RELEASE_URL` points the script at another location.
 - **Android (Termux).** The Linux release is built for glibc and does not run
   on Termux. Either install Debian with `proot-distro` and run `join.sh` there,
   or build with Termux's own Rust and set `OSS2_BIN`. Neither is tested yet.
 - **Docker image.** Build it from the repository root:
-  `docker buildx build -f objective-rrt-v2/p2p/deploy/Dockerfile -t oss2-p2p .`
+  `docker buildx build -f venturi/p2p/deploy/Dockerfile -t oss2-p2p .`
   Add `-v oss2-data:/data` to keep a key and ticket between runs.
 - **Builds.** The release workflow is `.github/workflows/release-p2p.yml`
   (manual run or a `p2p-v*` tag). It builds Linux x86_64 and aarch64, macOS

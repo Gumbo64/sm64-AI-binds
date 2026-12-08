@@ -85,19 +85,19 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-            objective-rrt-v2/target
-          key: p2p-${{ matrix.target }}-${{ hashFiles('objective-rrt-v2/Cargo.lock') }}
+            venturi/target
+          key: p2p-${{ matrix.target }}-${{ hashFiles('venturi/Cargo.lock') }}
           restore-keys: p2p-${{ matrix.target }}-
 
       # The workspace needs only crates.io plus the in-repo path crates
       # (../rust, core, search, objectives, spec, scattershot, oss2).
       # Do not add --locked: Cargo.lock lists sm64-binds as a local patch.
       - name: Build
-        working-directory: objective-rrt-v2
+        working-directory: venturi
         run: cargo build --release -p oss2-p2p --target ${{ matrix.target }}
 
       - name: Smoke test
-        working-directory: objective-rrt-v2
+        working-directory: venturi
         run: |
           exe=target/${{ matrix.target }}/release/oss2-p2p
           [ -f "$exe.exe" ] && exe="$exe.exe"
@@ -111,18 +111,18 @@ jobs:
           set -eu
           out="dist/oss2-p2p"
           mkdir -p "$out/atlases"
-          exe="objective-rrt-v2/target/$TARGET/release/oss2-p2p"
+          exe="venturi/target/$TARGET/release/oss2-p2p"
           if [ "$EXT" = zip ]; then
             cp "$exe.exe" "$out/"
           else
             cp "$exe" "$out/"
-            cp objective-rrt-v2/p2p/deploy/join.sh "$out/"
+            cp venturi/p2p/deploy/join.sh "$out/"
             chmod +x "$out/oss2-p2p" "$out/join.sh"
             # Also a release file of its own, for `curl ... | bash`.
-            if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then cp objective-rrt-v2/p2p/deploy/join.sh dist/; fi
+            if [ "$TARGET" = x86_64-unknown-linux-gnu ]; then cp venturi/p2p/deploy/join.sh dist/; fi
           fi
-          cp objective-rrt-v2/oss2/atlases/*.json "$out/atlases/"
-          cp objective-rrt-v2/p2p/README.md "$out/README.md"
+          cp venturi/oss2/atlases/*.json "$out/atlases/"
+          cp venturi/p2p/README.md "$out/README.md"
           name="oss2-p2p-$TARGET.$EXT"
           cd dist
           if [ "$EXT" = zip ]; then
@@ -204,5 +204,5 @@ jobs:
           else
             gh release create "$tag" dist/* $draft_flag --target "$SHA" \
               --title "oss2-p2p $tag" \
-              --notes "Standalone oss2-p2p builds. Bring your own SM64 ROM. Each archive has a .sha256 file; join.sh checks it when it downloads. See objective-rrt-v2/p2p/README.md."
+              --notes "Standalone oss2-p2p builds. Bring your own SM64 ROM. Each archive has a .sha256 file; join.sh checks it when it downloads. See venturi/p2p/README.md."
           fi

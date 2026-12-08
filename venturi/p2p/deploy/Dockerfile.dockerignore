@@ -2,14 +2,14 @@
 # keys, run output and build directories out of the context.
 **
 !rust/**
-!objective-rrt-v2/**
+!venturi/**
 **/target
 **/target-*
-objective-rrt-v2/runs
-objective-rrt-v2/logs
-objective-rrt-v2/builds
-objective-rrt-v2/pyenv
-objective-rrt-v2/core.*
+venturi/runs
+venturi/logs
+venturi/builds
+venturi/pyenv
+venturi/core.*
 **/*.z64
 **/*.v64
 **/*.n64

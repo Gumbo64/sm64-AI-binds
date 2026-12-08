@@ -139,7 +139,7 @@ sha256_of() {
 }
 
 local_binary() {
-    for c in "./target/release/oss2-p2p" "$script_dir/../../target/release/oss2-p2p" "./objective-rrt-v2/target/release/oss2-p2p"; do
+    for c in "./target/release/oss2-p2p" "$script_dir/../../target/release/oss2-p2p" "./venturi/target/release/oss2-p2p"; do
         if [ -x "$c" ]; then printf '%s' "$c"; return 0; fi
     done
     return 1
@@ -155,7 +155,7 @@ download() { # download TARGET -> sets bin, returns non-zero on a missing releas
         say "join.sh: could not download the release from $RELEASE_URL"
         say "  No release may be published yet, or you are offline."
         say "  Set OSS2_RELEASE_URL to another location, or build locally:"
-        say "    cargo build --release -p oss2-p2p   (inside objective-rrt-v2/)"
+        say "    cargo build --release -p oss2-p2p   (inside venturi/)"
         rm -rf "$tmp"; trap - EXIT
         return 1
     fi
@@ -194,7 +194,7 @@ elif [ "$is_android" = 1 ]; then
         say "       proot-distro login debian"
         say "     (Untested here; phones are slow and hot, so use --threads 2.)"
         say "  2) Build in Termux: pkg install rust git, then"
-        say "       cargo build --release -p oss2-p2p   (inside objective-rrt-v2/)"
+        say "       cargo build --release -p oss2-p2p   (inside venturi/)"
         say "     and rerun this script from that checkout, or set OSS2_BIN."
         exit 2
     }
