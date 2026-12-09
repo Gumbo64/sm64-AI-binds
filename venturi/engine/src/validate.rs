@@ -748,6 +748,8 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 .get("rng_buckets")
                 .and_then(Value::as_u64)
                 .unwrap_or(16);
+            let effective_states = rng_buckets.saturating_mul(gt_mod.max(1));
+            let is_hub = matches!(lv, Some(6 | 16 | 26));
             let span_u = {
                 let box_span = match (
                     inst.params.get("min").and_then(Value::as_array),
@@ -776,15 +778,33 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     (None, None) => f64::INFINITY,
                 }
             };
-            if span_u > 2000.0 && rng_buckets > 24 {
+            let min_span = if is_hub { 2000.0 } else { 800.0 };
+            if span_u >= min_span && effective_states > 24 {
                 findings.push(Finding {
                     severity: Severity::Warning,
                     code: "wide_rng_lens_high_buckets",
                     path: label.clone(),
                     message: format!(
-                        "wide RngLens `{label}` (span={span_u:.0}u > 2000u) sets `rng_buckets={rng_buckets}` (> 24)"
+                        "wide RngLens `{label}` (span={span_u:.0}u >= {min_span:.0}u) produces {effective_states} states (`rng_buckets={rng_buckets}` * `gt_mod={}` > 24)",
+                        gt_mod.max(1)
                     ),
-                    hint: "High `rng_buckets` on a wide/full-course RngLens multiplies every spatial cell in the region and starves search frontiers; lower `rng_buckets` to 4..=16 (or narrow the volume to a choke point).".into(),
+                    hint: "High `rng_buckets * max(1, gt_mod)` on an in-course/wide RngLens multiplies every spatial cell in the region and starves search frontiers; keep `rng_buckets * max(1, gt_mod) <= 16` (or narrow radius < 400u).".into(),
+                });
+            }
+        }
+        if inst.kind == "PhaseLens" {
+            let gl = inst.params.get("grid_log2").and_then(Value::as_u64).unwrap_or(0);
+            if gl > 0 && gl < 8 {
+                let label = inst.name.clone().unwrap_or_else(|| format!("PhaseLens#{}", inst.id));
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "phase_lens_fine_grid",
+                    path: label.clone(),
+                    message: format!(
+                        "PhaseLens `{label}` sets fine spatial `grid_log2={gl}` (< 8), subdividing Stage cells into {}u voxels",
+                        1u64 << gl
+                    ),
+                    hint: "Omit `grid_log2` (default 0) on PhaseLens so it partitions strictly by time phase (`<= phase_bins`) and inherits the enclosing Stage's spatial grid.".into(),
                 });
             }
         }
@@ -1441,6 +1461,78 @@ mod tests {
             rep_ok.ok && rep_ok.warnings == 0,
             "rng_buckets=8 should produce 0 warnings: {:?}",
             rep_ok.findings
+        );
+
+        // In-course RngLens with radius >= 400 (span >= 800u) and rng_buckets * gt_mod = 8*8 = 64 must ALSO warn!
+        let jrb_bloat = r#"{
+            "version": "jp",
+            "atlas": {
+                "kind": "Root",
+                "name": "JrbRoot",
+                "params": {},
+                "children": [{
+                    "kind": "Stage",
+                    "name": "Course_JRB",
+                    "params": { "level": 12, "area": 1, "stage_bonus": 100 },
+                    "children": [{
+                        "kind": "RngLens",
+                        "name": "JRBPreBlueSwitchRng",
+                        "params": {
+                            "level": 12,
+                            "area": 1,
+                            "center": [0.0, 0.0, 0.0],
+                            "radius": 750.0,
+                            "rng_buckets": 8,
+                            "gt_mod": 8,
+                            "controllable_only": true
+                        }
+                    }]
+                }]
+            }
+        }"#;
+        let rep_jrb_bad = validate_atlas_str("jrb_bloat.json", jrb_bloat);
+        assert!(
+            rep_jrb_bad.findings.iter().any(|f| f.code == "wide_rng_lens_high_buckets"),
+            "8x8=64 in-course RngLens (r=750) must warn: {:?}",
+            rep_jrb_bad.findings
+        );
+        let rep_jrb_ok = validate_atlas_str("jrb_ok.json", &jrb_bloat.replace(": 8", ": 4"));
+        assert!(
+            rep_jrb_ok.ok && rep_jrb_ok.warnings == 0,
+            "4x4=16 in-course RngLens should produce 0 warnings: {:?}",
+            rep_jrb_ok.findings
+        );
+
+        // PhaseLens with fine grid_log2=6 must warn; omitting grid_log2 (default 0) must be clean!
+        let pl_bad = r#"{
+            "version": "jp",
+            "atlas": {
+                "kind": "Root",
+                "name": "PlRoot",
+                "params": {},
+                "children": [{
+                    "kind": "Stage",
+                    "name": "Course_BitS",
+                    "params": { "level": 21, "stage_bonus": 90 },
+                    "children": [{
+                        "kind": "PhaseLens",
+                        "name": "BitSFerrisPlats",
+                        "params": { "center": [2700, 5150, -1100], "radius": 1000, "grid_log2": 6, "phase_step": 30, "phase_bins": 8 }
+                    }]
+                }]
+            }
+        }"#;
+        let rep_pl_bad = validate_atlas_str("pl_bad.json", pl_bad);
+        assert!(
+            rep_pl_bad.findings.iter().any(|f| f.code == "phase_lens_fine_grid"),
+            "PhaseLens with grid_log2=6 must warn: {:?}",
+            rep_pl_bad.findings
+        );
+        let rep_pl_ok = validate_atlas_str("pl_ok.json", &pl_bad.replace(r#""grid_log2": 6, "#, ""));
+        assert!(
+            rep_pl_ok.ok && rep_pl_ok.warnings == 0,
+            "PhaseLens without grid_log2 must pass with 0 warnings: {:?}",
+            rep_pl_ok.findings
         );
     }
 }

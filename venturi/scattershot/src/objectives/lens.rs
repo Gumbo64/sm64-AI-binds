@@ -78,9 +78,6 @@ fn thirty() -> u32 {
 fn eight() -> u32 {
     8
 }
-fn four_u32() -> u32 {
-    4
-}
 
 fn default_actions() -> Vec<ActionGroup> {
     vec![ActionGroup::Walking, ActionGroup::LongJump]
@@ -97,22 +94,23 @@ fn sixteen() -> u32 {
 }
 
 /// Passive time-phase preset over [`Lens`]: partitions states inside a region
-/// by `(zone_frames / phase_step) % phase_bins` (falling back to `st.frame`)
-/// with `speed_step: 0`, `payoff_speed: None`, `yaw_sectors: 4`, `actions: []`,
-/// so `sub_prog == 0` and it never hijacks frontier selection.
+/// strictly by `(zone_frames / phase_step) % phase_bins` (falling back to `st.frame`)
+/// with `grid_log2: 0` (inherits the enclosing Stage's spatial grid — NEVER subdividing
+/// into 64u voxels!), `speed_step: 0`, `payoff_speed: None`, `yaw_sectors: 0`, `actions: []`,
+/// so distinct values are bounded by `<= phase_bins` and `sub_prog == 0`.
 #[derive(Deserialize)]
 pub struct PhaseLens {
     pub center: Option<[f32; 3]>,
     pub radius: Option<f32>,
     pub min: Option<[f32; 3]>,
     pub max: Option<[f32; 3]>,
-    #[serde(default = "six")]
+    #[serde(default)]
     pub grid_log2: u32,
     #[serde(default)]
     pub speed_step: f32,
     #[serde(default)]
     pub vspeed_step: f32,
-    #[serde(default = "four_u32")]
+    #[serde(default)]
     pub yaw_sectors: u32,
     #[serde(default)]
     pub payoff_speed: Option<f32>,
@@ -204,7 +202,7 @@ impl Objective for Lens {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -220,23 +218,29 @@ impl Objective for Lens {
             return;
         }
         if self.inside(st.pos) {
-            cx.put(0, pack_pos(st.pos, self.grid_log2));
+            if self.grid_log2 > 0 {
+                cx.put(0, pack_pos(st.pos, self.grid_log2));
+            }
             if self.speed_step > 0.0 {
                 cx.put(1, bucket(lens_hspeed(st), self.speed_step));
             }
             if self.vspeed_step > 0.0 {
                 cx.put(5, bucket(st.vel[1], self.vspeed_step));
             }
-            cx.put(2, match self.yaw_toward {
-                // sm64 yaw 0 faces +z and grows towards +x.
-                Some([x, z]) => {
-                    let target = (x.atan2(z) / std::f32::consts::TAU * 65536.0).round() as i32 as i16;
-                    let range = (self.yaw_fine_deg / 360.0 * 65536.0) as i32;
-                    yaw_bucket(st.yaw, target, range, self.yaw_fine_sectors, self.yaw_coarse_sectors)
-                }
-                None => yaw_sector(st.yaw, self.yaw_sectors),
-            });
-            cx.put(3, action_class(st.action, &self.actions));
+            if self.yaw_toward.is_some() || self.yaw_sectors > 0 {
+                cx.put(2, match self.yaw_toward {
+                    // sm64 yaw 0 faces +z and grows towards +x.
+                    Some([x, z]) => {
+                        let target = (x.atan2(z) / std::f32::consts::TAU * 65536.0).round() as i32 as i16;
+                        let range = (self.yaw_fine_deg / 360.0 * 65536.0) as i32;
+                        yaw_bucket(st.yaw, target, range, self.yaw_fine_sectors, self.yaw_coarse_sectors)
+                    }
+                    None => yaw_sector(st.yaw, self.yaw_sectors),
+                });
+            }
+            if !self.actions.is_empty() {
+                cx.put(3, action_class(st.action, &self.actions));
+            }
             if self.phase_step > 0 {
                 let t = cx.zone_frames().unwrap_or(st.frame);
                 let raw = t / self.phase_step;
@@ -616,6 +620,26 @@ mod tests {
             !k_out.iter().any(|e| e.0 == 1),
             "PhaseLens outside radius must emit nothing (and never emit payoff)"
         );
+
+        // Anti-bloat guarantee: sweeping 50 positions x 8 yaws x 240 frames inside a default
+        // PhaseLens MUST produce at most `phase_bins` (8) distinct key tuples (never 64u voxel
+        // or yaw-sector Cartesian explosion!).
+        let mut distinct = std::collections::HashSet::new();
+        for p_idx in 0..50 {
+            let dx = (p_idx % 10) as f32 * 40.0 - 180.0;
+            let dz = (p_idx / 10) as f32 * 40.0 - 100.0;
+            for yaw_i in 0..8 {
+                let mut s = st([1000.0 + dx, 200.0, -500.0 + dz], 30.0, 21, 1, 2);
+                s.yaw = (yaw_i * 8192) as i16;
+                for zf in (0..240).step_by(15) {
+                    let k = tree.key_with_zone_frames(&s, Some(zf));
+                    let phase_entries: Vec<(u8, i32)> = k.into_iter().filter(|e| e.0 == 1).map(|e| (e.1, e.2)).collect();
+                    assert_eq!(phase_entries.len(), 1, "default PhaseLens must emit only the phase field: {phase_entries:?}");
+                    distinct.insert(phase_entries);
+                }
+            }
+        }
+        assert_eq!(distinct.len(), 8, "PhaseLens distinct values must be strictly bounded by phase_bins=8");
     }
 
     #[test]

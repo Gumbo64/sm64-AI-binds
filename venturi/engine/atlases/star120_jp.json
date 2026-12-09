@@ -1432,15 +1432,16 @@
               ],
               "radius": 650.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
-              "gt_mod": 8,
+              "rng_buckets": 4,
+              "gt_mod": 4,
               "gt_step": 15,
               "min_coins": 0,
               "max_coins": 95,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -1530,7 +1531,6 @@
                 1400.0
               ],
               "radius": 2100.0,
-              "grid_log2": 7,
               "phase_step": 30,
               "phase_bins": 8,
               "level": 4,
@@ -2178,7 +2178,6 @@
                 200
               ],
               "radius": 1500,
-              "grid_log2": 8,
               "phase_step": 20,
               "phase_bins": 8
             }
@@ -2398,15 +2397,16 @@
               ],
               "radius": 650.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
-              "gt_mod": 8,
+              "rng_buckets": 4,
+              "gt_mod": 4,
               "gt_step": 15,
               "min_coins": 15,
               "max_coins": 95,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -2423,15 +2423,16 @@
               ],
               "radius": 750.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
-              "gt_mod": 8,
+              "rng_buckets": 4,
+              "gt_mod": 4,
               "gt_step": 15,
               "min_coins": 20,
               "max_coins": 95,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -2491,7 +2492,6 @@
                 -6900.0
               ],
               "radius": 2400.0,
-              "grid_log2": 7,
               "phase_step": 30,
               "phase_bins": 8,
               "level": 7,
@@ -2596,7 +2596,8 @@
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
                 "HiddenBlueCoin::Collect": 28.0,
-                "Coins::Spawn100NearStar": 36.0
+                "Coins::Spawn100NearStar": 36.0,
+                "MrI::Circle": 26.0
               }
             },
             {
@@ -2668,7 +2669,7 @@
               ],
               "radius": 750.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
+              "rng_buckets": 2,
               "gt_mod": 8,
               "gt_step": 15,
               "min_coins": 0,
@@ -2676,7 +2677,8 @@
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -2792,7 +2794,7 @@
               ],
               "radius": 700.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
+              "rng_buckets": 2,
               "gt_mod": 8,
               "gt_step": 15,
               "min_coins": 40,
@@ -2832,7 +2834,6 @@
                 0.0
               ],
               "radius": 1600.0,
-              "grid_log2": 7,
               "phase_step": 30,
               "phase_bins": 8
             }
@@ -2982,14 +2983,15 @@
                 2700.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 16,
+              "rng_buckets": 12,
               "gt_mod": 0,
               "min_coins": 40,
               "max_coins": 75,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -3281,7 +3283,6 @@
                 -3300
               ],
               "radius": 1200,
-              "grid_log2": 8,
               "phase_step": 20,
               "phase_bins": 8
             }
@@ -3395,15 +3396,16 @@
               ],
               "radius": 750.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
-              "gt_mod": 8,
+              "rng_buckets": 4,
+              "gt_mod": 4,
               "gt_step": 15,
               "min_coins": 15,
               "max_coins": 95,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -3420,15 +3422,16 @@
               ],
               "radius": 750.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
-              "gt_mod": 8,
+              "rng_buckets": 4,
+              "gt_mod": 4,
               "gt_step": 15,
               "min_coins": 50,
               "max_coins": 99,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -4767,15 +4770,16 @@
               ],
               "radius": 750.0,
               "grid_log2": 0,
-              "rng_buckets": 8,
-              "gt_mod": 8,
+              "rng_buckets": 4,
+              "gt_mod": 4,
               "gt_step": 15,
               "min_coins": 10,
               "max_coins": 95,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -4807,7 +4811,6 @@
                 690.0
               ],
               "radius": 850.0,
-              "grid_log2": 7,
               "phase_step": 30,
               "phase_bins": 8
             }
@@ -5528,6 +5531,16 @@
               "level": 15,
               "area": 1
             }
+          },
+          {
+            "kind": "TechHyperWalk",
+            "name": "RRCarpetBlj",
+            "params": {
+              "min_speed": 180.0,
+              "speed_step": 60.0,
+              "grid_log2": 9,
+              "yaw_sectors": 8
+            }
           }
         ]
       },
@@ -5934,7 +5947,13 @@
             "Mission::ReachRedCoinStar": 26.0,
             "Star::Collect": 32.0,
             "Mission::BowserCourse": 16.0,
-            "PurpleSwitch::Press": 18.0
+            "PurpleSwitch::Press": 18.0,
+            "Enemy::Defeat": 0.0,
+            "Bobomb::Throw": 0.0,
+            "Object::Grab": 0.0,
+            "Platform::Ride": 4.0,
+            "Platform::Board": 4.0,
+            "Tech::SafeLand": 4.0
           },
           "progress": {
             "kind": "spline",
@@ -5950,7 +5969,13 @@
                 "Mission::ReachRedCoinStar": 28.0,
                 "Star::Collect": 36.0,
                 "Mission::BowserCourse": 14.0,
-                "PurpleSwitch::Press": 18.0
+                "PurpleSwitch::Press": 18.0,
+                "Enemy::Defeat": 0.0,
+                "Bobomb::Throw": 0.0,
+                "Object::Grab": 0.0,
+                "Platform::Ride": 4.0,
+                "Platform::Board": 4.0,
+                "Tech::SafeLand": 4.0
               }
             },
             {
