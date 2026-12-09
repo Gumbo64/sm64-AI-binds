@@ -731,6 +731,7 @@ def cmd_ingest(rom: str, m64_path: str, tag: Optional[str] = None, workers: int 
     _recompute_db_stats(db)
     with open(db_p, "w") as fp:
         json.dump(db, fp, indent=2)
+    export_hashmap(rom, db)
     print(
         f"  [INGESTED] {sol_id}: V{span_start:03d}..V{span_end:03d} ({master_visits[span_start]['course']}..{master_visits[span_end]['course']}) "
         f"dur={pr['dur']} ({delta_f:+d}f!) | gt_mod={pr['gt_mod']} rng_inv={pr['is_rng_invariant']} "
@@ -813,6 +814,96 @@ def cmd_ingest_class_c(rom: str) -> None:
     _recompute_db_stats(db)
     with open(db_p, "w") as fp:
         json.dump(db, fp, indent=2)
+    export_hashmap(rom, db)
+
+
+def export_hashmap(rom: str, db: Optional[Dict[str, Any]] = None) -> str:
+    """Export standalone lightweight consolidation hashmap (ZERO replay bytes!).
+
+    Every entry maps `(visit_id, in_rng, in_gt_mod64, in_cf)` -> list of Pareto-fastest
+    output records, each carrying `frame_time` (`dur`), `abs_exit_frame`, `delta_vs_base`,
+    `(out_rng, out_gt_mod64, out_cf)`, `sol_id`, and `replay_ref` (inside `replays/slices/`).
+    Consolidators fetch ONLY this tiny JSON to prune slower candidates without downloading replays!
+    """
+    if db is None:
+        db = json.load(open(_db_path(rom)))
+    entries: Dict[str, List[Dict[str, Any]]] = {}
+    invariant_visits: Dict[str, Dict[str, Any]] = {}
+    for v in db.get("visits", []):
+        vid = v["visit_id"]
+        start_f = int(v.get("start_f", 0))
+        for s in v.get("solutions", []):
+            dur = int(s["dur"])
+            rel_slice = s.get("slice_path", "")
+            replay_ref = f"replays/slices/{rom}/{os.path.basename(rel_slice)}" if rel_slice else ""
+            span_end_vid = f"V{int(s.get('span_end', v['idx'])):03d}"
+            # Track fastest RNG+GT invariant shortcut per visit
+            if s.get("is_rng_invariant") and int(s.get("gt_mod", 1)) == 1 and int(s.get("span_end", v["idx"])) == int(v["idx"]):
+                cur_inv = invariant_visits.get(vid)
+                if cur_inv is None or dur < cur_inv["frame_time"]:
+                    invariant_visits[vid] = {
+                        "frame_time": dur,
+                        "abs_exit_frame": start_f + dur,
+                        "delta_vs_base": int(s.get("delta_vs_base", 0)),
+                        "entry_cf": int(s.get("entry_cf", 0)),
+                        "exit_cf": int(s.get("exit_cf", 0)),
+                        "base_delta_rng": int(s.get("base_delta_rng", 0)),
+                        "sol_id": s["sol_id"],
+                        "replay_ref": replay_ref,
+                    }
+            tm = s.get("transfer_map") or []
+            if not tm:
+                tm = [{
+                    "in_rng": int(s.get("base_in_rng", 0)),
+                    "in_gt_mod64": int(s.get("base_in_gt", 0)) % 64,
+                    "out_rng": int(s.get("base_out_rng", 0)),
+                    "out_gt_mod64": int(s.get("base_out_gt", 0)) % 64,
+                    "out_cf": int(s.get("exit_cf", 0)),
+                    "dur": dur,
+                }]
+            for row in tm:
+                row_dur = int(row.get("dur", dur))
+                key = f"{vid}|0x{int(row['in_rng']):04x}|{int(row['in_gt_mod64'])}|{int(s.get('entry_cf', 0))}"
+                rec = {
+                    "frame_time": row_dur,
+                    "abs_exit_frame": start_f + row_dur,
+                    "delta_vs_base": int(s.get("delta_vs_base", 0)),
+                    "span_end": span_end_vid,
+                    "out_rng": f"0x{int(row['out_rng']):04x}",
+                    "out_gt_mod64": int(row["out_gt_mod64"]),
+                    "out_cf": int(row.get("out_cf", s.get("exit_cf", 0))),
+                    "sol_id": s["sol_id"],
+                    "replay_ref": replay_ref,
+                }
+                bucket = entries.setdefault(key, [])
+                # Keep fastest per unique (span_end, out_rng, out_gt_mod64, out_cf)
+                sig = (rec["span_end"], rec["out_rng"], rec["out_gt_mod64"], rec["out_cf"])
+                replaced = False
+                for i, old in enumerate(bucket):
+                    if (old["span_end"], old["out_rng"], old["out_gt_mod64"], old["out_cf"]) == sig:
+                        if rec["frame_time"] < old["frame_time"]:
+                            bucket[i] = rec
+                        replaced = True
+                        break
+                if not replaced:
+                    bucket.append(rec)
+                bucket.sort(key=lambda x: x["frame_time"])
+    out_path = os.path.join(os.path.dirname(_db_path(rom)), f"hashmap_{rom}.json")
+    payload = {
+        "schema": "venturi_segment_hashmap_v1",
+        "rom": rom,
+        "master_frames": db.get("master_frames"),
+        "num_visits": len(db.get("visits", [])),
+        "num_keys": len(entries),
+        "num_invariant_visits": len(invariant_visits),
+        "replays_root": f"gdrive:sm64_rclone/replays/slices/{rom}",
+        "invariant_visits": invariant_visits,
+        "hashmap": entries,
+    }
+    with open(out_path, "w") as fp:
+        json.dump(payload, fp, separators=(",", ":"))
+    print(f"  [HASHMAP] {out_path} ({len(entries)} keys, {len(invariant_visits)} inv visits, {os.path.getsize(out_path)/1024:.1f} KB)", flush=True)
+    return out_path
 
 
 def main() -> None:
@@ -832,13 +923,19 @@ def main() -> None:
     p_cc = sub.add_parser("ingest-class-c")
     p_cc.add_argument("--rom", required=True, choices=("jp", "us"))
 
+    p_hm = sub.add_parser("export-hashmap")
+    p_hm.add_argument("--rom", required=True, choices=("jp", "us"))
+
     args = ap.parse_args()
     if args.cmd == "init":
         cmd_init(args.rom, workers=args.workers)
+        export_hashmap(args.rom)
     elif args.cmd == "ingest":
         cmd_ingest(args.rom, args.m64, tag=args.tag, workers=args.workers)
     elif args.cmd == "ingest-class-c":
         cmd_ingest_class_c(args.rom)
+    elif args.cmd == "export-hashmap":
+        export_hashmap(args.rom)
 
 
 if __name__ == "__main__":

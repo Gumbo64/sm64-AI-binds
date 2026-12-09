@@ -1953,7 +1953,7 @@ def _format_gpu_line(gs):
 
 
 GDRIVE_REMOTE_NAME = "gdrive"
-GDRIVE_ARCHIVE_ROOT = f"{GDRIVE_REMOTE_NAME}:venturi-archives"
+GDRIVE_ARCHIVE_ROOT = f"{GDRIVE_REMOTE_NAME}:sm64_rclone"
 
 
 def _rclone_bin():
@@ -2062,8 +2062,11 @@ def _archive_pull_sync(remote_ref, dest_dir):
         raise CliError("rclone not installed")
     if remote_ref.startswith(f"{GDRIVE_REMOTE_NAME}:"):
         rem = remote_ref
-        if not rem.startswith(GDRIVE_ARCHIVE_ROOT) and rem.startswith(f"{GDRIVE_REMOTE_NAME}:runs/"):
-            rem = f"{GDRIVE_ARCHIVE_ROOT}/{rem.split(':', 1)[1]}"
+        if not rem.startswith(GDRIVE_ARCHIVE_ROOT) and rem.startswith((f"{GDRIVE_REMOTE_NAME}:runs/", f"{GDRIVE_REMOTE_NAME}:replays/", f"{GDRIVE_REMOTE_NAME}:hashmaps/")):
+            sub_tail = rem.split(":", 1)[1]
+            if sub_tail.startswith("runs/"):
+                sub_tail = "replays/" + sub_tail
+            rem = f"{GDRIVE_ARCHIVE_ROOT}/{sub_tail}"
     else:
         rem = f"{GDRIVE_ARCHIVE_ROOT}/{remote_ref.lstrip('/')}"
     os.makedirs(dest_dir, exist_ok=True)
@@ -3611,11 +3614,11 @@ def cmd_run(args):
                 ok, msg, _ = compare_to_baseline(baseline, new_sum)
                 sys.stderr.write(f"[venturi_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
                 vrc = vrc or (0 if ok else 1)
-        # Seamless cloud archive: auto-archive verified wins (or explicit --archive-run) to gdrive: in background.
+        # Seamless cloud archive: auto-archive verified wins (or explicit --archive-run) to gdrive:sm64_rclone/replays/runs/ in background.
         if not getattr(args, "no_archive", False) and (getattr(args, "archive_run", False) or vrc == 0):
             tag = f"{rom_tag}_{os.path.basename(os.path.abspath(out_dir))}"
-            if _spawn_bg_archive(["push", out_dir, "--subdir", "runs", "--tag", tag]):
-                sys.stderr.write(f"[venturi_cli] Auto-archiving {out_dir} -> {GDRIVE_ARCHIVE_ROOT}/runs/{tag}.tar.* (background)\n")
+            if _spawn_bg_archive(["push", out_dir, "--subdir", "replays/runs", "--tag", tag]):
+                sys.stderr.write(f"[venturi_cli] Auto-archiving {out_dir} -> {GDRIVE_ARCHIVE_ROOT}/replays/runs/{tag}.tar.* (background)\n")
         sys.stderr.write(f"[venturi_cli] NEXT: python3 tools/venturi_cli.py diagnose {out_dir}\n")
         return vrc
     sys.stderr.write(f"[venturi_cli] Finished cleanly, but no export written at {export_m64} (goal not reached).\n")
@@ -4323,7 +4326,7 @@ def cmd_archive(args):
         rc_bin = _rclone_bin()
         counts = {}
         if gd.get("up") and rc_bin:
-            for sub in ("runs", "db", "shared_notes"):
+            for sub in ("hashmaps", "replays/slices", "replays/masters", "replays/shared_notes", "replays/runs"):
                 r = subprocess.run([rc_bin, "lsf", f"{GDRIVE_ARCHIVE_ROOT}/{sub}"], capture_output=True, text=True)
                 counts[sub] = len([l for l in r.stdout.splitlines() if l.strip()]) if r.returncode == 0 else 0
         res = {"gdrive": gd, "counts": counts}
@@ -4332,7 +4335,7 @@ def cmd_archive(args):
             return 0 if gd.get("up") else 1
         print(f"Venturi ARCHIVE: {_format_gdrive_line(gd)}")
         if counts:
-            print("  bundles: " + " | ".join(f"{k}={v}" for k, v in counts.items()))
+            print("  layout: " + " | ".join(f"{k}={v}" for k, v in counts.items()))
         return 0 if gd.get("up") else 1
     if act == "list":
         rc_bin = _rclone_bin()
@@ -4364,11 +4367,28 @@ def cmd_archive(args):
             print(f"PULLED {res['remote']} -> {res['dest']}")
         return 0
     if act == "sync-db":
+        # Refresh standalone frame_time hashmaps before syncing (zero replay bytes inside hashmaps/!).
+        seg_db_script = os.path.join(BASE_DIR, "tools", "gpu_matrix", "segment_db.py")
+        if os.path.isfile(seg_db_script):
+            for rom_t in ("jp", "us"):
+                if os.path.isfile(os.path.join(BASE_DIR, "runs", "gpu_gates", f"segment_db_{rom_t}.json")):
+                    subprocess.run([sys.executable, seg_db_script, "export-hashmap", "--rom", rom_t],
+                                   cwd=BASE_DIR, capture_output=True)
         pushed = []
+        # 1) HASHMAPS ONLY (lightweight JSONs with frame_time & replay_ref — fast fetch for consolidation!)
         for rel, sub, tag in (
-            ("runs/gpu_gates", "db", "gpu_gates_latest"),
-            ("runs/ds_swarm/shared_notes", "shared_notes", "shared_notes_latest"),
-            ("runs/ds_swarm/master_live_120star_jp.m64", "db", "master_live_120star_jp.m64"),
+            ("runs/gpu_gates/hashmap_jp.json", "hashmaps", "hashmap_jp.json"),
+            ("runs/gpu_gates/hashmap_us.json", "hashmaps", "hashmap_us.json"),
+            ("runs/gpu_gates/segment_db_jp.json", "hashmaps", "segment_db_jp.json"),
+            ("runs/gpu_gates/segment_db_us.json", "hashmaps", "segment_db_us.json"),
+            ("runs/gpu_gates/gpu_route_dp_jp.json", "hashmaps", "gpu_route_dp_jp.json"),
+            ("runs/gpu_gates/gpu_route_dp_us.json", "hashmaps", "gpu_route_dp_us.json"),
+            ("runs/gpu_gates/basins", "hashmaps", "basins_latest"),
+            # 2) REPLAYS SEPARATELY (slices, masters, shared_notes)
+            ("runs/gpu_gates/slices/jp", "replays/slices", "slices_jp_latest"),
+            ("runs/gpu_gates/slices/us", "replays/slices", "slices_us_latest"),
+            ("runs/ds_swarm/master_live_120star_jp.m64", "replays/masters", "master_live_120star_jp.m64"),
+            ("runs/ds_swarm/shared_notes", "replays/shared_notes", "shared_notes_latest"),
         ):
             p = os.path.join(BASE_DIR, rel)
             if os.path.exists(p):
@@ -4403,14 +4423,14 @@ def cmd_archive(args):
             if sz < min_bytes:
                 continue
             tag = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.relpath(parent, runs_root))
-            res = _archive_push_sync(root_d, subdir="runs", tag=f"offload_{tag}", delete_local=not args.dry_run)
+            res = _archive_push_sync(root_d, subdir="replays/runs", tag=f"offload_{tag}", delete_local=not args.dry_run)
             offloaded.append(res)
             dirs[:] = []
         if args.json:
             print(json.dumps({"ok": True, "offloaded": offloaded}, indent=2))
         else:
             total_mb = sum(x["bytes"] for x in offloaded) / (1024 * 1024)
-            print(f"OFFLOADED {len(offloaded)} old run/ dir(s) ({total_mb:.1f} MB compressed) -> {GDRIVE_ARCHIVE_ROOT}/runs/")
+            print(f"OFFLOADED {len(offloaded)} old run/ dir(s) ({total_mb:.1f} MB compressed) -> {GDRIVE_ARCHIVE_ROOT}/replays/runs/")
         return 0
     return 0
 
