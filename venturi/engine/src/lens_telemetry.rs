@@ -94,6 +94,9 @@ pub struct LensStats {
     pub name: String,
     pub is_stage: bool,
     pub is_rng_lens: bool,
+    /// Pure gate lens (writes no key fields of its own, e.g. `Near`): active iff any child emits.
+    pub is_gate: bool,
+    child_indices: Vec<usize>,
     pub level: Option<u16>,
     pub area: Option<u8>,
     pub min_stars: Option<i16>,
@@ -247,7 +250,27 @@ pub struct LensTelemetry {
 }
 
 impl LensTelemetry {
+    fn param_level(p: &Value) -> Option<u16> {
+        if let Some(l) = p.get("level").and_then(Value::as_u64) {
+            return Some(l as u16);
+        }
+        if let Some(arr) = p.get("levels").and_then(Value::as_array)
+            && arr.len() == 1
+        {
+            return arr[0].as_u64().map(|v| v as u16);
+        }
+        None
+    }
+
     pub fn new(tree: &Tree) -> Self {
+        let mut parent_of = vec![None; tree.insts.len()];
+        for inst in &tree.insts {
+            for &cid in &inst.children {
+                if cid < parent_of.len() {
+                    parent_of[cid] = Some(inst.id);
+                }
+            }
+        }
         let mut lenses = Vec::with_capacity(tree.insts.len().saturating_sub(1));
         let mut oid_to_idx = vec![usize::MAX; tree.insts.len()];
         for inst in &tree.insts {
@@ -257,6 +280,24 @@ impl LensTelemetry {
             let p = &inst.params;
             let idx = lenses.len();
             oid_to_idx[inst.id as usize] = idx;
+            // Inherit level/area from enclosing Stage/parent when omitted on a child lens,
+            // so nearest_miss only measures frames in the lens's actual zone.
+            let mut level = Self::param_level(p);
+            let mut area = p.get("area").and_then(Value::as_u64).map(|v| v as u8);
+            let mut cur = parent_of[inst.id];
+            while let Some(pid) = cur {
+                if level.is_some() && area.is_some() {
+                    break;
+                }
+                let pp = &tree.insts[pid].params;
+                if level.is_none() {
+                    level = Self::param_level(pp);
+                }
+                if area.is_none() {
+                    area = pp.get("area").and_then(Value::as_u64).map(|v| v as u8);
+                }
+                cur = parent_of[pid];
+            }
             lenses.push(LensStats {
                 id: inst.id as u16,
                 kind: inst.kind.clone(),
@@ -266,8 +307,10 @@ impl LensTelemetry {
                     .unwrap_or_else(|| format!("{}#{}", inst.kind, inst.id)),
                 is_stage: inst.kind == "Stage",
                 is_rng_lens: inst.kind == "RngLens",
-                level: p.get("level").and_then(Value::as_u64).map(|v| v as u16),
-                area: p.get("area").and_then(Value::as_u64).map(|v| v as u8),
+                is_gate: inst.fields.is_empty(),
+                child_indices: Vec::new(),
+                level,
+                area,
                 min_stars: p.get("min_stars").and_then(Value::as_i64).map(|v| v as i16),
                 max_stars: p.get("max_stars").and_then(Value::as_i64).map(|v| v as i16),
                 min_coins: p.get("min_coins").and_then(Value::as_i64).map(|v| v as i16),
@@ -294,6 +337,17 @@ impl LensTelemetry {
                 last_active_zone: None,
                 off_ctrl_since_exit: 0,
             });
+        }
+        for inst in &tree.insts {
+            let idx = oid_to_idx[inst.id];
+            if idx == usize::MAX {
+                continue;
+            }
+            lenses[idx].child_indices = inst
+                .children
+                .iter()
+                .filter_map(|&cid| oid_to_idx.get(cid).copied().filter(|&i| i != usize::MAX))
+                .collect();
         }
         let n = lenses.len();
         Self {
@@ -322,6 +376,26 @@ impl LensTelemetry {
                 hit = true;
             }
             self.active_hashes[idx] = Some((h, hit));
+        }
+
+        // Propagate child activity bottom-up to gate-only lenses (`is_gate`, e.g. `Near`)
+        // that write no key fields of their own. Pre-order DFS guarantees children have higher
+        // indices than their parent, so one reverse pass handles arbitrarily nested gates.
+        for idx in (0..self.lenses.len()).rev() {
+            if self.lenses[idx].is_gate && self.active_hashes[idx].is_none() {
+                let mut h = 0xcbf2_9ce4_8422_2325u64;
+                let mut any_child = false;
+                for &cidx in &self.lenses[idx].child_indices {
+                    if let Some((ch, _)) = self.active_hashes[cidx] {
+                        any_child = true;
+                        h ^= ch;
+                        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+                    }
+                }
+                if any_child {
+                    self.active_hashes[idx] = Some((h, false));
+                }
+            }
         }
 
         let ctrl = st.controllable();
@@ -776,5 +850,67 @@ mod tests {
         let j = tel.to_json();
         assert_eq!(j["dead_count"], 2);
         assert_eq!(j["flickering_count"], 1);
+    }
+
+    #[test]
+    fn gate_lens_propagates_child_activity_and_inherits_parent_stage_zone() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "Stage",
+                    "name": "Course_HMC",
+                    "params": { "level": 7, "area": 1 },
+                    "children": [
+                        {
+                            "kind": "Near",
+                            "name": "NearStarGate",
+                            "params": { "bhv": ["bhvStar"], "radius": 1000.0 },
+                            "children": [
+                                {
+                                    "kind": "PosDist",
+                                    "name": "ChildPos",
+                                    "params": { "point": [100.0, 0.0, 0.0], "step": 200.0 }
+                                }
+                            ]
+                        },
+                        {
+                            "kind": "PhaseLens",
+                            "name": "DeadHmcZone",
+                            "params": { "center": [-4400.0, 1750.0, -6900.0], "radius": 500.0 }
+                        }
+                    ]
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut tel = LensTelemetry::new(&tree);
+
+        // Visiting CCM (level 5) right at DeadHmcZone's coordinates must NOT pollute nearest_miss!
+        let mut ccm = st([-4400.0, 1750.0, -6900.0], 20.0, 5, 1, 0);
+        ccm.frame = 10;
+        let k0 = tree.key(&ccm);
+        tel.observe(&ccm, &k0);
+
+        // Visiting HMC (level 7, area 1) near a bhvStar object activates Near -> ChildPos!
+        let mut hmc = st([0.0, 0.0, 0.0], 20.0, 7, 1, 0);
+        hmc.frame = 20;
+        let star = crate::testutil::obj("bhvStar", 1, [200.0, 0.0, 0.0]);
+        hmc.objects = Some(std::sync::Arc::new(vec![star]));
+        let k1 = tree.key(&hmc);
+        tel.observe(&hmc, &k1);
+        tel.finish();
+
+        let gate = tel.lenses.iter().find(|l| l.name == "NearStarGate").unwrap();
+        assert!(gate.is_gate);
+        assert_eq!(gate.active_frames, 1, "Near gate must reflect active child frames");
+        assert!(!gate.is_dead(), "Active Near gate must NOT report as [DEAD]");
+
+        let dead_hmc = tel.lenses.iter().find(|l| l.name == "DeadHmcZone").unwrap();
+        assert!(dead_hmc.is_dead());
+        let miss = dead_hmc.nearest_miss.as_ref().expect("HMC nearest_miss recorded");
+        assert_eq!(miss.frame, 20, "nearest_miss must come from inherited HMC level 7, not CCM f10");
+        assert!(miss.dist_u > 5000.0);
     }
 }

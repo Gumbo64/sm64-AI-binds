@@ -734,20 +734,21 @@ impl Objective for TechThiBlj {
         let Some((site, target_yaw)) = thi_blj_site(st.pos) else {
             return;
         };
-        let chain = long_jumping(st) && st.forward_vel < -1.0;
+        let chain = long_jumping(st) && st.forward_vel <= 20.0;
         let crouch = st.action == ACT_CROUCH_SLIDE;
         let hyper_exit = !chain && st.forward_vel <= -80.0 && hyper_action(st.action);
         if !chain && !crouch && !hyper_exit {
             return;
         }
-        // Site 2 (ledge-seam overhang) only keeps seam-bonked chains (y in [-525, -488], vy <= 10)
-        // east of the x=-2559 seam-wall boundary (or already at hyper speed <= -300), and only
-        // keeps crouch-slide setups right by the seam so dead setups never bloat the archive.
+        // Site 2 (ledge-seam overhang) keeps seam-bonked BLJ chains (y in [-525, -445], vy <= 32,
+        // covering normal BLJ jump-apex frames without flickering while still excluding jumping over
+        // the overhang) east of the x=-2555 seam-wall boundary (or already at hyper speed <= -300),
+        // and only keeps crouch-slide setups right by the seam so dead setups never bloat the archive.
         if site == 2 {
             if chain
-                && (st.pos[1] > -488.0
+                && (st.pos[1] > -445.0
                     || st.pos[1] < -525.0
-                    || st.vel[1] > 10.0
+                    || st.vel[1] > 32.0
                     || (st.pos[0] < -2555.0 && st.forward_vel > -300.0))
             {
                 return;
@@ -766,7 +767,7 @@ impl Objective for TechThiBlj {
                 -2
             }
         } else if chain || hyper_exit {
-            speed_level(-st.forward_vel)
+            speed_level((-st.forward_vel).max(0.0))
         } else {
             0
         };
@@ -1183,6 +1184,23 @@ mod tests {
         let k3 = key_of(&j, 0, &s3);
         assert_eq!(k3.iter().find(|e| e.0 == 0).unwrap().1, 3);
         assert_eq!(k3.iter().find(|e| e.0 == 1).unwrap().1, 1);
+
+        // Site 2 (overhang): normal BLJ jump apex (vy=28, y=-460) stays unbroken, while jumping
+        // high over the overhang (y=-430 or vy=40) or ordinary forward long-jump (fv=20) stays silent.
+        let mut s2_hop = st([-2340.0, -460.0, 4745.0], -18.0, 13, 1, 0);
+        s2_hop.action = ACT_LONG_JUMP;
+        s2_hop.vel[1] = 28.0;
+        s2_hop.yaw = 13262;
+        assert!(!key_of(&j, 0, &s2_hop).is_empty(), "Site 2 BLJ hop apex must stay active");
+        let mut s2_over = s2_hop.clone();
+        s2_over.pos[1] = -430.0;
+        assert!(key_of(&j, 0, &s2_over).is_empty(), "Jumping over Site 2 overhang must stay silent");
+        let mut s1_fwd_lj = s1_lj.clone();
+        s1_fwd_lj.forward_vel = 35.0;
+        assert!(key_of(&j, 0, &s1_fwd_lj).is_empty(), "Forward long jump must stay silent");
+        let mut s1_setup_lj = s1_lj.clone();
+        s1_setup_lj.forward_vel = 17.8;
+        assert!(!key_of(&j, 0, &s1_setup_lj).is_empty(), "Low-speed crouch-slide BLJ launch frame must not flicker off");
 
         // Wrong area (Tiny Island area 2): silent.
         let mut tiny = s3.clone();

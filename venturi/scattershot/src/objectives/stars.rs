@@ -156,9 +156,15 @@ fn rest_pos(o: &Obj) -> [f32; 3] {
 }
 
 /// star.rs `star_of`: (course, index) from the first behaviour byte.
+/// `bhvGrandStar` (in Bowser 3, where `st.course == 18`, `beh_params == 0`) is NOT
+/// BitS's 8-red-coin star `(18, 0)` and must never be rejected when `has_star(18, 0)` is true.
 fn star_of(st: &St, o: &Obj) -> Option<(i16, u8)> {
     let index = (o.beh_params >> 24) as u8;
-    ((1..=24).contains(&st.course) && index <= 6 && !o.bhv_name().contains("Key")).then_some((st.course, index))
+    ((1..=24).contains(&st.course)
+        && index <= 6
+        && !o.bhv_name().contains("Key")
+        && o.bhv_name() != "bhvGrandStar")
+        .then_some((st.course, index))
 }
 
 /// The star a course's bhvHiddenStar gives (triggers.rs `secret_star`).
@@ -579,5 +585,19 @@ mod tests {
         held.held_state = 1;
         let s = with_objects(s, vec![held]);
         assert_eq!(key("CrazyBoxBounce", "{}", &s)[2], (2, 1));
+    }
+
+    #[test]
+    fn grand_star_wanted_even_when_bits_red_coin_star_already_collected() {
+        // In 120-star, Bowser 3 (L34) has course=18 (COURSE_BITS) and bit 0 already set
+        // from BitS's 8-red-coin star; bhvGrandStar has beh_params=0 so star_of MUST return None.
+        let gs = obj("bhvGrandStar", 101, [11.0, 507.0, 6.0]);
+        let mut s = with_objects(at(200.0), vec![gs]);
+        s.level = 34;
+        s.course = 18;
+        s.course_stars[17] = 1 << 0; // BitS red-coin star (#120) already collected
+        assert!(s.has_star(18, 0));
+        let k = key("StarCollect", r#"{"step": 400, "max_dist": 3000, "emit_pos": false}"#, &s);
+        assert!(!k.is_empty(), "StarCollect must remain active for bhvGrandStar in 120-star");
     }
 }

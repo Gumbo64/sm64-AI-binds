@@ -232,14 +232,6 @@
                 }
               }
             ]
-          },
-          {
-            "kind": "TechVcutmBasementSblj",
-            "name": "VCutMBasementSblj_Course_VCutM",
-            "doc": "V029 VCutM SE SBLJ slideVel conservation + Castle Grounds dry-PU undrained Basement Moat Door entry (zero bloat when moat drained or 0 stored speed).",
-            "params": {
-              "grid_log2": 8
-            }
           }
         ]
       },
@@ -466,14 +458,16 @@
             "name": "CourtyardChaseYaw",
             "params": {
               "center": [
-                -800,
-                100,
-                -1900
+                -950,
+                150,
+                -1400
               ],
-              "radius": 1600,
+              "radius": 2200,
               "grid_log2": 8,
               "speed_step": 0,
-              "yaw_sectors": 4
+              "yaw_sectors": 4,
+              "level": 26,
+              "area": 1
             }
           }
         ]
@@ -1571,14 +1565,16 @@
             "name": "BBHMovingPlats",
             "params": {
               "center": [
-                1200.0,
+                1900.0,
                 750.0,
                 1400.0
               ],
-              "radius": 1200.0,
+              "radius": 2100.0,
               "grid_log2": 7,
               "phase_step": 30,
-              "phase_bins": 8
+              "phase_bins": 8,
+              "level": 4,
+              "area": 1
             }
           },
           {
@@ -1974,7 +1970,7 @@
               "bhv": [
                 "bhvTreasureChestBottom"
               ],
-              "radius": 1200.0
+              "radius": 2400.0
             },
             "children": [
               {
@@ -2537,14 +2533,16 @@
             "name": "HMCRollingRocks",
             "params": {
               "center": [
-                -4200.0,
-                1500.0,
-                -4500.0
+                -4400.0,
+                1750.0,
+                -6900.0
               ],
-              "radius": 1400.0,
+              "radius": 2400.0,
               "grid_log2": 7,
               "phase_step": 30,
-              "phase_bins": 8
+              "phase_bins": 8,
+              "level": 7,
+              "area": 1
             }
           },
           {
@@ -3048,7 +3046,7 @@
               "bhv": [
                 "bhvPyramidPillarTouchDetector"
               ],
-              "radius": 1100.0
+              "radius": 6500.0
             },
             "children": [
               {
@@ -4152,17 +4150,7 @@
           ],
           "key_supply_sig": true
         },
-        "children": [
-          {
-            "kind": "StarCollect",
-            "name": "TTMSlideStar",
-            "params": {
-              "step": 600,
-              "max_dist": 1200,
-              "emit_pos": false
-            }
-          }
-        ]
+        "children": []
       },
       {
         "kind": "Stage",
@@ -4276,17 +4264,7 @@
           ],
           "key_supply_sig": true
         },
-        "children": [
-          {
-            "kind": "StarCollect",
-            "name": "TTMSlideEndStar",
-            "params": {
-              "step": 600,
-              "max_dist": 1200,
-              "emit_pos": false
-            }
-          }
-        ]
+        "children": []
       },
       {
         "kind": "Stage",
@@ -5886,7 +5864,7 @@
                 "bhvThwomp2",
                 "bhvTTC2DRotator"
               ],
-              "radius": 950.0
+              "radius": 3500.0
             },
             "children": [
               {
