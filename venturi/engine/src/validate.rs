@@ -792,19 +792,34 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 });
             }
         }
-        if inst.kind == "PhaseLens" {
+        let is_spatial_bloat_kind = inst.kind == "PhaseLens"
+            || inst.kind.starts_with("Tech")
+            || inst.kind.contains("Blj")
+            || inst.kind.contains("HyperWalk");
+        if is_spatial_bloat_kind {
+            let allow_opt_in = inst
+                .params
+                .get("allow_spatial_grid")
+                .and_then(Value::as_bool)
+                .unwrap_or(false);
             let gl = inst.params.get("grid_log2").and_then(Value::as_u64).unwrap_or(0);
-            if gl > 0 && gl < 8 {
-                let label = inst.name.clone().unwrap_or_else(|| format!("PhaseLens#{}", inst.id));
+            let ys = inst.params.get("yaw_sectors").and_then(Value::as_u64).unwrap_or(0);
+            if !allow_opt_in && (gl > 0 || ys > 0) {
+                let label = inst.name.clone().unwrap_or_else(|| format!("{}#{}", inst.kind, inst.id));
+                let code = if inst.kind == "PhaseLens" {
+                    "phase_lens_fine_grid"
+                } else {
+                    "tech_lens_spatial_bloat"
+                };
                 findings.push(Finding {
                     severity: Severity::Warning,
-                    code: "phase_lens_fine_grid",
+                    code,
                     path: label.clone(),
                     message: format!(
-                        "PhaseLens `{label}` sets fine spatial `grid_log2={gl}` (< 8), subdividing Stage cells into {}u voxels",
-                        1u64 << gl
+                        "{} `{label}` sets multiplicative spatial/yaw binning (`grid_log2={gl}`, `yaw_sectors={ys}`), multiplying Stage cells across the region",
+                        inst.kind
                     ),
-                    hint: "Omit `grid_log2` (default 0) on PhaseLens so it partitions strictly by time phase (`<= phase_bins`) and inherits the enclosing Stage's spatial grid.".into(),
+                    hint: "Set `grid_log2: 0` and `yaw_sectors: 0` (or omit both) so the lens inherits the enclosing Stage's spatial grid and stays <= 16v (pass `\"allow_spatial_grid\": true` only for intentional opt-in).".into(),
                 });
             }
         }
@@ -1533,6 +1548,61 @@ mod tests {
             rep_pl_ok.ok && rep_pl_ok.warnings == 0,
             "PhaseLens without grid_log2 must pass with 0 warnings: {:?}",
             rep_pl_ok.findings
+        );
+
+        // TechHyperWalk / TechThiBlj with grid_log2 > 0 or yaw_sectors > 0 must warn;
+        // grid_log2=0 & yaw_sectors=0 (or explicit allow_spatial_grid=true) must pass cleanly!
+        let tech_bad = r#"{
+            "version": "jp",
+            "atlas": {
+                "kind": "Root",
+                "name": "TechRoot",
+                "params": {},
+                "children": [{
+                    "kind": "Stage",
+                    "name": "Course_THI_Huge",
+                    "params": { "level": 13, "area": 1, "stage_bonus": 90 },
+                    "children": [
+                        { "kind": "TechHyperWalk", "name": "THIHyperWalk", "params": { "min_speed": 100.0, "speed_step": 150.0, "grid_log2": 9, "yaw_sectors": 8 } },
+                        { "kind": "TechThiBlj", "name": "THIBljSites", "params": { "grid_log2": 8 } }
+                    ]
+                }]
+            }
+        }"#;
+        let rep_tech_bad = validate_atlas_str("tech_bad.json", tech_bad);
+        let tech_warns = rep_tech_bad
+            .findings
+            .iter()
+            .filter(|f| f.code == "tech_lens_spatial_bloat")
+            .count();
+        assert_eq!(
+            tech_warns, 2,
+            "Both TechHyperWalk(grid_log2=9,yaw=8) and TechThiBlj(grid_log2=8) must warn: {:?}",
+            rep_tech_bad.findings
+        );
+        let tech_ok = tech_bad
+            .replace(r#""grid_log2": 9, "yaw_sectors": 8"#, r#""grid_log2": 0, "yaw_sectors": 0"#)
+            .replace(r#""grid_log2": 8"#, r#""grid_log2": 0"#);
+        let rep_tech_ok = validate_atlas_str("tech_ok.json", &tech_ok);
+        assert!(
+            rep_tech_ok.ok && rep_tech_ok.warnings == 0,
+            "TechHyperWalk & TechThiBlj with grid_log2=0, yaw_sectors=0 must pass with 0 warnings: {:?}",
+            rep_tech_ok.findings
+        );
+        let tech_opt_in = tech_bad.replace(
+            r#""grid_log2": 8"#,
+            r#""grid_log2": 8, "allow_spatial_grid": true"#,
+        );
+        let rep_opt_in = validate_atlas_str("tech_opt_in.json", &tech_opt_in);
+        assert_eq!(
+            rep_opt_in
+                .findings
+                .iter()
+                .filter(|f| f.code == "tech_lens_spatial_bloat")
+                .count(),
+            1,
+            "allow_spatial_grid=true must opt out of tech_lens_spatial_bloat warning: {:?}",
+            rep_opt_in.findings
         );
     }
 }

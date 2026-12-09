@@ -171,7 +171,7 @@
             "name": "VCutMBasementSblj_CastleGrounds",
             "doc": "V029 VCutM SE SBLJ slideVel conservation + Castle Grounds dry-PU undrained Basement Moat Door entry (zero bloat when moat drained or 0 stored speed).",
             "params": {
-              "grid_log2": 8
+              "grid_log2": 0
             }
           }
         ]
@@ -1602,7 +1602,7 @@
             "name": "VCutMBasementSblj_VCutM_SBLJ",
             "doc": "V029 VCutM SE SBLJ uncapped log1.5 ladder + diagonal PU void exit.",
             "params": {
-              "grid_log2": 8
+              "grid_log2": 0
             }
           }
         ]
@@ -4383,20 +4383,20 @@
           {
             "kind": "TechThiBlj",
             "name": "THIBljSites",
-            "doc": "Decoded 7310M THI Huge Island BLJ sites (hillside two-stage -> Red Coin Cave, low-ceiling overhang -> island HyperWalk, east 7-deg ramp -> Koopa Flag); anti-bloat gated to active BLJ/crouch/hyper states.",
+            "doc": "Decoded 7310M THI Huge Island BLJ sites (hillside two-stage -> Red Coin Cave, low-ceiling overhang -> island HyperWalk, east 7-deg ramp -> Koopa Flag); anti-bloat gated to active BLJ/crouch/hyper states (<=15v).",
             "params": {
-              "grid_log2": 8
+              "grid_log2": 0
             }
           },
           {
             "kind": "TechHyperWalk",
             "name": "THIHyperWalk",
-            "doc": "Preserves post-BLJ hyperspeed walking/air buckets (|fv|>=100) across THI Huge Island.",
+            "doc": "Preserves post-BLJ hyperspeed walking/air buckets (|fv|>=100) across THI Huge Island (<=12v).",
             "params": {
               "min_speed": 100.0,
-              "speed_step": 75.0,
-              "grid_log2": 9,
-              "yaw_sectors": 8
+              "speed_step": 150.0,
+              "grid_log2": 0,
+              "yaw_sectors": 0
             }
           },
           {
@@ -4413,10 +4413,11 @@
               "area": 1,
               "min_coins": 85,
               "max_coins": 99,
-              "step": 200.0,
-              "max_bucket": 10,
-              "near_step": 80.0,
-              "near_max": 6,
+              "max_dist": 2100.0,
+              "step": 300.0,
+              "max_bucket": 3,
+              "near_step": 150.0,
+              "near_max": 1,
               "near_gate": 700.0
             }
           },
@@ -5552,9 +5553,9 @@
             "name": "RRCarpetBlj",
             "params": {
               "min_speed": 180.0,
-              "speed_step": 60.0,
-              "grid_log2": 9,
-              "yaw_sectors": 8
+              "speed_step": 150.0,
+              "grid_log2": 0,
+              "yaw_sectors": 0
             }
           }
         ]

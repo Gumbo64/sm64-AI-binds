@@ -193,9 +193,6 @@ fn platform_addrs() -> &'static [u32] {
 fn seven() -> u32 {
     7
 }
-fn sixteen() -> u32 {
-    16
-}
 fn three() -> u32 {
     3
 }
@@ -259,11 +256,11 @@ pub struct TechBlj {
     pub radius: Option<f32>,
     pub min: Option<[f32; 3]>,
     pub max: Option<[f32; 3]>,
-    #[serde(default = "seven")]
+    #[serde(default)]
     pub grid_log2: u32,
     #[serde(default = "hundred")]
     pub pos_speed: f32,
-    #[serde(default = "sixteen")]
+    #[serde(default)]
     pub yaw_sectors: u32,
     pub yaw_toward: Option<[f32; 2]>,
     #[serde(default = "forty_five")]
@@ -311,19 +308,21 @@ impl TechBlj {
         if self.need_setup && sup == 0 && !chain {
             return;
         }
-        if -st.forward_vel < self.pos_speed || !chain {
+        if self.grid_log2 > 0 && (-st.forward_vel < self.pos_speed || !chain) {
             cx.put(0, pack_pos(st.pos, self.grid_log2));
         }
         cx.put(1, ph);
         cx.put(2, bs);
-        cx.put(3, match self.yaw_toward {
-            Some([x, z]) => {
-                let target = (x.atan2(z) / std::f32::consts::TAU * 65536.0).round() as i32 as i16;
-                let range = (self.yaw_fine_deg / 360.0 * 65536.0) as i32;
-                yaw_bucket(st.yaw, target, range, self.yaw_fine_sectors, self.yaw_coarse_sectors)
-            }
-            None => yaw_sector(st.yaw, self.yaw_sectors),
-        });
+        if self.yaw_toward.is_some() || self.yaw_sectors > 0 {
+            cx.put(3, match self.yaw_toward {
+                Some([x, z]) => {
+                    let target = (x.atan2(z) / std::f32::consts::TAU * 65536.0).round() as i32 as i16;
+                    let range = (self.yaw_fine_deg / 360.0 * 65536.0) as i32;
+                    yaw_bucket(st.yaw, target, range, self.yaw_fine_sectors, self.yaw_coarse_sectors)
+                }
+                None => yaw_sector(st.yaw, self.yaw_sectors),
+            });
+        }
         cx.put(4, sup);
         cx.all_children();
     }
@@ -335,7 +334,7 @@ impl Objective for TechBlj {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -379,20 +378,16 @@ pub struct TechBljAny;
 
 #[derive(Deserialize)]
 struct AnyParams {
-    #[serde(default = "eight")]
+    #[serde(default)]
     grid_log2: u32,
     #[serde(default = "yes")]
     extra_kinds: bool,
     #[serde(default = "yes")]
     need_setup: bool,
-    #[serde(default = "sixteen")]
+    #[serde(default)]
     yaw_sectors: u32,
     #[serde(default = "hundred")]
     pos_speed: f32,
-}
-
-fn eight() -> u32 {
-    8
 }
 
 impl TechBljAny {
@@ -436,9 +431,9 @@ struct LbljParams {
     max_stars: i32,
     #[serde(default = "radius_2600")]
     radius: f32,
-    #[serde(default = "seven")]
+    #[serde(default)]
     grid_log2: u32,
-    #[serde(default = "sixteen")]
+    #[serde(default)]
     yaw_sectors: u32,
     yaw_toward: Option<[f32; 2]>,
 }
@@ -501,11 +496,13 @@ pub struct TechHyperWalk {
     pub max: Option<[f32; 3]>,
     #[serde(default = "hundred")]
     pub min_speed: f32,
-    #[serde(default = "fifty")]
+    #[serde(default = "one_fifty")]
     pub speed_step: f32,
-    #[serde(default = "nine")]
+    #[serde(default = "eleven_i32")]
+    pub max_speed_bucket: i32,
+    #[serde(default)]
     pub grid_log2: u32,
-    #[serde(default = "sixteen")]
+    #[serde(default)]
     pub yaw_sectors: u32,
     pub goal_toward: Option<[f32; 2]>,
     #[serde(default = "forty_five")]
@@ -516,8 +513,23 @@ pub struct TechHyperWalk {
     pub yaw_coarse_sectors: u32,
 }
 
-fn nine() -> u32 {
-    9
+fn eleven_i32() -> i32 {
+    11
+}
+
+/// Maps `|fv| >= min_speed` into `0..=max_bucket` (`<= 12` monotonic tiers):
+/// linear in `speed_step` for tiers `0..=3`, then logarithmic (`2.6×`/tier) up to `1M+`
+/// so both THI HyperWalk (`100..700`) and RR Carpet BLJ (`180..986k`) advance cleanly
+/// without `air`-oscillation loops or `4,000×` spatial/yaw bloat.
+fn hyperwalk_speed_tier(spd: f32, min_speed: f32, step: f32, max_bucket: i32) -> i32 {
+    let step = step.max(1.0);
+    let lin_top = min_speed + 4.0 * step;
+    let raw = if spd < lin_top {
+        ((spd - min_speed).max(0.0) / step).floor() as i32
+    } else {
+        4 + ((spd / lin_top).ln() / 2.6_f32.ln()).floor().max(0.0) as i32
+    };
+    raw.clamp(0, max_bucket.clamp(0, 11))
 }
 
 /// The hyperwalk.rs base actions (low bits and flags of the action).
@@ -570,7 +582,7 @@ impl Objective for TechHyperWalk {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
@@ -582,20 +594,23 @@ impl Objective for TechHyperWalk {
         {
             return;
         }
-        cx.put(0, pack_pos(st.pos, self.grid_log2));
-        cx.put(1, bucket(st.forward_vel.abs(), self.speed_step));
-        cx.put(
-            2,
-            heading(
-                motion_yaw(st),
-                self.goal_toward,
-                self.yaw_sectors,
-                self.yaw_fine_deg,
-                self.yaw_fine_sectors,
-                self.yaw_coarse_sectors,
-            ),
-        );
-        cx.put(3, (st.action & ACT_FLAG_AIR != 0) as i32);
+        if self.grid_log2 > 0 {
+            cx.put(0, pack_pos(st.pos, self.grid_log2));
+        }
+        cx.put(1, hyperwalk_speed_tier(st.forward_vel.abs(), self.min_speed, self.speed_step, self.max_speed_bucket));
+        if self.goal_toward.is_some() || self.yaw_sectors > 0 {
+            cx.put(
+                2,
+                heading(
+                    motion_yaw(st),
+                    self.goal_toward,
+                    self.yaw_sectors,
+                    self.yaw_fine_deg,
+                    self.yaw_fine_sectors,
+                    self.yaw_coarse_sectors,
+                ),
+            );
+        }
         cx.all_children();
     }
 }
@@ -633,7 +648,7 @@ pub struct TechHyperClimb {
     pub vspeed_step: f32,
     #[serde(default = "fifty")]
     pub speed_step: f32,
-    #[serde(default = "nine")]
+    #[serde(default)]
     pub grid_log2: u32,
 }
 
@@ -656,7 +671,7 @@ impl Objective for TechHyperClimb {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
@@ -669,7 +684,9 @@ impl Objective for TechHyperClimb {
             return;
         }
         let air = st.action & ACT_FLAG_AIR != 0;
-        cx.put(0, pack_pos(st.pos, self.grid_log2));
+        if self.grid_log2 > 0 {
+            cx.put(0, pack_pos(st.pos, self.grid_log2));
+        }
         cx.put(1, (air && st.vel[1] >= self.launch_vy) as i32);
         cx.put(2, bucket(st.pos[1] - self.base_y, self.height_step));
         cx.put(3, if air { bucket(st.vel[1], self.vspeed_step) } else { 0 });
@@ -697,7 +714,7 @@ impl Objective for TechHyperClimb {
 /// ```
 #[derive(Deserialize)]
 pub struct TechThiBlj {
-    #[serde(default = "eight")]
+    #[serde(default)]
     pub grid_log2: u32,
     #[serde(default = "hundred")]
     pub pos_speed: f32,
@@ -705,14 +722,14 @@ pub struct TechThiBlj {
 
 const LEVEL_THI: u16 = 13;
 
-/// Returns `(site_id 1..=3, target_yaw)` if `p` is inside one of the 3 decoded THI BLJ sites.
-fn thi_blj_site(p: [f32; 3]) -> Option<(i32, i16)> {
+/// Returns `site_id 1..=3` if `p` is inside one of the 3 decoded THI BLJ sites.
+fn thi_blj_site(p: [f32; 3]) -> Option<i32> {
     if in_box(p, [-3000.0, -3300.0, 2800.0], [-900.0, -1800.0, 5800.0]) {
-        Some((1, -6680))
+        Some(1)
     } else if in_box(p, [-3800.0, -700.0, 4100.0], [-2000.0, -300.0, 5050.0]) {
-        Some((2, 13262))
+        Some(2)
     } else if in_box(p, [5200.0, -2200.0, -5200.0], [6300.0, -1350.0, -200.0]) {
-        Some((3, -10))
+        Some(3)
     } else {
         None
     }
@@ -724,14 +741,14 @@ impl Objective for TechThiBlj {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
         if st.level != LEVEL_THI || st.area != 1 || !controllable(st) || st.holding {
             return;
         }
-        let Some((site, target_yaw)) = thi_blj_site(st.pos) else {
+        let Some(site) = thi_blj_site(st.pos) else {
             return;
         };
         let chain = long_jumping(st) && st.forward_vel <= 20.0;
@@ -757,30 +774,29 @@ impl Objective for TechThiBlj {
                 return;
             }
         }
-        let ph = if hyper_exit { 4 } else { phase(st) };
-        let bs = if chain && site == 2 && -st.forward_vel < 16.0 {
-            if -st.forward_vel >= 10.0 {
-                0
-            } else if -st.forward_vel >= 4.5 {
-                -1
+        // Anti-bloat cap (`<= 15v` across all 3 sites when `grid_log2 == 0`):
+        // - crouch setup:  (site, phase=3, bspeed=0)       [1 state/site]
+        // - active chain:  (site, phase=1, bspeed=1..=3)   [3 monotonic tiers/site]
+        // - hyper exit:    (site, phase=4, bspeed=4)       [1 state/site]
+        let (ph, bs) = if hyper_exit {
+            (4, 4)
+        } else if chain {
+            let back = (-st.forward_vel).max(0.0);
+            let tier = if back >= 160.0 {
+                3
+            } else if back >= 45.0 {
+                2
             } else {
-                -2
-            }
-        } else if chain || hyper_exit {
-            speed_level((-st.forward_vel).max(0.0))
+                1
+            };
+            (1, tier)
         } else {
-            0
+            (3, 0)
         };
-        // ±35° fine window (5 fine sectors, 3 coarse outside) around the site's BLJ facing.
-        let range = (35.0_f32 / 360.0 * 65536.0) as i32;
-        let yb = yaw_bucket(st.yaw, target_yaw, range, 5, 3);
         cx.put(0, site);
         cx.put(1, ph);
         cx.put(2, bs);
-        cx.put(3, yb);
-        if -st.forward_vel < self.pos_speed {
-            // Site 2's seam wall is only ~250u wide (`x in [-2555, -2290]`): use 32u (`grid_log2=5`)
-            // bins for active seam chains so distinct integer-truncation spots don't alias into 1 cell!
+        if self.grid_log2 > 0 && -st.forward_vel < self.pos_speed {
             let g = if site == 2 && chain { self.grid_log2.min(5) } else { self.grid_log2 };
             cx.put(4, pack_pos(st.pos, g));
         }
@@ -802,7 +818,7 @@ impl Objective for TechThiBlj {
 /// ```
 #[derive(Deserialize)]
 pub struct TechVcutmBasementSblj {
-    #[serde(default = "eight")]
+    #[serde(default)]
     pub grid_log2: u32,
 }
 
@@ -827,7 +843,7 @@ impl Objective for TechVcutmBasementSblj {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
@@ -866,7 +882,7 @@ impl Objective for TechVcutmBasementSblj {
             cx.put(0, stage);
             cx.put(1, sblj_rung(st.forward_vel.abs().max(stored)));
             cx.put(2, yaw_sector(st.yaw, 16));
-            if st.forward_vel.abs() < 500.0 {
+            if self.grid_log2 > 0 && st.forward_vel.abs() < 500.0 {
                 cx.put(3, pack_pos(st.pos, self.grid_log2));
             }
             cx.all_children();
@@ -926,7 +942,9 @@ impl Objective for TechVcutmBasementSblj {
                 cx.put(0, stage);
                 cx.put(1, sblj_rung(stored.max(spd)));
                 cx.put(2, yaw_sector(st.yaw, if stage == 61 { 16 } else { 8 }));
-                cx.put(3, pack_pos(st.pos, self.grid_log2));
+                if self.grid_log2 > 0 {
+                    cx.put(3, pack_pos(st.pos, self.grid_log2));
+                }
             }
             cx.all_children();
         }
@@ -1001,7 +1019,7 @@ mod tests {
 
     #[test]
     fn phases_and_pos_dropped_at_speed() {
-        let j = schema("TechBlj", BLJ);
+        let j = schema("TechBlj", r#"{"center": [0, 0, 0], "radius": 500, "grid_log2": 7}"#);
         let air = key_of(&j, 0, &lj([0.0, 0.0, 0.0], -30.0, ACT_LONG_JUMP));
         let land = key_of(&j, 0, &lj([0.0, 0.0, 0.0], -30.0, ACT_LONG_JUMP_LAND));
         assert_ne!(air, land);
@@ -1009,9 +1027,13 @@ mod tests {
         let fast = |x: f32| key_of(&j, 0, &lj([x, 0.0, 0.0], -150.0, ACT_LONG_JUMP_LAND));
         assert!(fast(0.0).iter().all(|e| e.0 != 0));
         assert_eq!(fast(0.0), fast(300.0));
-        // Slow: position matters.
+        // Slow with explicit grid_log2=7: position matters.
         let slow = |x: f32| key_of(&j, 0, &lj([x, 0.0, 0.0], -30.0, ACT_LONG_JUMP_LAND));
         assert_ne!(slow(0.0), slow(300.0));
+        // Default TechBlj (grid_log2=0, yaw_sectors=0): omits pos & yaw to prevent multiplicative bloat.
+        let j_def = schema("TechBlj", BLJ);
+        let k_def = key_of(&j_def, 0, &lj([0.0, 0.0, 0.0], -30.0, ACT_LONG_JUMP_LAND));
+        assert!(k_def.iter().all(|e| e.0 != 0 && e.0 != 3));
     }
 
     #[test]
@@ -1098,23 +1120,42 @@ mod tests {
         let mut s = st([0.0, 0.0, 0.0], 99.0, 9, 1, 0);
         assert!(key_of(&j, 0, &s).is_empty());
         s.forward_vel = -100.0;
-        assert!(!key_of(&j, 0, &s).is_empty());
+        let k0 = key_of(&j, 0, &s);
+        assert!(!k0.is_empty());
+        // Default TechHyperWalk omits pos (0) and yaw (2) to prevent 4,000x multiplicative bloat!
+        assert!(k0.iter().all(|e| e.0 != 0 && e.0 != 2));
         let sp = |fv: f32| {
             let mut s = s.clone();
             s.forward_vel = fv;
             key_of(&j, 0, &s).iter().find(|e| e.0 == 1).unwrap().1
         };
-        assert_eq!(sp(-149.0), 2);
-        assert_eq!(sp(-150.0), 3);
-        // Moving backwards at yaw y is the same heading as forwards at y + 0x8000.
-        let mut a = s.clone();
-        a.forward_vel = -200.0;
-        a.yaw = 0;
-        let mut b = s.clone();
-        b.forward_vel = 200.0;
-        b.yaw = i16::MIN;
-        assert_eq!(key_of(&j, 0, &a), key_of(&j, 0, &b));
+        // Default speed_step=150, 0..=11 hybrid linear/log tiers -> <= 12 distinct keys (no air oscillation)!
+        assert_eq!(sp(-100.0), 0);
+        assert_eq!(sp(-250.0), 1);
+        assert_eq!(sp(-400.0), 2);
+        assert_eq!(sp(-550.0), 3);
+        assert!(sp(-20_000.0) > sp(-2_000.0));
+        assert_eq!(sp(-950_000.0), 11);
+        // Exhaustive sweep across positions, yaws, speeds, and air/ground stays <= 12 distinct keys.
+        let mut seen = std::collections::BTreeSet::new();
+        for &act in &[0x0400_0440u32, 0x0300_0888, 0x0100_088C, 0x0400_0470] {
+            for &fv in &[-100.0f32, -160.0, -320.0, -480.0, -640.0, -900.0, -50_000.0, -986_000.0, 250.0] {
+                for &yaw in &[0i16, 4096, 8192, -16384, -24604] {
+                    for &x in &[-5000.0f32, 0.0, 2500.0, 7200.0] {
+                        let mut t = st([x, 0.0, -x], fv, 13, 1, 0);
+                        t.action = act;
+                        t.yaw = yaw;
+                        let k = key_of(&j, 0, &t);
+                        if !k.is_empty() {
+                            seen.insert(k);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 12, "TechHyperWalk must stay <= 12 distinct keys, got {}", seen.len());
         // Not an allowed action: silent.
+        let mut a = s.clone();
         a.action = 0x0C40_0201;
         assert!(key_of(&j, 0, &a).is_empty());
     }
@@ -1143,19 +1184,20 @@ mod tests {
 
     #[test]
     fn thi_blj_sites_and_anti_bloat_gate() {
-        let j = schema("TechThiBlj", r#"{"grid_log2": 8}"#);
+        let j = schema("TechThiBlj", r#"{"grid_log2": 0}"#);
 
         // Ordinary walking on the beach slope: silent (zero bloat).
         let walk = st([-2600.0, -3150.0, 5475.0], 32.0, 13, 1, 0);
         assert!(key_of(&j, 0, &walk).is_empty());
 
-        // Site 1 (hillside): crouch slide setup + backwards LJ chain emits monotonic bspeed rungs.
+        // Site 1 (hillside): crouch slide setup + backwards LJ chain emits monotonic bspeed tiers.
         let mut s1 = walk.clone();
         s1.action = ACT_CROUCH_SLIDE;
         s1.yaw = -6680;
         let k_crouch = key_of(&j, 0, &s1);
         assert_eq!(k_crouch.iter().find(|e| e.0 == 0).unwrap().1, 1);
         assert_eq!(k_crouch.iter().find(|e| e.0 == 1).unwrap().1, 3);
+        assert!(k_crouch.iter().all(|e| e.0 != 3 && e.0 != 4), "grid_log2=0 must omit yaw & pos");
 
         let mut s1_lj = walk.clone();
         s1_lj.action = ACT_LONG_JUMP_LAND;
@@ -1165,8 +1207,7 @@ mod tests {
         s1_lj.forward_vel = -251.0;
         let k_high = key_of(&j, 0, &s1_lj);
         assert!(k_high.iter().find(|e| e.0 == 2).unwrap().1 > k_low.iter().find(|e| e.0 == 2).unwrap().1);
-        // Above pos_speed (100), pos field (4) is omitted so hyperspeed doesn't splinter.
-        assert!(k_low.iter().any(|e| e.0 == 4));
+        assert!(!k_low.iter().any(|e| e.0 == 4));
         assert!(!k_high.iter().any(|e| e.0 == 4));
 
         // Site 2 (overhang): site=2, post-BLJ HyperWalk exit emits phase=4.
@@ -1184,6 +1225,31 @@ mod tests {
         let k3 = key_of(&j, 0, &s3);
         assert_eq!(k3.iter().find(|e| e.0 == 0).unwrap().1, 3);
         assert_eq!(k3.iter().find(|e| e.0 == 1).unwrap().1, 1);
+
+        // Exhaustive sweep across all 3 sites, actions, yaws, speeds, and positions: <= 15 distinct keys!
+        let mut seen = std::collections::BTreeSet::new();
+        for &pos in &[
+            [-2600.0, -3150.0, 5475.0],
+            [-1200.0, -2000.0, 3200.0],
+            [-2340.0, -500.0, 4745.0],
+            [5735.0, -1800.0, -2500.0],
+            [6100.0, -1500.0, -4000.0],
+        ] {
+            for &act in &[ACT_CROUCH_SLIDE, ACT_LONG_JUMP, ACT_LONG_JUMP_LAND, 0x0400_0440] {
+                for &fv in &[15.0f32, -10.0, -30.0, -80.0, -140.0, -300.0, -800.0] {
+                    for &yaw in &[-6680i16, 0, 13262, -20000] {
+                        let mut t = st(pos, fv, 13, 1, 0);
+                        t.action = act;
+                        t.yaw = yaw;
+                        let k = key_of(&j, 0, &t);
+                        if !k.is_empty() {
+                            seen.insert(k);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 15, "TechThiBlj must stay <= 15 distinct keys across all 3 sites, got {}", seen.len());
 
         // Site 2 (overhang): normal BLJ jump apex (vy=28, y=-460) stays unbroken, while jumping
         // high over the overhang (y=-430 or vy=40) or ordinary forward long-jump (fv=20) stays silent.
@@ -1210,7 +1276,7 @@ mod tests {
 
     #[test]
     fn vcutm_basement_sblj_lens_separates_stored_speed_and_pu_stages() {
-        let j = schema("TechVcutmBasementSblj", r#"{"grid_log2": 8}"#);
+        let j = schema("TechVcutmBasementSblj", r#"{"grid_log2": 0}"#);
 
         // 1. Normal walking in L16A1 (0 stored speed): silent (zero bloat).
         let mut g0 = st([-3799.0, -1201.0, -5804.0], 0.0, 16, 1, 0);
