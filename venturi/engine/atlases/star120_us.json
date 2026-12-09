@@ -264,7 +264,7 @@
               "max_stars": 15,
               "controllable_only": true,
               "rng_buckets": 8,
-              "gt_mod": 32,
+              "gt_mod": 3,
               "target_seeds": [
                 53507
               ]
@@ -282,7 +282,7 @@
                 -461
               ],
               "radius": 350,
-              "min_stars": 21,
+              "min_stars": 19,
               "max_stars": 21,
               "controllable_only": true,
               "rng_buckets": 16,
@@ -540,7 +540,7 @@
             "kind": "TuxieReturnBaby",
             "name": "CCMTuxie",
             "params": {
-              "step": 600,
+              "step": 1500,
               "max_dist": 1400
             }
           },
@@ -3085,7 +3085,7 @@
                 "kind": "PyramidPillarTouch",
                 "name": "SSLPillarTouch",
                 "params": {
-                  "step": 350
+                  "step": 2200
                 }
               }
             ]
@@ -3839,11 +3839,11 @@
               "max_stars": 112,
               "controllable_only": true,
               "grid_log2": 0,
-              "rng_buckets": 24,
+              "rng_buckets": 16,
               "gt_mod": 0,
               "target_seeds_file": "basins/ttc100c_gpu_op8_top512.json"
             },
-            "doc": "RTX 4080 Op 8 full 65,536-seed screen top-512 TTC:100c+S6 passing seeds plus 7310M 0x7316 (basins/ttc100c_gpu_op8_top512.json)."
+            "doc": "Pre-TTC clock-painting hub RNG lens (L6A2 upstairs). RTX 4080 Op 8 full 65,536-seed screen top-512 TTC:100c+S6 passing seeds plus master 0x7316 (basins/ttc100c_gpu_op8_top512.json). Collapsed to single hit lane; rng_buckets*gt_mod<=16; silent outside hub/star window."
           },
           {
             "kind": "Lens",
@@ -3924,13 +3924,9 @@
               "max_stars": 89,
               "controllable_only": true,
               "rng_buckets": 16,
-              "gt_mod": 64,
-              "target_seeds": [
-                16190,
-                48433
-              ]
+              "gt_mod": 1
             },
-            "doc": "US 7310M SL:100c exact period gt_mod=64; snow zone L10A1 yields 20 unique Class B 0f exit deltas (stick_micro_1_3u + cam taps)."
+            "doc": "Route-independent RNG diversity before the SL painting: 16 seed buckets (no verbatim target seeds), no gt multiplier. SL:100c Moneybag dupe is RNG-basin dependent; snow zone L10A1 yields 20 unique Class B 0f exit deltas (stick_micro_1_3u + cam taps)."
           },
           {
             "kind": "RngLens",
@@ -4407,8 +4403,15 @@
               "bhv": [
                 "bhvFirePiranhaPlant"
               ],
-              "max_count": 5
-            }
+              "max_count": 5,
+              "level": 13,
+              "area": 2,
+              "star_missing": [
+                13,
+                1
+              ]
+            },
+            "doc": "THI S1 giant piranha plants (Huge Island L13A2 only); silent in Tiny Island and after S1 collected."
           },
           {
             "kind": "FirePiranhaHit",
@@ -4845,6 +4848,7 @@
                 "Coins::Reach100": 32.0,
                 "Coins::Milestone": 20.0,
                 "TwoStar::CoinRun": 32.0,
+                "Moneybag::DupeOscillate": 32.0,
                 "TwoStar::WingRing": 32.0,
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
@@ -4908,7 +4912,7 @@
           {
             "kind": "RngLens",
             "name": "SLMoneybagMeadowRng",
-            "doc": "Exact bhvMoneybagHidden (-2400, 1177, -4200) meadow & post-Igloo exit (Both_RNG_and_GT).",
+            "doc": "Route-independent meadow Milestone Lane for the SL:100c moneybag burst (-2400,1177,-4200). v86-r2: the old 16-value (rng 4 x gt 4) keying was the #1 cell sink (94k cells, 0 hits) and forced replay of the reference RNG; now a single lane, still silent outside the active coin window / zone / controllable frames.",
             "params": {
               "level": 10,
               "area": 1,
@@ -4919,8 +4923,8 @@
               ],
               "radius": 750.0,
               "grid_log2": 0,
-              "rng_buckets": 4,
-              "gt_mod": 4,
+              "rng_buckets": 0,
+              "gt_mod": 0,
               "gt_step": 15,
               "min_coins": 10,
               "max_coins": 95,
@@ -4945,7 +4949,7 @@
                 "kind": "ShellRide",
                 "name": "SLShell",
                 "params": {
-                  "step": 350
+                  "step": 700
                 }
               }
             ]
@@ -5731,9 +5735,9 @@
             "Platform::Ride": 16.0,
             "Pole::Climb": 16.0,
             "WallKick::Climb": 10.0,
-            "BlueCoinSwitch::Press": 18.0,
-            "BlueCoinSwitch::Pound": 18.0,
-            "BlueCoinSwitch::Run": 18.0,
+            "BlueCoinSwitch::Press": 0.0,
+            "BlueCoinSwitch::Pound": 0.0,
+            "BlueCoinSwitch::Run": 0.0,
             "RedCoin::Next": 22.0
           },
           "progress": {
@@ -5766,8 +5770,8 @@
                 "Coins::Milestone": 20.0,
                 "TwoStar::CoinRun": 32.0,
                 "TwoStar::WingRing": 32.0,
-                "BlueCoinSwitch::Press": 24.0,
-                "BlueCoinSwitch::Run": 28.0,
+                "BlueCoinSwitch::Press": 0.0,
+                "BlueCoinSwitch::Run": 0.0,
                 "HiddenBlueCoin::Collect": 28.0,
                 "Coins::Spawn100NearStar": 36.0
               }
@@ -5824,10 +5828,21 @@
           {
             "kind": "CloneHoldLens",
             "name": "TTCCloneHold",
+            "doc": "v86: no `bhv` param on purpose. TTC spawns 2 native bob-ombs (slots 91/92), so with bhv=bhvBobomb clone_count>1 fired on 96% of TTC cells. Without bhv the lens is silent unless Mario actually holds an object.",
+            "params": {
+              "level": 14,
+              "area": 1
+            }
+          },
+          {
+            "kind": "TTCPendulumAccel",
+            "name": "TTCPendulumOpening",
+            "doc": "v86: 2026 TTC IL opening dives onto pendulum obj[11] that drew oTTCPendulumAngleAccel=42 (fast) vs 13 (slow). 2 values (1 slow / 2 fast), silent >1200u (1500u grazed the edge -> audit FLICKER at 124187) or after the first coin (max_coins 0: opening only; V93 100c passes flickered), outside L14A1, or when stopped. Route-independent: loaded object outcome only.",
             "params": {
               "level": 14,
               "area": 1,
-              "bhv": "bhvBobomb"
+              "max_dist": 1200.0,
+              "max_coins": 0
             }
           },
           {
@@ -5850,7 +5865,7 @@
           {
             "kind": "RngLens",
             "name": "TTCLowerRng",
-            "doc": "Lower cog/pendulum choke \u2014 proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds.",
+            "doc": "Lower cog/pendulum choke — proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds. 24 seed buckets = the wide-RngLens cap (rng_buckets*gt_mod<=24), splitting the 8-bucket collision cycles that caused ~29 controllable loops.",
             "params": {
               "level": 14,
               "area": 1,
@@ -5865,7 +5880,7 @@
                 2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 8,
+              "rng_buckets": 24,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
@@ -5880,7 +5895,7 @@
           {
             "kind": "RngLens",
             "name": "TTCMidChokeRng",
-            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) \u2014 saturated 24/24 buckets in Rung 4 (#109).",
+            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109).",
             "params": {
               "level": 14,
               "area": 1,

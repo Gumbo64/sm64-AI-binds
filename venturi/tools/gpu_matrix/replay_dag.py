@@ -201,6 +201,9 @@ CREATE TABLE IF NOT EXISTS edges (
     delta_gt_mod64    INTEGER NOT NULL DEFAULT 0,
     sol_id            TEXT NOT NULL,
     source_m64        TEXT NOT NULL,
+    dur_vis           INTEGER,
+    lag_vis           INTEGER,
+    vi_measured       INTEGER DEFAULT 0,
     FOREIGN KEY (from_node) REFERENCES nodes(node_id),
     FOREIGN KEY (to_node) REFERENCES nodes(node_id),
     FOREIGN KEY (chunk_hash) REFERENCES chunks(chunk_hash)
@@ -237,6 +240,7 @@ def open_dag(db_path: str, *, create: bool = False) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     if create:
         conn.executescript(SCHEMA_SQL)
+    ensure_vi_columns(conn)
     return conn
 
 
@@ -306,7 +310,7 @@ class PackStore:
 # ---------------------------------------------------------------------------
 
 def boundary_node_id(b_idx: int, rng: int, gt_mod64: int, cf: int) -> str:
-    return f"B{b_idx:03d}:{fmt_rng_hex(rng)}:gt{int(gt_mod64) % 64:02d}:cf{int(cf)}"
+    return f"B{b_idx:03d}:{fmt_rng_hex(rng)}:gt{int(gt_mod64) % 64:02d}:cf{int(cf) & 4}"
 
 
 def split_node_id(visit_id: str, frame_off: int) -> str:
@@ -371,14 +375,18 @@ def insert_edge(
     delta_gt_mod64: int,
     sol_id: str,
     source_m64: str,
+    dur_vis: Optional[int] = None,
+    lag_vis: Optional[int] = None,
+    vi_measured: int = 0,
 ) -> None:
+    """Insert an edge; unmeasured edges get `dur_vis = 2 * frame_time`, `lag_vis = 0`."""
     conn.execute(
         """
         INSERT OR REPLACE INTO edges (
             edge_id, rom, visit_id, from_node, to_node, chunk_hash,
             frame_time, delta_vs_base, is_parametric_inv, delta_rng,
-            delta_gt_mod64, sol_id, source_m64
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            delta_gt_mod64, sol_id, source_m64, dur_vis, lag_vis, vi_measured
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             edge_id,
@@ -394,8 +402,408 @@ def insert_edge(
             int(delta_gt_mod64) % 64,
             sol_id,
             source_m64,
+            int(dur_vis) if dur_vis is not None else 2 * int(frame_time),
+            int(lag_vis) if lag_vis is not None else 0,
+            int(vi_measured),
         ),
     )
+
+
+# ---------------------------------------------------------------------------
+# Dual-Objective Costs: frames vs real-N64 VIs (`dur_vis`, `lag_vis`)
+# ---------------------------------------------------------------------------
+#
+# Every edge carries `frame_time` (input frames, = dur_frames) plus
+# `dur_vis` / `lag_vis` / `vi_measured`. Real N64 hardware renders at 30 fps
+# (2 VIs per input frame) when no lag occurs, so an UNMEASURED edge has the
+# effective cost `dur_vis = 2 * frame_time`, `lag_vis = 0`. Queries always use
+# `COALESCE(...)` so legacy rows with NULLs still resolve correctly.
+#
+# `update-vi` (alias `score-vi`) MATCH KEY (most robust key for this schema):
+#   A VI measurement is per *visit* of a concrete movie, while DAG edges may be
+#   prefix/divergent/suffix sub-chunks shared between solutions. We therefore
+#   match measurements to *solutions* (`solution_paths.sol_id`), not raw edges:
+#     key = (span visit indices `span_start..span_end` (from `Vxxx` ids),
+#            SUM(measured dur_frames over the span) == SUM(edge frame_time of the sol),
+#            sol `source_m64` == measured `movie` (realpath OR basename match))
+#   `--loose` drops the source_m64 requirement (prefers `{Vxxx}_base`, else
+#   requires a UNIQUE same-duration candidate). The solution's measured VIs are
+#   written onto its OWNED edges (`edges.sol_id == sol_id`) after subtracting
+#   the effective VIs of edges it borrows from other solutions (shared
+#   prefix/suffix); owned edges split the remainder proportionally to frames
+#   (cumulative rounding => exact sum). Unsplit whole-visit edges get the exact
+#   measured values. Any other edge of the same sol with an identical frame_time
+#   (e.g. `@t` transfer-map edges) receives the full measurement too.
+
+OBJECTIVES = ("frames", "vi")
+VIS_EXPR = "COALESCE(e.dur_vis, 2 * e.frame_time)"
+LAG_EXPR = "COALESCE(e.lag_vis, 0)"
+VI_COLUMNS: Tuple[Tuple[str, str], ...] = (
+    ("dur_vis", "INTEGER"),
+    ("lag_vis", "INTEGER"),
+    ("vi_measured", "INTEGER DEFAULT 0"),
+)
+
+
+def ensure_vi_columns(conn: sqlite3.Connection) -> List[str]:
+    """Backward-compatible migration: add missing `dur_vis/lag_vis/vi_measured` columns to `edges`."""
+    if not conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edges'").fetchone():
+        return []
+    have = {r[1] for r in conn.execute("PRAGMA table_info(edges)")}
+    added: List[str] = []
+    for name, decl in VI_COLUMNS:
+        if name not in have:
+            conn.execute(f"ALTER TABLE edges ADD COLUMN {name} {decl}")
+            added.append(name)
+    if added:
+        conn.execute("UPDATE edges SET dur_vis = 2 * frame_time WHERE dur_vis IS NULL")
+        conn.execute("UPDATE edges SET lag_vis = 0 WHERE lag_vis IS NULL")
+        conn.execute("UPDATE edges SET vi_measured = 0 WHERE vi_measured IS NULL")
+        conn.commit()
+    return added
+
+
+def objective_cost(row: Dict[str, Any], objective: str) -> int:
+    if objective == "frames":
+        return int(row["frame_time"])
+    if objective == "vi":
+        dv = row.get("dur_vis")
+        return int(dv) if dv is not None else 2 * int(row["frame_time"])
+    raise ValueError(f"Unknown objective `{objective}` (expected one of {OBJECTIVES})")
+
+
+def _set_edge_vi(conn: sqlite3.Connection, edge_id: str, dur_vis: int, lag_vis: int) -> None:
+    conn.execute(
+        "UPDATE edges SET dur_vis = ?, lag_vis = ?, vi_measured = 1 WHERE edge_id = ?",
+        (int(dur_vis), max(0, int(lag_vis)), edge_id),
+    )
+
+
+def _apportion(total: int, weights: Sequence[int]) -> List[int]:
+    """Split integer `total` across `weights` with cumulative rounding (exact sum)."""
+    wsum = sum(weights)
+    if not weights:
+        return []
+    if wsum <= 0:
+        out = [0] * len(weights)
+        out[-1] = total
+        return out
+    out: List[int] = []
+    acc_w = 0
+    acc_v = 0
+    for w in weights:
+        acc_w += w
+        tgt = (total * acc_w + wsum // 2) // wsum
+        out.append(tgt - acc_v)
+        acc_v = tgt
+    return out
+
+
+def apply_vi_to_solution(
+    conn: sqlite3.Connection,
+    sol_id: str,
+    dur_vis: int,
+    lag_vis: int,
+    *,
+    dur_frames: Optional[int] = None,
+) -> List[str]:
+    """Write a whole-solution VI measurement onto its DAG edges (see MATCH KEY notes). Returns updated edge ids."""
+    rows = [
+        dict(r)
+        for r in conn.execute(
+            f"""
+            SELECT sp.edge_id, e.sol_id AS owner, e.frame_time,
+                   {VIS_EXPR} AS dur_vis, {LAG_EXPR} AS lag_vis
+            FROM solution_paths sp JOIN edges e ON e.edge_id = sp.edge_id
+            WHERE sp.sol_id = ? ORDER BY sp.seq_idx ASC
+            """,
+            (sol_id,),
+        )
+    ]
+    if not rows:
+        # No solution path: fall back to whole-solution edges owned by sol_id with matching frame_time
+        rows = [
+            dict(r)
+            for r in conn.execute(
+                f"SELECT e.edge_id, e.sol_id AS owner, e.frame_time, {VIS_EXPR} AS dur_vis, {LAG_EXPR} AS lag_vis "
+                "FROM edges e WHERE e.sol_id = ? ORDER BY e.edge_id",
+                (sol_id,),
+            )
+        ]
+        if dur_frames is not None:
+            rows = [r for r in rows if int(r["frame_time"]) == int(dur_frames)]
+        if not rows:
+            raise KeyError(f"Solution `{sol_id}` not found in DAG")
+        for r in rows:
+            _set_edge_vi(conn, r["edge_id"], dur_vis, lag_vis)
+        return [r["edge_id"] for r in rows]
+
+    total_f = sum(int(r["frame_time"]) for r in rows)
+    if dur_frames is not None and int(dur_frames) != total_f:
+        raise ValueError(f"Solution `{sol_id}` spans {total_f}f but measurement has dur_frames={dur_frames}")
+    owned = [r for r in rows if r["owner"] == sol_id]
+    borrowed = [r for r in rows if r["owner"] != sol_id]
+    rem_vis = int(dur_vis) - sum(int(r["dur_vis"]) for r in borrowed)
+    rem_lag = int(lag_vis) - sum(int(r["lag_vis"]) for r in borrowed)
+    if not owned or rem_vis < 0 or rem_lag < 0:
+        owned, rem_vis, rem_lag = rows, int(dur_vis), int(lag_vis)
+    weights = [int(r["frame_time"]) for r in owned]
+    vis_parts = _apportion(rem_vis, weights)
+    lag_parts = _apportion(rem_lag, weights)
+    updated: List[str] = []
+    for r, dv, lv in zip(owned, vis_parts, lag_parts):
+        _set_edge_vi(conn, r["edge_id"], dv, lv)
+        updated.append(r["edge_id"])
+    # Whole-solution sibling edges (e.g. `@t` transfer-map edges) with identical frame_time
+    in_path = {r["edge_id"] for r in rows}
+    for r in conn.execute("SELECT edge_id FROM edges WHERE sol_id = ? AND frame_time = ?", (sol_id, total_f)):
+        if r["edge_id"] not in in_path:
+            _set_edge_vi(conn, r["edge_id"], dur_vis, lag_vis)
+            updated.append(r["edge_id"])
+    return updated
+
+
+def update_edge_vi(conn: sqlite3.Connection, edge_id_or_key: str, dur_vis: int, lag_vis: int) -> List[str]:
+    """Set measured VIs on a single edge (by `edge_id`) or on a whole solution (by `sol_id`)."""
+    if conn.execute("SELECT 1 FROM edges WHERE edge_id = ?", (edge_id_or_key,)).fetchone():
+        _set_edge_vi(conn, edge_id_or_key, dur_vis, lag_vis)
+        return [edge_id_or_key]
+    return apply_vi_to_solution(conn, edge_id_or_key, dur_vis, lag_vis)
+
+
+def _visit_index(vid: Any, fallback: int) -> int:
+    s = str(vid).strip()
+    if s[:1] in ("V", "v") and s[1:].isdigit():
+        return int(s[1:])
+    if s.isdigit():
+        return int(s)
+    return fallback
+
+
+def _same_movie(a: str, b: str) -> bool:
+    if not a or not b:
+        return False
+    ra = os.path.realpath(resolve_local_path(a))
+    rb = os.path.realpath(resolve_local_path(b))
+    return ra == rb or os.path.basename(a) == os.path.basename(b)
+
+
+def _solution_table(conn: sqlite3.Connection, rom: str) -> List[Dict[str, Any]]:
+    return [
+        dict(r)
+        for r in conn.execute(
+            """
+            SELECT sp.sol_id AS sol_id, MIN(sp.span_start) AS span_start, MAX(sp.span_end) AS span_end,
+                   SUM(e.frame_time) AS dur_frames,
+                   (SELECT e2.source_m64 FROM edges e2 WHERE e2.sol_id = sp.sol_id LIMIT 1) AS source_m64
+            FROM solution_paths sp JOIN edges e ON e.edge_id = sp.edge_id
+            WHERE e.rom = ?
+            GROUP BY sp.sol_id
+            """,
+            (rom,),
+        )
+    ]
+
+
+def load_vi_measurements(
+    conn: sqlite3.Connection,
+    rom: str,
+    meas: Dict[str, Any],
+    *,
+    movie: Optional[str] = None,
+    loose: bool = False,
+    dry_run: bool = False,
+) -> Dict[str, Any]:
+    """Bulk-apply a VI-scorer JSON (`{"rom","movie","visits":[{visit,dur_frames,dur_vis,lag_vis}]}`)."""
+    if meas.get("rom") and str(meas["rom"]).lower() != rom:
+        raise ValueError(f"Measurement ROM `{meas.get('rom')}` != DAG ROM `{rom}`")
+    movie = movie or meas.get("movie") or ""
+    by_idx: Dict[int, Dict[str, Any]] = {}
+    for k, mv in enumerate(meas.get("visits", [])):
+        if mv.get("dur_vis") is None:
+            continue
+        by_idx[_visit_index(mv.get("visit", k), k)] = mv
+
+    groups: Dict[Tuple[int, int], List[Dict[str, Any]]] = {}
+    for sol in _solution_table(conn, rom):
+        s0, s1 = int(sol["span_start"]), int(sol["span_end"])
+        span = [by_idx.get(i) for i in range(s0, s1 + 1)]
+        if any(m is None for m in span):
+            continue
+        m_frames = sum(int(m.get("dur_frames", int(m.get("end_frame", 0)) - int(m.get("start_frame", 0)))) for m in span)
+        if m_frames != int(sol["dur_frames"]):
+            continue
+        sol["m_dur_vis"] = sum(int(m["dur_vis"]) for m in span)
+        sol["m_lag_vis"] = sum(int(m.get("lag_vis", 0) or 0) for m in span)
+        sol["m_dur_frames"] = m_frames
+        groups.setdefault((s0, s1), []).append(sol)
+
+    applied: List[Dict[str, Any]] = []
+    skipped: List[Dict[str, Any]] = []
+    for (s0, s1), cands in sorted(groups.items()):
+        chosen = [c for c in cands if _same_movie(c.get("source_m64") or "", movie)]
+        how = "source_m64"
+        if not chosen and loose:
+            base = [c for c in cands if c["sol_id"] == f"V{s0:03d}_base" and s0 == s1]
+            chosen = base or (cands if len(cands) == 1 else [])
+            how = "loose_base" if base else "loose_unique"
+        if not chosen:
+            skipped.append({"span": f"V{s0:03d}..V{s1:03d}", "candidates": [c["sol_id"] for c in cands],
+                            "reason": "no source_m64 match (use --loose)" if not loose else "ambiguous"})
+            continue
+        for c in chosen:
+            eids = [] if dry_run else apply_vi_to_solution(
+                conn, c["sol_id"], c["m_dur_vis"], c["m_lag_vis"], dur_frames=c["m_dur_frames"]
+            )
+            applied.append({
+                "sol_id": c["sol_id"], "span": f"V{s0:03d}..V{s1:03d}", "match": how,
+                "dur_frames": c["m_dur_frames"], "dur_vis": c["m_dur_vis"], "lag_vis": c["m_lag_vis"],
+                "edges_updated": eids,
+            })
+    if not dry_run:
+        conn.commit()
+    return {
+        "rom": rom, "movie": movie, "measured_visits": len(by_idx),
+        "applied": applied, "skipped": skipped, "dry_run": dry_run,
+    }
+
+
+def patch_segment_db_vi(seg_db_file: str, applied: Sequence[Dict[str, Any]]) -> int:
+    """Write `dur_vis`/`lag_vis`/`vi_measured` onto matching solutions of an EXPLICIT segment_db JSON path."""
+    sdb = json.load(open(seg_db_file, "r", encoding="utf-8"))
+    by_sol = {a["sol_id"]: a for a in applied}
+    n = 0
+    for v in sdb.get("visits", []):
+        for sol in v.get("solutions", []):
+            a = by_sol.get(sol.get("sol_id"))
+            if a and int(sol.get("dur", a["dur_frames"])) == int(a["dur_frames"]):
+                sol["dur_vis"] = int(a["dur_vis"])
+                sol["lag_vis"] = int(a["lag_vis"])
+                sol["vi_measured"] = True
+                n += 1
+    tmp = seg_db_file + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as fp:
+        json.dump(sdb, fp, indent=1)
+    os.replace(tmp, seg_db_file)
+    return n
+
+
+def apply_segment_db_vi(conn: sqlite3.Connection, sdb: Dict[str, Any]) -> int:
+    """Re-apply persisted solution `dur_vis`/`lag_vis` from segment_db after a (re)bootstrap."""
+    n = 0
+    for v in sdb.get("visits", []):
+        for sol in v.get("solutions", []):
+            if sol.get("dur_vis") is None:
+                continue
+            try:
+                apply_vi_to_solution(
+                    conn, sol["sol_id"], int(sol["dur_vis"]), int(sol.get("lag_vis", 0) or 0),
+                    dur_frames=sol.get("dur"),
+                )
+                n += 1
+            except (KeyError, ValueError):
+                continue
+    return n
+
+
+def _default_endpoints(conn: sqlite3.Connection, rom: str) -> Tuple[Optional[str], Optional[str]]:
+    meta = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM meta")}
+    src = meta.get("start_node")
+    dst = meta.get("end_node")
+    if not src:
+        r = conn.execute(
+            "SELECT node_id FROM nodes WHERE rom = ? AND checkpoint_id = 'boundary' AND node_id LIKE 'B000:%' "
+            "ORDER BY is_canonical DESC, node_id ASC LIMIT 1",
+            (rom,),
+        ).fetchone()
+        src = r["node_id"] if r else None
+    if not dst:
+        r = conn.execute(
+            "SELECT node_id FROM nodes WHERE rom = ? AND visit_id = 'V_END' ORDER BY is_canonical DESC, node_id ASC LIMIT 1",
+            (rom,),
+        ).fetchone()
+        dst = r["node_id"] if r else None
+    return src, dst
+
+
+def edge_cost_rows(conn: sqlite3.Connection, edge_ids: Sequence[str]) -> List[Dict[str, Any]]:
+    out: List[Dict[str, Any]] = []
+    for eid in edge_ids:
+        r = conn.execute(
+            f"SELECT e.edge_id, e.visit_id, e.sol_id, e.frame_time, {VIS_EXPR} AS dur_vis, {LAG_EXPR} AS lag_vis, "
+            "COALESCE(e.vi_measured, 0) AS vi_measured FROM edges e WHERE e.edge_id = ?",
+            (eid,),
+        ).fetchone()
+        if r is None:
+            raise KeyError(f"Edge `{eid}` not found")
+        out.append(dict(r))
+    return out
+
+
+def cost_totals(rows: Sequence[Dict[str, Any]]) -> Dict[str, int]:
+    return {
+        "total_frames": sum(int(r["frame_time"]) for r in rows),
+        "total_vis": sum(objective_cost(r, "vi") for r in rows),
+        "total_lag_vis": sum(int(r.get("lag_vis") or 0) for r in rows),
+        "measured_edges": sum(int(r.get("vi_measured") or 0) for r in rows),
+    }
+
+
+def shortest_path_dag(
+    conn: sqlite3.Connection,
+    rom: str,
+    *,
+    objective: str = "frames",
+    src: Optional[str] = None,
+    dst: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Dijkstra over exact node-matched DAG edges minimizing `frames` or effective `vi` (ties -> other objective)."""
+    import heapq
+
+    if objective not in OBJECTIVES:
+        raise ValueError(f"Unknown objective `{objective}`")
+    other = "vi" if objective == "frames" else "frames"
+    d_src, d_dst = _default_endpoints(conn, rom)
+    src = src or d_src
+    dst = dst or d_dst
+    if not src or not dst:
+        raise ValueError("Could not determine DAG start/end nodes (pass src/dst)")
+    adj: Dict[str, List[Dict[str, Any]]] = {}
+    for r in conn.execute(
+        f"SELECT e.edge_id, e.visit_id, e.sol_id, e.from_node, e.to_node, e.frame_time, {VIS_EXPR} AS dur_vis, "
+        f"{LAG_EXPR} AS lag_vis, COALESCE(e.vi_measured, 0) AS vi_measured FROM edges e WHERE e.rom = ?",
+        (rom,),
+    ):
+        adj.setdefault(r["from_node"], []).append(dict(r))
+    best: Dict[str, Tuple[int, int]] = {src: (0, 0)}
+    prev: Dict[str, Dict[str, Any]] = {}
+    pq: List[Tuple[int, int, str]] = [(0, 0, src)]
+    while pq:
+        c1, c2, u = heapq.heappop(pq)
+        if best.get(u) != (c1, c2):
+            continue
+        if u == dst:
+            break
+        for e in sorted(adj.get(u, []), key=lambda x: x["edge_id"]):
+            nk = (c1 + objective_cost(e, objective), c2 + objective_cost(e, other))
+            v = e["to_node"]
+            if v not in best or nk < best[v]:
+                best[v] = nk
+                prev[v] = e
+                heapq.heappush(pq, (nk[0], nk[1], v))
+    if dst not in best:
+        return {"feasible": False, "objective": objective, "src": src, "dst": dst, "edges": []}
+    path: List[Dict[str, Any]] = []
+    cur = dst
+    while cur != src:
+        e = prev[cur]
+        path.append(e)
+        cur = e["from_node"]
+    path.reverse()
+    res: Dict[str, Any] = {"feasible": True, "objective": objective, "src": src, "dst": dst, "edges": path}
+    res.update(cost_totals(path))
+    res["cost"] = res["total_frames"] if objective == "frames" else res["total_vis"]
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -886,10 +1294,13 @@ def bootstrap_dag(
         "pack_bytes_total": str(total_pack_bytes),
         "n_visits": str(n_visits),
         "n_variants": str(len(variant_splits)),
+        "start_node": canon_bnode[0],
+        "end_node": end_nid,
         "built_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
     }
     for k, val in meta_items.items():
         conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (k, val))
+    vi_reapplied = apply_segment_db_vi(conn, sdb)
     conn.commit()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
 
@@ -930,6 +1341,7 @@ def bootstrap_dag(
     stats["master_roundtrip_sha256_exact"] = master_match
     stats["variants_verified"] = variants_verified
     stats["variant_dedup"] = dedup_reports
+    stats["vi_solutions_reapplied"] = vi_reapplied
     conn.close()
     return stats
 
@@ -945,10 +1357,15 @@ def query_dag(
     zone: Optional[str] = None,
     in_rng: Optional[str] = None,
     in_gt: Optional[int] = None,
+    in_cf: Optional[int] = None,
     parametric_only: bool = False,
     limit: int = 50,
+    objective: str = "frames",
+    best_path: bool = False,
     gates_dir: str = GATES_DIR,
 ) -> Dict[str, Any]:
+    if objective not in OBJECTIVES:
+        raise ValueError(f"Unknown objective `{objective}` (expected one of {OBJECTIVES})")
     dbp = dag_db_path(rom, gates_dir)
     conn = open_dag(dbp, create=False)
     t0 = time.perf_counter()
@@ -971,6 +1388,9 @@ def query_dag(
     if in_gt is not None:
         where.append("(nf.gt_mod64 = ? OR e.is_parametric_inv = 1)")
         params.append(int(in_gt) % 64)
+    if in_cf is not None:
+        where.append("(nf.cf & 4) = ?")
+        params.append(int(in_cf) & 4)
     if parametric_only:
         where.append("e.is_parametric_inv = 1")
 
@@ -979,6 +1399,7 @@ def query_dag(
             e.edge_id, e.visit_id, e.from_node, e.to_node, e.sol_id,
             e.frame_time, e.delta_vs_base, e.is_parametric_inv,
             e.delta_rng, e.delta_gt_mod64, e.source_m64,
+            {VIS_EXPR} AS dur_vis, {LAG_EXPR} AS lag_vis, COALESCE(e.vi_measured, 0) AS vi_measured,
             nf.zone_level AS from_level, nf.zone_area AS from_area,
             nf.stars AS from_stars, nf.rng_hex AS in_rng, nf.gt_mod64 AS in_gt, nf.cf AS in_cf,
             nt.rng_hex AS out_rng, nt.gt_mod64 AS out_gt, nt.cf AS out_cf,
@@ -988,19 +1409,25 @@ def query_dag(
         JOIN nodes nt ON nt.node_id = e.to_node
         JOIN chunks c ON c.chunk_hash = e.chunk_hash
         WHERE {' AND '.join(where)}
-        ORDER BY e.visit_id ASC, e.frame_time ASC, e.edge_id ASC
+        ORDER BY e.visit_id ASC, {"e.frame_time" if objective == "frames" else VIS_EXPR} ASC, e.edge_id ASC
         LIMIT ?
     """
     params.append(int(limit))
     rows = [dict(r) for r in conn.execute(sql, params).fetchall()]
+    sp = shortest_path_dag(conn, rom, objective=objective) if best_path else None
     elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
     conn.close()
-    return {
+    res = {
         "rom": rom,
+        "objective": objective,
         "count": len(rows),
         "elapsed_ms": elapsed_ms,
         "edges": rows,
     }
+    res.update(cost_totals(rows))
+    if sp is not None:
+        res["best_path"] = sp
+    return res
 
 
 # ---------------------------------------------------------------------------
@@ -1116,6 +1543,8 @@ def reconstruct_m64(
     edge_ids: Optional[Sequence[str]] = None,
     sol_ids: Optional[Sequence[str]] = None,
     use_master: bool = False,
+    use_best: bool = False,
+    objective: str = "frames",
     out_path: str,
     allow_remote: bool = True,
     gates_dir: str = GATES_DIR,
@@ -1126,8 +1555,15 @@ def reconstruct_m64(
     conn = open_dag(dbp, create=False)
     t0 = time.perf_counter()
 
+    if objective not in OBJECTIVES:
+        raise ValueError(f"Unknown objective `{objective}` (expected one of {OBJECTIVES})")
     resolved_edges: List[str] = []
-    if use_master:
+    if use_best:
+        sp = shortest_path_dag(conn, rom, objective=objective)
+        if not sp["feasible"]:
+            raise RuntimeError(f"No {objective}-optimal path from {sp['src']} to {sp['dst']} in {rom} DAG")
+        resolved_edges = [e["edge_id"] for e in sp["edges"]]
+    elif use_master:
         rows = conn.execute(
             """
             SELECT edge_id FROM solution_paths
@@ -1148,7 +1584,8 @@ def reconstruct_m64(
     elif edge_ids:
         resolved_edges = list(edge_ids)
     else:
-        raise ValueError("Specify one of --edges, --sols, or --master")
+        raise ValueError("Specify one of --edges, --sols, --master, or --best")
+    edge_rows = edge_cost_rows(conn, resolved_edges)
 
     body_raw, fetches = read_edge_bytes(
         conn, rom, resolved_edges, pdir=pdir, allow_remote=allow_remote
@@ -1171,6 +1608,9 @@ def reconstruct_m64(
     return {
         "rom": rom,
         "out": out_abs,
+        "objective": objective,
+        "edges": edge_rows,
+        **cost_totals(edge_rows),
         "edges_count": len(resolved_edges),
         "packs_touched": len(packs_used),
         "frames": len(body_raw) // FRAME_BYTES,
@@ -1372,6 +1812,126 @@ def run_self_test() -> Dict[str, Any]:
             "query_ms": q["elapsed_ms"],
         })
 
+        # 1b. VI-scorer JSON bulk load: match by (visit span, dur_frames, source_m64), distribute over
+        #     split sub-edges, leave the non-matching Class-C variant unmeasured, patch segment_db, and
+        #     verify the measurements survive a full re-bootstrap.
+        meas = {
+            "rom": "us", "movie": master_path,
+            "visits": [
+                {"visit": "V000", "start_frame": 0, "end_frame": 100, "dur_frames": 100, "dur_vis": 215, "lag_vis": 15},
+                {"visit": "V001", "start_frame": 100, "end_frame": 200, "dur_frames": 100, "dur_vis": 200, "lag_vis": 0},
+            ],
+        }
+        conn = open_dag(dag_db_path("us", gates), create=False)
+        lr = load_vi_measurements(conn, "us", meas)
+        applied_ids = sorted(a["sol_id"] for a in lr["applied"])
+        assert applied_ids == ["V000_base", "V001_base"], applied_ids
+        skipped_spans = [sk["span"] for sk in lr["skipped"]]
+        assert skipped_spans == [], skipped_spans  # V000 group had a source match (classc not chosen)
+        n_patched = patch_segment_db_vi(seg_db_path("us", gates), lr["applied"])
+        assert n_patched == 2, n_patched
+        master_eids = [r["edge_id"] for r in conn.execute(
+            "SELECT edge_id FROM solution_paths WHERE is_base = 1 ORDER BY span_start, seq_idx")]
+        mt = cost_totals(edge_cost_rows(conn, master_eids))
+        assert (mt["total_frames"], mt["total_vis"], mt["total_lag_vis"]) == (200, 415, 15), mt
+        cc_eids = [r["edge_id"] for r in conn.execute(
+            "SELECT edge_id FROM solution_paths WHERE sol_id = 'V000_classc' ORDER BY seq_idx")]
+        cc_owned = [r for r in edge_cost_rows(conn, cc_eids) if r["sol_id"] == "V000_classc"]
+        assert cc_owned and all(r["vi_measured"] == 0 and r["dur_vis"] == 2 * r["frame_time"] for r in cc_owned)
+        conn.close()
+        st2 = bootstrap_dag("us", gates_dir=gates, packs_root=packs, base_dir=td, verify_roundtrip=True)
+        assert st2["vi_solutions_reapplied"] == 2, st2["vi_solutions_reapplied"]
+        conn = open_dag(dag_db_path("us", gates), create=False)
+        mt2 = cost_totals(edge_cost_rows(conn, master_eids))
+        conn.close()
+        assert mt2 == mt, (mt2, mt)
+        report["checks"].append({
+            "name": "vi_json_bulk_load_split_edges_segment_db_persist",
+            "pass": True, "master_frames": mt["total_frames"], "master_vis": mt["total_vis"],
+            "master_lag_vis": mt["total_lag_vis"], "measured_edges": mt["measured_edges"],
+        })
+
+    # 1c. Dual-objective shortest path: 2 parallel edges A->B
+    #     e1: 100f / 230 VIs (lag 30)  vs  e2: 105f / 212 VIs (lag 2)
+    with tempfile.TemporaryDirectory(prefix="venturi_dag_vi_") as td:
+        packs = os.path.join(td, "packs")
+        conn = open_dag(dag_db_path("us", td), create=True)
+        nid_a = boundary_node_id(0, 0x1111, 0, 4)
+        nid_b = boundary_node_id(1, 0x2222, 0, 4)
+        for nid, vid in ((nid_a, "V000"), (nid_b, "V_END")):
+            upsert_node(conn, node_id=nid, rom="us", visit_id=vid, checkpoint_id="boundary", zone_level=6,
+                        zone_area=1, stars=0, rng_hex="0x0000", gt_mod64=0, cf=4, pose_hash="0", is_canonical=1)
+        raw1 = b"".join(struct.pack(">Hbb", 0x0001, 1, 1) for _ in range(100))
+        raw2 = b"".join(struct.pack(">Hbb", 0x0002, 2, 2) for _ in range(105))
+        ps = PackStore(conn, "us", packs_dir("us", packs))
+        ch1, ch2 = ps.put("V000", raw1), ps.put("V000", raw2)
+        for eid, ch, ft in (("E1_fast_frames", ch1, 100), ("E2_fast_vis", ch2, 105)):
+            insert_edge(conn, edge_id=eid, rom="us", visit_id="V000", from_node=nid_a, to_node=nid_b,
+                        chunk_hash=ch, frame_time=ft, delta_vs_base=0, is_parametric_inv=0, delta_rng=0,
+                        delta_gt_mod64=ft % 64, sol_id=eid, source_m64="synthetic.m64")
+        # Unmeasured => vi objective mirrors frames (2x)
+        pre = shortest_path_dag(conn, "us", objective="vi")
+        assert [e["edge_id"] for e in pre["edges"]] == ["E1_fast_frames"] and pre["total_vis"] == 200, pre
+        update_edge_vi(conn, "E1_fast_frames", 230, 30)
+        update_edge_vi(conn, "E2_fast_vis", 212, 2)
+        conn.commit()
+        spf = shortest_path_dag(conn, "us", objective="frames")
+        spv = shortest_path_dag(conn, "us", objective="vi")
+        assert [e["edge_id"] for e in spf["edges"]] == ["E1_fast_frames"], spf
+        assert [e["edge_id"] for e in spv["edges"]] == ["E2_fast_vis"], spv
+        assert (spf["total_frames"], spf["total_vis"], spf["total_lag_vis"]) == (100, 230, 30)
+        assert (spv["total_frames"], spv["total_vis"], spv["total_lag_vis"]) == (105, 212, 2)
+        conn.close()
+        qv = query_dag("us", objective="vi", best_path=True, gates_dir=td)
+        assert qv["edges"][0]["edge_id"] == "E2_fast_vis" and qv["best_path"]["edges"][0]["edge_id"] == "E2_fast_vis"
+        recs = {}
+        for obj, raw in (("frames", raw1), ("vi", raw2)):
+            outp = os.path.join(td, f"best_{obj}.m64")
+            rr = reconstruct_m64("us", use_best=True, objective=obj, out_path=outp, allow_remote=False,
+                                 gates_dir=td, packs_root=packs)
+            assert open(outp, "rb").read()[1024:] == raw, obj
+            recs[obj] = (rr["total_frames"], rr["total_vis"], rr["total_lag_vis"])
+        assert recs == {"frames": (100, 230, 30), "vi": (105, 212, 2)}, recs
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = main(["query", "--rom", "us", "--gates-dir", td, "--objective", "vi", "--best-path", "--json"])
+        cli = json.loads(buf.getvalue())
+        assert rc == 0 and cli["best_path"]["edges"][0]["edge_id"] == "E2_fast_vis", cli
+        report["checks"].append({
+            "name": "dual_objective_frames_vs_vi_parallel_edges",
+            "pass": True, "frames_pick": "E1_fast_frames", "vi_pick": "E2_fast_vis",
+            "reconstruct_totals": recs,
+        })
+
+    # 1d. Backward-compatible migration of an OLD-schema DB (edges without VI columns)
+    with tempfile.TemporaryDirectory(prefix="venturi_dag_mig_") as td:
+        old_db = os.path.join(td, "dag_us.sqlite")
+        legacy_sql = SCHEMA_SQL.replace(
+            "    dur_vis           INTEGER,\n    lag_vis           INTEGER,\n    vi_measured       INTEGER DEFAULT 0,\n", ""
+        )
+        assert "dur_vis" not in legacy_sql
+        c0 = sqlite3.connect(old_db)
+        c0.executescript(legacy_sql)
+        c0.execute("INSERT INTO nodes VALUES ('A','us','V000','boundary',6,1,0,'0x0000',0,4,'0',1)")
+        c0.execute("INSERT INTO nodes VALUES ('B','us','V_END','boundary',6,1,0,'0x0000',0,4,'0',1)")
+        c0.execute("INSERT INTO chunks VALUES ('h','us','V000','V000.pack',0,40,10)")
+        c0.execute("INSERT INTO edges (edge_id, rom, visit_id, from_node, to_node, chunk_hash, frame_time, sol_id, source_m64) "
+                   "VALUES ('old_e','us','V000','A','B','h',10,'old_e','x.m64')")
+        c0.commit()
+        c0.close()
+        conn = open_dag(old_db, create=False)
+        cols = {r[1] for r in conn.execute("PRAGMA table_info(edges)")}
+        assert {"dur_vis", "lag_vis", "vi_measured"} <= cols, cols
+        row = dict(conn.execute("SELECT frame_time, dur_vis, lag_vis, vi_measured FROM edges").fetchone())
+        assert row == {"frame_time": 10, "dur_vis": 20, "lag_vis": 0, "vi_measured": 0}, row
+        assert ensure_vi_columns(conn) == []  # idempotent
+        sp = shortest_path_dag(conn, "us", objective="vi", src="A", dst="B")
+        assert sp["feasible"] and sp["total_vis"] == 20
+        conn.close()
+        report["checks"].append({"name": "old_schema_migration_adds_vi_columns", "pass": True, "row": row})
+
     # 2. Live JP + US DAG verification (if segment_db exists locally)
     for rom in ("jp", "us"):
         if not os.path.isfile(seg_db_path(rom)):
@@ -1405,38 +1965,82 @@ def run_self_test() -> Dict[str, Any]:
 # CLI Entrypoint
 # ---------------------------------------------------------------------------
 
+def _print_path(res: Dict[str, Any], title: str) -> None:
+    if res.get("feasible") is False:
+        print(f"  {title}: INFEASIBLE ({res.get('src')} -> {res.get('dst')})")
+        return
+    print(f"  {title}:")
+    for e in res.get("edges", []):
+        print(
+            f"    {e['edge_id']:44s} {e['visit_id']:6s} frames={int(e['frame_time']):6d}f "
+            f"vis={objective_cost(e, 'vi'):7d} lag_vis={int(e.get('lag_vis') or 0):5d}"
+            f"{' (measured)' if e.get('vi_measured') else ''}"
+        )
+    print(
+        f"    TOTAL frames={res['total_frames']:,}f | vis={res['total_vis']:,} | "
+        f"lag_vis={res['total_lag_vis']:,} | measured_edges={res['measured_edges']}/{len(res.get('edges', []))}"
+    )
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="replay_dag.py",
         description="DAG-Optimized Content-Addressed Replay Cache (SQLite + per-visit .pack + gdrive sync).",
     )
     sub = ap.add_subparsers(dest="cmd", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--gates-dir", default=GATES_DIR, help="dir holding dag_{rom}.sqlite (default runs/gpu_gates)")
+    common.add_argument("--packs-root", default=None, help="packs root (default <gates-dir>/packs)")
 
     p_boot = sub.add_parser("bootstrap", help="Import segment_db_{rom}.json + slices into dag_{rom}.sqlite + packs/{rom}/")
     p_boot.add_argument("--rom", choices=["jp", "us"], required=True)
     p_boot.add_argument("--no-verify", action="store_true", help="skip byte-exact round-trip verification")
     p_boot.add_argument("--json", action="store_true")
 
-    p_q = sub.add_parser("query", help="Instant <1ms indexed DAG query (zero pack I/O)")
+    p_q = sub.add_parser("query", parents=[common], help="Instant <1ms indexed DAG query (zero pack I/O)")
     p_q.add_argument("--rom", choices=["jp", "us"], required=True)
     p_q.add_argument("--visit", dest="visit_id", help="filter by visit_id (e.g. V037)")
     p_q.add_argument("--zone", help="filter by from_node zone L.A (e.g. 6.3)")
     p_q.add_argument("--in-rng", help="filter by input gRandomSeed16 hex (e.g. 0x6c64)")
     p_q.add_argument("--in-gt", type=int, help="filter by input gt_mod64 (0..63)")
+    p_q.add_argument("--in-cf", type=int, help="filter by persistent camera mode bit (0=Lakitu, 4=Mario)")
     p_q.add_argument("--parametric-only", action="store_true", help="only return parametric invariant edges")
     p_q.add_argument("--limit", type=int, default=40)
+    p_q.add_argument("--objective", choices=OBJECTIVES, default="frames",
+                     help="sort/cost by input frames or effective real-N64 VIs (unmeasured = 2*frames)")
+    p_q.add_argument("--best-path", action="store_true",
+                     help="also print the objective-optimal start->end path through the DAG")
     p_q.add_argument("--json", action="store_true")
 
-    p_rec = sub.add_parser("reconstruct", help="Reconstruct canonical .m64 by fetching only needed pack slices")
+    p_rec = sub.add_parser("reconstruct", parents=[common], help="Reconstruct canonical .m64 by fetching only needed pack slices")
     p_rec.add_argument("--rom", choices=["jp", "us"], required=True)
     p_rec.add_argument("--edges", help="comma-separated edge_id list")
     p_rec.add_argument("--sols", help="comma-separated sol_id list")
     p_rec.add_argument("--master", action="store_true", help="reconstruct the full canonical master .m64")
+    p_rec.add_argument("--best", action="store_true", help="reconstruct the --objective-optimal start->end DAG path")
+    p_rec.add_argument("--objective", choices=OBJECTIVES, default="frames",
+                       help="path objective for --best: frames or effective real-N64 VIs")
     p_rec.add_argument("--out", required=True, help="output .m64 file path")
     p_rec.add_argument("--no-remote", action="store_true", help="do not fetch missing .pack files from gdrive")
     p_rec.add_argument("--json", action="store_true")
 
-    p_st = sub.add_parser("stats", help="Print DAG node/edge/chunk counts, dedup ratio, and pack/DB sizes")
+    p_vi = sub.add_parser(
+        "update-vi", aliases=["score-vi"], parents=[common],
+        help="Load real-N64 VI measurements (VI-scorer JSON) or set one edge/solution's dur_vis/lag_vis",
+    )
+    p_vi.add_argument("--rom", choices=["jp", "us"], required=True)
+    p_vi.add_argument("measurements", nargs="?", help="VI-scorer JSON {rom, movie, visits:[{visit,dur_frames,dur_vis,lag_vis}]}")
+    p_vi.add_argument("--edge", help="single edge_id OR sol_id to set manually (with --dur-vis/--lag-vis)")
+    p_vi.add_argument("--dur-vis", type=int)
+    p_vi.add_argument("--lag-vis", type=int, default=0)
+    p_vi.add_argument("--movie", help="override the measured movie path used for source_m64 matching")
+    p_vi.add_argument("--loose", action="store_true",
+                      help="if no source_m64 match: fall back to {Vxxx}_base, else a unique same-duration solution")
+    p_vi.add_argument("--segment-db", help="ALSO patch dur_vis/lag_vis into this explicit segment_db JSON path")
+    p_vi.add_argument("--dry-run", action="store_true")
+    p_vi.add_argument("--json", action="store_true")
+
+    p_st = sub.add_parser("stats", parents=[common], help="Print DAG node/edge/chunk counts, dedup ratio, and pack/DB sizes")
     p_st.add_argument("--rom", choices=["jp", "us"], required=True)
     p_st.add_argument("--json", action="store_true")
 
@@ -1484,8 +2088,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             zone=args.zone,
             in_rng=args.in_rng,
             in_gt=args.in_gt,
+            in_cf=args.in_cf,
             parametric_only=args.parametric_only,
             limit=args.limit,
+            objective=args.objective,
+            best_path=args.best_path,
+            gates_dir=args.gates_dir,
         )
         if args.json:
             print(json.dumps(res, indent=2))
@@ -1495,10 +2103,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 tag = "INV" if e["is_parametric_inv"] else "EX "
                 print(
                     f"  [{tag}] {e['edge_id']:42s} {e['visit_id']} "
-                    f"L{e['from_level']}A{e['from_area']} {e['in_rng']}:gt{e['in_gt']:02d}->{e['out_rng']}:gt{e['out_gt']:02d} "
-                    f"t={e['frame_time']:5d}f (d={e['delta_vs_base']:+4d}f) "
+                    f"L{e['from_level']}A{e['from_area']} {e['in_rng']}:gt{e['in_gt']:02d}:cf{e['in_cf'] & 4}->{e['out_rng']}:gt{e['out_gt']:02d}:cf{e['out_cf'] & 4} "
+                    f"t={e['frame_time']:5d}f vis={e['dur_vis']:6d} lag={e['lag_vis']:4d}{'*' if e['vi_measured'] else ' '} "
+                    f"(d={e['delta_vs_base']:+4d}f) "
                     f"pack={e['pack_id']}@{e['byte_offset']}+{e['byte_len']}"
                 )
+            print(
+                f"  TOTAL (listed): frames={res['total_frames']:,}f vis={res['total_vis']:,} "
+                f"lag_vis={res['total_lag_vis']:,} (measured edges={res['measured_edges']}; * = VI-measured)"
+            )
+            sp = res.get("best_path")
+            if sp is not None:
+                _print_path(sp, f"BEST PATH (--objective {args.objective})")
         return 0
 
     if args.cmd == "reconstruct":
@@ -1509,8 +2125,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             edge_ids=eids,
             sol_ids=sids,
             use_master=args.master,
+            use_best=args.best,
+            objective=args.objective,
             out_path=args.out,
             allow_remote=not args.no_remote,
+            gates_dir=args.gates_dir,
+            packs_root=args.packs_root or os.path.join(args.gates_dir, "packs"),
         )
         if args.json:
             print(json.dumps(res, indent=2))
@@ -1520,11 +2140,44 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"({res['frames']:,}f, {res['bytes']:,}B, {res['edges_count']} edges, "
                 f"{res['packs_touched']} packs, {res['elapsed_ms']:.2f} ms, sha256={res['sha256'][:16]}...)"
             )
+            _print_path(res, f"EDGES (--objective {args.objective})")
+        return 0
+
+    if args.cmd in ("update-vi", "score-vi"):
+        conn = open_dag(dag_db_path(args.rom, args.gates_dir), create=False)
+        if args.edge:
+            if args.dur_vis is None:
+                ap.error("--edge requires --dur-vis")
+            eids = [] if args.dry_run else update_edge_vi(conn, args.edge, args.dur_vis, args.lag_vis)
+            conn.commit()
+            res: Dict[str, Any] = {"rom": args.rom, "applied": [{"key": args.edge, "dur_vis": args.dur_vis,
+                                                                 "lag_vis": args.lag_vis, "edges_updated": eids}],
+                                   "skipped": [], "dry_run": args.dry_run}
+        elif args.measurements:
+            meas = json.load(open(args.measurements, "r", encoding="utf-8"))
+            res = load_vi_measurements(conn, args.rom, meas, movie=args.movie, loose=args.loose, dry_run=args.dry_run)
+            if args.segment_db and not args.dry_run:
+                res["segment_db_patched"] = patch_segment_db_vi(args.segment_db, res["applied"])
+        else:
+            ap.error("update-vi needs a measurements JSON or --edge/--dur-vis")
+        conn.close()
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"UPDATE-VI {args.rom.upper()}: applied={len(res['applied'])} skipped={len(res['skipped'])}"
+                  f"{' (dry-run)' if res.get('dry_run') else ''}")
+            for a in res["applied"]:
+                print(f"  [OK]   {a.get('sol_id', a.get('key'))} {a.get('span', '')} frames={a.get('dur_frames', '-')} "
+                      f"vis={a['dur_vis']} lag={a['lag_vis']} match={a.get('match', 'manual')} edges={len(a['edges_updated'])}")
+            for sk in res["skipped"]:
+                print(f"  [SKIP] {sk['span']} candidates={sk['candidates']} ({sk['reason']})")
+            if "segment_db_patched" in res:
+                print(f"  segment_db patched solutions: {res['segment_db_patched']} -> {args.segment_db}")
         return 0
 
     if args.cmd == "stats":
-        dbp = dag_db_path(args.rom)
-        pdir = packs_dir(args.rom)
+        dbp = dag_db_path(args.rom, args.gates_dir)
+        pdir = packs_dir(args.rom, args.packs_root or os.path.join(args.gates_dir, "packs"))
         conn = open_dag(dbp, create=False)
         res = collect_stats(conn, args.rom, dbp, pdir)
         conn.close()

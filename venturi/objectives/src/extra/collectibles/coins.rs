@@ -1383,15 +1383,37 @@ impl Objective for CrazyBox {
 }
 
 /// `Moneybag::DupeOscillate`: SL (`level == 10`, `area == 1`) Moneybag meadow
-/// coin-duplication oscillation across the `800u` wake / `100u` home boundary
-/// around `(-2550, 1150, -3900)` while `coins < 100` (unlocking `7310M`'s
-/// Igloo-skip Moneybag dupe!).
+/// rapid duplication (`moneybag.inc.c`) while `coins < 100` (unlocking
+/// `7310M`'s Igloo-skip Moneybag dupe!). A hidden coin wakes into a
+/// `bhvMoneybag` within `400`; with Mario beyond `800` of its home the bag
+/// walks home, and within `100` of home it spawns another hidden coin. On
+/// that same frame Mario inside `800` flips it back to `MOVE_AROUND`, so the
+/// walking bag survives too: each oscillation across the `800u` boundary
+/// duplicates a bag (5 coins each). The oscillation is around each bag's
+/// `oHome`, not a fixed point.
 pub struct MoneybagDupeOscillate {
     zone: (u16, u8),
 }
 
-const SL_MONEYBAG_SITE: [f32; 3] = [-2550.0, 1150.0, -3900.0];
-const SL_MONEYBAG_OUTER: [f32; 3] = [-1650.0, 1150.0, -3900.0];
+/// The meadow's original hidden Moneybag, used before one is loaded.
+const SL_MONEYBAG_SITE: [f32; 3] = [-2400.0, 1177.0, -4200.0];
+/// `moneybag_act_move_around`/`return_home`: Mario within this of home keeps
+/// the bag awake (and aborts its walk home).
+const WAKE_RADIUS: f32 = 800.0;
+/// `moneybag_act_return_home`: within this of home it spawns another hidden coin.
+const HOME_RADIUS: f32 = 100.0;
+/// Stand-off distance: clearly outside the `800u` wake radius.
+const RETREAT: f32 = 950.0;
+/// `moneybag.h` actions of a real Moneybag.
+const MONEYBAG_ACT_MOVE_AROUND: i32 = 2;
+const MONEYBAG_ACT_RETURN_HOME: i32 = 3;
+const MONEYBAG_ACT_DISAPPEAR: i32 = 4;
+/// Home-walking speed (`MONEYBAG_JUMP_WALK_HOME`, `oForwardVel = 5`).
+const WALK_HOME_SPEED: f32 = 5.0;
+
+fn is_moneybag(o: &Obj) -> bool {
+    matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden")
+}
 
 impl MoneybagDupeOscillate {
     pub fn new(b: &St) -> Option<MoneybagDupeOscillate> {
@@ -1401,18 +1423,58 @@ impl MoneybagDupeOscillate {
         if b.has_star(10, 6) || b.coins >= 100 {
             return None;
         }
-        let has_mb = b.objects().iter().any(|o| {
-            matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden")
-                && dist(b.pos, o.pos) < 2200.0
-        });
-        (has_mb || dist(b.pos, SL_MONEYBAG_SITE) < 1800.0)
+        let has_mb = b.objects().iter().any(|o| is_moneybag(o) && dist(b.pos, o.home) < 2500.0);
+        (has_mb || dist(b.pos, SL_MONEYBAG_SITE) < 2200.0)
             .then_some(MoneybagDupeOscillate { zone: b.zone() })
     }
 
-    fn nearest_mb<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+    /// Live Moneybags and hidden Moneybag coins.
+    fn bags<'a>(&self, s: &'a St) -> impl Iterator<Item = &'a Obj> {
+        s.objects().iter().filter(|o| is_moneybag(o))
+    }
+
+    fn count(&self, s: &St) -> usize {
+        self.bags(s).count()
+    }
+
+    /// The home the oscillation is played around: the nearest bag's.
+    fn anchor(&self, s: &St) -> [f32; 3] {
+        self.bags(s)
+            .min_by(|a, b| dist(s.pos, a.home).total_cmp(&dist(s.pos, b.home)))
+            .map_or(SL_MONEYBAG_SITE, |o| o.home)
+    }
+
+    /// A point `RETREAT` from `anchor`, on Mario's side (so stepping out is short).
+    fn outward(&self, s: &St, anchor: [f32; 3]) -> [f32; 3] {
+        let d = [s.pos[0] - anchor[0], 0.0, s.pos[2] - anchor[2]];
+        let len = (d[0] * d[0] + d[2] * d[2]).sqrt();
+        if len < 1.0 {
+            return [anchor[0] + RETREAT, anchor[1], anchor[2]];
+        }
+        [anchor[0] + d[0] / len * RETREAT, anchor[1], anchor[2] + d[2] / len * RETREAT]
+    }
+
+    /// The bag walking home (its action), if any.
+    fn returning<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        self.bags(s)
+            .filter(|o| o.bhv_name() == "bhvMoneybag" && o.action == MONEYBAG_ACT_RETURN_HOME)
+            .min_by(|a, b| dist(s.pos, a.home).total_cmp(&dist(s.pos, b.home)))
+    }
+
+    /// Whether a real Moneybag is awake around its home.
+    fn awake(&self, s: &St) -> bool {
+        self.bags(s).any(|o| {
+            o.bhv_name() == "bhvMoneybag"
+                && (MONEYBAG_ACT_MOVE_AROUND..MONEYBAG_ACT_DISAPPEAR).contains(&o.action)
+        })
+    }
+
+    /// Nearest popped coin of the bags (grab it before it despawns).
+    fn nearest_coin<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        let anchor = self.anchor(s);
         s.objects()
             .iter()
-            .filter(|o| matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden"))
+            .filter(|o| o.interact_type == INTERACT_COIN && dist(o.pos, anchor) < 1200.0)
             .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
     }
 }
@@ -1437,10 +1499,10 @@ impl Objective for MoneybagDupeOscillate {
         s.zone() == self.zone
             && !s.has_star(10, 6)
             && s.coins < 100
-            && (self.nearest_mb(s).is_some() || dist(s.pos, SL_MONEYBAG_SITE) < 1800.0)
+            && (self.bags(s).next().is_some() || dist(s.pos, SL_MONEYBAG_SITE) < 2200.0)
     }
     fn ga_budget(&self) -> Option<GaBudget> {
-        Some(GaBudget { population: 20, generations: 6, horizon: 220 })
+        Some(GaBudget { population: 20, generations: 6, horizon: 280 })
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
         if s.zone() != self.zone || !s.alive() {
@@ -1450,17 +1512,26 @@ impl Objective for MoneybagDupeOscillate {
         if s.coins >= 100 || gained >= 10 {
             return Eta::Done;
         }
-        // Any popped yellow/blue coins from the Moneybag: grab them immediately!
-        if let Some(c) = s
-            .objects()
-            .iter()
-            .filter(|o| o.interact_type == INTERACT_COIN && dist(o.pos, SL_MONEYBAG_SITE) < 1200.0)
-            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
-        {
-            return Eta::Frames(frames_for(dist(s.pos, c.pos)) + (10 - gained).max(0) as f64 * 4.0);
+        // The dupe itself: the walking bag survives AND spawns a hidden coin.
+        if self.count(s) > self.count(start) {
+            return Eta::Done;
         }
-        let tgt = self.steer_target(s).unwrap_or(SL_MONEYBAG_SITE);
-        Eta::Frames(frames_for(dist(s.pos, tgt)) + 20.0 + (10 - gained).max(0) as f64 * 4.0)
+        let anchor = self.anchor(s);
+        let away = dist(s.pos, anchor);
+        // A bag walking home closes 5u a frame; Mario then dashes across 800.
+        if let Some(walk) = self.returning(s) {
+            let home = dist(walk.pos, walk.home);
+            let dash = frames_for((away - WAKE_RADIUS).max(0.0));
+            return Eta::Frames(home as f64 / WALK_HOME_SPEED as f64 + dash + 8.0);
+        }
+        if self.awake(s) {
+            // Stay outside until it walks home, then step in.
+            if away < WAKE_RADIUS + 80.0 {
+                return Eta::Frames(frames_for(WAKE_RADIUS + 80.0 - away) + 24.0);
+            }
+            return Eta::Frames(frames_for((away - RETREAT).max(0.0)) + 30.0);
+        }
+        Eta::Frames(frames_for(away) + 20.0)
     }
     fn success_value(&self) -> f64 {
         5.0
@@ -1469,23 +1540,29 @@ impl Objective for MoneybagDupeOscillate {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        if let Some(c) = s
-            .objects()
-            .iter()
-            .filter(|o| o.interact_type == INTERACT_COIN && dist(o.pos, SL_MONEYBAG_SITE) < 1200.0)
-            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
-        {
+        if let Some(c) = self.nearest_coin(s) {
             return Some(c.pos);
         }
-        if let Some(mb) = self.nearest_mb(s) {
-            // Oscillate: if active awake moneybag (`bhvMoneybag`, action > 0) and Mario is inside
-            // 700u, retreat past 850u to force home-reset dupe; else close in on it!
-            if mb.bhv_name() == "bhvMoneybag" && mb.action > 0 && dist(s.pos, mb.pos) < 700.0 {
-                return Some(SL_MONEYBAG_OUTER);
-            }
-            return Some(mb.pos);
+        // A bag walking home: stay out until it is close enough that dashing in
+        // crosses 800 on the frame it reaches home (which spawns the coin and
+        // flips it back to MOVE_AROUND, keeping it).
+        if let Some(walk) = self.returning(s) {
+            let home = dist(walk.pos, walk.home);
+            let away = dist(s.pos, walk.home);
+            let lead = HOME_RADIUS + WALK_HOME_SPEED * frames_for((away - WAKE_RADIUS).max(0.0)) as f32;
+            return Some(if home <= lead { walk.home } else { self.outward(s, walk.home) });
         }
-        Some(SL_MONEYBAG_SITE)
+        let anchor = self.anchor(s);
+        // Awake bag inside the wake radius: step out so it can walk home.
+        if self.awake(s) && dist(s.pos, anchor) < WAKE_RADIUS + 80.0 {
+            return Some(self.outward(s, anchor));
+        }
+        // Wake a hidden coin (within 400) or approach the home.
+        self.bags(s)
+            .filter(|o| o.bhv_name() == "bhvMoneybagHidden" && o.action == 0)
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+            .map(|o| o.pos)
+            .or(Some(anchor))
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
@@ -1827,19 +1904,72 @@ mod tests {
     }
 
     #[test]
-    fn moneybag_dupe_oscillate_tracks_sl_meadow_and_completes_on_coins() {
+    fn moneybag_dupe_oscillate_uses_home_boundary_and_dashes_in_on_return() {
         use obrrt_core::layout::LEVEL_SL;
-        let mb = obj("bhvMoneybag", 1, SL_MONEYBAG_SITE, 1, 0);
-        let mut s0 = st(LEVEL_SL, [-2400.0, 1150.0, -3900.0], vec![mb]);
+        let home = [-2400.0, 1177.0, -4200.0];
+        let mut mb = obj("bhvMoneybag", 1, [-2380.0, 1177.0, -4190.0], 2, 0);
+        mb.home = home;
+        let mut s = st(LEVEL_SL, [-2400.0, 1177.0, -3300.0], vec![mb]);
+        s.course = 10;
+        s.coins = 20;
+        let d = MoneybagDupeOscillate::new(&s).expect("must spawn in SL meadow < 100c");
+        assert!(d.base_criteria(&s));
+
+        // Awake bag inside the 800u wake radius: back off clearly past it.
+        let mut inside = s.clone();
+        inside.pos = [-2400.0, 1177.0, -4100.0];
+        let out = d.steer_target(&inside).expect("must steer");
+        assert!(dist(out, home) >= WAKE_RADIUS + 100.0, "retreat must clear 800: {out:?}");
+
+        // Walking home but still far: keep out so it can reach home.
+        let mut walk_far = obj("bhvMoneybag", 2, [-2000.0, 1177.0, -4200.0], 3, 0);
+        walk_far.home = home;
+        let mut s2 = s.clone();
+        s2.objects = Some(std::sync::Arc::new(vec![walk_far]));
+        let out = d.steer_target(&s2).expect("must steer");
+        assert!(dist(out, home) >= WAKE_RADIUS, "must stay out while it walks: {out:?}");
+
+        // Walking home and nearly there: dash in on the home.
+        let mut walk_near = obj("bhvMoneybag", 3, [-2320.0, 1177.0, -4200.0], 3, 0);
+        walk_near.home = home;
+        let mut s3 = s.clone();
+        s3.objects = Some(std::sync::Arc::new(vec![walk_near]));
+        assert_eq!(d.steer_target(&s3), Some(home));
+    }
+
+    #[test]
+    fn moneybag_dupe_oscillate_completes_when_a_bag_is_duplicated() {
+        use obrrt_core::layout::LEVEL_SL;
+        let mb = obj("bhvMoneybagHidden", 1, SL_MONEYBAG_SITE, 0, 0);
+        let mut s0 = st(LEVEL_SL, SL_MONEYBAG_SITE, vec![mb.clone()]);
         s0.course = 10;
-        s0.coins = 20;
-        let d = MoneybagDupeOscillate::new(&s0).expect("must spawn in SL meadow < 100c");
-        assert!(d.base_criteria(&s0));
-        // Awake moneybag within 700u steers outward to reset/dupe.
-        assert_eq!(d.steer_target(&s0), Some(SL_MONEYBAG_OUTER));
-        let mut s_done = s0.clone();
-        s_done.coins = 30;
-        assert_eq!(d.eta(&s_done, &s0, &mut Mem::default()), Eta::Done);
+        s0.coins = 30;
+        let d = MoneybagDupeOscillate::new(&s0).expect("spawns at the meadow site");
+        assert!(!d.eta(&s0, &s0, &mut Mem::default()).done());
+        // The walking bag survived and spawned a hidden coin: one more bag.
+        let mut after = s0.clone();
+        after.objects = Some(std::sync::Arc::new(vec![mb, obj("bhvMoneybagHidden", 2, SL_MONEYBAG_SITE, 0, 0)]));
+        assert_eq!(d.eta(&after, &s0, &mut Mem::default()), Eta::Done);
+        // Coins still complete it too.
+        let mut rich = s0.clone();
+        rich.coins = 40;
+        assert_eq!(d.eta(&rich, &s0, &mut Mem::default()), Eta::Done);
+    }
+
+    #[test]
+    fn moneybag_dupe_oscillate_silent_off_meadow_or_after_100c() {
+        use obrrt_core::layout::{LEVEL_BOB, LEVEL_SL};
+        let mb = obj("bhvMoneybagHidden", 1, SL_MONEYBAG_SITE, 0, 0);
+        let mut s = st(LEVEL_SL, SL_MONEYBAG_SITE, vec![mb.clone()]);
+        s.course = 10;
+        let d = MoneybagDupeOscillate::new(&s).expect("spawns at the meadow site");
+        let mut done = s.clone();
+        done.course_stars[9] = 0x40; // SL 100c star
+        assert!(!d.base_criteria(&done));
+        let mut rich = s.clone();
+        rich.coins = 100;
+        assert!(!d.base_criteria(&rich));
+        assert!(MoneybagDupeOscillate::new(&st(LEVEL_BOB, [0.0; 3], vec![mb])).is_none());
     }
 
     #[test]

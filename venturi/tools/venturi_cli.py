@@ -2110,19 +2110,24 @@ def _archive_pull_sync(remote_ref, dest_dir):
 def _spawn_bg_archive(subcmd_args):
     if not _rclone_bin():
         return False
-    log_dir = os.path.join(BASE_DIR, "runs")
-    os.makedirs(log_dir, exist_ok=True)
-    log_path = os.path.join(log_dir, ".archive_bg.log")
-    with open(log_path, "ab") as lf:
-        subprocess.Popen(
-            [sys.executable, os.path.abspath(__file__), "archive"] + list(subcmd_args),
-            cwd=BASE_DIR,
-            stdin=subprocess.DEVNULL,
-            stdout=lf,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
-    return True
+    try:
+        log_dir = os.path.join(BASE_DIR, "runs")
+        os.makedirs(log_dir, exist_ok=True)
+        log_path = os.path.join(log_dir, ".archive_bg.log")
+        with open(log_path, "ab") as lf:
+            subprocess.Popen(
+                [sys.executable, os.path.abspath(__file__), "archive"] + list(subcmd_args),
+                cwd=BASE_DIR,
+                stdin=subprocess.DEVNULL,
+                stdout=lf,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+        return True
+    except OSError as e:
+        # Read-only sandboxes (bwrap) may not allow creating runs/.archive_bg.log or spawning bg archive.
+        print(f"NOTE: background archive skipped ({e})", file=sys.stderr)
+        return False
 
 
 AI_BINDS_DIR = os.path.dirname(BASE_DIR)          # .../sm64-AI-binds (its own git repo)
@@ -4423,6 +4428,23 @@ def cmd_convert_cam(args):
     return subprocess.call(cmd, cwd=BASE_DIR)
 
 
+def _run_tool_script(name, extra):
+    script = os.path.join(BASE_DIR, "tools", name)
+    if not os.path.isfile(script):
+        raise CliError(f"script not found: {script}")
+    return subprocess.call([sys.executable, script] + list(extra or []), cwd=BASE_DIR)
+
+
+def cmd_vi_score(args):
+    """Real-N64 per-visit VI scorer (libmupen64plus, +1f neutral boot, fresh EEPROM HOME)."""
+    return _run_tool_script("vi_scorer.py", args.extra)
+
+
+def cmd_lag_post(args):
+    """Camera-only real-N64 lag-reduction post-processor (bit-exact world path)."""
+    return _run_tool_script("lag_postprocess.py", args.extra)
+
+
 def cmd_archive(args):
     act = args.action
     if act == "status":
@@ -4888,6 +4910,24 @@ def main(argv=None):
              "  venturi_cli.py convert-cam -- --in src.m64 --rom us --prefix prefix_cf0.m64 --ref-from 124582 --to 125671 --out /tmp/seg_cf0.m64\n"
              "pass all flags after `--` (see `python3 tools/convert_camera_mode.py --help`).")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/convert_camera_mode.py")
+
+    sp = add("vi-score", cmd_vi_score,
+             "Real-N64 per-visit VI scorer: dur_vis / lag_vis per V### (libmupen64plus, +1f boot, fresh EEPROM) + RDP lag-risk breakdown.",
+             "examples:\n"
+             "  venturi_cli.py vi-score -- score --m64 wr.m64 --rom us --out vi_wr.json --visits V089..V099\n"
+             "  venturi_cli.py vi-score -- bench --rom us --m64 7310M.m64 --label 7310M --m64 wr.m64 --label wr --out-dir runs/vi_bench\n"
+             "  venturi_cli.py vi-score -- self-test\n"
+             "pass all flags after `--` (see `python3 tools/vi_scorer.py --help`).")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/vi_scorer.py")
+
+    sp = add("lag-post", cmd_lag_post,
+             "Camera-only real-N64 lag post-processor: C/R camera variants + exact stick inverse, keeps only strictly lower dur_vis + Frame-0 OK.",
+             "examples:\n"
+             "  venturi_cli.py lag-post -- --in wr.m64 --rom us --visit V098 --vi-json vi_wr.json --out wr_lagpost.m64\n"
+             "  venturi_cli.py lag-post -- --in wr.m64 --rom us --all-laggy --top 3 --vi-json vi_wr.json --out wr_lagpost.m64\n"
+             "  venturi_cli.py lag-post -- self-test\n"
+             "pass all flags after `--` (see `python3 tools/lag_postprocess.py --help`).")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/lag_postprocess.py")
 
     sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
              "examples:\n"

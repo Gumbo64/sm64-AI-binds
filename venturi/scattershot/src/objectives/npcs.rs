@@ -477,7 +477,8 @@ impl Objective for Tuxie {
         };
         cx.put(0, m.action);
         cx.put(1, held.is_some() as i32);
-        cx.put(2, rem.map_or(-1, |r| bk(r, self.step, 30)));
+        // Cap to 8 total values (-1 = no baby loaded, 0..6 = distance buckets) to avoid lens bloat.
+        cx.put(2, rem.map_or(-1, |r| bk(r, self.step, 6)));
         cx.all_children();
     }
 }
@@ -1061,13 +1062,30 @@ mod tests {
         let baby = obj("bhvSmallPenguin", 2, [800.0, 0.0, 0.0]);
         let s = with_objects(at(400.0), vec![m.clone(), baby]);
         let free = k("TuxieReturnBaby", "{}", &s);
-        assert_eq!(free, vec![(0, 0), (1, 0), (2, 3)]); // 400 + 800 = 1200
+        assert_eq!(free, vec![(0, 0), (1, 0), (2, 3)]); // 400 + 800 = 1200, step 400 => bucket 3
         let mut c = s.clone();
         c.held_slot = Some(2);
         assert_eq!(k("TuxieReturnBaby", "{}", &c), vec![(0, 0), (1, 1), (2, 1)]);
         m.action = 1;
         let b2 = obj("bhvSmallPenguin", 2, [800.0, 0.0, 0.0]);
         assert_ne!(k("TuxieReturnBaby", "{}", &with_objects(at(400.0), vec![m, b2])), free);
+
+        // Bloat guard: remaining is capped to 6 buckets (<= 8 total values including -1), so a
+        // very far baby collapses to bucket 6 rather than growing with distance.
+        let far = obj("bhvSmallPenguin", 3, [9000.0, 0.0, 0.0]);
+        let mut m2 = obj("bhvTuxiesMother", 1, [0.0, 0.0, 0.0]);
+        m2.beh_params = 1 << 24;
+        let s_far = with_objects(at(0.0), vec![m2, far]);
+        let far_key = k("TuxieReturnBaby", r#"{"step":1500}"#, &s_far);
+        assert_eq!(far_key[2], (2, 6)); // capped at 6 (max bucket)
+        // Closer baby gives a smaller bucket under the coarser step.
+        let near = obj("bhvSmallPenguin", 3, [1200.0, 0.0, 0.0]);
+        let mut m3 = obj("bhvTuxiesMother", 1, [0.0, 0.0, 0.0]);
+        m3.beh_params = 1 << 24;
+        let s_near = with_objects(at(0.0), vec![m3, near]);
+        let near_key = k("TuxieReturnBaby", r#"{"step":1500}"#, &s_near);
+        assert_eq!(near_key[2], (2, 1)); // 1200/1500 => bucket 1
+        assert_ne!(near_key, far_key);
 
         let mut body = obj("bhvSnowmansBottom", 1, [-4230.0, -1344.0, 3813.0]);
         body.action = 1;

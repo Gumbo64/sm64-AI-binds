@@ -315,6 +315,11 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                     // The pendulum's roll (oFaceAngleRoll, 0xD8; swing_platform.inc.c): +-0x2000 over a
                     // 256-frame period, so the objective can time the crossing.
                     m.i32(o + OBJ_oFaceAngleRoll)
+                } else if bhv_name(bhv) == Some("bhvTTCPendulum") {
+                    // The TTC pendulum's swing accel (`oTTCPendulumAngleAccel`, f32 at 0x100,
+                    // ttc_pendulum.inc.c), rounded: 13 (slow draw) / 42 (fast draw) / 0 (stopped).
+                    // The 2026 TTC ILs dive onto a pendulum that drew 42.0 (`TTCPendulumAccel` lens).
+                    m.f32(o + 0x100).round() as i32
                 } else if bhv_name(bhv) == Some("bhvClockMinuteHand") {
                     // The TTC clock painting's minute hand roll (`oFaceAngleRoll`, 0xD8; clock_arm.inc.c):
                     // determines `gTTCSpeedSetting` when Mario enters TTC.

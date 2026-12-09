@@ -10,8 +10,10 @@ Pure deterministic analytical converter (NO search / NO beam search):
        - `--inject-pause-toggle --at F`: inserts SM64's canonical 4-frame pause-menu R-cam
          toggle (`START`, stick down, stick down, `START + stick left/right`) at frame `F`
          to switch `cf=0x0 -> 0x4` (`mario`) or `cf=0x4 -> 0x0` (`lakitu`).
-       - `--remove-pause-toggle --at F`: strips an existing 4-frame pause-menu R-cam toggle
-         at frame `F` (saving `-4f` and keeping the pre-pause camera mode).
+       - `--remove-pause-toggle --at F`: strips the pause-menu R-cam toggle opened by START at
+         `F`. Frame `F` is a LIVE tick, so it is kept with START cleared; only the frozen frames
+         (pre-step `sCurrPlayMode != 0`, e.g. WDW 109071..109075 = -5f, RR 117231..117234 = -4f)
+         are dropped, keeping the pre-pause camera mode.
        - `--prefix PREFIX.m64 [--ref-from F]`: starts from a Frame-0 prefix `.m64` that is
          already in the target camera mode and remaps `--in[ref_from:ref_to]` onto it.
   3. Remaps every controllable camera-relative frame's `(stick_x, stick_y)` analytically
@@ -203,6 +205,59 @@ class ExactStickInverter:
         self.full_yaws = sorted(full_by_yaw.keys())
         self.full_sticks = [(full_by_yaw[y][0], full_by_yaw[y][1]) for y in self.full_yaws]
         self.partial_by_mag = partial_by_mag
+        # Full (rel_yaw, imag, sx, sy) table of every distinct-intent integer stick for
+        # sub-quantum forwardVel / sideways-speed matching (`intent_candidates`).
+        seen: Dict[Tuple[int, int], Tuple[int, float, int, int]] = {}
+        for sx in range(-128, 128):
+            ax = sx + 6 if sx <= -8 else (sx - 6 if sx >= 8 else 0)
+            for sy in range(-128, 128):
+                ay = sy + 6 if sy <= -8 else (sy - 6 if sy >= 8 else 0)
+                if ax == 0 and ay == 0:
+                    continue
+                mag = min(64.0, math.hypot(ax, ay))
+                imag = ((mag / 64.0) ** 2) * 32.0
+                yaw = self.atan2s(-ay, ax)
+                key = (yaw, int(round(imag * 65536.0)))
+                if key not in seen:
+                    seen[key] = (yaw, imag, sx, sy)
+        self.all_intents = list(seen.values())
+        by_yaw: Dict[int, List[Tuple[float, int, int]]] = {}
+        for yaw, imag, sx, sy in self.all_intents:
+            by_yaw.setdefault(yaw, []).append((imag, sx, sy))
+        self.by_yaw = by_yaw
+        self.yaw_keys = sorted(by_yaw.keys())
+
+    def yaw_candidates(self, target_wyaw: int, target_imag: float, cur_cam_yaw: int, k: int = 12, nbr: int = 2) -> List[Tuple[int, int]]:
+        """Sticks whose world intendedYaw (under `cur_cam_yaw`) equals `target_wyaw` exactly (or the
+        `nbr` nearest atan2 quanta on each side), best-`k` by |imag - target_imag| per yaw. Exact
+        intendedYaw is what PU/high-speed walking needs (faceYaw error of 3u breaks a PU walk)."""
+        rel = _s16(target_wyaw - cur_cam_yaw)
+        arr = self.yaw_keys
+        n = len(arr)
+        i = bisect.bisect_left(arr, rel)
+        idxs = sorted({(i + d) % n for d in range(-nbr, nbr + 1)}, key=lambda j: abs(_angle_diff(arr[j], rel)))
+        out: List[Tuple[int, int]] = []
+        for j in idxs:
+            lst = sorted(self.by_yaw[arr[j]], key=lambda t: abs(t[0] - target_imag))
+            out.extend((sx, sy) for _, sx, sy in lst[:k])
+        return out
+
+    def intent_candidates(self, ref_rel_wyaw: int, ref_imag: float, fyaw: int, cur_cam_yaw: int, k: int = 24) -> List[Tuple[int, int]]:
+        """Top-`k` sticks (under `cur_cam_yaw`) whose (imag*cos(dYaw), imag*sin(dYaw)) w.r.t. Mario's
+        faceYaw best reproduce the reference intent's forward/sideways components (SM64 coss/sins
+        4096-entry quantization). Used for exact BLJ / air / slide forwardVel matching."""
+        def cs(d: int) -> Tuple[float, float]:
+            a = ((d & 0xFFFF) >> 4) * (2.0 * math.pi / 4096.0)
+            return math.cos(a), math.sin(a)
+        rc, rs = cs(ref_rel_wyaw - fyaw)
+        tf = ref_imag * rc
+        ts = ref_imag * rs
+        scored = []
+        for yaw, imag, sx, sy in self.all_intents:
+            c, sn = cs(yaw + cur_cam_yaw - fyaw)
+            scored.append((abs(imag * c - tf) * 8.0 + abs(imag * sn - ts), sx, sy))
+        scored.sort()
+        return [(sx, sy) for _, sx, sy in scored[:k]]
 
     def _atan2_lookup(self, y: float, x: float) -> int:
         if x == 0.0:
@@ -304,6 +359,43 @@ def _state_exact_match(cur: Dict[str, Any], ref: Dict[str, Any]) -> bool:
     )
 
 
+def _mario_exact(cur: Dict[str, Any], ref: Dict[str, Any]) -> bool:
+    return (
+        cur["pos"] == ref["pos"]
+        and cur["vel"] == ref["vel"]
+        and cur["fvel"] == ref["fvel"]
+        and cur["fyaw"] == ref["fyaw"]
+        and cur["act"] == ref["act"]
+        and cur["level"] == ref["level"]
+        and cur["coins"] == ref["coins"]
+        and cur["stars"] == ref["stars"]
+    )
+
+
+def _precise_residual(cur: Dict[str, Any], ref: Dict[str, Any], hot: bool) -> float:
+    """Sub-quantum residual: forwardVel dominates on hot (BLJ/air/slide/high-speed) frames because a
+    0.005 fv error compounds over BLJ/PU chains."""
+    base = _step_residual(cur, ref)
+    dfv = abs(cur["fvel"] - ref["fvel"])
+    dv = math.dist(cur["vel"], ref["vel"])
+    dp = math.dist(cur["pos"], ref["pos"])
+    dyaw = abs(_angle_diff(cur["fyaw"], ref["fyaw"]))
+    return base + (2000.0 * dfv + 200.0 * dv + 20.0 * dp + 50.0 * dyaw if hot else 50.0 * dfv + 5.0 * dv + 2.0 * dyaw)
+
+
+HOT_ACTS = {0x00000479}  # extra explicit BLJ/PU actions (hex act ids from reference notes)
+
+
+def _is_hot(ref_pre: Dict[str, Any], ref_post: Dict[str, Any]) -> bool:
+    if ref_pre["act"] in HOT_ACTS or ref_post["act"] in HOT_ACTS:
+        return True
+    if abs(ref_pre["fvel"]) > 40.0 or abs(ref_post["fvel"]) > 40.0:
+        return True
+    a = ref_post["act"]
+    # ACT_FLAG_AIR (0x800) / ACT_FLAG_BUTT_OR_STOMACH_SLIDE (0x40000) / ACT_FLAG_DIVING (0x80000)
+    return bool(a & (0x00000800 | 0x00040000 | 0x00080000))
+
+
 def _step_residual(cur: Dict[str, Any], ref: Dict[str, Any]) -> float:
     dp_xz = math.hypot(cur["pos"][0] - ref["pos"][0], cur["pos"][2] - ref["pos"][2])
     dp_y = abs(cur["pos"][1] - ref["pos"][1])
@@ -335,8 +427,21 @@ def _is_cutscene_or_menu(pre: Dict[str, Any], post: Dict[str, Any]) -> bool:
     return False
 
 
+RAW_SWIM = True  # --no-raw-swim restores the old (camera-relative) swimming remap
+
+
+def _is_swimming(act: int) -> bool:
+    """ACT_GROUP_SUBMERGED (0x0C0) + ACT_FLAG_SWIMMING (0x2000): `update_swimming_yaw/pitch`
+    steer from RAW `controller->stickX/stickY` (camera-independent). Metal-water walking
+    (no ACT_FLAG_SWIMMING) still uses intendedYaw and is NOT matched here. v87: fixes the
+    DDD V029 swim-section divergence after any camera tap (stick_y pitch was being re-rotated)."""
+    return (act & 0x1C0) == 0x0C0 and bool(act & 0x2000)
+
+
 def _is_raw_stick(pre: Dict[str, Any], post: Dict[str, Any]) -> bool:
-    return pre["act"] in RAW_STICK_ACTS or post["act"] in RAW_STICK_ACTS
+    if RAW_SWIM and (_is_swimming(pre["act"]) or _is_swimming(post["act"])):
+        return True
+    return pre["act"] in RAW_STICK_ACTS
 
 
 def _translate_buttons(
@@ -426,15 +531,44 @@ def build_pause_toggle_pads(target_mode: str) -> List[GamePad]:
 
 
 def detect_pause_toggle(pads: List[GamePad], at: int) -> Optional[int]:
-    """Detect length of a pause-menu camera toggle starting at frame `at` (normally 4f)."""
+    """Heuristic (button-only) length of a pause toggle whose START press is at `at`.
+
+    Returns the number of FROZEN frames after the live opening START frame `at`
+    (i.e. frames at+1 .. at+L are dropped, frame `at` is kept with START cleared).
+    Prefer `detect_pause_frozen` (emulator `sCurrPlayMode`), which is exact.
+    """
     if at + 3 >= len(pads):
         return None
     if not (pads[at].button & BTN_START):
         return None
-    for length in range(3, 12):
-        if at + length - 1 < len(pads) and (pads[at + length - 1].button & BTN_START):
-            return length
+    for length in range(2, 12):
+        if at + length < len(pads) and (pads[at + length].button & BTN_START):
+            # closing START press is frozen; the frame after it is normally still frozen (menu close)
+            return length + 1
     return None
+
+
+def detect_pause_frozen(g: Any, st: jc.FastState, pads: List[GamePad], at: int, max_len: int = 40) -> Optional[int]:
+    """Exact frozen-frame count of the pause opened by START at `at` (emulator must be at pre-`at`).
+
+    Frame `at` itself is a LIVE gameplay tick (sCurrPlayMode==0 before stepping, START only
+    requests the pause), so it is kept with START cleared. Every following frame whose
+    pre-step `sCurrPlayMode != 0` is frozen menu time and is dropped. Restores the emulator.
+    """
+    if not (pads[at].button & BTN_START) or int(st.play_mode) != 0:
+        return None
+    snap = _save_snap(g)
+    try:
+        g.step_game(pads[at])
+        n = 0
+        f = at + 1
+        while f < len(pads) and n < max_len and int(st.play_mode) != 0:
+            g.step_game(pads[f])
+            n += 1
+            f += 1
+        return n if n > 0 else None
+    finally:
+        _load_snap(g, snap)
 
 
 def record_reference(
@@ -471,6 +605,8 @@ def convert_stream(
     grid_round: bool = True,
     div_tol: float = 25.0,
     verbose: bool = True,
+    precise_radius: int = 3,
+    precise_k: int = 24,
 ) -> Tuple[List[GamePad], Dict[str, Any]]:
     """Deterministically convert `ref_trace` to the live emulator camera state."""
     out_pads: List[GamePad] = []
@@ -481,6 +617,10 @@ def convert_stream(
     max_dp_frame = -1
     first_div: Optional[Dict[str, Any]] = None
     act_mismatches = 0
+    exact_inverse_frames = 0
+    precise_frames = 0
+    precise_exact_frames = 0
+    dead_input_frames = 0
     n = len(ref_trace)
 
     for i, r in enumerate(ref_trace):
@@ -504,6 +644,25 @@ def convert_stream(
                         f"cyaw={cur_post['cyaw']:6d}/{ref_post['cyaw']:6d} st={cur_post['stars']}/{ref_post['stars']} (freewheel)",
                         flush=True,
                     )
+                continue
+            _load_snap(g, snap)
+
+        # Dead-input frames: if the reference Mario state does not change at all this frame (e.g. the
+        # post-unpause idle lockout at RR 117235+ where ref ignores A+B), but our live stream would
+        # react to the pad, feed a neutral pad when that reproduces the reference bit-exactly.
+        if (
+            not _is_cutscene_or_menu(ref_pre, ref_post)
+            and (int(rp.button) or int(rp.stick_x) or int(rp.stick_y))
+            and _mario_exact(ref_pre, ref_post)
+            and _mario_exact(cur_pre, ref_pre)
+        ):
+            snap = _save_snap(g)
+            p_n = GamePad(int(rp.button) & (BTN_R | BTN_START) if r_policy == "preserve" else 0, 0, 0)
+            g.step_game(p_n)
+            post_n = read_state(g, st, rom)
+            if _mario_exact(post_n, ref_post):
+                out_pads.append(p_n)
+                dead_input_frames += 1
                 continue
             _load_snap(g, snap)
 
@@ -553,17 +712,37 @@ def convert_stream(
             cur_post = best_post
             remapped_frames += 1
         elif grid_round and is_cam_rel and (p_exact.stick_x != 0 or p_exact.stick_y != 0):
-            # 1-frame analytical discrete-grid rounding over immediate 3x3 integer (sx, sy) neighbors.
+            # Exact-first: keep the analytical inverse if it reproduces ref Mario state bit-exactly.
             snap = _save_snap(g)
-            best_pad = p_exact
-            best_res = float("inf")
-            best_snap = None
-            best_post = None
-            seen_xy = set()
-            for dx in (0, -1, 1):
-                for dy in (0, -1, 1):
-                    sx = max(-128, min(127, int(p_exact.stick_x) + dx))
-                    sy = max(-128, min(127, int(p_exact.stick_y) + dy))
+            g.step_game(p_exact)
+            post0 = read_state(g, st, rom)
+            if _mario_exact(post0, ref_post):
+                chosen_pad = p_exact
+                cur_post = post0
+                exact_inverse_frames += 1
+            else:
+                # Sub-quantum stick selection: +-R integer grid around the inverse PLUS the top-k
+                # intent-isometric sticks (imag*cos/sin(dYaw) vs faceYaw), scored by exact
+                # next-frame (act, fv, vel, pos, yaw) residual (closed-loop on accumulated drift).
+                hot = _is_hot(ref_pre, ref_post)
+                rad = precise_radius if hot else 1
+                best_pad = p_exact
+                best_post = post0
+                best_res = _precise_residual(post0, ref_post, hot)
+                best_snap = _save_snap(g)
+                seen_xy = {(int(p_exact.stick_x), int(p_exact.stick_y))}
+                cands: List[Tuple[int, int]] = []
+                for dx in range(-rad, rad + 1):
+                    for dy in range(-rad, rad + 1):
+                        cands.append((max(-128, min(127, int(p_exact.stick_x) + dx)), max(-128, min(127, int(p_exact.stick_y) + dy))))
+                if precise_k > 0:
+                    rax, ray = _raw_stick_adjusted(int(rp.stick_x), int(rp.stick_y))
+                    ref_w = _s16(inv.atan2s(-ray, rax) + ref_pre["cyaw"])
+                    rim = _raw_stick_imag(rp)
+                    cands.extend(inv.yaw_candidates(ref_w, rim, cur_pre["cyaw"], k=max(4, precise_k // 2)))
+                    if hot:
+                        cands.extend(inv.intent_candidates(ref_w, rim, cur_pre["fyaw"], cur_pre["cyaw"], k=precise_k))
+                for sx, sy in cands:
                     if (sx, sy) in seen_xy:
                         continue
                     seen_xy.add((sx, sy))
@@ -571,16 +750,21 @@ def convert_stream(
                     _load_snap(g, snap)
                     g.step_game(p_try)
                     post_try = read_state(g, st, rom)
-                    res = _step_residual(post_try, ref_post)
+                    if _mario_exact(post_try, ref_post):
+                        best_res, best_pad, best_post, best_snap = -1.0, p_try, post_try, _save_snap(g)
+                        break
+                    res = _precise_residual(post_try, ref_post, hot)
                     if res < best_res:
                         best_res = res
                         best_pad = p_try
                         best_post = post_try
                         best_snap = _save_snap(g)
-            assert best_snap is not None and best_post is not None
-            _load_snap(g, best_snap)
-            chosen_pad = best_pad
-            cur_post = best_post
+                _load_snap(g, best_snap)
+                chosen_pad = best_pad
+                cur_post = best_post
+                if best_res < 0:
+                    precise_exact_frames += 1
+                precise_frames += 1
             remapped_frames += 1
         else:
             g.step_game(p_exact)
@@ -632,6 +816,10 @@ def convert_stream(
         "max_dp_frame": max_dp_frame,
         "end_dp": round(math.dist(end_cur["pos"], end_ref["pos"]), 3),
         "act_mismatches": act_mismatches,
+        "exact_inverse_frames": exact_inverse_frames,
+        "precise_frames": precise_frames,
+        "precise_exact_frames": precise_exact_frames,
+        "dead_input_frames": dead_input_frames,
         "first_div": first_div,
         "end_level": end_cur["level"],
         "end_area": end_cur["area"],
@@ -667,7 +855,7 @@ def main() -> None:
     mode_g.add_argument(
         "--remove-pause-toggle",
         action="store_true",
-        help="Remove existing pause-menu R-cam toggle at --at (saves -4f, zero RAM edits)",
+        help="Remove pause-menu R-cam toggle whose START is at --at: keep live START frame (START cleared), drop frozen frames (sCurrPlayMode!=0), zero RAM edits",
     )
     mode_g.add_argument(
         "--prefix",
@@ -682,7 +870,8 @@ def main() -> None:
         default="toggle",
         help="Target camera mode for --inject-pause-toggle (default: toggle opposite of current)",
     )
-    ap.add_argument("--pause-len", type=int, default=None, help="Override detected pause toggle length for --remove-pause-toggle")
+    ap.add_argument("--pause-len", type=int, default=None, help="Override number of FROZEN frames dropped after the live START frame for --remove-pause-toggle")
+    ap.add_argument("--held-edge-fix", action="store_true", help="--remove-pause-toggle: clear buttons still held from the last frozen frame (opt-in; RR 117235 needs A kept)")
     ap.add_argument("--ref-from", type=int, default=None, help="Source start frame when using --prefix (default: len(prefix))")
     ap.add_argument("--to", dest="ref_to", type=int, default=None, help="Source end frame exclusive (default: end of --in)")
     ap.add_argument("--append-tail", action="store_true", help="Append source pads[ref_to:] verbatim after converted range")
@@ -699,9 +888,14 @@ def main() -> None:
         help="R_TRIG policy across camera modes (default: auto = strip when cf bit 2 differs)",
     )
     ap.add_argument("--no-grid-round", action="store_true", help="Disable 1-frame 3x3 discrete stick rounding")
+    ap.add_argument("--precise-radius", type=int, default=3, help="+-R stick grid on hot (BLJ/air/slide/|fv|>40) frames when the inverse is not bit-exact (default 3)")
+    ap.add_argument("--precise-k", type=int, default=24, help="Extra intent-isometric (imag*cos/sin dYaw) stick candidates on hot frames (default 24, 0=off)")
     ap.add_argument("--tol", type=float, default=25.0, help="Position divergence report threshold in units (default: 25.0)")
     ap.add_argument("--quiet", action="store_true", help="Suppress periodic progress lines")
+    ap.add_argument("--no-raw-swim", action="store_true", help="Treat swimming (ACT_GROUP_SUBMERGED+ACT_FLAG_SWIMMING) sticks as camera-relative (pre-v87 behaviour)")
     args = ap.parse_args()
+    global RAW_SWIM
+    RAW_SWIM = not args.no_raw_swim
 
     t0 = time.perf_counter()
     rom = args.rom
@@ -713,6 +907,7 @@ def main() -> None:
     g = gen.create_game()
     st = jc.FastState(g, lay["addr"])
 
+    held_clear: Dict[int, int] = {}
     if args.prefix is not None:
         _, prefix_pads = jc.load_m64(args.prefix)
         ref_from = len(prefix_pads) if args.ref_from is None else args.ref_from
@@ -748,15 +943,82 @@ def main() -> None:
         if args.at is None:
             ap.error("--remove-pause-toggle requires --at <frame>")
         f_at = args.at
-        plen = args.pause_len if args.pause_len is not None else detect_pause_toggle(ref_pads, f_at)
-        if plen is None:
-            ap.error(f"Could not auto-detect pause toggle starting at f={f_at}; pass --pause-len N explicitly.")
         for p in ref_pads[:f_at]:
             g.step_game(p)
+        if args.pause_len is not None:
+            plen = args.pause_len
+        else:
+            plen = detect_pause_frozen(g, st, ref_pads, f_at)
+            if plen is None:
+                plen = detect_pause_toggle(ref_pads, f_at)
+        if plen is None:
+            ap.error(f"Could not auto-detect pause toggle starting at f={f_at}; pass --pause-len N explicitly.")
         cur_cf = int(st.camera_selection_flags)
-        prefix_out = list(ref_pads[:f_at])
-        ref_from = f_at + plen
-        mode_desc = f"remove {plen}f pause toggle at f={f_at} (keep cf={cur_cf:#x}), convert ref[{ref_from}:{ref_to}]"
+        # Opening START frame is a LIVE gameplay tick: keep its stick/buttons with START cleared.
+        open_p = ref_pads[f_at]
+        keep_p = GamePad(int(open_p.button) & ~BTN_START, int(open_p.stick_x), int(open_p.stick_y))
+        # Held-button carry: buttons down on the last frozen frame AND the first live frame are
+        # HELD (no press edge) in the reference (RR 117234 A -> 117235 A+B = idle->walk->move-punch->
+        # A_DOWN jump-kick). Carry them onto the kept live frame when that frame ignores them, so the
+        # first live frame sees the same A_DOWN-without-A_PRESSED edge. Chosen by a short verbatim
+        # lookahead against the reference Mario states (no RAM edits).
+        if plen > 0 and not args.held_edge_fix and f_at + plen + 1 < len(ref_pads):
+            carry = int(ref_pads[f_at + plen].button) & int(ref_pads[f_at + plen + 1].button) & ~BTN_START & 0xFFFF
+            carry &= ~int(keep_p.button)
+            if carry:
+                cand_keep = GamePad(int(keep_p.button) | carry, int(keep_p.stick_x), int(keep_p.stick_y))
+                base_snap = _save_snap(g)
+                g_ref = gen.create_game()
+                st_ref = jc.FastState(g_ref, lay["addr"])
+                for p in ref_pads[: f_at + 1]:
+                    g_ref.step_game(p)
+                ref_keep_post = read_state(g_ref, st_ref, rom)
+                for p in ref_pads[f_at + 1 : f_at + 1 + plen]:
+                    g_ref.step_game(p)
+                ref_seq = []
+                for p in ref_pads[f_at + 1 + plen : f_at + 1 + plen + 8]:
+                    g_ref.step_game(p)
+                    ref_seq.append(read_state(g_ref, st_ref, rom))
+
+                def _score(kp: GamePad) -> int:
+                    _load_snap(g, base_snap)
+                    g.step_game(kp)
+                    if not _mario_exact(read_state(g, st, rom), ref_keep_post):
+                        return -1
+                    n_ok = 0
+                    for p, rs in zip(ref_pads[f_at + 1 + plen : f_at + 1 + plen + 8], ref_seq):
+                        g.step_game(p)
+                        if not _mario_exact(read_state(g, st, rom), rs):
+                            break
+                        n_ok += 1
+                    return n_ok
+
+                s_base = _score(keep_p)
+                s_carry = _score(cand_keep)
+                _load_snap(g, base_snap)
+                if s_carry > s_base:
+                    print(f"  Held-button carry: keep f={f_at} buttons {int(keep_p.button):#06x} -> {int(cand_keep.button):#06x} "
+                          f"(lookahead exact {s_base} -> {s_carry} frames)", flush=True)
+                    keep_p = cand_keep
+        g.step_game(keep_p)
+        prefix_out = list(ref_pads[:f_at]) + [keep_p]
+        ref_from = f_at + 1 + plen
+        # Button-edge continuity: buttons held on the last frozen frame and still held on the first
+        # live frame(s) are HELD (not newly pressed) in the reference. After dropping the frozen
+        # frames they would become fresh press edges (e.g. RR 117234 A held -> 117235 A+B), so clear
+        # them from the converted stream for as long as the reference keeps them continuously held.
+        held_mask = (int(ref_pads[f_at + plen].button) & ~int(keep_p.button) & ~BTN_START & 0xFFFF) if (plen > 0 and args.held_edge_fix) else 0
+        held_clear: Dict[int, int] = {}
+        f_h = ref_from
+        while held_mask and f_h < ref_to:
+            held_mask &= int(ref_pads[f_h].button)
+            if held_mask:
+                held_clear[f_h] = held_mask
+            f_h += 1
+        mode_desc = (
+            f"remove pause at f={f_at} (keep live f={f_at} START-cleared, drop {plen} frozen "
+            f"f={f_at + 1}..{f_at + plen}, -{plen}f, keep cf={cur_cf:#x}), convert ref[{ref_from}:{ref_to}]"
+        )
 
     if ref_from >= ref_to:
         ap.error(f"Empty conversion range: ref_from={ref_from} >= ref_to={ref_to}")
@@ -766,6 +1028,13 @@ def main() -> None:
     print(f"  Action: {mode_desc}", flush=True)
 
     ref_trace, inv = record_reference(gen, ref_pads, ref_from, ref_to, rom=rom)
+    if held_clear:
+        for r in ref_trace:
+            m = held_clear.get(r["f"])
+            if m:
+                p0 = r["pad"]
+                r["pad"] = GamePad(int(p0.button) & ~m, int(p0.stick_x), int(p0.stick_y))
+        print(f"  Held-button edge fix: cleared {{f: mask}} = { {k: hex(v) for k, v in held_clear.items()} }", flush=True)
     print(
         f"  Recorded {len(ref_trace)} reference frames "
         f"(ref cf {ref_trace[0]['pre']['cf']:#x} -> {ref_trace[-1]['post']['cf']:#x}) in {time.perf_counter() - t0:.2f}s",
@@ -783,6 +1052,8 @@ def main() -> None:
         grid_round=not args.no_grid_round,
         div_tol=args.tol,
         verbose=not args.quiet,
+        precise_radius=args.precise_radius,
+        precise_k=args.precise_k,
     )
 
     full_pads = prefix_out + conv_pads
@@ -810,7 +1081,9 @@ def main() -> None:
         print(f"  Mupen64+:  {args.mupen64plus_out} ({len(full_pads) + 1}f, +1f neutral boot)", flush=True)
     print(
         f"  Frames:    converted={stats['frames_converted']} freewheel={stats['freewheel_frames']} "
-        f"remapped={stats['remapped_frames']} raw={stats['raw_preserved_frames']}",
+        f"remapped={stats['remapped_frames']} raw={stats['raw_preserved_frames']} "
+        f"exact_inverse={stats['exact_inverse_frames']} precise={stats['precise_frames']} "
+        f"precise_exact={stats['precise_exact_frames']} dead_input={stats['dead_input_frames']}",
         flush=True,
     )
     print(

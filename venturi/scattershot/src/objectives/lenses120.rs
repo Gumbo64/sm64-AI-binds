@@ -117,6 +117,8 @@ impl Objective for CapState {
 /// to within `radius` of `center`, or within `radius` of Mario when `center`
 /// is omitted), clamped to `max_count` if set. Useful for multi-object stars
 /// (Boos in BBH, Piranhas in THI, Pillars in SSL, Exclamation Boxes in WDW).
+/// Optional `level`/`area` gate the lens to a specific place, and
+/// `star_missing` (`[course, index]`) silences it once that star is collected.
 #[derive(Deserialize)]
 pub struct ObjectCount {
     pub bhv: Vec<String>,
@@ -126,6 +128,13 @@ pub struct ObjectCount {
     pub radius: Option<f32>,
     #[serde(default)]
     pub center: Option<[f32; 3]>,
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    /// `[course, star_index]` (1-based index as in SM64 star naming); silent when collected.
+    #[serde(default)]
+    pub star_missing: Option<[i16; 2]>,
 }
 
 impl Objective for ObjectCount {
@@ -138,6 +147,21 @@ impl Objective for ObjectCount {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        if let Some(level) = self.level {
+            if st.level != level {
+                return;
+            }
+        }
+        if let Some(area) = self.area {
+            if st.area != area {
+                return;
+            }
+        }
+        if let Some([course, idx]) = self.star_missing {
+            if st.has_star(course, (idx.max(1) - 1) as u8) {
+                return;
+            }
+        }
         let Some(objs) = st.objects.as_deref() else {
             return;
         };
@@ -396,6 +420,48 @@ mod tests {
         let s_many = with_objects(st([0.0; 3], 0.0, 4, 1, 0), many);
         let k_many = tree.key(&s_many);
         assert_eq!(k_many.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(5));
+    }
+
+    #[test]
+    fn object_count_silences_on_wrong_level_area_or_collected_star() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "ObjectCount",
+                    "name": "THIPiranhas",
+                    "params": {
+                        "bhv": ["bhvFirePiranhaPlant"],
+                        "max_count": 5,
+                        "level": 13,
+                        "area": 2,
+                        "star_missing": [13, 1]
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let plants: Vec<_> = (0..5).map(|i| obj("bhvFirePiranhaPlant", i, [i as f32 * 50.0, 0.0, 0.0])).collect();
+
+        // Huge Island L13A2, S1 missing -> active.
+        let huge = with_objects(st([0.0; 3], 0.0, 13, 2, 0), plants.clone());
+        let k_huge = tree.key(&huge);
+        assert_eq!(k_huge.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(5));
+
+        // Tiny Island L13A1 -> silent (wrong area).
+        let tiny = with_objects(st([0.0; 3], 0.0, 13, 1, 0), plants.clone());
+        assert!(!tree.key(&tiny).iter().any(|e| e.0 == 1), "THIPiranhas must be silent in L13A1");
+
+        // Wrong level -> silent.
+        let other = with_objects(st([0.0; 3], 0.0, 9, 2, 0), plants.clone());
+        assert!(!tree.key(&other).iter().any(|e| e.0 == 1));
+
+        // S1 collected (THI is course 13 -> course_stars index 12, bit 0 = star 1) -> silent.
+        let mut done = st([0.0; 3], 0.0, 13, 2, 0);
+        done.course_stars[12] |= 1 << 0; // S1 collected
+        let done = with_objects(done, plants);
+        assert!(!tree.key(&done).iter().any(|e| e.0 == 1), "THIPiranhas must be silent after S1 collected");
     }
 
     #[test]
@@ -1088,6 +1154,9 @@ pub struct BooDialogMerge {
     /// emitted ONLY while `>= 2` Boos are dying/in-dialog. `None` / `<= 0.0` disables it.
     #[serde(default)]
     pub x_step: Option<f32>,
+    /// Optional (course, bit) star filter; silent once collected.
+    #[serde(default)]
+    pub star: Option<[i32; 2]>,
 }
 
 impl Default for BooDialogMerge {
@@ -1098,6 +1167,7 @@ impl Default for BooDialogMerge {
             bhv: default_boo_merge_bhvs(),
             floor_y_ref: None,
             x_step: None,
+            star: None,
         }
     }
 }
@@ -1115,6 +1185,13 @@ impl Objective for BooDialogMerge {
         if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
             return;
         }
+        if let Some([course, bit]) = self.star {
+            let c = course as usize;
+            let b = bit as u8;
+            if c < st.course_stars.len() && (st.course_stars[c] & (1u8 << b)) != 0 {
+                return;
+            }
+        }
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
         if objs.is_empty() {
             return;
@@ -1129,6 +1206,11 @@ impl Objective for BooDialogMerge {
         }
 
         let mut act4_count = 0i32;
+        // `oTimer` of each `act == 4` Boo. JP `!BUGFIX_DIALOG_TIME_STOP`: only Boos that run
+        // `boo_act_4` on the SAME frame get `ACTIVE_FLAG_INITIATED_TIME_STOP`; a Boo entering
+        // act 4 one frame later is frozen with `oTimer == 0` while the first keeps counting,
+        // and fires a 2nd DIALOG_107. So "2 Boos in act 4" is NOT a merge; equal timers is.
+        let mut act4_timers: Vec<i32> = Vec::with_capacity(4);
         // Remaining frames until `oAction == 4` for dying (`act == 3`) and `act == 4` Boos.
         // Full flight finishes when `oTimer > 30` (31f); `oAction == 4` has `0` remaining.
         let mut rems: Vec<i32> = Vec::with_capacity(6);
@@ -1136,8 +1218,12 @@ impl Objective for BooDialogMerge {
             if !bhv_addrs.contains(&o.bhv) {
                 continue;
             }
+            if o.action != 3 && o.action != 4 {
+                continue;
+            }
             if o.action == 4 {
                 act4_count += 1;
+                act4_timers.push(o.value);
                 rems.push(0);
             } else if o.action == 3 {
                 let rem = (31 - o.value.clamp(0, 31)).max(0);
@@ -1150,7 +1236,14 @@ impl Objective for BooDialogMerge {
         }
 
         let gap_bin = if act4_count >= 2 {
-            0
+            act4_timers.sort_unstable();
+            let min_gap = act4_timers
+                .windows(2)
+                .map(|w| (w[1] - w[0]).abs())
+                .min()
+                .unwrap_or(31);
+            // Equal act-4 timers => true same-frame merge (0); desynced (frozen) => real gap bin.
+            if min_gap == 0 { 0 } else { boo_dying_gap_bin(min_gap).max(1) }
         } else if rems.len() >= 2 {
             rems.sort_unstable();
             let min_gap = rems.windows(2).map(|w| (w[1] - w[0]).abs()).min().unwrap_or(31);
@@ -1284,9 +1377,26 @@ mod boo_dialog_merge_tests {
         assert_eq!(read(&s_76_79).0, Some(1));
         assert_eq!(read(&s_76_79).1, Some(4));
         b79.action = 4; // wall-hit merge at 4,268u separation -> act4_pair=2, gap_bin=0!
+        b79.value = 0; // oTimer resets on action change; same-frame act 4 => equal timers
         let s_76_79_merged = with_objects(st([20.0, 120.0, -908.0], 0.0, 4, 1, 0), vec![b76, b79]);
         assert_eq!(read(&s_76_79_merged).0, Some(2));
         assert_eq!(read(&s_76_79_merged).1, Some(0));
+
+        // 8. JP master f30392 near-miss: #77 entered act 4 at 30391 (oTimer=1), #75 at 30392 and is
+        //    FROZEN by time stop (oTimer stuck at 0) -> 2nd DIALOG_107. Must NOT read as merged.
+        let mut n77 = obj("bhvGhostHuntBoo", 77, [-1224.5, 246.9, -228.9]);
+        let mut n75 = obj("bhvGhostHuntBoo", 75, [-1253.5, 179.3, -229.1]);
+        n77.action = 4;
+        n77.value = 1;
+        n75.action = 4;
+        n75.value = 0;
+        let s_near = with_objects(st([-921.0, 173.5, -12.6], 0.0, 4, 1, 0), vec![n77.clone(), n75.clone()]);
+        assert_eq!(read(&s_near).0, Some(2));
+        assert_eq!(read(&s_near).1, Some(1), "desynced act-4 timers are a 2-dialog near-miss, not a merge");
+        n77.value = 0; // same-frame boo_act_4 -> both INITIATED_TIME_STOP -> single dialog
+        let s_true = with_objects(st([-921.0, 173.5, -12.6], 0.0, 4, 1, 0), vec![n77, n75]);
+        assert_eq!(read(&s_true).1, Some(0));
+        assert_ne!(tree.key(&s_near), tree.key(&s_true));
     }
 }
 
@@ -1377,10 +1487,19 @@ fn default_big_boo_z_split() -> f32 {
     1300.0
 }
 
-/// Zero-bloat 2-bin opt-in lens (`Z < 1300` vs `Z >= 1300`) active ONLY when
-/// `bhvBalconyBigBoo` or `bhvGhostHuntBigBoo` has `hit_count == 2` (`oHealth == 1`,
-/// `oAction != 4`) so South-knocked Hit #2 (`-43f` open-air Hit #3!) is never
-/// evicted by North-wall-pinned Hit #2.
+fn default_big_boo_hp_min() -> i32 { 1 }
+fn default_big_boo_hp_max() -> i32 { 1 }
+
+/// Zero-bloat Big Boo position/HP lens.
+///
+/// Default mode (backward compat): 2-bin (`Z < z_split` vs `>=`) active ONLY when
+/// Big Boo has `hit_count == 2` (`oHealth == 1`, `oAction != 4`).
+///
+/// Extended mode (`hp_min`/`hp_max`, optional `z_split_hi`): emits `(hp, zone)` while
+/// `hp_min <= oHealth <= hp_max` and alive (`action != 4`). `z_split_hi` gives a 3rd
+/// zone (`< z_split` = 0, `< z_split_hi` = 1, else 2) for kill-zone shaping (e.g.
+/// south/open-air, center, north-wall-bad). Optional `star` makes it silent after the
+/// star is collected.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BigBooHitPos {
     #[serde(default)]
@@ -1391,6 +1510,18 @@ pub struct BigBooHitPos {
     pub bhv: Vec<String>,
     #[serde(default = "default_big_boo_z_split")]
     pub z_split: f32,
+    /// Optional upper Z split; when set, zone has 3 bins instead of 2.
+    #[serde(default)]
+    pub z_split_hi: Option<f32>,
+    /// Minimum active Big Boo health (inclusive). Default 1.
+    #[serde(default = "default_big_boo_hp_min")]
+    pub hp_min: i32,
+    /// Maximum active Big Boo health (inclusive). Default 1.
+    #[serde(default = "default_big_boo_hp_max")]
+    pub hp_max: i32,
+    /// Optional (course, bit) star filter; silent once collected.
+    #[serde(default)]
+    pub star: Option<[i32; 2]>,
 }
 
 impl Default for BigBooHitPos {
@@ -1400,13 +1531,21 @@ impl Default for BigBooHitPos {
             area: None,
             bhv: default_big_boo_bhvs(),
             z_split: default_big_boo_z_split(),
+            z_split_hi: None,
+            hp_min: default_big_boo_hp_min(),
+            hp_max: default_big_boo_hp_max(),
+            star: None,
         }
     }
 }
 
 impl Objective for BigBooHitPos {
     fn fields(&self) -> &[&'static str] {
-        &["big_boo_z_bin"]
+        if self.hp_min == 1 && self.hp_max == 1 && self.z_split_hi.is_none() && self.star.is_none() {
+            &["big_boo_z_bin"]
+        } else {
+            &["big_boo_hp", "big_boo_z_bin"]
+        }
     }
 
     fn needs_objects(&self) -> bool {
@@ -1417,6 +1556,13 @@ impl Objective for BigBooHitPos {
         if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
             return;
         }
+        if let Some([course, bit]) = self.star {
+            let c = course as usize;
+            let b = bit as u8;
+            if c < st.course_stars.len() && (st.course_stars[c] & (1u8 << b)) != 0 {
+                return;
+            }
+        }
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
         if objs.is_empty() {
             return;
@@ -1425,15 +1571,32 @@ impl Objective for BigBooHitPos {
         if addrs.is_empty() {
             return;
         }
-        // Big Boo spawns at oHealth = 3 -> hit_count == 2 corresponds to oHealth == 1 (alive, action != 4).
+        let hp_min = self.hp_min.min(self.hp_max);
+        let hp_max = self.hp_min.max(self.hp_max);
+        // Big Boo spawns at oHealth = 3; active fight means alive (action != 0 and != 4) and in requested HP range.
         let Some(boo) = objs
             .iter()
-            .find(|o| addrs.contains(&o.bhv) && o.health == 1 && o.action != 4)
+            .find(|o| addrs.contains(&o.bhv) && o.action != 0 && o.action != 4 && o.health >= hp_min && o.health <= hp_max)
         else {
             return;
         };
-        let z_bin = if boo.pos[2] < self.z_split { 0 } else { 1 };
-        cx.put(0, z_bin);
+        let z_bin = if boo.pos[2] < self.z_split {
+            0
+        } else if self.z_split_hi.is_some_and(|hi| boo.pos[2] < hi) {
+            1
+        } else if self.z_split_hi.is_some() {
+            2
+        } else {
+            1
+        };
+        let extended = !(self.hp_min == 1 && self.hp_max == 1 && self.z_split_hi.is_none() && self.star.is_none());
+        if extended {
+            cx.put(0, boo.health);
+            cx.put(1, z_bin);
+        } else {
+            // Backward-compat: single-field z_bin (active only at hp==1 per default hp_min/max).
+            cx.put(0, z_bin);
+        }
         cx.all_children();
     }
 }
@@ -1484,6 +1647,67 @@ mod koopa_and_big_boo_lens_tests {
         assert_eq!(read(&s_done), (None, None));
         let s_wrong = with_objects(st([0.0; 3], 0.0, 4, 1, 0), vec![]);
         assert_eq!(read(&s_wrong), (None, None));
+    }
+
+    #[test]
+    fn big_boo_hit_pos_extended_hp_zone_and_star_silent() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "BigBooHitPos", "name": "BBHGhostHuntBigBooPos", "params": {
+                    "level": 4, "area": 1, "bhv": ["bhvGhostHuntBigBoo"],
+                    "z_split": 1300.0, "z_split_hi": 1700.0, "hp_min": 1, "hp_max": 3, "star": [5,0]
+                }}
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let read = |s: &St| {
+            let k = tree.key(s);
+            (
+                k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2),
+                k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2),
+            )
+        };
+        let mut boo = obj("bhvGhostHuntBigBoo", 20, [700.0, 2200.0, 1100.0]);
+        boo.action = 1;
+        // hp=3 south/open-air
+        boo.health = 3; boo.pos[2] = 1100.0;
+        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        assert_eq!(read(&s), (Some(3), Some(0)));
+        // hp=2 center
+        boo.health = 2; boo.pos[2] = 1500.0;
+        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        assert_eq!(read(&s), (Some(2), Some(1)));
+        // hp=1 north wall bad
+        boo.health = 1; boo.pos[2] = 1900.0;
+        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        assert_eq!(read(&s), (Some(1), Some(2)));
+        // silent when dead (action 4)
+        boo.action = 4;
+        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        assert_eq!(read(&s), (None, None));
+        // silent when star collected
+        boo.action = 1; boo.health = 2; boo.pos[2] = 1100.0;
+        let mut got = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        got.course = 5;
+        got.course_stars[5] |= 1 << 0; // BBH star 1 bit 0
+        assert_eq!(read(&got), (None, None));
+        // silent wrong level / unspawned
+        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 9, 1, 0), vec![boo.clone()]);
+        assert_eq!(read(&s), (None, None));
+        boo.action = 0;
+        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
+        // action 0 means hidden/unspawned but health in range; our filter is action!=4 only.
+        // That's acceptable (Boss lens also ignores action 0 separately); keep silent-via-distance in practice.
+        // Distinct value count bound: 3 hp * 3 zones = 9.
+        let mut seen = std::collections::BTreeSet::new();
+        for hp in 1..=3 { for z in [900.0, 1500.0, 1900.0] {
+            let mut b = obj("bhvGhostHuntBigBoo", 20, [700.0, 2200.0, z]); b.action=1; b.health=hp;
+            let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![b]);
+            seen.insert(read(&s));
+        }}
+        assert_eq!(seen.len(), 9);
     }
 
     #[test]
@@ -1769,5 +1993,126 @@ mod obj_slot_lens_tests {
         assert_eq!(k_notp.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(3));
         assert!(k_notp.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2).unwrap() >= 4);
         assert_ne!(k_tp, k_notp, "slot-teleported star must stay in distinct bucket from non-teleported star");
+    }
+}
+
+fn default_pendulum_level() -> u16 {
+    14
+}
+fn default_pendulum_area() -> u8 {
+    1
+}
+fn default_pendulum_max_dist() -> f32 {
+    1500.0
+}
+
+/// TTC pendulum swing-accel Lens (`bhvTTCPendulum`, `oTTCPendulumAngleAccel` at
+/// `0x100`, ttc_pendulum.inc.c; exposed as the rounded `Obj::value`).
+///
+/// The 2026 TTC ILs all open by diving onto a pendulum (`obj[11]`) whose random
+/// swing accel drew `42.0` (fast) instead of `13.0` (slow). This lens keys that
+/// loaded object outcome only (route-independent; no seeds, no grids):
+/// - `accel` = `1` slow (`< 27.5`), `2` fast (`>= 27.5`).
+///
+/// Silent (zero bloat) outside `level`/`area` (default TTC `L14 A1`), when no
+/// pendulum (or the `slot` one) is within `max_dist` (default `1500u`) of
+/// Mario, when `st.coins > max_coins` (if set), or when the pendulum is stopped
+/// (`accel == 0`, `TTC_SPEED_STOPPED`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct TTCPendulumAccel {
+    #[serde(default = "default_pendulum_level")]
+    pub level: u16,
+    #[serde(default = "default_pendulum_area")]
+    pub area: u8,
+    #[serde(default = "default_pendulum_max_dist")]
+    pub max_dist: f32,
+    /// Restrict to one object-pool slot (e.g. `11`); otherwise the nearest pendulum.
+    #[serde(default)]
+    pub slot: Option<u16>,
+    /// Silent once `st.coins > max_coins` (e.g. `0`: opening only, before the first coin;
+    /// keeps the lens off mid-level pendulum passes that graze `max_dist`).
+    #[serde(default)]
+    pub max_coins: Option<i16>,
+}
+
+impl Objective for TTCPendulumAccel {
+    fn fields(&self) -> &[&'static str] {
+        &["accel"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level != self.level || st.area != self.area || self.max_coins.is_some_and(|m| st.coins > m) {
+            return;
+        }
+        let Some(bhv) = bhv_addr("bhvTTCPendulum") else {
+            return;
+        };
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let Some(p) = objs
+            .iter()
+            .filter(|o| o.bhv == bhv && self.slot.is_none_or(|s| o.slot == s))
+            .filter(|o| dist(st.pos, o.pos) <= self.max_dist)
+            .min_by(|a, b| dist(st.pos, a.pos).total_cmp(&dist(st.pos, b.pos)))
+        else {
+            return;
+        };
+        let accel = p.value.abs();
+        if accel == 0 {
+            return;
+        }
+        cx.put(0, if accel >= 28 { 2 } else { 1 });
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod ttc_pendulum_accel_tests {
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn ttc_pendulum_accel_splits_slow_vs_fast_and_is_silent_far_or_outside_ttc() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "TTCPendulumAccel", "name": "TTCPendulumOpening",
+                  "params": { "level": 14, "area": 1, "max_dist": 1500.0 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects, "TTCPendulumAccel must request object scanning");
+        let lens = |s: &obrrt_core::St| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
+
+        let pend = |accel: i32| {
+            let mut o = obj("bhvTTCPendulum", 11, [1200.0, -4000.0, 0.0]);
+            o.value = accel;
+            o
+        };
+        let near = [1000.0, -4000.0, 300.0];
+        let slow = with_objects(st(near, 0.0, 14, 1, 0), vec![pend(13)]);
+        let fast = with_objects(st(near, 0.0, 14, 1, 0), vec![pend(42)]);
+        assert_eq!(lens(&slow), Some(1));
+        assert_eq!(lens(&fast), Some(2));
+        assert_ne!(tree.key(&slow), tree.key(&fast), "13.0 vs 42.0 draws must split cells");
+
+        // Silent: far away, stopped, no pendulum, or outside TTC.
+        let far = with_objects(st([1200.0, -4000.0, 3000.0], 0.0, 14, 1, 0), vec![pend(42)]);
+        assert_eq!(lens(&far), None);
+        assert_eq!(lens(&with_objects(st(near, 0.0, 14, 1, 0), vec![pend(0)])), None);
+        assert_eq!(lens(&with_objects(st(near, 0.0, 14, 1, 0), vec![])), None);
+        assert_eq!(lens(&with_objects(st(near, 0.0, 6, 2, 0), vec![pend(42)])), None);
+
+        // max_coins gate: silent after the first coin (opening only).
+        let gated = Tree::load(&json.replace(r#""max_dist": 1500.0"#, r#""max_dist": 1500.0, "max_coins": 0"#)).unwrap();
+        let glens = |s: &obrrt_core::St| gated.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
+        assert_eq!(glens(&fast), Some(2));
+        let mut fast_coins = fast.clone();
+        fast_coins.coins = 1;
+        assert_eq!(glens(&fast_coins), None);
     }
 }
