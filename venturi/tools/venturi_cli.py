@@ -1952,6 +1952,165 @@ def _format_gpu_line(gs):
             f"op8={op8.get('calls', 0)} op9={op9.get('calls', 0)} gpu_ms={ms:.1f})")
 
 
+GDRIVE_REMOTE_NAME = "gdrive"
+GDRIVE_ARCHIVE_ROOT = f"{GDRIVE_REMOTE_NAME}:venturi-archives"
+
+
+def _rclone_bin():
+    for cand in (shutil.which("rclone"), os.path.expanduser("~/.local/bin/rclone")):
+        if cand and os.path.isfile(cand):
+            return cand
+    return None
+
+
+def _gdrive_status(timeout=3.0):
+    rc_bin = _rclone_bin()
+    out = {"remote": GDRIVE_ARCHIVE_ROOT, "up": False}
+    if not rc_bin:
+        out["error"] = "rclone not installed"
+        return out
+    try:
+        r = subprocess.run(
+            [rc_bin, "about", f"{GDRIVE_REMOTE_NAME}:", "--json"],
+            capture_output=True, text=True, timeout=timeout,
+        )
+        if r.returncode == 0 and r.stdout.strip():
+            d = json.loads(r.stdout)
+            tib = 1024 ** 4
+            gib = 1024 ** 3
+            out["up"] = True
+            out["total_bytes"] = d.get("total")
+            out["used_bytes"] = d.get("used")
+            out["free_bytes"] = d.get("free")
+            if d.get("total"):
+                out["total_tib"] = round(d["total"] / tib, 2)
+            if d.get("used") is not None:
+                out["used_gib"] = round(d["used"] / gib, 2)
+            if d.get("free") is not None:
+                out["free_tib"] = round(d["free"] / tib, 3)
+        else:
+            out["error"] = (r.stderr or r.stdout or f"rc={r.returncode}").strip().splitlines()[-1][:160]
+    except Exception as e:
+        out["error"] = str(e)[:160]
+    return out
+
+
+def _format_gdrive_line(gd):
+    if not gd.get("up"):
+        return f"DOWN ({gd.get('error', 'not configured')})"
+    return f"UP ({gd['remote']} | {gd.get('free_tib', '?')} TiB free / {gd.get('total_tib', '?')} TiB total)"
+
+
+def _best_tar_compressor():
+    if shutil.which("zstd"):
+        return ("zstd -T0 -3", ".tar.zst")
+    if shutil.which("pigz"):
+        return ("pigz -3", ".tar.gz")
+    return ("gzip -3", ".tar.gz")
+
+
+def _archive_push_sync(local_path, *, subdir="runs", tag=None, delete_local=False):
+    rc_bin = _rclone_bin()
+    if not rc_bin:
+        raise CliError("rclone not installed")
+    src = os.path.abspath(local_path)
+    if not os.path.exists(src):
+        raise CliError(f"archive push: path not found: {local_path}")
+    stamp = time.strftime("%Y%m%d_%H%M%S", time.gmtime())
+    base_name = re.sub(r"[^A-Za-z0-9._-]+", "_", tag or os.path.basename(src.rstrip("/")))
+    if os.path.isfile(src):
+        remote_name = f"{base_name}" if tag else f"{stamp}_{base_name}"
+        remote_dest = f"{GDRIVE_ARCHIVE_ROOT}/{subdir}/{remote_name}"
+        local_sz = os.path.getsize(src)
+        r = subprocess.run([rc_bin, "copyto", src, remote_dest], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise CliError(f"rclone copyto failed: {r.stderr.strip()}")
+    else:
+        comp_cmd, ext = _best_tar_compressor()
+        remote_name = f"{base_name}{ext}" if tag else f"{stamp}_{base_name}{ext}"
+        remote_dest = f"{GDRIVE_ARCHIVE_ROOT}/{subdir}/{remote_name}"
+        tmp_tar = f"/tmp/.venturi_arc_{os.getpid()}_{int(time.time() * 1000)}{ext}"
+        try:
+            t = subprocess.run(
+                ["tar", "-I", comp_cmd, "-cf", tmp_tar, "-C", os.path.dirname(src), os.path.basename(src)],
+                capture_output=True, text=True,
+            )
+            if t.returncode != 0:
+                raise CliError(f"tar pack failed: {t.stderr.strip()}")
+            local_sz = os.path.getsize(tmp_tar)
+            r = subprocess.run([rc_bin, "copyto", tmp_tar, remote_dest], capture_output=True, text=True)
+            if r.returncode != 0:
+                raise CliError(f"rclone copyto failed: {r.stderr.strip()}")
+        finally:
+            if os.path.exists(tmp_tar):
+                os.remove(tmp_tar)
+    chk = subprocess.run([rc_bin, "lsf", "--format", "s", remote_dest], capture_output=True, text=True)
+    rem_sz = int(chk.stdout.strip().splitlines()[0]) if (chk.returncode == 0 and chk.stdout.strip()) else -1
+    if rem_sz != local_sz:
+        raise CliError(f"remote size mismatch for {remote_dest}: local={local_sz} remote={rem_sz}; local NOT deleted")
+    if delete_local:
+        if os.path.isdir(src):
+            shutil.rmtree(src)
+        else:
+            os.remove(src)
+    return {"ok": True, "local": src, "remote": remote_dest, "bytes": local_sz, "deleted_local": bool(delete_local)}
+
+
+def _archive_pull_sync(remote_ref, dest_dir):
+    rc_bin = _rclone_bin()
+    if not rc_bin:
+        raise CliError("rclone not installed")
+    if remote_ref.startswith(f"{GDRIVE_REMOTE_NAME}:"):
+        rem = remote_ref
+        if not rem.startswith(GDRIVE_ARCHIVE_ROOT) and rem.startswith(f"{GDRIVE_REMOTE_NAME}:runs/"):
+            rem = f"{GDRIVE_ARCHIVE_ROOT}/{rem.split(':', 1)[1]}"
+    else:
+        rem = f"{GDRIVE_ARCHIVE_ROOT}/{remote_ref.lstrip('/')}"
+    os.makedirs(dest_dir, exist_ok=True)
+    fname = os.path.basename(rem)
+    tmp_dl = os.path.join(dest_dir, f".dl_{os.getpid()}_{fname}")
+    try:
+        r = subprocess.run([rc_bin, "copyto", rem, tmp_dl], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise CliError(f"rclone pull failed for {rem}: {r.stderr.strip()}")
+        if fname.endswith(".tar.zst"):
+            t = subprocess.run(["tar", "-I", "zstd -d", "-xf", tmp_dl, "-C", dest_dir], capture_output=True, text=True)
+            if t.returncode != 0:
+                raise CliError(f"tar extract failed: {t.stderr.strip()}")
+            os.remove(tmp_dl)
+        elif fname.endswith((".tar.gz", ".tgz")):
+            t = subprocess.run(["tar", "-xzf", tmp_dl, "-C", dest_dir], capture_output=True, text=True)
+            if t.returncode != 0:
+                raise CliError(f"tar extract failed: {t.stderr.strip()}")
+            os.remove(tmp_dl)
+        else:
+            final = os.path.join(dest_dir, fname)
+            os.replace(tmp_dl, final)
+            return {"ok": True, "remote": rem, "dest": final}
+    finally:
+        if os.path.exists(tmp_dl):
+            os.remove(tmp_dl)
+    return {"ok": True, "remote": rem, "dest": dest_dir}
+
+
+def _spawn_bg_archive(subcmd_args):
+    if not _rclone_bin():
+        return False
+    log_dir = os.path.join(BASE_DIR, "runs")
+    os.makedirs(log_dir, exist_ok=True)
+    log_path = os.path.join(log_dir, ".archive_bg.log")
+    with open(log_path, "ab") as lf:
+        subprocess.Popen(
+            [sys.executable, os.path.abspath(__file__), "archive"] + list(subcmd_args),
+            cwd=BASE_DIR,
+            stdin=subprocess.DEVNULL,
+            stdout=lf,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    return True
+
+
 AI_BINDS_DIR = os.path.dirname(BASE_DIR)          # .../sm64-AI-binds (its own git repo)
 
 
@@ -1995,6 +2154,7 @@ def cmd_doctor(args):
         _ensure_gpu_sidecar(auto_start=True)
     gpu_status = _gpu_sidecar_status()
     gpu_up = gpu_status["up"]
+    gdrive_status = _gdrive_status()
     roms = {k: os.path.isfile(v) for k, v in ROM_FILE.items()}
     wasms = {k: os.path.isfile(v) for k, v in WASM.items()}
 
@@ -2035,7 +2195,7 @@ def cmd_doctor(args):
     ok = len(issues) == 0
     res = {
         "pass": ok, "binaries": bins, "disk_free_gb": free_gb, "disk_used_pct": used_pct,
-        "running_processes": procs, "gpu_sidecar_18099": gpu_up, "gpu": gpu_status,
+        "running_processes": procs, "gpu_sidecar_18099": gpu_up, "gpu": gpu_status, "gdrive": gdrive_status,
         "roms": roms, "wasms": wasms, "agents_md_in_sync": not agents, "issues": issues, "warnings": warnings,
     }
     if args.json:
@@ -2046,7 +2206,7 @@ def cmd_doctor(args):
     for b in bins:
         st = "MISSING" if not b["exists"] else (f"STALE (+{b['delta_s']}s vs {b['newest_src']})" if b["stale"] else "fresh")
         print(f"  bin  {b['bin']:14s} {st}")
-    print(f"  disk {free_gb} GB free ({used_pct}% used)")
+    print(f"  disk {free_gb} GB free ({used_pct}% used) | gdrive: {_format_gdrive_line(gdrive_status)}")
     print(f"  docs AGENTS.md copies {'in sync' if not agents else 'DRIFT'}")
     print(f"  roms jp={'ok' if roms['jp'] else 'MISSING'} us={'ok' if roms['us'] else 'missing'} | gpu: {_format_gpu_line(gpu_status)}")
     if procs:
@@ -2104,7 +2264,8 @@ def _visit_rows(visit):
 
 def cmd_status(args):
     gpu_status = _gpu_sidecar_status()
-    res = {"incumbents": [], "running_processes": _list_running_searches(), "gpu": gpu_status}
+    gdrive_status = _gdrive_status()
+    res = {"incumbents": [], "running_processes": _list_running_searches(), "gpu": gpu_status, "gdrive": gdrive_status}
     # Swarm worktrees live under the main checkout's runs/ds_swarm directory.
     shared_root, swarm, _ = BASE_DIR.partition("/runs/ds_swarm/")
     for label, rel, note in INCUMBENTS:
@@ -2142,6 +2303,7 @@ def cmd_status(args):
         print(f"  {'':38s} {'':>16s}  ({inc['note']})")
     print("  NOTE: input counts are raw file lengths; quote `verify` first_hit for split times.")
     print(f"  GPU sidecar: {_format_gpu_line(res['gpu'])}")
+    print(f"  Cloud 30TiB: {_format_gdrive_line(res['gdrive'])}")
     procs = res["running_processes"]
     if procs:
         print(f"  live searches ({len(procs)}) -- do NOT kill others' runs; kill your own by PID from search.pid:")
@@ -2387,7 +2549,8 @@ WRAPPER_OWNED_FLAGS = ("--minutes", "--rng-seed", "--rom", "--threads", "--save-
                        "--trial-from", "--trial-goal",
                        "--speed-from", "--rng-targets", "--forbid-buttons", "--hold-buttons",
                        "--dry-run", "--allow-long", "--background",
-                       "--no-rebuild", "--no-gpu", "--expect-stars", "--expect-grand-star")
+                       "--no-rebuild", "--no-gpu", "--archive-run", "--no-archive",
+                       "--expect-stars", "--expect-grand-star")
 
 
 def child_env_for_search(environ):
@@ -3308,6 +3471,17 @@ def cmd_run(args):
     if args.load_m64:
         cmd += ["--load-m64", args.load_m64]
     for lr in (args.load_run or []):
+        if lr.startswith(f"{GDRIVE_REMOTE_NAME}:") and not args.dry_run:
+            cache_dir = os.path.join(BASE_DIR, "runs", ".cloud_cache", re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(lr)))
+            sys.stderr.write(f"[venturi_cli] Pulling --load-run from cloud archive {lr} -> {cache_dir}\n")
+            _archive_pull_sync(lr, cache_dir)
+            # Locate extracted run/ dir (either <cache_dir>/run or <cache_dir>/*/run or <cache_dir>/*)
+            found = None
+            for root_d, dirs, files in os.walk(cache_dir):
+                if "cells.jsonl" in files or "cells.bin" in files:
+                    found = root_d
+                    break
+            lr = found or cache_dir
         cmd += ["--load-run", lr]
     for manifest in args.transplant_run:
         cmd += ["--transplant-run", os.path.abspath(manifest)]
@@ -3437,6 +3611,11 @@ def cmd_run(args):
                 ok, msg, _ = compare_to_baseline(baseline, new_sum)
                 sys.stderr.write(f"[venturi_cli] {'PASS' if ok else 'FAIL'} vs incumbent: {msg}\n")
                 vrc = vrc or (0 if ok else 1)
+        # Seamless cloud archive: auto-archive verified wins (or explicit --archive-run) to gdrive: in background.
+        if not getattr(args, "no_archive", False) and (getattr(args, "archive_run", False) or vrc == 0):
+            tag = f"{rom_tag}_{os.path.basename(os.path.abspath(out_dir))}"
+            if _spawn_bg_archive(["push", out_dir, "--subdir", "runs", "--tag", tag]):
+                sys.stderr.write(f"[venturi_cli] Auto-archiving {out_dir} -> {GDRIVE_ARCHIVE_ROOT}/runs/{tag}.tar.* (background)\n")
         sys.stderr.write(f"[venturi_cli] NEXT: python3 tools/venturi_cli.py diagnose {out_dir}\n")
         return vrc
     sys.stderr.write(f"[venturi_cli] Finished cleanly, but no export written at {export_m64} (goal not reached).\n")
@@ -4130,7 +4309,110 @@ def cmd_gpu(args):
                 sys.stderr.write(f"[venturi_cli] GPU sidecar {resolved_addr} {note}\n")
         py = sys.executable
     cmd = [py, script] + list(args.extra or [])
-    return subprocess.call(cmd, cwd=BASE_DIR, env=env)
+    rc = subprocess.call(cmd, cwd=BASE_DIR, env=env)
+    if rc == 0 and act == "db-ingest":
+        if _spawn_bg_archive(["sync-db"]):
+            sys.stderr.write(f"[venturi_cli] Auto-backing up Segment-Solutions DB -> {GDRIVE_ARCHIVE_ROOT}/db/ (background)\n")
+    return rc
+
+
+def cmd_archive(args):
+    act = args.action
+    if act == "status":
+        gd = _gdrive_status(timeout=6.0)
+        rc_bin = _rclone_bin()
+        counts = {}
+        if gd.get("up") and rc_bin:
+            for sub in ("runs", "db", "shared_notes"):
+                r = subprocess.run([rc_bin, "lsf", f"{GDRIVE_ARCHIVE_ROOT}/{sub}"], capture_output=True, text=True)
+                counts[sub] = len([l for l in r.stdout.splitlines() if l.strip()]) if r.returncode == 0 else 0
+        res = {"gdrive": gd, "counts": counts}
+        if args.json:
+            print(json.dumps(res, indent=2))
+            return 0 if gd.get("up") else 1
+        print(f"Venturi ARCHIVE: {_format_gdrive_line(gd)}")
+        if counts:
+            print("  bundles: " + " | ".join(f"{k}={v}" for k, v in counts.items()))
+        return 0 if gd.get("up") else 1
+    if act == "list":
+        rc_bin = _rclone_bin()
+        if not rc_bin:
+            raise CliError("rclone not installed")
+        target = f"{GDRIVE_ARCHIVE_ROOT}/{args.subdir}" if args.subdir else GDRIVE_ARCHIVE_ROOT
+        r = subprocess.run([rc_bin, "lsl", target], capture_output=True, text=True)
+        if r.returncode != 0:
+            raise CliError(f"rclone lsl failed: {r.stderr.strip()}")
+        print(r.stdout.strip() or f"(empty: {target})")
+        return 0
+    if act == "push":
+        if not args.path:
+            raise CliError("archive push requires a local path")
+        res = _archive_push_sync(args.path, subdir=args.subdir or "runs", tag=args.tag, delete_local=args.delete_local)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            mb = res["bytes"] / (1024 * 1024)
+            print(f"ARCHIVED {res['local']} -> {res['remote']} ({mb:.2f} MB{', deleted local' if res['deleted_local'] else ''})")
+        return 0
+    if act == "pull":
+        if not args.path or not args.dest:
+            raise CliError("archive pull requires <remote_path> and <dest_dir>")
+        res = _archive_pull_sync(args.path, args.dest)
+        if args.json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"PULLED {res['remote']} -> {res['dest']}")
+        return 0
+    if act == "sync-db":
+        pushed = []
+        for rel, sub, tag in (
+            ("runs/gpu_gates", "db", "gpu_gates_latest"),
+            ("runs/ds_swarm/shared_notes", "shared_notes", "shared_notes_latest"),
+            ("runs/ds_swarm/master_live_120star_jp.m64", "db", "master_live_120star_jp.m64"),
+        ):
+            p = os.path.join(BASE_DIR, rel)
+            if os.path.exists(p):
+                pushed.append(_archive_push_sync(p, subdir=sub, tag=tag, delete_local=False))
+        if args.json:
+            print(json.dumps({"ok": True, "pushed": pushed}, indent=2))
+        else:
+            for item in pushed:
+                print(f"SYNCED {os.path.relpath(item['local'], BASE_DIR)} -> {item['remote']} ({item['bytes'] / (1024*1024):.2f} MB)")
+        return 0
+    if act == "offload-old":
+        runs_root = os.path.join(BASE_DIR, "runs")
+        live_pids = {p["pid"] for p in _list_running_searches()}
+        cutoff = time.time() - args.min_age_min * 60.0
+        min_bytes = args.min_mb * 1024 * 1024
+        offloaded = []
+        for root_d, dirs, files in os.walk(runs_root):
+            if os.path.basename(root_d) != "run":
+                continue
+            parent = os.path.dirname(root_d)
+            pid_file = os.path.join(parent, "search.pid")
+            if os.path.isfile(pid_file):
+                try:
+                    if int(open(pid_file).read().strip()) in live_pids:
+                        continue
+                except Exception:
+                    pass
+            mtime = os.path.getmtime(root_d)
+            if mtime > cutoff:
+                continue
+            sz = sum(os.path.getsize(os.path.join(r2, f2)) for r2, _, fs2 in os.walk(root_d) for f2 in fs2)
+            if sz < min_bytes:
+                continue
+            tag = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.relpath(parent, runs_root))
+            res = _archive_push_sync(root_d, subdir="runs", tag=f"offload_{tag}", delete_local=not args.dry_run)
+            offloaded.append(res)
+            dirs[:] = []
+        if args.json:
+            print(json.dumps({"ok": True, "offloaded": offloaded}, indent=2))
+        else:
+            total_mb = sum(x["bytes"] for x in offloaded) / (1024 * 1024)
+            print(f"OFFLOADED {len(offloaded)} old run/ dir(s) ({total_mb:.1f} MB compressed) -> {GDRIVE_ARCHIVE_ROOT}/runs/")
+        return 0
+    return 0
 
 
 def main(argv=None):
@@ -4211,6 +4493,8 @@ def main(argv=None):
                     help=f"allow >{BLIND_RUN_CAP_MIN}m run (only after a short run showed progress)")
     sp.add_argument("--no-rebuild", action="store_true", help="fail instead of auto-rebuilding stale release binaries")
     sp.add_argument("--no-gpu", action="store_true", help="disable automatic RTX GPU sidecar linking (OSS_GPU_SIDECAR)")
+    sp.add_argument("--archive-run", action="store_true", help="always archive <out> to gdrive:venturi-archives/runs/ on completion")
+    sp.add_argument("--no-archive", action="store_true", help="disable automatic cloud archiving of verified winning runs")
     sp.add_argument("--background", action="store_true", help="launch detached and return immediately with PID")
     sp.add_argument("--dry-run", action="store_true", help="run every check and print the atlas_search command, launch nothing")
     # Everything after a bare `--` is forwarded verbatim to atlas_search (split off in main()).
@@ -4437,6 +4721,23 @@ def main(argv=None):
     sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen", "stitch", "db-ingest", "db-solve"],
                     help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
+
+    sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (tar+gzip/zstd -> gdrive:venturi-archives/) for runs, Segment DB, and .m64s.",
+             "examples:\n"
+             "  venturi_cli.py archive status                        # Drive quota + bundle counts\n"
+             "  venturi_cli.py archive sync-db                       # back up gpu_gates/ + shared_notes/ + JP master\n"
+             "  venturi_cli.py archive push runs/my_run --delete-local # pack, verify remote size, then free local\n"
+             "  venturi_cli.py archive pull runs/foo.tar.gz runs/restored\n"
+             "  venturi_cli.py archive offload-old --min-age-min 60 --min-mb 100")
+    sp.add_argument("action", choices=["status", "list", "push", "pull", "sync-db", "offload-old"])
+    sp.add_argument("path", nargs="?", help="local path (push) or remote archive path (pull)")
+    sp.add_argument("dest", nargs="?", help="local destination directory (pull)")
+    sp.add_argument("--subdir", help="remote subfolder under gdrive:venturi-archives/ (runs|db|shared_notes)")
+    sp.add_argument("--tag", help="custom archive name (without extension)")
+    sp.add_argument("--delete-local", action="store_true", help="delete local path ONLY after remote size verification passes")
+    sp.add_argument("--min-age-min", type=float, default=60.0, help="offload-old: minimum age in minutes (default 60)")
+    sp.add_argument("--min-mb", type=float, default=100.0, help="offload-old: minimum uncompressed size in MB (default 100)")
+    sp.add_argument("--dry-run", action="store_true", help="offload-old: pack & verify upload without deleting local")
 
     # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken
