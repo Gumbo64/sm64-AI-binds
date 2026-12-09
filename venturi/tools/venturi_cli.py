@@ -4415,6 +4415,14 @@ def cmd_gpu(args):
     return rc
 
 
+def cmd_convert_cam(args):
+    script = os.path.join(BASE_DIR, "tools", "convert_camera_mode.py")
+    if not os.path.isfile(script):
+        raise CliError(f"Camera-mode converter script not found: {script}")
+    cmd = [sys.executable, script] + list(args.extra or [])
+    return subprocess.call(cmd, cwd=BASE_DIR)
+
+
 def cmd_archive(args):
     act = args.action
     if act == "status":
@@ -4868,6 +4876,18 @@ def main(argv=None):
     sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen", "stitch", "db-ingest", "db-solve", "dag"],
                     help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
+
+    sp = add("convert-cam", cmd_convert_cam,
+             "Bidirectional SM64 camera-mode input converter (Lakitu cf=0x0 <-> Mario/Fixed cf=0x4) via exact gArctanTable stick inversion.",
+             "examples:\n"
+             "  # Switch a cf=0x0 (Lakitu) replay BACK to cf=0x4 (Mario) at f=117230 (+4f pause toggle):\n"
+             "  venturi_cli.py convert-cam -- --in wr_128804.m64 --rom us --inject-pause-toggle --at 117230 --target-mode mario --out /tmp/out_cf4.m64\n"
+             "  # Remove a 4f pause toggle at f=117230 (cf=0x4 -> cf=0x0, -4f):\n"
+             "  venturi_cli.py convert-cam -- --in 7310M.m64 --rom us --remove-pause-toggle --at 117230 --out /tmp/out_cf0.m64\n"
+             "  # Port a segment onto an existing prefix already in the target camera mode:\n"
+             "  venturi_cli.py convert-cam -- --in src.m64 --rom us --prefix prefix_cf0.m64 --ref-from 124582 --to 125671 --out /tmp/seg_cf0.m64\n"
+             "pass all flags after `--` (see `python3 tools/convert_camera_mode.py --help`).")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/convert_camera_mode.py")
 
     sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
              "examples:\n"

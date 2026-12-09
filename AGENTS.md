@@ -75,6 +75,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 | Test RNG / GT invariance | `python3 tools/venturi_cli.py invariance <file.m64> --at <frame> --trials 20 --mode both` |
 | Export best cell from run dir | `python3 tools/venturi_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
 | `cf=0x0` bulk-freewheel lockstep porter (`9,566 fps`) | `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python tools/jp_port/port_cf0_lockstep.py --help` |
+| Bidirectional camera-mode converter (`cf=0x0` ↔ `cf=0x4`) | `python3 tools/venturi_cli.py convert-cam -- --help` (`tools/convert_camera_mode.py`) |
 | RTX GPU status / start `:18099` sidecar | `python3 tools/venturi_cli.py gpu status` / `gpu start` |
 | GPU gate tools (`mitm`, `midlevel`, `reorg`, `stitch`) | `python3 tools/venturi_cli.py gpu <mitm\|midlevel\|reorg\|stitch\|db-solve> -- --help` |
 | Full-Game Replay DAG (`bootstrap`, `query`, `reconstruct`, `stats`) | `python3 tools/venturi_cli.py gpu dag -- <stats\|bootstrap\|query\|reconstruct> --rom <jp\|us>` |
