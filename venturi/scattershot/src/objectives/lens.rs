@@ -325,6 +325,8 @@ pub struct RngLens {
     /// Optional inclusive star-count bounds, for lenses limited to a visit.
     pub min_stars: Option<i16>,
     pub max_stars: Option<i16>,
+    /// Optional TTC clock speed filter (`0=slow, 1=fast, 2=random, 3=stopped`).
+    pub ttc_speed: Option<u8>,
     /// Skip cutscenes and menus when only the controllable approach matters.
     #[serde(default)]
     pub controllable_only: bool,
@@ -362,6 +364,9 @@ impl RngLens {
             return false;
         }
         if self.min_stars.is_some_and(|n| st.stars < n) || self.max_stars.is_some_and(|n| st.stars > n) {
+            return false;
+        }
+        if let Some(ts) = self.ttc_speed && st.ttc_speed != ts {
             return false;
         }
         if self.controllable_only
@@ -837,5 +842,43 @@ mod tests {
         let k_out = tree.key(&outside_stored);
         assert_eq!(k_out.iter().find(|e| e.0 == 0 && e.1 == 4).map(|e| e.2), Some(1));
         assert_eq!(hspeed_of(&k_out), Some(10));
+    }
+
+    #[test]
+    fn rng_lens_ttc_speed_filter_gates_random_speed_only() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "TTCRandomOnly",
+                "params": {
+                    "level": 14,
+                    "area": 1,
+                    "min": [-2400.0, -5500.0, -2400.0],
+                    "max": [3000.0, -2500.0, 2800.0],
+                    "rng_buckets": 8,
+                    "ttc_speed": 2,
+                    "controllable_only": true
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut s = st([0.0, -4000.0, 0.0], 20.0, 14, 1, 2);
+        s.rng_seed = 0x1234;
+
+        // Slow (0), Fast (1), Stopped (3): silent!
+        for speed in [0u8, 1, 3] {
+            s.ttc_speed = speed;
+            assert!(
+                !tree.key(&s).iter().any(|e| e.0 == 1),
+                "ttc_speed={speed} must not activate ttc_speed=2 RngLens"
+            );
+        }
+        // Random (2): active with rng bucket in 0..8!
+        s.ttc_speed = 2;
+        let k = tree.key(&s);
+        let bucket = k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
+        assert!(bucket.is_some_and(|b| (0..8).contains(&b)), "expected rng bucket in 0..8, got {bucket:?}");
     }
 }

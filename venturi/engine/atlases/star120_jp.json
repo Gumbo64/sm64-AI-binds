@@ -5546,8 +5546,8 @@
             }
           ],
           "level": 14,
-          "grid_log2": 8,
-          "y_grid_log2": 8,
+          "grid_log2": 7,
+          "y_grid_log2": 7,
           "key_ttc_speed": true,
           "key_red_coins": true,
           "key_red_coin_mask": true,
@@ -5627,7 +5627,8 @@
                 "Rng::Toggle": 10.0
               }
             }
-          ]
+          ],
+          "key_vy_sign": true
         },
         "children": [
           {
@@ -5698,14 +5699,16 @@
                 2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 128,
+              "rng_buckets": 8,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "ttc_speed": 2,
+              "controllable_only": true
             }
           },
           {
@@ -5726,14 +5729,16 @@
                 2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 128,
+              "rng_buckets": 8,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "ttc_speed": 2,
+              "controllable_only": true
             }
           },
           {
@@ -5754,14 +5759,16 @@
                 2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 128,
+              "rng_buckets": 8,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "ttc_speed": 2,
+              "controllable_only": true
             }
           },
           {

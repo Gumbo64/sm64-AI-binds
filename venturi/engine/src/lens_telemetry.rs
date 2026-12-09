@@ -103,6 +103,7 @@ pub struct LensStats {
     pub max_stars: Option<i16>,
     pub min_coins: Option<i16>,
     pub max_coins: Option<i16>,
+    pub ttc_speed: Option<u8>,
     pub gt_mod: u32,
     pub gt_step: u32,
     geom: Option<SpatialGeom>,
@@ -159,6 +160,9 @@ impl LensStats {
             return false;
         }
         if self.min_coins.is_some_and(|n| st.coins < n) || self.max_coins.is_some_and(|n| st.coins > n) {
+            return false;
+        }
+        if self.ttc_speed.is_some_and(|ts| st.ttc_speed != ts) {
             return false;
         }
         true
@@ -315,6 +319,7 @@ impl LensTelemetry {
                 max_stars: p.get("max_stars").and_then(Value::as_i64).map(|v| v as i16),
                 min_coins: p.get("min_coins").and_then(Value::as_i64).map(|v| v as i16),
                 max_coins: p.get("max_coins").and_then(Value::as_i64).map(|v| v as i16),
+                ttc_speed: p.get("ttc_speed").and_then(Value::as_u64).map(|v| v as u8),
                 gt_mod: p.get("gt_mod").and_then(Value::as_u64).unwrap_or(0) as u32,
                 gt_step: p.get("gt_step").and_then(Value::as_u64).unwrap_or(1).max(1) as u32,
                 geom: SpatialGeom::from_params(p),

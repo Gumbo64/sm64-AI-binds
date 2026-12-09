@@ -743,6 +743,50 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                     hint: "Set `\"controllable_only\": true` on hub Rngspatial Lenses so `target_seeds` only match after `ACT_EXIT_AIRBORNE` / exit sparkles finish and Mario regains control.".into(),
                 });
             }
+            let rng_buckets = inst
+                .params
+                .get("rng_buckets")
+                .and_then(Value::as_u64)
+                .unwrap_or(16);
+            let span_u = {
+                let box_span = match (
+                    inst.params.get("min").and_then(Value::as_array),
+                    inst.params.get("max").and_then(Value::as_array),
+                ) {
+                    (Some(lo), Some(hi)) if lo.len() == 3 && hi.len() == 3 => {
+                        let mut m = 0.0f64;
+                        for i in 0..3 {
+                            if let (Some(a), Some(b)) = (lo[i].as_f64(), hi[i].as_f64()) {
+                                m = m.max((b - a).abs());
+                            }
+                        }
+                        Some(m)
+                    }
+                    _ => None,
+                };
+                let sphere_span = inst
+                    .params
+                    .get("radius")
+                    .and_then(Value::as_f64)
+                    .map(|r| 2.0 * r.abs());
+                match (box_span, sphere_span) {
+                    (Some(a), Some(b)) => a.max(b),
+                    (Some(a), None) => a,
+                    (None, Some(b)) => b,
+                    (None, None) => f64::INFINITY,
+                }
+            };
+            if span_u > 2000.0 && rng_buckets > 24 {
+                findings.push(Finding {
+                    severity: Severity::Warning,
+                    code: "wide_rng_lens_high_buckets",
+                    path: label.clone(),
+                    message: format!(
+                        "wide RngLens `{label}` (span={span_u:.0}u > 2000u) sets `rng_buckets={rng_buckets}` (> 24)"
+                    ),
+                    hint: "High `rng_buckets` on a wide/full-course RngLens multiplies every spatial cell in the region and starves search frontiers; lower `rng_buckets` to 4..=16 (or narrow the volume to a choke point).".into(),
+                });
+            }
         }
     }
 
@@ -1358,5 +1402,45 @@ mod tests {
         }"#;
         let rep_clean = validate_atlas_str("clean_checks.json", clean);
         assert!(rep_clean.ok && rep_clean.warnings == 0, "unexpected findings: {:?}", rep_clean.findings);
+
+        // Wide RngLens (>2000u span) with rng_buckets=128 must warn, while rng_buckets=8 is clean.
+        let bloat = r#"{
+            "version": "jp",
+            "atlas": {
+                "kind": "Root",
+                "name": "BloatRoot",
+                "params": {},
+                "children": [{
+                    "kind": "Stage",
+                    "name": "Course_TTC",
+                    "params": { "level": 14, "area": 1, "stage_bonus": 100 },
+                    "children": [{
+                        "kind": "RngLens",
+                        "name": "TTCLowerRng",
+                        "params": {
+                            "level": 14,
+                            "area": 1,
+                            "min": [-2400.0, -5500.0, -2400.0],
+                            "max": [3000.0, -2500.0, 2800.0],
+                            "rng_buckets": 128,
+                            "ttc_speed": 2,
+                            "controllable_only": true
+                        }
+                    }]
+                }]
+            }
+        }"#;
+        let rep_bloat = validate_atlas_str("bloat.json", bloat);
+        assert!(
+            rep_bloat.findings.iter().any(|f| f.code == "wide_rng_lens_high_buckets"),
+            "expected wide_rng_lens_high_buckets warning: {:?}",
+            rep_bloat.findings
+        );
+        let rep_ok = validate_atlas_str("bloat_fixed.json", &bloat.replace("128", "8"));
+        assert!(
+            rep_ok.ok && rep_ok.warnings == 0,
+            "rng_buckets=8 should produce 0 warnings: {:?}",
+            rep_ok.findings
+        );
     }
 }
