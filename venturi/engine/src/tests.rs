@@ -3066,3 +3066,81 @@ fn live_us_wasm_rr_carpet_blj_phase4_end_to_end_from_7310m() -> anyhow::Result<(
     );
     Ok(())
 }
+
+/// Live US WASM end-to-end proof for Bug A (`PU(-2,-2)` 0-decel `h >= 680k` yaw dodge):
+/// from `7310M f=115,972` (`h = 986,020`), selecting 0-decel (`stick_y = 60` in outer PU)
+/// cleanly dodges the `yaw ≈ -87` (`PU(-2,-5)`) floor trap and warps directly from `PU(-2,-2)`
+/// onto `PU(0,0)` Big House (`y = 6451.0`) by `f <= 116,003` (`-5f..-6f` ahead of `7310M`).
+#[test]
+fn live_us_wasm_rr_carpet_blj_zero_decel_dodges_pu_trap() -> anyhow::Result<()> {
+    use obrrt_core::Objective;
+    use obrrt_objectives::extra::tech::rr_carpet_blj::{
+        BIG_HOUSE_STAR, RrCarpetBlj, in_outer_pu, on_big_house,
+    };
+
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let rom_us = root.ancestors().map(|p| p.join("baserom.us.z64")).find(|p| p.is_file());
+    let ref_m64 = root
+        .ancestors()
+        .map(|p| p.join("sm64-binds/tas/tasvideos-7310M-120star.m64"))
+        .find(|p| p.is_file());
+    let (Some(rom_us), Some(ref_m64)) = (rom_us, ref_m64) else {
+        return Ok(());
+    };
+    let game_gen = sm64_binds::SM64GameGenerator::new(std::fs::read(&rom_us)?)?;
+    let pads = crate::util::load_m64(ref_m64.to_str().unwrap())?;
+    const START_FRAME: usize = 115_972;
+    let mut g = game_gen.create_game()?;
+    for &p in &pads[..START_FRAME] {
+        g.step_game(p)?;
+    }
+    let read_us = |game: &sm64_binds::SM64Game, frame: u32| {
+        crate::speed::read_phase_state(game, frame, false, obrrt_core::Version::Us)
+    };
+    let st0 = read_us(&g, START_FRAME as u32);
+    let ov = RrCarpetBlj.pad_overlay().expect("RrCarpetBlj pad_overlay");
+    let mut traj = vec![st0];
+    let mut played = vec![pads[START_FRAME - 1]];
+    let mut pu_walk_h: f32 = 0.0;
+    let mut bh_arrival: Option<(u32, [f32; 3], f32)> = None;
+
+    for step in 0..50u32 {
+        let cur = traj.last().unwrap();
+        let gene = if in_outer_pu(cur) {
+            sm64_binds::GamePad::new(0, 0, 60)
+        } else {
+            sm64_binds::GamePad::default()
+        };
+        let (pad, _) = ov.pad_keyed(&traj, &played, gene);
+        g.step_game(pad)?;
+        played.push(pad);
+        let frame = START_FRAME as u32 + step + 1;
+        let st = read_us(&g, frame);
+        let h = (-st.forward_vel).max(0.0);
+        if in_outer_pu(&st) && st.action == 0x0400_0440 {
+            pu_walk_h = pu_walk_h.max(h);
+        }
+        if on_big_house(&st) && bh_arrival.is_none() {
+            bh_arrival = Some((frame, st.pos, st.hdist(BIG_HOUSE_STAR)));
+            traj.push(st);
+            break;
+        }
+        traj.push(st);
+    }
+
+    assert!(
+        pu_walk_h >= 680_000.0,
+        "0-decel line must spin in PU(-2,-2) with h >= 680,000 (got {pu_walk_h:.1})"
+    );
+    let (arr_f, arr_pos, arr_hdist) = bh_arrival.expect(
+        "0-decel yaw dodge must dodge PU(-2,-5) floor trap and warp directly onto Big House roof",
+    );
+    assert!(
+        arr_f <= 116_003 && arr_pos[1] >= 6450.0 && arr_hdist < 1300.0,
+        "0-decel warp must reach Big House roof by f<=116003 (got f={arr_f}, pos={arr_pos:?}, hdist={arr_hdist:.1})"
+    );
+    eprintln!(
+        "  [live US RR:S2 0-decel E2E] pu_walk_h={pu_walk_h:.1} arr_f={arr_f} pos={arr_pos:?} hdist={arr_hdist:.1}"
+    );
+    Ok(())
+}

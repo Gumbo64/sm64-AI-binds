@@ -41,6 +41,9 @@ pub const TARGET_H_NOMINAL: f32 = 986_020.0;
 pub const TARGET_H_HI: f32 = 1_050_000.0;
 
 pub const LAUNCH_YAW_NOMINAL: i16 = 8105;
+/// Maximum wall-pin yaw that still reaches `LAUNCH_YAW_NOMINAL` in 3 × 2048 turn frames
+/// (`8105 + 3 * 2048 = 14,249`), saving a guaranteed `-1f` vs `7310M`'s 4-turn `15,784` wall yaw.
+pub const WALL_START_YAW_3TURN_MAX: i16 = LAUNCH_YAW_NOMINAL + 3 * 2048;
 pub const RETURN_YAW_NOMINAL: i16 = -24604;
 pub const BIG_HOUSE_STAR: [f32; 3] = [-4200.0, 6700.0, -4450.0];
 
@@ -115,6 +118,42 @@ impl RrCarpetBlj {
             out.push(Arc::new(Self));
         }
     }
+}
+
+/// Computes the next intended-yaw target during the Phase 4B `PU(-2,-2)` 180° return turn.
+///
+/// On the 0-decel line (`h >= 680k`), a full `±2048/f` spin from `yaw ≈ 8105` lands on
+/// `yaw ≈ -87` (CW, clipping a stray floor in `PU(-2,-5)` at `|-742k|/4 ≈ 3×65536`) or
+/// `yaw ≈ +16297` (CCW, clipping `PU(-5,-2)`). A single 1-frame `±1000` AU dodge when
+/// `yaw ∈ [1500..=2300]` (CW) or `yaw ∈ [14084..=14884]` (CCW) cleanly straddles both
+/// cardinal floor traps so Mario warps directly from `PU(-2,-2)` to Big House roof.
+pub fn pu_return_step_yaw(yaw: i16, target_ret_yaw: i16, h: f32) -> i16 {
+    let ret_err = target_ret_yaw.wrapping_sub(yaw);
+    if h >= 680_000.0 && ret_err < 0 && (1500..=2300).contains(&yaw) {
+        return yaw.wrapping_sub(1000);
+    }
+    if h >= 680_000.0 && ret_err > 0 && (14_084..=14_884).contains(&yaw) {
+        return yaw.wrapping_add(1000);
+    }
+    if ret_err.unsigned_abs() > 4096 {
+        yaw.wrapping_add(if ret_err > 0 { 4096 } else { -4096 })
+    } else if ret_err.unsigned_abs() > 2048 {
+        target_ret_yaw.wrapping_sub(if ret_err > 0 { 2048 } else { -2048 })
+    } else if ret_err.unsigned_abs() >= 2000 {
+        yaw.wrapping_add(if ret_err > 0 { 4096 } else { -4096 })
+    } else {
+        target_ret_yaw
+    }
+}
+
+/// Decoupled Phase 4A wall-launch parameters:
+/// - `g.stick_x` dials `launch_yaw` (`8105 ± 1000`) independently of speed,
+/// - `g.stick_y` dials `target_launch_h` (`947k ± 64k`, clamped `[860k..1.01M]`) independently of yaw.
+pub fn phase4a_launch_params(g: GamePad) -> (i16, f32) {
+    let yaw_off = ((g.stick_x as i32) * 8).clamp(-1000, 1000) as i16;
+    let target_launch_yaw = LAUNCH_YAW_NOMINAL.wrapping_add(yaw_off);
+    let target_launch_h = (947_000.0 + (g.stick_y as f32) * 500.0).clamp(860_000.0, 1_010_000.0);
+    (target_launch_yaw, target_launch_h)
 }
 
 fn yaw_to(from: [f32; 3], to: [f32; 3]) -> i16 {
@@ -221,18 +260,9 @@ fn carpet_blj_overlay() -> PadOverlay {
             let target_ret_yaw = RETURN_YAW_NOMINAL.wrapping_add(yaw_off);
             let ret_err = target_ret_yaw.wrapping_sub(s.yaw);
             // Aim 4096 AU in the turn direction while `|err| > 4096` so N64 stick quantization
-            // never falls short of SM64's exact `±2048/f` turn clamp. On the penultimate frame
-            // (`2048 < |err| <= 4096`), pre-align to `target - sign*2048` (away from the `±7` N64
-            // stick axis deadzone!), then clamp the final step by exact `±2048` onto `target_ret_yaw`!
-            let step_yaw = if ret_err.unsigned_abs() > 4096 {
-                s.yaw.wrapping_add(if ret_err > 0 { 4096 } else { -4096 })
-            } else if ret_err.unsigned_abs() > 2048 {
-                target_ret_yaw.wrapping_sub(if ret_err > 0 { 2048 } else { -2048 })
-            } else if ret_err.unsigned_abs() >= 2000 {
-                s.yaw.wrapping_add(if ret_err > 0 { 4096 } else { -4096 })
-            } else {
-                target_ret_yaw
-            };
+            // never falls short of SM64's exact `±2048/f` turn clamp, with the 0-decel `h >= 680k`
+            // 1-frame `±1000` AU dodge around `yaw ≈ 0` / `+16384` to avoid `PU(-2,-5)` / `PU(-5,-2)`.
+            let step_yaw = pu_return_step_yaw(s.yaw, target_ret_yaw, h);
             let is_land = matches!(s.action, ACT_JUMP_LAND | ACT_DOUBLE_JUMP_LAND | ACT_FREEFALL_LAND);
             if is_land {
                 // Already facing `target_ret_yaw` (e.g. `f=116,006` after the `0x8010` return jump):
@@ -264,7 +294,13 @@ fn carpet_blj_overlay() -> PadOverlay {
                             && (p.button & A_BUTTON) == 0
                     })
                     .count();
-                let land_hold = if s.action == ACT_JUMP_LAND { 3 } else { 2 };
+                let land_hold = if s.action == ACT_JUMP_LAND {
+                    // On 0-decel with `h > 748k`, exiting `ACT_JUMP_LAND` 1 frame early applies a single
+                    // `0.98×` trim (`757.5k -> 742.4k`, `-1f` faster AND lands dead-center on Big House roof!).
+                    if return_h_lim >= 790_000.0 && h > 748_000.0 { 2 } else { 3 }
+                } else {
+                    2
+                };
                 if consec_land < land_hold {
                     return (GamePad::new(R_TRIG, 0, 0), true);
                 }
@@ -291,15 +327,14 @@ fn carpet_blj_overlay() -> PadOverlay {
 
         // Phases 1..4A on the rising carpet (`obj[118]`):
         let pinned = s.pos[0] <= WALL_PIN_X;
-        // GA-tunable terminal speed in `[880k .. 1.05M]` (default 986k; covers 735k..758k 0-decel lines).
-        let target_h = (TARGET_H_NOMINAL + (g.stick_x as f32) * 650.0).clamp(TARGET_H_LO, TARGET_H_HI);
+        // GA-tunable terminal speed in `[880k .. 1.05M]` via `g.stick_y` (decoupled from `g.stick_x` yaw!).
+        let target_h = (TARGET_H_NOMINAL + (g.stick_y as f32) * 650.0).clamp(TARGET_H_LO, TARGET_H_HI);
 
         // Phase 4A: Terminal speed reached on wall -> cooldown release + `±2048/f` turn -> `0x8010` PU launch.
         // Note: previous BLJ hop is `target_h / 1.5 ≈ 0.67 * target_h`, so `0.90 * target_h` gives huge
         // hysteresis margin so 2-3 `0.98×` cooldown trims (`0.98^3 = 0.941`) never fall back to Phase 3!
         if pinned && (h >= target_h * 0.90 || (s.action == ACT_WALKING && h >= 700_000.0)) {
-            let yaw_off = ((g.stick_x as i32) * 8).clamp(-1000, 1000) as i16;
-            let target_launch_yaw = LAUNCH_YAW_NOMINAL.wrapping_add(yaw_off);
+            let (target_launch_yaw, target_launch_h) = phase4a_launch_params(g);
             let launch_err = target_launch_yaw.wrapping_sub(s.yaw);
             let launch_step_yaw = if launch_err.unsigned_abs() > 2048 {
                 s.yaw.wrapping_add(if launch_err > 0 { 4096 } else { -4096 })
@@ -310,19 +345,21 @@ fn carpet_blj_overlay() -> PadOverlay {
                 // Count consecutive wall cooldown frames (Z held, no A) since the final BLJ hop.
                 // Hold `(Z_TRIG, 0, 0)` (1.00×) during the first frames so we don't bleed `0.98×`
                 // every cooldown frame, apply `0.98×` trims on frames 3..4 if `h` exceeds desired
-                // launch speed (~947k for `7310M` PU(-2,-2) landing, GA-tunable via `g.stick_x`),
+                // launch speed (~947k for `7310M` PU(-2,-2) landing, GA-tunable via `g.stick_y`),
                 // then release Z with turn stick to enter `ACT_WALKING` with speed intact!
                 let consec_cd = played
                     .iter()
                     .rev()
                     .take_while(|p| (p.button & A_BUTTON) == 0 && (p.button & Z_TRIG) != 0)
                     .count();
-                let target_launch_h = (947_000.0 + (g.stick_x as f32) * 500.0).clamp(860_000.0, 1_010_000.0);
-                if consec_cd < 3 {
+                // Apply only as many `0.98×` trims during cooldown frames 1..=4 as needed to land
+                // at `target_launch_h` in zero extra frames (0..4 ticks -> 986k down to 909k).
+                if consec_cd == 0 {
                     return (GamePad::new(Z_TRIG, 0, 0), true);
                 }
-                if consec_cd == 3 {
-                    if h > target_launch_h * 1.01 {
+                if consec_cd <= 3 {
+                    let rem_after = (4 - consec_cd) as i32;
+                    if h * 0.98_f32.powi(rem_after) > target_launch_h * 1.01 {
                         return (GamePad::new(Z_TRIG, 20, 0), true);
                     }
                     return (GamePad::new(Z_TRIG, 0, 0), true);
@@ -415,10 +452,12 @@ fn carpet_blj_overlay() -> PadOverlay {
             return (GamePad::new(A_BUTTON | Z_TRIG, sx, sy), true);
         }
 
-        // Phase 1 entry (not yet in BLJ on carpet): align yaw into `[13800..15800]` and start BLJ!
-        let desired_yaw = (14_800 + ((g.stick_x as i32) * 8).clamp(-1000, 1000)) as i16;
+        // Phase 1 entry (not yet in BLJ on carpet): default `desired_yaw = 14,050 <= 14,249`
+        // (`WALL_START_YAW_3TURN_MAX`) so Phase 4A finishes its wall turn in 3 frames instead of 4
+        // (`-1f` guaranteed wall-turn save), while still letting GA span `[12,800..15,800]`.
+        let desired_yaw = (14_050 + ((g.stick_x as i32) * 14).clamp(-1250, 1750)) as i16;
         let yaw_err = desired_yaw.wrapping_sub(s.yaw);
-        if yaw_err.unsigned_abs() > 1200 {
+        if yaw_err.unsigned_abs() > 400 {
             let (sx, sy, _) = exact_stick_for_yaw(desired_yaw, s.cam_yaw, 31.5);
             return (GamePad::new(0, sx, sy), true);
         }
@@ -635,5 +674,162 @@ mod tests {
         let (pad_t2, _) = ov.pad_keyed(&[pre_t2], &[GamePad::new(A_BUTTON | Z_TRIG, 0, 0)], GamePad::default());
         assert_eq!(pad_t2.button, Z_TRIG);
         assert_ne!((pad_t2.stick_x, pad_t2.stick_y), (0, 0), "Trap-2 guard must apply 0.98x non-zero stick");
+    }
+
+    #[test]
+    fn rr_carpet_blj_pu_return_yaw_dodge_avoids_cardinal_floor_traps() {
+        fn approach_s16(cur: i16, target: i16, inc: i16) -> i16 {
+            let diff = target.wrapping_sub(cur);
+            if diff > inc {
+                cur.wrapping_add(inc)
+            } else if diff < -inc {
+                cur.wrapping_sub(inc)
+            } else {
+                target
+            }
+        }
+
+        // CW 0-decel spin from yaw=8105 -> -24604 (`h=742k`): must dodge yaw≈-87 (PU(-2,-5) trap)
+        // AND yaw≈-16471 cleanly via a single -1000 AU dodge at yaw=1961 -> 961 -> -1087.
+        let mut yaw = LAUNCH_YAW_NOMINAL;
+        let mut cw_path = vec![yaw];
+        for _ in 0..24 {
+            if RETURN_YAW_NOMINAL.wrapping_sub(yaw).unsigned_abs() <= 128 {
+                break;
+            }
+            let step = pu_return_step_yaw(yaw, RETURN_YAW_NOMINAL, 742_000.0);
+            yaw = approach_s16(yaw, step, 2048);
+            cw_path.push(yaw);
+        }
+        assert!(
+            RETURN_YAW_NOMINAL.wrapping_sub(yaw).unsigned_abs() <= 128,
+            "CW 0-decel spin must reach RETURN_YAW_NOMINAL, ended at {yaw} (path={cw_path:?})"
+        );
+        assert!(
+            cw_path.contains(&961),
+            "CW 0-decel spin must execute 1961 -> 961 dodge (path={cw_path:?})"
+        );
+        for &y in &cw_path {
+            assert!(
+                y.wrapping_sub(0).unsigned_abs() >= 450,
+                "CW 0-decel spin must stay clear of yaw=0 / -87 PU(-2,-5) floor trap (hit {y} in {cw_path:?})"
+            );
+            assert!(
+                y.wrapping_sub(-16_384).unsigned_abs() >= 450,
+                "CW 0-decel spin must stay clear of yaw=-16384 cardinal trap (hit {y} in {cw_path:?})"
+            );
+        }
+
+        // CCW 0-decel spin from yaw=8105 -> -24665 (`ret_err = +32766 > 0`): must dodge yaw≈+16297
+        // (PU(-5,-2) floor trap) via a single +1000 AU dodge at yaw=14249 -> 15249 -> 17297.
+        let ccw_target: i16 = -24_665;
+        let mut yaw_ccw = LAUNCH_YAW_NOMINAL;
+        let mut ccw_path = vec![yaw_ccw];
+        for _ in 0..24 {
+            if ccw_target.wrapping_sub(yaw_ccw).unsigned_abs() <= 128 {
+                break;
+            }
+            let step = pu_return_step_yaw(yaw_ccw, ccw_target, 742_000.0);
+            yaw_ccw = approach_s16(yaw_ccw, step, 2048);
+            ccw_path.push(yaw_ccw);
+        }
+        assert!(
+            ccw_target.wrapping_sub(yaw_ccw).unsigned_abs() <= 128,
+            "CCW 0-decel spin must reach ccw_target, ended at {yaw_ccw} (path={ccw_path:?})"
+        );
+        assert!(
+            ccw_path.contains(&15_249),
+            "CCW 0-decel spin must execute 14249 -> 15249 dodge (path={ccw_path:?})"
+        );
+        for &y in &ccw_path {
+            assert!(
+                y.wrapping_sub(16_384).unsigned_abs() >= 450,
+                "CCW 0-decel spin must stay clear of yaw=+16384 / +16297 PU(-5,-2) floor trap (hit {y} in {ccw_path:?})"
+            );
+        }
+
+        // 2-decel (`h=465k < 680k`) must NOT insert the extra dodge frame (stays exact 16-step 7310M spin).
+        let mut yaw_2d = LAUNCH_YAW_NOMINAL;
+        let mut steps_2d = 0usize;
+        while RETURN_YAW_NOMINAL.wrapping_sub(yaw_2d).unsigned_abs() > 128 && steps_2d < 24 {
+            let step = pu_return_step_yaw(yaw_2d, RETURN_YAW_NOMINAL, 465_000.0);
+            yaw_2d = approach_s16(yaw_2d, step, 2048);
+            steps_2d += 1;
+        }
+        assert_eq!(steps_2d, 16, "2-decel spin must keep exact 16-step turn without extra dodge frame");
+
+        // End-to-end overlay check at yaw=1961, h=742k: pad intendedYaw must land near 961 (not -87).
+        let ov = RrCarpetBlj.pad_overlay().expect("pad_overlay");
+        let pu_cw = mk_rr([-134_259.3, 6451.0, -135_219.2], ACT_WALKING, -742_000.0, 1961);
+        let (pad_cw, _) = ov.pad_keyed(&[pu_cw.clone()], &[], GamePad::new(0, 0, 60));
+        let (iyaw, _) = intended_yaw_for_stick(pad_cw.stick_x, pad_cw.stick_y, pu_cw.cam_yaw).unwrap();
+        assert!(
+            iyaw.wrapping_sub(961).unsigned_abs() <= 16,
+            "overlay at PU yaw=1961 (h=742k) must aim ~961, got intendedYaw={iyaw}"
+        );
+    }
+
+    #[test]
+    fn rr_carpet_blj_phase4a_decoupled_stick_and_3turn_wall_start() {
+        // Bug B: `g.stick_x` controls launch_yaw independently of `g.stick_y` (target_launch_h).
+        let (yaw_a, h_a) = phase4a_launch_params(GamePad::new(0, -60, 0));
+        let (yaw_b, h_b) = phase4a_launch_params(GamePad::new(0, 60, 0));
+        assert_ne!(yaw_a, yaw_b, "stick_x must vary launch_yaw");
+        assert_eq!(h_a, h_b, "stick_x must NOT affect target_launch_h");
+
+        let (yaw_c, h_c) = phase4a_launch_params(GamePad::new(0, 40, -60));
+        let (yaw_d, h_d) = phase4a_launch_params(GamePad::new(0, 40, 60));
+        assert_eq!(yaw_c, yaw_d, "stick_y must NOT affect launch_yaw");
+        assert!(h_d > h_c + 50_000.0, "stick_y must independently dial target_launch_h ({h_c} vs {h_d})");
+
+        // Live overlay Phase 4A cooldown check: at consec_cd=3 and h=965k with fixed stick_x=+40,
+        // stick_y=-40 (target_launch_h=927k) applies 0.98x trim while stick_y=+60 (977k) keeps (0,0).
+        let ov = RrCarpetBlj.pad_overlay().expect("pad_overlay");
+        let wall_cd = mk_rr([-1576.0, 2320.0, -70.82], ACT_LONG_JUMP_LAND, -965_000.0, 14_249);
+        let cd3 = vec![GamePad::new(Z_TRIG, 0, 0); 3];
+        let (pad_trim, _) = ov.pad_keyed(&[wall_cd.clone()], &cd3, GamePad::new(0, 40, -40));
+        let (pad_hold, _) = ov.pad_keyed(&[wall_cd], &cd3, GamePad::new(0, 40, 60));
+        assert_eq!(pad_trim.button, Z_TRIG);
+        assert_ne!((pad_trim.stick_x, pad_trim.stick_y), (0, 0), "low stick_y must trigger 0.98x cooldown trim");
+        assert_eq!(pad_hold, GamePad::new(Z_TRIG, 0, 0), "high stick_y must hold neutral 1.00x cooldown");
+
+        // Phase 1 entry allows immediate wall BLJ start at yaw <= 14,249 (`WALL_START_YAW_3TURN_MAX`)
+        // for the guaranteed -1f (3-turn instead of 4-turn) Phase 4A wall turn.
+        let start_3turn = mk_rr([-1140.0, 1824.0, -64.9], ACT_WALKING, 0.0, WALL_START_YAW_3TURN_MAX);
+        let (pad_start, _) = ov.pad_keyed(&[start_3turn], &[], GamePad::default());
+        assert_eq!(
+            pad_start.button,
+            A_BUTTON | Z_TRIG,
+            "Phase 1 must start BLJ immediately at yaw=14249 (3-turn wall start)"
+        );
+
+        // Starting Phase 1 at 7310M's 15,784 turns down toward 14,050 (<= 14,249) on default gene.
+        let start_4turn = mk_rr([-1140.0, 1824.0, -64.9], ACT_WALKING, 0.0, 15_784);
+        let (pad_align, _) = ov.pad_keyed(&[start_4turn.clone()], &[], GamePad::default());
+        assert_eq!(pad_align.button, 0, "Phase 1 at yaw=15784 should align into <=14249 window on default gene");
+        let (align_yaw, _) = intended_yaw_for_stick(pad_align.stick_x, pad_align.stick_y, start_4turn.cam_yaw).unwrap();
+        assert!(
+            align_yaw <= WALL_START_YAW_3TURN_MAX,
+            "Phase 1 alignment target must be <= 14249, got {align_yaw}"
+        );
+
+        // Verify 3-turn Phase 4A from yaw=14249 vs 4-turn from yaw=15784.
+        let count_wall_turns = |mut yaw: i16| -> usize {
+            let mut turns = 0usize;
+            for _ in 0..8 {
+                let s = mk_rr([-1576.0, 2326.0, -70.82], ACT_WALKING, -946_970.0, yaw);
+                let (pad, _) = ov.pad_keyed(&[s.clone()], &[], GamePad::default());
+                if (pad.button & A_BUTTON) != 0 {
+                    break;
+                }
+                let (iy, _) = intended_yaw_for_stick(pad.stick_x, pad.stick_y, s.cam_yaw).unwrap();
+                let diff = iy.wrapping_sub(yaw);
+                yaw = yaw.wrapping_add(diff.clamp(-2048, 2048));
+                turns += 1;
+            }
+            turns
+        };
+        assert_eq!(count_wall_turns(WALL_START_YAW_3TURN_MAX), 3, "yaw=14249 must launch in 3 wall turns");
+        assert_eq!(count_wall_turns(15_784), 4, "yaw=15784 takes 4 wall turns");
     }
 }
