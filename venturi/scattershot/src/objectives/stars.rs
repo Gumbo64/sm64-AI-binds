@@ -257,7 +257,7 @@ impl Objective for Collect {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.p.grid_log2)
+        (self.p.emit_pos && self.p.grid_log2 > 0).then_some(self.p.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -340,8 +340,10 @@ impl Objective for Collect {
         };
         if self.p.emit_pos {
             cx.put(0, pack_pos(st.pos, self.p.grid_log2));
+            cx.put(1, bucket(d, self.p.step));
+        } else {
+            cx.put(1, bucket(d, self.p.step).min(3));
         }
-        cx.put(1, bucket(d, self.p.step));
         for (i, v) in extra.into_iter().enumerate() {
             cx.put(2 + i, v);
         }

@@ -276,7 +276,7 @@ impl Objective for Switch {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.k == K::Box && self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -503,7 +503,7 @@ impl Objective for Platform {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.ride && self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -528,9 +528,9 @@ impl Objective for Platform {
         });
         let Some((o, s)) = best else { return };
         let on = Self::on(&s, st, o);
-        cx.put(0, bucket(dist(st.pos, s.shape.top(o)), self.step));
+        cx.put(0, bucket(dist(st.pos, s.shape.top(o)), self.step).min(3));
         cx.put(1, on as i32);
-        if self.ride && on {
+        if self.ride && on && self.grid_log2 > 0 {
             cx.put(2, pack_pos(o.pos, self.grid_log2));
         }
         cx.all_children();

@@ -668,7 +668,7 @@ impl Objective for ObjEnter {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -686,11 +686,11 @@ impl Objective for ObjEnter {
         let p = at(o);
         let d = dist(st.pos, p);
         cx.put(0, bucket(d, self.step));
-        if d < self.near {
+        if self.grid_log2 > 0 && d < self.near {
             cx.put(1, pack_pos(st.pos, self.grid_log2));
         }
         cx.put(2, self.caught(st, p) as i32);
-        if self.kind == ObjKind::Tornado {
+        if self.kind == ObjKind::Tornado && self.grid_log2 > 0 {
             cx.put(3, pack_pos(p, self.grid_log2));
         }
         cx.all_children();
@@ -803,7 +803,7 @@ impl Objective for CannonFire {
 pub struct CannonFlight {
     #[serde(default = "flight_step")]
     pub flight_step: f32,
-    #[serde(default = "default_grid")]
+    #[serde(default)]
     pub grid_log2: u32,
 }
 
@@ -813,7 +813,7 @@ impl Objective for CannonFlight {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.grid_log2 > 0).then_some(self.grid_log2)
     }
 
     fn needs_objects(&self) -> bool {
@@ -827,7 +827,9 @@ impl Objective for CannonFlight {
         let Some(bhv) = bhv_addr("bhvCannon") else { return };
         let Some(home) = nearest(st, objs(st).iter().filter(|o| o.bhv == bhv).map(|o| o.home), |&h| h) else { return };
         cx.put(0, bucket(hdist(st.pos, home), self.flight_step));
-        cx.put(1, pack_pos(st.pos, self.grid_log2));
+        if self.grid_log2 > 0 {
+            cx.put(1, pack_pos(st.pos, self.grid_log2));
+        }
         cx.all_children();
     }
 }
@@ -986,7 +988,11 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
         "KeyDoorEnter" => door(p, DoorKind::Key),
         "BbhEntranceEnter" => obj(p, ObjKind::BbhCage),
         "TornadoEnter" => obj(p, ObjKind::Tornado),
-        "CannonEnter" => obj(p, ObjKind::Cannon),
+        "CannonEnter" => {
+            let mut m = p.as_object().cloned().unwrap_or_default();
+            m.entry("grid_log2").or_insert_with(|| serde_json::json!(0));
+            obj(&Value::Object(m), ObjKind::Cannon)
+        }
         "CannonFire" => parse::<CannonFire>(p),
         "CannonFlight" => parse::<CannonFlight>(p),
         "PaintingEnter" => parse::<PaintingEnter>(p),

@@ -774,17 +774,21 @@ impl Objective for TechThiBlj {
                 return;
             }
         }
-        // Anti-bloat cap (`<= 15v` across all 3 sites when `grid_log2 == 0`):
-        // - crouch setup:  (site, phase=3, bspeed=0)       [1 state/site]
-        // - active chain:  (site, phase=1, bspeed=1..=3)   [3 monotonic tiers/site]
-        // - hyper exit:    (site, phase=4, bspeed=4)       [1 state/site]
+        // Anti-bloat cap (`<= 18v` across all 3 sites when `grid_log2 == 0`):
+        // - setup (`crouch` or pre-backwards launch `fv >= -1.0`): (site, phase=3, bspeed=0) [1/site]
+        //   (so forward/stalled long jumps `fv = +18` can NEVER evict real backwards BLJ rungs!)
+        // - active backwards BLJ (`fv < -1.0`): (site, phase=1, bspeed=1..=4) [4 monotonic tiers/site]
+        //   tiers: 1 (<15), 2 (15..45), 3 (45..140), 4 (>=140)
+        // - hyper exit: (site, phase=4, bspeed=5) [1/site]
         let (ph, bs) = if hyper_exit {
-            (4, 4)
-        } else if chain {
-            let back = (-st.forward_vel).max(0.0);
-            let tier = if back >= 160.0 {
-                3
+            (4, 5)
+        } else if chain && st.forward_vel < -1.0 {
+            let back = -st.forward_vel;
+            let tier = if back >= 140.0 {
+                4
             } else if back >= 45.0 {
+                3
+            } else if back >= 15.0 {
                 2
             } else {
                 1
@@ -1226,7 +1230,7 @@ mod tests {
         assert_eq!(k3.iter().find(|e| e.0 == 0).unwrap().1, 3);
         assert_eq!(k3.iter().find(|e| e.0 == 1).unwrap().1, 1);
 
-        // Exhaustive sweep across all 3 sites, actions, yaws, speeds, and positions: <= 15 distinct keys!
+        // Exhaustive sweep across all 3 sites, actions, yaws, speeds, and positions: <= 18 distinct keys!
         let mut seen = std::collections::BTreeSet::new();
         for &pos in &[
             [-2600.0, -3150.0, 5475.0],
@@ -1236,7 +1240,7 @@ mod tests {
             [6100.0, -1500.0, -4000.0],
         ] {
             for &act in &[ACT_CROUCH_SLIDE, ACT_LONG_JUMP, ACT_LONG_JUMP_LAND, 0x0400_0440] {
-                for &fv in &[15.0f32, -10.0, -30.0, -80.0, -140.0, -300.0, -800.0] {
+                for &fv in &[15.0f32, -5.0, -25.0, -80.0, -140.0, -300.0, -800.0] {
                     for &yaw in &[-6680i16, 0, 13262, -20000] {
                         let mut t = st(pos, fv, 13, 1, 0);
                         t.action = act;
@@ -1249,7 +1253,19 @@ mod tests {
                 }
             }
         }
-        assert!(seen.len() <= 15, "TechThiBlj must stay <= 15 distinct keys across all 3 sites, got {}", seen.len());
+        assert!(seen.len() <= 18, "TechThiBlj must stay <= 18 distinct keys across all 3 sites, got {}", seen.len());
+
+        // Forward/stalled long jump (`fv=+18`) stays in setup phase (3, 0) and NEVER collides with
+        // real backwards BLJ rungs (`fv=-10` -> (1,1), `fv=-25` -> (1,2), `fv=-80` -> (1,3), `fv=-200` -> (1,4))!
+        let mut s2_stalled = st([-2340.0, -500.0, 4745.0], 18.0, 13, 1, 0);
+        s2_stalled.action = ACT_LONG_JUMP;
+        let k_stalled = key_of(&j, 0, &s2_stalled);
+        let mut s2_back10 = s2_stalled.clone();
+        s2_back10.forward_vel = -10.0;
+        let mut s2_back25 = s2_stalled.clone();
+        s2_back25.forward_vel = -25.0;
+        assert_ne!(k_stalled, key_of(&j, 0, &s2_back10), "stalled fv=+18 must never evict backwards fv=-10");
+        assert_ne!(key_of(&j, 0, &s2_back10), key_of(&j, 0, &s2_back25), "fv=-10 and fv=-25 must be distinct rungs");
 
         // Site 2 (overhang): normal BLJ jump apex (vy=28, y=-460) stays unbroken, while jumping
         // high over the overhang (y=-430 or vy=40) or ordinary forward long-jump (fv=20) stays silent.

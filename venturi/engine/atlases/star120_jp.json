@@ -303,10 +303,12 @@
                 -1650
               ],
               "radius": 520,
-              "grid_log2": 7,
-              "speed_step": 32,
-              "yaw_sectors": 8,
-              "payoff_speed": 90
+              "grid_log2": 0,
+              "speed_step": 40.0,
+              "yaw_sectors": 0,
+              "payoff_speed": 90,
+              "max_speed_bucket": 6,
+              "actions": []
             }
           },
           {
@@ -319,10 +321,12 @@
                 -250
               ],
               "radius": 520,
-              "grid_log2": 7,
-              "speed_step": 32,
-              "yaw_sectors": 8,
-              "payoff_speed": 90
+              "grid_log2": 0,
+              "speed_step": 40.0,
+              "yaw_sectors": 0,
+              "payoff_speed": 90,
+              "max_speed_bucket": 6,
+              "actions": []
             }
           },
           {
@@ -423,11 +427,12 @@
                 -1400
               ],
               "radius": 2200,
-              "grid_log2": 8,
+              "grid_log2": 0,
               "speed_step": 0,
               "yaw_sectors": 4,
               "level": 26,
-              "area": 1
+              "area": 1,
+              "actions": []
             }
           }
         ]
@@ -531,9 +536,9 @@
             "kind": "CannonFire",
             "name": "CCMCannonFire",
             "params": {
-              "yaw_sectors": 64,
-              "pitch_sectors": 16,
-              "miss_step": 250.0
+              "yaw_sectors": 8,
+              "pitch_sectors": 2,
+              "miss_step": 500.0
             }
           },
           {
@@ -757,7 +762,8 @@
               "step": 200,
               "sectors": 8,
               "spin_step": 1024,
-              "dy_step": 0
+              "dy_step": 0,
+              "allow_spatial_grid": true
             }
           }
         ]
@@ -976,9 +982,9 @@
             "kind": "CannonFire",
             "name": "WFCannonFire",
             "params": {
-              "yaw_sectors": 64,
-              "pitch_sectors": 16,
-              "miss_step": 250.0
+              "yaw_sectors": 8,
+              "pitch_sectors": 2,
+              "miss_step": 500.0
             }
           },
           {
@@ -1198,10 +1204,11 @@
                 -5250.0
               ],
               "radius": 420.0,
-              "grid_log2": 6,
-              "speed_step": 16.0,
-              "yaw_sectors": 8,
-              "while_object": "bhvKingBobomb"
+              "grid_log2": 0,
+              "speed_step": 0,
+              "yaw_sectors": 4,
+              "while_object": "bhvKingBobomb",
+              "actions": []
             }
           },
           {
@@ -1228,7 +1235,8 @@
                 "kind": "SecretTriggerTouch",
                 "name": "BoBSecretTouch",
                 "params": {
-                  "step": 450
+                  "step": 600,
+                  "emit_pos": false
                 }
               }
             ]
@@ -1237,9 +1245,9 @@
             "kind": "CannonFire",
             "name": "BoBCannonFire",
             "params": {
-              "yaw_sectors": 64,
-              "pitch_sectors": 16,
-              "miss_step": 250.0
+              "yaw_sectors": 8,
+              "pitch_sectors": 2,
+              "miss_step": 500.0
             }
           },
           {
@@ -1605,10 +1613,12 @@
                 -6200
               ],
               "radius": 1000,
-              "grid_log2": 7,
-              "speed_step": 32,
-              "yaw_sectors": 8,
-              "payoff_speed": 90
+              "grid_log2": 0,
+              "speed_step": 40.0,
+              "yaw_sectors": 0,
+              "payoff_speed": 90,
+              "max_speed_bucket": 6,
+              "actions": []
             }
           },
           {
@@ -1735,10 +1745,11 @@
                 -2200.0
               ],
               "radius": 850.0,
-              "grid_log2": 7,
-              "speed_step": 25.0,
-              "yaw_sectors": 8,
-              "while_object": "bhvMips"
+              "grid_log2": 0,
+              "speed_step": 0,
+              "yaw_sectors": 4,
+              "while_object": "bhvMips",
+              "actions": []
             }
           },
           {
@@ -2157,7 +2168,7 @@
                 99
               ],
               "radius": 600,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 0,
               "yaw_sectors": 4,
               "actions": []
@@ -2224,7 +2235,8 @@
               "step": 200,
               "sectors": 8,
               "spin_step": 1024,
-              "dy_step": 0
+              "dy_step": 0,
+              "allow_spatial_grid": true
             }
           }
         ]
@@ -2467,7 +2479,7 @@
                     "bhvHmcElevatorPlatform"
                   ],
                   "step": 350,
-                  "grid_log2": 8
+                  "grid_log2": 0
                 }
               }
             ]
@@ -2522,10 +2534,12 @@
                 4000
               ],
               "radius": 700,
-              "grid_log2": 8,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4,
-              "vspeed_step": 40
+              "yaw_sectors": 0,
+              "vspeed_step": 40.0,
+              "max_vspeed_bucket": 2,
+              "actions": []
             }
           },
           {
@@ -2538,9 +2552,10 @@
                 -4700
               ],
               "radius": 800,
-              "grid_log2": 8,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4
+              "yaw_sectors": 4,
+              "actions": []
             }
           },
           {
@@ -2650,7 +2665,7 @@
             "kind": "BullyPushOff",
             "name": "LLLBullies",
             "params": {
-              "max_dist": 1400
+              "max_dist": 1100
             }
           },
           {
@@ -3080,10 +3095,12 @@
                 13200,
                 -7400
               ],
-              "grid_log2": 8,
+              "grid_log2": 0,
               "speed_step": 0,
-              "vspeed_step": 40,
-              "yaw_sectors": 0
+              "vspeed_step": 40.0,
+              "yaw_sectors": 0,
+              "max_vspeed_bucket": 2,
+              "actions": []
             }
           },
           {
@@ -3251,7 +3268,7 @@
             "name": "SSLPyramidSecrets",
             "params": {
               "emit_pos": false,
-              "step": 400,
+              "step": 600,
               "max_left": 5
             }
           }
@@ -3453,9 +3470,9 @@
             "kind": "CannonFire",
             "name": "JRBCannonFire",
             "params": {
-              "yaw_sectors": 64,
-              "pitch_sectors": 16,
-              "miss_step": 250.0
+              "yaw_sectors": 8,
+              "pitch_sectors": 2,
+              "miss_step": 500.0
             }
           },
           {
@@ -3662,19 +3679,28 @@
           {
             "kind": "Lens",
             "name": "WDWPaintingHeight",
-            "doc": "Fine Y-height lens at the WDW painting to separate low/mid/high initial water levels.",
+            "doc": "Discrete WDW painting entry water-height tiers (low/mid/high, <=3v); silent outside WDW alcove or once all 7 WDW stars (course 11) are collected.",
             "params": {
-              "center": [
-                -660,
-                1612,
-                -143
+              "min": [
+                -960.0,
+                1400.0,
+                -480.0
               ],
-              "radius": 700,
-              "grid_log2": 6,
+              "max": [
+                -360.0,
+                2250.0,
+                200.0
+              ],
+              "incomplete_course": 11,
+              "grid_log2": 0,
               "speed_step": 0,
-              "vspeed_step": 10.0,
-              "yaw_sectors": 4,
-              "actions": []
+              "vspeed_step": 0,
+              "yaw_sectors": 0,
+              "actions": [],
+              "y_tiers": [
+                1730.0,
+                1930.0
+              ]
             }
           },
           {
@@ -3781,10 +3807,12 @@
                 2005.0
               ],
               "radius": 450.0,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 40.0,
-              "yaw_sectors": 4,
-              "payoff_speed": 90.0
+              "yaw_sectors": 0,
+              "payoff_speed": 90.0,
+              "max_speed_bucket": 6,
+              "actions": []
             }
           },
           {
@@ -3967,9 +3995,9 @@
             "kind": "CannonFire",
             "name": "TTMCannonFire",
             "params": {
-              "yaw_sectors": 64,
-              "pitch_sectors": 16,
-              "miss_step": 250.0
+              "yaw_sectors": 8,
+              "pitch_sectors": 2,
+              "miss_step": 500.0
             }
           },
           {
@@ -4389,9 +4417,9 @@
             "kind": "CannonFire",
             "name": "THICannonFire",
             "params": {
-              "yaw_sectors": 64,
-              "pitch_sectors": 16,
-              "miss_step": 250.0
+              "yaw_sectors": 8,
+              "pitch_sectors": 2,
+              "miss_step": 500.0
             }
           },
           {
@@ -4597,7 +4625,8 @@
                 "kind": "SecretTriggerTouch",
                 "name": "THITinySecretTouch",
                 "params": {
-                  "step": 350
+                  "step": 600,
+                  "emit_pos": false
                 }
               }
             ]
@@ -5064,7 +5093,7 @@
             "name": "WDWSecretsTouch",
             "params": {
               "emit_pos": false,
-              "step": 400,
+              "step": 600,
               "max_left": 5
             }
           },
@@ -5514,7 +5543,7 @@
                     "bhvSwingPlatform"
                   ],
                   "step": 400,
-                  "grid_log2": 8
+                  "grid_log2": 0
                 }
               }
             ]
@@ -5684,10 +5713,12 @@
                 -721
               ],
               "radius": 450,
-              "grid_log2": 7,
-              "speed_step": 32,
-              "yaw_sectors": 8,
-              "payoff_speed": 90
+              "grid_log2": 0,
+              "speed_step": 40.0,
+              "yaw_sectors": 0,
+              "payoff_speed": 90,
+              "max_speed_bucket": 6,
+              "actions": []
             }
           },
           {
@@ -5834,7 +5865,7 @@
                     "bhvTTC2DRotator"
                   ],
                   "step": 400,
-                  "grid_log2": 8
+                  "grid_log2": 0
                 }
               }
             ]
@@ -5913,10 +5944,12 @@
                 3050
               ],
               "radius": 500,
-              "grid_log2": 7,
-              "speed_step": 40,
-              "yaw_sectors": 4,
-              "payoff_speed": 90
+              "grid_log2": 0,
+              "speed_step": 40.0,
+              "yaw_sectors": 0,
+              "payoff_speed": 90,
+              "max_speed_bucket": 6,
+              "actions": []
             }
           }
         ]
@@ -6060,7 +6093,7 @@
                 -6030
               ],
               "radius": 600,
-              "grid_log2": 7,
+              "grid_log2": 0,
               "speed_step": 0,
               "yaw_sectors": 4,
               "actions": []
@@ -6128,7 +6161,8 @@
               "step": 200,
               "sectors": 8,
               "spin_step": 1024,
-              "dy_step": 0
+              "dy_step": 0,
+              "allow_spatial_grid": true
             }
           },
           {
@@ -6150,9 +6184,10 @@
                 0
               ],
               "radius": 2400,
-              "grid_log2": 8,
+              "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4
+              "yaw_sectors": 4,
+              "actions": []
             }
           }
         ]

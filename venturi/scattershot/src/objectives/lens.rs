@@ -61,6 +61,20 @@ pub struct Lens {
     /// Optional modulo bin count for `phase`; 0 keeps the raw `t / phase_step` bucket unbounded.
     #[serde(default)]
     pub phase_bins: u32,
+    /// Optional sorted vertical Y thresholds (e.g. `[1730.0, 1930.0]` for WDW low/mid/high painting
+    /// water tiers), emitting `0..=y_tiers.len()` in field 8 (`y_tier`) with zero spatial grid bloat.
+    #[serde(default)]
+    pub y_tiers: Vec<f32>,
+    /// Optional 1-based course ID (`1..=15`); when set, lens is silent once all 7 stars (`0..=6`)
+    /// of that course are collected.
+    #[serde(default)]
+    pub incomplete_course: Option<i16>,
+    /// Optional symmetric clamp `[-m..=m]` on the `hspeed` bucket (field 1).
+    #[serde(default)]
+    pub max_speed_bucket: Option<i32>,
+    /// Optional symmetric clamp `[-m..=m]` on the `vspeed` bucket (field 5).
+    #[serde(default)]
+    pub max_vspeed_bucket: Option<i32>,
 }
 
 fn forty_five() -> f32 {
@@ -157,13 +171,23 @@ impl From<PhaseLens> for Lens {
             actions: p.actions,
             phase_step: p.phase_step,
             phase_bins: p.phase_bins,
+            y_tiers: Vec::new(),
+            incomplete_course: None,
+            max_speed_bucket: None,
+            max_vspeed_bucket: None,
         }
     }
 }
 
 impl Lens {
-    /// Whether the `while_object` condition holds (always, without one).
+    /// Whether `incomplete_course` and `while_object` conditions hold.
     fn active(&self, st: &St) -> bool {
+        if let Some(c) = self.incomplete_course
+            && (1..=15).contains(&c)
+            && (st.course_stars[(c - 1) as usize] & 0x7F) == 0x7F
+        {
+            return false;
+        }
         let Some(name) = &self.while_object else { return true };
         let Some(bhv) = bhv_addr(name) else { return false };
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
@@ -198,7 +222,7 @@ fn lens_hspeed(st: &St) -> f32 {
 
 impl Objective for Lens {
     fn fields(&self) -> &[&'static str] {
-        &["pos", "hspeed", "yaw", "action", "payoff", "vspeed", "caught", "phase"]
+        &["pos", "hspeed", "yaw", "action", "payoff", "vspeed", "caught", "phase", "y_tier"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -217,15 +241,16 @@ impl Objective for Lens {
             cx.absorb(6, 1);
             return;
         }
+        let clamp_opt = |v: i32, lim: Option<i32>| lim.map_or(v, |m| v.clamp(-m.abs(), m.abs()));
         if self.inside(st.pos) {
             if self.grid_log2 > 0 {
                 cx.put(0, pack_pos(st.pos, self.grid_log2));
             }
             if self.speed_step > 0.0 {
-                cx.put(1, bucket(lens_hspeed(st), self.speed_step));
+                cx.put(1, clamp_opt(bucket(lens_hspeed(st), self.speed_step), self.max_speed_bucket));
             }
             if self.vspeed_step > 0.0 {
-                cx.put(5, bucket(st.vel[1], self.vspeed_step));
+                cx.put(5, clamp_opt(bucket(st.vel[1], self.vspeed_step), self.max_vspeed_bucket));
             }
             if self.yaw_toward.is_some() || self.yaw_sectors > 0 {
                 cx.put(2, match self.yaw_toward {
@@ -247,10 +272,15 @@ impl Objective for Lens {
                 let bin = if self.phase_bins > 0 { (raw % self.phase_bins) as i32 } else { raw as i32 };
                 cx.put(7, bin);
             }
+            if !self.y_tiers.is_empty() {
+                let tier = self.y_tiers.iter().filter(|&&t| st.pos[1] >= t).count() as i32;
+                cx.put(8, tier);
+            }
             cx.all_children();
         } else if self.payoff_speed.is_some_and(|v| v > 0.0 && lens_hspeed(st).abs() > v) {
             cx.put(4, 1);
-            cx.put(1, bucket(lens_hspeed(st), if self.speed_step > 0.0 { self.speed_step } else { 4.0 }));
+            let step = if self.speed_step > 0.0 { self.speed_step } else { 4.0 };
+            cx.put(1, clamp_opt(bucket(lens_hspeed(st), step), self.max_speed_bucket));
         }
     }
 }
@@ -948,5 +978,62 @@ mod tests {
         let k = tree.key(&s);
         let bucket = k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
         assert!(bucket.is_some_and(|b| (0..8).contains(&b)), "expected rng bucket in 0..8, got {bucket:?}");
+    }
+
+    #[test]
+    fn wdw_painting_height_discrete_tiers_and_bloat_cap() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "Lens",
+                "name": "WDWPaintingHeight",
+                "params": {
+                    "min": [-960, 1400, -480],
+                    "max": [-360, 2250, 200],
+                    "incomplete_course": 11,
+                    "grid_log2": 0,
+                    "speed_step": 0,
+                    "vspeed_step": 0,
+                    "yaw_sectors": 0,
+                    "actions": [],
+                    "y_tiers": [1730.0, 1930.0]
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let fields = |s: &obrrt_core::St| -> Vec<(u8, i32)> {
+            tree.key(s).into_iter().filter(|e| e.0 == 1).map(|e| (e.1, e.2)).collect()
+        };
+
+        // Outside the WDW painting alcove: 100% silent!
+        assert!(fields(&st([0.0, 1600.0, 0.0], 20.0, 6, 2, 1)).is_empty());
+
+        // Inside the alcove: emits ONLY the 3 discrete WDW water-height tiers (0=low, 1=mid, 2=high)!
+        assert_eq!(fields(&st([-660.0, 1612.0, -143.0], 20.0, 6, 2, 1)), vec![(8, 0)]);
+        assert_eq!(fields(&st([-660.0, 1820.0, -143.0], 20.0, 6, 2, 1)), vec![(8, 1)]);
+        assert_eq!(fields(&st([-660.0, 2050.0, -143.0], 20.0, 6, 2, 1)), vec![(8, 2)]);
+
+        // Exhaustive sweep across positions, yaws, and velocities: strictly <= 3 distinct values!
+        let mut seen = std::collections::BTreeSet::new();
+        for x in (-1000..=-300).step_by(80) {
+            for y in (1350..=2300).step_by(50) {
+                for yaw in [0i16, 8192, 16384, -16384] {
+                    let mut s = st([x as f32, y as f32, -143.0], 30.0, 6, 2, 1);
+                    s.yaw = yaw;
+                    s.vel = [10.0, 45.0, -10.0];
+                    let k = fields(&s);
+                    if !k.is_empty() {
+                        seen.insert(k);
+                    }
+                }
+            }
+        }
+        assert_eq!(seen.len(), 3, "WDWPaintingHeight must emit exactly 3 discrete tiers, got {}", seen.len());
+
+        // Once all 7 WDW stars (course 11, bits 0..=6) are collected: 100% silent!
+        let mut done = st([-660.0, 1820.0, -143.0], 20.0, 6, 2, 1);
+        done.course_stars[10] = 0x7F;
+        assert!(fields(&done).is_empty(), "WDWPaintingHeight must be silent once course 11 is complete");
     }
 }

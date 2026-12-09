@@ -259,7 +259,7 @@ impl Objective for EnemyHit {
             if !self.actions.is_empty() {
                 self.actions.iter().position(|&a| a == e.action).map_or(0, |i| i as i32 + 1)
             } else if self.raw_action {
-                e.action
+                e.action.clamp(0, 5)
             } else {
                 0
             },
@@ -283,7 +283,7 @@ impl Objective for EnemyHit {
         cx.put(7, if self.eyaw_sectors > 0 { yaw_sector(e.yaw as i16, self.eyaw_sectors) } else { 0 });
         let (away, drop) = if self.home_step > 0.0 {
             let h = ((e.pos[0] - e.home[0]).powi(2) + (e.pos[2] - e.home[2]).powi(2)).sqrt();
-            (bucket(h, self.home_step), bucket((e.home[1] - e.pos[1]).max(0.0), self.home_step))
+            (bucket(h, self.home_step).min(2), (e.home[1] - e.pos[1] > 100.0) as i32)
         } else {
             (0, 0)
         };
@@ -313,15 +313,15 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
         "EnemyHit" => json!({}),
         // bully.rs: INTERACT_BULLY = 131072 (layout.rs); big bullies are bosses.
         "BullyPushOff" => json!({"interact": 131072, "exclude_bhv": ["bhvBigBully", "bhvBigBullyWithMinions", "bhvBigChillBully"],
-            "dead_actions": [100, 101], "home_step": 250.0, "max_dist": 2500.0}),
-        "ChuckyaThrow" => json!({"bhv": "bhvChuckya", "approach_sectors": 8, "approach_range": 500.0, "max_dist": 1600.0}),
-        "BobombThrow" => json!({"bhv": "bhvBobomb", "dead_actions": [3], "max_dist": 1600.0}),
+            "dead_actions": [100, 101], "step": 600.0, "home_step": 400.0, "max_dist": 1100.0}),
+        "ChuckyaThrow" => json!({"bhv": "bhvChuckya", "approach_sectors": 4, "approach_range": 500.0, "step": 400.0, "max_dist": 1600.0}),
+        "BobombThrow" => json!({"bhv": "bhvBobomb", "dead_actions": [3], "step": 400.0, "max_dist": 1600.0}),
         "BooHitFromBehind" => json!({"bhv": ["bhvBoo", "bhvGhostHuntBoo", "bhvMerryGoRoundBoo", "bhvBooWithCage"],
-            "dead_actions": [3, 4], "approach_sectors": 8, "approach_range": 500.0, "max_dist": 1600.0}),
+            "dead_actions": [3, 4], "approach_sectors": 4, "approach_range": 500.0, "step": 400.0, "max_dist": 1400.0}),
         "MrICircle" => json!({"bhv": "bhvMrI", "dead_actions": [3], "orbit_sectors": 4, "eyaw_sectors": 0, "approach_range": 450.0, "step": 400.0, "max_dist": 800.0}),
         "MrBlizzardCircle" => json!({"bhv": "bhvMrBlizzard", "dead_actions": [6], "orbit_sectors": 4, "eyaw_sectors": 0, "approach_range": 500.0, "step": 500.0, "max_dist": 1000.0, "key_cap": true}),
         // klepto.rs: struck = action 6; star one has 2nd param byte != 0 (SSL star 8/0), cap one waits for 0/1.
-        "KleptoHit" => json!({"bhv": "bhvKlepto", "dead_actions": [6], "star": [8, 0], "max_dist": 2500.0, "raw_action": true}),
+        "KleptoHit" => json!({"bhv": "bhvKlepto", "dead_actions": [6], "star": [8, 0], "step": 600.0, "max_dist": 1500.0, "raw_action": true}),
         // ukiki.rs: cage Ukiki param2 0 (TTM star 12/1, dead at go-to-cage 4), cap Ukiki param2 1.
         "UkikiToCage" => json!({"bhv": ["bhvUkiki", "bhvMacroUkiki"], "param2": 0, "dead_actions": [4], "star": [12, 1], "max_dist": 1600.0, "step": 400.0}),
         "UkikiRetrieveCap" => json!({"bhv": ["bhvUkiki", "bhvMacroUkiki"], "param2": 1, "capless": true, "key_cap": true, "max_dist": 1600.0}),
@@ -417,6 +417,23 @@ mod tests {
         // A non-bully is ignored.
         let other = with_objects(at(0.0), vec![obj("bhvBobomb", 1, [0.0; 3])]);
         assert!(key("BullyPushOff", "{}", &other).is_empty());
+
+        // Exhaustive sweep across distances, horizontal displacement, and drops: strictly <= 12v (never 69v!).
+        let mut seen = std::collections::BTreeSet::new();
+        for &mx in &[-900.0f32, -300.0, 200.0, 800.0, 1500.0] {
+            for &bx in &[0.0f32, 200.0, 500.0, 1000.0] {
+                for &by in &[0.0f32, -50.0, -200.0, -600.0] {
+                    let mut o = b.clone();
+                    o.home = [0.0, 0.0, 0.0];
+                    o.pos = [bx, by, 0.0];
+                    let ky = key("BullyPushOff", "{}", &with_objects(at(mx), vec![o]));
+                    if !ky.is_empty() {
+                        seen.insert(ky);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 12, "BullyPushOff must stay <= 12v, got {}", seen.len());
     }
 
     #[test]

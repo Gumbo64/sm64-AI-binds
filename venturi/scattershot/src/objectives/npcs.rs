@@ -256,7 +256,7 @@ impl Objective for Npc {
         &["dist", "npc_action", "held", "mario", "holding", "flags", "npc_pos"]
     }
     fn pos_grid(&self) -> Option<u32> {
-        Some(self.grid_log2)
+        (self.track_pos && self.grid_log2 > 0).then_some(self.grid_log2)
     }
     fn needs_objects(&self) -> bool {
         true
@@ -299,7 +299,7 @@ impl Objective for Npc {
             }
             cx.put(5, f);
         }
-        if self.track_pos && !held {
+        if self.track_pos && !held && self.grid_log2 > 0 {
             cx.put(6, pack_pos(t.pos, self.grid_log2));
         }
         cx.all_children();
@@ -318,9 +318,9 @@ fn preset(kind: &str) -> Option<NpcParams> {
         "LakituIntro" => NpcParams {
             bhv: s("bhvCameraLakitu"), param2: Some(vec![1]), aim: Some(Aim::Point), aim_point: Some(LAKITU_BRIDGE), ..d
         },
-        "MipsCatch" => NpcParams { bhv: s("bhvMips"), min_stars: Some(15), track_pos: Some(true), ..d },
+        "MipsCatch" => NpcParams { bhv: s("bhvMips"), min_stars: Some(15), ..d },
         "UkikiCatch" | "UkikiFollowToCage" => NpcParams {
-            bhv: s("bhvUkiki"), param2: Some(vec![0]), star_bhv: Some("bhvUkikiCage".into()), track_pos: Some(true), ..d
+            bhv: s("bhvUkiki"), param2: Some(vec![0]), star_bhv: Some("bhvUkikiCage".into()), ..d
         },
         "HootWake" => NpcParams { bhv: s("bhvHoot"), flags: Some(true), rest_offset: Some(HOOT_REST), ..d },
         "HootRide" => NpcParams { bhv: s("bhvHoot"), flags: Some(true), mario_actions: Some(vec![ACT_RIDING_HOOT]), ..d },
@@ -330,7 +330,7 @@ fn preset(kind: &str) -> Option<NpcParams> {
         },
         "SnowmanWakeBody" => NpcParams {
             bhv: s("bhvSnowmansBottom"), star_bhv: Some("bhvSnowmansHead".into()), aim: Some(Aim::Near), aim_dist: Some(300.0),
-            track_pos: Some(true), ..d
+            ..d
         },
         "SnowmanFinish" => NpcParams {
             bhv: s("bhvSnowmansHead"), star_bhv: Some("self".into()), aim: Some(Aim::Front), aim_dist: Some(500.0), ..d
@@ -517,10 +517,12 @@ impl Objective for SnowmanLead {
         if !star_missing(st, st.course, byte0(head)) {
             return;
         }
+        // Anti-bloat cap (`<= 12v`): arrived (action 3|4 = 2 states) + leading (body_site 0..=4 * checkpoint 0|1 = 10 states).
         cx.put(0, b.action);
-        cx.put(1, bk(dist(b.pos, self.site), self.body_step, 12));
-        cx.put(2, bk(dist(st.pos, self.site), self.mario_step, 8));
-        cx.put(3, with_bhv(st, "bhvSnowmansBodyCheckpoint").next().is_some() as i32);
+        if b.action < 3 {
+            cx.put(1, bk(dist(b.pos, self.site), self.body_step, 4));
+            cx.put(3, with_bhv(st, "bhvSnowmansBodyCheckpoint").next().is_some() as i32);
+        }
         cx.all_children();
     }
 }

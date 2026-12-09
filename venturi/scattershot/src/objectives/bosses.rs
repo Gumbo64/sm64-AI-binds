@@ -67,6 +67,7 @@ const ACT_GROUND_POUND: u32 = 0x0080_08A9;
 const ACT_GROUND_POUND_LAND: u32 = 0x0080_023C;
 
 // Boss actions (whomp.inc.c, boo.inc.c, wiggler, eyerok, bully, bowser).
+#[cfg(test)]
 const WHOMP_INIT: i32 = 0;
 const WHOMP_PREPARE_JUMP: i32 = 3;
 const WHOMP_JUMP: i32 = 4;
@@ -270,33 +271,53 @@ impl Objective for BossHit {
             let star = bhv_addr(STAR_BHV)?;
             objs(st).iter().find(|o| o.bhv == star && (o.beh_params >> 24) as u8 == index)
         };
-        let (stage, hp, d) = if b.action == self.beaten_act {
-            if held.is_none() && self.max_dist.is_some_and(|m| dist(st.pos, b.pos) > m) {
+        if b.action == self.beaten_act {
+            if held.is_none() && self.max_dist.is_some_and(|m| m > 0.0 && dist(st.pos, b.pos) > m) {
                 return;
             }
-            (1, 0, -1)
-        } else if b.action == self.done_act {
-            // Done counts only with a star to collect.
+            // Beaten (waiting to speak): 1 state.
+            cx.put(0, 1);
+            cx.put(1, 0);
+            return;
+        }
+        if b.action == self.done_act {
+            // Done counts only with a star to collect: <= 3 states (dist 0..=2).
             let Some(s) = spawned() else { return };
             let sd = dist(st.pos, s.home);
-            if self.max_dist.is_some_and(|m| sd > m) {
+            if self.max_dist.is_some_and(|m| m > 0.0 && sd > m) {
                 return;
             }
-            (2, 0, bucket(sd, self.step))
-        } else if b.health > 0 {
-            let bd = dist(st.pos, b.pos);
-            if held.is_none() && self.max_dist.is_some_and(|m| bd > m) {
-                return;
-            }
-            (0, b.health, bucket(bd, self.step))
-        } else {
+            cx.put(0, 2);
+            cx.put(1, 0);
+            cx.put(4, cb(sd, self.step, 2));
             return;
-        };
-        cx.put(0, stage);
+        }
+        if b.health <= 0 {
+            return;
+        }
+        let hp = b.health.clamp(1, 3);
+        if held.is_some() {
+            // Holding boss: 3 states (hp 1..=3).
+            cx.put(0, 0);
+            cx.put(1, hp);
+            cx.put(2, 1);
+            return;
+        }
+        let bd = dist(st.pos, b.pos);
+        if self.max_dist.is_some_and(|m| m > 0.0 && bd > m) {
+            return;
+        }
+        // Alive & not held: hp(3) * {far(1), close+front(1), close+behind(1)} = 9 states -> total <= 16v!
+        cx.put(0, 0);
         cx.put(1, hp);
-        cx.put(2, held.is_some() as i32);
-        cx.put(3, if stage == 0 { around(st, b, self.sectors) } else { -1 });
-        cx.put(4, d);
+        cx.put(2, 0);
+        if bd > (self.step * 2.0).max(500.0) {
+            cx.put(4, 1);
+        } else {
+            let behind = (around(st, b, 4) == 2) as i32;
+            cx.put(3, behind);
+            cx.put(4, 0);
+        }
     }
 }
 
@@ -364,34 +385,29 @@ impl Objective for WhompKingPound {
             cx.put(1, 4);
             return;
         }
-        if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
+        if self.max_dist.is_some_and(|m| m > 0.0 && dist(st.pos, o.pos) > m) {
             return;
         }
-        cx.put(0, o.health);
+        // Compact anti-bloat cap (`<= 16v`): 1 dying + 3*2 standing/jumping + 3*3 lying = 16v.
+        let hp = o.health.clamp(1, 3);
+        cx.put(0, hp);
         let lying = matches!(o.action, WHOMP_LAND | WHOMP_ON_GROUND);
-        let phase = match o.action {
-            _ if lying => 3,
-            WHOMP_PREPARE_JUMP | WHOMP_JUMP => 2,
-            WHOMP_INIT => 0,
-            _ => 1,
-        };
-        cx.put(1, phase);
         if lying {
-            // The centre of his back while he lies flat (rrt `WhompPound::back`).
+            cx.put(1, 3);
             let back = offset(o.pos, o.yaw, 480.0, 0.0, 200.0);
             let h = hdist(st.pos, back);
             let on_top = st.pos[1] > back[1] - 30.0 && h < 350.0;
-            cx.put(2, cb(h, self.back_step, 20));
             cx.put(3, on_top as i32);
-            cx.put(4, match st.action {
-                ACT_GROUND_POUND => 1,
-                ACT_GROUND_POUND_LAND => 2,
-                _ => 0,
-            });
+            if on_top {
+                let pound = matches!(st.action, ACT_GROUND_POUND | ACT_GROUND_POUND_LAND) as i32;
+                cx.put(4, pound);
+            }
         } else {
-            cx.put(2, cb(dist(st.pos, o.pos), self.step, 20));
-            cx.put(3, 0);
-            cx.put(4, 0);
+            let phase = match o.action {
+                WHOMP_PREPARE_JUMP | WHOMP_JUMP => 2,
+                _ => 1,
+            };
+            cx.put(1, phase);
         }
     }
 }
@@ -641,10 +657,13 @@ impl Objective for EyerokPunchEye {
             cx.put(1, 2);
             return;
         };
-        cx.put(0, total_hp);
-        cx.put(1, (o.action == EYEROK_HAND_SHOW_EYE) as i32);
-        cx.put(2, (yaw_diff(yaw_between(o.pos, st.pos), o.yaw).abs() < 0x3000) as i32);
-        cx.put(3, cb(dist(st.pos, o.pos), self.step, 20));
+        // Compact anti-bloat cap (`<= 22v`): 1 dying + 7 total_hp * {eye=0, eye=1+back, eye=1+front}.
+        cx.put(0, total_hp.clamp(1, 8));
+        let eye_open = o.action == EYEROK_HAND_SHOW_EYE;
+        cx.put(1, eye_open as i32);
+        if eye_open {
+            cx.put(2, (yaw_diff(yaw_between(o.pos, st.pos), o.yaw).abs() < 0x3000) as i32);
+        }
     }
 }
 
@@ -757,18 +776,30 @@ impl Objective for BigBullyPushOff {
             BULLY_KNOCKBACK => 1,
             _ => 0,
         };
+        // Compact anti-bloat cap (`<= 14v`): 1 dead + 4 knockback + 3*3 fighting = 14v.
         cx.put(0, phase);
-        let pushed = hdist(o.pos, o.home) + (o.home[1] - o.pos[1]).max(0.0) * 3.0;
-        cx.put(1, cb(pushed, self.push_step, 10));
-        cx.put(2, cb(dist(st.pos, o.pos), self.step, 20));
-        // Push direction: away from home, or (near home) away from Mario.
-        let (mut dx, mut dz) = (o.pos[0] - o.home[0], o.pos[2] - o.home[2]);
-        if dx.hypot(dz) < 60.0 {
-            (dx, dz) = (o.pos[0] - st.pos[0], o.pos[2] - st.pos[2]);
+        if phase == 2 {
+            return;
         }
-        let n = dx.hypot(dz).max(1e-3);
-        let along = ((st.pos[0] - o.pos[0]) * dx + (st.pos[2] - o.pos[2]) * dz) / n;
-        cx.put(3, (along < -50.0) as i32);
+        let pushed = hdist(o.pos, o.home) + (o.home[1] - o.pos[1]).max(0.0) * 3.0;
+        if phase == 1 {
+            cx.put(1, cb(pushed, self.push_step, 3));
+            return;
+        }
+        cx.put(1, cb(pushed, self.push_step, 2));
+        let d = dist(st.pos, o.pos);
+        if d > (self.step * 2.5).max(600.0) {
+            cx.put(2, 1);
+        } else {
+            cx.put(2, 0);
+            let (mut dx, mut dz) = (o.pos[0] - o.home[0], o.pos[2] - o.home[2]);
+            if dx.hypot(dz) < 60.0 {
+                (dx, dz) = (o.pos[0] - st.pos[0], o.pos[2] - st.pos[2]);
+            }
+            let n = dx.hypot(dz).max(1e-3);
+            let along = ((st.pos[0] - o.pos[0]) * dx + (st.pos[2] - o.pos[2]) * dz) / n;
+            cx.put(3, (along < -50.0) as i32);
+        }
     }
 }
 
@@ -980,40 +1011,59 @@ mod tests {
 
     #[test]
     fn boss_hit_stages() {
-        let mut king = obj("bhvKingBobomb", 1, [0.0, 0.0, 500.0]);
+        let mut king = obj("bhvKingBobomb", 1, [0.0, 0.0, 400.0]);
         king.health = 2;
         let alive = k("BossHit", "{}", &at([0.0; 3], vec![king.clone()]));
-        assert_eq!(alive, vec![(0, 0), (1, 2), (2, 0), (3, 4), (4, 2)]); // Mario is behind the king (he faces +z, Mario is at -z of him)
-        // One more hit left is another cell; holding is another.
+        assert_eq!(alive, vec![(0, 0), (1, 2), (2, 0), (3, 1), (4, 0)]); // close & behind
         king.health = 1;
         assert_ne!(alive, k("BossHit", "{}", &at([0.0; 3], vec![king.clone()])));
         let mut s = at([0.0; 3], vec![king.clone()]);
         s.held_slot = Some(1);
-        assert_eq!(k("BossHit", "{}", &s)[2], (2, 1));
+        assert_eq!(k("BossHit", "{}", &s), vec![(0, 0), (1, 1), (2, 1)]);
         // Beaten.
         king.health = 0;
         king.action = 7;
-        let beaten = k("BossHit", "{}", &at([0.0; 3], vec![king.clone()]));
-        assert_eq!(beaten, vec![(0, 1), (1, 0), (2, 0), (3, -1), (4, -1)]);
-        // Done needs the spawned star; its distance is keyed.
+        assert_eq!(k("BossHit", "{}", &at([0.0; 3], vec![king.clone()])), vec![(0, 1), (1, 0)]);
+        // Done needs the spawned star; its distance is keyed (clamped 0..=2).
         king.action = 8;
         assert!(k("BossHit", "{}", &at([0.0; 3], vec![king.clone()])).is_empty());
         let mut star = obj("bhvStarSpawnCoordinates", 2, [0.0; 3]);
         star.home = [0.0, 0.0, 600.0];
-        let done = k("BossHit", "{}", &at([0.0; 3], vec![king.clone(), star.clone()]));
-        assert_eq!(done, vec![(0, 2), (1, 0), (2, 0), (3, -1), (4, 2)]);
-        let near = k("BossHit", "{}", &at([0.0, 0.0, 400.0], vec![king, star]));
-        assert_eq!(near[4], (4, 0));
+        assert_eq!(k("BossHit", "{}", &at([0.0; 3], vec![king.clone(), star.clone()])), vec![(0, 2), (1, 0), (4, 2)]);
+        assert_eq!(k("BossHit", "{}", &at([0.0, 0.0, 400.0], vec![king, star])), vec![(0, 2), (1, 0), (4, 0)]);
+
+        // Exhaustive sweep strictly <= 16v!
+        let mut seen = std::collections::BTreeSet::new();
+        for hp in 0..=3 {
+            for act in [0, 7, 8] {
+                for held in [None, Some(1u16)] {
+                    for &d in &[200.0f32, 450.0, 900.0] {
+                        for &ang in &[0.0f32, 1.57, 3.14] {
+                            let mut kb = obj("bhvKingBobomb", 1, [0.0; 3]);
+                            kb.health = hp;
+                            kb.action = act;
+                            let mut st0 = at([d * ang.sin(), 0.0, d * ang.cos()], vec![kb, obj("bhvStarSpawnCoordinates", 2, [0.0; 3])]);
+                            st0.held_slot = held;
+                            let ky = k("BossHit", "{}", &st0);
+                            if !ky.is_empty() {
+                                seen.insert(ky);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 16, "BossHit must stay <= 16v, got {}", seen.len());
     }
 
     #[test]
     fn boss_hit_side_is_relative_to_facing() {
         let mut king = obj("bhvKingBobomb", 1, [0.0, 0.0, 0.0]);
         king.health = 1;
-        // King faces +z (yaw 0): Mario at +z is in front (sector 0), at -z behind (4).
+        // King faces +z (yaw 0): Mario at -z is behind (1), at +z or side is not behind (0).
         assert_eq!(k("BossHit", "{}", &at([0.0, 0.0, 300.0], vec![king.clone()]))[3], (3, 0));
-        assert_eq!(k("BossHit", "{}", &at([0.0, 0.0, -300.0], vec![king.clone()]))[3], (3, 4));
-        assert_eq!(k("BossHit", "{}", &at([300.0, 0.0, 0.0], vec![king]))[3], (3, 2));
+        assert_eq!(k("BossHit", "{}", &at([0.0, 0.0, -300.0], vec![king.clone()]))[3], (3, 1));
+        assert_eq!(k("BossHit", "{}", &at([300.0, 0.0, 0.0], vec![king]))[3], (3, 0));
     }
 
     #[test]
@@ -1030,21 +1080,41 @@ mod tests {
     fn whomp_phases_and_back() {
         let mut w = obj("bhvWhompKingBoss", 1, [0.0, 0.0, 0.0]);
         w.health = 3;
-        assert!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()])).len() == 5);
+        assert_eq!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()])), vec![(0, 3), (1, 1)]);
         w.action = WHOMP_DIE;
         assert_eq!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()])), vec![(0, 0), (1, 4)]);
         w.action = WHOMP_ON_GROUND;
         // His back is 480 ahead and 200 up; standing on it vs far away.
         let on = k("WhompKingPound", "{}", &at([0.0, 250.0, 480.0], vec![w.clone()]));
-        assert_eq!(on, vec![(0, 3), (1, 3), (2, 0), (3, 1), (4, 0)]);
+        assert_eq!(on, vec![(0, 3), (1, 3), (3, 1), (4, 0)]);
         let mut pounding = at([0.0, 250.0, 480.0], vec![w.clone()]);
         pounding.action = ACT_GROUND_POUND;
-        assert_eq!(k("WhompKingPound", "{}", &pounding)[4], (4, 1));
+        assert_eq!(k("WhompKingPound", "{}", &pounding), vec![(0, 3), (1, 3), (3, 1), (4, 1)]);
         let far = k("WhompKingPound", "{}", &at([0.0, 0.0, -500.0], vec![w.clone()]));
-        assert_eq!(far[3], (3, 0));
-        assert_ne!(far[2], on[2]);
+        assert_eq!(far, vec![(0, 3), (1, 3), (3, 0)]);
         w.action = WHOMP_JUMP;
         assert_eq!(k("WhompKingPound", "{}", &at([0.0, 0.0, 300.0], vec![w]))[1], (1, 2));
+
+        // Exhaustive sweep strictly <= 16v!
+        let mut seen = std::collections::BTreeSet::new();
+        for hp in 1..=3 {
+            for act in [WHOMP_INIT, 1, WHOMP_PREPARE_JUMP, WHOMP_JUMP, WHOMP_LAND, WHOMP_ON_GROUND, WHOMP_DIE] {
+                for mact in [0u32, ACT_GROUND_POUND, ACT_GROUND_POUND_LAND] {
+                    for &pos in &[[0.0, 250.0, 480.0], [0.0, 0.0, -500.0]] {
+                        let mut wo = obj("bhvWhompKingBoss", 1, [0.0; 3]);
+                        wo.health = hp;
+                        wo.action = act;
+                        let mut s = at(pos, vec![wo]);
+                        s.action = mact;
+                        let ky = k("WhompKingPound", "{}", &s);
+                        if !ky.is_empty() {
+                            seen.insert(ky);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 16, "WhompKingPound must stay <= 16v, got {}", seen.len());
     }
 
     #[test]
@@ -1140,7 +1210,7 @@ mod tests {
         h.health = 4;
         h.action = 1;
         let closed = k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone()]));
-        assert_eq!(closed, vec![(0, 4), (1, 0), (2, 1), (3, 0)]);
+        assert_eq!(closed, vec![(0, 4), (1, 0)]);
         // Two full hands sum to total_hp = 8; killing one hand drops total_hp so moving to Hand 2 doesn't collide!
         let mut h2 = obj("bhvEyerokHand", 2, [400.0, 0.0, 0.0]);
         h2.health = 4;
@@ -1150,8 +1220,8 @@ mod tests {
         h2_dying.action = EYEROK_HAND_DIE;
         assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone(), h2_dying]))[0], (0, 5));
         h.action = EYEROK_HAND_SHOW_EYE;
-        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone()]))[1], (1, 1));
-        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, -200.0], vec![h.clone()]))[2], (2, 0));
+        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, 200.0], vec![h.clone()])), vec![(0, 4), (1, 1), (2, 1)]);
+        assert_eq!(k("EyerokPunchEye", "{}", &at([0.0, 0.0, -200.0], vec![h.clone()])), vec![(0, 4), (1, 1), (2, 0)]);
         h.action = EYEROK_HAND_DIE;
         assert_eq!(k("EyerokPunchEye", "{}", &at([0.0; 3], vec![h.clone()])), vec![(0, 0), (1, 2)]);
         // Star (8, 3) owned: silent.
@@ -1191,9 +1261,26 @@ mod tests {
         b.action = BULLY_KNOCKBACK;
         assert_eq!(k("BigBullyPushOff", "{}", &at([0.0, 0.0, 300.0], vec![b.clone()]))[0], (0, 1));
         b.action = BULLY_LAVA_DEATH;
-        assert_eq!(k("BigBullyPushOff", "{}", &at([0.0, 0.0, 300.0], vec![b.clone()]))[0], (0, 2));
+        assert_eq!(k("BigBullyPushOff", "{}", &at([0.0, 0.0, 300.0], vec![b.clone()])), vec![(0, 2)]);
         b.action = BULLY_INACTIVE;
         assert!(k("BigBullyPushOff", "{}", &at([0.0, 0.0, 300.0], vec![b])).is_empty());
+
+        // Exhaustive sweep strictly <= 14v!
+        let mut seen = std::collections::BTreeSet::new();
+        for act in [1, BULLY_KNOCKBACK, BULLY_LAVA_DEATH] {
+            for &pz in &[0.0f32, 350.0, 700.0, 1200.0] {
+                for &mz in &[-200.0f32, 300.0, 900.0, 1600.0] {
+                    let mut bo = obj("bhvBigBully", 1, [0.0, 0.0, pz]);
+                    bo.home = [0.0; 3];
+                    bo.action = act;
+                    let ky = k("BigBullyPushOff", "{}", &at([0.0, 0.0, mz], vec![bo]));
+                    if !ky.is_empty() {
+                        seen.insert(ky);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 14, "BigBullyPushOff must stay <= 14v, got {}", seen.len());
     }
 
     fn bowser_state(pos: [f32; 3], objects: Vec<Obj>, level: u16, keys: u8) -> St {

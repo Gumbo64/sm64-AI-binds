@@ -792,34 +792,51 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 });
             }
         }
-        let is_spatial_bloat_kind = inst.kind == "PhaseLens"
-            || inst.kind.starts_with("Tech")
-            || inst.kind.contains("Blj")
-            || inst.kind.contains("HyperWalk");
-        if is_spatial_bloat_kind {
+        // Proactive anti-bloat guard: warn on ANY non-Stage / non-Root lens that sets
+        // fine/multiplicative spatial grids (`grid_log2 > 0` or `boss_grid_log2 > 0`) or
+        // high yaw/angle sector products (`yaw_sectors > 4` or `sectors * max(1, rel_sectors) > 8`),
+        // unless explicitly opted in with `"allow_spatial_grid": true`!
+        if inst.kind != "Root" && inst.kind != "Stage" {
             let allow_opt_in = inst
                 .params
                 .get("allow_spatial_grid")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
             let gl = inst.params.get("grid_log2").and_then(Value::as_u64).unwrap_or(0);
+            let bgl = inst.params.get("boss_grid_log2").and_then(Value::as_u64).unwrap_or(0);
             let ys = inst.params.get("yaw_sectors").and_then(Value::as_u64).unwrap_or(0);
-            if !allow_opt_in && (gl > 0 || ys > 0) {
+            let sec = inst.params.get("sectors").and_then(Value::as_u64).unwrap_or(0);
+            let rsec = inst.params.get("rel_sectors").and_then(Value::as_u64).unwrap_or(0);
+            let is_tech_or_phase = inst.kind == "PhaseLens"
+                || inst.kind.starts_with("Tech")
+                || inst.kind.contains("Blj")
+                || inst.kind.contains("HyperWalk");
+            let bad_yaw = if inst.kind == "CannonFire" {
+                ys > 8
+            } else if is_tech_or_phase {
+                ys > 0
+            } else {
+                ys > 4
+            };
+            let bad_sec = sec * rsec.max(1) > 8;
+            if !allow_opt_in && (gl > 0 || bgl > 0 || bad_yaw || bad_sec) {
                 let label = inst.name.clone().unwrap_or_else(|| format!("{}#{}", inst.kind, inst.id));
                 let code = if inst.kind == "PhaseLens" {
                     "phase_lens_fine_grid"
-                } else {
+                } else if is_tech_or_phase {
                     "tech_lens_spatial_bloat"
+                } else {
+                    "lens_spatial_bloat"
                 };
                 findings.push(Finding {
                     severity: Severity::Warning,
                     code,
                     path: label.clone(),
                     message: format!(
-                        "{} `{label}` sets multiplicative spatial/yaw binning (`grid_log2={gl}`, `yaw_sectors={ys}`), multiplying Stage cells across the region",
+                        "{} `{label}` sets multiplicative spatial/yaw binning (`grid_log2={gl}`, `boss_grid_log2={bgl}`, `yaw_sectors={ys}`, `sectors={sec}`, `rel_sectors={rsec}`)",
                         inst.kind
                     ),
-                    hint: "Set `grid_log2: 0` and `yaw_sectors: 0` (or omit both) so the lens inherits the enclosing Stage's spatial grid and stays <= 16v (pass `\"allow_spatial_grid\": true` only for intentional opt-in).".into(),
+                    hint: "Set `grid_log2: 0`, `boss_grid_log2: 0`, and keep `yaw_sectors`/`sectors` small (`<= 4` / `<= 8`) so the lens inherits the enclosing Stage's spatial grid and stays <= 24v (pass `\"allow_spatial_grid\": true` only for intentional opt-in).".into(),
                 });
             }
         }
@@ -1603,6 +1620,40 @@ mod tests {
             1,
             "allow_spatial_grid=true must opt out of tech_lens_spatial_bloat warning: {:?}",
             rep_opt_in.findings
+        );
+
+        // Plain `Lens` with fine grid_log2=6 (like pre-v84 WDWPaintingHeight) must warn via `lens_spatial_bloat`;
+        // discrete y_tiers with grid_log2=0 & yaw_sectors=0 must pass with 0 warnings!
+        let wdw_bad = r#"{
+            "version": "jp",
+            "atlas": {
+                "kind": "Root",
+                "name": "WdwRoot",
+                "params": {},
+                "children": [{
+                    "kind": "Stage",
+                    "name": "Upstairs_74to118",
+                    "params": { "level": 6, "area": 2, "stage_bonus": 90 },
+                    "children": [{
+                        "kind": "Lens",
+                        "name": "WDWPaintingHeight",
+                        "params": { "center": [-660, 1612, -143], "radius": 700, "grid_log2": 6, "vspeed_step": 10.0, "yaw_sectors": 4, "actions": [] }
+                    }]
+                }]
+            }
+        }"#;
+        let rep_wdw_bad = validate_atlas_str("wdw_bad.json", wdw_bad);
+        assert!(
+            rep_wdw_bad.findings.iter().any(|f| f.code == "lens_spatial_bloat"),
+            "Lens with grid_log2=6 must warn via lens_spatial_bloat: {:?}",
+            rep_wdw_bad.findings
+        );
+        let wdw_ok = wdw_bad.replace(r#""grid_log2": 6, "vspeed_step": 10.0, "yaw_sectors": 4"#, r#""grid_log2": 0, "yaw_sectors": 0, "y_tiers": [1730.0, 1930.0]"#);
+        let rep_wdw_ok = validate_atlas_str("wdw_ok.json", &wdw_ok);
+        assert!(
+            rep_wdw_ok.ok && rep_wdw_ok.warnings == 0,
+            "Discrete y_tiers Lens with grid_log2=0 must pass with 0 warnings: {:?}",
+            rep_wdw_ok.findings
         );
     }
 }
