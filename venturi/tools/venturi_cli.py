@@ -1562,6 +1562,10 @@ def cmd_audit_atlas(args):
         "compression_x": (r"([\d.]+)x compression", float),
         "dwell_p95_frames": (r"p95=([\d.]+)f", float),
         "lenses": (r"\((\d+) Lenses\)", int),
+        "dead_lenses": (r"CRITICAL LENS TELEMETRY \([^|]+\|\s*(\d+)\s*\[DEAD\]", int),
+        "flicker_lenses": (r"CRITICAL LENS TELEMETRY \([^|]+\|[^|]+\|\s*(\d+)\s*\[FLICKER\]", int),
+        "dead_rng_lenses": (r"RNG LENS TELEMETRY \([^|]+\|\s*(\d+)\s*\[DEAD\]", int),
+        "flicker_rng_lenses": (r"RNG LENS TELEMETRY \([^|]+\|[^|]+\|\s*(\d+)\s*\[FLICKER\]", int),
     }
     for key, (pat, conv) in pats.items():
         m = re.search(pat, out)
@@ -1598,6 +1602,13 @@ def cmd_audit_atlas(args):
             print(f"GATES  {gates}")
         if gates.get("rom_match") is False:
             print(f"ERROR  atlas version='{atlas_version}' != ref ROM '{rom}' (use a ROM-matched atlas, e.g. engine/atlases/star120_{rom}.json)")
+        if metrics.get("dead_rng_lenses", 0) > 0 or metrics.get("flicker_rng_lenses", 0) > 0 or metrics.get("dead_lenses", 0) > 0:
+            print(
+                f"WARN   lens telemetry: dead={metrics.get('dead_lenses', 0)} "
+                f"flicker={metrics.get('flicker_lenses', 0)} "
+                f"(RngLens: dead={metrics.get('dead_rng_lenses', 0)}, flicker={metrics.get('flicker_rng_lenses', 0)}) — "
+                "inspect [DEAD]/[FLICKER] lines above before searching!"
+            )
         print(f"RESULT {'PASS' if ok else 'FAIL'} (atlas_audit exit {proc.returncode})")
     return 0 if ok else 1
 
@@ -2702,6 +2713,7 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
     arrival, controllable, trial_hit, trial_masks, trial_save_flags = None, None, None, {}, None
     trial_hit_action = None
     trial_star_dance_frame = None
+    trial_cf = None
     trial_from_stars = emu.st.stars if tg and trial_from == 0 else None
     trial_from_masks = emu.course_masks() if tg and trial_from == 0 else None
     req_masks_first_frame, req_masks_first_stars = None, None
@@ -2764,6 +2776,7 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
             trial_hit = emu.frame
             trial_hit_action = emu.st.action
             trial_rng_end = emu.st.rng
+            trial_cf = getattr(emu.st, "camera_selection_flags", None)
             trial_masks = {k: v for k, v in (masks if masks is not None else emu.course_masks()).items() if v}
             trial_save_flags = emu.save_flags() if hasattr(emu, "save_flags") else None
             if tg["kind"] == "stars" and emu.st.action != ACT_FALL_AFTER_STAR_GRAB:
@@ -2779,6 +2792,7 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
     end_stars = emu.st.stars
     end_save_flags = emu.save_flags() if hasattr(emu, "save_flags") else None
     end_action = emu.st.action
+    end_cf = getattr(emu.st, "camera_selection_flags", None)
     # If the movie ends mid-air in FALL_AFTER_STAR_GRAB (0x1904) on a stars trial, settle
     # deterministic neutral frames until landing / STAR_DANCE_* so air-grab exports are
     # compared on their true star-dance start / grounded frame!
@@ -2797,13 +2811,14 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
 
     out = {"file": path, "rom": rom, "inputs": len(pads), "stars": end_stars,
            "star_frame": first_at.get(end_stars), "first_at": first_at, "grand_frame": grand,
-           "save_flags": end_save_flags, "end_action": end_action}
+           "save_flags": end_save_flags, "end_action": end_action, "end_cf": end_cf}
     if tax is not None and tax["total"] > 0:
         out["cutscene_tax"] = tax
     if tg is not None:
         out.update(trial_goal=trial_goal, trial_first_hit=trial_hit, trial_arrival_frame=arrival,
                    trial_controllable_frame=controllable, trial_hit_action=trial_hit_action,
                    trial_star_dance_frame=trial_star_dance_frame,
+                   trial_cf=trial_cf,
                    trial_masks=trial_masks,
                    trial_save_flags=trial_save_flags, trial_milestones=milestones,
                    trial_from_stars=trial_from_stars,
@@ -2980,6 +2995,7 @@ _RE_GOAL = re.compile(r"GOAL REACHED LIVE \((\d+)f, (\d+)\* (\d+)k\)")
 _RE_ADH = re.compile(r"within_500u=([\d.]+)%")
 _RE_MS = re.compile(r"(star|key) (\d+):(\d+)\(([+-]?\d+)\)")
 _RE_GROUP = re.compile(r"([A-Za-z0-9_]+):(\d+)/(\d+)/(\d+)%")
+_RE_LENS_ITEM = re.compile(r"([^\s:]+):(\d+)c/(?:(\d+)h/)?(\d+)v")
 
 
 def _cmd_flags(cmd_line):
@@ -3045,7 +3061,7 @@ def diagnose_run(run_dir, replay=True):
             elif s.startswith("done:"):
                 done = s
             else:
-                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives ("):
+                for key in ("groups (", "speed (milestone", "trial (", "human_path_adherence", "guide-m64 (", "exported ", "directives (", "lenses ("):
                     if s.startswith(key):
                         last[key] = s
     if alive:
@@ -3121,6 +3137,17 @@ def diagnose_run(run_dir, replay=True):
                     if tg in ("grandstar", "grand-star"):
                         exp_flag += " --expect-grand-star"
                     add("PASS", "improved", msg + f" -> verify: python3 tools/venturi_cli.py verify {rel(export)} --rom {rom}{exp_flag}")
+                    add("INFO", "dag_ingest",
+                        "record verified win into the Full-Game Replay DAG and sync hashmaps/packs to gdrive:sm64_rclone/",
+                        f"python3 tools/venturi_cli.py gpu dag -- ingest-m64 --rom {rom} --m64 {rel(export)} && "
+                        "python3 tools/venturi_cli.py archive sync-db")
+                base_cf = base.get("trial_cf") if base.get("mode") == "trial" else base.get("end_cf")
+                new_cf = new.get("trial_cf") if base.get("mode") == "trial" else new.get("end_cf")
+                if base_cf is not None and new_cf is not None and base_cf != new_cf:
+                    add("WARN", "cf_flip",
+                        f"camera_selection_flags changed (export {new_cf:#x} vs incumbent {base_cf:#x}): "
+                        "skipping/toggling a pause-menu camera flip will desync downstream visits!",
+                        f"preserve cf={base_cf:#x} or explicitly close downstream cf={new_cf:#x} visits")
             else:
                 add("INFO", "export", f"export {rel(export)}: {new['stars']}*, {new['inputs']} inputs, "
                     f"grand star {'f' + str(new['grand_frame']) if new['grand_frame'] else 'no'}")
@@ -3187,6 +3214,69 @@ def diagnose_run(run_dir, replay=True):
         if share > 0.65 and rate < 0.5 * avg:
             add("WARN", "bandit_hijack", f"{n} took {share:.0%} of GA frames with {rate / max(avg, 1e-12):.2f}x the average "
                 "yield: it starves every other directive", "lower its `directive_weights` or add a `directive_rules` lane")
+
+    # --- 4b. live lens telemetry & bloat check (stats.json / search.log) ---
+    lens_rows = stats.get("lens_telemetry") if isinstance(stats.get("lens_telemetry"), list) else []
+    if not lens_rows and last.get("lenses ("):
+        raw_ll = last["lenses ("].split(":", 1)[-1].strip()
+        for nm, c_s, h_s, v_s in _RE_LENS_ITEM.findall(raw_ll):
+            lens_rows.append({
+                "name": nm,
+                "kind": "RngLens" if h_s != "" else "",
+                "cells": int(c_s),
+                "target_hits": int(h_s) if h_s != "" else 0,
+                "distinct_vals": int(v_s),
+            })
+    if lens_rows:
+        top_ll = " ".join(
+            (f"{r['name']}:{r['cells']}c/{r.get('target_hits', 0)}h/{r['distinct_vals']}v"
+             if r.get("kind") == "RngLens"
+             else f"{r['name']}:{r['cells']}c/{r['distinct_vals']}v")
+            for r in lens_rows[:8]
+        )
+        add("INFO", "lenses_top", top_ll)
+        total_cells = stats.get("cells") or max((r.get("cells", 0) for r in lens_rows), default=0)
+        bloat_hits = []
+        rng_zero_hits = []
+        rng_targets_configured = set()
+        if atlas and os.path.isfile(atlas):
+            try:
+                with open(atlas) as _af:
+                    _adoc = json.load(_af)
+                _stk = [_adoc.get("atlas", _adoc)]
+                while _stk:
+                    _nd = _stk.pop()
+                    if isinstance(_nd, dict):
+                        if _nd.get("kind") == "RngLens" and (
+                            _nd.get("target_seeds") or _nd.get("target_seeds_file") or _nd.get("target_gt_mods")
+                        ):
+                            rng_targets_configured.add(_nd.get("name") or "")
+                        _stk.extend(_nd.get("children", []))
+            except Exception:
+                pass
+        for r in lens_rows:
+            nm, kind = r.get("name", "?"), r.get("kind", "")
+            cells, vals, hits = int(r.get("cells", 0)), int(r.get("distinct_vals", 0)), int(r.get("target_hits", 0))
+            share = (cells / total_cells) if total_cells else 0.0
+            if kind == "PhaseLens" and vals > 16:
+                bloat_hits.append(f"{nm}(PhaseLens {vals}v/{cells}c — set grid_log2=0, yaw_sectors=0)")
+            elif kind == "RngLens" and vals > 24:
+                bloat_hits.append(f"{nm}(RngLens {vals}v/{cells}c — cap rng_buckets*gt_mod<=24)")
+            elif vals >= 24 and cells >= 500 and share > 0.40:
+                bloat_hits.append(f"{nm}({vals}v, {share:.0%} of {total_cells} cells)")
+            if kind == "RngLens" and cells >= 500 and hits == 0 and nm in rng_targets_configured:
+                rng_zero_hits.append(f"{nm}({cells}c/0h/{vals}v)")
+        audit_ref = rel(load_m64) if load_m64 else "<ref.m64>"
+        audit_atl = rel(atlas) if atlas else f"engine/atlases/star120_{rom}.json"
+        if bloat_hits:
+            add("WARN", "lens_bloat",
+                "Lens bucket explosion detected: " + "; ".join(bloat_hits[:4]),
+                f"python3 tools/venturi_cli.py audit-atlas {audit_atl} {audit_ref} --rom {rom}   # trim buckets/scope before re-running")
+        if rng_zero_hits:
+            add("WARN", "rng_lens_zero_hits",
+                "Pinned RngLens(es) hit 0 target seeds: " + ", ".join(rng_zero_hits[:4])
+                + " (check pre-painting scope / target_seeds_file / Rng::Toggle)",
+                f"python3 tools/venturi_cli.py audit-atlas {audit_atl} {audit_ref} --rom {rom}")
 
     # --- 5. stalled stages ---
     trial_hi = sto if sto > 0 else (base.get("trial_first_hit") if (base and base.get("mode") == "trial") else (new["inputs"] if (tg and new) else None))
@@ -4548,7 +4638,7 @@ def main(argv=None):
                     help=f"allow >{BLIND_RUN_CAP_MIN}m run (only after a short run showed progress)")
     sp.add_argument("--no-rebuild", action="store_true", help="fail instead of auto-rebuilding stale release binaries")
     sp.add_argument("--no-gpu", action="store_true", help="disable automatic RTX GPU sidecar linking (OSS_GPU_SIDECAR)")
-    sp.add_argument("--archive-run", action="store_true", help="always archive <out> to gdrive:venturi-archives/runs/ on completion")
+    sp.add_argument("--archive-run", action="store_true", help="always archive <out> to gdrive:sm64_rclone/replays/runs/ on completion")
     sp.add_argument("--no-archive", action="store_true", help="disable automatic cloud archiving of verified winning runs")
     sp.add_argument("--background", action="store_true", help="launch detached and return immediately with PID")
     sp.add_argument("--dry-run", action="store_true", help="run every check and print the atlas_search command, launch nothing")
@@ -4778,17 +4868,17 @@ def main(argv=None):
                     help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
 
-    sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (tar+gzip/zstd -> gdrive:venturi-archives/) for runs, Segment DB, and .m64s.",
+    sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
              "examples:\n"
              "  venturi_cli.py archive status                        # Drive quota + bundle counts\n"
-             "  venturi_cli.py archive sync-db                       # back up gpu_gates/ + shared_notes/ + JP master\n"
+             "  venturi_cli.py archive sync-db                       # back up DAG + hashmaps + packs + masters\n"
              "  venturi_cli.py archive push runs/my_run --delete-local # pack, verify remote size, then free local\n"
-             "  venturi_cli.py archive pull runs/foo.tar.gz runs/restored\n"
+             "  venturi_cli.py archive pull replays/runs/foo.tar.gz runs/restored\n"
              "  venturi_cli.py archive offload-old --min-age-min 60 --min-mb 100")
     sp.add_argument("action", choices=["status", "list", "push", "pull", "sync-db", "offload-old"])
     sp.add_argument("path", nargs="?", help="local path (push) or remote archive path (pull)")
     sp.add_argument("dest", nargs="?", help="local destination directory (pull)")
-    sp.add_argument("--subdir", help="remote subfolder under gdrive:venturi-archives/ (runs|db|shared_notes)")
+    sp.add_argument("--subdir", help="remote subfolder under gdrive:sm64_rclone/ (hashmaps|replays/runs|replays/masters|replays/shared_notes)")
     sp.add_argument("--tag", help="custom archive name (without extension)")
     sp.add_argument("--delete-local", action="store_true", help="delete local path ONLY after remote size verification passes")
     sp.add_argument("--min-age-min", type=float, default=60.0, help="offload-old: minimum age in minutes (default 60)")

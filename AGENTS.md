@@ -1,32 +1,42 @@
 # Agent & Unattended Run Guardrails (`Venturi` / `sm64-AI-binds`)
 
 Read this BEFORE running any command, launching any search, or editing any file.
-Working directory for all Venturi (formerly Venturi) work: `venturi/` (inside `sm64-AI-binds`).
-Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/venturi_cli.py`) auto-re-execs into the project venv. Raw scripts need `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python`.
-`CLAUDE.md` is a symlink to this file. Edit `AGENTS.md` only.
+Working directory for all Venturi work: `venturi/` (inside `sm64-AI-binds`).
+Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. Raw scripts need `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python`.
+`CLAUDE.md` is a symlink to this file. Edit `AGENTS.md` only (keep `/workspaces/sm64-combined/AGENTS.md` and `/workspaces/sm64-combined/sm64-AI-binds/AGENTS.md` byte-identical; `doctor` checks sync).
 
 ## Hard Bans (Zero Exceptions)
 
 1. **NEVER write new searchers or standalone Rust crates.** No beam searches, hill climbers, genetic algorithms, annealers, or `repair`/`stitch`/`reroll` crates. `venturi` (`atlas_search`) is the ONLY search engine. When a search stalls, fix the **atlas, lenses, directives, or RNG targets** — not the search program.
-2. **NEVER call `./target/release/atlas_search` directly.** Always use `python3 tools/venturi_cli.py run ...` (it auto-rebuilds stale binaries, validates the atlas, fixes cross-ROM `--guide-rom`, guards disk space, writes exact PID files + a reproducible `cmd.txt`, and Frame-0 verifies the export). Recipes in `atlas_search --help` and older docs that call the binary directly are for reading flags only. Built-in guard: `atlas_search` / `atlas_audit` **exit with code 3** (`ERROR: ... is STALE`) when `engine/src` is newer than the binary. Fix it with `doctor --fix`, never `VENTURI_ALLOW_STALE=1`.
-3. **NEVER run >15 minutes blind.** First run a 5–15 min bounded test (`venturi_cli.py run` refuses >15 min without `--allow-long`). If it shows `best=-` or 0 frames saved, **STOP and diagnose** (`inspect --objects`, `diff`, `audit-atlas`). Never re-run the same failing command for 1–2 hours hoping it magically works.
-4. **NEVER "work around" a panic or crash in `venturi`.** First run `python3 tools/venturi_cli.py doctor --fix` (stale binaries cause fake bugs). If it still panics on a fresh binary, fix the bug in Rust and add a unit test.
-5. **NEVER claim a timesave without Frame-0 verification.** Every reported `.m64` MUST pass `python3 tools/venturi_cli.py verify FILE --rom jp --expect-stars N` (add `--expect-grand-star` for full 120★/16★ runs). Zero RAM edits in results (RAM pokes are for diagnosis only).
-6. **NEVER commit ROMs (`*.z64`, `*.v64`, `*.n64`), `*.key`, `.claude/`, or touch legacy `objective-rrt/` or `objective-scattershot/` lockfiles.** Never use `pkill -f` / `pgrep -f` (always kill by PID from `search.pid`).
+2. **NEVER call `./target/release/atlas_search` directly.** Always use `python3 tools/venturi_cli.py run ...` (it auto-rebuilds stale binaries, auto-links the RTX GPU sidecar `:18099`, validates the atlas, fixes cross-ROM `--guide-rom`, guards disk space, writes exact PID files + reproducible `cmd.txt`, Frame-0 verifies exports, and auto-archives verified wins to `gdrive:sm64_rclone/`). Built-in guard: `atlas_search` / `atlas_audit` **exit with code 3** (`ERROR: ... is STALE`) when `engine/src` is newer than the binary. Fix with `doctor --fix`, never `VENTURI_ALLOW_STALE=1`.
+3. **NEVER run >15 minutes blind.** First run a 5–15 min bounded test (`venturi_cli.py run` refuses >15 min without `--allow-long`). If it shows `best=-`, 0f saved, or **`lens_bloat`** in `diagnose`, **STOP and diagnose** (`diagnose`, `inspect --objects`, `diff`, `audit-atlas`). Never re-run the same failing command for hours hoping it magically works.
+4. **NEVER "work around" a panic or crash in `venturi`.** First run `python3 tools/venturi_cli.py doctor --fix` (stale binaries cause fake bugs). If it still panics on a fresh binary, fix the bug in Rust and add a unit test. Never edit/merge tracked Rust files in the main workspace while `ps -C atlas_search` is running (use an isolated git worktree + `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0` for `cargo test`).
+5. **NEVER claim a timesave without Frame-0 verification.** Every reported `.m64` MUST pass `python3 tools/venturi_cli.py verify FILE --rom <jp|us> --expect-stars N` (add `--expect-grand-star` for full 120★/16★ runs). Zero RAM edits in results (RAM pokes are for diagnosis only).
+6. **NEVER commit ROMs (`*.z64`, `*.v64`, `*.n64`), `*.m64`, `*.key`, `.claude/`, or touch legacy `objective-rrt/` or `objective-scattershot/` lockfiles.** Never use `pkill -f` / `pgrep -f` (always kill by PID from `search.pid`).
+7. **NEVER blindly delete verified wins or reusable `run/` archives.** We have **30 TiB** on Google Drive (`gdrive:sm64_rclone/`) and the indexed **Full-Game Replay DAG** (`runs/gpu_gates/dag_{jp,us}.sqlite` + per-visit `.pack` chunks). Ingest verified wins with `venturi_cli.py gpu dag -- ingest-m64 ...` and offload big archives via `venturi_cli.py archive push <dir> --delete-local` or `archive offload-old` (only deletes locally after remote size verification).
 
 ## The 5-Step Unattended Loop
 
 1. **Preflight:**
    ```bash
    cd venturi
-   python3 tools/venturi_cli.py doctor --fix
-   python3 tools/venturi_cli.py status            # incumbent .m64s + live search PIDs (never kill others' PIDs)
+   python3 tools/venturi_cli.py doctor --fix      # rebuild stale bins, check GPU :18099, gdrive, AGENTS sync
+   python3 tools/venturi_cli.py status            # incumbent .m64s, live PIDs (never kill others'), GPU, gdrive
    ```
-2. **Pick ONE concrete bottleneck** with a measured frame delta (don't guess; check `docs/SWARM_HANDOFF_FINAL.md`, `venturi_cli.py diff`, and `venturi_cli.py status --visit V019` for a visit's US frame range, axis and notes).
-3. **Diagnose BEFORE searching (2 min max):**
-   - Check why a star/object/RNG fails with `venturi_cli.py inspect FILE --frames F1,F2 --objects --radius 5000`.
-   - Check atlas health with `venturi_cli.py audit-atlas ATLAS REF.m64` (enforces ROM match, `0f` root fallthrough, and `<= 1.0%` controllable loops by default; add `--from F1 --to F2` for focused sub-atlases). Always use a ROM-matched full atlas (`engine/atlases/star120_us.json` for US, `engine/atlases/star120_jp.json` for JP) — never run a JP atlas on US or unaudited throwaway micro-atlases!
-   - If the visit is RNG-pinned (100-coin visits, e.g. BoB `0x89a8` JP / `0x88a4` US, HMC `0x6c64`): course entry RNG is decided in the castle hub **before the painting**, so set `target_seeds` on a **pre-painting (level 6/16/26) `RngLens`** matching the **last controllable frame** before painting warp (fade particles on `L6A1`/`L6A2` can burn RNG before course entry). In-level lenses cannot pin entry RNG. `--rng-targets` only drives the `Rng::Toggle` directive and does NOT fill RngLens `target_seeds`. Or use `tools/gpu_matrix/` + `tools/tas120_explore/rng_toggles/` (start GPU sidecar `:18099` if needed).
+2. **Pick ONE concrete bottleneck** with a measured frame delta or known structural unlock (check `docs/SWARM_HANDOFF_FINAL.md`, `venturi_cli.py diff`, `venturi_cli.py status --visit V019`, and `venturi_cli.py gpu dag -- stats --rom jp`). Remember: `0f` delta vs `7310M` does NOT mean a star is optimal — check for novel routes/tech too.
+3. **Diagnose BEFORE searching (2 min max — prevents 12-hour stalls!):**
+   - **Inspect state & objects:** `venturi_cli.py inspect FILE --frames F1,F2 --objects --radius 5000`.
+   - **Audit Atlas + Critical Lens Telemetry (Mandatory):** `venturi_cli.py audit-atlas ATLAS REF.m64 --rom <jp|us>` (enforces ROM match, `0f` root fallthrough, `<= 1.0%` controllable loops, AND prints `CRITICAL LENS TELEMETRY` / `RNG LENS TELEMETRY`). Fix any `[DEAD]` or `[FLICKER]` lens in your target visit BEFORE launching search! Always use a ROM-matched full atlas (`engine/atlases/star120_jp.json` or `star120_us.json`), never throwaway micro-atlases.
+   - **Zero-Tolerance Lens Bloat Guardrails:**
+     * `PhaseLens`: MUST set `grid_log2: 0, yaw_sectors: 0` (the old defaults caused a `2,048×` explosion, e.g. `90,081v` on `BitSFerrisPlats`!). Never allow `distinct_vals > 16`.
+     * Wide `RngLens` (`span >= 800u`): keep `rng_buckets * max(1, gt_mod) <= 24` (never `64v`/`128v`). Scope TTC `RngLens` with `ttc_speed: 2` and full horizontal coverage so Mario never clips out.
+     * Object/state Lenses (e.g. `SquishState`, `Near`): must stay **silent** on normal frames and never match decorative background objects across `99%` of a course.
+   - **RNG / GT Gates & Anti-Overfitting:**
+     * **Anti-Overfitting Rule:** NEVER bake verbatim-reference `target_seeds` into in-course movement-discovery Lenses (it forces the search to reproduce the old reference!). Keep discovery Lenses **route-independent** (loaded object outcomes + `<= 16` lightweight diversity). Use verbatim-reference `S_pass` + inverse effective-RNG `Δc` strictly in **post-hoc stitching** (`gpu mitm`, `gpu stitch`) and the **Replay DAG** (`gpu dag`).
+     * **Pre-painting entry RNG:** Course entry RNG is decided in the castle hub **before the painting** (`L6/L16/L26`, last controllable frame before fade particles burn RNG). In-level lenses cannot pin entry RNG; `--rng-targets` only drives `Rng::Toggle` and does NOT fill `RngLens.target_seeds`.
+     * **Exact `gt` moduli (do NOT assume `mod 64` everywhere!):** `61/71` post-VCutM visits survive `gt-1` at `0f`; `HMC:100c` and `THI:100c` absorb `gt-1` in-place at `0f` (Class-C absorbers); true remaining periods are `LLL_1..5` (`mod 8`), `LLL:100c`/`JRB:100c` (`mod 2`), `THI:100c` (`mod 4`), and ONLY `SL:100c` is `mod 64`.
+     * **Camera Selection Flags (`cf`):** Always check `camera_selection_flags` (`0x0` vs `0x4`) on any pause-menu skip! Skipping a 4f pause-menu camera toggle looks like a free `-4f` with 0 RNG/GT blockers until downstream `cf=0x4` visits desync.
+     * **Use the RTX 4080 GPU & Replay DAG first:** `venturi_cli.py gpu {mitm,midlevel,reorg,stitch,db-solve,dag}` runs CUDA/Triton directly (no manual sidecar launch needed). Check `gpu midlevel` (6/10 100c courses have `2%–94%` mid-level RNG basins!), `gpu mitm` (2^24 `0f`-toggle MITM), and `gpu dag` BEFORE running blind long `--load-m64` sweeps!
 4. **Run a SHORT bounded search (5–15 min):**
    ```bash
    python3 tools/venturi_cli.py run engine/atlases/<atlas>.json 10 \
@@ -34,35 +44,39 @@ Python: `python3 tools/venturi_cli.py ...` (or compatible alias `tools/venturi_c
      --trial-from <prefix_len> --trial-goal stars:<N>@6.1 \
      --expect-stars <N> -- --guide-m64 <ref.m64> --guide-from <A> --guide-to <B>
    ```
-   - Everything after the bare `--` goes verbatim to `atlas_search`. `--guide-from/--guide-to` are **guide-movie frames** (US 7310M frames, from `status --visit`), not JP frames.
-   - Search parameters are **native CLI flags, never env vars**: `--trial-from`, `--trial-goal` (`stars:N[@L.A][+COURSE:BIT]|keys:K[@L.A]|zone:L.A|ddd|ending|credits`), `--speed-from` (with `--load-m64`), `--rng-targets`; after `--`: `--speed-to`, `--corridor`, `--select`, `--ga-target`, `--prop`, `--speed-explore`, `--only-kinds`, `--no-auto-speed`, `--max-save-mb`, `--grid-add`, `--params` (full list: `atlas_search --help`). `venturi_cli.py run` **strips** inherited `OSS_*`/`OBRRT_*` env (only `OSS_ROM`, `VENTURI_ALLOW_STALE`, `RAYON_NUM_THREADS`, `OSS_GPU_SIDECAR` pass) and `atlas_search` WARNs on any unknown `OSS_*` var. `--rng-seed N` is the search RNG seed; `--seed F.m64` is a prefix movie. Without `--trial-goal` a `--seed` search has no explicit finish line for the segment.
-   - To speed up a visit that **already works** in the incumbent, optimize **in place** with `--load-m64 <master> --speed-from F1 --trial-from F1 --trial-goal stars:N+COURSE:BIT -- --speed-to F2 --corridor 800` (not `--seed` re-discovery!).
-   - Use `stars:N+COURSE:BIT` (without `@L.A`) when the star grab is a `STAR_DANCE_EXIT` busy frame.
-   - Add `--dry-run` first to see the exact env and command.
-   *(Pass `--allow-long` ONLY after a 10–15 min run proves active progress.)*
-5. **Verify or Pivot:**
-   - **First, always:** `python3 tools/venturi_cli.py diagnose runs/<name>`. It exits 0 OK, 1 WARN, 2 FAIL. It flags: a false goal, a regression vs `--load-m64` (fewer stars, lost Grand Star, slower), `best=-`, 0f saved, broken directives, bandit hijack, stalled stages and low guide adherence. It also prints the exact `NEXT:` command. With `--load-m64`, `run` replays the incumbent itself and FAILS any export that regresses against it.
-   - **Progress:** Verify from frame 0, measure exact delta vs incumbent, splice/export cleanly.
-   - **Stalled (`best=-` or 0f saved):** Read the log (`ga tried/met`, `directives`, `milestones`) + `inspect --objects` on the best cell, fix the **atlas / lens / directive / seed**, and re-test. Do NOT loop passively.
+   - Everything after the bare `--` goes verbatim to `atlas_search`. `--guide-from/--guide-to` are **guide-movie frames** (from `status --visit`), not JP frames.
+   - Search parameters are **native CLI flags, never env vars**: `--trial-from`, `--trial-goal` (`stars:N[@L.A][+COURSE:BIT]|keys:K[@L.A]|zone:L.A|ddd|grandstar|ending|credits`), `--speed-from` (with `--load-m64`), `--rng-targets`; after `--`: `--speed-to`, `--corridor`, `--select`, `--ga-target`, `--prop`, `--speed-explore`, `--only-kinds`, `--no-auto-speed`, `--max-save-mb`, `--grid-add`, `--params`. `venturi_cli.py run` auto-links RTX GPU `:18099` (`--no-gpu` to disable) and strips unknown `OSS_*`/`OBRRT_*` env vars.
+   - **Bowser 3:** Always use `--trial-goal grandstar` (NEVER `ending`).
+   - **In-place vs micro-stage chaining:** For a visit that already works, optimize in place with `--load-m64 <master> --speed-from F1 --trial-from F1 --trial-goal stars:N+COURSE:BIT -- --speed-to F2 --corridor 800`. If a long 100c/multi-star visit stalls in a single shot, break it into **short micro-stages** (e.g. entry → blue-coin switch → 100c → star exit) and chain seeds instead of grinding blind corridors!
+   - Use `stars:N+COURSE:BIT` (without `@L.A`) when the star grab is a `STAR_DANCE_EXIT` busy frame. Add `--dry-run` first to verify flags.
+   *(Pass `--allow-long` ONLY after a 10–15 min run proves active progress and clean `diagnose` lens telemetry.)*
+5. **Diagnose, Verify, Ingest into DAG, or Pivot:**
+   - **First, always:** `python3 tools/venturi_cli.py diagnose runs/<name>` (exits 0 OK, 1 WARN, 2 FAIL). It checks: false goals, regressions vs `--load-m64`, **`cf_flip`** (`camera_selection_flags` mismatch), **live `lenses (name:cells/hits/vals)` telemetry & `lens_bloat`** (`PhaseLens > 16v`, `RngLens > 24v`, single lens `> 40%` cells), `rng_lens_zero_hits`, broken directives, bandit hijack, stalled stages, low guide adherence, and prints exact `NEXT:` commands.
+   - **Progress:** Frame-0 verify (`venturi_cli.py verify`), ingest into the Full-Game Replay DAG (`venturi_cli.py gpu dag -- ingest-m64 --rom <rom> --m64 <export>`), re-solve global routing (`venturi_cli.py gpu db-solve -- --rom <rom>`), and sync to Drive (`venturi_cli.py archive sync-db`).
+   - **Stalled (`best=-`, 0f saved, or `lens_bloat`):** Fix the **Lens bloat / dead Lens / directive / micro-stage seed / RNG target** and re-test. Do NOT loop passively.
 
 ## Essential Commands Cheat Sheet
 
 | Task | Command (from `sm64-AI-binds/venturi`) |
 |---|---|
-| Health check & rebuild stale bins | `python3 tools/venturi_cli.py doctor --fix` |
-| Orientation: incumbents, live PIDs, visit frames | `python3 tools/venturi_cli.py status [--visit V019]` |
-| Safe search launch + auto-verify | `python3 tools/venturi_cli.py run <atlas> 10 --out runs/<x> [--trial-from F --trial-goal stars:N@6.1] [--dry-run] -- <atlas_search flags>` |
-| Frame-0 verify (zero RAM edits) | `python3 tools/venturi_cli.py verify <file.m64> --rom jp --expect-stars 120 --expect-grand-star` |
+| Health check, rebuild stale bins, GPU & Drive check | `python3 tools/venturi_cli.py doctor --fix` |
+| Orientation: incumbents, PIDs, GPU, Drive, visit frames | `python3 tools/venturi_cli.py status [--visit V019]` |
+| Safe search launch (auto-GPU, auto-verify, auto-archive) | `python3 tools/venturi_cli.py run <atlas> 10 --out runs/<x> [--trial-from F --trial-goal ...] [--dry-run] -- <flags>` |
+| Post-mortem (goals, `cf_flip`, `lens_bloat`, directives) | `python3 tools/venturi_cli.py diagnose runs/<x>` |
+| Frame-0 verify (zero RAM edits) | `python3 tools/venturi_cli.py verify <file.m64> --rom <jp\|us> --expect-stars 120 --expect-grand-star` |
 | Inspect Mario + live objects | `python3 tools/venturi_cli.py inspect <file.m64> --frames F1,F2 --objects --radius 5000` |
-| Find exact divergence frame | `python3 tools/venturi_cli.py diff <a.m64> <b.m64> --rom jp` |
-| Audit atlas loops & fallthrough | `python3 tools/venturi_cli.py audit-atlas <atlas.json> <ref.m64>` |
+| Find exact divergence frame | `python3 tools/venturi_cli.py diff <a.m64> <b.m64> --rom <jp\|us>` |
+| Audit atlas loops, `[DEAD]`/`[FLICKER]` lens telemetry | `python3 tools/venturi_cli.py audit-atlas <atlas.json> <ref.m64> --rom <jp\|us>` |
 | Test RNG / GT invariance | `python3 tools/venturi_cli.py invariance <file.m64> --at <frame> --trials 20 --mode both` |
-| Post-mortem of a run (do this first) | `python3 tools/venturi_cli.py diagnose runs/<x>` |
 | Export best cell from run dir | `python3 tools/venturi_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
+| RTX GPU status / start `:18099` sidecar | `python3 tools/venturi_cli.py gpu status` / `gpu start` |
+| GPU gate tools (`mitm`, `midlevel`, `reorg`, `stitch`) | `python3 tools/venturi_cli.py gpu <mitm\|midlevel\|reorg\|stitch\|db-solve> -- --help` |
+| Full-Game Replay DAG (`ingest-m64`, `query`, `build`, `stats`) | `python3 tools/venturi_cli.py gpu dag -- <stats\|ingest-m64\|query\|build> --rom <jp\|us>` |
+| Cloud Drive (`gdrive:sm64_rclone/{hashmaps,replays}`) | `python3 tools/venturi_cli.py archive <status\|sync-db\|push\|pull\|offload-old>` |
 
 ## Deep Guides & Skills (Read the Relevant One Before Deep Work)
 
-- Entry point: `/workspaces/sm64-combined/.agents/skills/venturi-framework-intuition/SKILL.md`
-- Atlas / Lenses / Directives: `venturi-atlas-design`, `venturi-lenses-bucketing`, `venturi-directives-eta`
-- Stitching / Reordering / RNG: `venturi-stitching-reordering`, `venturi-gpu-tooling`, `venturi-replay-analysis`, `sm64-engine-physics-jp-us`
+- Entry point: `/workspaces/sm64-combined/.agents/skills/oss2-framework-intuition/SKILL.md`
+- Atlas / Lenses / Directives: `oss2-atlas-design`, `oss2-facets-bucketing`, `oss2-directives-eta`
+- Stitching / Reordering / RNG / GPU: `oss2-stitching-reordering`, `oss2-gpu-tooling`, `oss2-replay-analysis`, `sm64-engine-physics-jp-us`
 - Human tutorial & current state: `docs/HUMAN_TUTORIAL.md`, `docs/FRAMEWORK_OVERVIEW.md`, `docs/SWARM_HANDOFF_FINAL.md`

@@ -188,6 +188,72 @@ class DiagnoseDirectiveTests(unittest.TestCase):
             self.assertEqual(findings["lost_save_flags"]["level"], "FAIL")
             self.assertIn("METAL_CAP", findings["lost_save_flags"]["msg"])
 
+    def test_diagnose_flags_lens_bloat_pinned_rng_zero_hits_and_cf_flip(self):
+        base = {
+            "file": "master.m64",
+            "mode": "trial",
+            "trial_goal": "stars:110@6.2",
+            "trial_first_hit": 120000,
+            "trial_cf": 0x4,
+            "end_cf": 0x4,
+            "trial_masks": {"RR": 0x01},
+        }
+        cand = {
+            "stars": 110,
+            "inputs": 119996,
+            "trial_first_hit": 119996,
+            "trial_cf": 0x0,
+            "end_cf": 0x0,
+            "trial_masks": {"RR": 0x01},
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            atlas_path = run_dir / "atlas.json"
+            atlas_path.write_text(json.dumps({
+                "atlas": {
+                    "kind": "Root",
+                    "children": [
+                        {"kind": "RngLens", "name": "PinnedPreBOB", "target_seeds": [1234]},
+                        {"kind": "RngLens", "name": "DiversityTTCLower"},
+                    ],
+                }
+            }))
+            (run_dir / "best.m64").touch()
+            (run_dir / "search.log").write_text(
+                "lenses (name:cells/hits/vals): BitSFerrisPlats:5000c/900v PinnedPreBOB:1200c/0h/8v DiversityTTCLower:2000c/0h/8v\n"
+                "done: 10000 iterations\n"
+            )
+            (run_dir / "run").mkdir()
+            (run_dir / "run" / "stats.json").write_text(json.dumps({
+                "cells": 10000,
+                "ga": {"kinds": {}},
+                "groups": [],
+                "lens_telemetry": [
+                    {"name": "BitSFerrisPlats", "kind": "PhaseLens", "cells": 5000, "target_hits": 0, "distinct_vals": 900},
+                    {"name": "PinnedPreBOB", "kind": "RngLens", "cells": 1200, "target_hits": 0, "distinct_vals": 8},
+                    {"name": "DiversityTTCLower", "kind": "RngLens", "cells": 2000, "target_hits": 0, "distinct_vals": 8},
+                ],
+            }))
+            (run_dir / "cmd.txt").write_text(
+                f"atlas_search {atlas_path} --rom baserom.us.z64 --load-m64 master.m64 --trial-goal stars:110@6.2"
+            )
+            (run_dir / "baseline.json").write_text(json.dumps(base))
+            args = SimpleNamespace(run_dir=tmp, no_replay=False, json=True)
+            output = io.StringIO()
+            with patch.object(venturi_cli, "replay_summary", return_value=cand), redirect_stdout(output):
+                self.assertEqual(venturi_cli.cmd_diagnose(args), 1)
+            findings = {f["code"]: f for f in json.loads(output.getvalue())["findings"]}
+            self.assertIn("improved", findings)
+            self.assertIn("dag_ingest", findings)
+            self.assertIn("cf_flip", findings)
+            self.assertEqual(findings["cf_flip"]["level"], "WARN")
+            self.assertIn("lens_bloat", findings)
+            self.assertIn("BitSFerrisPlats", findings["lens_bloat"]["msg"])
+            self.assertIn("rng_lens_zero_hits", findings)
+            self.assertIn("PinnedPreBOB", findings["rng_lens_zero_hits"]["msg"])
+            # Route-independent diversity RngLens with no target_seeds must NOT false-alarm!
+            self.assertNotIn("DiversityTTCLower", findings["rng_lens_zero_hits"]["msg"])
+
 
 if __name__ == "__main__":
     unittest.main()
