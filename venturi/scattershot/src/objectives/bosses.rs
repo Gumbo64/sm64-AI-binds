@@ -400,15 +400,19 @@ impl Objective for WhompKingPound {
 // Big Boo.
 
 /// `BigBoo::Hit`: punch or kick a Big Boo from its side while it is visible
-/// (boo.inc.c). Gate: not dead, and not hurt with its last hit point, star
-/// not owned.
+/// (boo.inc.c). Gate: active (`oAction != BIG_BOO_INACTIVE`), star not owned,
+/// within `max_dist` (default 1400u).
 ///
-/// Fields: `hp` (1-3; before it is activated, 3); `phase` (0 inactive, 1 hurt,
-/// 2 otherwise); `tangible` (it can be hit); `dist`; `side` (Mario's sector
-/// around the Boo, 0 in front, `sectors / 2` behind; it is hit from the side).
+/// Compact anti-bloat fields (`<= 15` distinct values total, never 421v):
+/// - Dead / final hit: `(hp=0, phase=3)` (1 state)
+/// - Hurt (`BIG_BOO_HURT`, `hp ∈ 2..=3`): `(hp, phase=1)` (2 states)
+/// - Active fighting (`hp ∈ 1..=3, phase=2`):
+///   - Far (`dist > 550`): `(hp, 2, dist=1)` (3 states)
+///   - Close (`dist <= 550`), intangible: `(hp, 2, tangible=0, dist=0)` (3 states)
+///   - Close (`dist <= 550`), tangible: `(hp, 2, tangible=1, dist=0, flank=0|1)` (6 states)
 ///
 /// ```json
-/// {"kind": "BigBooHit", "params": {"step": 250}}
+/// {"kind": "BigBooHit", "params": {"max_dist": 1400}}
 /// ```
 #[derive(Deserialize)]
 pub struct BigBooHit {
@@ -420,12 +424,16 @@ pub struct BigBooHit {
     pub step: f32,
     #[serde(default = "sectors")]
     pub sectors: u32,
-    /// Only key this boss when Mario is within `max_dist` (or holding it).
-    #[serde(default)]
+    /// Only key this boss when Mario is within `max_dist` (default 1400u; `<= 0` disables).
+    #[serde(default = "default_big_boo_max_dist")]
     pub max_dist: Option<f32>,
     /// Optional 1-based act filter (e.g. King Bob-omb only exists on Act 1).
     #[serde(default)]
     pub act: Option<u8>,
+}
+
+fn default_big_boo_max_dist() -> Option<f32> {
+    Some(1400.0)
 }
 
 fn big_boos() -> Bhvs {
@@ -445,28 +453,42 @@ impl Objective for BigBooHit {
         if self.act.is_some_and(|a| a != st.act) {
             return;
         }
-        let Some(o) = nearest(st, &self.bhv.addrs(), |_| true) else { return };
+        // Silent while Big Boo is hidden/unspawned (`BIG_BOO_INACTIVE == 0`, waiting for small Boos).
+        let Some(o) = nearest(st, &self.bhv.addrs(), |o| o.action != BIG_BOO_INACTIVE) else { return };
         if star_owned(st, o, &self.star) {
             return;
         }
+        let d = dist(st.pos, o.pos);
+        if self.max_dist.is_some_and(|m| m > 0.0 && d > m) {
+            return;
+        }
         if o.action == BIG_BOO_DEAD || (o.action == BIG_BOO_HURT && o.health <= 1) {
-            // Keep final-hit/death frames as a distinct cell until the star spawns.
+            // Keep final-hit/death frames as a distinct cell until the star spawns (1 state).
             cx.put(0, 0);
             cx.put(1, 3);
             return;
         }
-        if self.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
+        let hp = if (1..=3).contains(&o.health) { o.health } else { 3 };
+        if o.action == BIG_BOO_HURT {
+            // Hurt/invincible frames: omit dist/tangible/side (2 states: hp=2,3).
+            cx.put(0, hp);
+            cx.put(1, 1);
             return;
         }
-        cx.put(0, if (1..=3).contains(&o.health) { o.health } else { 3 });
-        cx.put(1, match o.action {
-            BIG_BOO_INACTIVE => 0,
-            BIG_BOO_HURT => 1,
-            _ => 2,
-        });
-        cx.put(2, (o.interact_type != 0) as i32);
-        cx.put(3, cb(dist(st.pos, o.pos), self.step, 20));
-        cx.put(4, around(st, o, self.sectors));
+        cx.put(0, hp);
+        cx.put(1, 2);
+        let close_thresh = (self.step * 2.2).clamp(450.0, 650.0);
+        if d > close_thresh {
+            cx.put(3, 1);
+        } else {
+            let tang = (o.interact_type != 0) as i32;
+            cx.put(2, tang);
+            cx.put(3, 0);
+            if tang != 0 {
+                let flank = (around(st, o, 4) != 0) as i32;
+                cx.put(4, flank);
+            }
+        }
     }
 }
 
@@ -1030,16 +1052,48 @@ mod tests {
         let mut b = obj("bhvBalconyBigBoo", 1, [0.0; 3]);
         b.health = 3;
         b.interact_type = 1;
+        // Hidden/unspawned (BIG_BOO_INACTIVE == 0): 100% silent!
+        b.action = BIG_BOO_INACTIVE;
+        assert!(k("BigBooHit", "{}", &at([0.0, 0.0, 200.0], vec![b.clone()])).is_empty());
+
+        // Active fight: front (side=0) vs flank/behind (side=1) when close & tangible.
+        b.action = 1;
         let front = k("BigBooHit", "{}", &at([0.0, 0.0, 200.0], vec![b.clone()]));
-        assert_eq!(front, vec![(0, 3), (1, 0), (2, 1), (3, 0), (4, 0)]);
-        assert_eq!(k("BigBooHit", "{}", &at([0.0, 0.0, -200.0], vec![b.clone()]))[4], (4, 4));
+        assert_eq!(front, vec![(0, 3), (1, 2), (2, 1), (3, 0), (4, 0)]);
+        assert_eq!(k("BigBooHit", "{}", &at([0.0, 0.0, -200.0], vec![b.clone()]))[4], (4, 1));
+        // Outside max_dist (default 1400u): silent!
+        assert!(k("BigBooHit", "{}", &at([0.0, 0.0, 1800.0], vec![b.clone()])).is_empty());
+
         b.action = BIG_BOO_HURT;
         b.health = 1;
         assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b.clone()])), vec![(0, 0), (1, 3)]);
         b.health = 2;
-        assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b.clone()]))[1], (1, 1));
+        assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b.clone()])), vec![(0, 2), (1, 1)]);
         b.action = BIG_BOO_DEAD;
         assert_eq!(k("BigBooHit", "{}", &at([0.0; 3], vec![b])), vec![(0, 0), (1, 3)]);
+
+        // Exhaustive sweep across hp, action, tangibility, distance, and angles: strictly <= 15v!
+        let mut seen = std::collections::BTreeSet::new();
+        for hp in 0..=3 {
+            for act in [0, 1, 2, BIG_BOO_HURT, BIG_BOO_DEAD] {
+                for tang in [0u32, 1] {
+                    for &d in &[150.0f32, 450.0, 800.0, 1300.0, 1800.0] {
+                        for &ang in &[0.0f32, 1.57, 3.14, 4.71] {
+                            let mut o = obj("bhvGhostHuntBigBoo", 1, [0.0; 3]);
+                            o.health = hp;
+                            o.action = act;
+                            o.interact_type = tang;
+                            let pos = [d * ang.sin(), 0.0, d * ang.cos()];
+                            let key = k("BigBooHit", "{}", &at(pos, vec![o]));
+                            if !key.is_empty() {
+                                seen.insert(key);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 15, "BigBooHit must stay <= 15v, got {}", seen.len());
     }
 
     #[test]
