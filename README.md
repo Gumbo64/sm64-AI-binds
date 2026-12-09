@@ -5,7 +5,7 @@
 | | |
 |---|---|
 | 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1)** | Frame-aligned side-by-side JP 120★ vs US 120★ WR (`7310M`) playback, per-star Version Δ / Optimised Δ, and divergence inspector. Zero install. |
-| 🗺️ **[Live Interactive Atlas Explorer](https://gumbo64.github.io/sm64-viewer/?venturi=1)** | `star120_jp` atlas + time-colored Frame-0 verified 120★ trajectory (default `THI:100c`), click any Lens to jump to its first entry. Zero install. |
+| 🗺️ **[Live Interactive Atlas & Gates Explorer](https://gumbo64.github.io/sm64-viewer/?venturi=1&panel=gates)** | `star120_jp` / `star120_us` atlases + time-colored 120★ trajectory + US/JP RNG & GT Gate Inspector. Zero install. |
 | ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Watch the Frame-0 verified JP 120★ run on the real game in your browser (you supply the ROM). |
 
 ---
@@ -30,7 +30,7 @@
 > [!NOTE]
 > Bring your own ROMs: JP 1.0 as `baserom.jp.z64` (main target) and/or US as `baserom.us.z64`. ROMs are **never** committed. The decomp bindings come from the `sm64-binds` crate.
 
-All searching, verification, diagnosis, and replay analysis goes through one guarded CLI — [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) (18 subcommands). It auto-rebuilds stale binaries, validates atlases, detects cross-ROM `--guide-rom`, enforces disk & runtime budgets, blocks regressions against `--load-m64`, writes reproducible `cmd.txt` + `search.pid`, and Frame-0 verifies exports automatically.
+All searching, verification, diagnosis, GPU gate-solving, cloud archiving, and replay analysis goes through one guarded CLI — [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) (20 subcommands). It auto-rebuilds stale binaries, auto-links the RTX GPU sidecar, validates atlases, detects cross-ROM `--guide-rom`, enforces disk & runtime budgets, blocks regressions against `--load-m64`, flags `lens_bloat` & `cf_flip`, writes reproducible `cmd.txt` + `search.pid`, and Frame-0 verifies exports automatically.
 
 ```sh
 cd venturi
@@ -86,7 +86,7 @@ All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (
 |---|---|---:|---:|---:|---:|---|
 | **US 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M))** | US | **128,808f** | `127,519` | `128,807` | `0f` (reference) | Human-crafted WR reference replay by Alexpalix1, atmpas, Bretaigne, Crackhex, Krithalith, PlushSM64, FramePerfection, Superdavo0001, et al. ([full credits](https://tasvideos.org/7310M)) |
 | **Venturi JP 120★ Live Master** *(results not final)* | JP | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`); actively reuses/ports `7310M` reference inputs + Venturi search & optimisations (actively improving) · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
-| **Venturi US 120★ Backport** | US | **TBD** | `TBD` | `TBD` | **`TBD`** | In progress (backporting Venturi’s sub-`7310M` optimisations onto the US `7310M` reference replay) |
+| **Venturi US 120★ Backport** *(MVP — actively improving)* | US | **128,804f** | `127,515` | `128,803` | **`-4f`** | ✅ Frame-0 verified in `sm64-binds` **AND** bit-exact on real N64 `libmupen64plus` (`L34A1 0x1909`, `120/120` stars, `15/15` courses `0x7f`, `rng=0x26bb`, zero RAM edits); reuses `7310M` reference inputs + Venturi **`V89 RR:S1 -4f`** (`cf=0x0` pause-skip + `V93..BitS` `cf=0x0` lockstep) |
 
 ### JP 120★ Breakdown vs. US `7310M` (`+462f` total)
 - **Version Δ (`+112f` net `VERSION_JP` tax):** JP saves frames on Peach intro (`-67f`), bare `JRB:S5` star (`-111f`, no exclamation box), and shorter Eyerok/Wiggler/King Bob-omb/Toad/MIPS dialogs, but pays longer JP dialogs/cutscenes on `CotMC` (`+82f`), `CCM` Snowman (`+33f`), 100-coin dances, and `!BUGFIX_DIALOG_TIME_STOP` (which eliminates US's airborne Boo-dialog merge window).
@@ -114,7 +114,7 @@ All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (
 | [`venturi/core/`](venturi/core/) | The search↔domain contract: game snapshots, state reads/hashes, the `Objective` trait |
 | [`venturi/search/`](venturi/search/) | Shared engine pieces: GA attempts, ETA learning, diagnostics, tuning |
 | [`venturi/scattershot/`](venturi/scattershot/) | Archive & pellet store that Venturi builds its bucketed archive on |
-| [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) | The one CLI (18 subcommands): doctor, status, run, diagnose, verify, inspect, diff, audit-atlas, invariance, phases, handoff, export, plan-route |
+| [`venturi/tools/venturi_cli.py`](venturi/tools/venturi_cli.py) | The one CLI (20 subcommands): doctor, status, run, diagnose, verify, inspect, diff, audit-atlas, invariance, phases, handoff, export, plan-route, gpu, archive |
 | [`.agents/skills/venturi-cli/SKILL.md`](.agents/skills/venturi-cli/SKILL.md) | Universal operator skill for the CLI (flags, modes, verification guardrails, sandboxed worker layer) |
 | [`AGENTS.md`](AGENTS.md) | Hard rules + the 5-step unattended loop (humans & agents) |
 | [`venturi/docs/`](venturi/docs/) | [`HUMAN_TUTORIAL.md`](venturi/docs/HUMAN_TUTORIAL.md) · [`FRAMEWORK_OVERVIEW.md`](venturi/docs/FRAMEWORK_OVERVIEW.md) · [`P2P_MULTI_DEVICE_HANDOFF.md`](venturi/docs/P2P_MULTI_DEVICE_HANDOFF.md) |
