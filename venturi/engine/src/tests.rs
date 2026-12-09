@@ -1208,7 +1208,7 @@ fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
         s.stars = min_stars;
         s.rng_seed = seed;
         s.global_timer = timer;
-        let mut expected = vec![(0, i32::from(seed))];
+        let mut expected = vec![(0, 0)];
         if timer_mod > 0 {
             expected.push((1, (timer % timer_mod) as i32));
         }

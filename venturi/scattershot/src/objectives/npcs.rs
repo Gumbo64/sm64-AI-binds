@@ -196,7 +196,12 @@ impl Npc {
             rest_offset: p.rest_offset,
             track_pos: p.track_pos.unwrap_or(false),
             grid_log2: p.grid_log2.unwrap_or(8),
-            max_dist: p.max_dist,
+            // Anti-bloat default: stay silent beyond 1600u unless explicitly set (<= 0 disables).
+            max_dist: match p.max_dist {
+                Some(m) if m <= 0.0 => None,
+                Some(m) => Some(m),
+                None => Some(1600.0),
+            },
             skip_if_save_flag: p.skip_if_save_flag,
             key_holding: p.key_holding.unwrap_or(true),
         })
@@ -319,7 +324,7 @@ fn preset(kind: &str) -> Option<NpcParams> {
         },
         "HootWake" => NpcParams { bhv: s("bhvHoot"), flags: Some(true), rest_offset: Some(HOOT_REST), ..d },
         "HootRide" => NpcParams { bhv: s("bhvHoot"), flags: Some(true), mario_actions: Some(vec![ACT_RIDING_HOOT]), ..d },
-        "KoopaRaceClaim" => NpcParams { bhv: s("bhvKoopa"), param2: Some(vec![2, 3]), star_bhv: Some("self".into()), ..d },
+        "KoopaRaceClaim" => NpcParams { bhv: s("bhvKoopa"), param2: Some(vec![2, 3]), star_bhv: Some("self".into()), max_dist: Some(1200.0), ..d },
         "PenguinRaceTalk" | "PenguinRaceClaim" => NpcParams {
             bhv: s("bhvRacingPenguin"), star_bhv: Some("self".into()), flags: Some(true), ..d
         },
@@ -1087,5 +1092,26 @@ mod tests {
     fn bad_params_error() {
         assert!(crate::objectives::build("NpcTalk", &serde_json::json!({})).is_err());
         assert!(crate::objectives::build("NpcTalk", &serde_json::json!({"bhv": "bhvYoshi"})).is_ok());
+    }
+
+    #[test]
+    fn npc_default_max_dist_silences_far_cells_and_bounds_distinct_values() {
+        // Default NpcTalk (1600u) and KoopaRaceClaim (1200u) stay silent far across the course
+        // so they never multiply 100% of course cells by 38x!
+        let mut ko = obj("bhvKoopa", 1, [0.0, 0.0, 0.0]);
+        ko.beh_params = (2 << 24) | (3 << 16);
+        let far = with_objects(at(2500.0), vec![ko.clone()]);
+        assert!(k("NpcTalk", r#"{"bhv": ["bhvKoopa"], "param2": [3]}"#, &far).is_empty());
+        assert!(k("KoopaRaceClaim", "{}", &far).is_empty());
+
+        let mid = with_objects(at(1400.0), vec![ko.clone()]);
+        assert!(!k("NpcTalk", r#"{"bhv": ["bhvKoopa"], "param2": [3]}"#, &mid).is_empty());
+        assert!(k("KoopaRaceClaim", "{}", &mid).is_empty(), "KoopaRaceClaim default max_dist is 1200u");
+
+        let mut distinct = std::collections::HashSet::new();
+        for x in (0..=1600).step_by(50) {
+            distinct.insert(k("KoopaRaceClaim", "{}", &with_objects(at(x as f32), vec![ko.clone()])));
+        }
+        assert!(distinct.len() <= 6, "KoopaRaceClaim must stay compact, got {} distinct keys", distinct.len());
     }
 }
