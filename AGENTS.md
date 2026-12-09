@@ -13,7 +13,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 4. **NEVER "work around" a panic or crash in `venturi`.** First run `python3 tools/venturi_cli.py doctor --fix` (stale binaries cause fake bugs). If it still panics on a fresh binary, fix the bug in Rust and add a unit test. Never edit/merge tracked Rust files in the main workspace while `ps -C atlas_search` is running (use an isolated git worktree + `CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0` for `cargo test`).
 5. **NEVER claim a timesave without Frame-0 verification.** Every reported `.m64` MUST pass `python3 tools/venturi_cli.py verify FILE --rom <jp|us> --expect-stars N` (add `--expect-grand-star` for full 120★/16★ runs). Zero RAM edits in results (RAM pokes are for diagnosis only).
 6. **NEVER commit ROMs (`*.z64`, `*.v64`, `*.n64`), `*.m64`, `*.key`, `.claude/`, or touch legacy `objective-rrt/` or `objective-scattershot/` lockfiles.** Never use `pkill -f` / `pgrep -f` (always kill by PID from `search.pid`).
-7. **NEVER blindly delete verified wins or reusable `run/` archives.** We have **30 TiB** on Google Drive (`gdrive:sm64_rclone/`) and the indexed **Full-Game Replay DAG** (`runs/gpu_gates/dag_{jp,us}.sqlite` + per-visit `.pack` chunks). Ingest verified wins with `venturi_cli.py gpu dag -- ingest-m64 ...` and offload big archives via `venturi_cli.py archive push <dir> --delete-local` or `archive offload-old` (only deletes locally after remote size verification).
+7. **NEVER blindly delete verified wins or reusable `run/` archives.** We have **30 TiB** on Google Drive (`gdrive:sm64_rclone/`) and the indexed **Full-Game Replay DAG** (`runs/gpu_gates/dag_{jp,us}.sqlite` + per-visit `.pack` chunks). Ingest verified wins with `venturi_cli.py gpu db-ingest -- ingest ...` + `gpu dag -- bootstrap --rom <rom>` and offload big archives via `venturi_cli.py archive push <dir> --delete-local` or `archive offload-old` (only deletes locally after remote size verification).
 
 ## The 5-Step Unattended Loop
 
@@ -52,7 +52,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
    *(Pass `--allow-long` ONLY after a 10–15 min run proves active progress and clean `diagnose` lens telemetry.)*
 5. **Diagnose, Verify, Ingest into DAG, or Pivot:**
    - **First, always:** `python3 tools/venturi_cli.py diagnose runs/<name>` (exits 0 OK, 1 WARN, 2 FAIL). It checks: false goals, regressions vs `--load-m64`, **`cf_flip`** (`camera_selection_flags` mismatch), **live `lenses (name:cells/hits/vals)` telemetry & `lens_bloat`** (`PhaseLens > 16v`, `RngLens > 24v`, single lens `> 40%` cells), `rng_lens_zero_hits`, broken directives, bandit hijack, stalled stages, low guide adherence, and prints exact `NEXT:` commands.
-   - **Progress:** Frame-0 verify (`venturi_cli.py verify`), ingest into the Full-Game Replay DAG (`venturi_cli.py gpu dag -- ingest-m64 --rom <rom> --m64 <export>`), re-solve global routing (`venturi_cli.py gpu db-solve -- --rom <rom>`), and sync to Drive (`venturi_cli.py archive sync-db`).
+   - **Progress:** Frame-0 verify (`venturi_cli.py verify`), ingest into Segment DB + Full-Game Replay DAG (`venturi_cli.py gpu db-ingest -- ingest --rom <rom> --m64 <export> && venturi_cli.py gpu dag -- bootstrap --rom <rom>`), re-solve global routing (`venturi_cli.py gpu db-solve -- --rom <rom>`), and sync to Drive (`venturi_cli.py archive sync-db`).
    - **Stalled (`best=-`, 0f saved, or `lens_bloat`):** Fix the **Lens bloat / dead Lens / directive / micro-stage seed / RNG target** and re-test. Do NOT loop passively.
 
 ## Essential Commands Cheat Sheet
@@ -71,7 +71,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 | Export best cell from run dir | `python3 tools/venturi_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
 | RTX GPU status / start `:18099` sidecar | `python3 tools/venturi_cli.py gpu status` / `gpu start` |
 | GPU gate tools (`mitm`, `midlevel`, `reorg`, `stitch`) | `python3 tools/venturi_cli.py gpu <mitm\|midlevel\|reorg\|stitch\|db-solve> -- --help` |
-| Full-Game Replay DAG (`ingest-m64`, `query`, `build`, `stats`) | `python3 tools/venturi_cli.py gpu dag -- <stats\|ingest-m64\|query\|build> --rom <jp\|us>` |
+| Full-Game Replay DAG (`bootstrap`, `query`, `reconstruct`, `stats`) | `python3 tools/venturi_cli.py gpu dag -- <stats\|bootstrap\|query\|reconstruct> --rom <jp\|us>` |
 | Cloud Drive (`gdrive:sm64_rclone/{hashmaps,replays}`) | `python3 tools/venturi_cli.py archive <status\|sync-db\|push\|pull\|offload-old>` |
 
 ## Deep Guides & Skills (Read the Relevant One Before Deep Work)

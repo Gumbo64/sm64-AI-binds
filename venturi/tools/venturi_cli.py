@@ -3138,8 +3138,9 @@ def diagnose_run(run_dir, replay=True):
                         exp_flag += " --expect-grand-star"
                     add("PASS", "improved", msg + f" -> verify: python3 tools/venturi_cli.py verify {rel(export)} --rom {rom}{exp_flag}")
                     add("INFO", "dag_ingest",
-                        "record verified win into the Full-Game Replay DAG and sync hashmaps/packs to gdrive:sm64_rclone/",
-                        f"python3 tools/venturi_cli.py gpu dag -- ingest-m64 --rom {rom} --m64 {rel(export)} && "
+                        "record verified win into Segment DB + Full-Game Replay DAG and sync hashmaps/packs to gdrive:sm64_rclone/",
+                        f"python3 tools/venturi_cli.py gpu db-ingest -- ingest --rom {rom} --m64 {rel(export)} && "
+                        f"python3 tools/venturi_cli.py gpu dag -- bootstrap --rom {rom} && "
                         "python3 tools/venturi_cli.py archive sync-db")
                 base_cf = base.get("trial_cf") if base.get("mode") == "trial" else base.get("end_cf")
                 new_cf = new.get("trial_cf") if base.get("mode") == "trial" else new.get("end_cf")
@@ -4410,7 +4411,7 @@ def cmd_gpu(args):
     rc = subprocess.call(cmd, cwd=BASE_DIR, env=env)
     if rc == 0 and act == "db-ingest":
         if _spawn_bg_archive(["sync-db"]):
-            sys.stderr.write(f"[venturi_cli] Auto-backing up Segment-Solutions DB -> {GDRIVE_ARCHIVE_ROOT}/db/ (background)\n")
+            sys.stderr.write(f"[venturi_cli] Auto-backing up Segment-Solutions DB -> {GDRIVE_ARCHIVE_ROOT}/hashmaps/ (background)\n")
     return rc
 
 
