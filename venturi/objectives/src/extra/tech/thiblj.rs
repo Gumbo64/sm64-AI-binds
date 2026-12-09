@@ -420,7 +420,16 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
         let held_z = prev_btn & Z_TRIG != 0;
         let held_r = prev_btn & R_TRIG != 0;
         let mid_chain = long_jumping(&traj[0]) && traj[0].forward_vel < 0.0;
-        let cs_idx = traj.iter().position(|t| t.action == ACT_CROUCH_SLIDE);
+        let seam_crouch = |t: &St| -> bool {
+            if t.action != ACT_CROUCH_SLIDE {
+                return false;
+            }
+            let dz = t.pos[2] - overhang_z_edge(t.pos[0]);
+            (-3.5..=1.5).contains(&dz)
+                && yaw_err(t.yaw as i32, overhang_target_yaw(t.yaw)) <= 800
+                && (-2480.0..=-2250.0).contains(&t.pos[0])
+        };
+        let cs_idx = traj.iter().position(seam_crouch);
         let begun = mid_chain
             || cs_idx.is_some()
             || traj.iter().any(|t| {
@@ -496,7 +505,7 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
         // Phase 2b: mid-chain archive cell resume (or beyond OVERHANG_CHAIN).
         // Full 360° raw genome stick authority on every jump/air frame with deterministic A+Z / Z
         // chaining so the GA freely hits both NW seam-pull (~240-260°) and NE wedge (~10-50°) windows!
-        if s.action == ACT_CROUCH_SLIDE {
+        if seam_crouch(s) {
             let syaw = -15741 + gsx * 32;
             let (sx, sy) = stick_for_yaw_mag(syaw, s.cam_yaw, 32.0);
             let btn = Z_TRIG | if held_a { 0 } else { A_BUTTON };
@@ -553,6 +562,13 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
         let tz = (OVERHANG_LAUNCH[2] - 0.30) + dx * (2.0 / 7.0) + gy as f32 * 0.008;
         let target = [tx, OVERHANG_LAUNCH[1], tz];
         let aim_yaw = overhang_target_yaw(s.yaw);
+        if s.action == ACT_CROUCH_SLIDE {
+            // Unaligned/distant crouch-slide (e.g. cell arriving from Goomba blue coins at dz=-26,
+            // yaw=9844): never fire open-air A+Z off the cliff; steer away from the seam to recover
+            // onto ACT_WALKING safely on the -511 ledge!
+            let (sx, sy) = stick_tilt_yaw(aim_yaw + 10000 + gx * 8, s.cam_yaw, 127.0);
+            return (GamePad::new(r_btn, sx, sy), false);
+        }
         let r = aim_yaw as f32 * std::f32::consts::TAU / 65536.0;
         let (sin13, cos13) = (r.sin(), r.cos());
         let slope13 = cos13 / sin13;
@@ -1297,6 +1313,38 @@ mod tests {
             p_press.button,
             A_BUTTON | Z_TRIG,
             "resumed cell without A held must press A+Z on frame 0"
+        );
+    }
+
+    #[test]
+    fn overhang_ignores_distant_unaligned_crouch_slide_and_steers_safely() {
+        let spot = THI_SPOTS.iter().find(|sp| sp.name == "thi-overhang").unwrap();
+        let ov = ThiBlj { spot, mid_chain: false }.pad_overlay().unwrap();
+
+        // Distant unaligned ACT_CROUCH_SLIDE (dz=-26.2, yaw=9844): must NOT fire open-air A+Z!
+        let mut distant = st(LEVEL_THI, THI_HUGE_AREA, [-2398.3, -511.0, 4700.8], ACT_CROUCH_SLIDE);
+        distant.forward_vel = 15.5;
+        distant.yaw = 9844;
+        distant.cam_yaw = 499;
+        distant.cam_selection = 0x0004;
+        let p_dist = ov.pad(&[distant], &[], GamePad::new(0, 0, 0));
+        assert_eq!(
+            p_dist.button & (A_BUTTON | Z_TRIG),
+            0,
+            "distant unaligned ACT_CROUCH_SLIDE must not trigger open-air A+Z"
+        );
+
+        // Seam-aligned ACT_CROUCH_SLIDE at OVERHANG_LAUNCH STILL fires A+Z immediately!
+        let mut aligned = st(LEVEL_THI, THI_HUGE_AREA, OVERHANG_LAUNCH, ACT_CROUCH_SLIDE);
+        aligned.forward_vel = 13.0;
+        aligned.yaw = OVERHANG_YAW as i16;
+        aligned.cam_yaw = 5054;
+        aligned.cam_selection = 0x0004;
+        let p_ok = ov.pad(&[aligned], &[], GamePad::new(0, 0, 0));
+        assert_eq!(
+            p_ok.button,
+            A_BUTTON | Z_TRIG,
+            "seam-aligned ACT_CROUCH_SLIDE at OVERHANG_LAUNCH must fire A+Z"
         );
     }
 }
