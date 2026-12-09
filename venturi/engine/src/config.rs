@@ -320,6 +320,49 @@ impl TrialGoal {
         }
     }
 
+    /// Direct live-state check used by unlimited freewheeling rollouts so they
+    /// stop the exact frame `trial_goal` is satisfied instead of continuing
+    /// past a short segment goal.
+    pub fn met_state(self, st: &obrrt_core::St, busy: bool) -> bool {
+        let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
+        let is_peach_ending = crate::speed::is_peach_ending(st.level, st.area, busy, pos);
+        let is_credits = st.level == 25;
+        match self {
+            TrialGoal::Stars { n, zone, req_stars } => {
+                st.stars >= n
+                    && zone.is_none_or(|(zl, za)| {
+                        st.level == zl && st.area == za && (!busy || (n >= 16 && is_peach_ending))
+                    })
+                    && req_stars_satisfied(&req_stars, &st.collected())
+            }
+            TrialGoal::Keys { n, zone } => {
+                st.keys >= n && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za && !busy)
+            }
+            TrialGoal::Coins { n, zone, bbox, .. } => {
+                (st.coins as i16) >= n
+                    && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za && !busy)
+                    && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
+            }
+            TrialGoal::Dialog { zone, min_coins, max_coins, bbox, .. } => {
+                st.action == obrrt_core::layout::ACT_READING_NPC_DIALOG
+                    && (st.coins as i16) >= min_coins
+                    && (st.coins as i16) <= max_coins
+                    && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za)
+                    && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
+            }
+            TrialGoal::Zone { level, area } => st.level == level && st.area == area && !busy,
+            TrialGoal::DddSub => (st.course_stars[8] & 1) != 0 && st.level == 6 && st.area == 3 && !busy,
+            TrialGoal::GrandStar => {
+                st.stars >= 120
+                    && st.level == 34
+                    && st.area == 1
+                    && st.action == obrrt_core::ACT_JUMBO_STAR_CUTSCENE
+            }
+            TrialGoal::Ending => st.keys >= 1 && st.stars >= 16 && (is_peach_ending || is_credits),
+            TrialGoal::Credits => st.keys >= 1 && st.stars >= 16 && is_credits,
+        }
+    }
+
     /// Returns `Some(req_stars)` when this goal constrains specific course star bitmasks.
     pub fn required_star_bits(self) -> Option<[u8; 26]> {
         match self {

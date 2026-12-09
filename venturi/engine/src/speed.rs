@@ -1874,10 +1874,11 @@ impl Objective for ReachRoute<'_> {
     }
 }
 
-/// Per-hop horizon cap (frames) for inverse propagation & carry so a single hop
-/// never projects minutes into the future; winning hops chain cleanly across
-/// subsequent `ZoneEntry` / `busy` / `drain_log` pops.
-pub(crate) const PROP_HOP_MAX_SPAN: usize = 900;
+/// Unlimited per-hop freewheeling horizon for inverse propagation & carry so
+/// locked-on rollouts cascade straight through downstream visits (`10,000f+`)
+/// in a single hop, bounded only by `carry_end` / `speed_to` / `guide_to` /
+/// `trial_goal`, genuine divergence, or [`DominanceTracker`].
+pub(crate) const PROP_HOP_MAX_SPAN: usize = usize::MAX;
 /// Initial controllable-frame grace window before dominance early-cutoff activates
 /// (gives analytical rejoins room to land cleanly).
 pub(crate) const PROP_STALE_GRACE: usize = 24;
@@ -2339,8 +2340,9 @@ pub(crate) fn guide_transplant_phase_resync_j(
     best.map(|(cj, _)| cj)
 }
 
-/// Default slice horizon for direct camera-yaw-rotated guide input-row transplants.
-pub(crate) const GUIDE_TRANSPLANT_MAX_FRAMES: usize = 320;
+/// Unlimited freewheeling horizon for direct camera-yaw-rotated guide input-row
+/// transplants (stops cleanly at `last` / `guide_to`, `trial_goal`, or divergence).
+pub(crate) const GUIDE_TRANSPLANT_MAX_FRAMES: usize = usize::MAX;
 
 /// Small local micro-jitter repair variants applied to a short pre-divergence window
 /// (8..20 frames) when a verbatim cross-ROM guide transplant drifts slightly (e.g.
@@ -2450,7 +2452,7 @@ fn transplant_guide_slice(
     let mut j = min_j;
     let mut resync_cd = 0u32;
     let mut frame = start_frame;
-    let mut pads = Vec::with_capacity(max_frames.min(last.saturating_sub(j)));
+    let mut pads = Vec::with_capacity(max_frames.min(last.saturating_sub(j)).min(4096));
     let mut extra_frames = 0u64;
     let mut cur_st = read_phase_state(&w.ga.tmp, frame, tree.objects, obrrt_core::version::current());
     let mut prev_level = cur_st.level;
@@ -2498,6 +2500,9 @@ fn transplant_guide_slice(
             frame += 1;
             sync_hold += 1;
             cur_st = read_state(&w.ga.tmp, frame, false);
+            if cfg.trial_goal.is_some_and(|tg| tg.met_state(&cur_st, tree.busy(&cur_st))) {
+                break;
+            }
             continue;
         } else {
             sync_hold = 0;
@@ -2538,6 +2543,9 @@ fn transplant_guide_slice(
             && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&cur_st, coin_sig);
         if died || coin_bad {
             pads.pop();
+            break;
+        }
+        if cfg.trial_goal.is_some_and(|tg| tg.met_state(&cur_st, tree.busy(&cur_st))) {
             break;
         }
         if cur_st.controllable() {
@@ -2927,7 +2935,6 @@ fn carry_and_repair(
     let mut analytical_rejoins = 0usize;
     let mut repairs = 0usize;
     let last = carry_end
-        .min(start_j.saturating_add(PROP_HOP_MAX_SPAN))
         .min(route.inputs.len().saturating_sub(1));
     let mut dom = DominanceTracker::default();
     let mut coin_sig = start_coin_sig;
@@ -3002,6 +3009,9 @@ fn carry_and_repair(
                     coin_sig = nsig;
                     area_mask = namask;
                     prev_level = cur_st.level;
+                    if cfg.trial_goal.is_some_and(|tg| tg.met_state(&cur_st, tree.busy(&cur_st))) {
+                        break 'outer;
+                    }
                     continue;
                 } else {
                     sync_hold = 0;
@@ -3078,6 +3088,9 @@ fn carry_and_repair(
                 diverged = true;
                 break;
             }
+            if cfg.trial_goal.is_some_and(|tg| tg.met_state(&cur_st, tree.busy(&cur_st))) {
+                break 'outer;
+            }
             if z != rp.phase.0 {
                 zone_off += 1;
                 if zone_off > 45 {
@@ -3136,6 +3149,7 @@ fn carry_and_repair(
                     let mut w_amask = good_area_mask;
                     let mut w_plvl = good_prev_level;
                     let mut ok_wait = true;
+                    let mut wait_hit_goal = false;
                     for kj in good_j..probe_end {
                         let pad = inverse_step_pad(&wst, route, kj, last, cfg);
                         w.ga.tmp.step_game(pad)?;
@@ -3149,6 +3163,10 @@ fn carry_and_repair(
                         w_sig = nsig;
                         w_amask = namask;
                         w_plvl = wst.level;
+                        if cfg.trial_goal.is_some_and(|tg| tg.met_state(&wst, tree.busy(&wst))) {
+                            wait_hit_goal = true;
+                            break;
+                        }
                         if dist(wst.pos, route.pts[kj + 1].pos) > off_dist {
                             ok_wait = false;
                             break;
@@ -3161,6 +3179,9 @@ fn carry_and_repair(
                         coin_sig = w_sig;
                         area_mask = w_amask;
                         prev_level = w_plvl;
+                        if wait_hit_goal {
+                            break 'outer;
+                        }
                         dom.reset_grace();
                         continue 'outer;
                     }
@@ -3202,6 +3223,9 @@ fn carry_and_repair(
                 coin_sig = nsig;
                 area_mask = namask;
                 prev_level = post_st.level;
+                if cfg.trial_goal.is_some_and(|tg| tg.met_state(&post_st, tree.busy(&post_st))) {
+                    break 'outer;
+                }
                 dom.reset_grace();
                 continue 'outer;
             }
@@ -3264,9 +3288,12 @@ fn carry_and_repair(
                     let mut b_amask = good_area_mask;
                     let mut b_plvl = good_prev_level;
                     let mut b_fr = good_frame;
+                    let mut b_hit_goal = false;
+                    let mut b_len = 0usize;
                     for &p in &bridge {
                         w.ga.tmp.step_game(p)?;
                         b_fr += 1;
+                        b_len += 1;
                         let bst = read_state(&w.ga.tmp, b_fr, false);
                         let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
                             b_plvl, b_sig, b_amask, &bst,
@@ -3274,14 +3301,21 @@ fn carry_and_repair(
                         b_sig = nsig;
                         b_amask = namask;
                         b_plvl = bst.level;
+                        if cfg.trial_goal.is_some_and(|tg| tg.met_state(&bst, tree.busy(&bst))) {
+                            b_hit_goal = true;
+                            break;
+                        }
                     }
-                    extra_frames += bridge.len() as u64;
-                    pads.extend_from_slice(&bridge);
-                    frame = good_frame + bridge.len() as u32;
+                    extra_frames += b_len as u64;
+                    pads.extend_from_slice(&bridge[..b_len]);
+                    frame = good_frame + b_len as u32;
                     j = gate;
                     coin_sig = b_sig;
                     area_mask = b_amask;
                     prev_level = b_plvl;
+                    if b_hit_goal {
+                        break 'outer;
+                    }
                     dom.reset_grace();
                     repaired = true;
                     break;
@@ -6380,13 +6414,15 @@ mod tests {
     #[test]
     fn dominance_early_cutoff_aborts_slower_trajectory_and_keeps_faster_one() {
         assert_eq!(PROP_STALE_CUTOFF, 600);
+        assert_eq!(PROP_HOP_MAX_SPAN, usize::MAX);
+        assert_eq!(GUIDE_TRANSPLANT_MAX_FRAMES, usize::MAX);
 
         // 1. Slower / non-improving trajectory: after PROP_STALE_GRACE (24) controllable frames,
         //    < 600 consecutive stale frames stays alive, and the 600th stale frame triggers cutoff
-        //    at frame 624 (24 + 600) instead of burning a 900-frame suffix!
+        //    at frame 624 (24 + 600) instead of burning a long freewheel!
         let mut dom_slow = DominanceTracker::default();
         let mut cutoff_at = None;
-        for f in 1..=PROP_HOP_MAX_SPAN {
+        for f in 1..=2000 {
             if dom_slow.step(true, false, false) {
                 cutoff_at = Some(f);
                 break;
@@ -6422,9 +6458,9 @@ mod tests {
         assert_eq!(dom_reset.stale_streak, 0);
 
         // 4. Faster trajectory (beating either archive bucket or reference frame) must NEVER
-        //    prematurely abort across a full PROP_HOP_MAX_SPAN hop.
+        //    prematurely abort across a multi-thousand-frame unlimited freewheel.
         let mut dom_fast = DominanceTracker::default();
-        for f in 1..=PROP_HOP_MAX_SPAN {
+        for f in 1..=2500 {
             let beat_archive = f % 300 == 0;
             let beat_ref = f <= 400;
             assert!(
@@ -7958,5 +7994,188 @@ mod tests {
         // At j=5, f=20 is 15 frames ahead (inside 1..=15) -> injects U_CBUTTONS!
         assert!(upcoming_u_cbuttons(&route, 5));
         assert_ne!(guide_transplant_step_pad(&cur, &route, 5, false, &cfg).button & U_CBUTTONS, 0);
+    }
+
+    #[test]
+    fn live_wasm_freewheel_carry_and_transplant_exceed_1200_frames_in_single_hop() -> Result<()> {
+        let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .map(|p| p.join("baserom.jp.z64"))
+            .find(|p| p.is_file());
+        let Some(rom) = rom else {
+            eprintln!("live WASM freewheel test skipped: baserom.jp.z64 not found");
+            return Ok(());
+        };
+        let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+        let mut game = game_gen.create_game()?;
+
+        // Boot straight into Castle Grounds until Mario is controllable and still.
+        let mut frame = 0u32;
+        for i in 0..1680u32 {
+            let mut b = 0u16;
+            if (150..160).contains(&i) || (200..300).contains(&i) {
+                b = obrrt_core::buttons::START_BUTTON;
+            }
+            if i % 2 == 0 {
+                b = obrrt_core::buttons::A_BUTTON;
+            }
+            game.step_game(GamePad::new(b, 0, 0))?;
+            frame += 1;
+        }
+        let mut st = read_state(&game, frame, false);
+        while !st.controllable() || st.modal() || st.forward_vel.abs() > 0.5 {
+            let b = if !st.controllable() && (frame & 1) == 0 {
+                obrrt_core::buttons::A_BUTTON
+            } else {
+                0
+            };
+            game.step_game(GamePad::new(b, 0, 0))?;
+            frame += 1;
+            st = read_state(&game, frame, false);
+        }
+        let base_save = game.save_state();
+        let base_frame = frame;
+
+        // Record a 1,300-frame live route (> old 900f PROP_HOP_MAX_SPAN and > old 320f GUIDE_TRANSPLANT_MAX_FRAMES).
+        const SPAN: usize = 1300;
+        let tree = Tree::load(ROOT)?;
+        let cfg = Config::new(sm64_ai::noise::Variant::named("pink").unwrap());
+        let mut ref_inputs = vec![GamePad::default()];
+        let mut ref_sts = vec![read_state(&game, base_frame, false)];
+        for k in 1..=SPAN {
+            let pad = if ((k - 1) / 25) % 2 == 0 {
+                GamePad::new(0, 70, 0)
+            } else {
+                GamePad::new(0, -70, 0)
+            };
+            game.step_game(pad)?;
+            ref_inputs.push(pad);
+            ref_sts.push(read_state(&game, base_frame + k as u32, false));
+        }
+        let route = Route::new("grounds_freewheel".into(), 0, ref_inputs.clone(), &ref_sts, &tree);
+        let mut guide_route = Route::new("grounds_guide".into(), 0, ref_inputs, &ref_sts, &tree);
+        guide_route.guide_mode = true;
+
+        use rand::SeedableRng;
+        let mut w = Worker {
+            game: game_gen.create_game()?,
+            ga: obrrt_search::ga::Worker::new(&game_gen)?,
+            last_node: u32::MAX,
+            last_zone: u32::MAX,
+        };
+        let mut rng = SmallRng::seed_from_u64(85);
+
+        // 1. `carry_and_repair` faster start MUST freewheel all 1,300 frames in ONE single hop!
+        w.ga.tmp.load_state(&base_save)?;
+        let mut inv = InverseCounters::default();
+        let (carried, _) = carry_and_repair(
+            &mut w,
+            &tree,
+            &route,
+            &cfg,
+            Vec::new(),
+            base_frame - 5,
+            0,
+            SPAN,
+            0,
+            0,
+            &mut rng,
+            &mut inv,
+        )?;
+        assert_eq!(inv.dom_cutoffs, 0, "faster freewheel must not trigger dominance cutoff");
+        assert_eq!(
+            carried.len(),
+            SPAN,
+            "carry_and_repair must freewheel past 1,200f in a single hop, got {}f",
+            carried.len()
+        );
+
+        // 2. `transplant_guide_slice` with GUIDE_TRANSPLANT_MAX_FRAMES MUST freewheel all 1,300 frames!
+        w.ga.tmp.load_state(&base_save)?;
+        let (transplanted, _) = transplant_guide_slice(
+            &mut w,
+            &tree,
+            &guide_route,
+            &cfg,
+            base_frame,
+            0,
+            GUIDE_TRANSPLANT_MAX_FRAMES,
+            0,
+            0,
+        )?;
+        assert_eq!(
+            transplanted.len(),
+            SPAN,
+            "transplant_guide_slice must freewheel past 1,200f in a single hop, got {}f",
+            transplanted.len()
+        );
+
+        // 3. `trial_goal` early-stop: if `trial_goal` is already satisfied in Castle Grounds (L16 A1),
+        //    BOTH `carry_and_repair` and `transplant_guide_slice` MUST stop immediately on frame 1!
+        let mut cfg_goal = cfg;
+        cfg_goal.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        w.ga.tmp.load_state(&base_save)?;
+        let mut inv_g = InverseCounters::default();
+        let (carry_g, _) = carry_and_repair(
+            &mut w,
+            &tree,
+            &route,
+            &cfg_goal,
+            Vec::new(),
+            base_frame - 5,
+            0,
+            SPAN,
+            0,
+            0,
+            &mut rng,
+            &mut inv_g,
+        )?;
+        assert!(
+            carry_g.len() <= 2,
+            "carry_and_repair must stop immediately when trial_goal is met, got {}f",
+            carry_g.len()
+        );
+
+        w.ga.tmp.load_state(&base_save)?;
+        let (trans_g, _) = transplant_guide_slice(
+            &mut w,
+            &tree,
+            &guide_route,
+            &cfg_goal,
+            base_frame,
+            0,
+            GUIDE_TRANSPLANT_MAX_FRAMES,
+            0,
+            0,
+        )?;
+        assert!(
+            trans_g.len() <= 2,
+            "transplant_guide_slice must stop immediately when trial_goal is met, got {}f",
+            trans_g.len()
+        );
+
+        // 4. Genuine divergence early-abort: if Mario runs far off-route from `base_save`,
+        //    `transplant_guide_slice` MUST abort promptly instead of burning all 1,300 frames!
+        w.ga.tmp.load_state(&base_save)?;
+        for _ in 0..90 {
+            w.ga.tmp.step_game(GamePad::new(0, 0, -127))?;
+        }
+        let (div_pads, _) = transplant_guide_slice(
+            &mut w,
+            &tree,
+            &guide_route,
+            &cfg,
+            base_frame + 90,
+            0,
+            GUIDE_TRANSPLANT_MAX_FRAMES,
+            0,
+            0,
+        )?;
+        assert!(
+            div_pads.len() < 120,
+            "diverged transplant_guide_slice must abort promptly, got {}f",
+            div_pads.len()
+        );
+        Ok(())
     }
 }

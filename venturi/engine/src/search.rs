@@ -52,6 +52,18 @@ pub(crate) fn press_through_should_stop_after_unfreeze(
     t.saturating_sub(u) >= PRESS_THROUGH_UNFREEZE_ESCAPE
 }
 
+/// Direct live-state check for `trial_goal` completion so unlimited
+/// freewheeling rollouts stop the exact frame the goal is satisfied.
+fn trial_goal_hit(trial_goal: Option<crate::config::TrialGoal>, game: &SM64Game, st: &St, busy: bool) -> bool {
+    let Some(tg) = trial_goal else {
+        return false;
+    };
+    if !tg.met_state(st, busy) {
+        return false;
+    }
+    tg.near_obj().is_none_or(|(slot, max_r)| object_slot_within(game, slot, st.pos, max_r as f32))
+}
+
 pub fn zone(st: &St) -> u32 {
     st.level as u32 * 256 + st.area as u32
 }
@@ -2407,8 +2419,11 @@ impl Search {
     /// Automatic cross-game human segment grafter (`--guide-m64`): replays up to
     /// `max_frames` downstream human inputs from `src` starting at guide index
     /// `start_idx` with closed-loop inverse tracking (`inverse_step_pad`), US/JP
+    /// Automatic cross-game human segment graft (`--guide-m64`): freewheels
+    /// unlimited from `src` along the human guide with camera-yaw compensation,
     /// dialog/load auto-sync, and up to 4 zero-GA analytical inverse rejoins!
-    fn play_guide_graft(&mut self, src: usize, start_idx: usize, wait: usize, max_frames: usize) -> Result<(Rollout, usize)> {
+    /// Returns `(rollout, span, finished, goal_reached)`.
+    fn play_guide_graft(&mut self, src: usize, start_idx: usize, wait: usize, max_frames: usize) -> Result<(Rollout, usize, bool, bool)> {
         struct PropCheckpoint {
             save: SaveState,
             j: usize,
@@ -2426,7 +2441,6 @@ impl Search {
         }
 
         let route = self.speed.as_ref().unwrap().route.clone();
-        let max_frames = max_frames.min(crate::speed::PROP_HOP_MAX_SPAN);
         let last = route.pts.len().saturating_sub(1).min(route.inputs.len().saturating_sub(1));
         let cell_frames = self.archive.cells[src].frames;
         let cell_p = self.archive.cells[src].p();
@@ -2451,7 +2465,7 @@ impl Search {
         );
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
-        let mut inputs = Vec::with_capacity(wait + max_frames.min(last.saturating_sub(start_idx)));
+        let mut inputs = Vec::with_capacity(wait.saturating_add(max_frames.min(last.saturating_sub(start_idx)).min(4096)));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let min_j = start_idx.min(last);
         let mut j = min_j;
@@ -2533,8 +2547,13 @@ impl Search {
 
         // Play initial micro-wait idle frames.
         let mut wait_ok = true;
+        let mut goal_reached = false;
         for _ in 0..wait {
             let step_t = inputs.len();
+            if cell_frames + step_t as u32 + 1 >= self.archive.trial_cap {
+                wait_ok = false;
+                break;
+            }
             let pad = self.cfg.buttons.apply(GamePad::new(0, 0, 0));
             inputs.push(pad);
             if game.step_game(pad).is_err() {
@@ -2562,6 +2581,11 @@ impl Search {
                 break;
             }
             record_state!(game, st, step_t, frames);
+            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                goal_reached = true;
+                wait_ok = false;
+                break;
+            }
             cur_st = st;
         }
 
@@ -2590,12 +2614,16 @@ impl Search {
             }
         }
 
-        let max_total = wait + max_frames;
-        let max_iters = max_frames + 256;
+        let rem = last.saturating_sub(min_j);
+        let max_total = wait.saturating_add(max_frames);
+        let max_iters = rem.saturating_add(2048).min(max_frames.saturating_add(512));
         let mut iters = 0usize;
         let mut prev_r_trig = false;
         while wait_ok && j < last && inputs.len() < max_total && iters < max_iters {
             iters += 1;
+            if cell_frames + inputs.len() as u32 + 1 >= self.archive.trial_cap {
+                break;
+            }
             let cur_ctrl = cur_st.controllable() && !cur_st.modal();
             if cur_ctrl && !route.pts[j].controllable {
                 let cz = zone(&cur_st);
@@ -2623,6 +2651,11 @@ impl Search {
                 }
                 let frames = cell_frames + step_t as u32 + 1;
                 cur_st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+                record_state!(game, cur_st, step_t, frames);
+                if trial_goal_hit(self.archive.trial_goal, game, &cur_st, self.tree.busy(&cur_st)) {
+                    goal_reached = true;
+                    break;
+                }
                 continue;
             } else {
                 sync_hold = 0;
@@ -2685,6 +2718,7 @@ impl Search {
 
             let mut hard_abort = coin_bad || died || early_non_100c;
             let mut want_rejoin = hard_abort;
+            let mut guide_locked = false;
             if !hard_abort && st.controllable() {
                 let rp = &route.pts[j];
                 if rp.phase.0 != z {
@@ -2711,12 +2745,19 @@ impl Search {
                         }
                     } else {
                         off_streak = 0;
+                        if d2 <= good_dist * good_dist {
+                            guide_locked = route.guide_mode;
+                        }
                         if d2 <= good_dist * good_dist
                             && !st.modal()
                             && cp.as_ref().is_none_or(|c| j >= c.j + 4)
                         {
                             // Record state before checkpointing so found_len includes this frame.
                             let recorded = record_state!(game, st, step_t, frames);
+                            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                                goal_reached = true;
+                                break;
+                            }
                             cp = Some(PropCheckpoint {
                                 save: game.save_state(),
                                 j,
@@ -2733,8 +2774,8 @@ impl Search {
                                 chained,
                             });
                             cur_st = st;
-                            let beat_ref = !route.guide_mode && frames < rp.frame;
-                            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
+                            let locked_or_beat_ref = route.guide_mode || frames < rp.frame;
+                            if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, locked_or_beat_ref) {
                                 dom_cutoffs += 1;
                                 break;
                             }
@@ -2782,6 +2823,9 @@ impl Search {
                     let mut b_st = cur_st.clone();
                     for bpad in bridge {
                         let bt = inputs.len();
+                        if cell_frames + bt as u32 + 1 >= self.archive.trial_cap {
+                            break;
+                        }
                         inputs.push(bpad);
                         game.step_game(bpad)?;
                         let bfr = cell_frames + bt as u32 + 1;
@@ -2793,6 +2837,13 @@ impl Search {
                         area_mask = namask;
                         prev_level = b_st.level;
                         record_state!(game, b_st, bt, bfr);
+                        if trial_goal_hit(self.archive.trial_goal, game, &b_st, self.tree.busy(&b_st)) {
+                            goal_reached = true;
+                            break;
+                        }
+                    }
+                    if goal_reached {
+                        break;
                     }
                     j = matched_k;
                     cur_st = b_st;
@@ -2826,8 +2877,12 @@ impl Search {
                 break;
             }
             let recorded = record_state!(game, st, step_t, frames);
+            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                goal_reached = true;
+                break;
+            }
             cur_st = st;
-            let beat_ref = !route.guide_mode && j < route.pts.len() && frames < route.pts[j].frame;
+            let beat_ref = guide_locked || (!route.guide_mode && j < route.pts.len() && frames < route.pts[j].frame);
             if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
                 dom_cutoffs += 1;
                 break;
@@ -2835,6 +2890,7 @@ impl Search {
         }
 
         let span = j.saturating_sub(start_idx);
+        let finished = goal_reached || (wait_ok && j >= last);
         self.frames += rejoin_sim_frames;
         if let Some(sp) = self.speed.as_mut() {
             sp.prop.frames += rejoin_sim_frames;
@@ -2849,7 +2905,7 @@ impl Search {
                 sp.prop.inverse_prop_max_span = span as u32;
             }
         }
-        Ok((Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found }, span))
+        Ok((Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found }, span, finished, goal_reached))
     }
 
     /// Direct camera-yaw-rotated human guide input-row transplant (`--guide-m64`):
@@ -2902,7 +2958,7 @@ impl Search {
         let min_j = start_idx.min(last);
         let mut j = min_j;
         let mut resync_cd = 0u32;
-        let mut inputs = Vec::with_capacity(max_frames.min(last.saturating_sub(j)));
+        let mut inputs = Vec::with_capacity(max_frames.min(last.saturating_sub(j)).min(4096));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut cur_st = start_st.clone();
         let mut prev_r_trig = false;
@@ -2972,6 +3028,9 @@ impl Search {
         }
 
         while j < last && inputs.len() < max_frames {
+            if cell_frames + inputs.len() as u32 + 1 >= self.archive.trial_cap {
+                break;
+            }
             let cur_ctrl = cur_st.controllable() && !cur_st.modal();
             if cur_ctrl && !route.pts[j].controllable {
                 let cz = zone(&cur_st);
@@ -2999,6 +3058,11 @@ impl Search {
                 }
                 let frames = cell_frames + step_t as u32 + 1;
                 cur_st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+                let cz = zone(&cur_st);
+                record_transplant_state!(game, cur_st, step_t, frames, cz);
+                if trial_goal_hit(self.archive.trial_goal, game, &cur_st, self.tree.busy(&cur_st)) {
+                    break;
+                }
                 continue;
             } else {
                 sync_hold = 0;
@@ -3133,9 +3197,13 @@ impl Search {
                     j = cp_j;
                     game.load_state(&cp_ref.save)?;
                     let mut rep_st = cur_st.clone();
+                    let mut rep_hit_goal = false;
                     for rpad in win_pads {
                         let applied = self.cfg.buttons.apply(rpad);
                         let bt = inputs.len();
+                        if cell_frames + bt as u32 + 1 >= self.archive.trial_cap {
+                            break;
+                        }
                         inputs.push(applied);
                         game.step_game(applied)?;
                         j = (j + 1).min(last);
@@ -3149,6 +3217,13 @@ impl Search {
                         area_mask = namask;
                         prev_level = rep_st.level;
                         record_transplant_state!(game, rep_st, bt, bfr, bz);
+                        if trial_goal_hit(self.archive.trial_goal, game, &rep_st, self.tree.busy(&rep_st)) {
+                            rep_hit_goal = true;
+                            break;
+                        }
+                    }
+                    if rep_hit_goal {
+                        break;
                     }
                     cur_st = rep_st;
                     clean_streak = 4;
@@ -3166,6 +3241,9 @@ impl Search {
             }
 
             record_transplant_state!(game, st, step_t, frames, z);
+            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                break;
+            }
 
             if st.controllable() {
                 let rp = &route.pts[j];
@@ -3257,7 +3335,7 @@ impl Search {
         let start_lives = start_st.lives;
         let corr_lim = self.cfg.speed.corridor.unwrap_or(500.0).clamp(450.0, 900.0);
 
-        let mut inputs = Vec::with_capacity(press_pads.len().max(crate::speed::GUIDE_TRANSPLANT_MAX_FRAMES));
+        let mut inputs = Vec::with_capacity(press_pads.len().max(512).min(4096));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut guide_j: Option<usize> = None;
         let mut guide_steps = 0usize;
@@ -3270,6 +3348,9 @@ impl Search {
 
         loop {
             let step_t = inputs.len();
+            if cell_frames + step_t as u32 + 1 >= self.archive.trial_cap {
+                break;
+            }
             let pad = if let Some(j) = guide_j {
                 if j >= last || guide_steps >= crate::speed::GUIDE_TRANSPLANT_MAX_FRAMES {
                     break;
@@ -3405,6 +3486,9 @@ impl Search {
                 });
                 entered = false;
             }
+            if trial_goal_hit(self.archive.trial_goal, game, &st, st_busy) {
+                break;
+            }
 
             if guide_j.is_none() && st.controllable() && !st.modal() {
                 if let Some((g_idx, d)) = route.guide_anchor_state(&st)
@@ -3453,7 +3537,7 @@ impl Search {
     /// frames or a short soft-funnel GA bridge — AND closed-loop inverse tracking +
     /// up to 4 zero-GA analytical inverse rejoins!), stopping early if Mario dies or
     /// drifts outside the route track for 45 consecutive controllable frames.
-    fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad]) -> Result<Rollout> {
+    fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad]) -> Result<(Rollout, bool)> {
         self.play_suffix_on_route(src, e_idx, suffix, prefix, None)
     }
 
@@ -3464,7 +3548,7 @@ impl Search {
         suffix: &[GamePad],
         prefix: &[GamePad],
         route_override: Option<&crate::speed::Route>,
-    ) -> Result<Rollout> {
+    ) -> Result<(Rollout, bool)> {
         struct PropCheckpoint {
             save: SaveState,
             j: usize,
@@ -3513,7 +3597,7 @@ impl Search {
         let start_alive = start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
         let start_lives = start_st.lives;
         let pre_len = prefix.len();
-        let mut inputs = Vec::with_capacity(pre_len + suffix.len());
+        let mut inputs = Vec::with_capacity((pre_len + suffix.len()).min(4096));
         let (mut found, mut seen, mut prev, mut entered) = (Vec::<Found>::new(), HashSet::new(), start_zone, false);
         let mut cur_st = start_st.clone();
         let mut off_streak = 0usize;
@@ -3590,8 +3674,13 @@ impl Search {
 
         // 1. Play prefix (idle waits or soft-funnel bridge) verbatim.
         let mut prefix_ok = true;
+        let mut goal_reached = false;
         for &raw in prefix {
             let step_t = inputs.len();
+            if cell_frames + step_t as u32 + 1 >= self.archive.trial_cap {
+                prefix_ok = false;
+                break;
+            }
             let pad = self.cfg.buttons.apply(raw);
             inputs.push(pad);
             if game.step_game(pad).is_err() {
@@ -3632,19 +3721,30 @@ impl Search {
             }
             let admitted = self.archive.admits(&st);
             record_state!(game, st, step_t, frames, admitted);
+            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                goal_reached = true;
+                prefix_ok = false;
+                break;
+            }
             cur_st = st;
         }
 
-        // 2. Play suffix with Tier-A closed-loop inverse tracking + Tier-B analytical rejoins,
-        //    bounded by the per-hop horizon cap (`PROP_HOP_MAX_SPAN = 900`) and dominance early-cutoff.
+        // 2. Unlimited freewheeling suffix replay with Tier-A closed-loop inverse tracking +
+        //    Tier-B analytical rejoins, bounded only by route end / `--speed-to` / `--trial-goal`
+        //    / `trial_cap`, genuine divergence, or dominance early-cutoff.
         let mut r_idx = e_idx;
-        let hop_end = e_idx.saturating_add(crate::speed::PROP_HOP_MAX_SPAN);
-        let last = route_ref.map_or((e_idx + suffix.len()).min(hop_end), |r| {
-            (e_idx + suffix.len())
-                .min(hop_end)
-                .min(r.pts.len().saturating_sub(1))
-                .min(r.inputs.len().saturating_sub(1))
-        });
+        let last = match route_ref {
+            Some(r) => {
+                let mut end = (e_idx + suffix.len())
+                    .min(r.pts.len().saturating_sub(1))
+                    .min(r.inputs.len().saturating_sub(1));
+                if !r.guide_mode && self.cfg.speed.to_frame > 0 {
+                    end = end.min((self.cfg.speed.to_frame as usize).saturating_add(600));
+                }
+                end
+            }
+            None => e_idx + suffix.len(),
+        };
         let good_dist = route_ref.map_or(96.0f32, |r| if r.guide_mode { 140.0 } else { 96.0 });
         let off_dist = route_ref.map_or(200.0f32, |r| if r.guide_mode { 260.0 } else { 200.0 });
 
@@ -3677,12 +3777,16 @@ impl Search {
             }
         }
 
-        let max_total = pre_len + suffix.len() + 256;
-        let max_iters = suffix.len() + 512;
+        let span_rem = last.saturating_sub(e_idx);
+        let max_total = pre_len.saturating_add(span_rem).saturating_add(512);
+        let max_iters = span_rem.saturating_add(1024);
         let mut iters = 0usize;
         while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters {
             iters += 1;
             let step_t = inputs.len();
+            if cell_frames + step_t as u32 + 1 >= self.archive.trial_cap {
+                break;
+            }
             let pad = if let Some(r) = route_ref {
                 crate::speed::inverse_step_pad(&cur_st, r, r_idx, last, &self.cfg)
             } else {
@@ -3777,6 +3881,10 @@ impl Search {
                             && cp.as_ref().is_none_or(|c| r_idx >= c.j + 4)
                         {
                             let recorded = record_state!(game, st, step_t, frames, admitted);
+                            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                                goal_reached = true;
+                                break;
+                            }
                             cp = Some(PropCheckpoint {
                                 save: game.save_state(),
                                 j: r_idx,
@@ -3796,13 +3904,6 @@ impl Search {
                             let beat_ref = !r.guide_mode && frames < r.pts[r_idx].frame;
                             if dom.step(cur_st.controllable() && !cur_st.modal(), recorded, beat_ref) {
                                 dom_cutoffs += 1;
-                                break;
-                            }
-                            if z != start_zone
-                                && r_idx > e_idx + 16
-                                && recorded
-                                && r.anchors.iter().any(|an| an.kind.is_zone_entry() && an.idx.abs_diff(r_idx) <= 12)
-                            {
                                 break;
                             }
                             continue;
@@ -3854,6 +3955,9 @@ impl Search {
                     let mut b_st = cur_st.clone();
                     for bpad in bridge {
                         let bt = inputs.len();
+                        if cell_frames + bt as u32 + 1 >= self.archive.trial_cap {
+                            break;
+                        }
                         inputs.push(bpad);
                         game.step_game(bpad)?;
                         let bfr = cell_frames + bt as u32 + 1;
@@ -3866,6 +3970,13 @@ impl Search {
                         prev_level = b_st.level;
                         let badm = self.archive.admits(&b_st);
                         record_state!(game, b_st, bt, bfr, badm);
+                        if trial_goal_hit(self.archive.trial_goal, game, &b_st, self.tree.busy(&b_st)) {
+                            goal_reached = true;
+                            break;
+                        }
+                    }
+                    if goal_reached {
+                        break;
                     }
                     r_idx = matched_k;
                     cur_st = b_st;
@@ -3902,6 +4013,10 @@ impl Search {
                 break;
             }
             let recorded = record_state!(game, st, step_t, frames, admitted);
+            if trial_goal_hit(self.archive.trial_goal, game, &st, self.tree.busy(&st)) {
+                goal_reached = true;
+                break;
+            }
             cur_st = st;
             let beat_ref = route_ref.is_some_and(|r| {
                 !r.guide_mode && r_idx < r.pts.len() && frames < r.pts[r_idx].frame
@@ -3910,18 +4025,10 @@ impl Search {
                 dom_cutoffs += 1;
                 break;
             }
-            if z != start_zone
-                && r_idx > e_idx + 16
-                && recorded
-                && route_ref.is_some_and(|r| {
-                    r.anchors.iter().any(|an| an.kind.is_zone_entry() && an.idx.abs_diff(r_idx) <= 12)
-                })
-            {
-                break;
-            }
         }
 
         let span = r_idx.saturating_sub(e_idx);
+        let finished = goal_reached || (prefix_ok && r_idx >= last);
         let had_route = route_ref.is_some();
         self.frames += rejoin_sim_frames;
         if had_route && let Some(sp) = self.speed.as_mut() {
@@ -3937,7 +4044,7 @@ impl Search {
                 sp.prop.inverse_prop_max_span = span as u32;
             }
         }
-        Ok(Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found })
+        Ok((Rollout { src, node, frames: cell_frames, p: cell_p, inputs, found }, finished))
     }
 
     /// `--prop`: first drains Zone-Boundary Suffix Cascades (instantly
@@ -4019,11 +4126,17 @@ impl Search {
                     continue;
                 }
                 gg_budget -= 1;
+                let mut graft_hit_goal = false;
                 for &wait in &[0usize, 1, 2] {
                     if !self.propagation_in_window(cell) {
                         break;
                     }
-                    let (r, span) = self.play_guide_graft(cell as usize, g_idx, wait, 900)?;
+                    let (r, span, finished, goal_reached) = self.play_guide_graft(
+                        cell as usize,
+                        g_idx,
+                        wait,
+                        crate::speed::PROP_HOP_MAX_SPAN,
+                    )?;
                     let n = r.inputs.len() as u64;
                     let m = self.archive.merge_part(r).unwrap_or_default();
                     self.frames += n;
@@ -4041,13 +4154,16 @@ impl Search {
                         p.guide_grafts_hit += 1;
                     }
                     self.drain_log();
-                    if span >= 180 {
+                    if goal_reached {
+                        graft_hit_goal = true;
+                    }
+                    if finished || span >= 180 {
                         break;
                     }
                 }
                 // Direct camera-yaw-rotated guide input-row transplant (verbatim human stick + R_TRIG parity)
                 // so genuine US input lines are always evaluated without inverse-steering distortion!
-                if self.propagation_in_window(cell) {
+                if !graft_hit_goal && self.propagation_in_window(cell) {
                     let (r, span) = self.play_guide_transplant(cell as usize, g_idx, crate::speed::GUIDE_TRANSPLANT_MAX_FRAMES)?;
                     let n = r.inputs.len() as u64;
                     let m = self.archive.merge_part(r).unwrap_or_default();
@@ -4108,7 +4224,7 @@ impl Search {
             let mut max_played = 0usize;
             for &wait in waits {
                 let idle = vec![GamePad::new(0, 0, 0); wait];
-                let r = self.play_suffix(cell as usize, e_idx, &suffix, &idle)?;
+                let (r, finished) = self.play_suffix(cell as usize, e_idx, &suffix, &idle)?;
                 let played = r.inputs.len();
                 let n = played as u64;
                 let m = self.archive.merge_part(r).unwrap_or_default();
@@ -4122,7 +4238,7 @@ impl Search {
                 p.improved += m.improved as u64;
                 p.added += m.added as u64;
                 self.drain_log_from(aid + 1);
-                if played >= wait + suffix.len().min(crate::speed::PROP_HOP_MAX_SPAN) {
+                if finished {
                     break;
                 }
             }
@@ -4176,7 +4292,7 @@ impl Search {
                                         let bridge: Vec<GamePad> =
                                             att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
                                         if !bridge.is_empty() && cell_frames + (bridge.len() as u32) < gate_record {
-                                            let r = self.play_suffix(cell as usize, gate, &gate_suffix, &bridge)?;
+                                            let (r, _finished) = self.play_suffix(cell as usize, gate, &gate_suffix, &bridge)?;
                                             let played = r.inputs.len();
                                             let n = played as u64;
                                             let m = self.archive.merge_part(r).unwrap_or_default();
@@ -4227,7 +4343,7 @@ impl Search {
             let suffix = inc.inputs[m + 1..].to_vec();
             for &wait in &[0usize, 1] {
                 let idle = vec![GamePad::new(0, 0, 0); wait];
-                let r = self.play_suffix_on_route(cell as usize, m, &suffix, &idle, Some(inc.as_ref()))?;
+                let (r, finished) = self.play_suffix_on_route(cell as usize, m, &suffix, &idle, Some(inc.as_ref()))?;
                 let played = r.inputs.len();
                 let n = played as u64;
                 let res = self.archive.merge_part(r).unwrap_or_default();
@@ -4242,7 +4358,7 @@ impl Search {
                     p.pose_props_hit += 1;
                 }
                 self.drain_log();
-                if played >= wait + suffix.len().min(crate::speed::PROP_HOP_MAX_SPAN) {
+                if finished {
                     break;
                 }
             }
@@ -5164,5 +5280,163 @@ mod coin_feasibility_guard_tests {
             should_enforce_coin_feasibility(None, &start_jrb_a1, 0, &start_jrb_a2),
             "open-ended search starting coin-feasible MUST still prune coin-infeasible transitions"
         );
+    }
+}
+
+#[cfg(test)]
+mod freewheel_tests {
+    use super::*;
+
+    #[test]
+    fn live_wasm_play_suffix_and_guide_graft_freewheel_past_1200f_and_stop_at_trial_goal() -> Result<()> {
+        let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .ancestors()
+            .map(|p| p.join("baserom.jp.z64"))
+            .find(|p| p.is_file());
+        let Some(rom) = rom else {
+            eprintln!("live WASM search freewheel test skipped: baserom.jp.z64 not found");
+            return Ok(());
+        };
+        let game_gen = obrrt_core::version::generator(rom.to_str().unwrap())?;
+        let mut game = game_gen.create_game()?;
+
+        // Boot straight into Castle Grounds until Mario is controllable and still.
+        let mut prefix_pads = Vec::with_capacity(1800);
+        for i in 0..1680u32 {
+            let mut b = 0u16;
+            if (150..160).contains(&i) || (200..300).contains(&i) {
+                b = obrrt_core::buttons::START_BUTTON;
+            }
+            if i % 2 == 0 {
+                b = obrrt_core::buttons::A_BUTTON;
+            }
+            let pad = GamePad::new(b, 0, 0);
+            game.step_game(pad)?;
+            prefix_pads.push(pad);
+        }
+        let mut st = read_state(&game, prefix_pads.len() as u32, false);
+        while !st.controllable() || st.modal() || st.forward_vel.abs() > 0.5 {
+            let b = if !st.controllable() && ((prefix_pads.len() as u32) & 1) == 0 {
+                obrrt_core::buttons::A_BUTTON
+            } else {
+                0
+            };
+            let pad = GamePad::new(b, 0, 0);
+            game.step_game(pad)?;
+            prefix_pads.push(pad);
+            st = read_state(&game, prefix_pads.len() as u32, false);
+        }
+        let base_frame = prefix_pads.len() as u32;
+
+        // Record a 1,300-frame live route (> old 900f PROP_HOP_MAX_SPAN and > old 320f GUIDE_TRANSPLANT_MAX_FRAMES).
+        const SPAN: usize = 1300;
+        let mut suffix_pads = Vec::with_capacity(SPAN);
+        let mut suffix_sts = Vec::with_capacity(SPAN);
+        for k in 0..SPAN {
+            let pad = if (k / 25) % 2 == 0 {
+                GamePad::new(0, 70, 0)
+            } else {
+                GamePad::new(0, -70, 0)
+            };
+            game.step_game(pad)?;
+            suffix_pads.push(pad);
+            suffix_sts.push(read_state(&game, base_frame + k as u32 + 1, false));
+        }
+
+        // 1. `play_suffix` on a faster arrival MUST freewheel all 1,300 frames in ONE call!
+        let tree_s = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
+        let mut cfg_s = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        cfg_s.trial_from = base_frame;
+        cfg_s.speed.prop_explicit = true;
+        cfg_s.speed.prop = 0.0;
+        let mut search_s = Search::new(&game_gen, tree_s, cfg_s, 85)?;
+        search_s.seed(prefix_pads.clone())?;
+        let src_s = search_s.archive.cells.len() - 1;
+        // Shift route frames by +5 so `base_frame` beats the reference all the way across 1,300f.
+        let mut route_inputs = vec![GamePad::default()];
+        route_inputs.extend_from_slice(&suffix_pads);
+        let mut route_sts = vec![st.clone()];
+        route_sts.extend(suffix_sts.iter().cloned());
+        for s in &mut route_sts {
+            s.frame += 5;
+        }
+        let route = crate::speed::Route::new("grounds_suffix".into(), 0, route_inputs, &route_sts, &search_s.tree);
+        let (r_suf, finished_suf) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route))?;
+        assert!(finished_suf, "locked-on play_suffix must finish cleanly across all 1,300f");
+        assert_eq!(
+            r_suf.inputs.len(),
+            SPAN,
+            "play_suffix must freewheel past 1,200f in ONE hop, got {}f",
+            r_suf.inputs.len()
+        );
+
+        // 2. `play_suffix` with `trial_goal` already satisfied in Castle Grounds (L16 A1) MUST stop immediately!
+        search_s.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        let (r_suf_g, finished_suf_g) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route))?;
+        assert!(finished_suf_g, "play_suffix hitting trial_goal must report finished=true");
+        assert!(
+            r_suf_g.inputs.len() <= 2,
+            "play_suffix must stop immediately at trial_goal, got {}f",
+            r_suf_g.inputs.len()
+        );
+
+        // 3. `play_guide_graft` & `play_guide_transplant` on a `--guide-m64` route MUST freewheel
+        //    all 1,300 frames in ONE call, AND stop immediately when `trial_goal` is satisfied!
+        let tree_g = Tree::load(r#"{"kind":"Root","params":{"grid_log2":7},"children":[{"kind":"Busy"}]}"#)?;
+        let mut cfg_g = Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+        cfg_g.trial_from = base_frame;
+        cfg_g.speed.prop_explicit = true;
+        cfg_g.speed.prop = 0.0;
+        let mut search_g = Search::new(&game_gen, tree_g, cfg_g, 85)?;
+        search_g.seed(prefix_pads.clone())?;
+        let src_g = search_g.archive.cells.len() - 1;
+        let mut g_in = vec![GamePad::default()];
+        g_in.extend_from_slice(&suffix_pads);
+        let mut g_st = vec![st.clone()];
+        g_st.extend(suffix_sts.iter().cloned());
+        search_g.attach_human_guide(
+            "grounds_guide.m64",
+            g_in,
+            &g_st,
+            0,
+            (SPAN + 1) as u32,
+            obrrt_core::version::current(),
+        )?;
+
+        let (r_gg, span_gg, fin_gg, goal_gg) =
+            search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN)?;
+        assert!(fin_gg && !goal_gg, "locked-on play_guide_graft must reach guide end cleanly");
+        assert_eq!(
+            span_gg, SPAN,
+            "play_guide_graft must freewheel all {SPAN}f in ONE call, got {span_gg}f (inputs={})",
+            r_gg.inputs.len()
+        );
+
+        let (r_gt, span_gt) =
+            search_g.play_guide_transplant(src_g, 0, crate::speed::GUIDE_TRANSPLANT_MAX_FRAMES)?;
+        assert_eq!(
+            span_gt, SPAN,
+            "play_guide_transplant must freewheel all {SPAN}f in ONE call, got {span_gt}f (inputs={})",
+            r_gt.inputs.len()
+        );
+
+        search_g.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        let (r_gg_stop, _, fin_gg_stop, goal_gg_stop) =
+            search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN)?;
+        assert!(fin_gg_stop && goal_gg_stop, "play_guide_graft must report goal_reached=true");
+        assert!(
+            r_gg_stop.inputs.len() <= 2,
+            "play_guide_graft must stop immediately at trial_goal, got {}f",
+            r_gg_stop.inputs.len()
+        );
+
+        let (r_gt_stop, _) =
+            search_g.play_guide_transplant(src_g, 0, crate::speed::GUIDE_TRANSPLANT_MAX_FRAMES)?;
+        assert!(
+            r_gt_stop.inputs.len() <= 2,
+            "play_guide_transplant must stop immediately at trial_goal, got {}f",
+            r_gt_stop.inputs.len()
+        );
+        Ok(())
     }
 }
