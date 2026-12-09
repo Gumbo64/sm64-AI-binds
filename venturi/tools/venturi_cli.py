@@ -4077,9 +4077,12 @@ GPU_SCRIPT_MAP = {
     "basins": os.path.join(BASE_DIR, "tools", "gpu_matrix", "scan_passing_basins.py"),
     "reorg": os.path.join(BASE_DIR, "tools", "gpu_matrix", "reorg_planner.py"),
     "screen": os.path.join(BASE_DIR, "tools", "gpu_matrix", "gpu_kernels.py"),
+    "stitch": os.path.join(BASE_DIR, "tools", "gpu_matrix", "auto_gate_stitch.py"),
+    "db-ingest": os.path.join(BASE_DIR, "tools", "gpu_matrix", "segment_db.py"),
+    "db-solve": os.path.join(BASE_DIR, "tools", "gpu_matrix", "gpu_route_dp.py"),
 }
 # Scripts that invoke PyTorch/Triton directly in-process (zero sidecar required!).
-GPU_INPROCESS_ACTIONS = {"mitm", "reorg", "screen"}
+GPU_INPROCESS_ACTIONS = {"mitm", "reorg", "screen", "db-solve"}
 
 
 def cmd_gpu(args):
@@ -4431,7 +4434,7 @@ def main(argv=None):
              "  venturi_cli.py gpu mitm -- --help    # run GPU 2^24 0f-toggle MITM solver\n"
              "  venturi_cli.py gpu midlevel -- --help # run mid-level 0f manip miner\n"
              "  venturi_cli.py gpu reorg -- --help   # run GPU hub-bridge / reorg planner")
-    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen"],
+    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen", "stitch", "db-ingest", "db-solve"],
                     help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
 
