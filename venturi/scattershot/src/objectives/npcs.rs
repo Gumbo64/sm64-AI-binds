@@ -348,14 +348,14 @@ enum RaceKind {
     Penguin,
 }
 
-/// A race in progress (Koopa the Quick or the big penguin): writes
-/// `mario_goal` (bucket of Mario's distance to the finish), `lead` (racer's
-/// distance minus Mario's, in buckets, -4..4; positive = Mario ahead) and
-/// `won` (the finish rule holds or the race recorded a win). Koopa's win
-/// remains keyed after the race, with `reward` marking a pending or spawned
-/// star until it is collected.
+/// A race in progress (Koopa the Quick or the big penguin): while racing,
+/// writes coarse `mario_goal` (`0..=3`), signed `lead` (`-1` behind, `0` close,
+/// `+1` ahead), and `won` (`0`) — at most `4 * 3 = 12` distinct values. Once
+/// `won` is true, omits `mario_goal`/`lead` and writes only `won = 1` plus
+/// optional `reward` (`1` pending, `2` spawned) (`<= 3` values, so post-win
+/// 100-coin routing never bloats). Total distinct values are strictly `<= 15`.
 ///
-/// Example: `{"kind":"KoopaRaceReachFlag","params":{"step":300}}`
+/// Example: `{"kind":"KoopaRaceReachFlag","params":{"step":1600}}`
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct RaceParams {
@@ -415,8 +415,17 @@ impl Objective for Race {
             }
             RaceKind::Penguin => dm < 990.0 && st.pos[2] < g.pos[2],
         };
-        cx.put(0, bk(dm, self.step, 24));
-        cx.put(1, bucket(dr - dm, self.step).clamp(-4, 4));
+        if !won {
+            cx.put(0, bk(dm, self.step, 3));
+            let lead = if dr - dm >= self.step {
+                1
+            } else if dm - dr >= self.step {
+                -1
+            } else {
+                0
+            };
+            cx.put(1, lead);
+        }
         cx.put(2, won as i32);
         cx.all_children();
     }
@@ -985,12 +994,33 @@ mod tests {
         let flag = obj("bhvKoopaRaceEndpoint", 2, [0.0, 0.0, 0.0]);
         let s = with_objects(at(2000.0), vec![ko.clone(), flag.clone()]);
         let far = k("KoopaRaceReachFlag", "{}", &s);
-        assert_eq!(far, vec![(0, 5), (1, 2), (2, 0)]);
+        assert_eq!(far, vec![(0, 3), (1, 1), (2, 0)]);
         let won = k("KoopaRaceReachFlag", "{}", &with_objects(at(300.0), vec![ko.clone(), flag.clone()]));
-        assert_eq!(won[2], (2, 1));
+        assert_eq!(won, vec![(2, 1)], "won state omits mario_goal/lead to prevent post-win bloat");
         // Not racing: silent.
         ko.action = 2;
-        assert!(k("KoopaRaceReachFlag", "{}", &with_objects(at(2000.0), vec![ko, flag])).is_empty());
+        assert!(k("KoopaRaceReachFlag", "{}", &with_objects(at(2000.0), vec![ko.clone(), flag.clone()])).is_empty());
+
+        // Exhaustive sweep across racing distances, leads, and post-win states MUST stay <= 15v (never 415v!).
+        let mut distinct = std::collections::HashSet::new();
+        for &act in &[3, 4, 5, 6] {
+            for &gval in &[0, obrrt_core::KOOPA_RACE_WON] {
+                for mx in (0..=8000).step_by(400) {
+                    for kx in (0..=8000).step_by(800) {
+                        let mut kobj = ko.clone();
+                        kobj.action = act;
+                        kobj.pos[0] = kx as f32;
+                        let mut fobj = flag.clone();
+                        fobj.value = gval;
+                        let key = k("KoopaRaceReachFlag", r#"{"step": 1600}"#, &with_objects(at(mx as f32), vec![kobj, fobj]));
+                        if !key.is_empty() {
+                            distinct.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(distinct.len() <= 15, "KoopaRaceReachFlag must emit <= 15 distinct values, got {}", distinct.len());
     }
 
     #[test]

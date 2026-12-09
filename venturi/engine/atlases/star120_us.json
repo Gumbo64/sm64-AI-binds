@@ -665,7 +665,7 @@
             "kind": "PenguinRaceWin",
             "name": "CCMPenguinRace",
             "params": {
-              "step": 400
+              "step": 1600
             }
           },
           {
@@ -1179,7 +1179,7 @@
             "kind": "KoopaRaceReachFlag",
             "name": "BoBKoopaRace",
             "params": {
-              "step": 300
+              "step": 1600
             }
           },
           {
@@ -4380,7 +4380,7 @@
             "kind": "KoopaRaceReachFlag",
             "name": "THIKoopaRace",
             "params": {
-              "step": 300
+              "step": 1600
             }
           },
           {
