@@ -5776,10 +5776,10 @@
             "name": "TTCThwompNear",
             "params": {
               "bhv": [
-                "bhvThwomp2",
-                "bhvTTC2DRotator"
+                "bhvThwomp2"
               ],
-              "radius": 3500.0
+              "radius": 1600.0,
+              "param2": 0
             },
             "children": [
               {

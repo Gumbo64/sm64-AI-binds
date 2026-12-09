@@ -760,10 +760,11 @@ pub fn squish_state_bin(st: &St) -> i32 {
     }
 }
 
-/// Compact 4-bin anti-bloat lens (`SquishState`, alias `SquishCancel`) so
-/// atlases can cleanly separate active squishes, `squishTimer` pancake
-/// penalties, and instant squish-cancel states (e.g. TTC cancels, Bully
-/// Battery, hard-fall recovery) without archive bloat.
+/// Compact anti-bloat lens (`SquishState`, alias `SquishCancel`) that stays
+/// completely silent on normal frames (`bin == 0`) and failed pancake-penalty
+/// frames (`bin == 2`), emitting ONLY active squish (`1 = ACT_SQUISHED`) and
+/// instant squish-cancel (`3 = prev_action == ACT_SQUISHED && squish_timer == 0`)
+/// so it never multiplies normal course cells.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct SquishState {
     #[serde(default)]
@@ -790,7 +791,11 @@ impl Objective for SquishState {
         {
             return;
         }
-        cx.put(0, squish_state_bin(st));
+        let bin = squish_state_bin(st);
+        if bin == 0 || bin == 2 {
+            return;
+        }
+        cx.put(0, bin);
         cx.all_children();
     }
 }
@@ -816,33 +821,39 @@ mod squish_state_tests {
 
             let bin_of = |s: &St| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
 
-            // 0 = normal
+            // 0 = normal: silent (anti-bloat: never emits on non-squish frames!)
             let normal = st([0.0; 3], 0.0, 14, 1, 0);
-            assert_eq!(bin_of(&normal), Some(0));
+            assert_eq!(squish_state_bin(&normal), 0);
+            assert_eq!(bin_of(&normal), None);
 
             // 1 = active_squish (ACT_SQUISHED)
             let mut active = normal.clone();
             active.action = ACT_SQUISHED;
             active.squish_timer = 0xFF;
+            assert_eq!(squish_state_bin(&active), 1);
             assert_eq!(bin_of(&active), Some(1));
 
-            // 2 = squish_timer_penalty (squish_timer > 0 && !ACT_SQUISHED)
-            // Even when prev_action == ACT_SQUISHED, squish_timer == 30 MUST map to bin 2, not 3!
+            // 2 = squish_timer_penalty (squish_timer > 0 && !ACT_SQUISHED):
+            // squish_state_bin still classifies it as 2 (never 3!), while SquishState stays
+            // silent so failed pancake rollouts never duplicate normal spatial cells.
             let mut penalty = normal.clone();
             penalty.action = ACT_IDLE;
             penalty.prev_action = ACT_SQUISHED;
             penalty.squish_timer = 30;
-            assert_eq!(bin_of(&penalty), Some(2));
+            assert_eq!(squish_state_bin(&penalty), 2);
+            assert_eq!(bin_of(&penalty), None);
 
             // 3 = just_squish_canceled (ACT_SQUISHED -> IDLE with squish_timer == 0)
             let mut canceled = normal.clone();
             canceled.action = ACT_IDLE;
             canceled.prev_action = ACT_SQUISHED;
             canceled.squish_timer = 0;
+            assert_eq!(squish_state_bin(&canceled), 3);
             assert_eq!(bin_of(&canceled), Some(3));
 
             // Wrong level: scoped out (emits nothing for anti-bloat).
-            let other = st([0.0; 3], 0.0, 9, 1, 0);
+            let mut other = active.clone();
+            other.level = 9;
             assert_eq!(bin_of(&other), None);
         }
     }
@@ -859,9 +870,14 @@ mod squish_state_tests {
         let tree = Tree::load(json).unwrap();
         let bin_of = |s: &St| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
 
-        let inside = st([761.0, -4496.0, -856.0], 0.0, 14, 1, 0);
-        let outside = st([2000.0, -4496.0, -856.0], 0.0, 14, 1, 0);
-        assert_eq!(bin_of(&inside), Some(0));
+        let inside_normal = st([761.0, -4496.0, -856.0], 0.0, 14, 1, 0);
+        assert_eq!(bin_of(&inside_normal), None);
+        let mut inside_squished = inside_normal.clone();
+        inside_squished.action = ACT_SQUISHED;
+        inside_squished.squish_timer = 0xFF;
+        assert_eq!(bin_of(&inside_squished), Some(1));
+        let mut outside = inside_squished.clone();
+        outside.pos = [2000.0, -4496.0, -856.0];
         assert_eq!(bin_of(&outside), None);
     }
 }
