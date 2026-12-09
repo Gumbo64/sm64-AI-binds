@@ -1105,7 +1105,7 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 
     // Keep coverage of existing RNG choke points and declarative stitch anchors.
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 36);
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 45);
     assert_eq!(t.stitch_ids.len(), 25);
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "bljany"));
@@ -1199,8 +1199,8 @@ fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
     for (name, area, min_stars, max_stars, pos, seed, timer, timer_mod) in [
         ("PreWFPaintingRng", 1, 15, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 32),
         ("PreBoBPaintingRng", 1, 21, 21, [-5172.0, 437.0, -464.0], 0x89a8, 24121, 0),
-        ("PreHMCPaintingRng", 3, 44, 52, [1456.0, -1074.0, -2585.0], 0x6c64, 65047, 0),
-        ("PreJRBPaintingRng", 1, 68, 68, [4279.0, 522.0, -133.0], 0x649c, 83134, 2),
+        ("PreHMCPaintingRng", 3, 44, 52, [2603.0, -1408.0, -2662.0], 0x6c64, 65047, 0),
+        ("PreJRBPaintingRng", 1, 67, 67, [4251.0, 307.0, -230.0], 0x649c, 83134, 2),
     ] {
         let lens = tree.insts.iter().find(|i| i.name.as_deref() == Some(name)).unwrap();
         let fields = |s: &St| of(&tree.key(s), lens.id as u16);

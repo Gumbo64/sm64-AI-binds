@@ -16,6 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use anyhow::{Context, Result, bail};
 use obrrt_core::read_state;
 use venturi::archive::{Entry, write_m64_pads};
+use venturi::lens_telemetry::LensTelemetry;
 use venturi::objective::Tree;
 use venturi::util::load_m64;
 use sm64_binds::GamePad;
@@ -142,6 +143,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     let mut death_log: Vec<(usize, u16, u8, i16, u8, i8, i16, u32, [f32; 3])> = Vec::new();
     let mut long_jump_frames = 0usize;
     let mut dive_frames = 0usize;
+    let mut lens_tel = LensTelemetry::new(&tree);
 
     for f in 0..=last {
         if f > 0 {
@@ -210,6 +212,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
         }
         active_frames += 1;
         let key: Box<[Entry]> = tree.key(&st).into();
+        lens_tel.observe(&st, &key);
         let grp = tree.group(&st) as usize;
         if grp == 0 {
             root_fallthrough_frames += 1;
@@ -254,6 +257,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
     if cur_run > 0 {
         dwells.push(cur_run);
     }
+    lens_tel.finish();
 
     dwells.sort_unstable();
     let distinct = last_seen.len();
@@ -331,6 +335,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
             "stages_visited": per_stage.len(),
             "per_stage": stages_json,
             "loops_by_location": by_loc,
+            "lens_telemetry": lens_tel.to_json(),
             "pass": pass,
             "failures": gate_failures,
         });
@@ -396,6 +401,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
             println!("  L{lv:2} A{ar} {st:2}* {ky}k : {cnt} loops");
         }
     }
+    lens_tel.print_human();
     if !pass {
         eprintln!("\nGATE FAILED:");
         for msg in &gate_failures {

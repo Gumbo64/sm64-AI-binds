@@ -1,0 +1,9 @@
+{
+  "doc": "Mid-level RNG decomposition for JP SL:100c at rel=900 (f=104940, L10A1, 97c): 4/2049 (0.20%) pass vs 0.39% at entry; 100% RNG-invariant from rel=915.",
+  "target_seeds": [
+    19743,
+    46218,
+    48938,
+    52182
+  ]
+}

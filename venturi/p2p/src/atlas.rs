@@ -17,6 +17,25 @@ pub const BUILTIN: &[(&str, &str)] = &[
 const BUILTIN_BASINS: &[(&str, &str)] = &[
     ("basins/jp_wf100c_rel940_180.json", include_str!("../../engine/atlases/basins/jp_wf100c_rel940_180.json")),
     ("basins/ttc100c_gpu_op8_top512.json", include_str!("../../engine/atlases/basins/ttc100c_gpu_op8_top512.json")),
+    ("basins/jp_bbh100c_rel1875.json", include_str!("../../engine/atlases/basins/jp_bbh100c_rel1875.json")),
+    ("basins/jp_bob100c_rel2100.json", include_str!("../../engine/atlases/basins/jp_bob100c_rel2100.json")),
+    ("basins/jp_hmc100c_rel2205.json", include_str!("../../engine/atlases/basins/jp_hmc100c_rel2205.json")),
+    ("basins/jp_jrb100c_rel525.json", include_str!("../../engine/atlases/basins/jp_jrb100c_rel525.json")),
+    ("basins/jp_sl100c_rel900.json", include_str!("../../engine/atlases/basins/jp_sl100c_rel900.json")),
+    ("basins/jp_ssl100c_rel1065.json", include_str!("../../engine/atlases/basins/jp_ssl100c_rel1065.json")),
+    ("basins/jp_thi100c_rel1755.json", include_str!("../../engine/atlases/basins/jp_thi100c_rel1755.json")),
+    ("basins/jp_ttm100c_rel2220.json", include_str!("../../engine/atlases/basins/jp_ttm100c_rel2220.json")),
+    ("basins/jp_wdw100c_rel1200.json", include_str!("../../engine/atlases/basins/jp_wdw100c_rel1200.json")),
+    ("basins/us_bbh100c_rel1875.json", include_str!("../../engine/atlases/basins/us_bbh100c_rel1875.json")),
+    ("basins/us_bob100c_rel2100.json", include_str!("../../engine/atlases/basins/us_bob100c_rel2100.json")),
+    ("basins/us_hmc100c_rel2205.json", include_str!("../../engine/atlases/basins/us_hmc100c_rel2205.json")),
+    ("basins/us_jrb100c_rel525.json", include_str!("../../engine/atlases/basins/us_jrb100c_rel525.json")),
+    ("basins/us_sl100c_rel900.json", include_str!("../../engine/atlases/basins/us_sl100c_rel900.json")),
+    ("basins/us_ssl100c_rel1065.json", include_str!("../../engine/atlases/basins/us_ssl100c_rel1065.json")),
+    ("basins/us_thi100c_rel1635.json", include_str!("../../engine/atlases/basins/us_thi100c_rel1635.json")),
+    ("basins/us_ttm100c_rel2220.json", include_str!("../../engine/atlases/basins/us_ttm100c_rel2220.json")),
+    ("basins/us_wdw100c_rel1200.json", include_str!("../../engine/atlases/basins/us_wdw100c_rel1200.json")),
+    ("basins/us_wf100c_rel945.json", include_str!("../../engine/atlases/basins/us_wf100c_rel945.json")),
 ];
 
 /// Inline any `BUILTIN_BASINS` referenced via `target_seeds_file` inside a shipped

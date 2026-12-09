@@ -1,0 +1,6 @@
+{
+  "doc": "Mid-level RNG decomposition for JP WDW:100c at rel=1200 (f=111169, L11A2, 75c): 1/2049 (0.05%) pass vs 0.39% at entry; 100% RNG-invariant from rel=1215.",
+  "target_seeds": [
+    15174
+  ]
+}

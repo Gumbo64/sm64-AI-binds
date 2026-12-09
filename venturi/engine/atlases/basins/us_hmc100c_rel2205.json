@@ -1,0 +1,17 @@
+{
+  "doc": "Mid-level RNG decomposition for US HMC:100c at rel=2205 (f=57244, L7A1, 97c): 12/2048 (0.59%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2220.",
+  "target_seeds": [
+    3747,
+    10780,
+    17145,
+    27862,
+    34752,
+    45705,
+    48640,
+    50642,
+    56700,
+    57442,
+    59720,
+    64433
+  ]
+}

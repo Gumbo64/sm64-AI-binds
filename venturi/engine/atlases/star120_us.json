@@ -1059,6 +1059,29 @@
                 }
               }
             ]
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_WF100c_MidRel945_Rng",
+            "doc": "Mid-level RNG decomposition for US WF:100c at rel=945 (f=19357, L24A1, 68c): 222/2049 (10.84%) pass vs 1.54% at entry; 100% RNG-invariant from rel=960.",
+            "params": {
+              "level": 24,
+              "area": 1,
+              "center": [
+                3278.5,
+                3193.4,
+                -1283.5
+              ],
+              "radius": 350.0,
+              "min_stars": 15,
+              "max_stars": 15,
+              "min_coins": 63,
+              "max_coins": 73,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_wf100c_rel945.json"
+            }
           }
         ]
       },
@@ -1283,6 +1306,29 @@
               "star_bhv": "self",
               "max_dist": 1600,
               "step": 400
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_BoB100c_MidRel2100_Rng",
+            "doc": "Mid-level RNG decomposition for US BoB:100c at rel=2100 (f=25757, L9A1, 99c): 81/2049 (3.95%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2115.",
+            "params": {
+              "level": 9,
+              "area": 1,
+              "center": [
+                2975.3,
+                4293.0,
+                -4429.9
+              ],
+              "radius": 350.0,
+              "min_stars": 21,
+              "max_stars": 21,
+              "min_coins": 94,
+              "max_coins": 104,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_bob100c_rel2100.json"
             }
           }
         ]
@@ -1534,6 +1580,29 @@
               "phase_step": 30,
               "phase_bins": 8
             }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_BBH100c_MidRel1875_Rng",
+            "doc": "Mid-level RNG decomposition for US BBH:100c at rel=1875 (f=36998, L4A1, 80c): 1262/2049 (61.59%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1890.",
+            "params": {
+              "level": 4,
+              "area": 1,
+              "center": [
+                -733.0,
+                -2297.7,
+                664.6
+              ],
+              "radius": 350.0,
+              "min_stars": 30,
+              "max_stars": 30,
+              "min_coins": 75,
+              "max_coins": 85,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_bbh100c_rel1875.json"
+            }
           }
         ]
       },
@@ -1607,11 +1676,11 @@
               "level": 6,
               "area": 3,
               "center": [
-                1940,
-                -1060,
-                -2590
+                2603.0,
+                -1408.0,
+                -2662.0
               ],
-              "radius": 560,
+              "radius": 500.0,
               "min_stars": 44,
               "max_stars": 44,
               "controllable_only": true,
@@ -2508,6 +2577,29 @@
               "speed_step": 0,
               "yaw_sectors": 4
             }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_HMC100c_MidRel2205_Rng",
+            "doc": "Mid-level RNG decomposition for US HMC:100c at rel=2205 (f=57244, L7A1, 97c): 12/2048 (0.59%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2220.",
+            "params": {
+              "level": 7,
+              "area": 1,
+              "center": [
+                6146.7,
+                2546.8,
+                4929.2
+              ],
+              "radius": 350.0,
+              "min_stars": 44,
+              "max_stars": 44,
+              "min_coins": 92,
+              "max_coins": 102,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_hmc100c_rel2205.json"
+            }
           }
         ]
       },
@@ -2929,14 +3021,14 @@
               "level": 8,
               "area": 1,
               "min": [
-                -1200.0,
-                1800.0,
-                -1200.0
+                -2500.0,
+                1480.0,
+                -1600.0
               ],
               "max": [
-                1200.0,
+                1400.0,
                 3600.0,
-                1200.0
+                2700.0
               ],
               "grid_log2": 0,
               "rng_buckets": 16,
@@ -3024,6 +3116,29 @@
               "speed_step": 0,
               "vspeed_step": 40,
               "yaw_sectors": 0
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_SSL100c_MidRel1065_Rng",
+            "doc": "Mid-level RNG decomposition for US SSL:100c at rel=1065 (f=72333, L8A1, 57c): 1928/2049 (94.09%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1080.",
+            "params": {
+              "level": 8,
+              "area": 1,
+              "center": [
+                -1344.2,
+                1264.5,
+                4222.1
+              ],
+              "radius": 350.0,
+              "min_stars": 62,
+              "max_stars": 62,
+              "min_coins": 52,
+              "max_coins": 62,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_ssl100c_rel1065.json"
             }
           }
         ]
@@ -3408,6 +3523,29 @@
               "bhv": "bhvBobombBuddyOpensCannon",
               "max_dist": 1000,
               "step": 350
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_JRB100c_MidRel525_Rng",
+            "doc": "Mid-level RNG decomposition for US JRB:100c at rel=525 (f=78248, L12A1, 24c): 42/2049 (2.05%) pass vs 1.54% at entry; 100% RNG-invariant from rel=540.",
+            "params": {
+              "level": 12,
+              "area": 1,
+              "center": [
+                3063.5,
+                -2966.0,
+                -5680.2
+              ],
+              "radius": 350.0,
+              "min_stars": 67,
+              "max_stars": 67,
+              "min_coins": 19,
+              "max_coins": 29,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_jrb100c_rel525.json"
             }
           }
         ]
@@ -3933,6 +4071,29 @@
               "min_red_coins": 6,
               "key_active_state": true
             }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_TTM100c_MidRel2220_Rng",
+            "doc": "Mid-level RNG decomposition for US TTM:100c at rel=2220 (f=89742, L36A1, 97c): 11/2049 (0.54%) pass vs 1.54% at entry; 100% RNG-invariant from rel=2235.",
+            "params": {
+              "level": 36,
+              "area": 1,
+              "center": [
+                -1524.1,
+                -2047.0,
+                -2685.1
+              ],
+              "radius": 350.0,
+              "min_stars": 76,
+              "max_stars": 76,
+              "min_coins": 92,
+              "max_coins": 102,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_ttm100c_rel2220.json"
+            }
           }
         ]
       },
@@ -4280,11 +4441,11 @@
               "level": 13,
               "area": 1,
               "center": [
-                0.0,
-                3277.0,
-                0.0
+                9.0,
+                3230.0,
+                -1512.0
               ],
-              "radius": 650.0,
+              "radius": 750.0,
               "grid_log2": 0,
               "rng_buckets": 12,
               "gt_mod": 0,
@@ -4355,6 +4516,29 @@
               "near_step": 80.0,
               "near_max": 6,
               "near_gate": 700.0
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_THI100c_MidRel1635_Rng",
+            "doc": "Mid-level RNG decomposition for US THI:100c at rel=1635 (f=96264, L13A1, 85c): 1014/2049 (49.49%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1650.",
+            "params": {
+              "level": 13,
+              "area": 1,
+              "center": [
+                7090.3,
+                -1535.0,
+                -3227.3
+              ],
+              "radius": 350.0,
+              "min_stars": 84,
+              "max_stars": 84,
+              "min_coins": 80,
+              "max_coins": 90,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_thi100c_rel1635.json"
             }
           }
         ]
@@ -4741,6 +4925,29 @@
               "phase_step": 30,
               "phase_bins": 8
             }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_SL100c_MidRel900_Rng",
+            "doc": "Mid-level RNG decomposition for US SL:100c at rel=900 (f=101868, L10A1, 97c): 4/2049 (0.20%) pass vs 1.54% at entry; 100% RNG-invariant from rel=915.",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "center": [
+                3160.8,
+                1326.3,
+                -4926.9
+              ],
+              "radius": 350.0,
+              "min_stars": 89,
+              "max_stars": 89,
+              "min_coins": 92,
+              "max_coins": 102,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_sl100c_rel900.json"
+            }
           }
         ]
       },
@@ -4909,9 +5116,9 @@
               "level": 11,
               "area": 1,
               "center": [
-                -2688.0,
-                3328.0,
-                3198.0
+                -2162.0,
+                2304.0,
+                -270.0
               ],
               "radius": 750.0,
               "grid_log2": 0,
@@ -5120,6 +5327,29 @@
               "level": 11,
               "area": 2
             }
+          },
+          {
+            "kind": "RngLens",
+            "name": "US_WDW100c_MidRel1200_Rng",
+            "doc": "Mid-level RNG decomposition for US WDW:100c at rel=1200 (f=110807, L11A2, 75c): 1/2049 (0.05%) pass vs 1.54% at entry; 100% RNG-invariant from rel=1215.",
+            "params": {
+              "level": 11,
+              "area": 2,
+              "center": [
+                -462.6,
+                -1726.5,
+                2178.2
+              ],
+              "radius": 350.0,
+              "min_stars": 100,
+              "max_stars": 100,
+              "min_coins": 70,
+              "max_coins": 80,
+              "controllable_only": true,
+              "rng_buckets": 12,
+              "gt_mod": 0,
+              "target_seeds_file": "basins/us_wdw100c_rel1200.json"
+            }
           }
         ]
       },
@@ -5310,11 +5540,11 @@
               "level": 15,
               "area": 1,
               "center": [
-                1100.0,
-                920.0,
-                -160.0
+                600.0,
+                1150.0,
+                -190.0
               ],
-              "radius": 750.0,
+              "radius": 850.0,
               "grid_log2": 0,
               "rng_buckets": 16,
               "gt_mod": 0,
@@ -5572,17 +5802,17 @@
               "level": 14,
               "area": 1,
               "min": [
-                -1200.0,
-                -4800.0,
-                -1200.0
+                -2400.0,
+                -5500.0,
+                -2400.0
               ],
               "max": [
-                1800.0,
-                -3000.0,
-                1600.0
+                3000.0,
+                -2500.0,
+                2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 24,
+              "rng_buckets": 128,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
@@ -5600,17 +5830,17 @@
               "level": 14,
               "area": 1,
               "min": [
-                -1600.0,
+                -2400.0,
                 -2500.0,
-                -1600.0
+                -2400.0
               ],
               "max": [
-                1600.0,
-                1200.0,
-                1600.0
+                3000.0,
+                1400.0,
+                2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 24,
+              "rng_buckets": 128,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
@@ -5628,17 +5858,17 @@
               "level": 14,
               "area": 1,
               "min": [
-                -1600.0,
+                -2400.0,
                 1400.0,
-                -1600.0
+                -2400.0
               ],
               "max": [
-                1600.0,
-                7400.0,
-                1600.0
+                3000.0,
+                7600.0,
+                2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 16,
+              "rng_buckets": 128,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,

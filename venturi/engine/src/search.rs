@@ -5000,6 +5000,12 @@ impl Search {
         parts.map(|(d, b)| format!("{}:{:.2}({})", d, b.1 / b.0, b.0)).collect::<Vec<_>>().join(" ")
     }
 
+    /// Compact summary of active `RngLens` and critical non-Stage lenses in the archive
+    /// (zero hot-loop cost; computed on demand at print time).
+    pub fn lens_telemetry_line(&self, max_items: usize) -> Option<String> {
+        crate::lens_telemetry::summarize_archive_lenses(&self.tree, &self.archive, max_items).0
+    }
+
     /// Cells whose best was replaced by a faster state, per million frames.
     pub fn improved_per_mframe(&self) -> f64 {
         if self.frames == 0 { 0.0 } else { self.archive.replaced as f64 * 1e6 / self.frames as f64 }
@@ -5055,6 +5061,10 @@ impl Search {
         }
         if let Some(sp) = &self.speed {
             stats["speed"] = sp.json(a, self.frames, &self.cfg.speed);
+        }
+        let (_, lens_j) = crate::lens_telemetry::summarize_archive_lenses(&self.tree, a, 16);
+        if !lens_j.is_null() {
+            stats["lens_telemetry"] = lens_j;
         }
         std::fs::write(format!("{dir}/stats.json.tmp"), stats.to_string())?;
         std::fs::rename(format!("{dir}/stats.json.tmp"), format!("{dir}/stats.json"))?;

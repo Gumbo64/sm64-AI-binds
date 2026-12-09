@@ -1093,6 +1093,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
                 if let Some(dl) = search.directives_line(10) {
                     println!("  directives (kind:tried/met/+cells): {dl}");
                 }
+                if let Some(ll) = search.lens_telemetry_line(8) {
+                    println!("  lenses (name:cells/hits/vals): {ll}");
+                }
                 if let Some(sp) = &search.speed {
                     let (q, seen) = sp.queue_len();
                     let p = &sp.prop;
@@ -1144,6 +1147,9 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
     println!("operators (expansions/+added/^improved): {}", search.operators_line());
     if let Some(dl) = search.directives_line(16) {
         println!("directives (kind:tried/met/+cells): {dl}");
+    }
+    if let Some(ll) = search.lens_telemetry_line(16) {
+        println!("lenses (name:cells/hits/vals): {ll}");
     }
     println!(
         "done: {iter} iterations, {} rollouts, {} cells, {} frames, {:.1}s ({:.0} frames/s), replaced {} ({:.1}/Mframe)",

@@ -1,0 +1,13 @@
+{
+  "doc": "Mid-level RNG decomposition for JP TTM:100c at rel=2220 (f=89937, L36A1, 97c): 8/2049 (0.39%) pass vs 0.78% at entry; 100% RNG-invariant from rel=2235.",
+  "target_seeds": [
+    6028,
+    7460,
+    23758,
+    40985,
+    45156,
+    48288,
+    52106,
+    52731
+  ]
+}
