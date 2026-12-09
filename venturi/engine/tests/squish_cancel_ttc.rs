@@ -77,7 +77,7 @@ fn ttc_live_jp_wasm_squish_cancel_and_lens_bins() -> anyhow::Result<()> {
     assert!(s104.floor_obj.is_some() && s104.ceil_obj.is_some());
     assert!(SquishCancel::applies(s104), "must activate on pre-pinch frame {}", f_squish - 1);
     assert_eq!(squish_state_bin(s104), 0);
-    assert_eq!(lens_bin(s104), Some(0));
+    assert_eq!(lens_bin(s104), None, "SquishState must stay silent on normal non-squish frames");
 
     // 2. Active squish frame (f_squish: ACT_SQUISHED, squishTimer == 0xFF, steep ceiling).
     let s105 = &trace[&f_squish];

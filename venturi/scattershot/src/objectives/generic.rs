@@ -63,6 +63,10 @@ pub struct Near {
     pub bhv: Vec<String>,
     #[serde(default = "near_radius")]
     pub radius: f32,
+    /// Optional filter on object `beh_params` byte 2 (`(beh_params >> 16) & 0xFF`).
+    /// Prevents `bhvTTC2DRotator` decorative gears (`p2 != 0`) from triggering clock-hand gates.
+    #[serde(default)]
+    pub param2: Option<u32>,
     #[serde(skip)]
     addrs: [std::sync::OnceLock<Vec<u32>>; 2],
 }
@@ -84,7 +88,11 @@ impl Objective for Near {
         let v = obrrt_core::version::current() as usize;
         let addrs = self.addrs[v].get_or_init(|| self.bhv.iter().filter_map(|b| bhv_addr(b)).collect());
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
-        if objs.iter().any(|o| addrs.contains(&o.bhv) && dist(o.pos, st.pos) <= self.radius) {
+        if objs.iter().any(|o| {
+            addrs.contains(&o.bhv)
+                && self.param2.is_none_or(|p| (o.beh_params >> 16) & 0xFF == p)
+                && dist(o.pos, st.pos) <= self.radius
+        }) {
             cx.all_children();
         }
     }
@@ -575,5 +583,18 @@ mod tests {
         let other = with_objects(s, vec![obj("bhvKoopa", 1, [100.0, 0.0, 0.0])]);
         assert!(!t.key(&near).is_empty(), "the child speaks near a bob-omb");
         assert!(t.key(&far).is_empty() && t.key(&other).is_empty(), "silent when far or another object");
+
+        // Optional param2 filter excludes decorative bhvTTC2DRotator gears (p2 == 1) while
+        // keeping real rideable clock hands (p2 == 0).
+        let json_p2 = r#"{"kind": "Near", "params": {"bhv": ["bhvTTC2DRotator"], "param2": 0, "radius": 1500},
+            "children": [{"kind": "Still", "params": {}}]}"#;
+        let t_p2 = crate::objective::Tree::load(json_p2).unwrap();
+        let mut s_ttc = st([0.0, 0.0, 0.0], 0.0, 14, 1, 0);
+        s_ttc.action = 0x0C40_0201;
+        let mut decor = obj("bhvTTC2DRotator", 1, [200.0, 0.0, 0.0]);
+        decor.beh_params = 1 << 16; // decorative gear p2=1
+        let hand = obj("bhvTTC2DRotator", 2, [200.0, 0.0, 0.0]); // clock hand p2=0
+        assert!(t_p2.key(&with_objects(s_ttc.clone(), vec![decor])).is_empty(), "p2=1 gear must not trigger param2=0 Near");
+        assert!(!t_p2.key(&with_objects(s_ttc, vec![hand])).is_empty(), "p2=0 clock hand must trigger param2=0 Near");
     }
 }
