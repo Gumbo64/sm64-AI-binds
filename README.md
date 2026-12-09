@@ -4,9 +4,33 @@
 
 | | |
 |---|---|
+| 🏆 **[Watch US 120★ WR `-4f` (`128,804f`, `2026-12-09`)](https://gumbo64.github.io/sm64-viewer/?m64=%2Fsm64-viewer%2Freplays%2Fobrrt2%2Fus-120star-wr-2026-12-09-128804.m64&version=us&start=117150)** | Jump straight to the `V89 RR:S1 -4f` save (`f=117,230`), or [watch from Frame 0](https://gumbo64.github.io/sm64-viewer/?m64=%2Fsm64-viewer%2Freplays%2Fobrrt2%2Fus-120star-wr-2026-12-09-128804.m64&version=us) in your browser (supply your own US ROM). |
 | 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1)** | Frame-aligned side-by-side JP 120★ vs US 120★ WR (`7310M`) playback, per-star Version Δ / Optimised Δ, and divergence inspector. Zero install. |
 | 🗺️ **[Live Interactive Atlas & Gates Explorer](https://gumbo64.github.io/sm64-viewer/?venturi=1&panel=gates)** | `star120_jp` / `star120_us` atlases + time-colored 120★ trajectory + US/JP RNG & GT Gate Inspector. Zero install. |
-| ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Watch the Frame-0 verified JP 120★ run on the real game in your browser (you supply the ROM). |
+| ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Browse and play verified Venturi `.m64` replays on the real game in your browser (you supply the ROM). |
+
+---
+
+## 120★ Benchmark vs. US 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M))
+
+All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (`venturi_cli.py verify --expect-stars 120 --expect-grand-star`). **Attribution & methodology:** [TASVideos 7310M](https://tasvideos.org/7310M) is used as a **reference replay** (`--guide-m64`); our US backport and JP 120★ runs **actively reuse and cross-ROM port inputs from `7310M`**, combined with Venturi’s own search, RNG/phase re-grafting, and autonomous optimisations. Third-party `.m64` replays (including `7310M`) are `.gitignore`d and referenced directly rather than committed.
+
+| Run | ROM | Timestamp (UTC) | Total Frames | 120th Star | Grand Star (`first_hit`) | Delta vs. US `7310M` | Verification & Viewer |
+|---|---|---|---:|---:|---:|---:|---|
+| **US 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M))** | US | `2025` ref | **128,808f** | `127,519` | `128,807` | `0f` (reference) | Human-crafted WR reference replay by Alexpalix1, atmpas, Bretaigne, Crackhex, Krithalith, PlushSM64, FramePerfection, Superdavo0001, et al. ([full credits](https://tasvideos.org/7310M)) |
+| **Venturi US 120★ Backport** *(MVP WR — actively improving)* | US | `2026-12-09 03:31` | **128,804f** | `127,515` | `128,803` | **`-4f`** | ✅ Frame-0 `sm64-binds` **AND** bit-exact real N64 `libmupen64plus` (`L34A1 0x1909`, `120/120`, `15/15` `0x7f`, `rng=0x26bb`, zero RAM edits) · [Watch Save (`f=117,150`)](https://gumbo64.github.io/sm64-viewer/?m64=%2Fsm64-viewer%2Freplays%2Fobrrt2%2Fus-120star-wr-2026-12-09-128804.m64&version=us&start=117150) · [Full Run](https://gumbo64.github.io/sm64-viewer/?m64=%2Fsm64-viewer%2Freplays%2Fobrrt2%2Fus-120star-wr-2026-12-09-128804.m64&version=us) |
+| **Venturi JP 120★ Live Master** *(results not final)* | JP | `2026-12-07 21:38` | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`); actively reuses/ports `7310M` reference inputs + Venturi search & optimisations · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
+
+### What the `-4f` US 120★ Save Is (`2026-12-09 03:31 UTC`)
+- **The `-4f` skip (`V89 RR:S1`, `f=117,230`):** In Rainbow Ride Star 1, `7310M` presses `START` at `f=117,230` to open the pause menu for 4 frames and toggle the camera mode (`cameraSelectionFlags: 0x0 -> 0x4`, switching to Lakitu/Mario cam). Venturi skips that pause-menu camera toggle completely — pressing `A` immediately at `f=117,230` — collecting Star #109 (`RR:S1`) at `f=117,617` (`-4f`) and exiting to the castle upstairs (`L6A2`) at `f=117,732` (`-4f`) with `cameraSelectionFlags = 0x0`.
+- **Closing the `cf=0x0` downstream chain (`V93 TTC:100c+S1` → `V99 BitS + Bowser 3`):** Keeping `cameraSelectionFlags = 0x0` changes camera yaw behavior on every subsequent `R`-button press in the endgame. Venturi re-closed all downstream affected visits (`TTC:100c+S1` through `WMotR` and `BitS`) under `cf=0x0` with exact lockstep (`0.000u` position error past every `R` press in `BitS`), rejoining `7310M`'s final `BitS` / `Bowser 3` inputs at `-4f` (`120★` at `f=127,515`, Grand Star `JUMBO_STAR_CUTSCENE` at `f=128,803`, SHA-256 `5edddff477e9a4bc417205652c761c102352ed5087eab4392606b9a4b1bcf2f3`).
+- **Dual-emulator verification:** Verified from cold boot (Frame 0, zero RAM edits) in both `sm64-binds` WASM (`venturi_cli.py verify --rom us --expect-stars 120 --expect-grand-star`) and headless **real N64 `libmupen64plus`** (`baserom.us.z64` MD5 `20B854B239203BAF6C961B850A4A51A2`), matching bit-exact on `L34A1`, `action=0x00001909`, `pos=[0.000, 307.000, 0.000]`, `stars=120`, `save_bits=120`, `coins=19`, `gRandomSeed16=0x26bb`, and `SaveFlags=0x1f00018f`.
+
+### JP 120★ Breakdown vs. US `7310M` (`+462f` total)
+- **Version Δ (`+112f` net `VERSION_JP` tax):** JP saves frames on Peach intro (`-67f`), bare `JRB:S5` star (`-111f`, no exclamation box), and shorter Eyerok/Wiggler/King Bob-omb/Toad/MIPS dialogs, but pays longer JP dialogs/cutscenes on `CotMC` (`+82f`), `CCM` Snowman (`+33f`), 100-coin dances, and `!BUGFIX_DIALOG_TIME_STOP` (which eliminates US's airborne Boo-dialog merge window).
+- **Act-Selector Padding (`+36f`):** Remaining neutral frames on act selectors used to preserve downstream `gGlobalTimer` / `gRandomSeed16` phase alignment.
+- **Optimised Gameplay Δ (`+324f`):** Concentrated primarily in `THI:100c+S3` (`+142f`) and `BBH:S1` (`+100f`), with **`74` stars tied** and **`9` stars already faster than US `7310M`** (including `TotWC` `-6f` pure gameplay and `WF:S1` `-3f` non-dialog).
+- **Sub-`7310M` Tech Discovered Autonomously by Venturi:** Venturi discovered **1-Frame Wall-Cancel Big Boo Instant Death** (`OBJ_MOVE_HIT_WALL` triggers `boo_stop()` on frame 1 instead of a 32-frame death slide — `-24f` faster than US `7310M` on Big Boo!), generalized via wall-raycast across all three Big Boo fights.
 
 ---
 
@@ -60,39 +84,8 @@ python3 tools/venturi_cli.py invariance out.m64 --at <F> --trials 20 --mode both
 
 No env-var sprawl: every parameter is a native CLI flag (`run` strips inherited `OSS_*`/`OBRRT_*`). Add `--dry-run` to preview the exact command.
 
-📘 **Full CLI Operator Skill (all 18 subcommands, flag placement, search modes & sandboxed workers):** [`.agents/skills/venturi-cli/SKILL.md`](.agents/skills/venturi-cli/SKILL.md)  
+📘 **Full CLI Operator Skill (all 20 subcommands, flag placement, search modes & sandboxed workers):** [`.agents/skills/venturi-cli/SKILL.md`](.agents/skills/venturi-cli/SKILL.md)  
 📋 **Hard guardrails (never call `atlas_search` directly, ≤15 min bounded tests, always Frame-0 `verify`):** [`AGENTS.md`](AGENTS.md)
-
----
-
-## Distributed Multi-Device Search (`venturi-p2p` over Iroh)
-
-Every peer runs its own search, shares replays that found something new, and re-verifies everyone else's replays locally — no peer is trusted.
-
-```sh
-curl -fsSL https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download/join.sh | bash -s -- <ticket>
-docker run --rm -v ./baserom.jp.z64:/rom.z64:ro venturi-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp
-```
-
-No ticket = host (prints one). ROM-less relay: `--seed-only`. Details: [`venturi/p2p/README.md`](venturi/p2p/README.md).
-
----
-
-## 120★ Benchmark vs. US 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M))
-
-All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (`venturi_cli.py verify --expect-stars 120 --expect-grand-star`). **Attribution & methodology:** [TASVideos 7310M](https://tasvideos.org/7310M) is used as a **reference replay** (`--guide-m64`); our JP 120★ run **actively reuses and cross-ROM ports inputs from `7310M`**, combined with Venturi’s own search, RNG/phase re-grafting, and autonomous optimisations. Third-party `.m64` replays (including `7310M`) are `.gitignore`d and referenced directly rather than committed.
-
-| Run | ROM | Total Frames | 120th Star | Grand Star (`first_hit`) | Delta vs. US `7310M` | Source / Methodology |
-|---|---|---:|---:|---:|---:|---|
-| **US 120★ WR Reference ([TASVideos 7310M](https://tasvideos.org/7310M))** | US | **128,808f** | `127,519` | `128,807` | `0f` (reference) | Human-crafted WR reference replay by Alexpalix1, atmpas, Bretaigne, Crackhex, Krithalith, PlushSM64, FramePerfection, Superdavo0001, et al. ([full credits](https://tasvideos.org/7310M)) |
-| **Venturi JP 120★ Live Master** *(results not final)* | JP | **129,270f** | `127,967` | `129,270` | **`+462f`** | ✅ Frame-0 verified (`15/15` courses `0x7f`, `CASTLE=0x1f`, `FLAGS=0x1f00018f`); actively reuses/ports `7310M` reference inputs + Venturi search & optimisations (actively improving) · [Side-by-Side Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1) |
-| **Venturi US 120★ Backport** *(MVP — actively improving)* | US | **128,804f** | `127,515` | `128,803` | **`-4f`** | ✅ Frame-0 verified in `sm64-binds` **AND** bit-exact on real N64 `libmupen64plus` (`L34A1 0x1909`, `120/120` stars, `15/15` courses `0x7f`, `rng=0x26bb`, zero RAM edits); reuses `7310M` reference inputs + Venturi **`V89 RR:S1 -4f`** (`cf=0x0` pause-skip + `V93..BitS` `cf=0x0` lockstep) |
-
-### JP 120★ Breakdown vs. US `7310M` (`+462f` total)
-- **Version Δ (`+112f` net `VERSION_JP` tax):** JP saves frames on Peach intro (`-67f`), bare `JRB:S5` star (`-111f`, no exclamation box), and shorter Eyerok/Wiggler/King Bob-omb/Toad/MIPS dialogs, but pays longer JP dialogs/cutscenes on `CotMC` (`+82f`), `CCM` Snowman (`+33f`), 100-coin dances, and `!BUGFIX_DIALOG_TIME_STOP` (which eliminates US's airborne Boo-dialog merge window).
-- **Act-Selector Padding (`+36f`):** Remaining neutral frames on act selectors used to preserve downstream `gGlobalTimer` / `gRandomSeed16` phase alignment.
-- **Optimised Gameplay Δ (`+324f`):** Concentrated primarily in `THI:100c+S3` (`+142f`) and `BBH:S1` (`+100f`), with **`74` stars tied** and **`9` stars already faster than US `7310M`** (including `TotWC` `-6f` pure gameplay and `WF:S1` `-3f` non-dialog).
-- **Sub-`7310M` Tech Discovered Autonomously by Venturi:** Venturi discovered **1-Frame Wall-Cancel Big Boo Instant Death** (`OBJ_MOVE_HIT_WALL` triggers `boo_stop()` on frame 1 instead of a 32-frame death slide — `-24f` faster than US `7310M` on Big Boo!), generalized via wall-raycast across all three Big Boo fights.
 
 ---
 
@@ -109,7 +102,6 @@ All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (
 | Path | What's there |
 |---|---|
 | [`venturi/engine/`](venturi/engine/README.md) | Core `atlas_search` engine (package `venturi`): atlas format, lenses, directives, flags |
-| [`venturi/p2p/`](venturi/p2p/README.md) | `venturi-p2p` distributed search over iroh |
 | [`venturi/objectives/`](venturi/objectives/) | SM64 domain knowledge: one file per objective/Directive type (coins, doors, grabs, bosses, moves, …) |
 | [`venturi/core/`](venturi/core/) | The search↔domain contract: game snapshots, state reads/hashes, the `Objective` trait |
 | [`venturi/search/`](venturi/search/) | Shared engine pieces: GA attempts, ETA learning, diagnostics, tuning |
@@ -118,6 +110,17 @@ All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (
 | [`.agents/skills/venturi-cli/SKILL.md`](.agents/skills/venturi-cli/SKILL.md) | Universal operator skill for the CLI (flags, modes, verification guardrails, sandboxed worker layer) |
 | [`AGENTS.md`](AGENTS.md) | Hard rules + the 5-step unattended loop (humans & agents) |
 | [`venturi/docs/`](venturi/docs/) | [`HUMAN_TUTORIAL.md`](venturi/docs/HUMAN_TUTORIAL.md) · [`FRAMEWORK_OVERVIEW.md`](venturi/docs/FRAMEWORK_OVERVIEW.md) · [`P2P_MULTI_DEVICE_HANDOFF.md`](venturi/docs/P2P_MULTI_DEVICE_HANDOFF.md) |
-| [`.agents/skills/`](.agents/skills/) | Task guides — start with [framework intuition](.agents/skills/venturi-framework-intuition/SKILL.md) |
+| [`venturi/p2p/`](venturi/p2p/README.md) | Optional `venturi-p2p` distributed search over iroh |
 
-<sub>Legacy code lives in tags: [`archive/pre-oss2-master`](https://github.com/Gumbo64/sm64-AI-binds/tree/archive/pre-oss2-master) (condensed obrrt2) and [`archive/pre-condense`](https://github.com/Gumbo64/sm64-AI-binds/tree/archive/pre-condense) (v1 RRT / scattershot).</sub>
+---
+
+## Optional: Distributed Multi-Device Search (`venturi-p2p` over Iroh)
+
+Every peer runs its own search, shares replays that found something new, and re-verifies everyone else's replays locally — no peer is trusted.
+
+```sh
+curl -fsSL https://github.com/Gumbo64/sm64-AI-binds/releases/latest/download/join.sh | bash -s -- <ticket>
+docker run --rm -v ./baserom.jp.z64:/rom.z64:ro venturi-p2p --rom /rom.z64 --join <ticket> --builtin-atlas star120_jp
+```
+
+No ticket = host (prints one). ROM-less relay: `--seed-only`. Details: [`venturi/p2p/README.md`](venturi/p2p/README.md).
