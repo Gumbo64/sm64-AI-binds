@@ -46,6 +46,7 @@ use super::blj::{
 use super::pausebuf;
 
 const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_BRAKING: u32 = 0x0400_0445;
 const ACT_DECELERATING: u32 = 0x0400_044a;
 /// Site-2 overhang launch crouch-slide coordinate on the `-511` ledge seam.
 const OVERHANG_LAUNCH: [f32; 3] = [-2309.9, -511.0, 4751.0];
@@ -572,10 +573,13 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
         let r = aim_yaw as f32 * std::f32::consts::TAU / 65536.0;
         let (sin13, cos13) = (r.sin(), r.cos());
         let slope13 = cos13 / sin13;
-        let pre = [tx - 60.0 * sin13, OVERHANG_LAUNCH[1], tz - 60.0 * cos13 - 2.6];
+        let pre = [tx - 150.0 * sin13, OVERHANG_LAUNCH[1], tz - 150.0 * cos13 - 2.0];
         let d_t = s.hdist(target);
 
-        if d_t > 188.0 || s.pos[0] > -2240.0 {
+        if d_t > 188.0
+            || s.pos[0] > tx + 10.0
+            || (s.pos[0] > pre[0] && yaw_err(s.yaw as i32, aim_yaw) > 4000)
+        {
             let ty = yaw_to(s.pos, pre) + gx * 4;
             let (sx, sy) = stick_tilt_yaw(ty, s.cam_yaw, 127.0);
             (GamePad::new(r_btn, sx, sy), false)
@@ -594,10 +598,10 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
             let ty = aim_yaw + (err_z * err_gain).clamp(-err_clamp, err_clamp) as i32 + gx * 4;
             // Exact SM64 ground deceleration with neutral `(0, 0)` is -4.0 u/f -> stopping distance `(fv^2 - 169)/8`.
             let d_coast = ((s.forward_vel * s.forward_vel - 169.0) / 8.0).max(0.0);
-            if s.forward_vel > 14.6 && d_t > 35.0 {
-                if s.forward_vel < 26.0
-                    && d_t > d_coast + 25.0
-                    && (err_z.abs() > 1.0 || yaw_err(s.yaw as i32, aim_yaw) > 300)
+            if s.forward_vel > 14.6 && d_t > 12.0 {
+                if yaw_err(s.yaw as i32, ty) > 1200
+                    || (d_t > d_coast + 25.0
+                        && (err_z.abs() > 1.0 || yaw_err(s.yaw as i32, aim_yaw) > 300))
                 {
                     let (sx, sy) = stick_tilt_yaw(ty, s.cam_yaw, 38.0);
                     (GamePad::new(r_btn, sx, sy), d_t <= 60.0)
@@ -625,7 +629,7 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
                     && x_after_cs <= tx + 24.0
                     && ye <= 250
                     && (10.5..=17.0).contains(&s.forward_vel);
-                let will_hit = matches!(s.action, ACT_WALKING | ACT_DECELERATING)
+                let will_hit = matches!(s.action, ACT_WALKING | ACT_BRAKING | ACT_DECELERATING)
                     && (-1.95..=-1.35).contains(&dz_edge)
                     && (tight_ok || edge_fallback)
                     && !held_z;
@@ -1345,6 +1349,20 @@ mod tests {
             p_ok.button,
             A_BUTTON | Z_TRIG,
             "seam-aligned ACT_CROUCH_SLIDE at OVERHANG_LAUNCH must fire A+Z"
+        );
+
+        // Close high-speed aligned approach (`d_t=27.3`, `fv=19.8`, `yaw=13550`) must coast (0,0)
+        // down into the `[10.5, 17.0]` launch window instead of settling at `fv=18.8`!
+        let mut fast_close = st(LEVEL_THI, THI_HUGE_AREA, [-2336.2, -511.0, 4743.1], ACT_BRAKING);
+        fast_close.forward_vel = 19.8;
+        fast_close.yaw = 13550;
+        fast_close.cam_yaw = 400;
+        fast_close.cam_selection = 0x0004;
+        let p_coast = ov.pad(&[fast_close], &[], GamePad::new(0, 0, 0));
+        assert_eq!(
+            (p_coast.stick_x, p_coast.stick_y),
+            (0, 0),
+            "aligned fast close approach (d_t=27, fv=19.8) must coast (0,0) to hit launch speed"
         );
     }
 }
