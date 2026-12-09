@@ -437,12 +437,50 @@ mod tests {
         bag.action = 3;
         let near = with_objects(
             st([-2500.0, 1150.0, -3850.0], 0.0, 10, 1, 0),
-            vec![bag, obj("bhvYellowCoin", 1, [-2510.0, 1150.0, -3860.0])],
+            vec![bag.clone(), obj("bhvYellowCoin", 1, [-2510.0, 1150.0, -3860.0])],
         );
         let km = mb_tree.key(&near);
         assert_eq!(km.iter().find(|e| e.1 == 0).map(|e| e.2), Some(3));
         assert_eq!(km.iter().find(|e| e.1 == 1).map(|e| e.2), Some(1));
         assert_eq!(km.iter().find(|e| e.1 == 2).map(|e| e.2), Some(1));
+
+        // Silent once 100 coins reached or 100c star collected, or with no nearby Moneybag.
+        let mut at100 = near.clone();
+        at100.coins = 100;
+        assert!(mb_tree.key(&at100).is_empty(), "MoneybagDupeLens must be silent at >= 100 coins");
+        let mut has100 = near.clone();
+        has100.course = 10;
+        has100.course_stars[9] |= 1 << 6;
+        assert!(mb_tree.key(&has100).is_empty(), "MoneybagDupeLens must be silent after 100c star");
+        let coins_only = with_objects(
+            st([-2500.0, 1150.0, -3850.0], 0.0, 10, 1, 0),
+            vec![obj("bhvYellowCoin", 1, [-2510.0, 1150.0, -3860.0])],
+        );
+        assert!(mb_tree.key(&coins_only).is_empty(), "MoneybagDupeLens must be silent with 0 live moneybags");
+
+        // Exhaustive sweep across phases, bag counts, and coin counts MUST stay <= 16v (never 196v!).
+        let mut distinct = std::collections::HashSet::new();
+        for act in 0..=7 {
+            for nbags in 1..=5 {
+                for ncoins in 0..=10 {
+                    let mut objs_v = Vec::new();
+                    for bi in 0..nbags {
+                        let mut b = obj("bhvMoneybag", bi as u16, [-2550.0, 1150.0, -3900.0]);
+                        b.action = act;
+                        objs_v.push(b);
+                    }
+                    for ci in 0..ncoins {
+                        objs_v.push(obj("bhvYellowCoin", (10 + ci) as u16, [-2510.0, 1150.0, -3860.0]));
+                    }
+                    let s = with_objects(st([-2500.0, 1150.0, -3850.0], 0.0, 10, 1, 0), objs_v);
+                    let k = mb_tree.key(&s);
+                    if !k.is_empty() {
+                        distinct.insert(k);
+                    }
+                }
+            }
+        }
+        assert!(distinct.len() <= 16, "MoneybagDupeLens must emit <= 16 distinct values, got {}", distinct.len());
 
         let cb_json = r#"{"kind":"CorkBoxDupeLens","params":{"level":12,"area":1}}"#;
         let cb_tree = crate::objective::Tree::load(cb_json).unwrap();
@@ -454,7 +492,7 @@ mod tests {
         );
         s_cb.held_slot = Some(7);
         let kc = cb_tree.key(&s_cb);
-        assert_eq!(kc.iter().find(|e| e.1 == 0).map(|e| e.2), Some((1 << 3) | 1));
+        assert_eq!(kc.iter().find(|e| e.1 == 0).map(|e| e.2), Some((1 << 2) | 1));
         assert_eq!(kc.iter().find(|e| e.1 == 1).map(|e| e.2), Some(1));
     }
 
@@ -599,6 +637,10 @@ impl Objective for MoneybagDupeLens {
         if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
             return;
         }
+        // Silent once 100 coins reached or 100c star collected.
+        if st.coins >= 100 || ((1..=15).contains(&st.course) && st.has_star(st.course, 6)) {
+            return;
+        }
         if let (Some(p), Some(r)) = (self.pos, self.radius)
             && dist_sq_3(st.pos, p) > r * r
         {
@@ -612,7 +654,8 @@ impl Objective for MoneybagDupeLens {
 
         let mut phase = 0i32;
         let mut live_bags = 0i32;
-        let mut nearby_coins = 0i32;
+        let mut bag_near_mario = false;
+        let mut has_nearby_coins = false;
         for o in objs {
             if Some(o.bhv) == bag_bhv || Some(o.bhv) == hidden_bhv {
                 if let (Some(p), Some(r)) = (self.pos, self.radius)
@@ -621,24 +664,30 @@ impl Objective for MoneybagDupeLens {
                     continue;
                 }
                 live_bags += 1;
+                if dist_sq_3(o.pos, st.pos) <= 750.0 * 750.0 {
+                    bag_near_mario = true;
+                }
                 if o.action > 0 {
                     phase = phase.max(o.action);
                 }
-            } else if (Some(o.bhv) == yc_bhv || Some(o.bhv) == myc_bhv)
+            } else if !has_nearby_coins
+                && (Some(o.bhv) == yc_bhv || Some(o.bhv) == myc_bhv)
                 && dist_sq_3(o.pos, st.pos) <= 600.0 * 600.0
             {
-                nearby_coins += 1;
+                has_nearby_coins = true;
             }
         }
-        if live_bags > 0 || nearby_coins > 0 {
-            cx.put(0, phase.clamp(0, 7));
-            cx.put(1, live_bags.min(4));
-            cx.put(2, nearby_coins.min(8));
+        // Anti-bloat cap: fire ONLY near a live Moneybag, with <= 4 * 2 * 2 = 16 distinct values!
+        if live_bags > 0 && bag_near_mario {
+            cx.put(0, phase.clamp(0, 3));
+            cx.put(1, live_bags.min(2));
+            cx.put(2, has_nearby_coins as i32);
         }
     }
 }
 
-/// Keys cork box breakable dupe state (held / action + nearby spawned coins).
+/// Keys cork box breakable dupe state (held / action + nearby spawned coins),
+/// capped to <= 16 distinct values (`2 held * 4 act * 2 coins`).
 #[derive(Debug, Clone, Deserialize)]
 pub struct CorkBoxDupeLens {
     #[serde(default)]
@@ -664,6 +713,9 @@ impl Objective for CorkBoxDupeLens {
         if self.level.is_some_and(|l| st.level != l) || self.area.is_some_and(|a| st.area != a) {
             return;
         }
+        if st.coins >= 100 || ((1..=15).contains(&st.course) && st.has_star(st.course, 6)) {
+            return;
+        }
         if let (Some(p), Some(r)) = (self.pos, self.radius)
             && dist_sq_3(st.pos, p) > r * r
         {
@@ -677,7 +729,7 @@ impl Objective for CorkBoxDupeLens {
 
         let mut held = false;
         let mut max_act = 0i32;
-        let mut nearby_coins = 0i32;
+        let mut has_nearby_coins = false;
         for o in objs {
             if Some(o.bhv) == box_bhv || Some(o.bhv) == small_bhv {
                 let is_held = Some(o.slot) == st.held_slot;
@@ -685,15 +737,16 @@ impl Objective for CorkBoxDupeLens {
                     held |= is_held;
                     max_act = max_act.max(o.action);
                 }
-            } else if (Some(o.bhv) == yc_bhv || Some(o.bhv) == myc_bhv)
+            } else if !has_nearby_coins
+                && (Some(o.bhv) == yc_bhv || Some(o.bhv) == myc_bhv)
                 && dist_sq_3(o.pos, st.pos) <= 600.0 * 600.0
             {
-                nearby_coins += 1;
+                has_nearby_coins = true;
             }
         }
-        if held || max_act > 0 || nearby_coins > 0 {
-            cx.put(0, ((held as i32) << 3) | (max_act & 7));
-            cx.put(1, nearby_coins.min(8));
+        if held || max_act > 0 {
+            cx.put(0, ((held as i32) << 2) | max_act.clamp(0, 3));
+            cx.put(1, has_nearby_coins as i32);
         }
     }
 }

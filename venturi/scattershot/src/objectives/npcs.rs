@@ -196,7 +196,12 @@ impl Npc {
             rest_offset: p.rest_offset,
             track_pos: p.track_pos.unwrap_or(false),
             grid_log2: p.grid_log2.unwrap_or(8),
-            max_dist: p.max_dist,
+            // Anti-bloat default: stay silent beyond 1600u unless explicitly set (<= 0 disables).
+            max_dist: match p.max_dist {
+                Some(m) if m <= 0.0 => None,
+                Some(m) => Some(m),
+                None => Some(1600.0),
+            },
             skip_if_save_flag: p.skip_if_save_flag,
             key_holding: p.key_holding.unwrap_or(true),
         })
@@ -319,7 +324,7 @@ fn preset(kind: &str) -> Option<NpcParams> {
         },
         "HootWake" => NpcParams { bhv: s("bhvHoot"), flags: Some(true), rest_offset: Some(HOOT_REST), ..d },
         "HootRide" => NpcParams { bhv: s("bhvHoot"), flags: Some(true), mario_actions: Some(vec![ACT_RIDING_HOOT]), ..d },
-        "KoopaRaceClaim" => NpcParams { bhv: s("bhvKoopa"), param2: Some(vec![2, 3]), star_bhv: Some("self".into()), ..d },
+        "KoopaRaceClaim" => NpcParams { bhv: s("bhvKoopa"), param2: Some(vec![2, 3]), star_bhv: Some("self".into()), max_dist: Some(1200.0), ..d },
         "PenguinRaceTalk" | "PenguinRaceClaim" => NpcParams {
             bhv: s("bhvRacingPenguin"), star_bhv: Some("self".into()), flags: Some(true), ..d
         },
@@ -343,14 +348,14 @@ enum RaceKind {
     Penguin,
 }
 
-/// A race in progress (Koopa the Quick or the big penguin): writes
-/// `mario_goal` (bucket of Mario's distance to the finish), `lead` (racer's
-/// distance minus Mario's, in buckets, -4..4; positive = Mario ahead) and
-/// `won` (the finish rule holds or the race recorded a win). Koopa's win
-/// remains keyed after the race, with `reward` marking a pending or spawned
-/// star until it is collected.
+/// A race in progress (Koopa the Quick or the big penguin): while racing,
+/// writes coarse `mario_goal` (`0..=3`), signed `lead` (`-1` behind, `0` close,
+/// `+1` ahead), and `won` (`0`) — at most `4 * 3 = 12` distinct values. Once
+/// `won` is true, omits `mario_goal`/`lead` and writes only `won = 1` plus
+/// optional `reward` (`1` pending, `2` spawned) (`<= 3` values, so post-win
+/// 100-coin routing never bloats). Total distinct values are strictly `<= 15`.
 ///
-/// Example: `{"kind":"KoopaRaceReachFlag","params":{"step":300}}`
+/// Example: `{"kind":"KoopaRaceReachFlag","params":{"step":1600}}`
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct RaceParams {
@@ -410,8 +415,17 @@ impl Objective for Race {
             }
             RaceKind::Penguin => dm < 990.0 && st.pos[2] < g.pos[2],
         };
-        cx.put(0, bk(dm, self.step, 24));
-        cx.put(1, bucket(dr - dm, self.step).clamp(-4, 4));
+        if !won {
+            cx.put(0, bk(dm, self.step, 3));
+            let lead = if dr - dm >= self.step {
+                1
+            } else if dm - dr >= self.step {
+                -1
+            } else {
+                0
+            };
+            cx.put(1, lead);
+        }
         cx.put(2, won as i32);
         cx.all_children();
     }
@@ -980,12 +994,33 @@ mod tests {
         let flag = obj("bhvKoopaRaceEndpoint", 2, [0.0, 0.0, 0.0]);
         let s = with_objects(at(2000.0), vec![ko.clone(), flag.clone()]);
         let far = k("KoopaRaceReachFlag", "{}", &s);
-        assert_eq!(far, vec![(0, 5), (1, 2), (2, 0)]);
+        assert_eq!(far, vec![(0, 3), (1, 1), (2, 0)]);
         let won = k("KoopaRaceReachFlag", "{}", &with_objects(at(300.0), vec![ko.clone(), flag.clone()]));
-        assert_eq!(won[2], (2, 1));
+        assert_eq!(won, vec![(2, 1)], "won state omits mario_goal/lead to prevent post-win bloat");
         // Not racing: silent.
         ko.action = 2;
-        assert!(k("KoopaRaceReachFlag", "{}", &with_objects(at(2000.0), vec![ko, flag])).is_empty());
+        assert!(k("KoopaRaceReachFlag", "{}", &with_objects(at(2000.0), vec![ko.clone(), flag.clone()])).is_empty());
+
+        // Exhaustive sweep across racing distances, leads, and post-win states MUST stay <= 15v (never 415v!).
+        let mut distinct = std::collections::HashSet::new();
+        for &act in &[3, 4, 5, 6] {
+            for &gval in &[0, obrrt_core::KOOPA_RACE_WON] {
+                for mx in (0..=8000).step_by(400) {
+                    for kx in (0..=8000).step_by(800) {
+                        let mut kobj = ko.clone();
+                        kobj.action = act;
+                        kobj.pos[0] = kx as f32;
+                        let mut fobj = flag.clone();
+                        fobj.value = gval;
+                        let key = k("KoopaRaceReachFlag", r#"{"step": 1600}"#, &with_objects(at(mx as f32), vec![kobj, fobj]));
+                        if !key.is_empty() {
+                            distinct.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(distinct.len() <= 15, "KoopaRaceReachFlag must emit <= 15 distinct values, got {}", distinct.len());
     }
 
     #[test]
@@ -1087,5 +1122,26 @@ mod tests {
     fn bad_params_error() {
         assert!(crate::objectives::build("NpcTalk", &serde_json::json!({})).is_err());
         assert!(crate::objectives::build("NpcTalk", &serde_json::json!({"bhv": "bhvYoshi"})).is_ok());
+    }
+
+    #[test]
+    fn npc_default_max_dist_silences_far_cells_and_bounds_distinct_values() {
+        // Default NpcTalk (1600u) and KoopaRaceClaim (1200u) stay silent far across the course
+        // so they never multiply 100% of course cells by 38x!
+        let mut ko = obj("bhvKoopa", 1, [0.0, 0.0, 0.0]);
+        ko.beh_params = (2 << 24) | (3 << 16);
+        let far = with_objects(at(2500.0), vec![ko.clone()]);
+        assert!(k("NpcTalk", r#"{"bhv": ["bhvKoopa"], "param2": [3]}"#, &far).is_empty());
+        assert!(k("KoopaRaceClaim", "{}", &far).is_empty());
+
+        let mid = with_objects(at(1400.0), vec![ko.clone()]);
+        assert!(!k("NpcTalk", r#"{"bhv": ["bhvKoopa"], "param2": [3]}"#, &mid).is_empty());
+        assert!(k("KoopaRaceClaim", "{}", &mid).is_empty(), "KoopaRaceClaim default max_dist is 1200u");
+
+        let mut distinct = std::collections::HashSet::new();
+        for x in (0..=1600).step_by(50) {
+            distinct.insert(k("KoopaRaceClaim", "{}", &with_objects(at(x as f32), vec![ko.clone()])));
+        }
+        assert!(distinct.len() <= 6, "KoopaRaceClaim must stay compact, got {} distinct keys", distinct.len());
     }
 }

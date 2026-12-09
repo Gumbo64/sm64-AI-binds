@@ -461,8 +461,12 @@ impl Objective for RngLens {
         let seed_match = !has_seed_targets || self.target_seeds.binary_search(&st.rng_seed).is_ok();
         let gt_match = !has_gt_targets || gt_phase.is_some_and(|g| self.target_gt_mods.binary_search(&g).is_ok());
         let is_hit = (has_seed_targets || has_gt_targets) && seed_match && gt_match;
-        let rng_val = if (has_seed_targets && is_hit) || self.rng_buckets >= 65_536 {
+        let rng_val = if self.rng_buckets >= 65_536 {
             i32::from(st.rng_seed)
+        } else if is_hit {
+            // Collapse all target-basin hits into a single Milestone Lane (`rng=0, hit=1`),
+            // so wide passing basins (50..5000 seeds) never explode into per-seed buckets!
+            0
         } else if self.rng_buckets > 0 {
             let h = obrrt_core::state_hash::fnv1a_32_step(
                 obrrt_core::state_hash::FNV32_OFFSET,
@@ -689,7 +693,7 @@ mod tests {
         let kb = tree.key(&s_b);
         assert_ne!(ka, kb, "distinct RNG seeds at same choke point survive side-by-side");
         assert_eq!(ka.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2), Some(3));
-        assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(4660));
+        assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(0));
         assert_eq!(kb.iter().find(|e| e.0 == 1 && e.1 == 2).map(|e| e.2), Some(1));
         assert!(ka.iter().find(|e| e.0 == 1 && e.1 == 2).is_none());
 
@@ -811,9 +815,9 @@ mod tests {
         let tree_both = Tree::load(json_both).unwrap();
         let mut s2 = st([0.0, 0.0, 0.0], 20.0, 14, 1, 1);
         s2.rng_seed = 4660;
-        s2.global_timer = 5; // seed OK, gt=5 OK -> hit + exact seed!
+        s2.global_timer = 5; // seed OK, gt=5 OK -> hit + collapsed milestone bucket 0 (no per-seed bloat)!
         assert!(has_hit(&tree_both, &s2));
-        assert_eq!(tree_both.key(&s2).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(4660));
+        assert_eq!(tree_both.key(&s2).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(0));
 
         // Seed OK, gt=3 miss -> NOT hit!
         s2.global_timer = 3;
@@ -823,6 +827,46 @@ mod tests {
         s2.rng_seed = 9999;
         s2.global_timer = 5;
         assert!(!has_hit(&tree_both, &s2));
+
+        // 3. Wide passing basin (500 target seeds) with rng_buckets=12, gt_mod=0 MUST stay bounded
+        //    at <= rng_buckets + 1 (13) distinct key tuples — NEVER 500x per-seed bloat!
+        let seeds: Vec<u16> = (1..=500).map(|i| (i * 97) as u16).collect();
+        let json_wide = serde_json::json!({
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "WideBasin",
+                "params": {
+                    "level": 13,
+                    "area": 1,
+                    "center": [0.0, 0.0, 0.0],
+                    "radius": 350.0,
+                    "rng_buckets": 12,
+                    "gt_mod": 0,
+                    "target_seeds": seeds,
+                }
+            }]
+        })
+        .to_string();
+        let tree_wide = Tree::load(&json_wide).unwrap();
+        let mut distinct = std::collections::HashSet::new();
+        let mut hit_count = 0usize;
+        let mut s3 = st([0.0, 0.0, 0.0], 20.0, 13, 1, 1);
+        for seed in 0..2000u16 {
+            s3.rng_seed = seed;
+            let k: Vec<(u8, i32)> = tree_wide.key(&s3).into_iter().filter(|e| e.0 == 1).map(|e| (e.1, e.2)).collect();
+            if k.iter().any(|&(f, v)| f == 2 && v == 1) {
+                hit_count += 1;
+            }
+            distinct.insert(k);
+        }
+        assert!(hit_count >= 15, "wide basin must hit multiple target seeds");
+        assert!(
+            distinct.len() <= 13,
+            "wide passing basin must emit <= rng_buckets+1 (13) distinct values, got {}",
+            distinct.len()
+        );
     }
 
     #[test]

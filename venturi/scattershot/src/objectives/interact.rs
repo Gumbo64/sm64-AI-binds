@@ -718,6 +718,9 @@ impl Objective for ShellRide {
         if !riding && free.is_none() {
             return;
         }
+        if !riding && let Some(o) = free && self.gate.max_dist.is_some_and(|m| dist(st.pos, o.pos) > m) {
+            return;
+        }
         cx.put(0, riding as i32);
         cx.put(1, match free {
             Some(o) if !riding => bucket(dist(st.pos, o.pos), self.step),

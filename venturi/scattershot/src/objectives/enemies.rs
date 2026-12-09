@@ -252,7 +252,7 @@ impl Objective for EnemyHit {
         // Mario's azimuth from the enemy, an s16-style angle (0 = +z).
         let azimuth = (st.pos[0] - e.pos[0]).atan2(st.pos[2] - e.pos[2]) / std::f32::consts::TAU * 65536.0;
         let azimuth = azimuth.round() as i32;
-        cx.put(0, bucket(d, self.step));
+        cx.put(0, bucket(d, self.step).min(12));
         cx.put(1, held.is_some() as i32);
         cx.put(
             2,
@@ -314,24 +314,24 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
         // bully.rs: INTERACT_BULLY = 131072 (layout.rs); big bullies are bosses.
         "BullyPushOff" => json!({"interact": 131072, "exclude_bhv": ["bhvBigBully", "bhvBigBullyWithMinions", "bhvBigChillBully"],
             "dead_actions": [100, 101], "home_step": 250.0, "max_dist": 2500.0}),
-        "ChuckyaThrow" => json!({"bhv": "bhvChuckya", "approach_sectors": 8, "approach_range": 500.0}),
-        "BobombThrow" => json!({"bhv": "bhvBobomb", "dead_actions": [3]}),
+        "ChuckyaThrow" => json!({"bhv": "bhvChuckya", "approach_sectors": 8, "approach_range": 500.0, "max_dist": 1600.0}),
+        "BobombThrow" => json!({"bhv": "bhvBobomb", "dead_actions": [3], "max_dist": 1600.0}),
         "BooHitFromBehind" => json!({"bhv": ["bhvBoo", "bhvGhostHuntBoo", "bhvMerryGoRoundBoo", "bhvBooWithCage"],
-            "dead_actions": [3, 4], "approach_sectors": 8, "approach_range": 500.0}),
+            "dead_actions": [3, 4], "approach_sectors": 8, "approach_range": 500.0, "max_dist": 1600.0}),
         "MrICircle" => json!({"bhv": "bhvMrI", "dead_actions": [3], "orbit_sectors": 8, "eyaw_sectors": 8, "max_dist": 800.0}),
         "MrBlizzardCircle" => json!({"bhv": "bhvMrBlizzard", "dead_actions": [6], "orbit_sectors": 8, "eyaw_sectors": 8,
             "max_dist": 1000.0, "key_cap": true}),
         // klepto.rs: struck = action 6; star one has 2nd param byte != 0 (SSL star 8/0), cap one waits for 0/1.
         "KleptoHit" => json!({"bhv": "bhvKlepto", "dead_actions": [6], "star": [8, 0], "max_dist": 2500.0, "raw_action": true}),
         // ukiki.rs: cage Ukiki param2 0 (TTM star 12/1, dead at go-to-cage 4), cap Ukiki param2 1.
-        "UkikiToCage" => json!({"bhv": ["bhvUkiki", "bhvMacroUkiki"], "param2": 0, "dead_actions": [4], "star": [12, 1]}),
-        "UkikiRetrieveCap" => json!({"bhv": ["bhvUkiki", "bhvMacroUkiki"], "param2": 1, "capless": true, "key_cap": true}),
+        "UkikiToCage" => json!({"bhv": ["bhvUkiki", "bhvMacroUkiki"], "param2": 0, "dead_actions": [4], "star": [12, 1], "max_dist": 1600.0, "step": 400.0}),
+        "UkikiRetrieveCap" => json!({"bhv": ["bhvUkiki", "bhvMacroUkiki"], "param2": 1, "capless": true, "key_cap": true, "max_dist": 1600.0}),
         "WhompGroundPound" => json!({"bhv": "bhvSmallWhomp", "dead_actions": [8], "actions": [3, 4, 5, 6], "dy_step": 60.0,
             "approach_sectors": 8, "max_dist": 1500.0}),
         "PiranhaPlantSneak" => json!({"bhv": "bhvPiranhaPlant", "dead_actions": [5, 6, 7], "speed_step": 5.0, "max_dist": 1500.0}),
-        "FirePiranhaHit" => json!({"bhv": "bhvFirePiranhaPlant", "param2_nonzero": true, "dead_health": 0, "key_health": true}),
+        "FirePiranhaHit" => json!({"bhv": "bhvFirePiranhaPlant", "param2_nonzero": true, "dead_health": 0, "key_health": true, "max_dist": 1200.0, "step": 400.0}),
         "MoneybagReveal" => json!({"bhv": "bhvMoneybagHidden", "dead_actions": [1], "max_dist": 1500.0}),
-        "MoneybagStomp" => json!({"bhv": "bhvMoneybag", "dead_actions": [4, 5], "dy_step": 80.0}),
+        "MoneybagStomp" => json!({"bhv": "bhvMoneybag", "dead_actions": [4, 5], "dy_step": 80.0, "max_dist": 1600.0}),
         _ => return None,
     };
     Some(preset(d, params))
@@ -479,5 +479,27 @@ mod tests {
     #[test]
     fn unknown_kind_is_none() {
         assert!(build("Nope", &Value::Null).is_none());
+    }
+
+    #[test]
+    fn fire_piranha_and_ukiki_silent_when_far_and_bounded_values() {
+        let mk_plant = |x: f32, h: i32| {
+            let mut o = obj("bhvFirePiranhaPlant", 1, [x, 0.0, 0.0]);
+            o.beh_params = 1 << 16;
+            o.health = h;
+            with_objects(at(0.0), vec![o])
+        };
+        assert!(key("FirePiranhaHit", "{}", &mk_plant(2000.0, 2)).is_empty(), "must be silent far across THI");
+        let mut distinct = std::collections::HashSet::new();
+        for x in (0..=1200).step_by(50) {
+            for h in [1, 2] {
+                distinct.insert(key("FirePiranhaHit", "{}", &mk_plant(x as f32, h)));
+            }
+        }
+        assert!(distinct.len() <= 8, "FirePiranhaHit must emit <= 8 distinct values, got {}", distinct.len());
+
+        let mut ukiki = obj("bhvUkiki", 1, [2500.0, 0.0, 0.0]);
+        ukiki.beh_params = 0;
+        assert!(key("UkikiToCage", "{}", &with_objects(at(0.0), vec![ukiki])).is_empty(), "UkikiToCage must be silent > 1600u");
     }
 }

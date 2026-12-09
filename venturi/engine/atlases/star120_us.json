@@ -665,7 +665,7 @@
             "kind": "PenguinRaceWin",
             "name": "CCMPenguinRace",
             "params": {
-              "step": 400
+              "step": 1600
             }
           },
           {
@@ -1179,7 +1179,7 @@
             "kind": "KoopaRaceReachFlag",
             "name": "BoBKoopaRace",
             "params": {
-              "step": 300
+              "step": 1600
             }
           },
           {
@@ -2690,7 +2690,8 @@
             "kind": "ShellRide",
             "name": "LLLShell",
             "params": {
-              "step": 300
+              "step": 400,
+              "max_dist": 1600
             }
           },
           {
@@ -3986,7 +3987,10 @@
           {
             "kind": "UkikiToCage",
             "name": "TTMUkiki",
-            "params": {}
+            "params": {
+              "max_dist": 1600,
+              "step": 400
+            }
           },
           {
             "kind": "CloneHoldLens",
@@ -4367,19 +4371,25 @@
           {
             "kind": "FirePiranhaHit",
             "name": "THIPiranhaHit",
-            "params": {}
+            "params": {
+              "max_dist": 1200,
+              "step": 400
+            }
           },
           {
             "kind": "KoopaRaceReachFlag",
             "name": "THIKoopaRace",
             "params": {
-              "step": 300
+              "step": 1600
             }
           },
           {
             "kind": "KoopaRaceClaim",
             "name": "THIKoopaClaim",
-            "params": {}
+            "params": {
+              "max_dist": 1200,
+              "step": 400
+            }
           },
           {
             "kind": "StarCollect",
@@ -4447,7 +4457,10 @@
               ],
               "param2": [
                 3
-              ]
+              ],
+              "star_bhv": "self",
+              "max_dist": 1600,
+              "step": 400
             }
           },
           {
@@ -5138,7 +5151,9 @@
             "params": {
               "bhv": [
                 "bhvBobombBuddyOpensCannon"
-              ]
+              ],
+              "max_dist": 1000,
+              "step": 350
             }
           },
           {

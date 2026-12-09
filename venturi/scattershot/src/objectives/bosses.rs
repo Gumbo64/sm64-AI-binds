@@ -474,13 +474,17 @@ impl Objective for BigBooHit {
 // Wiggler.
 
 /// `Wiggler::Stomp`: stomp or ground pound the Wiggler's head (wiggler.inc.c).
-/// Gate: hp 2-4 and not uninitialised, shrinking or falling; star not owned.
+/// Gate: hp 1-4 and not uninitialised or falling; star not owned; within `max_dist`
+/// (default 1400u, silent outside Wiggler's room).
 ///
-/// Fields: `hp`; `jumped` (a stomp has landed: action 3); `dist`; `above`
-/// (Mario's height over the head, in `dy_step` buckets, -2..=4).
+/// Compact anti-bloat fields (`<= 13` distinct values total, never 317v):
+/// - Shrinking/dying (`WIGGLER_SHRINK` or `hp == 1`): `(hp=1, jumped=2)` (1 state)
+/// - Stomp landed (`WIGGLER_JUMPED_ON`): `(hp, jumped=1)` (3 states)
+/// - Fighting: `(hp, jumped=0, far=0|1, above=0|1)` where `above` is only keyed when
+///   within `step` of the head (3 * 3 = 9 states).
 ///
 /// ```json
-/// {"kind": "WigglerStomp", "params": {"dy_step": 100}}
+/// {"kind": "WigglerStomp", "params": {"step": 450, "dy_step": 100, "max_dist": 1400}}
 /// ```
 #[derive(Deserialize)]
 pub struct WigglerStomp {
@@ -488,14 +492,22 @@ pub struct WigglerStomp {
     pub bhv: Bhvs,
     #[serde(default)]
     pub star: Option<[i32; 2]>,
-    #[serde(default = "step")]
+    #[serde(default = "wiggler_step")]
     pub step: f32,
     #[serde(default = "dy_step")]
     pub dy_step: f32,
+    #[serde(default = "wiggler_max_dist")]
+    pub max_dist: Option<f32>,
 }
 
 fn wiggler() -> Bhvs {
     one("bhvWigglerHead")
+}
+fn wiggler_step() -> f32 {
+    450.0
+}
+fn wiggler_max_dist() -> Option<f32> {
+    Some(1400.0)
 }
 fn dy_step() -> f32 {
     100.0
@@ -524,10 +536,19 @@ impl Objective for WigglerStomp {
             cx.put(1, 2);
             return;
         }
+        let d = dist(st.pos, o.pos);
+        if self.max_dist.is_some_and(|m| m > 0.0 && d > m) {
+            return;
+        }
+        let jumped = o.action == WIGGLER_JUMPED_ON;
         cx.put(0, o.health);
-        cx.put(1, (o.action == WIGGLER_JUMPED_ON) as i32);
-        cx.put(2, cb(dist(st.pos, o.pos), self.step, 20));
-        cx.put(3, bucket(st.pos[1] - o.pos[1], self.dy_step).clamp(-2, 4));
+        cx.put(1, jumped as i32);
+        if !jumped {
+            let far = (d > self.step) as i32;
+            let above = (far == 0 && (st.pos[1] - o.pos[1]) >= self.dy_step) as i32;
+            cx.put(2, far);
+            cx.put(3, above);
+        }
     }
 }
 
@@ -1027,12 +1048,33 @@ mod tests {
         w.health = 4;
         w.action = 1;
         assert!(k("WigglerStomp", "{}", &at([0.0; 3], vec![obj("bhvWigglerHead", 1, [0.0; 3])])).is_empty()); // hp 0
+        // Silent outside max_dist (1400u default).
+        assert!(k("WigglerStomp", "{}", &at([0.0, 0.0, 2000.0], vec![w.clone()])).is_empty());
         let low = k("WigglerStomp", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()]));
         let high = k("WigglerStomp", "{}", &at([0.0, 250.0, 300.0], vec![w.clone()]));
         assert_eq!(low[3], (3, 0));
-        assert_eq!(high[3], (3, 2));
+        assert_eq!(high[3], (3, 1));
         w.action = WIGGLER_JUMPED_ON;
         assert_eq!(k("WigglerStomp", "{}", &at([0.0, 0.0, 300.0], vec![w.clone()]))[1], (1, 1));
+
+        // Exhaustive sweep across hp, action, distance, and dy MUST stay <= 13v (never 317v!).
+        let mut distinct = std::collections::HashSet::new();
+        for hp in 1..=4 {
+            for act in [1, WIGGLER_JUMPED_ON, WIGGLER_SHRINK] {
+                for z in (0..=2000).step_by(100) {
+                    for y in (-200..=500).step_by(50) {
+                        let mut wo = w.clone();
+                        wo.health = hp;
+                        wo.action = act;
+                        let key = k("WigglerStomp", "{}", &at([0.0, y as f32, z as f32], vec![wo]));
+                        if !key.is_empty() {
+                            distinct.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(distinct.len() <= 13, "WigglerStomp must emit <= 13 distinct values, got {}", distinct.len());
         w.action = WIGGLER_SHRINK;
         w.health = 1;
         assert_eq!(k("WigglerStomp", "{}", &at([0.0; 3], vec![w])), vec![(0, 1), (1, 2)]);
