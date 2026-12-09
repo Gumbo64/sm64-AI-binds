@@ -4262,9 +4262,12 @@ GPU_SCRIPT_MAP = {
     "stitch": os.path.join(BASE_DIR, "tools", "gpu_matrix", "auto_gate_stitch.py"),
     "db-ingest": os.path.join(BASE_DIR, "tools", "gpu_matrix", "segment_db.py"),
     "db-solve": os.path.join(BASE_DIR, "tools", "gpu_matrix", "gpu_route_dp.py"),
+    "dag": os.path.join(BASE_DIR, "tools", "gpu_matrix", "replay_dag.py"),
 }
 # Scripts that invoke PyTorch/Triton directly in-process (zero sidecar required!).
 GPU_INPROCESS_ACTIONS = {"mitm", "reorg", "screen", "db-solve"}
+# Pure-CPU/SQLite tools that need neither CUDA venv nor :18099 sidecar.
+GPU_LOCAL_ACTIONS = {"dag"}
 
 
 def cmd_gpu(args):
@@ -4298,7 +4301,9 @@ def cmd_gpu(args):
     env = dict(os.environ)
     if os.path.isfile(GPU_VENV_PY):
         env["VENTURI_GPU_PYTHON"] = GPU_VENV_PY
-    if act in GPU_INPROCESS_ACTIONS:
+    if act in GPU_LOCAL_ACTIONS:
+        py = sys.executable
+    elif act in GPU_INPROCESS_ACTIONS:
         # Direct in-process CUDA/Triton execution: works immediately even if no sidecar was launched.
         py = GPU_VENV_PY if os.path.isfile(GPU_VENV_PY) else sys.executable
         if _gpu_sidecar_alive():
@@ -4326,7 +4331,7 @@ def cmd_archive(args):
         rc_bin = _rclone_bin()
         counts = {}
         if gd.get("up") and rc_bin:
-            for sub in ("hashmaps", "replays/slices", "replays/masters", "replays/shared_notes", "replays/runs"):
+            for sub in ("hashmaps", "replays/packs", "replays/slices", "replays/masters", "replays/shared_notes", "replays/runs"):
                 r = subprocess.run([rc_bin, "lsf", f"{GDRIVE_ARCHIVE_ROOT}/{sub}"], capture_output=True, text=True)
                 counts[sub] = len([l for l in r.stdout.splitlines() if l.strip()]) if r.returncode == 0 else 0
         res = {"gdrive": gd, "counts": counts}
@@ -4367,16 +4372,30 @@ def cmd_archive(args):
             print(f"PULLED {res['remote']} -> {res['dest']}")
         return 0
     if act == "sync-db":
-        # Refresh standalone frame_time hashmaps before syncing (zero replay bytes inside hashmaps/!).
+        # Refresh standalone frame_time hashmaps + SQLite DAG before syncing (zero replay bytes inside hashmaps/!).
         seg_db_script = os.path.join(BASE_DIR, "tools", "gpu_matrix", "segment_db.py")
-        if os.path.isfile(seg_db_script):
-            for rom_t in ("jp", "us"):
-                if os.path.isfile(os.path.join(BASE_DIR, "runs", "gpu_gates", f"segment_db_{rom_t}.json")):
+        dag_script = os.path.join(BASE_DIR, "tools", "gpu_matrix", "replay_dag.py")
+        for rom_t in ("jp", "us"):
+            sdb_p = os.path.join(BASE_DIR, "runs", "gpu_gates", f"segment_db_{rom_t}.json")
+            dag_p = os.path.join(BASE_DIR, "runs", "gpu_gates", f"dag_{rom_t}.sqlite")
+            if os.path.isfile(sdb_p):
+                if os.path.isfile(seg_db_script):
                     subprocess.run([sys.executable, seg_db_script, "export-hashmap", "--rom", rom_t],
                                    cwd=BASE_DIR, capture_output=True)
+                if os.path.isfile(dag_script) and (not os.path.isfile(dag_p) or os.path.getmtime(sdb_p) > os.path.getmtime(dag_p)):
+                    subprocess.run([sys.executable, dag_script, "bootstrap", "--rom", rom_t],
+                                   cwd=BASE_DIR, capture_output=True)
+                if os.path.isfile(dag_p):
+                    # Checkpoint WAL before uploading single `.sqlite` file
+                    import sqlite3 as _sq
+                    _c = _sq.connect(dag_p)
+                    _c.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                    _c.close()
         pushed = []
-        # 1) HASHMAPS ONLY (lightweight JSONs with frame_time & replay_ref — fast fetch for consolidation!)
+        # 1) HASHMAPS & SQLITE DAGs ONLY (lightweight index files — fast fetch for consolidation!)
         for rel, sub, tag in (
+            ("runs/gpu_gates/dag_jp.sqlite", "hashmaps", "dag_jp.sqlite"),
+            ("runs/gpu_gates/dag_us.sqlite", "hashmaps", "dag_us.sqlite"),
             ("runs/gpu_gates/hashmap_jp.json", "hashmaps", "hashmap_jp.json"),
             ("runs/gpu_gates/hashmap_us.json", "hashmaps", "hashmap_us.json"),
             ("runs/gpu_gates/segment_db_jp.json", "hashmaps", "segment_db_jp.json"),
@@ -4393,6 +4412,22 @@ def cmd_archive(args):
             p = os.path.join(BASE_DIR, rel)
             if os.path.exists(p):
                 pushed.append(_archive_push_sync(p, subdir=sub, tag=tag, delete_local=False))
+        # 3) Per-visit content-addressed .pack files synced directly for on-demand slice fetch!
+        rc_bin = _rclone_bin()
+        if rc_bin:
+            for rom_t in ("jp", "us"):
+                pdir = os.path.join(BASE_DIR, "runs", "gpu_gates", "packs", rom_t)
+                if os.path.isdir(pdir):
+                    rem = f"{GDRIVE_ARCHIVE_ROOT}/replays/packs/{rom_t}"
+                    r = subprocess.run([rc_bin, "copy", "--transfers", "8", "--checkers", "16", pdir, rem],
+                                       capture_output=True, text=True)
+                    if r.returncode != 0:
+                        raise CliError(f"rclone copy packs ({rom_t}) failed: {r.stderr.strip()}")
+                    pbytes = sum(
+                        os.path.getsize(os.path.join(pdir, fn))
+                        for fn in os.listdir(pdir) if fn.endswith(".pack")
+                    )
+                    pushed.append({"ok": True, "local": pdir, "remote": rem, "bytes": pbytes, "deleted_local": False})
         if args.json:
             print(json.dumps({"ok": True, "pushed": pushed}, indent=2))
         else:
@@ -4737,8 +4772,9 @@ def main(argv=None):
              "  venturi_cli.py gpu start             # ensure :18099 Triton sidecar is running\n"
              "  venturi_cli.py gpu mitm -- --help    # run GPU 2^24 0f-toggle MITM solver\n"
              "  venturi_cli.py gpu midlevel -- --help # run mid-level 0f manip miner\n"
-             "  venturi_cli.py gpu reorg -- --help   # run GPU hub-bridge / reorg planner")
-    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen", "stitch", "db-ingest", "db-solve"],
+             "  venturi_cli.py gpu reorg -- --help   # run GPU hub-bridge / reorg planner\n"
+             "  venturi_cli.py gpu dag -- stats --rom jp # query/reconstruct SQLite replay DAG")
+    sp.add_argument("action", choices=["status", "start", "mitm", "midlevel", "basins", "reorg", "screen", "stitch", "db-ingest", "db-solve", "dag"],
                     help="GPU action or script to execute (in-process CUDA/Triton or auto-started sidecar)")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to the GPU script")
 
