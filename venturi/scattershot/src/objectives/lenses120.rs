@@ -199,6 +199,10 @@ pub struct LooseCoin {
     pub near_max: i32,
     #[serde(default = "default_loose_near_gate")]
     pub near_gate: f32,
+    /// Distance cap (XZ) for anti-bloat silence: silent when the coin is `> max_dist` from `point`
+    /// OR Mario is `> max_dist` from both `point` and the coin (`<= 0` disables).
+    #[serde(default = "default_loose_max_dist")]
+    pub max_dist: Option<f32>,
     #[serde(default)]
     pub min_coins: i16,
     #[serde(default = "default_loose_max_coins")]
@@ -213,19 +217,22 @@ fn default_loose_value() -> i32 {
     5
 }
 fn default_loose_step() -> f32 {
-    200.0
+    300.0
 }
 fn default_loose_max_bucket() -> i32 {
-    12
+    3
 }
 fn default_loose_near_step() -> f32 {
-    80.0
+    150.0
 }
 fn default_loose_near_max() -> i32 {
-    6
+    1
 }
 fn default_loose_near_gate() -> f32 {
     700.0
+}
+fn default_loose_max_dist() -> Option<f32> {
+    Some(2000.0)
 }
 fn default_loose_max_coins() -> i16 {
     99
@@ -248,7 +255,11 @@ impl Objective for LooseCoin {
         if self.level.is_some_and(|l| l != st.level) || self.area.is_some_and(|a| a != st.area) {
             return;
         }
-        if st.coins < self.min_coins || st.coins > self.max_coins {
+        if st.coins >= 100
+            || st.coins < self.min_coins
+            || st.coins > self.max_coins
+            || ((1..=15).contains(&st.course) && st.has_star(st.course, 6))
+        {
             return;
         }
         let Some(objs) = st.objects.as_deref() else {
@@ -265,9 +276,18 @@ impl Objective for LooseCoin {
             return;
         };
         let d = xz(coin.pos, self.point);
-        cx.put(0, ((d / self.step).floor() as i32).min(self.max_bucket));
+        if let Some(md) = self.max_dist && md > 0.0 {
+            if d > md || (xz(st.pos, self.point) > md && xz(st.pos, coin.pos) > md) {
+                return;
+            }
+        }
+        // Anti-bloat cap (`<= 12v` mathematically): 4 coin_dist tiers (`0..=3`) when far,
+        // plus `4 * 2 = 8` (coin_dist x mario_coin `0..=1`) when Mario is within `near_gate`.
+        let max_b = self.max_bucket.clamp(0, 3);
+        let near_m = self.near_max.clamp(0, 1);
+        cx.put(0, ((d / self.step).floor() as i32).clamp(0, max_b));
         if xz(st.pos, self.point) <= self.near_gate {
-            cx.put(1, ((xz(st.pos, coin.pos) / self.near_step).floor() as i32).min(self.near_max));
+            cx.put(1, ((xz(st.pos, coin.pos) / self.near_step).floor() as i32).clamp(0, near_m));
         }
         cx.all_children();
     }
@@ -970,13 +990,39 @@ mod loose_coin_tests {
                 k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2),
             )
         };
-        // Far from the point: coin distance only (430 / 200 = 2).
-        assert_eq!(fields(&mk([5000.0, -1535.0, -3000.0], 95, 13)), (Some(2), None));
-        // Near the point: Mario -> coin 100 units -> bucket 1 of 80.
-        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 13)), (Some(2), Some(1)));
-        // Outside the coin window or the level: nothing.
+        // Within max_dist (2000u) but outside near_gate (700u): coin distance only (430 / 300 = 1).
+        assert_eq!(fields(&mk([6300.0, -1535.0, -5600.0], 95, 13)), (Some(1), None));
+        // Far outside max_dist (> 2000u from point and coin): silent!
+        assert_eq!(fields(&mk([2000.0, -1535.0, -1000.0], 95, 13)), (None, None));
+        // Near the point: Mario -> coin 100 units -> bucket 0 of 150; 200 units -> bucket 1.
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 13)), (Some(1), Some(0)));
+        assert_eq!(fields(&mk([7300.0, -1535.0, -6300.0], 95, 13)), (Some(1), Some(1)));
+        // Outside the coin window, after 100c star collected, or wrong level: nothing.
         assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 100, 13)), (None, None));
         assert_eq!(fields(&mk([7300.0, -1535.0, -6200.0], 95, 12)), (None, None));
+        let mut got_100c = mk([7300.0, -1535.0, -6200.0], 95, 13);
+        got_100c.course = 13;
+        got_100c.course_stars[12] |= 1 << 6;
+        assert_eq!(fields(&got_100c), (None, None));
+
+        // Exhaustive sweep across coin & Mario positions: strictly <= 12 distinct values!
+        let mut seen = std::collections::BTreeSet::new();
+        for cd in (0..=2400).step_by(120) {
+            for md in (0..=2400).step_by(120) {
+                let mut blue = obj("bhvYellowCoin", 125, [7292.0, -1535.0, -6530.0 + cd as f32]);
+                blue.value = 5;
+                let mut s = with_objects(
+                    st([7292.0 + md as f32, -1535.0, -6530.0], 0.0, 13, 1, 0),
+                    vec![blue],
+                );
+                s.coins = 95;
+                let k = fields(&s);
+                if k != (None, None) {
+                    seen.insert(k);
+                }
+            }
+        }
+        assert!(seen.len() <= 12, "LooseCoin must emit <= 12 distinct values, got {}", seen.len());
     }
 }
 

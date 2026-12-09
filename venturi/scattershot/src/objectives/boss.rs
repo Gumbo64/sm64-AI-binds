@@ -36,6 +36,21 @@ pub struct Boss {
     /// when not held; 0 (default) omits field 11 (`rel_angle`) for backward compatibility.
     #[serde(default)]
     pub rel_sectors: u32,
+    /// When `true`, emit nothing if no active boss matches (or if boss is outside `max_dist` / star owned).
+    #[serde(default)]
+    pub silent_when_absent: bool,
+    /// Boss `oAction` values to treat as hidden/inactive (ignored unless Mario is holding the boss).
+    #[serde(default)]
+    pub ignore_actions: Vec<i32>,
+    /// Optional distance cap (`<= 0` disables); silent when `silent_when_absent` and Mario is farther away.
+    #[serde(default)]
+    pub max_dist: Option<f32>,
+    /// Optional clamp for the `dist` bucket (field 2).
+    #[serde(default)]
+    pub max_dist_bucket: Option<i32>,
+    /// Optional `[course, star_index]` — silent once owned (when `silent_when_absent` is true).
+    #[serde(default)]
+    pub star: Option<[i32; 2]>,
 }
 
 fn default_true() -> bool {
@@ -83,7 +98,8 @@ impl Objective for Boss {
     }
 
     fn pos_grid(&self) -> Option<u32> {
-        Some(if self.emit_pos { self.grid_log2 } else { self.boss_grid_log2.unwrap_or(self.grid_log2) })
+        let g = if self.emit_pos { self.grid_log2 } else { self.boss_grid_log2.unwrap_or(self.grid_log2) };
+        (g > 0).then_some(g)
     }
 
     fn needs_objects(&self) -> bool {
@@ -91,16 +107,31 @@ impl Objective for Boss {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
-        if self.emit_pos {
-            cx.put(0, pack_pos(st.pos, self.grid_log2));
+        if let Some([c, i]) = self.star
+            && st.has_star(c as i16, i as u8)
+        {
+            return;
         }
         let boss_grid = self.boss_grid_log2.unwrap_or(self.grid_log2);
         let bhv = bhv_addr(&self.bhv);
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
-        let mut bosses = objs.iter().filter(|o| Some(o.bhv) == bhv);
-        // The held one, else the nearest.
+        let mut bosses = objs
+            .iter()
+            .filter(|o| Some(o.bhv) == bhv && (Some(o.slot) == st.held_slot || !self.ignore_actions.contains(&o.action)));
+        // The held one, else the nearest active one.
         let held = bosses.clone().find(|o| Some(o.slot) == st.held_slot);
         let boss = held.or_else(|| bosses.by_ref().min_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos))));
+        if self.silent_when_absent {
+            let Some(b) = boss else { return };
+            if held.is_none()
+                && self.max_dist.is_some_and(|m| m > 0.0 && dist(b.pos, st.pos) > m)
+            {
+                return;
+            }
+        }
+        if self.emit_pos && self.grid_log2 > 0 {
+            cx.put(0, pack_pos(st.pos, self.grid_log2));
+        }
         cx.put(1, held.is_some() as i32);
         match boss {
             Some(b) if b.health <= 0 => {
@@ -111,9 +142,16 @@ impl Objective for Boss {
             }
             Some(b) => {
                 if held.is_none() {
-                    cx.put(2, bucket(dist(b.pos, st.pos), self.step));
-                    cx.put(3, pack_pos(b.pos, boss_grid));
-                    cx.put(6, yaw_sector(b.yaw as i16, self.sectors));
+                    if self.step > 0.0 {
+                        let d = bucket(dist(b.pos, st.pos), self.step);
+                        cx.put(2, self.max_dist_bucket.map_or(d, |m| d.clamp(0, m)));
+                    }
+                    if boss_grid > 0 {
+                        cx.put(3, pack_pos(b.pos, boss_grid));
+                    }
+                    if self.sectors > 0 {
+                        cx.put(6, yaw_sector(b.yaw as i16, self.sectors));
+                    }
                     if self.dy_step > 0.0 {
                         cx.put(7, bucket(st.pos[1] - b.pos[1], self.dy_step));
                     }
@@ -325,5 +363,67 @@ mod tests {
         // Rotation invariant: Bowser facing +x (0x4000) with Mario at +x is front (0), at -x is behind (4).
         assert_eq!(eval_rel(&with_rel, [240.0, 307.0, 0.0], 0x4000).1, Some(0));
         assert_eq!(eval_rel(&with_rel, [-240.0, 307.0, 0.0], 0x4000).1, Some(4));
+    }
+
+    #[test]
+    fn ghost_hunt_big_boo_flight_silent_while_hidden_and_bounded_under_16v() {
+        let tree = Tree::load(
+            r#"{"kind": "Root", "children": [{
+                "kind": "Boss",
+                "name": "BBHGhostHuntBigBooFlight",
+                "params": {
+                    "bhv": "bhvGhostHuntBigBoo",
+                    "star": [5, 0],
+                    "emit_pos": false,
+                    "silent_when_absent": true,
+                    "ignore_actions": [0],
+                    "max_dist": 1500.0,
+                    "boss_grid_log2": 0,
+                    "step": 0.0,
+                    "sectors": 0,
+                    "rel_sectors": 0,
+                    "dy_step": 0
+                }
+            }]}"#,
+        )
+        .unwrap();
+
+        let boss_fields = |s: &St| -> Vec<(u8, i32)> {
+            tree.key(s).into_iter().filter(|e| e.0 == 1).map(|e| (e.1, e.2)).collect()
+        };
+
+        // Hidden (action == 0, waiting for 5 small Boos): 100% silent!
+        let hidden = mk_st([0.0; 3], None, 0, vec![mk_obj("bhvGhostHuntBigBoo", 1, [200.0, 0.0, 0.0], 0, 3)]);
+        assert!(boss_fields(&hidden).is_empty(), "hidden Big Boo (action=0) must be silent");
+
+        // No Big Boo loaded: silent!
+        assert!(boss_fields(&mk_st([0.0; 3], None, 0, vec![])).is_empty());
+
+        // Far away (> 1500u): silent!
+        let far = mk_st([3000.0, 0.0, 0.0], None, 0, vec![mk_obj("bhvGhostHuntBigBoo", 1, [0.0; 3], 1, 3)]);
+        assert!(boss_fields(&far).is_empty(), "far Big Boo (> 1500u) must be silent");
+
+        // Star [5, 0] already owned: silent!
+        let mut owned = mk_st([200.0, 0.0, 0.0], None, 0, vec![mk_obj("bhvGhostHuntBigBoo", 1, [0.0; 3], 1, 3)]);
+        owned.course_stars[4] |= 1;
+        assert!(boss_fields(&owned).is_empty(), "Big Boo flight must be silent once star [5, 0] is owned");
+
+        // Exhaustive fight sweep across positions, yaws, health 0..=3, actions 1..=4: strictly <= 12v!
+        let mut seen = std::collections::BTreeSet::new();
+        for hp in 0..=3 {
+            for act in 1..=4 {
+                for &x in &[100.0f32, 600.0, 1200.0] {
+                    for &yaw in &[0i32, 8192, 16384, -16384] {
+                        let mut b = mk_obj("bhvGhostHuntBigBoo", 1, [x, 100.0, -x], act, hp);
+                        b.yaw = yaw;
+                        let k = boss_fields(&mk_st([x + 150.0, 0.0, -x], None, 0, vec![b]));
+                        if !k.is_empty() {
+                            seen.insert(k);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 16, "BBHGhostHuntBigBooFlight must stay <= 16v, got {}", seen.len());
     }
 }

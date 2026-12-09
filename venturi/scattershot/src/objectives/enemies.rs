@@ -279,7 +279,7 @@ impl Objective for EnemyHit {
         };
         cx.put(4, approach);
         cx.put(5, if self.dy_step > 0.0 { bucket(st.pos[1] - e.pos[1], self.dy_step).clamp(-3, 3) } else { 0 });
-        cx.put(6, if self.orbit_sectors > 0 && hd <= self.approach_range.max(1000.0) { yaw_sector(azimuth as i16, self.orbit_sectors) } else { 0 });
+        cx.put(6, if self.orbit_sectors > 0 && hd <= self.approach_range { yaw_sector(azimuth as i16, self.orbit_sectors) } else { 0 });
         cx.put(7, if self.eyaw_sectors > 0 { yaw_sector(e.yaw as i16, self.eyaw_sectors) } else { 0 });
         let (away, drop) = if self.home_step > 0.0 {
             let h = ((e.pos[0] - e.home[0]).powi(2) + (e.pos[2] - e.home[2]).powi(2)).sqrt();
@@ -318,9 +318,8 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
         "BobombThrow" => json!({"bhv": "bhvBobomb", "dead_actions": [3], "max_dist": 1600.0}),
         "BooHitFromBehind" => json!({"bhv": ["bhvBoo", "bhvGhostHuntBoo", "bhvMerryGoRoundBoo", "bhvBooWithCage"],
             "dead_actions": [3, 4], "approach_sectors": 8, "approach_range": 500.0, "max_dist": 1600.0}),
-        "MrICircle" => json!({"bhv": "bhvMrI", "dead_actions": [3], "orbit_sectors": 8, "eyaw_sectors": 8, "max_dist": 800.0}),
-        "MrBlizzardCircle" => json!({"bhv": "bhvMrBlizzard", "dead_actions": [6], "orbit_sectors": 8, "eyaw_sectors": 8,
-            "max_dist": 1000.0, "key_cap": true}),
+        "MrICircle" => json!({"bhv": "bhvMrI", "dead_actions": [3], "orbit_sectors": 4, "eyaw_sectors": 0, "approach_range": 450.0, "step": 400.0, "max_dist": 800.0}),
+        "MrBlizzardCircle" => json!({"bhv": "bhvMrBlizzard", "dead_actions": [6], "orbit_sectors": 4, "eyaw_sectors": 0, "approach_range": 500.0, "step": 500.0, "max_dist": 1000.0, "key_cap": true}),
         // klepto.rs: struck = action 6; star one has 2nd param byte != 0 (SSL star 8/0), cap one waits for 0/1.
         "KleptoHit" => json!({"bhv": "bhvKlepto", "dead_actions": [6], "star": [8, 0], "max_dist": 2500.0, "raw_action": true}),
         // ukiki.rs: cage Ukiki param2 0 (TTM star 12/1, dead at go-to-cage 4), cap Ukiki param2 1.
@@ -464,6 +463,29 @@ mod tests {
         let k = |x, z| key("MrICircle", "{}", &m(x, z));
         assert_ne!(k(0.0, 300.0), k(300.0, 0.0));
         assert_eq!(k(0.0, 300.0), k(10.0, 300.0));
+        // Silent beyond max_dist (800u) or when defeated (action == 3).
+        assert!(k(1200.0, 0.0).is_empty(), "MrICircle must be silent > 800u");
+        let mut dead = o.clone();
+        dead.action = 3;
+        assert!(key("MrICircle", "{}", &with_objects(at(200.0), vec![dead])).is_empty());
+
+        // Exhaustive sweep across distances, orbit angles, and eye yaws: strictly <= 10v (never 250v!).
+        let mut seen = std::collections::BTreeSet::new();
+        for &d in &[100.0f32, 300.0, 420.0, 550.0, 750.0, 1100.0] {
+            for deg in (0..360).step_by(30) {
+                let rad = (deg as f32).to_radians();
+                for &eyaw in &[0i32, 8192, 16384, -16384, -8192] {
+                    let mut mr = o.clone();
+                    mr.yaw = eyaw;
+                    let s = with_objects(st([d * rad.sin(), 0.0, d * rad.cos()], 0.0, 9, 1, 0), vec![mr]);
+                    let ky = key("MrICircle", "{}", &s);
+                    if !ky.is_empty() {
+                        seen.insert(ky);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 10, "MrICircle must stay <= 10v, got {}", seen.len());
     }
 
     #[test]
