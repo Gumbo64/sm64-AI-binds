@@ -202,7 +202,7 @@ def read_ms_full(g, st: jc.FastState, rom: str = "us") -> Dict[str, Any]:
     act = struct.unpack_from("<I", raw, 0x0C)[0]
     act_state, act_timer = struct.unpack_from("<HH", raw, 0x18)
     imag, iyaw = struct.unpack_from("<fh", raw, 0x20)
-    fyaw = struct.unpack_from("<h", raw, 0x2E)[0]
+    fpitch, fyaw = struct.unpack_from("<hh", raw, 0x2C)
     pos = struct.unpack_from("<3f", raw, 0x3C)
     vel = struct.unpack_from("<3f", raw, 0x48)
     fvel = struct.unpack_from("<f", raw, 0x54)[0]
@@ -211,7 +211,7 @@ def read_ms_full(g, st: jc.FastState, rom: str = "us") -> Dict[str, Any]:
     cmf = struct.unpack("<H", bytes(g.read_memory(lay["gCameraMovementFlags"], 2)))[0]
     return {
         "act": act, "act_state": act_state, "act_timer": act_timer,
-        "imag": imag, "iyaw": iyaw, "fyaw": fyaw,
+        "imag": imag, "iyaw": iyaw, "fpitch": fpitch, "fyaw": fyaw,
         "pos": pos, "vel": vel, "fvel": fvel,
         "cyaw": cyaw, "cmf": cmf,
         "level": st.level, "area": st.area, "coins": st.coins, "stars": st.stars,
@@ -393,7 +393,8 @@ def port_segment_beam(
         min_c_req = min(rp["coins"], ref_trace[max(0, i - 3)]["post"]["coins"])
         raw_act = (r["pre"]["act"] in RAW_STICK_ACTS or rp["act"] in RAW_STICK_ACTS)
         is_pole = (r["pre"]["act"] in (0x08100340, 0x00100341, 0x00100342, 0x00100343) or rp["act"] in (0x08100340, 0x00100343))
-        in_course = (r["pre"]["level"] != 1 and (not raw_act or is_pole) and not (0x1300 <= (rp["act"] & 0xFFFF) <= 0x1999))
+        is_flying = (r["pre"]["act"] == 0x10880899 or rp["act"] == 0x10880899)
+        in_course = (r["pre"]["level"] != 1 and (not raw_act or is_pole or is_flying) and not (0x1300 <= (rp["act"] & 0xFFFF) <= 0x1999))
         is_cutscene = not in_course
 
         # Fast-path on hub/cutscene frames: advance all active states with exact ref pad!
@@ -443,6 +444,24 @@ def port_segment_beam(
                 tries.append(GamePad(btn, int(r["pad"].stick_x), ry))
                 for sx_p in (-127, -96, -64, -40, -24, -12, 0, 12, 24, 40, 64, 96, 127):
                     tries.append(GamePad(btn, sx_p, ry))
+            elif is_flying:
+                # ACT_FLYING uses raw camera-independent stick_x (yaw/roll) and stick_y (pitch).
+                rx, ry = int(r["pad"].stick_x), int(r["pad"].stick_y)
+                tries.append(GamePad(btn, rx, ry))
+                dxs = (-2, 2, -6, 6, -16, 16, -40, 40) if b_idx < 10 else (-3, 3, -12, 12)
+                dys = (-2, 2, -6, 6, -16, 16, -40, 40) if b_idx < 10 else (-3, 3, -12, 12)
+                for dx in (0, *dxs):
+                    for dy in (0, *dys):
+                        if dx == 0 and dy == 0:
+                            continue
+                        if b_idx >= 6 and abs(dx) > 6 and abs(dy) > 6 and abs(dx) != abs(dy):
+                            continue
+                        sx_f = max(-128, min(127, rx + dx))
+                        sy_f = max(-128, min(127, ry + dy))
+                        tries.append(GamePad(btn, sx_f, sy_f))
+                if b_idx < 6:
+                    for dy in (-128, 127):
+                        tries.append(GamePad(btn, rx, dy))
             elif is_blj:
                 if rp["act"] in (0x00000479, 0x03000888) and abs(rp["fvel"]) < 650.0:
                     for m in (32.0, 24.0, 16.0, 10.0, 6.0, 3.0, 1.5, 0.6, 0.2, 0.0):
@@ -513,6 +532,8 @@ def port_segment_beam(
                 sc = state_cost(cur, rp, min_c_req)
                 if is_blj:
                     bk = (cur["act"], cur["cmf"] & 2, int(round(cur["pos"][0] * 20)), int(round(cur["pos"][2] * 20)), int(round(cur["fvel"] * 50)))
+                elif is_flying:
+                    bk = (cur["act"], cur["coins"], cur["stars"], int(round(cur["pos"][0] * 4)), int(round(cur["pos"][1] * 4)), int(round(cur["pos"][2] * 4)), cur["fyaw"] >> 4)
                 else:
                     bk = (cur["act"], cur["cmf"] & 2, cur["coins"], cur["stars"], int(round(cur["pos"][0] * 4)), int(round(cur["pos"][1] * 4)), int(round(cur["pos"][2] * 4)), int(round(cur["fvel"] * 8)), cur["fyaw"] >> 3)
                 if bk in seen_bk:
@@ -551,7 +572,7 @@ def port_segment_beam(
 
         if i > 0 and i % 100 == 0:
             print(f"  [{label}] prog i={i:4d}/{n} (rf={r['f']}): dp={bdp:6.2f}u max_dp={max_best_dp:6.2f}u fv={bc['fvel']:6.2f}/{rp['fvel']:6.2f} act={hex(bc['act'])}/{hex(rp['act'])} c={bc['coins']:3d}/{rp['coins']:3d} s={bc['stars']}/{rp['stars']} rng=0x{bc['rng']:04x}/0x{rp['rng']:04x}", flush=True)
-        if bdp > 250.0:
+        if bdp > 1000.0:
             print(f"  [{label}] EARLY ABORT at i={i}/{n} (rf={r['f']}): best_dp={bdp:.2f}u act={hex(bc['act'])}/{hex(rp['act'])} c={bc['coins']}/{rp['coins']} s={bc['stars']}/{rp['stars']}", flush=True)
             break
 
