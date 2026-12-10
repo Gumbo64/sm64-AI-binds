@@ -2519,7 +2519,9 @@ fn transplant_guide_slice(
     let mut off_streak = 0u32;
     let corr_lim = cfg.speed.corridor.unwrap_or(500.0).clamp(450.0, 900.0);
 
-    while j < last && pads.len() < max_frames {
+    // v98: `max_frames` is `GUIDE_TRANSPLANT_MAX_FRAMES = usize::MAX` on async
+    // workers, so also honour the coordinator's post-deadline stop flag.
+    while j < last && pads.len() < max_frames && !obrrt_search::cancel::requested() {
         let cur_ctrl = cur_st.controllable() && !cur_st.modal();
         if cur_ctrl && !route.pts[j].controllable {
             let cz = crate::search::zone(&cur_st);
@@ -2855,6 +2857,9 @@ pub(crate) fn try_analytical_rejoin(
     for (gate, plans, policies) in gate_cands {
         // 1. Static analytical plans (jumps, long jumps, air drifts, wallkicks, flights, cannons, BLJs, pure-pursuit).
         for plan in plans {
+            if obrrt_search::cancel::requested() {
+                return None;
+            }
             if game.load_state(good_save).is_err() {
                 continue;
             }
@@ -2893,6 +2898,9 @@ pub(crate) fn try_analytical_rejoin(
 
         // 2. Closed-loop dive / wallkick-dive policies materialized live on `game`.
         for (limit, policy) in policies {
+            if obrrt_search::cancel::requested() {
+                return None;
+            }
             let max_steps = limit.min(96);
             if max_steps == 0 || game.load_state(good_save).is_err() {
                 continue;
@@ -3014,6 +3022,10 @@ fn carry_and_repair(
         let off_max = if route.guide_mode { 14 } else { 8 };
         let good_dist = if route.guide_mode { 140.0 } else { 96.0 };
         while j < last {
+            // v98: cooperative post-deadline stop: keep the carried prefix.
+            if obrrt_search::cancel::requested() {
+                break 'outer;
+            }
             let cur_ctrl = cur_st.controllable() && !cur_st.modal();
             if route.guide_mode {
                 let rp_cur = &route.pts[j];
@@ -3169,6 +3181,10 @@ fn carry_and_repair(
         }
         // Truncate back to last good on-track point!
         pads.truncate(good_len);
+        // v98: no micro-waits / rejoins / GA repairs once the search has stopped.
+        if obrrt_search::cancel::requested() {
+            break 'outer;
+        }
         // Micro-wait realignment [1, 2, 4]f at `good_save` when RNG/moving-platform cycles
         // drifted by a frame or two — zero GA cost and recovers moving cycles cleanly.
         if early_pivot.is_none() && (route.guide_mode || good_frame + 5 < route.pts[good_j].frame) {
@@ -6981,6 +6997,7 @@ mod tests {
                 rng_seed: 0,
                 gt_mod64: 0,
                 fight_phase: None,
+                riding_harvest: false,
             };
             let _ = a.merge(crate::archive::Rollout {
                 src: 0,
@@ -7067,6 +7084,7 @@ mod tests {
                 rng_seed: 0,
                 gt_mod64: 0,
                 fight_phase: None,
+                riding_harvest: false,
             };
             let _ = a.merge(crate::archive::Rollout {
                 src: 0,
@@ -7219,6 +7237,7 @@ mod tests {
                 rng_seed: s.rng_seed,
                 gt_mod64: 0,
                 fight_phase: None,
+                riding_harvest: false,
             };
             let _ = a.merge(crate::archive::Rollout {
                 src: 0,
@@ -7350,6 +7369,7 @@ mod tests {
                 rng_seed: 0,
                 gt_mod64: 0,
                 fight_phase: None,
+                riding_harvest: false,
             };
             let _ = a.merge(crate::archive::Rollout {
                 src: 0,
@@ -8252,6 +8272,46 @@ mod tests {
             "diverged transplant_guide_slice must abort promptly, got {}f",
             div_pads.len()
         );
+
+        // 5. v98 post-deadline cooperative stop (`HANG_EVIDENCE.txt`): with the async
+        //    coordinator's stop flag raised, the unlimited (`usize::MAX`) freewheel
+        //    loops MUST return at once instead of carrying all 1,300 frames.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        {
+            let _g = obrrt_search::cancel::install(stop.clone());
+            w.ga.tmp.load_state(&base_save)?;
+            let mut inv_s = InverseCounters::default();
+            let (carry_s, carry_x) = carry_and_repair(
+                &mut w, &tree, &route, &cfg, Vec::new(), base_frame - 5, 0, SPAN, 0, 0, &mut rng, &mut inv_s,
+            )?;
+            assert!(carry_s.is_empty() && carry_x == 0, "stopped carry_and_repair must not step, got {}f", carry_x);
+            w.ga.tmp.load_state(&base_save)?;
+            let (trans_s, trans_x) = transplant_guide_slice(
+                &mut w, &tree, &guide_route, &cfg, base_frame, 0, GUIDE_TRANSPLANT_MAX_FRAMES, 0, 0,
+            )?;
+            assert!(trans_s.is_empty() && trans_x == 0, "stopped transplant must not step, got {}f", trans_x);
+            // Raised mid-job from another thread: the carry stops well short of the span.
+            stop.store(false, std::sync::atomic::Ordering::Relaxed);
+            let s2 = stop.clone();
+            let raiser = std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+                s2.store(true, std::sync::atomic::Ordering::Relaxed);
+            });
+            w.ga.tmp.load_state(&base_save)?;
+            let t0 = std::time::Instant::now();
+            let _ = carry_and_repair(
+                &mut w, &tree, &route, &cfg, Vec::new(), base_frame - 5, 0, SPAN, 0, 0, &mut rng, &mut inv_s,
+            )?;
+            raiser.join().unwrap();
+            assert!(t0.elapsed() < std::time::Duration::from_secs(5), "carry must stop promptly once raised");
+        }
+        // Uninstalled again: the same call freewheels the full span as in (1).
+        w.ga.tmp.load_state(&base_save)?;
+        let mut inv_u = InverseCounters::default();
+        let (carry_u, _) = carry_and_repair(
+            &mut w, &tree, &route, &cfg, Vec::new(), base_frame - 5, 0, SPAN, 0, 0, &mut rng, &mut inv_u,
+        )?;
+        assert_eq!(carry_u.len(), SPAN, "uninstalled stop flag must not cut the carry");
         Ok(())
     }
 }

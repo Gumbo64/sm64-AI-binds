@@ -372,6 +372,35 @@ impl TrialGoal {
     }
 }
 
+/// v98: `--trial-goal stars:N+COURSE:7` hard prune. True iff the goal requires the
+/// 100-coin star (bit `0x40`) of some main course `c` that `cur` still lacks AND
+/// the branch has thrown that visit away, either by:
+/// - collecting a NEW non-100c star of `c` (vs `start`) while `c:7` is unset
+///   (e.g. touching `SL:S5` before `SL:100c` -> star-dance exit to the hub), or
+/// - exiting course `c` (rollout started inside `c`, now in another course / the
+///   castle hub `course == 0`) while `c:7` is unset.
+///
+/// 2-star visits stay legal: once `c:7` is set (`BOB:7` first) the later regular
+/// star (`BOB:2`) is never pruned. Courses whose required mask lacks `0x40`
+/// (`stars:61+JRB:1`) and goals without `req_stars` are never pruned.
+pub fn premature_100c_exit(trial_goal: Option<TrialGoal>, start: &obrrt_core::St, cur: &obrrt_core::St) -> bool {
+    let Some(TrialGoal::Stars { req_stars, .. }) = trial_goal else {
+        return false;
+    };
+    let needs_100c = |c: i16| (1..=15).contains(&c) && req_stars[c as usize - 1] & 0x40 != 0 && !cur.has_star(c, 6);
+    // 1. A new regular star of a course whose 100c is required and still missing.
+    let star_course = [cur.course, start.course].into_iter().find(|&c| needs_100c(c));
+    if let Some(c) = star_course {
+        let ci = c as usize - 1;
+        let gained = cur.course_stars[ci] & !start.course_stars[ci] & 0x3F;
+        if gained != 0 {
+            return true;
+        }
+    }
+    // 2. Left the required-100c course it started in (not a death: handled elsewhere).
+    needs_100c(start.course) && cur.course != start.course
+}
+
 /// True iff every non-zero bitmask in `req_stars` is set in `star_bits`.
 #[inline]
 pub fn req_stars_satisfied(req_stars: &[u8; 26], star_bits: &[u8; 26]) -> bool {
@@ -652,4 +681,66 @@ pub fn env_warnings<I: IntoIterator<Item = (String, String)>>(vars: I) -> Vec<St
         }
     }
     out
+}
+
+#[cfg(test)]
+mod v98_tests {
+    use super::*;
+    use obrrt_core::St;
+
+    const SL: i16 = 10;
+
+    fn at(course: i16, sl_bits: u8, stars: i16) -> St {
+        let mut s = St { course, stars, ..Default::default() };
+        s.course_stars[SL as usize - 1] = sl_bits;
+        s
+    }
+
+    /// v98 Fix 2: `stars:94+SL:7` prunes a regular SL star (S5) or a course exit
+    /// while SL:100c is unset, but allows SL:7 first then SL:5.
+    #[test]
+    fn premature_100c_exit_prunes_regular_star_before_100c() {
+        let tg = Some(TrialGoal::parse("stars:94+SL:7").unwrap());
+        let start = at(SL, 0x0F, 93); // SL S1..S4 held, no S5, no 100c
+        // Collecting SL:5 (bit 0x10) while SL:7 (0x40) is unset: prune.
+        assert!(premature_100c_exit(tg, &start, &at(SL, 0x1F, 94)));
+        // Exiting SL to the castle hub (course 0) without 100c: prune.
+        assert!(premature_100c_exit(tg, &start, &at(0, 0x0F, 93)));
+        // Still in SL, just walking/collecting coins: fine.
+        assert!(!premature_100c_exit(tg, &start, &at(SL, 0x0F, 93)));
+        // SL:7 first: fine, and SL:5 afterwards is fine too (2-star visit).
+        assert!(!premature_100c_exit(tg, &start, &at(SL, 0x4F, 94)));
+        assert!(!premature_100c_exit(tg, &start, &at(SL, 0x5F, 95)));
+        assert!(!premature_100c_exit(tg, &start, &at(0, 0x5F, 95)));
+        // Rollout starting in the hub, entering SL later: a premature S5 still prunes.
+        let hub = at(0, 0x0F, 93);
+        assert!(premature_100c_exit(tg, &hub, &at(SL, 0x1F, 94)));
+        assert!(!premature_100c_exit(tg, &hub, &at(SL, 0x0F, 93)));
+        // Goals that don't require a 100c star never prune.
+        let s5 = Some(TrialGoal::parse("stars:94+SL:5").unwrap());
+        assert!(!premature_100c_exit(s5, &start, &at(SL, 0x1F, 94)));
+        assert!(!premature_100c_exit(s5, &start, &at(0, 0x1F, 94)));
+        assert!(!premature_100c_exit(Some(TrialGoal::parse("stars:94").unwrap()), &start, &at(0, 0x1F, 94)));
+        assert!(!premature_100c_exit(None, &start, &at(0, 0x1F, 94)));
+    }
+
+    /// `stars:23+BOB:2+BOB:7`: BOB:7 then BOB:2 is legal, BOB:2 first is pruned.
+    #[test]
+    fn premature_100c_exit_two_star_visit() {
+        let tg = Some(TrialGoal::parse("stars:23+BOB:2+BOB:7").unwrap());
+        let mk = |course: i16, bits: u8| {
+            let mut s = St { course, ..Default::default() };
+            s.course_stars[0] = bits;
+            s
+        };
+        let start = mk(1, 0x01);
+        assert!(premature_100c_exit(tg, &start, &mk(1, 0x03)));
+        assert!(!premature_100c_exit(tg, &start, &mk(1, 0x41)));
+        assert!(!premature_100c_exit(tg, &start, &mk(1, 0x43)));
+        assert!(!premature_100c_exit(tg, &start, &mk(0, 0x43)));
+        // Another course's star is someone else's business.
+        let mut other = mk(1, 0x01);
+        other.course_stars[1] = 0x01;
+        assert!(!premature_100c_exit(tg, &start, &other));
+    }
 }

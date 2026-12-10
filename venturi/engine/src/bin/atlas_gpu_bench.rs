@@ -906,6 +906,7 @@ fn play_and_record(
                 rng_seed: st.rng_seed,
                 gt_mod64: (st.global_timer & 63) as u8,
                 fight_phase: None,
+                riding_harvest: false,
             });
             entered = false;
         }

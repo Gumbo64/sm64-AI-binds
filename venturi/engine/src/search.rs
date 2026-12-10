@@ -373,7 +373,8 @@ pub(crate) fn play_on_loaded_from(
             && (1..=15).contains(&start_st.course)
             && !start_st.has_star(start_st.course, 6)
             && st.stars > start_st.stars
-            && !st.has_star(start_st.course, 6);
+            && !st.has_star(start_st.course, 6)
+            || (deaths && !skip_prefix && crate::config::premature_100c_exit(archive.trial_goal, &start_st, &st));
         if died || early_non_100c || (stay && z != start_zone) {
             inputs.truncate(t);
             cur_pure_ts = false;
@@ -473,6 +474,7 @@ pub(crate) fn play_on_loaded_from(
                 rng_seed: st.rng_seed,
                 gt_mod64: (st.global_timer & 63) as u8,
                 fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
+                riding_harvest: crate::archive::riding_harvest(&st),
             });
             if !st_busy {
                 found_controllable = true;
@@ -576,6 +578,7 @@ pub(crate) fn play_on_loaded_from(
                         rng_seed: st.rng_seed,
                         gt_mod64: (st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
+                        riding_harvest: crate::archive::riding_harvest(&st),
                     });
                 }
                 break;
@@ -639,6 +642,7 @@ pub(crate) fn play_on_loaded_from(
                         rng_seed: st.rng_seed,
                         gt_mod64: (st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
+                        riding_harvest: crate::archive::riding_harvest(&st),
                     });
                 }
                 break;
@@ -1919,6 +1923,7 @@ impl Search {
                         rng_seed: st.rng_seed,
                         gt_mod64: (st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&st, obrrt_core::version::current()),
+                        riding_harvest: crate::archive::riding_harvest(&st),
                     };
                     if let Some((cid, is_new)) = self.archive.insert(f, cur_frames, cur_parent, &cur_pending, 0, cur_entered) {
                         cur_parent = self.archive.cells[cid].node as usize;
@@ -2536,6 +2541,7 @@ impl Search {
                         rng_seed: $st.rng_seed,
                         gt_mod64: ($st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&$st, version),
+                        riding_harvest: crate::archive::riding_harvest(&$st),
                     });
                     entered = false;
                     true
@@ -2719,7 +2725,8 @@ impl Search {
                 && (1..=15).contains(&start_st.course)
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
-                && !st.has_star(start_st.course, 6);
+                && !st.has_star(start_st.course, 6)
+                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
 
             let mut hard_abort = coin_bad || died || early_non_100c;
             let mut want_rejoin = hard_abort;
@@ -3027,6 +3034,7 @@ impl Search {
                         rng_seed: $st.rng_seed,
                         gt_mod64: ($st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&$st, version),
+                        riding_harvest: crate::archive::riding_harvest(&$st),
                     });
                     entered = false;
                 }
@@ -3118,7 +3126,8 @@ impl Search {
                 && (1..=15).contains(&start_st.course)
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
-                && !st.has_star(start_st.course, 6);
+                && !st.has_star(start_st.course, 6)
+                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
 
             // Local micro-jitter repair: if a verbatim transplant followed cleanly for >=10f
             // and then diverged (e.g. 0.46u cross-ROM drift causing ACT_WALKING->ACT_FREEFALL),
@@ -3489,6 +3498,7 @@ impl Search {
                     rng_seed: st.rng_seed,
                     gt_mod64: (st.global_timer & 63) as u8,
                     fight_phase: crate::speed::FightPhase::read(&st, version),
+                    riding_harvest: crate::archive::riding_harvest(&st),
                 });
                 entered = false;
             }
@@ -3670,6 +3680,7 @@ impl Search {
                         rng_seed: $st.rng_seed,
                         gt_mod64: ($st.global_timer & 63) as u8,
                         fight_phase: crate::speed::FightPhase::read(&$st, version),
+                        riding_harvest: crate::archive::riding_harvest(&$st),
                     });
                     entered = false;
                     true
@@ -3720,7 +3731,8 @@ impl Search {
                 && (1..=15).contains(&start_st.course)
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
-                && !st.has_star(start_st.course, 6);
+                && !st.has_star(start_st.course, 6)
+                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
             if coin_bad || died || early_non_100c {
                 inputs.truncate(step_t);
                 prefix_ok = false;
@@ -3838,7 +3850,8 @@ impl Search {
                 && (1..=15).contains(&start_st.course)
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
-                && !st.has_star(start_st.course, 6);
+                && !st.has_star(start_st.course, 6)
+                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
             let admitted = self.archive.admits(&st);
             let on_track = if self.archive.corridor.is_some() {
                 admitted
@@ -4884,13 +4897,22 @@ impl Search {
             job_rxs.push(rx);
         }
 
+        // v98: cooperative stop for in-flight jobs. Once the coordinator stops
+        // (deadline / route promotion / error) it raises this flag, and every
+        // long worker loop (GA generations & commits, carry/repair, guide
+        // transplant, analytical rejoins) winds down with what it has played,
+        // instead of spinning for minutes while the main thread waits in
+        // `recv`/`join` (v96 `HANG_EVIDENCE.txt`).
+        let job_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let res: Result<Vec<Worker>> = std::thread::scope(|scope| {
             let mut handles = Vec::with_capacity(n_workers);
             for (wid, (mut w, rx)) in workers.into_iter().zip(job_rxs.into_iter()).enumerate() {
                 let tx = done_tx.clone();
                 let tree = tree_arc.clone();
                 let route = route_arc.clone();
+                let stop_flag = job_stop.clone();
                 let h = scope.spawn(move || -> Worker {
+                    let _stop_guard = obrrt_search::cancel::install(stop_flag);
                     while let Ok(job) = rx.recv() {
                         let out = match job {
                             AsyncJob::Route { src, node, frames, p, busy, start_zone, coin_sig, area_mask, save, plan, rng } => {
@@ -4962,6 +4984,7 @@ impl Search {
                 for slot in &mut job_txs {
                     *slot = None;
                 }
+                job_stop.store(true, std::sync::atomic::Ordering::Relaxed);
             }
 
             let mut loop_err: Option<anyhow::Error> = None;
@@ -5022,6 +5045,7 @@ impl Search {
                                 for slot in &mut job_txs {
                                     *slot = None;
                                 }
+                                job_stop.store(true, std::sync::atomic::Ordering::Relaxed);
                             }
                         }
                         Err(e) => {
@@ -5030,6 +5054,7 @@ impl Search {
                             for slot in &mut job_txs {
                                 *slot = None;
                             }
+                            job_stop.store(true, std::sync::atomic::Ordering::Relaxed);
                         }
                     }
                 }
@@ -5039,11 +5064,13 @@ impl Search {
                     for slot in &mut job_txs {
                         *slot = None;
                     }
+                    job_stop.store(true, std::sync::atomic::Ordering::Relaxed);
                 }
             }
             for slot in &mut job_txs {
                 *slot = None;
             }
+            job_stop.store(true, std::sync::atomic::Ordering::Relaxed);
             let returned: Vec<Worker> = handles.into_iter().map(|h| h.join().expect("worker panicked")).collect();
             if let Some(e) = loop_err {
                 self.workers = returned;

@@ -379,6 +379,14 @@ pub struct RngLens {
     /// Number of speed tiers above `max_fv` (default `6`, i.e. `<= 6v`).
     #[serde(default = "six_u32")]
     pub fv_tiers: u32,
+    /// v98: optional star-count ceiling for the slow RNG key. While `stars > rng_max_stars`
+    /// the slow branch (`|fv| <= max_fv`, or every frame without `max_fv`) is silent
+    /// (no `rng`/`gt`/`hit`/`pos`), while the `max_fv` speed tier still fires. E.g.
+    /// `TTCLowerRng` `rng_max_stars: 116` keeps the 16 RNG buckets for the earlier TTC
+    /// visits (112..116 stars, where the audit loops need them) but stops splitting the
+    /// V097 (`TTC:S5`, 117 stars) slow opening 16 ways (45% / 86% of cells, 0 hits).
+    #[serde(default)]
+    pub rng_max_stars: Option<i16>,
     /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
     #[serde(default)]
     pub stitch: Option<crate::objective::StitchSpec>,
@@ -468,6 +476,11 @@ impl RngLens {
         self.conditions_met(st) && self.in_region(st.pos, 0.0)
     }
 
+    /// Whether the slow RNG key is on at this star count (`rng_max_stars`).
+    fn rng_keyed(&self, st: &St) -> bool {
+        self.rng_max_stars.is_none_or(|n| st.stars <= n)
+    }
+
     /// `Some(tier)` when `|forward_vel| > max_fv` (RNG key replaced by a speed tier).
     fn fast_tier(&self, st: &St) -> Option<i32> {
         let m = self.max_fv?;
@@ -502,7 +515,7 @@ impl Objective for RngLens {
     }
 
     fn stitch_active(&self, st: &St) -> bool {
-        self.stitch.is_some() && self.active(st) && self.fast_tier(st).is_none()
+        self.stitch.is_some() && self.active(st) && self.fast_tier(st).is_none() && self.rng_keyed(st)
     }
 
     fn rng_lens_near(&self, st: &St, margin: f32) -> bool {
@@ -519,6 +532,9 @@ impl Objective for RngLens {
                 cx.put(3, pack_pos(st.pos, self.grid_log2));
             }
             cx.all_children();
+            return;
+        }
+        if !self.rng_keyed(st) {
             return;
         }
         let gt_phase = if self.gt_mod > 0 {
@@ -1069,6 +1085,57 @@ mod tests {
             prev = t;
         }
         assert!(tiers.len() <= 6, "speed tiers must stay <= 6v: {tiers:?}");
+    }
+
+    #[test]
+    fn rng_lens_rng_max_stars_silences_v097_slow_opening_only() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "TTCLowerRng",
+                "params": {
+                    "level": 14,
+                    "area": 1,
+                    "min": [-2400.0, -5500.0, -2400.0],
+                    "max": [3000.0, -4100.0, 2800.0],
+                    "rng_buckets": 16,
+                    "ttc_speed": 2,
+                    "max_fv": 150.0,
+                    "rng_max_stars": 116,
+                    "controllable_only": true
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let key = |stars: i16, fv: f32, seed: u16| {
+            let mut s = st([504.9, -4407.0, -721.0], fv, 14, 1, 2);
+            s.ttc_speed = 2;
+            s.rng_seed = seed;
+            s.stars = stars;
+            tree.key(&s)
+        };
+        let field = |stars: i16, fv: f32, seed: u16, f: u8| key(stars, fv, seed).iter().find(|e| e.0 == 1 && e.1 == f).map(|e| e.2);
+        // Earlier TTC visits (112..=116 stars): slow frames stay RNG-keyed.
+        let mut seen = std::collections::HashSet::new();
+        for stars in [112i16, 116] {
+            for seed in 0..64u16 {
+                seen.insert(field(stars, 32.0, seed.wrapping_mul(977), 0).expect("rng key <= 116 stars"));
+            }
+        }
+        assert!(seen.len() > 1 && seen.len() <= 16, "{seen:?}");
+        // V097 (117 stars) slow opening / pendulum dive: lens fully silent, seed-independent.
+        for fv in [0.0f32, 32.0, -60.0, 150.0] {
+            for seed in [0x0000u16, 0x1e82, 0x04c6, 0xffff] {
+                assert!(key(117, fv, seed).iter().all(|e| e.0 != 1), "fv={fv}: lens must be silent at 117 stars");
+                assert_eq!(key(117, fv, seed), key(117, fv, 0), "silent key is seed-independent");
+            }
+        }
+        // BLJ build-up at 117 stars: the speed tier still fires (audit loops on the ladder).
+        assert_eq!(field(117, -430.0, 0x1e82, 0), None);
+        assert_eq!(field(117, -430.0, 0x1e82, 4), field(116, -430.0, 0x0000, 4));
+        assert!(field(117, -430.0, 0x1e82, 4).is_some());
     }
 
     #[test]

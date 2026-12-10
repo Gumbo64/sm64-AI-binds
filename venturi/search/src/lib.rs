@@ -3,6 +3,7 @@
 
 pub mod attempt_model;
 pub mod backchain;
+pub mod cancel;
 pub mod dense;
 pub mod diag;
 pub mod game;

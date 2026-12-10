@@ -239,6 +239,33 @@ pub struct Found {
     /// Exact `gGlobalTimer & 63` (`0..=63`) phase at this state.
     pub gt_mod64: u8,
     pub fight_phase: Option<crate::speed::FightPhase>,
+    /// v98: riding a shell with `>= 8` live `bhvMovingYellowCoin` and `coins < 100`
+    /// (see [`riding_harvest`]): new cells get a boosted Thompson prior.
+    pub riding_harvest: bool,
+}
+
+/// v98: minimum live `bhvMovingYellowCoin` objects for the riding-harvest boost.
+pub const RIDING_HARVEST_MIN_COINS: usize = 8;
+/// v98: prior-mean multiplier for riding-harvest cells (capped at 0.95).
+pub const RIDING_HARVEST_BOOST: f32 = 1.75;
+
+/// v98: whether `st` is a shell-riding meadow-harvest state: Mario rides a shell
+/// (`ACT_FLAG_RIDING_SHELL`), `coins < 100`, and `>= 8` live `bhvMovingYellowCoin`
+/// objects are loaded. In the v97 SL 100c run riding cells got only 0.47% of
+/// expansions; these cells now start with a [`RIDING_HARVEST_BOOST`]x prior mean.
+pub fn riding_harvest(st: &obrrt_core::St) -> bool {
+    if st.coins >= 100 || st.action & obrrt_core::layout::ACT_FLAG_RIDING_SHELL == 0 {
+        return false;
+    }
+    let Some(objs) = st.objects.as_deref() else { return false };
+    let Some(myc) = obrrt_core::bhv_addr("bhvMovingYellowCoin") else { return false };
+    objs.iter().filter(|o| o.bhv == myc).count() >= RIDING_HARVEST_MIN_COINS
+}
+
+/// v98: Beta prior `(a0, b0)` from parent estimate `m`, boosting riding-harvest cells.
+pub fn cell_prior(m: f32, riding_harvest: bool) -> (f32, f32) {
+    let m = if riding_harvest { (m * RIDING_HARVEST_BOOST).min(0.95).max(m) } else { m };
+    (2.0 * m, 2.0 * (1.0 - m))
 }
 
 /// Inputs played from cell `src`, whose state was node `node` at `frames`;
@@ -1588,6 +1615,7 @@ impl Archive {
                 rng_seed: state.rng_seed,
                 gt_mod64: (state.global_timer & 63) as u8,
                 fight_phase: crate::speed::FightPhase::read(&state, version),
+                riding_harvest: crate::archive::riding_harvest(&state),
                 save: None,
             };
             let next = if exited { &[] } else { kids(child) };
@@ -2409,7 +2437,7 @@ impl Archive {
         }
         let node = self.push_node(&mut f, frames, parent, inputs, entered);
         let m = self.cells[src].p();
-        let (a0, b0) = (2.0 * m, 2.0 * (1.0 - m));
+        let (a0, b0) = cell_prior(m, f.riding_harvest);
         if let Some(coins) = self.coin_pareto_val(&f.key) {
             let bucket = self.find_pareto_bucket(&f.key);
             let mut same_coin_idx = None;
@@ -3785,5 +3813,44 @@ mod tests {
             !a.unvisited_bonus_eligible(&a.cells[d_fresh]),
             "damaged cell with a healthy sibling must not claim unvisited bonus"
         );
+    }
+}
+
+#[cfg(test)]
+mod v98_riding_harvest_tests {
+    use super::*;
+    use crate::testutil::{obj, st, with_objects};
+
+    /// v98 Fix 1: riding a shell with >= 8 live `bhvMovingYellowCoin` and < 100 coins
+    /// boosts the new cell's prior mean; anything else leaves it unchanged.
+    #[test]
+    fn riding_harvest_flag_and_prior_boost() {
+        let coins = |n: usize| (0..n).map(|i| obj("bhvMovingYellowCoin", 20 + i as u16, [i as f32 * 100.0, 0.0, 0.0])).collect::<Vec<_>>();
+        let riding = |n: usize, c: i16| {
+            let mut s = with_objects(st([0.0; 3], 40.0, 10, 1, 0), coins(n));
+            s.action = 0x20C0_0000 | obrrt_core::layout::ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+            s.coins = c;
+            s
+        };
+        assert!(riding_harvest(&riding(8, 40)));
+        assert!(riding_harvest(&riding(12, 99)));
+        assert!(!riding_harvest(&riding(7, 40)), "< 8 live meadow coins");
+        assert!(!riding_harvest(&riding(12, 100)), "100 coins reached");
+        let mut walk = riding(12, 40);
+        walk.action = 0x0400_0440;
+        assert!(!riding_harvest(&walk), "not riding");
+        let mut blind = riding(12, 40);
+        blind.objects = None;
+        assert!(!riding_harvest(&blind), "no object snapshot");
+
+        let m = 0.4;
+        assert_eq!(cell_prior(m, false), (2.0 * m, 2.0 * (1.0 - m)));
+        let (a, b) = cell_prior(m, true);
+        let boosted_mean = a / (a + b);
+        assert!((boosted_mean - m * RIDING_HARVEST_BOOST).abs() < 1e-5, "{boosted_mean}");
+        assert!((1.5..=2.0).contains(&RIDING_HARVEST_BOOST));
+        // Capped, never below the unboosted prior, always a valid Beta.
+        let (a, b) = cell_prior(0.9, true);
+        assert!(a / (a + b) <= 0.95 + 1e-6 && a / (a + b) >= 0.9 - 1e-6 && b > 0.0);
     }
 }

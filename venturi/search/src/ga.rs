@@ -1864,6 +1864,11 @@ impl Worker {
                         let b = pop.iter().filter_map(|g| g.eval.as_ref()).max_by(|a, b| rank(a, b)).unwrap();
                         gen0 = Some((ctx.ends.len() + b.dones.len(), b.fitness));
                     }
+                    // v98: a stopped job keeps the fully evaluated population
+                    // (commit below) instead of breeding more generations.
+                    if crate::cancel::requested() {
+                        break;
+                    }
                     if g + 1 < n_gens {
                         let b = Breed { target: tg, h: rh.h, ok: &ok, lineage_cap };
                         breed(&mut pop, rh.pop, rng, &b, total_gens as u16, &mut repolicies);
@@ -1887,7 +1892,12 @@ impl Worker {
                 }
                 commits += 1;
                 stall = if improved { 0 } else { stall + 1 };
-                let stop = ctx.stage >= n || terminal || c == 0 || ctx.pads.len() >= cap || stall >= rh.stall;
+                let stop = ctx.stage >= n
+                    || terminal
+                    || c == 0
+                    || ctx.pads.len() >= cap
+                    || stall >= rh.stall
+                    || crate::cancel::requested();
                 if stop {
                     if terminal {
                         died = best.end == End::Died;
@@ -2929,6 +2939,10 @@ impl Worker {
             // OBRRT_RESCUE_PRIOR: see gen0_gate.
             let gate = if stages.len() == 1 && gen0.0 < 1 && seed.is_none() { gen0_gate(stages[0]) } else { None };
             for generation in 1..generations {
+                // v98: post-deadline cooperative stop (see `crate::cancel`).
+                if crate::cancel::requested() {
+                    break;
+                }
                 pop.sort_by(|a, b| b.better(a));
                 if gate.is_some_and(|g| generation > g) && pop[0].ends.len() < stages.len() {
                     break;

@@ -690,18 +690,57 @@ struct ShellP {
     gate: Gate,
     #[serde(default = "step")]
     step: f32,
+    #[serde(default = "yes")]
+    coin_tiers: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 /// Get on a Koopa shell (`bhvKoopaShell`, oAction 0 lying free). Fields: `riding`
-/// (0/1), `dist` (to the nearest free shell, -1 while riding or with none).
+/// (0/1), `dist` (to the nearest free shell, -1 while riding or with none), and
+/// (v98, only while riding and `coins < 100`) `near_coins` + `coin_tier`.
+///
+/// v98: before, every riding frame collapsed onto one key `(1, -1)`, so the
+/// ~24k walking cells drowned the riding cells (0.47% of expansions in the v97
+/// SL 100c run). While riding we now add two route-independent, non-spatial
+/// tiers: live yellow coins (`bhvYellowCoin` / `bhvMovingYellowCoin`) within
+/// [`SHELL_COIN_RADIUS`] of Mario -> `0 / 1..=2 / 3..=5 / >=6` (4v), and Mario's
+/// coin count `min(coins, 99) / 25` (4v): at most 4 * 4 = 16 riding values.
+/// At `coins >= 100` the riding key stays the plain `(1, -1)` (1v). Walking keys
+/// are unchanged. Opt out with `"coin_tiers": false`.
 pub struct ShellRide {
     gate: Gate,
     step: f32,
+    coin_tiers: bool,
+}
+
+/// v98: radius around Mario in which live yellow coins count for [`ShellRide`].
+pub const SHELL_COIN_RADIUS: f32 = 600.0;
+
+/// v98: `0 / 1..=2 / 3..=5 / >=6` live yellow coins near Mario (4 tiers).
+pub fn shell_near_coin_tier(n: usize) -> i32 {
+    match n {
+        0 => 0,
+        1..=2 => 1,
+        3..=5 => 2,
+        _ => 3,
+    }
+}
+
+/// v98: live yellow (`bhvYellowCoin` / `bhvMovingYellowCoin`) coins within `r` of `pos`.
+pub fn live_yellow_coins_within(st: &St, pos: [f32; 3], r: f32) -> usize {
+    let (yc, myc) = (bhv_addr("bhvYellowCoin"), bhv_addr("bhvMovingYellowCoin"));
+    objs(st)
+        .iter()
+        .filter(|o| (Some(o.bhv) == yc || Some(o.bhv) == myc) && dist(pos, o.pos) <= r)
+        .count()
 }
 
 impl Objective for ShellRide {
     fn fields(&self) -> &[&'static str] {
-        &["riding", "dist"]
+        &["riding", "dist", "near_coins", "coin_tier"]
     }
 
     fn needs_objects(&self) -> bool {
@@ -726,6 +765,10 @@ impl Objective for ShellRide {
             Some(o) if !riding => bucket(dist(st.pos, o.pos), self.step),
             _ => -1,
         });
+        if riding && self.coin_tiers && st.coins < 100 {
+            cx.put(2, shell_near_coin_tier(live_yellow_coins_within(st, st.pos, SHELL_COIN_RADIUS)));
+            cx.put(3, (st.coins.clamp(0, 99) / 25) as i32);
+        }
         cx.all_children();
     }
 }
@@ -763,7 +806,7 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
             Ok(Box::new(WaterRingSwimThrough { gate: p.gate.default_to(Some(LEVEL_DDD), None), rings, step: p.step }) as Box<dyn Objective>)
         })(),
         "ShellRide" => serde_json::from_value::<ShellP>(params.clone())
-            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step }) as Box<dyn Objective>)
+            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers }) as Box<dyn Objective>)
             .map_err(Into::into),
         _ => return None,
     })
@@ -968,7 +1011,56 @@ mod tests {
         assert_eq!(walk, vec![(0, 0), (1, 1)]);
         let mut riding = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![shell]);
         riding.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
-        assert_eq!(k(sj, &riding), vec![(0, 1), (1, -1)]);
+        // v98: riding with 0 coins and no live yellow coins nearby: tiers (0, 0).
+        assert_eq!(k(sj, &riding), vec![(0, 1), (1, -1), (2, 0), (3, 0)]);
         assert!(build("Nope", &Value::Null).is_none());
+    }
+
+    /// v98: `ShellRide` riding key = near-coin tier x coin tier, <= 16 values,
+    /// non-spatial, silent extra fields while walking / at 100 coins / opted out.
+    #[test]
+    fn shell_ride_riding_coin_tiers_bounded() {
+        use std::collections::BTreeSet;
+        let sj = r#"{"kind":"ShellRide","params":{"step":700}}"#;
+        let shell = obj("bhvKoopaShell", 1, [300.0, 0.0, 0.0]);
+        let coin = |i: usize, d: f32| obj(if i % 2 == 0 { "bhvMovingYellowCoin" } else { "bhvYellowCoin" }, 10 + i as u16, [d, 0.0, 0.0]);
+        let ride = |pos: [f32; 3], coins: i16, objs: Vec<Obj>| {
+            let mut s = with_objects(st(pos, 40.0, 10, 1, 0), objs);
+            s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+            s.coins = coins;
+            s
+        };
+        let mut seen = BTreeSet::new();
+        for n in 0..12usize {
+            for coins in [0i16, 10, 24, 25, 49, 50, 74, 75, 99] {
+                for x in [0.0f32, 2000.0, -7000.0, 12000.0] {
+                    let mut os: Vec<Obj> = (0..n).map(|i| coin(i, x + 100.0 + i as f32 * 30.0)).collect();
+                    os.push(coin(99, x + 5000.0)); // far coin never counts
+                    let key = k(sj, &ride([x, 0.0, 0.0], coins, os));
+                    assert_eq!(&key[..2], &[(0, 1), (1, -1)]);
+                    assert_eq!(key.len(), 4);
+                    seen.insert(key);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 16, "riding key must be exactly 4 x 4 = 16 values: {seen:?}");
+        // Position-independent: same counts at different places -> same key.
+        let a = k(sj, &ride([0.0; 3], 30, vec![coin(0, 100.0), coin(1, 200.0), coin(2, 300.0)]));
+        let b = k(sj, &ride([9000.0, 0.0, 0.0], 30, vec![coin(0, 9100.0), coin(1, 9200.0), coin(2, 9300.0)]));
+        assert_eq!(a, b);
+        assert_eq!(a, vec![(0, 1), (1, -1), (2, 2), (3, 1)]);
+        // Six+ coins -> top tier; a blue coin (other bhv) never counts.
+        let six: Vec<Obj> = (0..6).map(|i| coin(i, 50.0 * i as f32)).collect();
+        assert_eq!(k(sj, &ride([0.0; 3], 80, six))[2..], [(2, 3), (3, 3)]);
+        assert_eq!(k(sj, &ride([0.0; 3], 0, vec![obj("bhvHiddenBlueCoin", 3, [10.0, 0.0, 0.0])]))[2], (2, 0));
+        // 100 coins: riding collapses back to the plain 1-value key.
+        assert_eq!(k(sj, &ride([0.0; 3], 100, vec![coin(0, 10.0)])), vec![(0, 1), (1, -1)]);
+        // Walking: unchanged (no coin fields), even with coins around.
+        let mut walk = with_objects(st([0.0; 3], 0.0, 10, 1, 0), vec![shell.clone(), coin(0, 10.0)]);
+        walk.coins = 40;
+        assert_eq!(k(sj, &walk), vec![(0, 0), (1, 0)]);
+        // Opt-out keeps the v97 key.
+        let off = r#"{"kind":"ShellRide","params":{"coin_tiers":false}}"#;
+        assert_eq!(k(off, &ride([0.0; 3], 10, vec![coin(0, 10.0)])), vec![(0, 1), (1, -1)]);
     }
 }
