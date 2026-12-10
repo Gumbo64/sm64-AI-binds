@@ -5116,8 +5116,8 @@
                 -800.0,
                 -2400.0
               ],
-              "reach": 1500.0,
-              "min_coins": 30,
+              "reach": 2000.0,
+              "min_coins": 20,
               "silent_if_star": [
                 "SL:7"
               ],
@@ -5152,10 +5152,6 @@
                   "step": 700,
                   "coin_count_tier": false,
                   "only_while_riding": true,
-                  \"min_x\": -6500.0,
-                  "max_x": 6000.0,
-                  "min_z": -6500.0,
-                  "max_z": 1500.0,
                   "silent_if_star": [
                     "SL:7"
                   ]
