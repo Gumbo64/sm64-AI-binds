@@ -3275,7 +3275,7 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
                 }
             }
         }
-        assert_eq!(seen.len(), 12, "{rom} SLMeadowLastCoin must be exactly 12v: {seen:?}");
+        assert_eq!(seen.len(), 24, "{rom} SLMeadowLastCoin must be exactly 24v: {seen:?}");
         let mut five = sl(85, false);
         five.red_coins = 5;
         let mut eight = sl(85, false);

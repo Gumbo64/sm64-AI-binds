@@ -1980,13 +1980,12 @@ fn default_last_coin_max() -> i16 {
     99
 }
 
-/// v109: coins left in `SL:100c` -> 4 tiers (`>=10 / 4..=9 / 2..=3 / 1`).
+/// v110: coins left in `SL:100c` -> 8 tiers (`>=8` = 80..=92c, then per-coin 93..=99c -> 1..=7).
+/// Gives a 1-coin-per-bucket gradient across the critical 93..=99c endgame (`8 * 3 = 24v <= 24v`).
 pub fn last_coin_rem_tier(coins: i16) -> i32 {
     match (100 - coins).clamp(1, 20) {
-        r if r >= 10 => 0,
-        4..=9 => 1,
-        2..=3 => 2,
-        _ => 3,
+        r if r >= 8 => 0,
+        r => (8 - r) as i32,
     }
 }
 
@@ -2197,7 +2196,7 @@ mod sl_meadow_last_coin_tests {
     }
 
     #[test]
-    fn v109_sl_meadow_last_coin_is_12v_and_silent_outside_scope() {
+    fn v109_sl_meadow_last_coin_is_24v_per_coin_and_silent_outside_scope() {
         let t = tree();
         let mut seen = BTreeSet::new();
         for coins in -5..=105i16 {
@@ -2208,13 +2207,13 @@ mod sl_meadow_last_coin_tests {
                     s.area = area;
                     if let Some(v) = key(&t, &s) {
                         assert_eq!((lvl, area), (10, 1), "silent outside L10A1");
-                        assert!((0..12).contains(&v), "value {v} out of 0..12");
+                        assert!((0..24).contains(&v), "value {v} out of 0..24");
                         seen.insert(v);
                     }
                 }
             }
         }
-        assert_eq!(seen.len(), 12, "must be exactly 12v: {seen:?}");
+        assert_eq!(seen.len(), 24, "must be exactly 24v: {seen:?}");
         // Silent before the last 20 coins and at 100c (dance takes over).
         assert_eq!(key(&t, &sl(79, 8)), None, "silent < 80c");
         assert_eq!(key(&t, &sl(100, 8)), None, "silent at 100c");
@@ -2224,11 +2223,12 @@ mod sl_meadow_last_coin_tests {
         let mut s = sl(85, 8);
         s.course_stars[9] |= 1 << 6;
         assert_eq!(key(&t, &s), None, "silent after SL:7");
-        // Coin-remaining tier edges: 85 -> 15 left, 92 -> 8, 97 -> 3, 99 -> 1.
+        // v110 per-coin gradient over 93..=99c (80..=92 -> 0, 93..=99 -> 1..=7).
         assert_eq!(key(&t, &sl(85, 0)), Some(0));
-        assert_eq!(key(&t, &sl(92, 0)), Some(3));
-        assert_eq!(key(&t, &sl(97, 0)), Some(6));
-        assert_eq!(key(&t, &sl(99, 0)), Some(9));
+        assert_eq!(key(&t, &sl(92, 0)), Some(0));
+        for (i, c) in (93..=99i16).enumerate() {
+            assert_eq!(key(&t, &sl(c, 0)), Some(((i + 1) * 3) as i32), "coin {c}");
+        }
         // Zero spatial grid: moving Mario changes nothing.
         let a = key(&t, &sl(90, 4));
         let mut b = sl(90, 4);

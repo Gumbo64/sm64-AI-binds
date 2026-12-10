@@ -5093,7 +5093,7 @@
                 "kind": "ShellRide",
                 "name": "SLShell",
                 "params": {
-                  "step": 700,
+                  "step": 1400,
                   "coin_count_tier": false,
                   "only_while_riding": true,
                   "min_coins": 10,
