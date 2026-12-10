@@ -8,6 +8,10 @@
 //! - `silent_if_star: ["THI:3", ...]` — 1-based `COURSE:BIT` (same notation as
 //!   `--trial-goal`, `7` = 100c); silent once ANY listed star is collected
 //!   (e.g. `THIKoopaRace` after the Koopa race star, `THI:3`).
+//! - `require_star: ["THI:7", ...]` (v107) — silent until ALL listed stars are
+//!   collected (e.g. `THIKoopaRace` in the 2-star `THI:100c` + `THI:3` visit V077:
+//!   the race only matters once `THI:7` is held, so `stars:86+THI:7` trials no
+//!   longer split 78% of their cells on an optional race).
 //! - `gate_min_stars` / `gate_max_stars` — inclusive total-star window.
 //! - `gate_near_bhv` + `gate_near_radius` — silent unless an object with that
 //!   behaviour is loaded within `radius` of Mario (`gate_near_live: true` also
@@ -81,6 +85,8 @@ pub struct LensGate {
     #[serde(default)]
     pub silent_if_star: Vec<StarRef>,
     #[serde(default)]
+    pub require_star: Vec<StarRef>,
+    #[serde(default)]
     pub gate_min_stars: Option<i16>,
     #[serde(default)]
     pub gate_max_stars: Option<i16>,
@@ -92,8 +98,15 @@ pub struct LensGate {
     pub gate_near_live: bool,
 }
 
-pub const GATE_KEYS: [&str; 6] =
-    ["silent_if_star", "gate_min_stars", "gate_max_stars", "gate_near_bhv", "gate_near_radius", "gate_near_live"];
+pub const GATE_KEYS: [&str; 7] = [
+    "silent_if_star",
+    "require_star",
+    "gate_min_stars",
+    "gate_max_stars",
+    "gate_near_bhv",
+    "gate_near_radius",
+    "gate_near_live",
+];
 
 impl LensGate {
     /// Removes the gate keys from `params`; `None` when there are none.
@@ -117,6 +130,9 @@ impl LensGate {
 
     pub fn active(&self, st: &St) -> bool {
         if self.silent_if_star.iter().any(|s| s.collected(st)) {
+            return false;
+        }
+        if !self.require_star.iter().all(|s| s.collected(st)) {
             return false;
         }
         if self.gate_min_stars.is_some_and(|m| st.stars < m) || self.gate_max_stars.is_some_and(|m| st.stars > m) {
@@ -266,6 +282,26 @@ mod tests {
         assert!(g.active(&st_with(12, 0b0000_0011, 85)));
         assert!(!g.active(&st_with(12, 0b0000_0100, 85)), "THI:3 collected -> silent");
         assert!(!g.active(&st_with(12, 0, 91)), "over gate_max_stars -> silent");
+    }
+
+    #[test]
+    fn v107_require_star_silences_until_all_collected() {
+        // THI course idx 12: bit 6 = THI:7 (100c), bit 2 = THI:3 (Koopa rematch).
+        let g = LensGate {
+            require_star: vec![StarRef::parse("THI:7").unwrap()],
+            silent_if_star: vec![StarRef::parse("THI:3").unwrap()],
+            ..Default::default()
+        };
+        assert!(!g.active(&st_with(12, 0b0000_0011, 85)), "THI:100c trial (THI:7 missing) -> silent");
+        assert!(g.active(&st_with(12, 0b0100_0011, 86)), "THI:7 held, race pending -> live");
+        assert!(!g.active(&st_with(12, 0b0100_0111, 87)), "race star held -> silent");
+        let lens = crate::objectives::build(
+            "KoopaRaceReachFlag",
+            &json!({"step": 1600, "require_star": ["THI:7"], "silent_if_star": ["THI:3"]}),
+        )
+        .unwrap();
+        assert_eq!(lens.fields(), &["mario_goal", "lead", "won", "reward"]);
+        assert!(crate::objectives::build("KoopaRaceReachFlag", &json!({"require_star": ["THI:0x40"]})).is_err());
     }
 
     #[test]

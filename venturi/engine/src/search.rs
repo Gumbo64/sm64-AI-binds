@@ -2638,7 +2638,10 @@ impl Search {
         let max_iters = rem.saturating_add(2048).min(max_frames.saturating_add(512));
         let mut iters = 0usize;
         let mut prev_r_trig = false;
-        while wait_ok && j < last && inputs.len() < max_total && iters < max_iters {
+        // v107: poll the v98 cooperative stop between frames. The v85 unlimited
+        // freewheel otherwise kept one worker playing thousands of frames after the
+        // deadline while `run_async` waited (run2b: 6 min sleep past `--minutes 10`).
+        while wait_ok && j < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
             // Deterministic per-pass work budget (`max_frames` can be
             // `PROP_HOP_MAX_SPAN = usize::MAX`): never spin past the pass budget.
             if !budget.spend(1) {
@@ -3054,7 +3057,8 @@ impl Search {
             }};
         }
 
-        while j < last && inputs.len() < max_frames {
+        // v107: wind down on the cooperative stop (see `play_guide_graft`).
+        while j < last && inputs.len() < max_frames && !obrrt_search::cancel::requested() {
             if cell_frames + inputs.len() as u32 + 1 >= self.archive.trial_cap {
                 break;
             }
@@ -3813,7 +3817,8 @@ impl Search {
         let max_total = pre_len.saturating_add(span_rem).saturating_add(512);
         let max_iters = span_rem.saturating_add(1024);
         let mut iters = 0usize;
-        while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters {
+        // v107: wind down on the cooperative stop (see `play_guide_graft`).
+        while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
             // Deterministic per-pass work budget: an unlimited freewheeling hop
             // (`PROP_HOP_MAX_SPAN = usize::MAX`) must never monopolise the main
             // thread past `PROP_CALL_FRAME_BUDGET`; the pass resumes next merge.
@@ -5502,6 +5507,29 @@ mod freewheel_tests {
             "play_guide_transplant must stop immediately at trial_goal, got {}f",
             r_gt_stop.inputs.len()
         );
+
+        // 4. v107: with the v98 cooperative stop raised (deadline hit), every unlimited
+        //    freewheel hop MUST wind down at once instead of playing all 1,300f while
+        //    `run_async` waits (run2b hung 6 min past `--minutes 10`).
+        search_g.archive.trial_goal = None;
+        search_s.archive.trial_goal = None;
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let _g = obrrt_search::cancel::install(stop);
+        let mut budget_c = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
+        let (r_gg_c, _, _, _) = search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN, &mut budget_c)?;
+        assert!(r_gg_c.inputs.len() <= 2, "cancelled play_guide_graft must stop, got {}f", r_gg_c.inputs.len());
+        let (r_gt_c, _) = search_g.play_guide_transplant(src_g, 0, crate::speed::GUIDE_TRANSPLANT_MAX_FRAMES)?;
+        assert!(r_gt_c.inputs.len() <= 2, "cancelled play_guide_transplant must stop, got {}f", r_gt_c.inputs.len());
+        let mut budget_c2 = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
+        let (r_suf_c, _) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route), &mut budget_c2)?;
+        assert!(r_suf_c.inputs.len() <= 2, "cancelled play_suffix must stop, got {}f", r_suf_c.inputs.len());
         Ok(())
+    }
+
+    /// v107 filter alias: the post-deadline freewheel hang regression lives in the
+    /// live freewheel test above (step 4).
+    #[test]
+    fn v107_freewheel_hops_wind_down_on_cooperative_stop() -> Result<()> {
+        live_wasm_play_suffix_and_guide_graft_freewheel_past_1200f_and_stop_at_trial_goal()
     }
 }

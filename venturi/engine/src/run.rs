@@ -491,6 +491,17 @@ pub fn config_from_args(
         (None, None) => 0,
     };
     sp.to_frame = args.speed_to.unwrap_or(0);
+    // v107: `--load-m64 --speed-from F` without `--trial-from` starved at iter 0
+    // (every worker restarted from frame 0 of the loaded route, 9 iters in 0.3s,
+    // then exported an unrelated low-star cell). The trial window must open where
+    // the speed window opens, so default `trial_from` to `speed_from`.
+    if c.trial_from == 0 && sp.from_frame > 0 {
+        warnings.push(format!(
+            "WARNING: --speed-from {} given without --trial-from; defaulting --trial-from {} (v107 starvation guard)",
+            sp.from_frame, sp.from_frame
+        ));
+        c.trial_from = sp.from_frame;
+    }
     sp.corridor = args.corridor;
     if let Some(sel) = args.select {
         sp.select_explicit = true;

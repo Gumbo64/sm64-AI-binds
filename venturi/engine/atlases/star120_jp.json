@@ -561,13 +561,16 @@
           {
             "kind": "SnowmanLeadBody",
             "name": "CCMSnowmanLead",
-            "params": {}
+            "params": {
+              "body_step": 2500.0
+            }
           },
           {
             "kind": "SnowmanFinish",
             "name": "CCMSnowmanFinish",
             "params": {
-              "max_dist": 1200
+              "max_dist": 1200,
+              "max_bucket": 3
             }
           },
           {
@@ -3065,6 +3068,27 @@
               "weights": {
                 "Rng::Toggle": 6.0
               }
+            },
+            {
+              "has_stars": [
+                "SSL:2",
+                "SSL:3",
+                "SSL:4",
+                "SSL:6"
+              ],
+              "weights": {
+                "Pyramid::TopHole": 0.0,
+                "WarpHole::Enter": 0.0,
+                "WarpFloor::Enter": 0.0
+              }
+            },
+            {
+              "has_stars": [
+                "SSL:6"
+              ],
+              "weights": {
+                "SecretTrigger::Touch": 0.0
+              }
             }
           ],
           "key_supply_sig": true,
@@ -3094,7 +3118,10 @@
               "bhv": [
                 "bhvPyramidPillarTouchDetector"
               ],
-              "max_count": 4
+              "max_count": 4,
+              "silent_if_star": [
+                "SSL:4"
+              ]
             }
           },
           {
@@ -3841,7 +3868,8 @@
                 7000
               ],
               "radius": 1000,
-              "sub_sectors": 8
+              "sub_sectors": 8,
+              "gate_min_stars": 100
             }
           },
           {
@@ -4473,7 +4501,10 @@
               "silent_if_star": [
                 "THI:3"
               ],
-              "step": 1600
+              "step": 1600,
+              "require_star": [
+                "THI:7"
+              ]
             }
           },
           {
@@ -4894,11 +4925,11 @@
                 "Mission::ReachRedCoinStar": 0.0,
                 "Coins::ClusterTour": 32.0,
                 "Coins::Reach100": 32.0,
-                "Coins::Milestone": 20.0,
-                "TwoStar::CoinRun": 32.0,
+                "Coins::Milestone": 0.0,
+                "TwoStar::CoinRun": 0.0,
                 "Moneybag::DupeOscillate": 32.0,
                 "Coin::Collect": 28.0,
-                "Object::Break": 6.0,
+                "Object::Break": 0.0,
                 "TwoStar::WingRing": 32.0,
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
@@ -4916,11 +4947,11 @@
                 "Mission::ReachRedCoinStar": 0.0,
                 "Coins::ClusterTour": 32.0,
                 "Coins::Reach100": 32.0,
-                "Coins::Milestone": 20.0,
-                "TwoStar::CoinRun": 32.0,
+                "Coins::Milestone": 0.0,
+                "TwoStar::CoinRun": 0.0,
                 "Moneybag::DupeOscillate": 32.0,
                 "Coin::Collect": 28.0,
-                "Object::Break": 6.0,
+                "Object::Break": 0.0,
                 "TwoStar::WingRing": 32.0,
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
@@ -4997,7 +5028,8 @@
                 -800.0,
                 -2400.0
               ],
-              "reach": 3000.0
+              "reach": 3000.0,
+              "coin_tier": false
             }
           },
           {
@@ -5014,7 +5046,8 @@
                 "kind": "ShellRide",
                 "name": "SLShell",
                 "params": {
-                  "step": 700
+                  "step": 700,
+                  "coin_count_tier": false
                 }
               }
             ]
@@ -5967,7 +6000,8 @@
               "max_fv": 150.0,
               "fv_step": 100.0,
               "fv_tiers": 6,
-              "rng_max_stars": 116
+              "rng_max_stars": 116,
+              "gate_min_stars": 100
             }
           },
           {

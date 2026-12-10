@@ -2061,11 +2061,82 @@ def _archive_push_sync(local_path, *, subdir="runs", tag=None, delete_local=Fals
     if rem_sz != local_sz:
         raise CliError(f"remote size mismatch for {remote_dest}: local={local_sz} remote={rem_sz}; local NOT deleted")
     if delete_local:
-        if os.path.isdir(src):
-            shutil.rmtree(src)
-        else:
-            os.remove(src)
+        _remove_local_quiet(src)
     return {"ok": True, "local": src, "remote": remote_dest, "bytes": local_sz, "deleted_local": bool(delete_local)}
+
+
+def _remove_local_quiet(path):
+    """v107: delete an already-uploaded local path without crashing when it (or part of
+    it) is already gone. `offload-old` crashed with FileNotFoundError at `os.remove(src)`
+    on nested `run/` dirs inside an already-offloaded parent and on dangling symlinks.
+    A symlink is unlinked (never followed into its target). Returns True if anything
+    was removed."""
+    if not os.path.lexists(path):
+        return False
+    if os.path.islink(path) or not os.path.isdir(path):
+        try:
+            os.remove(path)
+        except FileNotFoundError:
+            return False
+        return True
+
+    def _onexc(func, p, exc):
+        if not isinstance(exc, FileNotFoundError):
+            raise exc
+
+    if sys.version_info >= (3, 12):
+        shutil.rmtree(path, onexc=_onexc)
+    else:
+        shutil.rmtree(path, onerror=lambda f, p, ei: _onexc(f, p, ei[1]))
+    return True
+
+
+def _tree_bytes_quiet(path):
+    """Total size of regular files under `path` (lstat: dangling symlinks / files vanishing
+    mid-walk count 0 instead of raising)."""
+    total = 0
+    for r2, _, fs2 in os.walk(path):
+        for f2 in fs2:
+            try:
+                total += os.lstat(os.path.join(r2, f2)).st_size
+            except OSError:
+                pass
+    return total
+
+
+def _offload_old_candidates(runs_root, *, cutoff, min_bytes, live_pids):
+    """`archive offload-old` candidate `run/` dirs (outermost first, never a symlink, never
+    nested inside another candidate, never a live search's run dir)."""
+    picked = []
+    for root_d, dirs, _files in os.walk(runs_root):
+        if os.path.basename(root_d) != "run":
+            continue
+        if os.path.islink(root_d) or not os.path.isdir(root_d):
+            dirs[:] = []
+            continue
+        if any(root_d.startswith(p + os.sep) for p in picked):
+            dirs[:] = []
+            continue
+        parent = os.path.dirname(root_d)
+        pid_file = os.path.join(parent, "search.pid")
+        if os.path.isfile(pid_file):
+            try:
+                if int(open(pid_file).read().strip()) in live_pids:
+                    dirs[:] = []
+                    continue
+            except Exception:
+                pass
+        try:
+            mtime = os.path.getmtime(root_d)
+        except OSError:
+            continue
+        if mtime > cutoff:
+            continue
+        if _tree_bytes_quiet(root_d) < min_bytes:
+            continue
+        picked.append(root_d)
+        dirs[:] = []
+    return picked
 
 
 def _archive_pull_sync(remote_ref, dest_dir):
@@ -2939,6 +3010,20 @@ def replay_summary(path, rom=None, trial_goal=None, trial_from=0, trial_atlas=No
     return out
 
 
+def _default_trial_from_to_speed_from(args):
+    """v107: `--load-m64 --speed-from F` without `--trial-from` starved atlas_search at
+    iter 0 (REPORT_v106_jp_m74_29dupes_harvest_wr run2: 9 iters in 0.3s, exported an
+    unrelated 89-star cell). Default --trial-from to --speed-from so the trial window,
+    baseline replay and tax window all open at F. Returns True when it applied."""
+    sf = getattr(args, "speed_from", None)
+    if getattr(args, "trial_from", None) is None and sf is not None and sf > 0:
+        args.trial_from = sf
+        sys.stderr.write(f"[venturi_cli] WARN: --speed-from {sf} without --trial-from; "
+                         f"defaulting --trial-from {sf} (v107 starvation guard).\n")
+        return True
+    return False
+
+
 def _validate_trial_goal_vs_baseline(trial, baseline, trial_from, raw_spec):
     """Reject mismatched `stars:N` vs `COURSE:BIT` against the loaded incumbent before launching search."""
     if not trial or trial.get("kind") != "stars" or not trial.get("req_masks"):
@@ -3556,6 +3641,7 @@ def cmd_run(args):
     # 0. Search parameters become NATIVE atlas_search flags (never env vars: env vars swallow
     #    typos, leak across shells and hide from --help).
     native = []
+    _default_trial_from_to_speed_from(args)
     if args.trial_from is not None:
         if args.trial_from < 0:
             raise CliError("--trial-from must be a frame >= 0")
@@ -4695,30 +4781,21 @@ def cmd_archive(args):
         live_pids = {p["pid"] for p in _list_running_searches()}
         cutoff = time.time() - args.min_age_min * 60.0
         min_bytes = args.min_mb * 1024 * 1024
-        offloaded = []
-        for root_d, dirs, files in os.walk(runs_root):
-            if os.path.basename(root_d) != "run":
-                continue
+        offloaded, errors = [], []
+        for root_d in _offload_old_candidates(runs_root, cutoff=cutoff, min_bytes=min_bytes, live_pids=live_pids):
+            if not os.path.lexists(root_d):
+                continue  # vanished since the scan (another offload / cleanup)
             parent = os.path.dirname(root_d)
-            pid_file = os.path.join(parent, "search.pid")
-            if os.path.isfile(pid_file):
-                try:
-                    if int(open(pid_file).read().strip()) in live_pids:
-                        continue
-                except Exception:
-                    pass
-            mtime = os.path.getmtime(root_d)
-            if mtime > cutoff:
-                continue
-            sz = sum(os.path.getsize(os.path.join(r2, f2)) for r2, _, fs2 in os.walk(root_d) for f2 in fs2)
-            if sz < min_bytes:
-                continue
             tag = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.relpath(parent, runs_root))
-            res = _archive_push_sync(root_d, subdir="replays/runs", tag=f"offload_{tag}", delete_local=not args.dry_run)
+            try:
+                res = _archive_push_sync(root_d, subdir="replays/runs", tag=f"offload_{tag}", delete_local=not args.dry_run)
+            except (CliError, OSError) as e:
+                errors.append({"local": root_d, "error": str(e)})
+                sys.stderr.write(f"[venturi_cli] WARN: offload-old skipped {root_d}: {e}\n")
+                continue
             offloaded.append(res)
-            dirs[:] = []
         if args.json:
-            print(json.dumps({"ok": True, "offloaded": offloaded}, indent=2))
+            print(json.dumps({"ok": not errors, "offloaded": offloaded, "errors": errors}, indent=2))
         else:
             total_mb = sum(x["bytes"] for x in offloaded) / (1024 * 1024)
             print(f"OFFLOADED {len(offloaded)} old run/ dir(s) ({total_mb:.1f} MB compressed) -> {GDRIVE_ARCHIVE_ROOT}/replays/runs/")

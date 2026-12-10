@@ -1837,6 +1837,15 @@ pub struct SLMeadowHarvest {
     /// Max xz distance from the meadow centre while object-gated (outside the box).
     #[serde(default = "default_meadow_reach")]
     pub reach: f32,
+    /// v107: `false` drops the `<60c / >=60c` split (value = `harvest_tier`, `<= 4v`).
+    /// `Course_SL` already keys coins (`key_coins`, `coin_step: 10`, Pareto), so the
+    /// split only doubled meadow cells (`lens_bloat SLMeadowHarvest 43-60%`).
+    #[serde(default = "default_true_meadow")]
+    pub coin_tier: bool,
+}
+
+fn default_true_meadow() -> bool {
+    true
 }
 
 impl SLMeadowHarvest {
@@ -1888,6 +1897,9 @@ impl SLMeadowHarvest {
         } else {
             0
         };
+        if !self.coin_tier {
+            return Some(harvest);
+        }
         let coin_tier = (st.coins >= 60) as i32;
         Some(harvest * 2 + coin_tier)
     }
@@ -1950,6 +1962,30 @@ mod sl_meadow_harvest_tests {
         s.course = 10;
         s.coins = coins;
         s
+    }
+
+    #[test]
+    fn v107_sl_meadow_harvest_without_coin_tier_is_4v() {
+        let t = Tree::load(
+            r#"{"kind":"Root","params":{"grid_log2":10},"children":[
+                {"kind":"SLMeadowHarvest","name":"SLMeadowHarvest","params":{"coin_tier":false}}]}"#,
+        )
+        .unwrap();
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        let mut seen = HashSet::new();
+        for coins in (0..=99i16).step_by(3) {
+            for bags in [0usize, 2, 12, 30] {
+                for loose in [4usize, 8, 15, 40] {
+                    if let Some(v) = key(&t, &sl(meadow, coins, bags, loose)) {
+                        seen.insert(v);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 4 && seen.iter().all(|v| (0..4).contains(v)), "{seen:?}");
+        assert_eq!(key(&t, &sl(meadow, 40, 4, 20)), Some(2));
+        assert_eq!(key(&t, &sl(meadow, 65, 4, 20)), Some(2), "no 60c split");
+        assert_eq!(key(&t, &sl(meadow, 90, 0, 5)), Some(3));
     }
 
     #[test]

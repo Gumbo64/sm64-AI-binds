@@ -612,6 +612,21 @@ pub fn premature_course_exit(
             }
         }
     }
+    // 4. v107: ENTERED a main course `c'` (1..=15) that holds none of the still
+    //    missing required stars while the goal has no star slack left. With zero
+    //    slack every remaining star must be a required one, so the detour is pure
+    //    waste. Kills the `stars:94+SL:7` leak where hub-started rollouts exited SL
+    //    (no `SL:7`) and freewheeled upstairs into TTC (`TTCLowerRng` 13,595 cells /
+    //    0 hits, REPORT_v106_jp_m71f_native_sl100c_wr). Secret/Bowser courses
+    //    (16..=25: cap switches, keys) are never pruned here.
+    let e = cur.course;
+    if (1..=15).contains(&e) && e != start.course {
+        let missing_total: i16 = (0..25).map(|i| (req_stars[i] & !cur.course_stars[i]).count_ones() as i16).sum();
+        let missing_here = req_stars[e as usize - 1] & !cur.course_stars[e as usize - 1];
+        if missing_total > 0 && missing_here == 0 && cur.stars + missing_total >= n {
+            return true;
+        }
+    }
     false
 }
 
@@ -949,6 +964,29 @@ mod v98_tests {
         assert!(!premature_100c_exit(None, 0, &start, &at(0, 0x1F, 94)));
     }
 
+    /// v107 case 4: a hub-started `stars:94+SL:7` rollout that wanders into TTC
+    /// (or any main course without a missing required star) with zero slack is
+    /// pruned; entering SL itself, secret courses, or detours with slack are not.
+    #[test]
+    fn v107_premature_exit_prunes_zero_slack_detour_into_other_course() {
+        const TTC: i16 = 14;
+        let tg = Some(TrialGoal::parse("stars:94+SL:7").unwrap());
+        let hub = at(0, 0x0F, 93);
+        assert!(premature_course_exit(tg, 0, &hub, &at(TTC, 0x0F, 93)), "TTC detour must prune");
+        assert!(!premature_course_exit(tg, 0, &hub, &at(SL, 0x0F, 93)), "entering SL is the visit");
+        assert!(!premature_course_exit(tg, 0, &hub, &at(0, 0x0F, 93)), "the hub is never pruned");
+        assert!(!premature_course_exit(tg, 0, &hub, &at(20, 0x0F, 93)), "secret courses (cap switches) stay legal");
+        // Slack left (stars:96 needs 2 more besides SL:7): detours stay legal.
+        let slack = Some(TrialGoal::parse("stars:96+SL:7").unwrap());
+        assert!(!premature_course_exit(slack, 0, &hub, &at(TTC, 0x0F, 93)));
+        // Already inside TTC when the rollout started: case 4 only judges entries.
+        assert!(!premature_course_exit(tg, 0, &at(TTC, 0x0F, 93), &at(TTC, 0x0F, 93)));
+        // Before trial_from nothing is pruned.
+        assert!(!premature_course_exit(tg, 1_000, &hub, &at(TTC, 0x0F, 93)));
+        // Goal already met (SL:7 held): nothing missing, never pruned.
+        assert!(!premature_course_exit(tg, 0, &at(0, 0x4F, 94), &at(TTC, 0x4F, 94)));
+    }
+
     /// `stars:23+BOB:2+BOB:7`: BOB:7 then BOB:2 is legal, BOB:2 first is pruned.
     #[test]
     fn premature_100c_exit_two_star_visit() {
@@ -1272,9 +1310,14 @@ mod v104_course_exit_tests {
         assert!(premature_course_exit(tg, TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));
         assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(SL, 0x4F, 94, 105_300)));
         assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(0, 0x5F, 95, 105_472)));
-        // A rollout starting in the hub never trips the exit rule.
+        // A rollout starting in the hub never trips the EXIT rule (case 3) and is
+        // fine while it stays in the hub or enters SL.
         let hub = at(0, 0x4F, 94, TRIAL_FROM);
-        assert!(!premature_course_exit(tg, TRIAL_FROM, &hub, &at(11, 0x4F, 94, 105_300)));
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &hub, &at(0, 0x4F, 94, 105_300)));
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &hub, &at(SL, 0x4F, 94, 105_300)));
+        // v107 case 4: but with zero slack (94* + SL:5 missing = 95) a detour INTO
+        // WDW (course 11) can never satisfy the goal, so it is pruned now.
+        assert!(premature_course_exit(tg, TRIAL_FROM, &hub, &at(11, 0x4F, 94, 105_300)));
         // Goals without course bits never prune.
         assert!(!premature_course_exit(Some(TrialGoal::parse("stars:95").unwrap()), TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));
         assert!(!premature_course_exit(None, TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));

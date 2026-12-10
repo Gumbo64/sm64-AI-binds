@@ -64,6 +64,22 @@ thread_local! {
     static TL_STREAM: RefCell<Option<(String, TcpStream)>> = const { RefCell::new(None) };
 }
 
+/// v107: upper bound on one sidecar TCP connect attempt.
+pub const SIDECAR_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// `TcpStream::connect_timeout` over every resolved address of `addr`.
+fn connect_bounded(addr: &str, timeout: Duration) -> std::io::Result<TcpStream> {
+    use std::net::ToSocketAddrs;
+    let mut last = std::io::Error::new(std::io::ErrorKind::AddrNotAvailable, format!("{addr}: no address"));
+    for sa in addr.to_socket_addrs()? {
+        match TcpStream::connect_timeout(&sa, timeout) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
+}
+
 pub struct GpuSidecarClient {
     addr: String,
     pub stats: Arc<GpuSidecarStats>,
@@ -82,7 +98,10 @@ impl GpuSidecarClient {
                 _ => true,
             };
             if need_connect {
-                let s = TcpStream::connect(&self.addr)
+                // v107: bounded connect. A plain `connect` to a wedged/half-open
+                // sidecar can block for the kernel SYN timeout (minutes) on a worker
+                // or at shutdown, after the search deadline already fired.
+                let s = connect_bounded(&self.addr, SIDECAR_CONNECT_TIMEOUT)
                     .with_context(|| format!("connect GPU sidecar {}", self.addr))?;
                 let _ = s.set_nodelay(true);
                 let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
@@ -307,6 +326,17 @@ pub fn maybe_install_from_env() -> anyhow::Result<Option<Arc<GpuSidecarClient>>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v107_sidecar_connect_is_bounded() {
+        // 192.0.2.1 (TEST-NET-1) is unroutable: an unbounded connect would sit in
+        // the kernel SYN timeout; a refused/unreachable error is also fine.
+        let t0 = std::time::Instant::now();
+        let r = connect_bounded("192.0.2.1:18099", Duration::from_millis(300));
+        assert!(r.is_err());
+        assert!(t0.elapsed() < Duration::from_secs(5), "connect took {:?}", t0.elapsed());
+        assert!(connect_bounded("not a host:port", Duration::from_millis(50)).is_err());
+    }
 
     #[test]
     fn unpack_pad_matches_sidecar_wire_encoding() {

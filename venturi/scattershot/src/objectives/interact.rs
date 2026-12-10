@@ -692,6 +692,11 @@ struct ShellP {
     step: f32,
     #[serde(default = "yes")]
     coin_tiers: bool,
+    /// v107: `false` drops the `coins / 25` riding split (riding `<= 1 + 3 = 4v`).
+    /// `Course_SL` already keys coins (`coin_step: 10`, Pareto), so it only
+    /// multiplied ride cells (`lens_bloat SLShell 55-70%`).
+    #[serde(default = "yes")]
+    coin_count_tier: bool,
 }
 
 fn yes() -> bool {
@@ -718,6 +723,7 @@ pub struct ShellRide {
     gate: Gate,
     step: f32,
     coin_tiers: bool,
+    coin_count_tier: bool,
 }
 
 /// v98: radius around Mario in which live yellow coins count for [`ShellRide`].
@@ -774,7 +780,7 @@ impl Objective for ShellRide {
             cx.put(2, near);
             // v99: an empty-neighbourhood ride is one collapsed key `(1, -1, 0)`;
             // the coin-count tier only splits productive rides (near >= 1).
-            if near > 0 {
+            if near > 0 && self.coin_count_tier {
                 cx.put(3, (st.coins.clamp(0, 99) / 25) as i32);
             }
         }
@@ -815,7 +821,7 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
             Ok(Box::new(WaterRingSwimThrough { gate: p.gate.default_to(Some(LEVEL_DDD), None), rings, step: p.step }) as Box<dyn Objective>)
         })(),
         "ShellRide" => serde_json::from_value::<ShellP>(params.clone())
-            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers }) as Box<dyn Objective>)
+            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier }) as Box<dyn Objective>)
             .map_err(Into::into),
         _ => return None,
     })
@@ -1076,5 +1082,27 @@ mod tests {
         // Opt-out keeps the v97 key.
         let off = r#"{"kind":"ShellRide","params":{"coin_tiers":false}}"#;
         assert_eq!(k(off, &ride([0.0; 3], 10, vec![coin(0, 10.0)])), vec![(0, 1), (1, -1)]);
+    }
+
+    /// v107: `coin_count_tier: false` keeps the near-coin tier but drops the
+    /// `coins / 25` split: riding <= 1 + 3 = 4 values (was 13).
+    #[test]
+    fn v107_shell_ride_without_coin_count_tier_is_4v() {
+        use std::collections::BTreeSet;
+        let sj = r#"{"kind":"ShellRide","params":{"step":1000,"coin_count_tier":false}}"#;
+        let coin = |i: usize, d: f32| obj("bhvMovingYellowCoin", 10 + i as u16, [d, 0.0, 0.0]);
+        let mut seen = BTreeSet::new();
+        for n in 0..12usize {
+            for coins in [0i16, 24, 25, 50, 75, 99] {
+                let os: Vec<Obj> = (0..n).map(|i| coin(i, 100.0 + i as f32 * 30.0)).collect();
+                let mut s = with_objects(st([0.0; 3], 40.0, 10, 1, 0), os);
+                s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+                s.coins = coins;
+                let key = k(sj, &s);
+                assert_eq!(key.len(), 3, "no coin_tier field: {key:?}");
+                seen.insert(key);
+            }
+        }
+        assert_eq!(seen.len(), 4, "{seen:?}");
     }
 }

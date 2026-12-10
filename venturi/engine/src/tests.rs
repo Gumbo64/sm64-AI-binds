@@ -3188,3 +3188,21 @@ fn live_us_wasm_rr_carpet_blj_zero_decel_dodges_pu_trap() -> anyhow::Result<()> 
     );
     Ok(())
 }
+
+/// v107: `--load-m64 --speed-from F` without `--trial-from` starved at iter 0
+/// (REPORT_v106_jp_m74_29dupes_harvest_wr run2); `trial_from` now defaults to
+/// `speed_from`, an explicit `--trial-from` still wins.
+#[test]
+fn v107_speed_from_defaults_trial_from() {
+    let pink = sm64_ai::noise::Variant::named("pink").unwrap();
+    let a = cli(&["a.json", "--speed-from", "104626"]).unwrap();
+    let (c, w) = crate::run::config_from_args(&a, pink, &|_| None).unwrap();
+    assert_eq!((c.trial_from, c.speed.from_frame), (104626, 104626));
+    assert!(w.iter().any(|x| x.contains("--speed-from 104626") && x.contains("--trial-from")), "{w:?}");
+    let a = cli(&["a.json", "--speed-from", "500", "--trial-from", "400"]).unwrap();
+    let (c, w) = crate::run::config_from_args(&a, pink, &|_| None).unwrap();
+    assert_eq!((c.trial_from, c.speed.from_frame), (400, 500));
+    assert!(w.is_empty(), "{w:?}");
+    let (c, _) = crate::run::config_from_args(&cli(&["a.json"]).unwrap(), pink, &|_| None).unwrap();
+    assert_eq!(c.trial_from, 0);
+}
