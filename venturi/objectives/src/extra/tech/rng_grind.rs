@@ -202,6 +202,11 @@ fn rng_targets() -> &'static [u16] {
     RNG_TARGETS.get().map_or(&[], Vec::as_slice)
 }
 
+/// Whether `seed` is one of the configured `--rng-targets`.
+pub fn is_rng_target(seed: u16) -> bool {
+    rng_targets().contains(&seed)
+}
+
 /// Returns `true` when explicit `--rng-targets` seeds were configured for this process.
 pub fn has_rng_targets() -> bool {
     !rng_targets().is_empty()

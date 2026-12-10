@@ -50,6 +50,8 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
         "TTCPendulumAccel" => Box::new(serde_json::from_value::<lenses120::TTCPendulumAccel>(p)?),
+        "HubDustLane" | "RngPhaseLane" => Box::new(serde_json::from_value::<lenses120::HubDustLane>(p)?.checked()?),
+        "BBHStairAndBalcony" => Box::new(serde_json::from_value::<lenses120::BBHStairAndBalcony>(p)?),
         _ => {
             // The ported families, each with its own kinds.
             let families: [fn(&str, &Value) -> Option<Result<Box<dyn Objective>>>; 10] = [

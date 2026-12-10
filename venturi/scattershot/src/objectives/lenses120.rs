@@ -89,10 +89,25 @@ impl Objective for ClockHand {
 /// Active timed-cap state: emits `(st.mario_flags & 0x0E)` (Wing / Metal / Vanish)
 /// plus an optional coarse `cap_timer / timer_step` bin (default `150`, disabled
 /// if `0`). Emits nothing while no timed cap is active.
+///
+/// v90 anti-bloat knobs (`WMotRCap` took `219,448` cells / `12v` because a Wing
+/// Cap is worn in every WMotR cell and `1800 / 150` timer bins multiplied them):
+/// - `level`/`area`: silent elsewhere;
+/// - `expiring_below`: silent while `cap_timer > expiring_below` (only the
+///   run-out window, where the timer actually matters, is split);
+/// - `max_tiers`: clamps the timer bin to `0..max_tiers`.
 #[derive(Deserialize)]
 pub struct CapState {
     #[serde(default = "default_timer_step")]
     pub timer_step: u16,
+    #[serde(default)]
+    pub level: Option<u16>,
+    #[serde(default)]
+    pub area: Option<u8>,
+    #[serde(default)]
+    pub expiring_below: Option<u16>,
+    #[serde(default)]
+    pub max_tiers: Option<u16>,
 }
 
 impl Objective for CapState {
@@ -102,12 +117,20 @@ impl Objective for CapState {
 
     fn eval(&self, st: &St, cx: &mut Cx) {
         let caps = (st.mario_flags & 0x0E) as i32;
-        if caps == 0 {
+        if caps == 0
+            || self.level.is_some_and(|l| st.level != l)
+            || self.area.is_some_and(|a| st.area != a)
+            || self.expiring_below.is_some_and(|t| st.cap_timer > t)
+        {
             return;
         }
         cx.put(0, caps);
         if self.timer_step > 0 {
-            cx.put(1, (st.cap_timer / self.timer_step) as i32);
+            let mut bin = (st.cap_timer / self.timer_step) as i32;
+            if let Some(m) = self.max_tiers {
+                bin = bin.min(m.max(1) as i32 - 1);
+            }
+            cx.put(1, bin);
         }
         cx.all_children();
     }
@@ -2114,5 +2137,425 @@ mod ttc_pendulum_accel_tests {
         let mut fast_coins = fast.clone();
         fast_coins.coins = 1;
         assert_eq!(glens(&fast_coins), None);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// v90 stitching lenses: HubDustLane (RNG-call-offset lane) + BBHStairAndBalcony
+// ---------------------------------------------------------------------------
+
+const ACT_WALKING_L: u32 = 0x0400_0440;
+const ACT_BRAKING_L: u32 = 0x0400_0445;
+const ACT_DIVE_SLIDE_L: u32 = 0x0088_0456;
+const ACT_CROUCH_SLIDE_L: u32 = 0x0480_8459;
+const ACT_JUMP_LAND_L: u32 = 0x0400_0470;
+const ACT_FREEFALL_LAND_L: u32 = 0x0400_0471;
+const ACT_LONG_JUMP_LAND_L: u32 = 0x0000_0479;
+const ACT_GROUND_POUND_LAND_L: u32 = 0x0080_023C;
+
+/// True while Mario is in an action that spawns dust (`spawn_dust_particles`/
+/// `MARIO_DUST`, each puff burns RNG): braking skid, crouch/dive slide, jump /
+/// freefall / long-jump / ground-pound landings, or fast walking (`fv >= 16`).
+pub fn is_dust_action(st: &St) -> bool {
+    matches!(
+        st.action,
+        ACT_BRAKING_L
+            | ACT_CROUCH_SLIDE_L
+            | ACT_DIVE_SLIDE_L
+            | ACT_JUMP_LAND_L
+            | ACT_FREEFALL_LAND_L
+            | ACT_LONG_JUMP_LAND_L
+            | ACT_GROUND_POUND_LAND_L
+    ) || (st.action == ACT_WALKING_L && st.forward_vel >= 16.0)
+}
+
+/// Hard cap on `HubDustLane.rng_buckets` (`8` buckets x `2` dust states = `16v`).
+pub const HUB_DUST_LANE_MAX_BUCKETS: u32 = 8;
+
+fn default_hub_rng_buckets() -> u32 {
+    8
+}
+fn default_hub_call_span() -> u32 {
+    4
+}
+fn default_true() -> bool {
+    true
+}
+
+/// `HubDustLane`: RNG-call-offset / dust-activity lane for hub stitching.
+///
+/// When dialing an exact downstream entry RNG (`0xba8d` in the `L26` BBH
+/// courtyard, `0x8e54`/`0x3f3e` in `L6A2`), the archive otherwise keeps only the
+/// fastest 0-dust hub walk per spatial cell and throws away the slower walks
+/// that burned the needed `+N` calls. This lens keeps them apart:
+/// - `rng`: `(cycle_index(gRandomSeed16) / call_span) % rng_buckets` — the
+///   position on the RNG cycle, so walks `call_span..rng_buckets*call_span`
+///   calls apart land in different cells (route-independent: no target seeds);
+/// - `dust`: `1` while in a dust-generating action (`track_dust`, see
+///   [`is_dust_action`]), else `0`.
+///
+/// 100% silent outside `(level, area)`, outside `radius` of `center`, or
+/// outside `min_stars..=max_stars`. Zero spatial grid; `rng_buckets <= 8`
+/// (enforced by [`HubDustLane::checked`]) so the lens is `<= 16v`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct HubDustLane {
+    pub level: u16,
+    #[serde(default = "default_pendulum_area")]
+    pub area: u8,
+    #[serde(default)]
+    pub center: Option<[f32; 3]>,
+    #[serde(default)]
+    pub radius: Option<f32>,
+    #[serde(default)]
+    pub min_stars: Option<i16>,
+    #[serde(default)]
+    pub max_stars: Option<i16>,
+    #[serde(default = "default_hub_rng_buckets")]
+    pub rng_buckets: u32,
+    /// RNG calls per bucket (default `4`).
+    #[serde(default = "default_hub_call_span")]
+    pub call_span: u32,
+    #[serde(default = "default_true")]
+    pub track_dust: bool,
+    /// Optional object gate: active only while an object with one of these
+    /// behaviours (e.g. `bhvBooCage`, the released courtyard cage) is within
+    /// `near_radius` of Mario. Keeps the lane to the pre-entry window, so the
+    /// `rng_buckets * call_span` wrap cannot recur inside one spatial cell
+    /// (audit loops) during the long hub walk.
+    #[serde(default)]
+    pub near_bhv: Option<Vec<String>>,
+    #[serde(default = "default_hub_near_radius")]
+    pub near_radius: f32,
+}
+
+fn default_hub_near_radius() -> f32 {
+    800.0
+}
+
+impl HubDustLane {
+    /// Rejects `rng_buckets` outside `1..=8` and `call_span == 0` (zero-bloat guardrail).
+    pub fn checked(self) -> anyhow::Result<Self> {
+        if self.rng_buckets == 0 || self.rng_buckets > HUB_DUST_LANE_MAX_BUCKETS {
+            anyhow::bail!(
+                "HubDustLane: rng_buckets {} must be 1..={HUB_DUST_LANE_MAX_BUCKETS} (<= 16v with the dust bit)",
+                self.rng_buckets
+            );
+        }
+        if self.call_span == 0 {
+            anyhow::bail!("HubDustLane: call_span must be >= 1");
+        }
+        Ok(self)
+    }
+
+    fn active(&self, st: &St) -> bool {
+        if st.level != self.level || st.area != self.area {
+            return false;
+        }
+        if self.min_stars.is_some_and(|m| st.stars < m) || self.max_stars.is_some_and(|m| st.stars > m) {
+            return false;
+        }
+        if let (Some(c), Some(r)) = (self.center, self.radius)
+            && dist(st.pos, c) > r
+        {
+            return false;
+        }
+        if let Some(names) = &self.near_bhv {
+            let bhvs: Vec<u32> = names.iter().filter_map(|n| bhv_addr(n)).collect();
+            let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+            if !objs.iter().any(|o| bhvs.contains(&o.bhv) && dist(st.pos, o.pos) <= self.near_radius) {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Objective for HubDustLane {
+    fn fields(&self) -> &[&'static str] {
+        &["rng", "dust"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        self.near_bhv.is_some()
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if !self.active(st) {
+            return;
+        }
+        let idx = obrrt_core::rng::cycle_index(st.rng_seed).unwrap_or(st.rng_seed as u32);
+        let buckets = self.rng_buckets.clamp(1, HUB_DUST_LANE_MAX_BUCKETS);
+        cx.put(0, ((idx / self.call_span.max(1)) % buckets) as i32);
+        if self.track_dust {
+            cx.put(1, is_dust_action(st) as i32);
+        }
+        cx.all_children();
+    }
+}
+
+fn default_bbh_ghost_boos() -> Vec<String> {
+    vec!["bhvGhostHuntBoo".into()]
+}
+fn default_bbh_level() -> u16 {
+    4
+}
+fn default_bbh_2f_y() -> f32 {
+    800.0
+}
+fn default_bbh_stairs_y() -> f32 {
+    400.0
+}
+
+/// `BBHStairAndBalcony`: `BBH:S1` (Go on a Ghost Hunt) stitch + 2F-climb lens.
+///
+/// - `boos_2f`: chasing ghost-hunt Boos already on the 2F floor (`y >= y_2f`),
+///   capped `0..=2` (whether they snap to 2F before the BLJ shifts `V027`
+///   entry RNG by `~+80` calls);
+/// - `mario_tier`: `0` 1F (`y < y_stairs`), `1` stairs, `2` 2F balcony
+///   (`y >= y_2f`; being up there during Big Boo's `32f` death flight saves `~23f`).
+///
+/// `<= 9v`, zero spatial grid. 100% silent outside `level`/`area` (default `L4A1`)
+/// or once `BBH:1` (`star: [5, 1]`) is collected.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BBHStairAndBalcony {
+    #[serde(default = "default_bbh_level")]
+    pub level: u16,
+    #[serde(default = "default_pendulum_area")]
+    pub area: u8,
+    #[serde(default = "default_bbh_ghost_boos")]
+    pub bhv: Vec<String>,
+    #[serde(default = "default_bbh_2f_y")]
+    pub y_2f: f32,
+    #[serde(default = "default_bbh_stairs_y")]
+    pub y_stairs: f32,
+    /// `[course, star_index]` (1-based); silent once collected. Default `BBH:1`.
+    #[serde(default = "default_bbh_star")]
+    pub star: [i16; 2],
+}
+
+fn default_bbh_star() -> [i16; 2] {
+    [5, 1]
+}
+
+impl Objective for BBHStairAndBalcony {
+    fn fields(&self) -> &[&'static str] {
+        &["boos_2f", "mario_tier"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level != self.level || st.area != self.area {
+            return;
+        }
+        let [course, idx] = self.star;
+        if st.has_star(course, (idx.max(1) - 1) as u8) {
+            return;
+        }
+        let bhvs: Vec<u32> = self.bhv.iter().filter_map(|n| bhv_addr(n)).collect();
+        let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
+        let boos_2f = objs.iter().filter(|o| bhvs.contains(&o.bhv) && o.pos[1] >= self.y_2f).count().min(2);
+        let tier = if st.pos[1] >= self.y_2f {
+            2
+        } else if st.pos[1] >= self.y_stairs {
+            1
+        } else {
+            0
+        };
+        cx.put(0, boos_2f as i32);
+        cx.put(1, tier);
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod v90_stitch_lens_tests {
+    use std::collections::HashSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    const HUB: &str = r#"{
+        "kind": "Root",
+        "params": { "grid_log2": 10 },
+        "children": [
+            { "kind": "HubDustLane", "name": "BBHCourtyardRngLane",
+              "params": { "level": 26, "area": 1, "min_stars": 26, "max_stars": 31,
+                          "rng_buckets": 8, "call_span": 4, "track_dust": true } }
+        ]
+    }"#;
+
+    fn lane(tree: &Tree, s: &obrrt_core::St) -> Option<(i32, i32)> {
+        let k = tree.key(s);
+        let r = k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)?;
+        let d = k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2)?;
+        Some((r, d))
+    }
+
+    fn seed_after(calls: u32) -> u16 {
+        let mut s = 0u16;
+        for _ in 0..calls {
+            s = obrrt_core::rng::random_u16(s);
+        }
+        s
+    }
+
+    #[test]
+    fn hub_dust_lane_splits_rng_offsets_and_dust_and_is_silent_elsewhere() {
+        let tree = Tree::load(HUB).unwrap();
+        let mut s = st([0.0, 0.0, -1000.0], 0.0, 26, 1, 0);
+        s.stars = 28;
+        s.action = 0x0400_0440; // walking slowly -> no dust
+        s.rng_seed = seed_after(1000);
+        let base = lane(&tree, &s).expect("active in L26A1 at 28 stars");
+        assert_eq!(base.1, 0);
+
+        // +4 calls (one call_span) -> next bucket; +32 calls wraps back.
+        let mut s4 = s.clone();
+        s4.rng_seed = seed_after(1004);
+        assert_eq!(lane(&tree, &s4).unwrap().0, (base.0 + 1) % 8);
+        let mut s32 = s.clone();
+        s32.rng_seed = seed_after(1032);
+        assert_eq!(lane(&tree, &s32).unwrap().0, base.0);
+
+        // Dust actions: braking skid, crouch slide, fast walking.
+        for (act, fv) in [(0x0400_0445u32, 10.0f32), (0x0480_8459, 20.0), (0x0400_0440, 20.0), (0x0080_023C, 0.0)] {
+            let mut d = s.clone();
+            d.action = act;
+            d.forward_vel = fv;
+            assert_eq!(lane(&tree, &d).unwrap().1, 1, "action {act:#x} must be a dust state");
+        }
+
+        // Silent: wrong level, wrong area, stars outside 26..=31.
+        let mut out = s.clone();
+        out.level = 6;
+        assert_eq!(lane(&tree, &out), None);
+        let mut out = s.clone();
+        out.area = 2;
+        assert_eq!(lane(&tree, &out), None);
+        for stars in [25, 32, 70] {
+            let mut out = s.clone();
+            out.stars = stars;
+            assert!(tree.key(&out).iter().all(|e| e.0 != 1), "silent at {stars} stars");
+        }
+
+        // <= 16 distinct values over many seeds x both dust states.
+        let mut seen = HashSet::new();
+        for c in 0..600u32 {
+            let mut v = s.clone();
+            v.rng_seed = seed_after(c);
+            v.forward_vel = if c % 2 == 0 { 20.0 } else { 0.0 };
+            seen.insert(lane(&tree, &v).unwrap());
+        }
+        assert!(seen.len() <= 16, "HubDustLane must stay <= 16v, got {}", seen.len());
+        assert_eq!(seen.len(), 16);
+    }
+
+    #[test]
+    fn hub_dust_lane_near_bhv_gate_limits_to_pre_entry_window() {
+        let json = HUB.replace(r#""track_dust": true"#, r#""track_dust": true, "near_bhv": ["bhvBooCage"], "near_radius": 800.0"#);
+        let tree = Tree::load(&json).unwrap();
+        assert!(tree.objects, "near_bhv gate must request object scanning");
+        let mut s = st([0.0, 0.0, 0.0], 20.0, 26, 1, 0);
+        s.stars = 27;
+        assert_eq!(lane(&tree, &s), None, "no cage loaded -> silent");
+        let near = with_objects(s.clone(), vec![obj("bhvBooCage", 5, [300.0, 0.0, 300.0])]);
+        assert!(lane(&tree, &near).is_some(), "cage within 800u -> active");
+        let far = with_objects(s, vec![obj("bhvBooCage", 5, [3000.0, 0.0, 0.0])]);
+        assert_eq!(lane(&tree, &far), None, "cage beyond 800u -> silent");
+    }
+
+    #[test]
+    fn hub_dust_lane_rejects_wide_buckets() {
+        let bad = HUB.replace(r#""rng_buckets": 8"#, r#""rng_buckets": 12"#);
+        assert!(Tree::load(&bad).is_err(), "rng_buckets > 8 must be rejected (<= 16v)");
+    }
+
+    #[test]
+    fn bbh_stair_and_balcony_counts_2f_boos_and_mario_tier() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "BBHStairAndBalcony", "name": "BBHStairSnapAnd2F", "params": {} }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects);
+        let get = |s: &obrrt_core::St| {
+            let k = tree.key(s);
+            Some((
+                k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)?,
+                k.iter().find(|e| e.0 == 1 && e.1 == 1).map(|e| e.2)?,
+            ))
+        };
+        let boo = |slot: u16, y: f32| obj("bhvGhostHuntBoo", slot, [0.0, y, 0.0]);
+        let s1 = with_objects(st([0.0, 0.0, 0.0], 0.0, 4, 1, 0), vec![boo(1, 0.0), boo(2, 900.0)]);
+        assert_eq!(get(&s1), Some((1, 0)));
+        let mut stairs = s1.clone();
+        stairs.pos[1] = 500.0;
+        assert_eq!(get(&stairs), Some((1, 1)));
+        let mut top = with_objects(st([0.0, 850.0, 0.0], 0.0, 4, 1, 0), vec![boo(1, 815.0), boo(2, 900.0), boo(3, 1000.0)]);
+        assert_eq!(get(&top), Some((2, 2)), "boos capped at 2, Mario on 2F");
+
+        let mut seen = HashSet::new();
+        for y in [0.0f32, 500.0, 900.0] {
+            for n in 0..4u16 {
+                let objs = (0..n).map(|i| boo(i + 1, 900.0)).collect();
+                seen.insert(get(&with_objects(st([0.0, y, 0.0], 0.0, 4, 1, 0), objs)).unwrap());
+            }
+        }
+        assert!(seen.len() <= 9);
+
+        // Silent after BBH:1 or outside L4A1.
+        top.course_stars[4] |= 1;
+        assert!(top.has_star(5, 0));
+        assert_eq!(get(&top), None);
+        assert_eq!(get(&with_objects(st([0.0, 850.0, 0.0], 0.0, 4, 2, 0), vec![boo(1, 900.0)])), None);
+        assert_eq!(get(&with_objects(st([0.0, 850.0, 0.0], 0.0, 26, 1, 0), vec![boo(1, 900.0)])), None);
+    }
+}
+
+#[cfg(test)]
+mod v90_cap_state_tests {
+    use std::collections::HashSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::st;
+
+    #[test]
+    fn wmotr_cap_is_silent_until_expiring_and_at_most_3v() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "CapState", "name": "WMotRCap",
+                  "params": { "level": 31, "timer_step": 150, "expiring_below": 450, "max_tiers": 3 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let get = |s: &obrrt_core::St| tree.key(s).iter().filter(|e| e.0 == 1).map(|e| (e.1, e.2)).collect::<Vec<_>>();
+        let mut s = st([0.0; 3], 0.0, 31, 1, 0);
+        s.mario_flags = 0x08; // wing cap
+        let mut seen = HashSet::new();
+        for t in (0..=1800u16).step_by(10) {
+            s.cap_timer = t;
+            let k = get(&s);
+            if t > 450 {
+                assert!(k.is_empty(), "silent with plenty of wing time (t={t})");
+            } else {
+                assert_eq!(k.len(), 2);
+                seen.insert(k);
+            }
+        }
+        assert!(seen.len() <= 3, "WMotRCap must stay <= 3v, got {}", seen.len());
+        s.cap_timer = 100;
+        s.level = 6;
+        assert!(get(&s).is_empty(), "silent outside WMotR");
+        s.level = 31;
+        s.mario_flags = 0;
+        assert!(get(&s).is_empty(), "silent without a cap");
     }
 }

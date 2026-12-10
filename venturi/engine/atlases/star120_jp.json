@@ -4,7 +4,7 @@
   "doc": "120-Star JP Run Config + Route-Aware Hierarchical Bucketing Atlas following tasvideos-7310M-120star across 4 Macro-Phases (0-33*, 33-74*, 74-118*, 118-120* + Ending), skipping Bowser 1 via VCutM SBLJ and exploiting JP-open JRB Star 5.",
   "config": {
     "tech": "all",
-    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit,rnggrind,bljany,thiblj,vcutmsblj",
+    "tech_explore": "all,-movement,hyperwalk,blj,safeland,lllvolcano,fastexit,rnggrind,rngdustburn,bljany,thiblj,vcutmsblj",
     "exclude_directives": [
       "Sign::Read",
       "OneUp::Collect",
@@ -90,7 +90,8 @@
       "Tech::WfClimb": 4.5,
       "Rng::Toggle": 0.15,
       "Tech::ThiBlj": 8.0,
-      "Tech::VcutmBasementSblj": 12.0
+      "Tech::VcutmBasementSblj": 12.0,
+      "Rng::DustBurn": 0.15
     }
   },
   "atlas": {
@@ -407,7 +408,16 @@
           "level": 26,
           "grid_log2": 8,
           "y_grid_log2": 8,
-          "stage_bonus": 6
+          "stage_bonus": 6,
+          "directive_rules": [
+            {
+              "min_stars": 26,
+              "max_stars": 31,
+              "weights": {
+                "Rng::DustBurn": 3.0
+              }
+            }
+          ]
         },
         "children": [
           {
@@ -433,6 +443,24 @@
               "level": 26,
               "area": 1,
               "actions": []
+            }
+          },
+          {
+            "kind": "HubDustLane",
+            "name": "BBHCourtyardRngLane",
+            "doc": "v90: RNG-call-offset lane for dialing V027 BBH entry RNG (0xba8d) on the L26 approach to the Boo cage. (cycle_index/16)%8 = <=8v, zero grid; silent outside L26A1, stars 26..31, or >500u from bhvBooCage. track_dust off here: the dust bit flickers every hop/land and (with a 64-call wrap) added +27 audit loops on the JP master.",
+            "params": {
+              "level": 26,
+              "area": 1,
+              "min_stars": 26,
+              "max_stars": 31,
+              "rng_buckets": 8,
+              "call_span": 16,
+              "track_dust": false,
+              "near_bhv": [
+                "bhvBooCage"
+              ],
+              "near_radius": 500.0
             }
           }
         ]
@@ -1616,6 +1644,21 @@
               "rng_buckets": 12,
               "gt_mod": 0,
               "target_seeds_file": "basins/jp_bbh100c_rel1875.json"
+            }
+          },
+          {
+            "kind": "BBHStairAndBalcony",
+            "name": "BBHStairSnapAnd2F",
+            "doc": "v90: BBH:S1 ghost-hunt Boos on 2F (y>=800, 0..2) x Mario tier (1F/stairs/2F) = <=9v. Boo 2F snap shifts V027 entry RNG ~+80 calls; Mario on 2F during Big Boo's 32f death flight saves ~23f. Silent once BBH:1 is collected / outside L4A1.",
+            "params": {
+              "level": 4,
+              "area": 1,
+              "y_2f": 800.0,
+              "y_stairs": 400.0,
+              "star": [
+                5,
+                1
+              ]
             }
           }
         ]
@@ -4794,6 +4837,29 @@
                 "Coins::Milestone": 20.0,
                 "TwoStar::CoinRun": 32.0,
                 "Moneybag::DupeOscillate": 32.0,
+                "Coin::Collect": 28.0,
+                "Object::Break": 6.0,
+                "TwoStar::WingRing": 32.0,
+                "BlueCoinSwitch::Press": 24.0,
+                "BlueCoinSwitch::Run": 28.0,
+                "HiddenBlueCoin::Collect": 28.0,
+                "Coins::Spawn100NearStar": 36.0
+              }
+            },
+            {
+              "has_100c": false,
+              "max_coins": 19,
+              "weights": {
+                "Star::Collect": 0.0,
+                "Mission::ReachStar": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 32.0,
+                "Coins::Reach100": 32.0,
+                "Coins::Milestone": 20.0,
+                "TwoStar::CoinRun": 32.0,
+                "Moneybag::DupeOscillate": 32.0,
+                "Coin::Collect": 28.0,
+                "Object::Break": 6.0,
                 "TwoStar::WingRing": 32.0,
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
@@ -5073,7 +5139,10 @@
               }
             }
           ],
-          "key_supply_sig": true
+          "key_supply_sig": true,
+          "directive_weights": {
+            "WdwWater::Raise": 0.5
+          }
         },
         "children": [
           {
@@ -5248,7 +5317,10 @@
                 "Rng::Toggle": 5.0
               }
             }
-          ]
+          ],
+          "directive_weights": {
+            "WdwWater::Raise": 0.5
+          }
         },
         "children": [
           {
@@ -5411,11 +5483,11 @@
                 "Mission::ReachRedCoinStar": 24.0,
                 "RedCoin::Next": 20.0,
                 "RedCoin::Chain2": 12.0,
-                "RrSwing::Cross": 28.0,
-                "RrTriangles::Climb": 22.0,
+                "RrSwing::Cross": 6.0,
+                "RrTriangles::Climb": 6.0,
                 "Cannon::Enter": 22.0,
                 "Cannon::Fire": 35.0,
-                "Object::Break": 20.0
+                "Object::Break": 4.0
               }
             },
             {
@@ -5427,14 +5499,15 @@
             }
           ],
           "directive_weights": {
-            "RrSwing::Cross": 28.0,
-            "RrTriangles::Climb": 22.0,
+            "RrSwing::Cross": 6.0,
+            "RrTriangles::Climb": 6.0,
             "Cannon::Enter": 22.0,
             "Cannon::Fire": 35.0,
             "Npc::Talk": 18.0,
-            "Object::Break": 20.0,
+            "Object::Break": 4.0,
             "Tech::LedgeSkip": 6.0,
-            "Tech::RrCarpetBlj": 8.0
+            "Tech::RrCarpetBlj": 8.0,
+            "RrCarpet::Ride": 0.5
           }
         },
         "children": [
@@ -5725,7 +5798,7 @@
               "has_100c": true,
               "weights": {
                 "Star::Collect": 8.0,
-                "Mission::ReachStar": 12.0,
+                "Mission::ReachStar": 0.0,
                 "Mission::ReachRedCoinStar": 24.0,
                 "RedCoin::Next": 20.0,
                 "RedCoin::Chain2": 12.0,
@@ -5799,7 +5872,7 @@
           {
             "kind": "RngLens",
             "name": "TTCLowerRng",
-            "doc": "Lower cog/pendulum choke — proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds.",
+            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits).",
             "params": {
               "level": 14,
               "area": 1,
@@ -5814,7 +5887,7 @@
                 2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 24,
+              "rng_buckets": 16,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 100,
@@ -6020,8 +6093,12 @@
             "kind": "CapState",
             "name": "WMotRCap",
             "params": {
-              "timer_step": 150
-            }
+              "level": 31,
+              "timer_step": 150,
+              "expiring_below": 450,
+              "max_tiers": 3
+            },
+            "doc": "v90 debloat: was 219,448 cells / 12v (wing worn in every WMotR cell x 1800/150 timer bins). Now silent until the last 450f of wing time, <=3 tiers, WMotR only."
           },
           {
             "kind": "StarCollect",

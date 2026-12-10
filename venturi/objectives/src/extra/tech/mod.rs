@@ -72,6 +72,7 @@ pub mod swim;
 pub mod boo_overlap;
 mod lllvolcano;
 pub mod rng_grind;
+pub mod rng_dust_burn;
 pub mod rr_carpet_blj;
 pub mod ledgeskip;
 
@@ -140,6 +141,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if enabled("boooverlap") { boo_overlap::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
     if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
+    if enabled("rngdustburn") { rng_dust_burn::RngDustBurn::generate_level(b, out); }
     if enabled("rrcarpetblj") { rr_carpet_blj::RrCarpetBlj::generate(b, out); }
     if enabled("ledgeskip") { ledgeskip::generate_level(b, out); }
     if travel::aim_on() { travel::generate_aim(b, out); }
@@ -443,6 +445,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
 }, Technique {
     name: "rnggrind",
     description: "Rng::Toggle: generalized movement-preserving RNG branching macro (0f-2f dust/skid wiggle, hop dust, water splash) to smoothly branch gRandomSeed16 mid-stage toward RngLens choke points or OBRRT_RNG_TARGETS",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "rngdustburn",
+    description: "Rng::DustBurn: bounded 2-8f dust burst (180deg braking skid, Z crouch slide, short-hop landing) on a 450u leash, done after >=12 RNG calls or a --rng-targets hit; only in hubs L6/L26 or with --rng-targets (pair with HubDustLane)",
     tags: &[Tag::Movement],
     course: None,
 }, Technique {

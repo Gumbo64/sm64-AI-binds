@@ -1391,6 +1391,13 @@ impl Objective for CrazyBox {
 /// walking bag survives too: each oscillation across the `800u` boundary
 /// duplicates a bag (5 coins each). The oscillation is around each bag's
 /// `oHome`, not a fixed point.
+///
+/// Once enough bags exist the same directive switches to harvesting them:
+/// a stomp on a Moneybag's top (`INTERACT_BOUNCE_TOP`, health 1) sets
+/// `MONEYBAG_ACT_DEATH` and `obj_spawn_yellow_coins(o, 5)`, so each kill is
+/// 5 coins and the dupe's bag surplus finally turns into the 100-coin star.
+/// This is route-independent: it only reads `bhvMoneybag` actions and the
+/// coin count.
 pub struct MoneybagDupeOscillate {
     zone: (u16, u8),
 }
@@ -1408,8 +1415,18 @@ const RETREAT: f32 = 950.0;
 const MONEYBAG_ACT_MOVE_AROUND: i32 = 2;
 const MONEYBAG_ACT_RETURN_HOME: i32 = 3;
 const MONEYBAG_ACT_DISAPPEAR: i32 = 4;
+const MONEYBAG_ACT_DEATH: i32 = 5;
 /// Home-walking speed (`MONEYBAG_JUMP_WALK_HOME`, `oForwardVel = 5`).
 const WALK_HOME_SPEED: f32 = 5.0;
+/// Live bags that make harvesting worth it: 4 bags is already 20 coins, and
+/// leaving the meadow to dupe more risks the walking bags fading out.
+const HARVEST_MIN_BAGS: usize = 4;
+/// Landing on a hopping bag: a jump onto it (~2/3 s), as `Moneybag::Stomp`.
+const STOMP_FRAMES: f64 = 20.0;
+/// Aim this far above a bag's origin to land on its top hitbox.
+const STOMP_AIM_UP: f32 = 120.0;
+/// Popped coins within this of Mario are grabbed before stomping again.
+const HARVEST_COIN_RADIUS: f32 = 600.0;
 
 fn is_moneybag(o: &Obj) -> bool {
     matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden")
@@ -1477,6 +1494,36 @@ impl MoneybagDupeOscillate {
             .filter(|o| o.interact_type == INTERACT_COIN && dist(o.pos, anchor) < 1200.0)
             .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
     }
+
+    /// Real, tangible, stompable Moneybags (appearing ones have no hitbox yet).
+    fn live_bags(&self, s: &St) -> usize {
+        self.bags(s)
+            .filter(|o| o.bhv_name() == "bhvMoneybag" && (MONEYBAG_ACT_MOVE_AROUND..MONEYBAG_ACT_DISAPPEAR).contains(&o.action))
+            .count()
+    }
+
+    /// Whether to stop oscillating and harvest: enough live bags that their
+    /// 5-coin drops alone could finish the star, or the total potential
+    /// (`coins + bags * 5`) already reaches 100.
+    fn harvest(&self, s: &St) -> bool {
+        let bags = self.live_bags(s);
+        bags > 0 && (bags >= HARVEST_MIN_BAGS || s.coins as i32 + self.count(s) as i32 * 5 >= 100)
+    }
+
+    /// Nearest awake Moneybag to stomp (the harvest target).
+    fn stomp_target<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        self.bags(s)
+            .filter(|o| o.bhv_name() == "bhvMoneybag" && (MONEYBAG_ACT_MOVE_AROUND..MONEYBAG_ACT_DISAPPEAR).contains(&o.action))
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+    }
+
+    /// Nearest coin popped by a killed bag, close enough to grab first.
+    fn harvest_coin<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        s.objects()
+            .iter()
+            .filter(|o| o.interact_type == INTERACT_COIN && dist(s.pos, o.pos) < HARVEST_COIN_RADIUS)
+            .min_by(|a, b| dist(s.pos, a.pos).total_cmp(&dist(s.pos, b.pos)))
+    }
 }
 
 impl Objective for MoneybagDupeOscillate {
@@ -1509,7 +1556,20 @@ impl Objective for MoneybagDupeOscillate {
             return Eta::Lost;
         }
         let gained = (s.coins - start.coins).max(0);
-        if s.coins >= 100 || gained >= 10 {
+        if s.coins >= 100 {
+            return Eta::Done;
+        }
+        // Harvest phase: once bags are plentiful, a stomp's 5 coins (or the
+        // bag entering its death action) completes it.
+        if self.harvest(start) {
+            if gained >= 5 || self.bags(s).any(|o| o.action == MONEYBAG_ACT_DEATH) {
+                return Eta::Done;
+            }
+            if let Some(bag) = self.stomp_target(s) {
+                return Eta::Frames(frames_for(dist(s.pos, bag.pos)) + STOMP_FRAMES);
+            }
+        }
+        if gained >= 10 {
             return Eta::Done;
         }
         // The dupe itself: the walking bag survives AND spawns a hidden coin.
@@ -1540,6 +1600,16 @@ impl Objective for MoneybagDupeOscillate {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        // Harvest phase: grab the coins a killed bag dropped, else line up
+        // above the nearest awake bag to stomp it.
+        if self.harvest(s) {
+            if let Some(c) = self.harvest_coin(s) {
+                return Some(c.pos);
+            }
+            if let Some(bag) = self.stomp_target(s) {
+                return Some([bag.pos[0], bag.pos[1] + STOMP_AIM_UP, bag.pos[2]]);
+            }
+        }
         if let Some(c) = self.nearest_coin(s) {
             return Some(c.pos);
         }
@@ -1935,6 +2005,79 @@ mod tests {
         let mut s3 = s.clone();
         s3.objects = Some(std::sync::Arc::new(vec![walk_near]));
         assert_eq!(d.steer_target(&s3), Some(home));
+    }
+
+    #[test]
+    fn moneybag_dupe_harvests_awake_bags_once_enough_exist() {
+        use obrrt_core::layout::{LEVEL_BOB, LEVEL_SL};
+        let home = [-2400.0, 1177.0, -4200.0];
+        let bag = |slot, z: f32| obj("bhvMoneybag", slot, [home[0], home[1], home[2] + z], 2, 1);
+        let bags = vec![bag(1, -150.0), bag(2, 300.0), bag(3, -450.0), bag(4, 500.0)];
+        let mut s = st(LEVEL_SL, home, bags);
+        s.course = 10;
+        s.coins = 18;
+        let d = MoneybagDupeOscillate::new(&s).expect("spawns in the meadow");
+        assert!(d.harvest(&s), "4 live bags must switch to harvest");
+
+        // Steers above the nearest awake bag (to land on its top hitbox), not outward.
+        let t = d.steer_target(&s).expect("must steer");
+        assert_eq!((t[0], t[2]), (home[0], home[2] - 150.0), "nearest bag is the -150 one: {t:?}");
+        assert!((t[1] - (home[1] + STOMP_AIM_UP)).abs() < 0.01, "aim above the bag: {t:?}");
+
+        // A dropped coin within reach is grabbed before stomping again.
+        let mut coin = obj("bhvYellowCoin", 9, [home[0] + 50.0, home[1], home[2] - 150.0], 0, 0);
+        coin.interact_type = INTERACT_COIN;
+        let mut with_coin = s.clone();
+        let mut objs: Vec<Obj> = s.objects().iter().cloned().collect();
+        objs.push(coin.clone());
+        with_coin.objects = Some(std::sync::Arc::new(objs));
+        assert_eq!(d.steer_target(&with_coin), Some(coin.pos));
+
+        // Silent off the meadow and once the 100-coin star is done / 100 coins are held.
+        assert!(MoneybagDupeOscillate::new(&st(LEVEL_BOB, [0.0; 3], s.objects().iter().cloned().collect())).is_none());
+        let mut rich = s.clone();
+        rich.coins = 100;
+        assert!(!d.base_criteria(&rich));
+        let mut done = s.clone();
+        done.course_stars[9] = 0x40; // SL 100c star
+        assert!(!d.base_criteria(&done));
+    }
+
+    #[test]
+    fn moneybag_dupe_harvest_completes_on_death_or_five_coins() {
+        use obrrt_core::layout::LEVEL_SL;
+        let home = [-2400.0, 1177.0, -4200.0];
+        let bag = |slot, z: f32, action| obj("bhvMoneybag", slot, [home[0], home[1], home[2] + z], action, 1);
+        let objs = vec![bag(1, -200.0, 2), bag(2, 200.0, 2), bag(3, -400.0, 2), bag(4, 400.0, 2)];
+        let mut s = st(LEVEL_SL, home, objs);
+        s.course = 10;
+        s.coins = 18;
+        let d = MoneybagDupeOscillate::new(&s).expect("spawns in the meadow");
+        assert!(!d.eta(&s, &s, &mut Mem::default()).done());
+
+        // 5 coins collected from a stomp completes the harvest.
+        let mut five = s.clone();
+        five.coins = 23;
+        assert_eq!(d.eta(&five, &s, &mut Mem::default()), Eta::Done);
+
+        // A bag entering MONEYBAG_ACT_DEATH completes it even before the coins are grabbed.
+        let mut dead = s.clone();
+        dead.objects = Some(std::sync::Arc::new(vec![
+            bag(1, -200.0, MONEYBAG_ACT_DEATH),
+            bag(2, 200.0, 2),
+            bag(3, -400.0, 2),
+            bag(4, 400.0, 2),
+        ]));
+        assert_eq!(d.eta(&dead, &s, &mut Mem::default()), Eta::Done);
+
+        // A bag 5 coins from Mario yields a finite stomp ETA that is shorter when closer.
+        let mut far = s.clone();
+        far.pos = [home[0], home[1], home[2] + 700.0];
+        let mut near = far.clone();
+        near.pos = [home[0], home[1], home[2] + 250.0];
+        let ef = d.eta(&far, &s, &mut Mem::default()).frames();
+        let en = d.eta(&near, &s, &mut Mem::default()).frames();
+        assert!(en < ef, "closer bag must have a shorter ETA: {ef} -> {en}");
     }
 
     #[test]
