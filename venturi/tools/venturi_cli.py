@@ -2364,13 +2364,44 @@ _TRIAL_GOAL_RE = re.compile(
     r"keys:\d+(@\d+\.\d+)?|"
     r"coins:\d+(@\d+\.\d+)?(\+(box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?))*|"
     r"dialog(@\d+\.\d+)?(\+(coins:\d+(\.\.\d+)?|box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?|near:\d+:\d+))*|"
-    r"zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
+    r"entry:\d+\.\d+|zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
 )
+
+
+def _parse_rng_goal_suffix(spec):
+    """Split optional '&rng=0xXXXX[,0xYYYY]' suffix from a trial-goal string.
+
+    Returns (base_spec, rng_list) where rng_list is a list of u16 ints (may be empty).
+    Accepts up to 4 hex seeds (0x prefix optional), matching engine/src/config.rs.
+    """
+    if not isinstance(spec, str) or "&rng=" not in spec:
+        return spec, []
+    base, rng_s = spec.rsplit("&rng=", 1)
+    if not rng_s:
+        raise CliError(f"--trial-goal '{spec}': empty &rng= seed list")
+    vals = []
+    for part in rng_s.split(","):
+        p = part.strip()
+        if not p:
+            raise CliError(f"--trial-goal '{spec}': empty seed in &rng= list")
+        digits = p[2:] if p.lower().startswith("0x") else p
+        try:
+            v = int(digits, 16)
+        except ValueError:
+            raise CliError(f"--trial-goal '{spec}': invalid hex u16 seed '{p}' in &rng=")
+        if not (0 <= v <= 0xFFFF):
+            raise CliError(f"--trial-goal '{spec}': seed '{p}' out of u16 range in &rng=")
+        if v not in vals:
+            vals.append(v)
+    if len(vals) > 4:
+        raise CliError(f"--trial-goal '{spec}': at most 4 &rng= seeds allowed, got {len(vals)}")
+    return base, vals
 
 
 def _parse_trial_goal(spec):
     """Parse `--trial-goal` into a normalized dict, or raise CliError if invalid."""
-    if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
+    base, rng = _parse_rng_goal_suffix(spec)
+    if not isinstance(base, str) or not _TRIAL_GOAL_RE.match(base):
         hex_hint = ""
         if isinstance(spec, str) and re.search(r"\+[A-Za-z0-9_]+:0x[0-9a-fA-F]+", spec):
             hex_hint = (
@@ -2379,15 +2410,19 @@ def _parse_trial_goal(spec):
             )
         raise CliError(
             f"--trial-goal '{spec}' is invalid.{hex_hint}\n"
-            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | zone:L.A | ddd | grandstar | ending | credits "
-            "(e.g. stars:27@26.1+BBH:1 or stars:94+SL:7)"
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | dialog[@L.A][+...] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits "
+            "(optionally append &rng=0xXXXX[,0xYYYY] to match exact entry RNG; e.g. entry:4.2&rng=0xba8d or stars:27@26.1+BBH:1)"
         )
-    if spec in ("grandstar", "grand-star"):
-        return {"kind": "grandstar"}
-    if spec in ("ddd", "ending", "credits"):
-        return {"kind": spec}
-    if spec.startswith("dialog"):
-        parts = spec[6:].split("+")
+    def _with_rng(d):
+        d["rng"] = rng
+        return d
+    s = base
+    if s in ("grandstar", "grand-star"):
+        return _with_rng({"kind": "grandstar"})
+    if s in ("ddd", "ending", "credits"):
+        return _with_rng({"kind": s})
+    if s.startswith("dialog"):
+        parts = s[6:].split("+")
         head = parts[0]
         zone = tuple(int(x) for x in head[1:].split(".")) if head.startswith("@") else None
         min_coins, max_coins = 0, 32767
@@ -2421,12 +2456,15 @@ def _parse_trial_goal(spec):
                 if not (0 <= slot < jc.OBJECT_COUNT) or rad <= 0:
                     raise CliError(f"--trial-goal '{spec}': invalid +near:{p[5:]}")
                 near_obj = (slot, rad)
-        return {"kind": "dialog", "zone": zone, "min_coins": min_coins, "max_coins": max_coins, "bbox": bbox, "keep_obj": keep_obj, "near_obj": near_obj}
-    if spec.startswith("zone:"):
-        l, a = spec[5:].split(".")
-        return {"kind": "zone", "level": int(l), "area": int(a)}
-    if spec.startswith("coins:"):
-        parts = spec[6:].split("+")
+        return _with_rng({"kind": "dialog", "zone": zone, "min_coins": min_coins, "max_coins": max_coins, "bbox": bbox, "keep_obj": keep_obj, "near_obj": near_obj})
+    if s.startswith("entry:"):
+        l, a = s[6:].split(".")
+        return _with_rng({"kind": "entry", "level": int(l), "area": int(a)})
+    if s.startswith("zone:"):
+        l, a = s[5:].split(".")
+        return _with_rng({"kind": "zone", "level": int(l), "area": int(a)})
+    if s.startswith("coins:"):
+        parts = s[6:].split("+")
         head, _, z = parts[0].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
         bbox = None
@@ -2443,13 +2481,13 @@ def _parse_trial_goal(spec):
                     raise CliError(f"--trial-goal '{spec}': +keep slot {slot} out of range 0..{jc.OBJECT_COUNT - 1}")
                 bhv = int(bhv_s, 16) if sep else None
                 keep_obj = (slot, bhv)
-        return {"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox, "keep_obj": keep_obj}
-    if spec.startswith("keys:"):
-        head, _, z = spec[5:].partition("@")
+        return _with_rng({"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox, "keep_obj": keep_obj})
+    if s.startswith("keys:"):
+        head, _, z = s[5:].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
-        return {"kind": "keys", "n": int(head), "zone": zone}
+        return _with_rng({"kind": "keys", "n": int(head), "zone": zone})
     # stars:N[@L.A][+COURSE:BIT]...
-    parts = spec[6:].split("+")
+    parts = s[6:].split("+")
     head, _, z = parts[0].partition("@")
     zone = tuple(int(x) for x in z.split(".")) if z else None
     req_masks = {}
@@ -2473,7 +2511,7 @@ def _parse_trial_goal(spec):
                 raise CliError(f"--trial-goal '{spec}': star number '{bs}' must be 1..7 (or 0x.. hex)")
             mask = 1 << (star - 1)
         req_masks[cname] = req_masks.get(cname, 0) | mask
-    return {"kind": "stars", "n": int(head), "zone": zone, "req_masks": req_masks}
+    return _with_rng({"kind": "stars", "n": int(head), "zone": zone, "req_masks": req_masks})
 
 
 def _scan_atlas_rng_lens_levels(atlas_path):
@@ -2607,6 +2645,9 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
     """Match TrialGoal::met_cell. Arrival bypasses the zone's busy gate."""
     st = emu.st
     kind = tg["kind"]
+    rng_req = tg.get("rng") or []
+    if rng_req and st.rng not in rng_req:
+        return False
     if kind == "grandstar":
         return st.stars >= 120 and _is_grand_star(st)
     if busy is None:
@@ -2655,6 +2696,10 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
         return True
     if kind == "zone":
         return accepts_zone and zone == (tg["level"], tg["area"])
+    if kind == "entry":
+        # Arrival-aware: matches the FIRST frame in L.A (busy warp/fade or
+        # controllable), which is the course-entry frame whose RNG is frozen.
+        return zone == (tg["level"], tg["area"])
     if kind == "coins":
         bb = tg.get("bbox")
         in_box = bb is None or all(bb[i] <= st.pos[i] <= bb[i + 3] for i in range(3))

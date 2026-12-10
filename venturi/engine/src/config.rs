@@ -101,6 +101,13 @@ pub enum TrialGoal {
         rng: RngReqs,
     },
     Zone { level: u16, area: u8, rng: RngReqs },
+    /// `entry:L.A[&rng=0xXXXX]`: the FIRST frame Mario is in zone `L.A`
+    /// (after `--trial-from`), regardless of the busy/controllable flag.  This
+    /// is the arrival-aware course-entry goal: it matches the exact warp/paint
+    /// entry frame (e.g. L4A2 cage fade, L10A2 SL warp) whose RNG is frozen at
+    /// the course-entry seed, whereas `zone:L.A` deliberately waits for a
+    /// controllable frame inside `L.A`.
+    Entry { level: u16, area: u8, rng: RngReqs },
     DddSub { rng: RngReqs },
     GrandStar { rng: RngReqs },
     Ending { rng: RngReqs },
@@ -312,11 +319,15 @@ impl TrialGoal {
             }
             return Ok(TrialGoal::Dialog { zone, min_coins, max_coins, bbox, keep_obj, near_obj, rng });
         }
+        if let Some(rest) = s.strip_prefix("entry:") {
+            let (level, area) = parse_zone(rest)?;
+            return Ok(TrialGoal::Entry { level, area, rng });
+        }
         if let Some(rest) = s.strip_prefix("zone:") {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area, rng });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY], got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY], got {s}")
     }
 
     /// Object pool slot (and optional behavior pointer) that must remain active
@@ -344,6 +355,7 @@ impl TrialGoal {
             | TrialGoal::Coins { rng, .. }
             | TrialGoal::Dialog { rng, .. }
             | TrialGoal::Zone { rng, .. }
+            | TrialGoal::Entry { rng, .. }
             | TrialGoal::DddSub { rng }
             | TrialGoal::GrandStar { rng }
             | TrialGoal::Ending { rng }
@@ -398,6 +410,9 @@ impl TrialGoal {
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
             }
             TrialGoal::Zone { level, area, .. } => lv == level && ar == area && !busy,
+            // Entry is arrival-aware: the exact course-entry frame (busy warp/fade
+            // or the first controllable frame) where the entry RNG is visible.
+            TrialGoal::Entry { level, area, .. } => lv == level && ar == area,
             TrialGoal::DddSub { .. } => ddd >= 1 && lv == 6 && ar == 3 && !busy,
             TrialGoal::GrandStar { .. } => {
                 use objective_scattershot::objectives::progress::ROOT_GRAND_STAR;
@@ -442,6 +457,9 @@ impl TrialGoal {
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
             }
             TrialGoal::Zone { level, area, .. } => st.level == level && st.area == area && !busy,
+            // Entry is arrival-aware: the exact course-entry frame (busy warp/fade
+            // or the first controllable frame) where the entry RNG is visible.
+            TrialGoal::Entry { level, area, .. } => st.level == level && st.area == area,
             TrialGoal::DddSub { .. } => (st.course_stars[8] & 1) != 0 && st.level == 6 && st.area == 3 && !busy,
             TrialGoal::GrandStar { .. } => {
                 st.stars >= 120
@@ -946,5 +964,63 @@ mod v100_rng_goal_tests {
         // rng filter does not bypass the ordinary zone check.
         st.level = 5;
         assert!(!g.met_state(&st, false));
+    }
+}
+
+#[cfg(test)]
+mod v101_entry_goal_tests {
+    use super::*;
+
+    fn rngs(g: TrialGoal) -> Vec<u16> {
+        g.req_rngs().values().to_vec()
+    }
+
+    #[test]
+    fn entry_goal_parses_and_carries_rng() {
+        let g = TrialGoal::parse("entry:4.2&rng=0xba8d").unwrap();
+        assert_eq!(rngs(g), vec![0xba8d]);
+        assert!(matches!(g, TrialGoal::Entry { level: 4, area: 2, .. }));
+        // No suffix: empty filter.
+        let plain = TrialGoal::parse("entry:10.1").unwrap();
+        assert!(plain.req_rngs().is_empty());
+        assert!(matches!(plain, TrialGoal::Entry { level: 10, area: 1, .. }));
+        // Malformed still rejected.
+        for bad in ["entry:4.2&rng=", "entry:4.2&rng=zzzz", "entry:4.2&rng=0x1,0x2,0x3,0x4,0x5"] {
+            assert!(TrialGoal::parse(bad).is_err(), "{bad} should fail");
+        }
+    }
+
+    #[test]
+    fn entry_goal_matches_busy_course_entry_frame_and_gates_rng() {
+        // BBH cage entry: first L4A2 frame is a busy warp transition (play_mode 4),
+        // RNG frozen at the entry seed. `zone:4.2` must NOT match while busy;
+        // `entry:4.2` MUST match (arrival-aware), and &rng= must gate the seed.
+        let key: [(u16, u8, i32); 1] = [(0, 0, ((4u16 << 8) | 2) as i32)];
+        let z = [0u8; 26];
+        let entry = TrialGoal::parse("entry:4.2&rng=0xba8d").unwrap();
+        let zone = TrialGoal::parse("zone:4.2&rng=0xba8d").unwrap();
+
+        // Busy entry frame, wrong seed (0x1f67 is the incumbent, not the target).
+        assert!(!entry.met_cell(&key, true, [0; 3], &z, 0, 0x1f67));
+        assert!(!zone.met_cell(&key, true, [0; 3], &z, 0, 0x1f67));
+        // Busy entry frame, target seed: entry matches, zone still waits for control.
+        assert!(entry.met_cell(&key, true, [0; 3], &z, 0, 0xba8d));
+        assert!(!zone.met_cell(&key, true, [0; 3], &z, 0, 0xba8d));
+        // Once controllable, both match.
+        assert!(entry.met_cell(&key, false, [0; 3], &z, 0, 0xba8d));
+        assert!(zone.met_cell(&key, false, [0; 3], &z, 0, 0xba8d));
+
+        // met_state mirrors met_cell on a live St.
+        let mut st = obrrt_core::St { level: 4, area: 2, rng_seed: 0x1f67, ..Default::default() };
+        assert!(!entry.met_state(&st, true));
+        st.rng_seed = 0xba8d;
+        assert!(entry.met_state(&st, true));
+        assert!(!zone.met_state(&st, true)); // still busy
+        assert!(zone.met_state(&st, false));
+
+        // Wrong zone never matches.
+        st.level = 4;
+        st.area = 1;
+        assert!(!entry.met_state(&st, true));
     }
 }
