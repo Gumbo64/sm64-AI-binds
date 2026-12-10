@@ -2387,7 +2387,7 @@ impl Archive {
         let c = &self.cells[i];
         let frames = c.frames;
         let eff_frames = frames.saturating_add(self.star_fall_penalty(&c.key));
-        let met = tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed);
+        let met = tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64);
         if met && frames >= self.trial_from && eff_frames < self.trial_cap {
             self.trial_cap = eff_frames;
             self.trial_best = Some(i);
@@ -2400,7 +2400,7 @@ impl Archive {
                 .filter(|(_, cell)| {
                     !cell.dominated
                         && cell.frames >= self.trial_from
-                        && tg.met_cell(&cell.key, cell.busy, cell.pos, &self.cell_star_bits(cell), cell.coins, cell.rng_seed)
+                        && tg.met_cell(&cell.key, cell.busy, cell.pos, &self.cell_star_bits(cell), cell.coins, cell.rng_seed, cell.gt_mod64)
                 })
                 .min_by_key(|(_, cell)| cell.frames.saturating_add(self.star_fall_penalty(&cell.key)))
                 .map(|(idx, cell)| (idx, cell.frames.saturating_add(self.star_fall_penalty(&cell.key))));
@@ -2426,7 +2426,7 @@ impl Archive {
         if let Some(tb) = self.trial_best {
             let c = &self.cells[tb];
             if c.frames >= self.trial_from
-                && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed)
+                && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
             {
                 return Some(tb);
             }
@@ -2437,7 +2437,7 @@ impl Archive {
             .filter(|(_, c)| {
                 !c.dominated
                     && c.frames >= self.trial_from
-                    && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed)
+                    && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
             })
             .min_by_key(|(_, c)| c.frames.saturating_add(self.star_fall_penalty(&c.key)))
             .map(|(i, _)| i)
@@ -2480,7 +2480,7 @@ impl Archive {
             let Some(c) = self.cells.get(i) else { continue };
             if c.dominated
                 || !self.in_search_window(c.frames, from, to)
-                || goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed))
+                || goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
             {
                 continue;
             }
@@ -2715,7 +2715,7 @@ impl Archive {
         let ok = |c: &Cell| {
             !c.dominated
                 && self.in_search_window(c.frames, from, to)
-                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed))
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
         };
         // Press through any unvisited busy cell in [lo .. hi).
         if !self.pending_busy.is_empty() && rng.random_bool(0.35) {

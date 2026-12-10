@@ -470,6 +470,7 @@
           {
             "kind": "Lens",
             "name": "CourtyardChaseYaw",
+            "doc": "v103: debloated (v101 telemetry: yaw_sectors 4 = 4v / 54% cells, non-Stage zero-sector guardrail). yaw_sectors 0 + zero grid/speed/actions = no extra key fields (only scopes children); silent after 30 stars (max_stars 30: the BBH entry is behind the route).",
             "params": {
               "center": [
                 -950,
@@ -479,9 +480,10 @@
               "radius": 2200,
               "grid_log2": 0,
               "speed_step": 0,
-              "yaw_sectors": 4,
+              "yaw_sectors": 0,
               "level": 26,
               "area": 1,
+              "max_stars": 30,
               "actions": []
             }
           },
@@ -2406,7 +2408,7 @@
       {
         "kind": "Stage",
         "name": "Course_HMC",
-        "doc": "Phase 2 (Visits #39, #41-46): Hazy Maze Cave (100c+S2, S3-S6 DeathExit, CotMC entry).",
+        "doc": "Phase 2 (Visits #39, #41-46): Hazy Maze Cave (100c+S2, S3-S6 DeathExit, CotMC entry). v104: post-100c Star::Collect 28 -> 12 (US HMC 46* bandit_hijack: Star::Collect 80% of GA frames at 0.38x yield), Pole::Climb 16 -> 2 (wasted tries; HMCPoleNear still scopes the pole).",
         "params": {
           "level": 7,
           "grid_log2": 8,
@@ -2422,7 +2424,7 @@
           "stage_bonus": 40,
           "directive_weights": {
             "Tech::FastExit": 18.0,
-            "Pole::Climb": 16.0
+            "Pole::Climb": 2.0
           },
           "directive_rules": [
             {
@@ -2456,7 +2458,7 @@
             {
               "has_100c": true,
               "weights": {
-                "Star::Collect": 28.0,
+                "Star::Collect": 12.0,
                 "Mission::ReachStar": 24.0,
                 "Mission::ReachRedCoinStar": 24.0,
                 "RedCoin::Next": 20.0,

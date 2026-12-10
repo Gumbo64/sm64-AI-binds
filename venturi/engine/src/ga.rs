@@ -288,6 +288,87 @@ pub(crate) fn rr_ride_gated_off(st: &St, trial_goal: Option<crate::config::Trial
     missing != 0 && missing & leads == 0 && st.stars + missing.count_ones() as i16 >= n
 }
 
+/// v103: `BlueCoinSwitch::Chain` only feeds the course's 100-coin star (blue
+/// coins are worth 5). Gate it off when `--trial-goal` pins stars of the
+/// current course, none of the still-missing required ones is `COURSE:7`
+/// (100c), and there are no spare stars (US `WDW:S3` visit offered it `20/0`).
+pub(crate) fn coin_chain_gated_off(st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
+    let Some(crate::config::TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
+        return false;
+    };
+    if !(1..=15).contains(&st.course) {
+        return false;
+    }
+    let c = st.course as usize - 1;
+    let missing = req_stars[c] & !st.course_stars[c];
+    missing != 0 && missing & 0x40 == 0 && st.stars + missing.count_ones() as i16 >= n
+}
+
+/// v104 Fix 3: in-course focus gate (JP `SL` post-100c bandit hijack:
+/// `MrBlizzard::Circle 1074/853`, `Object::Break 660/13`, `RedCoin::Next 561`,
+/// `WarpHole::Enter`, `Moneybag::DupeOscillate 298/228` with the reds done and
+/// `--trial-goal stars:95@6.2+SL:5+SL:7`). Applies only while the goal pins
+/// stars of the CURRENT main course that are still missing and there is no
+/// spare star (`st.stars + missing >= n`), i.e. every remaining star must be
+/// one of them. Then:
+/// - coin sources that are not a star (`MrBlizzard::Circle`, non-star
+///   `Object::Break`, `Moneybag::DupeOscillate`) are off once the course's
+///   100c is not needed (owned / not required; `Object::Break` stays while a
+///   missing required star is a `!` box), and also within 5 coins of it
+///   while a required regular star is still missing (the 100c star spawns at
+///   Mario: the last coins belong to `Coins::Spawn100NearStar`);
+/// - `RedCoin::Next` / `RedCoin::Chain2` are off once the red-coin star is not
+///   needed or all 8 reds are in, unless the 100c still needs coins;
+/// - `WarpHole::Enter` is off when every missing required star with a fixed
+///   spot is in the current area and the 100c is not needed.
+pub(crate) fn course_focus_gated_off(okind: &str, st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
+    if !matches!(
+        okind,
+        "MrBlizzard::Circle" | "Object::Break" | "Moneybag::DupeOscillate" | "RedCoin::Next" | "RedCoin::Chain2" | "WarpHole::Enter"
+    ) {
+        return false;
+    }
+    let Some(crate::config::TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
+        return false;
+    };
+    if !(1..=15).contains(&st.course) {
+        return false;
+    }
+    let c = st.course as usize - 1;
+    let missing = req_stars[c] & !st.course_stars[c];
+    if missing == 0 || st.stars + (missing.count_ones() as i16) < n {
+        return false;
+    }
+    let coins_needed = missing & 0x40 != 0;
+    let regular_missing = missing & 0x3F != 0;
+    let coin_tail = coins_needed && regular_missing && st.coins >= 95;
+    match okind {
+        "MrBlizzard::Circle" | "Moneybag::DupeOscillate" => !coins_needed || coin_tail,
+        // A missing `!`-box star (`SL:4` "Whirl from the Freezing Pond") still needs its box.
+        "Object::Break" => {
+            (!coins_needed || coin_tail)
+                && !(0..6u8).any(|i| {
+                    missing & (1 << i) != 0
+                        && obrrt_objectives::extra::missions::star_spot_zone(st.course, i)
+                            .is_some_and(|(_, _, k)| k == obrrt_objectives::extra::missions::SpotKind::Box)
+                })
+        }
+        "RedCoin::Next" | "RedCoin::Chain2" => {
+            let red_bit = course_red_coin_star_bit(st.course);
+            let reds_needed = red_bit != 0 && missing & red_bit != 0 && st.red_coins < 8;
+            !reds_needed && (!coins_needed || coin_tail)
+        }
+        "WarpHole::Enter" => {
+            !coins_needed
+                && (0..6u8).filter(|i| missing & (1 << i) != 0).all(|i| {
+                    obrrt_objectives::extra::missions::star_spot_zone(st.course, i)
+                        .is_some_and(|(l, a, _)| (l, a) == (st.level, st.area))
+                })
+        }
+        _ => false,
+    }
+}
+
 pub(crate) fn star_target_gated_off(
     course: i16,
     index: u8,
@@ -949,6 +1030,8 @@ fn eligible_with_bindings_opts(
                 || o.target_star().is_some_and(|(c, i)| star_target_gated_off(c, i, st, trial_goal))
                 || hub_target_gated_off(o.as_ref(), st, trial_goal)
                 || (okind == "RrCarpet::Ride" && rr_ride_gated_off(st, trial_goal))
+                || (okind == "BlueCoinSwitch::Chain" && coin_chain_gated_off(st, trial_goal))
+                || (course_focus_gated_off(okind, st, trial_goal))
             {
                 return None;
             }
@@ -1751,6 +1834,95 @@ mod speedbuild_ga_tests {
         assert!(star_target_gated_off(15, 3, &st, Some(g)), "RrSwing::Cross off for RR:3 goal");
         assert!(star_target_gated_off(15, 4, &st, Some(g)), "RrTriangles::Climb off for RR:3 goal");
         assert!(RNG_DIAL_HUB_DUST_BURN_WEIGHT >= 1.5);
+    }
+
+    /// v104 Fix 3: JP SL post-100c / post-8-reds hijack. With
+    /// `stars:95@6.2+SL:5+SL:7` at 94* (SL S1..S4 + 100c owned, 8 reds in),
+    /// every coin/red/warp side directive is gated; before 100c they stay
+    /// (except within 5 coins of the star), and goals with slack keep them.
+    #[test]
+    fn v104_sl_post_100c_side_directives_gated() {
+        let tg = |s: &str| Some(crate::config::TrialGoal::parse(s).unwrap());
+        let g = tg("stars:95@6.2+SL:5+SL:7");
+        const SIDE: [&str; 6] =
+            ["MrBlizzard::Circle", "Object::Break", "Moneybag::DupeOscillate", "RedCoin::Next", "RedCoin::Chain2", "WarpHole::Enter"];
+        // Post-100c, 8 reds in, SL:5 missing (94* + 1 = 95, no slack).
+        let mut st = St { level: 10, area: 1, course: 10, stars: 94, coins: 100, red_coins: 8, ..Default::default() };
+        st.course_stars[9] = 0x4F;
+        for k in SIDE {
+            assert!(course_focus_gated_off(k, &st, g), "{k} must be gated post-100c with reds done");
+        }
+        // Unrelated kinds are never touched.
+        assert!(!course_focus_gated_off("Mission::ReachRedCoinStar", &st, g));
+        assert!(!course_focus_gated_off("Star::Collect", &st, g));
+        assert!(!course_focus_gated_off("Shell::Drive", &st, g));
+        // Slack (stars:96) / no goal / other course pinned: kept.
+        for k in SIDE {
+            assert!(!course_focus_gated_off(k, &st, tg("stars:96@6.2+SL:5+SL:7")), "{k}: slack");
+            assert!(!course_focus_gated_off(k, &st, None), "{k}: no goal");
+            assert!(!course_focus_gated_off(k, &st, tg("stars:95+WDW:1")), "{k}: SL not pinned");
+        }
+        // Reds still missing: red directives kept (SL:5 is the red-coin star).
+        let mut reds = st.clone();
+        reds.red_coins = 5;
+        assert!(!course_focus_gated_off("RedCoin::Next", &reds, g));
+        assert!(!course_focus_gated_off("RedCoin::Chain2", &reds, g));
+        // 98c, 100c still needed (93* S1..S4): coin sources stay at < 95 coins...
+        let mut pre = St { level: 10, area: 1, course: 10, stars: 93, coins: 90, red_coins: 8, ..Default::default() };
+        pre.course_stars[9] = 0x0F;
+        for k in ["MrBlizzard::Circle", "Object::Break", "Moneybag::DupeOscillate", "RedCoin::Next", "WarpHole::Enter"] {
+            assert!(!course_focus_gated_off(k, &pre, g), "{k}: 100c still needs coins at 90c");
+        }
+        // ...and within 5 coins of the 100c star (98c) with SL:5 still missing they
+        // yield to `Coins::Spawn100NearStar` (the star spawns at Mario).
+        pre.coins = 98;
+        for k in ["MrBlizzard::Circle", "Object::Break", "Moneybag::DupeOscillate", "RedCoin::Next"] {
+            assert!(course_focus_gated_off(k, &pre, g), "{k}: 98c coin tail");
+        }
+        assert!(!course_focus_gated_off("WarpHole::Enter", &pre, g));
+        // 100c alone (`stars:94+SL:7`): no regular star missing -> no coin tail gate.
+        assert!(!course_focus_gated_off("MrBlizzard::Circle", &pre, tg("stars:94+SL:7")));
+        // SL:6 (igloo, area 2) missing: the warp hole is the route -> kept.
+        let mut igloo = st.clone();
+        igloo.course_stars[9] = 0x5F;
+        igloo.stars = 95;
+        assert!(!course_focus_gated_off("WarpHole::Enter", &igloo, tg("stars:96+SL:6")));
+        assert!(course_focus_gated_off("MrBlizzard::Circle", &igloo, tg("stars:96+SL:6")));
+        // SL:4 (Freezing Pond `!` box) missing: Object::Break kept, the rest gated.
+        let mut pond = st.clone();
+        pond.course_stars[9] = 0x47;
+        pond.stars = 93;
+        assert!(!course_focus_gated_off("Object::Break", &pond, tg("stars:95+SL:4+SL:5")));
+        assert!(course_focus_gated_off("MrBlizzard::Circle", &pond, tg("stars:95+SL:4+SL:5")));
+    }
+
+    #[test]
+    fn v103_wdw_directives_gated_by_trial_goal_star() {
+        let tg = |s: &str| Some(crate::config::TrialGoal::parse(s).unwrap());
+        // US WDW:S3 visit (`stars:97@6.2+WDW:3`, 96 stars, WDW:S2 owned).
+        let mut st = St { level: 11, area: 1, course: 11, stars: 96, ..Default::default() };
+        st.course_stars[10] = 0b0000_0010;
+        let s3 = tg("stars:97@6.2+WDW:3");
+        // WdwRide::Cage -> WDW S4 (index 3): gated off for an S3 goal.
+        assert!(star_target_gated_off(11, 3, &st, s3));
+        // BlueCoinSwitch::Chain: S3 goal needs no 100c -> gated off.
+        assert!(coin_chain_gated_off(&st, s3));
+        // Kept when 100c is required, with spare stars, without a WDW pin, or without a goal.
+        assert!(!coin_chain_gated_off(&st, tg("stars:98@6.2+WDW:3+WDW:7")));
+        assert!(!coin_chain_gated_off(&st, tg("stars:99+WDW:3")));
+        assert!(!coin_chain_gated_off(&st, tg("stars:97+BOB:1")));
+        assert!(!coin_chain_gated_off(&st, None));
+        // Express-elevator goal keeps the cage ride.
+        assert!(!star_target_gated_off(11, 3, &st, tg("stars:97+WDW:4")));
+        // US WDW:S1 visit (`stars:98@6.2+WDW:1`, 97 stars): cage ride + the
+        // `TOP O' THE TOWN` box (index 1) gated off, the S1 box (index 0) kept.
+        st.stars = 97;
+        st.course_stars[10] = 0b0000_0110;
+        let s1 = tg("stars:98@6.2+WDW:1");
+        assert!(star_target_gated_off(11, 3, &st, s1));
+        assert!(star_target_gated_off(11, 1, &st, s1));
+        assert!(!star_target_gated_off(11, 0, &st, s1));
+        assert!(mission_star_gated_off("Mission::ReachBox", "Mission 11-1 (TOP O' THE TOWN)", &st, s1));
     }
     use serde_json::json;
 

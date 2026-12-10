@@ -10,24 +10,64 @@ use crate::archive::Entry;
 use obrrt_search::ga::{Fitness, GaParams};
 use sm64_ai::noise::Variant;
 
-/// Exact RNG-seed filter attached to any `--trial-goal` with an `&rng=` suffix
-/// (e.g. `zone:4.2&rng=0xba8d` or `stars:30@4.2&rng=0xba8d,0x3f3e`). Values are
-/// hex `u16` seeds (the `0x` prefix is optional), up to [`RngReqs::CAP`]
-/// distinct ones. An EMPTY filter allows every seed, so goals without `&rng=`
-/// behave exactly as before.
+/// Exact arrival filter attached to any `--trial-goal` with `&rng=` and/or
+/// `&gt64=` suffixes (e.g. `zone:4.2&rng=0xba8d`, `stars:30@4.2&rng=0xba8d,0x3f3e`,
+/// `entry:10.2&rng=0x3f3e&gt64=41`, `stars:92@10.2&gt64=41,43`; suffixes compose
+/// in either order).
+///
+/// * `&rng=`: hex `u16` seeds (the `0x` prefix is optional), up to
+///   [`RngReqs::CAP`] distinct ones (v103: 16, enough for every odd-parity
+///   census lane in one run). An EMPTY seed list allows every seed.
+/// * `&gt64=`: decimal `gGlobalTimer % 64` residues (`0..=63`), stored as a
+///   `u64` bitmask (bit `r` = residue `r` allowed). Mask `0` = unfiltered.
+///
+/// Goals without suffixes behave exactly as before.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RngReqs {
     vals: [u16; Self::CAP],
     len: u8,
+    gt64: u64,
 }
 
 impl RngReqs {
     /// Maximum distinct seeds one `&rng=` suffix may list.
-    pub const CAP: usize = 4;
-    pub const NONE: RngReqs = RngReqs { vals: [0; Self::CAP], len: 0 };
+    pub const CAP: usize = 16;
+    pub const NONE: RngReqs = RngReqs { vals: [0; Self::CAP], len: 0, gt64: 0 };
 
+    /// True when no `&rng=` SEED is listed (the `&gt64=` mask is separate:
+    /// see [`RngReqs::gt64_mask`]).
     pub fn is_empty(&self) -> bool {
         self.len == 0
+    }
+
+    /// `gGlobalTimer % 64` residue bitmask from `&gt64=` (`0`: unfiltered).
+    pub fn gt64_mask(&self) -> u64 {
+        self.gt64
+    }
+
+    /// The `&gt64=` predicate on a `gGlobalTimer & 63` phase (mask `0` allows all).
+    pub fn allows_gt(&self, gt_mod64: u8) -> bool {
+        self.gt64 == 0 || (self.gt64 >> (gt_mod64 & 63)) & 1 == 1
+    }
+
+    /// Full arrival predicate: the `&rng=` seed AND the `&gt64=` phase.
+    pub fn allows_arrival(&self, rng: u16, gt_mod64: u8) -> bool {
+        self.allows(rng) && self.allows_gt(gt_mod64)
+    }
+
+    /// `41` or `41,43` (decimal residues `0..=63`, duplicates collapsed) -> bitmask.
+    fn parse_gt64(s: &str) -> anyhow::Result<u64> {
+        let mut mask = 0u64;
+        for part in s.split(',') {
+            let p = part.trim();
+            anyhow::ensure!(!p.is_empty(), "--trial-goal &gt64=: empty residue in {s:?}");
+            let r: u8 = p
+                .parse()
+                .map_err(|_| anyhow::anyhow!("--trial-goal &gt64=: invalid residue {p:?} (expected 0..=63)"))?;
+            anyhow::ensure!(r < 64, "--trial-goal &gt64=: residue {r} out of range 0..=63");
+            mask |= 1u64 << r;
+        }
+        Ok(mask)
     }
 
     /// Strict membership: false for an empty filter.
@@ -171,9 +211,29 @@ impl TrialGoal {
             let (l, a) = z.split_once('.').ok_or_else(|| anyhow::anyhow!("zone needs L.A, got {z}"))?;
             Ok((l.parse()?, a.parse()?))
         };
-        // Optional exact-RNG filter suffix on ANY goal: `...&rng=0xba8d[,0x3f3e]`.
-        let (s, rng) = match s.rsplit_once("&rng=") {
-            Some((base, list)) => (base, RngReqs::parse(list)?),
+        // Optional exact arrival filter suffixes on ANY goal, in either order:
+        // `...&rng=0xba8d[,0x3f3e]` and/or `...&gt64=41[,43]`.
+        let (s, rng) = match s.split_once('&') {
+            Some((base, filters)) => {
+                let mut rng = RngReqs::NONE;
+                let (mut seen_rng, mut seen_gt) = (false, false);
+                for f in filters.split('&') {
+                    if let Some(list) = f.strip_prefix("rng=") {
+                        anyhow::ensure!(!seen_rng, "--trial-goal: duplicate &rng= in {s:?}");
+                        seen_rng = true;
+                        let parsed = RngReqs::parse(list)?;
+                        rng.vals = parsed.vals;
+                        rng.len = parsed.len;
+                    } else if let Some(list) = f.strip_prefix("gt64=") {
+                        anyhow::ensure!(!seen_gt, "--trial-goal: duplicate &gt64= in {s:?}");
+                        seen_gt = true;
+                        rng.gt64 = RngReqs::parse_gt64(list)?;
+                    } else {
+                        anyhow::bail!("--trial-goal: unknown filter &{f} in {s:?} (expected &rng=0xXXXX[,..] or &gt64=NN[,..])");
+                    }
+                }
+                (base, rng)
+            }
             None => (s, RngReqs::NONE),
         };
         if s == "ddd" {
@@ -327,7 +387,7 @@ impl TrialGoal {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area, rng });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY], got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY] and/or &gt64=NN[,MM], got {s}")
     }
 
     /// Object pool slot (and optional behavior pointer) that must remain active
@@ -366,9 +426,12 @@ impl TrialGoal {
     /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
     /// The CLI also reports the first arrival before that gate.
     /// `rng` is the state's `rng_seed`: with a non-empty `&rng=` filter the goal
-    /// is only met on a listed seed.
-    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16, rng: u16) -> bool {
-        if !self.req_rngs().allows(rng) {
+    /// is only met on a listed seed. `gt_mod64` is the cell's `gGlobalTimer & 63`
+    /// (`Cell::gt_mod64`): with a non-zero `&gt64=` mask the goal is only met on
+    /// a listed phase.
+    #[allow(clippy::too_many_arguments)]
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16, rng: u16, gt_mod64: u8) -> bool {
+        if !self.req_rngs().allows_arrival(rng, gt_mod64) {
             return false;
         }
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
@@ -427,7 +490,7 @@ impl TrialGoal {
     /// stop the exact frame `trial_goal` is satisfied instead of continuing
     /// past a short segment goal.
     pub fn met_state(self, st: &obrrt_core::St, busy: bool) -> bool {
-        if !self.req_rngs().allows(st.rng_seed) {
+        if !self.req_rngs().allows_arrival(st.rng_seed, (st.global_timer & 63) as u8) {
             return false;
         }
         let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
@@ -499,13 +562,17 @@ impl TrialGoal {
 /// collects EARLIER regular stars of `c` (JP master: SL S1..S4 at f101.8k-104.0k
 /// before `SL:100c` at f105.1k) before `trial_from`; gating on `cur` alone is not
 /// enough because those bits would still read as "gained since a hub `start`".
-pub fn premature_100c_exit(
+///
+/// v104 (`premature_course_exit`): also prunes leaving ANY course `c` the rollout
+/// started in while a required REGULAR star bit of `c` is still missing and the
+/// goal has no slack star left (`cur.stars + missing_required >= n`).
+pub fn premature_course_exit(
     trial_goal: Option<TrialGoal>,
     trial_from: u32,
     start: &obrrt_core::St,
     cur: &obrrt_core::St,
 ) -> bool {
-    let Some(TrialGoal::Stars { req_stars, .. }) = trial_goal else {
+    let Some(TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
         return false;
     };
     if start.frame < trial_from || cur.frame < trial_from {
@@ -522,7 +589,41 @@ pub fn premature_100c_exit(
         }
     }
     // 2. Left the required-100c course it started in (not a death: handled elsewhere).
-    needs_100c(start.course) && cur.course != start.course
+    if needs_100c(start.course) && cur.course != start.course {
+        return true;
+    }
+    // 3. v104: left a course `c` it started in while ANY required regular star of
+    //    `c` is still missing, and the goal has no star slack left to come back
+    //    later (`cur.stars + missing_required >= n`: every remaining star must be a
+    //    required one). Kills the `stars:95@6.2+SL:5+SL:7` leak where half the
+    //    frontier pause-exited SL at 94* (SL:7 held, SL:5 missing) into WDW/TTM.
+    //    The slack test keeps multi-visit courses legal (`stars:23+BOB:2+BOB:7`
+    //    from an earlier BoB visit with 10+ stars still to collect elsewhere).
+    let c = start.course;
+    if (1..=25).contains(&c) && cur.course != c {
+        let ci = c as usize - 1;
+        let missing = req_stars[ci] & !cur.course_stars[ci];
+        if missing != 0 {
+            let missing_total: i16 = (0..25)
+                .map(|i| (req_stars[i] & !cur.course_stars[i]).count_ones() as i16)
+                .sum();
+            if cur.stars + missing_total >= n {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Pre-v104 name of [`premature_course_exit`] (kept for out-of-tree callers).
+#[inline]
+pub fn premature_100c_exit(
+    trial_goal: Option<TrialGoal>,
+    trial_from: u32,
+    start: &obrrt_core::St,
+    cur: &obrrt_core::St,
+) -> bool {
+    premature_course_exit(trial_goal, trial_from, start, cur)
 }
 
 /// True iff every non-zero bitmask in `req_stars` is set in `star_bits`.
@@ -935,8 +1036,8 @@ mod v100_rng_goal_tests {
         // Unit goals accept it too.
         assert_eq!(rngs(TrialGoal::parse("grandstar&rng=0x0001").unwrap()), vec![1]);
 
-        // Malformed: empty list / empty seed / non-hex / too many seeds.
-        for bad in ["zone:4.2&rng=", "zone:4.2&rng=0x", "zone:4.2&rng=zz", "zone:4.2&rng=0x1,0x2,0x3,0x4,0x5"] {
+        // Malformed: empty list / empty seed / non-hex / too many seeds (17 > CAP 16).
+        for bad in ["zone:4.2&rng=", "zone:4.2&rng=0x", "zone:4.2&rng=zz", "zone:4.2&rng=0x1,0x2,0x3,0x4,0x5,0x6,0x7,0x8,0x9,0xa,0xb,0xc,0xd,0xe,0xf,0x10,0x11"] {
             assert!(TrialGoal::parse(bad).is_err(), "{bad} should fail");
         }
     }
@@ -947,13 +1048,13 @@ mod v100_rng_goal_tests {
         let g = TrialGoal::parse("zone:4.2&rng=0xba8d,0x3f3e").unwrap();
         let z = [0u8; 26];
         // Wrong seed: the zone condition alone would hold, the filter rejects it.
-        assert!(!g.met_cell(&key, false, [0; 3], &z, 0, 0x1f67));
+        assert!(!g.met_cell(&key, false, [0; 3], &z, 0, 0x1f67, 0));
         // Both listed seeds pass.
-        assert!(g.met_cell(&key, false, [0; 3], &z, 0, 0xba8d));
-        assert!(g.met_cell(&key, false, [0; 3], &z, 0, 0x3f3e));
+        assert!(g.met_cell(&key, false, [0; 3], &z, 0, 0xba8d, 0));
+        assert!(g.met_cell(&key, false, [0; 3], &z, 0, 0x3f3e, 0));
         // Without the suffix every seed passes.
         let plain = TrialGoal::parse("zone:4.2").unwrap();
-        assert!(plain.met_cell(&key, false, [0; 3], &z, 0, 0x1f67));
+        assert!(plain.met_cell(&key, false, [0; 3], &z, 0, 0x1f67, 0));
 
         // met_state reads st.rng_seed.
         let mut st = obrrt_core::St { level: 4, area: 2, rng_seed: 0x1f67, ..Default::default() };
@@ -985,7 +1086,7 @@ mod v101_entry_goal_tests {
         assert!(plain.req_rngs().is_empty());
         assert!(matches!(plain, TrialGoal::Entry { level: 10, area: 1, .. }));
         // Malformed still rejected.
-        for bad in ["entry:4.2&rng=", "entry:4.2&rng=zzzz", "entry:4.2&rng=0x1,0x2,0x3,0x4,0x5"] {
+        for bad in ["entry:4.2&rng=", "entry:4.2&rng=zzzz", "entry:4.2&rng=0x1,0x2,0x3,0x4,0x5,0x6,0x7,0x8,0x9,0xa,0xb,0xc,0xd,0xe,0xf,0x10,0x11"] {
             assert!(TrialGoal::parse(bad).is_err(), "{bad} should fail");
         }
     }
@@ -1001,14 +1102,14 @@ mod v101_entry_goal_tests {
         let zone = TrialGoal::parse("zone:4.2&rng=0xba8d").unwrap();
 
         // Busy entry frame, wrong seed (0x1f67 is the incumbent, not the target).
-        assert!(!entry.met_cell(&key, true, [0; 3], &z, 0, 0x1f67));
-        assert!(!zone.met_cell(&key, true, [0; 3], &z, 0, 0x1f67));
+        assert!(!entry.met_cell(&key, true, [0; 3], &z, 0, 0x1f67, 0));
+        assert!(!zone.met_cell(&key, true, [0; 3], &z, 0, 0x1f67, 0));
         // Busy entry frame, target seed: entry matches, zone still waits for control.
-        assert!(entry.met_cell(&key, true, [0; 3], &z, 0, 0xba8d));
-        assert!(!zone.met_cell(&key, true, [0; 3], &z, 0, 0xba8d));
+        assert!(entry.met_cell(&key, true, [0; 3], &z, 0, 0xba8d, 0));
+        assert!(!zone.met_cell(&key, true, [0; 3], &z, 0, 0xba8d, 0));
         // Once controllable, both match.
-        assert!(entry.met_cell(&key, false, [0; 3], &z, 0, 0xba8d));
-        assert!(zone.met_cell(&key, false, [0; 3], &z, 0, 0xba8d));
+        assert!(entry.met_cell(&key, false, [0; 3], &z, 0, 0xba8d, 0));
+        assert!(zone.met_cell(&key, false, [0; 3], &z, 0, 0xba8d, 0));
 
         // met_state mirrors met_cell on a live St.
         let mut st = obrrt_core::St { level: 4, area: 2, rng_seed: 0x1f67, ..Default::default() };
@@ -1022,5 +1123,177 @@ mod v101_entry_goal_tests {
         st.level = 4;
         st.area = 1;
         assert!(!entry.met_state(&st, true));
+    }
+}
+
+#[cfg(test)]
+mod v103_gt64_goal_tests {
+    use super::*;
+
+    fn bit(r: u8) -> u64 {
+        1u64 << r
+    }
+
+    #[test]
+    fn rng_reqs_cap_is_16_accepts_16_rejects_17() {
+        assert_eq!(RngReqs::CAP, 16);
+        let sixteen: Vec<String> = (1..=16).map(|i| format!("0x{i:x}")).collect();
+        let g = TrialGoal::parse(&format!("entry:26.1&rng={}", sixteen.join(","))).unwrap();
+        assert_eq!(g.req_rngs().values(), (1..=16u16).collect::<Vec<_>>().as_slice());
+        let seventeen: Vec<String> = (1..=17).map(|i| format!("0x{i:x}")).collect();
+        assert!(TrialGoal::parse(&format!("entry:26.1&rng={}", seventeen.join(","))).is_err());
+        // Duplicates collapse before the cap is checked: 16 distinct + 1 repeat is fine.
+        let with_dup = format!("entry:26.1&rng={},0x1", sixteen.join(","));
+        assert_eq!(TrialGoal::parse(&with_dup).unwrap().req_rngs().values().len(), 16);
+    }
+
+    #[test]
+    fn gt64_parses_on_any_goal_in_either_order() {
+        // No suffix: unfiltered.
+        assert_eq!(TrialGoal::parse("entry:10.2").unwrap().req_rngs().gt64_mask(), 0);
+        assert_eq!(TrialGoal::parse("entry:10.2&rng=0x3f3e").unwrap().req_rngs().gt64_mask(), 0);
+
+        let a = TrialGoal::parse("entry:10.2&rng=0x3f3e&gt64=41").unwrap();
+        let b = TrialGoal::parse("entry:10.2&gt64=41&rng=0x3f3e").unwrap();
+        assert_eq!(a, b);
+        assert_eq!(a.req_rngs().values(), &[0x3f3e]);
+        assert_eq!(a.req_rngs().gt64_mask(), bit(41));
+        assert!(matches!(a, TrialGoal::Entry { level: 10, area: 2, .. }));
+
+        let s = TrialGoal::parse("stars:92@10.2&gt64=41").unwrap();
+        assert!(s.req_rngs().is_empty());
+        assert_eq!(s.req_rngs().gt64_mask(), bit(41));
+        assert!(matches!(s, TrialGoal::Stars { n: 92, zone: Some((10, 2)), .. }));
+
+        // Multiple residues, edges 0 and 63, duplicates collapse.
+        let m = TrialGoal::parse("stars:92@10.2+SL:7&gt64=0,63,41,41").unwrap();
+        assert_eq!(m.req_rngs().gt64_mask(), bit(0) | bit(41) | bit(63));
+        assert_eq!(m.required_star_bits().unwrap()[9], 0x40);
+
+        // Unit goals accept it too.
+        assert_eq!(TrialGoal::parse("grandstar&gt64=7").unwrap().req_rngs().gt64_mask(), bit(7));
+
+        for bad in [
+            "entry:10.2&gt64=",
+            "entry:10.2&gt64=64",
+            "entry:10.2&gt64=-1",
+            "entry:10.2&gt64=0x29",
+            "entry:10.2&gt64=41,",
+            "entry:10.2&gt64=41&gt64=43",
+            "entry:10.2&rng=0x1&rng=0x2",
+            "entry:10.2&foo=1",
+            "entry:10.2&",
+        ] {
+            assert!(TrialGoal::parse(bad).is_err(), "{bad} should fail");
+        }
+    }
+
+    #[test]
+    fn gt64_gates_met_cell_and_met_state() {
+        let key: [(u16, u8, i32); 1] = [(0, 0, ((10u16 << 8) | 2) as i32)];
+        let z = [0u8; 26];
+        let g = TrialGoal::parse("entry:10.2&rng=0x3f3e&gt64=41,43").unwrap();
+        // Right seed, wrong phase.
+        assert!(!g.met_cell(&key, true, [0; 3], &z, 0, 0x3f3e, 40));
+        // Right seed, both listed phases.
+        assert!(g.met_cell(&key, true, [0; 3], &z, 0, 0x3f3e, 41));
+        assert!(g.met_cell(&key, true, [0; 3], &z, 0, 0x3f3e, 43));
+        // Right phase, wrong seed.
+        assert!(!g.met_cell(&key, true, [0; 3], &z, 0, 0x7167, 41));
+        // gt64 alone (no seed list) allows every seed on the right phase.
+        let only_gt = TrialGoal::parse("entry:10.2&gt64=41").unwrap();
+        assert!(only_gt.met_cell(&key, true, [0; 3], &z, 0, 0x7167, 41));
+        assert!(!only_gt.met_cell(&key, true, [0; 3], &z, 0, 0x7167, 42));
+        // No suffix: every phase.
+        let plain = TrialGoal::parse("entry:10.2").unwrap();
+        assert!((0..64).all(|p| plain.met_cell(&key, true, [0; 3], &z, 0, 0x7167, p)));
+
+        // met_state reads `st.global_timer & 63` (full u32 timer, not just the residue).
+        let mut st = obrrt_core::St { level: 10, area: 2, rng_seed: 0x3f3e, global_timer: 64 * 500 + 40, ..Default::default() };
+        assert!(!g.met_state(&st, true));
+        st.global_timer = 64 * 500 + 41;
+        assert!(g.met_state(&st, true));
+        st.global_timer = 64 * 900 + 43;
+        assert!(g.met_state(&st, true));
+        st.rng_seed = 0x7167;
+        assert!(!g.met_state(&st, true));
+        assert!(!only_gt.met_state(&st, true)); // phase 43, mask {41}
+        st.global_timer = 64 * 7 + 41;
+        assert!(only_gt.met_state(&st, true)); // any seed on phase 41
+        // Filter never bypasses the ordinary zone check.
+        st.level = 26;
+        assert!(!only_gt.met_state(&st, true));
+    }
+}
+
+#[cfg(test)]
+mod v104_course_exit_tests {
+    use super::*;
+    use obrrt_core::St;
+
+    const SL: i16 = 10;
+    const TRIAL_FROM: u32 = 105_012;
+
+    fn at(course: i16, sl_bits: u8, stars: i16, frame: u32) -> St {
+        let mut s = St { course, stars, frame, ..Default::default() };
+        s.course_stars[SL as usize - 1] = sl_bits;
+        s
+    }
+
+    /// v104 Fix 1: `stars:95@6.2+SL:5+SL:7` from the 98c cell (93*, SL S1..S4).
+    /// SL:7 then pause-exit to the hub/WDW without SL:5 is PRUNED; SL:7 then SL:5
+    /// then the star-dance exit to L6A2 is ALLOWED.
+    #[test]
+    fn v104_sl7_then_exit_without_sl5_is_pruned() {
+        let tg = Some(TrialGoal::parse("stars:95@6.2+SL:5+SL:7").unwrap());
+        let start = at(SL, 0x0F, 93, TRIAL_FROM);
+        // 100c collected (94*), still in SL: fine.
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(SL, 0x4F, 94, 105_119)));
+        // ...then pause-exit to the castle hub (course 0) without SL:5: pruned.
+        assert!(premature_course_exit(tg, TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));
+        // ...or straight into WDW (course 11): pruned.
+        assert!(premature_course_exit(tg, TRIAL_FROM, &start, &at(11, 0x4F, 94, 105_400)));
+        // SL:7 then SL:5 (95*) in SL: fine; then the exit to L6A2: fine.
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(SL, 0x5F, 95, 105_358)));
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(0, 0x5F, 95, 105_472)));
+        // SL:5 before SL:7 is still the v98 prune.
+        assert!(premature_course_exit(tg, TRIAL_FROM, &start, &at(SL, 0x1F, 94, 105_200)));
+        // Before trial_from nothing is pruned.
+        let early = at(SL, 0x0F, 93, 104_000);
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &early, &at(0, 0x4F, 94, 105_300)));
+    }
+
+    /// Regular-only requirement (`stars:95@6.2+SL:5`, the 100c already banked):
+    /// leaving SL without SL:5 is pruned, leaving with it is not.
+    #[test]
+    fn v104_regular_star_exit_prune() {
+        let tg = Some(TrialGoal::parse("stars:95@6.2+SL:5").unwrap());
+        let start = at(SL, 0x4F, 94, TRIAL_FROM);
+        assert!(premature_course_exit(tg, TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(SL, 0x4F, 94, 105_300)));
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &start, &at(0, 0x5F, 95, 105_472)));
+        // A rollout starting in the hub never trips the exit rule.
+        let hub = at(0, 0x4F, 94, TRIAL_FROM);
+        assert!(!premature_course_exit(tg, TRIAL_FROM, &hub, &at(11, 0x4F, 94, 105_300)));
+        // Goals without course bits never prune.
+        assert!(!premature_course_exit(Some(TrialGoal::parse("stars:95").unwrap()), TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));
+        assert!(!premature_course_exit(None, TRIAL_FROM, &start, &at(0, 0x4F, 94, 105_300)));
+    }
+
+    /// Slack guard: an earlier visit of a multi-visit course with plenty of other
+    /// stars still to collect may leave without the required bit.
+    #[test]
+    fn v104_exit_with_star_slack_is_allowed() {
+        let tg = Some(TrialGoal::parse("stars:23+BOB:2").unwrap());
+        let mk = |course: i16, bob: u8, stars: i16| {
+            let mut s = St { course, stars, ..Default::default() };
+            s.course_stars[0] = bob;
+            s
+        };
+        // First BoB visit at 1* (BOB:1), leaves for WF: 1 + 1 < 23, allowed.
+        assert!(!premature_course_exit(tg, 0, &mk(1, 0x00, 0), &mk(2, 0x01, 1)));
+        // Last star budget (22* + BOB:2 missing = 23): leaving is pruned.
+        assert!(premature_course_exit(tg, 0, &mk(1, 0x01, 22), &mk(0, 0x01, 22)));
+        assert!(!premature_course_exit(tg, 0, &mk(1, 0x01, 22), &mk(0, 0x03, 23)));
     }
 }

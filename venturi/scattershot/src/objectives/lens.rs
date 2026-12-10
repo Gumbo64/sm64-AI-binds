@@ -69,6 +69,13 @@ pub struct Lens {
     /// of that course are collected.
     #[serde(default)]
     pub incomplete_course: Option<i16>,
+    /// v103: optional inclusive total-star window (`st.stars`); outside it the lens is
+    /// 100% silent (e.g. `CourtyardChaseYaw` `max_stars: 30` stops keying the
+    /// courtyard once the BBH entry is behind the route).
+    #[serde(default)]
+    pub min_stars: Option<i16>,
+    #[serde(default)]
+    pub max_stars: Option<i16>,
     /// Optional symmetric clamp `[-m..=m]` on the `hspeed` bucket (field 1).
     #[serde(default)]
     pub max_speed_bucket: Option<i32>,
@@ -173,6 +180,8 @@ impl From<PhaseLens> for Lens {
             phase_bins: p.phase_bins,
             y_tiers: Vec::new(),
             incomplete_course: None,
+            min_stars: None,
+            max_stars: None,
             max_speed_bucket: None,
             max_vspeed_bucket: None,
         }
@@ -182,6 +191,9 @@ impl From<PhaseLens> for Lens {
 impl Lens {
     /// Whether `incomplete_course` and `while_object` conditions hold.
     fn active(&self, st: &St) -> bool {
+        if self.min_stars.is_some_and(|m| st.stars < m) || self.max_stars.is_some_and(|m| st.stars > m) {
+            return false;
+        }
         if let Some(c) = self.incomplete_course
             && (1..=15).contains(&c)
             && (st.course_stars[(c - 1) as usize] & 0x7F) == 0x7F
@@ -1260,5 +1272,35 @@ mod v102_hub_ladder_tests {
         // Non-hub lenses (in-course discovery) are never re-keyed.
         assert_eq!(hub_ladder_tier(Some(4), 0x1f67, &[target]), None);
         assert_eq!(hub_ladder_tier(None, 0x1f67, &[target]), None);
+    }
+}
+
+#[cfg(test)]
+mod v103_lens_star_window_tests {
+    use super::*;
+
+    /// v103 `CourtyardChaseYaw`: zero sectors and silent after 30 stars.
+    #[test]
+    fn lens_star_window_silences_outside_min_max_stars() {
+        let l: Lens = serde_json::from_value(serde_json::json!({
+            "center": [-950.0, 150.0, -1400.0], "radius": 2200.0,
+            "grid_log2": 0, "speed_step": 0, "yaw_sectors": 0, "max_stars": 30, "actions": []
+        }))
+        .unwrap();
+        assert_eq!((l.grid_log2, l.yaw_sectors, l.min_stars, l.max_stars), (0, 0, None, Some(30)));
+        let mut st = St::default();
+        st.stars = 30;
+        assert!(l.active(&st));
+        st.stars = 31;
+        assert!(!l.active(&st), "silent after 30 stars");
+        let w: Lens = serde_json::from_value(serde_json::json!({"center": [0.0, 0.0, 0.0], "radius": 1.0, "min_stars": 26})).unwrap();
+        st.stars = 25;
+        assert!(!w.active(&st));
+        st.stars = 26;
+        assert!(w.active(&st));
+        // Absent keys: unchanged behaviour.
+        let plain: Lens = serde_json::from_value(serde_json::json!({"center": [0.0, 0.0, 0.0], "radius": 1.0})).unwrap();
+        st.stars = 120;
+        assert!(plain.active(&st));
     }
 }

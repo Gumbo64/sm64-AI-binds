@@ -432,6 +432,12 @@ impl Objective for WdwDrop {
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone && !s.has_star(11, 3) && express(s).is_some()
     }
+    /// v103: the cage ride only leads to WDW S4 "Express Elevator - Hurry Up!"
+    /// (course 11, index 3), so `venturi` gates it off when `--trial-goal` pins
+    /// a *different* WDW star (US `WDW:S3` visit `20/0`, `WDW:S1` visit `22/0`).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((11, 3))
+    }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
     }
@@ -566,6 +572,12 @@ impl Objective for WdwRide {
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone && !s.has_star(11, 3) && express(s).is_some()
     }
+    /// v103: the cage ride only leads to WDW S4 "Express Elevator - Hurry Up!"
+    /// (course 11, index 3), so `venturi` gates it off when `--trial-goal` pins
+    /// a *different* WDW star (US `WDW:S3` visit `20/0`, `WDW:S1` visit `22/0`).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((11, 3))
+    }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
     }
@@ -629,5 +641,17 @@ impl Objective for WdwRide {
             return Some(Self::swim_route(s, o).first().copied().unwrap_or(t));
         }
         Some(t)
+    }
+}
+
+#[cfg(test)]
+mod v103_tests {
+    use super::*;
+
+    #[test]
+    fn wdw_cage_ride_declares_express_elevator_star() {
+        let o = WdwRide { zone: (LEVEL_WDW as u16, 1) };
+        assert_eq!(o.kind(), "WdwRide::Cage");
+        assert_eq!(o.target_star(), Some((11, 3)));
     }
 }

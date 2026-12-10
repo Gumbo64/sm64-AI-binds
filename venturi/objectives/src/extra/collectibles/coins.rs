@@ -1589,6 +1589,14 @@ const STOMP_AIM_UP: f32 = 120.0;
 /// Popped coins within this of Mario are grabbed before stomping again.
 const HARVEST_COIN_RADIUS: f32 = 600.0;
 
+/// v104: stop duplicating once the 100-coin star is this close (the last coins
+/// decide where it spawns: `Coins::Spawn100NearStar` owns them; the meadow is
+/// ~10,000u from SL's red-coin star) ...
+const DUPE_MAX_COINS: i16 = 95;
+/// ... or once this many bags/hidden bags are loaded (JP SL `298/228` tries
+/// with 28+ copies alive: the pool, not the coin count, was the limit).
+const DUPE_MAX_BAGS: usize = 25;
+
 fn is_moneybag(o: &Obj) -> bool {
     matches!(o.bhv_name(), "bhvMoneybag" | "bhvMoneybagHidden")
 }
@@ -1598,7 +1606,7 @@ impl MoneybagDupeOscillate {
         if b.level != obrrt_core::layout::LEVEL_SL as u16 || b.area != 1 {
             return None;
         }
-        if b.has_star(10, 6) || b.coins >= 100 {
+        if b.has_star(10, 6) || b.coins >= DUPE_MAX_COINS {
             return None;
         }
         let has_mb = b.objects().iter().any(|o| is_moneybag(o) && dist(b.pos, o.home) < 2500.0);
@@ -1706,7 +1714,8 @@ impl Objective for MoneybagDupeOscillate {
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone
             && !s.has_star(10, 6)
-            && s.coins < 100
+            && s.coins < DUPE_MAX_COINS
+            && self.count(s) < DUPE_MAX_BAGS
             && (self.bags(s).next().is_some() || dist(s.pos, SL_MONEYBAG_SITE) < 2200.0)
     }
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -2190,6 +2199,38 @@ mod tests {
             s.pos[0] -= 1200.0;
             assert!(overlap < directive.done_frames(&s, &Mem::default()));
         }
+    }
+
+    /// v104 Fix 3: `Moneybag::DupeOscillate` is silent at >= 95 coins, with
+    /// >= 25 bags loaded, or with SL:7 owned.
+    #[test]
+    fn v104_moneybag_dupe_silenced_near_100c_or_pool_full() {
+        use obrrt_core::layout::LEVEL_SL;
+        let home = [-2400.0, 1177.0, -4200.0];
+        let bag = |slot: u16| {
+            let mut b = obj("bhvMoneybag", slot, [home[0], home[1], home[2] + slot as f32], 2, 1);
+            b.home = home;
+            b
+        };
+        let mut s = st(LEVEL_SL, [-2400.0, 1177.0, -3300.0], vec![bag(1)]);
+        s.course = 10;
+        s.coins = 60;
+        let d = MoneybagDupeOscillate::new(&s).expect("spawns below 95 coins");
+        assert!(d.base_criteria(&s));
+        let mut c95 = s.clone();
+        c95.coins = 95;
+        assert!(!d.base_criteria(&c95));
+        assert!(MoneybagDupeOscillate::new(&c95).is_none());
+        let mut full = s.clone();
+        full.objects = Some(std::sync::Arc::new((1..=25).map(bag).collect()));
+        assert!(!d.base_criteria(&full), "25 bags loaded: silent");
+        let mut f24 = s.clone();
+        f24.objects = Some(std::sync::Arc::new((1..=24).map(bag).collect()));
+        assert!(d.base_criteria(&f24));
+        let mut owned = s.clone();
+        owned.course_stars[9] = 0x40;
+        assert!(!d.base_criteria(&owned));
+        assert!(MoneybagDupeOscillate::new(&owned).is_none());
     }
 
     #[test]

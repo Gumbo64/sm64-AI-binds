@@ -2368,15 +2368,10 @@ _TRIAL_GOAL_RE = re.compile(
 )
 
 
-def _parse_rng_goal_suffix(spec):
-    """Split optional '&rng=0xXXXX[,0xYYYY]' suffix from a trial-goal string.
+RNG_REQS_CAP = 16  # engine/src/config.rs RngReqs::CAP (v103: 4 -> 16)
 
-    Returns (base_spec, rng_list) where rng_list is a list of u16 ints (may be empty).
-    Accepts up to 4 hex seeds (0x prefix optional), matching engine/src/config.rs.
-    """
-    if not isinstance(spec, str) or "&rng=" not in spec:
-        return spec, []
-    base, rng_s = spec.rsplit("&rng=", 1)
+
+def _parse_rng_seed_list(spec, rng_s):
     if not rng_s:
         raise CliError(f"--trial-goal '{spec}': empty &rng= seed list")
     vals = []
@@ -2393,14 +2388,61 @@ def _parse_rng_goal_suffix(spec):
             raise CliError(f"--trial-goal '{spec}': seed '{p}' out of u16 range in &rng=")
         if v not in vals:
             vals.append(v)
-    if len(vals) > 4:
-        raise CliError(f"--trial-goal '{spec}': at most 4 &rng= seeds allowed, got {len(vals)}")
-    return base, vals
+    if len(vals) > RNG_REQS_CAP:
+        raise CliError(f"--trial-goal '{spec}': at most {RNG_REQS_CAP} &rng= seeds allowed, got {len(vals)}")
+    return vals
+
+
+def _parse_gt64_list(spec, gt_s):
+    """'41' or '41,43' (decimal gGlobalTimer % 64 residues) -> u64 bitmask (0 = unfiltered)."""
+    if not gt_s:
+        raise CliError(f"--trial-goal '{spec}': empty &gt64= residue list")
+    mask = 0
+    for part in gt_s.split(","):
+        p = part.strip()
+        if not p.isdigit():
+            raise CliError(f"--trial-goal '{spec}': invalid &gt64= residue '{p}' (expected decimal 0..63)")
+        r = int(p)
+        if r > 63:
+            raise CliError(f"--trial-goal '{spec}': &gt64= residue {r} out of range 0..63")
+        mask |= 1 << r
+    return mask
+
+
+def _parse_goal_filters(spec):
+    """Split optional '&rng=0xXXXX[,..]' and/or '&gt64=NN[,..]' suffixes (either order).
+
+    Returns (base_spec, rng_list, gt64_mask): rng_list is a list of u16 ints (may be
+    empty; up to RNG_REQS_CAP), gt64_mask a u64 bitmask of allowed
+    `gGlobalTimer % 64` residues (0 = unfiltered). Mirrors engine/src/config.rs.
+    """
+    if not isinstance(spec, str) or "&" not in spec:
+        return spec, [], 0
+    base, *filters = spec.split("&")
+    rng, gt64 = None, None
+    for f in filters:
+        if f.startswith("rng="):
+            if rng is not None:
+                raise CliError(f"--trial-goal '{spec}': duplicate &rng=")
+            rng = _parse_rng_seed_list(spec, f[4:])
+        elif f.startswith("gt64="):
+            if gt64 is not None:
+                raise CliError(f"--trial-goal '{spec}': duplicate &gt64=")
+            gt64 = _parse_gt64_list(spec, f[5:])
+        else:
+            raise CliError(f"--trial-goal '{spec}': unknown filter '&{f}' (expected &rng=0xXXXX[,..] or &gt64=NN[,..])")
+    return base, rng or [], gt64 or 0
+
+
+def _parse_rng_goal_suffix(spec):
+    """Back-compat: (base_spec, rng_list) ignoring any &gt64= mask."""
+    base, rng, _gt64 = _parse_goal_filters(spec)
+    return base, rng
 
 
 def _parse_trial_goal(spec):
     """Parse `--trial-goal` into a normalized dict, or raise CliError if invalid."""
-    base, rng = _parse_rng_goal_suffix(spec)
+    base, rng, gt64 = _parse_goal_filters(spec)
     if not isinstance(base, str) or not _TRIAL_GOAL_RE.match(base):
         hex_hint = ""
         if isinstance(spec, str) and re.search(r"\+[A-Za-z0-9_]+:0x[0-9a-fA-F]+", spec):
@@ -2411,10 +2453,12 @@ def _parse_trial_goal(spec):
         raise CliError(
             f"--trial-goal '{spec}' is invalid.{hex_hint}\n"
             "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | dialog[@L.A][+...] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits "
-            "(optionally append &rng=0xXXXX[,0xYYYY] to match exact entry RNG; e.g. entry:4.2&rng=0xba8d or stars:27@26.1+BBH:1)"
+            "(optionally append &rng=0xXXXX[,0xYYYY] (<= 16 seeds) and/or &gt64=NN[,MM] (gGlobalTimer % 64) to match the exact arrival; "
+            "e.g. entry:4.2&rng=0xba8d, entry:10.2&rng=0x3f3e&gt64=41 or stars:27@26.1+BBH:1)"
         )
     def _with_rng(d):
         d["rng"] = rng
+        d["gt64"] = gt64
         return d
     s = base
     if s in ("grandstar", "grand-star"):
@@ -2647,6 +2691,9 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
     kind = tg["kind"]
     rng_req = tg.get("rng") or []
     if rng_req and st.rng not in rng_req:
+        return False
+    gt64 = tg.get("gt64") or 0
+    if gt64 and not (gt64 >> (int(st.gt) & 63)) & 1:
         return False
     if kind == "grandstar":
         return st.stars >= 120 and _is_grand_star(st)

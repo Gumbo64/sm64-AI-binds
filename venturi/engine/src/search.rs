@@ -374,7 +374,7 @@ pub(crate) fn play_on_loaded_from(
             && !start_st.has_star(start_st.course, 6)
             && st.stars > start_st.stars
             && !st.has_star(start_st.course, 6)
-            || (deaths && !skip_prefix && crate::config::premature_100c_exit(archive.trial_goal, archive.trial_from, &start_st, &st));
+            || (deaths && !skip_prefix && crate::config::premature_course_exit(archive.trial_goal, archive.trial_from, &start_st, &st));
         if died || early_non_100c || (stay && z != start_zone) {
             inputs.truncate(t);
             cur_pure_ts = false;
@@ -2739,7 +2739,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
+                || crate::config::premature_course_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
 
             let mut hard_abort = coin_bad || died || early_non_100c;
             let mut want_rejoin = hard_abort;
@@ -3140,7 +3140,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
+                || crate::config::premature_course_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
 
             // Local micro-jitter repair: if a verbatim transplant followed cleanly for >=10f
             // and then diverged (e.g. 0.46u cross-ROM drift causing ACT_WALKING->ACT_FREEFALL),
@@ -3745,7 +3745,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
+                || crate::config::premature_course_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
             if coin_bad || died || early_non_100c {
                 inputs.truncate(step_t);
                 prefix_ok = false;
@@ -3864,7 +3864,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
+                || crate::config::premature_course_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
             let admitted = self.archive.admits(&st);
             let on_track = if self.archive.corridor.is_some() {
                 admitted

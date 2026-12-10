@@ -33,6 +33,16 @@ use obrrt_core::{Eta, Mem, Obj, Objective, St, course_of_level, dist, frames_for
 mod table;
 pub mod twostar;
 
+/// v104: the `(level, area, kind)` of course `course`'s star `index` (0-5) in
+/// the level table ([`table::SPOTS`]); `None` for stars without a fixed spot
+/// (100-coin star, NPC / boss / race stars).
+pub fn star_spot_zone(course: i16, index: u8) -> Option<(u16, u8, SpotKind)> {
+    table::SPOTS
+        .iter()
+        .find(|p| p.course == course && p.index == index)
+        .map(|p| (p.level as u16, p.area, p.kind))
+}
+
 /// What has to happen before a [`Spot`]'s star is there.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpotKind {
@@ -139,10 +149,13 @@ fn spot_versions(spot: &Spot) -> &'static [obrrt_core::Version] {
 /// cylinder-rim `best_touch_point()`, and `elevated_gp_overlay`) takes over cleanly
 /// instead of being starved by `Mission::ReachRedCoinStar` / `ReachHiddenStar` / `ReachStar`.
 fn spot_covered_by_star_collect(s: &St, spot: &Spot) -> bool {
+    // v103: a `!` box's star is a spawned star once the box is broken; from
+    // then on `Mission::ReachBox` pointed at the empty box spot (US `WDW:S1`
+    // visit `21/0`) while `Star::Collect` owns the grab, so hand off like
+    // `ReachStar` does. An unbroken box has no star object here: unchanged.
     let handoff_r = match spot.kind {
         SpotKind::RedCoinStar | SpotKind::HiddenStar => FAR,
-        SpotKind::Star => 1200.0,
-        SpotKind::Box => return false,
+        SpotKind::Star | SpotKind::Box => 1200.0,
     };
     if s.zone() != spot.zone() {
         return false;
@@ -154,6 +167,32 @@ fn spot_covered_by_star_collect(s: &St, spot: &Spot) -> bool {
             && (o.beh_params >> 24) as u8 == spot.index
             && dist(o.pos, s.pos).min(dist(crate::star::rest_pos(o), s.pos)) <= handoff_r
     })
+}
+
+/// v104: the live star of a red-coin / hidden-star spot once it has spawned
+/// (`bhvStarSpawnCoordinates` / `bhvSpawnedStar*` with the spot's index), at
+/// its rest position. `None` for placed stars / boxes and before the spawn.
+fn spawned_spot_star(s: &St, spot: &Spot) -> Option<[f32; 3]> {
+    if !matches!(spot.kind, SpotKind::RedCoinStar | SpotKind::HiddenStar) || s.zone() != spot.zone() {
+        return None;
+    }
+    s.objects()
+        .iter()
+        .filter(|o| {
+            crate::star::spawned_star(o)
+                && !crate::star::grand_star(o)
+                && (o.beh_params >> 24) as u8 == spot.index
+        })
+        .map(crate::star::rest_pos)
+        .min_by(|a, b| s.dist(*a).total_cmp(&s.dist(*b)))
+}
+
+/// v104: a star spot is reached when Mario is inside its hitbox's cylinder, not
+/// a 3D ball: a floating star (SL `S5` at y=1200 over a ledge at y~1024, master
+/// grab at (5059, 1024, -93), 207u 3D) was never `Done` at 160u 3D.
+fn spot_reached(s: &St, pos: [f32; 3], r: f32) -> bool {
+    let dy = pos[1] - s.pos[1];
+    s.dist(pos) <= r || ((pos[0] - s.pos[0]).hypot(pos[2] - s.pos[2]) <= r && (-r..=250.0).contains(&dy))
 }
 
 impl ReachSpot {
@@ -216,6 +255,30 @@ impl Objective for ReachSpot {
     }
     fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
         let p = self.spot;
+        // v104 Fix 2: once a red-coin / hidden star has SPAWNED, this mission's
+        // job is only to bring Mario into `Star::Collect`'s handoff range (it
+        // yields there in `base_criteria`, `spot_covered_by_star_collect`).
+        // Before v104 `Done` needed 160u (3D) of the floating star, which a 240f
+        // rollout from 5,000-10,000u away never reaches: JP SL post-100c `0/34`,
+        // `0/45`. Now `Done` at the handoff, ETA = frames to the handoff
+        // (monotone in the walk distance), steering at the live star.
+        if let Some(star) = spawned_spot_star(s, p) {
+            if s.has_star(p.course, p.index) {
+                return Eta::Done;
+            }
+            if s.zone() != p.zone() {
+                return Eta::Lost;
+            }
+            let d = s.dist(star);
+            if d <= FAR || spot_reached(s, star, reach_radius(p.kind)) {
+                return Eta::Done;
+            }
+            let walk = crate::walk::dist(s, star).max(d);
+            return Eta::Frames(frames_for(walk - FAR) + crate::extra::tech::swim::swim_turn_eta(s, star));
+        }
+        if s.zone() == p.zone() && !s.has_star(p.course, p.index) && spot_reached(s, p.pos, reach_radius(p.kind)) {
+            return Eta::Done;
+        }
         match reach_eta(s, p.zone(), p.pos, reach_radius(p.kind), (p.course, p.index)) {
             Eta::Frames(f) => Eta::Frames(f + crate::extra::tech::swim::swim_turn_eta(s, p.pos)),
             e => e,
@@ -228,7 +291,7 @@ impl Objective for ReachSpot {
         5.0
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        Some(crate::walk::steer(s, self.spot.pos))
+        Some(crate::walk::steer(s, spawned_spot_star(s, self.spot).unwrap_or(self.spot.pos)))
     }
     fn kinship(&self) -> u32 {
         10
@@ -1373,4 +1436,108 @@ mod tests {
             "Mission::ReachRedCoinStar must remain active before the star object spawns"
         );
     }
+}
+
+#[cfg(test)]
+mod v103_tests {
+    use super::*;
+    use crate::extra::testkit::{obj, st};
+
+    fn wdw_box(index: u8) -> &'static Spot {
+        table::SPOTS
+            .iter()
+            .find(|p| p.course == 11 && p.index == index && matches!(p.kind, SpotKind::Box))
+            .expect("WDW box spot")
+    }
+
+    /// v103: `Mission::ReachBox` declares its box's own star (so `venturi`'s
+    /// `star_target_gated_off` drops the `TOP O' THE TOWN` box on a `+WDW:1`
+    /// visit) and hands off to `Star::Collect` once the box is broken.
+    #[test]
+    fn wdw_reach_box_targets_its_star_and_hands_off_after_break() {
+        let s1 = ReachSpot { spot: wdw_box(0), underwater: false };
+        let s2 = ReachSpot { spot: wdw_box(1), underwater: false };
+        assert_eq!(s1.kind(), "Mission::ReachBox");
+        assert_eq!(s1.target_star(), Some((11, 0)));
+        assert_eq!(s2.target_star(), Some((11, 1)));
+
+        let far = [-1400.0, 2600.0, 3500.0];
+        let mut s = st(LEVEL_WDW, far, vec![]);
+        s.course = 11;
+        assert!(s1.base_criteria(&s), "unbroken box: offered");
+
+        // Box broken: its spawned star (behParam index 0) is near -> Star::Collect owns it.
+        let mut star = obj("bhvSpawnedStar", 5, [-2200.0, 2800.0, 3500.0], 3, 0);
+        star.beh_params = 0;
+        let mut broken = st(LEVEL_WDW, far, vec![star]);
+        broken.course = 11;
+        assert!(!s1.base_criteria(&broken), "broken box: handed off to Star::Collect");
+        assert!(s2.base_criteria(&broken), "another box's star does not hand off");
+    }
+
+    /// v104 Fix 2: JP SL post-100c (94*, 8 reds, `S5` red-coin star SPAWNED at
+    /// (5000, 1200, 0)): `Mission::ReachRedCoinStar` is offered from 10,400u
+    /// away, its ETA falls monotonically toward the live star, steering aims at
+    /// it, and it reaches `Done` at `Star::Collect`'s handoff range (it was 0/45).
+    #[test]
+    fn v104_reach_red_coin_star_sl_spawned_far_done_at_handoff() {
+        use crate::extra::tech::testkit::{ACT_WALKING, obj, st, with};
+        use obrrt_core::layout::LEVEL_SL;
+
+        let star_pos = [5000.0, 1200.0, 0.0];
+        let mut spawned = obj("bhvStarSpawnCoordinates", 40, star_pos, 3, 0);
+        spawned.home = star_pos;
+        spawned.interact_type = INTERACT_STAR_OR_KEY;
+        spawned.beh_params = 4u32 << 24; // SL index 4 = SL:5
+        let at = |x: f32, z: f32| {
+            let mut m = st(LEVEL_SL, 1, [x, 1000.0, z], ACT_WALKING);
+            m.red_coins = 8;
+            m.course_stars[9] = 0x4F; // S1..S4 + 100c
+            with(m, vec![spawned.clone()])
+        };
+        let far = at(-4876.0, -3025.0); // the -1f 100c grab spot (west meadow)
+        let mut out = Vec::new();
+        generate_level(&far, &mut out);
+        let m = out
+            .iter()
+            .find(|o| o.kind() == "Mission::ReachRedCoinStar")
+            .expect("SL must offer Mission::ReachRedCoinStar 10,400u from the spawned S5 star");
+        let mut mem = Mem::default();
+        let eta = |s: &St, mem: &mut Mem| match m.eta(s, &far, mem) {
+            Eta::Frames(f) => f,
+            Eta::Done => -1.0,
+            Eta::Lost => f64::INFINITY,
+        };
+        let e_far = eta(&far, &mut mem);
+        let e_mid = eta(&at(-1500.0, -1500.0), &mut mem);
+        let e_near = eta(&at(300.0, -800.0), &mut mem);
+        assert!(e_far.is_finite() && e_far > 0.0, "far: {e_far}");
+        assert!(e_far > e_mid && e_mid > e_near && e_near > 0.0, "monotone: {e_far} {e_mid} {e_near}");
+        // Inside Star::Collect's handoff range (FAR): Done.
+        assert_eq!(m.eta(&at(1000.0, 0.0), &far, &mut mem), Eta::Done);
+        // Out of the zone without the star: Lost; with it: Done.
+        let mut gone = at(0.0, 0.0);
+        gone.area = 2;
+        assert_eq!(m.eta(&gone, &far, &mut mem), Eta::Lost);
+        let mut got = at(5059.0, -93.0);
+        got.course_stars[9] = 0x5F;
+        assert_eq!(m.eta(&got, &far, &mut mem), Eta::Done);
+        // Steering aims at the live star (not a stale table spot).
+        let t = m.steer_target(&far).unwrap();
+        assert!(t[0] > far.pos[0], "steer east toward the star: {t:?}");
+    }
+
+    /// v104: a floating star 176u over the ledge is reached on its cylinder
+    /// (master's S5 grab at (5059, 1024, -93) is 207u 3D from (5000, 1200, 0)).
+    #[test]
+    fn v104_spot_reached_uses_cylinder() {
+        use crate::extra::tech::testkit::{ACT_WALKING, st};
+        use obrrt_core::layout::LEVEL_SL;
+        let m = st(LEVEL_SL, 1, [5059.0, 1024.0, -93.0], ACT_WALKING);
+        assert!(m.dist([5000.0, 1200.0, 0.0]) > 160.0);
+        assert!(spot_reached(&m, [5000.0, 1200.0, 0.0], 160.0));
+        assert!(!spot_reached(&m, [5000.0, 1800.0, 0.0], 160.0));
+        assert!(!spot_reached(&m, [5400.0, 1200.0, 0.0], 160.0));
+    }
+
 }

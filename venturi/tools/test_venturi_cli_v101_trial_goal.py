@@ -40,13 +40,14 @@ class V101TrialGoalRngTests(unittest.TestCase):
             tg = venturi_cli._parse_trial_goal(spec)
             self.assertEqual(tg["kind"], kind)
             self.assertEqual(tg["rng"], [])
+            self.assertEqual(tg["gt64"], 0)
 
     def test_rejects_malformed_rng(self):
         bad = [
             "zone:4.2&rng=",
             "zone:4.2&rng=0x",
             "zone:4.2&rng=zzzz",
-            "zone:4.2&rng=0x1,0x2,0x3,0x4,0x5",  # >4 seeds
+            "zone:4.2&rng=" + ",".join(hex(i) for i in range(1, 18)),  # >16 seeds (v103 cap)
             "zone:4.2&rng=0x12xz",
         ]
         for spec in bad:
@@ -103,6 +104,87 @@ class V101TrialGoalRngTests(unittest.TestCase):
         self.assertFalse(venturi_cli._trial_goal_met(Emu(), tz, busy=True, arrival=False))
         self.assertTrue(venturi_cli._trial_goal_met(Emu(), tz, busy=True, arrival=True))
         self.assertTrue(venturi_cli._trial_goal_met(Emu(), tz, busy=False, arrival=False))
+
+
+class _GtSt:
+    rng = 0x3F3E
+    gt = 64 * 500 + 40
+    stars = 92
+    level = 10
+    area = 2
+    pos = (0.0, 0.0, 0.0)
+    action = 0x00001535
+    coins = 0
+    play_mode = 4
+    act_select = False
+    def in_save_menu(self): return False
+    def in_blocking_dialog(self): return False
+
+
+class _GtEmu:
+    def __init__(self):
+        self.st = _GtSt()
+        self.frame = 1
+    def course_masks(self): return {}
+
+
+class V103TrialGoalGt64Tests(unittest.TestCase):
+    def test_rng_cap_16_accepted_17_rejected(self):
+        self.assertEqual(venturi_cli.RNG_REQS_CAP, 16)
+        sixteen = ",".join(hex(i) for i in range(1, 17))
+        tg = venturi_cli._parse_trial_goal(f"entry:26.1&rng={sixteen}")
+        self.assertEqual(tg["rng"], list(range(1, 17)))
+        # duplicates collapse before the cap check
+        tg = venturi_cli._parse_trial_goal(f"entry:26.1&rng={sixteen},0x1")
+        self.assertEqual(len(tg["rng"]), 16)
+        seventeen = ",".join(hex(i) for i in range(1, 18))
+        with self.assertRaises(venturi_cli.CliError):
+            venturi_cli._parse_trial_goal(f"entry:26.1&rng={seventeen}")
+
+    def test_gt64_parses_in_either_order(self):
+        a = venturi_cli._parse_trial_goal("entry:10.2&rng=0x3f3e&gt64=41")
+        b = venturi_cli._parse_trial_goal("entry:10.2&gt64=41&rng=0x3f3e")
+        self.assertEqual(a, b)
+        self.assertEqual(a["kind"], "entry")
+        self.assertEqual(a["rng"], [0x3F3E])
+        self.assertEqual(a["gt64"], 1 << 41)
+        s = venturi_cli._parse_trial_goal("stars:92@10.2&gt64=41")
+        self.assertEqual((s["kind"], s["n"], s["zone"], s["rng"], s["gt64"]), ("stars", 92, (10, 2), [], 1 << 41))
+        m = venturi_cli._parse_trial_goal("stars:92@10.2+SL:7&gt64=0,63,41,41")
+        self.assertEqual(m["gt64"], (1 << 0) | (1 << 41) | (1 << 63))
+        self.assertEqual(venturi_cli._parse_trial_goal("grandstar&gt64=7")["gt64"], 1 << 7)
+
+    def test_gt64_rejects_malformed(self):
+        for spec in [
+            "entry:10.2&gt64=",
+            "entry:10.2&gt64=64",
+            "entry:10.2&gt64=-1",
+            "entry:10.2&gt64=0x29",
+            "entry:10.2&gt64=41,",
+            "entry:10.2&gt64=41&gt64=43",
+            "entry:10.2&rng=0x1&rng=0x2",
+            "entry:10.2&foo=1",
+            "entry:10.2&",
+        ]:
+            with self.assertRaises(venturi_cli.CliError, msg=spec):
+                venturi_cli._parse_trial_goal(spec)
+
+    def test_gt64_gates_trial_goal_met(self):
+        emu = _GtEmu()
+        tg = venturi_cli._parse_trial_goal("entry:10.2&rng=0x3f3e&gt64=41,43")
+        self.assertFalse(venturi_cli._trial_goal_met(emu, tg, busy=True))  # gt%64 = 40
+        emu.st.gt = 64 * 500 + 41
+        self.assertTrue(venturi_cli._trial_goal_met(emu, tg, busy=True))
+        emu.st.gt = 64 * 900 + 43
+        self.assertTrue(venturi_cli._trial_goal_met(emu, tg, busy=True))
+        emu.st.rng = 0x7167  # right phase, wrong seed
+        self.assertFalse(venturi_cli._trial_goal_met(emu, tg, busy=True))
+        only_gt = venturi_cli._parse_trial_goal("entry:10.2&gt64=43")
+        self.assertTrue(venturi_cli._trial_goal_met(emu, only_gt, busy=True))
+        plain = venturi_cli._parse_trial_goal("entry:10.2")
+        for g in range(64):
+            emu.st.gt = g
+            self.assertTrue(venturi_cli._trial_goal_met(emu, plain, busy=True))
 
 
 if __name__ == "__main__":
