@@ -22,6 +22,8 @@ Quick start (copy-paste):
     python3 tools/venturi_cli.py diff a.m64 b.m64 --from-a 1000 --from-b 1000 --max-frames 5000
     python3 tools/venturi_cli.py inspect my.m64 --frames 100,200 --objects
     python3 tools/venturi_cli.py seed-census my.m64 --rom jp --visit V081 --seeds 512 --gt-mods 0,-1
+    python3 tools/venturi_cli.py midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json
+    python3 tools/venturi_cli.py midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64
     python3 tools/venturi_cli.py viewer-url my.m64 --start 133000
     python3 tools/venturi_cli.py audit-atlas engine/atlases/star120_jp.json runs/jp120_m1_star33.m64
     python3 tools/venturi_cli.py export runs/<atlas_search_run_dir> --stars 17 --out s17.m64
@@ -4660,6 +4662,12 @@ def cmd_seed_census(args):
     return seed_census.main(list(args.extra or []))
 
 
+def cmd_midlevel_0f(args):
+    """0f mid-level RNG manip & Class-C divergence absorption tool (tools/midlevel_0f.py)."""
+    import midlevel_0f
+    return midlevel_0f.main(list(args.extra or []))
+
+
 def cmd_publish(args):
     """One-command viewer + README publish (tools/publish_viewer.py)."""
     import publish_viewer
@@ -5165,6 +5173,16 @@ def main(argv=None):
              "all flags are forwarded verbatim; see `venturi_cli.py seed-census --help` for the full list.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/seed_census.py")
 
+    sp = add("midlevel-0f", cmd_midlevel_0f,
+             "0f mid-level RNG manip & Class-C divergence absorber (stick1, wiggle2, snow cam, btn): mine toggle banks, "
+             "solve exact target RNG seeds via 1/2-site MITM, or absorb mid-level divergences in-place at 0f cost.",
+             "examples:\n"
+             "  venturi_cli.py midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json\n"
+             "  venturi_cli.py midlevel-0f solve --bank bank.json --target-rng 0x3f3e --out fixed.m64\n"
+             "  venturi_cli.py midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py midlevel-0f --help` for full subcommand help.")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/midlevel_0f.py")
+
     sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
              "examples:\n"
              "  venturi_cli.py archive status                        # Drive quota + bundle counts\n"
@@ -5203,6 +5221,11 @@ def main(argv=None):
         import seed_census
         rest = argv[1:]
         return seed_census.main([a for a in rest if a != "--"])
+    if argv and argv[0] == "midlevel-0f":
+        # Forward verbatim (incl. --help) so `midlevel-0f --help` shows tools/midlevel_0f.py's full help.
+        import midlevel_0f
+        rest = argv[1:]
+        return midlevel_0f.main([a for a in rest if a != "--"])
     passthru = []
     if "--" in argv:
         i = argv.index("--")

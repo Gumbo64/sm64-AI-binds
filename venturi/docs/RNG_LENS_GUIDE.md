@@ -107,3 +107,37 @@ two cold backup traces when it first touches a pending bucket. The regular
 archive compares the resulting verified states. Keep the complete exported
 run directory together when resuming it so its disk-backed traces travel with
 the live cells.
+
+
+---
+
+## Turnkey CLI: `venturi_cli.py midlevel-0f` (0f Mid-Level RNG Manip & Class-C Divergence Absorption)
+
+Entry-only RNG pass rates look brutal (`0.01%–1.5%` on `SL:100c`, `WDW:100c`, `WF:100c`, `HMC:100c`, `TTC`) *only* because every independent RNG roll across a `1,400–2,700f` visit multiplies together (`p_1 · p_2 · p_3`). Mid-level manips collapse `x · y · z -> x + y + z` — the exact principle that solved `TTC_SPEED_RANDOM` (`TTCLowerRng -> TTCMidChokeRng -> TTCUpperCogRng`) and erased US `HMC:100c`'s 2,048-frame `gt-1` gate with a single `0f` 1-frame stick micro-nudge (`stick_-8_+0` at `f57,236`, `0.00u` exit drift).
+
+### Measured 0f Mid-Level Perturbation Hierarchy (`runs/gpu_gates/midlevel_0f_survey.json`)
+1. **`wiggle2` (2-frame zero-net-impulse stick wiggles, `±2/4/8/16`):** Highest mid-level RNG shift yield on non-snow courses (`22` exit shifts, `11` mid-level shifts) while keeping net velocity/position intact.
+2. **`stick1` (1-frame stick micro-nudges, `±1/2/3/8`):** `70%+` trajectory preservation, highest overall yield (`21` exit shifts) in non-snow courses where `A/B/Z/C` buttons produce `0` shifts.
+3. **`cam` (1-frame `C-up/C-down/C-left/C-right/R` taps):** High yield in snow courses (`CCM L5A1`, `SL L10A1` via `envfx_snow.c`); `midlevel-0f` enforces `camera_selection_flags` (`cf & 4`) preservation by default.
+4. **`btn` (1-frame `A/B/Z` taps):** Useful on specific triggers (e.g. `BitFS` `Z`-tap dust/RNG shifts).
+
+### Subcommands (`tools/midlevel_0f.py`, `spawn`-safe, zero RAM edits)
+
+```bash
+# 1. Mine 0f mid-level toggle sites across [F0..F1] into a reusable JSON bank (compatible with gpu_0f_mitm.py)
+python3 tools/venturi_cli.py midlevel-0f mine runs/prefix.m64 --rom jp \
+    --from 18500 --to 18625 --eval-at 18650 --modes stick1,wiggle2,cam --out runs/bank.json
+
+# 2. Solve exact target RNG seed(s) or a decomposed mid-level passing basin via 1-site & 2-site MITM + live WASM verify
+python3 tools/venturi_cli.py midlevel-0f solve --bank runs/bank.json \
+    --target-rng 0x3f3e --out runs/midlevel_solved.m64
+python3 tools/venturi_cli.py midlevel-0f solve --bank runs/bank.json \
+    --target-json runs/gpu_gates/midlevel_decomposed_jp.json --out runs/midlevel_solved.m64
+
+# 3. Class-C mid-level divergence absorber: sweep 0f nudges in [F_DIV - window .. F_DIV] to stay synced with --ref
+python3 tools/venturi_cli.py midlevel-0f absorb runs/spliced.m64 \
+    --ref runs/ds_swarm/master_live_120star_jp.m64 --rom jp \
+    --at 18629 --offset 31 --window 100 --check-to 18900 --out runs/absorbed.m64
+```
+
+**Operator rule:** Always try `midlevel-0f absorb` (or chained `mine` + `solve` at mid-level checkpoints before `first_100pct_invariant_rel`) **before** attempting entry-only dialing or throwing away a fast reference coin route to re-derive the whole course from scratch.

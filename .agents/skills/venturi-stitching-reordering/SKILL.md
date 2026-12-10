@@ -142,3 +142,25 @@ After ANY re-weld, confirm `runs/pass2_compile/master_pass2_120star_jp_report.js
 5. Zero regressions on `docs/CONSISTENCY_TRADEOFFS.md` frame ledger.
 
 **See also:** `docs/CONSISTENCY_TRADEOFFS.md`, `docs/SEGMENT_REORG_TIMESAVES.md`, sibling skills `venturi-gpu-tooling`, `venturi-replay-analysis`, `sm64-engine-physics-jp-us`, `venturi-framework-intuition`.
+
+
+---
+
+## 7. Mid-Level `0f` RNG Manips & Class-C Divergence Absorption (`venturi_cli.py midlevel-0f`)
+
+Before brute-forcing an entry RNG needle (`0.01%–1.5%` on `SL:100c`, `WDW:100c`, `WF:100c`, `HMC:100c`, `TTC`) or re-deriving an entire 100c route from scratch, decompose the visit mid-level (`x · y · z -> x + y + z`) using **`venturi_cli.py midlevel-0f`** (`tools/midlevel_0f.py`, `spawn`-safe, `cf`-safe, zero RAM edits):
+
+- **Perturbation priority (`runs/gpu_gates/midlevel_0f_survey.json`):**
+  1. `wiggle2` (2f zero-net-impulse stick wiggles) & `stick1` (1f `±1..±8` stick micro-nudges) — #1 lever on non-snow courses (`70%+` preservation; erased US `HMC:100c`'s 2,048f `gt-1` gate with a single `stick_-8_+0` at `f57,236`!).
+  2. `cam` (1f `C/R` taps) — #1 extra lever in snow courses (`CCM`/`SL` via `envfx_snow.c`), `cf & 4` guarded by default.
+  3. `btn` (`A/B/Z`) — occasional dust/trigger shifts (e.g. `BitFS` `Z`).
+- **Three turnkey workflows:**
+  ```bash
+  # Mine reusable 0f mid-level toggle bank across [F0..F1]
+  python3 tools/venturi_cli.py midlevel-0f mine movie.m64 --rom jp --from 18500 --to 18625 --out bank.json
+  # Solve exact target seed(s) or passing basin JSON via 1/2-site MITM + real WASM replay verify
+  python3 tools/venturi_cli.py midlevel-0f solve --bank bank.json --target-rng 0x3f3e --out solved.m64
+  # Class-C absorb a mid-level divergence (e.g. Bomp knockback or gt drift) at 0f cost
+  python3 tools/venturi_cli.py midlevel-0f absorb spliced.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out absorbed.m64
+  ```
+- **When to chain:** After `absorb` clears divergence #1, inspect `venturi_cli.py diff absorbed.m64 master.m64` for the next divergence before `first_100pct_invariant_rel` (`JRB:540`, `SL:915`, `WF:960`, `SSL:1080`, `WDW:1215`, `THI:1650`, `BBH:1890`, `BoB:2115`, `HMC:2220`, `TTM:2235`) and chain another local `absorb` / `solve` hop.

@@ -128,3 +128,16 @@ When launching isolated swarm workers (`tools/codex_sandbox_worker.sh`, `tools/c
 - **`bwrap` filesystem sandbox:** The repo is mounted **read-only** (`--ro-bind / /`); workers write ONLY to `runs/ds_swarm/<worker_id>/` and `runs/ds_swarm/shared_notes/` (or an isolated `--worktree` branch for Rust/atlas diffs).
 - **Soft check-in watchdog:** Workers watch `.soft_checkin`, wrap up cleanly, and emit `HANDOFF.md` / `REPORT.md`.
 - **Upstreaming protocol:** Workers never mutate `master_live_120star_jp.m64` or canonical `engine/atlases/` directly — they report Frame-0 verified `.m64`s, validated `ATLAS_CHANGE:` diffs, and `ALGO_PROPOSAL:` specs for coordinator verification and merge.
+
+
+---
+
+## 6. 0f Mid-Level RNG Manip & Class-C Absorption (`venturi_cli.py midlevel-0f`)
+
+Use `venturi_cli.py midlevel-0f` (`tools/midlevel_0f.py`) whenever a spliced visit fails on a mid-level RNG/timer divergence (small Bomp push, coin scatter, `gt-1` drift, TTC random, `WDW:100c`) before throwing away the reference route:
+
+- `venturi_cli.py midlevel-0f mine FILE --rom <jp|us> --from F0 --to F1 [--eval-at F2] [--modes stick1,wiggle2,cam] --out bank.json`
+- `venturi_cli.py midlevel-0f solve --bank bank.json --target-rng 0xHEX[,...] [--target-json basin.json] --out fixed.m64`
+- `venturi_cli.py midlevel-0f absorb BROKEN.m64 --ref REF.m64 --rom <jp|us> --at F_DIV --offset DGT [--window 100 --check-to F_END] --out fixed.m64`
+
+Every exported `.m64` preserves the canonical `0x400` header, enforces `camera_selection_flags` (`cf & 4`) safety by default, uses zero RAM edits, and must still pass Frame-0 `venturi_cli.py verify`.
