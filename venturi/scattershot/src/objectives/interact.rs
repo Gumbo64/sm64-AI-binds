@@ -701,6 +701,55 @@ struct ShellP {
     /// no shell outcome to distinguish and held >50% of `Course_SL` cells).
     #[serde(default)]
     only_while_riding: bool,
+    /// v109: coin window / xz bounding box the ride must be in to emit at all.
+    #[serde(flatten)]
+    scope: RideScope,
+}
+
+/// v109: purely *filtering* scope for [`ShellRide`]: when any bound is set the
+/// lens stays 100% silent outside it. This is NOT a grid (`grid_log2` stays 0):
+/// no extra spatial buckets are added, the bounds only trim the frames that
+/// inflate a host `Stage`'s cell share. `Course_SL`'s `SLShell` rides cover the
+/// whole course, so a 4v ride key still held 69-71% of cells (v108 WARN
+/// `SLShell(4v, 71% of 123294 cells)`); scoping it to the meadow/coin leg (and
+/// keeping it silent after `SL:7`) brings it back under the 40% guardrail.
+#[derive(Deserialize, Clone, Copy, Debug, Default)]
+struct RideScope {
+    #[serde(default)]
+    min_coins: Option<i16>,
+    #[serde(default)]
+    max_coins: Option<i16>,
+    #[serde(default)]
+    min_x: Option<f32>,
+    #[serde(default)]
+    max_x: Option<f32>,
+    #[serde(default)]
+    min_z: Option<f32>,
+    #[serde(default)]
+    max_z: Option<f32>,
+}
+
+impl RideScope {
+    fn bounded(&self) -> bool {
+        self.min_coins.is_some()
+            || self.max_coins.is_some()
+            || self.min_x.is_some()
+            || self.max_x.is_some()
+            || self.min_z.is_some()
+            || self.max_z.is_some()
+    }
+
+    fn open(&self, st: &St) -> bool {
+        if !self.bounded() {
+            return true;
+        }
+        self.min_coins.is_none_or(|c| st.coins >= c)
+            && self.max_coins.is_none_or(|c| st.coins <= c)
+            && self.min_x.is_none_or(|v| st.pos[0] >= v)
+            && self.max_x.is_none_or(|v| st.pos[0] <= v)
+            && self.min_z.is_none_or(|v| st.pos[2] >= v)
+            && self.max_z.is_none_or(|v| st.pos[2] <= v)
+    }
 }
 
 fn yes() -> bool {
@@ -723,12 +772,19 @@ fn yes() -> bool {
 /// v99: rides with NO live coin within the radius (63% of v98 guided riding
 /// cells, `lens_bloat SLShell 69%`) collapse onto ONE key `(1, -1, 0)` with no
 /// coin-count tier: at most `1 + 3 * 4 = 13` riding values.
+///
+/// v109: optional [`RideScope`] (`min_coins` / `max_coins` / `min_x` / `max_x` /
+/// `min_z` / `max_z`) keeps the lens **silent** outside that window. A ride key
+/// is emitted per frame, so a course-wide shell route still produced most of a
+/// `Stage`'s cells even at 4v; the scope trims the carry/approach frames without
+/// adding any bucket (`grid_log2` stays 0).
 pub struct ShellRide {
     gate: Gate,
     step: f32,
     coin_tiers: bool,
     coin_count_tier: bool,
     only_while_riding: bool,
+    scope: RideScope,
 }
 
 /// v98: radius around Mario in which live yellow coins count for [`ShellRide`].
@@ -764,6 +820,10 @@ impl Objective for ShellRide {
 
     fn eval(&self, st: &St, cx: &mut Cx) {
         if !self.gate.open(st) {
+            return;
+        }
+        // v109: bounds/coin window are a filter, never a bucket.
+        if !self.scope.open(st) {
             return;
         }
         let shell = bhv_addr("bhvKoopaShell");
@@ -829,7 +889,7 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
             Ok(Box::new(WaterRingSwimThrough { gate: p.gate.default_to(Some(LEVEL_DDD), None), rings, step: p.step }) as Box<dyn Objective>)
         })(),
         "ShellRide" => serde_json::from_value::<ShellP>(params.clone())
-            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier, only_while_riding: p.only_while_riding }) as Box<dyn Objective>)
+            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier, only_while_riding: p.only_while_riding, scope: p.scope }) as Box<dyn Objective>)
             .map_err(Into::into),
         _ => return None,
     })
@@ -1126,5 +1186,40 @@ mod tests {
         let mut riding = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![shell]);
         riding.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
         assert_eq!(k(sj, &riding), vec![(0, 1), (1, -1), (2, 0)]);
+    }
+
+    /// v109: `RideScope` (`min_coins` + xz box) keeps `SLShell` silent off the
+    /// meadow/coin leg. It is a filter, never a bucket: the emitted key inside
+    /// the scope is byte-identical to the unscoped v108 key.
+    #[test]
+    fn v109_shell_ride_scope_bounds_filter_without_new_keys() {
+        let sj = r#"{"kind":"ShellRide","params":{"step":700,"only_while_riding":true,
+            "min_coins":10,"min_x":-6500.0,"max_x":6000.0,"min_z":-6500.0,"max_z":1500.0}}"#;
+        let shell = obj("bhvKoopaShell", 1, [-2500.0, 1150.0, -3900.0]);
+        let ride = |pos: [f32; 3], coins: i16| {
+            let mut s = with_objects(st(pos, 40.0, 10, 1, 0), vec![shell.clone()]);
+            s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+            s.coins = coins;
+            s
+        };
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        // Inside the box and the coin window: the normal riding key.
+        assert_eq!(k(sj, &ride(meadow, 40)), vec![(0, 1), (1, -1), (2, 0)]);
+        // Below the coin window: silent.
+        assert!(k(sj, &ride(meadow, 9)).is_empty(), "silent below min_coins");
+        assert!(k(sj, &ride(meadow, 10)).len() == 3, "active at min_coins");
+        // Outside the box (north of the meadow / east / deep south): silent.
+        assert!(k(sj, &ride([700.0, 3800.0, 2000.0], 40)).is_empty(), "z > 1500");
+        assert!(k(sj, &ride([7000.0, 1000.0, -3000.0], 40)).is_empty(), "x > 6000");
+        assert!(k(sj, &ride([-2400.0, 1177.0, -7000.0], 40)).is_empty(), "z < -6500");
+        // Walking inside the box is still silent (`only_while_riding`).
+        let mut walk = with_objects(st(meadow, 0.0, 10, 1, 0), vec![shell.clone()]);
+        walk.coins = 40;
+        assert!(k(sj, &walk).is_empty());
+        // Zero new values: same key as the unscoped v108 lens.
+        let plain = r#"{"kind":"ShellRide","params":{"step":700,"only_while_riding":true}}"#;
+        assert_eq!(k(sj, &ride(meadow, 40)), k(plain, &ride(meadow, 40)));
+        // With no bounds configured the lens stays fully permissive.
+        assert_eq!(k(plain, &ride([9000.0, 0.0, 9000.0], 0)), vec![(0, 1), (1, -1), (2, 0)]);
     }
 }

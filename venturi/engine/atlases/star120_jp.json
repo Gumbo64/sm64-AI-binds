@@ -4971,6 +4971,38 @@
               }
             },
             {
+              "has_stars": [
+                "SL:7"
+              ],
+              "doc": "v109: post-100c finish leg (SL:100c -> SL:5 red-coin star). v108 burned 5,030 Enemy::Defeat + 2,937 Pole::Climb picks on a leg with no enemy/pole outcome; keep the star, red-coin and shell-sweep directives high instead.",
+              "weights": {
+                "Enemy::Defeat": 0.0,
+                "Pole::Climb": 0.0,
+                "Star::Collect": 40.0,
+                "Mission::ReachStar": 32.0,
+                "Mission::ReachRedCoinStar": 32.0,
+                "RedCoin::Next": 28.0,
+                "RedCoin::Chain2": 20.0,
+                "Shell::Drive": 20.0,
+                "Coins::ShellMeadowSweep": 20.0
+              }
+            },
+            {
+              "min_coins": 80,
+              "max_coins": 99,
+              "doc": "v109: endgame coin leg (last 20 coins before SL:100c): no enemy/pole outcome left, prioritise red coins, the star and the shell meadow sweep.",
+              "weights": {
+                "Enemy::Defeat": 0.0,
+                "Pole::Climb": 0.0,
+                "RedCoin::Next": 28.0,
+                "RedCoin::Chain2": 24.0,
+                "Shell::Drive": 20.0,
+                "Coins::ShellMeadowSweep": 24.0,
+                "Coins::Reach100": 24.0,
+                "Coin::Collect": 24.0
+              }
+            },
+            {
               "has_100c": false,
               "max_coins": 99,
               "weights": {
@@ -5028,12 +5060,23 @@
                 -800.0,
                 -2400.0
               ],
-              "reach": 2000.0,
-              "min_coins": 20,
+              "reach": 1500.0,
+              "min_coins": 30,
               "silent_if_star": [
                 "SL:7"
               ],
               "coin_tier": false
+            }
+          },
+          {
+            "kind": "SLMeadowLastCoin",
+            "name": "SLMeadowLastCoin",
+            "doc": "v109: red-coin-aware endgame coin tier for SL:100c (<= 12v, zero spatial grid, no seeds/gt). 100% silent outside L10A1, outside 80..99 coins and once SL:7 is owned. value = coins_rem_tier [>=10 left / 4..9 / 2..3 / 1] * 3 + red_done_bucket [<6 / 6..7 / >=8 reds], so a fast 5/8-red west-meadow branch can never overwrite an 8/8-red east-meadow branch (and the US 85c->100c conversion finally has a fine endgame tier).",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "min_coins": 80,
+              "max_coins": 99
             }
           },
           {
@@ -5052,7 +5095,15 @@
                 "params": {
                   "step": 700,
                   "coin_count_tier": false,
-                  "only_while_riding": true
+                  "only_while_riding": true,
+                  "min_coins": 10,
+                  "min_x": -6500.0,
+                  "max_x": 6000.0,
+                  "min_z": -6500.0,
+                  "max_z": 1500.0,
+                  "silent_if_star": [
+                    "SL:7"
+                  ]
                 }
               }
             ]

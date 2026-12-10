@@ -1934,6 +1934,99 @@ impl Objective for SLMeadowHarvest {
     }
 }
 
+/// v109: `SLMeadowLastCoin` — red-coin-aware endgame coin tier for `SL:100c`.
+///
+/// The v108 JP report showed the last leg's cell space was ambiguous: a fast
+/// `5/8`-red west-meadow 100c branch and an `8/8`-red east-meadow branch landed
+/// in the SAME coin bucket, so the search could not tell "I still owe red coins"
+/// from "I only owe coins" (and on US the final `85c -> 100c` conversion had no
+/// fine endgame tier at all). This lens splits exactly that endgame:
+///
+/// - `coins_rem_tier` (4): `>= 10` left (`80..=90c`), `4..=9` (`91..=96c`),
+///   `2..=3` (`97..=98c`), `1` (`99c`).
+/// - `red_done_bucket` (3): `0` (`< 6` reds), `1` (`6..=7`), `2` (`>= 8`, the
+///   full red-coin set is already banked).
+///
+/// Value `= coins_rem_tier * 3 + red_done_bucket`, so at most **12v** (never a
+/// spatial grid: `grid_log2` stays `0`, every field is a plain state tier).
+/// 100% silent outside `level`/`area` (L10A1), outside `min_coins..=max_coins`
+/// (`80..=99c` by default, i.e. never before the last 20 coins and never at
+/// `100c`, where the star dance takes over) and once `SL:7` (`star_100c`) is
+/// collected.
+///
+/// ```json
+/// {"kind": "SLMeadowLastCoin", "params": {}}
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+pub struct SLMeadowLastCoin {
+    #[serde(default = "default_sl_level")]
+    pub level: u16,
+    #[serde(default = "default_one_u8")]
+    pub area: u8,
+    #[serde(default = "default_sl_100c_star")]
+    pub star_100c: [i16; 2],
+    /// Lowest coin count that opens the lens (default 80: the last 20 coins).
+    #[serde(default = "default_last_coin_min")]
+    pub min_coins: i16,
+    /// Highest coin count that opens the lens (default 99: `100c` is the dance).
+    #[serde(default = "default_last_coin_max")]
+    pub max_coins: i16,
+}
+
+fn default_last_coin_min() -> i16 {
+    80
+}
+fn default_last_coin_max() -> i16 {
+    99
+}
+
+/// v109: coins left in `SL:100c` -> 4 tiers (`>=10 / 4..=9 / 2..=3 / 1`).
+pub fn last_coin_rem_tier(coins: i16) -> i32 {
+    match (100 - coins).clamp(1, 20) {
+        r if r >= 10 => 0,
+        4..=9 => 1,
+        2..=3 => 2,
+        _ => 3,
+    }
+}
+
+/// v109: red coins collected (`0..=8`) -> 3 tiers (`<6 / 6..=7 / >=8`).
+pub fn last_coin_red_bucket(reds: i16) -> i32 {
+    match reds {
+        r if r >= 8 => 2,
+        6..=7 => 1,
+        _ => 0,
+    }
+}
+
+impl SLMeadowLastCoin {
+    /// `coins_rem_tier * 3 + red_done_bucket` (`0..12`), or `None` when silent.
+    pub fn value(&self, st: &St) -> Option<i32> {
+        if st.level != self.level
+            || st.area != self.area
+            || st.coins < self.min_coins
+            || st.coins > self.max_coins
+            || st.has_star(self.star_100c[0], self.star_100c[1] as u8)
+        {
+            return None;
+        }
+        Some(last_coin_rem_tier(st.coins) * 3 + last_coin_red_bucket(st.red_coins))
+    }
+}
+
+impl Objective for SLMeadowLastCoin {
+    fn fields(&self) -> &[&'static str] {
+        &["sl_last_coin"]
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if let Some(v) = self.value(st) {
+            cx.put(0, v);
+            cx.all_children();
+        }
+    }
+}
+
 #[cfg(test)]
 mod sl_meadow_harvest_tests {
     use std::collections::HashSet;
@@ -2067,6 +2160,94 @@ mod sl_meadow_harvest_tests {
         let mut s = sl(meadow, 40, 4, 20);
         s.course_stars[9] |= 1 << 6;
         assert_eq!(key(&t, &s), None, "silent once SL:7 is owned");
+    }
+}
+
+/// v109: `SLMeadowLastCoin` — the red-coin-aware endgame tier (`<= 12v`).
+#[cfg(test)]
+mod sl_meadow_last_coin_tests {
+    use std::collections::BTreeSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::st;
+
+    fn tree() -> Tree {
+        Tree::load(
+            r#"{
+                "kind": "Root",
+                "params": { "grid_log2": 10 },
+                "children": [
+                    { "kind": "SLMeadowLastCoin", "name": "SLMeadowLastCoin", "params": {} }
+                ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn key(t: &Tree, s: &obrrt_core::St) -> Option<i32> {
+        t.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)
+    }
+
+    fn sl(coins: i16, reds: i16) -> obrrt_core::St {
+        let mut s = st([-2400.0, 1177.0, -4200.0], 0.0, 10, 1, 0);
+        s.course = 10;
+        s.coins = coins;
+        s.red_coins = reds;
+        s
+    }
+
+    #[test]
+    fn v109_sl_meadow_last_coin_is_12v_and_silent_outside_scope() {
+        let t = tree();
+        let mut seen = BTreeSet::new();
+        for coins in -5..=105i16 {
+            for reds in 0..=8i16 {
+                for (lvl, area) in [(10u16, 1u8), (9, 1), (10, 2)] {
+                    let mut s = sl(coins, reds);
+                    s.level = lvl;
+                    s.area = area;
+                    if let Some(v) = key(&t, &s) {
+                        assert_eq!((lvl, area), (10, 1), "silent outside L10A1");
+                        assert!((0..12).contains(&v), "value {v} out of 0..12");
+                        seen.insert(v);
+                    }
+                }
+            }
+        }
+        assert_eq!(seen.len(), 12, "must be exactly 12v: {seen:?}");
+        // Silent before the last 20 coins and at 100c (dance takes over).
+        assert_eq!(key(&t, &sl(79, 8)), None, "silent < 80c");
+        assert_eq!(key(&t, &sl(100, 8)), None, "silent at 100c");
+        assert!(key(&t, &sl(80, 0)).is_some(), "active at min_coins");
+        assert!(key(&t, &sl(99, 0)).is_some(), "active at 99c");
+        // Silent once SL:7 is owned.
+        let mut s = sl(85, 8);
+        s.course_stars[9] |= 1 << 6;
+        assert_eq!(key(&t, &s), None, "silent after SL:7");
+        // Coin-remaining tier edges: 85 -> 15 left, 92 -> 8, 97 -> 3, 99 -> 1.
+        assert_eq!(key(&t, &sl(85, 0)), Some(0));
+        assert_eq!(key(&t, &sl(92, 0)), Some(3));
+        assert_eq!(key(&t, &sl(97, 0)), Some(6));
+        assert_eq!(key(&t, &sl(99, 0)), Some(9));
+        // Zero spatial grid: moving Mario changes nothing.
+        let a = key(&t, &sl(90, 4));
+        let mut b = sl(90, 4);
+        b.pos = [6000.0, -5000.0, 6000.0];
+        assert_eq!(key(&t, &b), a, "SLMeadowLastCoin must be non-spatial");
+    }
+
+    #[test]
+    fn v109_sl_meadow_last_coin_separates_5_of_8_vs_8_of_8_reds() {
+        let t = tree();
+        // Same coins (85c), different red progress: must not share a bucket.
+        assert_eq!(key(&t, &sl(85, 5)), Some(0));
+        assert_eq!(key(&t, &sl(85, 8)), Some(2));
+        assert_ne!(t.key(&sl(85, 5)), t.key(&sl(85, 8)), "5/8 vs 8/8 must split");
+        // 6..=7 reds is its own middle tier.
+        assert_eq!(key(&t, &sl(85, 6)), Some(1));
+        assert_eq!(key(&t, &sl(85, 7)), Some(1));
+        assert_eq!(t.key(&sl(85, 6)), t.key(&sl(85, 7)));
+        assert_ne!(t.key(&sl(85, 6)), t.key(&sl(85, 5)));
     }
 }
 

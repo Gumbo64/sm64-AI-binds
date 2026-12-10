@@ -3207,3 +3207,79 @@ fn v107_speed_from_defaults_trial_from() {
     let (c, _) = crate::run::config_from_args(&cli(&["a.json"]).unwrap(), pink, &|_| None).unwrap();
     assert_eq!(c.trial_from, 0);
 }
+
+/// v109: `Course_SL` gates the enemy/pole hijack off the `SL:100c` finish leg
+/// and the last-20-coins window, and wires the red-coin-aware
+/// `SLMeadowLastCoin` lens (<= 12v, silent below 80c / after `SL:7`).
+#[test]
+fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let t = Tree::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let id = |n: &str| {
+            t.insts
+                .iter()
+                .find(|i| i.name.as_deref() == Some(n))
+                .unwrap_or_else(|| panic!("{rom}: {n}"))
+                .id as u16
+        };
+        let sl = |coins: i16, star7: bool| {
+            let mut s = st([-2400.0, 1177.0, -4200.0], 0.0, 10, 1, 2);
+            s.course = 10;
+            s.coins = coins;
+            // SL:1..4 owned; SL:5 (bit 4, the red-coin star) still missing.
+            s.course_stars[9] = 0b000_1111;
+            if star7 {
+                s.course_stars[9] |= 1 << 6;
+            }
+            s
+        };
+
+        // Post-100c finish leg (SL:7 owned): enemy/pole picks are dead weight.
+        let post = sl(0, true);
+        for k in ["Enemy::Defeat", "Pole::Climb"] {
+            assert_eq!(t.directive_weight(&post, k), Some(0.0), "{rom} post-100c {k}");
+        }
+        for k in ["RedCoin::Next", "RedCoin::Chain2", "Star::Collect", "Shell::Drive", "Coins::ShellMeadowSweep"] {
+            assert!(
+                t.directive_weight(&post, k).is_some_and(|w| w > 0.0),
+                "{rom} post-100c {k} must stay eligible"
+            );
+        }
+
+        // Endgame coin leg (85c, pre-100c): same anti-hijack, red coins boosted.
+        let end = sl(85, false);
+        for k in ["Enemy::Defeat", "Pole::Climb"] {
+            assert_eq!(t.directive_weight(&end, k), Some(0.0), "{rom} 85c {k}");
+        }
+        assert!(t.directive_weight(&end, "RedCoin::Next").is_some_and(|w| w > 0.0), "{rom} 85c RedCoin::Next");
+
+        // Mid-course (40c, no 100c): the rules must not leak.
+        let mid = sl(40, false);
+        for k in ["Enemy::Defeat", "Pole::Climb"] {
+            assert_ne!(t.directive_weight(&mid, k), Some(0.0), "{rom} 40c {k} must stay eligible");
+        }
+
+        // The red-coin-aware lens: silent below 80c, 12v, splits 5/8 vs 8/8 reds.
+        let lid = id("SLMeadowLastCoin");
+        let mut low = sl(79, false);
+        low.red_coins = 8;
+        assert!(!t.key(&low).iter().any(|e| e.0 == lid), "{rom} SLMeadowLastCoin must be silent at 79c");
+        let mut seen = std::collections::BTreeSet::new();
+        for coins in 80..=99i16 {
+            for reds in 0..=8i16 {
+                let mut s = sl(coins, false);
+                s.red_coins = reds;
+                for e in t.key(&s).iter().filter(|e| e.0 == lid) {
+                    seen.insert(e.2);
+                }
+            }
+        }
+        assert_eq!(seen.len(), 12, "{rom} SLMeadowLastCoin must be exactly 12v: {seen:?}");
+        let mut five = sl(85, false);
+        five.red_coins = 5;
+        let mut eight = sl(85, false);
+        eight.red_coins = 8;
+        assert_ne!(t.key(&five), t.key(&eight), "{rom} 5/8 vs 8/8 reds must not share a bucket");
+    }
+}
