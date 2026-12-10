@@ -547,7 +547,7 @@ def update_index(runs: dict, matrix: dict, dry: bool) -> list:
                 f"Plays on the {r['rom'].upper()} ROM.")
         links = [
             {"label": "Compare side-by-side vs 7310M (Input Frames)", "url": compare_url(rid, "frames")},
-            {"label": "Compare side-by-side vs 7310M (Real-N64 VIs)", "url": compare_url(rid, "vi")},
+            {"label": "Compare side-by-side vs 7310M (VI Estimate)", "url": compare_url(rid, "vi")},
             {"label": "Download .m64 (Mupen64-rr)", "url": f"replays/{r['file']}", "download": Path(r["file"]).name},
         ]
         if r.get("file_mupen64plus"):
@@ -587,7 +587,7 @@ def readme_block(runs: dict, matrix: dict, stamp: str) -> str:
         f"{rvi.get('total_vis', 0) / FPS_VI % 60:05.2f}` real-time on deterministic `libmupen64plus`) · "
         f"[Watch]({watch_url(ref)})",
         "",
-        "| ROM | Input Frames (vs. US `7310M`) | Real-N64 VIs (vs. US `7310M`) |",
+        "| ROM | Input Frames (vs. US `7310M`) | VI Estimate (vs. US `7310M`) |",
         "|---|---|---|",
     ]
     for rom in ("us", "jp"):
@@ -610,7 +610,7 @@ def readme_block(runs: dict, matrix: dict, stamp: str) -> str:
         "touches the Grand Star at `f128,807`), Frame-0 verified in `sm64-binds` WASM with zero RAM edits "
         "(`venturi_cli.py verify --expect-stars 120 --expect-grand-star`); deltas are `first_hit` deltas, never "
         "raw file lengths (trailing inputs after the Grand Star do not count).",
-        "- **Real-N64 VIs** = deterministic `libmupen64plus` vertical interrupts over the whole movie (`vi_scorer.py`, "
+        "- **VI Estimate** = deterministic `libmupen64plus` vertical interrupts over the whole movie (`vi_scorer.py`, "
         "`RandomizeInterrupt=False`, HLE RSP + null GFX = main-CPU lag only, `+1f` boot poll, fresh EEPROM); 60 VIs = 1 s.",
         "- **[vs Ref]** opens the universal side-by-side viewer (per-star frame deltas or per-visit VI deltas, "
         "dual lockstep or VI-paced playback). All runs: "
