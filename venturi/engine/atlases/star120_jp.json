@@ -411,6 +411,11 @@
           "stage_bonus": 6,
           "directive_rules": [
             {
+              "weights": {
+                "MrI::*": 0.0
+              }
+            },
+            {
               "min_stars": 26,
               "max_stars": 31,
               "weights": {
@@ -424,6 +429,9 @@
             "kind": "BooHitFromBehind",
             "name": "CourtyardBigBoo",
             "params": {
+              "gate_near_bhv": "bhvBooWithCage",
+              "gate_near_radius": 1400,
+              "gate_near_live": true,
               "max_dist": 1400
             }
           },
@@ -1362,6 +1370,14 @@
             "BBH::Climb2FDuringFlight": 16.0
           },
           "directive_rules": [
+            {
+              "has_stars": [
+                "BBH:6"
+              ],
+              "weights": {
+                "MrI::*": 0.0
+              }
+            },
             {
               "has_100c": false,
               "min_coins": 100,
@@ -2417,6 +2433,15 @@
           },
           "directive_rules": [
             {
+              "weights": {
+                "BowserStage::Enter": 0.0,
+                "Pillar::Pound": 0.0,
+                "Hmc::MetalSwitch": 0.0,
+                "PurpleSwitch::Press": 0.0,
+                "Mission::ReachStar": 0.0
+              }
+            },
+            {
               "has_100c": false,
               "min_coins": 100,
               "weights": {
@@ -2688,6 +2713,14 @@
           "stage_bonus": 42,
           "directive_rules": [
             {
+              "has_stars": [
+                "LLL:1"
+              ],
+              "weights": {
+                "BigBully::PushOff": 0.0
+              }
+            },
+            {
               "has_100c": false,
               "min_coins": 100,
               "weights": {
@@ -2807,6 +2840,11 @@
             "kind": "ObjectCount",
             "name": "LLLMrICount",
             "params": {
+              "silent_if_star": [
+                "LLL:5"
+              ],
+              "gate_near_bhv": "bhvMrI",
+              "gate_near_radius": 2000,
               "bhv": [
                 "bhvMrI"
               ],
@@ -3125,6 +3163,9 @@
                 "kind": "PyramidPillarTouch",
                 "name": "SSLPillarTouch",
                 "params": {
+                  "silent_if_star": [
+                    "SSL:4"
+                  ],
                   "step": 2200
                 }
               }
@@ -4429,6 +4470,9 @@
             "kind": "KoopaRaceReachFlag",
             "name": "THIKoopaRace",
             "params": {
+              "silent_if_star": [
+                "THI:3"
+              ],
               "step": 1600
             }
           },

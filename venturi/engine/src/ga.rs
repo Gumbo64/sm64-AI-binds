@@ -321,10 +321,22 @@ pub(crate) fn coin_chain_gated_off(st: &St, trial_goal: Option<crate::config::Tr
 ///   needed or all 8 reds are in, unless the 100c still needs coins;
 /// - `WarpHole::Enter` is off when every missing required star with a fixed
 ///   spot is in the current area and the 100c is not needed.
+/// v105: courses whose 100-coin leg never needs a warp hole / teleporter out of
+/// the current area (`SL` area 1; `THI` areas 1/2, linked by pipes).
+fn single_area_100c(course: i16, area: u8) -> bool {
+    matches!((course, area), (10, 1) | (13, 1) | (13, 2))
+}
+
 pub(crate) fn course_focus_gated_off(okind: &str, st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
     if !matches!(
         okind,
-        "MrBlizzard::Circle" | "Object::Break" | "Moneybag::DupeOscillate" | "RedCoin::Next" | "RedCoin::Chain2" | "WarpHole::Enter"
+        "MrBlizzard::Circle"
+            | "Object::Break"
+            | "Moneybag::DupeOscillate"
+            | "RedCoin::Next"
+            | "RedCoin::Chain2"
+            | "WarpHole::Enter"
+            | "Teleporter::Enter"
     ) {
         return false;
     }
@@ -358,8 +370,13 @@ pub(crate) fn course_focus_gated_off(okind: &str, st: &St, trial_goal: Option<cr
             let reds_needed = red_bit != 0 && missing & red_bit != 0 && st.red_coins < 8;
             !reds_needed && (!coins_needed || coin_tail)
         }
-        "WarpHole::Enter" => {
-            !coins_needed
+        // v105: also while the 100c is still needed in a course whose 100c leg is
+        // single-area (`SL` area 1, `THI` Huge/Tiny: area changes there go by
+        // pipe, not by warp hole), e.g. JP `stars:95@6.2+SL:5+SL:7` pre-100c
+        // leaked 12% of cells into the igloo, and `stars:86+THI:7` went
+        // `WarpHole::Enter 20/0`.
+        "WarpHole::Enter" | "Teleporter::Enter" => {
+            (!coins_needed || single_area_100c(st.course, st.area))
                 && (0..6u8).filter(|i| missing & (1 << i) != 0).all(|i| {
                     obrrt_objectives::extra::missions::star_spot_zone(st.course, i)
                         .is_some_and(|(l, a, _)| (l, a) == (st.level, st.area))
@@ -1870,7 +1887,7 @@ mod speedbuild_ga_tests {
         // 98c, 100c still needed (93* S1..S4): coin sources stay at < 95 coins...
         let mut pre = St { level: 10, area: 1, course: 10, stars: 93, coins: 90, red_coins: 8, ..Default::default() };
         pre.course_stars[9] = 0x0F;
-        for k in ["MrBlizzard::Circle", "Object::Break", "Moneybag::DupeOscillate", "RedCoin::Next", "WarpHole::Enter"] {
+        for k in ["MrBlizzard::Circle", "Object::Break", "Moneybag::DupeOscillate", "RedCoin::Next"] {
             assert!(!course_focus_gated_off(k, &pre, g), "{k}: 100c still needs coins at 90c");
         }
         // ...and within 5 coins of the 100c star (98c) with SL:5 still missing they
@@ -1879,7 +1896,9 @@ mod speedbuild_ga_tests {
         for k in ["MrBlizzard::Circle", "Object::Break", "Moneybag::DupeOscillate", "RedCoin::Next"] {
             assert!(course_focus_gated_off(k, &pre, g), "{k}: 98c coin tail");
         }
-        assert!(!course_focus_gated_off("WarpHole::Enter", &pre, g));
+        // v105: SL:5 + SL:7 both live in area 1 -> the igloo warp/teleporter is gated even pre-100c.
+        assert!(course_focus_gated_off("WarpHole::Enter", &pre, g));
+        assert!(course_focus_gated_off("Teleporter::Enter", &pre, g));
         // 100c alone (`stars:94+SL:7`): no regular star missing -> no coin tail gate.
         assert!(!course_focus_gated_off("MrBlizzard::Circle", &pre, tg("stars:94+SL:7")));
         // SL:6 (igloo, area 2) missing: the warp hole is the route -> kept.
@@ -1894,6 +1913,34 @@ mod speedbuild_ga_tests {
         pond.stars = 93;
         assert!(!course_focus_gated_off("Object::Break", &pond, tg("stars:95+SL:4+SL:5")));
         assert!(course_focus_gated_off("MrBlizzard::Circle", &pond, tg("stars:95+SL:4+SL:5")));
+    }
+
+    /// v105: `stars:86+THI:7` (JP -64f WR leg, THI:3 Koopa race done): warp holes
+    /// are gated in Huge/Tiny while the 100c is pending; a THI:6 (Wiggler cave)
+    /// goal and other courses with a pending 100c keep them.
+    #[test]
+    fn v105_thi_sl_warp_gated_while_single_area_100c_pending() {
+        let tg = |s: &str| Some(crate::config::TrialGoal::parse(s).unwrap());
+        let mut thi = St { level: 13, area: 1, course: 13, stars: 85, coins: 40, ..Default::default() };
+        thi.course_stars[12] = 0x3F;
+        assert!(course_focus_gated_off("WarpHole::Enter", &thi, tg("stars:86+THI:7")));
+        thi.area = 2;
+        assert!(course_focus_gated_off("WarpHole::Enter", &thi, tg("stars:86+THI:7")));
+        // THI:6 still required -> the cave hole is the route.
+        let mut cave = thi.clone();
+        cave.area = 1;
+        cave.course_stars[12] = 0x1F;
+        cave.stars = 84;
+        assert!(!course_focus_gated_off("WarpHole::Enter", &cave, tg("stars:86+THI:6+THI:7")));
+        // Not single-area (e.g. HMC 100c pending): unchanged (kept).
+        let mut hmc = St { level: 7, area: 1, course: 6, stars: 46, coins: 40, ..Default::default() };
+        hmc.course_stars[5] = 0x3F;
+        assert!(!course_focus_gated_off("WarpHole::Enter", &hmc, tg("stars:47+HMC:7")));
+        // SL:6 (igloo) pinned: kept.
+        let mut sl = St { level: 10, area: 1, course: 10, stars: 93, coins: 60, ..Default::default() };
+        sl.course_stars[9] = 0x1F;
+        assert!(!course_focus_gated_off("Teleporter::Enter", &sl, tg("stars:95+SL:6+SL:7")));
+        assert!(course_focus_gated_off("Teleporter::Enter", &sl, tg("stars:94+SL:7")));
     }
 
     #[test]

@@ -28,6 +28,16 @@ use std::sync::Arc;
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING};
 use obrrt_core::{Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, St, buttons};
 
+/// `Mem::flags` bit: an `--rng-targets` seed was hit on some frame after the start (v105 latch).
+const RNG_TARGET_HIT: u32 = 1 << 0;
+
+/// v105: latches (in `mem`) whether any frame after `start` sat on one of `targets`.
+fn latch_target_hit(targets: &[u16], s: &St, start: &St, mem: &mut Mem) -> bool {
+    if s.frame > start.frame && targets.contains(&s.rng_seed) {
+        mem.flags |= RNG_TARGET_HIT;
+    }
+    mem.flags & RNG_TARGET_HIT != 0
+}
 const ACT_WALKING: u32 = 0x0400_0440;
 const ACT_TURNING_AROUND: u32 = 0x0000_0443;
 const ACT_DECELERATING: u32 = 0x0400_044A;
@@ -314,13 +324,14 @@ impl RngToggle {
         dx * self.heading[0] + dz * self.heading[1]
     }
 
-    fn rng_mutated(&self, s: &St) -> bool {
+    /// v105: with `--rng-targets`, a target hit is LATCHED in `mem` (any frame after
+    /// the start). In-level RNG burns every frame (THI shallow-water splash, snow,
+    /// enemies), so the seed equals a target only transiently; the old
+    /// same-frame check (`rng_seed` on target AND forward travel done on that very
+    /// frame) almost never held: THI:100c `--rng-targets <14>` went `20/0`.
+    fn rng_mutated(&self, s: &St, start: &St, mem: &mut Mem) -> bool {
         let targets = rng_targets();
-        if !targets.is_empty() {
-            targets.contains(&s.rng_seed)
-        } else {
-            s.rng_seed != self.start_rng
-        }
+        if !targets.is_empty() { latch_target_hit(targets, s, start, mem) } else { s.rng_seed != self.start_rng }
     }
 }
 
@@ -367,11 +378,11 @@ impl Objective for RngToggle {
         Some(GaBudget { population: 12, generations: 3, horizon: HORIZON })
     }
 
-    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         if s.zone() != self.zone || !s.alive() {
             return Eta::Lost;
         }
-        let mutated = self.rng_mutated(s);
+        let mutated = self.rng_mutated(s, start, mem);
         // During trajectory-locked star-dance / cutscene frames, any RNG shift is guaranteed 0f cost.
         if self.mode == ToggleMode::MidLevelZeroF && !s.controllable() && is_star_dance_or_cutscene(s) {
             return if mutated { Eta::Done } else { Eta::Frames(12.0) };
@@ -380,6 +391,12 @@ impl Objective for RngToggle {
         let moving = s.forward_vel >= 14.0 || s.action_has(ACT_FLAG_SWIMMING) || s.action_has(ACT_FLAG_AIR);
         let elapsed = s.frame.saturating_sub(start.frame);
         if mutated && (fwd >= MIN_FORWARD_TRAVEL || (elapsed >= 6 && moving && fwd >= 40.0)) {
+            return Eta::Done;
+        }
+        // v105: an exact `--rng-targets` hit is the goal itself; only require that
+        // Mario kept moving (no standing-still toggles), not 160u of straight travel
+        // (swimming/circling in THI shallow water rarely nets forward progress).
+        if mutated && has_rng_targets() && moving && elapsed >= 1 {
             return Eta::Done;
         }
         // Smooth distance-to-goal: strongly rewards mutating RNG while advancing
@@ -454,6 +471,30 @@ mod tests {
         let mut moved = same_rng;
         moved.rng_seed = 0x5678;
         assert!(matches!(obj.eta(&moved, &s0, &mut mem), Eta::Done));
+    }
+
+    #[test]
+    fn v105_rng_toggle_latches_transient_target_hits() {
+        // THI shallow water: the seed burns every frame, so it sits on a target for one
+        // frame only; the latch must keep that hit for the rest of the trajectory.
+        let targets = [0x6850u16, 0x3f3e];
+        let mut s0 = st(13, [0.0, 0.0, 0.0], vec![]);
+        s0.rng_seed = 0x6850;
+        let mut mem = Mem::default();
+        assert!(!latch_target_hit(&targets, &s0, &s0, &mut mem), "the start frame itself never counts");
+        let mut s1 = s0.clone();
+        s1.frame = s0.frame + 3;
+        s1.rng_seed = 0x1111;
+        assert!(!latch_target_hit(&targets, &s1, &s0, &mut mem));
+        let mut hit = s1.clone();
+        hit.frame = s0.frame + 4;
+        hit.rng_seed = 0x3f3e;
+        assert!(latch_target_hit(&targets, &hit, &s0, &mut mem));
+        let mut later = hit.clone();
+        later.frame = s0.frame + 9;
+        later.rng_seed = 0x2222;
+        assert!(latch_target_hit(&targets, &later, &s0, &mut mem), "transient hit stays latched");
+        assert!(!latch_target_hit(&targets, &later, &s0, &mut Mem::default()));
     }
 
     #[test]

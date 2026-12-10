@@ -1034,6 +1034,46 @@ fn updated_atlases_load_declarative_stage_progress() {
     }
 }
 
+/// v105: generic lens gates (`silent_if_star`, `gate_near_*`) and star-conditioned
+/// directive rules (`has_stars` / `missing_stars`) in BOTH 120-star atlases.
+#[test]
+fn v105_star120_atlas_gates_and_directive_rules() {
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let t = Tree::load(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let id = |n: &str| t.insts.iter().find(|i| i.name.as_deref() == Some(n)).unwrap_or_else(|| panic!("{rom}: {n}")).id as u16;
+
+        // HMC: the 0-met directives are zeroed on every HMC state.
+        let mut hmc = st([0.0, 0.0, 0.0], 0.0, 7, 1, 2);
+        hmc.stars = 48;
+        for k in ["BowserStage::Enter", "Pillar::Pound", "Hmc::MetalSwitch", "PurpleSwitch::Press", "Mission::ReachStar"] {
+            assert_eq!(t.directive_weight(&hmc, k), Some(0.0), "{rom} HMC {k}");
+        }
+
+        // THI / SL warp-hole + teleporter gating is trial-goal aware (ga.rs
+        // `course_focus_gated_off`, `v105_thi_sl_warp_gated_while_single_area_100c_pending`).
+
+        // LLL: BigBully::PushOff off once the Big Bully star (LLL:1) is owned.
+        let mut lll1 = st([0.0, 0.0, 0.0], 0.0, 22, 1, 2);
+        lll1.stars = 60;
+        assert_ne!(t.directive_weight(&lll1, "BigBully::PushOff"), Some(0.0), "{rom} LLL pre-S1");
+        lll1.course_stars[6] = 0b000_0001;
+        assert_eq!(t.directive_weight(&lll1, "BigBully::PushOff"), Some(0.0), "{rom} LLL post-S1");
+
+        // LLLMrICount: no Mr. I loaded -> 100% silent (was count=0 on 100% of cells).
+        let mut lll = st([0.0, 0.0, 0.0], 0.0, 22, 1, 2);
+        lll.stars = 53;
+        lll.objects = Some(std::sync::Arc::new(Vec::new()));
+        let mri = id("LLLMrICount");
+        assert!(!t.key(&lll).iter().any(|e| e.0 == mri), "{rom} LLLMrICount must be silent without Mr. I");
+
+        // The gate keys are stripped before the kind's own params are parsed.
+        for n in ["THIKoopaRace", "SSLPillarTouch", "CourtyardBigBoo"] {
+            let _ = id(n);
+        }
+    }
+}
+
 #[test]
 fn star120_jp_atlas_loads_and_covers_all_phases() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star120_jp.json");

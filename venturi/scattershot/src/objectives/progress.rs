@@ -386,6 +386,14 @@ pub struct DirectiveRule {
     pub max_boss_hp: Option<i32>,
     #[serde(default)]
     pub boss_bhv: Option<String>,
+    /// v105: matches only when ALL listed 1-based `COURSE:BIT` stars are collected
+    /// (e.g. `["THI:3"]`: the Koopa race is done, so `WarpHole::Enter` is dead weight).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub has_stars: Vec<super::gate::StarRef>,
+    /// v105: matches only when ALL listed stars are still missing (e.g. `["SL:5", "SL:7"]`
+    /// pins an Area-1 red-coin + 100c leg, so igloo `WarpHole`/`Teleporter` entries leak).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing_stars: Vec<super::gate::StarRef>,
     #[serde(default)]
     pub weights: BTreeMap<String, f64>,
 }
@@ -408,6 +416,8 @@ impl DirectiveRule {
             && self.min_coins.is_none_or(|c| st.coins >= c)
             && self.max_coins.is_none_or(|c| st.coins <= c)
             && matches_boss_hp(st, self.min_boss_hp, self.max_boss_hp, self.boss_bhv.as_deref())
+            && self.has_stars.iter().all(|s| s.collected(st))
+            && self.missing_stars.iter().all(|s| !s.collected(st))
     }
 }
 

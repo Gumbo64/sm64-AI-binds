@@ -1,5 +1,6 @@
 //! The objective kinds a schema can use, by name.
 
+pub mod gate;
 pub mod generic;
 pub mod stars;
 pub mod interact;
@@ -24,7 +25,17 @@ use serde_json::Value;
 use crate::objective::Objective;
 
 pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
-    let p = if params.is_null() { Value::Object(Default::default()) } else { params.clone() };
+    let mut p = if params.is_null() { Value::Object(Default::default()) } else { params.clone() };
+    // v105: kind-agnostic lens gates (`silent_if_star`, `gate_*_stars`, `gate_near_*`).
+    let gate = gate::LensGate::take(&mut p)?;
+    let inner = build_kind(kind, p)?;
+    Ok(match gate {
+        Some(gate) => Box::new(gate::Gated { inner, gate }),
+        None => inner,
+    })
+}
+
+fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
     Ok(match kind {
         "Root" => Box::new(serde_json::from_value::<progress::Root>(p)?),
         "Stage" => Box::new(serde_json::from_value::<progress::Stage>(p)?),
