@@ -243,6 +243,94 @@ def mupen_trace(m64: str, rom: str, *, lead: int = 1, extra: int = 240,
             "lead": lead, "n_frames": n, "elapsed_s": round(el, 1), "randomize_interrupt": bool(randomize_interrupt)}
 
 
+BACKENDS = ("mupen", "ares", "ares-gpu")
+# Neutral boot polls before m64 frame 0 is consumed, per backend (Mupen64Plus polls +1f on boot, AGENTS.md rule 6).
+DEFAULT_LEAD = {"mupen": 1, "ares": 0, "ares-gpu": 0}
+VIS_ARES_DEFAULT = Path(os.environ.get("XDG_CACHE_HOME", Path.home() / ".cache")) / "venturi_vis_ares" / "vis_ares"
+LVP_ICD = "/usr/share/vulkan/icd.d/lvp_icd.json"
+NVIDIA_ICD = "/etc/vulkan/icd.d/nvidia_icd.json"
+
+
+def current_backend() -> str:
+    b = os.environ.get("VIS_BACKEND", "mupen")
+    if b not in BACKENDS:
+        raise ValueError(f"VIS_BACKEND={b!r} not in {BACKENDS}")
+    return b
+
+
+def find_vis_ares() -> Path:
+    """`VIS_ARES` env > ~/.cache/venturi_vis_ares/vis_ares (build: tools/ares_vi/build_vis_ares.sh)."""
+    p = Path(os.environ.get("VIS_ARES", VIS_ARES_DEFAULT))
+    if not p.is_file():
+        raise FileNotFoundError(f"vis_ares not found at {p}; build it with tools/ares_vi/build_vis_ares.sh "
+                                f"(or set VIS_ARES=/path/to/vis_ares)")
+    return p
+
+
+def vulkan_icd_env(backend: str) -> Dict[str, str]:
+    """ares-gpu: NVIDIA Vulkan ICD when /dev/nvidia0 is visible (host), else lavapipe CPU Vulkan (bwrap sandbox).
+    `ares` uses the same paraLLEl-RDP path on lavapipe: ares' non-Vulkan RDP renders nothing and SM64
+    hangs in the Goddard intro (see REPORT_v91), so a Vulkan device is always required."""
+    if os.environ.get("VK_ICD_FILENAMES"):
+        return {}
+    if backend == "ares-gpu" and os.path.exists("/dev/nvidia0") and os.path.exists(NVIDIA_ICD):
+        return {"VK_ICD_FILENAMES": NVIDIA_ICD}
+    return {"VK_ICD_FILENAMES": LVP_ICD} if os.path.exists(LVP_ICD) else {}
+
+
+def ares_cmd(m64: str, rom: str, trace: str, *, lead: int, extra: int, stats: Optional[str] = None,
+             binary: Optional[str] = None) -> List[str]:
+    cmd = [str(binary or find_vis_ares()), "--rom", ROMS[rom], "--m64", os.path.abspath(m64), "--trace", trace,
+           "--lead", str(lead), "--extra", str(extra), "--rdp", "vulkan",
+           "--a-gt", hex(N64[rom]["gGlobalTimer"]), "--a-lv", hex(N64[rom]["gCurrLevelNum"]),
+           "--region", "NTSC"]  # US + JP both NTSC console timing (ares only knows NTSC/PAL)
+    if stats:
+        cmd += ["--stats", stats]
+    return cmd
+
+
+def ares_trace(m64: str, rom: str, *, lead: int = 0, extra: int = 240, backend: str = "ares",
+               with_stats: bool = False) -> Dict[str, Any]:
+    """Replay `m64` on headless ares/n64 (`vis_ares`, paraLLEl-RDP) -> same per-poll dict as `mupen_trace`.
+
+    ares models VR4300 + RSP cycle counts and RDRAM/RCP bus stalls; RDP *rendering* time is NOT modelled by
+    ares (DP interrupt fires when SyncFull is parsed), so ares VIs = CPU + RSP lag (+ cache/bus stalls)."""
+    from array import array
+    n = read_m64_frames(m64)
+    with tempfile.TemporaryDirectory(prefix="vis_ares_") as home:
+        trace, stats = os.path.join(home, "trace.bin"), os.path.join(home, "stats.bin")
+        env = dict(os.environ, HOME=home)
+        env.update(vulkan_icd_env(backend))
+        t0 = time.time()
+        p = subprocess.run(ares_cmd(m64, rom, trace, lead=lead, extra=extra, stats=stats if with_stats else None),
+                           env=env, capture_output=True, text=True)
+        el = time.time() - t0
+        raw = Path(trace).read_bytes() if os.path.exists(trace) else b""
+        sraw = Path(stats).read_bytes() if with_stats and os.path.exists(stats) else b""
+    arr = array("i", raw[: len(raw) // 16 * 16])
+    if len(arr) // 4 < n + lead:
+        raise RuntimeError(f"ares trace too short ({len(arr) // 4} polls < {n + lead}); rc={p.returncode} {p.stderr[-800:]}")
+    out: Dict[str, Any] = {"poll": list(arr[0::4]), "vi": list(arr[1::4]), "gt": list(arr[2::4]),
+                           "level": list(arr[3::4]), "lead": lead, "n_frames": n, "elapsed_s": round(el, 1),
+                           "backend": backend, "randomize_interrupt": False,
+                           "vk_icd": env.get("VK_ICD_FILENAMES", "")}
+    if sraw:
+        s = array("q", sraw[: len(sraw) // 40 * 40])
+        out["stats"] = {k: list(s[i::5]) for i, k in enumerate(("rsp_cycles", "rdp_tri", "rdp_texrect", "rdp_fill", "rdp_cmds"))}
+    return out
+
+
+def trace_movie(m64: str, rom: str, *, lead: Optional[int] = None, extra: int = 240,
+                backend: Optional[str] = None) -> Dict[str, Any]:
+    """Backend dispatch (`--backend` / `VIS_BACKEND`): mupen (default, fast CPU-lag screen) | ares | ares-gpu."""
+    backend = backend or current_backend()
+    if lead is None:
+        lead = DEFAULT_LEAD[backend]
+    if backend == "mupen":
+        return mupen_trace(m64, rom, lead=lead, extra=extra)
+    return ares_trace(m64, rom, lead=lead, extra=extra, backend=backend)
+
+
 def wasm_visits_and_risk(m64: str, rom: str, sample_every: int = 4) -> Dict[str, Any]:
     """WASM replay: segment_db-aligned visit boundaries + per-frame hardware lag-risk samples."""
     import segment_db as sdb
@@ -328,7 +416,7 @@ NON_GAMEPLAY_LEVELS = {1}   # LEVEL_FILE_SELECT; transitions handled separately
 def per_frame_vi_deltas(m64: str, rom: str, *, lead: int = 1, trace: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Per-input-frame VI deltas + per-frame level / gGlobalTimer from a real `libmupen64plus` replay."""
     if trace is None:
-        trace = mupen_trace(m64, rom, lead=lead)
+        trace = trace_movie(m64, rom, lead=lead)
     n = int(trace["n_frames"])
     vi = [int(x) for x in trace["vi"]]
     gt = [int(x) for x in trace["gt"]]
@@ -494,7 +582,7 @@ def score_movie(m64: str, rom: str, *, lead: int = 1, sample_every: int = 4,
                 trace: Optional[Dict[str, Any]] = None, wasm: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     if trace is None or wasm is None:
         with ProcessPoolExecutor(2) as ex:
-            ft = ex.submit(mupen_trace, m64, rom, lead=lead) if trace is None else None
+            ft = ex.submit(trace_movie, m64, rom, lead=lead) if trace is None else None
             fw = ex.submit(wasm_visits_and_risk, m64, rom, sample_every) if wasm is None else None
             trace = trace or ft.result()
             wasm = wasm or fw.result()
@@ -609,7 +697,7 @@ def main(argv=None) -> int:
     s = sub.add_parser("score")
     s.add_argument("--m64", required=True); s.add_argument("--rom", choices=("us", "jp"), required=True)
     s.add_argument("--out"); s.add_argument("--visits", help="print range, e.g. V089..V099")
-    s.add_argument("--lead", type=int, default=1, help="neutral boot polls (Mupen64Plus +1f)")
+    s.add_argument("--lead", type=int, default=None, help="neutral boot polls (default: mupen 1 = Mupen64Plus +1f, ares 0)")
     s.add_argument("--lag-spikes", action="store_true",
                    help="per-frame lag-spike logger: real N64 frames inside gameplay (excluding level transitions / "
                         "black fades / paused) with vi_delta >= 3 (vi_delta > 2), grouped into contiguous lag windows "
@@ -623,10 +711,19 @@ def main(argv=None) -> int:
     b.add_argument("--out-dir", required=True); b.add_argument("--diff-visits", default="V089..V099")
     sub.add_parser("self-test")
     for sp in (s, b):
+        sp.add_argument("--backend", choices=BACKENDS, default=None,
+                        help="mupen (default; libmupen64plus, CPU-lag screen) | ares (vis_ares, lavapipe Vulkan) | "
+                             "ares-gpu (vis_ares, NVIDIA Vulkan on host). Env: VIS_BACKEND, VIS_ARES")
         sp.add_argument("--randomize-interrupt", action="store_true",
                         help="restore mupen64plus-core's stock time-seeded PI/SI interrupt jitter (NON-deterministic, "
                              "+-1..8 VIs per visit); default is deterministic RandomizeInterrupt=False")
     a = ap.parse_args(argv)
+    if getattr(a, "backend", None):
+        os.environ["VIS_BACKEND"] = a.backend  # survives forkserver/ProcessPool workers
+        if getattr(a, "lead", None) is None:
+            a.lead = DEFAULT_LEAD[a.backend]
+    if getattr(a, "lead", 0) is None:
+        a.lead = DEFAULT_LEAD[current_backend()]
     if getattr(a, "randomize_interrupt", False):
         os.environ["VIS_RANDOMIZE"] = "1"
     if a.cmd == "self-test":

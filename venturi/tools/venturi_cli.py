@@ -4457,6 +4457,16 @@ def cmd_vi_score(args):
     return _run_tool_script("vi_scorer.py", args.extra)
 
 
+def cmd_vi_proxy(args):
+    """Fast WASM per-frame VI-lag proxy + Usamune-style camera-steer candidate generator (v91)."""
+    # needs sm64_binds (WASM) + numpy with matching ABI: the sm64-binds 3.14 venv + system numpy fallback
+    py = Path("/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python")
+    if not py.exists():
+        return _run_tool_script("gpu_vi_proxy.py", args.extra)
+    return subprocess.call([str(py), str(Path(BASE_DIR) / "tools" / "gpu_vi_proxy.py")] + list(args.extra or []),
+                           cwd=BASE_DIR)
+
+
 def cmd_lag_post(args):
     """Camera-only real-N64 lag-reduction post-processor (bit-exact world path)."""
     return _run_tool_script("lag_postprocess.py", args.extra)
@@ -4940,8 +4950,20 @@ def main(argv=None):
              "  venturi_cli.py vi-score -- score --m64 wr.m64 --rom us --out vi_wr.json --visits V089..V099\n"
              "  venturi_cli.py vi-score -- bench --rom us --m64 7310M.m64 --label 7310M --m64 wr.m64 --label wr --out-dir runs/vi_bench\n"
              "  venturi_cli.py vi-score -- self-test\n"
+             "  venturi_cli.py vi-score -- score --backend ares-gpu --m64 wr.m64 --rom us   # vis_ares (cycle-counted CPU+RSP)\n"
              "pass all flags after `--` (see `python3 tools/vi_scorer.py --help`).")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/vi_scorer.py")
+
+    sp = add("vi-proxy", cmd_vi_proxy,
+             "Fast per-frame VI-lag proxy from SM64 RAM (frustum-visible objs/billboards/water) + ridge calibration vs "
+             "vi-score traces + camera-steer lag-edit candidates (never SL/CCM).",
+             "examples:\n"
+             "  venturi_cli.py vi-proxy -- features --m64 wr.m64 --rom us --out feats.npz\n"
+             "  venturi_cli.py vi-proxy -- calibrate --feats feats.npz --trace mupen_trace.json --window 30 --out model.json\n"
+             "  venturi_cli.py vi-proxy -- suggest --feats feats.npz --model model.json --top 10\n"
+             "  venturi_cli.py vi-proxy -- self-test\n"
+             "candidates MUST then be scored with `vi-score -- score --backend mupen|ares|ares-gpu` and Frame-0 verified.")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/gpu_vi_proxy.py")
 
     sp = add("lag-post", cmd_lag_post,
              "Camera-only real-N64 lag post-processor: C/R camera variants + exact stick inverse, keeps only strictly lower dur_vis + Frame-0 OK.",
