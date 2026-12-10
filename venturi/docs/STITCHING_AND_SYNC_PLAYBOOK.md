@@ -72,6 +72,27 @@ v90 tooling for this:
 
 Known targets: `0xba8d` (V027 BBH entry, from `L26`), `0x8e54` (`L6A2` TTM hub), `0x3f3e` (`L6A2` → `SL:100c`), and the `V095` TTC hub.
 
+### 2d. Seed census: which entry seeds survive a visit? (`seed-census`, v91)
+Before dialing hub RNG, measure how much of the seed space the visit's existing inputs already tolerate. `seed-census` savestates the movie at the visit entry (castle landing, same `V###` ids as `segment_db`/DAG), pokes `gRandomSeed16` (and `gGlobalTimer += dgt`), replays the movie's **own** inputs, and checks exact stars + save bits + exit zone/frame.
+
+```bash
+# 5-20 s triage (512 evenly spaced seeds), then a full sweep + DAG ingest (~8-10 min at 16 workers):
+python3 tools/venturi_cli.py seed-census master.m64 --rom jp --visit V081
+python3 tools/venturi_cli.py seed-census master.m64 --rom jp --visit V081 --seeds all --gt-mods 0,-1 \
+    --workers 16 --out runs/census/v081_jp.json --ingest-dag
+# arbitrary window (frames = state after F inputs), allow +-5f exit drift:
+python3 tools/venturi_cli.py seed-census my.m64 --rom us --from 104008 --to 104668 --seeds 2048 --exit-tol 5
+# ingest an existing census JSON later / check counts:
+python3 tools/venturi_cli.py gpu dag -- ingest-census --rom jp --json runs/census/v081_jp.json
+python3 tools/venturi_cli.py gpu dag -- stats --rom jp      # "Seed censuses: N (visits=V, census-expanded edges=E)"
+```
+
+Reading the report:
+- `PASS X/N` per `gt_mod64` row. ~100% means the visit is seed-invariant, so spend the RNG budget elsewhere. `> 5%` means dial the hub into a passing basin (`gpu mitm`/`stitch`, or `gpu dag -- query --visit V081 --in-rng 0x....`).
+- **Divergence-Point Pareto:** `f_div` is the first frame where Mario's pos (`> 0.1u`), action, coins or stars leave the reference. For the top `--top-divs` frames it diffs the reference vs a failing seed over `gObjectPool` within 3000u and names the culprit (e.g. JP master `V081`: 4/64 seeds fail at `f108056`, `bhvCirclingAmp[slot 47]`). One dominant `f_div` means micro-stage or re-route around that object.
+- `--ingest-dag` adds a `seed_censuses` row per `gt_mod64` and one edge per passing seed (`sol_id = census:<visit>:<chunk8>`, `is_parametric_inv = 1`). Edges point at the visit's **existing** chunk, so no new `.pack` bytes are written. If the movie's window bytes are not already a DAG chunk (for example `master_live` changed since `bootstrap`), only the census row is stored. Re-bootstrap or `db-ingest` first.
+- Diagnostic only: RAM pokes never go into a result. Any splice that uses a census basin still needs Frame-0 `verify`.
+
 ---
 
 ## 3. Snow courses (`SL` / `CCM`): `envfx_snow.c` RNG physics

@@ -230,6 +230,36 @@ CREATE INDEX IF NOT EXISTS idx_sol_paths_visit
     ON solution_paths (visit_id, is_base, sol_id);
 """
 
+# Non-breaking add-on table (created on demand in existing DBs by `ensure_census_table`).
+CENSUS_SQL = """
+CREATE TABLE IF NOT EXISTS seed_censuses (
+    rom                TEXT NOT NULL,
+    visit_id           TEXT NOT NULL,
+    gt_mod64           INTEGER NOT NULL,
+    ref_chunk_hash     TEXT NOT NULL,
+    dgt                INTEGER NOT NULL DEFAULT 0,
+    win_from           INTEGER NOT NULL,
+    win_to             INTEGER NOT NULL,
+    exit_tol           INTEGER NOT NULL DEFAULT 0,
+    seeds_tested       INTEGER NOT NULL,
+    pass_count         INTEGER NOT NULL,
+    pass_rate          REAL NOT NULL,
+    top_div_frame      INTEGER,
+    top_div_json       TEXT NOT NULL,
+    passing_seeds_json TEXT NOT NULL,
+    edges_added        INTEGER NOT NULL DEFAULT 0,
+    source_m64         TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    PRIMARY KEY (rom, visit_id, gt_mod64, ref_chunk_hash)
+);
+CREATE INDEX IF NOT EXISTS idx_seed_censuses_visit ON seed_censuses (visit_id, pass_rate);
+"""
+CENSUS_SOL_PREFIX = "census:"
+
+
+def ensure_census_table(conn: sqlite3.Connection) -> None:
+    conn.executescript(CENSUS_SQL)
+
 
 def open_dag(db_path: str, *, create: bool = False) -> sqlite3.Connection:
     if create:
@@ -241,6 +271,8 @@ def open_dag(db_path: str, *, create: bool = False) -> sqlite3.Connection:
     if create:
         conn.executescript(SCHEMA_SQL)
     ensure_vi_columns(conn)
+    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edges'").fetchone():
+        ensure_census_table(conn)
     return conn
 
 
@@ -1634,6 +1666,12 @@ def collect_stats(conn: sqlite3.Connection, rom: str, dbp: str, pdir: str) -> Di
     n_chunks = conn.execute("SELECT COUNT(*) FROM chunks WHERE rom = ?", (rom,)).fetchone()[0]
     chunk_bytes = conn.execute("SELECT COALESCE(SUM(byte_len), 0) FROM chunks WHERE rom = ?", (rom,)).fetchone()[0]
     n_sols = conn.execute("SELECT COUNT(DISTINCT sol_id) FROM solution_paths").fetchone()[0]
+    has_census = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='seed_censuses'").fetchone()
+    n_census = conn.execute("SELECT COUNT(*) FROM seed_censuses WHERE rom = ?", (rom,)).fetchone()[0] if has_census else 0
+    n_census_visits = (conn.execute("SELECT COUNT(DISTINCT visit_id) FROM seed_censuses WHERE rom = ?", (rom,))
+                       .fetchone()[0] if has_census else 0)
+    n_census_edges = conn.execute("SELECT COUNT(*) FROM edges WHERE rom = ? AND sol_id LIKE ?",
+                                  (rom, CENSUS_SOL_PREFIX + "%")).fetchone()[0]
     raw_logical = int(meta.get("raw_bytes_logical", chunk_bytes))
     pack_files = [fn for fn in os.listdir(pdir) if fn.endswith(".pack")] if os.path.isdir(pdir) else []
     pack_bytes = sum(os.path.getsize(os.path.join(pdir, fn)) for fn in pack_files)
@@ -1660,7 +1698,119 @@ def collect_stats(conn: sqlite3.Connection, rom: str, dbp: str, pdir: str) -> Di
         "dedup_ratio": ratio,
         "master_frames": int(meta.get("master_frames", 0)),
         "master_sha256": meta.get("master_sha256", ""),
+        "seed_censuses": n_census,
+        "seed_census_visits": n_census_visits,
+        "census_edges": n_census_edges,
     }
+
+
+# ---------------------------------------------------------------------------
+# Seed-Census Ingestion (`venturi_cli.py seed-census --ingest-dag`)
+# ---------------------------------------------------------------------------
+
+def _census_chunk(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Tuple[Optional[str], Optional[str], str]:
+    """Return (chunk_hash, visit_id, note) for the census window, reusing an EXISTING chunk only."""
+    h = cen["ref_chunk_hash"]
+    row = conn.execute("SELECT visit_id, num_frames FROM chunks WHERE chunk_hash = ? AND rom = ?", (h, rom)).fetchone()
+    if row is not None and int(row["num_frames"]) == int(cen["frames"]):
+        return h, row["visit_id"], "exact window chunk"
+    return None, cen.get("visit_id"), (
+        "census window inputs are not a stored chunk (movie differs from the DAG master or window is not a "
+        "visit/split chunk): census row stored, no edges added (bootstrap/db-ingest the movie first)")
+
+
+def ingest_census(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Dict[str, Any]:
+    """Insert census summary rows + every verified passing `(rng_in, gt_mod64) -> (rng_out, gt_out)` edge.
+
+    Edges reference the visit's EXISTING `chunk_hash` (zero new `.pack` bytes).  Census edges carry
+    `sol_id = 'census:<visit>:<chunk8>'`, `is_parametric_inv = 1` and are idempotent (INSERT OR REPLACE)."""
+    if cen.get("schema") != "venturi_seed_census_v1":
+        raise ValueError(f"not a seed-census JSON (schema={cen.get('schema')})")
+    if cen.get("rom") != rom:
+        raise ValueError(f"census rom={cen.get('rom')} != --rom {rom}")
+    ensure_census_table(conn)
+    ch, vid, note = _census_chunk(conn, rom, cen)
+    vid = vid or cen.get("visit_id") or f"F{cen['from']}-{cen['to']}"
+    e, r = cen["entry"], cen["ref"]
+    frames = int(cen["frames"])
+    full_visit = bool(cen.get("is_full_visit")) and cen.get("visit_idx") is not None and vid == cen.get("visit_id")
+    idx = int(cen["visit_idx"]) if full_visit else None
+    if not full_visit and ch is not None and len(vid) == 4 and vid[0] == "V" and vid[1:].isdigit():
+        # --from/--to window that IS a whole canonical visit chunk -> attach to the B### boundary nodes.
+        if conn.execute("SELECT 1 FROM edges WHERE chunk_hash = ? AND visit_id = ? AND from_node LIKE 'B%' "
+                        "AND to_node LIKE 'B%'", (ch, vid)).fetchone():
+            full_visit, idx = True, int(vid[1:])
+
+    def from_id(seed: int, gm: int) -> str:
+        if full_visit:
+            return boundary_node_id(idx, seed, gm, e["cf"])
+        return f"C:{vid}:f{cen['from']}:{fmt_rng_hex(seed)}:gt{gm % 64:02d}:cf{int(e['cf']) & 4}"
+
+    def to_id(rng: int, gt: int, cf: int) -> str:
+        if full_visit:
+            return boundary_node_id(idx + 1, rng, gt % 64, cf)
+        return f"C:{vid}:f{cen['to']}:{fmt_rng_hex(rng)}:gt{gt % 64:02d}:cf{int(cf) & 4}"
+
+    def pose_for(prefix: str, fallback: str) -> str:
+        row = conn.execute("SELECT pose_hash FROM nodes WHERE node_id LIKE ? AND rom = ? LIMIT 1",
+                           (prefix + "%", rom)).fetchone()
+        return row["pose_hash"] if row is not None else fallback
+
+    added = skipped_dup = 0
+    sol_id = f"{CENSUS_SOL_PREFIX}{vid}:{cen['ref_chunk_hash'][:8]}"
+    if ch is not None:
+        pin = pose_for(f"B{idx:03d}:" if full_visit else f"C:{vid}:f{cen['from']}:", ch[:16])
+        pout = pose_for(f"B{idx + 1:03d}:" if full_visit else f"C:{vid}:f{cen['to']}:", ch[16:32])
+        for p in cen.get("passing", []):
+            gm_in = int(p["gt_mod64"]) % 64
+            fn_, tn_ = from_id(int(p["seed"]), gm_in), to_id(int(p["rng_out"]), int(p["gt_out"]), int(p["cf_out"]))
+            if conn.execute("SELECT 1 FROM edges WHERE from_node = ? AND to_node = ? AND chunk_hash = ? "
+                            "AND sol_id NOT LIKE ?", (fn_, tn_, ch, CENSUS_SOL_PREFIX + "%")).fetchone():
+                skipped_dup += 1  # identical canonical/parametric edge already present
+                continue
+            upsert_node(conn, node_id=fn_, rom=rom, visit_id=vid, checkpoint_id="boundary" if full_visit else "census",
+                        zone_level=e.get("level", 0), zone_area=e.get("area", 0), stars=e.get("stars", 0),
+                        rng_hex=fmt_rng_hex(p["seed"]), gt_mod64=gm_in, cf=e["cf"], pose_hash=pin, is_canonical=0)
+            nxt = f"V{idx + 1:03d}" if full_visit else vid
+            upsert_node(conn, node_id=tn_, rom=rom, visit_id=nxt, checkpoint_id="boundary" if full_visit else "census",
+                        zone_level=r["exit_level"], zone_area=r["exit_area"], stars=r["stars"],
+                        rng_hex=fmt_rng_hex(p["rng_out"]), gt_mod64=int(p["gt_out"]) % 64, cf=p["cf_out"],
+                        pose_hash=pout, is_canonical=0)
+            insert_edge(conn, edge_id=f"{vid}_census:{int(p['seed']) & 0xFFFF:04x}:gt{gm_in:02d}", rom=rom,
+                        visit_id=vid, from_node=fn_, to_node=tn_, chunk_hash=ch, frame_time=frames,
+                        delta_vs_base=0, is_parametric_inv=1, delta_rng=0,
+                        delta_gt_mod64=(int(p["gt_out"]) - (int(e["gt"]) + int(p["dgt"]))) % 64,
+                        sol_id=sol_id, source_m64=str(cen.get("m64", "")))
+            added += 1
+
+    pass_by_gt: Dict[int, List[Dict[str, Any]]] = {}
+    for p in cen.get("passing", []):
+        pass_by_gt.setdefault(int(p["gt_mod64"]) % 64, []).append(
+            {"seed": int(p["seed"]), "rng_out": int(p["rng_out"]), "gt_out": int(p["gt_out"])})
+    par = cen.get("pareto") or []
+    top = [{k: q.get(k) for k in ("fdiv", "rel", "count", "pct_fails", "cum_pct", "div_kind", "top_object")}
+           for q in par[:10]]
+    top_frame = next((q["fdiv"] for q in par if q.get("fdiv") is not None), None)
+    for b in cen.get("by_gt", []):
+        gm = int(b["gt_mod64"]) % 64
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO seed_censuses (
+                rom, visit_id, gt_mod64, ref_chunk_hash, dgt, win_from, win_to, exit_tol, seeds_tested,
+                pass_count, pass_rate, top_div_frame, top_div_json, passing_seeds_json, edges_added,
+                source_m64, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (rom, vid, gm, cen["ref_chunk_hash"], int(b["dgt"]), int(cen["from"]), int(cen["to"]),
+             int(cen.get("exit_tol", 0)), int(b["tested"]), int(b["pass"]), float(b["pass_rate"]), top_frame,
+             json.dumps(top, separators=(",", ":")), json.dumps(pass_by_gt.get(gm, []), separators=(",", ":")),
+             sum(1 for p in cen.get("passing", []) if int(p["gt_mod64"]) % 64 == gm) if ch else 0,
+             str(cen.get("m64", "")), cen.get("created_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
+        )
+    conn.commit()
+    return {"rom": rom, "visit_id": vid, "chunk_hash": ch, "note": note, "full_visit": full_visit,
+            "census_rows": len(cen.get("by_gt", [])), "edges_added": added, "skipped_existing": skipped_dup,
+            "sol_id": sol_id, "new_pack_bytes": 0}
 
 
 def sync_dag_to_gdrive(
@@ -2044,6 +2194,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     p_st.add_argument("--rom", choices=["jp", "us"], required=True)
     p_st.add_argument("--json", action="store_true")
 
+    p_ic = sub.add_parser("ingest-census", parents=[common],
+                          help="Ingest a `venturi_cli.py seed-census --out` JSON: census rows + passing seed edges (0 new pack bytes)")
+    p_ic.add_argument("--rom", choices=["jp", "us"], required=True)
+    p_ic.add_argument("--json", dest="census_json", required=True, help="seed-census JSON report")
+    p_ic.add_argument("--print-json", action="store_true", help="print the ingest result as JSON")
+
     p_sy = sub.add_parser("sync", help="Sync dag_{rom}.sqlite -> hashmaps/ and packs/{rom}/ -> replays/packs/{rom}/")
     p_sy.add_argument("--rom", choices=["jp", "us", "both"], default="both")
     p_sy.add_argument("--json", action="store_true")
@@ -2194,6 +2350,30 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 f"(saved {res['dedup_saved_bytes']:,}B | dedup ratio {res['dedup_ratio']:.3f}x)"
             )
             print(f"  Master .m64:     {res['master_frames']:,}f (sha256={res['master_sha256'][:16]}...)")
+            print(f"  Seed censuses:   {res['seed_censuses']} (visits={res['seed_census_visits']}, "
+                  f"census-expanded edges={res['census_edges']})")
+        return 0
+
+    if args.cmd == "ingest-census":
+        dbp = dag_db_path(args.rom, args.gates_dir)
+        with open(args.census_json) as fp:
+            cen = json.load(fp)
+        if not os.path.isfile(dbp):
+            sys.stderr.write(f"ERROR: DAG DB not found: {dbp} (run `gpu dag -- bootstrap --rom {args.rom}` first)\n")
+            return 2
+        conn = open_dag(dbp, create=False)
+        try:
+            res = ingest_census(conn, args.rom, cen)
+        finally:
+            conn.close()
+        if args.print_json:
+            print(json.dumps(res, indent=2))
+        else:
+            print(f"[ingest-census] {res['visit_id']} ({args.rom}) -> {dbp}: {res['census_rows']} census row(s), "
+                  f"+{res['edges_added']} edge(s) (skipped {res['skipped_existing']} already present), "
+                  f"chunk={str(res['chunk_hash'])[:12]} new_pack_bytes=0")
+            if res["chunk_hash"] is None:
+                print(f"  NOTE: {res['note']}")
         return 0
 
     if args.cmd == "sync":

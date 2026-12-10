@@ -31,6 +31,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 2. **Pick ONE concrete bottleneck** with a measured frame delta or known structural unlock (check `docs/SWARM_HANDOFF_FINAL.md`, `venturi_cli.py diff`, `venturi_cli.py status --visit V019`, and `venturi_cli.py gpu dag -- stats --rom jp`). Remember: `0f` delta vs `7310M` does NOT mean a star is optimal — check for novel routes/tech too.
 3. **Diagnose BEFORE searching (2 min max — prevents 12-hour stalls!):**
    - **Inspect state & objects:** `venturi_cli.py inspect FILE --frames F1,F2 --objects --radius 5000`.
+   - **Seed-wide divergence census (is this visit RNG-pinned?):** `venturi_cli.py seed-census FILE --rom <jp|us> --visit V081 [--seeds 512|all] [--gt-mods 0,-1|all64] [--out c.json --ingest-dag]` pokes every entry RNG (+`gt` deltas) at the visit entry, replays the movie's own inputs, and prints `PASS X/N`, the **Divergence-Point Pareto** (+ nearest changed `gObjectPool` culprit) and `NEXT:`. `--ingest-dag` stores passing `(rng_in, gt_mod64) -> (rng_out, gt_out)` edges + census rows in `dag_<rom>.sqlite` (reuses the visit chunk, 0 new `.pack` bytes). Diagnostic only, never a result.
    - **Audit Atlas + Critical Lens Telemetry (Mandatory):** `venturi_cli.py audit-atlas ATLAS REF.m64 --rom <jp|us>` (enforces ROM match, `0f` root fallthrough, `<= 1.0%` controllable loops, AND prints `CRITICAL LENS TELEMETRY` / `RNG LENS TELEMETRY`). Fix any `[DEAD]` or `[FLICKER]` lens in your target visit BEFORE launching search! Always use a ROM-matched full atlas (`engine/atlases/star120_jp.json` or `star120_us.json`), never throwaway micro-atlases.
    - **Zero-Tolerance Non-`Stage` Lens Bloat Guardrails (`v81–v84`, enforced in `engine/src/validate.rs` + `diagnose`):**
      * **Zero spatial/sector grids outside `Stage`:** `PhaseLens`, `Tech*`, `*Blj*`, `*HyperWalk*`, `Lens`, `Boss` MUST leave `grid_log2: 0`, `boss_grid_log2: 0`, `yaw_sectors: 0`, `sectors: 0` (the validator warns without `"allow_spatial_grid": true`).
@@ -80,6 +81,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 | Find exact divergence frame | `python3 tools/venturi_cli.py diff <a.m64> <b.m64> --rom <jp\|us>` |
 | Audit atlas loops, `[DEAD]`/`[FLICKER]` lens telemetry | `python3 tools/venturi_cli.py audit-atlas <atlas.json> <ref.m64> --rom <jp\|us>` |
 | Test RNG / GT invariance | `python3 tools/venturi_cli.py invariance <file.m64> --at <frame> --trials 20 --mode both` |
+| Seed-wide pass/divergence census (+ DAG edges) | `python3 tools/venturi_cli.py seed-census <file.m64> --rom <jp\|us> --visit V081 --seeds all --gt-mods 0,-1 --out c.json --ingest-dag` |
 | Export best cell from run dir | `python3 tools/venturi_cli.py export runs/<x>/run --stars <N> --out <out.m64>` |
 | `cf=0x0` bulk-freewheel lockstep porter (`9,566 fps`) | `/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python tools/jp_port/port_cf0_lockstep.py --help` |
 | Bidirectional camera-mode converter (`cf=0x0` ↔ `cf=0x4`) | `python3 tools/venturi_cli.py convert-cam -- --help` (`tools/convert_camera_mode.py`) |

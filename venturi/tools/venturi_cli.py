@@ -21,6 +21,7 @@ Quick start (copy-paste):
     python3 tools/venturi_cli.py invariance my.m64 --at 133074 --trials 20 --mode both
     python3 tools/venturi_cli.py diff a.m64 b.m64 --from-a 1000 --from-b 1000 --max-frames 5000
     python3 tools/venturi_cli.py inspect my.m64 --frames 100,200 --objects
+    python3 tools/venturi_cli.py seed-census my.m64 --rom jp --visit V081 --seeds 512 --gt-mods 0,-1
     python3 tools/venturi_cli.py viewer-url my.m64 --start 133000
     python3 tools/venturi_cli.py audit-atlas engine/atlases/star120_jp.json runs/jp120_m1_star33.m64
     python3 tools/venturi_cli.py export runs/<atlas_search_run_dir> --stars 17 --out s17.m64
@@ -4472,6 +4473,12 @@ def cmd_lag_post(args):
     return _run_tool_script("lag_postprocess.py", args.extra)
 
 
+def cmd_seed_census(args):
+    """Seed-wide divergence census (tools/seed_census.py); flags are forwarded verbatim."""
+    import seed_census
+    return seed_census.main(list(args.extra or []))
+
+
 def cmd_publish(args):
     """One-command viewer + README publish (tools/publish_viewer.py)."""
     import publish_viewer
@@ -4974,6 +4981,18 @@ def main(argv=None):
              "pass all flags after `--` (see `python3 tools/lag_postprocess.py --help`).")
     sp.add_argument("extra", nargs="*", help="arguments forwarded after `--` to tools/lag_postprocess.py")
 
+    sp = add("seed-census", cmd_seed_census,
+             "Seed-wide divergence census: poke every entry RNG (+gt deltas) at a visit/window entry, replay the movie's own "
+             "inputs, report PASS X/N, divergence Pareto + gObjectPool culprit, and optionally ingest passing edges into the DAG.",
+             "examples:\n"
+             "  venturi_cli.py seed-census my.m64 --rom jp --visit V081                      # 512-seed triage (~10s)\n"
+             "  venturi_cli.py seed-census my.m64 --rom jp --visit V081 --seeds all --gt-mods 0,-1 \\\n"
+             "      --out runs/census_v081.json --ingest-dag                              # + DAG edges/census rows\n"
+             "  venturi_cli.py seed-census my.m64 --rom us --from 104008 --to 104668 --seeds 2048 --exit-tol 5\n"
+             "  venturi_cli.py gpu dag -- ingest-census --rom jp --json runs/census_v081.json  # ingest later\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py seed-census --help` for the full list.")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/seed_census.py")
+
     sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
              "examples:\n"
              "  venturi_cli.py archive status                        # Drive quota + bundle counts\n"
@@ -5007,6 +5026,11 @@ def main(argv=None):
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken
     # for this CLI's own options or positionals.
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "seed-census":
+        # Forward verbatim (incl. --help) so `seed-census --help` shows tools/seed_census.py's full help.
+        import seed_census
+        rest = argv[1:]
+        return seed_census.main([a for a in rest if a != "--"])
     passthru = []
     if "--" in argv:
         i = argv.index("--")
