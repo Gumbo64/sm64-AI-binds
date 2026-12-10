@@ -4462,6 +4462,12 @@ def cmd_lag_post(args):
     return _run_tool_script("lag_postprocess.py", args.extra)
 
 
+def cmd_publish(args):
+    """One-command viewer + README publish (tools/publish_viewer.py)."""
+    import publish_viewer
+    return publish_viewer.cmd_publish(args)
+
+
 def cmd_archive(args):
     act = args.action
     if act == "status":
@@ -4962,6 +4968,18 @@ def main(argv=None):
     sp.add_argument("--min-age-min", type=float, default=60.0, help="offload-old: minimum age in minutes (default 60)")
     sp.add_argument("--min-mb", type=float, default=100.0, help="offload-old: minimum uncompressed size in MB (default 100)")
     sp.add_argument("--dry-run", action="store_true", help="offload-old: pack & verify upload without deleting local")
+
+    sp = add("publish", cmd_publish,
+             "One-command auto-publish: Frame-0 verify, +1f Mupen64Plus twins, VI cache, runs_manifest.json + pair deltas, "
+             "index.json, README benchmark table, npm test/build, commit (+push).",
+             "examples:\n"
+             "  venturi_cli.py publish --dry-run                    # resolve + hash + plan, write nothing\n"
+             "  venturi_cli.py publish --no-push                    # publish current winners, commit locally only\n"
+             "  venturi_cli.py publish --us-frames runs/ds_swarm/shared_notes/us_v89_frames_128783_cf0.m64 --no-push\n"
+             "defaults: --us-frames/--us-vi = shared_notes/us_v88_vi_267189.m64, --jp-frames/--jp-vi = master_live_120star_jp.m64.\n"
+             "every step is cached by SHA-256 (VI traces in sm64-viewer/frontend/public/delta/vi_<id>.json).")
+    import publish_viewer
+    publish_viewer.add_publish_args(sp)
 
     # Split off pass-through args at the first bare `--` BEFORE argparse sees them, so flags meant for
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken

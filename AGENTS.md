@@ -87,6 +87,7 @@ Python: `python3 tools/venturi_cli.py ...` auto-re-execs into the project venv. 
 | GPU gate tools (`mitm`, `midlevel`, `reorg`, `stitch`) | `python3 tools/venturi_cli.py gpu <mitm\|midlevel\|reorg\|stitch\|db-solve> -- --help` |
 | Full-Game Replay DAG (`bootstrap`, `query`, `reconstruct`, `stats`) | `python3 tools/venturi_cli.py gpu dag -- <stats\|bootstrap\|query\|reconstruct> --rom <jp\|us>` |
 | Cloud Drive (`gdrive:sm64_rclone/{hashmaps,replays}`) | `python3 tools/venturi_cli.py archive <status\|sync-db\|push\|pull\|offload-old>` |
+| One-command viewer + README publish (Frame-0 verify, `+1f` twins, VI cache, `runs_manifest.json`, pair deltas, README 2D table, npm test/build, commit) | `python3 tools/venturi_cli.py publish [--us-frames P --us-vi P --jp-frames P --jp-vi P] [--dry-run] [--no-build] [--no-push]` |
 
 ## Deep Guides & Skills (Read the Relevant One Before Deep Work)
 
