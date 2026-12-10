@@ -232,6 +232,8 @@ class DiagnoseDirectiveTests(unittest.TestCase):
                     {"name": "BitSFerrisPlats", "kind": "PhaseLens", "cells": 5000, "target_hits": 0, "distinct_vals": 900},
                     {"name": "PinnedPreBOB", "kind": "RngLens", "cells": 1200, "target_hits": 0, "distinct_vals": 8},
                     {"name": "DiversityTTCLower", "kind": "RngLens", "cells": 2000, "target_hits": 0, "distinct_vals": 8},
+                    # 16v only (below the RngLens 24v cap) but 45% of all cells: still bloat!
+                    {"name": "TTCLowerRng", "kind": "RngLens", "cells": 4500, "target_hits": 0, "distinct_vals": 16},
                 ],
             }))
             (run_dir / "cmd.txt").write_text(
@@ -249,6 +251,8 @@ class DiagnoseDirectiveTests(unittest.TestCase):
             self.assertEqual(findings["cf_flip"]["level"], "WARN")
             self.assertIn("lens_bloat", findings)
             self.assertIn("BitSFerrisPlats", findings["lens_bloat"]["msg"])
+            # AGENTS.md: >40% of cells is bloat for ANY non-Stage lens, even at 16v.
+            self.assertIn("TTCLowerRng", findings["lens_bloat"]["msg"])
             self.assertIn("rng_lens_zero_hits", findings)
             self.assertIn("PinnedPreBOB", findings["rng_lens_zero_hits"]["msg"])
             # Route-independent diversity RngLens with no target_seeds must NOT false-alarm!

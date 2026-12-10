@@ -1879,6 +1879,50 @@ impl Objective for ReachRoute<'_> {
 /// in a single hop, bounded only by `carry_end` / `speed_to` / `guide_to` /
 /// `trial_goal`, genuine divergence, or [`DominanceTracker`].
 pub(crate) const PROP_HOP_MAX_SPAN: usize = usize::MAX;
+/// Hard simulated-frame budget for ONE coordinator-side propagation pass
+/// (`propagate_bounded`). `PROP_HOP_MAX_SPAN` is unlimited (v85 freewheeling), so
+/// a single hop can otherwise span the whole 120-star route (100k+ frames) and,
+/// with up to 6 waits per anchor, monopolise the main thread for minutes with no
+/// progress output (workers idle). The budget is deterministic (frames, never
+/// wall-clock), so search results stay reproducible. The pass simply yields and
+/// resumes on the next `propagate_bounded` call, which happens after every merge.
+pub(crate) const PROP_CALL_FRAME_BUDGET: u64 = 50_000;
+/// Deterministic work budget shared by every inverse-propagation hop inside one
+/// `propagate_bounded` pass (see [`PROP_CALL_FRAME_BUDGET`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct PropBudget {
+    remaining: u64,
+}
+
+impl PropBudget {
+    #[inline]
+    pub fn new(frames: u64) -> Self {
+        Self { remaining: frames }
+    }
+
+    /// Charges `frames` to the budget. Returns `false` (and clamps to zero) when
+    /// the request does not fit, so a `while budget.spend(1) {}` drain always
+    /// terminates in at most the initial number of frames.
+    #[inline]
+    pub fn spend(&mut self, frames: u64) -> bool {
+        if frames > self.remaining {
+            self.remaining = 0;
+            return false;
+        }
+        self.remaining -= frames;
+        true
+    }
+
+    #[inline]
+    pub fn exhausted(&self) -> bool {
+        self.remaining == 0
+    }
+
+    #[inline]
+    pub fn remaining(&self) -> u64 {
+        self.remaining
+    }
+}
 /// Initial controllable-frame grace window before dominance early-cutoff activates
 /// (gives analytical rejoins room to land cleanly).
 pub(crate) const PROP_STALE_GRACE: usize = 24;
@@ -5189,6 +5233,38 @@ mod tests {
         let mut s = st([x, 0.0, 0.0], 0.0, level, 1, 0);
         (s.frame, s.stars) = (f, stars);
         s
+    }
+
+    #[test]
+    fn prop_budget_bounds_unlimited_freewheel_spans() {
+        // `PROP_HOP_MAX_SPAN` is `usize::MAX` (v85 unlimited freewheeling): the
+        // per-pass frame budget is the only deterministic bound on a hop that
+        // spans an entire 120-star route, so it must always drain to zero.
+        let route_span = 128_000usize;
+        let mut budget = PropBudget::new(PROP_CALL_FRAME_BUDGET);
+        let mut advanced = 0usize;
+        let mut r_idx = 0usize;
+        while r_idx < route_span && budget.spend(1) {
+            r_idx += 1;
+            advanced += 1;
+        }
+        assert_eq!(advanced as u64, PROP_CALL_FRAME_BUDGET, "must stop exactly at the budget");
+        assert!(budget.exhausted());
+        assert!(r_idx < route_span, "the budget must cut a full-route hop short");
+    }
+
+    #[test]
+    fn prop_budget_never_overspends() {
+        let mut b = PropBudget::new(10);
+        assert!(b.spend(4));
+        assert_eq!(b.remaining(), 6);
+        assert!(!b.spend(7));
+        assert_eq!(b.remaining(), 0);
+        assert!(b.exhausted());
+        assert!(!b.spend(1));
+        // A zero budget stops before any work.
+        let mut z = PropBudget::new(0);
+        assert!(!z.spend(1));
     }
 
     #[test]

@@ -541,6 +541,18 @@ impl Objective for WhompPound {
         // takes the fight once he leaves act 0. Requiring a real hp drop as well put
         // `Done` beyond the 300f horizon, so it never met: `Done` is that hand-off.
         let handoff = super::tech::enabled("whomphits");
+        // v94 (`21 tried / 0 met`): the hand-off itself is still past the 300f GA
+        // horizon because JP spends 186f in `READING_NPC_DIALOG` plus 248f of
+        // `time_stop` before the King leaves act 0. The approach is over the moment
+        // his dialog OPENS near him, so credit `Done` there instead.
+        if handoff
+            && s.in_dialog()
+            && let Some(o) = self.f.get(s)
+            && o.action == WHOMP_INIT
+            && s.dist(o.pos) <= WHOMP_DIALOG_RADIUS + 150.0
+        {
+            return Eta::Done;
+        }
         match self.f.hit(s, start, |o0, o| o.action >= WHOMP_DIE || (handoff && o0.action == WHOMP_INIT && o.action != WHOMP_INIT)) {
             Ok(o) if handoff && o.action == WHOMP_INIT => {
                 Eta::Frames(frames_for((s.dist(o.pos) - WHOMP_DIALOG_RADIUS).max(0.0)) + DIALOG_FRAMES)
@@ -1708,6 +1720,15 @@ mod tests {
         assert!(falls(&fi), "intro ETA must fall: {fi:?}");
         assert!(fi[0] < 300.0, "the intro must fit the 300f GA horizon: {fi:?}");
         assert_eq!(wi.target_star(), Some((2, 0)));
+        // v94: dialog OPEN near him is already Done (the 186f dialog + 248f time_stop
+        // cannot fit the 300f horizon, which kept the post-dialog hand-off at 0 met).
+        let mut talking = pound(WHOMP_INIT, 3, [0.0, 0.0, 550.0], obrrt_core::layout::ACT_READING_NPC_DIALOG);
+        talking.dialog = 114;
+        assert_eq!(wi.eta(&talking, &intro[0], &mut Mem::default()), Eta::Done);
+        // ... but not from far away (the approach is not done yet).
+        let mut far_talk = talking.clone();
+        far_talk.pos = [0.0, 0.0, 2500.0];
+        assert!(matches!(wi.eta(&far_talk, &intro[0], &mut Mem::default()), Eta::Frames(f) if f > 0.0));
         let mut away = traj[1].clone();
         away.area = 2;
         assert_eq!(fold(&w, &[traj[0].clone(), away]).1[1], Eta::Lost);

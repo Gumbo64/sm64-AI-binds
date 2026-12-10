@@ -3286,7 +3286,10 @@ def diagnose_run(run_dir, replay=True):
                 bloat_hits.append(f"{nm}(PhaseLens {vals}v/{cells}c — set grid_log2=0, yaw_sectors=0)")
             elif kind == "RngLens" and vals > 24:
                 bloat_hits.append(f"{nm}(RngLens {vals}v/{cells}c — cap rng_buckets*gt_mod<=24)")
-            elif vals >= 24 and cells >= 500 and share > 0.40:
+            elif cells >= 500 and share > 0.40:
+                # AGENTS.md: ANY non-Stage lens at >40% of cells is bloat,
+                # regardless of how few distinct values it has (e.g. a 16v
+                # RngLens holding 82% of a visit's cells with 0 target hits).
                 bloat_hits.append(f"{nm}({vals}v, {share:.0%} of {total_cells} cells)")
             if kind == "RngLens" and cells >= 500 and hits == 0 and nm in rng_targets_configured:
                 rng_zero_hits.append(f"{nm}({cells}c/0h/{vals}v)")

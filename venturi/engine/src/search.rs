@@ -2423,7 +2423,7 @@ impl Search {
     /// unlimited from `src` along the human guide with camera-yaw compensation,
     /// dialog/load auto-sync, and up to 4 zero-GA analytical inverse rejoins!
     /// Returns `(rollout, span, finished, goal_reached)`.
-    fn play_guide_graft(&mut self, src: usize, start_idx: usize, wait: usize, max_frames: usize) -> Result<(Rollout, usize, bool, bool)> {
+    fn play_guide_graft(&mut self, src: usize, start_idx: usize, wait: usize, max_frames: usize, budget: &mut crate::speed::PropBudget) -> Result<(Rollout, usize, bool, bool)> {
         struct PropCheckpoint {
             save: SaveState,
             j: usize,
@@ -2620,6 +2620,11 @@ impl Search {
         let mut iters = 0usize;
         let mut prev_r_trig = false;
         while wait_ok && j < last && inputs.len() < max_total && iters < max_iters {
+            // Deterministic per-pass work budget (`max_frames` can be
+            // `PROP_HOP_MAX_SPAN = usize::MAX`): never spin past the pass budget.
+            if !budget.spend(1) {
+                break;
+            }
             iters += 1;
             if cell_frames + inputs.len() as u32 + 1 >= self.archive.trial_cap {
                 break;
@@ -2788,7 +2793,7 @@ impl Search {
             if want_rejoin && rejoins < max_rejoins && let Some(ref c) = cp {
                 let pre_rejoin_save = (!hard_abort).then(|| game.save_state());
                 inv_rejoins_tried += 1;
-                if let Some((bridge, matched_k, _)) = crate::speed::try_analytical_rejoin(
+                if let Some((bridge, matched_k, rejoin_sim)) = crate::speed::try_analytical_rejoin(
                     game,
                     &self.tree,
                     &route,
@@ -2805,6 +2810,7 @@ impl Search {
                     None,
                     &mut rejoin_sim_frames,
                 ) {
+                    budget.spend(rejoin_sim);
                     inv_rejoins_hit += 1;
                     rejoins += 1;
                     inputs.truncate(c.inputs_len);
@@ -3537,8 +3543,8 @@ impl Search {
     /// frames or a short soft-funnel GA bridge — AND closed-loop inverse tracking +
     /// up to 4 zero-GA analytical inverse rejoins!), stopping early if Mario dies or
     /// drifts outside the route track for 45 consecutive controllable frames.
-    fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad]) -> Result<(Rollout, bool)> {
-        self.play_suffix_on_route(src, e_idx, suffix, prefix, None)
+    fn play_suffix(&mut self, src: usize, e_idx: usize, suffix: &[GamePad], prefix: &[GamePad], budget: &mut crate::speed::PropBudget) -> Result<(Rollout, bool)> {
+        self.play_suffix_on_route(src, e_idx, suffix, prefix, None, budget)
     }
 
     fn play_suffix_on_route(
@@ -3548,6 +3554,7 @@ impl Search {
         suffix: &[GamePad],
         prefix: &[GamePad],
         route_override: Option<&crate::speed::Route>,
+        budget: &mut crate::speed::PropBudget,
     ) -> Result<(Rollout, bool)> {
         struct PropCheckpoint {
             save: SaveState,
@@ -3782,6 +3789,12 @@ impl Search {
         let max_iters = span_rem.saturating_add(1024);
         let mut iters = 0usize;
         while prefix_ok && r_idx < last && inputs.len() < max_total && iters < max_iters {
+            // Deterministic per-pass work budget: an unlimited freewheeling hop
+            // (`PROP_HOP_MAX_SPAN = usize::MAX`) must never monopolise the main
+            // thread past `PROP_CALL_FRAME_BUDGET`; the pass resumes next merge.
+            if !budget.spend(1) {
+                break;
+            }
             iters += 1;
             let step_t = inputs.len();
             if cell_frames + step_t as u32 + 1 >= self.archive.trial_cap {
@@ -3920,7 +3933,7 @@ impl Search {
             {
                 let pre_rejoin_save = (!hard_abort).then(|| game.save_state());
                 inv_rejoins_tried += 1;
-                if let Some((bridge, matched_k, _)) = crate::speed::try_analytical_rejoin(
+                if let Some((bridge, matched_k, rejoin_sim)) = crate::speed::try_analytical_rejoin(
                     game,
                     &self.tree,
                     r,
@@ -3937,6 +3950,7 @@ impl Search {
                     None,
                     &mut rejoin_sim_frames,
                 ) {
+                    budget.spend(rejoin_sim);
                     inv_rejoins_hit += 1;
                     rejoins += 1;
                     inputs.truncate(c.inputs_len);
@@ -4059,6 +4073,9 @@ impl Search {
         if share <= 0.0 {
             return Ok(());
         }
+        // One deterministic frame budget shared by ALL inverse-propagation hops of
+        // this pass (unlimited freewheeling spans are bounded per call, not globally).
+        let mut budget = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
         if self.speed.is_none() {
             // Unsolved Explore regime: light subtree propagation of improved cells'
             // children capped at `share` (~12%) of total frames.
@@ -4136,6 +4153,7 @@ impl Search {
                         g_idx,
                         wait,
                         crate::speed::PROP_HOP_MAX_SPAN,
+                        &mut budget,
                     )?;
                     let n = r.inputs.len() as u64;
                     let m = self.archive.merge_part(r).unwrap_or_default();
@@ -4224,7 +4242,7 @@ impl Search {
             let mut max_played = 0usize;
             for &wait in waits {
                 let idle = vec![GamePad::new(0, 0, 0); wait];
-                let (r, finished) = self.play_suffix(cell as usize, e_idx, &suffix, &idle)?;
+                let (r, finished) = self.play_suffix(cell as usize, e_idx, &suffix, &idle, &mut budget)?;
                 let played = r.inputs.len();
                 let n = played as u64;
                 let m = self.archive.merge_part(r).unwrap_or_default();
@@ -4292,7 +4310,7 @@ impl Search {
                                         let bridge: Vec<GamePad> =
                                             att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
                                         if !bridge.is_empty() && cell_frames + (bridge.len() as u32) < gate_record {
-                                            let (r, _finished) = self.play_suffix(cell as usize, gate, &gate_suffix, &bridge)?;
+                                            let (r, _finished) = self.play_suffix(cell as usize, gate, &gate_suffix, &bridge, &mut budget)?;
                                             let played = r.inputs.len();
                                             let n = played as u64;
                                             let m = self.archive.merge_part(r).unwrap_or_default();
@@ -4330,6 +4348,10 @@ impl Search {
             let Some((cell, m)) = self.speed.as_mut().and_then(|sp| sp.pop_pose_prop()) else {
                 break;
             };
+            // Charge the budget on EVERY pop (also skipped ones), otherwise a
+            // queue of out-of-window / short entries is drained in full while
+            // `pose_budget` never decreases.
+            pose_budget -= 1;
             if !self.propagation_in_window(cell) {
                 continue;
             }
@@ -4339,11 +4361,10 @@ impl Search {
             if m + 1 >= inc.inputs.len() {
                 continue;
             }
-            pose_budget -= 1;
             let suffix = inc.inputs[m + 1..].to_vec();
             for &wait in &[0usize, 1] {
                 let idle = vec![GamePad::new(0, 0, 0); wait];
-                let (r, finished) = self.play_suffix_on_route(cell as usize, m, &suffix, &idle, Some(inc.as_ref()))?;
+                let (r, finished) = self.play_suffix_on_route(cell as usize, m, &suffix, &idle, Some(inc.as_ref()), &mut budget)?;
                 let played = r.inputs.len();
                 let n = played as u64;
                 let res = self.archive.merge_part(r).unwrap_or_default();
@@ -5361,7 +5382,8 @@ mod freewheel_tests {
             s.frame += 5;
         }
         let route = crate::speed::Route::new("grounds_suffix".into(), 0, route_inputs, &route_sts, &search_s.tree);
-        let (r_suf, finished_suf) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route))?;
+        let mut budget_s = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
+        let (r_suf, finished_suf) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route), &mut budget_s)?;
         assert!(finished_suf, "locked-on play_suffix must finish cleanly across all 1,300f");
         assert_eq!(
             r_suf.inputs.len(),
@@ -5372,7 +5394,8 @@ mod freewheel_tests {
 
         // 2. `play_suffix` with `trial_goal` already satisfied in Castle Grounds (L16 A1) MUST stop immediately!
         search_s.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
-        let (r_suf_g, finished_suf_g) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route))?;
+        let mut budget_sg = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
+        let (r_suf_g, finished_suf_g) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route), &mut budget_sg)?;
         assert!(finished_suf_g, "play_suffix hitting trial_goal must report finished=true");
         assert!(
             r_suf_g.inputs.len() <= 2,
@@ -5403,8 +5426,9 @@ mod freewheel_tests {
             obrrt_core::version::current(),
         )?;
 
+        let mut budget_g = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
         let (r_gg, span_gg, fin_gg, goal_gg) =
-            search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN)?;
+            search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN, &mut budget_g)?;
         assert!(fin_gg && !goal_gg, "locked-on play_guide_graft must reach guide end cleanly");
         assert_eq!(
             span_gg, SPAN,
@@ -5421,8 +5445,9 @@ mod freewheel_tests {
         );
 
         search_g.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        let mut budget_gs = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
         let (r_gg_stop, _, fin_gg_stop, goal_gg_stop) =
-            search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN)?;
+            search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN, &mut budget_gs)?;
         assert!(fin_gg_stop && goal_gg_stop, "play_guide_graft must report goal_reached=true");
         assert!(
             r_gg_stop.inputs.len() <= 2,

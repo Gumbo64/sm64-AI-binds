@@ -250,7 +250,7 @@ fn rng_chokepoint_lenses(level: u16, area: u8) -> Vec<Value> {
             sphere("RRMazeCruiserSplitRng", "Central Maze / Cruiser split hub (matches RRCarpetHub).", [1100.0, 920.0, -160.0], 750.0, 16, 0, 1, Some((15, 95))),
         ],
         (14, 1) => vec![
-            boxed("TTCLowerRng", "Lower cog/pendulum choke — proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds.", [-1200.0, -4800.0, -1200.0], [1800.0, -3000.0, 1600.0], 16, Some((0, 100))),
+            boxed("TTCLowerRng", "Lower cog/pendulum choke — proven 6.37x cells in Rung 4 (#109); accepts Op-8 target_seeds. v94: y_max -3000 -> -4100 (silent after the BLJ launch).", [-1200.0, -4800.0, -1200.0], [1800.0, -4100.0, 1600.0], 16, Some((0, 100))),
             boxed("TTCMidChokeRng", "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109).", [-1600.0, -2500.0, -1600.0], [1600.0, 1200.0, 1600.0], 24, Some((0, 100))),
             boxed("TTCUpperCogRng", "Upper Thwomp / Moving Bars / Spinner cog choke.", [-1600.0, 1400.0, -1600.0], [1600.0, 3800.0, 1600.0], 16, Some((0, 100))),
         ],
