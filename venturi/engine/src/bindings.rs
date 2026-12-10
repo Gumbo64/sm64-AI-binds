@@ -135,6 +135,9 @@ pub(crate) fn objectives(
         })
             .map(Arc::<dyn Objective>::from)
     })
+    // v106: `Inverse::FollowGuide` is implicitly available whenever a guide route is
+    // loaded (no atlas edits); `ga::eligible_*` applies weights / excludes / `--only-kinds`.
+    .chain(crate::follow_guide::objective(route, st))
     .collect()
 }
 

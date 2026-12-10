@@ -865,6 +865,7 @@ fn is_snap_excluded(kind: &str) -> bool {
     matches!(
         kind,
         "Inverse::GoTo"
+            | "Inverse::FollowGuide"
             | "Inverse::Arc"
             | "Inverse::Wallkick"
             | "Inverse::Wallclip"
@@ -1357,7 +1358,34 @@ fn eligible_with_bindings_opts(
             (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
         })
         .collect();
+    let scored = yield_follow_guide_to_near_star(st, scored);
     apply_explicit_high_weight_floors(rebalance_instance_mass(st, scored))
+}
+
+/// ETA (frames) under which a `Star::Collect` counts as "immediately collectable".
+pub(crate) const FOLLOW_GUIDE_STAR_YIELD_ETA: f64 = 90.0;
+
+/// v106: never let `Inverse::FollowGuide` starve a `Star::Collect` that is
+/// immediately collectable: cap its weight at a quarter of the near-star mass and
+/// drop its explicit-weight floor for this cell.
+pub(crate) fn yield_follow_guide_to_near_star(
+    st: &St,
+    mut scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)>,
+) -> Vec<(Arc<dyn Objective>, f64, Option<f64>)> {
+    let near_star: f64 = scored
+        .iter()
+        .filter(|(o, _, _)| o.kind() == "Star::Collect" && start_eta(o.as_ref(), st) <= FOLLOW_GUIDE_STAR_YIELD_ETA)
+        .map(|(_, w, _)| *w)
+        .sum();
+    if near_star > 0.0 {
+        for (o, w, floor) in scored.iter_mut() {
+            if o.kind() == crate::follow_guide::KIND {
+                *w = w.min(0.25 * near_star);
+                *floor = None;
+            }
+        }
+    }
+    scored
 }
 
 /// Index drawn with probability ∝ weight.
