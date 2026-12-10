@@ -88,6 +88,70 @@ const EXPLICIT_HIGH_WEIGHT_TRIALS: u64 = 25;
 const EXPLICIT_FLOOR_COMBINED_CAP: f64 = 0.45;
 const EXPLICIT_FLOOR_PER_KIND_CAP: f64 = 0.15;
 
+/// v97: per-object directive kinds that spawn one candidate per live object near Mario
+/// (`Coin::Collect`: one per `INTERACT_COIN`) keep at most this many instances' worth of pick
+/// mass. Live v96 `run_sl100c_sweep_8m` (JP SL meadow, seed `seed_f104764`): 117 meadow coins
+/// x `Coin::Collect` w=56 took 68% of the pick mass on every riding-shell cell, leaving
+/// `Coins::ShellMeadowSweep` 6.7% and `Shell::Drive` 0.08%; with only ~90 riding cells
+/// (`SLShell:90c`) in 8 min both got 0 tries.
+pub(crate) const PER_OBJECT_KIND_MASS_CAP: f64 = 4.0;
+
+/// Directive kinds generated once per nearby object (their summed weight grows with the
+/// object count, not with how useful the kind is).
+fn is_per_object_kind(kind: &str) -> bool {
+    kind == "Coin::Collect"
+}
+
+/// While Mario rides a Koopa shell (`ACT_FLAG_RIDING_SHELL`, `0x0001_0000`, set in
+/// `ACT_RIDING_SHELL_GROUND` `0x2081_0446` / `_JUMP` `0x0281_089A` / `_FALL` `0x0081_089B`),
+/// shell-riding directives get at least this share of the pick mass: riding cells are rare
+/// in the archive, so each one must actually try the shell route.
+pub(crate) const SHELL_RIDE_MIN_SHARE: f64 = 0.35;
+
+fn is_shell_ride_kind(kind: &str) -> bool {
+    matches!(kind, "Coins::ShellMeadowSweep" | "Shell::Drive")
+}
+
+/// v97 fix for the `0`-try `Coins::ShellMeadowSweep` / `Shell::Drive` gate (see
+/// [`PER_OBJECT_KIND_MASS_CAP`]): caps per-object kinds at `PER_OBJECT_KIND_MASS_CAP`
+/// instances' worth of mass (relative weights within the kind preserved), then, on
+/// riding-shell states, lifts shell-riding kinds to `SHELL_RIDE_MIN_SHARE` combined.
+pub(crate) fn rebalance_instance_mass(
+    st: &St,
+    mut scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)>,
+) -> Vec<(Arc<dyn Objective>, f64, Option<f64>)> {
+    let mut count: BTreeMap<&'static str, (usize, f64, f64)> = BTreeMap::new();
+    for (o, w, _) in &scored {
+        if is_per_object_kind(o.kind()) {
+            let e = count.entry(o.kind()).or_insert((0, 0.0, 0.0));
+            e.0 += 1;
+            e.1 += *w;
+            e.2 = e.2.max(*w);
+        }
+    }
+    for (o, w, _) in scored.iter_mut() {
+        if let Some(&(n, sum, max_w)) = count.get(o.kind())
+            && n as f64 > PER_OBJECT_KIND_MASS_CAP
+            && sum > 0.0
+        {
+            *w *= (PER_OBJECT_KIND_MASS_CAP * max_w / sum).min(1.0);
+        }
+    }
+    if st.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
+        let total: f64 = scored.iter().map(|(_, w, _)| *w).sum();
+        let shell: f64 = scored.iter().filter(|(o, _, _)| is_shell_ride_kind(o.kind())).map(|(_, w, _)| *w).sum();
+        if shell > 0.0 && total > shell && shell / total < SHELL_RIDE_MIN_SHARE {
+            let scale = SHELL_RIDE_MIN_SHARE * (total - shell) / ((1.0 - SHELL_RIDE_MIN_SHARE) * shell);
+            for (o, w, _) in scored.iter_mut() {
+                if is_shell_ride_kind(o.kind()) {
+                    *w *= scale;
+                }
+            }
+        }
+    }
+    scored
+}
+
 /// Applies a proportional minimum selection share floor to active, explicitly high-weighted
 /// directive kinds (`atlas_w >= 10.0`, not yet past their fair 25-try dead-cooling budget)
 /// so low-`obj_weight` tech directives (`Tech::BljAny`, `WallKick::Climb`, etc.) are never
@@ -1161,7 +1225,7 @@ fn eligible_with_bindings_opts(
             (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
         })
         .collect();
-    apply_explicit_high_weight_floors(scored)
+    apply_explicit_high_weight_floors(rebalance_instance_mass(st, scored))
 }
 
 /// Index drawn with probability ∝ weight.
@@ -1862,6 +1926,110 @@ mod speedbuild_ga_tests {
             cands_enabled.iter().any(|(o, w)| o.kind() == "Tech::BooOverlap" && *w > 0.0),
             "Tech::BooOverlap must activate with positive weight when enabled in atlas"
         );
+    }
+
+    /// v97 regression (live v96 `run_sl100c_sweep_8m`, JP seed `seed_f104764`): on a
+    /// riding-shell SL meadow cell (`ACT_RIDING_SHELL_GROUND` `0x2081_0446`, 27c, 113 live
+    /// `bhvMovingYellowCoin` `interact=0x10` coins) `Coins::ShellMeadowSweep` and `Shell::Drive`
+    /// are generated and eligible, and per-object `Coin::Collect` no longer drowns them
+    /// (v96: 68% / 6.7% / 0.08% of the pick mass -> 0 tries).
+    #[test]
+    fn shell_meadow_sweep_not_drowned_by_per_coin_collect_on_riding_cells() {
+        use obrrt_core::layout::{ACT_FLAG_RIDING_SHELL, INTERACT_COIN, INTERACT_KOOPA_SHELL};
+        // The riding flag is bit 16 in all three riding actions.
+        for act in [0x2081_0446u32, 0x0281_089A, 0x0081_089B] {
+            assert_ne!(act & ACT_FLAG_RIDING_SHELL, 0, "{act:#x}");
+        }
+        assert_eq!(ACT_FLAG_RIDING_SHELL, 0x0001_0000);
+
+        let mario = [-2412.0, 1142.0, -3695.0];
+        let mk = |bhv: &str, slot: u16, pos: [f32; 3], it: u32, action: i32| {
+            let mut o = crate::testutil::obj(bhv, slot, pos);
+            o.interact_type = it;
+            o.action = action;
+            o
+        };
+        let mut objs = vec![mk("bhvKoopaShell", 96, mario, INTERACT_KOOPA_SHELL, 1)];
+        // Dense meadow cloud (100 coins in a 10x10, 60u grid) ~900u east of Mario ...
+        let dense_c = [-1500.0f32, 1142.0, -3695.0];
+        for i in 0..100u16 {
+            let (gx, gz) = ((i % 10) as f32 - 4.5, (i / 10) as f32 - 4.5);
+            objs.push(mk("bhvMovingYellowCoin", 100 + i, [dense_c[0] + gx * 60.0, 1142.0, dense_c[2] + gz * 60.0], INTERACT_COIN, 0));
+        }
+        // ... and 13 stray coins spread around Mario.
+        for i in 0..13u16 {
+            let a = i as f32 * 0.48;
+            objs.push(mk("bhvMovingYellowCoin", 20 + i, [mario[0] - 700.0 * a.cos(), 1142.0, mario[2] + 700.0 * a.sin()], INTERACT_COIN, 0));
+        }
+        let mut st = St {
+            level: 10, // SL
+            area: 1,
+            act: 1,
+            course: 10,
+            coins: 27,
+            pos: mario,
+            floor_y: 1142.0,
+            floor_normal: [0.0, 1.0, 0.0],
+            action: 0x2081_0446, // ACT_RIDING_SHELL_GROUND
+            forward_vel: 40.0,
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(objs));
+
+        let spec = json!({
+            "kind": "Root",
+            "children": [{
+                "kind": "Stage",
+                "params": {
+                    "level": 10,
+                    "area": 1,
+                    "directive_weights": {
+                        "Coin::Collect": 28.0,
+                        "Moneybag::DupeOscillate": 32.0,
+                        "Coins::Milestone": 20.0,
+                        "Coins::ShellMeadowSweep": 14.0
+                    }
+                }
+            }]
+        });
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        let mut rng = SmallRng::seed_from_u64(97);
+        let cands = eligible_with_bindings(&st, &mut rng, None, None, Some(&tree), None, true, true, true, vec![]);
+        let share = |k: &str| {
+            let total: f64 = cands.iter().map(|c| c.1).sum();
+            cands.iter().filter(|c| c.0.kind() == k).map(|c| c.1).sum::<f64>() / total
+        };
+        let sweep = cands.iter().find(|c| c.0.kind() == "Coins::ShellMeadowSweep").expect("ShellMeadowSweep eligible");
+        assert!(sweep.1 > 0.0);
+        assert!(cands.iter().any(|c| c.0.kind() == "Shell::Drive" && c.1 > 0.0), "Shell::Drive eligible");
+        assert!(cands.iter().filter(|c| c.0.kind() == "Coin::Collect").count() > 100, "one Coin::Collect per coin");
+        let (s_sweep, s_drive, s_coin) = (share("Coins::ShellMeadowSweep"), share("Shell::Drive"), share("Coin::Collect"));
+        assert!(s_sweep + s_drive >= 0.25, "shell share {s_sweep} + {s_drive}");
+        assert!(s_sweep > s_coin * 0.5, "sweep {s_sweep} vs Coin::Collect {s_coin}");
+        // The sweep steers into the dense cloud, not at a stray coin.
+        let tgt = sweep.0.steer_target(&st).unwrap();
+        assert!(((tgt[0] - dense_c[0]).powi(2) + (tgt[2] - dense_c[2]).powi(2)).sqrt() < 350.0, "target {tgt:?}");
+
+        // Off the shell: the sweep is not offered and there is no riding boost; the
+        // per-object cap alone keeps 113 unit-weight `Coin::Collect`s at 4 instances' mass.
+        let mut walking = st.clone();
+        walking.action = 0x0400_0440;
+        let cands_w = eligible_with_bindings(&walking, &mut rng, None, None, Some(&tree), None, true, true, true, vec![]);
+        assert!(!cands_w.iter().any(|c| c.0.kind() == "Coins::ShellMeadowSweep"));
+        let unit: Vec<(Arc<dyn Objective>, f64, Option<f64>)> = cands_w.into_iter().map(|(o, _)| (o, 1.0, None)).collect();
+        let n_coin = unit.iter().filter(|c| c.0.kind() == "Coin::Collect").count();
+        assert!(n_coin > 100);
+        let capped = rebalance_instance_mass(&walking, unit.clone());
+        let coin_w: f64 = capped.iter().filter(|c| c.0.kind() == "Coin::Collect").map(|c| c.1).sum();
+        assert!((coin_w - PER_OBJECT_KIND_MASS_CAP).abs() < 1e-9, "{coin_w}");
+        let other = |v: &[(Arc<dyn Objective>, f64, Option<f64>)]| -> f64 {
+            v.iter().filter(|c| c.0.kind() != "Coin::Collect").map(|c| c.1).sum()
+        };
+        assert_eq!(other(&capped), other(&unit), "other kinds untouched off the shell");
     }
 
     #[test]

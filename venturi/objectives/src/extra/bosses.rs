@@ -932,18 +932,40 @@ impl Objective for BigBooHit {
 /// BBH 2F balcony waypoints (v93 measured: hit 3 at f31,007, the scripted 32f
 /// death flight `f31,007..31,039`, then the 118f star-spawn freeze; the star
 /// spawns on the 2F balcony `(1327, 879, 446)`).
+#[cfg(test)]
 const BBH_STAIR_BASE: [f32; 3] = [1327.0, 300.0, 900.0];
 const BBH_2F_BALCONY: [f32; 3] = [1327.0, 879.0, 446.0];
 /// Balcony floor height: reaching `y >= 800` near it is the climb goal.
 const BBH_2F_Y: f32 = 800.0;
 /// Horizontal reach at the balcony counted as arrived.
 const BBH_2F_REACH: f32 = 500.0;
+/// v97: 1F launch point of the pre-freeze Double Jump / wall-kick climb to 2F
+/// (`REPORT_v96_jp_bbh_climb2f.md`: the stairs cost `1,225u / 32f`; every
+/// airborne frame started before the `f31,039` star-spawn freeze saves a frame).
+const BBH_DJ_LAUNCH: [f32; 3] = [1394.0, 0.0, 975.0];
+/// Wall the DJ kicks off on the way up to the balcony.
+const BBH_DJ_WALL: [f32; 3] = [1588.0, 467.0, 660.0];
+/// Above this height Mario has left the 1F floor (stairs / DJ arc).
+const BBH_LAUNCH_Y: f32 = 100.0;
+/// Horizontal reach around the launch point / wall within which a
+/// `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` counts as the climb.
+const BBH_LAUNCH_REACH: f32 = 450.0;
+const ACT_DOUBLE_JUMP: u32 = 0x0300_0881;
+const ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
+const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
 
 /// `BBH::Climb2FDuringFlight`: while the ghost-hunt Big Boo is in its lethal
 /// death flight (Hit #3, `oHealth == 0` / `BIG_BOO_HURT` lethal /
 /// `BIG_BOO_DEAD`) in BBH 1F, climb the mansion stairs to the 2F balcony where
 /// its star spawns: 1F -> stair base `(1327, 300, 900)` -> balcony
 /// `(1327, 879, 446)`. `Done` at `y >= 800` near the balcony.
+///
+/// v97: steers the pre-freeze Double Jump / wall-kick climb instead (1F
+/// launch `(1394, 0, 975)` -> wall `(1588, 467, 660)` -> balcony). When the
+/// star-spawn freeze (`time_stop != 0`) hits, or the Boo is gone / its star
+/// spawned, it is `Done` only if Mario is on the balcony or already launched
+/// ([`Self::launched`]); frozen on the 1F floor it is `Lost` (v96 counted that
+/// as `Done`, rewarding cells that never left 1F).
 struct BbhClimb2FDuringFlight {
     f: Fight,
 }
@@ -965,14 +987,32 @@ impl BbhClimb2FDuringFlight {
         s.pos[1] >= BBH_2F_Y && s.hdist(BBH_2F_BALCONY) <= BBH_2F_REACH
     }
 
-    /// Remaining path length to the balcony through the stair base while
-    /// Mario is still on 1F; straight to it once he is on the stairs/2F.
+    /// Already on the way up: off the 1F floor (`y >= 100`), or in a
+    /// `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` near the launch point
+    /// or the kick wall.
+    fn launched(s: &St) -> bool {
+        s.pos[1] >= BBH_LAUNCH_Y
+            || (matches!(s.action, ACT_DOUBLE_JUMP | ACT_AIR_HIT_WALL | ACT_WALL_KICK_AIR)
+                && (s.hdist(BBH_DJ_LAUNCH) <= BBH_LAUNCH_REACH || s.hdist(BBH_DJ_WALL) <= BBH_LAUNCH_REACH))
+    }
+
+    /// Remaining path length to the balcony: 1F -> DJ launch -> kick wall ->
+    /// balcony while on the 1F floor; via the wall while below it; straight to
+    /// the balcony above the wall height.
     fn path(s: &St) -> f32 {
-        if s.pos[1] < BBH_STAIR_BASE[1] {
-            dist(s.pos, BBH_STAIR_BASE) + dist(BBH_STAIR_BASE, BBH_2F_BALCONY)
+        if s.pos[1] < BBH_LAUNCH_Y && !Self::launched(s) {
+            dist(s.pos, BBH_DJ_LAUNCH) + dist(BBH_DJ_LAUNCH, BBH_DJ_WALL) + dist(BBH_DJ_WALL, BBH_2F_BALCONY)
+        } else if s.pos[1] < BBH_DJ_WALL[1] {
+            dist(s.pos, BBH_DJ_WALL) + dist(BBH_DJ_WALL, BBH_2F_BALCONY)
         } else {
             dist(s.pos, BBH_2F_BALCONY)
         }
+    }
+
+    /// Outcome when the climb window closes (star-spawn freeze, or Boo gone /
+    /// star spawned): `Done` only if on the balcony or already launched.
+    fn closed(s: &St) -> Eta {
+        if Self::at_balcony(s) || Self::launched(s) { Eta::Done } else { Eta::Lost }
     }
 }
 
@@ -1014,14 +1054,13 @@ impl Objective for BbhClimb2FDuringFlight {
         if Self::at_balcony(s) {
             return Eta::Done;
         }
+        // Star-spawn freeze / Boo gone / star out: the pre-freeze climb window
+        // is over. A Mario still standing on 1F did not make it (`Lost`).
+        if s.time_stop != 0 || s.objects().iter().any(crate::star::spawned_star) {
+            return Self::closed(s);
+        }
         if self.f.get(s).is_none() {
-            // The Boo is gone once the star spawned (`big_boo_act_4`): during
-            // the spawn freeze that is the goal, not a loss.
-            return if s.time_stop != 0 || s.objects().iter().any(crate::star::spawned_star) {
-                Eta::Done
-            } else {
-                Eta::Lost
-            };
+            return Eta::Lost;
         }
         Eta::Frames(frames_for(Self::path(s)))
     }
@@ -1029,7 +1068,18 @@ impl Objective for BbhClimb2FDuringFlight {
         10.0
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        Some(if s.pos[1] < BBH_STAIR_BASE[1] { BBH_STAIR_BASE } else { BBH_2F_BALCONY })
+        Some(if s.pos[1] < BBH_LAUNCH_Y && !Self::launched(s) && s.hdist(BBH_DJ_LAUNCH) > 120.0 {
+            BBH_DJ_LAUNCH
+        } else if s.pos[1] < BBH_DJ_WALL[1] {
+            BBH_DJ_WALL
+        } else {
+            BBH_2F_BALCONY
+        })
+    }
+    /// Jump at the launch point (first press: `JUMP`; the engine's double/
+    /// wall-kick timing comes from the GA).
+    fn steer_button(&self, s: &St) -> u16 {
+        if s.pos[1] < BBH_LAUNCH_Y && s.hdist(BBH_DJ_LAUNCH) <= 120.0 { A_BUTTON } else { 0 }
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
@@ -2004,11 +2054,73 @@ mod tests {
         far_high.pos = [1327.0, 820.0, 2000.0];
         assert!(matches!(d.eta(&far_high, &start, &mut Mem::default()), Eta::Frames(_)));
 
-        // Steering points up the stairs, then at the balcony.
-        assert_eq!(d.steer_target(&start), Some(BBH_STAIR_BASE));
+        // v97: steering points at the DJ launch, then the kick wall, then the balcony.
+        assert_eq!(d.steer_target(&start), Some(BBH_DJ_LAUNCH));
+        let mut at_launch = start.clone();
+        at_launch.pos = BBH_DJ_LAUNCH;
+        assert_eq!(d.steer_target(&at_launch), Some(BBH_DJ_WALL));
         let mut upstairs = start.clone();
-        upstairs.pos = [1327.0, 400.0, 800.0];
+        upstairs.pos = [1327.0, 500.0, 800.0];
         assert_eq!(d.steer_target(&upstairs), Some(BBH_2F_BALCONY));
+    }
+
+    /// v97 (live `REPORT_v96_jp_bbh_climb2f.md`): at the star-spawn freeze a
+    /// Mario frozen on the 1F floor is `Lost` (v96 returned a fake `Done`);
+    /// an airborne DJ / wall-kick near the launch point, or any `y >= 100`,
+    /// is `Done`.
+    #[test]
+    fn bbh_climb_2f_freeze_on_1f_is_lost_not_done() {
+        let boo = obj("bhvGhostHuntBigBoo", 5, [1327.0, 100.0, 1200.0], BIG_BOO_HURT, 0);
+        let mut start = st(4, [1327.0, 0.0, 1400.0], vec![boo]);
+        start.course = 5;
+        let d = BbhClimb2FDuringFlight { f: Fight::new(&start, &start.objects()[0], Some((5, 0))) };
+        let mem = &mut Mem::default();
+
+        // Frozen grounded/idle on 1F (Boo still listed, and Boo gone): Lost.
+        let mut frozen = start.clone();
+        frozen.time_stop = 0x40;
+        frozen.action = 0x0C40_0201; // ACT_IDLE
+        assert_eq!(d.eta(&frozen, &start, mem), Eta::Lost);
+        let mut frozen_gone = frozen.clone();
+        frozen_gone.objects = Some(std::sync::Arc::new(Vec::new()));
+        assert_eq!(d.eta(&frozen_gone, &start, mem), Eta::Lost);
+
+        // Airborne pre-freeze DJ / wall kick near the launch point / wall: Done.
+        for (act, pos) in [
+            (ACT_DOUBLE_JUMP, [1400.0, 60.0, 960.0]),
+            (ACT_AIR_HIT_WALL, [1560.0, 90.0, 700.0]),
+            (ACT_WALL_KICK_AIR, [1500.0, 80.0, 760.0]),
+        ] {
+            let mut s = frozen.clone();
+            s.action = act;
+            s.pos = pos;
+            assert_eq!(d.eta(&s, &start, mem), Eta::Done, "{act:#x} at {pos:?}");
+        }
+        // Already off the floor (y >= 100) at the freeze: Done.
+        let mut high = frozen.clone();
+        high.pos = [1450.0, 180.0, 900.0];
+        assert_eq!(d.eta(&high, &start, mem), Eta::Done);
+        // A DJ far from the launch point / wall on 1F is not the climb: Lost.
+        let mut far_dj = frozen.clone();
+        far_dj.action = ACT_DOUBLE_JUMP;
+        far_dj.pos = [-1500.0, 60.0, 2500.0];
+        assert_eq!(d.eta(&far_dj, &start, mem), Eta::Lost);
+        // On the balcony at the freeze: Done.
+        let mut balcony = frozen.clone();
+        balcony.pos = [1327.0, 879.0, 446.0];
+        assert_eq!(d.eta(&balcony, &start, mem), Eta::Done);
+        // Before the freeze the launched DJ still has a finite, shorter ETA than 1F.
+        let mut dj = start.clone();
+        dj.action = ACT_DOUBLE_JUMP;
+        dj.pos = [1420.0, 150.0, 930.0];
+        let e_dj = d.eta(&dj, &start, mem).frames();
+        let e_1f = d.eta(&start, &start, mem).frames();
+        assert!(e_dj.is_finite() && e_dj < e_1f, "{e_dj} < {e_1f}");
+        // Jump pressed at the launch point.
+        let mut at = start.clone();
+        at.pos = BBH_DJ_LAUNCH;
+        assert_eq!(d.steer_button(&at), A_BUTTON);
+        assert_eq!(d.steer_button(&start), 0);
     }
 
     #[test]

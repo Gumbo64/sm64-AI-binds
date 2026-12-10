@@ -1643,9 +1643,17 @@ fn default_ttm_min_coins() -> i16 {
 /// star (`TTM:3`) are BOTH uncollected and `coins >= 95`. Keeps the grounded
 /// red-before-loot cutscene-overlap basin alive.
 ///
-/// Values: `0 = neither/approaching` (both coins present, or both gone),
-/// `1 = red_collected_first` (red coin gone, loot coin still there),
-/// `2 = loot_collected_first` (loot coin gone, red coin still there).
+/// Values (v97, stateless): `0 = neither/approaching` (both coins present, both
+/// gone, or red present with no loot coin yet and `coins <= min_coins + 2`:
+/// before the Bob-omb explodes Mario holds `97`),
+/// `1 = red_collected_first` (red coin gone, loot coin still there: `99c`),
+/// `2 = loot_collected_first` (red coin still there, no loot coin, and
+/// `coins >= min_coins + 3`: the `98`th coin can only be the loot coin).
+///
+/// The loot coin is `bhvMovingYellowCoin` (US `0x7fa2f0`; the Bob-omb's
+/// dropped coin on the master line), with `bhvYellowCoin` /
+/// `bhvSingleCoinGetsSpawned` as fallbacks. (v96 only checked the fallbacks,
+/// so `1` never fired live: `TTMRedVsLootCoinOrder:12430c/2v`.)
 ///
 /// ```json
 /// {"kind": "TTMCoinOrder", "params": {"min_coins": 95}}
@@ -1671,6 +1679,9 @@ pub struct TTMCoinOrder {
     #[serde(default = "default_ttm_loot_radius")]
     pub loot_radius: f32,
 }
+
+/// TTM Bob-omb loot coin behaviours (`bhvMovingYellowCoin` first: the real drop).
+const TTM_LOOT_COIN_BHVS: [&str; 3] = ["bhvMovingYellowCoin", "bhvYellowCoin", "bhvSingleCoinGetsSpawned"];
 
 fn default_ttm_level() -> u16 {
     36
@@ -1707,15 +1718,17 @@ impl Objective for TTMCoinOrder {
         let red_present = bhv_addr("bhvRedCoin").is_some_and(|a| {
             objs.iter().any(|o| o.bhv == a && dist(o.pos, self.red_pos) <= self.red_radius)
         });
-        let loot_present = ["bhvYellowCoin", "bhvSingleCoinGetsSpawned"].iter().filter_map(|n| bhv_addr(n)).any(|a| {
+        let loot_present = TTM_LOOT_COIN_BHVS.iter().filter_map(|n| bhv_addr(n)).any(|a| {
             objs.iter().any(|o| o.bhv == a && dist(o.pos, st.pos) <= self.loot_radius)
         });
-        // 0 = neither/approaching, 1 = red collected first, 2 = loot collected first.
+        // 0 = neither/approaching (incl. pre-explosion), 1 = red collected first,
+        // 2 = loot collected first (red still there and the extra coin counted).
+        let loot_counted = st.coins >= self.min_coins.saturating_add(3);
         cx.put(
             0,
             match (red_present, loot_present) {
                 (false, true) => 1,
-                (true, false) => 2,
+                (true, false) if loot_counted => 2,
                 _ => 0,
             },
         );
@@ -2619,15 +2632,24 @@ fn default_bbh_stairs_y() -> f32 {
     400.0
 }
 
+/// `BBHStairAndBalcony` v97 freeze tier: Mario off the 1F floor.
+const BBH_LAUNCH_Y: f32 = 100.0;
+const BBH_ACT_DOUBLE_JUMP: u32 = 0x0300_0881;
+const BBH_ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
+const BBH_ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
+
 /// `BBHStairAndBalcony`: `BBH:S1` (Go on a Ghost Hunt) stitch + 2F-climb lens.
 ///
 /// - `boos_2f`: chasing ghost-hunt Boos already on the 2F floor (`y >= y_2f`),
 ///   capped `0..=2` (whether they snap to 2F before the BLJ shifts `V027`
 ///   entry RNG by `~+80` calls);
 /// - `mario_tier`: `0` 1F (`y < y_stairs`), `1` stairs, `2` 2F balcony
-///   (`y >= y_2f`; being up there during Big Boo's `32f` death flight saves `~23f`).
+///   (`y >= y_2f`; being up there during Big Boo's `32f` death flight saves `~23f`),
+///   `3` (v97, only while `time_stop != 0`, the star-spawn freeze) launched below 2F:
+///   `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` or `y >= 100` (the pre-freeze
+///   DJ climb, `-5f..-13f`), split from a Mario frozen on the 1F floor (`0`).
 ///
-/// `<= 9v`, zero spatial grid. 100% silent outside `level`/`area` (default `L4A1`)
+/// `<= 12v`, zero spatial grid. 100% silent outside `level`/`area` (default `L4A1`)
 /// or once `BBH:1` (`star: [5, 1]`) is collected.
 #[derive(Debug, Clone, Deserialize)]
 pub struct BBHStairAndBalcony {
@@ -2670,8 +2692,14 @@ impl Objective for BBHStairAndBalcony {
         let bhvs: Vec<u32> = self.bhv.iter().filter_map(|n| bhv_addr(n)).collect();
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
         let boos_2f = objs.iter().filter(|o| bhvs.contains(&o.bhv) && o.pos[1] >= self.y_2f).count().min(2);
+        // v97: tier 3 = launched (pre-freeze DJ / wall kick, or off the 1F floor)
+        // when the star-spawn freeze (`time_stop != 0`) hits; only on freeze frames.
+        let launched = st.pos[1] >= BBH_LAUNCH_Y
+            || matches!(st.action, BBH_ACT_DOUBLE_JUMP | BBH_ACT_AIR_HIT_WALL | BBH_ACT_WALL_KICK_AIR);
         let tier = if st.pos[1] >= self.y_2f {
             2
+        } else if st.time_stop != 0 && launched {
+            3
         } else if st.pos[1] >= self.y_stairs {
             1
         } else {
@@ -2915,8 +2943,10 @@ mod ttm_coin_order_tests {
         assert_eq!(key(&t, &ttm(96, vec![red(), loot()])), Some(0));
         // Red gone, loot still there: red collected first.
         assert_eq!(key(&t, &ttm(96, vec![loot()])), Some(1));
-        // Loot gone, red still there: loot collected first.
-        assert_eq!(key(&t, &ttm(96, vec![red()])), Some(2));
+        // Loot gone, red still there: loot collected first only once the coin counts
+        // it (v97: `>= min_coins + 3`); at 96 it is still pre-explosion/approaching.
+        assert_eq!(key(&t, &ttm(98, vec![red()])), Some(2));
+        assert_eq!(key(&t, &ttm(96, vec![red()])), Some(0));
         // Both gone: no order left to tell.
         assert_eq!(key(&t, &ttm(96, vec![])), Some(0));
 
@@ -2952,3 +2982,97 @@ mod ttm_coin_order_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod v97_live_telemetry_lens_tests {
+    use std::collections::HashSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn one(json_kind: &str) -> Tree {
+        Tree::load(&format!(
+            r#"{{"kind": "Root", "params": {{ "grid_log2": 10 }}, "children": [ {{ "kind": "{json_kind}", "name": "x", "params": {{}} }} ]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn field(t: &Tree, s: &obrrt_core::St, f: u8) -> Option<i32> {
+        t.key(s).iter().find(|e| e.0 == 1 && e.1 == f).map(|e| e.2)
+    }
+
+    /// v97: live `bhvMovingYellowCoin` loot coin, stateless 97/98/99-coin order.
+    #[test]
+    fn ttm_coin_order_moving_yellow_coin_97_98_99() {
+        let t = one("TTMCoinOrder");
+        let red = || obj("bhvRedCoin", 42, [-1600.0, -1650.0, -2500.0]);
+        let loot = || obj("bhvMovingYellowCoin", 207, [-1500.0, -1650.0, -2350.0]);
+        let ttm = |coins: i16, objs: Vec<obrrt_core::Obj>| {
+            let mut s = with_objects(st([-1450.0, -1650.0, -2450.0], 0.0, 36, 1, 0), objs);
+            s.course = 12;
+            s.coins = coins;
+            s
+        };
+        // 97c approaching, Bob-omb not exploded yet (red present, no loot): 0.
+        assert_eq!(field(&t, &ttm(97, vec![red()]), 0), Some(0));
+        // Loot dropped, both present: 0.
+        assert_eq!(field(&t, &ttm(97, vec![red(), loot()]), 0), Some(0));
+        // 99c red first, bhvMovingYellowCoin still there: 1.
+        assert_eq!(field(&t, &ttm(99, vec![loot()]), 0), Some(1));
+        // 98c loot first, bhvRedCoin still there: 2.
+        assert_eq!(field(&t, &ttm(98, vec![red()]), 0), Some(2));
+        let mut seen = HashSet::new();
+        for c in 95..=99i16 {
+            for objs in [vec![], vec![red()], vec![loot()], vec![red(), loot()]] {
+                seen.insert(field(&t, &ttm(c, objs), 0).unwrap());
+            }
+        }
+        assert_eq!(seen, HashSet::from([0, 1, 2]));
+    }
+
+    /// v97: `BBHStairAndBalcony` 4th Mario tier at the star-spawn freeze
+    /// separates grounded 1F (0) vs airborne pre-freeze DJ (3) vs 2F (2), <= 12v.
+    #[test]
+    fn bbh_stair_and_balcony_freeze_tier_separates_1f_dj_2f() {
+        let t = one("BBHStairAndBalcony");
+        let at = |pos: [f32; 3], action: u32, time_stop: u32| {
+            let mut s = with_objects(st(pos, 0.0, 4, 1, 0), vec![]);
+            s.action = action;
+            s.time_stop = time_stop;
+            s
+        };
+        const IDLE: u32 = 0x0C40_0201;
+        const DJ: u32 = 0x0300_0881;
+        const AIR_HIT_WALL: u32 = 0x0000_08A7;
+        const WALL_KICK: u32 = 0x0300_0886;
+        let freeze = 0x40;
+        assert_eq!(field(&t, &at([1327.0, 0.0, 1400.0], IDLE, freeze), 1), Some(0), "grounded 1F at freeze");
+        assert_eq!(field(&t, &at([1400.0, 60.0, 960.0], DJ, freeze), 1), Some(3), "DJ at freeze");
+        assert_eq!(field(&t, &at([1560.0, 90.0, 700.0], AIR_HIT_WALL, freeze), 1), Some(3));
+        assert_eq!(field(&t, &at([1500.0, 80.0, 760.0], WALL_KICK, freeze), 1), Some(3));
+        assert_eq!(field(&t, &at([1450.0, 180.0, 900.0], IDLE, freeze), 1), Some(3), "y >= 100 at freeze");
+        assert_eq!(field(&t, &at([1327.0, 879.0, 446.0], IDLE, freeze), 1), Some(2), "2F at freeze");
+        // Without the freeze a DJ on 1F is plain tier 0 (no extra values on normal frames).
+        assert_eq!(field(&t, &at([1400.0, 60.0, 960.0], DJ, 0), 1), Some(0));
+        let mut seen = HashSet::new();
+        for y in [0.0f32, 60.0, 180.0, 500.0, 900.0] {
+            for act in [IDLE, DJ] {
+                for ts in [0, freeze] {
+                    for n in 0..4u16 {
+                        let objs = (0..n).map(|i| obj("bhvGhostHuntBoo", i + 1, [0.0, 900.0, 0.0])).collect();
+                        let mut s = with_objects(st([1400.0, y, 960.0], 0.0, 4, 1, 0), objs);
+                        s.action = act;
+                        s.time_stop = ts;
+                        seen.insert((field(&t, &s, 0).unwrap(), field(&t, &s, 1).unwrap()));
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 12, "BBHStairAndBalcony must stay <= 12v, got {}", seen.len());
+        // Silent after BBH:1.
+        let mut done = at([1400.0, 60.0, 960.0], DJ, freeze);
+        done.course_stars[4] |= 1;
+        assert_eq!(field(&t, &done, 1), None);
+    }
+}
+
