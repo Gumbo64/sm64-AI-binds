@@ -5,13 +5,25 @@
 | | |
 |---|---|
 | 🏆 **[Watch US 120★ WR `-21f` / `-66 VIs` (`128,787f`, `267,189 VIs`, `2026-12-10`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=41500&land=41500&version=us)** | Direct downloads (no webapp required): [**US `.m64` (Mupen64-rr)**](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64) · [**US `.m64` (Mupen64Plus `+1f`)**](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64) — `V98 WMotR -21f` + `-24 VIs` camera lag cuts (`-66 VIs` / `-1.10s` real-time vs `7310M`). |
-| 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?compare=us_vi,us_7310m&metric=frames)** | Universal side-by-side viewer for **any 2** published runs (US/JP × Input Frames/Real-N64 VIs + `7310M`): per-star frame deltas, per-visit VI deltas, and VI-paced dual playback. |
+| 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?compare=us_vi,us_7310m&metric=frames)** | Universal side-by-side viewer for **any 2** published runs (US/JP × Input Frames/VI Estimate + `7310M`): per-star frame deltas, per-visit VI estimate deltas, and VI-paced dual playback. |
 | 🗺️ **[Live Interactive Atlas & Gates Explorer](https://gumbo64.github.io/sm64-viewer/?venturi=1&panel=gates)** | `star120_jp` / `star120_us` atlases + time-colored 120★ trajectory + US/JP RNG & GT Gate Inspector. Zero install. |
 | ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Browse and play verified Venturi `.m64` replays on the real game in your browser (you supply the ROM). |
 
 ---
 
 <!-- BENCHMARK_TABLE:START -->
+## 120★ Benchmark (`2026-12-10 00:45 UTC`)
+
+**Reference ([TASVideos 7310M](https://tasvideos.org/7310M), US 2025):** **`128,808f`** (120★ `f127,519`, Grand Star `f128,807`) · **`267,255 VIs`** (`74:14.25` estimated via deterministic `libmupen64plus` CPU-lag model; RDP fill-rate not modelled)
+
+| ROM | Input Frames (vs. US `7310M`) | VI Estimate (vs. US `7310M`) |
+|---|---|---|
+| **US** | **[`128,787f` (`-21f`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=124582&land=124582&version=us)** | **[`267,189 VIs` (`-66 VIs` / `-1.10s`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=41500&land=41500&version=us)** |
+| **JP** | **[`129,249f` (`+441f`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/jp120-live-2026-12-10-129249-vi268946.m64&start=124582&land=124582&version=jp)** | **[`268,946 VIs` (`+1,691 VIs`, `-45 VIs` vs. prior JP)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/jp120-live-2026-12-10-129249-vi268946.m64&start=41750&land=41750&version=jp)** |
+
+### Direct `.m64` Downloads (no webapp required)
+- **US 120★ WR (`128,787f` / `267,189 VIs` est., `cf=0x4`):** [Mupen64-rr (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64) (`sha256: 7b47e442...`) · [Mupen64Plus `+1f` (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64) (`sha256: ad7d0084...`)
+- **JP 120★ Live Master (`129,249f` / `268,946 VIs` est., `cf=0x4`):** [Mupen64-rr (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/jp120-live-2026-12-10-129249-vi268946.m64) (`sha256: a2310091...`) · [Mupen64Plus `+1f` (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/jp120-live-2026-12-10-129249-vi268946-mupen64plus.m64) (`sha256: 96d6df8a...`)
 <!-- BENCHMARK_TABLE:END -->
 
 ### Verification & Changes
