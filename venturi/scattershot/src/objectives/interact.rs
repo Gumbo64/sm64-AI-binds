@@ -697,6 +697,10 @@ struct ShellP {
     /// multiplied ride cells (`lens_bloat SLShell 55-70%`).
     #[serde(default = "yes")]
     coin_count_tier: bool,
+    /// v108: emit nothing while Mario is NOT riding a shell (walking cells had
+    /// no shell outcome to distinguish and held >50% of `Course_SL` cells).
+    #[serde(default)]
+    only_while_riding: bool,
 }
 
 fn yes() -> bool {
@@ -724,6 +728,7 @@ pub struct ShellRide {
     step: f32,
     coin_tiers: bool,
     coin_count_tier: bool,
+    only_while_riding: bool,
 }
 
 /// v98: radius around Mario in which live yellow coins count for [`ShellRide`].
@@ -763,6 +768,9 @@ impl Objective for ShellRide {
         }
         let shell = bhv_addr("bhvKoopaShell");
         let riding = st.action_has(ACT_FLAG_RIDING_SHELL);
+        if self.only_while_riding && !riding {
+            return;
+        }
         let free = nearest(objs(st).iter().filter(|o| Some(o.bhv) == shell && o.action == 0), st.pos, |o| o.pos);
         if !riding && free.is_none() {
             return;
@@ -821,7 +829,7 @@ pub fn build(kind: &str, params: &Value) -> Option<Result<Box<dyn Objective>>> {
             Ok(Box::new(WaterRingSwimThrough { gate: p.gate.default_to(Some(LEVEL_DDD), None), rings, step: p.step }) as Box<dyn Objective>)
         })(),
         "ShellRide" => serde_json::from_value::<ShellP>(params.clone())
-            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier }) as Box<dyn Objective>)
+            .map(|p| Box::new(ShellRide { gate: p.gate, step: p.step, coin_tiers: p.coin_tiers, coin_count_tier: p.coin_count_tier, only_while_riding: p.only_while_riding }) as Box<dyn Objective>)
             .map_err(Into::into),
         _ => return None,
     })
@@ -1104,5 +1112,19 @@ mod tests {
             }
         }
         assert_eq!(seen.len(), 4, "{seen:?}");
+    }
+
+    /// v108: `only_while_riding: true` stays silent while Mario walks (the
+    /// shell-outcome fields said nothing useful there and held >50% of SL
+    /// cells) and keeps the riding key unchanged.
+    #[test]
+    fn v108_shell_ride_only_while_riding_silences_walking() {
+        let sj = r#"{"kind":"ShellRide","params":{"step":700,"only_while_riding":true}}"#;
+        let shell = obj("bhvKoopaShell", 1, [300.0, 0.0, 0.0]);
+        let walk = k(sj, &with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![shell.clone()]));
+        assert!(walk.is_empty(), "walking must emit no key: {walk:?}");
+        let mut riding = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![shell]);
+        riding.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+        assert_eq!(k(sj, &riding), vec![(0, 1), (1, -1), (2, 0)]);
     }
 }

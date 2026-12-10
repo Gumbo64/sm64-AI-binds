@@ -1842,10 +1842,19 @@ pub struct SLMeadowHarvest {
     /// split only doubled meadow cells (`lens_bloat SLMeadowHarvest 43-60%`).
     #[serde(default = "default_true_meadow")]
     pub coin_tier: bool,
+    /// v108: silent below this many coins (the harvest cannot have started).
+    /// `Course_SL`'s S2/S4/S6 visits spend their early frames at a few coins
+    /// and were bucketed as "harvest" anyway.
+    #[serde(default = "default_meadow_min_coins")]
+    pub min_coins: i16,
 }
 
 fn default_true_meadow() -> bool {
     true
+}
+
+fn default_meadow_min_coins() -> i16 {
+    0
 }
 
 impl SLMeadowHarvest {
@@ -1855,7 +1864,7 @@ impl SLMeadowHarvest {
 
     /// v99: `(harvest_tier * 2 + coin_tier)`, or `None` when silent.
     pub fn value(&self, st: &St) -> Option<i32> {
-        if st.level != self.level || st.area != self.area || st.coins >= 100 || st.coins < 0 {
+        if st.level != self.level || st.area != self.area || st.coins >= 100 || st.coins < self.min_coins {
             return None;
         }
         if st.has_star(self.star_100c[0], self.star_100c[1] as u8) {
@@ -2041,6 +2050,23 @@ mod sl_meadow_harvest_tests {
         assert_eq!(key(&t, &sl([3000.0, 1300.0, -4900.0], 40, 0, 0)), None, "silent off-meadow, no objects");
         assert_eq!(key(&t, &sl([3000.0, 1300.0, -4900.0], 40, 4, 20)), None, "silent beyond reach");
         assert_eq!(key(&t, &sl([700.0, 3800.0, 690.0], 40, 4, 20)), None, "silent at the snowman");
+    }
+
+    /// v108: `min_coins` keeps the lens off during the early frames of a
+    /// non-100c visit; the generic `silent_if_star` gate still works on top.
+    #[test]
+    fn v108_sl_meadow_harvest_min_coins_and_silent_star() {
+        let t = Tree::load(
+            r#"{"kind":"Root","params":{"grid_log2":10},"children":[
+                {"kind":"SLMeadowHarvest","name":"SLMeadowHarvest","params":{"min_coins":20,"silent_if_star":["SL:7"]}}]}"#,
+        )
+        .unwrap();
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        assert_eq!(key(&t, &sl(meadow, 19, 4, 20)), None, "silent below min_coins");
+        assert!(key(&t, &sl(meadow, 20, 4, 20)).is_some(), "active at min_coins");
+        let mut s = sl(meadow, 40, 4, 20);
+        s.course_stars[9] |= 1 << 6;
+        assert_eq!(key(&t, &s), None, "silent once SL:7 is owned");
     }
 }
 

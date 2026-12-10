@@ -525,6 +525,20 @@ impl WarpEnter {
         let near = s.hdist(self.pos) < self.radius + 150.0 && (s.pos[1] - self.pos[1]).abs() < 400.0;
         near && (s.action == ACT_DISAPPEARED || s.action == ACT_TELEPORT_FADE_OUT)
     }
+
+    /// v108: `BowserStage::Enter` is only a real goal in the castle hubs
+    /// (`L6/L16/L26`) and the Bowser courses / fights. Inside the 15 main
+    /// courses it was tried 20 times / 0 met in every SL/WDW/RR/TTC run and
+    /// only stole GA budget.
+    fn applies_in_level(&self, s: &St) -> bool {
+        if !matches!(self.info.map(|w| w.class), Some(Class::Bowser)) {
+            return true;
+        }
+        matches!(
+            s.level as u32,
+            LEVEL_CASTLE | LEVEL_CASTLE_GROUNDS | LEVEL_CASTLE_COURTYARD | LEVEL_BITDW | LEVEL_BITFS | LEVEL_BITS | LEVEL_BOWSER_1 | LEVEL_BOWSER_2 | LEVEL_BOWSER_3
+        )
+    }
 }
 
 impl Objective for WarpEnter {
@@ -586,6 +600,7 @@ impl Objective for WarpEnter {
     }
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone
+            && self.applies_in_level(s)
             && self.info.is_none_or(|w| {
                 req_met(w.req, s)
                     // lblj: the trap floor checks no stars; behind the 8-star door it's open.
@@ -630,7 +645,7 @@ impl Objective for WarpEnter {
         if matches!(self.info.map(|w| w.class), Some(Class::Secret | Class::Bowser)) { 10 } else { 6 }
     }
     fn exists_in(&self, s: &St) -> bool {
-        s.zone() == self.zone && s.find(self.id).is_some()
+        s.zone() == self.zone && s.find(self.id).is_some() && self.applies_in_level(s)
     }
 }
 
@@ -1609,5 +1624,28 @@ mod tests {
         assert!(!d_wf.allows_hub_target(&s_lobby, LEVEL_CCM as u16));
         assert!(d_wf.allows_hub_target(&s_in_wf, LEVEL_CCM as u16));
         assert!(!d_wf.allows_hub_target(&s_in_wf, LEVEL_WF as u16));
+    }
+
+    /// v108: a Bowser-class warp is only offered in the castle hubs and the
+    /// Bowser courses/fights, never from a main course (SL/WDW/RR/TTC runs
+    /// showed `BowserStage::Enter` 20 tried / 0 met).
+    #[test]
+    fn v108_bowser_stage_enter_only_in_castle_hubs_and_bowser_courses() {
+        let info = table::WARPS.iter().find(|w| w.name == "bitdw").unwrap();
+        let mk = |level: u32| WarpEnter {
+            id: ObjId { bhv: 0, home: [0; 3] },
+            zone: (level as u16, 1),
+            pos: [0.0; 3],
+            kind: "BowserStage::Enter",
+            name: "bitdw".into(),
+            info: Some(info),
+            radius: 50.0,
+            fading: false,
+        };
+        let at = |level: u32| St { level: level as u16, area: 1, stars: 120, ..Default::default() };
+        for hub in [LEVEL_CASTLE, LEVEL_CASTLE_GROUNDS, LEVEL_CASTLE_COURTYARD, LEVEL_BITDW, LEVEL_BITS] {
+            assert!(mk(hub).applies_in_level(&at(hub)), "must stay active in {hub}");
+        }
+        assert!(!mk(LEVEL_SL).applies_in_level(&at(LEVEL_SL)), "no Bowser stage from a main course");
     }
 }

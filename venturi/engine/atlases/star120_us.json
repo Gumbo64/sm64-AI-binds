@@ -5084,7 +5084,11 @@
                 -800.0,
                 -2400.0
               ],
-              "reach": 3000.0,
+              "reach": 2000.0,
+              "min_coins": 20,
+              "silent_if_star": [
+                "SL:7"
+              ],
               "coin_tier": false
             }
           },
@@ -5103,7 +5107,8 @@
                 "name": "SLShell",
                 "params": {
                   "step": 700,
-                  "coin_count_tier": false
+                  "coin_count_tier": false,
+                  "only_while_riding": true
                 }
               }
             ]
@@ -5120,29 +5125,6 @@
               "radius": 850.0,
               "phase_step": 30,
               "phase_bins": 8
-            }
-          },
-          {
-            "kind": "RngLens",
-            "name": "US_SL100c_MidRel900_Rng",
-            "doc": "Mid-level RNG decomposition for US SL:100c at rel=900 (f=101868, L10A1, 97c): 4/2049 (0.20%) pass vs 1.54% at entry; 100% RNG-invariant from rel=915.",
-            "params": {
-              "level": 10,
-              "area": 1,
-              "center": [
-                3160.8,
-                1326.3,
-                -4926.9
-              ],
-              "radius": 350.0,
-              "min_stars": 89,
-              "max_stars": 89,
-              "min_coins": 92,
-              "max_coins": 102,
-              "controllable_only": true,
-              "rng_buckets": 12,
-              "gt_mod": 0,
-              "target_seeds_file": "basins/us_sl100c_rel900.json"
             }
           }
         ]

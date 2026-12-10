@@ -200,7 +200,15 @@ impl ReachSpot {
     fn ready(&self, s: &St) -> bool {
         match self.spot.kind {
             SpotKind::Star | SpotKind::Box => true,
-            SpotKind::RedCoinStar => s.red_coins >= 8,
+            // v108: `gRedCoinsCollected >= 8` is not enough to know THIS red-coin
+            // star is reachable: the counter is level-global and can read 8 from
+            // another red-coin set / area while one of this star's coins is
+            // still out (v107 JP SL: `Mission::ReachRedCoinStar` 105 tried / 0
+            // met with red #8 uncollected). With objects, require the star to
+            // have actually spawned; without them fall back to the counter.
+            SpotKind::RedCoinStar => {
+                s.red_coins >= 8 && (s.objects.is_none() || spawned_spot_star(s, self.spot).is_some())
+            }
             // Decidable only with objects: no secrets left in the area.
             SpotKind::HiddenStar => s.objects.is_some() && count_bhv(s, "bhvHiddenStarTrigger") == 0,
         }
@@ -508,6 +516,10 @@ fn coin_span(target: i16) -> i16 {
 /// each coin (the nearest coin's distance jumps up when one is taken).
 pub(crate) const FRAMES_PER_COIN: f64 = 40.0;
 
+/// v108: the GA horizon of [`Coins`] (`ga_budget`, 240f). `Coins::Reach100`
+/// is only worth offering when the coins still needed fit it.
+const COINS_GA_HORIZON: f64 = 240.0;
+
 /// ETA for `coins` to reach `target`: the walk to the nearest coin (one
 /// coin's [`FRAMES_PER_COIN`] when none is seen), then `FRAMES_PER_COIN`
 /// for each coin after it; `Done` at the target.
@@ -525,6 +537,23 @@ fn nearest_coin(s: &St) -> Option<[f32; 3]> {
         return twostar::coin_target(s, None);
     }
     nearest(s, |o| o.interact_type == INTERACT_COIN).map(|o| o.pos)
+}
+
+impl Coins {
+    /// v108: the coins still needed must fit the GA horizon, mirroring
+    /// [`coins_eta`]. v107 `SL:100c` reported `Coins::Reach100` `25 tried / 0
+    /// met`: it was offered at 94..99 coins with the remaining coins thousands
+    /// of units away, so no 240f rollout could ever finish it and it starved
+    /// directives that could. With no coin object in view the old behaviour is
+    /// kept (coins may still spawn).
+    fn within_horizon(&self, s: &St) -> bool {
+        if self.target < 100 {
+            return true;
+        }
+        let left = self.target - s.coins;
+        let Some(c) = nearest_coin(s) else { return true };
+        frames_for(s.dist(c)) + (left - 1) as f64 * FRAMES_PER_COIN <= COINS_GA_HORIZON
+    }
 }
 
 impl Objective for Coins {
@@ -545,7 +574,11 @@ impl Objective for Coins {
         if self.target >= 100 { 10.0 } else { 2.0 + self.target as f64 / 20.0 }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.level == self.level && s.coins < self.target && s.coins >= self.target - coin_span(self.target) && !s.has_star(self.course, 6)
+        s.level == self.level
+            && s.coins < self.target
+            && s.coins >= self.target - coin_span(self.target)
+            && !s.has_star(self.course, 6)
+            && self.within_horizon(s)
     }
     /// [`coins_eta`] to `target`; `Done` at it in the level (v1's
     /// success); the level left (the count resets): `Lost`.
@@ -1248,6 +1281,32 @@ mod tests {
         assert!(!r100.base_criteria(&got), "silent once SL:100c is owned");
     }
 
+    /// v108: `Coins::Reach100` is silent when the nearest coin is beyond what
+    /// its 240f GA horizon can walk, and stays offered with a near one.
+    #[test]
+    fn reach100_only_starts_when_the_last_coins_are_in_horizon() {
+        use crate::extra::tech::testkit::{obj, with};
+
+        let coin = |x: f32| {
+            let mut c = obj("bhvYellowCoin", 1, [x, 0.0, 0.0], 0, 0);
+            c.interact_type = INTERACT_COIN;
+            c
+        };
+        let at = |coins: i16, objs: Vec<Obj>| {
+            let mut s = st(LEVEL_SL, 1, [0.0; 3], ACT_WALKING);
+            s.coins = coins;
+            with(s, objs)
+        };
+        let r100 = Coins { level: LEVEL_SL as u16, course: 10, target: 100 };
+        assert!(r100.base_criteria(&at(96, vec![coin(300.0)])), "a near coin fits the horizon");
+        assert!(
+            !r100.base_criteria(&at(96, vec![coin(9000.0)])),
+            "a coin 9,000u away (300f) plus 4 more coins never fits 240f: 0-met spam"
+        );
+        // No coin in view keeps the old behaviour (coins may still spawn).
+        assert!(r100.base_criteria(&at(96, vec![])));
+    }
+
     /// v99: `Mission::BowserCourse` on BitS (`26 tried / 0 met` live) is silent
     /// at 119 stars until the BitS red-coin star is owned (entering the pipe
     /// first is `Lost`, the star is far past the 300f horizon); after the star
@@ -1435,6 +1494,40 @@ mod tests {
             out_unspawned.iter().any(|o| o.kind() == "Mission::ReachRedCoinStar"),
             "Mission::ReachRedCoinStar must remain active before the star object spawns"
         );
+    }
+
+    /// v108: with objects read, `red_coins >= 8` alone is not enough: the
+    /// level-global counter can read 8 from another red-coin set while this
+    /// star's last coin is still out (v107 JP SL `105/0`). No spawned star
+    /// object => `Mission::ReachRedCoinStar` is not a valid directive.
+    #[test]
+    fn reach_red_coin_star_needs_the_spawned_star_when_objects_are_read() {
+        use crate::extra::tech::testkit::{obj, with};
+
+        let far = [-706.0, -1019.0, 4479.0];
+        let mut s = st(LEVEL_WMOTR, 1, far, ACT_WALKING);
+        s.red_coins = 8;
+        let decoy = obj("bhvYellowCoin", 1, [-160.0, 1900.0, -470.0], 0, 0);
+        let unspawned = with(s.clone(), vec![decoy]);
+        let mut out = Vec::new();
+        generate_level(&unspawned, &mut out);
+        let rc = out
+            .iter()
+            .find(|o| o.kind() == "Mission::ReachRedCoinStar")
+            .expect("the spot is always generated; its criteria gate it");
+        assert!(
+            !rc.base_criteria(&unspawned),
+            "red counter at 8 without the spawned red-coin star must not offer ReachRedCoinStar"
+        );
+
+        // The really spawned star far away keeps the mission active.
+        let star_pos = [-160.0, 1950.0, -470.0];
+        let mut spawned = obj("bhvStarSpawnCoordinates", 6, star_pos, 3, 0);
+        spawned.home = star_pos;
+        spawned.interact_type = INTERACT_STAR_OR_KEY;
+        spawned.beh_params = 0;
+        let with_star = with(s, vec![spawned]);
+        assert!(rc.base_criteria(&with_star), "a spawned star must keep the mission active");
     }
 }
 

@@ -1145,8 +1145,9 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 
     // Keep coverage of existing RNG choke points and declarative stitch anchors.
-    // 44: v96 replaced SLMoneybagMeadowRng with SLMeadowHarvest (a Custom lens).
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 44);
+    // 43: v96 replaced SLMoneybagMeadowRng with SLMeadowHarvest (a Custom lens);
+    // v108 removed the dead SL100c_MidRel900_Rng (never entered its window).
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 43);
     // 24: the JP atlas carries 24 declarative stitch anchors.
     assert_eq!(t.stitch_ids.len(), 24);
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
