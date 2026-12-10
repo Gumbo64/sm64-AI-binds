@@ -108,9 +108,11 @@ def ingest_0f_bank_into_dag(rom: str, visit_id: str, bank: Dict[str, Any], cen_m
     r = cen_meta["ref"]
     frames = int(cen_meta["frames"])
     gm_in = int(e["gt"]) % 64
-    gm_out = int(r["gt"]) % 64
+    gm_out = int(r.get("exit_gt", int(e["gt"]) + frames)) % 64
     cf_in = int(e["cf"])
+    cf_out_ref = int(r.get("exit_cf", cf_in))
     rng_in = int(e["rng"])
+    rng_out_ref = int(r.get("exit_rng", -1))
 
     con = sqlite3.connect(db_path(rom))
     con.row_factory = sqlite3.Row
@@ -134,7 +136,7 @@ def ingest_0f_bank_into_dag(rom: str, visit_id: str, bank: Dict[str, Any], cen_m
 
     fn_id = rdag.boundary_node_id(idx, rng_in, gm_in, cf_in)
     added = 0
-    seen_out_rng = {int(r["rng"])}
+    seen_out_rng = {rng_out_ref}
 
     # Ensure from_node exists
     con.execute(
@@ -155,7 +157,7 @@ def ingest_0f_bank_into_dag(rom: str, visit_id: str, bank: Dict[str, Any], cen_m
             if out_rng in seen_out_rng:
                 continue
             seen_out_rng.add(out_rng)
-            cf_out = int(opt.get("cf", r["cf"]))
+            cf_out = int(opt.get("cf", cf_out_ref))
             tn_id = rdag.boundary_node_id(idx + 1, out_rng, gm_out, cf_out)
             con.execute(
                 """
@@ -218,32 +220,48 @@ def process_rom(rom: str, workers: int, seeds_triage: int, gt_mods: str, do_full
     for vid in visits:
         t0 = time.perf_counter()
         out_json = os.path.join(cen_dir, f"{vid}_s{seeds_triage}.json")
-        cmd = [
-            PYTHON, CLI, "seed-census", m64,
-            "--rom", rom, "--visit", vid,
-            "--seeds", str(seeds_triage),
-            "--gt-mods", gt_mods,
-            "--workers", str(workers),
-            "--out", out_json,
-            "--ingest-dag",
-        ]
-        rc, out, err = run_cmd(cmd, timeout=600)
-        dt = round(time.perf_counter() - t0, 1)
+        # Reuse existing census JSON if already mined at >= seeds_triage (resumable!)
+        existing_jsons = sorted(Path(cen_dir).glob(f"{vid}_s*.json"))
+        reused = None
+        for ej in existing_jsons:
+            try:
+                sz = int(ej.stem.split("_s")[-1])
+                if sz >= seeds_triage:
+                    reused = str(ej)
+                    break
+            except Exception:
+                pass
+        if reused:
+            rc, out, err = 0, "", ""
+            out_json = reused
+            dt = 0.0
+        else:
+            cmd = [
+                PYTHON, CLI, "seed-census", m64,
+                "--rom", rom, "--visit", vid,
+                "--seeds", str(seeds_triage),
+                "--gt-mods", gt_mods,
+                "--workers", str(workers),
+                "--out", out_json,
+                "--ingest-dag",
+            ]
+            rc, out, err = run_cmd(cmd, timeout=600)
+            dt = round(time.perf_counter() - t0, 1)
         row: Dict[str, Any] = {"visit": vid, "census_rc": rc, "census_sec": dt, "pass_count": 0, "tested": 0, "mid0f_sites": 0, "mid0f_edges": 0}
         if rc == 0 and os.path.exists(out_json):
             cen = json.load(open(out_json))
             # Extract pass stats
             passing = cen.get("passing") or []
             row["pass_count"] = len(passing)
-            row["tested"] = int(cen.get("total_jobs", 0) or cen.get("seeds_tested", 0))
+            row["tested"] = int(cen.get("total_jobs", 0) or (int(cen.get("seeds_tested", seeds_triage)) * max(1, len(cen.get("gt_mods") or gt_mods.split(",")))))
             row["from"] = int(cen["from"])
             row["to"] = int(cen["to"])
             row["frames"] = int(cen["frames"])
             d0_pass = sum(1 for p in passing if int(p.get("dgt", 0)) == 0)
             row["dgt0_pass"] = d0_pass
-            if d0_pass < max(15, int(0.03 * seeds_triage)):
+            if d0_pass < max(10, int(0.03 * int(cen.get("seeds_tested", seeds_triage)))):
                 needles.append(vid)
-            print(f"  [{rom.upper()} {vid}] census({seeds_triage}x{gt_mods}): pass={len(passing)}/{row['tested']} (dgt0={d0_pass}) in {dt}s", flush=True)
+            print(f"  [{rom.upper()} {vid}] census({'reused' if reused else f'{seeds_triage}x{gt_mods}'}): pass={len(passing)}/{row['tested']} (dgt0={d0_pass}) in {dt}s", flush=True)
 
             # Trivial 0f manip mining across the visit (preserving exact exit pose & cf!)
             if do_0f and row["frames"] >= 40:
@@ -251,20 +269,22 @@ def process_rom(rom: str, workers: int, seeds_triage: int, gt_mods: str, do_full
                 bank_json = os.path.join(bank_dir, f"{vid}_0f_bank.json")
                 f0 = row["from"]
                 f1 = row["to"]
-                # Stride tuned so each visit mines in ~10-25s
                 stride = max(2, min(16, row["frames"] // 60))
-                cmd0 = [
-                    PYTHON, CLI, "midlevel-0f", "mine", m64,
-                    "--rom", rom,
-                    "--from", str(f0), "--to", str(max(f0 + 2, f1 - 2)),
-                    "--eval-at", str(f1),
-                    "--step", str(stride),
-                    "--modes", "stick1,wiggle2,cam,btn",
-                    "--max-dist", "15.0",
-                    "--workers", str(workers),
-                    "--out", bank_json,
-                ]
-                rc0, _, err0 = run_cmd(cmd0, timeout=300)
+                if os.path.exists(bank_json):
+                    rc0, err0 = 0, ""
+                else:
+                    cmd0 = [
+                        PYTHON, CLI, "midlevel-0f", "mine", m64,
+                        "--rom", rom,
+                        "--from", str(f0), "--to", str(max(f0 + 2, f1 - 2)),
+                        "--eval-at", str(f1),
+                        "--step", str(stride),
+                        "--modes", "stick1,wiggle2,cam,btn",
+                        "--max-dist", "15.0",
+                        "--workers", str(workers),
+                        "--out", bank_json,
+                    ]
+                    rc0, _, err0 = run_cmd(cmd0, timeout=300)
                 if rc0 == 0 and os.path.exists(bank_json):
                     bank = json.load(open(bank_json))
                     added_0f = ingest_0f_bank_into_dag(rom, vid, bank, cen)
