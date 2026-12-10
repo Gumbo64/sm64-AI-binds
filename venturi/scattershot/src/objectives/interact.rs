@@ -710,6 +710,10 @@ fn yes() -> bool {
 /// coin count `min(coins, 99) / 25` (4v): at most 4 * 4 = 16 riding values.
 /// At `coins >= 100` the riding key stays the plain `(1, -1)` (1v). Walking keys
 /// are unchanged. Opt out with `"coin_tiers": false`.
+///
+/// v99: rides with NO live coin within the radius (63% of v98 guided riding
+/// cells, `lens_bloat SLShell 69%`) collapse onto ONE key `(1, -1, 0)` with no
+/// coin-count tier: at most `1 + 3 * 4 = 13` riding values.
 pub struct ShellRide {
     gate: Gate,
     step: f32,
@@ -766,8 +770,13 @@ impl Objective for ShellRide {
             _ => -1,
         });
         if riding && self.coin_tiers && st.coins < 100 {
-            cx.put(2, shell_near_coin_tier(live_yellow_coins_within(st, st.pos, SHELL_COIN_RADIUS)));
-            cx.put(3, (st.coins.clamp(0, 99) / 25) as i32);
+            let near = shell_near_coin_tier(live_yellow_coins_within(st, st.pos, SHELL_COIN_RADIUS));
+            cx.put(2, near);
+            // v99: an empty-neighbourhood ride is one collapsed key `(1, -1, 0)`;
+            // the coin-count tier only splits productive rides (near >= 1).
+            if near > 0 {
+                cx.put(3, (st.coins.clamp(0, 99) / 25) as i32);
+            }
         }
         cx.all_children();
     }
@@ -1011,8 +1020,8 @@ mod tests {
         assert_eq!(walk, vec![(0, 0), (1, 1)]);
         let mut riding = with_objects(st([0.0; 3], 0.0, 9, 1, 0), vec![shell]);
         riding.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
-        // v98: riding with 0 coins and no live yellow coins nearby: tiers (0, 0).
-        assert_eq!(k(sj, &riding), vec![(0, 1), (1, -1), (2, 0), (3, 0)]);
+        // v99: riding with no live yellow coins nearby: one collapsed key (near 0, no coin tier).
+        assert_eq!(k(sj, &riding), vec![(0, 1), (1, -1), (2, 0)]);
         assert!(build("Nope", &Value::Null).is_none());
     }
 
@@ -1038,12 +1047,17 @@ mod tests {
                     os.push(coin(99, x + 5000.0)); // far coin never counts
                     let key = k(sj, &ride([x, 0.0, 0.0], coins, os));
                     assert_eq!(&key[..2], &[(0, 1), (1, -1)]);
-                    assert_eq!(key.len(), 4);
+                    // v99: near == 0 collapses (no coin-count tier).
+                    assert_eq!(key.len(), if n == 0 { 3 } else { 4 });
                     seen.insert(key);
                 }
             }
         }
-        assert_eq!(seen.len(), 16, "riding key must be exactly 4 x 4 = 16 values: {seen:?}");
+        assert_eq!(seen.len(), 13, "riding key must be exactly 1 + 3 x 4 = 13 values: {seen:?}");
+        // v99: every empty-neighbourhood ride is the same key, whatever the coin count.
+        for coins in [0i16, 30, 60, 99] {
+            assert_eq!(k(sj, &ride([0.0; 3], coins, vec![coin(0, 5000.0)])), vec![(0, 1), (1, -1), (2, 0)]);
+        }
         // Position-independent: same counts at different places -> same key.
         let a = k(sj, &ride([0.0; 3], 30, vec![coin(0, 100.0), coin(1, 200.0), coin(2, 300.0)]));
         let b = k(sj, &ride([9000.0, 0.0, 0.0], 30, vec![coin(0, 9100.0), coin(1, 9200.0), coin(2, 9300.0)]));
@@ -1052,7 +1066,7 @@ mod tests {
         // Six+ coins -> top tier; a blue coin (other bhv) never counts.
         let six: Vec<Obj> = (0..6).map(|i| coin(i, 50.0 * i as f32)).collect();
         assert_eq!(k(sj, &ride([0.0; 3], 80, six))[2..], [(2, 3), (3, 3)]);
-        assert_eq!(k(sj, &ride([0.0; 3], 0, vec![obj("bhvHiddenBlueCoin", 3, [10.0, 0.0, 0.0])]))[2], (2, 0));
+        assert_eq!(k(sj, &ride([0.0; 3], 0, vec![obj("bhvHiddenBlueCoin", 3, [10.0, 0.0, 0.0])])), vec![(0, 1), (1, -1), (2, 0)]);
         // 100 coins: riding collapses back to the plain 1-value key.
         assert_eq!(k(sj, &ride([0.0; 3], 100, vec![coin(0, 10.0)])), vec![(0, 1), (1, -1)]);
         // Walking: unchanged (no coin fields), even with coins around.

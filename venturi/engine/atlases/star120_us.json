@@ -4993,7 +4993,7 @@
           {
             "kind": "SLMeadowHarvest",
             "name": "SLMeadowHarvest",
-            "doc": "v96: route-independent SL:100c meadow harvest outcome lens (<= 12v = harvest_tier 0..3 [pre-dupe <10 copies / duping 10..24 / harvest >=25 copies or >=15 live meadow coins / post-harvest >=85c or >=70c east] x coin_tier 0..2 [<35/35..69/70..99]). Zero grid, zero seeds/gt. Silent outside L10A1, after SL:7 / 100 coins, and unless Mario is in the meadow xz box or (>=2 Moneybags / >=8 meadow coins loaded and Mario within 3000u). Replaces the dead single-lane SLMoneybagMeadowRng (9,001 cells / 0 hits / 1v).",
+            "doc": "v96: route-independent SL:100c meadow harvest outcome lens (<= 12v = harvest_tier 0..3 [pre-dupe <10 copies / duping 10..24 / harvest >=25 copies or >=15 live meadow coins / post-harvest >=85c or >=70c east] x coin_tier 0..2 [<35/35..69/70..99]). Zero grid, zero seeds/gt. Silent outside L10A1, after SL:7 / 100 coins, and unless Mario is in the meadow xz box or (>=2 Moneybags / >=8 meadow coins loaded and Mario within 3000u). Replaces the dead single-lane SLMoneybagMeadowRng (9,001 cells / 0 hits / 1v). v99 debloat (v98 live 69% unguided / 53% guided cell share): silent while < 4 live bhvMovingYellowCoin exist; coin tier 2-way (<60c / >=60c), value = harvest_tier*2 + coin_tier <= 8v.",
             "params": {
               "level": 10,
               "area": 1,
@@ -5979,7 +5979,7 @@
           {
             "kind": "RngLens",
             "name": "TTCMidChokeRng",
-            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109).",
+            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109). v99: rng_max_stars 116 -> silent in V097 (TTC:S5, 117 stars): after v98 silenced TTCLowerRng there, the freed budget moved here (US v98 Run 1: 46,310/102,501 V097 cells = 45%, 8v, 0 hits during the post-BLJ hyperspeed ascent). The 112..116-star TTC visits keep 8 buckets.",
             "params": {
               "level": 14,
               "area": 1,
@@ -6003,7 +6003,8 @@
                 "rng_match": "any"
               },
               "ttc_speed": 2,
-              "controllable_only": true
+              "controllable_only": true,
+              "rng_max_stars": 116
             }
           },
           {

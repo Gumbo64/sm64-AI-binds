@@ -945,8 +945,13 @@ const BBH_2F_REACH: f32 = 500.0;
 const BBH_DJ_LAUNCH: [f32; 3] = [1394.0, 0.0, 975.0];
 /// Wall the DJ kicks off on the way up to the balcony.
 const BBH_DJ_WALL: [f32; 3] = [1588.0, 467.0, 660.0];
-/// Above this height Mario has left the 1F floor (stairs / DJ arc).
+/// Below this height Mario is on / just above the 1F floor (steering + path
+/// shape only; v99: it no longer counts as "launched", a plain single JUMP
+/// clears it).
 const BBH_LAUNCH_Y: f32 = 100.0;
+/// v99: `mem.flags` bit of `BBH::Climb2FDuringFlight`: the star-spawn freeze
+/// (`time_stop != 0`) has been seen in this rollout.
+const BBH_MEM_FROZE: u32 = 1 << 0;
 /// Horizontal reach around the launch point / wall within which a
 /// `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` counts as the climb.
 const BBH_LAUNCH_REACH: f32 = 450.0;
@@ -966,6 +971,13 @@ const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
 /// spawned, it is `Done` only if Mario is on the balcony or already launched
 /// ([`Self::launched`]); frozen on the 1F floor it is `Lost` (v96 counted that
 /// as `Done`, rewarding cells that never left 1F).
+///
+/// v99 (`REPORT_v97_jp_bbh_prefreeze_dj.md`, ~85% fake `Done` in v97): the
+/// freeze is checked BEFORE the balcony, and once a rollout has seen the freeze
+/// end (`mem.flags & BBH_MEM_FROZE`) it is `Lost`, so the normal post-freeze
+/// balcony arrival no longer counts. `launched` no longer accepts `y >= 100`
+/// (a plain single JUMP); only `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR`
+/// near the launch point / kick wall, or the balcony itself, at the freeze.
 struct BbhClimb2FDuringFlight {
     f: Fight,
 }
@@ -987,13 +999,12 @@ impl BbhClimb2FDuringFlight {
         s.pos[1] >= BBH_2F_Y && s.hdist(BBH_2F_BALCONY) <= BBH_2F_REACH
     }
 
-    /// Already on the way up: off the 1F floor (`y >= 100`), or in a
-    /// `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` near the launch point
-    /// or the kick wall.
+    /// Already on the way up: in a `DOUBLE_JUMP` / `AIR_HIT_WALL` /
+    /// `WALL_KICK_AIR` near the launch point or the kick wall. v99: height alone
+    /// (`y >= 100`, a single JUMP over the step) no longer counts.
     fn launched(s: &St) -> bool {
-        s.pos[1] >= BBH_LAUNCH_Y
-            || (matches!(s.action, ACT_DOUBLE_JUMP | ACT_AIR_HIT_WALL | ACT_WALL_KICK_AIR)
-                && (s.hdist(BBH_DJ_LAUNCH) <= BBH_LAUNCH_REACH || s.hdist(BBH_DJ_WALL) <= BBH_LAUNCH_REACH))
+        matches!(s.action, ACT_DOUBLE_JUMP | ACT_AIR_HIT_WALL | ACT_WALL_KICK_AIR)
+            && (s.hdist(BBH_DJ_LAUNCH) <= BBH_LAUNCH_REACH || s.hdist(BBH_DJ_WALL) <= BBH_LAUNCH_REACH)
     }
 
     /// Remaining path length to the balcony: 1F -> DJ launch -> kick wall ->
@@ -1041,7 +1052,7 @@ impl Objective for BbhClimb2FDuringFlight {
             && s.pos[1] < BBH_2F_Y
             && self.f.base(s).is_some_and(Self::dying)
     }
-    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         let Some(o0) = self.f.get(start) else {
             return Eta::Lost;
         };
@@ -1051,13 +1062,24 @@ impl Objective for BbhClimb2FDuringFlight {
         if s.zone() != self.f.zone {
             return Eta::Lost;
         }
+        // v99: the freeze decides FIRST. Frozen (Mario cannot move): `Done` only
+        // when already DJ / wall-kicking near the climb or on the balcony.
+        if s.time_stop != 0 {
+            mem.flags |= BBH_MEM_FROZE;
+            return Self::closed(s);
+        }
+        // The freeze has come and gone without a `Done`: whatever happens next
+        // (the normal post-freeze climb to the balcony) saves nothing.
+        if mem.flags & BBH_MEM_FROZE != 0 {
+            return Eta::Lost;
+        }
+        // Star out but not (yet) frozen: the climb window is closing now.
+        if s.objects().iter().any(crate::star::spawned_star) {
+            return Self::closed(s);
+        }
+        // Pre-freeze: reaching the balcony before the star spawns is the win.
         if Self::at_balcony(s) {
             return Eta::Done;
-        }
-        // Star-spawn freeze / Boo gone / star out: the pre-freeze climb window
-        // is over. A Mario still standing on 1F did not make it (`Lost`).
-        if s.time_stop != 0 || s.objects().iter().any(crate::star::spawned_star) {
-            return Self::closed(s);
         }
         if self.f.get(s).is_none() {
             return Eta::Lost;
@@ -2096,10 +2118,12 @@ mod tests {
             s.pos = pos;
             assert_eq!(d.eta(&s, &start, mem), Eta::Done, "{act:#x} at {pos:?}");
         }
-        // Already off the floor (y >= 100) at the freeze: Done.
+        // v99: off the floor (y >= 100) in a plain single JUMP at the freeze is
+        // NOT the climb: Lost (v97 counted it as Done).
         let mut high = frozen.clone();
         high.pos = [1450.0, 180.0, 900.0];
-        assert_eq!(d.eta(&high, &start, mem), Eta::Done);
+        high.action = 0x0300_0880; // ACT_JUMP
+        assert_eq!(d.eta(&high, &start, &mut Mem::default()), Eta::Lost);
         // A DJ far from the launch point / wall on 1F is not the climb: Lost.
         let mut far_dj = frozen.clone();
         far_dj.action = ACT_DOUBLE_JUMP;
@@ -2113,14 +2137,69 @@ mod tests {
         let mut dj = start.clone();
         dj.action = ACT_DOUBLE_JUMP;
         dj.pos = [1420.0, 150.0, 930.0];
-        let e_dj = d.eta(&dj, &start, mem).frames();
-        let e_1f = d.eta(&start, &start, mem).frames();
+        let e_dj = d.eta(&dj, &start, &mut Mem::default()).frames();
+        let e_1f = d.eta(&start, &start, &mut Mem::default()).frames();
         assert!(e_dj.is_finite() && e_dj < e_1f, "{e_dj} < {e_1f}");
         // Jump pressed at the launch point.
         let mut at = start.clone();
         at.pos = BBH_DJ_LAUNCH;
         assert_eq!(d.steer_button(&at), A_BUTTON);
         assert_eq!(d.steer_button(&start), 0);
+    }
+
+    /// v99 (`REPORT_v97_jp_bbh_prefreeze_dj.md`): (a) a single JUMP at y = 150
+    /// during the freeze is not `Done`; (b) arriving on the balcony AFTER the
+    /// freeze ended is not `Done` (v97: ~85% fake met); (c) DOUBLE_JUMP /
+    /// WALL_KICK_AIR / AIR_HIT_WALL during the freeze, or the balcony before the
+    /// freeze, is `Done`. Folded frame by frame like the GA does.
+    #[test]
+    fn bbh_climb_2f_v99_strict_prefreeze_done() {
+        let boo = obj("bhvGhostHuntBigBoo", 5, [1327.0, 100.0, 1200.0], BIG_BOO_HURT, 0);
+        let mut start = st(4, [1327.0, 0.0, 1400.0], vec![boo]);
+        start.course = 5;
+        let d = BbhClimb2FDuringFlight { f: Fight::new(&start, &start.objects()[0], Some((5, 0))) };
+        let state = |pos: [f32; 3], action: u32, time_stop: u32| {
+            let mut s = start.clone();
+            s.pos = pos;
+            s.action = action;
+            s.time_stop = time_stop;
+            s
+        };
+        const JUMP: u32 = 0x0300_0880;
+        const JUMP_LAND: u32 = 0x0400_0470;
+        const WALKING: u32 = 0x0400_0440;
+        // (a) Single JUMP at y = 150 when the freeze hits: Lost.
+        let a = [start.clone(), state([1394.0, 150.0, 975.0], JUMP, 0), state([1394.0, 150.0, 975.0], JUMP, 0x4a)];
+        assert_eq!(obrrt_core::fold(&d, &a).0, None, "single jump at the freeze is not the climb");
+        // (b) The incumbent line: JUMP_LAND at the freeze, then DJ -> wall kick ->
+        // balcony after it ends. Never Done.
+        let b = [
+            start.clone(),
+            state([1394.19, 0.0, 975.41], JUMP_LAND, 0x4a),
+            state([1394.19, 0.0, 975.41], JUMP_LAND, 0x4a),
+            state([1400.0, 60.0, 960.0], ACT_DOUBLE_JUMP, 0),
+            state([1560.0, 300.0, 700.0], ACT_AIR_HIT_WALL, 0),
+            state([1500.0, 600.0, 760.0], ACT_WALL_KICK_AIR, 0),
+            state([1327.0, 879.0, 446.0], WALKING, 0),
+        ];
+        let (met, etas) = obrrt_core::fold(&d, &b);
+        assert_eq!(met, None, "post-freeze balcony arrival is not Done: {etas:?}");
+        assert_eq!(etas.last(), Some(&Eta::Lost));
+        // (c) DJ / wall kick / wall hit near the launch point or wall at the freeze: Done.
+        for (act, pos) in [
+            (ACT_DOUBLE_JUMP, [1400.0, 60.0, 960.0]),
+            (ACT_WALL_KICK_AIR, [1500.0, 300.0, 760.0]),
+            (ACT_AIR_HIT_WALL, [1560.0, 200.0, 700.0]),
+        ] {
+            let c = [start.clone(), state(pos, act, 0), state(pos, act, 0x4a)];
+            assert_eq!(obrrt_core::fold(&d, &c).0, Some(2), "{act:#x} at the freeze is Done");
+        }
+        // Balcony reached BEFORE the freeze: Done on arrival.
+        let early = [start.clone(), state([1327.0, 879.0, 446.0], WALKING, 0)];
+        assert_eq!(obrrt_core::fold(&d, &early).0, Some(1));
+        // Launch only counts as "launched" by action, never by height.
+        assert!(!BbhClimb2FDuringFlight::launched(&state([1394.0, 150.0, 975.0], JUMP, 0)));
+        assert!(BbhClimb2FDuringFlight::launched(&state([1394.0, 150.0, 975.0], ACT_DOUBLE_JUMP, 0)));
     }
 
     #[test]

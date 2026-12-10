@@ -1772,6 +1772,12 @@ fn default_meadow_reach() -> f32 {
 /// box (xz) or (`>= 2` Moneybags / `>= 8` live meadow coins exist and Mario is
 /// within `reach` of the meadow centre).
 ///
+/// v99 debloat (v98 live: 69% of cells unguided / 53% guided): also silent while
+/// fewer than [`SL_MEADOW_MIN_MOVING_COINS`] live `bhvMovingYellowCoin` (the
+/// Moneybag-dupe loot cloud) exist, and the coin tier is 2-way (`< 60c` /
+/// `>= 60c`): value `= harvest_tier * 2 + coin_tier`, at most 8v (7 reachable:
+/// harvest tier 3 implies `>= 70c`).
+///
 /// ```json
 /// {"kind": "SLMeadowHarvest", "params": {}}
 /// ```
@@ -1798,7 +1804,7 @@ impl SLMeadowHarvest {
         p[0] >= self.min_xz[0] && p[0] <= self.max_xz[0] && p[2] >= self.min_xz[1] && p[2] <= self.max_xz[1]
     }
 
-    /// `(harvest_tier * 3 + coin_tier)`, or `None` when silent.
+    /// v99: `(harvest_tier * 2 + coin_tier)`, or `None` when silent.
     pub fn value(&self, st: &St) -> Option<i32> {
         if st.level != self.level || st.area != self.area || st.coins >= 100 || st.coins < 0 {
             return None;
@@ -1808,6 +1814,10 @@ impl SLMeadowHarvest {
         }
         let bag = [bhv_addr("bhvMoneybag"), bhv_addr("bhvMoneybagHidden")];
         let coin = [bhv_addr("bhvSingleCoinGetsSpawned"), bhv_addr("bhvYellowCoin"), bhv_addr("bhvMovingYellowCoin")];
+        let myc = bhv_addr("bhvMovingYellowCoin");
+        if st.objects().iter().filter(|o| Some(o.bhv) == myc).count() < SL_MEADOW_MIN_MOVING_COINS {
+            return None;
+        }
         let (mut bags, mut coins) = (0usize, 0usize);
         for o in st.objects() {
             if !self.in_meadow(o.pos) {
@@ -1838,16 +1848,13 @@ impl SLMeadowHarvest {
         } else {
             0
         };
-        let coin_tier = if st.coins < 35 {
-            0
-        } else if st.coins < 70 {
-            1
-        } else {
-            2
-        };
-        Some(harvest * 3 + coin_tier)
+        let coin_tier = (st.coins >= 60) as i32;
+        Some(harvest * 2 + coin_tier)
     }
 }
+
+/// v99: `SLMeadowHarvest` is silent below this many live `bhvMovingYellowCoin`.
+pub const SL_MEADOW_MIN_MOVING_COINS: usize = 4;
 
 impl Objective for SLMeadowHarvest {
     fn fields(&self) -> &[&'static str] {
@@ -1895,8 +1902,9 @@ mod sl_meadow_harvest_tests {
         for i in 0..bags {
             objs.push(obj("bhvMoneybag", i as u16, [-2500.0 + i as f32, 1150.0, -3900.0]));
         }
+        // v99: the dupe loot cloud is `bhvMovingYellowCoin` (JP `0x7f7b70`).
         for i in 0..loose {
-            objs.push(obj("bhvSingleCoinGetsSpawned", 40 + i as u16, [-2400.0 + i as f32, 1150.0, -4100.0]));
+            objs.push(obj("bhvMovingYellowCoin", 40 + i as u16, [-2400.0 + i as f32, 1150.0, -4100.0]));
         }
         let mut s = with_objects(st(pos, 0.0, 10, 1, 0), objs);
         s.course = 10;
@@ -1905,7 +1913,7 @@ mod sl_meadow_harvest_tests {
     }
 
     #[test]
-    fn sl_meadow_harvest_is_12v_and_silent_off_scope() {
+    fn sl_meadow_harvest_is_8v_and_silent_off_scope() {
         let t = tree();
         let meadow = [-2400.0, 1177.0, -4200.0];
         // Broad sweep: positions in/near/far, coins, bags, loose coins.
@@ -1915,23 +1923,33 @@ mod sl_meadow_harvest_tests {
                 for bags in [0usize, 1, 2, 5, 12, 30] {
                     for loose in [0usize, 3, 8, 15, 40, 104] {
                         if let Some(v) = key(&t, &sl(pos, coins, bags, loose)) {
-                            assert!((0..12).contains(&v), "value {v} out of range");
+                            assert!((0..8).contains(&v), "value {v} out of range");
+                            assert!(loose >= 4, "silent with < 4 moving coins");
                             seen.insert(v);
                         }
                     }
                 }
             }
         }
-        assert!(seen.len() <= 12, "SLMeadowHarvest must stay <= 12v, got {seen:?}");
-        assert!(seen.len() >= 8, "should separate harvest phases, got {seen:?}");
+        assert!(seen.len() <= 8, "SLMeadowHarvest must stay <= 8v, got {seen:?}");
+        assert!(seen.len() >= 5, "should separate harvest phases, got {seen:?}");
 
-        // Phases.
-        assert_eq!(key(&t, &sl(meadow, 10, 1, 0)), Some(0));
-        assert_eq!(key(&t, &sl(meadow, 10, 6, 6)), Some(3));
-        assert_eq!(key(&t, &sl(meadow, 40, 4, 20)), Some(7));
-        assert_eq!(key(&t, &sl(meadow, 90, 0, 3)), Some(11));
+        // Phases (value = harvest_tier * 2 + (coins >= 60)).
+        assert_eq!(key(&t, &sl(meadow, 10, 1, 4)), Some(0));
+        assert_eq!(key(&t, &sl(meadow, 10, 6, 6)), Some(2));
+        assert_eq!(key(&t, &sl(meadow, 40, 4, 20)), Some(4));
+        assert_eq!(key(&t, &sl(meadow, 65, 4, 20)), Some(5));
+        assert_eq!(key(&t, &sl(meadow, 90, 0, 5)), Some(7));
         // Heading east with >= 70 coins while the coin cloud is still loaded.
-        assert_eq!(key(&t, &sl([-500.0, 1177.0, -3900.0], 72, 0, 20)), Some(11));
+        assert_eq!(key(&t, &sl([-500.0, 1177.0, -3900.0], 72, 0, 20)), Some(7));
+        // v99: < 4 live bhvMovingYellowCoin -> silent, even in the meadow with bags
+        // and other (non-moving) coin objects around.
+        assert_eq!(key(&t, &sl(meadow, 40, 12, 3)), None, "silent with 3 moving coins");
+        assert_eq!(key(&t, &sl(meadow, 10, 1, 0)), None, "silent before the dupe cloud");
+        let mut s = sl(meadow, 40, 4, 3);
+        let extra: Vec<_> = (0..20).map(|i| obj("bhvSingleCoinGetsSpawned", 90 + i, [-2400.0, 1150.0, -4000.0])).collect();
+        std::sync::Arc::make_mut(s.objects.as_mut().unwrap()).extend(extra);
+        assert_eq!(key(&t, &s), None, "non-moving coins never open the gate");
 
         // Silent: 100c collected, 100 coins, wrong level/area, far away / no meadow objects.
         let mut s = sl(meadow, 40, 4, 20);
@@ -2632,8 +2650,8 @@ fn default_bbh_stairs_y() -> f32 {
     400.0
 }
 
-/// `BBHStairAndBalcony` v97 freeze tier: Mario off the 1F floor.
-const BBH_LAUNCH_Y: f32 = 100.0;
+/// `BBHStairAndBalcony` v97 freeze tier actions (v99: action only, the v97
+/// `y >= 100` height loophole matched a plain single JUMP).
 const BBH_ACT_DOUBLE_JUMP: u32 = 0x0300_0881;
 const BBH_ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
 const BBH_ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
@@ -2646,8 +2664,9 @@ const BBH_ACT_WALL_KICK_AIR: u32 = 0x0300_0886;
 /// - `mario_tier`: `0` 1F (`y < y_stairs`), `1` stairs, `2` 2F balcony
 ///   (`y >= y_2f`; being up there during Big Boo's `32f` death flight saves `~23f`),
 ///   `3` (v97, only while `time_stop != 0`, the star-spawn freeze) launched below 2F:
-///   `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` or `y >= 100` (the pre-freeze
-///   DJ climb, `-5f..-13f`), split from a Mario frozen on the 1F floor (`0`).
+///   `DOUBLE_JUMP` / `AIR_HIT_WALL` / `WALL_KICK_AIR` (the pre-freeze DJ climb,
+///   `-5f..-13f`), split from a Mario frozen on the 1F floor (`0`). v99: a plain
+///   single JUMP at `y >= 100` is no longer tier 3.
 ///
 /// `<= 12v`, zero spatial grid. 100% silent outside `level`/`area` (default `L4A1`)
 /// or once `BBH:1` (`star: [5, 1]`) is collected.
@@ -2692,10 +2711,10 @@ impl Objective for BBHStairAndBalcony {
         let bhvs: Vec<u32> = self.bhv.iter().filter_map(|n| bhv_addr(n)).collect();
         let objs = st.objects.as_deref().map(|v| v.as_slice()).unwrap_or(&[]);
         let boos_2f = objs.iter().filter(|o| bhvs.contains(&o.bhv) && o.pos[1] >= self.y_2f).count().min(2);
-        // v97: tier 3 = launched (pre-freeze DJ / wall kick, or off the 1F floor)
-        // when the star-spawn freeze (`time_stop != 0`) hits; only on freeze frames.
-        let launched = st.pos[1] >= BBH_LAUNCH_Y
-            || matches!(st.action, BBH_ACT_DOUBLE_JUMP | BBH_ACT_AIR_HIT_WALL | BBH_ACT_WALL_KICK_AIR);
+        // v97: tier 3 = launched (pre-freeze DJ / wall kick) when the star-spawn
+        // freeze (`time_stop != 0`) hits; only on freeze frames. v99: by action
+        // only (the `y >= 100` loophole matched a single JUMP).
+        let launched = matches!(st.action, BBH_ACT_DOUBLE_JUMP | BBH_ACT_AIR_HIT_WALL | BBH_ACT_WALL_KICK_AIR);
         let tier = if st.pos[1] >= self.y_2f {
             2
         } else if st.time_stop != 0 && launched {
@@ -3050,7 +3069,10 @@ mod v97_live_telemetry_lens_tests {
         assert_eq!(field(&t, &at([1400.0, 60.0, 960.0], DJ, freeze), 1), Some(3), "DJ at freeze");
         assert_eq!(field(&t, &at([1560.0, 90.0, 700.0], AIR_HIT_WALL, freeze), 1), Some(3));
         assert_eq!(field(&t, &at([1500.0, 80.0, 760.0], WALL_KICK, freeze), 1), Some(3));
-        assert_eq!(field(&t, &at([1450.0, 180.0, 900.0], IDLE, freeze), 1), Some(3), "y >= 100 at freeze");
+        // v99: y >= 100 alone (single JUMP / idle above the step) is NOT tier 3.
+        assert_eq!(field(&t, &at([1450.0, 180.0, 900.0], IDLE, freeze), 1), Some(0), "y >= 100 at freeze is not launched");
+        assert_eq!(field(&t, &at([1394.0, 150.0, 975.0], 0x0300_0880, freeze), 1), Some(0), "single JUMP y=150 at freeze");
+        assert_eq!(field(&t, &at([1394.0, 150.0, 975.0], DJ, freeze), 1), Some(3), "DJ y=150 at freeze");
         assert_eq!(field(&t, &at([1327.0, 879.0, 446.0], IDLE, freeze), 1), Some(2), "2F at freeze");
         // Without the freeze a DJ on 1F is plain tier 0 (no extra values on normal frames).
         assert_eq!(field(&t, &at([1400.0, 60.0, 960.0], DJ, 0), 1), Some(0));

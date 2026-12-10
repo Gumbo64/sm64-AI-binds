@@ -900,6 +900,18 @@ impl BowserCourse {
     fn path(&self) -> &'static super::slides::SlidePath {
         super::slides::bowser_path(self.level).unwrap()
     }
+
+    /// v99: BitS at `>= 119` stars without its red-coin star (`BITS:1`,
+    /// course 18): entering the Bowser 3 pipe would skip the run's last star,
+    /// so it is `Lost` in [`Objective::eta`], and the star itself is ~1,290f
+    /// of red-coin route away (US: BitS arrival f126,207 -> star f127,494),
+    /// far beyond the 300f GA horizon. The directive was offered from every such
+    /// cell and could never be met (v93/v97 live: `26 tried / 0 met`). It now
+    /// stays silent there; `RedCoin::Next` / `Mission::ReachRedCoinStar` own
+    /// that phase, and the pipe leg after the star dance keeps the directive.
+    pub fn red_star_first(&self, s: &St) -> bool {
+        self.level == LEVEL_BITS && s.stars >= 119 && !s.has_star(18, 0)
+    }
 }
 
 impl Objective for BowserCourse {
@@ -916,7 +928,7 @@ impl Objective for BowserCourse {
         42.0
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.level as u32 == self.level && s.alive()
+        s.level as u32 == self.level && s.alive() && !self.red_star_first(s)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
@@ -953,7 +965,7 @@ impl Objective for BowserCourse {
         }
     }
     fn exists_in(&self, s: &St) -> bool {
-        s.level as u32 == self.level
+        s.level as u32 == self.level && !self.red_star_first(s)
     }
 }
 
@@ -1119,7 +1131,9 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if level == LEVEL_CCM && b.area == 2 && !b.has_star(4, 0) {
         out.push(Arc::new(CcmSlideFinish));
     }
-    if let Some(bc) = BowserCourse::for_level(level) {
+    if let Some(bc) = BowserCourse::for_level(level)
+        && !bc.red_star_first(b)
+    {
         out.push(Arc::new(bc));
     }
     if DddSubBoard::applies(b) {
@@ -1169,6 +1183,56 @@ mod tests {
         let mut got = at(97);
         got.course_stars[9] = 0x40;
         assert!(!r100.base_criteria(&got), "silent once SL:100c is owned");
+    }
+
+    /// v99: `Mission::BowserCourse` on BitS (`26 tried / 0 met` live) is silent
+    /// at 119 stars until the BitS red-coin star is owned (entering the pipe
+    /// first is `Lost`, the star is far past the 300f horizon); after the star
+    /// it is offered and the Bowser 3 arrival is `Done`. BitDW / BitFS and
+    /// sub-119-star BitS visits are unchanged.
+    #[test]
+    fn bowser_course_bits_waits_for_red_coin_star() {
+        let bits = BowserCourse::for_level(LEVEL_BITS).unwrap();
+        let at = |stars: i16, bits_star: bool| {
+            let mut s = st(LEVEL_BITS, 1, [-7443.0, -2153.0, 3886.0], ACT_WALKING);
+            s.stars = stars;
+            if bits_star {
+                s.course_stars[17] |= 1;
+            }
+            s
+        };
+        let pre = at(119, false);
+        assert!(!bits.base_criteria(&pre), "119 stars, no BITS:1: never offered");
+        assert!(!bits.exists_in(&pre));
+        let mut out: Vec<Arc<dyn Objective>> = Vec::new();
+        generate_level(&pre, &mut out);
+        assert!(out.iter().all(|o| o.kind() != "Mission::BowserCourse"), "not generated before the star");
+        // Entering Bowser 3 without the star stays Lost.
+        let mut b3 = pre.clone();
+        b3.level = LEVEL_BOWSER_3 as u16;
+        assert_eq!(bits.eta(&b3, &pre, &mut Mem::default()), Eta::Lost);
+        // After the star dance (120 stars, BITS:1 owned): offered, B3 arrival is Done.
+        let post = at(120, true);
+        assert!(bits.base_criteria(&post));
+        let mut out: Vec<Arc<dyn Objective>> = Vec::new();
+        generate_level(&post, &mut out);
+        assert!(out.iter().any(|o| o.kind() == "Mission::BowserCourse"));
+        let mut b3 = post.clone();
+        b3.level = LEVEL_BOWSER_3 as u16;
+        let traj = [post.clone(), b3];
+        assert_eq!(fold(&bits, &traj).0, Some(1));
+        // A 70-star route through BitS (red star skipped) keeps the directive.
+        assert!(bits.base_criteria(&at(70, false)));
+        // BitDW / BitFS are unaffected.
+        for (lvl, b) in [(LEVEL_BITDW, LEVEL_BOWSER_1), (LEVEL_BITFS, LEVEL_BOWSER_2)] {
+            let bc = BowserCourse::for_level(lvl).unwrap();
+            let mut s = st(lvl, 1, [0.0; 3], ACT_WALKING);
+            s.stars = 119;
+            assert!(bc.base_criteria(&s));
+            let mut d = s.clone();
+            d.level = b as u16;
+            assert_eq!(bc.eta(&d, &s, &mut Mem::default()), Eta::Done);
+        }
     }
 
     #[test]

@@ -249,17 +249,36 @@ pub const RIDING_HARVEST_MIN_COINS: usize = 8;
 /// v98: prior-mean multiplier for riding-harvest cells (capped at 0.95).
 pub const RIDING_HARVEST_BOOST: f32 = 1.75;
 
+/// v99: radius in which at least one live yellow coin must be for a riding
+/// cell to count as a harvest (same radius as the `ShellRide` `near_coins` tier).
+pub const RIDING_HARVEST_NEAR_RADIUS: f32 = 600.0;
+/// v99: chance that an UNGUIDED selection is drawn from the riding-harvest pool
+/// (when it is non-empty) instead of the frontier.
+pub const RIDING_POOL_P: f64 = 0.15;
+
 /// v98: whether `st` is a shell-riding meadow-harvest state: Mario rides a shell
 /// (`ACT_FLAG_RIDING_SHELL`), `coins < 100`, and `>= 8` live `bhvMovingYellowCoin`
 /// objects are loaded. In the v97 SL 100c run riding cells got only 0.47% of
 /// expansions; these cells now start with a [`RIDING_HARVEST_BOOST`]x prior mean.
+///
+/// v99: also requires `near_coins >= 1`: a live `bhvYellowCoin` /
+/// `bhvMovingYellowCoin` within [`RIDING_HARVEST_NEAR_RADIUS`] of Mario. v98
+/// boosted every ride while the meadow cloud was loaded ANYWHERE, so 63% of the
+/// boosted riding cells rode away from coins (`near_coins == 0`).
 pub fn riding_harvest(st: &obrrt_core::St) -> bool {
     if st.coins >= 100 || st.action & obrrt_core::layout::ACT_FLAG_RIDING_SHELL == 0 {
         return false;
     }
     let Some(objs) = st.objects.as_deref() else { return false };
     let Some(myc) = obrrt_core::bhv_addr("bhvMovingYellowCoin") else { return false };
+    let yc = obrrt_core::bhv_addr("bhvYellowCoin");
+    let r2 = RIDING_HARVEST_NEAR_RADIUS * RIDING_HARVEST_NEAR_RADIUS;
+    let near = |o: &&obrrt_core::Obj| {
+        let d = [o.pos[0] - st.pos[0], o.pos[1] - st.pos[1], o.pos[2] - st.pos[2]];
+        d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= r2
+    };
     objs.iter().filter(|o| o.bhv == myc).count() >= RIDING_HARVEST_MIN_COINS
+        && objs.iter().filter(|o| o.bhv == myc || Some(o.bhv) == yc).any(|o| near(&o))
 }
 
 /// v98: Beta prior `(a0, b0)` from parent estimate `m`, boosting riding-harvest cells.
@@ -514,6 +533,11 @@ pub struct Archive {
     /// Leading-progress `busy` cells (star dances, key dances, save menus,
     /// Bowser 3 ending) queued for immediate 1-shot `PressThrough`!
     pending_busy: Vec<u32>,
+    /// v99: cells inserted with `Found::riding_harvest` (productive shell rides),
+    /// sampled by [`Archive::select_riding_harvest`] so the unguided regime's
+    /// `frontier_bias` cannot starve them (v98: 0.03% of unguided expansions).
+    riding_cells: Vec<u32>,
+    riding_set: std::collections::HashSet<u32>,
     global_max_prog: i32,
     /// Optional Branch-and-Bound time-trial window & target (`--trial-from` / `--trial-goal`).
     pub trial_from: u32,
@@ -669,6 +693,8 @@ impl Archive {
             track: false,
             log: Vec::new(),
             pending_busy: Vec::new(),
+            riding_cells: Vec::new(),
+            riding_set: std::collections::HashSet::new(),
             global_max_prog: i32::MIN,
             trial_from: 0,
             trial_goal: None,
@@ -2419,7 +2445,54 @@ impl Archive {
 
     /// Adds a cell or replaces a slower one, as a new node under `parent` with
     /// `inputs`. Returns the cell's index if it changed, and whether it is new.
-    pub fn insert(&mut self, mut f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+    pub fn insert(&mut self, f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
+        let riding = f.riding_harvest;
+        let r = self.insert_cell(f, frames, parent, inputs, src, entered);
+        if riding && let Some((i, _)) = r {
+            self.note_riding_harvest(i);
+        }
+        r
+    }
+
+    /// v99: remembers cell `i` as a riding-harvest cell (idempotent).
+    fn note_riding_harvest(&mut self, i: usize) {
+        if self.riding_set.insert(i as u32) {
+            self.riding_cells.push(i as u32);
+        }
+    }
+
+    /// v99: number of riding-harvest cells seen so far.
+    pub fn riding_harvest_cells(&self) -> usize {
+        self.riding_cells.len()
+    }
+
+    /// v99: Thompson pick over up to `k` random riding-harvest cells that are not
+    /// dominated, inside `[from .. to]` of the search window, and not already a
+    /// trial-goal cell. `None` when the pool has no such cell.
+    pub fn select_riding_harvest(&self, rng: &mut impl Rng, k: usize, from: u32, to: u32) -> Option<usize> {
+        if self.riding_cells.is_empty() {
+            return None;
+        }
+        let goal = self.trial_goal;
+        let mut best: Option<(usize, f32)> = None;
+        for _ in 0..k.clamp(1, 64) {
+            let i = self.riding_cells[rng.random_range(0..self.riding_cells.len())] as usize;
+            let Some(c) = self.cells.get(i) else { continue };
+            if c.dominated
+                || !self.in_search_window(c.frames, from, to)
+                || goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins))
+            {
+                continue;
+            }
+            let s = c.sample(rng);
+            if best.is_none_or(|(_, bs)| s > bs) {
+                best = Some((i, s));
+            }
+        }
+        best.map(|(i, _)| i)
+    }
+
+    fn insert_cell(&mut self, mut f: Found, frames: u32, parent: usize, inputs: &[GamePad], src: usize, entered: bool) -> Option<(usize, bool)> {
         self.tag_trial_req_key(&mut f.key, &f.star_bits);
         if !self.route_policy_admits(&f) {
             return None;
@@ -3290,6 +3363,41 @@ mod tests {
         a.merge(r)
     }
 
+    /// v99 Fix 3: riding-harvest cells form a pool that `select_riding_harvest`
+    /// samples regardless of depth; non-riding cells never enter it, dominated or
+    /// out-of-window riding cells are skipped, and re-inserts stay deduplicated.
+    #[test]
+    fn riding_harvest_pool_selection() {
+        let mut a = mk_archive();
+        let mut rng = SmallRng::seed_from_u64(7);
+        assert_eq!(a.riding_harvest_cells(), 0);
+        assert_eq!(a.select_riding_harvest(&mut rng, 16, 0, 0), None);
+        // Many deep non-riding cells and one shallow riding cell.
+        for i in 0..40 {
+            merge_one(&mut a, mk_found(vec![(0, 0, 1000 + i)], 50 + i as usize, 1, [0; 3], 8, false));
+        }
+        let rk = vec![(0, 0, 7)];
+        let mut f = mk_found(rk.clone(), 4, 1, [0; 3], 8, false);
+        f.riding_harvest = true;
+        merge_one(&mut a, f);
+        let ri = a.find(&rk).expect("riding cell present");
+        assert_eq!(a.riding_harvest_cells(), 1);
+        for _ in 0..20 {
+            assert_eq!(a.select_riding_harvest(&mut rng, 16, 0, 0), Some(ri));
+        }
+        // A faster re-insert of the same key keeps the pool deduplicated.
+        let mut f = mk_found(rk.clone(), 2, 1, [0; 3], 8, false);
+        f.riding_harvest = true;
+        merge_one(&mut a, f);
+        assert_eq!(a.riding_harvest_cells(), 1);
+        // Outside the search window ([from .. to] after the riding cell): skipped.
+        assert_eq!(a.select_riding_harvest(&mut rng, 16, 30, 0), None);
+        // Dominated: skipped.
+        a.cells[ri].dominated = true;
+        assert_eq!(a.select_riding_harvest(&mut rng, 16, 0, 0), None);
+        assert!(RIDING_POOL_P > 0.0 && RIDING_POOL_P <= 0.25);
+    }
+
     #[test]
     fn pareto_faster_damaged_does_not_evict_healthy_and_slower_healthy_enters_alongside() {
         let mut a = mk_archive();
@@ -3842,6 +3950,18 @@ mod v98_riding_harvest_tests {
         let mut blind = riding(12, 40);
         blind.objects = None;
         assert!(!riding_harvest(&blind), "no object snapshot");
+        // v99: >= 8 meadow coins loaded but none within 600u: riding away from coins.
+        let mut away = riding(12, 40);
+        away.pos = [5000.0, 0.0, 0.0];
+        assert!(!riding_harvest(&away), "no live coin within RIDING_HARVEST_NEAR_RADIUS");
+        // One static yellow coin close by is enough for near_coins >= 1.
+        let mut static_near = away.clone();
+        std::sync::Arc::make_mut(static_near.objects.as_mut().unwrap()).push(obj("bhvYellowCoin", 90, [5300.0, 0.0, 0.0]));
+        assert!(riding_harvest(&static_near));
+        // A coin at exactly 601u does not count.
+        let mut edge = away.clone();
+        std::sync::Arc::make_mut(edge.objects.as_mut().unwrap()).push(obj("bhvMovingYellowCoin", 91, [5601.0, 0.0, 0.0]));
+        assert!(!riding_harvest(&edge));
 
         let m = 0.4;
         assert_eq!(cell_prior(m, false), (2.0 * m, 2.0 * (1.0 - m)));

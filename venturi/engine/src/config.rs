@@ -383,10 +383,25 @@ impl TrialGoal {
 /// 2-star visits stay legal: once `c:7` is set (`BOB:7` first) the later regular
 /// star (`BOB:2`) is never pruned. Courses whose required mask lacks `0x40`
 /// (`stars:61+JRB:1`) and goals without `req_stars` are never pruned.
-pub fn premature_100c_exit(trial_goal: Option<TrialGoal>, start: &obrrt_core::St, cur: &obrrt_core::St) -> bool {
+///
+/// v99: only rollouts that both START and are observed inside the trial window
+/// (`start.frame >= trial_from && cur.frame >= trial_from`) are pruned. A
+/// `--load-m64`/`--speed-from` replay from the hub (or any prefix) legitimately
+/// collects EARLIER regular stars of `c` (JP master: SL S1..S4 at f101.8k-104.0k
+/// before `SL:100c` at f105.1k) before `trial_from`; gating on `cur` alone is not
+/// enough because those bits would still read as "gained since a hub `start`".
+pub fn premature_100c_exit(
+    trial_goal: Option<TrialGoal>,
+    trial_from: u32,
+    start: &obrrt_core::St,
+    cur: &obrrt_core::St,
+) -> bool {
     let Some(TrialGoal::Stars { req_stars, .. }) = trial_goal else {
         return false;
     };
+    if start.frame < trial_from || cur.frame < trial_from {
+        return false;
+    }
     let needs_100c = |c: i16| (1..=15).contains(&c) && req_stars[c as usize - 1] & 0x40 != 0 && !cur.has_star(c, 6);
     // 1. A new regular star of a course whose 100c is required and still missing.
     let star_course = [cur.course, start.course].into_iter().find(|&c| needs_100c(c));
@@ -703,25 +718,25 @@ mod v98_tests {
         let tg = Some(TrialGoal::parse("stars:94+SL:7").unwrap());
         let start = at(SL, 0x0F, 93); // SL S1..S4 held, no S5, no 100c
         // Collecting SL:5 (bit 0x10) while SL:7 (0x40) is unset: prune.
-        assert!(premature_100c_exit(tg, &start, &at(SL, 0x1F, 94)));
+        assert!(premature_100c_exit(tg, 0, &start, &at(SL, 0x1F, 94)));
         // Exiting SL to the castle hub (course 0) without 100c: prune.
-        assert!(premature_100c_exit(tg, &start, &at(0, 0x0F, 93)));
+        assert!(premature_100c_exit(tg, 0, &start, &at(0, 0x0F, 93)));
         // Still in SL, just walking/collecting coins: fine.
-        assert!(!premature_100c_exit(tg, &start, &at(SL, 0x0F, 93)));
+        assert!(!premature_100c_exit(tg, 0, &start, &at(SL, 0x0F, 93)));
         // SL:7 first: fine, and SL:5 afterwards is fine too (2-star visit).
-        assert!(!premature_100c_exit(tg, &start, &at(SL, 0x4F, 94)));
-        assert!(!premature_100c_exit(tg, &start, &at(SL, 0x5F, 95)));
-        assert!(!premature_100c_exit(tg, &start, &at(0, 0x5F, 95)));
+        assert!(!premature_100c_exit(tg, 0, &start, &at(SL, 0x4F, 94)));
+        assert!(!premature_100c_exit(tg, 0, &start, &at(SL, 0x5F, 95)));
+        assert!(!premature_100c_exit(tg, 0, &start, &at(0, 0x5F, 95)));
         // Rollout starting in the hub, entering SL later: a premature S5 still prunes.
         let hub = at(0, 0x0F, 93);
-        assert!(premature_100c_exit(tg, &hub, &at(SL, 0x1F, 94)));
-        assert!(!premature_100c_exit(tg, &hub, &at(SL, 0x0F, 93)));
+        assert!(premature_100c_exit(tg, 0, &hub, &at(SL, 0x1F, 94)));
+        assert!(!premature_100c_exit(tg, 0, &hub, &at(SL, 0x0F, 93)));
         // Goals that don't require a 100c star never prune.
         let s5 = Some(TrialGoal::parse("stars:94+SL:5").unwrap());
-        assert!(!premature_100c_exit(s5, &start, &at(SL, 0x1F, 94)));
-        assert!(!premature_100c_exit(s5, &start, &at(0, 0x1F, 94)));
-        assert!(!premature_100c_exit(Some(TrialGoal::parse("stars:94").unwrap()), &start, &at(0, 0x1F, 94)));
-        assert!(!premature_100c_exit(None, &start, &at(0, 0x1F, 94)));
+        assert!(!premature_100c_exit(s5, 0, &start, &at(SL, 0x1F, 94)));
+        assert!(!premature_100c_exit(s5, 0, &start, &at(0, 0x1F, 94)));
+        assert!(!premature_100c_exit(Some(TrialGoal::parse("stars:94").unwrap()), 0, &start, &at(0, 0x1F, 94)));
+        assert!(!premature_100c_exit(None, 0, &start, &at(0, 0x1F, 94)));
     }
 
     /// `stars:23+BOB:2+BOB:7`: BOB:7 then BOB:2 is legal, BOB:2 first is pruned.
@@ -734,13 +749,48 @@ mod v98_tests {
             s
         };
         let start = mk(1, 0x01);
-        assert!(premature_100c_exit(tg, &start, &mk(1, 0x03)));
-        assert!(!premature_100c_exit(tg, &start, &mk(1, 0x41)));
-        assert!(!premature_100c_exit(tg, &start, &mk(1, 0x43)));
-        assert!(!premature_100c_exit(tg, &start, &mk(0, 0x43)));
+        assert!(premature_100c_exit(tg, 0, &start, &mk(1, 0x03)));
+        assert!(!premature_100c_exit(tg, 0, &start, &mk(1, 0x41)));
+        assert!(!premature_100c_exit(tg, 0, &start, &mk(1, 0x43)));
+        assert!(!premature_100c_exit(tg, 0, &start, &mk(0, 0x43)));
         // Another course's star is someone else's business.
         let mut other = mk(1, 0x01);
         other.course_stars[1] = 0x01;
-        assert!(!premature_100c_exit(tg, &start, &other));
+        assert!(!premature_100c_exit(tg, 0, &start, &other));
+    }
+
+    /// v99 Fix 1: a `--load-m64` replay starting in the hub at f1579 that collects
+    /// earlier regular SL stars (S1..S4) BEFORE `trial_from` must NOT be pruned;
+    /// a regular star / exit at or after `trial_from` (rollout started inside the
+    /// window) with `SL:7` unset still is.
+    #[test]
+    fn premature_100c_exit_gated_on_trial_from() {
+        let tg = Some(TrialGoal::parse("stars:94+SL:7").unwrap());
+        let trial_from = 104_084;
+        let mk = |course: i16, sl_bits: u8, stars: i16, frame: u32| {
+            let mut s = at(course, sl_bits, stars);
+            s.frame = frame;
+            s
+        };
+        // Replay prefix: hub start (89 stars, no SL bits) -> SL S1 at f101,800.
+        let hub = mk(0, 0x00, 89, 1_579);
+        assert!(!premature_100c_exit(tg, trial_from, &hub, &mk(SL, 0x01, 90, 101_800)));
+        // ...S4 at f104,000 (still before trial_from): allowed.
+        assert!(!premature_100c_exit(tg, trial_from, &hub, &mk(SL, 0x0F, 93, 104_000)));
+        // Same hub-start replay continuing past trial_from: start is outside the
+        // window, so the earlier S1..S4 bits must not read as "gained": allowed.
+        assert!(!premature_100c_exit(tg, trial_from, &hub, &mk(SL, 0x0F, 93, 104_100)));
+        // Rollout started at trial_from inside SL with S1..S4 held.
+        let start = mk(SL, 0x0F, 93, trial_from);
+        // S5 at/after trial_from with SL:7 unset: pruned.
+        assert!(premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x1F, 94, trial_from)));
+        assert!(premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x1F, 94, 104_500)));
+        // Exit to the hub after trial_from without 100c: pruned.
+        assert!(premature_100c_exit(tg, trial_from, &start, &mk(0, 0x0F, 93, 104_600)));
+        // 100c first, then S5: fine.
+        assert!(!premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x4F, 94, 105_119)));
+        assert!(!premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x5F, 95, 105_400)));
+        // Plain walking in SL past trial_from: fine.
+        assert!(!premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x0F, 93, 104_700)));
     }
 }

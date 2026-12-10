@@ -374,7 +374,7 @@ pub(crate) fn play_on_loaded_from(
             && !start_st.has_star(start_st.course, 6)
             && st.stars > start_st.stars
             && !st.has_star(start_st.course, 6)
-            || (deaths && !skip_prefix && crate::config::premature_100c_exit(archive.trial_goal, &start_st, &st));
+            || (deaths && !skip_prefix && crate::config::premature_100c_exit(archive.trial_goal, archive.trial_from, &start_st, &st));
         if died || early_non_100c || (stay && z != start_zone) {
             inputs.truncate(t);
             cur_pure_ts = false;
@@ -2345,6 +2345,19 @@ impl Search {
             return Some(cell);
         }
         let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+        // v99: unguided, reserve RIDING_POOL_P of the picks for productive shell
+        // rides (`riding_harvest`), whatever their depth: v98's 0.98 frontier bias
+        // starved them to 0.03% of unguided expansions. Guided runs are untouched
+        // (`ReachRoute` grafts already keep Mario riding: 71% in v98).
+        let unguided = self.speed.as_ref().is_none_or(|sp| !sp.route.guide_mode);
+        if unguided
+            && self.archive.riding_harvest_cells() > 0
+            && self.rng.random_bool(crate::archive::RIDING_POOL_P)
+            && let Some(cell) = self.archive.select_riding_harvest(&mut self.rng, self.cfg.candidates, from, to)
+            && self.can_propagate_from(cell as u32)
+        {
+            return Some(cell);
+        }
         let cell = match &self.speed {
             Some(sp) if explore => sp.select_explore(&self.archive, &mut self.rng, from, to),
             Some(sp) if self.cfg.speed.select_route => sp.select(&self.archive, &mut self.rng, from, to),
@@ -2726,7 +2739,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
+                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
 
             let mut hard_abort = coin_bad || died || early_non_100c;
             let mut want_rejoin = hard_abort;
@@ -3127,7 +3140,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
+                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
 
             // Local micro-jitter repair: if a verbatim transplant followed cleanly for >=10f
             // and then diverged (e.g. 0.46u cross-ROM drift causing ACT_WALKING->ACT_FREEFALL),
@@ -3732,7 +3745,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
+                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
             if coin_bad || died || early_non_100c {
                 inputs.truncate(step_t);
                 prefix_ok = false;
@@ -3851,7 +3864,7 @@ impl Search {
                 && !start_st.has_star(start_st.course, 6)
                 && st.stars > start_st.stars
                 && !st.has_star(start_st.course, 6)
-                || crate::config::premature_100c_exit(self.archive.trial_goal, &start_st, &st);
+                || crate::config::premature_100c_exit(self.archive.trial_goal, self.archive.trial_from, &start_st, &st);
             let admitted = self.archive.admits(&st);
             let on_track = if self.archive.corridor.is_some() {
                 admitted
