@@ -4662,6 +4662,12 @@ def cmd_seed_census(args):
     return seed_census.main(list(args.extra or []))
 
 
+def cmd_splice_bench(args):
+    """Autosplice readiness benchmark (tools/splice_bench.py); flags are forwarded verbatim."""
+    import splice_bench
+    return splice_bench.main(list(args.extra or []))
+
+
 def cmd_midlevel_0f(args):
     """0f mid-level RNG manip & Class-C divergence absorption tool (tools/midlevel_0f.py)."""
     import midlevel_0f
@@ -5173,6 +5179,15 @@ def main(argv=None):
              "all flags are forwarded verbatim; see `venturi_cli.py seed-census --help` for the full list.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/seed_census.py")
 
+    sp = add("splice-bench", cmd_splice_bench,
+             "Autosplice readiness benchmark: frozen foreign entry states (rng, dgt, entry_mode) through T0 verbatim / "
+             "T1 0f absorb / T2 hub dial / T3 re-solve tiers -> SOLVED-0F | SOLVED-SEARCH | PARTIAL | UNSOLVED.",
+             "examples:\n"
+             "  venturi_cli.py splice-bench --m64 my.m64 --rom jp --visit HMC:100c --n 8\n"
+             "  venturi_cli.py splice-bench --m64 my.m64 --rom jp --preset hardpoints --out scorecard.json\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py splice-bench --help` for the full list.")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/splice_bench.py")
+
     sp = add("midlevel-0f", cmd_midlevel_0f,
              "0f mid-level RNG manip & Class-C divergence absorber (stick1, wiggle2, snow cam, btn): mine toggle banks, "
              "solve exact target RNG seeds via 1/2-site MITM, or absorb mid-level divergences in-place at 0f cost.",
@@ -5216,6 +5231,9 @@ def main(argv=None):
     # atlas_search / atlas_audit (e.g. `-- --corridor off --guide-m64 x.m64`) can never be mistaken
     # for this CLI's own options or positionals.
     argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] == "splice-bench":
+        import splice_bench
+        return splice_bench.main([a for a in argv[1:] if a != "--"])
     if argv and argv[0] == "seed-census":
         # Forward verbatim (incl. --help) so `seed-census --help` shows tools/seed_census.py's full help.
         import seed_census

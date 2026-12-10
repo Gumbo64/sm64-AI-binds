@@ -54,6 +54,12 @@ for _d in (THIS_DIR, os.path.join(THIS_DIR, "jp_port"), os.path.join(THIS_DIR, "
 
 HUB_LEVELS = {6, 16, 26}
 POS_EPS = 0.1
+LEVEL_WDW = 11
+LEVEL_TTC = 14
+TTC_SPEED_NAMES = {0: "SLOW", 1: "FAST", 2: "RANDOM", 3: "STOPPED"}
+# geo_wdw_set_initial_water_level (paintings.c): entry Y <= 1382.4 -> low (31), >= 1600 -> high (2703), else mid (1024).
+WDW_TIER_LO, WDW_TIER_HI = 1382.4, 1600.0
+WDW_TIER_NAMES = {0: "LOW", 1: "MID", 2: "HIGH"}
 OBJ_RADIUS = 3000.0
 FRAME_BYTES = 4
 M64_HEADER = 0x400
@@ -129,6 +135,48 @@ def _new_game(rom: str):
 
 def _poke(s, name: str, val: int, ctype) -> None:
     ctype.from_address(s.base + s.A[name]).value = val
+
+
+def wdw_tier(y: float) -> int:
+    """WDW water-level tier from gPaintingMarioYEntry: 0=LOW (<=1382.4), 1=MID, 2=HIGH (>=1600)."""
+    if y <= WDW_TIER_LO:
+        return 0
+    return 2 if y >= WDW_TIER_HI else 1
+
+
+def is_course_level(lv: int) -> bool:
+    return lv not in HUB_LEVELS and lv != 1
+
+
+def entry_mode_of(s, level: Optional[int] = None) -> int:
+    """Course entry-map mode that is part of the seed key: L14 TTC -> gTTCSpeedSetting (0..3),
+    L11 WDW -> water tier from gPaintingMarioYEntry (0..2), 0 elsewhere."""
+    lv = int(s.level) if level is None else int(level)
+    if lv == LEVEL_TTC:
+        return int(s.ttc_speed) & 0xFFFF
+    if lv == LEVEL_WDW:
+        jc = _jc()
+        return wdw_tier(jc.read_f32(s.base, s.A["gPaintingMarioYEntry"]))
+    return 0
+
+
+def entry_mode_name(level: Optional[int], mode: Optional[int]) -> str:
+    if mode is None:
+        return "-"
+    if level == LEVEL_TTC:
+        return TTC_SPEED_NAMES.get(int(mode), str(mode))
+    if level == LEVEL_WDW:
+        return WDW_TIER_NAMES.get(int(mode), str(mode))
+    return str(mode)
+
+
+def force_entry_mode(s, level: int, mode: int) -> None:
+    """Benchmark fixture ONLY (never exported): pin the course entry mode. Called every hub/course frame of a
+    window so the in-hub painting/clock write is overwritten before the course reads it."""
+    if level == LEVEL_TTC:
+        _poke(s, "gTTCSpeedSetting", int(mode), ctypes.c_int16)
+    elif level == LEVEL_WDW:
+        _poke(s, "gPaintingMarioYEntry", {0: 1000.0, 1: 1500.0, 2: 2000.0}[int(mode)], ctypes.c_float)
 
 
 def _save_bits(s) -> Tuple[int, str]:
@@ -214,10 +262,17 @@ def _ref_traj(rom: str, m64: str, E: int, X: int, tol: int) -> Dict[str, Any]:
     entry_zone = (int(s.level), int(s.area), int(s.stars))
     tr = []
     zones = []
+    course_level = int(s.level) if is_course_level(int(s.level)) else None
+    course_entry_f = E if course_level is not None else None
+    entry_mode = entry_mode_of(s) if course_level is not None else None
+    course_entry_rng = int(s.rng) if course_level is not None else None
     for f in range(E, X + tol):
         g.step_game(pads[f])
         tr.append((s.pos, s.action, s.coins, s.stars))
         zones.append((s.level, s.area))
+        if course_level is None and f + 1 <= X and is_course_level(int(s.level)):
+            course_level, course_entry_f, entry_mode = int(s.level), f + 1, entry_mode_of(s)
+            course_entry_rng = int(s.rng)
     # state at X (after X inputs)
     i_x = X - E - 1
     ez = zones[i_x]
@@ -235,6 +290,10 @@ def _ref_traj(rom: str, m64: str, E: int, X: int, tol: int) -> Dict[str, Any]:
     ref = {"stars": int(s.stars), "save_flags": sf, "course_stars": cs, "coins": int(s.coins),
            "exit_level": ez[0], "exit_area": ez[1], "exit_frame": arr, "exit_rng": int(s.rng),
            "exit_gt": int(s.gt), "exit_cf": int(s.camera_selection_flags)}
+    ref.update(course_level=course_level, course_entry_f=course_entry_f, course_entry_rng=course_entry_rng,
+               entry_mode=entry_mode if entry_mode is not None else 0)
+    if course_level == LEVEL_TTC:
+        ref["ttc_speed"] = entry_mode
     return {"snap": snap, "rng0": rng0, "gt0": gt0, "cf0": cf0, "entry_zone": entry_zone, "tr": tr, "pads": pads, "g": g, "s": s,
             "ref": ref, "E": E, "X": X, "tol": tol}
 
@@ -259,8 +318,10 @@ def _worker_ref() -> Dict[str, Any]:
     return {k: _G[k] for k in ("rng0", "gt0", "cf0", "entry_zone", "ref", "tol")}
 
 
-def run_one(job: Tuple[int, int]) -> Dict[str, Any]:
-    seed, dgt = job
+def run_one(job: Tuple[int, ...]) -> Dict[str, Any]:
+    """job = (seed, dgt) or (seed, dgt, force_mode); force_mode pins the course entry mode (fixture only)."""
+    seed, dgt = job[0], job[1]
+    force_mode = job[2] if len(job) > 2 else None
     G = _G
     g, s, pads, tr, E, X, tol, ref = G["g"], G["s"], G["pads"], G["tr"], G["E"], G["X"], G["tol"], G["ref"]
     _, load_snap = _snap_api()
@@ -276,9 +337,24 @@ def run_one(job: Tuple[int, int]) -> Dict[str, Any]:
     x_state = None
     aborted = None
     ab_c, ab_f = G["abort_coins"], G["abort_frames"]
+    ref_course = ref.get("course_level")
+    pin = force_mode is not None and ref_course in (LEVEL_TTC, LEVEL_WDW)
+    lv0 = int(s.level)
+    e_mode = entry_mode_of(s) if is_course_level(lv0) else None
+    e_rng = int(s.rng) if is_course_level(lv0) else None
+    if pin and (not is_course_level(lv0) or lv0 == ref_course):
+        force_entry_mode(s, ref_course, force_mode)
+        if e_mode is not None:
+            e_mode = entry_mode_of(s)
     for i in range(len(tr)):
         f = E + i
         g.step_game(pads[f])
+        if pin:
+            lv = int(s.level)
+            if not is_course_level(lv) or lv == ref_course:
+                force_entry_mode(s, ref_course, force_mode)
+        if e_mode is None and is_course_level(int(s.level)):
+            e_mode, e_rng = entry_mode_of(s), int(s.rng)
         pos, act, c, st = s.pos, s.action, s.coins, s.stars
         rp, ra, rc, rs = tr[i]
         if fdiv is None:
@@ -328,7 +404,8 @@ def run_one(job: Tuple[int, int]) -> Dict[str, Any]:
         mode = "wrong_exit"
     return {"seed": seed, "dgt": dgt, "gt_mod64": (G["gt0"] + dgt) % 64, "mode": mode, "pass": mode == "pass",
             "fdiv": fdiv, "div_kind": why, "exit_frame": arr, "stars": stars, "coins": coins,
-            "rng_out": rng_x, "gt_out": gt_x, "cf_out": cf_x, "aborted": aborted}
+            "rng_out": rng_x, "gt_out": gt_x, "cf_out": cf_x, "aborted": aborted,
+            "entry_mode": e_mode if e_mode is not None else 0, "course_entry_rng": e_rng}
 
 
 # ---------------------------------------------------------------------------
@@ -495,6 +572,13 @@ def census(m64: str, rom: str, E: int, X: int, seeds: Sequence[int], gt_mods: Se
         by_gt.append({"dgt": d, "gt_mod64": (G["gt0"] + d) % 64, "tested": len(rr), "pass": np_,
                       "pass_rate": round(np_ / max(1, len(rr)), 6)})
     modes = Counter(r["mode"] for r in rows)
+    by_em: Dict[int, List[int]] = defaultdict(lambda: [0, 0])
+    for r in rows:
+        by_em[int(r.get("entry_mode", 0))][0] += 1
+        by_em[int(r.get("entry_mode", 0))][1] += int(r["pass"])
+    course_lv = ref_full_course = G["ref"].get("course_level")
+    by_entry_mode = [{"entry_mode": m, "name": entry_mode_name(course_lv, m), "tested": t, "pass": p,
+                      "pass_rate": round(p / max(1, t), 6)} for m, (t, p) in sorted(by_em.items())]
     raw = raw_window_bytes(m64, E, X)
     pass_rate = len(passing) / max(1, len(rows))
     res = {
@@ -507,15 +591,20 @@ def census(m64: str, rom: str, E: int, X: int, seeds: Sequence[int], gt_mods: Se
         "from": E, "to": X, "frames": X - E, "exit_tol": tol,
         "ref_chunk_hash": hashlib.sha256(raw).hexdigest(),
         "entry": {"rng": G["rng0"], "gt": G["gt0"], "gt_mod64": G["gt0"] % 64, "cf": G["cf0"],
-                  "level": G["entry_zone"][0], "area": G["entry_zone"][1], "stars": G["entry_zone"][2]},
+                  "level": G["entry_zone"][0], "area": G["entry_zone"][1], "stars": G["entry_zone"][2],
+                  "course_level": ref_full_course, "course_entry_f": G["ref"].get("course_entry_f"),
+                  "entry_mode": int(G["ref"].get("entry_mode", 0)),
+                  "entry_mode_name": entry_mode_name(course_lv, G["ref"].get("entry_mode", 0)),
+                  **({"ttc_speed": G["ref"].get("ttc_speed")} if course_lv == LEVEL_TTC else {})},
         "ref": ref_full,
         "seeds_tested": len(seeds), "gt_mods": list(gt_mods), "jobs": len(rows),
         "pass_count": len(passing), "pass_rate": round(pass_rate, 6),
-        "modes": dict(modes), "by_gt": by_gt,
+        "modes": dict(modes), "by_gt": by_gt, "by_entry_mode": by_entry_mode,
         "pareto": par,
         "passing": [{"seed": r["seed"], "dgt": r["dgt"], "gt_mod64": r["gt_mod64"], "rng_out": r["rng_out"],
-                     "gt_out": r["gt_out"], "cf_out": r["cf_out"], "exit_frame": r["exit_frame"]} for r in passing],
-        "failing_sample": [{k: r[k] for k in ("seed", "dgt", "mode", "fdiv", "div_kind")}
+                     "gt_out": r["gt_out"], "cf_out": r["cf_out"], "exit_frame": r["exit_frame"],
+                     "entry_mode": r.get("entry_mode", 0)} for r in passing],
+        "failing_sample": [{k: r.get(k) for k in ("seed", "dgt", "mode", "fdiv", "div_kind", "entry_mode")}
                            for r in rows if not r["pass"]][:256],
         "elapsed_s": round(time.time() - t0, 2), "census_s": round(t_census, 2),
         "early_abort": {"coins": abort_coins, "frames": abort_frames},
@@ -530,7 +619,9 @@ def format_report(res: Dict[str, Any], max_rows: int = 12) -> str:
     v = f" {res['visit_id']}" if res.get("visit_id") else ""
     e, r = res["entry"], res["ref"]
     L.append(f"=== SEED CENSUS{v} ({res['rom'].upper()}) f{res['from']}..f{res['to']} ({res['frames']}f) ===")
-    L.append(f"  entry rng={e['rng']:#06x} gt={e['gt']} (mod64={e['gt_mod64']}) cf={e['cf']:#x} | ref exit "
+    em = (f" entry_mode={e.get('entry_mode', 0)}({e.get('entry_mode_name', '-')})"
+          + (f" ttc_speed={e['ttc_speed']}" if e.get("ttc_speed") is not None else ""))
+    L.append(f"  entry rng={e['rng']:#06x} gt={e['gt']} (mod64={e['gt_mod64']}) cf={e['cf']:#x}{em} | ref exit "
              f"L{r['exit_level']}.{r['exit_area']}@f{r['exit_frame']} stars={r['stars']} coins={r['coins']} "
              f"rng_out={r['exit_rng']:#06x} gt_out={r['exit_gt']}")
     L.append(f"PASS: {res['pass_count']} / {res['jobs']} ({100 * res['pass_rate']:.2f}%)   "

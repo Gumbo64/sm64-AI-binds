@@ -250,6 +250,7 @@ CREATE TABLE IF NOT EXISTS seed_censuses (
     edges_added        INTEGER NOT NULL DEFAULT 0,
     source_m64         TEXT NOT NULL,
     created_at         TEXT NOT NULL,
+    entry_mode         INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (rom, visit_id, gt_mod64, ref_chunk_hash)
 );
 CREATE INDEX IF NOT EXISTS idx_seed_censuses_visit ON seed_censuses (visit_id, pass_rate);
@@ -259,6 +260,9 @@ CENSUS_SOL_PREFIX = "census:"
 
 def ensure_census_table(conn: sqlite3.Connection) -> None:
     conn.executescript(CENSUS_SQL)
+    cols = {r[1] for r in conn.execute("PRAGMA table_info(seed_censuses)")}
+    if "entry_mode" not in cols:  # v112: TTC gTTCSpeedSetting / WDW water tier is part of the seed key
+        conn.execute("ALTER TABLE seed_censuses ADD COLUMN entry_mode INTEGER NOT NULL DEFAULT 0")
 
 
 def open_dag(db_path: str, *, create: bool = False) -> sqlite3.Connection:
@@ -1786,7 +1790,8 @@ def ingest_census(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Di
     pass_by_gt: Dict[int, List[Dict[str, Any]]] = {}
     for p in cen.get("passing", []):
         pass_by_gt.setdefault(int(p["gt_mod64"]) % 64, []).append(
-            {"seed": int(p["seed"]), "rng_out": int(p["rng_out"]), "gt_out": int(p["gt_out"])})
+            {"seed": int(p["seed"]), "rng_out": int(p["rng_out"]), "gt_out": int(p["gt_out"]),
+             "entry_mode": int(p.get("entry_mode", 0))})
     par = cen.get("pareto") or []
     top = [{k: q.get(k) for k in ("fdiv", "rel", "count", "pct_fails", "cum_pct", "div_kind", "top_object")}
            for q in par[:10]]
@@ -1798,14 +1803,15 @@ def ingest_census(conn: sqlite3.Connection, rom: str, cen: Dict[str, Any]) -> Di
             INSERT OR REPLACE INTO seed_censuses (
                 rom, visit_id, gt_mod64, ref_chunk_hash, dgt, win_from, win_to, exit_tol, seeds_tested,
                 pass_count, pass_rate, top_div_frame, top_div_json, passing_seeds_json, edges_added,
-                source_m64, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                source_m64, created_at, entry_mode
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (rom, vid, gm, cen["ref_chunk_hash"], int(b["dgt"]), int(cen["from"]), int(cen["to"]),
              int(cen.get("exit_tol", 0)), int(b["tested"]), int(b["pass"]), float(b["pass_rate"]), top_frame,
              json.dumps(top, separators=(",", ":")), json.dumps(pass_by_gt.get(gm, []), separators=(",", ":")),
              sum(1 for p in cen.get("passing", []) if int(p["gt_mod64"]) % 64 == gm) if ch else 0,
-             str(cen.get("m64", "")), cen.get("created_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())),
+             str(cen.get("m64", "")), cen.get("created_at") or time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+             int((cen.get("entry") or {}).get("entry_mode", 0))),
         )
     conn.commit()
     return {"rom": rom, "visit_id": vid, "chunk_hash": ch, "note": note, "full_visit": full_visit,
