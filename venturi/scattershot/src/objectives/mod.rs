@@ -52,6 +52,7 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
         "TTCPendulumAccel" => Box::new(serde_json::from_value::<lenses120::TTCPendulumAccel>(p)?),
+        "TTCAscentCog" => Box::new(serde_json::from_value::<lenses120::TTCAscentCog>(p)?),
         "HubDustLane" | "RngPhaseLane" => Box::new(serde_json::from_value::<lenses120::HubDustLane>(p)?.checked()?),
         "BBHStairAndBalcony" => Box::new(serde_json::from_value::<lenses120::BBHStairAndBalcony>(p)?),
         _ => {

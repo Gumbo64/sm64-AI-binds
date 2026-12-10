@@ -158,6 +158,11 @@ pub struct ObjectCount {
     /// `[course, star_index]` (1-based index as in SM64 star naming); silent when collected.
     #[serde(default)]
     pub star_missing: Option<[i16; 2]>,
+    /// Behaviours whose ACTIVE presence (`oAction >= 1`) silences the Lens
+    /// (e.g. once `bhvGhostHuntBigBoo` is active the BBH:S1 boo hunt is over,
+    /// so the boo count stops holding 92% of the cells).
+    #[serde(default)]
+    pub silent_when_active: Vec<String>,
 }
 
 impl Objective for ObjectCount {
@@ -188,6 +193,12 @@ impl Objective for ObjectCount {
         let Some(objs) = st.objects.as_deref() else {
             return;
         };
+        if !self.silent_when_active.is_empty() {
+            let active: Vec<u32> = self.silent_when_active.iter().filter_map(|name| bhv_addr(name)).collect();
+            if objs.iter().any(|o| active.contains(&o.bhv) && o.action >= 1) {
+                return;
+            }
+        }
         let target_bhvs: Vec<u32> = self.bhv.iter().filter_map(|name| bhv_addr(name)).collect();
         let origin = self.center.unwrap_or(st.pos);
         let mut count = 0i32;
@@ -443,6 +454,35 @@ mod tests {
         let s_many = with_objects(st([0.0; 3], 0.0, 4, 1, 0), many);
         let k_many = tree.key(&s_many);
         assert_eq!(k_many.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2), Some(5));
+    }
+
+    #[test]
+    fn object_count_silences_once_big_boo_is_active() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                {
+                    "kind": "ObjectCount",
+                    "name": "BBHBoos",
+                    "params": {
+                        "bhv": ["bhvGhostHuntBoo", "bhvBoo"],
+                        "max_count": 14,
+                        "silent_when_active": ["bhvGhostHuntBigBoo"]
+                    }
+                }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let mut big = obj("bhvGhostHuntBigBoo", 9, [0.0, 0.0, 0.0]);
+        let boos = vec![obj("bhvGhostHuntBoo", 1, [100.0, 0.0, 0.0])];
+        // Big Boo still dormant (oAction 0): the boo count is keyed.
+        let dormant = with_objects(st([0.0; 3], 0.0, 4, 1, 0), [boos.clone(), vec![big.clone()]].concat());
+        assert!(tree.key(&dormant).iter().any(|e| e.0 == 1 && e.1 == 0));
+        // Big Boo active (oAction >= 1): silent.
+        big.action = 1;
+        let active = with_objects(st([0.0; 3], 0.0, 4, 1, 0), [boos, vec![big]].concat());
+        assert!(!tree.key(&active).iter().any(|e| e.0 == 1), "BBHBoos must be silent once Big Boo is active");
     }
 
     #[test]
@@ -2481,6 +2521,243 @@ mod ttc_pendulum_accel_tests {
         let mut fast_coins = fast.clone();
         fast_coins.coins = 1;
         assert_eq!(glens(&fast_coins), None);
+    }
+}
+
+fn default_ascent_level() -> u16 {
+    14
+}
+fn default_ascent_area() -> u8 {
+    1
+}
+fn default_ascent_min_stars() -> i16 {
+    117
+}
+fn default_ascent_star_course() -> i16 {
+    14
+}
+fn default_ascent_star_index() -> u8 {
+    4
+}
+fn default_ascent_min_y() -> f32 {
+    -2500.0
+}
+fn default_ascent_max_y() -> f32 {
+    1800.0
+}
+fn default_ascent_max_dist() -> f32 {
+    3000.0
+}
+fn default_ascent_breaks() -> [f32; 3] {
+    [-1400.0, -300.0, 700.0]
+}
+
+/// v100 `TTCAscentCog`: route-independent outcome Lens for the final TTC
+/// `S5` ascent (`V097`) after the hyperspeed BLJ launch.
+///
+/// Motivated by the v93/v98 `V097 TTC:S5` runs: five clean searches tied
+/// `+0f` with no RNG bloat because no Lens differentiated the ascent, where
+/// the 2026 ILs are 1–2f faster by threading the `bhvTTC2DRotator` /
+/// `bhvTTCCog` phase. This Lens keys only loaded-object outcomes and Mario's
+/// climb state (no seeds, no spatial grids):
+///
+/// - `height` (4 tiers across `min_y..max_y`, `breaks` boundaries):
+///   `< -1400`, `-1400..-300`, `-300..700`, `>= 700`.
+/// - `cog` (2 tiers): `1` on a fast ascent (`vel.y >= 30 || |forward_vel| >= 60`)
+///   or when the nearest loaded rotator/cog's facing is in an odd 4-sector;
+///   `0` otherwise.
+///
+/// The emitted value is `height * 2 + cog` (`<= 8v`). Silent (zero bloat)
+/// outside `level`/`area`, at `< min_stars` (unless TTC `S1..S4 + 100c` are
+/// already set), once `S5` is owned, outside the vertical ascent band, and on
+/// the ground (no vertical speed and `|forward_vel| < 60`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct TTCAscentCog {
+    #[serde(default = "default_ascent_level")]
+    pub level: u16,
+    #[serde(default = "default_ascent_area")]
+    pub area: u8,
+    #[serde(default = "default_ascent_min_stars")]
+    pub min_stars: i16,
+    /// Course/index (0-based) of the star whose ownership silences the Lens.
+    #[serde(default = "default_ascent_star_course")]
+    pub star_course: i16,
+    #[serde(default = "default_ascent_star_index")]
+    pub star_index: u8,
+    #[serde(default = "default_ascent_min_y")]
+    pub min_y: f32,
+    #[serde(default = "default_ascent_max_y")]
+    pub max_y: f32,
+    #[serde(default = "default_ascent_max_dist")]
+    pub max_dist: f32,
+    /// The 3 height-tier boundaries (must be increasing inside `min_y..max_y`).
+    #[serde(default = "default_ascent_breaks")]
+    pub breaks: [f32; 3],
+}
+
+impl Objective for TTCAscentCog {
+    fn fields(&self) -> &[&'static str] {
+        &["ascent"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level != self.level || st.area != self.area {
+            return;
+        }
+        if st.has_star(self.star_course, self.star_index) {
+            return;
+        }
+        let ttc_bits = st
+            .course_stars
+            .get(self.star_course as usize - 1)
+            .copied()
+            .unwrap_or(0);
+        // S1..S4 + 100c already banked: this is the S5 visit even before 117★.
+        let s5_visit = (ttc_bits & 0x4F) == 0x4F;
+        if st.stars < self.min_stars && !s5_visit {
+            return;
+        }
+        let y = st.pos[1];
+        if y < self.min_y || y > self.max_y {
+            return;
+        }
+        let fast = st.vel[1] >= 30.0 || st.forward_vel.abs() >= 60.0;
+        // Ground/pendulum opening: no vertical motion and no hyperspeed.
+        if !fast && st.vel[1].abs() < 1.0 {
+            return;
+        }
+        let height = self.breaks.iter().filter(|b| y >= **b).count() as i32;
+        let cog_hi = st
+            .objects
+            .as_deref()
+            .map(|v| v.as_slice())
+            .unwrap_or(&[])
+            .iter()
+            .filter(|o| {
+                Some(o.bhv) == bhv_addr("bhvTTC2DRotator") || Some(o.bhv) == bhv_addr("bhvTTCCog")
+            })
+            .filter(|o| dist(st.pos, o.pos) <= self.max_dist)
+            .min_by(|a, b| dist(st.pos, a.pos).total_cmp(&dist(st.pos, b.pos)))
+            .is_some_and(|o| ((o.yaw as u32 >> 14) & 1) == 1);
+        let cog = i32::from(fast || cog_hi);
+        cx.put(0, height * 2 + cog);
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod ttc_ascent_cog_tests {
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn tree() -> Tree {
+        Tree::load(
+            r#"{
+                "kind": "Root",
+                "params": { "grid_log2": 10 },
+                "children": [
+                    { "kind": "TTCAscentCog", "name": "TTCAscent",
+                      "params": { "level": 14, "area": 1, "min_stars": 117,
+                                  "min_y": -2500.0, "max_y": 1800.0, "max_dist": 3000.0 } }
+                ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn lens(t: &Tree, s: &obrrt_core::St) -> Option<i32> {
+        t.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)
+    }
+
+    /// A V097-ish ascent state: 117★, S5 not owned, inside L14A1.
+    fn ascent(y: f32, fv: f32, vy: f32) -> obrrt_core::St {
+        let mut s = st([1000.0, y, 0.0], fv, 14, 1, 0);
+        s.stars = 117;
+        s.vel[1] = vy;
+        s
+    }
+
+    #[test]
+    fn ttc_ascent_cog_is_8v_and_responsive_to_climb_and_cog() {
+        let t = tree();
+        assert!(t.objects, "TTCAscentCog must request object scanning");
+
+        // Climb: 4 height tiers, all values <= 8.
+        let ys = [-2400.0, -2000.0, -1000.0, 0.0, 1000.0, 1700.0];
+        let vals: Vec<i32> = ys.iter().map(|&y| lens(&t, &ascent(y, 0.0, 40.0)).unwrap()).collect();
+        assert_eq!(vals, vec![1, 1, 3, 5, 7, 7]);
+        assert!(vals.iter().all(|&v| (0..8).contains(&v)));
+
+        // Cog outcome: slow vertical motion (not "fast") keys the rotator sector.
+        let cog = |angle: i32| {
+            let mut o = obj("bhvTTC2DRotator", 53, [1000.0, -1000.0, 0.0]);
+            o.yaw = angle;
+            o
+        };
+        let slow_even = with_objects(ascent(-1000.0, 10.0, 5.0), vec![cog(0x0000)]);
+        let slow_odd = with_objects(ascent(-1000.0, 10.0, 5.0), vec![cog(0x4000)]);
+        assert_eq!(lens(&t, &slow_even), Some(2));
+        assert_eq!(lens(&t, &slow_odd), Some(3));
+        assert_ne!(lens(&t, &slow_even), lens(&t, &slow_odd), "cog phase must split cells");
+
+        // Fast ascent overrides the cog tier to 1.
+        let fast = with_objects(ascent(-1000.0, 300.0, 5.0), vec![cog(0x0000)]);
+        assert_eq!(lens(&t, &fast), Some(3));
+
+        // Full sweep stays <= 8 values.
+        let mut seen = std::collections::HashSet::new();
+        for y in (-2500..1800).step_by(50).map(|y| y as f32) {
+            for &(fv, vy) in &[(0.0f32, 40.0f32), (10.0, 5.0), (300.0, 0.0)] {
+                for angle in [0x0000, 0x4000] {
+                    let mut o = obj("bhvTTCCog", 7, [1000.0, y, 0.0]);
+                    o.yaw = angle;
+                    let s = with_objects(ascent(y, fv, vy), vec![o]);
+                    if let Some(v) = lens(&t, &s) {
+                        assert!((0..8).contains(&v), "value {v} out of the 8v budget");
+                        seen.insert(v);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 8);
+    }
+
+    #[test]
+    fn ttc_ascent_cog_is_silent_off_scope() {
+        let t = tree();
+        let base = ascent(-1000.0, 300.0, 40.0);
+        assert!(lens(&t, &base).is_some());
+
+        // Outside L14A1.
+        let mut other = base.clone();
+        other.level = 6;
+        other.area = 2;
+        assert_eq!(lens(&t, &other), None);
+        // Too few stars (TTC S1..S4 + 100c not banked either).
+        let mut few = base.clone();
+        few.stars = 116;
+        assert_eq!(lens(&t, &few), None);
+        // S5 already owned: silent after the star grab.
+        let mut owned = base.clone();
+        owned.course_stars[13] |= 0x10;
+        assert_eq!(lens(&t, &owned), None);
+        // Outside the ascent vertical band (ground / pendulum opening / above).
+        assert_eq!(lens(&t, &ascent(-2600.0, 300.0, 40.0)), None);
+        assert_eq!(lens(&t, &ascent(1900.0, 300.0, 40.0)), None);
+        // Ground: no vertical speed, no hyperspeed.
+        assert_eq!(lens(&t, &ascent(-1000.0, 10.0, 0.0)), None);
+
+        // The S1..S4 + 100c fallback activates the S5 visit below 117★.
+        let mut prep = ascent(-1000.0, 300.0, 40.0);
+        prep.stars = 100;
+        prep.course_stars[13] = 0x4F;
+        assert!(lens(&t, &prep).is_some());
+        prep.course_stars[13] = 0x4E; // 100c missing
+        assert_eq!(lens(&t, &prep), None);
     }
 }
 

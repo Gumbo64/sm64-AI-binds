@@ -341,10 +341,10 @@ fn hub_hard_target_zone(
 ) -> Option<(u16, u8)> {
     let tg = trial_goal?;
     let zone = match tg {
-        crate::config::TrialGoal::Zone { level, area } => Some((level, area)),
+        crate::config::TrialGoal::Zone { level, area, .. } => Some((level, area)),
         crate::config::TrialGoal::Coins { zone, .. }
         | crate::config::TrialGoal::Dialog { zone, .. } => zone,
-        crate::config::TrialGoal::Stars { n, zone: Some((gl, ga)), req_stars } => {
+        crate::config::TrialGoal::Stars { n, zone: Some((gl, ga)), req_stars, .. } => {
             let need = n.saturating_sub(st.stars);
             if need <= 0 {
                 Some((gl, ga))
@@ -366,7 +366,7 @@ fn hub_hard_target_zone(
                 }
             }
         }
-        crate::config::TrialGoal::Keys { n, zone: Some((gl, ga)) } if st.keys >= n => {
+        crate::config::TrialGoal::Keys { n, zone: Some((gl, ga)), .. } if st.keys >= n => {
             Some((gl, ga))
         }
         _ => None,
@@ -438,7 +438,7 @@ pub(crate) fn trial_goal_focus_mult(
     // 1. Castle-hub destination focus (e.g. `hub103` -> `stars:104@15.1` RR).
     let hub_target = match tg {
         crate::config::TrialGoal::Stars { n, zone: Some((gl, _)), .. } => Some((gl, st.stars >= n)),
-        crate::config::TrialGoal::Keys { n, zone: Some((gl, _)) } => Some((gl, st.keys >= n)),
+        crate::config::TrialGoal::Keys { n, zone: Some((gl, _)), .. } => Some((gl, st.keys >= n)),
         crate::config::TrialGoal::Zone { level: gl, .. } => Some((gl, true)),
         _ => None,
     };
@@ -2132,7 +2132,7 @@ mod speedbuild_ga_tests {
         // ...but MUST be gated off during a `stars:6+CCM:0x08` trial (only 1 star left, must be bit 0x08)!
         let mut req_stars = [0u8; 26];
         req_stars[3] = 0x08;
-        let tg = crate::config::TrialGoal::Stars { n: 6, zone: None, req_stars };
+        let tg = crate::config::TrialGoal::Stars { n: 6, zone: None, req_stars, rng: crate::config::RngReqs::NONE };
         assert!(mission_star_gated_off("Mission::ReachStar", "Mission 4-5 (WALL KICKS WILL WORK)", &st, Some(tg)));
         assert!(!mission_star_gated_off("Mission::ReachRedCoinStar", "Mission 4-3 (FROSTY SLIDE)", &st, Some(tg)));
     }
@@ -2145,13 +2145,13 @@ mod speedbuild_ga_tests {
         // `stars:95+SL:7` (4 spare stars): S5 must still be gated while 100c is missing.
         let mut req = [0u8; 26];
         req[9] = 0x40;
-        let tg = Some(crate::config::TrialGoal::Stars { n: 95, zone: None, req_stars: req });
+        let tg = Some(crate::config::TrialGoal::Stars { n: 95, zone: None, req_stars: req, rng: crate::config::RngReqs::NONE });
         assert!(star_target_gated_off(10, 4, &st, tg), "SL:S5 before 100c must be gated");
         assert!(!star_target_gated_off(10, 6, &st, tg), "the 100c star itself stays open");
         // 2-star visit `+SL:5+SL:7`: S5 only after 100c.
         let mut req2 = [0u8; 26];
         req2[9] = 0x50;
-        let tg2 = Some(crate::config::TrialGoal::Stars { n: 92, zone: None, req_stars: req2 });
+        let tg2 = Some(crate::config::TrialGoal::Stars { n: 92, zone: None, req_stars: req2, rng: crate::config::RngReqs::NONE });
         assert!(star_target_gated_off(10, 4, &st, tg2));
         st.course_stars[9] = 0x40;
         st.stars = 91;
@@ -2162,7 +2162,7 @@ mod speedbuild_ga_tests {
         let wf = St { level: 24, area: 1, course: 2, stars: 3, ..Default::default() };
         let mut reqwf = [0u8; 26];
         reqwf[1] = 0x01;
-        let tgwf = Some(crate::config::TrialGoal::Stars { n: 4, zone: None, req_stars: reqwf });
+        let tgwf = Some(crate::config::TrialGoal::Stars { n: 4, zone: None, req_stars: reqwf, rng: crate::config::RngReqs::NONE });
         assert!(star_target_gated_off(2, 5, &wf, tgwf));
         assert!(!star_target_gated_off(2, 0, &wf, tgwf));
     }
@@ -2217,7 +2217,7 @@ mod speedbuild_ga_tests {
 
         let mut req_stars = [0u8; 26];
         req_stars[8] = 0x20; // DDD (course 9 -> index 8), S6 (bit 0x20)
-        let tg = crate::config::TrialGoal::Stars { n: 38, zone: None, req_stars };
+        let tg = crate::config::TrialGoal::Stars { n: 38, zone: None, req_stars, rng: crate::config::RngReqs::NONE };
 
         let mut rng = SmallRng::seed_from_u64(42);
         let cands = eligible_with_bindings(
@@ -2272,6 +2272,7 @@ mod speedbuild_ga_tests {
             n: 104,
             zone: Some((LEVEL_RR as u16, 1)),
             req_stars: [0; 26],
+            rng: crate::config::RngReqs::NONE,
         };
         let ttc_clock = TtcClockEnterAt::new(0);
         assert!(
@@ -2282,6 +2283,7 @@ mod speedbuild_ga_tests {
             n: 104,
             zone: Some((14, 1)),
             req_stars: [0; 26],
+            rng: crate::config::RngReqs::NONE,
         };
         assert_eq!(
             trial_goal_focus_mult(&ttc_clock, &hub_st, Some(ttc_tg)),
@@ -2325,7 +2327,7 @@ mod speedbuild_ga_tests {
         };
         let mut req_s2 = [0u8; 26];
         req_s2[11] = 0x02; // TTM S2 (Ukiki)
-        let tg_s2 = crate::config::TrialGoal::Stars { n: 76, zone: None, req_stars: req_s2 };
+        let tg_s2 = crate::config::TrialGoal::Stars { n: 76, zone: None, req_stars: req_s2, rng: crate::config::RngReqs::NONE };
         assert_eq!(trial_goal_focus_mult(&Stub("Coins::ClusterTour"), &ttm_st, Some(tg_s2)), 0.15);
         assert_eq!(trial_goal_focus_mult(&Stub("Coins::Reach100"), &ttm_st, Some(tg_s2)), 0.15);
         assert_eq!(trial_goal_focus_mult(&Stub("TwoStar::CoinRun"), &ttm_st, Some(tg_s2)), 0.15);
@@ -2335,7 +2337,7 @@ mod speedbuild_ga_tests {
         // When 100c (0x40) IS required, Coins::* and RedCoin::* keep 1.0x!
         let mut req_100c = [0u8; 26];
         req_100c[11] = 0x40;
-        let tg_100c = crate::config::TrialGoal::Stars { n: 76, zone: None, req_stars: req_100c };
+        let tg_100c = crate::config::TrialGoal::Stars { n: 76, zone: None, req_stars: req_100c, rng: crate::config::RngReqs::NONE };
         assert_eq!(trial_goal_focus_mult(&Stub("Coins::ClusterTour"), &ttm_st, Some(tg_100c)), 1.0);
         assert_eq!(trial_goal_focus_mult(&Stub("RedCoin::Next"), &ttm_st, Some(tg_100c)), 1.0);
     }
@@ -2428,7 +2430,7 @@ mod speedbuild_ga_tests {
 
         let mut req_stars = [0u8; 26];
         req_stars[8] = 0x20; // DDD S6 (bit 0x20)
-        let tg = crate::config::TrialGoal::Stars { n: 38, zone: None, req_stars };
+        let tg = crate::config::TrialGoal::Stars { n: 38, zone: None, req_stars, rng: crate::config::RngReqs::NONE };
 
         let mut rng = SmallRng::seed_from_u64(42);
         let cands = eligible_with_bindings(
@@ -2611,7 +2613,7 @@ mod speedbuild_ga_tests {
 
         // 1. `--trial-goal zone:31.1` (WMOTR) on 3F: emits WMOTR SecretEntrance,
         //    suppresses RR/TTC paintings, TtcClock, BitS warp, 50*/70* doors, and Tech::Climb3F!
-        let tg_wmotr = Some(crate::config::TrialGoal::Zone { level: LEVEL_WMOTR as u16, area: 1 });
+        let tg_wmotr = Some(crate::config::TrialGoal::Zone { level: LEVEL_WMOTR as u16, area: 1, rng: crate::config::RngReqs::NONE });
         let mut rng = SmallRng::seed_from_u64(7);
         let cands_wmotr = eligible_with_bindings(&st_3f, &mut rng, None, None, None, tg_wmotr, false, false, false, vec![]);
         assert!(
@@ -2668,7 +2670,7 @@ mod speedbuild_ga_tests {
             !cands_bits_wmotr.iter().any(|(o, _)| o.kind() == "BowserStage::Enter"),
             "zone:31.1 must suppress BowserStage::Enter(bits) even right next to it"
         );
-        let tg_bits = Some(crate::config::TrialGoal::Zone { level: LEVEL_BITS as u16, area: 1 });
+        let tg_bits = Some(crate::config::TrialGoal::Zone { level: LEVEL_BITS as u16, area: 1, rng: crate::config::RngReqs::NONE });
         let cands_bits_ok = eligible_with_bindings(&st_bits_top, &mut rng, None, None, None, tg_bits, false, false, false, vec![]);
         assert!(
             cands_bits_ok.iter().any(|(o, _)| o.kind() == "BowserStage::Enter" && o.target_level() == Some(LEVEL_BITS as u16)),
@@ -2676,7 +2678,7 @@ mod speedbuild_ga_tests {
         );
 
         // 4. Unspecified target (`None`) or hub target (`zone:6.2`): keeps everything unrestricted!
-        for tg in [None, Some(crate::config::TrialGoal::Zone { level: LEVEL_CASTLE as u16, area: 2 })] {
+        for tg in [None, Some(crate::config::TrialGoal::Zone { level: LEVEL_CASTLE as u16, area: 2, rng: crate::config::RngReqs::NONE })] {
             let cands = eligible_with_bindings(&st_3f, &mut rng, None, None, None, tg, false, false, false, vec![]);
             assert!(cands.iter().any(|(o, _)| o.kind() == "SecretEntrance::Enter" && o.target_zone() == Some((LEVEL_WMOTR as u16, 1))));
             assert!(cands.iter().any(|(o, _)| o.kind() == "Painting::Enter" && o.target_level() == Some(LEVEL_RR as u16)));

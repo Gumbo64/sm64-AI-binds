@@ -2387,7 +2387,7 @@ impl Archive {
         let c = &self.cells[i];
         let frames = c.frames;
         let eff_frames = frames.saturating_add(self.star_fall_penalty(&c.key));
-        let met = tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins);
+        let met = tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed);
         if met && frames >= self.trial_from && eff_frames < self.trial_cap {
             self.trial_cap = eff_frames;
             self.trial_best = Some(i);
@@ -2400,7 +2400,7 @@ impl Archive {
                 .filter(|(_, cell)| {
                     !cell.dominated
                         && cell.frames >= self.trial_from
-                        && tg.met_cell(&cell.key, cell.busy, cell.pos, &self.cell_star_bits(cell), cell.coins)
+                        && tg.met_cell(&cell.key, cell.busy, cell.pos, &self.cell_star_bits(cell), cell.coins, cell.rng_seed)
                 })
                 .min_by_key(|(_, cell)| cell.frames.saturating_add(self.star_fall_penalty(&cell.key)))
                 .map(|(idx, cell)| (idx, cell.frames.saturating_add(self.star_fall_penalty(&cell.key))));
@@ -2426,7 +2426,7 @@ impl Archive {
         if let Some(tb) = self.trial_best {
             let c = &self.cells[tb];
             if c.frames >= self.trial_from
-                && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins)
+                && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed)
             {
                 return Some(tb);
             }
@@ -2437,7 +2437,7 @@ impl Archive {
             .filter(|(_, c)| {
                 !c.dominated
                     && c.frames >= self.trial_from
-                    && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins)
+                    && tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed)
             })
             .min_by_key(|(_, c)| c.frames.saturating_add(self.star_fall_penalty(&c.key)))
             .map(|(i, _)| i)
@@ -2480,7 +2480,7 @@ impl Archive {
             let Some(c) = self.cells.get(i) else { continue };
             if c.dominated
                 || !self.in_search_window(c.frames, from, to)
-                || goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins))
+                || goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed))
             {
                 continue;
             }
@@ -2715,7 +2715,7 @@ impl Archive {
         let ok = |c: &Cell| {
             !c.dominated
                 && self.in_search_window(c.frames, from, to)
-                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins))
+                && !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &self.cell_star_bits(c), c.coins, c.rng_seed))
         };
         // Press through any unvisited busy cell in [lo .. hi).
         if !self.pending_busy.is_empty() && rng.random_bool(0.35) {
@@ -3806,7 +3806,7 @@ mod tests {
         a.trial_from = 0;
         let mut req = [0u8; 26];
         req[3] = 0x02; // CCM S2
-        a.trial_goal = Some(crate::config::TrialGoal::Stars { n: 5, zone: None, req_stars: req });
+        a.trial_goal = Some(crate::config::TrialGoal::Stars { n: 5, zone: None, req_stars: req, rng: crate::config::RngReqs::NONE });
 
         // High-air grab 2f earlier (f=7560, fall_frames=13 -> effective landing 7573)
         let k_high = vec![(0, 0, (5 << 8) | 1), (0, 2, 5), (1, 0, 6), (1, 2, 13)];
@@ -3842,7 +3842,7 @@ mod tests {
         a2.trial_from = 0;
         let mut req_wf = [0u8; 26];
         req_wf[1] = 0x08; // WF S4
-        a2.trial_goal = Some(crate::config::TrialGoal::Stars { n: 6, zone: None, req_stars: req_wf });
+        a2.trial_goal = Some(crate::config::TrialGoal::Stars { n: 6, zone: None, req_stars: req_wf, rng: crate::config::RngReqs::NONE });
         let k_wf_hi = vec![(0, 0, (24 << 8) | 1), (0, 2, 6), (1, 0, 6), (1, 2, 10)];
         let mut f_wf_hi = mk_found(k_wf_hi.clone(), 11199, 0, [0, 470, 0], 8, true);
         f_wf_hi.star_bits[1] = 0x08;

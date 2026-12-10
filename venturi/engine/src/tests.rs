@@ -1105,8 +1105,10 @@ fn star120_jp_atlas_loads_and_covers_all_phases() {
     assert_eq!(t.key(&s_ttc).iter().find(|e| e.0 == ttc_id && e.1 == 7).map(|e| e.2), Some(3));
 
     // Keep coverage of existing RNG choke points and declarative stitch anchors.
-    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 45);
-    assert_eq!(t.stitch_ids.len(), 25);
+    // 44: v96 replaced SLMoneybagMeadowRng with SLMeadowHarvest (a Custom lens).
+    assert_eq!(t.insts.iter().filter(|i| i.kind == "RngLens").count(), 44);
+    // 24: the JP atlas carries 24 declarative stitch anchors.
+    assert_eq!(t.stitch_ids.len(), 24);
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "rnggrind"));
     assert!(t.config.tech_explore.as_deref().unwrap_or("").split(',').any(|k| k == "bljany"));
     assert_eq!(t.directive_weight(&s_ttc, "Rng::Toggle"), Some(10.0));
@@ -1247,22 +1249,22 @@ fn grand_star_trial_keeps_first_grab_in_its_own_bucket() {
 
     let tree = Tree::load(r#"{"kind":"Root"}"#).unwrap();
     let goal = TrialGoal::parse("grandstar").unwrap();
-    assert_eq!(goal, TrialGoal::GrandStar);
+    assert_eq!(goal, TrialGoal::GrandStar { rng: crate::config::RngReqs::NONE });
     assert_eq!(TrialGoal::parse("grand-star").unwrap(), goal);
     let mut state = st([0.0; 3], 0.0, 34, 1, 2);
     state.stars = 120;
     let pre_grab = tree.key(&state);
-    assert!(!goal.met_cell(&pre_grab, true, [0; 3], &[0; 26], 0));
+    assert!(!goal.met_cell(&pre_grab, true, [0; 3], &[0; 26], 0, 0));
 
     state.action = ACT_JUMBO_STAR_CUTSCENE;
     state.stars = 119;
-    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26], 0));
+    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26], 0, 0));
     state.stars = 120;
     state.area = 2;
-    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26], 0));
+    assert!(!goal.met_cell(&tree.key(&state), true, [0; 3], &[0; 26], 0, 0));
     state.area = 1;
     let grab = tree.key(&state);
-    assert!(goal.met_cell(&grab, true, [0; 3], &[0; 26], 0));
+    assert!(goal.met_cell(&grab, true, [0; 3], &[0; 26], 0, 0));
     assert_ne!(pre_grab, grab);
 
     let mut a = archive();
@@ -1289,15 +1291,15 @@ fn ending_export_trial_goal_and_cannon_busy7_lane() {
     let jrb_key = vec![(0, 0, (12 << 8) | 1), (0, 1, 2), (0, 2, 16)];
     let cake_key = vec![(0, 0, (25 << 8) | 1), (0, 1, 2), (0, 2, 16)];
     let z = [0u8; 26];
-    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z, 0));
-    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z, 0));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z, 0));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z, 0));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0], &z, 0));
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3], &z, 0));
-    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3], &z, 0));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3], &z, 0));
-    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3], &z, 0));
+    assert!(TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z, 0, 0));
+    assert!(!TrialGoal::parse("stars:120@16.1").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z, 0, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 8000, 0], &z, 0, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, true, [0, 900, 0], &z, 0, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&ending_key, false, [0, 8000, 0], &z, 0, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&jrb_key, false, [0; 3], &z, 0, 0));
+    assert!(!TrialGoal::parse("credits").unwrap().met_cell(&jrb_key, false, [0; 3], &z, 0, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&cake_key, true, [0; 3], &z, 0, 0));
+    assert!(TrialGoal::parse("credits").unwrap().met_cell(&cake_key, true, [0; 3], &z, 0, 0));
 
     // 2. best_progress_cell ranks Peach Ending (16.1 busy, y=8000) ABOVE Bowser 3 (34.1),
     //    and NEVER picks Castle front door (16.1 busy, y=900) or JRB (12.1)!
@@ -1388,9 +1390,9 @@ fn busy_grounds_118_star_is_not_the_ending_and_never_beats_120_grand_star() {
     assert!(crate::speed::is_peach_ending(16, 1, true, [0, 4472, 0]), "live JP f135600 Peach descent");
     assert!(!crate::speed::is_peach_ending(16, 1, true, [0, 900, 0]), "front door");
     let z = [0u8; 26];
-    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118, &z, 0));
-    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118, &z, 0));
-    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0], &z, 0));
+    assert!(!TrialGoal::parse("ending").unwrap().met_cell(&k118, true, p118, &z, 0, 0));
+    assert!(!TrialGoal::parse("stars:118@16.1").unwrap().met_cell(&k118, true, p118, &z, 0, 0));
+    assert!(TrialGoal::parse("ending").unwrap().met_cell(&k120_peach, true, [0, 8000, 0], &z, 0, 0));
 
     let mut a = archive().with_groups(vec![0, 1, 2], true).with_busy_ids(vec![false, true, false]);
     let f118 = Found { key: k118, t: 30, group: 2, busy: true, zone: (16 << 8) | 1, pos: p118, wedges: 8, ..Default::default() };
@@ -1500,7 +1502,7 @@ fn cli_native_search_flags_parse_into_typed_config() {
     .unwrap();
     assert_eq!((a.minutes, a.seed), (10.0, 7));
     assert_eq!(a.trial_from, Some(23478));
-    assert_eq!(a.trial_goal, Some(TrialGoal::Stars { n: 23, zone: Some((6, 1)), req_stars: [0; 26] }));
+    assert_eq!(a.trial_goal, Some(TrialGoal::Stars { n: 23, zone: Some((6, 1)), req_stars: [0; 26], rng: crate::config::RngReqs::NONE }));
     assert_eq!((a.speed_from, a.speed_to), (Some(50000), Some(60000)));
     assert_eq!((a.select, a.ga_target), (Some(Select::Route), Some(GaTarget::Hybrid)));
     assert!(a.no_auto_speed && a.policy_seed);
@@ -1641,7 +1643,7 @@ fn strict_bool_and_number_parsing() {
     };
     let (c, w) = crate::run::config_from_args(&a, pink, &env).unwrap();
     assert_eq!((c.trial_from, c.save_budget_mb, c.speed.from_frame), (1234, 512, 99));
-    assert_eq!(c.trial_goal, Some(crate::config::TrialGoal::Stars { n: 5, zone: None, req_stars: [0; 26] }));
+    assert_eq!(c.trial_goal, Some(crate::config::TrialGoal::Stars { n: 5, zone: None, req_stars: [0; 26], rng: crate::config::RngReqs::NONE }));
     assert_eq!(w.len(), 4);
     assert!(w.iter().all(|x| x.contains("DEPRECATED")), "{w:?}");
     let a = cli(&["a.json", "--trial-from", "7"]).unwrap();
@@ -1794,10 +1796,10 @@ fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     let key_pss = vec![(0, 0, (27 << 8) | 1), (0, 1, 0), (0, 2, 2)];
     let mut st_pss = st([0.; 3], 0., 27, 1, 2);
     st_pss.course_stars[18] = 0x01; // PSS star 1
-    assert!(tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_pss.collected(), 0));
+    assert!(tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_pss.collected(), 0, 0));
     let mut st_cotmc = st([0.; 3], 0., 28, 1, 2);
     st_cotmc.course_stars[19] = 0x01; // COTMC star 1
-    assert!(!tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_cotmc.collected(), 0));
+    assert!(!tg_pss_num.met_cell(&key_pss, false, [0; 3], &st_cotmc.collected(), 0, 0));
     // Numeric 0 maps to CASTLE secret stars (index 25).
     assert_eq!(
         TrialGoal::parse("stars:10+0:2").unwrap(),
@@ -1824,8 +1826,8 @@ fn trial_goal_star_bitmask_filter_rejects_wrong_star_and_accepts_right_star() {
     let mut bits_s1 = [0u8; 26];
     bits_s1[4] = 0x01; // BBH = index 4, S1
 
-    assert!(!tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s3, 0), "BBH:S3 must be rejected");
-    assert!(tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s1, 0), "BBH:S1 must be accepted");
+    assert!(!tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s3, 0, 0), "BBH:S3 must be rejected");
+    assert!(tg_bbh1.met_cell(&key27, false, [0; 3], &bits_s1, 0, 0), "BBH:S1 must be accepted");
 
     // 3. Archive::merge + trial_best only triggers on BBH:S1, never BBH:S3.
     let mut a = archive().with_groups(vec![0, 1], true);
@@ -2015,16 +2017,16 @@ fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
 fn trial_goal_coins_parses_and_gates_on_cell_coins() {
     use crate::config::TrialGoal;
     let g = TrialGoal::parse("coins:76@13.1").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None, keep_obj: None });
-    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None, keep_obj: None });
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None, keep_obj: None, rng: crate::config::RngReqs::NONE });
+    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None, keep_obj: None, rng: crate::config::RngReqs::NONE });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let castle = vec![(0, 0, (6 << 8) | 1)];
     let z = [0u8; 26];
-    assert!(g.met_cell(&thi, false, [0; 3], &z, 76));
-    assert!(!g.met_cell(&thi, false, [0; 3], &z, 75));
-    assert!(!g.met_cell(&thi, true, [0; 3], &z, 80), "zoned coins goal waits for a non-busy cell");
-    assert!(!g.met_cell(&castle, false, [0; 3], &z, 99));
-    assert!(TrialGoal::parse("coins:10").unwrap().met_cell(&castle, true, [0; 3], &z, 10));
+    assert!(g.met_cell(&thi, false, [0; 3], &z, 76, 0));
+    assert!(!g.met_cell(&thi, false, [0; 3], &z, 75, 0));
+    assert!(!g.met_cell(&thi, true, [0; 3], &z, 80, 0), "zoned coins goal waits for a non-busy cell");
+    assert!(!g.met_cell(&castle, false, [0; 3], &z, 99, 0));
+    assert!(TrialGoal::parse("coins:10").unwrap().met_cell(&castle, true, [0; 3], &z, 10, 0));
 }
 
 #[test]
@@ -2034,14 +2036,14 @@ fn trial_goal_coins_box_and_keep_obj_parse_and_check_mem() {
     use obrrt_core::layout::{ACTIVE_FLAG_ACTIVE, OBJ_activeFlags, OBJ_behavior, OBJECT_SIZE};
 
     let g = TrialGoal::parse("coins:76@13.1+box:-2250,-480,4780,-2480,-520,4660").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]), keep_obj: None });
+    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]), keep_obj: None, rng: crate::config::RngReqs::NONE });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let z = [0u8; 26];
     let inside = [-2300, -511, 4755];
-    assert!(g.met_cell(&thi, false, inside, &z, 76));
-    assert!(!g.met_cell(&thi, false, [-3188, -511, 2762], &z, 76), "coins alone outside the box is not the goal");
-    assert!(!g.met_cell(&thi, false, inside, &z, 75), "box alone without coins is not the goal");
-    assert!(!g.met_cell(&thi, false, [-2300, -470, 4755], &z, 80), "y bound is checked");
+    assert!(g.met_cell(&thi, false, inside, &z, 76, 0));
+    assert!(!g.met_cell(&thi, false, [-3188, -511, 2762], &z, 76, 0), "coins alone outside the box is not the goal");
+    assert!(!g.met_cell(&thi, false, inside, &z, 75, 0), "box alone without coins is not the goal");
+    assert!(!g.met_cell(&thi, false, [-2300, -470, 4755], &z, 80, 0), "y bound is checked");
     assert!(TrialGoal::parse("coins:76+box:1,2,3").is_err());
 
     let gk = TrialGoal::parse("coins:95@13.1+box:5600,-1800,-3500,5900,-1500,-3200+keep:137:0x007f5380").unwrap();
@@ -2072,9 +2074,9 @@ fn trial_goal_coins_box_and_keep_obj_parse_and_check_mem() {
     assert_eq!(gd.keep_obj(), Some((137, Some(0x007f5380))));
     assert_eq!(gd.near_obj(), Some((137, 155)));
     let thi_dlg = vec![(0, 0, (13 << 8) | 1), (0, 250, 1)];
-    assert!(gd.met_cell(&thi_dlg, true, [0; 3], &z, 95), "dialog goal accepts busy READING_NPC_DIALOG");
-    assert!(!gd.met_cell(&thi_dlg, true, [0; 3], &z, 100), "coins above 99 rejected");
-    assert!(!gd.met_cell(&thi, true, [0; 3], &z, 95), "non-dialog cell rejected");
+    assert!(gd.met_cell(&thi_dlg, true, [0; 3], &z, 95, 0), "dialog goal accepts busy READING_NPC_DIALOG");
+    assert!(!gd.met_cell(&thi_dlg, true, [0; 3], &z, 100, 0), "coins above 99 rejected");
+    assert!(!gd.met_cell(&thi, true, [0; 3], &z, 95, 0), "non-dialog cell rejected");
 }
 
 #[test]

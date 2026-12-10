@@ -1426,7 +1426,8 @@
                 "bhvBoo",
                 "bhvMerryGoRoundBoo"
               ],
-              "max_count": 14
+              "max_count": 14,
+              "silent_when_active": ["bhvGhostHuntBigBoo"]
             }
           },
           {
@@ -5874,6 +5875,19 @@
               "step": 600,
               "max_dist": 1200,
               "emit_pos": false
+            }
+          },
+          {
+            "kind": "TTCAscentCog",
+            "name": "TTCAscent",
+            "doc": "v100: route-independent outcome lens for the final TTC:S5 ascent (V097). Keys 4 height tiers (-1400/-300/700 across y -2500..1800) x 2 cog tiers (fast ascent vy>=30 or |fv|>=60, else nearest bhvTTC2DRotator/bhvTTCCog 4-sector parity) = <= 8v. No seeds, no spatial grids. Silent outside L14A1, before 117 stars (unless S1..S4 + 100c banked), after S5 is owned, outside the ascent band, and on the ground. Motivated by five +0f V097 runs with no ascent-differentiating lens.",
+            "params": {
+              "level": 14,
+              "area": 1,
+              "min_stars": 117,
+              "min_y": -2500.0,
+              "max_y": 1800.0,
+              "max_dist": 3000.0
             }
           },
           {

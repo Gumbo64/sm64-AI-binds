@@ -313,7 +313,7 @@ pub(crate) fn play_on_loaded_from(
     let mut unfroze_at: Option<usize> = None;
     let n = inputs.len();
     // A final-fight rollout must offer the first grab even with end-only harvest.
-    let watch_grand_star = archive.trial_goal == Some(crate::config::TrialGoal::GrandStar)
+    let watch_grand_star = archive.trial_goal == Some(crate::config::TrialGoal::GrandStar { rng: crate::config::RngReqs::NONE })
         && start_st.level == 34;
     let watch_dialog = matches!(archive.trial_goal, Some(crate::config::TrialGoal::Dialog { .. }));
     let keep_obj = archive.trial_goal.and_then(|tg| tg.keep_obj());
@@ -5433,7 +5433,7 @@ mod freewheel_tests {
         );
 
         // 2. `play_suffix` with `trial_goal` already satisfied in Castle Grounds (L16 A1) MUST stop immediately!
-        search_s.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        search_s.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1, rng: crate::config::RngReqs::NONE });
         let mut budget_sg = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
         let (r_suf_g, finished_suf_g) = search_s.play_suffix_on_route(src_s, 0, &suffix_pads, &[], Some(&route), &mut budget_sg)?;
         assert!(finished_suf_g, "play_suffix hitting trial_goal must report finished=true");
@@ -5484,7 +5484,7 @@ mod freewheel_tests {
             r_gt.inputs.len()
         );
 
-        search_g.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        search_g.archive.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1, rng: crate::config::RngReqs::NONE });
         let mut budget_gs = crate::speed::PropBudget::new(crate::speed::PROP_CALL_FRAME_BUDGET);
         let (r_gg_stop, _, fin_gg_stop, goal_gg_stop) =
             search_g.play_guide_graft(src_g, 0, 0, crate::speed::PROP_HOP_MAX_SPAN, &mut budget_gs)?;

@@ -10,20 +10,82 @@ use crate::archive::Entry;
 use obrrt_search::ga::{Fitness, GaParams};
 use sm64_ai::noise::Variant;
 
+/// Exact RNG-seed filter attached to any `--trial-goal` with an `&rng=` suffix
+/// (e.g. `zone:4.2&rng=0xba8d` or `stars:30@4.2&rng=0xba8d,0x3f3e`). Values are
+/// hex `u16` seeds (the `0x` prefix is optional), up to [`RngReqs::CAP`]
+/// distinct ones. An EMPTY filter allows every seed, so goals without `&rng=`
+/// behave exactly as before.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RngReqs {
+    vals: [u16; Self::CAP],
+    len: u8,
+}
+
+impl RngReqs {
+    /// Maximum distinct seeds one `&rng=` suffix may list.
+    pub const CAP: usize = 4;
+    pub const NONE: RngReqs = RngReqs { vals: [0; Self::CAP], len: 0 };
+
+    pub fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    /// Strict membership: false for an empty filter.
+    pub fn contains(&self, rng: u16) -> bool {
+        self.vals[..self.len as usize].contains(&rng)
+    }
+
+    /// The goal predicate: an empty filter allows every seed.
+    pub fn allows(&self, rng: u16) -> bool {
+        self.is_empty() || self.contains(rng)
+    }
+
+    pub fn values(&self) -> &[u16] {
+        &self.vals[..self.len as usize]
+    }
+
+    /// `0xba8d` or `0xba8d,0x3f3e` (hex, `0x` optional, duplicates collapsed).
+    fn parse(s: &str) -> anyhow::Result<RngReqs> {
+        let mut out = RngReqs::NONE;
+        for part in s.split(',') {
+            let p = part.trim();
+            anyhow::ensure!(!p.is_empty(), "--trial-goal &rng=: empty seed in {s:?}");
+            let digits = p.strip_prefix("0x").or_else(|| p.strip_prefix("0X")).unwrap_or(p);
+            let v = u16::from_str_radix(digits, 16)
+                .map_err(|_| anyhow::anyhow!("--trial-goal &rng=: invalid u16 hex seed {p:?}"))?;
+            if out.contains(v) {
+                continue;
+            }
+            anyhow::ensure!(
+                (out.len as usize) < RngReqs::CAP,
+                "--trial-goal &rng=: at most {} seeds, got {s:?}",
+                RngReqs::CAP
+            );
+            out.vals[out.len as usize] = v;
+            out.len += 1;
+        }
+        Ok(out)
+    }
+}
+
 /// Optional Branch-and-Bound time-trial goal (`--trial-goal`):
 /// once any rollout hits this goal at frame `F`, `trial_cap` tightens to `F`
 /// and every subsequent rollout is pruned at `frames >= trial_cap` while all
 /// workers hammer `[trial_from .. trial_cap)` to drive `F` as low as possible!
+///
+/// Every goal also carries an optional exact-RNG filter (`rng`, from an
+/// `&rng=0x....` suffix): when non-empty the goal is only met on a frame whose
+/// `st.rng_seed` is one of the listed seeds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrialGoal {
-    Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26] },
-    Keys { n: u8, zone: Option<(u16, u8)> },
+    Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26], rng: RngReqs },
+    Keys { n: u8, zone: Option<(u16, u8)>, rng: RngReqs },
     /// `coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]]`:
     /// the in-level coin counter (`st.coins`) reaches `N` (optionally while in
     /// zone `L.A` and not busy, inside the inclusive order-free box, and without
     /// consuming/despawning object pool slot `SLOT` [with optional low-24-bit
     /// behavior pointer `BHV`] at or after `--trial-from`).
-    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)> },
+    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)>, rng: RngReqs },
     /// `dialog[@L.A][+coins:LO..HI][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]][+near:SLOT:R]`:
     /// Mario enters `ACT_READING_NPC_DIALOG` (`0x2000_1306`, even though busy)
     /// in optional zone `L.A`, with `st.coins` in `[min_coins..=max_coins]`,
@@ -36,12 +98,13 @@ pub enum TrialGoal {
         bbox: Option<[i16; 6]>,
         keep_obj: Option<(u16, Option<u32>)>,
         near_obj: Option<(u16, u16)>,
+        rng: RngReqs,
     },
-    Zone { level: u16, area: u8 },
-    DddSub,
-    GrandStar,
-    Ending,
-    Credits,
+    Zone { level: u16, area: u8, rng: RngReqs },
+    DddSub { rng: RngReqs },
+    GrandStar { rng: RngReqs },
+    Ending { rng: RngReqs },
+    Credits { rng: RngReqs },
 }
 
 fn parse_course_idx(s: &str) -> anyhow::Result<usize> {
@@ -101,17 +164,22 @@ impl TrialGoal {
             let (l, a) = z.split_once('.').ok_or_else(|| anyhow::anyhow!("zone needs L.A, got {z}"))?;
             Ok((l.parse()?, a.parse()?))
         };
+        // Optional exact-RNG filter suffix on ANY goal: `...&rng=0xba8d[,0x3f3e]`.
+        let (s, rng) = match s.rsplit_once("&rng=") {
+            Some((base, list)) => (base, RngReqs::parse(list)?),
+            None => (s, RngReqs::NONE),
+        };
         if s == "ddd" {
-            return Ok(TrialGoal::DddSub);
+            return Ok(TrialGoal::DddSub { rng });
         }
         if s == "grandstar" || s == "grand-star" {
-            return Ok(TrialGoal::GrandStar);
+            return Ok(TrialGoal::GrandStar { rng });
         }
         if s == "ending" {
-            return Ok(TrialGoal::Ending);
+            return Ok(TrialGoal::Ending { rng });
         }
         if s == "credits" {
-            return Ok(TrialGoal::Credits);
+            return Ok(TrialGoal::Credits { rng });
         }
         if let Some(rest) = s.strip_prefix("stars:") {
             let mut parts = rest.split('+');
@@ -129,14 +197,14 @@ impl TrialGoal {
                 let mask = parse_star_mask(bit_s)?;
                 req_stars[ci] |= mask;
             }
-            return Ok(TrialGoal::Stars { n, zone, req_stars });
+            return Ok(TrialGoal::Stars { n, zone, req_stars, rng });
         }
         if let Some(rest) = s.strip_prefix("keys:") {
             let (n, zone) = match rest.split_once('@') {
                 Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
                 None => (rest.parse()?, None),
             };
-            return Ok(TrialGoal::Keys { n, zone });
+            return Ok(TrialGoal::Keys { n, zone, rng });
         }
         if let Some(rest) = s.strip_prefix("coins:") {
             let mut parts = rest.split('+');
@@ -175,7 +243,7 @@ impl TrialGoal {
                 Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
                 None => (head.parse()?, None),
             };
-            return Ok(TrialGoal::Coins { n, zone, bbox, keep_obj });
+            return Ok(TrialGoal::Coins { n, zone, bbox, keep_obj, rng });
         }
         if let Some(rest) = s.strip_prefix("dialog") {
             let mut parts = rest.split('+');
@@ -242,13 +310,13 @@ impl TrialGoal {
                     anyhow::bail!("dialog goal: unknown modifier '+{mod_spec}'");
                 }
             }
-            return Ok(TrialGoal::Dialog { zone, min_coins, max_coins, bbox, keep_obj, near_obj });
+            return Ok(TrialGoal::Dialog { zone, min_coins, max_coins, bbox, keep_obj, near_obj, rng });
         }
         if let Some(rest) = s.strip_prefix("zone:") {
             let (level, area) = parse_zone(rest)?;
-            return Ok(TrialGoal::Zone { level, area });
+            return Ok(TrialGoal::Zone { level, area, rng });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | ddd | grandstar | ending | credits, got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY], got {s}")
     }
 
     /// Object pool slot (and optional behavior pointer) that must remain active
@@ -268,9 +336,29 @@ impl TrialGoal {
         }
     }
 
+    /// The exact-RNG filter attached by an `&rng=` suffix (empty: no filter).
+    pub fn req_rngs(self) -> RngReqs {
+        match self {
+            TrialGoal::Stars { rng, .. }
+            | TrialGoal::Keys { rng, .. }
+            | TrialGoal::Coins { rng, .. }
+            | TrialGoal::Dialog { rng, .. }
+            | TrialGoal::Zone { rng, .. }
+            | TrialGoal::DddSub { rng }
+            | TrialGoal::GrandStar { rng }
+            | TrialGoal::Ending { rng }
+            | TrialGoal::Credits { rng } => rng,
+        }
+    }
+
     /// The search endpoint. Zoned goals ordinarily wait for a non-busy cell.
     /// The CLI also reports the first arrival before that gate.
-    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16) -> bool {
+    /// `rng` is the state's `rng_seed`: with a non-empty `&rng=` filter the goal
+    /// is only met on a listed seed.
+    pub fn met_cell(self, key: &[Entry], busy: bool, pos: [i16; 3], star_bits: &[u8; 26], coins: i16, rng: u16) -> bool {
+        if !self.req_rngs().allows(rng) {
+            return false;
+        }
         let (mut la, mut keys, mut stars, mut ddd) = (0i32, 0i32, 0i32, 0i32);
         for &(o, f, v) in key {
             if o == 0 {
@@ -287,14 +375,14 @@ impl TrialGoal {
         let is_peach_ending = crate::speed::is_peach_ending(lv, ar, busy, pos);
         let is_credits = lv == 25;
         match self {
-            TrialGoal::Stars { n, zone, req_stars } => {
+            TrialGoal::Stars { n, zone, req_stars, .. } => {
                 stars >= n as i32
                     && zone.is_none_or(|(zl, za)| {
                         lv == zl && ar == za && (!busy || (n >= 16 && is_peach_ending))
                     })
                     && req_stars.iter().enumerate().all(|(i, &req)| req == 0 || (star_bits[i] & req) == req)
             }
-            TrialGoal::Keys { n, zone } => {
+            TrialGoal::Keys { n, zone, .. } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
             }
             TrialGoal::Coins { n, zone, bbox, .. } => {
@@ -309,14 +397,14 @@ impl TrialGoal {
                     && zone.is_none_or(|(zl, za)| lv == zl && ar == za)
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
             }
-            TrialGoal::Zone { level, area } => lv == level && ar == area && !busy,
-            TrialGoal::DddSub => ddd >= 1 && lv == 6 && ar == 3 && !busy,
-            TrialGoal::GrandStar => {
+            TrialGoal::Zone { level, area, .. } => lv == level && ar == area && !busy,
+            TrialGoal::DddSub { .. } => ddd >= 1 && lv == 6 && ar == 3 && !busy,
+            TrialGoal::GrandStar { .. } => {
                 use objective_scattershot::objectives::progress::ROOT_GRAND_STAR;
                 stars >= 120 && lv == 34 && ar == 1 && key.contains(&(0, ROOT_GRAND_STAR, 1))
             }
-            TrialGoal::Ending => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
-            TrialGoal::Credits => keys >= 1 && stars >= 16 && is_credits,
+            TrialGoal::Ending { .. } => keys >= 1 && stars >= 16 && (is_peach_ending || is_credits),
+            TrialGoal::Credits { .. } => keys >= 1 && stars >= 16 && is_credits,
         }
     }
 
@@ -324,18 +412,21 @@ impl TrialGoal {
     /// stop the exact frame `trial_goal` is satisfied instead of continuing
     /// past a short segment goal.
     pub fn met_state(self, st: &obrrt_core::St, busy: bool) -> bool {
+        if !self.req_rngs().allows(st.rng_seed) {
+            return false;
+        }
         let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
         let is_peach_ending = crate::speed::is_peach_ending(st.level, st.area, busy, pos);
         let is_credits = st.level == 25;
         match self {
-            TrialGoal::Stars { n, zone, req_stars } => {
+            TrialGoal::Stars { n, zone, req_stars, .. } => {
                 st.stars >= n
                     && zone.is_none_or(|(zl, za)| {
                         st.level == zl && st.area == za && (!busy || (n >= 16 && is_peach_ending))
                     })
                     && req_stars_satisfied(&req_stars, &st.collected())
             }
-            TrialGoal::Keys { n, zone } => {
+            TrialGoal::Keys { n, zone, .. } => {
                 st.keys >= n && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za && !busy)
             }
             TrialGoal::Coins { n, zone, bbox, .. } => {
@@ -350,16 +441,16 @@ impl TrialGoal {
                     && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za)
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
             }
-            TrialGoal::Zone { level, area } => st.level == level && st.area == area && !busy,
-            TrialGoal::DddSub => (st.course_stars[8] & 1) != 0 && st.level == 6 && st.area == 3 && !busy,
-            TrialGoal::GrandStar => {
+            TrialGoal::Zone { level, area, .. } => st.level == level && st.area == area && !busy,
+            TrialGoal::DddSub { .. } => (st.course_stars[8] & 1) != 0 && st.level == 6 && st.area == 3 && !busy,
+            TrialGoal::GrandStar { .. } => {
                 st.stars >= 120
                     && st.level == 34
                     && st.area == 1
                     && st.action == obrrt_core::ACT_JUMBO_STAR_CUTSCENE
             }
-            TrialGoal::Ending => st.keys >= 1 && st.stars >= 16 && (is_peach_ending || is_credits),
-            TrialGoal::Credits => st.keys >= 1 && st.stars >= 16 && is_credits,
+            TrialGoal::Ending { .. } => st.keys >= 1 && st.stars >= 16 && (is_peach_ending || is_credits),
+            TrialGoal::Credits { .. } => st.keys >= 1 && st.stars >= 16 && is_credits,
         }
     }
 
@@ -792,5 +883,68 @@ mod v98_tests {
         assert!(!premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x5F, 95, 105_400)));
         // Plain walking in SL past trial_from: fine.
         assert!(!premature_100c_exit(tg, trial_from, &start, &mk(SL, 0x0F, 93, 104_700)));
+    }
+}
+
+#[cfg(test)]
+mod v100_rng_goal_tests {
+    use super::*;
+
+    fn rngs(g: TrialGoal) -> Vec<u16> {
+        g.req_rngs().values().to_vec()
+    }
+
+    #[test]
+    fn rng_suffix_parses_on_any_goal_and_keeps_old_goals_identical() {
+        // No suffix: empty filter (100% identical behaviour).
+        assert!(TrialGoal::parse("zone:4.2").unwrap().req_rngs().is_empty());
+        assert!(TrialGoal::parse("stars:30@4.2").unwrap().req_rngs().is_empty());
+        assert!(TrialGoal::parse("grandstar").unwrap().req_rngs().is_empty());
+        assert!(!TrialGoal::parse("zone:4.2").unwrap().req_rngs().contains(0xba8d));
+
+        // Single hex seed.
+        assert_eq!(rngs(TrialGoal::parse("zone:4.2&rng=0xba8d").unwrap()), vec![0xba8d]);
+        // Multiple hex seeds, `0x` optional, duplicates collapsed.
+        assert_eq!(
+            rngs(TrialGoal::parse("stars:30@4.2&rng=0xba8d,0x3f3e").unwrap()),
+            vec![0xba8d, 0x3f3e]
+        );
+        assert_eq!(rngs(TrialGoal::parse("zone:10.1&rng=ba8d,BA8D,0x3f3e").unwrap()), vec![0xba8d, 0x3f3e]);
+        // Stars goal with a course bitmask keeps the mask and gains the filter.
+        let g = TrialGoal::parse("stars:30@4.2+BBH:5&rng=0xba8d").unwrap();
+        assert_eq!(rngs(g), vec![0xba8d]);
+        assert_eq!(g.required_star_bits().unwrap()[4], 0x10);
+        // Unit goals accept it too.
+        assert_eq!(rngs(TrialGoal::parse("grandstar&rng=0x0001").unwrap()), vec![1]);
+
+        // Malformed: empty list / empty seed / non-hex / too many seeds.
+        for bad in ["zone:4.2&rng=", "zone:4.2&rng=0x", "zone:4.2&rng=zz", "zone:4.2&rng=0x1,0x2,0x3,0x4,0x5"] {
+            assert!(TrialGoal::parse(bad).is_err(), "{bad} should fail");
+        }
+    }
+
+    #[test]
+    fn rng_suffix_gates_met_cell_and_met_state() {
+        let key: [(u16, u8, i32); 1] = [(0, 0, ((4u16 << 8) | 2) as i32)];
+        let g = TrialGoal::parse("zone:4.2&rng=0xba8d,0x3f3e").unwrap();
+        let z = [0u8; 26];
+        // Wrong seed: the zone condition alone would hold, the filter rejects it.
+        assert!(!g.met_cell(&key, false, [0; 3], &z, 0, 0x1f67));
+        // Both listed seeds pass.
+        assert!(g.met_cell(&key, false, [0; 3], &z, 0, 0xba8d));
+        assert!(g.met_cell(&key, false, [0; 3], &z, 0, 0x3f3e));
+        // Without the suffix every seed passes.
+        let plain = TrialGoal::parse("zone:4.2").unwrap();
+        assert!(plain.met_cell(&key, false, [0; 3], &z, 0, 0x1f67));
+
+        // met_state reads st.rng_seed.
+        let mut st = obrrt_core::St { level: 4, area: 2, rng_seed: 0x1f67, ..Default::default() };
+        assert!(!g.met_state(&st, false));
+        st.rng_seed = 0xba8d;
+        assert!(g.met_state(&st, false));
+        assert!(plain.met_state(&st, false));
+        // rng filter does not bypass the ordinary zone check.
+        st.level = 5;
+        assert!(!g.met_state(&st, false));
     }
 }

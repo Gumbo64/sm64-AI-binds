@@ -7039,7 +7039,7 @@ mod tests {
         // 100c trial goal activates gate even when guide_coins < 50 & guide_gains_coins == false.
         let mut req = [0u8; 26];
         req[4] = 0x40; // BBH 100c
-        let tg_100c = crate::config::TrialGoal::Stars { n: 28, zone: None, req_stars: req };
+        let tg_100c = crate::config::TrialGoal::Stars { n: 28, zone: None, req_stars: req, rng: crate::config::RngReqs::NONE };
         assert!(!guide_graft_coin_ok(20, 25, false, Some(tg_100c)));
         assert!(guide_graft_coin_ok(23, 25, false, Some(tg_100c)));
 
@@ -8209,7 +8209,7 @@ mod tests {
         // 3. `trial_goal` early-stop: if `trial_goal` is already satisfied in Castle Grounds (L16 A1),
         //    BOTH `carry_and_repair` and `transplant_guide_slice` MUST stop immediately on frame 1!
         let mut cfg_goal = cfg;
-        cfg_goal.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1 });
+        cfg_goal.trial_goal = Some(crate::config::TrialGoal::Zone { level: 16, area: 1, rng: crate::config::RngReqs::NONE });
         w.ga.tmp.load_state(&base_save)?;
         let mut inv_g = InverseCounters::default();
         let (carry_g, _) = carry_and_repair(
