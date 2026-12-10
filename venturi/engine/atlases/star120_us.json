@@ -1012,7 +1012,7 @@
           {
             "kind": "RngLens",
             "name": "WFPreBlueSwitchRng",
-            "doc": "Exact bhvBlueCoinSwitch (-2500, 384, -250) approach on V014 100c.",
+            "doc": "Exact bhvBlueCoinSwitch (-2500, 384, -250) approach on V014 100c. v111 debloat: rng_buckets 12 -> 4 (<= 4v) + controllable_only. No target_seeds (hash buckets only, so 0 hits is by construction, not overfitting), but under a foreign WF entry RNG (JP CCM -31f, rng 0x752b) the 12-way split burned 12.5k cells / 0 hits in v109 run1_wf100c.",
             "params": {
               "level": 24,
               "area": 1,
@@ -1023,7 +1023,8 @@
               ],
               "radius": 600.0,
               "grid_log2": 0,
-              "rng_buckets": 12,
+              "rng_buckets": 4,
+              "controllable_only": true,
               "gt_mod": 0,
               "min_coins": 10,
               "max_coins": 90,
@@ -1036,7 +1037,7 @@
           {
             "kind": "RngLens",
             "name": "WFMidRampRng",
-            "doc": "Mid-ramp before Piranha/Thwomp coin scatter (~20c in 7310M).",
+            "doc": "Mid-ramp before Piranha/Thwomp coin scatter (~20c in 7310M). v111 debloat: rng_buckets 12 -> 4 (<= 4v) + controllable_only. No target_seeds (hash buckets only, so 0 hits is by construction, not overfitting), but under a foreign WF entry RNG (JP CCM -31f, rng 0x752b) the 12-way split burned 12.5k cells / 0 hits in v109 run1_wf100c.",
             "params": {
               "level": 24,
               "area": 1,
@@ -1047,7 +1048,8 @@
               ],
               "radius": 600.0,
               "grid_log2": 0,
-              "rng_buckets": 12,
+              "rng_buckets": 4,
+              "controllable_only": true,
               "gt_mod": 0,
               "min_coins": 10,
               "max_coins": 85,
@@ -5074,8 +5076,13 @@
           {
             "kind": "BigBullyPushOff",
             "name": "SLChillBully",
+            "doc": "v111: explicit star gate [10, 1] (SL:2 Chill with the Bully, 0-based index 1) so the lens is 100% silent once the bully star is owned (it is collected before SL:100c on JP and US) and can never hijack the SL:7 -> SL:5 finish leg (US v110 run2: 790c / 14v at 3.7% guide adherence).",
             "params": {
-              "max_dist": 1500
+              "max_dist": 1500,
+              "star": [
+                10,
+                1
+              ]
             }
           },
           {
@@ -5133,6 +5140,17 @@
               "area": 1,
               "min_coins": 80,
               "max_coins": 99
+            }
+          },
+          {
+            "kind": "SLPost100cStarApproach",
+            "name": "SLPost100cStarApproach",
+            "doc": "v111: post-SL:7 finish-leg ladder (<= 12v, zero spatial grid, no seeds/gt). 100% silent outside L10A1, before SL:7 and once SL:1 + SL:5 are both owned. value = min(dist / 700u, 11) to the nearest unowned spawned/placed star (owned ones skipped via bparam), else to the red-coin-star anchor [5080, 1024, -60]. While red_coins < 8 and a bhvRedCoin is live it ladders to the nearest red coin instead (v111 RAM probe: the JP v109 SL:7@f105154 seed holds only 6/8 reds). Fills the v110 JP run1 starvation (only Dialog:7c live after SL:7).",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "step": 700.0,
+              "tiers": 12
             }
           },
           {

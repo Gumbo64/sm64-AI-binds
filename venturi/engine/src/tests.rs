@@ -3283,3 +3283,101 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
         assert_ne!(t.key(&five), t.key(&eight), "{rom} 5/8 vs 8/8 reds must not share a bucket");
     }
 }
+
+/// v111: post-`SL:7` starvation fix (`SLPost100cStarApproach`, <= 12v, zero grid,
+/// silent pre-`SL:7` / outside L10A1), `SLChillBully` explicit `SL:2` star gate,
+/// `st.red_coins` wiring into the SL lenses, and the WF RNG-lens debloat (<= 4v).
+#[test]
+fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
+    use crate::testutil::{obj, with_objects};
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let t = Tree::load(&text).unwrap();
+        let id = |n: &str| {
+            t.insts
+                .iter()
+                .find(|i| i.name.as_deref() == Some(n))
+                .unwrap_or_else(|| panic!("{rom}: {n}"))
+                .id as u16
+        };
+        let sl = |pos: [f32; 3], bits: u8| {
+            let mut s = st(pos, 0.0, 10, 1, 2);
+            s.course = 10;
+            s.coins = 100;
+            s.course_stars[9] = bits;
+            s
+        };
+
+        // 1. SLPost100cStarApproach: silent pre-SL:7 and outside L10A1, live after SL:7.
+        let pid = id("SLPost100cStarApproach");
+        let has = |s: &St, lid: u16| t.key(s).iter().any(|e| e.0 == lid);
+        assert!(!has(&sl([0.0, 1024.0, 0.0], 0x0f), pid), "{rom} post-100c lens must be silent before SL:7");
+        let mut igloo = sl([0.0, 1024.0, 0.0], 0x4f);
+        igloo.area = 2;
+        assert!(!has(&igloo, pid), "{rom} post-100c lens must be silent outside L10A1");
+        assert!(!has(&sl([0.0, 1024.0, 0.0], 0x51), pid), "{rom} silent once SL:1 + SL:5 owned");
+        let mut seen = std::collections::BTreeSet::new();
+        for x in (-7000..=7000).step_by(350) {
+            for z in [-6000, -3000, 0] {
+                for e in t.key(&sl([x as f32, 1024.0, z as f32], 0x4f)).iter().filter(|e| e.0 == pid) {
+                    assert_eq!(e.1, 0, "{rom} post-100c lens must emit a single non-spatial field");
+                    seen.insert(e.2);
+                }
+            }
+        }
+        assert!(!seen.is_empty() && seen.len() <= 12, "{rom} SLPost100cStarApproach must be 1..=12v: {seen:?}");
+
+        // 2. SLChillBully: silent once SL:2 (index 1) is owned, even if the bully's
+        //    bparam would point elsewhere; live while SL:2 is missing.
+        let bid = id("SLChillBully");
+        let bully = obj("bhvBigChillBully", 3, [300.0, 1024.0, 0.0]);
+        let near = |bits: u8| with_objects(sl([0.0, 1024.0, 0.0], bits), vec![bully.clone()]);
+        assert!(has(&near(0b000_0001), bid), "{rom} SLChillBully must stay live before SL:2");
+        assert!(!has(&near(0b000_0010), bid), "{rom} SLChillBully must be silent once SL:2 is owned");
+        assert!(!has(&near(0b100_1111), bid), "{rom} SLChillBully must be silent on the SL:7 -> SL:5 leg");
+
+        // 3. st.red_coins wiring: SLMeadowLastCoin splits 6/8 vs 8/8 reds, and the
+        //    post-100c lens ladders to a live red coin only while reds < 8.
+        let lid = id("SLMeadowLastCoin");
+        let lc = |reds: i16| {
+            let mut s = sl([0.0, 1024.0, 0.0], 0x0f);
+            s.coins = 95;
+            s.red_coins = reds;
+            t.key(&s).iter().filter(|e| e.0 == lid).map(|e| e.2).collect::<Vec<_>>()
+        };
+        assert_ne!(lc(6), lc(8), "{rom} SLMeadowLastCoin must read st.red_coins");
+        let red = obj("bhvRedCoin", 9, [100.0, 1024.0, 0.0]);
+        let pv = |reds: i16| {
+            let mut s = with_objects(sl([0.0, 1024.0, 0.0], 0x4f), vec![red.clone()]);
+            s.red_coins = reds;
+            t.key(&s).iter().filter(|e| e.0 == pid).map(|e| e.2).collect::<Vec<_>>()
+        };
+        assert_eq!(pv(6), vec![0], "{rom} 6/8 reds: ladder to the nearest red coin");
+        assert_ne!(pv(8), vec![0], "{rom} 8/8 reds: ladder to the red-coin star anchor");
+
+        // 4. WF RNG lenses: hash buckets only (no verbatim seeds), <= 4v, controllable-only.
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut found = 0;
+        fn walk(v: &serde_json::Value, f: &mut dyn FnMut(&serde_json::Value)) {
+            f(v);
+            match v {
+                serde_json::Value::Object(m) => m.values().for_each(|c| walk(c, f)),
+                serde_json::Value::Array(a) => a.iter().for_each(|c| walk(c, f)),
+                _ => {}
+            }
+        }
+        walk(&v, &mut |n| {
+            let name = n.get("name").and_then(|x| x.as_str()).unwrap_or("");
+            if name == "WFPreBlueSwitchRng" || name == "WFMidRampRng" {
+                found += 1;
+                let p = &n["params"];
+                assert!(p["rng_buckets"].as_u64().unwrap() <= 4, "{rom} {name} must be <= 4v");
+                assert_eq!(p["controllable_only"], serde_json::json!(true), "{rom} {name}");
+                assert!(p.get("target_seeds").is_none(), "{rom} {name} must not bake reference seeds");
+                assert_eq!(p["grid_log2"].as_u64().unwrap_or(0), 0, "{rom} {name} zero grid");
+            }
+        });
+        assert_eq!(found, 2, "{rom}: both WF RNG lenses present");
+    }
+}

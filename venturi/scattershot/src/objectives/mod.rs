@@ -60,6 +60,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "BigBooHitPos" => Box::new(serde_json::from_value::<lenses120::BigBooHitPos>(p)?),
         "SLMeadowHarvest" => Box::new(serde_json::from_value::<lenses120::SLMeadowHarvest>(p)?),
         "SLMeadowLastCoin" => Box::new(serde_json::from_value::<lenses120::SLMeadowLastCoin>(p)?),
+        "SLPost100cStarApproach" => Box::new(serde_json::from_value::<lenses120::SLPost100cStarApproach>(p)?),
         "TTMCoinOrder" => Box::new(serde_json::from_value::<lenses120::TTMCoinOrder>(p)?),
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),

@@ -2026,6 +2026,222 @@ impl Objective for SLMeadowLastCoin {
     }
 }
 
+/// v111: `SLPost100cStarApproach` — the post-`SL:7` finish-leg ladder.
+///
+/// v110 JP run 1 (seed `jp_v109_m74_sl7_105154`, `c=100`, `SL=0x4f`) ran 10 min
+/// with `Dialog:7c` as its ONLY live lens: every SL lens (`SLMeadowLastCoin`,
+/// `SLShell`, `SLMeadowHarvest`) is correctly gated off once `SL:7` is owned,
+/// so the ~6,000u west-meadow -> red-coin-star dash had nothing but the
+/// `Course_SL` stage grid. This lens fills exactly that gap:
+///
+/// - **100% silent** unless `level`/`area` match (L10A1), `star_100c` (`SL:7`)
+///   is owned, and at least one of `targets` (default `SL:1`, `SL:5`) is still
+///   unowned.
+/// - Value = 1D distance tier `min(d / step, tiers - 1)` (default `700u`, `12`
+///   tiers -> `<= 12v`), zero spatial grid, no seeds/gt.
+/// - `d` = distance to the nearest *unowned* collectible star object
+///   (`bhvStar`/`bhvSpawnedStar*`/`bhvStarSpawnCoordinates`, owned ones skipped
+///   via `beh_params >> 24`); else, while `st.red_coins < red_total` and a live
+///   `bhvRedCoin` exists, to the nearest red coin (v111 RAM probe: the JP v109
+///   `SL:7 @ f105,154` seed holds only **6/8** reds, so `SL:5` cannot spawn yet);
+///   else to the fixed red-coin-star `anchor` (`[5080, 1024, -60]`: JP `SL:5`
+///   and US `SL:1/SL:5` all land within 40u). The `Course_SL` stage already keys
+///   `red_coins`, so the 1D tier never has to encode which target it is.
+///
+/// ```json
+/// {"kind": "SLPost100cStarApproach", "params": {}}
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+pub struct SLPost100cStarApproach {
+    #[serde(default = "default_sl_level")]
+    pub level: u16,
+    #[serde(default = "default_one_u8")]
+    pub area: u8,
+    #[serde(default = "default_sl_100c_star")]
+    pub star_100c: [i16; 2],
+    /// `[course, 0-based index]` stars this leg is racing to; silent once all are owned.
+    #[serde(default = "default_post100c_targets")]
+    pub targets: Vec<[i16; 2]>,
+    #[serde(default = "default_post100c_anchor")]
+    pub anchor: [f32; 3],
+    #[serde(default = "default_post100c_step")]
+    pub step: f32,
+    #[serde(default = "default_post100c_tiers")]
+    pub tiers: i32,
+    #[serde(default = "default_post100c_star_bhvs")]
+    pub star_bhvs: Vec<String>,
+    /// Red coins needed before the red-coin star spawns (0 disables the red-coin target).
+    #[serde(default = "default_post100c_red_total")]
+    pub red_total: i16,
+}
+
+fn default_post100c_red_total() -> i16 {
+    8
+}
+
+fn default_post100c_targets() -> Vec<[i16; 2]> {
+    vec![[10, 0], [10, 4]]
+}
+fn default_post100c_anchor() -> [f32; 3] {
+    [5080.0, 1024.0, -60.0]
+}
+fn default_post100c_step() -> f32 {
+    700.0
+}
+fn default_post100c_tiers() -> i32 {
+    12
+}
+fn default_post100c_star_bhvs() -> Vec<String> {
+    ["bhvStar", "bhvSpawnedStar", "bhvSpawnedStarNoLevelExit", "bhvStarSpawnCoordinates"]
+        .map(String::from)
+        .to_vec()
+}
+
+impl SLPost100cStarApproach {
+    /// Distance tier `0..tiers` (`<= 12v` by default), or `None` when silent.
+    pub fn value(&self, st: &St) -> Option<i32> {
+        if st.level != self.level
+            || st.area != self.area
+            || !st.has_star(self.star_100c[0], self.star_100c[1] as u8)
+            || self.targets.iter().all(|t| st.has_star(t[0], t[1] as u8))
+        {
+            return None;
+        }
+        let bhvs: Vec<u32> = self.star_bhvs.iter().filter_map(|n| bhv_addr(n)).collect();
+        let course = self.star_100c[0];
+        let star = st
+            .objects()
+            .iter()
+            .filter(|o| bhvs.contains(&o.bhv))
+            .filter(|o| {
+                let idx = (o.beh_params >> 24) as u8;
+                idx > 6 || !st.has_star(course, idx)
+            })
+            .map(|o| dist(st.pos, o.pos))
+            .min_by(|a, b| a.total_cmp(b));
+        let red = || {
+            if st.red_coins >= self.red_total {
+                return None;
+            }
+            let rb = bhv_addr("bhvRedCoin")?;
+            (st.objects().iter())
+                .filter(|o| o.bhv == rb)
+                .map(|o| dist(st.pos, o.pos))
+                .min_by(|a, b| a.total_cmp(b))
+        };
+        let d = star.or_else(red).unwrap_or_else(|| dist(st.pos, self.anchor));
+        let tiers = self.tiers.max(1);
+        Some(((d / self.step.max(1.0)) as i32).clamp(0, tiers - 1))
+    }
+}
+
+impl Objective for SLPost100cStarApproach {
+    fn fields(&self) -> &[&'static str] {
+        &["sl_post100c_star"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if let Some(v) = self.value(st) {
+            cx.put(0, v);
+            cx.all_children();
+        }
+    }
+}
+
+#[cfg(test)]
+mod v111_sl_post100c_tests {
+    use std::collections::HashSet;
+
+    use super::SLPost100cStarApproach;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn lens() -> SLPost100cStarApproach {
+        serde_json::from_str("{}").unwrap()
+    }
+
+    fn sl(pos: [f32; 3], sl_bits: u8) -> obrrt_core::St {
+        let mut s = st(pos, 0.0, 10, 1, 0);
+        s.course = 10;
+        s.coins = 100;
+        s.course_stars[9] = sl_bits;
+        s
+    }
+
+    #[test]
+    fn v111_post100c_silent_pre_sl7_and_outside_l10a1() {
+        let l = lens();
+        // SL:7 not yet owned -> silent (SLMeadowLastCoin owns that leg).
+        assert_eq!(l.value(&sl([0.0, 1024.0, 0.0], 0x0f)), None);
+        // Wrong area (igloo L10A2) / wrong level -> silent.
+        let mut igloo = sl([0.0, 1024.0, 0.0], 0x4f);
+        igloo.area = 2;
+        assert_eq!(l.value(&igloo), None);
+        let mut other = sl([0.0, 1024.0, 0.0], 0x4f);
+        other.level = 9;
+        assert_eq!(l.value(&other), None);
+        // Every target (SL:1 + SL:5) owned -> silent.
+        assert_eq!(l.value(&sl([0.0, 1024.0, 0.0], 0x51)), None);
+        // SL:7 owned, SL:5 open -> live.
+        assert!(l.value(&sl([0.0, 1024.0, 0.0], 0x4f)).is_some());
+    }
+
+    #[test]
+    fn v111_post100c_is_1d_and_at_most_12v() {
+        let l = lens();
+        let mut seen = HashSet::new();
+        for x in (-8000..=8000).step_by(250) {
+            for z in (-7000..=2000).step_by(500) {
+                seen.insert(l.value(&sl([x as f32, 1024.0, z as f32], 0x4f)).unwrap());
+            }
+        }
+        assert!(seen.len() <= 12, "SLPost100cStarApproach must be <= 12v: {seen:?}");
+        assert!(seen.iter().all(|v| (0..12).contains(v)));
+        // Non-spatial: two points at the same anchor distance share one value.
+        let a = l.value(&sl([5080.0 + 1500.0, 1024.0, -60.0], 0x4f));
+        let b = l.value(&sl([5080.0, 1024.0, -60.0 - 1500.0], 0x4f));
+        assert_eq!(a, b);
+        // Monotone ladder: west meadow (~6,000u) is far, star-side is tier 0.
+        assert_eq!(l.value(&sl([5080.0, 1024.0, -60.0], 0x4f)), Some(0));
+        assert!(l.value(&sl([-491.6, 1194.4, -5340.1], 0x4f)).unwrap() >= 10);
+    }
+
+    #[test]
+    fn v111_post100c_prefers_unowned_spawned_star_over_anchor() {
+        let l = lens();
+        let pos = [0.0, 1024.0, 0.0];
+        // Unowned spawned red-coin star (bparam index 4 = SL:5) 300u away -> tier 0.
+        let mut red = obj("bhvStarSpawnCoordinates", 5, [300.0, 1024.0, 0.0]);
+        red.beh_params = 4 << 24;
+        assert_eq!(l.value(&with_objects(sl(pos, 0x4f), vec![red])), Some(0));
+        // An already-owned star (index 1 = SL:2) is ignored -> anchor fallback.
+        let mut owned = obj("bhvStar", 6, [300.0, 1024.0, 0.0]);
+        owned.beh_params = 1 << 24;
+        let far = l.value(&with_objects(sl(pos, 0x4f), vec![owned])).unwrap();
+        assert_eq!(Some(far), l.value(&sl(pos, 0x4f)));
+        assert!(far >= 7);
+    }
+
+    #[test]
+    fn v111_post100c_chases_missing_reds_before_anchor() {
+        let l = lens();
+        let pos = [0.0, 1024.0, 0.0];
+        let coin = obj("bhvRedCoin", 7, [200.0, 1024.0, 0.0]);
+        // 6/8 reds (JP v109 seed at SL:7): nearest red coin wins -> tier 0.
+        let mut six = with_objects(sl(pos, 0x4f), vec![coin.clone()]);
+        six.red_coins = 6;
+        assert_eq!(l.value(&six), Some(0));
+        // 8/8 reds: red coins are ignored -> anchor tier.
+        let mut eight = with_objects(sl(pos, 0x4f), vec![coin]);
+        eight.red_coins = 8;
+        assert_eq!(l.value(&eight), l.value(&sl(pos, 0x4f)));
+        assert!(l.value(&eight).unwrap() >= 7);
+    }
+}
+
 #[cfg(test)]
 mod sl_meadow_harvest_tests {
     use std::collections::HashSet;
