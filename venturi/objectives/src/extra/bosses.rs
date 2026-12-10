@@ -263,7 +263,15 @@ pub fn generate(b: &St, o: &Obj, out: &mut Vec<Arc<dyn Objective>>) {
         // HitFromBehind objectives carry the hunt; the tree used to chase it
         // through the lobby for nothing, 0 hits in 98 tries).
         "bhvGhostHuntBigBoo" if waiting_for_minions(b, o) => {}
-        "bhvGhostHuntBigBoo" | "bhvBalconyBigBoo" | "bhvMerryGoRoundBigBoo"
+        "bhvGhostHuntBigBoo" => {
+            // BBH 1F ghost-hunt Big Boo: on the lethal death flight, climb to
+            // the 2F balcony where its star spawns (v95).
+            out.push(Arc::new(BbhClimb2FDuringFlight { f: Fight::new(b, o, star) }));
+            if o.action != BIG_BOO_DEAD && !(o.action == BIG_BOO_HURT && o.health <= 1) {
+                out.push(Arc::new(BigBooHit { f: Fight::new(b, o, star) }))
+            }
+        }
+        "bhvBalconyBigBoo" | "bhvMerryGoRoundBigBoo"
             if o.action != BIG_BOO_DEAD && !(o.action == BIG_BOO_HURT && o.health <= 1) =>
         {
             out.push(Arc::new(BigBooHit { f: Fight::new(b, o, star) }))
@@ -914,6 +922,114 @@ impl Objective for BigBooHit {
             };
         }
         if d < 280.0 { B_BUTTON } else { 0 }
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        self.base_criteria(s)
+    }
+    common!();
+}
+
+/// BBH 2F balcony waypoints (v93 measured: hit 3 at f31,007, the scripted 32f
+/// death flight `f31,007..31,039`, then the 118f star-spawn freeze; the star
+/// spawns on the 2F balcony `(1327, 879, 446)`).
+const BBH_STAIR_BASE: [f32; 3] = [1327.0, 300.0, 900.0];
+const BBH_2F_BALCONY: [f32; 3] = [1327.0, 879.0, 446.0];
+/// Balcony floor height: reaching `y >= 800` near it is the climb goal.
+const BBH_2F_Y: f32 = 800.0;
+/// Horizontal reach at the balcony counted as arrived.
+const BBH_2F_REACH: f32 = 500.0;
+
+/// `BBH::Climb2FDuringFlight`: while the ghost-hunt Big Boo is in its lethal
+/// death flight (Hit #3, `oHealth == 0` / `BIG_BOO_HURT` lethal /
+/// `BIG_BOO_DEAD`) in BBH 1F, climb the mansion stairs to the 2F balcony where
+/// its star spawns: 1F -> stair base `(1327, 300, 900)` -> balcony
+/// `(1327, 879, 446)`. `Done` at `y >= 800` near the balcony.
+struct BbhClimb2FDuringFlight {
+    f: Fight,
+}
+
+impl BbhClimb2FDuringFlight {
+    /// The ghost-hunt Big Boo in its lethal hit / death flight (boo.inc.c:
+    /// `big_boo_act_3` at `oHealth == 0`, then `big_boo_act_4`).
+    fn dying(o: &Obj) -> bool {
+        o.bhv_name() == "bhvGhostHuntBigBoo"
+            && (o.health == 0 || o.action == BIG_BOO_DEAD || (o.action == BIG_BOO_HURT && o.health <= 1))
+    }
+
+    /// L4A1 (BBH 1F), where the stairs to the 2F balcony are.
+    fn in_bbh(s: &St) -> bool {
+        s.level == 4 && s.area == 1
+    }
+
+    fn at_balcony(s: &St) -> bool {
+        s.pos[1] >= BBH_2F_Y && s.hdist(BBH_2F_BALCONY) <= BBH_2F_REACH
+    }
+
+    /// Remaining path length to the balcony through the stair base while
+    /// Mario is still on 1F; straight to it once he is on the stairs/2F.
+    fn path(s: &St) -> f32 {
+        if s.pos[1] < BBH_STAIR_BASE[1] {
+            dist(s.pos, BBH_STAIR_BASE) + dist(BBH_STAIR_BASE, BBH_2F_BALCONY)
+        } else {
+            dist(s.pos, BBH_2F_BALCONY)
+        }
+    }
+}
+
+impl Objective for BbhClimb2FDuringFlight {
+    fn precision(&self) -> obrrt_core::Precision {
+        obrrt_core::Precision::Precise
+    }
+    fn kind(&self) -> &'static str {
+        "BBH::Climb2FDuringFlight"
+    }
+    /// BBH's Star #1, so off-goal visits gate this directive (`ga.rs`).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        self.f.star
+    }
+    fn key(&self) -> String {
+        self.f.key("BBHClimb2FDuringFlight")
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        30.0
+    }
+    fn ga_budget(&self) -> Option<GaBudget> {
+        Some(GaBudget { population: 24, generations: 6, horizon: 240 })
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        Self::in_bbh(s)
+            && s.pos[1] < BBH_2F_Y
+            && self.f.base(s).is_some_and(Self::dying)
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        let Some(o0) = self.f.get(start) else {
+            return Eta::Lost;
+        };
+        if !Self::dying(o0) {
+            return Eta::Lost;
+        }
+        if s.zone() != self.f.zone {
+            return Eta::Lost;
+        }
+        if Self::at_balcony(s) {
+            return Eta::Done;
+        }
+        if self.f.get(s).is_none() {
+            // The Boo is gone once the star spawned (`big_boo_act_4`): during
+            // the spawn freeze that is the goal, not a loss.
+            return if s.time_stop != 0 || s.objects().iter().any(crate::star::spawned_star) {
+                Eta::Done
+            } else {
+                Eta::Lost
+            };
+        }
+        Eta::Frames(frames_for(Self::path(s)))
+    }
+    fn success_value(&self) -> f64 {
+        10.0
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        Some(if s.pos[1] < BBH_STAIR_BASE[1] { BBH_STAIR_BASE } else { BBH_2F_BALCONY })
     }
     fn exists_in(&self, s: &St) -> bool {
         self.base_criteria(s)
@@ -1832,6 +1948,67 @@ mod tests {
         };
         assert_eq!(gen_(1), 0);
         assert_eq!(gen_(4), 1);
+    }
+
+    /// `BBH::Climb2FDuringFlight`: silent outside BBH 1F, once BBH:1 is
+    /// collected, or while Big Boo is alive at hp > 0; active on the lethal
+    /// death flight with a falling ETA 1F -> stair base -> 2F, and `Done` at
+    /// `y >= 800` on the balcony.
+    #[test]
+    fn bbh_climb_2f_during_big_boo_death_flight() {
+        let boo = |action: i32, health: i32| obj("bhvGhostHuntBigBoo", 5, [1327.0, 100.0, 1200.0], action, health);
+        let mk = |o: Obj| {
+            let mut s = st(4, [1327.0, 0.0, 1400.0], vec![o]);
+            s.course = 5; // BBH
+            s
+        };
+        let start = mk(boo(BIG_BOO_HURT, 0));
+        let d = BbhClimb2FDuringFlight { f: Fight::new(&start, &start.objects()[0], Some((5, 0))) };
+        assert!(d.base_criteria(&start), "active on the lethal death flight");
+
+        // Silent outside L4A1.
+        let mut elsewhere = start.clone();
+        elsewhere.level = 24;
+        assert!(!d.base_criteria(&elsewhere));
+        assert_eq!(d.eta(&elsewhere, &start, &mut Mem::default()), Eta::Lost);
+
+        // Silent once BBH:1 is collected.
+        let mut owned = start.clone();
+        owned.course_stars[4] |= 1 << 0;
+        assert!(!d.base_criteria(&owned));
+
+        // Silent while Big Boo is alive at hp > 0.
+        let alive = mk(boo(1, 3));
+        let alive_d = BbhClimb2FDuringFlight { f: Fight::new(&alive, &alive.objects()[0], Some((5, 0))) };
+        assert!(!alive_d.base_criteria(&alive));
+
+        // ETA falls climbing: 1F -> stair base -> mid stairs -> 2F.
+        let eta_at = |pos: [f32; 3]| {
+            let mut s = start.clone();
+            s.pos = pos;
+            d.eta(&s, &start, &mut Mem::default()).frames()
+        };
+        let (e1, e2, e3, e4) = (
+            eta_at([1327.0, 0.0, 1600.0]),
+            eta_at(BBH_STAIR_BASE),
+            eta_at([1327.0, 600.0, 700.0]),
+            eta_at([1327.0, 780.0, 500.0]),
+        );
+        assert!(e1 > e2 && e2 > e3 && e3 > e4, "climb ETA must fall: {e1} {e2} {e3} {e4}");
+
+        // Done at y >= 800 on the 2F balcony; not done there far from it.
+        let mut balcony = start.clone();
+        balcony.pos = [1327.0, 820.0, 446.0];
+        assert_eq!(d.eta(&balcony, &start, &mut Mem::default()), Eta::Done);
+        let mut far_high = start.clone();
+        far_high.pos = [1327.0, 820.0, 2000.0];
+        assert!(matches!(d.eta(&far_high, &start, &mut Mem::default()), Eta::Frames(_)));
+
+        // Steering points up the stairs, then at the balcony.
+        assert_eq!(d.steer_target(&start), Some(BBH_STAIR_BASE));
+        let mut upstairs = start.clone();
+        upstairs.pos = [1327.0, 400.0, 800.0];
+        assert_eq!(d.steer_target(&upstairs), Some(BBH_2F_BALCONY));
     }
 
     #[test]

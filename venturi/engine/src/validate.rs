@@ -79,6 +79,7 @@ impl ValidationReport {
 
 /// All directive prefixes registered in `obrrt-objectives` (plus legacy/spec aliases).
 const KNOWN_DIRECTIVE_PREFIXES: &[&str] = &[
+    "BBH",
     "BbhEntrance",
     "BigBoo",
     "BigBully",

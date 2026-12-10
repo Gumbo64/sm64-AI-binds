@@ -96,6 +96,9 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if let Some(ct) = coins::ClusterTour::new(b) {
         out.push(Arc::new(ct));
     }
+    if let Some(sw) = coins::ShellMeadowSweep::new(b) {
+        out.push(Arc::new(sw));
+    }
     if let Some(sp) = coins::Spawn100NearStar::new(b) {
         out.push(Arc::new(sp));
     }

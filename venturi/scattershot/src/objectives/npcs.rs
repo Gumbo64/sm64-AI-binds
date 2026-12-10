@@ -142,12 +142,16 @@ pub struct NpcParams {
     pub skip_if_save_flag: Option<u32>,
     /// Whether to emit generic `holding` (field 4); default true for backwards compat.
     pub key_holding: Option<bool>,
+    /// Anti-bloat cap: when set, `npc_action` is folded into at most this many
+    /// coarse action phases and the secondary fields are dropped, so the lens
+    /// emits at most this many distinct values. Default (None): full detail.
+    pub max_action_buckets: Option<u32>,
 }
 
 impl NpcParams {
     fn or(mut self, d: NpcParams) -> NpcParams {
         macro_rules! f { ($($x:ident),*) => { $( if self.$x.is_none() { self.$x = d.$x; } )* } }
-        f!(bhv, param2, star, star_bhv, min_stars, step, max_bucket, aim, aim_dist, aim_point, mario_actions, flags, rest_offset, track_pos, grid_log2, max_dist, skip_if_save_flag, key_holding);
+        f!(bhv, param2, star, star_bhv, min_stars, step, max_bucket, aim, aim_dist, aim_point, mario_actions, flags, rest_offset, track_pos, grid_log2, max_dist, skip_if_save_flag, key_holding, max_action_buckets);
         self
     }
 }
@@ -175,6 +179,7 @@ pub struct Npc {
     max_dist: Option<f32>,
     skip_if_save_flag: Option<u32>,
     key_holding: bool,
+    max_action_buckets: Option<u32>,
 }
 
 impl Npc {
@@ -204,6 +209,7 @@ impl Npc {
             },
             skip_if_save_flag: p.skip_if_save_flag,
             key_holding: p.key_holding.unwrap_or(true),
+            max_action_buckets: p.max_action_buckets.filter(|n| *n > 0),
         })
     }
 
@@ -276,6 +282,13 @@ impl Objective for Npc {
         let held = Some(t.slot) == st.held_slot;
         let d = dist(st.pos, self.aim_at(st, t));
         if !held && self.max_dist.is_some_and(|m| d > m) {
+            return;
+        }
+        // Bounded action-phase mode: emit only the folded action, so the lens is
+        // capped at `max_action_buckets` distinct values (CCMPenguin* <= 16v).
+        if let Some(n) = self.max_action_buckets {
+            cx.put(1, t.action.clamp(0, n as i32 - 1));
+            cx.all_children();
             return;
         }
         cx.put(0, bk(d, self.step, self.max_bucket));
@@ -1163,5 +1176,40 @@ mod tests {
             distinct.insert(k("KoopaRaceClaim", "{}", &with_objects(at(x as f32), vec![ko.clone()])));
         }
         assert!(distinct.len() <= 6, "KoopaRaceClaim must stay compact, got {} distinct keys", distinct.len());
+    }
+
+    #[test]
+    fn penguin_action_bucket_cap_keeps_ccmpenguin_at_most_16v() {
+        // CCMPenguinTalk / CCMPenguinClaim are `Npc` presets whose raw
+        // `npc_action` used to multiply every state (42v). With
+        // `max_action_buckets` the action is folded into <= 8 phases and the
+        // secondary fields are dropped, so the lens stays <= 16v in all states.
+        for kind in ["PenguinRaceTalk", "PenguinRaceClaim"] {
+            let mut seen = std::collections::HashSet::new();
+            for act in 0..=64 {
+                for &x in &[0.0f32, 700.0, 1199.0] {
+                    let mut p = obj("bhvRacingPenguin", 1, [x, 0.0, 0.0]);
+                    p.action = act;
+                    p.intangible_timer = 5;
+                    p.raw_1ac = [1, 1, 1, 1];
+                    let mut s = with_objects(at(0.0), vec![p]);
+                    s.holding = true;
+                    s.held_slot = Some(1);
+                    s.action = ACT_READING_NPC_DIALOG;
+                    let key = k(kind, r#"{"max_action_buckets": 8}"#, &s);
+                    assert!(
+                        key.iter().all(|e| e.0 != 1 || (0..8).contains(&e.1)),
+                        "{kind}: bucket out of range: {key:?}"
+                    );
+                    seen.insert(key);
+                }
+            }
+            assert!(seen.len() <= 16, "{kind} must stay <= 16v, got {}", seen.len());
+            // Without the cap the legacy detailed fields are still emitted.
+            let p = obj("bhvRacingPenguin", 1, [300.0, 0.0, 0.0]);
+            let s = with_objects(at(0.0), vec![p]);
+            let legacy = k(kind, "{}", &s);
+            assert!(legacy.iter().any(|e| e.0 == 0), "{kind}: legacy dist field missing: {legacy:?}");
+        }
     }
 }

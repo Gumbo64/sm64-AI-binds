@@ -364,9 +364,32 @@ pub struct RngLens {
     /// Skip cutscenes and menus when only the controllable approach matters.
     #[serde(default)]
     pub controllable_only: bool,
+    /// v96: optional `|forward_vel|` ceiling. Above it the lens drops its RNG
+    /// key and emits only a monotone speed tier `fv = min((|fv| - max_fv) / fv_step,
+    /// fv_tiers - 1)` (field 4), e.g. `TTCLowerRng` `max_fv: 150` stops splitting
+    /// BLJ build-up frames on the lower ladder (`y ~ -4407`) by RNG (40-45% of
+    /// V097 cells, 0 hits) while slow approaches / pendulum dives stay RNG-keyed.
+    /// Emitting a tier (not silence) keeps the ladder's A/B position oscillation
+    /// from re-entering the same bucket (audit loops).
+    #[serde(default)]
+    pub max_fv: Option<f32>,
+    /// Speed-tier width above `max_fv` (default `100`).
+    #[serde(default = "hundred_f32")]
+    pub fv_step: f32,
+    /// Number of speed tiers above `max_fv` (default `6`, i.e. `<= 6v`).
+    #[serde(default = "six_u32")]
+    pub fv_tiers: u32,
     /// Optional declarative soft mid-zone stitch config (`bridge_frames`, `rng_match`, `radius`).
     #[serde(default)]
     pub stitch: Option<crate::objective::StitchSpec>,
+}
+
+fn hundred_f32() -> f32 {
+    100.0
+}
+
+fn six_u32() -> u32 {
+    6
 }
 
 fn sorted_target_seeds<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<u16>, D::Error> {
@@ -444,11 +467,21 @@ impl RngLens {
     fn active(&self, st: &St) -> bool {
         self.conditions_met(st) && self.in_region(st.pos, 0.0)
     }
+
+    /// `Some(tier)` when `|forward_vel| > max_fv` (RNG key replaced by a speed tier).
+    fn fast_tier(&self, st: &St) -> Option<i32> {
+        let m = self.max_fv?;
+        let v = st.forward_vel.abs();
+        (v > m).then(|| {
+            let t = ((v - m) / self.fv_step.max(1.0)) as i32;
+            t.clamp(0, self.fv_tiers.max(1) as i32 - 1)
+        })
+    }
 }
 
 impl Objective for RngLens {
     fn fields(&self) -> &[&'static str] {
-        &["rng", "gt", "hit", "pos"]
+        &["rng", "gt", "hit", "pos", "fv"]
     }
 
     fn pos_grid(&self) -> Option<u32> {
@@ -469,7 +502,7 @@ impl Objective for RngLens {
     }
 
     fn stitch_active(&self, st: &St) -> bool {
-        self.stitch.is_some() && self.active(st)
+        self.stitch.is_some() && self.active(st) && self.fast_tier(st).is_none()
     }
 
     fn rng_lens_near(&self, st: &St, margin: f32) -> bool {
@@ -478,6 +511,14 @@ impl Objective for RngLens {
 
     fn eval(&self, st: &St, cx: &mut Cx) {
         if !self.active(st) {
+            return;
+        }
+        if let Some(tier) = self.fast_tier(st) {
+            cx.put(4, tier);
+            if self.grid_log2 > 0 {
+                cx.put(3, pack_pos(st.pos, self.grid_log2));
+            }
+            cx.all_children();
             return;
         }
         let gt_phase = if self.gt_mod > 0 {
@@ -978,6 +1019,56 @@ mod tests {
         let k = tree.key(&s);
         let bucket = k.iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2);
         assert!(bucket.is_some_and(|b| (0..8).contains(&b)), "expected rng bucket in 0..8, got {bucket:?}");
+    }
+
+    #[test]
+    fn rng_lens_max_fv_silences_blj_ladder_speed() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [{
+                "kind": "RngLens",
+                "name": "TTCLowerRng",
+                "params": {
+                    "level": 14,
+                    "area": 1,
+                    "min": [-2400.0, -5500.0, -2400.0],
+                    "max": [3000.0, -4100.0, 2800.0],
+                    "rng_buckets": 16,
+                    "ttc_speed": 2,
+                    "max_fv": 150.0,
+                    "controllable_only": true
+                }
+            }]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let field = |fv: f32, seed: u16, f: u8| {
+            let mut s = st([504.9, -4407.0, -721.0], fv, 14, 1, 2);
+            s.ttc_speed = 2;
+            s.rng_seed = seed;
+            tree.key(&s).iter().find(|e| e.0 == 1 && e.1 == f).map(|e| e.2)
+        };
+        // Pendulum dive / walking speeds stay RNG-keyed (no speed tier).
+        for fv in [0.0f32, 32.0, 48.0, -60.0, 150.0] {
+            assert!(field(fv, 0x1e82, 0).is_some(), "fv={fv} must stay RNG-keyed");
+            assert_eq!(field(fv, 0x1e82, 4), None);
+        }
+        // BLJ build-up on the lower ladder (fv -191 .. -630) and the launch: no RNG
+        // key, only a monotone speed tier that ignores the seed, capped at 6 values.
+        let mut tiers = std::collections::HashSet::new();
+        let mut prev = -1;
+        for fv in [150.5f32, -191.9, -260.0, -340.0, -430.0, -520.0, -630.5, -900.0, -3000.0] {
+            for seed in [0x0000u16, 0x1e82, 0x04c6, 0xffff] {
+                assert_eq!(field(fv, seed, 0), None, "fv={fv}: RNG key must be dropped");
+                let t = field(fv, seed, 4).expect("speed tier");
+                assert_eq!(t, field(fv, 0, 4).unwrap(), "tier is seed-independent");
+                tiers.insert(t);
+            }
+            let t = field(fv, 0, 4).unwrap();
+            assert!(t >= prev, "tier must be monotone in |fv|");
+            prev = t;
+        }
+        assert!(tiers.len() <= 6, "speed tiers must stay <= 6v: {tiers:?}");
     }
 
     #[test]

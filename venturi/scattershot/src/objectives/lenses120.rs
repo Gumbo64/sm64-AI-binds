@@ -1624,6 +1624,319 @@ impl Objective for BigBooHitPos {
     }
 }
 
+fn default_ttm_red_pos() -> [f32; 3] {
+    [-1600.0, -1650.0, -2500.0]
+}
+fn default_ttm_red_radius() -> f32 {
+    350.0
+}
+fn default_ttm_loot_radius() -> f32 {
+    450.0
+}
+fn default_ttm_min_coins() -> i16 {
+    95
+}
+
+/// `TTMCoinOrder`: tiny 3-value lens separating whether TTM's red coin near
+/// `red_pos` (default `(-1600, -1650, -2500)`) was collected before the
+/// Bob-omb loot coin near Mario, while TTM 100c (`TTM:7`) and the red-coin
+/// star (`TTM:3`) are BOTH uncollected and `coins >= 95`. Keeps the grounded
+/// red-before-loot cutscene-overlap basin alive.
+///
+/// Values: `0 = neither/approaching` (both coins present, or both gone),
+/// `1 = red_collected_first` (red coin gone, loot coin still there),
+/// `2 = loot_collected_first` (loot coin gone, red coin still there).
+///
+/// ```json
+/// {"kind": "TTMCoinOrder", "params": {"min_coins": 95}}
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+pub struct TTMCoinOrder {
+    #[serde(default = "default_ttm_level")]
+    pub level: u16,
+    #[serde(default = "default_ttm_area")]
+    pub area: u8,
+    #[serde(default = "default_ttm_min_coins")]
+    pub min_coins: i16,
+    /// `(course, bit)` of the 100-coin star; silent once collected.
+    #[serde(default = "default_ttm_100c_star")]
+    pub star_100c: [i16; 2],
+    /// `(course, bit)` of the red-coin star; silent once collected.
+    #[serde(default = "default_ttm_red_star")]
+    pub star_red: [i16; 2],
+    #[serde(default = "default_ttm_red_pos")]
+    pub red_pos: [f32; 3],
+    #[serde(default = "default_ttm_red_radius")]
+    pub red_radius: f32,
+    #[serde(default = "default_ttm_loot_radius")]
+    pub loot_radius: f32,
+}
+
+fn default_ttm_level() -> u16 {
+    36
+}
+fn default_ttm_area() -> u8 {
+    1
+}
+fn default_ttm_100c_star() -> [i16; 2] {
+    [12, 6]
+}
+fn default_ttm_red_star() -> [i16; 2] {
+    [12, 3]
+}
+
+impl Objective for TTMCoinOrder {
+    fn fields(&self) -> &[&'static str] {
+        &["ttm_coin_order"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.level != self.level || st.area != self.area || st.coins < self.min_coins {
+            return;
+        }
+        if st.has_star(self.star_100c[0], self.star_100c[1] as u8)
+            || st.has_star(self.star_red[0], self.star_red[1] as u8)
+        {
+            return;
+        }
+        let objs = st.objects();
+        let red_present = bhv_addr("bhvRedCoin").is_some_and(|a| {
+            objs.iter().any(|o| o.bhv == a && dist(o.pos, self.red_pos) <= self.red_radius)
+        });
+        let loot_present = ["bhvYellowCoin", "bhvSingleCoinGetsSpawned"].iter().filter_map(|n| bhv_addr(n)).any(|a| {
+            objs.iter().any(|o| o.bhv == a && dist(o.pos, st.pos) <= self.loot_radius)
+        });
+        // 0 = neither/approaching, 1 = red collected first, 2 = loot collected first.
+        cx.put(
+            0,
+            match (red_present, loot_present) {
+                (false, true) => 1,
+                (true, false) => 2,
+                _ => 0,
+            },
+        );
+        cx.all_children();
+    }
+}
+
+fn default_sl_level() -> u16 {
+    10
+}
+fn default_one_u8() -> u8 {
+    1
+}
+fn default_sl_100c_star() -> [i16; 2] {
+    [10, 6]
+}
+fn default_meadow_min() -> [f32; 2] {
+    [-3800.0, -5400.0]
+}
+fn default_meadow_max() -> [f32; 2] {
+    [-800.0, -2400.0]
+}
+fn default_meadow_reach() -> f32 {
+    3000.0
+}
+
+/// `SLMeadowHarvest` (v96): route-independent loaded-object outcome lens for
+/// SL:100c's Moneybag-dupe meadow harvest. `<= 12v`, ZERO spatial grid, no
+/// seeds / `gt` phases, so it works for any entry RNG and while optimising the
+/// pre-cloning approach.
+///
+/// Value `= harvest_tier * 3 + coin_tier`:
+/// - `harvest_tier`: `0` pre-dupe (`< 10` copies), `1` duping (`10..24`),
+///   `2` active harvest (`>= 25` copies or `>= 15` live meadow coins),
+///   `3` post-harvest (`>= 85` coins, or `>= 70` coins and east of the meadow).
+///   Copies = live Moneybags + live loose yellow coins in the meadow box.
+/// - `coin_tier`: `0 < 35c`, `1 35..69c`, `2 70..99c`.
+///
+/// 100% silent outside `level/area` (L10A1), once SL:7 (`star_100c`, 0-based
+/// bit 6) is collected or `coins >= 100`, and unless Mario is in the meadow
+/// box (xz) or (`>= 2` Moneybags / `>= 8` live meadow coins exist and Mario is
+/// within `reach` of the meadow centre).
+///
+/// ```json
+/// {"kind": "SLMeadowHarvest", "params": {}}
+/// ```
+#[derive(Debug, Clone, Deserialize)]
+pub struct SLMeadowHarvest {
+    #[serde(default = "default_sl_level")]
+    pub level: u16,
+    #[serde(default = "default_one_u8")]
+    pub area: u8,
+    #[serde(default = "default_sl_100c_star")]
+    pub star_100c: [i16; 2],
+    /// Meadow xz box `[x, z]` min / max.
+    #[serde(default = "default_meadow_min")]
+    pub min_xz: [f32; 2],
+    #[serde(default = "default_meadow_max")]
+    pub max_xz: [f32; 2],
+    /// Max xz distance from the meadow centre while object-gated (outside the box).
+    #[serde(default = "default_meadow_reach")]
+    pub reach: f32,
+}
+
+impl SLMeadowHarvest {
+    fn in_meadow(&self, p: [f32; 3]) -> bool {
+        p[0] >= self.min_xz[0] && p[0] <= self.max_xz[0] && p[2] >= self.min_xz[1] && p[2] <= self.max_xz[1]
+    }
+
+    /// `(harvest_tier * 3 + coin_tier)`, or `None` when silent.
+    pub fn value(&self, st: &St) -> Option<i32> {
+        if st.level != self.level || st.area != self.area || st.coins >= 100 || st.coins < 0 {
+            return None;
+        }
+        if st.has_star(self.star_100c[0], self.star_100c[1] as u8) {
+            return None;
+        }
+        let bag = [bhv_addr("bhvMoneybag"), bhv_addr("bhvMoneybagHidden")];
+        let coin = [bhv_addr("bhvSingleCoinGetsSpawned"), bhv_addr("bhvYellowCoin"), bhv_addr("bhvMovingYellowCoin")];
+        let (mut bags, mut coins) = (0usize, 0usize);
+        for o in st.objects() {
+            if !self.in_meadow(o.pos) {
+                continue;
+            }
+            if bag.contains(&Some(o.bhv)) {
+                bags += 1;
+            } else if coin.contains(&Some(o.bhv)) {
+                coins += 1;
+            }
+        }
+        let centre = [
+            (self.min_xz[0] + self.max_xz[0]) * 0.5,
+            (self.min_xz[1] + self.max_xz[1]) * 0.5,
+        ];
+        let (dx, dz) = (st.pos[0] - centre[0], st.pos[2] - centre[1]);
+        let near = (dx * dx + dz * dz).sqrt() <= self.reach;
+        if !self.in_meadow(st.pos) && !((bags >= 2 || coins >= 8) && near) {
+            return None;
+        }
+        let copies = bags + coins;
+        let harvest = if st.coins >= 85 || (st.coins >= 70 && st.pos[0] > self.max_xz[0]) {
+            3
+        } else if copies >= 25 || coins >= 15 {
+            2
+        } else if copies >= 10 {
+            1
+        } else {
+            0
+        };
+        let coin_tier = if st.coins < 35 {
+            0
+        } else if st.coins < 70 {
+            1
+        } else {
+            2
+        };
+        Some(harvest * 3 + coin_tier)
+    }
+}
+
+impl Objective for SLMeadowHarvest {
+    fn fields(&self) -> &[&'static str] {
+        &["sl_meadow_harvest"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if let Some(v) = self.value(st) {
+            cx.put(0, v);
+            cx.all_children();
+        }
+    }
+}
+
+#[cfg(test)]
+mod sl_meadow_harvest_tests {
+    use std::collections::HashSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn tree() -> Tree {
+        Tree::load(
+            r#"{
+                "kind": "Root",
+                "params": { "grid_log2": 10 },
+                "children": [
+                    { "kind": "SLMeadowHarvest", "name": "SLMeadowHarvest", "params": {} }
+                ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn key(t: &Tree, s: &obrrt_core::St) -> Option<i32> {
+        t.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)
+    }
+
+    fn sl(pos: [f32; 3], coins: i16, bags: usize, loose: usize) -> obrrt_core::St {
+        let mut objs = Vec::new();
+        for i in 0..bags {
+            objs.push(obj("bhvMoneybag", i as u16, [-2500.0 + i as f32, 1150.0, -3900.0]));
+        }
+        for i in 0..loose {
+            objs.push(obj("bhvSingleCoinGetsSpawned", 40 + i as u16, [-2400.0 + i as f32, 1150.0, -4100.0]));
+        }
+        let mut s = with_objects(st(pos, 0.0, 10, 1, 0), objs);
+        s.course = 10;
+        s.coins = coins;
+        s
+    }
+
+    #[test]
+    fn sl_meadow_harvest_is_12v_and_silent_off_scope() {
+        let t = tree();
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        // Broad sweep: positions in/near/far, coins, bags, loose coins.
+        let mut seen = HashSet::new();
+        for pos in [meadow, [-1000.0, 1177.0, -3000.0], [0.0, 1177.0, -4000.0], [3000.0, 1300.0, -4900.0], [700.0, 3800.0, 690.0]] {
+            for coins in (0..=105i16).step_by(5) {
+                for bags in [0usize, 1, 2, 5, 12, 30] {
+                    for loose in [0usize, 3, 8, 15, 40, 104] {
+                        if let Some(v) = key(&t, &sl(pos, coins, bags, loose)) {
+                            assert!((0..12).contains(&v), "value {v} out of range");
+                            seen.insert(v);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 12, "SLMeadowHarvest must stay <= 12v, got {seen:?}");
+        assert!(seen.len() >= 8, "should separate harvest phases, got {seen:?}");
+
+        // Phases.
+        assert_eq!(key(&t, &sl(meadow, 10, 1, 0)), Some(0));
+        assert_eq!(key(&t, &sl(meadow, 10, 6, 6)), Some(3));
+        assert_eq!(key(&t, &sl(meadow, 40, 4, 20)), Some(7));
+        assert_eq!(key(&t, &sl(meadow, 90, 0, 3)), Some(11));
+        // Heading east with >= 70 coins while the coin cloud is still loaded.
+        assert_eq!(key(&t, &sl([-500.0, 1177.0, -3900.0], 72, 0, 20)), Some(11));
+
+        // Silent: 100c collected, 100 coins, wrong level/area, far away / no meadow objects.
+        let mut s = sl(meadow, 40, 4, 20);
+        s.course_stars[9] |= 1 << 6;
+        assert_eq!(key(&t, &s), None, "silent after SL:7");
+        assert_eq!(key(&t, &sl(meadow, 100, 4, 20)), None, "silent at 100 coins");
+        let mut s = sl(meadow, 40, 4, 20);
+        s.area = 2;
+        assert_eq!(key(&t, &s), None, "silent in the igloo");
+        let mut s = sl(meadow, 40, 4, 20);
+        s.level = 9;
+        assert_eq!(key(&t, &s), None, "silent outside SL");
+        assert_eq!(key(&t, &sl([3000.0, 1300.0, -4900.0], 40, 0, 0)), None, "silent off-meadow, no objects");
+        assert_eq!(key(&t, &sl([3000.0, 1300.0, -4900.0], 40, 4, 20)), None, "silent beyond reach");
+        assert_eq!(key(&t, &sl([700.0, 3800.0, 690.0], 40, 4, 20)), None, "silent at the snowman");
+    }
+}
+
 #[cfg(test)]
 mod koopa_and_big_boo_lens_tests {
     use super::*;
@@ -2557,5 +2870,85 @@ mod v90_cap_state_tests {
         s.level = 31;
         s.mario_flags = 0;
         assert!(get(&s).is_empty(), "silent without a cap");
+    }
+}
+
+#[cfg(test)]
+mod ttm_coin_order_tests {
+    use std::collections::HashSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn tree() -> Tree {
+        Tree::load(
+            r#"{
+                "kind": "Root",
+                "params": { "grid_log2": 10 },
+                "children": [
+                    { "kind": "TTMCoinOrder", "name": "TTM:3/7 coin order", "params": {} }
+                ]
+            }"#,
+        )
+        .unwrap()
+    }
+
+    fn key(t: &Tree, s: &obrrt_core::St) -> Option<i32> {
+        t.key(s).iter().find(|e| e.0 == 1 && e.1 == 0).map(|e| e.2)
+    }
+
+    fn ttm(coins: i16, objs: Vec<obrrt_core::Obj>) -> obrrt_core::St {
+        let mut s = with_objects(st([0.0, 0.0, 0.0], 0.0, 36, 1, 0), objs);
+        s.course = 12;
+        s.coins = coins;
+        s
+    }
+
+    #[test]
+    fn ttm_coin_order_is_3v_and_silent_off_scope() {
+        let t = tree();
+        let red = || obj("bhvRedCoin", 1, [-1600.0, -1650.0, -2500.0]);
+        let loot = || obj("bhvYellowCoin", 2, [150.0, 0.0, 0.0]);
+        let mario = [0.0, 0.0, 0.0];
+
+        // Both present: neither collected yet.
+        assert_eq!(key(&t, &ttm(96, vec![red(), loot()])), Some(0));
+        // Red gone, loot still there: red collected first.
+        assert_eq!(key(&t, &ttm(96, vec![loot()])), Some(1));
+        // Loot gone, red still there: loot collected first.
+        assert_eq!(key(&t, &ttm(96, vec![red()])), Some(2));
+        // Both gone: no order left to tell.
+        assert_eq!(key(&t, &ttm(96, vec![])), Some(0));
+
+        // Every value over a broad sweep stays <= 3v.
+        let mut seen = HashSet::new();
+        for coins in [95i16, 96, 99, 100] {
+            for objs in [vec![], vec![red()], vec![loot()], vec![red(), loot()]] {
+                for dx in [-500.0f32, 0.0, 500.0] {
+                    let mut s = ttm(coins, objs.clone());
+                    s.pos = [mario[0] + dx, mario[1], mario[2]];
+                    if let Some(v) = key(&t, &s) {
+                        seen.insert(v);
+                    }
+                }
+            }
+        }
+        assert!(seen.len() <= 3, "TTMCoinOrder must stay <= 3v, got {seen:?}");
+
+        // Silent below 95 coins.
+        assert_eq!(key(&t, &ttm(94, vec![red(), loot()])), None);
+        // Silent outside L36A1 (wrong level / area).
+        let mut wrong_area = ttm(96, vec![red(), loot()]);
+        wrong_area.area = 2;
+        assert_eq!(key(&t, &wrong_area), None);
+        let mut wrong_level = ttm(96, vec![red(), loot()]);
+        wrong_level.level = 4;
+        assert_eq!(key(&t, &wrong_level), None);
+        // Silent once TTM 100c (bit 6) or the red-coin star (bit 3) is collected.
+        for bit in [6u8, 3u8] {
+            let mut s = ttm(96, vec![red(), loot()]);
+            s.course_stars[11] |= 1 << bit;
+            assert_eq!(key(&t, &s), None, "silent after TTM star bit {bit}");
+        }
     }
 }

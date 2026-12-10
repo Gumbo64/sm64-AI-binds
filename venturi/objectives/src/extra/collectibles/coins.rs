@@ -768,6 +768,160 @@ impl Objective for ClusterTour {
     }
 }
 
+/// `Coins::ShellMeadowSweep` scan radius around Mario (shell-reachable coin cloud).
+pub const SHELL_SWEEP_RADIUS: f32 = 1600.0;
+/// Coins further than this vertically are behind cliffs / unreachable on the shell.
+pub const SHELL_SWEEP_MAX_DY: f32 = 500.0;
+/// Neighbour radius for the density score: Mario's shell pickup diameter.
+pub const SHELL_SWEEP_NEIGHBOR: f32 = 274.0;
+/// Live coins near Mario needed to activate (a real cluster, not a stray coin).
+pub const SHELL_SWEEP_MIN_COINS: usize = 6;
+/// Coins per sweep before handing off (chains rapid 10-coin passes).
+pub const SHELL_SWEEP_GAIN: i16 = 10;
+/// Frames charged per coin still owed in this sweep.
+const SHELL_SWEEP_COIN_FRAMES: f64 = 6.0;
+
+/// `Coins::ShellMeadowSweep`: route-independent shell-riding harvest of a dense
+/// loose-coin cloud (e.g. SL's duplicated-Moneybag meadow, 100+ live
+/// `INTERACT_COIN` objects on the floor). Unlike `Coin::Collect` (nearest
+/// single coin, which drifts off the meadow toward strays), it steers to the
+/// coin with the most neighbours within `SHELL_SWEEP_NEIGHBOR` (274u), with a
+/// mild bonus for coins inside Mario's forward 90 deg turn cone, so the shell
+/// sweeps smooth arcs through the cloud.
+///
+/// Active while Mario rides a shell (`ACT_FLAG_RIDING_SHELL`), `coins < 100`,
+/// the course's 100c star is uncollected and `>= SHELL_SWEEP_MIN_COINS` live
+/// coins are within `SHELL_SWEEP_RADIUS` (`|dy| <= SHELL_SWEEP_MAX_DY`).
+/// `Done` after `+SHELL_SWEEP_GAIN` coins, at `100` coins, or when `< 3` live
+/// coins remain in range (after taking at least one). No seeds, no positions:
+/// works for any RNG / `gt` / route.
+pub struct ShellMeadowSweep {
+    level: u16,
+    course: i16,
+}
+
+impl ShellMeadowSweep {
+    pub fn new(b: &St) -> Option<ShellMeadowSweep> {
+        if b.coins >= 100 || b.objects.is_none() {
+            return None;
+        }
+        let course = obrrt_core::course_of_level(b.level as u32);
+        if !(1..=15).contains(&course) || b.has_star(course, 6) {
+            return None;
+        }
+        Some(ShellMeadowSweep { level: b.level, course })
+    }
+
+    fn live_coins(s: &St) -> Vec<[f32; 3]> {
+        s.objects()
+            .iter()
+            .filter(|o| {
+                o.interact_type == INTERACT_COIN
+                    && o.interact_status & INT_STATUS_INTERACTED == 0
+                    && (o.pos[1] - s.pos[1]).abs() <= SHELL_SWEEP_MAX_DY
+                    && dist(o.pos, s.pos) <= SHELL_SWEEP_RADIUS
+            })
+            .map(|o| o.pos)
+            .collect()
+    }
+
+    fn riding(s: &St) -> bool {
+        s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
+    }
+
+    /// Densest coin `(target, neighbours)` (cone-biased), or `None`.
+    pub fn densest(s: &St) -> Option<([f32; 3], usize)> {
+        let coins = Self::live_coins(s);
+        if coins.is_empty() {
+            return None;
+        }
+        let r2 = SHELL_SWEEP_NEIGHBOR * SHELL_SWEEP_NEIGHBOR;
+        let yaw = (s.yaw as f32) * std::f32::consts::TAU / 65536.0;
+        let fwd = [yaw.sin(), yaw.cos()];
+        coins
+            .iter()
+            .map(|&c| {
+                let n = coins
+                    .iter()
+                    .filter(|o| {
+                        let dx = o[0] - c[0];
+                        let dz = o[2] - c[2];
+                        dx * dx + dz * dz <= r2
+                    })
+                    .count();
+                let (dx, dz) = (c[0] - s.pos[0], c[2] - s.pos[2]);
+                let d = (dx * dx + dz * dz).sqrt().max(1.0);
+                let in_cone = (dx * fwd[0] + dz * fwd[1]) / d > 0.0;
+                // Density dominates; cone bonus < 1 neighbour; distance breaks ties.
+                let score = n as f32 + if in_cone { 0.5 } else { 0.0 } - d / (4.0 * SHELL_SWEEP_RADIUS);
+                (c, n, score)
+            })
+            .max_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(c, n, _)| (c, n))
+    }
+}
+
+impl Objective for ShellMeadowSweep {
+    fn dense_keep(&self) -> obrrt_core::DenseKeep {
+        obrrt_core::DenseKeep::Every { n: 10, air: false }
+    }
+    fn kind(&self) -> &'static str {
+        "Coins::ShellMeadowSweep"
+    }
+    fn key(&self) -> String {
+        format!("ShellMeadowSweep {}", self.course)
+    }
+    fn obj_weight(&self, _b: &St) -> f64 {
+        8.0
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        s.level == self.level
+            && s.coins < 100
+            && !s.has_star(self.course, 6)
+            && Self::riding(s)
+            && Self::live_coins(s).len() >= SHELL_SWEEP_MIN_COINS
+    }
+    fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
+        Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 240 })
+    }
+    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+        if s.level != self.level || !s.alive() {
+            return Eta::Lost;
+        }
+        let goal = (start.coins + SHELL_SWEEP_GAIN).min(100);
+        if s.coins >= goal || s.has_star(self.course, 6) {
+            return Eta::Done;
+        }
+        let live = Self::live_coins(s);
+        if live.len() < 3 && s.coins > start.coins {
+            return Eta::Done;
+        }
+        if !Self::riding(s) {
+            // Fell off / lost the shell mid-sweep.
+            return Eta::Lost;
+        }
+        let owed = (goal - s.coins).max(0) as f64;
+        let travel = match Self::densest(s) {
+            Some((c, _)) => frames_for(dist(s.pos, c)),
+            None => return Eta::Lost,
+        };
+        // Coins owed dominate (each pickup drops ETA by ~COIN_FRAMES*... > any re-target jump).
+        Eta::Frames(owed * SHELL_SWEEP_COIN_FRAMES * 8.0 + travel.min(40.0))
+    }
+    fn success_value(&self) -> f64 {
+        2.5
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        Self::densest(s).map(|(c, _)| c)
+    }
+    fn exists_in(&self, s: &St) -> bool {
+        s.level == self.level && s.coins < 100 && !s.has_star(self.course, 6)
+    }
+}
+
 /// `Coins::Spawn100NearStar`: companion-aware 100th-coin spawn positioning at `95..=99` coins.
 /// v93: was `90..=99` at weight 18 (`25 tried / 0 met` in `Course_SL`, starving `Coin::Collect`
 /// / `Moneybag::DupeOscillate`); now only the last `SPAWN100_SPAN` coins, at weight 6.
@@ -1651,6 +1805,64 @@ mod tests {
     use super::*;
     use crate::extra::testkit::{obj, st};
     use obrrt_core::fold;
+
+    /// Shell harvest: silent off-shell / without a cluster, targets the dense
+    /// 10-coin cloud over a lone closer coin, ETA falls per coin, Done at +10.
+    #[test]
+    fn shell_meadow_sweep_targets_dense_cluster() {
+        use obrrt_core::layout::{ACT_FLAG_RIDING_SHELL, LEVEL_SL};
+        let coin = |slot: u16, x: f32, z: f32| {
+            let mut o = obj("bhvSingleCoinGetsSpawned", slot, [x, 0.0, z], 0, 0);
+            o.interact_type = INTERACT_COIN;
+            o
+        };
+        // Lone coin 150u away; a dense 10-coin cloud ~900u away.
+        let mut objs = vec![coin(1, 150.0, 0.0)];
+        for i in 0..10u16 {
+            objs.push(coin(10 + i, 900.0 + (i % 4) as f32 * 40.0, (i / 4) as f32 * 40.0));
+        }
+        let mut s = st(LEVEL_SL as u32, [0.0; 3], objs.clone());
+        s.course = 10;
+        s.coins = 40;
+        let d = ShellMeadowSweep::new(&s).expect("built in SL below 100c");
+        // Not riding: inactive.
+        assert!(!d.base_criteria(&s));
+        s.action = ACT_FLAG_RIDING_SHELL | 0x0000_0446;
+        assert!(d.base_criteria(&s));
+        let (tgt, n) = ShellMeadowSweep::densest(&s).unwrap();
+        assert!(tgt[0] >= 900.0, "must target the dense cloud, got {tgt:?}");
+        assert!(n >= 8, "dense neighbour count {n}");
+        assert_eq!(d.steer_target(&s).map(|p| p[0] >= 900.0), Some(true));
+        // Too few coins: inactive.
+        let mut sparse = s.clone();
+        sparse.objects = Some(std::sync::Arc::new(objs[..4].to_vec()));
+        assert!(!d.base_criteria(&sparse));
+        // 100c collected: inactive.
+        let mut done = s.clone();
+        done.course_stars[9] |= 1 << 6;
+        assert!(!d.base_criteria(&done));
+        // ETA falls as coins are collected; Done at +10.
+        let mut mem = Mem::default();
+        let mut prev = f64::INFINITY;
+        for k in 0..10i16 {
+            let mut t = s.clone();
+            t.coins = 40 + k;
+            t.objects = Some(std::sync::Arc::new(objs[..(11 - k as usize).max(7)].to_vec()));
+            let e = d.eta(&t, &s, &mut mem).frames();
+            assert!(e < prev, "ETA must fall per coin: k={k} {e} !< {prev}");
+            prev = e;
+        }
+        let mut end = s.clone();
+        end.coins = 50;
+        assert_eq!(d.eta(&end, &s, &mut mem), Eta::Done);
+        let mut hundred = s.clone();
+        hundred.coins = 96;
+        let start96 = hundred.clone();
+        hundred.coins = 100;
+        assert_eq!(d.eta(&hundred, &start96, &mut mem), Eta::Done);
+        // No directive at 100 coins.
+        assert!(ShellMeadowSweep::new(&hundred).is_none());
+    }
 
     /// Approach, holding, three bounces (counted in `mem`), broken with the
     /// coins: the ETA falls at each phase change and the end is `Done`.

@@ -651,7 +651,8 @@
             "kind": "PenguinRaceTalk",
             "name": "CCMPenguinTalk",
             "params": {
-              "max_dist": 1200
+              "max_dist": 1200,
+              "max_action_buckets": 8
             }
           },
           {
@@ -665,7 +666,8 @@
             "kind": "PenguinRaceClaim",
             "name": "CCMPenguinClaim",
             "params": {
-              "max_dist": 1200
+              "max_dist": 1200,
+              "max_action_buckets": 8
             }
           }
         ]
@@ -1354,6 +1356,9 @@
           "coin_step": 10,
           "key_coin_pareto": true,
           "stage_bonus": 20,
+          "directive_weights": {
+            "BBH::Climb2FDuringFlight": 16.0
+          },
           "directive_rules": [
             {
               "has_100c": false,
@@ -4104,6 +4109,14 @@
             }
           },
           {
+            "kind": "TTMCoinOrder",
+            "name": "TTMRedVsLootCoinOrder",
+            "doc": "3v: red coin near (-1600,-1650,-2500) vs Bob-omb loot coin near Mario, only at coins>=95 with TTM:7 (100c) & TTM:3 (red coins) uncollected. Keeps the grounded red-before-loot cutscene-overlap basin.",
+            "params": {
+              "min_coins": 95
+            }
+          },
+          {
             "kind": "RngLens",
             "name": "JP_TTM100c_MidRel2220_Rng",
             "doc": "Mid-level RNG decomposition for JP TTM:100c at rel=2220 (f=89937, L36A1, 97c): 8/2049 (0.39%) pass vs 0.78% at entry; 100% RNG-invariant from rel=2235.",
@@ -4843,7 +4856,8 @@
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
                 "HiddenBlueCoin::Collect": 28.0,
-                "Coins::Spawn100NearStar": 36.0
+                "Coins::Spawn100NearStar": 36.0,
+                "Coins::ShellMeadowSweep": 14.0
               }
             },
             {
@@ -4864,7 +4878,8 @@
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
                 "HiddenBlueCoin::Collect": 28.0,
-                "Coins::Spawn100NearStar": 36.0
+                "Coins::Spawn100NearStar": 36.0,
+                "Coins::ShellMeadowSweep": 14.0
               }
             },
             {
@@ -4921,29 +4936,21 @@
             }
           },
           {
-            "kind": "RngLens",
-            "name": "SLMoneybagMeadowRng",
-            "doc": "Route-independent meadow Milestone Lane for the SL:100c moneybag burst (-2400,1177,-4200). v86-r2: the old 16-value (rng 4 x gt 4) keying was the #1 cell sink (94k cells, 0 hits) and forced replay of the reference RNG; now a single lane, still silent outside the active coin window / zone / controllable frames.",
+            "kind": "SLMeadowHarvest",
+            "name": "SLMeadowHarvest",
+            "doc": "v96: route-independent SL:100c meadow harvest outcome lens (<= 12v = harvest_tier 0..3 [pre-dupe <10 copies / duping 10..24 / harvest >=25 copies or >=15 live meadow coins / post-harvest >=85c or >=70c east] x coin_tier 0..2 [<35/35..69/70..99]). Zero grid, zero seeds/gt. Silent outside L10A1, after SL:7 / 100 coins, and unless Mario is in the meadow xz box or (>=2 Moneybags / >=8 meadow coins loaded and Mario within 3000u). Replaces the dead single-lane SLMoneybagMeadowRng (9,001 cells / 0 hits / 1v).",
             "params": {
               "level": 10,
               "area": 1,
-              "center": [
-                -2400.0,
-                1177.0,
-                -4200.0
+              "min_xz": [
+                -3800.0,
+                -5400.0
               ],
-              "radius": 750.0,
-              "grid_log2": 0,
-              "rng_buckets": 0,
-              "gt_mod": 0,
-              "gt_step": 15,
-              "min_coins": 10,
-              "max_coins": 95,
-              "stitch": {
-                "bridge_frames": 24,
-                "rng_match": "any"
-              },
-              "controllable_only": true
+              "max_xz": [
+                -800.0,
+                -2400.0
+              ],
+              "reach": 3000.0
             }
           },
           {
@@ -5872,7 +5879,7 @@
           {
             "kind": "RngLens",
             "name": "TTCLowerRng",
-            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits). v93: gen_star120.rs synced to 16 (it still emitted 24v); 12 measured +13 controllable loops in the JP TTC window (JP 1.01% > 1.0% gate), so 16 stays. v94: y_max -2500 -> -4100 so the lens is silent after the BLJ launch (it held 82% of V097 cells with 0 hits during the high-speed ascent).",
+            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits). v93: gen_star120.rs synced to 16 (it still emitted 24v); 12 measured +13 controllable loops in the JP TTC window (JP 1.01% > 1.0% gate), so 16 stays. v94: y_max -2500 -> -4100 so the lens is silent after the BLJ launch (it held 82% of V097 cells with 0 hits during the high-speed ascent). v96: max_fv 150 -> once |forward_vel| > 150 (BLJ build-up on the lower ladder y~-4407: fv -190..-630, launch 476) the lens drops its 16 RNG buckets and emits only a seed-independent monotone speed tier (fv_step 100, <= 6v), so slow approaches / the pendulum dive stay RNG-keyed while BLJ frames (40-45% of V097 cells, 0 hits) stop exploding by RNG. Pure silence was measured at +18 JP loops (1.02%) because the ladder's A/B position oscillation re-enters the same bucket; the tier keeps JP 752 (0.99%) / US 746 (0.99%) loops.",
             "params": {
               "level": 14,
               "area": 1,
@@ -5896,7 +5903,10 @@
                 "rng_match": "any"
               },
               "ttc_speed": 2,
-              "controllable_only": true
+              "controllable_only": true,
+              "max_fv": 150.0,
+              "fv_step": 100.0,
+              "fv_tiers": 6
             }
           },
           {

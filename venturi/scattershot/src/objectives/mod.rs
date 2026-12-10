@@ -47,6 +47,8 @@ pub fn build(kind: &str, params: &Value) -> Result<Box<dyn Objective>> {
         "BooDialogMerge" => Box::new(serde_json::from_value::<lenses120::BooDialogMerge>(p)?),
         "KoopaRace" => Box::new(serde_json::from_value::<lenses120::KoopaRace>(p)?),
         "BigBooHitPos" => Box::new(serde_json::from_value::<lenses120::BigBooHitPos>(p)?),
+        "SLMeadowHarvest" => Box::new(serde_json::from_value::<lenses120::SLMeadowHarvest>(p)?),
+        "TTMCoinOrder" => Box::new(serde_json::from_value::<lenses120::TTMCoinOrder>(p)?),
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
         "TTCPendulumAccel" => Box::new(serde_json::from_value::<lenses120::TTCPendulumAccel>(p)?),
