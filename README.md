@@ -5,25 +5,16 @@
 | | |
 |---|---|
 | 🏆 **[Watch US 120★ WR `-21f` / `-66 VIs` (`128,787f`, `267,189 VIs`, `2026-12-10`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=41500&land=41500&version=us)** | Direct downloads (no webapp required): [**US `.m64` (Mupen64-rr)**](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64) · [**US `.m64` (Mupen64Plus `+1f`)**](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64) — `V98 WMotR -21f` + `-24 VIs` camera lag cuts (`-66 VIs` / `-1.10s` real-time vs `7310M`). |
-| 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?delta=1&left=us_wr&right=us_7310m&star=WMotR:0x01)** | Frame-aligned side-by-side comparison of **any 2** of New US WR (`128,787f`), Old US `7310M` (`128,808f`), and JP Master (`129,249f`). |
+| 📊 **[Live 120★ Star Delta & Dual Viewer](https://gumbo64.github.io/sm64-viewer/?compare=us_vi,us_7310m&metric=frames)** | Universal side-by-side viewer for **any 2** published runs (US/JP × Input Frames/Real-N64 VIs + `7310M`): per-star frame deltas, per-visit VI deltas, and VI-paced dual playback. |
 | 🗺️ **[Live Interactive Atlas & Gates Explorer](https://gumbo64.github.io/sm64-viewer/?venturi=1&panel=gates)** | `star120_jp` / `star120_us` atlases + time-colored 120★ trajectory + US/JP RNG & GT Gate Inspector. Zero install. |
 | ▶️ **[Live Replay Viewer](https://gumbo64.github.io/sm64-viewer/)** | Browse and play verified Venturi `.m64` replays on the real game in your browser (you supply the ROM). |
 
 ---
 
-## 120★ Benchmark (`2026-12-10 00:45 UTC`)
+<!-- BENCHMARK_TABLE:START -->
+<!-- BENCHMARK_TABLE:END -->
 
-**Reference ([TASVideos 7310M](https://tasvideos.org/7310M), US 2025):** **`128,808f`** (120★ `f127,519`, Grand Star `f128,807`) · **`267,255 VIs`** (`74:14.25` real-time on deterministic `libmupen64plus`)
-
-| ROM | Input Frames (vs. US `7310M`) | Real-N64 VIs (vs. US `7310M`) |
-|---|---|---|
-| **US** | **[`128,787f` (`-21f`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=124582&land=124582&version=us)** | **[`267,189 VIs` (`-66 VIs` / `-1.10s`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64&start=41500&land=41500&version=us)** |
-| **JP** | **[`129,249f` (`+441f`)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/jp120-live-2026-12-10-129249-vi268946.m64&start=124582&land=124582&version=jp)** | **[`268,946 VIs` (`+1,691 VIs`, `-45 VIs` vs. prior JP)](https://gumbo64.github.io/sm64-viewer/?m64=replays/obrrt2/jp120-live-2026-12-10-129249-vi268946.m64&start=41750&land=41750&version=jp)** |
-
-### Downloads, Verification & Changes (`2026-12-10 00:45 UTC`)
-- **Direct `.m64` downloads (no webapp required):**
-  - **US 120★ WR (`128,787f` / `267,189 VIs`, Console/VI-Safe `cf=0x4`):** [Mupen64-rr (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189.m64) (`sha256: 7b47e442...`) · [Mupen64Plus `+1f` (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/us-120star-wr-2026-12-10-128787-vi267189-mupen64plus.m64) (`sha256: ad7d0084...`)
-  - **JP 120★ Live Master (`129,249f` / `268,946 VIs`, Console/VI-Safe `cf=0x4`):** [Mupen64-rr (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/jp120-live-2026-12-10-129249-vi268946.m64) (`sha256: a2310091...`) · [Mupen64Plus `+1f` (`.m64`)](https://gumbo64.github.io/sm64-viewer/replays/obrrt2/jp120-live-2026-12-10-129249-vi268946-mupen64plus.m64) (`sha256: 96d6df8a...`)
+### Verification & Changes
 - **Methodology & attribution:** All Venturi results are **Frame-0 verified from power-on with zero RAM edits** (`venturi_cli.py verify --expect-stars 120 --expect-grand-star`) in both `sm64-binds` WASM and headless real N64 `libmupen64plus` (blank EEPROM, `RandomizeInterrupt=False` for 0-VI deterministic repeatability). [TASVideos 7310M](https://tasvideos.org/7310M) (Alexpalix1, atmpas, Bretaigne, Crackhex, Krithalith, PlushSM64, FramePerfection, Superdavo0001, et al.) is used as a reference replay (`--guide-m64`); our US and JP runs actively reuse and cross-ROM port inputs from `7310M` plus credited 2026 ILs alongside Venturi's own search, RNG/phase grafting, and camera lag-reduction passes. Third-party `.m64` replays are `.gitignore`d and referenced rather than committed.
 - **US changes vs. `7310M` (`-21f`, `-66 VIs` / `-1.10s` real-time):**
   - **`V98 WMotR` (`-21f`, `-42 VIs`, `f=124,582..125,787`):** Integrates the July 2026 Wing Mario over the Rainbow route (`1,089f` in-level vs `7310M`'s `1,110f`; credits: sm64expert, DyllonStej, Alexpalix1, Crackhex, MKDasher). Star #119 at `f=125,671`, 120th star (`BitS`) at `f=127,498`, Grand Star `first_hit` at `f=128,786` (`pos=[0,307,0]`, `rng=0xe553`, `SaveFlags=0x1f00018f`).
