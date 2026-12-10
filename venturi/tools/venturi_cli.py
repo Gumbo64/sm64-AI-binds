@@ -2370,10 +2370,16 @@ _TRIAL_GOAL_RE = re.compile(
 def _parse_trial_goal(spec):
     """Parse `--trial-goal` into a normalized dict, or raise CliError if invalid."""
     if not isinstance(spec, str) or not _TRIAL_GOAL_RE.match(spec):
+        hex_hint = ""
+        if isinstance(spec, str) and re.search(r"\+[A-Za-z0-9_]+:0x[0-9a-fA-F]+", spec):
+            hex_hint = (
+                "\nHINT: `+COURSE:BIT` takes a 1-based bit index (1..6 for normal stars, 7 for 100-coin star), "
+                "NOT a hex bitmask! Example: use `+SL:7` (not `+SL:0x40`), `+BOB:2+BOB:7` (not `+BOB:0x42`)."
+            )
         raise CliError(
-            f"--trial-goal '{spec}' is invalid.\n"
+            f"--trial-goal '{spec}' is invalid.{hex_hint}\n"
             "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | zone:L.A | ddd | grandstar | ending | credits "
-            "(e.g. stars:27@26.1+BBH:1 or stars:23@6.1)"
+            "(e.g. stars:27@26.1+BBH:1 or stars:94+SL:7)"
         )
     if spec in ("grandstar", "grand-star"):
         return {"kind": "grandstar"}
@@ -3083,7 +3089,13 @@ def diagnose_run(run_dir, replay=True):
             "python3 tools/venturi_cli.py audit-atlas <atlas> <ref.m64>   # + check --trial-goal / --guide-from/--guide-to")
     ms = [(k, int(n), int(fr), int(sv)) for k, n, fr, sv in _RE_MS.findall(last.get("speed (milestone", ""))]
     if ms and all(sv <= 0 for *_, sv in ms):
-        add("WARN", "zero_saved", f"0f saved on all {len(ms)} milestones: the search found nothing faster")
+        corr = flags.get("--corridor")
+        corridor_hint = (
+            "tight --corridor traps new lines: retry with `--corridor off --speed-explore 0.5`, "
+            "or use `--seed <trimmed_prefix>` (no --load-m64) for a structurally new route"
+            if corr not in (None, "off", "0") else None
+        )
+        add("WARN", "zero_saved", f"0f saved on all {len(ms)} milestones: the search found nothing faster", corridor_hint)
 
     # --- 3. incumbent / export regression ---
     tg = flags.get("--trial-goal") if isinstance(flags.get("--trial-goal"), str) else None
@@ -3150,10 +3162,15 @@ def diagnose_run(run_dir, replay=True):
                 base_cf = base.get("trial_cf") if base.get("mode") == "trial" else base.get("end_cf")
                 new_cf = new.get("trial_cf") if base.get("mode") == "trial" else new.get("end_cf")
                 if base_cf is not None and new_cf is not None and base_cf != new_cf:
-                    add("WARN", "cf_flip",
-                        f"camera_selection_flags changed (export {new_cf:#x} vs incumbent {base_cf:#x}): "
-                        "skipping/toggling a pause-menu camera flip will desync downstream visits!",
-                        f"preserve cf={base_cf:#x} or explicitly close downstream cf={new_cf:#x} visits")
+                    if (base_cf & 0x4) != (new_cf & 0x4):
+                        add("WARN", "cf_flip",
+                            f"camera_selection_flags Mario/Lakitu bit changed (export {new_cf:#x} vs incumbent {base_cf:#x}): "
+                            "skipping/toggling a pause-menu camera flip will desync downstream visits!",
+                            f"preserve cf&4={base_cf & 4:#x} or explicitly close downstream cf&4={new_cf & 4:#x} visits")
+                    else:
+                        add("INFO", "cf_bit0_diff",
+                            f"camera_selection_flags transient bit differs (export {new_cf:#x} vs incumbent {base_cf:#x}, "
+                            f"Mario/Lakitu bit cf&4={new_cf & 4:#x} preserved — verify cf in hub after exit)")
             else:
                 add("INFO", "export", f"export {rel(export)}: {new['stars']}*, {new['inputs']} inputs, "
                     f"grand star {'f' + str(new['grand_frame']) if new['grand_frame'] else 'no'}")
