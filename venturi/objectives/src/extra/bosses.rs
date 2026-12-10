@@ -81,6 +81,8 @@ const WHOMP_JUMP: i32 = 4;
 const WHOMP_LAND: i32 = 5;
 const WHOMP_ON_GROUND: i32 = 6;
 const WHOMP_DIE: i32 = 8;
+/// whomp.inc.c whomp_init (King): DIALOG_114 starts once `oDistanceToMario < 600`.
+const WHOMP_DIALOG_RADIUS: f32 = 600.0;
 
 // Big Boo actions (boo.inc.c, `sBooGivingStarActions`).
 const BIG_BOO_INACTIVE: i32 = 0;
@@ -516,6 +518,10 @@ impl Objective for WhompPound {
     fn kind(&self) -> &'static str {
         "WhompKing::Pound"
     }
+    /// v93: the King's star (WF:S1), so off-goal visits gate this directive (`ga.rs`).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        self.f.star
+    }
     fn key(&self) -> String {
         self.f.key("WhompKingPound")
     }
@@ -530,7 +536,15 @@ impl Objective for WhompPound {
         Some(GaBudget { population: 24, generations: 6, horizon: 300 })
     }
     fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
-        match self.f.hit(s, start, |_, o| o.action >= WHOMP_DIE) {
+        // v93 (`20 tried / 0 met` in V011 WF:S1): with whomphits on this directive only
+        // owns the approach + DIALOG_114 (`base_criteria`: act 0), and Boss::WhompFast
+        // takes the fight once he leaves act 0. Requiring a real hp drop as well put
+        // `Done` beyond the 300f horizon, so it never met: `Done` is that hand-off.
+        let handoff = super::tech::enabled("whomphits");
+        match self.f.hit(s, start, |o0, o| o.action >= WHOMP_DIE || (handoff && o0.action == WHOMP_INIT && o.action != WHOMP_INIT)) {
+            Ok(o) if handoff && o.action == WHOMP_INIT => {
+                Eta::Frames(frames_for((s.dist(o.pos) - WHOMP_DIALOG_RADIUS).max(0.0)) + DIALOG_FRAMES)
+            }
             // He dies at 0 (whomp.inc.c): health - 1 hits after this one.
             Ok(o) => Eta::Frames(Self::pound_eta(s, o) + self.f.rest(start, |o0| o0.health.clamp(1, 3) - 1, WHOMP_HIT_CYCLE_FRAMES)),
             Err(e) => e,
@@ -1679,9 +1693,21 @@ mod tests {
         assert_eq!(met, Some(7));
         let f: Vec<f64> = etas[..7].iter().map(|e| e.frames()).collect();
         assert!(falls(&f), "ETA must fall: {f:?}");
-        // His intro dialog first costs more; leaving the zone is Lost.
-        let init = pound(WHOMP_INIT, 3, [0.0, 0.0, 1500.0], 0);
-        assert!(start_eta(&w, &init) > start_eta(&w, &traj[0]));
+        // v93: with whomphits on (the default), from act 0 the directive owns only the
+        // approach + DIALOG_114 and is `Done` when he leaves act 0 (Boss::WhompFast
+        // takes the fight): far -> within 600 -> dialog over, ETA falling, met.
+        let intro = vec![
+            pound(WHOMP_INIT, 3, [0.0, 0.0, 1500.0], 0),
+            pound(WHOMP_INIT, 3, [0.0, 0.0, 550.0], 0),
+            pound(2, 3, [0.0, 0.0, 550.0], 0),
+        ];
+        let wi = WhompPound { f: Fight::new(&intro[0], &intro[0].objects()[0], Some((2, 0))) };
+        let (met_i, etas_i) = fold(&wi, &intro);
+        assert_eq!(met_i, Some(2), "{etas_i:?}");
+        let fi: Vec<f64> = etas_i[..2].iter().map(|e| e.frames()).collect();
+        assert!(falls(&fi), "intro ETA must fall: {fi:?}");
+        assert!(fi[0] < 300.0, "the intro must fit the 300f GA horizon: {fi:?}");
+        assert_eq!(wi.target_star(), Some((2, 0)));
         let mut away = traj[1].clone();
         away.area = 2;
         assert_eq!(fold(&w, &[traj[0].clone(), away]).1[1], Eta::Lost);

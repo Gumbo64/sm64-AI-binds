@@ -96,6 +96,11 @@ impl Objective for Cless {
     fn kind(&self) -> &'static str {
         "Wf::Cless"
     }
+    /// v93: WF:S6, so `--trial-goal stars:N+WF:1` (V011) gates this directive off
+    /// instead of burning GA budget on a star that exits the course (20 tried / 0 met).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((COURSE, INDEX))
+    }
     fn key(&self) -> String {
         format!("Wf::Cless {:?}", self.zone)
     }
@@ -263,6 +268,9 @@ impl Objective for ClessBelow {
     }
     fn kind(&self) -> &'static str {
         "Wf::ClessBelow"
+    }
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((COURSE, INDEX))
     }
     fn key(&self) -> String {
         format!("Wf::ClessBelow {:?}", self.zone)

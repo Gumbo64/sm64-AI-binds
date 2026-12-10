@@ -585,12 +585,14 @@ impl Objective for GrabRelease {
 
 /// `Boss::WhompFast` (whomphits.rs, WF star 1): the Whomp King beaten at the game's fastest
 /// cadence: Mario in his attack cone the first frame he can attack, above his back as he lands
-/// flat, ground pound on his first flat frame. Active in WF (`level`) while the star (`course`,
-/// `index`) is missing, within `reach` (3000) of the King. Fields: `dist` (`step` buckets, at most
-/// 20), `cone` (Mario within 290 and 0x1E00 of the King's facing: where he can attack), `back`
-/// (Mario within 300 horizontally of the point 600 ahead of the King, where his flat back is),
-/// `mario` (0 other, 1 airborne, 2 ground pound, 3 ground pound landing, 4 squished), `wact`
-/// (the King's action: chase 2, prepare 3, jump 4, land 5, flat 6, dead 8, done 9) and `health`.
+/// flat, ground pound on his first flat frame. Active only in WF area 1 (`level`) while the star
+/// (`course`, `index`) is missing, the King is loaded and alive (`oAction < 8`, `oHealth > 0`) and
+/// within `reach` (3000). v93 debloat (was `dist x cone x back x mario x wact x health` =
+/// 1,651 values / 80% of cells in `V011 WF:S1`): two bounded fields, `<= 15` values total:
+/// `phase` (0 far (>= 600 horizontally), 1 near, 2 in his attack cone while he can still attack
+/// (`oAction <= 3`), 3 airborne above the spot 600 ahead of him where his flat back lands,
+/// 4 ground pound / ground pound landing) and `hits` (`3 - oHealth`, 0..2).
+/// `step` is kept for atlas compatibility (unused).
 ///
 /// ```json
 /// {"kind":"BossWhompFast","params":{}}
@@ -638,34 +640,41 @@ fn in_cone(st: &St, o: &Obj) -> bool {
     diff.abs() < 0x1E00
 }
 
+impl WhompFast {
+    /// The bounded `(phase, hits)` key, or `None` when the lens must stay silent.
+    fn phase(&self, st: &St) -> Option<(i32, i32)> {
+        if st.level != self.level || st.area != 1 || st.has_star(self.course, self.index) {
+            return None;
+        }
+        let bhv = bhv_addr(&self.bhv)?;
+        let k = objects(st).iter().filter(|o| o.bhv == bhv).min_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos)))?;
+        // Dead (8) / done (9) or out of health: the fight is over, the star lens takes it.
+        if k.action >= 8 || k.health <= 0 || dist(k.pos, st.pos) >= self.reach {
+            return None;
+        }
+        let phase = match st.action {
+            ACT_GROUND_POUND | ACT_GROUND_POUND_LAND => 4,
+            ACT_SQUISHED => 0,
+            a if a & ACT_FLAG_AIR != 0 && hdist(st.pos, ahead(k, 600.0)) < 300.0 => 3,
+            _ if k.action <= 3 && in_cone(st, k) => 2,
+            _ if hdist(st.pos, k.pos) < 600.0 => 1,
+            _ => 0,
+        };
+        Some((phase, (3 - k.health).clamp(0, 2)))
+    }
+}
+
 impl Objective for WhompFast {
     fn fields(&self) -> &[&'static str] {
-        &["dist", "cone", "back", "mario", "wact", "health"]
+        &["phase", "hits"]
     }
     fn needs_objects(&self) -> bool {
         true
     }
     fn eval(&self, st: &St, cx: &mut Cx) {
-        if st.level != self.level || st.has_star(self.course, self.index) {
-            return;
-        }
-        let Some(bhv) = bhv_addr(&self.bhv) else { return };
-        let Some(k) = objects(st).iter().filter(|o| o.bhv == bhv).min_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos))) else { return };
-        if dist(k.pos, st.pos) >= self.reach {
-            return;
-        }
-        cx.put(0, bucket(dist(k.pos, st.pos), self.step).min(20));
-        cx.put(1, in_cone(st, k) as i32);
-        cx.put(2, (hdist(st.pos, ahead(k, 600.0)) < 300.0) as i32);
-        cx.put(3, match st.action {
-            ACT_GROUND_POUND => 2,
-            ACT_GROUND_POUND_LAND => 3,
-            ACT_SQUISHED => 4,
-            a if a & ACT_FLAG_AIR != 0 => 1,
-            _ => 0,
-        });
-        cx.put(4, k.action);
-        cx.put(5, k.health);
+        let Some((phase, hits)) = self.phase(st) else { return };
+        cx.put(0, phase);
+        cx.put(1, hits);
         cx.all_children();
     }
 }
@@ -1137,6 +1146,52 @@ mod tests {
         assert_ne!(key("BossWhompFast", "{}", &f), cone);
         // Far away: silent.
         assert!(key("BossWhompFast", "{}", &s([0.0, 3584.0, 5000.0], 0x0400_0440)).is_empty());
+    }
+
+    /// v93: `WFWhompFast` was 1,651 values / 80% of cells in `V011 WF:S1`. Sweep the whole
+    /// fight (positions x Mario actions x King actions x health): `<= 16` distinct keys, and
+    /// silent after `WF:1`, outside area 1, and once the King is dead / gone.
+    #[test]
+    fn whomp_fast_is_bounded_and_silent_when_done() {
+        let acts = [0x0400_0440u32, 0x0300_0880, ACT_GROUND_POUND, ACT_GROUND_POUND_LAND, ACT_SQUISHED, 0x0C40_0201, 0x0000_0000];
+        let mut keys = std::collections::HashSet::new();
+        for kact in 0..10 {
+            for health in 0..=3 {
+                let mut k = obj("bhvWhompKingBoss", 2, [0.0, 3584.0, 0.0]);
+                k.yaw = 0x2000 * (kact % 8);
+                k.action = kact;
+                k.health = health;
+                for x in (-2900..=2900).step_by(290) {
+                    for z in (-2900..=2900).step_by(290) {
+                        for y in [3584.0f32, 3784.0, 4200.0] {
+                            for &a in &acts {
+                                let mut s = with_objects(st([x as f32, y, z as f32], 0.0, LEVEL_WF, 1, 0), vec![k.clone()]);
+                                s.action = a;
+                                let kk = key("BossWhompFast", "{}", &s);
+                                if kact >= 8 || health == 0 {
+                                    assert!(kk.is_empty(), "dead King must be silent: {kact} {health}");
+                                }
+                                if !kk.is_empty() {
+                                    keys.insert(kk);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(keys.len() >= 10 && keys.len() <= 16, "WFWhompFast distinct values: {}", keys.len());
+        let mut k = obj("bhvWhompKingBoss", 2, [0.0, 3584.0, 0.0]);
+        k.health = 3;
+        let alive = with_objects(st([0.0, 3584.0, 200.0], 0.0, LEVEL_WF, 1, 0), vec![k.clone()]);
+        assert!(!key("BossWhompFast", "{}", &alive).is_empty());
+        let mut got = alive.clone();
+        got.course_stars[1] = 1;
+        assert!(key("BossWhompFast", "{}", &got).is_empty(), "silent after WF:1");
+        let mut area2 = alive.clone();
+        area2.area = 2;
+        assert!(key("BossWhompFast", "{}", &area2).is_empty(), "silent outside L24A1");
+        assert!(key("BossWhompFast", "{}", &st([0.0, 3584.0, 200.0], 0.0, LEVEL_WF, 1, 0)).is_empty(), "silent unloaded");
     }
 
     #[test]

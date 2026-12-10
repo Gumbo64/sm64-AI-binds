@@ -224,6 +224,13 @@ pub(crate) fn star_target_gated_off(
                 if missing != 0 && (missing & bit) == 0 && st.stars + missing_cnt >= n {
                     return true;
                 }
+                // v93 `Course_SL` S5-before-100c leak: when the goal needs this course's
+                // 100-coin star (`COURSE:7`) and it is still missing, every other star of the
+                // course exits the level (coin count lost) -> gate it off even with spare
+                // stars, and even when that star is itself required (it must come after 100c).
+                if (missing & 0x40) != 0 && index < 6 {
+                    return true;
+                }
             }
         }
     }
@@ -791,9 +798,16 @@ fn eligible_with_bindings_opts(
         .filter_map(|o| {
             let okind = o.kind();
             let is_100c_star = okind == "Star::Collect" && o.key().starts_with("Star100c ");
+            // v93: any directive that ends on a regular star of *this* course (`target_star()`
+            // or `Mission::Reach*` keys, e.g. `Mission::ReachStar SL:S5`) exits the course just
+            // like `Star::Collect` does, so it gets the same strict 100c-first ordering.
+            let regular_star_here = || {
+                o.target_star()
+                    .or_else(|| mission_star_target(okind, &o.key()))
+                    .is_some_and(|(c, i)| c == st.course && i < 6)
+            };
             if pre_100c_course
-                && okind == "Star::Collect"
-                && !is_100c_star
+                && ((okind == "Star::Collect" && !is_100c_star) || (okind != "Star::Collect" && regular_star_here()))
                 && (require_100c || (allow_coins && st.coins >= 100))
             {
                 // Strict 100c-first ordering: never target a course-exiting regular star
@@ -1953,6 +1967,36 @@ mod speedbuild_ga_tests {
         let tg = crate::config::TrialGoal::Stars { n: 6, zone: None, req_stars };
         assert!(mission_star_gated_off("Mission::ReachStar", "Mission 4-5 (WALL KICKS WILL WORK)", &st, Some(tg)));
         assert!(!mission_star_gated_off("Mission::ReachRedCoinStar", "Mission 4-3 (FROSTY SLIDE)", &st, Some(tg)));
+    }
+
+    /// v93: `Course_SL` grabbed `SL:S5` before `100c` (course exit, coins lost), and
+    /// V011 `WF:S1` burned GA budget on `Wf::Cless` (WF:S6, 20 tried / 0 met).
+    #[test]
+    fn star_target_gating_enforces_100c_first_and_off_goal_stars() {
+        let mut st = St { level: 10, area: 1, course: 10, stars: 90, ..Default::default() };
+        // `stars:95+SL:7` (4 spare stars): S5 must still be gated while 100c is missing.
+        let mut req = [0u8; 26];
+        req[9] = 0x40;
+        let tg = Some(crate::config::TrialGoal::Stars { n: 95, zone: None, req_stars: req });
+        assert!(star_target_gated_off(10, 4, &st, tg), "SL:S5 before 100c must be gated");
+        assert!(!star_target_gated_off(10, 6, &st, tg), "the 100c star itself stays open");
+        // 2-star visit `+SL:5+SL:7`: S5 only after 100c.
+        let mut req2 = [0u8; 26];
+        req2[9] = 0x50;
+        let tg2 = Some(crate::config::TrialGoal::Stars { n: 92, zone: None, req_stars: req2 });
+        assert!(star_target_gated_off(10, 4, &st, tg2));
+        st.course_stars[9] = 0x40;
+        st.stars = 91;
+        assert!(!star_target_gated_off(10, 4, &st, tg2), "S5 allowed once 100c is owned");
+        // Other courses untouched: no 100c bit required there.
+        assert!(!star_target_gated_off(2, 5, &st, tg));
+        // V011 `stars:N+WF:1` with no spare star: WF:S6 (`Wf::Cless`) gated, WF:S1 open.
+        let wf = St { level: 24, area: 1, course: 2, stars: 3, ..Default::default() };
+        let mut reqwf = [0u8; 26];
+        reqwf[1] = 0x01;
+        let tgwf = Some(crate::config::TrialGoal::Stars { n: 4, zone: None, req_stars: reqwf });
+        assert!(star_target_gated_off(2, 5, &wf, tgwf));
+        assert!(!star_target_gated_off(2, 0, &wf, tgwf));
     }
 
     #[test]

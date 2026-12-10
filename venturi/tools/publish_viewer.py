@@ -141,11 +141,49 @@ def log(msg: str):
 # 1. runs + Frame-0 verification
 # ---------------------------------------------------------------------------
 
+def published_role_path(role: str, manifest_path: Path | None = None) -> Path | None:
+    """The .m64 currently published for `role` in runs_manifest.json, or None when there is no manifest.
+
+    Prefers the run's `source` (relative to venturi/) when its bytes still match the published sha256,
+    else the hosted copy `public/replays/<file>` (byte-identical by construction). A manifest that names
+    the role but whose bytes cannot be found raises PublishError (never silently fall back to DEFAULTS).
+    """
+    manifest_path = MANIFEST if manifest_path is None else manifest_path
+    if not manifest_path.is_file():
+        return None
+    try:
+        doc = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise PublishError(f"{manifest_path}: unreadable ({e}); pass --{role.replace('_', '-')} explicitly")
+    rom, track = role.split("_")
+    rid = ((doc.get("matrix") or {}).get(rom) or {}).get(track)
+    run = next((r for r in doc.get("runs") or [] if r.get("id") == rid), None)
+    if run is None:
+        return None
+    sha = run.get("sha256")
+    cands = []
+    if run.get("source"):
+        cands.append((VENTURI / run["source"]).expanduser())
+    if run.get("file"):
+        cands.append(manifest_path.parent / run["file"])
+    for c in cands:
+        if c.is_file() and (not sha or sha256_file(c) == sha):
+            return c.resolve()
+    raise PublishError(f"--{role.replace('_', '-')} omitted and the published {rid} (sha256={str(sha)[:12]}) "
+                       f"was not found at {', '.join(map(str, cands)) or '-'}; pass it explicitly")
+
+
 def resolve_runs(args) -> tuple[dict, dict, dict]:
-    """Return (runs_by_id, matrix, aliases). Roles whose .m64 is byte-identical share one run id."""
+    """Return (runs_by_id, matrix, aliases). Roles whose .m64 is byte-identical share one run id.
+
+    Roles not passed on the command line keep the run currently published in runs_manifest.json
+    (path + sha256); DEFAULTS only apply when no manifest exists yet.
+    """
     roles = {}
     for role in ROLE_ORDER:
-        p = Path(getattr(args, role) or DEFAULTS[role]).expanduser().resolve()
+        given = getattr(args, role, None)
+        p = Path(given) if given else (published_role_path(role) or DEFAULTS[role])
+        p = p.expanduser().resolve()
         if not p.is_file():
             raise PublishError(f"--{role.replace('_', '-')}: {p} does not exist")
         roles[role] = p
@@ -705,7 +743,8 @@ def add_publish_args(sp: argparse.ArgumentParser) -> None:
     for role in ROLE_ORDER[::-1]:
         flag = "--" + role.replace("_", "-")
         sp.add_argument(flag, dest=role, metavar="PATH",
-                        help=f"{role.replace('_', ' ').upper()} run (default: {os.path.relpath(DEFAULTS[role], VENTURI)})")
+                        help=f"{role.replace('_', ' ').upper()} run (default: the run currently published in "
+                             f"runs_manifest.json, else {os.path.relpath(DEFAULTS[role], VENTURI)})")
     sp.add_argument("--dry-run", action="store_true", help="resolve, hash and report the plan; write nothing")
     sp.add_argument("--no-build", action="store_true", help="skip `npm test && npm run build` in sm64-viewer/frontend")
     sp.add_argument("--no-commit", action="store_true", help="leave published files uncommitted")

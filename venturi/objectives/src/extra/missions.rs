@@ -428,6 +428,15 @@ pub struct Coins {
 
 /// A start may be at most this many coins short of the target.
 const COIN_SPAN: i16 = 15;
+/// v93: `Coins::Reach100` starts at most this many coins short of 100. Its GA
+/// horizon (240f) holds ~6 coins at [`FRAMES_PER_COIN`]; from 85..93 coins it
+/// went `25 tried / 0 met` in `Course_SL` and starved `Coin::Collect` /
+/// `Moneybag::DupeOscillate`, which own the long middle of a 100c tour.
+const REACH100_SPAN: i16 = 6;
+
+fn coin_span(target: i16) -> i16 {
+    if target >= 100 { REACH100_SPAN } else { COIN_SPAN }
+}
 
 /// Frames per coin still to get after the nearest one: a course's coins
 /// mostly come in lines, rings and enemy drops a few hundred units apart,
@@ -473,7 +482,7 @@ impl Objective for Coins {
         if self.target >= 100 { 10.0 } else { 2.0 + self.target as f64 / 20.0 }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        s.level == self.level && s.coins < self.target && s.coins >= self.target - COIN_SPAN && !s.has_star(self.course, 6)
+        s.level == self.level && s.coins < self.target && s.coins >= self.target - coin_span(self.target) && !s.has_star(self.course, 6)
     }
     /// [`coins_eta`] to `target`; `Done` at it in the level (v1's
     /// success); the level left (the count resets): `Lost`.
@@ -1082,7 +1091,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if (1..=15).contains(&course) && !b.has_star(course, 6) && b.coins < 100 {
         let target = ((b.coins / 10 + 1) * 10).min(100);
         out.push(Arc::new(Coins { level: b.level, course, target }));
-        if target < 100 && b.coins >= 100 - COIN_SPAN {
+        if target < 100 && b.coins >= 100 - REACH100_SPAN {
             out.push(Arc::new(Coins { level: b.level, course, target: 100 }));
         }
         // OBRRT_TWOSTAR: coins along the way, for two stars a visit.
@@ -1138,6 +1147,29 @@ mod tests {
     use super::*;
     use crate::extra::tech::testkit::{ACT_WALKING, st};
     use obrrt_core::fold;
+
+    /// v93: `Coins::Reach100` only starts within [`REACH100_SPAN`] coins of 100
+    /// (reachable inside its 240f horizon); milestones keep [`COIN_SPAN`].
+    #[test]
+    fn reach100_only_starts_within_its_horizon() {
+        let r100 = Coins { level: LEVEL_SL as u16, course: 10, target: 100 };
+        let mile = Coins { level: LEVEL_SL as u16, course: 10, target: 90 };
+        let at = |coins: i16| {
+            let mut s = st(LEVEL_SL, 1, [0.0; 3], ACT_WALKING);
+            s.coins = coins;
+            s
+        };
+        assert_eq!(r100.kind(), "Coins::Reach100");
+        assert!(!r100.base_criteria(&at(85)), "85c: 15 coins in 240f never met");
+        assert!(!r100.base_criteria(&at(93)));
+        assert!(r100.base_criteria(&at(94)));
+        assert!(r100.base_criteria(&at(99)));
+        assert!(!r100.base_criteria(&at(100)));
+        assert!(mile.base_criteria(&at(75)), "milestones keep the 15-coin span");
+        let mut got = at(97);
+        got.course_stars[9] = 0x40;
+        assert!(!r100.base_criteria(&got), "silent once SL:100c is owned");
+    }
 
     #[test]
     fn pss_under_21_deadline() {

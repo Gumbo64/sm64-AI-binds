@@ -768,10 +768,17 @@ impl Objective for ClusterTour {
     }
 }
 
-/// `Coins::Spawn100NearStar`: companion-aware 100th-coin spawn positioning at `90..=99` coins.
+/// `Coins::Spawn100NearStar`: companion-aware 100th-coin spawn positioning at `95..=99` coins.
+/// v93: was `90..=99` at weight 18 (`25 tried / 0 met` in `Course_SL`, starving `Coin::Collect`
+/// / `Moneybag::DupeOscillate`); now only the last `SPAWN100_SPAN` coins, at weight 6.
 /// Targets the live coin source minimizing `frames_for(dist(s, c)) + 0.9 * frames_for(dist(c, comp_pos))`
 /// and ranks completion via `done_frames` by proximity to the companion star on dry ground,
 /// matching `7310M`'s 95–99c positioning right next to the paired companion star.
+/// Coins short of 100 at which `Coins::Spawn100NearStar` starts (one finisher coin / short tour).
+pub const SPAWN100_SPAN: i16 = 5;
+/// `Coins::Spawn100NearStar` weight (v93: 18 -> 6).
+pub const SPAWN100_WEIGHT: f64 = 6.0;
+
 pub struct Spawn100NearStar {
     level: u16,
     area: u8,
@@ -780,7 +787,7 @@ pub struct Spawn100NearStar {
 
 impl Spawn100NearStar {
     pub fn new(b: &St) -> Option<Spawn100NearStar> {
-        if !crate::extra::missions::twostar::on() || !(90..100).contains(&b.coins) || b.objects.is_none() {
+        if !crate::extra::missions::twostar::on() || !(100 - SPAWN100_SPAN..100).contains(&b.coins) || b.objects.is_none() {
             return None;
         }
         let course = obrrt_core::course_of_level(b.level as u32);
@@ -888,12 +895,12 @@ impl Objective for Spawn100NearStar {
         format!("Spawn100NearStar ({}, {})", self.level, self.area)
     }
     fn obj_weight(&self, _b: &St) -> f64 {
-        18.0
+        SPAWN100_WEIGHT
     }
     fn base_criteria(&self, s: &St) -> bool {
         s.level == self.level
             && s.area == self.area
-            && (90..100).contains(&s.coins)
+            && (100 - SPAWN100_SPAN..100).contains(&s.coins)
             && !s.has_star(self.course, 6)
             && Self::companion_anchor(s, self.course)
                 .and_then(|cp| Self::best_coin_near(s, cp))

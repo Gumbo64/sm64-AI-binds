@@ -5872,7 +5872,7 @@
           {
             "kind": "RngLens",
             "name": "TTCLowerRng",
-            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits).",
+            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits). v93: gen_star120.rs synced to 16 (it still emitted 24v); 12 measured +13 controllable loops in the JP TTC window (JP 1.01% > 1.0% gate), so 16 stays.",
             "params": {
               "level": 14,
               "area": 1,

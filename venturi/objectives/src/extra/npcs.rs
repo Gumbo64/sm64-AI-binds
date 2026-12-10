@@ -994,6 +994,7 @@ const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
 const ACT_HOLD_BUTT_SLIDE: u32 = 0x0084_0454;
 const ACT_BUTT_SLIDE_AIR: u32 = 0x0300_088E;
 const ACT_HOLD_BUTT_SLIDE_AIR: u32 = 0x0100_08A2;
+#[cfg_attr(not(test), allow(dead_code))]
 const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
 /// Mandatory `ACT_PLACING_DOWN` (`0x00000387`) frames forced after `DIALOG_058`
 /// when Mario triggers `tuxies_mother_act_1` still holding Baby Penguin instead
@@ -1035,9 +1036,12 @@ impl ReturnBaby {
     /// right inside/beside Mother Penguin's 300u trigger radius, where Mario has
     /// already released the baby (`s.holding == false`) while `b.held_state != 0`
     /// (`HELD_DROPPED`/`HELD_THROWN`) or mid-crouch-slide awaiting `m.action == 1`.
-    fn baby_crouch_dropped_at_mother(&self, s: &St, b: &Obj, m_pos: [f32; 3]) -> bool {
-        dist(b.pos, m_pos) < MOTHER_RADIUS + 120.0
-            && (b.held_state != 0 || s.action == ACT_CROUCH_SLIDE)
+    fn baby_crouch_dropped_at_mother(&self, _s: &St, b: &Obj, m_pos: [f32; 3]) -> bool {
+        // tuxies_mother_act_0 only switches to action 1 when the baby is within
+        // MOTHER_RADIUS *and* `oHeldState != HELD_FREE`; a FREE baby (already
+        // processed `cur_obj_get_dropped`) or one outside 300u is a dead end that
+        // needs a re-grab, never a near-`Done` state (v93: 26 tried / 0 met).
+        dist(b.pos, m_pos) < MOTHER_RADIUS && b.held_state != 0
     }
 
     fn steep_slope_active(&self, s: &St, m_pos: [f32; 3]) -> bool {
@@ -1162,7 +1166,8 @@ impl Objective for ReturnBaby {
                 && (s.action & obrrt_core::layout::ACT_FLAG_AIR) == 0
                 && !is_butt_slide(s.action)
                 && s.forward_vel > 8.0
-                && s.dist(m.pos) < MOTHER_RADIUS + 80.0
+                && m.action != 0
+                && s.dist(m.pos) < MOTHER_RADIUS
             {
                 return obrrt_core::buttons::Z_TRIG;
             }
@@ -1181,6 +1186,10 @@ impl Objective for ReturnBaby {
     }
     fn exists_in(&self, s: &St) -> bool {
         s.zone() == self.zone && s.find(self.mother).is_some() && self.baby(s).is_some()
+    }
+    /// v93: Mama's star, so `--trial-goal` star pins gate this directive (`ga.rs`).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some(self.star)
     }
     fn kinship(&self) -> u32 {
         10
@@ -1628,7 +1637,19 @@ mod tests {
         near_hold.holding = true;
         near_hold.held_slot = Some(5);
         near_hold.forward_vel = 28.0;
-        assert_eq!(rb.steer_button(&near_hold), obrrt_core::buttons::Z_TRIG);
+        // v93: Mother still in action 0 -> never Z (a pre-trigger drop makes the baby
+        // HELD_FREE and tuxies_mother_act_0 ignores it). Only once she switched to
+        // action 1 (DIALOG_058 pending) is the hands-free Z release safe.
+        assert_eq!(rb.steer_button(&near_hold), 0);
+        let mut near_hold_trig = with(
+            st(LEVEL_CCM, 1, [3180.0, -4653.0, 4630.0], ACT_WALKING),
+            vec![mother(1), mk_baby([3180.0, -4653.0, 4630.0], 1)],
+        );
+        near_hold_trig.frame = 10;
+        near_hold_trig.holding = true;
+        near_hold_trig.held_slot = Some(5);
+        near_hold_trig.forward_vel = 28.0;
+        assert_eq!(rb.steer_button(&near_hold_trig), obrrt_core::buttons::Z_TRIG);
 
         // 2. Exact Z crouch-slide drop frame (`s.holding = false`, `b.held_state = 3` HELD_DROPPED,
         //    `m.action = 0` at d=136u from Mother): must NOT slap +BABY_GRAB_FRAMES (+12f) and must
@@ -1674,6 +1695,45 @@ mod tests {
         assert!(rb.eta(&done_holding, &start, &mut mem).done());
         assert_eq!(rb.done_frames(&done_free, &mem), 0.0);
         assert_eq!(rb.done_frames(&done_holding, &mem), TUXIE_PLACING_DOWN_PENALTY);
+    }
+
+    /// v93 root cause of `Tuxie::ReturnBaby` 26 tried / 0 met (JP CCM V003): the
+    /// directive pressed Z at Mario-dist `< 380u` (outside Mama's 300u trigger) and
+    /// then scored any dropped/crouch-sliding baby within 420u as `Eta 0.5`, a dead
+    /// end (mother act_0 needs `dist < 300 && oHeldState != HELD_FREE`).
+    #[test]
+    fn return_baby_never_drops_outside_trigger_radius_and_free_baby_needs_regrab() {
+        let m_pos = [3310.0, -4653.0, 4731.0];
+        let m0 = obj("bhvTuxiesMother", 3, m_pos, 0, 0);
+        let mk_baby = |pos: [f32; 3], held_state: u32| {
+            let mut b = obj("bhvSmallPenguin", 5, pos, 5, 0);
+            b.id.home = [-850, 3350, -850];
+            b.held_state = held_state;
+            b
+        };
+        let rb = ReturnBaby { baby_home: [-850, 3350, -850], mother: m0.id, zone: (LEVEL_CCM as u16, 1), star: (4, 1) };
+        // 340u from Mama, holding, grounded, moving: must NOT press Z.
+        let band = [m_pos[0] - 340.0, m_pos[1], m_pos[2]];
+        let mut hold = with(st(LEVEL_CCM, 1, band, ACT_WALKING), vec![m0.clone(), mk_baby(band, 1)]);
+        hold.holding = true;
+        hold.held_slot = Some(5);
+        hold.forward_vel = 30.0;
+        hold.frame = 5;
+        assert_eq!(rb.steer_button(&hold), 0, "Z in the 300..380u band drops the baby outside the trigger");
+        let start = hold.clone();
+        let mut mem = Mem::default();
+        // Baby dropped (HELD_DROPPED) at 340u: not a near-Done state.
+        let mut dropped_out = with(st(LEVEL_CCM, 1, band, ACT_CROUCH_SLIDE), vec![m0.clone(), mk_baby(band, 3)]);
+        dropped_out.frame = 6;
+        assert!(rb.eta(&dropped_out, &start, &mut mem).frames() > BABY_GRAB_FRAMES);
+        // Baby already HELD_FREE right beside Mama while Mario crouch-slides: re-grab needed.
+        let near = [m_pos[0] - 150.0, m_pos[1], m_pos[2]];
+        let mut free_near = with(st(LEVEL_CCM, 1, near, ACT_CROUCH_SLIDE), vec![m0.clone(), mk_baby(near, 0)]);
+        free_near.frame = 6;
+        assert!(rb.eta(&free_near, &start, &mut mem).frames() >= BABY_GRAB_FRAMES);
+        assert!(!rb.eta(&free_near, &start, &mut mem).done());
+        // ...and the B re-grab is offered again (Mario on top of the free baby).
+        assert_eq!(rb.steer_button(&free_near), B_BUTTON);
     }
 
     #[test]

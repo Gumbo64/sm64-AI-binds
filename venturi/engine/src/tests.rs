@@ -1197,7 +1197,9 @@ fn jp_painting_rng_lenses_pin_the_measured_hub_seeds() {
     let tree = Tree::load(include_str!("../atlases/star120_jp.json")).unwrap();
     // Coordinates and seeds observed while controllable on the JP replays.
     for (name, area, min_stars, max_stars, pos, seed, timer, timer_mod) in [
-        ("PreWFPaintingRng", 1, 15, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 32),
+        // v88 debloated PreWFPaintingRng gt_mod 32 -> 3 (8 buckets x 32 = 256v broke the
+        // <= 24v RngLens guard); v93 aligns the test with the atlas (8 x 3 = 24v).
+        ("PreWFPaintingRng", 1, 15, 15, [260.0, -198.0, -4450.0], 0xd103, 18421, 3),
         ("PreBoBPaintingRng", 1, 21, 21, [-5172.0, 437.0, -464.0], 0x89a8, 24121, 0),
         ("PreHMCPaintingRng", 3, 44, 52, [2603.0, -1408.0, -2662.0], 0x6c64, 65047, 0),
         ("PreJRBPaintingRng", 1, 67, 67, [4251.0, 307.0, -230.0], 0x649c, 83134, 2),
