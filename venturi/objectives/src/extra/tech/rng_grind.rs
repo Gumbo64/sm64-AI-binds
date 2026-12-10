@@ -23,7 +23,7 @@
 //! Optional `atlas_search --rng-targets <hex,hex,...>` (or decimal) prioritizes hitting
 //! exact target `gRandomSeed16` values (e.g. GPU Op-8 top seeds).
 
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING};
 use obrrt_core::{Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, St, buttons};
@@ -48,8 +48,6 @@ const CAM_TAP_MASK: u16 = buttons::L_CBUTTONS
 
 const HORIZON: usize = 36;
 const MIN_FORWARD_TRAVEL: f32 = 110.0;
-
-static RNG_TARGETS: OnceLock<Vec<u16>> = OnceLock::new();
 
 /// True for Castle hub levels (`L6` Inside Castle, `L16` Castle Grounds, `L26` Castle Courtyard).
 #[inline]
@@ -195,11 +193,11 @@ pub fn parse_rng_targets(s: &str) -> Result<Vec<u16>, String> {
 /// replacement for the removed `OBRRT_RNG_TARGETS` env var). First call wins;
 /// returns false if targets were already installed.
 pub fn set_rng_targets(targets: Vec<u16>) -> bool {
-    RNG_TARGETS.set(targets).is_ok()
+    obrrt_core::rng::set_runtime_rng_targets(targets)
 }
 
 fn rng_targets() -> &'static [u16] {
-    RNG_TARGETS.get().map_or(&[], Vec::as_slice)
+    obrrt_core::rng::runtime_rng_targets()
 }
 
 /// Whether `seed` is one of the configured `--rng-targets`.
@@ -210,6 +208,22 @@ pub fn is_rng_target(seed: u16) -> bool {
 /// Returns `true` when explicit `--rng-targets` seeds were configured for this process.
 pub fn has_rng_targets() -> bool {
     !rng_targets().is_empty()
+}
+
+/// v102: exact minimum LFSR forward step distance from `seed` to the runtime
+/// `--rng-targets` (`None` when no targets are set or none is reachable).
+pub fn rng_target_dist(seed: u16) -> Option<u32> {
+    obrrt_core::rng::min_lfsr_forward_dist(seed, rng_targets())
+}
+
+/// v102: smooth monotone RNG-ladder penalty in `[0, cap]` for an LFSR forward
+/// distance (`0` on an exact hit, `~log2(1 + d)` scaled, capped at `cap`).
+pub fn lfsr_ladder_pen(d: Option<u32>, cap: f64) -> f64 {
+    match d {
+        Some(0) => 0.0,
+        Some(d) => (2.0 + 1.5 * ((1 + d) as f64).log2()).min(cap),
+        None => cap,
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,7 +385,15 @@ impl Objective for RngToggle {
         // Smooth distance-to-goal: strongly rewards mutating RNG while advancing
         // forward (penalizing standing still so GA finds 0f / 1-2f micro-toggles).
         let rem_fwd = (MIN_FORWARD_TRAVEL - fwd).max(0.0) / 32.0;
-        let rng_pen = if mutated { 0.0 } else { 25.0 };
+        // v102: with runtime `--rng-targets`, a monotone LFSR-distance ladder
+        // (exact forward step distance) instead of a flat 25-frame cliff.
+        let rng_pen = if mutated {
+            0.0
+        } else if has_rng_targets() {
+            lfsr_ladder_pen(rng_target_dist(s.rng_seed), 25.0) as f32
+        } else {
+            25.0
+        };
         let stall_pen = if !moving && elapsed > 4 { 10.0 } else { 0.0 };
         Eta::Frames((rem_fwd + rng_pen + stall_pen) as f64)
     }

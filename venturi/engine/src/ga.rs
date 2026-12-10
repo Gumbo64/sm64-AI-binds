@@ -268,6 +268,26 @@ fn mission_star_target(kind: &str, key: &str) -> Option<(i16, u8)> {
 /// Returns `true` if a `(course, index)` star target is already owned in
 /// `st.course_stars` OR conflicts with a `TrialGoal::Stars` required course
 /// bitmask when no spare stars remain (`st.stars + missing_cnt >= n`).
+/// v102: per-Stage directive weight floor for `Rng::DustBurn` in the castle hubs
+/// (`L6`/`L16`/`L26`) while runtime `--rng-targets` are active.
+pub(crate) const RNG_DIAL_HUB_DUST_BURN_WEIGHT: f64 = 2.0;
+
+/// v102: `RrCarpet::Ride` only leads to RR stars `0,1,3,4,5` (and RR 100c coins).
+/// Gate it off when `--trial-goal` pins RR stars, none of the still-missing
+/// required ones is a carpet star (nor `RR:7` 100c), and there are no spare stars.
+pub(crate) fn rr_ride_gated_off(st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
+    let Some(crate::config::TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
+        return false;
+    };
+    let req = req_stars[14];
+    if req == 0 {
+        return false;
+    }
+    let missing = req & !st.course_stars[14];
+    let leads = obrrt_objectives::extra::rides::rr::ride_leads_mask() | 0x40;
+    missing != 0 && missing & leads == 0 && st.stars + missing.count_ones() as i16 >= n
+}
+
 pub(crate) fn star_target_gated_off(
     course: i16,
     index: u8,
@@ -928,6 +948,7 @@ fn eligible_with_bindings_opts(
             if mission_star_gated_off(okind, &o.key(), st, trial_goal)
                 || o.target_star().is_some_and(|(c, i)| star_target_gated_off(c, i, st, trial_goal))
                 || hub_target_gated_off(o.as_ref(), st, trial_goal)
+                || (okind == "RrCarpet::Ride" && rr_ride_gated_off(st, trial_goal))
             {
                 return None;
             }
@@ -1184,6 +1205,17 @@ fn eligible_with_bindings_opts(
                 && tree.is_none_or(|t| t.stage_directive_weight(st, "Rng::Toggle").is_none())
             {
                 fm = fm.max(4.0);
+            }
+            // v102: runtime `--rng-targets` hub RNG dialing. `Rng::DustBurn` is the only
+            // directive that deliberately burns `+12..+32` calls on a leash before the
+            // painting/cage fade; the atlas' global `0.15` (tuned for normal searches) left it
+            // at 1 try in a 10-min `L6A2` dial. Floor it in the castle hubs (an explicit stage
+            // `0.0` still disables it above).
+            if okind == "Rng::DustBurn"
+                && obrrt_objectives::extra::tech::rng_grind::has_rng_targets()
+                && matches!(st.level, 6 | 16 | 26)
+            {
+                fm = fm.max(RNG_DIAL_HUB_DUST_BURN_WEIGHT);
             }
             if okind == "Tech::ShellRejump" && shell_window_boost {
                 fm *= 5.0;
@@ -1701,6 +1733,25 @@ pub(crate) fn run_directive_job(
 mod speedbuild_ga_tests {
     use super::*;
     use rand::SeedableRng;
+
+    #[test]
+    fn v102_rr_carpet_ride_gated_off_for_non_carpet_rr_star_goal() {
+        let mut st = St { level: 15, area: 1, stars: 109, ..Default::default() };
+        st.course_stars[14] = 0b0000_0011; // RR stars 0,1 owned
+        // US V110 `stars:110+RR:3` (RR star index 2: maze, no carpet) -> gated off.
+        let g = crate::config::TrialGoal::parse("stars:110+RR:3").unwrap();
+        assert!(rr_ride_gated_off(&st, Some(g)));
+        // Carpet star (RR:5 -> index 4) -> kept; no RR filter / no goal -> kept.
+        assert!(!rr_ride_gated_off(&st, Some(crate::config::TrialGoal::parse("stars:110+RR:5").unwrap())));
+        assert!(!rr_ride_gated_off(&st, Some(crate::config::TrialGoal::parse("stars:110").unwrap())));
+        assert!(!rr_ride_gated_off(&st, None));
+        // Spare stars (n far ahead) -> kept.
+        assert!(!rr_ride_gated_off(&st, Some(crate::config::TrialGoal::parse("stars:115+RR:3").unwrap())));
+        // RR route directives are now gated by the generic target_star gate.
+        assert!(star_target_gated_off(15, 3, &st, Some(g)), "RrSwing::Cross off for RR:3 goal");
+        assert!(star_target_gated_off(15, 4, &st, Some(g)), "RrTriangles::Climb off for RR:3 goal");
+        assert!(RNG_DIAL_HUB_DUST_BURN_WEIGHT >= 1.5);
+    }
     use serde_json::json;
 
     #[test]

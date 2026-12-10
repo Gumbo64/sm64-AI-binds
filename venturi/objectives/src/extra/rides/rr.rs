@@ -120,6 +120,11 @@ fn project(path: &[[f32; 3]], p: [f32; 3]) -> (f32, f32, f32) {
 /// RR star but the 100 coins is missing: the carpets are RR's way between its islands, and once the ship and big
 /// house stars were had (t1 steps 749, 751) no carpet objective was generated at all and the trees stopped short
 /// of the swing, triangles and cannon (agent rr3: nearest nodes 700-1200 from their starts).
+/// v102: bitmask (`1 << star index`) of the RR stars any carpet ride leads to.
+pub fn ride_leads_mask() -> u8 {
+    [1u32, 7, 8].iter().flat_map(|&p| leads(p).0.iter()).fold(0u8, |m, &i| m | (1 << i))
+}
+
 fn leads(path: u32) -> (&'static [u8], f64) {
     match path {
         8 => (&[0, 1, 3, 4, 5], 30.0),
@@ -419,6 +424,12 @@ impl Objective for RrRoute {
     fn obj_weight(&self, _b: &St) -> f64 {
         self.r.weight()
     }
+    /// v102: the route ends on this RR star (course 15), so `venturi` gates it off
+    /// when `--trial-goal` pins a *different* RR star (US `RR:2` visit was offered
+    /// `RrSwing::Cross` 20/0; `RR:3` visit `RrTriangles::Climb` 20/0).
+    fn target_star(&self) -> Option<(i16, u8)> {
+        Some((15, self.r.star()))
+    }
     fn base_criteria(&self, s: &St) -> bool {
         s.zone() == self.zone && self.r.open(s) && !self.r.done(s)
     }
@@ -468,5 +479,21 @@ impl Objective for RrRoute {
             }
         }
         chain.last().copied()
+    }
+}
+
+#[cfg(test)]
+mod v102_tests {
+    use super::*;
+
+    #[test]
+    fn rr_routes_declare_their_target_star() {
+        for (r, idx, kind) in [(Route::Triangles, 4u8, "RrTriangles::Climb"), (Route::Swing, 3, "RrSwing::Cross")] {
+            let o = RrRoute { zone: (LEVEL_RR as u16, 1), r };
+            assert_eq!(o.kind(), kind);
+            assert_eq!(o.target_star(), Some((15, idx)));
+        }
+        // Carpets lead to RR stars 0,1,3,4,5 but never to star 2 (maze coins).
+        assert_eq!(ride_leads_mask(), 0b0011_1011);
     }
 }

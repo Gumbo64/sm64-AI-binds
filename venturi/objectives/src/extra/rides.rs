@@ -43,7 +43,7 @@ mod chest;
 mod common;
 mod platform;
 mod ring;
-pub(crate) mod rr;
+pub mod rr;
 mod shell;
 pub mod water;
 

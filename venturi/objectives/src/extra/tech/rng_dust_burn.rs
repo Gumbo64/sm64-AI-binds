@@ -20,7 +20,7 @@ use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING};
 use obrrt_core::rng::calls_between;
 use obrrt_core::{Eta, GaBudget, Mem, Objective, St, buttons};
 
-use super::rng_grind::has_rng_targets;
+use super::rng_grind::{has_rng_targets, lfsr_ladder_pen, rng_target_dist};
 
 const ACT_WALKING: u32 = 0x0400_0440;
 
@@ -85,6 +85,31 @@ impl RngDustBurn {
         calls_between(self.start_rng, s.rng_seed).unwrap_or((s.rng_seed != self.start_rng) as u32)
     }
 
+    /// v102 LFSR ladder (runtime `--rng-targets` active): `Done` on an exact
+    /// target hit, or after `>= MIN_BURN_CALLS` burned that moved strictly closer
+    /// to the nearest target without overshooting it; `Lost` once a burst
+    /// overshoots every target (the forward distance wraps to `~65k`). The ETA
+    /// decreases monotonically with the exact forward LFSR distance.
+    fn ladder_eta(&self, rng: u16, burned: u32, leash: f32, leash_pen: f64) -> Eta {
+        let d0 = rng_target_dist(self.start_rng);
+        let d = rng_target_dist(rng);
+        let on_leash = leash <= LEASH;
+        if d == Some(0) && on_leash {
+            return Eta::Done;
+        }
+        if let (Some(d0), Some(d)) = (d0, d) {
+            let overshoot = burned > d0;
+            if overshoot {
+                return Eta::Lost;
+            }
+            if burned >= MIN_BURN_CALLS && d < d0 && on_leash {
+                return Eta::Done;
+            }
+        }
+        let rem = MIN_BURN_CALLS.saturating_sub(burned) as f64 / 2.0;
+        Eta::Frames(rem.min(4.0) + lfsr_ladder_pen(d, 30.0) + leash_pen + 1.0)
+    }
+
     fn leash_dist(&self, s: &St) -> f32 {
         let dx = s.pos[0] - self.anchor[0];
         let dz = s.pos[2] - self.anchor[2];
@@ -123,12 +148,14 @@ impl Objective for RngDustBurn {
             return Eta::Lost;
         }
         let burned = self.burned(s);
-        let hit_target = has_rng_targets() && super::rng_grind::is_rng_target(s.rng_seed);
-        if (hit_target || burned >= MIN_BURN_CALLS) && leash <= LEASH {
+        let leash_pen = ((leash - LEASH).max(0.0) / 32.0) as f64;
+        if has_rng_targets() {
+            return self.ladder_eta(s.rng_seed, burned, leash, leash_pen);
+        }
+        if burned >= MIN_BURN_CALLS && leash <= LEASH {
             return Eta::Done;
         }
         let rem = MIN_BURN_CALLS.saturating_sub(burned) as f64 / 2.0;
-        let leash_pen = ((leash - LEASH).max(0.0) / 32.0) as f64;
         Eta::Frames(rem + leash_pen + 1.0)
     }
 
@@ -253,5 +280,46 @@ mod tests {
         let mut other = enough.clone();
         other.level = 6;
         assert_eq!(d.eta(&other, &s0, &mut mem), Eta::Lost);
+    }
+
+    #[test]
+    fn dust_burn_ladder_eta_is_monotone_and_never_overshoots() {
+        // Pure ladder helpers (the runtime target OnceLock is never set in unit tests).
+        let target = 0xba8du16;
+        let back = |n: u32| {
+            // The seed `n` calls before `target`.
+            let mut s = 0u16;
+            let ti = obrrt_core::rng::cycle_index(target).unwrap();
+            let want = (ti + obrrt_core::rng::RNG_CYCLE_LEN - n) % obrrt_core::rng::RNG_CYCLE_LEN;
+            for _ in 0..want {
+                s = random_u16(s);
+            }
+            s
+        };
+        let mut prev = f64::INFINITY;
+        for d in [43u32, 27, 11, 3, 0] {
+            let seed = back(d);
+            let dist = obrrt_core::rng::min_lfsr_forward_dist(seed, &[target]);
+            assert_eq!(dist, Some(d));
+            let pen = lfsr_ladder_pen(dist, 30.0);
+            assert!(pen < prev, "ladder pen strictly decreases: d={d} pen={pen} prev={prev}");
+            prev = pen;
+        }
+        assert_eq!(lfsr_ladder_pen(Some(0), 30.0), 0.0);
+        assert_eq!(obrrt_core::rng::lfsr_forward_dist(0x1f67, 0xba8d), Some(43));
+    }
+
+    #[test]
+    fn dust_burn_generated_in_l6a2_and_l26a1() {
+        for (level, area) in [(6u16, 2u8), (26, 1)] {
+            let mut s = hub(level, 30.0);
+            s.area = area;
+            let mut out = Vec::new();
+            RngDustBurn::generate_level(&s, &mut out);
+            assert_eq!(out.len(), 1, "L{level}A{area}");
+            assert!(out[0].base_criteria(&s));
+            let mut mem = Mem::default();
+            assert!(matches!(out[0].eta(&s, &s, &mut mem), Eta::Frames(_)));
+        }
     }
 }

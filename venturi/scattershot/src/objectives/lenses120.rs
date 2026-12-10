@@ -2901,12 +2901,25 @@ impl Objective for HubDustLane {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        self.eval_with_targets(st, cx, obrrt_core::rng::runtime_rng_targets());
+    }
+}
+
+impl HubDustLane {
+    /// [`Objective::eval`] against an explicit runtime `--rng-targets` set. v102: with
+    /// runtime targets the `rng` field becomes the monotone LFSR-distance tier
+    /// (`0..=8`) instead of the cycle-offset bucket; legacy key otherwise.
+    pub(crate) fn eval_with_targets(&self, st: &St, cx: &mut Cx, runtime_targets: &[u16]) {
         if !self.active(st) {
             return;
         }
-        let idx = obrrt_core::rng::cycle_index(st.rng_seed).unwrap_or(st.rng_seed as u32);
-        let buckets = self.rng_buckets.clamp(1, HUB_DUST_LANE_MAX_BUCKETS);
-        cx.put(0, ((idx / self.call_span.max(1)) % buckets) as i32);
+        if let Some(tier) = super::lens::hub_ladder_tier(Some(self.level), st.rng_seed, runtime_targets) {
+            cx.put(0, tier);
+        } else {
+            let idx = obrrt_core::rng::cycle_index(st.rng_seed).unwrap_or(st.rng_seed as u32);
+            let buckets = self.rng_buckets.clamp(1, HUB_DUST_LANE_MAX_BUCKETS);
+            cx.put(0, ((idx / self.call_span.max(1)) % buckets) as i32);
+        }
         if self.track_dust {
             cx.put(1, is_dust_action(st) as i32);
         }

@@ -73,6 +73,67 @@ pub fn calls_between(from: u16, to: u16) -> Option<u32> {
     Some((b + RNG_CYCLE_LEN - a) % RNG_CYCLE_LEN)
 }
 
+/// v102: exact SM64 LFSR forward step distance `from -> to` (`0..RNG_CYCLE_LEN`),
+/// via the precomputed O(1) 65,536-entry cycle index table. An off-cycle `from`
+/// (the `22026` reset and the short tails feeding the cycle) is first walked
+/// forward onto the cycle (counting those calls); `None` if `to` is off-cycle and
+/// not on that tail.
+pub fn lfsr_forward_dist(from: u16, to: u16) -> Option<u32> {
+    let mut s = from;
+    let mut pre = 0u32;
+    while cycle_index(s).is_none() {
+        if s == to {
+            return Some(pre);
+        }
+        if pre >= 64 {
+            return None;
+        }
+        s = random_u16(s);
+        pre += 1;
+    }
+    calls_between(s, to).map(|d| d + pre)
+}
+
+/// Minimum [`lfsr_forward_dist`] from `from` to any of `targets` (`None` if
+/// `targets` is empty or every target is unreachable).
+pub fn min_lfsr_forward_dist(from: u16, targets: &[u16]) -> Option<u32> {
+    targets.iter().filter_map(|&t| lfsr_forward_dist(from, t)).min()
+}
+
+/// Number of log-LFSR-distance tiers emitted by [`lfsr_dist_tier`] (`<= 12v`).
+pub const LFSR_DIST_TIERS: i32 = 9;
+
+/// Compact monotone log tier of a forward LFSR distance: `0` exact hit,
+/// `1..=2 -> 1`, `3..=6 -> 2`, `7..=14 -> 3`, `15..=30 -> 4`, `31..=64 -> 5`,
+/// `65..=160 -> 6`, `161..=512 -> 7`, `>512` / unreachable `-> 8`.
+pub fn lfsr_dist_tier(d: Option<u32>) -> i32 {
+    match d {
+        Some(0) => 0,
+        Some(1..=2) => 1,
+        Some(3..=6) => 2,
+        Some(7..=14) => 3,
+        Some(15..=30) => 4,
+        Some(31..=64) => 5,
+        Some(65..=160) => 6,
+        Some(161..=512) => 7,
+        _ => 8,
+    }
+}
+
+static RUNTIME_RNG_TARGETS: std::sync::OnceLock<Vec<u16>> = std::sync::OnceLock::new();
+
+/// v102: process-wide runtime `--rng-targets` seeds (single source of truth for
+/// `obrrt-objectives` directives and `scattershot` lenses). First call wins;
+/// returns `false` if already installed. Never baked into atlas JSON.
+pub fn set_runtime_rng_targets(targets: Vec<u16>) -> bool {
+    RUNTIME_RNG_TARGETS.set(targets).is_ok()
+}
+
+/// The runtime `--rng-targets` (empty for normal searches and `audit-atlas`).
+pub fn runtime_rng_targets() -> &'static [u16] {
+    RUNTIME_RNG_TARGETS.get().map_or(&[], Vec::as_slice)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -102,5 +163,29 @@ mod tests {
             got.sort_unstable();
             assert_eq!(got, want, "seed {next:#06x}");
         }
+    }
+
+    #[test]
+    fn lfsr_forward_dist_table_and_tiers() {
+        assert_eq!(lfsr_forward_dist(0x1f67, 0xba8d), Some(43));
+        assert_eq!(lfsr_forward_dist(0xba8d, 0xba8d), Some(0));
+        let mut s = 0x1f67u16;
+        for n in 0..200u32 {
+            assert_eq!(lfsr_forward_dist(0x1f67, s), Some(n));
+            s = random_u16(s);
+        }
+        // Off-cycle 22026 resets to the cycle (seed 0 path).
+        assert_eq!(lfsr_forward_dist(22026, random_u16(22026)), Some(1));
+        assert_eq!(min_lfsr_forward_dist(0x1f67, &[]), None);
+        assert_eq!(min_lfsr_forward_dist(0x1f67, &[0x1f67, 0xba8d]), Some(0));
+        let tiers: Vec<i32> = [43, 27, 11, 3, 0].iter().map(|&d| lfsr_dist_tier(Some(d))).collect();
+        assert_eq!(tiers, vec![5, 4, 3, 2, 0]);
+        let mut prev = -1;
+        for d in 0..70000u32 {
+            let t = lfsr_dist_tier(Some(d));
+            assert!(t >= prev && t < LFSR_DIST_TIERS);
+            prev = t;
+        }
+        assert_eq!(lfsr_dist_tier(None), 8);
     }
 }

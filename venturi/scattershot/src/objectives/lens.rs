@@ -414,6 +414,18 @@ fn sorted_target_gt_mods<'de, D: serde::Deserializer<'de>>(input: D) -> Result<V
     Ok(mods)
 }
 
+/// v102: runtime `--rng-targets` LFSR-proximity tier for castle-hub RNG lenses
+/// (`L6`/`L16`/`L26`, pre-painting/cage). `None` (legacy key, 100% unchanged)
+/// when `targets` is empty or the lens is not a hub lens; otherwise the compact
+/// monotone log tier `0..=8` of the exact forward LFSR distance to the nearest
+/// target (`0` = exact hit). Zero hardcoded atlas seeds, zero spatial grid.
+pub(crate) fn hub_ladder_tier(level: Option<u16>, seed: u16, targets: &[u16]) -> Option<i32> {
+    if targets.is_empty() || !matches!(level, Some(6 | 16 | 26)) {
+        return None;
+    }
+    Some(obrrt_core::rng::lfsr_dist_tier(obrrt_core::rng::min_lfsr_forward_dist(seed, targets)))
+}
+
 impl RngLens {
     fn conditions_met(&self, st: &St) -> bool {
         if let Some(l) = self.level && st.level != l {
@@ -523,6 +535,13 @@ impl Objective for RngLens {
     }
 
     fn eval(&self, st: &St, cx: &mut Cx) {
+        self.eval_with_targets(st, cx, obrrt_core::rng::runtime_rng_targets());
+    }
+}
+
+impl RngLens {
+    /// [`Objective::eval`] against an explicit runtime `--rng-targets` set (pure, testable).
+    pub(crate) fn eval_with_targets(&self, st: &St, cx: &mut Cx, runtime_targets: &[u16]) {
         if !self.active(st) {
             return;
         }
@@ -547,8 +566,15 @@ impl Objective for RngLens {
         let has_gt_targets = self.gt_mod > 0 && !self.target_gt_mods.is_empty();
         let seed_match = !has_seed_targets || self.target_seeds.binary_search(&st.rng_seed).is_ok();
         let gt_match = !has_gt_targets || gt_phase.is_some_and(|g| self.target_gt_mods.binary_search(&g).is_ok());
-        let is_hit = (has_seed_targets || has_gt_targets) && seed_match && gt_match;
-        let rng_val = if self.rng_buckets >= 65_536 {
+        let ladder = if self.rng_buckets < 65_536 {
+            hub_ladder_tier(self.level, st.rng_seed, runtime_targets)
+        } else {
+            None
+        };
+        let is_hit = ((has_seed_targets || has_gt_targets) && seed_match && gt_match) || ladder == Some(0);
+        let rng_val = if let Some(tier) = ladder {
+            tier
+        } else if self.rng_buckets >= 65_536 {
             i32::from(st.rng_seed)
         } else if is_hit {
             // Collapse all target-basin hits into a single Milestone Lane (`rng=0, hit=1`),
@@ -1193,5 +1219,46 @@ mod tests {
         let mut done = st([-660.0, 1820.0, -143.0], 20.0, 6, 2, 1);
         done.course_stars[10] = 0x7F;
         assert!(fields(&done).is_empty(), "WDWPaintingHeight must be silent once course 11 is complete");
+    }
+}
+
+#[cfg(test)]
+mod v102_hub_ladder_tests {
+    use super::hub_ladder_tier;
+    use obrrt_core::rng::{RNG_CYCLE_LEN, cycle_index, random_u16};
+
+    fn before(target: u16, n: u32) -> u16 {
+        let want = (cycle_index(target).unwrap() + RNG_CYCLE_LEN - n) % RNG_CYCLE_LEN;
+        (0..want).fold(0u16, |s, _| random_u16(s))
+    }
+
+    #[test]
+    fn empty_runtime_targets_keep_the_legacy_key() {
+        // Unit tests never install runtime targets: the live lens path is legacy.
+        assert!(obrrt_core::rng::runtime_rng_targets().is_empty());
+        for lvl in [Some(6), Some(16), Some(26), Some(10), None] {
+            for seed in [0u16, 0x1f67, 0xba8d, 0x3f3e] {
+                assert_eq!(hub_ladder_tier(lvl, seed, &[]), None);
+            }
+        }
+    }
+
+    #[test]
+    fn runtime_targets_give_monotone_ladder_tiers_in_hubs_only() {
+        let target = 0xba8du16;
+        let tiers: Vec<i32> = [43u32, 27, 11, 3, 0]
+            .iter()
+            .map(|&d| hub_ladder_tier(Some(26), before(target, d), &[target]).unwrap())
+            .collect();
+        assert_eq!(tiers, vec![5, 4, 3, 2, 0]);
+        assert!(tiers.windows(2).all(|w| w[0] > w[1]), "strictly monotone {tiers:?}");
+        assert_eq!(hub_ladder_tier(Some(6), 0x1f67, &[target]), Some(5), "dist(0x1f67,0xba8d)=43");
+        // <= 12v over the whole seed space.
+        let all: std::collections::HashSet<i32> =
+            (0..=u16::MAX).map(|s| hub_ladder_tier(Some(6), s, &[target]).unwrap()).collect();
+        assert!(all.len() <= 12, "{all:?}");
+        // Non-hub lenses (in-course discovery) are never re-keyed.
+        assert_eq!(hub_ladder_tier(Some(4), 0x1f67, &[target]), None);
+        assert_eq!(hub_ladder_tier(None, 0x1f67, &[target]), None);
     }
 }
