@@ -1584,7 +1584,7 @@ const WALK_HOME_SPEED: f32 = 5.0;
 /// existed, so `SL:100c` never got past ~30-40 coins on the US `D_SL = -24`
 /// line (`sl_k40_corridor_off_v115_clean`: `SLMeadowLastCoin` never lit up at
 /// >= 80c). Dupe until the whole meadow is awake instead.
-const HARVEST_MIN_BAGS: usize = 16;
+const HARVEST_MIN_BAGS: usize = 10;
 /// Landing on a hopping bag: a jump onto it (~2/3 s), as `Moneybag::Stomp`.
 const STOMP_FRAMES: f64 = 20.0;
 /// Aim this far above a bag's origin to land on its top hitbox.
@@ -1738,7 +1738,7 @@ impl Objective for MoneybagDupeOscillate {
         s.zone() == self.zone
             && !s.has_star(10, 6)
             && s.coins < DUPE_MAX_COINS
-            && self.count(s) < DUPE_MAX_BAGS
+            && (self.count(s) < DUPE_MAX_BAGS || self.harvest(s) || self.bags(s).next().is_some())
             && (self.bags(s).next().is_some() || dist(s.pos, SL_MONEYBAG_SITE) < 2200.0)
     }
     fn ga_budget(&self) -> Option<GaBudget> {
@@ -1752,9 +1752,10 @@ impl Objective for MoneybagDupeOscillate {
         if s.coins >= 100 {
             return Eta::Done;
         }
-        // Harvest phase: once bags are plentiful, a stomp's 5 coins (or the
-        // bag entering its death action) completes it.
-        if self.harvest(start) {
+        // Harvest phase: once bags are plentiful (or pool is full at >= DUPE_MAX_BAGS),
+        // kill bags and collect coins instead of duping more.
+        let pool_full = self.count(start) >= DUPE_MAX_BAGS;
+        if self.harvest(start) || pool_full {
             if gained >= 5 || self.bags(s).any(|o| o.action == MONEYBAG_ACT_DEATH) {
                 return Eta::Done;
             }
@@ -1767,6 +1768,10 @@ impl Objective for MoneybagDupeOscillate {
                     STOMP_FRAMES
                 };
                 return Eta::Frames(frames_for(dist(s.pos, bag.pos)) + extra);
+            }
+            // Pool full but all copies currently hidden: dash into <400u to wake & kill.
+            if pool_full {
+                return Eta::Frames(frames_for(dist(s.pos, self.anchor(s))) + 12.0);
             }
         }
         if gained >= 10 {
@@ -1802,7 +1807,7 @@ impl Objective for MoneybagDupeOscillate {
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         // Harvest phase: grab the coins a killed bag dropped, else line up
         // above the nearest awake bag to stomp it.
-        if self.harvest(s) {
+        if self.harvest(s) || self.count(s) >= DUPE_MAX_BAGS {
             if let Some(c) = self.harvest_coin(s) {
                 return Some(c.pos);
             }
@@ -1811,6 +1816,9 @@ impl Objective for MoneybagDupeOscillate {
                 // `STOMP_AIM_UP` would hop over it and dismount.
                 let up = if self.riding_shell(s) { SHELL_HIT_UP } else { STOMP_AIM_UP };
                 return Some([bag.pos[0], bag.pos[1] + up, bag.pos[2]]);
+            }
+            if self.count(s) >= DUPE_MAX_BAGS {
+                return Some(self.anchor(s));
             }
         }
         if let Some(c) = self.nearest_coin(s) {
@@ -2256,7 +2264,14 @@ mod tests {
         assert!(MoneybagDupeOscillate::new(&c95).is_none());
         let mut full = s.clone();
         full.objects = Some(std::sync::Arc::new((1..=25).map(bag).collect()));
-        assert!(!d.base_criteria(&full), "25 bags loaded: silent");
+        // v115: at 25 bags with coins < 95, stay active in HARVEST mode (do NOT
+        // go silent and abandon 125 coins of live Moneybags!), and never reward
+        // over-duping.
+        assert!(d.base_criteria(&full), "25 bags loaded at 60c: stay active to harvest them");
+        assert!(d.harvest(&full), "25 bags loaded: must be in harvest phase");
+        let mut full_more = full.clone();
+        full_more.objects = Some(std::sync::Arc::new((1..=26).map(bag).collect()));
+        assert!(!matches!(d.eta(&full_more, &full, &mut Mem::default()), Eta::Done), "pool full must NOT reward extra duping");
         let mut f24 = s.clone();
         f24.objects = Some(std::sync::Arc::new((1..=24).map(bag).collect()));
         assert!(d.base_criteria(&f24));
