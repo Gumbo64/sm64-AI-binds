@@ -3265,6 +3265,8 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
         let mut low = sl(79, false);
         low.red_coins = 8;
         assert!(!t.key(&low).iter().any(|e| e.0 == lid), "{rom} SLMeadowLastCoin must be silent at 79c");
+        low.coins = 84;
+        assert!(!t.key(&low).iter().any(|e| e.0 == lid), "{rom} SLMeadowLastCoin must be silent at 84c (v116)");
         let mut seen = std::collections::BTreeSet::new();
         for coins in 80..=99i16 {
             for reds in 0..=8i16 {
@@ -3275,7 +3277,8 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
                 }
             }
         }
-        assert_eq!(seen.len(), 24, "{rom} SLMeadowLastCoin must be exactly 24v: {seen:?}");
+        // v116 debloat: 4 coin tiers x 2 red buckets (v115 live: 24v at 82-92% of cells).
+        assert_eq!(seen.len(), 8, "{rom} SLMeadowLastCoin must be exactly 8v: {seen:?}");
         let mut five = sl(85, false);
         five.red_coins = 5;
         let mut eight = sl(85, false);
@@ -3627,10 +3630,17 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
         assert_eq!(t.directive_weight(&wdw(visit_100c, 40), "Coins::ClusterTour"), Some(32.0), "{rom}: coin lane intact");
 
         // 3. SLShell max_coins 79 -> SLMeadowLastCoin from 80c, no overlap.
-        assert_eq!(find(&v, "SLShell").unwrap()["params"]["max_coins"], serde_json::json!(79), "{rom}: SLShell max_coins");
-        let shell = obj("bhvKoopaShell", 1, [-2500.0, 1150.0, -3900.0]);
+        // v116: hand-off moved to 84c/85c, SLShell silent inside the Moneybag meadow box.
+        assert_eq!(find(&v, "SLShell").unwrap()["params"]["max_coins"], serde_json::json!(84), "{rom}: SLShell max_coins");
+        assert_eq!(
+            find(&v, "SLShell").unwrap()["params"]["exclude_box"],
+            serde_json::json!([-3800.0, -5400.0, -800.0, -2400.0]),
+            "{rom}: SLShell meadow exclude_box"
+        );
+        // v116: shell + Mario east of the meadow box (`x > -800`): SLShell's own turf.
+        let shell = obj("bhvKoopaShell", 1, [-400.0, 1150.0, -3900.0]);
         let ride = |coins: i16| {
-            let mut s = with_objects(st([-2400.0, 1177.0, -4200.0], 40.0, 10, 1, 2), vec![shell.clone()]);
+            let mut s = with_objects(st([-300.0, 1177.0, -4200.0], 40.0, 10, 1, 2), vec![shell.clone()]);
             s.course = 10;
             s.stars = 94;
             s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
@@ -3639,9 +3649,15 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
         };
         let (sh, lc) = (id("SLShell"), id("SLMeadowLastCoin"));
         assert!(!vals(&ride(60), sh).is_empty(), "{rom}: SLShell live at 60c");
-        assert!(!vals(&ride(79), sh).is_empty(), "{rom}: SLShell live at 79c");
-        assert!(vals(&ride(79), lc).is_empty(), "{rom}: SLMeadowLastCoin silent at 79c");
-        for c in [80, 90, 99] {
+        assert!(!vals(&ride(84), sh).is_empty(), "{rom}: SLShell live at 84c");
+        assert!(vals(&ride(84), lc).is_empty(), "{rom}: SLMeadowLastCoin silent at 84c");
+        // v116: riding inside the meadow box -> SLShell silent at every coin count.
+        for c in [25, 60, 84] {
+            let mut m = ride(c);
+            m.pos = [-1100.0, 1177.0, -4200.0];
+            assert!(vals(&m, sh).is_empty(), "{rom}: SLShell silent in the meadow at {c}c");
+        }
+        for c in [85, 90, 99] {
             assert!(vals(&ride(c), sh).is_empty(), "{rom}: SLShell silent at {c}c");
             assert!(!vals(&ride(c), lc).is_empty(), "{rom}: SLMeadowLastCoin live at {c}c");
         }

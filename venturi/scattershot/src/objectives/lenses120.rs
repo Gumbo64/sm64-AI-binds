@@ -1993,6 +1993,39 @@ pub struct SLMeadowLastCoin {
     /// Highest coin count that opens the lens (default 99: `100c` is the dance).
     #[serde(default = "default_last_coin_max")]
     pub max_coins: i16,
+    /// v116: coin tiers. `8` (default, v110): `>= 8` left, then one tier per
+    /// coin `93..=99c`. `4` (coarse): `>= 8` left / `4..=7` (`93..=96c`) /
+    /// `2..=3` (`97..=98c`) / `1` (`99c`). Anything else is clamped to `8`.
+    #[serde(default = "default_last_coin_tiers")]
+    pub coin_tiers: u8,
+    /// v116: red-coin buckets. `3` (default, v109): `< 6 / 6..=7 / >= 8`.
+    /// `2`: `< 7 / >= 7` ("at most the 100th-coin red left" — with the v116
+    /// pre-100c last-red guard the 8th red is only taken at `>= 98c`).
+    #[serde(default = "default_last_coin_red_buckets")]
+    pub red_buckets: u8,
+}
+
+fn default_last_coin_tiers() -> u8 {
+    8
+}
+fn default_last_coin_red_buckets() -> u8 {
+    3
+}
+
+/// v116: coarse 4-tier variant of [`last_coin_rem_tier`]
+/// (`>= 8` left / `4..=7` / `2..=3` / `1`).
+pub fn last_coin_rem_tier4(coins: i16) -> i32 {
+    match (100 - coins).clamp(1, 20) {
+        r if r >= 8 => 0,
+        4..=7 => 1,
+        2..=3 => 2,
+        _ => 3,
+    }
+}
+
+/// v116: 2-bucket variant of [`last_coin_red_bucket`] (`< 7 / >= 7` reds).
+pub fn last_coin_red_bucket2(reds: i16) -> i32 {
+    (reds >= 7) as i32
 }
 
 fn default_last_coin_min() -> i16 {
@@ -2031,7 +2064,13 @@ impl SLMeadowLastCoin {
         {
             return None;
         }
-        Some(last_coin_rem_tier(st.coins) * 3 + last_coin_red_bucket(st.red_coins))
+        let tier = if self.coin_tiers == 4 { last_coin_rem_tier4(st.coins) } else { last_coin_rem_tier(st.coins) };
+        let (buckets, red) = if self.red_buckets == 2 {
+            (2, last_coin_red_bucket2(st.red_coins))
+        } else {
+            (3, last_coin_red_bucket(st.red_coins))
+        };
+        Some(tier * buckets + red)
     }
 }
 
@@ -2592,6 +2631,40 @@ mod sl_meadow_last_coin_tests {
         let mut b = sl(90, 4);
         b.pos = [6000.0, -5000.0, 6000.0];
         assert_eq!(key(&t, &b), a, "SLMeadowLastCoin must be non-spatial");
+    }
+
+    /// v116: `coin_tiers: 4` + `red_buckets: 2` + `min_coins: 85` -> `<= 8v`
+    /// (the v115 live runs flagged the 24v lens at 82-92% of all cells).
+    #[test]
+    fn v116_sl_meadow_last_coin_coarse_is_8v_and_silent_below_85c() {
+        let t = Tree::load(
+            r#"{"kind":"Root","params":{"grid_log2":10},"children":[
+                {"kind":"SLMeadowLastCoin","name":"SLMeadowLastCoin",
+                 "params":{"min_coins":85,"coin_tiers":4,"red_buckets":2}}]}"#,
+        )
+        .unwrap();
+        let mut seen = BTreeSet::new();
+        for coins in -5..=105i16 {
+            for reds in 0..=8i16 {
+                if let Some(v) = key(&t, &sl(coins, reds)) {
+                    assert!((85..=99).contains(&coins), "silent outside 85..=99c, got {coins}c");
+                    seen.insert(v);
+                }
+            }
+        }
+        assert_eq!(seen, (0..8).collect::<BTreeSet<i32>>(), "exactly 8v");
+        // Tiers: 85..=92c / 93..=96c / 97..=98c / 99c; reds `< 7 / >= 7`.
+        for (c, tier) in [(85, 0), (92, 0), (93, 1), (96, 1), (97, 2), (98, 2), (99, 3)] {
+            assert_eq!(key(&t, &sl(c, 0)), Some(tier * 2), "{c}c, 0 reds");
+            assert_eq!(key(&t, &sl(c, 6)), Some(tier * 2), "{c}c, 6 reds");
+            assert_eq!(key(&t, &sl(c, 7)), Some(tier * 2 + 1), "{c}c, 7 reds");
+            assert_eq!(key(&t, &sl(c, 8)), Some(tier * 2 + 1), "{c}c, 8 reds");
+        }
+        assert_eq!(key(&t, &sl(84, 7)), None, "silent at 84c");
+        assert_eq!(key(&t, &sl(100, 7)), None, "silent at 100c");
+        let mut s = sl(90, 7);
+        s.course_stars[9] |= 1 << 6;
+        assert_eq!(key(&t, &s), None, "silent after SL:7");
     }
 
     #[test]

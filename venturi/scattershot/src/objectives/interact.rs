@@ -727,11 +727,17 @@ struct RideScope {
     min_z: Option<f32>,
     #[serde(default)]
     max_z: Option<f32>,
+    /// v116: xz box `[min_x, min_z, max_x, max_z]` inside which the lens is
+    /// **silent** (e.g. the `SL` Moneybag meadow, whose cells belong to
+    /// `SLMoneybagDupe` + `SLMeadowHarvest`). A filter, never a bucket.
+    #[serde(default)]
+    exclude_box: Option<[f32; 4]>,
 }
 
 impl RideScope {
     fn bounded(&self) -> bool {
-        self.min_coins.is_some()
+        self.exclude_box.is_some()
+            || self.min_coins.is_some()
             || self.max_coins.is_some()
             || self.min_x.is_some()
             || self.max_x.is_some()
@@ -749,6 +755,9 @@ impl RideScope {
             && self.max_x.is_none_or(|v| st.pos[0] <= v)
             && self.min_z.is_none_or(|v| st.pos[2] >= v)
             && self.max_z.is_none_or(|v| st.pos[2] <= v)
+            && self.exclude_box.is_none_or(|[x0, z0, x1, z1]| {
+                !(st.pos[0] >= x0 && st.pos[0] <= x1 && st.pos[2] >= z0 && st.pos[2] <= z1)
+            })
     }
 }
 
@@ -1225,5 +1234,14 @@ mod tests {
         assert_eq!(k(sj, &ride(meadow, 40)), k(plain, &ride(meadow, 40)));
         // With no bounds configured the lens stays fully permissive.
         assert_eq!(k(plain, &ride([9000.0, 0.0, 9000.0], 0)), vec![(0, 1), (1, -1), (2, 0)]);
+        // v116: `exclude_box` silences the lens inside the SL Moneybag meadow
+        // (`x in [-3800, -800], z in [-5400, -2400]`) and nowhere else.
+        let ex = r#"{"kind":"ShellRide","params":{"step":700,"only_while_riding":true,
+            "exclude_box":[-3800.0,-5400.0,-800.0,-2400.0]}}"#;
+        assert!(k(ex, &ride(meadow, 40)).is_empty(), "silent inside the meadow box");
+        assert!(k(ex, &ride([-3800.0, 1100.0, -5400.0], 40)).is_empty(), "box edges are inside");
+        for out in [[-700.0, 1100.0, -3900.0], [-2400.0, 1100.0, -2300.0], [-3900.0, 1100.0, -3900.0], [700.0, 3800.0, 690.0]] {
+            assert_eq!(k(ex, &ride(out, 40)), k(plain, &ride(out, 40)), "unchanged outside the box at {out:?}");
+        }
     }
 }

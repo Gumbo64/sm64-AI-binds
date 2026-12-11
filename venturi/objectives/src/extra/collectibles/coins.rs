@@ -1572,6 +1572,15 @@ const WAKE_RADIUS: f32 = 800.0;
 const HOME_RADIUS: f32 = 100.0;
 /// Stand-off distance: clearly outside the `800u` wake radius.
 const RETREAT: f32 = 950.0;
+/// v116 `ShellRingOrbit`: a shell cannot stand still, and the `950u` stand-off
+/// costs a `2 x 150u` round trip per oscillation. Riding a shell in the dupe
+/// phase Mario instead circles the bag's home right on the wake boundary
+/// (3D distance to `oHome`, the game's `d3`): [`RING_OUT`] while the bag has
+/// to walk home, [`RING_IN`] on the frame it must be flipped back awake.
+const RING_OUT: f32 = 801.1;
+const RING_IN: f32 = 798.8;
+/// Arc length the orbit target leads Mario by (about 8 frames at shell speed).
+const RING_LOOKAHEAD: f32 = 420.0;
 /// `moneybag.h` actions of a real Moneybag.
 const MONEYBAG_ACT_MOVE_AROUND: i32 = 2;
 const MONEYBAG_ACT_RETURN_HOME: i32 = 3;
@@ -1648,6 +1657,31 @@ impl MoneybagDupeOscillate {
             return [anchor[0] + RETREAT, anchor[1], anchor[2]];
         }
         [anchor[0] + d[0] / len * RETREAT, anchor[1], anchor[2] + d[2] / len * RETREAT]
+    }
+
+    /// v116: whether the tangential [`Self::ring_orbit`] steering applies:
+    /// riding a shell in the dupe phase (never while harvesting).
+    fn shell_ring(&self, s: &St) -> bool {
+        self.riding_shell(s) && !self.harvest(s) && self.count(s) < DUPE_MAX_BAGS
+    }
+
+    /// v116 `ShellRingOrbit`: the point [`RING_LOOKAHEAD`] of arc ahead of
+    /// Mario on the circle whose 3D distance to `anchor` (at Mario's height)
+    /// is `radius`, in the direction Mario is already circling (the sign of
+    /// his heading along the tangent; counter-clockwise when heading straight
+    /// in or out). Steering is tangential: the radial error is at most the
+    /// `RING_OUT - RING_IN` weave instead of a `950u` retreat.
+    fn ring_orbit(&self, s: &St, anchor: [f32; 3], radius: f32) -> [f32; 3] {
+        let dy = s.pos[1] - anchor[1];
+        // Lateral radius giving 3D distance `radius` at Mario's height.
+        let lat = (radius * radius - dy * dy).max(100.0 * 100.0).sqrt();
+        let (dx, dz) = (s.pos[0] - anchor[0], s.pos[2] - anchor[2]);
+        let theta = if dx * dx + dz * dz < 1.0 { 0.0 } else { dx.atan2(dz) };
+        let yaw = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+        // Heading . tangent(+theta) = sin(yaw - theta).
+        let dir = if (yaw - theta).sin() >= 0.0 { 1.0 } else { -1.0 };
+        let a = theta + dir * RING_LOOKAHEAD / lat;
+        [anchor[0] + lat * a.sin(), s.pos[1], anchor[2] + lat * a.cos()]
     }
 
     /// The bag walking home (its action), if any.
@@ -1790,6 +1824,10 @@ impl Objective for MoneybagDupeOscillate {
             return Eta::Frames(home as f64 / WALK_HOME_SPEED as f64 + dash + 8.0);
         }
         if self.awake(s) {
+            // v116: on a shell the stand-off IS the wake boundary (`RING_OUT`).
+            if self.shell_ring(s) {
+                return Eta::Frames(frames_for((away - RING_OUT).abs()) + 24.0);
+            }
             // Stay outside until it walks home, then step in.
             if away < WAKE_RADIUS + 80.0 {
                 return Eta::Frames(frames_for(WAKE_RADIUS + 80.0 - away) + 24.0);
@@ -1831,10 +1869,18 @@ impl Objective for MoneybagDupeOscillate {
             let home = dist(walk.pos, walk.home);
             let away = dist(s.pos, walk.home);
             let lead = HOME_RADIUS + WALK_HOME_SPEED * frames_for((away - WAKE_RADIUS).max(0.0)) as f32;
+            // v116 `ShellRingOrbit`: weave across the boundary along the ring
+            // instead of dashing to the home and back out to `RETREAT`.
+            if self.shell_ring(s) {
+                return Some(self.ring_orbit(s, walk.home, if home <= lead { RING_IN } else { RING_OUT }));
+            }
             return Some(if home <= lead { walk.home } else { self.outward(s, walk.home) });
         }
         let anchor = self.anchor(s);
         // Awake bag inside the wake radius: step out so it can walk home.
+        if self.awake(s) && self.shell_ring(s) {
+            return Some(self.ring_orbit(s, anchor, RING_OUT));
+        }
         if self.awake(s) && dist(s.pos, anchor) < WAKE_RADIUS + 80.0 {
             return Some(self.outward(s, anchor));
         }
@@ -2426,6 +2472,85 @@ mod tests {
         let mut rich = s0.clone();
         rich.coins = 40;
         assert_eq!(d.eta(&rich, &s0, &mut Mem::default()), Eta::Done);
+    }
+
+    /// v116 `ShellRingOrbit`: riding a shell in the dupe phase steers
+    /// tangentially along the `798.8 <-> 801.1` wake boundary of the bag's
+    /// home instead of retreating to `950u`; on foot and in harvest nothing changes.
+    #[test]
+    fn v116_moneybag_dupe_shell_ring_orbit_hugs_the_wake_boundary() {
+        use obrrt_core::layout::{ACT_FLAG_RIDING_SHELL, LEVEL_SL};
+        let home = [-2400.0f32, 1177.0, -4200.0];
+        let bag_at = |slot: u16, off: [f32; 2], action: i32| {
+            let mut o = obj("bhvMoneybag", slot, [home[0] + off[0], home[1], home[2] + off[1]], action, 1);
+            o.home = home;
+            o
+        };
+        let d3 = |p: [f32; 3]| dist(p, home);
+        // One awake bag (MOVE_AROUND) near its home; Mario 700u north-ish, 40u above.
+        let awake = vec![bag_at(1, [60.0, -40.0], MONEYBAG_ACT_MOVE_AROUND)];
+        let mut foot = st(LEVEL_SL, [home[0], home[1] + 40.0, home[2] + 700.0], awake.clone());
+        foot.course = 10;
+        foot.coins = 10;
+        foot.yaw = 0x4000; // facing +x: tangent to the ring at this spot
+        let d = MoneybagDupeOscillate::new(&foot).expect("spawns in the meadow");
+        assert!(!d.harvest(&foot));
+        // On foot: the old `950u` stand-off, straight out.
+        let out = d.steer_target(&foot).unwrap();
+        assert!((dist([out[0], home[1], out[2]], home) - RETREAT).abs() < 1.0, "on foot keeps RETREAT: {out:?}");
+
+        let mut ride = foot.clone();
+        ride.action = ACT_FLAG_RIDING_SHELL | 0x0000_0446;
+        assert!(d.shell_ring(&ride));
+        let t = d.steer_target(&ride).unwrap();
+        assert!((d3(t) - RING_OUT).abs() < 0.05, "awake bag: orbit at d3 = {RING_OUT}, got {}", d3(t));
+        assert_eq!(t[1], ride.pos[1], "stays at Mario's height");
+        // Tangential: ahead of Mario along +x (his heading), a RING_LOOKAHEAD arc away.
+        assert!(t[0] - ride.pos[0] > 300.0, "target leads along the heading: {t:?}");
+        let chord = dist(t, [home[0], ride.pos[1], home[2] + (RING_OUT * RING_OUT - 1600.0f32).sqrt()]);
+        assert!(chord > 0.9 * RING_LOOKAHEAD * 0.95 && chord <= RING_LOOKAHEAD, "arc lead {chord}");
+        // Circling the other way keeps going the other way (no U-turn on a shell).
+        let mut back = ride.clone();
+        back.yaw = -0x4000;
+        let tb = d.steer_target(&back).unwrap();
+        assert!(tb[0] - back.pos[0] < -300.0 && (d3(tb) - RING_OUT).abs() < 0.05, "{tb:?}");
+        // Already outside (900u): still the ring, never the 950u retreat.
+        let mut wide = ride.clone();
+        wide.pos = [home[0], home[1], home[2] + 900.0];
+        let tw = d.steer_target(&wide).unwrap();
+        assert!((d3(tw) - RING_OUT).abs() < 0.05, "{tw:?}");
+        // ETA is best on the ring, worse at the 950u stand-off and deep inside.
+        let eta = |s: &St| d.eta(s, &ride, &mut Mem::default()).frames();
+        let mut on_ring = ride.clone();
+        on_ring.pos = [home[0], home[1], home[2] + RING_OUT];
+        let mut far = ride.clone();
+        far.pos = [home[0], home[1], home[2] + RETREAT];
+        assert!(eta(&on_ring) < eta(&far) && eta(&on_ring) < eta(&ride), "ring {} far {} in {}", eta(&on_ring), eta(&far), eta(&ride));
+
+        // Bag walking home: stay at RING_OUT until it is within reach of home,
+        // then dip to RING_IN (inside 800: it flips back awake and dupes).
+        let walking = |off: f32| {
+            let mut s = ride.clone();
+            s.pos = [home[0], home[1], home[2] + 801.0];
+            s.objects = Some(std::sync::Arc::new(vec![bag_at(1, [off, 0.0], MONEYBAG_ACT_RETURN_HOME)]));
+            s
+        };
+        let wait = d.steer_target(&walking(400.0)).unwrap();
+        assert!((d3(wait) - RING_OUT).abs() < 0.05, "bag 400u from home: stay out, d3 {}", d3(wait));
+        let dip = d.steer_target(&walking(90.0)).unwrap();
+        assert!((d3(dip) - RING_IN).abs() < 0.05, "bag 90u from home: step in, d3 {}", d3(dip));
+        assert!(d3(dip) < WAKE_RADIUS && d3(wait) > WAKE_RADIUS);
+
+        // Harvest phase on a shell is untouched (aims at a bag, v115).
+        let mut many = Vec::new();
+        for slot in 1..=(HARVEST_MIN_BAGS as u16) {
+            many.push(bag_at(slot, [slot as f32 * 30.0, 0.0], MONEYBAG_ACT_MOVE_AROUND));
+        }
+        let mut h = ride.clone();
+        h.objects = Some(std::sync::Arc::new(many));
+        assert!(d.harvest(&h) && !d.shell_ring(&h));
+        let th = d.steer_target(&h).unwrap();
+        assert!(d3(th) < 400.0, "harvest aims at a bag, not the ring: {th:?}");
     }
 
     /// v115: the two measured `D_SL = -24` bugs.
