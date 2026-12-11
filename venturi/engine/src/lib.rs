@@ -30,6 +30,7 @@ pub mod follow_guide;
 pub mod ga;
 pub mod gpu_seed;
 pub mod inputs;
+pub mod inverse_rng;
 pub mod lens_telemetry;
 pub mod matrix;
 pub mod memstats;

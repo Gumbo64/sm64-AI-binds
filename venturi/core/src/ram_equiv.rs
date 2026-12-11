@@ -25,7 +25,7 @@ use sm64_binds::SM64Game;
 
 use crate::layout::{
     BODY_heldObjLastPosition, MARIO_STATE_SIZE, MARIO_action, MARIO_actionArg, MARIO_actionState,
-    MARIO_actionTimer, MARIO_angleVel, MARIO_faceAngle, MARIO_floor, MARIO_floorHeight,
+    MARIO_actionTimer, MARIO_angleVel, MARIO_faceAngle, MARIO_floorHeight,
     MARIO_forwardVel, MARIO_framesSinceA, MARIO_framesSinceB, MARIO_intendedMag, MARIO_intendedYaw,
     MARIO_invincTimer, MARIO_pos, MARIO_vel, MARIO_wall, SAVE_FILE_STRIDE, of,
 };
@@ -42,7 +42,20 @@ pub const OFF_LEVEL: usize = 272; // 2B:   gCurrLevelNum
 pub const OFF_AREA: usize = 274; // 2B:   gCurrAreaIndex
 pub const OFF_ACT: usize = 276; // 2B:   gCurrActNum
 pub const OFF_TTC_SPEED: usize = 278; // 2B:   gTTCSpeedSetting (low 16 bits)
-pub const CANON_RAM_LEN: usize = 280;
+pub const OFF_MARIO_PLATFORM: usize = 280; // 4B:   gMarioPlatform (JP spawning displacement!)
+pub const CANON_RAM_LEN: usize = 284;
+
+/// Static address of `gMarioPlatform` (`platform_displacement.c`) per ROM build
+/// (matches `sm64-binds` portable tables: US `0xbb092c`, JP `0xb4366c`).
+/// On `VERSION_JP`, `gMarioPlatform` is not cleared across level unloads,
+/// causing cross-level **JP spawning displacement** if non-null at entry!
+#[inline]
+pub const fn mario_platform_addr(version: Version) -> usize {
+    match version {
+        Version::Us => 0x00bb_092c,
+        Version::Jp => 0x00b4_366c,
+    }
+}
 
 /// Active SaveFile byte prefix covered by [`RamSnapshot`] (flags + 15 course
 /// star bytes + cannon/secret bytes; excludes only checksum/padding tail).
@@ -118,15 +131,44 @@ impl RamEquivMask {
     }
 
     /// Default calibrated mask validated across 167 shifted SM64 level-load
-    /// boundaries: compares all 200B of `gMarioStates`, all 12B of HOLP, all
-    /// 56B of active `gSaveBuffer`, `gCameraMovementFlags`, `level/area/act`,
+    /// boundaries: compares `gMarioStates` (masking only WASM memory pointers
+    /// `wall/ceil/floor/interactObj/usedObj/marioObj` whose pool slot address
+    /// can shift without affecting gameplay, plus padding byte `0x38`), all 12B
+    /// of **HOLP**, all 4B of **`gMarioPlatform`** (JP spawning displacement),
+    /// all 56B of active `gSaveBuffer`, `gCameraMovementFlags`, `level/area/act`,
     /// `gTTCSpeedSetting`, and `sSelectionFlags & !0x0001` (masking only the
-    /// transient bit-0 zoom/Lakitu flag that resets on exit, while preserving
-    /// bit 2 `cf & 4` Mario/Lakitu mode).
+    /// transient bit-0 zoom flag while strictly protecting bit 2 `cf & 4`).
     pub const fn calibrated_default() -> Self {
         let mut m = [0xFFu8; CANON_RAM_LEN];
+        const fn clear(buf: &mut [u8; CANON_RAM_LEN], off: usize, len: usize) {
+            let mut i = 0;
+            while i < len {
+                buf[off + i] = 0;
+                i += 1;
+            }
+        }
+        // Padding / non-gameplay byte + WASM pool pointers inside gMarioStates:
+        clear(&mut m, 56, 2); // struct alignment / unused bytes between angleVel and slideVel
+        clear(&mut m, MARIO_wall, 12); // wall / ceil / floor Surface* pointers
+        clear(&mut m, 120, 4); // interactObj Object* pointer
+        clear(&mut m, 128, 4); // usedObj Object* pointer
+        clear(&mut m, 136, 4); // marioObj Object* pointer
         // Mask ONLY bit 0 of sSelectionFlags (transient zoom bit 0x0001).
         m[OFF_CAM_SEL] = 0xFE;
+        Self { bytes: m }
+    }
+
+    /// Calibrated mask for non-HOLP visits (ignores `gBodyStates.heldObjLastPosition`,
+    /// which empirically varies across normal 120* routes on 3/167 boundaries when
+    /// Bob-omb/MIPS carry coordinates differ, while strictly protecting all 200B
+    /// of `gMarioStates`, `gSaveBuffer`, `cf & !1`, `level/area/act`, and `TTC`).
+    pub const fn calibrated_non_holp() -> Self {
+        let mut m = Self::calibrated_default().bytes;
+        let mut i = 0;
+        while i < 12 {
+            m[OFF_HOLP + i] = 0;
+            i += 1;
+        }
         Self { bytes: m }
     }
 
@@ -163,8 +205,9 @@ impl RamEquivMask {
         clear(&mut m, 0x58, 8);
         clear(&mut m, MARIO_wall, 12);
         clear(&mut m, MARIO_floorHeight, 4);
-        // prevAction (+0x10)
+        // prevAction (+0x10) & peakHeight (+0xBC = 188..192, fall-damage tracker)
         clear(&mut m, 16, 4);
+        clear(&mut m, 188, 4);
         Self { bytes: m }
     }
 
@@ -251,6 +294,11 @@ impl RamSnapshot {
             raw[OFF_ACT..OFF_ACT + 2].copy_from_slice(&m[ac..ac + 2]);
             let ttc = a.gTTCSpeedSetting as usize;
             raw[OFF_TTC_SPEED..OFF_TTC_SPEED + 2].copy_from_slice(&m[ttc..ttc + 2]);
+            let plat = mario_platform_addr(version);
+            if plat + 4 <= m.len() {
+                raw[OFF_MARIO_PLATFORM..OFF_MARIO_PLATFORM + 4]
+                    .copy_from_slice(&m[plat..plat + 4]);
+            }
 
             let gt = a.gGlobalTimer as usize;
             global_timer = u32::from_le_bytes(m[gt..gt + 4].try_into().unwrap());
@@ -441,6 +489,7 @@ pub struct CalibrationReport {
 /// WDW water level, TTC speed, star/cap flags).
 pub struct RamEquivCalibrator {
     mask: RamEquivMask,
+    protected: RamEquivMask,
     passing_pairs: usize,
 }
 
@@ -451,12 +500,31 @@ impl Default for RamEquivCalibrator {
 }
 
 impl RamEquivCalibrator {
+    /// Creates a calibrator starting from `calibrated_default()` with hard
+    /// protection on known soundness invariants (`HOLP`, `gMarioPlatform`,
+    /// `gSaveBuffer`, `sSelectionFlags & 0x04`, `level/area/act`, `gTTCSpeedSetting`).
     pub fn new() -> Self {
-        Self { mask: RamEquivMask::strict_all(), passing_pairs: 0 }
+        let mut prot = [0u8; CANON_RAM_LEN];
+        let mut i = OFF_HOLP;
+        while i < CANON_RAM_LEN {
+            prot[i] = 0xFF;
+            i += 1;
+        }
+        // Only bit 2 (`cf & 4`, Mario/Lakitu mode) is hard-protected in sSelectionFlags.
+        prot[OFF_CAM_SEL] = 0x04;
+        prot[OFF_CAM_SEL + 1] = 0x00;
+        Self {
+            mask: RamEquivMask::strict_all(),
+            protected: RamEquivMask { bytes: prot },
+            passing_pairs: 0,
+        }
     }
 
     pub fn observe_passing_pair(&mut self, a: &RamSnapshot, b: &RamSnapshot) {
-        self.mask.clear_diff_bits(a, b);
+        for i in 0..CANON_RAM_LEN {
+            let diff = (a.raw[i] ^ b.raw[i]) & !self.protected.bytes[i];
+            self.mask.bytes[i] &= !diff;
+        }
         self.passing_pairs += 1;
     }
 
@@ -581,6 +649,24 @@ mod tests {
 
         assert_eq!(fa.classify_splice(&fn_, 64.0, 16.0), SpliceLevel::Absorb);
         assert_eq!(fa.classify_splice(&ff, 64.0, 16.0), SpliceLevel::Prefix);
+    }
+
+    #[test]
+    fn jp_spawning_displacement_g_mario_platform_prevents_false_exact() {
+        let mut s1 = RamSnapshot { raw: [0u8; CANON_RAM_LEN], global_timer: 500, rng_seed: 0x2222 };
+        s1.raw[OFF_CAM_SEL] = 0x04;
+        let mut s_disp = s1.clone();
+        // Non-null stale gMarioPlatform carried across a JP level unload!
+        s_disp.raw[OFF_MARIO_PLATFORM..OFF_MARIO_PLATFORM + 4]
+            .copy_from_slice(&0x007b_1234u32.to_le_bytes());
+
+        let exact = RamEquivMask::calibrated_default();
+        let structural = RamEquivMask::structural_only();
+        let f1 = s1.fingerprint(&exact, &structural);
+        let fd = s_disp.fingerprint(&exact, &structural);
+        assert_ne!(f1.exact_hash, fd.exact_hash);
+        assert_ne!(f1.structural_hash, fd.structural_hash);
+        assert_eq!(f1.classify_splice(&fd, 64.0, 16.0), SpliceLevel::Prefix);
     }
 
     #[test]
