@@ -41,6 +41,7 @@ pub mod search;
 pub mod segment;
 pub mod share;
 pub mod speed;
+pub mod splice;
 pub mod store;
 pub mod validate;
 

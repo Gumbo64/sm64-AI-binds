@@ -376,6 +376,10 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "exclude_tricks",
     "auto_tricks",
     "_resolved_tricks",
+    // v116 Bucket-as-DAG-Node hooks (`crate::splice`): read by `AtlasExt::load`,
+    // linted by `splice::check_atlas_ext`, ignored by the `Stage` lens itself.
+    "splice",
+    "portal",
 ];
 
 #[derive(Debug, Clone)]
@@ -593,6 +597,8 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
         }
     }
     walk_directives(root_val, root_label, &mut findings);
+    // v116: optional `cache` / `route_graph` / per-Stage `splice` + `portal`.
+    crate::splice::check_atlas_ext(&val, &mut findings);
 
     let tree = match Tree::load(raw) {
         Ok(t) => t,
