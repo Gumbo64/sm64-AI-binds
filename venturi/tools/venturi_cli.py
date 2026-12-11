@@ -24,6 +24,7 @@ Quick start (copy-paste):
     python3 tools/venturi_cli.py seed-census my.m64 --rom jp --visit V081 --seeds 512 --gt-mods 0,-1
     python3 tools/venturi_cli.py midlevel-0f mine my.m64 --rom jp --from 18500 --to 18625 --out bank.json
     python3 tools/venturi_cli.py midlevel-0f absorb broken.m64 --ref master.m64 --rom jp --at 18629 --offset 31 --out fixed.m64
+    python3 tools/venturi_cli.py gate-map prefix.m64 --ref master.m64 --rom us --seeds 32 --workers 2 --out gm.json
     python3 tools/venturi_cli.py viewer-url my.m64 --start 133000
     python3 tools/venturi_cli.py audit-atlas engine/atlases/star120_jp.json runs/jp120_m1_star33.m64
     python3 tools/venturi_cli.py export runs/<atlas_search_run_dir> --stars 17 --out s17.m64
@@ -4668,6 +4669,12 @@ def cmd_splice_bench(args):
     return splice_bench.main(list(args.extra or []))
 
 
+def cmd_gate_map(args):
+    """End-to-end downstream gate map for a stranded prefix (tools/gate_map.py)."""
+    import gate_map
+    return gate_map.main(list(args.extra or []))
+
+
 def cmd_midlevel_0f(args):
     """0f mid-level RNG manip & Class-C divergence absorption tool (tools/midlevel_0f.py)."""
     import midlevel_0f
@@ -5198,6 +5205,16 @@ def main(argv=None):
              "all flags are forwarded verbatim; see `venturi_cli.py midlevel-0f --help` for full subcommand help.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/midlevel_0f.py")
 
+    sp = add("gate-map", cmd_gate_map,
+             "Downstream gate map for a stranded prefix: seam D / RNG call gap, actual splice tracking, per-visit "
+             "hub-frame phase probe + gt sweep + seed census -> gate class (clear/gt_window/envfx_phase/rng_set/"
+             "rng_needle), and a modular phase plan (pure-gt pads + same-course reorder sets with door-RNG gaps).",
+             "examples:\n"
+             "  venturi_cli.py gate-map prefix.m64 --ref master.m64 --rom us --seeds 32 --workers 2\n"
+             "  venturi_cli.py gate-map prefix.m64 --ref master.m64 --rom jp --courses LLL,SSL,SL,TTC --json --out gm.json\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py gate-map --help`.")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/gate_map.py")
+
     sp = add("archive", cmd_archive, "Seamless 30 TiB Google Drive archive (gdrive:sm64_rclone/{hashmaps,replays}) for DAG, hashmaps, packs, runs, and .m64s.",
              "examples:\n"
              "  venturi_cli.py archive status                        # Drive quota + bundle counts\n"
@@ -5239,6 +5256,9 @@ def main(argv=None):
         import seed_census
         rest = argv[1:]
         return seed_census.main([a for a in rest if a != "--"])
+    if argv and argv[0] == "gate-map":
+        import gate_map
+        return gate_map.main([a for a in argv[1:] if a != "--"])
     if argv and argv[0] == "midlevel-0f":
         # Forward verbatim (incl. --help) so `midlevel-0f --help` shows tools/midlevel_0f.py's full help.
         import midlevel_0f

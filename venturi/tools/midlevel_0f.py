@@ -77,6 +77,16 @@ WIGGLE2_DELTAS: Tuple[Tuple[int, int], ...] = (
 
 DEFAULT_MODES = ("stick1", "wiggle2", "cam")
 ALL_MODES = ("stick1", "wiggle2", "cam", "btn")
+# Opt-in modes (never part of 'all' so legacy banks stay byte-identical): `walkdust` needs live Mario state.
+EXTRA_MODES = ("walkdust",)
+KNOWN_MODES = ALL_MODES + EXTRA_MODES
+
+# walkdust (REPORT_fable_propagation_review_v114 §1.2): act_walking sets PARTICLE_DUST when
+# `intendedMag - forwardVel > 16` (mario_actions_moving.c:830); one dust frame = 2 white puffs x
+# obj_translate_xz_random = exactly 4 RNG calls. Eligible only while forwardVel < 16 (intendedMag <= 32).
+ACT_WALKING = 0x04000440
+WALKDUST_THRESHOLD = 16.0
+WALKDUST_MAX_FVEL = 16.0
 
 
 def clamp_stick(v: int) -> int:
@@ -112,8 +122,8 @@ def parse_modes(modes_str: str) -> Tuple[str, ...]:
         t = tok.strip().lower()
         if not t:
             continue
-        if t not in ALL_MODES:
-            raise ValueError(f"unknown perturbation mode {t!r}; choose from {ALL_MODES} or 'all'")
+        if t not in KNOWN_MODES:
+            raise ValueError(f"unknown perturbation mode {t!r}; choose from {KNOWN_MODES} or 'all'")
         if t not in out:
             out.append(t)
     if not out:
@@ -156,7 +166,84 @@ def parse_target_rngs(spec: Optional[str], target_json: Optional[str] = None) ->
                 for e in data["passing_edges"]:
                     if isinstance(e, dict) and "rng_in" in e:
                         _add(e["rng_in"])
+            # seed_census.py output: "passing": [{"seed": ..}, ...]
+            if "passing" in data and isinstance(data["passing"], list):
+                for e in data["passing"]:
+                    if isinstance(e, dict) and "seed" in e:
+                        _add(e["seed"])
     return seeds
+
+
+def parse_target_set(spec: Optional[str], target_json: Optional[str] = None) -> List[int]:
+    """`--target-seeds` accepts an inline list OR a file (JSON as in parse_target_rngs, or plain text seeds)."""
+    if spec and os.path.isfile(spec):
+        with open(spec, "r", encoding="utf-8") as f:
+            raw = f.read()
+        try:
+            json.loads(raw)
+            out = parse_target_rngs(None, spec)
+        except ValueError:
+            out = parse_target_rngs(",".join(raw.replace(",", " ").split()), None)
+        extra = parse_target_rngs(None, target_json) if target_json else []
+        return out + [x for x in extra if x not in set(out)]
+    return parse_target_rngs(spec, target_json)
+
+
+def stick_to_intended_mag(sx: int, sy: int) -> float:
+    """SM64 adjust_analog_stick + update_mario_joystick_inputs: raw stick -> MarioState.intendedMag."""
+    def _adj(v: int) -> int:
+        if v <= -8:
+            return v + 6
+        if v >= 8:
+            return v - 6
+        return 0
+    ax, ay = _adj(int(sx)), int(_adj(int(sy)))
+    mag = math.sqrt(ax * ax + ay * ay)
+    if mag > 64.0:
+        mag = 64.0
+    return (mag / 64.0) * (mag / 64.0) * 64.0 / 2.0
+
+
+def _scale_stick_to_mag(sx: int, sy: int, target_im: float) -> Optional[Tuple[int, int]]:
+    """Raw stick on the same heading whose intendedMag is as close as possible to `target_im`."""
+    def _adj(v: int) -> int:
+        return v + 6 if v <= -8 else (v - 6 if v >= 8 else 0)
+    ax, ay = _adj(int(sx)), _adj(int(sy))
+    cur = math.hypot(ax, ay)
+    if cur <= 0.0 or target_im <= 0.0:
+        return None
+    want = math.sqrt(max(0.0, min(32.0, target_im)) * 128.0)
+    k = want / cur
+    best = None
+    for rx in (math.floor(ax * k), math.ceil(ax * k)):
+        for ry in (math.floor(ay * k), math.ceil(ay * k)):
+            if rx == 0 and ry == 0:
+                continue
+            nx = clamp_stick(rx + (6 if rx > 0 else -6 if rx < 0 else 0))
+            ny = clamp_stick(ry + (6 if ry > 0 else -6 if ry < 0 else 0))
+            im = stick_to_intended_mag(nx, ny)
+            err = abs(im - target_im)
+            if best is None or err < best[0]:
+                best = (err, nx, ny)
+    return None if best is None else (best[1], best[2])
+
+
+def walkdust_targets(fvel: float) -> List[Tuple[str, float]]:
+    """Target intendedMag values that put `im - fv'` just below / above the 16.0 dust threshold.
+
+    fv' (post update_walking_speed) is estimated as `fv + 1.1 - fv/43` while accelerating; the real
+    replay decides, the ladder brackets the estimate on both sides."""
+    fv_est = fvel + 1.1 - fvel / 43.0
+    out = []
+    for tag, off in (("off", -1.5), ("off", -0.5), ("on", 0.5), ("on", 1.5)):
+        im = fv_est + WALKDUST_THRESHOLD + off
+        if fv_est < im <= 32.0:
+            out.append((f"{tag}{off:+.1f}", im))
+    return out
+
+
+def walkdust_eligible(action: Optional[int], fvel: Optional[float]) -> bool:
+    return action is not None and fvel is not None and int(action) == ACT_WALKING and 0.0 <= float(fvel) < WALKDUST_MAX_FVEL
 
 
 def generate_candidates_for_frame(
@@ -164,6 +251,7 @@ def generate_candidates_for_frame(
     rel_idx: int,
     modes: Sequence[str],
     extra_stick_deltas: Sequence[Tuple[int, int]] = (),
+    walk_state: Optional[Tuple[int, float]] = None,
 ) -> List[Tuple[str, str, List[Tuple[int, int, int]]]]:
     """Generate `(kind, label, new_pads_raw)` 0f candidates anchored at `rel_idx`.
 
@@ -204,6 +292,13 @@ def generate_candidates_for_frame(
     if "btn" in modes:
         for name, bit in ACT_BUTTONS:
             _push("btn", f"btn_{name}", [(b0 ^ bit, sx0, sy0)])
+
+    if "walkdust" in modes and walk_state is not None and walkdust_eligible(*walk_state):
+        # Same heading, magnitude moved across the `im - fv > 16` dust threshold (0f, accel preserved).
+        for tag, im in walkdust_targets(float(walk_state[1])):
+            st = _scale_stick_to_mag(sx0, sy0, im)
+            if st is not None:
+                _push("walkdust", f"dust_{tag}_m{st[0]:+d}_{st[1]:+d}", [(b0, st[0], st[1])])
 
     return cands
 
@@ -328,9 +423,14 @@ def _load_rom_and_pads(m64_path: str, rom: str):
 
 def _read_cf(g: Any, addr: Dict[str, int]) -> int:
     cf_addr = addr.get("camera_selection_flags")
-    if cf_addr is None:
-        return -1
-    return int(g.read_u8(cf_addr))
+    if cf_addr is not None:
+        return int(g.read_u8(cf_addr))
+    # jp_core address maps name it `sSelectionFlags` (read via FastState, same as seed_census/inspect).
+    # Before v115 this returned -1 for every jp_core map, silently disabling the cf bit-2 guard.
+    if "sSelectionFlags" in addr:
+        import jp_core as jc
+        return int(jc.FastState(g, addr).camera_selection_flags)
+    return -1
 
 
 def _mine_worker(args):
@@ -353,7 +453,9 @@ def _mine_worker(args):
         max_dist,
         modes,
         max_opts_per_site,
-    ) = args
+    ) = args[:18]
+    transfer = bool(args[18]) if len(args) > 18 else False
+    base_entry_rng = int(args[19]) if len(args) > 19 else None
 
     import jp_core as jc
     import port_cf0_lockstep as pcl
@@ -384,10 +486,15 @@ def _mine_worker(args):
     sites = []
     tested = 0
     preserved = 0
+    transfer_rows: List[Dict[str, Any]] = []
 
     for f in chunk_frames:
         rel = f - f_start
-        cands = generate_candidates_for_frame(pads_raw, rel, modes)
+        walk_state = None
+        if "walkdust" in modes:
+            pcl._load_snap(g, snaps[f])
+            walk_state = (int(st.action), float(st.fvel))
+        cands = generate_candidates_for_frame(pads_raw, rel, modes, walk_state=walk_state)
         opts = []
         seen_dr = {0}
         for kind, label, npads_raw in cands:
@@ -423,6 +530,24 @@ def _mine_worker(args):
             dr_mid = 0
             if base_mid_idx is not None and mid_rng is not None and mid_rng in rng_index:
                 dr_mid = (rng_index[mid_rng] - base_mid_idx) % RNG_CYCLE_LEN
+            if transfer and dr != 0:
+                transfer_rows.append(
+                    {
+                        "entry_rng": base_entry_rng,
+                        "exit_rng": end_rng,
+                        "exit_rng_hex": f"0x{end_rng:04x}",
+                        "delta_rng": int(dr),
+                        "frame": f,
+                        "mode": kind,
+                        "label": label,
+                        "end_dist": round(ed, 4),
+                        "cf": cf_now,
+                        "start_frame": f,
+                        "replace_len": len(npads_raw),
+                        "pad_edits": [[int(b), int(sx), int(sy)] for (b, sx, sy) in npads_raw],
+                        "new_pads": [[int(b), int(sx), int(sy)] for (b, sx, sy) in npads_raw],
+                    }
+                )
             if dr == 0 and dr_mid == 0:
                 continue
             if dr in seen_dr and dr_mid == 0:
@@ -459,7 +584,21 @@ def _mine_worker(args):
                     "options": opts[:max_opts_per_site],
                 }
             )
+    if transfer:
+        return sites, tested, preserved, transfer_rows
     return sites, tested, preserved
+
+
+def dedupe_transfer_rows(rows: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Keep ONE row per distinct exit seed (closest end_dist, then earliest frame, then label)."""
+    best: Dict[int, Dict[str, Any]] = {}
+    for r in rows:
+        k = int(r["exit_rng"])
+        cur = best.get(k)
+        key = (float(r.get("end_dist", 0.0)), int(r["frame"]), str(r["label"]))
+        if cur is None or key < (float(cur.get("end_dist", 0.0)), int(cur["frame"]), str(cur["label"])):
+            best[k] = dict(r)
+    return sorted(best.values(), key=lambda r: (int(r["frame"]), int(r["delta_rng"])))
 
 
 def _absorb_worker(args):
@@ -585,6 +724,7 @@ def cmd_mine(args: argparse.Namespace) -> int:
     for p in pads[:f_start]:
         g.step_game(p)
     base_snap = pcl._save_snap(g)
+    base_entry_rng = int(st.rng)
     pads_slice = list(pads[f_start:f_eval])
     base_mid_rng = None
     for idx, p in enumerate(pads_slice):
@@ -627,6 +767,7 @@ def cmd_mine(args: argparse.Namespace) -> int:
                     modes,
                     int(args.max_opts_per_site),
                 )
+                + ((True, base_entry_rng) if getattr(args, "transfer", False) else ())
                 for c in chunks
             ],
         )
@@ -634,7 +775,11 @@ def cmd_mine(args: argparse.Namespace) -> int:
     sites: List[Dict[str, Any]] = []
     tested = 0
     preserved = 0
-    for s_list, t_cnt, p_cnt in results:
+    transfer_raw: List[Dict[str, Any]] = []
+    for res in results:
+        s_list, t_cnt, p_cnt = res[:3]
+        if len(res) > 3:
+            transfer_raw.extend(res[3])
         sites.extend(s_list)
         tested += t_cnt
         preserved += p_cnt
@@ -672,6 +817,13 @@ def cmd_mine(args: argparse.Namespace) -> int:
         },
         "sites": sites,
     }
+    if getattr(args, "transfer", False):
+        transfer = dedupe_transfer_rows(transfer_raw)
+        bank["entry_rng"] = base_entry_rng
+        bank["entry_rng_hex"] = f"0x{base_entry_rng:04x}"
+        bank["transfer"] = transfer
+        bank["stats"]["transfer_rows_raw"] = len(transfer_raw)
+        bank["stats"]["distinct_exit_seeds"] = len(transfer)
 
     if args.out:
         os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
@@ -679,7 +831,7 @@ def cmd_mine(args: argparse.Namespace) -> int:
             json.dump(bank, f, indent=2)
 
     if args.json:
-        print(json.dumps({k: v for k, v in bank.items() if k != "sites"}, indent=2))
+        print(json.dumps({k: v for k, v in bank.items() if k not in ("sites", "transfer")}, indent=2))
     else:
         print(
             f"MIDLEVEL-0F MINE ({args.rom.upper()}) | [{f_start}..{f_end}] -> eval@{f_eval} "
@@ -706,11 +858,23 @@ def cmd_mine(args: argparse.Namespace) -> int:
 
 
 def cmd_solve(args: argparse.Namespace) -> int:
+    if getattr(args, "compose", "mitm") == "replay":
+        return cmd_solve_compose(args)
     import jp_core as jc
     import port_cf0_lockstep as pcl
     from sm64_binds import GamePad, SM64GameGenerator
 
     t0 = time.perf_counter()
+    if isinstance(args.bank, list):
+        if len(args.bank) != 1:
+            print("ERROR: multiple --bank values need --compose replay", file=sys.stderr)
+            return 2
+        args.bank = args.bank[0]
+    if not args.bank:
+        print("ERROR: --bank is required", file=sys.stderr)
+        return 2
+    if not args.target_rng and getattr(args, "target_seeds", None):
+        args.target_rng = ",".join(f"0x{x:04x}" for x in parse_target_set(args.target_seeds))
     with open(args.bank, "r", encoding="utf-8") as f:
         bank = json.load(f)
 
@@ -831,6 +995,233 @@ def cmd_solve(args: argparse.Namespace) -> int:
         elif not verified:
             print("NO EXACT HIT — widen --from/--to span, add --modes all, or use midlevel-0f absorb.")
     return 0 if verified else 1
+
+
+def bank_levers(bank: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Lever rows of a bank: `transfer` rows (mine --transfer) or, for legacy banks, every site option."""
+    rows = bank.get("transfer")
+    if rows:
+        return [dict(r) for r in rows]
+    out = []
+    for site in bank.get("sites", []):
+        for o in site.get("options", []):
+            r = dict(o)
+            r.setdefault("frame", int(o["start_frame"]))
+            r.setdefault("mode", o.get("kind", "mid_0f"))
+            out.append(r)
+    return out
+
+
+def beam_select(cands: Sequence[Dict[str, Any]], beam: int) -> List[Dict[str, Any]]:
+    """Keep up to `beam` candidates with DISTINCT seeds, preferring fewer edits, then smaller drift."""
+    best: Dict[int, Dict[str, Any]] = {}
+    for c in cands:
+        k = int(c["seed"])
+        key = (len(c["edits"]), float(c.get("dist", 0.0)))
+        cur = best.get(k)
+        if cur is None or key < (len(cur["edits"]), float(cur.get("dist", 0.0))):
+            best[k] = c
+    out = sorted(best.values(), key=lambda c: (len(c["edits"]), float(c.get("dist", 0.0)), int(c["seed"])))
+    return out[: max(1, int(beam))]
+
+
+def load_banks(spec: Sequence[str]) -> List[Dict[str, Any]]:
+    paths: List[str] = []
+    for item in spec:
+        paths.extend([p for p in str(item).split(",") if p.strip()])
+    banks = []
+    for pth in paths:
+        with open(pth, "r", encoding="utf-8") as f:
+            b = json.load(f)
+        b["_path"] = os.path.abspath(pth)
+        banks.append(b)
+    banks.sort(key=lambda b: int(b["f_start"]))
+    for a, b in zip(banks, banks[1:]):
+        if int(a["target_frame"]) > int(b["f_start"]):
+            raise ValueError(
+                f"banks overlap: {a['_path']} evaluates at f{a['target_frame']} after "
+                f"{b['_path']} starts at f{b['f_start']}; compose needs ordered, non-overlapping windows"
+            )
+    return banks
+
+
+def compose_replay(
+    g: Any,
+    st: Any,
+    addr: Dict[str, int],
+    pads_all_raw: Sequence[Tuple[int, int, int]],
+    banks: Sequence[Dict[str, Any]],
+    snap0: Any,
+    snap0_frame: int,
+    targets: Optional[set],
+    beam: int = 32,
+    check_at: Optional[int] = None,
+    max_dist: Optional[float] = None,
+    preserve_cf: bool = True,
+    log=None,
+) -> Dict[str, Any]:
+    """Chain window banks by REAL replay with a beam of distinct seeds (no additive assumption).
+
+    Beam member = {seed, edits, dist, snap (state at its last eval frame), frame}. For each bank window,
+    every member first replays (with its edits) up to the window's f_start, then tries the baseline AND
+    every lever row, replaying to the window's eval frame; survivors must keep (level, area, stars, cf bit 2)
+    and stay within max_dist of the bank's base_pos. The next beam keeps distinct exit seeds only.
+    """
+    import port_cf0_lockstep as pcl
+    from sm64_binds import GamePad
+
+    def _apply(edits):
+        return apply_options_to_pads(pads_all_raw, edits)
+
+    members = [{"seed": None, "edits": [], "dist": 0.0, "snap": snap0, "frame": snap0_frame}]
+    layers = []
+    for bi, bank in enumerate(banks):
+        f0, fe = int(bank["f_start"]), int(bank["target_frame"])
+        md = float(max_dist if max_dist is not None else bank.get("max_dist", 20.0))
+        base_pos = tuple(float(x) for x in bank["base_pos"])
+        exp = (int(bank["base_level"]), int(bank["base_area"]), int(bank["base_stars"]))
+        exp_cf = int(bank.get("base_cf", -1))
+        levers = bank_levers(bank)
+        cands: List[Dict[str, Any]] = []
+        tried = 0
+        for m in members:
+            mp_ = _apply(m["edits"])
+            pcl._load_snap(g, m["snap"])
+            for fr in range(m["frame"], f0):
+                b, sx, sy = mp_[fr]
+                g.step_game(GamePad(b, sx, sy))
+            snap_f0 = pcl._save_snap(g)
+            for lev in [None] + levers:
+                edits = list(m["edits"]) + ([lev] if lev is not None else [])
+                pads_try = _apply(edits) if lev is not None else mp_
+                pcl._load_snap(g, snap_f0)
+                for fr in range(f0, fe):
+                    b, sx, sy = pads_try[fr]
+                    g.step_game(GamePad(b, sx, sy))
+                tried += 1
+                if (int(st.level), int(st.area), int(st.stars)) != exp:
+                    continue
+                cf_now = _read_cf(g, addr)
+                if preserve_cf and exp_cf >= 0 and (cf_now & 4) != (exp_cf & 4):
+                    continue
+                ed = math.dist(st.pos, base_pos)
+                if ed > md:
+                    continue
+                cands.append({"seed": int(st.rng), "edits": edits, "dist": max(float(m["dist"]), ed),
+                              "snap": None, "frame": fe, "_lev": lev, "_parent": m})
+        nxt = beam_select(cands, beam)
+        # materialize snapshots only for survivors (memory: beam x ~8 MiB)
+        for c in nxt:
+            par = c.pop("_parent")
+            c.pop("_lev", None)
+            pads_c = _apply(c["edits"])
+            pcl._load_snap(g, par["snap"])
+            for fr in range(par["frame"], fe):
+                b, sx, sy = pads_c[fr]
+                g.step_game(GamePad(b, sx, sy))
+            c["snap"] = pcl._save_snap(g)
+        for c in cands:
+            c.pop("_parent", None)
+        members = nxt
+        layer = {"bank": bank.get("_path"), "f_start": f0, "eval": fe, "levers": len(levers), "tried": tried,
+                 "survivors": len(cands), "distinct_seeds": len(members)}
+        layers.append(layer)
+        if log:
+            log(f"  [compose] window {bi + 1}/{len(banks)} [{f0}..{fe}) levers={len(levers)} tried={tried} "
+                f"survivors={len(cands)} beam={len(members)}")
+        if not members:
+            break
+
+    hits = []
+    for m in members:
+        seed_final = m["seed"]
+        if check_at is not None and m["frame"] < check_at:
+            pads_c = _apply(m["edits"])
+            pcl._load_snap(g, m["snap"])
+            for fr in range(m["frame"], check_at):
+                b, sx, sy = pads_c[fr]
+                g.step_game(GamePad(b, sx, sy))
+            seed_final = int(st.rng)
+        m["final_seed"] = seed_final
+        if targets is None or seed_final in targets:
+            hits.append(m)
+    final_seeds = sorted({int(m["final_seed"]) for m in members if m.get("final_seed") is not None})
+    return {"layers": layers, "beam": members, "hits": hits, "final_seeds": final_seeds}
+
+
+def cmd_solve_compose(args: argparse.Namespace) -> int:
+    import jp_core as jc
+    import port_cf0_lockstep as pcl
+    from sm64_binds import SM64GameGenerator
+
+    t0 = time.perf_counter()
+    bank_specs = list(args.bank or []) + list(args.banks or [])
+    banks = load_banks(bank_specs)
+    if not banks:
+        print("ERROR: --compose replay needs at least one --bank", file=sys.stderr)
+        return 2
+    rom = args.rom or banks[0]["rom"]
+    m64_abs = os.path.abspath(args.m64 or banks[0]["seed_m64"])
+    targets = parse_target_set(args.target_seeds or args.target_rng, args.target_json)
+    target_set = set(targets) if targets else None
+    _, pads = jc.load_m64(m64_abs)
+    pads_all_raw = [(int(p.button), int(p.stick_x), int(p.stick_y)) for p in pads]
+    addr = jc.JP if rom == "jp" else jc.US
+    g = SM64GameGenerator.from_file(jc.JP_ROM if rom == "jp" else jc.US_ROM).create_game()
+    st = jc.FastState(g, addr)
+    f_first = int(banks[0]["f_start"])
+    for p in pads[:f_first]:
+        g.step_game(p)
+    snap0 = pcl._save_snap(g)
+    log = (lambda msg: None) if args.json else (lambda msg: print(msg, flush=True))
+    res = compose_replay(
+        g, st, addr, pads_all_raw, banks, snap0, f_first, target_set,
+        beam=int(args.beam), check_at=args.check_at, max_dist=args.max_dist,
+        preserve_cf=not args.allow_cf_flip, log=log,
+    )
+    hits = sorted(res["hits"], key=lambda m: (len(m["edits"]), m["dist"]))
+    saved = None
+    if hits and args.out and target_set is not None:
+        _write_m64_preserving_header(m64_abs, args.out, apply_options_to_pads(pads_all_raw, hits[0]["edits"]))
+        saved = os.path.abspath(args.out)
+
+    def _edit_view(e):
+        return {"start_frame": int(e["start_frame"]), "label": e["label"], "mode": e.get("mode", e.get("kind")),
+                "delta_rng": int(e.get("delta_rng", 0)), "new_pads": e["new_pads"]}
+
+    out_obj = {
+        "mode": "compose_replay",
+        "rom": rom,
+        "banks": [b["_path"] for b in banks],
+        "beam": int(args.beam),
+        "check_at": args.check_at,
+        "target_count": len(targets),
+        "layers": res["layers"],
+        "final_distinct_seeds": len(res["final_seeds"]),
+        "final_seeds_hex": [f"0x{x:04x}" for x in res["final_seeds"][:256]],
+        "verified_hits": len(hits) if target_set is not None else 0,
+        "saved_m64": saved,
+        "hits": [{"final_seed": f"0x{int(m['final_seed']):04x}", "dist": round(m["dist"], 4),
+                  "edits": [_edit_view(e) for e in m["edits"]]} for m in hits[:10]] if target_set is not None else [],
+        "elapsed_sec": round(time.perf_counter() - t0, 2),
+    }
+    if args.json:
+        print(json.dumps(out_obj, indent=2))
+    else:
+        print(
+            f"MIDLEVEL-0F SOLVE --compose replay ({rom.upper()}) | windows={len(banks)} beam={args.beam} "
+            f"final_distinct_seeds={out_obj['final_distinct_seeds']} targets={len(targets)} "
+            f"hits={out_obj['verified_hits']} | {out_obj['elapsed_sec']:.1f}s"
+        )
+        for h in out_obj["hits"][:5]:
+            print(f"  PASS {h['final_seed']} dist={h['dist']}u | "
+                  + " + ".join(f"f{e['start_frame']}:{e['label']}" for e in h["edits"]) or "baseline")
+        if saved:
+            print(f"WRITTEN: {saved}")
+            print(f"NEXT:    python3 tools/venturi_cli.py verify {saved} --rom {rom} --expect-stars <N>")
+    if target_set is None:
+        return 0
+    return 0 if hits else 1
 
 
 def cmd_absorb(args: argparse.Namespace) -> int:
@@ -999,17 +1390,31 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--eval-at", type=int, default=None, help="Checkpoint frame to evaluate RNG & drift (default: --to)")
     sp.add_argument("--mid-at", type=int, default=None, help="Optional mid-window frame to also measure mid-level RNG delta")
     sp.add_argument("--step", type=int, default=2, help="Frame stride across [from..to) (default: 2)")
-    sp.add_argument("--modes", default=",".join(DEFAULT_MODES), help="Comma-separated modes: stick1,wiggle2,cam,btn or 'all'")
+    sp.add_argument("--modes", default=",".join(DEFAULT_MODES), help="Comma-separated modes: stick1,wiggle2,cam,btn,walkdust or 'all' (= stick1..btn; walkdust is opt-in)")
     sp.add_argument("--max-dist", type=float, default=15.0, help="Max Mario position drift at --eval-at (default: 15.0u)")
     sp.add_argument("--max-opts-per-site", type=int, default=6, help="Keep up to K distinct-delta options per frame")
     sp.add_argument("--allow-cf-flip", action="store_true", help="Allow camera_selection_flags bit-2 flips (default: forbidden)")
     sp.add_argument("--workers", type=int, default=6, help="Spawn WASM workers (default: 6)")
     sp.add_argument("--out", help="Write JSON toggle bank to FILE")
+    sp.add_argument("--transfer", action="store_true",
+                    help="Also store full (entry_rng, exit_rng, delta_rng, pad_edits, frame, mode) transfer rows, "
+                         "one per DISTINCT exit seed (for `solve --compose replay`)")
     sp.add_argument("--json", action="store_true", help="Emit JSON summary to stdout")
     sp.set_defaults(fn=cmd_mine)
 
     sp = sub.add_parser("solve", help="1-site & 2-site MITM solver over a mined bank to hit target RNG seed(s) at 0f cost.")
-    sp.add_argument("--bank", required=True, help="JSON bank produced by `midlevel-0f mine`")
+    sp.add_argument("--bank", action="append", default=None,
+                    help="JSON bank produced by `midlevel-0f mine` (repeat or comma-list with --compose replay)")
+    sp.add_argument("--banks", action="append", default=[], help="Extra banks for --compose replay (comma list)")
+    sp.add_argument("--compose", choices=("mitm", "replay"), default="mitm",
+                    help="mitm = legacy additive 1/2-site MITM (default); replay = chain windows by REAL WASM "
+                         "replay with a beam of distinct seeds (no additivity assumption)")
+    sp.add_argument("--target-seeds", default=None,
+                    help="Target SET of passing seeds: comma hex/dec list or a file (JSON target_seeds/"
+                         "passing_seeds/passing_edges, or whitespace-separated seeds)")
+    sp.add_argument("--beam", type=int, default=32, help="--compose replay: distinct seeds kept per window")
+    sp.add_argument("--check-at", type=int, default=None,
+                    help="--compose replay: replay each beam member on to this frame and test the target set there")
     sp.add_argument("--m64", default=None, help="Override seed .m64 path (default: bank's seed_m64)")
     sp.add_argument("--rom", choices=("jp", "us"), default=None, help="Override ROM (default: bank's rom)")
     sp.add_argument("--target-rng", default=None, help="Comma-separated target gRandomSeed16 hex/dec values (e.g. 0x3f3e)")
@@ -1033,7 +1438,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--window", type=int, default=100, help="Lookback frames before --at to sweep (default: 100)")
     sp.add_argument("--check-to", type=int, default=None, help="Evaluation frame in m64 after --at (default: at + 250)")
     sp.add_argument("--step", type=int, default=1, help="Frame stride across lookback window (default: 1)")
-    sp.add_argument("--modes", default=",".join(DEFAULT_MODES), help="Comma-separated modes: stick1,wiggle2,cam,btn or 'all'")
+    sp.add_argument("--modes", default=",".join(DEFAULT_MODES), help="Comma-separated modes: stick1,wiggle2,cam,btn,walkdust or 'all' (= stick1..btn; walkdust is opt-in)")
     sp.add_argument("--wide", action="store_true", help="Also try +-16 1f stick nudges")
     sp.add_argument("--track-tol", type=float, default=25.0, help="Position tolerance (units) for tracking --ref")
     sp.add_argument("--allow-cf-flip", action="store_true", help="Allow cf bit-2 flips")
