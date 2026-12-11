@@ -3430,7 +3430,11 @@ fn v112_sl_red_leg_chill_bully_coin_gate_wf_blue_switch_and_ttc_lower_rng() {
         let bully = obj("bhvBigChillBully", 3, [300.0, 1024.0, 0.0]);
         let near = |coins: i16| with_objects(sl(pos, 0b000_0001, coins, 0), vec![bully.clone()]);
         assert!(!vals(&near(12), bid).is_empty(), "{rom}: SLChillBully live at 12 coins");
-        assert!(!vals(&near(20), bid).is_empty(), "{rom}: SLChillBully live at 20 coins");
+        if rom == "jp" {
+            assert!(!vals(&near(20), bid).is_empty(), "{rom}: SLChillBully live at 20 coins");
+        } else {
+            assert!(vals(&near(20), bid).is_empty(), "{rom}: SLChillBully silent at 20 coins (v115 gate_max_coins=12)");
+        }
         assert!(vals(&near(64), bid).is_empty(), "{rom}: SLChillBully silent at 64 coins (US v111 hijack)");
         assert!(vals(&near(79), bid).is_empty(), "{rom}: SLChillBully silent at 79 coins");
         assert_eq!(t.directive_weight(&near(64), "BigBully::PushOff"), Some(0.0), "{rom}: PushOff zeroed >= 20c");

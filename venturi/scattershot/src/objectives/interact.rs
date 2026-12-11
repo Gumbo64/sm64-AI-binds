@@ -790,14 +790,14 @@ pub struct ShellRide {
 /// v98: radius around Mario in which live yellow coins count for [`ShellRide`].
 pub const SHELL_COIN_RADIUS: f32 = 600.0;
 
-/// v98: `0 / 1..=2 / 3..=5 / >=6` live yellow coins near Mario (4 tiers).
+/// v98: `0 / 1..=2 / 3..=5 / >=6` live yellow coins near Mario.
+///
+/// v115: collapsed to **2 tiers** (`0 / >= 1`). The 4-tier version held 60.3% of
+/// every cell in the US `SL:100c` search (`sl_k40_corridor_off_v115_clean`:
+/// `SLShell 76,758c / 4v`); what the sweep actually needs is the single bit
+/// "is there a coin cloud to drive through", not how dense it is.
 pub fn shell_near_coin_tier(n: usize) -> i32 {
-    match n {
-        0 => 0,
-        1..=2 => 1,
-        3..=5 => 2,
-        _ => 3,
-    }
+    (n > 0) as i32
 }
 
 /// v98: live yellow (`bhvYellowCoin` / `bhvMovingYellowCoin`) coins within `r` of `pos`.
@@ -1099,8 +1099,10 @@ mod tests {
         assert!(build("Nope", &Value::Null).is_none());
     }
 
-    /// v98: `ShellRide` riding key = near-coin tier x coin tier, <= 16 values,
-    /// non-spatial, silent extra fields while walking / at 100 coins / opted out.
+    /// v98: `ShellRide` riding key = near-coin tier x coin tier, non-spatial,
+    /// silent extra fields while walking / at 100 coins / opted out.
+    /// v115: the near-coin tier is 2 values (`0 / >= 1`), so this scan sees
+    /// `1 + 1 x 4 = 5` values instead of `13`.
     #[test]
     fn shell_ride_riding_coin_tiers_bounded() {
         use std::collections::BTreeSet;
@@ -1127,7 +1129,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(seen.len(), 13, "riding key must be exactly 1 + 3 x 4 = 13 values: {seen:?}");
+        assert_eq!(seen.len(), 5, "v115 riding key must be exactly 1 + 1 x 4 = 5 values: {seen:?}");
         // v99: every empty-neighbourhood ride is the same key, whatever the coin count.
         for coins in [0i16, 30, 60, 99] {
             assert_eq!(k(sj, &ride([0.0; 3], coins, vec![coin(0, 5000.0)])), vec![(0, 1), (1, -1), (2, 0)]);
@@ -1136,10 +1138,11 @@ mod tests {
         let a = k(sj, &ride([0.0; 3], 30, vec![coin(0, 100.0), coin(1, 200.0), coin(2, 300.0)]));
         let b = k(sj, &ride([9000.0, 0.0, 0.0], 30, vec![coin(0, 9100.0), coin(1, 9200.0), coin(2, 9300.0)]));
         assert_eq!(a, b);
-        assert_eq!(a, vec![(0, 1), (1, -1), (2, 2), (3, 1)]);
-        // Six+ coins -> top tier; a blue coin (other bhv) never counts.
+        assert_eq!(a, vec![(0, 1), (1, -1), (2, 1), (3, 1)]);
+        // v115: any nonzero cluster is the single "coins present" tier; a blue
+        // coin (other bhv) never counts.
         let six: Vec<Obj> = (0..6).map(|i| coin(i, 50.0 * i as f32)).collect();
-        assert_eq!(k(sj, &ride([0.0; 3], 80, six))[2..], [(2, 3), (3, 3)]);
+        assert_eq!(k(sj, &ride([0.0; 3], 80, six))[2..], [(2, 1), (3, 3)]);
         assert_eq!(k(sj, &ride([0.0; 3], 0, vec![obj("bhvHiddenBlueCoin", 3, [10.0, 0.0, 0.0])])), vec![(0, 1), (1, -1), (2, 0)]);
         // 100 coins: riding collapses back to the plain 1-value key.
         assert_eq!(k(sj, &ride([0.0; 3], 100, vec![coin(0, 10.0)])), vec![(0, 1), (1, -1)]);
@@ -1153,9 +1156,10 @@ mod tests {
     }
 
     /// v107: `coin_count_tier: false` keeps the near-coin tier but drops the
-    /// `coins / 25` split: riding <= 1 + 3 = 4 values (was 13).
+    /// `coins / 25` split. v115: with the 2-tier near-coin collapse that is
+    /// `1 + 1 = 2` values (was 4, and 13 before v107).
     #[test]
-    fn v107_shell_ride_without_coin_count_tier_is_4v() {
+    fn v115_shell_ride_without_coin_count_tier_is_2v() {
         use std::collections::BTreeSet;
         let sj = r#"{"kind":"ShellRide","params":{"step":1000,"coin_count_tier":false}}"#;
         let coin = |i: usize, d: f32| obj("bhvMovingYellowCoin", 10 + i as u16, [d, 0.0, 0.0]);
@@ -1171,7 +1175,7 @@ mod tests {
                 seen.insert(key);
             }
         }
-        assert_eq!(seen.len(), 4, "{seen:?}");
+        assert_eq!(seen.len(), 2, "{seen:?}");
     }
 
     /// v108: `only_while_riding: true` stays silent while Mario walks (the

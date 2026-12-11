@@ -5026,20 +5026,21 @@
                 "Coins::Reach100": 32.0,
                 "Coins::Milestone": 0.0,
                 "TwoStar::CoinRun": 0.0,
-                "Moneybag::DupeOscillate": 32.0,
-                "Coin::Collect": 28.0,
+                "Moneybag::DupeOscillate": 44.0,
+                "Coin::Collect": 24.0,
                 "Object::Break": 0.0,
                 "TwoStar::WingRing": 32.0,
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
                 "HiddenBlueCoin::Collect": 28.0,
                 "Coins::Spawn100NearStar": 36.0,
-                "Coins::ShellMeadowSweep": 14.0
+                "Coins::ShellMeadowSweep": 26.0
               }
             },
             {
               "has_100c": false,
               "max_coins": 19,
+              "doc": "v115: the pure dupe leg (< 20c) must be owned by Moneybag::DupeOscillate (HARVEST_MIN_BAGS 4->16 + shell-height aim). Coin::Collect is demoted so single pickups cannot outbid the oscillation; BigBully::PushOff is gated automatically by req_stars in ga.rs when SL:2 is not requested.",
               "weights": {
                 "Star::Collect": 0.0,
                 "Mission::ReachStar": 0.0,
@@ -5048,15 +5049,16 @@
                 "Coins::Reach100": 32.0,
                 "Coins::Milestone": 0.0,
                 "TwoStar::CoinRun": 0.0,
-                "Moneybag::DupeOscillate": 32.0,
-                "Coin::Collect": 28.0,
+                "Moneybag::DupeOscillate": 44.0,
+                "Coin::Collect": 20.0,
                 "Object::Break": 0.0,
                 "TwoStar::WingRing": 32.0,
                 "BlueCoinSwitch::Press": 24.0,
                 "BlueCoinSwitch::Run": 28.0,
                 "HiddenBlueCoin::Collect": 28.0,
                 "Coins::Spawn100NearStar": 36.0,
-                "Coins::ShellMeadowSweep": 14.0
+                "Coins::ShellMeadowSweep": 20.0,
+                "Shell::Drive": 18.0
               }
             },
             {
@@ -5119,12 +5121,12 @@
             "name": "SLChillBully",
             "doc": "v111: explicit star gate [10, 1] (SL:2 Chill with the Bully, 0-based index 1) so the lens is 100% silent once the bully star is owned (it is collected before SL:100c on JP and US) and can never hijack the SL:7 -> SL:5 finish leg (US v110 run2: 790c / 14v at 3.7% guide adherence). v112: gate_max_coins 20 (generic LensGate coin window) -> 100% silent above 20 coins, so the SL:100c coin legs can never be hijacked into SL:2 (US v111 SL:7+SL:1 search at 64c: 36,590c / 14v, grabbed SL:2 at 79c).",
             "params": {
-              "max_dist": 1500,
+              "max_dist": 900,
               "star": [
                 10,
                 1
               ],
-              "gate_max_coins": 20
+              "gate_max_coins": 12
             }
           },
           {
@@ -5208,6 +5210,7 @@
               {
                 "kind": "ShellRide",
                 "name": "SLShell",
+                "doc": "v115: 2v near-coin tier + `min_coins: 20` (silent through the low-coin Moneybag dupe phase, which SLMoneybagDupe/SLMeadowHarvest own). v114 run (sl_k40_corridor_off_v115_clean) held 76,758 cells / 60.3% of the whole tree at 4v.",
                 "params": {
                   "step": 1200,
                   "coin_count_tier": false,
@@ -5215,6 +5218,7 @@
                   "silent_if_star": [
                     "SL:7"
                   ],
+                  "min_coins": 20,
                   "max_coins": 79
                 }
               }

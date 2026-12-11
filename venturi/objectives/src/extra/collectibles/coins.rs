@@ -1579,13 +1579,23 @@ const MONEYBAG_ACT_DISAPPEAR: i32 = 4;
 const MONEYBAG_ACT_DEATH: i32 = 5;
 /// Home-walking speed (`MONEYBAG_JUMP_WALK_HOME`, `oForwardVel = 5`).
 const WALK_HOME_SPEED: f32 = 5.0;
-/// Live bags that make harvesting worth it: 4 bags is already 20 coins, and
-/// leaving the meadow to dupe more risks the walking bags fading out.
-const HARVEST_MIN_BAGS: usize = 4;
+/// Live bags that make harvesting worth it. v115: was `4` (a mere 20 coins of
+/// potential!) which switched the directive off the dupe the instant four bags
+/// existed, so `SL:100c` never got past ~30-40 coins on the US `D_SL = -24`
+/// line (`sl_k40_corridor_off_v115_clean`: `SLMeadowLastCoin` never lit up at
+/// >= 80c). Dupe until the whole meadow is awake instead.
+const HARVEST_MIN_BAGS: usize = 16;
 /// Landing on a hopping bag: a jump onto it (~2/3 s), as `Moneybag::Stomp`.
 const STOMP_FRAMES: f64 = 20.0;
 /// Aim this far above a bag's origin to land on its top hitbox.
 const STOMP_AIM_UP: f32 = 120.0;
+/// v115: riding a shell into a Moneybag kills it on contact at *ground* height
+/// (`ACT_FLAG_RIDING_SHELL` keeps Mario's feet on the bag's top hitbox), so the
+/// harvest aim must stay low: aiming `STOMP_AIM_UP` makes the branch jump over
+/// the bag and dismount the shell instead of collecting its 5 coins.
+const SHELL_HIT_UP: f32 = 20.0;
+/// v115: a shell hit needs no hop, so the harvest ETA is the plain dash time.
+const SHELL_HIT_FRAMES: f64 = 2.0;
 /// Popped coins within this of Mario are grabbed before stomping again.
 const HARVEST_COIN_RADIUS: f32 = 600.0;
 
@@ -1673,10 +1683,23 @@ impl MoneybagDupeOscillate {
 
     /// Whether to stop oscillating and harvest: enough live bags that their
     /// 5-coin drops alone could finish the star, or the total potential
-    /// (`coins + bags * 5`) already reaches 100.
+    /// (`coins + bags * 5`) already reaches the dupe cut-off.
+    ///
+    /// v115: the potential test uses [`DUPE_MAX_COINS`] (`95`) rather than
+    /// `100`, and the bag floor is [`HARVEST_MIN_BAGS`] (`16`), so a meadow with
+    /// only `4` bags (20 coins of potential, `coins = 10` in the measured US
+    /// `D_SL = -24` run) keeps duplicating instead of harvesting 20 coins.
     fn harvest(&self, s: &St) -> bool {
         let bags = self.live_bags(s);
-        bags > 0 && (bags >= HARVEST_MIN_BAGS || s.coins as i32 + self.count(s) as i32 * 5 >= 100)
+        bags > 0
+            && (bags >= HARVEST_MIN_BAGS
+                || s.coins as i32 + self.count(s) as i32 * 5 >= DUPE_MAX_COINS as i32)
+    }
+
+    /// v115: Mario riding a Koopa Shell kills a Moneybag on contact at ground
+    /// height (no stomp needed, and never dismounting).
+    fn riding_shell(&self, s: &St) -> bool {
+        s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
     }
 
     /// Nearest awake Moneybag to stomp (the harvest target).
@@ -1736,7 +1759,14 @@ impl Objective for MoneybagDupeOscillate {
                 return Eta::Done;
             }
             if let Some(bag) = self.stomp_target(s) {
-                return Eta::Frames(frames_for(dist(s.pos, bag.pos)) + STOMP_FRAMES);
+                // v115: on a shell the kill is a plain dash (contact at ground
+                // height); on foot it is a hop onto the bag's top hitbox.
+                let extra = if self.riding_shell(s) {
+                    SHELL_HIT_FRAMES
+                } else {
+                    STOMP_FRAMES
+                };
+                return Eta::Frames(frames_for(dist(s.pos, bag.pos)) + extra);
             }
         }
         if gained >= 10 {
@@ -1777,7 +1807,10 @@ impl Objective for MoneybagDupeOscillate {
                 return Some(c.pos);
             }
             if let Some(bag) = self.stomp_target(s) {
-                return Some([bag.pos[0], bag.pos[1] + STOMP_AIM_UP, bag.pos[2]]);
+                // v115: riding a shell kills the bag at ground height; aiming
+                // `STOMP_AIM_UP` would hop over it and dismount.
+                let up = if self.riding_shell(s) { SHELL_HIT_UP } else { STOMP_AIM_UP };
+                return Some([bag.pos[0], bag.pos[1] + up, bag.pos[2]]);
             }
         }
         if let Some(c) = self.nearest_coin(s) {
@@ -2272,12 +2305,26 @@ mod tests {
         use obrrt_core::layout::{LEVEL_BOB, LEVEL_SL};
         let home = [-2400.0, 1177.0, -4200.0];
         let bag = |slot, z: f32| obj("bhvMoneybag", slot, [home[0], home[1], home[2] + z], 2, 1);
-        let bags = vec![bag(1, -150.0), bag(2, 300.0), bag(3, -450.0), bag(4, 500.0)];
-        let mut s = st(LEVEL_SL, home, bags);
+        // v115: four bags (only 20 coins of potential at 18c) must NOT stop the
+        // dupe -- that premature harvest is the `D_SL = -24` stall.
+        let four = vec![bag(1, -150.0), bag(2, 300.0), bag(3, -450.0), bag(4, 500.0)];
+        let mut s4 = st(LEVEL_SL, home, four);
+        s4.course = 10;
+        s4.coins = 18;
+        let d4 = MoneybagDupeOscillate::new(&s4).expect("spawns in the meadow");
+        assert!(!d4.harvest(&s4), "v115: 4 bags @18c must keep duplicating");
+        assert!(!d4.eta(&s4, &s4, &mut Mem::default()).done());
+
+        // `HARVEST_MIN_BAGS` live bags do switch to harvest.
+        let mut many: Vec<Obj> = vec![bag(1, -150.0), bag(2, 300.0), bag(3, -450.0), bag(4, 500.0)];
+        for slot in 5..=(HARVEST_MIN_BAGS as u16) {
+            many.push(bag(slot, 600.0 + slot as f32 * 90.0));
+        }
+        let mut s = st(LEVEL_SL, home, many);
         s.course = 10;
         s.coins = 18;
         let d = MoneybagDupeOscillate::new(&s).expect("spawns in the meadow");
-        assert!(d.harvest(&s), "4 live bags must switch to harvest");
+        assert!(d.harvest(&s), "{HARVEST_MIN_BAGS} live bags must switch to harvest");
 
         // Steers above the nearest awake bag (to land on its top hitbox), not outward.
         let t = d.steer_target(&s).expect("must steer");
@@ -2308,7 +2355,10 @@ mod tests {
         use obrrt_core::layout::LEVEL_SL;
         let home = [-2400.0, 1177.0, -4200.0];
         let bag = |slot, z: f32, action| obj("bhvMoneybag", slot, [home[0], home[1], home[2] + z], action, 1);
-        let objs = vec![bag(1, -200.0, 2), bag(2, 200.0, 2), bag(3, -400.0, 2), bag(4, 400.0, 2)];
+        let mut objs = vec![bag(1, -200.0, 2), bag(2, 200.0, 2), bag(3, -400.0, 2), bag(4, 400.0, 2)];
+        for slot in 5..=(HARVEST_MIN_BAGS as u16) {
+            objs.push(bag(slot, 600.0 + slot as f32 * 90.0, 2));
+        }
         let mut s = st(LEVEL_SL, home, objs);
         s.course = 10;
         s.coins = 18;
@@ -2322,12 +2372,16 @@ mod tests {
 
         // A bag entering MONEYBAG_ACT_DEATH completes it even before the coins are grabbed.
         let mut dead = s.clone();
-        dead.objects = Some(std::sync::Arc::new(vec![
+        let mut dead_objs = vec![
             bag(1, -200.0, MONEYBAG_ACT_DEATH),
             bag(2, 200.0, 2),
             bag(3, -400.0, 2),
             bag(4, 400.0, 2),
-        ]));
+        ];
+        for slot in 5..=(HARVEST_MIN_BAGS as u16) {
+            dead_objs.push(bag(slot, 600.0 + slot as f32 * 90.0, 2));
+        }
+        dead.objects = Some(std::sync::Arc::new(dead_objs));
         assert_eq!(d.eta(&dead, &s, &mut Mem::default()), Eta::Done);
 
         // A bag 5 coins from Mario yields a finite stomp ETA that is shorter when closer.
@@ -2359,9 +2413,55 @@ mod tests {
         assert_eq!(d.eta(&rich, &s0, &mut Mem::default()), Eta::Done);
     }
 
+    /// v115: the two measured `D_SL = -24` bugs.
+    /// (a) `coins = 10` with 4 bags (20 coins of potential) must KEEP duping.
+    /// (b) riding a shell must aim the harvest at ground height (`+20u`) with a
+    ///     dash ETA instead of a `+120u` hop that dismounts.
     #[test]
-    fn moneybag_dupe_oscillate_silent_off_meadow_or_after_100c() {
-        use obrrt_core::layout::{LEVEL_BOB, LEVEL_SL};
+    fn v115_moneybag_dupe_keeps_duping_under_four_bags_and_aims_low_on_shell() {
+        use obrrt_core::layout::{ACT_FLAG_RIDING_SHELL, LEVEL_SL};
+        let home = [-2400.0, 1177.0, -4200.0];
+        let bag = |slot: u16, z: f32| obj("bhvMoneybag", slot, [home[0], home[1], home[2] + z], 2, 1);
+        let mut four = vec![bag(1, -150.0), bag(2, 300.0), bag(3, -450.0), bag(4, 500.0)];
+        // A hidden coin still to wake, so the dupe phase has something to steer at.
+        four.push(obj("bhvMoneybagHidden", 9, SL_MONEYBAG_SITE, 0, 0));
+        let mut s = st(LEVEL_SL, [home[0], home[1], home[2] + 1000.0], four);
+        s.course = 10;
+        s.coins = 10;
+        let d = MoneybagDupeOscillate::new(&s).expect("spawns in the meadow at 10c");
+        assert!(!d.harvest(&s), "(a) 4 bags @10c must keep duplicating");
+        // Still duping: the steer target must NOT be a bag top (that is harvest).
+        let t = d.steer_target(&s).expect("must steer");
+        assert!(
+            (t[1] - (home[1] + STOMP_AIM_UP)).abs() > 0.5,
+            "(a) dupe steer must not aim at a stomp: {t:?}"
+        );
+
+        // (b) 16 bags -> harvest; on a shell aim low and skip the hop.
+        let mut many: Vec<Obj> = vec![bag(1, -150.0), bag(2, 300.0), bag(3, -450.0), bag(4, 500.0)];
+        for slot in 5..=(HARVEST_MIN_BAGS as u16) {
+            many.push(bag(slot, 600.0 + slot as f32 * 90.0));
+        }
+        let mut h = st(LEVEL_SL, home, many.clone());
+        h.course = 10;
+        h.coins = 10;
+        let d = MoneybagDupeOscillate::new(&h).expect("spawns in the meadow");
+        assert!(d.harvest(&h));
+        let on_foot = d.steer_target(&h).expect("must steer");
+        assert!((on_foot[1] - (home[1] + STOMP_AIM_UP)).abs() < 0.01, "on foot aims high: {on_foot:?}");
+        let eta_foot = d.eta(&h, &h, &mut Mem::default()).frames();
+
+        let mut riding = h.clone();
+        riding.action = ACT_FLAG_RIDING_SHELL | 0x0000_0446;
+        let low = d.steer_target(&riding).expect("must steer while riding");
+        assert!((low[1] - (home[1] + SHELL_HIT_UP)).abs() < 0.01, "shell aims low: {low:?}");
+        assert!((low[0], low[2]) == (on_foot[0], on_foot[2]), "same bag on both");
+        let eta_shell = d.eta(&riding, &riding, &mut Mem::default()).frames();
+        assert!(eta_shell < eta_foot, "shell kill needs no hop: {eta_shell} < {eta_foot}");
+    }
+
+    #[test]
+    fn moneybag_dupe_oscillate_silent_off_meadow_or_after_100c() {        use obrrt_core::layout::{LEVEL_BOB, LEVEL_SL};
         let mb = obj("bhvMoneybagHidden", 1, SL_MONEYBAG_SITE, 0, 0);
         let mut s = st(LEVEL_SL, SL_MONEYBAG_SITE, vec![mb.clone()]);
         s.course = 10;
