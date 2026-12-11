@@ -718,6 +718,19 @@ pub struct BlueSwitchLens {
     pub level: Option<u16>,
     #[serde(default)]
     pub area: Option<u8>,
+    /// v112 compact mode (opt-in): emit ONE field `switch_act * coin_tiers +
+    /// coin_tier` (`<= 4 * coin_tiers` values, e.g. `3` -> `<= 12v`) where
+    /// `coin_tier = min(ceil(active_blue_coins / coin_step), coin_tiers - 1)`,
+    /// instead of the 24-bit positional `active_blue_mask` (v111 JP
+    /// `run2_v111_wf100c_bomp_bypass`: `WFBlueSwitch` 32v / 12,413 cells).
+    #[serde(default)]
+    pub coin_tiers: Option<i32>,
+    #[serde(default = "default_blue_coin_step")]
+    pub coin_step: i32,
+}
+
+fn default_blue_coin_step() -> i32 {
+    2
 }
 
 impl Objective for BlueSwitchLens {
@@ -740,11 +753,13 @@ impl Objective for BlueSwitchLens {
         let mut switch_act = 0i32;
         let mut active_mask = 0u32;
         let mut any_active_coin = false;
+        let mut n_active = 0i32;
         for o in objs {
             if Some(o.bhv) == sw_bhv && o.action > 0 {
                 switch_act = switch_act.max(o.action);
             } else if Some(o.bhv) == coin_bhv && o.action == 2 {
                 any_active_coin = true;
+                n_active += 1;
                 let h = (o.pos[0].round() as i32).wrapping_mul(73856093)
                     ^ (o.pos[1].round() as i32).wrapping_mul(19349663)
                     ^ (o.pos[2].round() as i32).wrapping_mul(83492791);
@@ -753,6 +768,13 @@ impl Objective for BlueSwitchLens {
             }
         }
         if switch_act > 0 || any_active_coin {
+            if let Some(tiers) = self.coin_tiers {
+                let tiers = tiers.max(1);
+                let step = self.coin_step.max(1);
+                let tier = ((n_active + step - 1) / step).min(tiers - 1);
+                cx.put(0, switch_act.clamp(0, 3) * tiers + tier);
+                return;
+            }
             cx.put(0, switch_act.clamp(0, 3));
             cx.put(1, active_mask as i32);
         }
@@ -2073,9 +2095,28 @@ pub struct SLPost100cStarApproach {
     /// Red coins needed before the red-coin star spawns (0 disables the red-coin target).
     #[serde(default = "default_post100c_red_total")]
     pub red_total: i16,
+    /// v112: `[course, 0-based index]` of the red-coin star (default `SL:5`). While it
+    /// is unowned and `red_coins < red_total` the lens is a red-coin-only ladder.
+    #[serde(default = "default_post100c_red_star")]
+    pub red_star: [i16; 2],
+    /// v112: red-coin ladder step (default `400u`).
+    #[serde(default = "default_post100c_red_step")]
+    pub red_step: f32,
+    /// v112: red-coin ladder tiers (default `8` -> `0..=7`, shares the `<= 12v` field).
+    #[serde(default = "default_post100c_red_tiers")]
+    pub red_tiers: i32,
 }
 
 fn default_post100c_red_total() -> i16 {
+    8
+}
+fn default_post100c_red_star() -> [i16; 2] {
+    [10, 4]
+}
+fn default_post100c_red_step() -> f32 {
+    400.0
+}
+fn default_post100c_red_tiers() -> i32 {
     8
 }
 
@@ -2119,17 +2160,26 @@ impl SLPost100cStarApproach {
             })
             .map(|o| dist(st.pos, o.pos))
             .min_by(|a, b| a.total_cmp(b));
-        let red = || {
-            if st.red_coins >= self.red_total {
-                return None;
-            }
+        // v112: while the red-coin star (`SL:5`) is still missing and reds < 8, the
+        // ladder is red-coins-only: `min(d_red / red_step, red_tiers - 1)` to the
+        // nearest live `bhvRedCoin`, else SILENT. It never falls back to the anchor
+        // (v111 JP run1/run1b alternated 1,230u reds <-> 5,650u anchor at 6/8 reds
+        // and collected 0 reds in 4,800f).
+        let red_star = self.red_star;
+        if self.red_total > 0
+            && st.red_coins < self.red_total
+            && red_star[1] >= 0
+            && !st.has_star(red_star[0], red_star[1] as u8)
+        {
             let rb = bhv_addr("bhvRedCoin")?;
-            (st.objects().iter())
+            let d_red = (st.objects().iter())
                 .filter(|o| o.bhv == rb)
                 .map(|o| dist(st.pos, o.pos))
-                .min_by(|a, b| a.total_cmp(b))
-        };
-        let d = star.or_else(red).unwrap_or_else(|| dist(st.pos, self.anchor));
+                .min_by(|a, b| a.total_cmp(b))?;
+            let rt = self.red_tiers.max(1);
+            return Some(((d_red / self.red_step.max(1.0)) as i32).clamp(0, rt - 1));
+        }
+        let d = star.unwrap_or_else(|| dist(st.pos, self.anchor));
         let tiers = self.tiers.max(1);
         Some(((d / self.step.max(1.0)) as i32).clamp(0, tiers - 1))
     }
@@ -2168,6 +2218,8 @@ mod v111_sl_post100c_tests {
         s.course = 10;
         s.coins = 100;
         s.course_stars[9] = sl_bits;
+        // v112: the anchor/star ladder only runs once all 8 reds are in (or SL:5 owned).
+        s.red_coins = 8;
         s
     }
 
@@ -2239,6 +2291,96 @@ mod v111_sl_post100c_tests {
         eight.red_coins = 8;
         assert_eq!(l.value(&eight), l.value(&sl(pos, 0x4f)));
         assert!(l.value(&eight).unwrap() >= 7);
+    }
+
+    #[test]
+    fn v112_post100c_red_leg_never_falls_back_to_anchor() {
+        let l = lens();
+        // JP run1/run1b: 6/8 reds, SL:5 missing, Mario ~1,230u from the last reds.
+        let pos = [0.0, 1024.0, 0.0];
+        let mut no_red = sl(pos, 0x4f);
+        no_red.red_coins = 6;
+        // No live bhvRedCoin (unloaded / flicker) -> SILENT, never the 5,650u anchor.
+        assert_eq!(l.value(&no_red), None);
+        // Even with an unowned star object loaded, the red leg stays red-only.
+        let mut star = obj("bhvStar", 5, [100.0, 1024.0, 0.0]);
+        star.beh_params = 5 << 24;
+        assert_eq!(l.value(&with_objects(no_red.clone(), vec![star])), None);
+        // Live red coin: min(d / 400u, 7) -> 1,230u = tier 3, far reds cap at 7.
+        let near = obj("bhvRedCoin", 7, [1230.0, 1024.0, 0.0]);
+        assert_eq!(l.value(&with_objects(no_red.clone(), vec![near.clone()])), Some(3));
+        let far = obj("bhvRedCoin", 8, [9000.0, 1024.0, 0.0]);
+        assert_eq!(l.value(&with_objects(no_red.clone(), vec![far.clone()])), Some(7));
+        // Nearest of several reds wins.
+        assert_eq!(l.value(&with_objects(no_red.clone(), vec![far, near])), Some(3));
+        // SL:5 already owned (e.g. US SL:1 target) -> red count is irrelevant, star/anchor ladder.
+        let mut us = sl(pos, 0x5e); // SL:2..5 + SL:7 owned, SL:1 open
+        us.red_coins = 3;
+        let coin = obj("bhvRedCoin", 9, [100.0, 1024.0, 0.0]);
+        let v = l.value(&with_objects(us, vec![coin])).unwrap();
+        assert!(v >= 7, "SL:5 owned -> anchor ladder, not the red coin: {v}");
+        // Value space across red + star legs stays <= 12v.
+        let mut seen = HashSet::new();
+        for x in (-9000..=9000).step_by(150) {
+            let mut r = with_objects(sl(pos, 0x4f), vec![obj("bhvRedCoin", 7, [x as f32, 1024.0, 0.0])]);
+            r.red_coins = 6;
+            seen.insert(l.value(&r).unwrap());
+            seen.insert(l.value(&sl([x as f32, 1024.0, -60.0], 0x4f)).unwrap());
+        }
+        assert!(seen.len() <= 12, "v112 SLPost100cStarApproach must be <= 12v: {seen:?}");
+    }
+}
+
+#[cfg(test)]
+mod v112_blue_switch_tests {
+    use std::collections::HashSet;
+
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn tree(params: &str) -> Tree {
+        Tree::load(&format!(
+            r#"{{"kind": "Root", "params": {{}}, "children": [
+                {{"kind": "BlueSwitchLens", "name": "WFBlueSwitch", "params": {params}}}]}}"#
+        ))
+        .unwrap()
+    }
+
+    fn scene(sw_act: i32, n_coins: usize) -> obrrt_core::St {
+        let mut objs = Vec::new();
+        let mut sw = obj("bhvBlueCoinSwitch", 1, [-2500.0, 384.0, -250.0]);
+        sw.action = sw_act;
+        objs.push(sw);
+        for i in 0..n_coins {
+            let mut c = obj("bhvHiddenBlueCoin", 2 + i as u16, [i as f32 * 137.0, 300.0, -(i as f32) * 91.0]);
+            c.action = 2;
+            objs.push(c);
+        }
+        with_objects(st([0.0, 300.0, 0.0], 0.0, 24, 1, 0), objs)
+    }
+
+    #[test]
+    fn v112_blue_switch_compact_is_single_field_and_at_most_12v() {
+        let t = tree(r#"{"level": 24, "area": 1, "coin_tiers": 3}"#);
+        let mut seen = HashSet::new();
+        for act in 0..6 {
+            for n in 0..9 {
+                for e in t.key(&scene(act, n)).iter().filter(|e| e.0 == 1) {
+                    assert_eq!(e.1, 0, "compact mode must emit a single field");
+                    seen.insert(e.2);
+                }
+            }
+        }
+        assert!(!seen.is_empty() && seen.len() <= 12, "WFBlueSwitch compact must be <= 12v: {seen:?}");
+        // Idle switch + no active coins -> silent; wrong level -> silent.
+        assert!(!t.key(&scene(0, 0)).iter().any(|e| e.0 == 1));
+        let mut other = scene(2, 3);
+        other.level = 9;
+        assert!(!t.key(&other).iter().any(|e| e.0 == 1));
+        // Legacy (no coin_tiers) keeps the positional mask -> many more values.
+        let legacy = tree(r#"{"level": 24, "area": 1}"#);
+        let lv: HashSet<_> = (0..9).map(|n| legacy.key(&scene(2, n)).iter().filter(|e| e.0 == 1 && e.1 == 1).map(|e| e.2).collect::<Vec<_>>()).collect();
+        assert!(lv.len() > 3);
     }
 }
 

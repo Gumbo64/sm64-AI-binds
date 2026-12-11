@@ -3306,6 +3306,8 @@ fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
             s.course = 10;
             s.coins = 100;
             s.course_stars[9] = bits;
+            // v112: the post-100c anchor ladder runs only with 8/8 reds (or SL:5 owned).
+            s.red_coins = 8;
             s
         };
 
@@ -3332,7 +3334,12 @@ fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
         //    bparam would point elsewhere; live while SL:2 is missing.
         let bid = id("SLChillBully");
         let bully = obj("bhvBigChillBully", 3, [300.0, 1024.0, 0.0]);
-        let near = |bits: u8| with_objects(sl([0.0, 1024.0, 0.0], bits), vec![bully.clone()]);
+        // v112: SLChillBully carries gate_max_coins 20, so probe the SL:2 star gate pre-100c.
+        let near = |bits: u8| {
+            let mut s = with_objects(sl([0.0, 1024.0, 0.0], bits), vec![bully.clone()]);
+            s.coins = 10;
+            s
+        };
         assert!(has(&near(0b000_0001), bid), "{rom} SLChillBully must stay live before SL:2");
         assert!(!has(&near(0b000_0010), bid), "{rom} SLChillBully must be silent once SL:2 is owned");
         assert!(!has(&near(0b100_1111), bid), "{rom} SLChillBully must be silent on the SL:7 -> SL:5 leg");
@@ -3379,5 +3386,115 @@ fn v111_sl_post100c_lens_chill_bully_gate_red_coins_and_wf_debloat() {
             }
         });
         assert_eq!(found, 2, "{rom}: both WF RNG lenses present");
+    }
+}
+
+/// v112: `SLPost100cStarApproach` red-leg (never the anchor while SL:5 is missing and
+/// reds < 8), `SLChillBully` `gate_max_coins: 20` + `BigBully::PushOff` zeroed at
+/// >= 20 coins, `WFBlueSwitch` compact `<= 12v`, and `TTCLowerRng` `max_coins: 85`
+/// in BOTH 120-star atlases.
+#[test]
+fn v112_sl_red_leg_chill_bully_coin_gate_wf_blue_switch_and_ttc_lower_rng() {
+    use crate::testutil::{obj, with_objects};
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let t = Tree::load(&text).unwrap();
+        let id = |n: &str| {
+            t.insts
+                .iter()
+                .find(|i| i.name.as_deref() == Some(n))
+                .unwrap_or_else(|| panic!("{rom}: {n}"))
+                .id as u16
+        };
+        let vals = |s: &St, lid: u16| t.key(s).iter().filter(|e| e.0 == lid).map(|e| (e.1, e.2)).collect::<Vec<_>>();
+        let sl = |pos: [f32; 3], bits: u8, coins: i16, reds: i16| {
+            let mut s = st(pos, 0.0, 10, 1, 2);
+            s.course = 10;
+            s.coins = coins;
+            s.red_coins = reds;
+            s.course_stars[9] = bits;
+            s
+        };
+
+        // 1. SLPost100cStarApproach: 6/8 reds, SL:5 missing -> red-only ladder or silent.
+        let pid = id("SLPost100cStarApproach");
+        let pos = [0.0, 1024.0, 0.0];
+        assert!(vals(&sl(pos, 0x4f, 100, 6), pid).is_empty(), "{rom}: no live red coin -> silent, never the anchor");
+        let red = obj("bhvRedCoin", 9, [1230.0, 1024.0, 0.0]);
+        assert_eq!(vals(&with_objects(sl(pos, 0x4f, 100, 6), vec![red.clone()]), pid), vec![(0, 3)], "{rom}: 1,230u red -> tier 3");
+        assert!(vals(&sl(pos, 0x4f, 100, 8), pid)[0].1 >= 7, "{rom}: 8/8 reds -> anchor ladder");
+
+        // 2. SLChillBully silent above 20 coins even with SL:2 missing; directive zeroed.
+        let bid = id("SLChillBully");
+        let bully = obj("bhvBigChillBully", 3, [300.0, 1024.0, 0.0]);
+        let near = |coins: i16| with_objects(sl(pos, 0b000_0001, coins, 0), vec![bully.clone()]);
+        assert!(!vals(&near(12), bid).is_empty(), "{rom}: SLChillBully live at 12 coins");
+        assert!(!vals(&near(20), bid).is_empty(), "{rom}: SLChillBully live at 20 coins");
+        assert!(vals(&near(64), bid).is_empty(), "{rom}: SLChillBully silent at 64 coins (US v111 hijack)");
+        assert!(vals(&near(79), bid).is_empty(), "{rom}: SLChillBully silent at 79 coins");
+        assert_eq!(t.directive_weight(&near(64), "BigBully::PushOff"), Some(0.0), "{rom}: PushOff zeroed >= 20c");
+        assert_eq!(t.directive_weight(&near(20), "BigBully::PushOff"), Some(0.0), "{rom}: PushOff zeroed at 20c");
+        let red_leg = sl(pos, 0x4f, 100, 6);
+        let rn = t.directive_weight(&red_leg, "RedCoin::Next").unwrap();
+        let pd = t.directive_weight(&red_leg, "Mario::PosDist").unwrap_or(0.0);
+        assert!(rn > pd && rn >= 28.0, "{rom}: RedCoin::Next {rn} must outrank Mario::PosDist {pd}");
+
+        // 3. WFBlueSwitch compact: single field, <= 12v.
+        let wid = id("WFBlueSwitch");
+        let mut seen = std::collections::BTreeSet::new();
+        for act in 0..5 {
+            for n in 0..10usize {
+                let mut objs = Vec::new();
+                let mut sw = obj("bhvBlueCoinSwitch", 1, [-2500.0, 384.0, -250.0]);
+                sw.action = act;
+                objs.push(sw);
+                for i in 0..n {
+                    let mut c = obj("bhvHiddenBlueCoin", 2 + i as u16, [i as f32 * 211.0, 300.0, i as f32 * 53.0]);
+                    c.action = 2;
+                    objs.push(c);
+                }
+                let mut s = with_objects(st([-2400.0, 384.0, -250.0], 0.0, 24, 1, 2), objs);
+                s.course = 1;
+                s.coins = 40;
+                for (f, v) in vals(&s, wid) {
+                    assert_eq!(f, 0, "{rom}: WFBlueSwitch compact emits field 0 only");
+                    seen.insert(v);
+                }
+            }
+        }
+        assert!(!seen.is_empty() && seen.len() <= 12, "{rom}: WFBlueSwitch must be 1..=12v: {seen:?}");
+
+        // 4. TTCLowerRng: max_coins 85 (TTC:100c ending bloat).
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let mut found = 0;
+        fn walk(v: &serde_json::Value, f: &mut dyn FnMut(&serde_json::Value)) {
+            f(v);
+            match v {
+                serde_json::Value::Object(m) => m.values().for_each(|c| walk(c, f)),
+                serde_json::Value::Array(a) => a.iter().for_each(|c| walk(c, f)),
+                _ => {}
+            }
+        }
+        walk(&v, &mut |n| {
+            if n.get("name").and_then(|x| x.as_str()) == Some("TTCLowerRng") {
+                found += 1;
+                assert_eq!(n["params"]["max_coins"], serde_json::json!(85), "{rom} TTCLowerRng max_coins");
+            }
+        });
+        assert_eq!(found, 1, "{rom}: TTCLowerRng present");
+        let tid = id("TTCLowerRng");
+        let ttc = |coins: i16| {
+            let mut s = st([0.0, -4500.0, 0.0], 0.0, 14, 1, 2);
+            s.course = 14;
+            s.stars = 112;
+            s.ttc_speed = 2;
+            s.coins = coins;
+            s
+        };
+        assert!(!vals(&ttc(80), tid).is_empty(), "{rom}: TTCLowerRng still live at 80 coins");
+        assert!(!vals(&ttc(85), tid).is_empty(), "{rom}: TTCLowerRng still live at 85 coins");
+        assert!(vals(&ttc(86), tid).is_empty(), "{rom}: TTCLowerRng silent at 86+ coins (100c ending)");
+        assert!(vals(&ttc(90), tid).is_empty(), "{rom}: TTCLowerRng silent at 90 coins");
     }
 }

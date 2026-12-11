@@ -340,6 +340,8 @@ def read_state(g: Any, st: jc.FastState, rom: str) -> Dict[str, Any]:
         "rng": int(st.rng),
         "gt": int(st.gt),
         "cf": int(st.camera_selection_flags),
+        # v112: sCurrPlayMode (0 = normal, 2 = paused, 3/4 = area/level change fade).
+        "play_mode": int(getattr(st, "play_mode", 0)),
     }
 
 
@@ -442,6 +444,35 @@ def _is_raw_stick(pre: Dict[str, Any], post: Dict[str, Any]) -> bool:
     if RAW_SWIM and (_is_swimming(pre["act"]) or _is_swimming(post["act"])):
         return True
     return pre["act"] in RAW_STICK_ACTS
+
+
+def _is_pause_or_fade(pre: Dict[str, Any], post: Dict[str, Any], rp: GamePad) -> bool:
+    """v112: frames where Mario is frozen by the game loop rather than by ignoring input:
+    pause menu / area-level fades (`sCurrPlayMode != 0` before or after the step) and
+    the live START frame that opens a pause (e.g. an `AZS` pause-buffered BLJ)."""
+    return (
+        int(pre.get("play_mode", 0)) != 0
+        or int(post.get("play_mode", 0)) != 0
+        or bool(int(rp.button) & BTN_START)
+    )
+
+
+def _dead_input_pad(rp: GamePad, ref_pre: Dict[str, Any], ref_post: Dict[str, Any], r_policy: str) -> GamePad:
+    """Neutral-stick candidate pad for a reference frame whose Mario state does not change.
+
+    v112 fix: on pause/fade frames the reference's raw NON-camera buttons (A/B/Z/START/L/
+    D-pad) are preserved instead of zeroed, so e.g. `Z` held through a pause-buffered BLJ
+    (and START itself) survive; only camera buttons (C, plus R unless `r_policy ==
+    "preserve"`) are stripped. Ordinary dead-input frames (e.g. the RR 117235 post-unpause
+    lockout where the reference ignores A+B) keep the old neutral pad.
+    """
+    btn = int(rp.button)
+    if _is_pause_or_fade(ref_pre, ref_post, rp):
+        keep = btn & ~CAM_BTN_MASK
+        if r_policy == "preserve":
+            keep |= btn & BTN_R
+        return GamePad(keep, 0, 0)
+    return GamePad(btn & (BTN_R | BTN_START) if r_policy == "preserve" else 0, 0, 0)
 
 
 def _translate_buttons(
@@ -657,7 +688,7 @@ def convert_stream(
             and _mario_exact(cur_pre, ref_pre)
         ):
             snap = _save_snap(g)
-            p_n = GamePad(int(rp.button) & (BTN_R | BTN_START) if r_policy == "preserve" else 0, 0, 0)
+            p_n = _dead_input_pad(rp, ref_pre, ref_post, r_policy)
             g.step_game(p_n)
             post_n = read_state(g, st, rom)
             if _mario_exact(post_n, ref_post):

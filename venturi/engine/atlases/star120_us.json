@@ -988,8 +988,11 @@
             "name": "WFBlueSwitch",
             "params": {
               "level": 24,
-              "area": 1
-            }
+              "area": 1,
+              "coin_tiers": 3,
+              "coin_step": 2
+            },
+            "doc": "v112 debloat: coin_tiers 3 -> single field switch_act(0..3) * 3 + ceil(active_blue_coins / 2) tier (<= 12v) instead of the 24-bit positional active_blue_mask (v111 JP run2_v111_wf100c_bomp_bypass: 32v / 12,413 cells, > 24v guardrail)."
           },
           {
             "kind": "WhompKingPound",
@@ -4965,6 +4968,27 @@
           "stage_bonus": 64,
           "directive_rules": [
             {
+              "min_coins": 20,
+              "doc": "v112: BigBully::PushOff zeroed at >= 20 coins (first-match per kind) so SL:100c coin legs never drift into SL:2 (US v111 hijack at 79c).",
+              "weights": {
+                "BigBully::PushOff": 0.0
+              }
+            },
+            {
+              "has_stars": [
+                "SL:7"
+              ],
+              "missing_stars": [
+                "SL:5"
+              ],
+              "doc": "v112: post-100c red-coin leg (SL:5 missing): RedCoin::Next / Chain2 explicitly outrank Mario::PosDist; star directives fall through to the SL:7 rule below.",
+              "weights": {
+                "RedCoin::Next": 32.0,
+                "RedCoin::Chain2": 24.0,
+                "Mario::PosDist": 0.0
+              }
+            },
+            {
               "has_100c": false,
               "min_coins": 100,
               "weights": {
@@ -5076,13 +5100,14 @@
           {
             "kind": "BigBullyPushOff",
             "name": "SLChillBully",
-            "doc": "v111: explicit star gate [10, 1] (SL:2 Chill with the Bully, 0-based index 1) so the lens is 100% silent once the bully star is owned (it is collected before SL:100c on JP and US) and can never hijack the SL:7 -> SL:5 finish leg (US v110 run2: 790c / 14v at 3.7% guide adherence).",
+            "doc": "v111: explicit star gate [10, 1] (SL:2 Chill with the Bully, 0-based index 1) so the lens is 100% silent once the bully star is owned (it is collected before SL:100c on JP and US) and can never hijack the SL:7 -> SL:5 finish leg (US v110 run2: 790c / 14v at 3.7% guide adherence). v112: gate_max_coins 20 (generic LensGate coin window) -> 100% silent above 20 coins, so the SL:100c coin legs can never be hijacked into SL:2 (US v111 SL:7+SL:1 search at 64c: 36,590c / 14v, grabbed SL:2 at 79c).",
             "params": {
               "max_dist": 1500,
               "star": [
                 10,
                 1
-              ]
+              ],
+              "gate_max_coins": 20
             }
           },
           {
@@ -5145,7 +5170,7 @@
           {
             "kind": "SLPost100cStarApproach",
             "name": "SLPost100cStarApproach",
-            "doc": "v111: post-SL:7 finish-leg ladder (<= 12v, zero spatial grid, no seeds/gt). 100% silent outside L10A1, before SL:7 and once SL:1 + SL:5 are both owned. value = min(dist / 700u, 11) to the nearest unowned spawned/placed star (owned ones skipped via bparam), else to the red-coin-star anchor [5080, 1024, -60]. While red_coins < 8 and a bhvRedCoin is live it ladders to the nearest red coin instead (v111 RAM probe: the JP v109 SL:7@f105154 seed holds only 6/8 reds). Fills the v110 JP run1 starvation (only Dialog:7c live after SL:7).",
+            "doc": "v111/v112: post-SL:7 finish-leg ladder (<= 12v, zero spatial grid, no seeds/gt). 100% silent outside L10A1, before SL:7 and once SL:1 + SL:5 are both owned. v112: while SL:5 (red-coin star) is missing and red_coins < 8 it is a red-coin-only ladder min(d_red / 400u, 7) to the nearest live bhvRedCoin, else SILENT (never the anchor: v111 JP run1/run1b alternated 1,230u reds <-> 5,650u anchor and collected 0 reds in 4,800f). Once 8/8 reds (or SL:5 owned, e.g. US SL:1) value = min(dist / 700u, 11) to the nearest unowned star object, else the red-coin-star anchor [5080, 1024, -60].",
             "params": {
               "level": 10,
               "area": 1,
@@ -6085,7 +6110,7 @@
           {
             "kind": "RngLens",
             "name": "TTCLowerRng",
-            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits). v93: gen_star120.rs synced to 16 (it still emitted 24v); 12 measured +13 controllable loops in the JP TTC window (JP 1.01% > 1.0% gate), so 16 stays. v94: y_max -2500 -> -4100 so the lens is silent after the BLJ launch (it held 82% of V097 cells with 0 hits during the high-speed ascent). v96: max_fv 150 -> once |forward_vel| > 150 (BLJ build-up on the lower ladder y~-4407: fv -190..-630, launch 476) the lens drops its 16 RNG buckets and emits only a seed-independent monotone speed tier (fv_step 100, <= 6v), so slow approaches / the pendulum dive stay RNG-keyed while BLJ frames (40-45% of V097 cells, 0 hits) stop exploding by RNG. Pure silence was measured at +18 JP loops (1.02%) because the ladder's A/B position oscillation re-enters the same bucket; the tier keeps JP 752 (0.99%) / US 746 (0.99%) loops. v98: rng_max_stars 116 -> in V097 (TTC:S5, 117 stars) the slow branch (|fv| <= 150: entry -> jump-kick -> pendulum dive) is silent instead of 16 RNG buckets (v96 measured 45% (--load-m64) / 86% (--seed) of V097 cells there, 0 hits); the BLJ speed tier still fires, and the 112..116-star TTC visits keep 16 buckets. Audit: JP 759 / US 753 controllable loops (1.00%), was 752/747; silencing the speed tier too at 117 stars measured JP 764 (1.01%).",
+            "doc": "Lower cog/pendulum choke. v89: rng_buckets 24 -> 16 (still splits the 8-bucket collision cycles; 24v took 78-90% of cells in single-star TTC visits, 0 hits). v93: gen_star120.rs synced to 16 (it still emitted 24v); 12 measured +13 controllable loops in the JP TTC window (JP 1.01% > 1.0% gate), so 16 stays. v94: y_max -2500 -> -4100 so the lens is silent after the BLJ launch (it held 82% of V097 cells with 0 hits during the high-speed ascent). v96: max_fv 150 -> once |forward_vel| > 150 (BLJ build-up on the lower ladder y~-4407: fv -190..-630, launch 476) the lens drops its 16 RNG buckets and emits only a seed-independent monotone speed tier (fv_step 100, <= 6v), so slow approaches / the pendulum dive stay RNG-keyed while BLJ frames (40-45% of V097 cells, 0 hits) stop exploding by RNG. Pure silence was measured at +18 JP loops (1.02%) because the ladder's A/B position oscillation re-enters the same bucket; the tier keeps JP 752 (0.99%) / US 746 (0.99%) loops. v98: rng_max_stars 116 -> in V097 (TTC:S5, 117 stars) the slow branch (|fv| <= 150: entry -> jump-kick -> pendulum dive) is silent instead of 16 RNG buckets (v96 measured 45% (--load-m64) / 86% (--seed) of V097 cells there, 0 hits); the BLJ speed tier still fires, and the 112..116-star TTC visits keep 16 buckets. Audit: JP 759 / US 753 controllable loops (1.00%), was 752/747; silencing the speed tier too at 117 stars measured JP 764 (1.01%). v112: max_coins 100 -> 85 so the TTC:100c ending (112 stars, coins >= 87, lower floor) no longer splits 16 RNG buckets (v110: 172,924 cells = 82%, 0 hits).",
             "params": {
               "level": 14,
               "area": 1,
@@ -6103,7 +6128,7 @@
               "rng_buckets": 16,
               "gt_mod": 0,
               "min_coins": 0,
-              "max_coins": 100,
+              "max_coins": 85,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"

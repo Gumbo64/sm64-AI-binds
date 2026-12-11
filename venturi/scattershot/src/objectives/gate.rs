@@ -13,6 +13,9 @@
 //!   the race only matters once `THI:7` is held, so `stars:86+THI:7` trials no
 //!   longer split 78% of their cells on an optional race).
 //! - `gate_min_stars` / `gate_max_stars` — inclusive total-star window.
+//! - `gate_min_coins` / `gate_max_coins` (v112) — inclusive course-coin window
+//!   (e.g. `SLChillBully` `gate_max_coins: 20`: the US v111 `SL:7+SL:1` search
+//!   at 64..79 coins was hijacked by the bully into grabbing `SL:2`).
 //! - `gate_near_bhv` + `gate_near_radius` — silent unless an object with that
 //!   behaviour is loaded within `radius` of Mario (`gate_near_live: true` also
 //!   requires its `action != 0`, e.g. an unspawned/hidden Big Boo).
@@ -96,13 +99,19 @@ pub struct LensGate {
     pub gate_near_radius: Option<f32>,
     #[serde(default)]
     pub gate_near_live: bool,
+    #[serde(default)]
+    pub gate_min_coins: Option<i16>,
+    #[serde(default)]
+    pub gate_max_coins: Option<i16>,
 }
 
-pub const GATE_KEYS: [&str; 7] = [
+pub const GATE_KEYS: [&str; 9] = [
     "silent_if_star",
     "require_star",
     "gate_min_stars",
     "gate_max_stars",
+    "gate_min_coins",
+    "gate_max_coins",
     "gate_near_bhv",
     "gate_near_radius",
     "gate_near_live",
@@ -136,6 +145,10 @@ impl LensGate {
             return false;
         }
         if self.gate_min_stars.is_some_and(|m| st.stars < m) || self.gate_max_stars.is_some_and(|m| st.stars > m) {
+            return false;
+        }
+        let coins = st.coins as i32;
+        if self.gate_min_coins.is_some_and(|m| coins < m as i32) || self.gate_max_coins.is_some_and(|m| coins > m as i32) {
             return false;
         }
         if let (Some(name), Some(r)) = (&self.gate_near_bhv, self.gate_near_radius) {
@@ -282,6 +295,24 @@ mod tests {
         assert!(g.active(&st_with(12, 0b0000_0011, 85)));
         assert!(!g.active(&st_with(12, 0b0000_0100, 85)), "THI:3 collected -> silent");
         assert!(!g.active(&st_with(12, 0, 91)), "over gate_max_stars -> silent");
+    }
+
+    #[test]
+    fn v112_gate_coin_window_silences_chill_bully_after_20_coins() {
+        let mut p = json!({"max_dist": 1500, "star": [10, 1], "gate_max_coins": 20});
+        let g = LensGate::take(&mut p).unwrap().unwrap();
+        assert_eq!(p, json!({"max_dist": 1500, "star": [10, 1]}));
+        assert_eq!(g.gate_max_coins, Some(20));
+        let mut st = st_with(9, 0b0000_0001, 60);
+        for (c, live) in [(0, true), (19, true), (20, true), (21, false), (64, false), (79, false), (100, false)] {
+            st.coins = c;
+            assert_eq!(g.active(&st), live, "coins={c}");
+        }
+        let lo = LensGate { gate_min_coins: Some(30), ..Default::default() };
+        st.coins = 29;
+        assert!(!lo.active(&st));
+        st.coins = 30;
+        assert!(lo.active(&st));
     }
 
     #[test]
