@@ -36,6 +36,7 @@ for _d in (THIS_DIR, os.path.join(THIS_DIR, "jp_port"), os.path.join(THIS_DIR, "
         sys.path.insert(0, _d)
 
 import jp_core as jc  # noqa: E402
+import autosplice_tiers as at  # noqa: E402
 from sm64_binds import SM64GameGenerator  # noqa: E402
 
 RNG_CYCLE_LEN = 65114
@@ -197,89 +198,224 @@ def _try_il_splice(
     exit_f: int,
     expect_star_gain: int,
     il_skip: Optional[int] = None,
+    *,
+    rom: str = "us",
+    base_visits: Optional[List[Dict[str, Any]]] = None,
+    st: Optional[Dict[str, Any]] = None,
+    tiers: Tuple[str, ...] = ("T1", "T2"),
+    tier_seconds: float = 45.0,
+    max_evals: int = 400,
+    max_sites: int = 2,
+    approach_max: int = 600,
+    log: Any = None,
 ) -> Dict[str, Any]:
-    """Tests Tier 0 verbatim IL splice (with small alignment window around il_skip)
-    and Tier 1 local +0f stick1/wiggle2 absorption at the first divergence."""
-    g = gen.create_game()
-    st = jc.FastState(g, addrs)
-    for f in range(entry_f):
-        g.step_game(base_pads[f])
-    entry_stars = st.stars
-    entry_rng = st.rng
-    entry_gt = st.gt
-    entry_lvl = st.level
+    """4-tier IL (`start_type=1`) splice at one visit `[entry_f, exit_f)` of `base_pads`.
 
-    # Try small alignment offsets around the IL's first active input (or explicit il_skip)
+    T0  verbatim IL at each alignment candidate (`.st` state match first, then
+        first-active-input heuristics), then verbatim base tail.
+    T2  (in-visit, needs `.st`): dial the hub approach so the live RNG at the
+        aligned frame equals the IL savestate's `gRandomSeed16`.
+    T1  (in-visit): `+0f` stick1/wiggle2 absorb inside the IL.
+    T1/T2 (downstream): `freewheel_cascade` over every later base visit.
+    """
+    log = log or (lambda s: None)
+    base_visits = base_visits or []
+    prev_exits = [v["exit_f"] for v in base_visits if v["exit_f"] <= entry_f]
+    approach_start = max(max(prev_exits) if prev_exits else 0, entry_f - approach_max, 0)
+    e0 = max(approach_start, entry_f - 64)
+
+    live = at.Live(gen, addrs, rom)
+    live.run(base_pads[:approach_start])
+    snap_a = live.snap()
+    live.run(base_pads[approach_start:e0])
+    snap_e = live.snap()
+    # Light per-frame signatures around the entry for `.st` state-match alignment.
+    sigs: Dict[int, Dict[str, Any]] = {}
+    win_end = min(len(base_pads), entry_f + 16)
+    for f in range(e0, win_end):
+        s_ = live.st
+        sigs[f] = {"level": s_.level, "area": s_.area, "action": s_.action, "play_mode": s_.play_mode,
+                   "pos": s_.pos, "rng": s_.rng, "gt": s_.gt, "stars": s_.stars}
+        live.step(base_pads[f])
+    entry_sig = sigs.get(entry_f) or sigs[max(sigs)]
+    entry_stars, entry_rng, entry_gt, entry_lvl = (entry_sig["stars"], entry_sig["rng"], entry_sig["gt"],
+                                                   entry_sig["level"])
+
     base_skip = _first_nonzero_pad(il_pads) if il_skip is None else il_skip
     base_first_active = entry_f + _first_nonzero_pad(base_pads[entry_f:exit_f])
-    align_candidates = (
-        [(entry_f, base_skip)]
-        if il_skip is not None
-        else [
+    st_aligned: List[int] = []
+    align_rule = None
+    if st is not None:
+        # Strictest rule that matches wins; a painting warp freezes Mario for many frames, so the
+        # relaxed rules can only narrow the phase to "nearest the level switch" (reported as such).
+        rules = (
+            ("exact (level/area/action/play_mode/pos<1u)",
+             lambda g_: g_["area"] == st["area"] and g_["action"] == st["action"]
+             and g_["play_mode"] == st["play_mode"] and at._dist(g_["pos"], st["pos"]) < 1.0),
+            ("relaxed-pos (level/area/action/play_mode)",
+             lambda g_: g_["area"] == st["area"] and g_["action"] == st["action"]
+             and g_["play_mode"] == st["play_mode"]),
+            ("relaxed (level/play_mode)", lambda g_: g_["play_mode"] == st["play_mode"]),
+        )
+        for name, ok in rules:
+            st_aligned = [f for f, g_ in sigs.items() if g_["level"] == st["level"] and ok(g_)]
+            if st_aligned:
+                align_rule = name
+                break
+        st_aligned.sort(key=lambda f: abs(f - entry_f))
+        st_aligned = st_aligned[:4]
+    if il_skip is not None:
+        align_candidates = [(entry_f, base_skip)]
+    else:
+        align_candidates = [(f, 0) for f in st_aligned] + [
             (entry_f, 0),
             (base_first_active, base_skip),
             (base_first_active - 1, base_skip),
             (base_first_active + 1, base_skip),
         ]
-    )
+    seen = set()
+    align_candidates = [c for c in align_candidates if not (c in seen or seen.add(c))]
 
-    best_coins = 0
-    best_stars = entry_stars
-    best_align = align_candidates[0]
-    best_end_f = exit_f
+    target = entry_stars + expect_star_gain
 
-    for splice_start, skip in align_candidates:
-        if splice_start < entry_f or skip >= len(il_pads):
-            continue
-        g2 = gen.create_game()
-        st2 = jc.FastState(g2, addrs)
-        for f in range(splice_start):
-            g2.step_game(base_pads[f])
-        seg = il_pads[skip:]
-        hit_exit = None
-        max_c = 0
-        max_s = entry_stars
+    def visit_pass(L: Any) -> bool:
+        return L.st.stars >= target and L.st.level in at.HUB_LEVELS
+
+    st_info: Optional[Dict[str, Any]] = None
+    if st is not None:
+        f_al = st_aligned[0] if st_aligned else None
+        live_rng = sigs[f_al]["rng"] if f_al is not None else entry_rng
+        st_info = {
+            "file": st.get("file"), "level": st["level"], "target_level": st["target_level"],
+            "area": st["area"], "act": st["act"], "stars": st["stars"],
+            "rng": hex(st["rng"]), "gt": st["gt"], "holp": st.get("holp"),
+            "aligned_frame": f_al, "aligned_frames": st_aligned, "align_rule": align_rule,
+            "live_rng": hex(live_rng),
+            "rng_delta_calls": rng_signed_delta(live_rng, st["rng"]),
+            "gt_mod64_delta": ((st["gt"] - (sigs[f_al]["gt"] if f_al is not None else entry_gt)) % 64),
+        }
+
+    def attempt(prefix: List[Any], splice_start: int, seg: List[Any], snap: Any, snap_f: int) -> Dict[str, Any]:
+        """Verbatim IL from `splice_start`; returns hit frame (cand index) + progress."""
+        live.load(snap)
+        live.run(prefix[snap_f:splice_start])
+        start = live.sig()
+        max_c, max_s, hit, star_at = 0, entry_stars, None, None
         for j, p in enumerate(seg):
-            g2.step_game(p)
-            if st2.coins > max_c:
-                max_c = st2.coins
-            if st2.stars > max_s:
-                max_s = st2.stars
-            if st2.stars >= entry_stars + expect_star_gain and st2.level in (6, 16, 26):
-                hit_exit = splice_start + j + 1
+            live.step(p)
+            c_, s2 = live.st.coins, live.st.stars
+            max_c = max(max_c, c_)
+            max_s = max(max_s, s2)
+            if star_at is None and s2 >= target:
+                star_at = j + 1
+            if visit_pass(live):
+                hit = j + 1
                 break
-        if (max_s, max_c) > (best_stars, best_coins):
-            best_stars, best_coins = max_s, max_c
-            best_align = (splice_start, skip)
-            if hit_exit is not None:
-                best_end_f = hit_exit
-        if hit_exit is not None:
-            # Tier 0 visit pass! Now freewheel downstream visits!
-            cand = list(base_pads[:splice_start]) + list(seg[: hit_exit - splice_start]) + list(base_pads[exit_f:])
-            ver = _verify_full_movie(gen, addrs, cand)
-            return {
-                "tier": "T0-EXACT" if ver["ok"] else "T0-VISIT-ONLY",
-                "visit_pass": True,
-                "full_pass": ver["ok"],
-                "delta_visit": (hit_exit - entry_f) - (exit_f - entry_f),
-                "full_verify": ver,
-                "cand_pads": cand if ver["ok"] else None,
-                "entry_rng": hex(entry_rng),
-                "entry_gt": entry_gt,
-                "align": best_align,
-            }
+        tail_neutral = 0
+        if hit is None and star_at is not None:
+            # IL ended after the star grab but before the hub: hold neutral through the exit.
+            neutral = at._pad((0, 0, 0))
+            for k in range(300):
+                live.step(neutral)
+                if visit_pass(live):
+                    tail_neutral = k + 1
+                    hit = len(seg) + tail_neutral
+                    break
+        return {"start": start, "hit": hit, "coins": max_c, "stars": max_s, "tail_neutral": tail_neutral}
+
+    def finish(prefix: List[Any], splice_start: int, seg: List[Any], r: Dict[str, Any], tier0: str,
+               extra: Dict[str, Any]) -> Dict[str, Any]:
+        used = seg[: r["hit"]] if r["hit"] <= len(seg) else seg + [at._pad((0, 0, 0))] * r["tail_neutral"]
+        cand = list(prefix[:splice_start]) + list(used) + list(base_pads[exit_f:])
+        jc_f = splice_start + len(used)
+        end_sig = live.sig()
+        ver = _verify_full_movie(gen, addrs, cand)
+        res = {
+            "visit_pass": True,
+            "delta_visit": (jc_f - entry_f) - (exit_f - entry_f),
+            "entry_rng": hex(entry_rng), "entry_gt": entry_gt,
+            "align": (splice_start, extra.get("skip", 0)),
+            "st": st_info, **{k: v for k, v in extra.items() if k != "skip"},
+        }
+        if ver["ok"]:
+            res.update(tier=tier0, full_pass=True, full_verify=ver, cand_pads=cand)
+            return res
+        cas = None
+        if tiers:
+            log(f"    T0 visit pass but tail desynced; freewheel cascade from f{jc_f} ...")
+            cas = at.freewheel_cascade(
+                gen, addrs, rom, base_pads, base_visits, cand,
+                junction_base_f=exit_f, junction_cand_f=jc_f, tiers=tiers,
+                max_evals=max_evals, tier_seconds=tier_seconds, max_sites=max_sites, log=log,
+            )
+            res["cascade"] = {k: v for k, v in cas.items() if k != "pads"}
+            if cas["ok"]:
+                ver2 = _verify_full_movie(gen, addrs, cas["pads"])
+                if ver2["ok"]:
+                    used_t = [t for t in cas["tiers_used"] if t != "T0"]
+                    res.update(tier="+".join([tier0.split("-")[0]] + used_t) if used_t else tier0,
+                               full_pass=True, full_verify=ver2, cand_pads=cas["pads"])
+                    return res
+                ver = ver2
+        res.update(tier="T0-VISIT-ONLY", full_pass=False, full_verify=ver, cand_pads=None,
+                   junction_cf=hex(end_sig["cf"]))
+        return res
+
+    best = {"coins": 0, "stars": entry_stars, "align": align_candidates[0]}
+    for splice_start, skip in align_candidates:
+        if splice_start < e0 or skip >= len(il_pads):
+            continue
+        seg = il_pads[skip:]
+        r = attempt(base_pads, splice_start, seg, snap_e, e0)
+        if (r["stars"], r["coins"]) > (best["stars"], best["coins"]):
+            best = {"coins": r["coins"], "stars": r["stars"], "align": (splice_start, skip)}
+        if r["hit"] is not None:
+            return finish(base_pads, splice_start, seg, r, "T0-EXACT", {"skip": skip})
+
+    tier_notes: Dict[str, Any] = {}
+    bs, bskip = best["align"]
+    seg = il_pads[bskip:]
+    # Tier 2 (in-visit): the IL is pinned to its savestate RNG; dial the hub approach onto it.
+    if "T2" in tiers and st is not None and st_aligned and st_info and st_info["rng_delta_calls"] not in (0, None):
+        f_al = st_aligned[0]
+        r2 = at.backward_spread(live, snap_a, base_pads[approach_start:f_al], [st["rng"]],
+                                max_sites=max_sites, max_seconds=tier_seconds)
+        tier_notes["t2"] = {k: r2.get(k) for k in ("ok", "mined_sites", "needed_calls", "reachable_1site",
+                                                    "solution", "reason")}
+        if r2["ok"]:
+            prefix2 = list(base_pads[:approach_start]) + list(r2["edited"]) + list(base_pads[f_al:])
+            r = attempt(prefix2, f_al, il_pads, snap_a, approach_start)
+            if r["hit"] is not None:
+                return finish(prefix2, f_al, il_pads, r, "T2", {"skip": 0, **tier_notes})
+            tier_notes["t2"]["il_after_dial"] = {"coins": r["coins"], "stars": r["stars"]}
+    # Tier 1 (in-visit): +0f absorb inside the IL (no reference trace -> mid + tail windows).
+    if "T1" in tiers and bs >= e0:
+        live.load(snap_e)
+        live.run(base_pads[e0:bs])
+        s_snap = live.snap()
+        r1 = at.forward_absorb(live, s_snap, seg, visit_pass, max_evals=max_evals, max_seconds=tier_seconds)
+        tier_notes["t1"] = {k: r1.get(k) for k in ("ok", "mode", "label", "first_div", "evals", "reason")}
+        if r1["ok"]:
+            seg2 = list(seg)
+            for idx, t in r1["edits"]:
+                seg2[idx] = at._pad(t)
+            r = attempt(base_pads, bs, seg2, snap_e, e0)
+            if r["hit"] is not None:
+                return finish(base_pads, bs, seg2, r, "T1", {"skip": bskip, **tier_notes})
 
     return {
         "tier": "BLOCKED",
         "visit_pass": False,
         "full_pass": False,
-        "best_stars": best_stars,
+        "best_stars": best["stars"],
         "entry_stars": entry_stars,
-        "best_coins": best_coins,
+        "best_coins": best["coins"],
         "entry_level": entry_lvl,
         "entry_rng": hex(entry_rng),
         "entry_gt": entry_gt,
-        "align": best_align,
+        "align": best["align"],
+        "st": st_info,
+        **tier_notes,
     }
 
 
@@ -423,14 +559,17 @@ def run_manifest(args: argparse.Namespace) -> int:
         il_start_type = struct.unpack_from("<H", il_hdr, 0x1C)[0]
         target_level = item["level"]
         target_star_idx = item.get("visit_match_stars")
-        # Locate target visit in `base_visits`
-        v_match = None
-        for v in base_visits:
-            if v["level"] == target_level and (
-                target_star_idx is None or v["entry_stars"] == target_star_idx
-            ):
-                v_match = v
-                break
+        st_ent = _load_st(item.get("st") or args.st, seg_path, args.rom, quiet=True)
+        if item.get("at_visit"):
+            v_match, how = at.match_visit(base_visits, at_visit=item["at_visit"])
+        elif item.get("at_frame") is not None:
+            v_match, how = at.match_visit(base_visits, at_frame=item["at_frame"])
+        else:
+            v_match, how = at.match_visit(base_visits, level=target_level, stars=target_star_idx)
+            if v_match is None and st_ent is not None:
+                v_match, how = at.match_visit(base_visits, st=st_ent)
+        rec["visit"] = f"V{v_match['idx'] + 1:03d}" if v_match is not None else None
+        rec["visit_how"] = how
 
         res = None
         if v_match is not None and il_start_type == 1:
@@ -442,7 +581,16 @@ def run_manifest(args: argparse.Namespace) -> int:
                 v_match["entry_f"],
                 v_match["exit_f"],
                 item.get("star_gain", 1),
+                rom=args.rom,
+                base_visits=base_visits,
+                st=st_ent,
+                tiers=_tiers(args),
+                tier_seconds=args.tier_seconds,
+                max_evals=args.absorb_evals,
+                max_sites=args.max_sites,
+                log=lambda m: print(m, flush=True),
             )
+            rec["tiers"] = {k: res.get(k) for k in ("st", "t1", "t2", "cascade") if res.get(k) is not None}
             if res["full_pass"]:
                 new_ver = res["full_verify"]
                 delta_f = new_ver["grand_star_first_hit"] - cur_ver["grand_star_first_hit"]
@@ -474,11 +622,18 @@ def run_manifest(args: argparse.Namespace) -> int:
                 else:
                     # Compute exact RNG distance if known IL seed is in manifest
                     rng_note = ""
+                    if "il_rng_hex" not in item and res.get("st"):
+                        item = dict(item, il_rng_hex=res["st"]["rng"])  # exact IL seed straight from the .st
+                    t2 = res.get("t2")
+                    if t2 and not t2.get("ok"):
+                        rng_note += (f" [T2: {t2.get('mined_sites', 0)} zero-drift sites, "
+                                     f"{t2.get('reason', 'unreachable')}]")
                     if "il_rng_hex" in item:
                         il_rng = int(item["il_rng_hex"], 16)
                         live_rng = int(res["entry_rng"], 16)
                         dd = rng_signed_delta(live_rng, il_rng)
-                        rng_note = f" (exact 1/65114 IL seed {item['il_rng_hex']} vs live {res['entry_rng']}, Δ={dd:+d} calls)"
+                        rng_note = (f" (exact 1/65114 IL seed {item['il_rng_hex']} vs live {res['entry_rng']}, "
+                                    f"Δ={dd:+d} calls)" if dd is not None else "") + rng_note
                     rec["tier"] = "T0/T1/T2-BLOCKED"
                     rec["status"] = "RNG-PINNED IL" if "il_rng_hex" in item else "NEEDS T3 SEARCH"
                     rec["detail"] = (
@@ -492,7 +647,7 @@ def run_manifest(args: argparse.Namespace) -> int:
         )
 
     if args.out and cur_ver["grand_star_first_hit"] <= base_ver["grand_star_first_hit"]:
-        jc.save_m64(args.out, hdr, cur_pads)
+        jc.save_m64(args.out, hdr, cur_pads, rom=args.rom.lower())
         print(f"[autosplice] Wrote {args.out} ({cur_ver['total_frames']}f)", flush=True)
 
     # Render clean Markdown table
@@ -514,8 +669,38 @@ def run_manifest(args: argparse.Namespace) -> int:
         print(f"[autosplice] Wrote Markdown table -> {args.report_md}", flush=True)
     if args.report_json:
         with open(args.report_json, "w") as f:
-            json.dump({"base": base_ver, "final": cur_ver, "rows": rows}, f, indent=2)
+            json.dump({"base": base_ver, "final": cur_ver, "rows": rows}, f, indent=2, default=str)
+    if args.update_readme:
+        readme = args.readme or os.path.join(os.path.dirname(VENTURI_DIR), "README.md")
+        try:
+            changed = at.update_readme(readme, md)
+        except (OSError, ValueError) as e:
+            print(f"ERROR: --update-readme: {e}", file=sys.stderr)
+            return 2
+        print(f"[autosplice] README table {'refreshed' if changed else 'already up to date'} -> {readme}", flush=True)
     return 0
+
+
+def _tiers(args: argparse.Namespace) -> Tuple[str, ...]:
+    want = {t.strip().upper() for t in (args.tiers or "").split(",") if t.strip()}
+    return tuple(t for t in ("T1", "T2") if t in want)
+
+
+def _load_st(explicit: Optional[str], seg_path: Optional[str], rom: str, quiet: bool = False) -> Optional[Dict[str, Any]]:
+    """`--st FILE`, else a sibling `<il>.st`; None when there is no savestate."""
+    path = explicit or (at.find_sibling_st(seg_path) if seg_path else None)
+    if not path:
+        return None
+    if not os.path.isfile(path):
+        raise SystemExit(f"ERROR: --st {path}: no such file")
+    ent = at.read_st_entry(path, rom.lower())
+    if not quiet:
+        print(
+            f"[autosplice] .st {os.path.basename(path)}: level={ent['level']} (target L{ent['target_level']}) "
+            f"area={ent['area']} act={ent['act']} stars={ent['stars']} rng=0x{ent['rng']:04x} gt={ent['gt']}",
+            flush=True,
+        )
+    return ent
 
 
 def run_single(args: argparse.Namespace) -> int:
@@ -533,27 +718,26 @@ def run_single(args: argparse.Namespace) -> int:
         print(json.dumps(pf, indent=2))
         if pf["full_freewheel_pass"] and args.out:
             cand = list(seg_pads) + list(base_pads[pf["base_match_frame"] :])
-            jc.save_m64(args.out, hdr, cand)
+            jc.save_m64(args.out, hdr, cand, rom=args.rom.lower())
             print(f"[autosplice] Saved Frame-0 verified spliced movie -> {args.out}")
         return 0 if pf["full_freewheel_pass"] else 1
 
-    # IL (start_type=1): locate target visit by --at-frame or --at-level/--at-stars
-    v_match = None
-    if args.at_frame is not None:
-        for v in base_visits:
-            if v["entry_f"] <= args.at_frame <= v["exit_f"]:
-                v_match = v
-                break
-        if v_match is None:
-            v_match = {"entry_f": args.at_frame, "exit_f": args.at_frame + len(seg_pads), "entry_stars": 0}
-    elif args.at_level is not None:
-        for v in base_visits:
-            if v["level"] == args.at_level and (args.at_stars is None or v["entry_stars"] == args.at_stars):
-                v_match = v
-                break
+    # IL (start_type=1): --at-visit > --at-frame > --at-level/--at-stars > `.st` (explicit or sibling).
+    st_ent = _load_st(args.st, args.segment, args.rom)
+    v_match, how = at.match_visit(
+        base_visits, at_visit=args.at_visit, at_frame=args.at_frame, level=args.at_level, stars=args.at_stars,
+        st=st_ent,
+    )
+    if v_match is None and args.at_frame is not None and args.at_visit is None:
+        # Manual pin anywhere in the movie (not inside a scanned course visit).
+        v_match = {"idx": -1, "level": 0, "entry_f": args.at_frame, "exit_f": args.at_frame + len(seg_pads),
+                   "entry_stars": 0}
+        how = f"--at-frame {args.at_frame} (manual pin outside course visits)"
     if v_match is None:
-        print("ERROR: specify --at-frame F or --at-level L [--at-stars N] for start_type=1 ILs", file=sys.stderr)
+        print(f"ERROR: {how}", file=sys.stderr)
         return 2
+    print(f"[autosplice] target visit V{v_match['idx'] + 1:03d} L{v_match['level']} "
+          f"f{v_match['entry_f']}..{v_match['exit_f']} via {how}", flush=True)
 
     res = _try_il_splice(
         gen,
@@ -564,18 +748,31 @@ def run_single(args: argparse.Namespace) -> int:
         v_match["exit_f"],
         args.star_gain,
         il_skip=args.il_skip,
+        rom=args.rom,
+        base_visits=base_visits,
+        st=st_ent,
+        tiers=_tiers(args),
+        tier_seconds=args.tier_seconds,
+        max_evals=args.absorb_evals,
+        max_sites=args.max_sites,
+        log=lambda m: print(m, flush=True),
     )
+    res["visit"] = f"V{v_match['idx'] + 1:03d}"
+    res["visit_how"] = how
     out_summary = {k: v for k, v in res.items() if k != "cand_pads"}
-    print(json.dumps(out_summary, indent=2))
+    print(json.dumps(out_summary, indent=2, default=str))
+    if args.report_json:
+        with open(args.report_json, "w") as f:
+            json.dump(out_summary, f, indent=2, default=str)
     if res.get("full_pass") and args.out and res.get("cand_pads"):
-        jc.save_m64(args.out, hdr, res["cand_pads"])
+        jc.save_m64(args.out, hdr, res["cand_pads"], rom=args.rom.lower())
         print(f"[autosplice] Saved Frame-0 verified spliced movie -> {args.out}")
         return 0
 
     if args.allow_search:
         atlas = f"engine/atlases/star120_{args.rom.lower()}.json"
         seed_path = (args.out or "/tmp/opencode/autosplice_out.m64") + ".seed.m64"
-        jc.save_m64(seed_path, hdr, base_pads[: v_match["entry_f"]])
+        jc.save_m64(seed_path, hdr, base_pads[: v_match["entry_f"]], rom=args.rom.lower())
         print(
             f"[autosplice] Tier 0..2 blocked; launching Tier 3 guided atlas_search from f{v_match['entry_f']}...",
             flush=True,
@@ -622,6 +819,16 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--segment", help="Single IL (start_type=1) or prefix (start_type=2) .m64 to ingest")
     ap.add_argument("--manifest", help="JSON manifest of segments (e.g. US 2026 spreadsheet) to autosplice & report")
     ap.add_argument("--at-frame", type=int, help="Explicit frame in --into where an IL begins")
+    ap.add_argument("--at-visit", help="Explicit target visit id (V001-style, 1-based course-visit ordinal of --into)")
+    ap.add_argument("--st", help="Mupen64 .st savestate the IL starts from (default: sibling <il>.st); gives the "
+                                 "exact entry level/area/act/stars/gRandomSeed16/gGlobalTimer")
+    ap.add_argument("--tiers", default="T1,T2", help="In-place +0f tiers to try after T0 (default T1,T2; '' = T0 only)")
+    ap.add_argument("--tier-seconds", type=float, default=45.0, help="Wall-clock budget per T1/T2 attempt (default 45)")
+    ap.add_argument("--absorb-evals", type=int, default=400, help="Max T1 absorb probes per window set (default 400)")
+    ap.add_argument("--max-sites", type=int, default=2, help="Max zero-drift sites combined by the T2 MITM (1..3)")
+    ap.add_argument("--update-readme", action="store_true",
+                    help="With --manifest: refresh the AUTOSPLICE_TABLE block of README.md with the generated table")
+    ap.add_argument("--readme", help="README path for --update-readme (default: <repo>/README.md)")
     ap.add_argument("--at-level", type=int, help="Target SM64 level id (e.g. 9=BoB, 14=TTC, 22=LLL)")
     ap.add_argument("--at-stars", type=int, help="Target entry star count to disambiguate repeat visits")
     ap.add_argument("--star-gain", type=int, default=1, help="Stars gained by this segment (default 1)")
@@ -634,6 +841,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--report-md", help="Write Markdown autosplice status table here")
     ap.add_argument("--report-json", help="Write JSON scorecard here")
     args = ap.parse_args(argv)
+    if args.update_readme and not args.manifest:
+        ap.error("--update-readme needs --manifest")
     if args.manifest:
         return run_manifest(args)
     if args.segment:
