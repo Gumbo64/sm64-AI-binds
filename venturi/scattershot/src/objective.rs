@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::{Result, bail};
-use obrrt_core::St;
+use obrrt_core::{RamFingerprint, SpliceLevel, St};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -167,6 +167,11 @@ pub trait Objective: Send + Sync {
     fn rng_lens_near(&self, _st: &St, _margin: f32) -> bool {
         false
     }
+    /// Optional dynamic splice classification (e.g. `RamEquiv` comparing live
+    /// masked gameplay RAM against `ref_fp`). `None` = neutral (never vetoes).
+    fn splice_level(&self, _st: &St, _ref_fp: Option<&RamFingerprint>) -> Option<SpliceLevel> {
+        None
+    }
 }
 
 /// One schema node as written in the file.
@@ -177,6 +182,11 @@ pub struct Spec {
     pub name: Option<String>,
     #[serde(default)]
     pub doc: Option<String>,
+    /// Declarative bucket splice contract (`"prefix"` | `"absorb"` | `"exact"`).
+    /// Omitted (`None`) is neutral; among active lenses, strictest wins
+    /// (`Prefix > Absorb > Exact`). `RamEquiv` lenses decide this dynamically.
+    #[serde(default)]
+    pub splice: Option<SpliceLevel>,
     /// Legacy alias marking this lens as a declarative segment boundary so its key
     /// entries are projected by [`Tree::boundary_key`]. Prefer `stitch_mode` + `port_fields`.
     #[serde(default)]
@@ -203,6 +213,9 @@ pub struct Inst {
     pub kind: String,
     pub name: Option<String>,
     pub doc: Option<String>,
+    /// Explicit `"splice"` declared on this lens (`None` = neutral).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub splice: Option<SpliceLevel>,
     /// Effective boundary flag (`spec.boundary || stitch_mode.is_some() || !port_fields.is_empty()`).
     pub boundary: bool,
     /// Explicit `"boundary": true` authored in the JSON spec (for validation/linting).
@@ -286,6 +299,8 @@ pub struct Tree {
     pub stitch_ids: Vec<(usize, StitchSpec)>,
     /// Precomputed ids of `RngLens` lenses for O(1) spatial scoping of `Rng::Toggle`.
     pub rng_lens_ids: Vec<usize>,
+    /// Precomputed ids of `RamEquiv` lenses for O(1) dynamic splice classification.
+    pub ram_equiv_ids: Vec<usize>,
     /// Precomputed ids of `Busy` lenses so `Tree::key_with_zone_frames` can detect
     /// when `self.busy(st)` is true without an active `Busy` lens in the current branch.
     pub busy_ids: Vec<u16>,
@@ -335,6 +350,7 @@ impl Tree {
         let groups = insts.iter().filter(|i| i.obj.is_group()).map(|i| i.id).collect();
         let stitch_ids = insts.iter().filter_map(|i| i.obj.stitch_spec().map(|sp| (i.id, sp))).collect();
         let rng_lens_ids = insts.iter().filter(|i| i.kind == "RngLens").map(|i| i.id).collect();
+        let ram_equiv_ids = insts.iter().filter(|i| i.kind == "RamEquiv").map(|i| i.id).collect();
         let busy_ids = insts.iter().filter(|i| i.kind == "Busy").map(|i| i.id as u16).collect();
         let boundary_ids = insts.iter().map(|i| i.boundary).collect();
         let has_custom_ports = insts
@@ -347,7 +363,7 @@ impl Tree {
                 if !directives.is_empty() { bindings.push((inst.id, directives)); }
             }
         }
-        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, busy_ids, boundary_ids, has_custom_ports, config, version })
+        Ok(Tree { bindings, insts, objects, groups, stitch_ids, rng_lens_ids, ram_equiv_ids, busy_ids, boundary_ids, has_custom_ports, config, version })
     }
 
     /// The group `st` is in: the first group objective that holds it, else 0
@@ -641,6 +657,45 @@ impl Tree {
             .filter(|b| b.weight > 0.0)
     }
 
+    /// Resolves the effective [`SpliceLevel`] for `st` given its evaluated bucket
+    /// `key` and an optional comparison [`RamFingerprint`] `ref_fp`.
+    ///
+    /// Precedence:
+    /// - Omitted (`None`) lenses are neutral (never veto).
+    /// - Among explicit lens declarations (`inst.splice`) and dynamic RAM checks
+    ///   (`RamEquiv::splice_level`), **strictest / safest wins**:
+    ///   `Prefix` (veto) > `Absorb` > `Exact`.
+    /// - If no active lens makes a claim, defaults to [`SpliceLevel::Prefix`].
+    pub fn resolve_splice(
+        &self,
+        st: &St,
+        key: &[(u16, u8, i32)],
+        ref_fp: Option<&RamFingerprint>,
+    ) -> SpliceLevel {
+        let mut claims: Vec<Option<SpliceLevel>> = Vec::new();
+        let mut seen_ids: Vec<usize> = Vec::new();
+        let g = self.group(st) as usize;
+        if g < self.insts.len() {
+            seen_ids.push(g);
+        }
+        for &(id, _, _) in key {
+            let uid = id as usize;
+            if uid < self.insts.len() && !seen_ids.contains(&uid) {
+                seen_ids.push(uid);
+            }
+        }
+        for id in seen_ids {
+            let inst = &self.insts[id];
+            if inst.splice.is_some() {
+                claims.push(inst.splice);
+            }
+            if let Some(dyn_lvl) = inst.obj.splice_level(st, ref_fp) {
+                claims.push(Some(dyn_lvl));
+            }
+        }
+        SpliceLevel::resolve(claims)
+    }
+
     pub fn key(&self, st: &St) -> Key {
         self.key_with_zone_frames(st, None)
     }
@@ -833,6 +888,7 @@ fn add(spec: &Spec, insts: &mut Vec<Inst>) -> Result<usize> {
         kind: spec.kind.clone(),
         name: spec.name.clone(),
         doc: spec.doc.clone(),
+        splice: spec.splice,
         boundary,
         boundary_explicit,
         stitch_mode,

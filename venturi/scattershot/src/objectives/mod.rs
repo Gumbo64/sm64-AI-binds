@@ -17,6 +17,7 @@ pub mod coin_clusters;
 pub mod lenses120;
 pub mod lens;
 pub mod progress;
+pub mod ram_equiv;
 pub mod util;
 
 use anyhow::{Result, bail};
@@ -42,6 +43,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "Lens" => Box::new(serde_json::from_value::<lens::Lens>(p)?),
         "PhaseLens" => Box::new(lens::Lens::from(serde_json::from_value::<lens::PhaseLens>(p)?)),
         "RngLens" => Box::new(serde_json::from_value::<lens::RngLens>(p)?),
+        "RamEquiv" => Box::new(serde_json::from_value::<ram_equiv::RamEquiv>(p)?.checked()?),
         "HolpLens" => Box::new(lens::HolpLens::checked(serde_json::from_value(p)?)?),
         "Side" => Box::new(serde_json::from_value::<lens::Side>(p)?),
         "Busy" => Box::new(serde_json::from_value::<busy::Busy>(p)?),
