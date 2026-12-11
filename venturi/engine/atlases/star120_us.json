@@ -4979,6 +4979,12 @@
           "stage_bonus": 64,
           "directive_rules": [
             {
+              "doc": "v114: Speed::InverseFollow culled in SL (REPORT_v113_us_jp_sl100c_slshell_max79.md: 22 tried / 0 met, broken_directives).",
+              "weights": {
+                "Speed::InverseFollow": 0.0
+              }
+            },
+            {
               "min_coins": 20,
               "doc": "v112: BigBully::PushOff zeroed at >= 20 coins (first-match per kind) so SL:100c coin legs never drift into SL:2 (US v111 hijack at 79c).",
               "weights": {
@@ -5402,7 +5408,7 @@
           {
             "kind": "RngLens",
             "name": "WDWPreTownRng",
-            "doc": "Pre-Downtown cannon (-2688, 3328, 3198) / rim transition into 1-way Downtown L11 A2.",
+            "doc": "Pre-Downtown cannon (-2688, 3328, 3198) / rim transition into 1-way Downtown L11 A2. v114: gated to the measured 100c-route hand-off (JP f110546 / US f110184 cross the rim at 43c -> 40..46c) + silent once WDW:7 is owned; v113 25..90c burned 709-811 cells climbing out of the shallows, and the proposed 95..100c is [DEAD] on both references.",
             "params": {
               "level": 11,
               "area": 1,
@@ -5415,13 +5421,16 @@
               "grid_log2": 0,
               "rng_buckets": 4,
               "gt_mod": 0,
-              "min_coins": 25,
-              "max_coins": 90,
+              "min_coins": 40,
+              "max_coins": 46,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
               },
-              "controllable_only": true
+              "controllable_only": true,
+              "silent_if_star": [
+                "WDW:7"
+              ]
             }
           },
           {
@@ -5607,12 +5616,16 @@
                 -2200.0,
                 583.0
               ],
-              "radius": 800.0,
+              "radius": 450.0,
               "grid_log2": 0,
-              "rng_buckets": 16,
+              "rng_buckets": 4,
               "gt_mod": 0,
               "min_coins": 45,
               "max_coins": 99,
+              "controllable_only": true,
+              "silent_if_star": [
+                "WDW:7"
+              ],
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"

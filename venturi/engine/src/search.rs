@@ -4720,6 +4720,18 @@ impl Search {
                         let coin_sig = self.archive.nodes[node].coin_sig;
                         let area_mask = self.archive.nodes[node].area_mask;
                         self.archive.restore(&mut self.coord_game, node)?;
+                        // v114: honour an Atlas `Speed::InverseFollow: 0.0` at this cell's state.
+                        if matches!(plan, crate::speed::RoutePlan::InverseFollow { .. }) {
+                            let st = crate::speed::read_phase_state(
+                                &self.coord_game,
+                                cell_frames,
+                                self.tree.objects,
+                                obrrt_core::version::current(),
+                            );
+                            if crate::speed::inverse_follow_disabled(&self.tree, &st) {
+                                return Ok(None);
+                            }
+                        }
                         let save = self.coord_game.save_state();
                         return Ok(Some(AsyncJob::Route {
                             src,

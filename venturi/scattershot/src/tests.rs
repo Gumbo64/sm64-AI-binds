@@ -226,7 +226,7 @@ fn boss_keys_the_boss_and_the_hold() {
     let bhv = bhv_addr("bhvBowser").expect("bhvBowser");
     let bowser = |slot: u16, pos: [f32; 3], health: i32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot, bhv, pos, home: [0.0; 3], interact_type: 0, interact_status: 0, action: 7,
-        health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, yaw: 0x4000, pitch_roll: [0; 2], raw_1ac: [0; 4],
+        health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0x4000, pitch_roll: [0; 2], raw_1ac: [0; 4],
     };
     let t = Tree::load(r#"{"kind": "Boss", "params": {"bhv": "bhvBowser"}}"#).unwrap();
     let mut s = st([0.0, 100.0, 0.0], 0.0, 30, 1, 0);
@@ -272,7 +272,7 @@ fn lens_only_while_its_object_exists() {
     let bhv = bhv_addr("bhvCameraLakitu").expect("bhvCameraLakitu");
     let lakitu = |param2: u32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot: 1, bhv, pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
-        action: 0, health: 0, value: 0, loot_coins: 0, beh_params: param2 << 16, held_state: 0, intangible_timer: 0, yaw: 0,
+        action: 0, health: 0, value: 0, loot_coins: 0, beh_params: param2 << 16, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0,
         pitch_roll: [0; 2], raw_1ac: [0; 4],
     };
     let t = Tree::load(r#"{"kind": "Lens", "params": {"center": [0, 0, 0], "radius": 100, "while_object": "bhvCameraLakitu", "while_param2": 1}}"#).unwrap();

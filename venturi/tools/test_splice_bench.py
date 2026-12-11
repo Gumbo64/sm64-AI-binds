@@ -122,11 +122,67 @@ class TestGrade(unittest.TestCase):
             sb.find_visit(visits, "NOPE:1")
 
 
+class TestHazardTargets(unittest.TestCase):
+    """T1 pre-hazard window selection (JP HMC:100c: coin-only div f55,459, boulder KB f56,009)."""
+
+    def test_coin_div_then_hazard_two_windows(self):
+        t = sb.t1_targets(55459, "coins", 56009, 60, 55336, 58025)
+        self.assertEqual([x["target"] for x in t], ["first_div", "hazard"])
+        self.assertEqual((t[0]["lo"], t[0]["hi"], t[0]["ignore_coins"]), (55399, 55459, False))
+        self.assertEqual((t[1]["lo"], t[1]["hi"], t[1]["anchor"], t[1]["ignore_coins"]),
+                         (55949, 56009, 56009, True))
+        wide = sb.t1_targets(55459, "coins", 56009, 600, 55336, 58025)  # wide window reaches f55,440..55,899
+        self.assertEqual(wide[1]["lo"], 55409)
+
+    def test_non_coin_first_div_only_original(self):
+        for kind in ("action", "pos", "stars", None):
+            t = sb.t1_targets(56009, kind, 56500, 60, 55336, 58025)
+            self.assertEqual([x["target"] for x in t], ["first_div"], kind)
+            self.assertEqual((t[0]["lo"], t[0]["hi"]), (55949, 56009))
+
+    def test_no_hazard_only_original(self):
+        t = sb.t1_targets(55459, "coins", None, 60, 55336, 58025)
+        self.assertEqual([x["target"] for x in t], ["first_div"])
+        self.assertEqual(sb.t1_targets(None, "coins", 56009, 60, 55336, 58025), [])
+
+    def test_hazard_at_or_after_exit_ignored(self):
+        self.assertEqual(len(sb.t1_targets(55459, "coins", 58025, 60, 55336, 58025)), 1)
+        self.assertEqual(len(sb.t1_targets(55459, "coins", 59000, 60, 55336, 58025)), 1)
+        self.assertEqual(len(sb.t1_targets(55459, "coins", 58024, 60, 55336, 58025)), 2)
+        self.assertEqual(len(sb.t1_targets(55459, "coins", 59000, 60, 55336, None)), 2)  # no exit known
+        self.assertEqual(len(sb.t1_targets(55459, "coins", 55459, 60, 55336, 58025)), 1)  # not after f_div
+
+    def test_windows_clamped_to_floor(self):
+        t = sb.t1_targets(55350, "coins", 55380, 60, 55336, 58025)
+        self.assertEqual((t[0]["lo"], t[0]["hi"]), (55336, 55350))
+        self.assertEqual((t[1]["lo"], t[1]["hi"]), (55336, 55380))
+        # hazard on the floor frame itself: empty window -> dropped
+        self.assertEqual(len(sb.t1_targets(55300, "coins", 55336, 60, 55336, 58025)), 1)
+
+    def test_classify_hazard(self):
+        kb, death, walk = 0x00020462, 0x00021311, 0x04000440
+        self.assertIn(kb, sb.KB_ACTS)
+        self.assertEqual(sb.classify_hazard(kb, 0x880, 0x880, walk), "kb")
+        self.assertIsNone(sb.classify_hazard(kb, 0x880, 0x880, kb))  # reference takes the same hit
+        self.assertEqual(sb.classify_hazard(death, 0x100, 0x100, walk), "death")
+        self.assertEqual(sb.classify_hazard(walk, 0x840, 0x880, walk, 0x880, 0x880), "hp")
+        self.assertIsNone(sb.classify_hazard(walk, 0x840, 0x880, walk, 0x840, 0x880))  # same drop as ref (gas)
+        self.assertEqual(sb.classify_hazard(walk, 0x840, 0x880, walk), "hp")  # no ref HP: drop vs prev frame
+        self.assertIsNone(sb.classify_hazard(walk, 0x700, 0x700, walk, 0x800, 0x800))  # coin-heal lag, no drop
+        self.assertIsNone(sb.classify_hazard(walk, 0x880, None, walk))
+
+    def test_t1_push_ignores_hazard_hops(self):
+        row = {"t0": {"fdiv": 100}, "t1": {"chain": [{"next_div": 104, "target": "first_div"},
+                                                     {"next_div": 900, "target": "hazard"}]}}
+        self.assertEqual(sb.t1_push(row), 4)
+
+
 class TestCLI(unittest.TestCase):
     def test_help(self):
         out = subprocess.run([sys.executable, CLI, "splice-bench", "--help"], capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        for k in ("--visit", "--preset", "--t1-hops", "--with-t2", "--with-t3", "--entry-modes", "SOLVED-0F"):
+        for k in ("--visit", "--preset", "--t1-hops", "--with-t2", "--with-t3", "--entry-modes", "SOLVED-0F",
+                  "--no-t1-hazard"):
             self.assertIn(k, out.stdout)
 
 
@@ -148,6 +204,11 @@ class TestLive(unittest.TestCase):
             self.assertIn("entry_mode", c["t0"])
             if not c["t0"]["pass"] and c["t0"]["fdiv"] is not None:
                 self.assertIn("t1", c)
+                self.assertEqual(c["t1"]["targets"][0]["target"], "first_div")
+                if c.get("t1_hazard_f") is not None:
+                    self.assertEqual(c["t0"]["div_kind"], "coins")
+                    self.assertGreater(c["t1_hazard_f"], c["t0"]["fdiv"])
+        self.assertIn("t1_hazard_cases", r)
         card = {"rom": "jp", "m64": LIVE_JP, "n": 2, "seed": 42, "dgts": [0, -1], "entry_modes": "ref",
                 "t1_hops": 1, "visits": [r], "elapsed_s": 0}
         self.assertIn("| V081 |", sb.format_table(card))

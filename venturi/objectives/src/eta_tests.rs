@@ -83,7 +83,7 @@ fn obj(pos: [f32; 3], beh_params: u32, interact_type: u32) -> Obj {
         loot_coins: 0,
         beh_params,
         held_state: 0,
-        intangible_timer: 0,
+        intangible_timer: 0, timer: 0,
         yaw: 0,
         pitch_roll: [0; 2], raw_1ac: [0; 4],
     }

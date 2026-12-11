@@ -3681,6 +3681,17 @@ pub(crate) enum RoutePlan {
     Reach { anchor: usize, target: usize, record: u32, long_shortcut: bool, horizon_cap: Option<usize>, carry_end: usize },
 }
 
+/// Directive kind reported by [`RoutePlan::InverseFollow`] jobs.
+pub(crate) const INVERSE_FOLLOW_KIND: &str = "Speed::InverseFollow";
+
+/// v114: an Atlas weight of `0.0` for `Speed::InverseFollow` (Stage
+/// `directive_weights` / `directive_rules` or Root) culls the zero-GA inverse
+/// rejoin at that state (`Course_SL`: 22 tried / 0 met in
+/// `REPORT_v113_us_jp_sl100c_slshell_max79.md`). Unset = enabled.
+pub(crate) fn inverse_follow_disabled(tree: &crate::objective::Tree, st: &St) -> bool {
+    tree.directive_weight(st, INVERSE_FOLLOW_KIND).is_some_and(|w| w <= 0.0)
+}
+
 /// Coordinator-side planner for async route speedup jobs.
 pub(crate) fn plan_route_job(
     archive: &Archive,
@@ -3879,7 +3890,7 @@ pub(crate) fn run_route_job(
             w.ga.tmp.load_state(save)?;
             let st0 = read_state(&w.ga.tmp, cell_frames, false);
             if !st0.controllable() || st0.modal() {
-                return Ok((Vec::new(), "Speed::InverseFollow", false, 0, inv));
+                return Ok((Vec::new(), INVERSE_FOLLOW_KIND, false, 0, inv));
             }
             let last = carry_end.min(route.inputs.len().saturating_sub(1));
             let good_dist = if route.guide_mode { 140.0 } else { 96.0 };
@@ -3902,7 +3913,7 @@ pub(crate) fn run_route_job(
                 Some(target),
                 &mut frames,
             ) else {
-                return Ok((Vec::new(), "Speed::InverseFollow", false, frames, inv));
+                return Ok((Vec::new(), INVERSE_FOLLOW_KIND, false, frames, inv));
             };
             inv.hit += 1;
             let bridge_end_frame = cell_frames + bridge.len() as u32;
@@ -3931,7 +3942,7 @@ pub(crate) fn run_route_job(
             frames += extra;
             let met = !full_pads.is_empty();
             let runs = if met { vec![(full_pads, true)] } else { Vec::new() };
-            Ok((runs, "Speed::InverseFollow", met, frames, inv))
+            Ok((runs, INVERSE_FOLLOW_KIND, met, frames, inv))
         }
         RoutePlan::Reach { anchor: a, target: t, record, long_shortcut, horizon_cap, carry_end } => {
             w.ga.base.load_state(save)?;
@@ -6197,7 +6208,7 @@ mod tests {
                     id: ObjId { bhv, home: [0; 3] }, slot: 0, bhv, action, health,
                     pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
                     value: 0, loot_coins: 0, beh_params: 0, held_state: 0,
-                    intangible_timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
+                    intangible_timer: 0, timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
                 }
             };
             let mut objects = vec![obj("bhvGhostHuntBigBoo", 1, hp)];

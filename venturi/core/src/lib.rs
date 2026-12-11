@@ -91,6 +91,9 @@ pub struct Obj {
     pub beh_params: u32,
     pub held_state: u32,
     pub intangible_timer: i32,
+    /// Frames since its current action began (`oTimer`, 0x154); for objects
+    /// that never leave `oAction == 0` (e.g. `bhvYellowCoin` loot) this is its age.
+    pub timer: i32,
     /// Facing yaw (`oFaceAngleYaw`), 0..65536 with 0 facing +z.
     pub yaw: i32,
     /// Unclamped object face pitch and roll (collision rotation uses their low 16 bits).

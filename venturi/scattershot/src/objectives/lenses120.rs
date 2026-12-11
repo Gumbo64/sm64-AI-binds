@@ -3990,29 +3990,31 @@ mod v97_live_telemetry_lens_tests {
 }
 
 
-/// v113: `SSLPokeyBlueCoinImmune` — RNG-immune pickup window for the Pokey
-/// blue-coin loot in `SSL:100c` (`REPORT_v112_ssl_rng_immune_chunk.md`).
+/// v113/v114: `SSLPokeyBlueCoinImmune` — RNG-immune pickup window for the Pokey
+/// value-5 coin loot in `SSL:100c` (`REPORT_v112_ssl_rng_immune_chunk.md`).
 ///
 /// A dying Pokey body part (`bhvPokeyBodyPart`, `oAction == 101`) drops a
-/// value-5 `bhvBlueCoinJumping` (`obj_spawn_loot_blue_coins`) with a RANDOM
-/// yaw/forward speed. The reference grabs all 4 of them ~185f after spawn on a
-/// return pass, after the RNG heading has scattered them, so 8/8 foreign seeds
-/// miss `20` coins. While the coin is in `oAction == 0` (`bhv_blue_coin_jumping_loop`:
-/// intangible, rising, `oTimer <= 15`) it has barely left its spawn point, so a
-/// grab right as it turns tangible is RNG-immune.
+/// value-5 coin with a RANDOM yaw/forward speed. The reference grabs them ~185f
+/// after spawn on a return pass, after the RNG heading has scattered them, so
+/// 8/8 foreign seeds miss `20` coins. In its first `oTimer <= 15` frames the coin
+/// has barely left its spawn point, so a grab then is RNG-immune.
 ///
-/// `St` carries no `oTimer`, so the coin's own action is the age clock:
-/// `oAction == 0` = age `<= 15f` (immune window), `oAction >= 1` = past it
-/// (sliding / slowing / flickering: fragile).
+/// v114 (`REPORT_v113_ssl_pokey_immune_chunk.md`): on JP/US the loot is
+/// `bhvYellowCoin` (`coin_value=5`), whose `oAction` NEVER leaves `0` (measured
+/// `oTimer=184`, `act=0` at `f72576`), so `oAction == 0` was an inert age clock
+/// and labelled a 184f-old scattered coin "immune". The age clock is now the
+/// coin's own `oTimer` ([`Obj::timer`]): fresh = `oAction == 0 && oTimer <= 15`
+/// (the `oAction == 0` half keeps `bhvBlueCoinJumping`'s later actions, whose
+/// `oTimer` restarts at 0, out of the window).
 ///
-/// Value (`<= 3v`, zero spatial grid, no seeds/gt):
+/// Value (`<= 2v`, zero spatial grid, no seeds/gt):
 /// - `2` = a Pokey body part is dying (`oAction == 101`) within `radius`, or a
-///   fresh (`oAction == 0`) blue coin is within `grab_radius` — immediate grab;
-/// - `1` = a fresh blue coin is live within `radius` (immune window);
-/// - `0` = only aged (fragile) blue coins are live within `radius`.
+///   fresh value-5 coin is within `grab_radius` — immediate grab;
+/// - `1` = a fresh value-5 coin is live within `radius` (immune window).
 ///
 /// **100% silent** outside `level`/`area` (L8A1), once `star_100c` (`SSL:7`) is
-/// owned, or with neither a dying Pokey part nor a live blue coin within `radius`.
+/// owned, for aged (`oTimer > 15`, fragile) coins, or with neither a dying Pokey
+/// part nor a fresh coin within `radius`.
 #[derive(Deserialize, Debug, Clone)]
 #[serde(deny_unknown_fields)]
 pub struct SSLPokeyBlueCoinImmune {
@@ -4044,11 +4046,13 @@ fn default_pokey_coin_grab() -> f32 {
     150.0
 }
 
-/// Pokey loot is `bhvBlueCoinJumping`; the other names cover moving blue coins
-/// and older name tables that label the loot `bhvYellowCoin` (value 5).
+/// Pokey loot is `bhvYellowCoin` (value 5) on JP/US (`layout/{jp,us}.rs:142`);
+/// the other names cover blue-coin loot classes and moving coins.
 const POKEY_BLUE_COIN_BHVS: [&str; 4] = ["bhvBlueCoinJumping", "bhvMovingBlueCoin", "bhvYellowCoin", "bhvMovingYellowCoin"];
 /// `bhvPokeyBodyPart` `oAction` while it dies and drops its coin.
 const POKEY_PART_DYING: i32 = 101;
+/// Last `oTimer` of the immune window (`bhv_blue_coin_jumping_loop`: `oTimer <= 15`).
+pub const POKEY_COIN_FRESH_TIMER: i32 = 15;
 
 impl SSLPokeyBlueCoinImmune {
     /// `0..=2`, or `None` when silent.
@@ -4075,11 +4079,10 @@ impl SSLPokeyBlueCoinImmune {
                 }
                 2
             } else if o.value == 5 && coins.contains(&o.bhv) {
-                match (o.action == 0, d <= self.grab_radius) {
-                    (true, true) => 2,
-                    (true, false) => 1,
-                    _ => 0,
+                if o.action != 0 || o.timer > POKEY_COIN_FRESH_TIMER {
+                    continue; // aged / fragile: silent
                 }
+                if d <= self.grab_radius { 2 } else { 1 }
             } else {
                 continue;
             };
@@ -4129,10 +4132,44 @@ mod v113_ssl_pokey_blue_coin_tests {
         c
     }
 
+    /// JP/US Pokey loot: `bhvYellowCoin`, `coin_value=5`, `oAction` stuck at 0.
+    fn loot(timer: i32, pos: [f32; 3]) -> obrrt_core::Obj {
+        let mut c = obj("bhvYellowCoin", 113, pos);
+        c.value = 5;
+        c.action = 0;
+        c.timer = timer;
+        c
+    }
+
+    #[test]
+    fn v114_pokey_yellow_coin_loot_gated_on_otimer() {
+        let l = lens();
+        for t in [0, 15] {
+            assert_eq!(l.value(&ssl(vec![loot(t, [100.0, 0.0, 0.0])])), Some(2), "oTimer={t} <= 150u -> 2");
+            assert_eq!(l.value(&ssl(vec![loot(t, [150.0, 0.0, 0.0])])), Some(2), "oTimer={t} at 150u -> 2");
+            assert_eq!(l.value(&ssl(vec![loot(t, [400.0, 0.0, 0.0])])), Some(1), "oTimer={t} <= 600u -> 1");
+            assert_eq!(l.value(&ssl(vec![loot(t, [600.0, 0.0, 0.0])])), Some(1), "oTimer={t} at 600u -> 1");
+            assert_eq!(l.value(&ssl(vec![loot(t, [601.0, 0.0, 0.0])])), None, "oTimer={t} beyond 600u -> silent");
+        }
+        for t in [16, 40, 184] {
+            for x in [0.0, 100.0, 148.2, 400.0] {
+                assert_eq!(l.value(&ssl(vec![loot(t, [x, 0.0, 0.0])])), None, "oTimer={t} at {x}u -> silent");
+            }
+        }
+        // The measured reference bug (`f72576`): 184f-old loot 148.2u from Mario, act=0.
+        assert_eq!(l.value(&ssl(vec![loot(184, [148.2, 0.0, 0.0])])), None, "f72576 aged loot -> silent");
+        // An aged coin next to a fresh one does not mask it.
+        assert_eq!(l.value(&ssl(vec![loot(184, [50.0, 0.0, 0.0]), loot(3, [400.0, 0.0, 0.0])])), Some(1));
+        // bhvBlueCoinJumping: later actions restart oTimer at 0 but are not fresh.
+        let mut late = coin(1, [100.0, 0.0, 0.0]);
+        late.timer = 0;
+        assert_eq!(l.value(&ssl(vec![late])), None, "BlueCoinJumping act 1 timer 0 -> silent");
+    }
+
     #[test]
     fn v113_pokey_coin_lens_values_at_most_3v() {
         let l = lens();
-        assert_eq!(l.value(&ssl(vec![coin(2, [400.0, 0.0, 0.0])])), Some(0), "aged coin -> fragile 0");
+        assert_eq!(l.value(&ssl(vec![coin(2, [400.0, 0.0, 0.0])])), None, "aged coin -> silent");
         assert_eq!(l.value(&ssl(vec![coin(0, [400.0, 0.0, 0.0])])), Some(1), "fresh coin -> immune 1");
         assert_eq!(l.value(&ssl(vec![coin(0, [100.0, 0.0, 0.0])])), Some(2), "fresh coin <= 150u -> grab 2");
         let mut part = obj("bhvPokeyBodyPart", 30, [500.0, 0.0, 0.0]);
@@ -4146,7 +4183,7 @@ mod v113_ssl_pokey_blue_coin_tests {
                 }
             }
         }
-        assert!(seen.iter().all(|v| (0..=2).contains(v)) && seen.len() <= 3, "{seen:?}");
+        assert!(seen.iter().all(|v| (1..=2).contains(v)) && seen.len() <= 2, "{seen:?}");
     }
 
     #[test]

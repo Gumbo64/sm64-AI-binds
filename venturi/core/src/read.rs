@@ -356,7 +356,7 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                 loot_coins: m.i32(o + OBJ_oNumLootCoins),
                 beh_params: m.u32(o + OBJ_oBehParams),
                 held_state: m.u32(o + OBJ_oHeldState),
-                intangible_timer: m.i32(o + OBJ_oIntangibleTimer),
+                intangible_timer: m.i32(o + OBJ_oIntangibleTimer), timer: m.i32(o + OBJ_oTimer),
                 yaw: m.i32(o + OBJ_oFaceAngleYaw),
                 pitch_roll: [m.i32(o + OBJ_oFaceAngleYaw - 4), m.i32(o + OBJ_oFaceAngleRoll)],
                 raw_1ac: [0, 2, 4, 6].map(|k| m.i16(o + 0x1AC + k)),

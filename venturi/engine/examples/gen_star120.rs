@@ -92,7 +92,7 @@ fn state(level: u16, area: u8, course: i16, pos: [f32; 3]) -> St {
 fn obj(bhv: u32, slot: u16, pos: [f32; 3], beh_params: u32, interact_type: u32, action: i32) -> Obj {
     Obj {
         id: ObjId { bhv, home: [pos[0] as i32, pos[1] as i32, pos[2] as i32] }, slot, bhv, pos, home: pos, interact_type,
-        interact_status: 0, action, health: 3, value: 0, loot_coins: 0, beh_params, held_state: 0, intangible_timer: 0, yaw: 0,
+        interact_status: 0, action, health: 3, value: 0, loot_coins: 0, beh_params, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0,
         pitch_roll: [0; 2], raw_1ac: [0; 4],
     }
 }

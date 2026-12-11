@@ -199,8 +199,11 @@ def ingest_0f_bank_into_dag(rom: str, visit_id: str, bank: Dict[str, Any], cen_m
 
 
 def run_cmd(cmd: List[str], timeout: int = 900) -> Tuple[int, str, str]:
-    p = subprocess.run(cmd, cwd=VENTURI_DIR, capture_output=True, text=True, timeout=timeout)
-    return p.returncode, p.stdout, p.stderr
+    try:
+        p = subprocess.run(cmd, cwd=VENTURI_DIR, capture_output=True, text=True, timeout=timeout)
+        return p.returncode, p.stdout, p.stderr
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timeout after {timeout}s"
 
 
 def process_rom(rom: str, workers: int, seeds_triage: int, gt_mods: str, do_full_cycle: bool, do_0f: bool) -> Dict[str, Any]:
@@ -269,7 +272,7 @@ def process_rom(rom: str, workers: int, seeds_triage: int, gt_mods: str, do_full
                 bank_json = os.path.join(bank_dir, f"{vid}_0f_bank.json")
                 f0 = row["from"]
                 f1 = row["to"]
-                stride = max(2, min(16, row["frames"] // 60))
+                stride = max(4, min(32, row["frames"] // 40))
                 if os.path.exists(bank_json):
                     rc0, err0 = 0, ""
                 else:

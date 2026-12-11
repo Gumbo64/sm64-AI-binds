@@ -284,7 +284,7 @@ mod tests {
             loot_coins: 0,
             beh_params: 0,
             held_state: 0,
-            intangible_timer: 0,
+            intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2], raw_1ac: [0; 4],
         }

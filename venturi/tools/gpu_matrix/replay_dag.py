@@ -270,13 +270,29 @@ def open_dag(db_path: str, *, create: bool = False) -> sqlite3.Connection:
         os.makedirs(os.path.dirname(os.path.abspath(db_path)), exist_ok=True)
     elif not os.path.isfile(db_path):
         raise FileNotFoundError(f"DAG SQLite DB not found: {db_path}")
-    conn = sqlite3.connect(db_path)
+    read_only = False
+    if not create and not os.access(db_path, os.W_OK):
+        conn = sqlite3.connect(
+            f"file:{os.path.abspath(db_path)}?mode=ro&immutable=1", uri=True
+        )
+        read_only = True
+    else:
+        try:
+            conn = sqlite3.connect(db_path)
+        except sqlite3.OperationalError:
+            if create:
+                raise
+            conn = sqlite3.connect(
+                f"file:{os.path.abspath(db_path)}?mode=ro&immutable=1", uri=True
+            )
+            read_only = True
     conn.row_factory = sqlite3.Row
     if create:
         conn.executescript(SCHEMA_SQL)
-    ensure_vi_columns(conn)
-    if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edges'").fetchone():
-        ensure_census_table(conn)
+    if not read_only:
+        ensure_vi_columns(conn)
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='edges'").fetchone():
+            ensure_census_table(conn)
     return conn
 
 

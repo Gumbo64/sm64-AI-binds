@@ -226,7 +226,7 @@ fn boss_keys_the_boss_and_the_hold() {
     let bhv = bhv_addr("bhvBowser").expect("bhvBowser");
     let bowser = |slot: u16, pos: [f32; 3], health: i32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot, bhv, pos, home: [0.0; 3], interact_type: 0, interact_status: 0, action: 7,
-        health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, yaw: 0x4000, pitch_roll: [0; 2], raw_1ac: [0; 4],
+        health, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0x4000, pitch_roll: [0; 2], raw_1ac: [0; 4],
     };
     let t = Tree::load(r#"{"kind": "Boss", "params": {"bhv": "bhvBowser"}}"#).unwrap();
     let mut s = st([0.0, 100.0, 0.0], 0.0, 30, 1, 0);
@@ -272,7 +272,7 @@ fn lens_only_while_its_object_exists() {
     let bhv = bhv_addr("bhvCameraLakitu").expect("bhvCameraLakitu");
     let lakitu = |param2: u32| Obj {
         id: ObjId { bhv, home: [0; 3] }, slot: 1, bhv, pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
-        action: 0, health: 0, value: 0, loot_coins: 0, beh_params: param2 << 16, held_state: 0, intangible_timer: 0, yaw: 0,
+        action: 0, health: 0, value: 0, loot_coins: 0, beh_params: param2 << 16, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0,
         pitch_roll: [0; 2], raw_1ac: [0; 4],
     };
     let t = Tree::load(r#"{"kind": "Lens", "params": {"center": [0, 0, 0], "radius": 100, "while_object": "bhvCameraLakitu", "while_param2": 1}}"#).unwrap();
@@ -3588,7 +3588,8 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
             assert!(!vals(&ride(c), lc).is_empty(), "{rom}: SLMeadowLastCoin live at {c}c");
         }
 
-        // 4. SSLPokeyBlueCoinImmune: <= 3v, silent outside scope.
+        // 4. SSLPokeyBlueCoinImmune: <= 2v, silent outside scope and for aged
+        //    (`oTimer > 15`) loot (v114: JP/US `bhvYellowCoin` never leaves oAction 0).
         let pid = id("SSLPokeyBlueCoinImmune");
         let p = &find(&v, "SSLPokeyBlueCoinImmune").unwrap()["params"];
         assert!(p.get("grid_log2").is_none() && p.get("sectors").is_none(), "{rom}: zero grid");
@@ -3605,6 +3606,12 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
             c.action = action;
             c
         };
+        let loot = |timer: i32, x: f32| {
+            let mut c = obj("bhvYellowCoin", 113, [x, 0.0, 0.0]);
+            c.value = 5;
+            c.timer = timer;
+            c
+        };
         let mut seen = std::collections::BTreeSet::new();
         for a in 0..5 {
             for x in [50.0, 149.0, 300.0, 599.0] {
@@ -3614,9 +3621,63 @@ fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
                 }
             }
         }
-        assert_eq!(seen, [0, 1, 2].into_iter().collect(), "{rom}: exactly 3v");
+        for t in [0, 15, 16, 40, 184] {
+            for x in [50.0, 148.2, 300.0, 599.0] {
+                let got = vals(&ssl(vec![loot(t, x)], 0), pid);
+                assert_eq!(got.is_empty(), t > 15, "{rom}: yellow loot oTimer={t} at {x}u");
+                seen.extend(got.into_iter().map(|e| e.1));
+            }
+        }
+        assert_eq!(seen, [1, 2].into_iter().collect(), "{rom}: exactly 2v");
         assert!(vals(&ssl(vec![], 0), pid).is_empty(), "{rom}: silent without coin/Pokey");
         assert!(vals(&ssl(vec![coin(0, 900.0)], 0), pid).is_empty(), "{rom}: silent beyond 600u");
         assert!(vals(&ssl(vec![coin(0, 50.0)], 0x40), pid).is_empty(), "{rom}: silent after SSL:7");
+    }
+}
+
+/// v114: `WDWPreTownRng` gated to the measured `40..46c` rim hand-off (both refs
+/// cross at 43c; `95..100c` is [DEAD] in `audit-atlas`) + silent once `WDW:7` is
+/// owned (v113 burned 709-811 cells at 25..90c), and `Speed::InverseFollow` culled
+/// in `Course_SL` (22 tried / 0 met) via the Atlas weight honoured by
+/// `speed::inverse_follow_disabled`.
+#[test]
+fn v114_wdw_pre_town_rng_gate_and_sl_inverse_follow_cull() {
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let t = Tree::load(&text).unwrap();
+        let lid = t.insts.iter().find(|i| i.name.as_deref() == Some("WDWPreTownRng")).unwrap().id as u16;
+        let hits = |s: &St| t.key(s).iter().filter(|e| e.0 == lid).count();
+        // Lens centre (-2162, 2304, -270), L11 A1, controllable frame.
+        let wdw = |coins: i16, bits: u8| {
+            let mut s = st([-2162.0, 2304.0, -270.0], 0.0, 11, 1, 2);
+            s.course = 11;
+            s.stars = 100;
+            s.coins = coins;
+            s.course_stars[10] = bits;
+            s
+        };
+        for c in [0, 25, 39, 47, 55, 90, 99] {
+            assert_eq!(hits(&wdw(c, 0b0010_1101)), 0, "{rom}: WDWPreTownRng silent at {c}c");
+        }
+        for c in [40, 43, 46] {
+            assert!(hits(&wdw(c, 0b0010_1101)) > 0, "{rom}: WDWPreTownRng live at {c}c");
+            assert_eq!(hits(&wdw(c, 0b0110_1101)), 0, "{rom}: WDWPreTownRng silent at {c}c once WDW:7 owned");
+        }
+
+        let sl = |coins: i16, bits: u8| {
+            let mut s = st([-2400.0, 1177.0, -4200.0], 40.0, 10, 1, 2);
+            s.course = 10;
+            s.stars = 94;
+            s.coins = coins;
+            s.course_stars[9] = bits;
+            s
+        };
+        for (c, b) in [(0, 0), (20, 0), (79, 0), (99, 0), (100, 0x40), (100, 0x50)] {
+            assert_eq!(t.directive_weight(&sl(c, b), "Speed::InverseFollow"), Some(0.0), "{rom}: SL {c}c bits {b:#x}");
+            assert!(crate::speed::inverse_follow_disabled(&t, &sl(c, b)), "{rom}: SL InverseFollow culled");
+        }
+        // Elsewhere it stays enabled (unset weight).
+        assert!(!crate::speed::inverse_follow_disabled(&t, &wdw(40, 0)), "{rom}: WDW InverseFollow untouched");
     }
 }

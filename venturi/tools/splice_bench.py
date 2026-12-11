@@ -9,7 +9,11 @@ as a test fixture) and replaying the reference inputs through escalating repair 
   T0  verbatim      reference inputs unchanged (seed-census semantics: same stars + save bits + exit zone
                     within --exit-tol of the reference arrival)
   T1  0f absorb     on T0 failures: sweep midlevel-0f perturbations (stick1/wiggle2/cam) in
-                    [f_div - window, f_div) and chain up to --t1-hops local 0f nudges (bounded per case)
+                    [f_div - window, f_div) and chain up to --t1-hops local 0f nudges (bounded per case).
+                    If the first divergence is COIN-ONLY (numCoins differs, Mario otherwise identical) and a later
+                    HAZARD (knockback / death action or an HP drop the reference does not take) occurs before the
+                    visit exit, T1 also sweeps [f_haz - window, f_haz) with coin differences ignored while
+                    tracking (e.g. JP HMC:100c: coin div f55,459, boulder KB f56,009). --no-t1-hazard disables.
   T2  hub dial      (--with-t2) on remaining failures: 0f perturbations in the pre-course hub span that land
                     the course-entry RNG on the reference / any T0-passing course-entry RNG (S_pass)
   T3  re-solve      (--with-t3) bounded `venturi_cli.py run` command per failed case (plan only unless
@@ -68,6 +72,25 @@ PRESETS = {
     "hardpoints": ("HMC:100c", "WF:100c", "SSL:100c", "SL:100c", "WDW:100c", "TTC:100c"),
     "hardpoints+wmotr": ("HMC:100c", "WF:100c", "SSL:100c", "SL:100c", "WDW:100c", "TTC:100c", "WMotR"),
 }
+# Knockback / damage actions (same set as superset_audit.py "DAMAGE_KB"; SM64 decomp action ids).
+KB_ACTS = frozenset({
+    0x00020460,  # ACT_HARD_BACKWARD_GROUND_KB
+    0x00020461,  # ACT_HARD_FORWARD_GROUND_KB
+    0x00020462,  # ACT_BACKWARD_GROUND_KB
+    0x00020463,  # ACT_FORWARD_GROUND_KB
+    0x00020464,  # ACT_SOFT_BACKWARD_GROUND_KB
+    0x00020465,  # ACT_SOFT_FORWARD_GROUND_KB
+    0x010208B0,  # ACT_BACKWARD_AIR_KB
+    0x010208B1,  # ACT_FORWARD_AIR_KB
+    0x010208B2,  # ACT_HARD_FORWARD_AIR_KB
+    0x010208B3,  # ACT_HARD_BACKWARD_AIR_KB
+    0x010208B4,  # ACT_BURNING_JUMP
+    0x010208B5,  # ACT_BURNING_FALL
+    0x010208B7,  # ACT_LAVA_BOOST
+    0x00020449,  # ACT_BURNING_GROUND
+    0x010208BD,  # ACT_THROWN_FORWARD
+    0x010208BE,  # ACT_THROWN_BACKWARD
+})
 
 
 # ---------------------------------------------------------------------------
@@ -136,6 +159,44 @@ def grade(n: int, pass_0f: int, t3_pass: Optional[int] = None, t3_median_df: Opt
     if pass_0f / n >= 0.25:
         return "PARTIAL"
     return "UNSOLVED"
+
+
+# ---------------------------------------------------------------------------
+# T1 targeting (pure: unit-testable without an emulator)
+# ---------------------------------------------------------------------------
+
+def classify_hazard(act: int, hp: int, prev_hp: Optional[int], ref_act: Optional[int] = None,
+                    ref_hp: Optional[int] = None, ref_prev_hp: Optional[int] = None) -> Optional[str]:
+    """'death' / 'kb' if Mario enters a death / knockback action the reference is not in on the same frame;
+    'hp' if Mario's health drops by more than the reference's drop on the same frame (any drop vs the previous
+    frame when no reference HP is known). None = no hazard. Healing offsets from a coin lag never count."""
+    if act in sc.DEATH_ACTS and ref_act not in sc.DEATH_ACTS:
+        return "death"
+    if act in KB_ACTS and ref_act not in KB_ACTS:
+        return "kb"
+    if prev_hp is not None and hp < prev_hp:
+        ref_drop = (ref_prev_hp - ref_hp) if (ref_hp is not None and ref_prev_hp is not None) else 0
+        if prev_hp - hp > max(0, ref_drop):
+            return "hp"
+    return None
+
+
+def t1_targets(f_div: Optional[int], div_kind: Optional[str], hazard_f: Optional[int], window: int, floor: int,
+               visit_exit: Optional[int] = None) -> List[Dict[str, Any]]:
+    """Windows T1 sweeps, in order. Always the first divergence [f_div - window, f_div); plus, when the first
+    divergence is coin-only and a hazard follows it before the visit exit, the pre-hazard window
+    [f_haz - window, f_haz) tracked with coins ignored. Both windows are clamped to `floor` (course entry)."""
+    out: List[Dict[str, Any]] = []
+    if f_div is None:
+        return out
+    out.append({"target": "first_div", "anchor": f_div, "lo": max(floor, f_div - window), "hi": f_div,
+                "ignore_coins": False})
+    if (div_kind == "coins" and hazard_f is not None and hazard_f > f_div
+            and (visit_exit is None or hazard_f < visit_exit)):
+        lo = max(floor, hazard_f - window)
+        if lo < hazard_f:
+            out.append({"target": "hazard", "anchor": hazard_f, "lo": lo, "hi": hazard_f, "ignore_coins": True})
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -224,9 +285,10 @@ def _poke_entry(case):
 
 
 def _continue(start_f: int, overrides: Dict[int, Any], case, stop_on_div: bool, track_tol: float,
-              strict_from: int) -> Dict[str, Any]:
+              strict_from: int, ignore_coins: bool = False) -> Dict[str, Any]:
     """Step from the CURRENT state at frame start_f to X(+tol) using ref pads (+overrides), tracking ref traj.
-    Divergence = action/coins/stars differ or |pos| > track_tol (checked from strict_from on)."""
+    Divergence = action/coins/stars differ or |pos| > track_tol (checked from strict_from on; coins skipped
+    with ignore_coins, used past a known coin-only divergence)."""
     G = sc._G
     g, s, pads, tr, E, X, tol, ref = G["g"], G["s"], G["pads"], G["tr"], G["E"], G["X"], G["tol"], G["ref"]
     ref_course = ref.get("course_level")
@@ -245,7 +307,8 @@ def _continue(start_f: int, overrides: Dict[int, Any], case, stop_on_div: bool, 
         if div is None and f + 1 > strict_from:
             rp, ra, rc, rs = tr[f - E]
             pos = s.pos
-            if s.action != ra or s.coins != rc or s.stars != rs or max(abs(a - b) for a, b in zip(pos, rp)) > track_tol:
+            if (s.action != ra or (not ignore_coins and s.coins != rc) or s.stars != rs
+                    or max(abs(a - b) for a, b in zip(pos, rp)) > track_tol):
                 div = f + 1
                 if stop_on_div:
                     return {"div": div, "pass": False}
@@ -274,10 +337,49 @@ def _raw(p) -> Tuple[int, int, int]:
     return (int(p.button), int(p.stick_x), int(p.stick_y))
 
 
+def _ref_hp_trace() -> List[int]:
+    """Reference Mario health per frame of the window: [hp at E, hp after frame E, ..., hp after E+len(tr)-1].
+    Runs in the parent (one replay of the window) and ships to workers in the payload as `tr_hp`."""
+    G = sc._G
+    _, load_snap = sc._snap_api()
+    g, s, pads, E, tr = G["g"], G["s"], G["pads"], G["E"], G["tr"]
+    load_snap(g, G["snap"])
+    out = [int(s.health)]
+    for f in range(E, E + len(tr)):
+        g.step_game(pads[f])
+        out.append(int(s.health))
+    return out
+
+
+def _hazard_scan(case, f_from: int) -> Tuple[Optional[int], Optional[str]]:
+    """Replay the case's T0 (ref inputs) and return the first hazard frame > f_from before the visit exit X
+    (knockback / death action, or an HP drop larger than the reference's), as (frame, kind) or (None, None)."""
+    G = sc._G
+    g, s, pads, tr, E, X = G["g"], G["s"], G["pads"], G["tr"], G["E"], G["X"]
+    hp_ref = G.get("tr_hp")
+    ref_course = G["ref"].get("course_level")
+    _poke_entry(case)
+    prev_hp = int(s.health)
+    for f in range(E, min(X, E + len(tr))):
+        g.step_game(pads[f])
+        _pin(s, ref_course, case.get("force_mode"))
+        i = f - E
+        hp = int(s.health)
+        if f + 1 > f_from:
+            kind = classify_hazard(int(s.action), hp, prev_hp, tr[i][1],
+                                   hp_ref[i + 1] if hp_ref else None, hp_ref[i] if hp_ref else None)
+            if kind:
+                return f + 1, kind
+        prev_hp = hp
+    return None, None
+
+
 def _sweep(case, overrides: Dict[int, Any], lo: int, hi: int, step: int, modes, budget_end: float,
-           max_cands: int, track_tol: float, goal: str, targets=None) -> Tuple[Optional[Dict[str, Any]], int]:
+           max_cands: int, track_tol: float, goal: str, targets=None,
+           ignore_coins: bool = False) -> Tuple[Optional[Dict[str, Any]], int]:
     """Try 0f candidates at frames [lo, hi) (closest to hi first). goal='track' maximizes the next divergence
-    frame; goal='hub' wants the course-entry RNG in `targets`. Returns (best, tested)."""
+    frame (coin differences ignored with ignore_coins); goal='hub' wants the course-entry RNG in `targets`.
+    Returns (best, tested)."""
     import midlevel_0f as m0
     from sm64_binds import GamePad
     import port_cf0_lockstep as pcl
@@ -330,7 +432,7 @@ def _sweep(case, overrides: Dict[int, Any], lo: int, hi: int, step: int, modes, 
                 continue
             # strict_from=f: the nudge frames are tracked too (within track_tol), so a candidate that merely
             # overwrites the divergence frame cannot score a fake +1f push.
-            r = _continue(f, ov, case, True, track_tol, f)
+            r = _continue(f, ov, case, True, track_tol, f, ignore_coins)
             nd = r["div"] if r["div"] is not None else 10 ** 9
             if r["div"] is None:
                 if r["pass"]:
@@ -358,33 +460,52 @@ def bench_case(job: Tuple[Dict[str, Any], Dict[str, Any]]) -> Dict[str, Any]:
     # ---- T1: chained 0f absorb ------------------------------------------------------------------------
     if opt.get("t1_hops", 0) > 0 and r0["fdiv"] is not None:
         t1s = time.time()
-        budget_end = t1s + opt["t1_budget_s"]
-        ov: Dict[int, Any] = {}
-        anchor = r0["fdiv"]
+        t1_end = t1s + opt["t1_budget_s"]
         hops, tested_total, chain = 0, 0, []
         res1 = {"pass": False}
+        hit_target = None
         lo_floor = G["E"]
         ce = G["ref"].get("course_entry_f")
         if ce is not None and G["E"] < ce:
             lo_floor = ce  # T1 = MID-LEVEL absorb (hub sites are T2's job)
-        while hops < opt["t1_hops"] and time.time() < budget_end and anchor is not None:
-            lo = max(lo_floor, anchor - opt["t1_window"])
-            best, tested = _sweep(case, ov, lo, anchor, opt["t1_step"], modes, budget_end,
-                                  opt["t1_max_cands"], opt["track_tol"], "track")
-            tested_total += tested
-            hops += 1
-            if best is None:
+        haz_f = haz_kind = None
+        if opt.get("t1_hazard", True) and r0.get("div_kind") == "coins":
+            haz_f, haz_kind = _hazard_scan(case, r0["fdiv"])
+            if haz_f is not None:
+                out["t1_hazard_f"], out["t1_hazard_kind"] = haz_f, haz_kind
+        targets = t1_targets(r0["fdiv"], r0.get("div_kind"), haz_f, opt["t1_window"], lo_floor, G["X"])
+        for ti, tg in enumerate(targets):
+            # remaining wall budget split evenly over the remaining targets (1 target = unchanged behaviour)
+            now = time.time()
+            budget_end = now + max(0.0, t1_end - now) / (len(targets) - ti)
+            ov: Dict[int, Any] = {}
+            anchor = tg["anchor"]
+            th = 0
+            while th < opt["t1_hops"] and time.time() < budget_end and anchor is not None:
+                lo = max(lo_floor, anchor - opt["t1_window"])
+                best, tested = _sweep(case, ov, lo, anchor, opt["t1_step"], modes, budget_end,
+                                      opt["t1_max_cands"], opt["track_tol"], "track",
+                                      ignore_coins=tg["ignore_coins"])
+                tested_total += tested
+                hops += 1
+                th += 1
+                if best is None:
+                    break
+                chain.append({**{k: best.get(k) for k in ("site", "kind", "label", "next_div")},
+                              "target": tg["target"]})
+                ov = best["overrides"]
+                if best.get("pass"):
+                    res1 = best
+                    break
+                if best["next_div"] is None or best["next_div"] <= anchor:
+                    break  # no candidate pushed the divergence later
+                anchor = best["next_div"] if best["next_div"] < 10 ** 9 else None
+            if res1.get("pass"):
+                hit_target = tg["target"]
                 break
-            chain.append({k: best.get(k) for k in ("site", "kind", "label", "next_div")})
-            ov = best["overrides"]
-            if best.get("pass"):
-                res1 = best
-                break
-            if best["next_div"] is None or best["next_div"] <= anchor:
-                break  # no candidate pushed the divergence later
-            anchor = best["next_div"] if best["next_div"] < 10 ** 9 else None
         out["t1"] = {"pass": bool(res1.get("pass")), "hops": hops, "tested": tested_total, "chain": chain,
-                     "wall_s": round(time.time() - t1s, 2)}
+                     "wall_s": round(time.time() - t1s, 2), "t1_target": hit_target,
+                     "targets": [{k: t[k] for k in ("target", "lo", "hi")} for t in targets]}
         if res1.get("pass"):
             out["tier"], out["delta_f"] = "T1", res1.get("delta_f", 0)
             out["wall_s"] = round(time.time() - t0, 2)
@@ -413,10 +534,12 @@ def bench_case(job: Tuple[Dict[str, Any], Dict[str, Any]]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def t1_push(row: Dict[str, Any]) -> Optional[int]:
-    """How many frames the best T1 chain pushed the first divergence later (None if no T1 / no divergence)."""
+    """How many frames the best T1 chain pushed the first divergence later (None if no T1 / no divergence).
+    Pre-hazard hops (target='hazard', coins ignored) track a different divergence and are not counted."""
     f0 = (row.get("t0") or {}).get("fdiv")
     ch = (row.get("t1") or {}).get("chain") or []
-    nd = [c["next_div"] for c in ch if c.get("next_div") is not None and c["next_div"] < 10 ** 9]
+    nd = [c["next_div"] for c in ch if c.get("next_div") is not None and c["next_div"] < 10 ** 9
+          and c.get("target", "first_div") == "first_div"]
     if f0 is None or not nd:
         return None
     return max(0, max(nd) - f0)
@@ -446,6 +569,8 @@ def bench_visit(m64: str, rom: str, E: int, X: int, label: str, opt: Dict[str, A
             v["force_mode_differs"] = v["entry_mode"] != int(ref.get("entry_mode", 0))
     payload = {k: sc._G[k] for k in ("snap", "rng0", "gt0", "cf0", "entry_zone", "tr", "ref", "E", "X", "tol",
                                      "abort_coins", "abort_frames")}
+    if opt.get("t1_hops", 0) > 0 and opt.get("t1_hazard", True):
+        payload["tr_hp"] = _ref_hp_trace()  # reference HP per frame for T1 hazard detection
     ctx = mp.get_context("forkserver")
     workers = max(1, min(opt["workers"], len(vecs)))
     with ctx.Pool(workers, initializer=sc._init_from_payload, initargs=(rom, m64, payload)) as pool:
@@ -503,6 +628,8 @@ def bench_visit(m64: str, rom: str, E: int, X: int, label: str, opt: Dict[str, A
         "overhead_0f": all((r["delta_f"] or 0) == 0 for r in rows if r["tier"]),
         "t1_median_wall_s": round(statistics.median(t1_walls), 2) if t1_walls else None,
         "t1_div_push_median_f": statistics.median(pushes) if pushes else None,
+        "t1_hazard_cases": sum(1 for r in rows if r.get("t1_hazard_f") is not None),
+        "t1_hazard_pass": sum(1 for r in rows if (r.get("t1") or {}).get("t1_target") == "hazard"),
         "first_div_pareto": [{"fdiv": f, "rel": f - E, "count": c} for f, c in
                              sorted(par.items(), key=lambda kv: (-kv[1], kv[0]))[:8]],
         "grade": g,
@@ -563,6 +690,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--t1-budget-s", type=float, default=25.0, help="wall budget per failed case for T1")
     ap.add_argument("--t1-modes", default="stick1,wiggle2,cam")
     ap.add_argument("--track-tol", type=float, default=TRACK_TOL, help="T1 tracking tolerance vs ref (units)")
+    ap.add_argument("--no-t1-hazard", dest="t1_hazard", action="store_false",
+                    help="T1: do NOT also sweep before a later knockback/death/HP-drop hazard when the first "
+                         "divergence is coin-only")
     ap.add_argument("--with-t2", action="store_true", help="pre-course hub 0f dial onto S_pass course-entry RNGs")
     ap.add_argument("--t2-window", type=int, default=120)
     ap.add_argument("--t2-step", type=int, default=3)
@@ -589,6 +719,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     opt = {"n": a.n, "seed": a.seed, "entry_modes": a.entry_modes, "exit_tol": a.exit_tol, "workers": a.workers,
            "t1_hops": a.t1_hops, "t1_window": a.t1_window, "t1_step": a.t1_step, "t1_max_cands": a.t1_max_cands,
            "t1_budget_s": a.t1_budget_s, "t1_modes": m0.parse_modes(a.t1_modes), "track_tol": a.track_tol,
+           "t1_hazard": a.t1_hazard,
            "with_t2": a.with_t2, "t2_window": a.t2_window, "t2_step": a.t2_step, "t2_fade_margin": a.t2_fade_margin,
            "t2_max_cands": a.t2_max_cands, "t2_budget_s": a.t2_budget_s, "with_t3": a.with_t3,
            "t3_minutes": a.t3_minutes, "t3_exec": a.t3_exec, "t3_out": a.t3_out}
