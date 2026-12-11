@@ -3989,3 +3989,198 @@ mod v97_live_telemetry_lens_tests {
     }
 }
 
+
+/// v113: `SSLPokeyBlueCoinImmune` — RNG-immune pickup window for the Pokey
+/// blue-coin loot in `SSL:100c` (`REPORT_v112_ssl_rng_immune_chunk.md`).
+///
+/// A dying Pokey body part (`bhvPokeyBodyPart`, `oAction == 101`) drops a
+/// value-5 `bhvBlueCoinJumping` (`obj_spawn_loot_blue_coins`) with a RANDOM
+/// yaw/forward speed. The reference grabs all 4 of them ~185f after spawn on a
+/// return pass, after the RNG heading has scattered them, so 8/8 foreign seeds
+/// miss `20` coins. While the coin is in `oAction == 0` (`bhv_blue_coin_jumping_loop`:
+/// intangible, rising, `oTimer <= 15`) it has barely left its spawn point, so a
+/// grab right as it turns tangible is RNG-immune.
+///
+/// `St` carries no `oTimer`, so the coin's own action is the age clock:
+/// `oAction == 0` = age `<= 15f` (immune window), `oAction >= 1` = past it
+/// (sliding / slowing / flickering: fragile).
+///
+/// Value (`<= 3v`, zero spatial grid, no seeds/gt):
+/// - `2` = a Pokey body part is dying (`oAction == 101`) within `radius`, or a
+///   fresh (`oAction == 0`) blue coin is within `grab_radius` — immediate grab;
+/// - `1` = a fresh blue coin is live within `radius` (immune window);
+/// - `0` = only aged (fragile) blue coins are live within `radius`.
+///
+/// **100% silent** outside `level`/`area` (L8A1), once `star_100c` (`SSL:7`) is
+/// owned, or with neither a dying Pokey part nor a live blue coin within `radius`.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SSLPokeyBlueCoinImmune {
+    #[serde(default = "default_ssl_level")]
+    pub level: u16,
+    #[serde(default = "default_one_u8")]
+    pub area: u8,
+    /// `[course, 1-based star]`; silent once collected (default `SSL:7`).
+    #[serde(default = "default_ssl_100c_star")]
+    pub star_100c: [i16; 2],
+    /// Scope around Mario (default `600u`).
+    #[serde(default = "default_pokey_coin_radius")]
+    pub radius: f32,
+    /// "Immediate grab" distance for a fresh coin (default `150u`).
+    #[serde(default = "default_pokey_coin_grab")]
+    pub grab_radius: f32,
+}
+
+fn default_ssl_level() -> u16 {
+    8
+}
+fn default_ssl_100c_star() -> [i16; 2] {
+    [8, 7]
+}
+fn default_pokey_coin_radius() -> f32 {
+    600.0
+}
+fn default_pokey_coin_grab() -> f32 {
+    150.0
+}
+
+/// Pokey loot is `bhvBlueCoinJumping`; the other names cover moving blue coins
+/// and older name tables that label the loot `bhvYellowCoin` (value 5).
+const POKEY_BLUE_COIN_BHVS: [&str; 4] = ["bhvBlueCoinJumping", "bhvMovingBlueCoin", "bhvYellowCoin", "bhvMovingYellowCoin"];
+/// `bhvPokeyBodyPart` `oAction` while it dies and drops its coin.
+const POKEY_PART_DYING: i32 = 101;
+
+impl SSLPokeyBlueCoinImmune {
+    /// `0..=2`, or `None` when silent.
+    pub fn value(&self, st: &St) -> Option<i32> {
+        if st.level != self.level || st.area != self.area {
+            return None;
+        }
+        let [c, b] = self.star_100c;
+        if st.has_star(c, (b.max(1) - 1) as u8) {
+            return None;
+        }
+        let objs = st.objects.as_deref()?;
+        let part = bhv_addr("bhvPokeyBodyPart");
+        let coins: Vec<u32> = POKEY_BLUE_COIN_BHVS.iter().filter_map(|n| bhv_addr(n)).collect();
+        let mut best: Option<i32> = None;
+        for o in objs.iter() {
+            let d = dist(o.pos, st.pos);
+            if d > self.radius {
+                continue;
+            }
+            let v = if Some(o.bhv) == part {
+                if o.action != POKEY_PART_DYING {
+                    continue;
+                }
+                2
+            } else if o.value == 5 && coins.contains(&o.bhv) {
+                match (o.action == 0, d <= self.grab_radius) {
+                    (true, true) => 2,
+                    (true, false) => 1,
+                    _ => 0,
+                }
+            } else {
+                continue;
+            };
+            best = Some(best.map_or(v, |b| b.max(v)));
+        }
+        best
+    }
+}
+
+impl Objective for SSLPokeyBlueCoinImmune {
+    fn fields(&self) -> &[&'static str] {
+        &["pokey_coin_immune"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if let Some(v) = self.value(st) {
+            cx.put(0, v);
+            cx.all_children();
+        }
+    }
+}
+
+#[cfg(test)]
+mod v113_ssl_pokey_blue_coin_tests {
+    use super::*;
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    fn lens() -> SSLPokeyBlueCoinImmune {
+        serde_json::from_value(serde_json::json!({})).unwrap()
+    }
+
+    fn ssl(objs: Vec<obrrt_core::Obj>) -> St {
+        let mut s = with_objects(st([0.0, 0.0, 0.0], 0.0, 8, 1, 2), objs);
+        s.course = 8;
+        s
+    }
+
+    fn coin(action: i32, pos: [f32; 3]) -> obrrt_core::Obj {
+        let mut c = obj("bhvBlueCoinJumping", 40, pos);
+        c.value = 5;
+        c.action = action;
+        c
+    }
+
+    #[test]
+    fn v113_pokey_coin_lens_values_at_most_3v() {
+        let l = lens();
+        assert_eq!(l.value(&ssl(vec![coin(2, [400.0, 0.0, 0.0])])), Some(0), "aged coin -> fragile 0");
+        assert_eq!(l.value(&ssl(vec![coin(0, [400.0, 0.0, 0.0])])), Some(1), "fresh coin -> immune 1");
+        assert_eq!(l.value(&ssl(vec![coin(0, [100.0, 0.0, 0.0])])), Some(2), "fresh coin <= 150u -> grab 2");
+        let mut part = obj("bhvPokeyBodyPart", 30, [500.0, 0.0, 0.0]);
+        part.action = 101;
+        assert_eq!(l.value(&ssl(vec![part.clone(), coin(3, [10.0, 0.0, 0.0])])), Some(2), "dying Pokey part -> 2");
+        let mut seen = std::collections::BTreeSet::new();
+        for a in [0, 1, 2, 3, 4] {
+            for x in [0.0, 100.0, 149.0, 151.0, 400.0, 599.0] {
+                if let Some(v) = l.value(&ssl(vec![coin(a, [x, 0.0, 0.0])])) {
+                    seen.insert(v);
+                }
+            }
+        }
+        assert!(seen.iter().all(|v| (0..=2).contains(v)) && seen.len() <= 3, "{seen:?}");
+    }
+
+    #[test]
+    fn v113_pokey_coin_lens_silent_outside_scope() {
+        let l = lens();
+        assert_eq!(l.value(&ssl(vec![])), None, "no coin / Pokey -> silent");
+        assert_eq!(l.value(&ssl(vec![coin(0, [700.0, 0.0, 0.0])])), None, "coin beyond 600u -> silent");
+        let mut alive = obj("bhvPokeyBodyPart", 30, [100.0, 0.0, 0.0]);
+        alive.action = 0;
+        assert_eq!(l.value(&ssl(vec![alive])), None, "live (non-dying) Pokey part -> silent");
+        let mut yellow = obj("bhvYellowCoin", 41, [100.0, 0.0, 0.0]);
+        yellow.value = 1;
+        assert_eq!(l.value(&ssl(vec![yellow])), None, "value-1 yellow coin -> silent");
+        let mut got = ssl(vec![coin(0, [100.0, 0.0, 0.0])]);
+        got.course_stars[7] = 0x40;
+        assert_eq!(l.value(&got), None, "SSL:7 owned -> silent");
+        let mut a2 = ssl(vec![coin(0, [100.0, 0.0, 0.0])]);
+        a2.area = 2;
+        assert_eq!(l.value(&a2), None, "pyramid (A2) -> silent");
+        let mut other = ssl(vec![coin(0, [100.0, 0.0, 0.0])]);
+        other.level = 10;
+        assert_eq!(l.value(&other), None, "other level -> silent");
+    }
+
+    #[test]
+    fn v113_pokey_coin_lens_zero_grid_single_field() {
+        let json = r#"{"kind": "Root", "params": {}, "children": [
+            {"kind": "SSLPokeyBlueCoinImmune", "name": "SSLPokeyBlueCoinImmune", "params": {}}
+        ]}"#;
+        let t = Tree::load(json).unwrap();
+        assert!(t.objects, "SSLPokeyBlueCoinImmune must request objects");
+        let inst = t.insts.iter().find(|i| i.name.as_deref() == Some("SSLPokeyBlueCoinImmune")).unwrap();
+        assert_eq!(inst.obj.pos_grid(), None, "zero spatial grid");
+        assert_eq!(inst.obj.fields().len(), 1, "single field");
+        assert!(serde_json::from_value::<SSLPokeyBlueCoinImmune>(serde_json::json!({"grid_log2": 4})).is_err());
+    }
+}

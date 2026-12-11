@@ -3242,6 +3242,17 @@
             }
           },
           {
+            "kind": "SSLPokeyBlueCoinImmune",
+            "name": "SSLPokeyBlueCoinImmune",
+            "doc": "v113: Pokey blue-coin loot (bhvBlueCoinJumping) is RNG-immune only while oAction==0 (<=15f after spawn). <=3v (0 aged/fragile, 1 fresh/immune, 2 dying Pokey part or fresh coin <=150u), zero grid; silent outside L8A1, after SSL:7, or with no dying Pokey part / live blue coin within 600u.",
+            "params": {
+              "level": 8,
+              "area": 1,
+              "radius": 600.0,
+              "grab_radius": 150.0
+            }
+          },
+          {
             "kind": "Lens",
             "name": "SSLWingCapColumn",
             "params": {
@@ -5146,7 +5157,8 @@
                   "max_z": 1500.0,
                   "silent_if_star": [
                     "SL:7"
-                  ]
+                  ],
+                  "max_coins": 79
                 }
               }
             ]
@@ -5257,6 +5269,14 @@
           "stage_bonus": 68,
           "directive_rules": [
             {
+              "has_stars": [
+                "WDW:3"
+              ],
+              "weights": {
+                "PurpleSwitch::Press": 0.0
+              }
+            },
+            {
               "has_100c": false,
               "min_coins": 100,
               "weights": {
@@ -5315,7 +5335,8 @@
               "bhv": [
                 "bhvExclamationBox"
               ],
-              "max_count": 8
+              "max_count": 8,
+              "silent_if_star": ["WDW:3"]
             }
           },
           {
@@ -5339,16 +5360,17 @@
                 2304.0,
                 -270.0
               ],
-              "radius": 750.0,
+              "radius": 450.0,
               "grid_log2": 0,
-              "rng_buckets": 16,
+              "rng_buckets": 4,
               "gt_mod": 0,
               "min_coins": 25,
               "max_coins": 90,
               "stitch": {
                 "bridge_frames": 24,
                 "rng_match": "any"
-              }
+              },
+              "controllable_only": true
             }
           },
           {
@@ -5358,7 +5380,8 @@
               "bhv": [
                 "bhvHiddenStarTrigger"
               ],
-              "max_count": 5
+              "max_count": 5,
+              "silent_if_star": ["WDW:3"]
             }
           },
           {
@@ -5398,7 +5421,8 @@
               "bhv": [
                 "bhvCannonClosed"
               ],
-              "max_count": 1
+              "max_count": 1,
+              "silent_if_star": ["WDW:3"]
             }
           },
           {

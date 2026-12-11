@@ -3498,3 +3498,125 @@ fn v112_sl_red_leg_chill_bully_coin_gate_wf_blue_switch_and_ttc_lower_rng() {
         assert!(vals(&ttc(90), tid).is_empty(), "{rom}: TTCLowerRng silent at 90 coins");
     }
 }
+
+/// v113: WDW:100c debloat (`WDWBoxes` / `WDWCannonClosed` / `WDWSecrets` silent
+/// once `WDW:3` is owned, `WDWPreTownRng` 4v + controllable-only), the
+/// `PurpleSwitch::Press` 20/0 directive zeroed in `Course_WDW` after `WDW:3`,
+/// `SLShell` `max_coins: 79` handing off to `SLMeadowLastCoin` (80..99c), and
+/// the zero-grid `SSLPokeyBlueCoinImmune` (<= 3v) wired into `Course_SSL`.
+#[test]
+fn v113_wdw_debloat_purple_switch_sl_shell_handoff_and_ssl_pokey_coin() {
+    use crate::testutil::{obj, with_objects};
+    use obrrt_core::layout::ACT_FLAG_RIDING_SHELL;
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let t = Tree::load(&text).unwrap();
+        let id = |n: &str| {
+            t.insts
+                .iter()
+                .find(|i| i.name.as_deref() == Some(n))
+                .unwrap_or_else(|| panic!("{rom}: {n}"))
+                .id as u16
+        };
+        let vals = |s: &St, lid: u16| t.key(s).iter().filter(|e| e.0 == lid).map(|e| (e.1, e.2)).collect::<Vec<_>>();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap();
+        fn find<'a>(v: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+            if v.get("name").and_then(|x| x.as_str()) == Some(name) {
+                return Some(v);
+            }
+            match v {
+                serde_json::Value::Object(m) => m.values().find_map(|c| find(c, name)),
+                serde_json::Value::Array(a) => a.iter().find_map(|c| find(c, name)),
+                _ => None,
+            }
+        }
+
+        // 1. WDW area 1: the three ObjectCount lenses live before WDW:3, silent in the 100c visit.
+        let wdw_objs = vec![
+            obj("bhvExclamationBox", 5, [500.0, 300.0, 0.0]),
+            obj("bhvCannonClosed", 6, [800.0, 300.0, 0.0]),
+            obj("bhvHiddenStarTrigger", 7, [900.0, 300.0, 0.0]),
+        ];
+        let wdw = |bits: u8, coins: i16| {
+            let mut s = with_objects(st([0.0, 300.0, 0.0], 0.0, 11, 1, 2), wdw_objs.clone());
+            s.course = 11;
+            s.stars = 100;
+            s.coins = coins;
+            s.course_stars[10] = bits;
+            s
+        };
+        let pre_s3 = wdw(0, 0);
+        let visit_100c = 0b0010_1101; // WDW:1 + WDW:3 + WDW:4 + WDW:6 held, WDW:5 + WDW:7 pending
+        for n in ["WDWBoxes", "WDWCannonClosed", "WDWSecrets"] {
+            let lid = id(n);
+            assert!(!vals(&pre_s3, lid).is_empty(), "{rom}: {n} live before WDW:3");
+            for coins in [0, 20, 55, 99] {
+                assert!(vals(&wdw(visit_100c, coins), lid).is_empty(), "{rom}: {n} silent in WDW:100c+WDW:5 at {coins}c");
+            }
+        }
+        let rng = &find(&v, "WDWPreTownRng").unwrap()["params"];
+        assert!(rng["rng_buckets"].as_i64().unwrap() <= 4, "{rom}: WDWPreTownRng rng_buckets <= 4");
+        assert_eq!(rng["controllable_only"], serde_json::json!(true), "{rom}: WDWPreTownRng controllable_only");
+        assert_eq!(rng["grid_log2"], serde_json::json!(0), "{rom}: WDWPreTownRng zero grid");
+
+        // 2. PurpleSwitch::Press: zeroed once WDW:3 is owned (100c visit), untouched before.
+        for coins in [0, 30, 99] {
+            assert_eq!(t.directive_weight(&wdw(visit_100c, coins), "PurpleSwitch::Press"), Some(0.0), "{rom}: purple zeroed {coins}c");
+        }
+        assert_ne!(t.directive_weight(&pre_s3, "PurpleSwitch::Press"), Some(0.0), "{rom}: purple live pre-WDW:3");
+        // The rule only carries PurpleSwitch: the 100c coin lane still resolves below it.
+        assert_eq!(t.directive_weight(&wdw(visit_100c, 40), "Coins::ClusterTour"), Some(32.0), "{rom}: coin lane intact");
+
+        // 3. SLShell max_coins 79 -> SLMeadowLastCoin from 80c, no overlap.
+        assert_eq!(find(&v, "SLShell").unwrap()["params"]["max_coins"], serde_json::json!(79), "{rom}: SLShell max_coins");
+        let shell = obj("bhvKoopaShell", 1, [-2500.0, 1150.0, -3900.0]);
+        let ride = |coins: i16| {
+            let mut s = with_objects(st([-2400.0, 1177.0, -4200.0], 40.0, 10, 1, 2), vec![shell.clone()]);
+            s.course = 10;
+            s.stars = 94;
+            s.action = 0x20C0_0000 | ACT_FLAG_RIDING_SHELL | 0x0400_0000;
+            s.coins = coins;
+            s
+        };
+        let (sh, lc) = (id("SLShell"), id("SLMeadowLastCoin"));
+        assert!(!vals(&ride(60), sh).is_empty(), "{rom}: SLShell live at 60c");
+        assert!(!vals(&ride(79), sh).is_empty(), "{rom}: SLShell live at 79c");
+        assert!(vals(&ride(79), lc).is_empty(), "{rom}: SLMeadowLastCoin silent at 79c");
+        for c in [80, 90, 99] {
+            assert!(vals(&ride(c), sh).is_empty(), "{rom}: SLShell silent at {c}c");
+            assert!(!vals(&ride(c), lc).is_empty(), "{rom}: SLMeadowLastCoin live at {c}c");
+        }
+
+        // 4. SSLPokeyBlueCoinImmune: <= 3v, silent outside scope.
+        let pid = id("SSLPokeyBlueCoinImmune");
+        let p = &find(&v, "SSLPokeyBlueCoinImmune").unwrap()["params"];
+        assert!(p.get("grid_log2").is_none() && p.get("sectors").is_none(), "{rom}: zero grid");
+        let ssl = |objs: Vec<obrrt_core::Obj>, bits: u8| {
+            let mut s = with_objects(st([0.0, 0.0, 0.0], 0.0, 8, 1, 2), objs);
+            s.course = 8;
+            s.stars = 62;
+            s.course_stars[7] = bits;
+            s
+        };
+        let coin = |action: i32, x: f32| {
+            let mut c = obj("bhvBlueCoinJumping", 40, [x, 0.0, 0.0]);
+            c.value = 5;
+            c.action = action;
+            c
+        };
+        let mut seen = std::collections::BTreeSet::new();
+        for a in 0..5 {
+            for x in [50.0, 149.0, 300.0, 599.0] {
+                for (f, val) in vals(&ssl(vec![coin(a, x)], 0), pid) {
+                    assert_eq!(f, 0, "{rom}: single field");
+                    seen.insert(val);
+                }
+            }
+        }
+        assert_eq!(seen, [0, 1, 2].into_iter().collect(), "{rom}: exactly 3v");
+        assert!(vals(&ssl(vec![], 0), pid).is_empty(), "{rom}: silent without coin/Pokey");
+        assert!(vals(&ssl(vec![coin(0, 900.0)], 0), pid).is_empty(), "{rom}: silent beyond 600u");
+        assert!(vals(&ssl(vec![coin(0, 50.0)], 0x40), pid).is_empty(), "{rom}: silent after SSL:7");
+    }
+}
