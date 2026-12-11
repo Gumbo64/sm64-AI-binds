@@ -3499,6 +3499,60 @@ fn v112_sl_red_leg_chill_bully_coin_gate_wf_blue_switch_and_ttc_lower_rng() {
     }
 }
 
+/// v115: `BigBully::PushOff` must be gated off whenever `--trial-goal` pins the
+/// current course's `req_stars` WITHOUT the bully's own star and no spare stars
+/// remain (US v114 `SL:100c+S5` at `SL` mask `0x00`, 10 coins: 200-300 PushOff
+/// attempts hijacked the export into `SL:2`). `req_stars == 0` (full-game mode)
+/// and goals that still need the bully star stay completely untouched.
+#[test]
+fn v115_bully_push_off_gated_off_without_required_bully_star() {
+    use crate::config::{RngReqs, TrialGoal};
+    use crate::ga::bully_push_off_gated_off;
+
+    let sl = |stars: i16, bits: u8, coins: i16| {
+        let mut s = st([-2400.0, 1177.0, -4200.0], 0.0, 10, 1, 2);
+        s.course = 10;
+        s.stars = stars;
+        s.coins = coins;
+        s.course_stars[9] = bits;
+        s
+    };
+    let goal = |n: i16, course: usize, bits: u8| {
+        let mut req = [0u8; 26];
+        req[course] = bits;
+        Some(TrialGoal::Stars { n, zone: None, req_stars: req, rng: RngReqs::NONE })
+    };
+
+    // US v114 hijack state: 89*, SL mask 0x00, 10c, goal 91 = SL:5 + SL:7 only.
+    assert!(bully_push_off_gated_off(&sl(89, 0x00, 10), goal(91, 9, 0x50)));
+    // Already inside the 100c leg (mask 0x40 / 20c) -> still not required.
+    assert!(bully_push_off_gated_off(&sl(90, 0x40, 55), goal(91, 9, 0x50)));
+    // SL:2 required -> PushOff is exactly the wanted star: untouched.
+    assert!(!bully_push_off_gated_off(&sl(89, 0x00, 10), goal(91, 9, 0x52)));
+    // Full-game / unrestricted course mask -> backwards compatible.
+    assert!(!bully_push_off_gated_off(&sl(89, 0x00, 10), goal(91, 9, 0x00)));
+    assert!(!bully_push_off_gated_off(&sl(89, 0x00, 10), Some(TrialGoal::Stars {
+        n: 91,
+        zone: None,
+        req_stars: [0; 26],
+        rng: RngReqs::NONE,
+    })));
+    // Spare stars still available (85 + 2 < 91): a spare SL:2 is legitimate.
+    assert!(!bully_push_off_gated_off(&sl(85, 0x00, 10), goal(91, 9, 0x50)));
+    // LLL:1 is the Big Bully star (course 7, 0-based 6, level 22, bit 0x01).
+    let lll = |stars: i16, bits: u8| {
+        let mut s = st([-1000.0, 100.0, -1000.0], 0.0, 22, 1, 0);
+        s.course = 7;
+        s.stars = stars;
+        s.course_stars[6] = bits;
+        s
+    };
+    assert!(bully_push_off_gated_off(&lll(99, 0x00), goal(100, 6, 0x40)));
+    assert!(!bully_push_off_gated_off(&lll(99, 0x00), goal(100, 6, 0x41)));
+    // No Big Bully star in the course (e.g. BoB) -> never gated by this rule.
+    assert!(!bully_push_off_gated_off(&sl(89, 0x00, 10), goal(91, 0, 0x02)));
+}
+
 /// v113: WDW:100c debloat (`WDWBoxes` / `WDWCannonClosed` / `WDWSecrets` silent
 /// once `WDW:3` is owned, `WDWPreTownRng` 4v + controllable-only), the
 /// `PurpleSwitch::Press` 20/0 directive zeroed in `Course_WDW` after `WDW:3`,

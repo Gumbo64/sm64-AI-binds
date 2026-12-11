@@ -386,6 +386,47 @@ pub(crate) fn course_focus_gated_off(okind: &str, st: &St, trial_goal: Option<cr
     }
 }
 
+/// v115: the star bit a `BigBully::PushOff` directive collects in `course`
+/// (`0` when the course has no star-granting Big Bully).
+/// * `SL` (course 10): `SL:2` "Chill with the Bully" (the Chill Bully) -> bit `0x02`.
+/// * `LLL` (course 7, level 22): `LLL:1` "Boil the Big Bully" -> bit `0x01`.
+pub(crate) fn big_bully_star_bit(course: i16) -> u8 {
+    match course {
+        10 => 0x02,
+        7 => 0x01,
+        _ => 0,
+    }
+}
+
+/// v115: unrequested-star Big Bully hijack guard. `BigBully::PushOff` only ever
+/// collects the bully's own star. When `--trial-goal` pins `req_stars` for the
+/// current course, the bully's star is NOT required and no spare stars remain
+/// (`st.stars + missing_total >= n`), pushing the bully can never help: zero the
+/// directive so `SL:100c`/`LLL:100c` coin legs cannot drift into `SL:2`/`LLL:1`
+/// (v114 US `SL:100c+S5` at `SL` mask `0x00`, 10 coins: 200-300 `PushOff`
+/// attempts, export hijacked to `SL:2` instead of `SL:7`). A course with
+/// `req_stars == 0` (full-game mode) is untouched.
+pub(crate) fn bully_push_off_gated_off(st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
+    let Some(crate::config::TrialGoal::Stars { n, req_stars, .. }) = trial_goal else {
+        return false;
+    };
+    if !(1..=25).contains(&st.course) {
+        return false;
+    }
+    let bit = big_bully_star_bit(st.course);
+    if bit == 0 {
+        return false;
+    }
+    let req = req_stars[st.course as usize - 1];
+    if req == 0 || req & bit != 0 {
+        return false;
+    }
+    let missing_total: i16 = (0..25)
+        .map(|i| (req_stars[i] & !st.course_stars[i]).count_ones() as i16)
+        .sum();
+    st.stars + missing_total >= n
+}
+
 pub(crate) fn star_target_gated_off(
     course: i16,
     index: u8,
@@ -1050,6 +1091,7 @@ fn eligible_with_bindings_opts(
                 || (okind == "RrCarpet::Ride" && rr_ride_gated_off(st, trial_goal))
                 || (okind == "BlueCoinSwitch::Chain" && coin_chain_gated_off(st, trial_goal))
                 || (course_focus_gated_off(okind, st, trial_goal))
+                || (okind == "BigBully::PushOff" && bully_push_off_gated_off(st, trial_goal))
             {
                 return None;
             }

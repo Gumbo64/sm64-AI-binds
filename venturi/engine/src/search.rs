@@ -68,6 +68,14 @@ pub fn zone(st: &St) -> u32 {
     st.level as u32 * 256 + st.area as u32
 }
 
+/// v115: `true` when a graft source cell ends exactly one frame before the
+/// guide route's first kept state, i.e. the cell is the state at `--guide-from`
+/// (BEFORE the first kept guide input). See the lead-in comment in
+/// [`Search::play_guide_graft`].
+pub(crate) fn cells_before_guide(pts0_frame: u32, cell_frames: u32) -> bool {
+    cell_frames.checked_add(1) == Some(pts0_frame)
+}
+
 /// One thread's games: `game` for pellets, `ga` (base / cur / tmp) for GA
 /// attempts and for replaying their results.
 pub(crate) struct Worker {
@@ -2638,10 +2646,49 @@ impl Search {
         let max_iters = rem.saturating_add(2048).min(max_frames.saturating_add(512));
         let mut iters = 0usize;
         let mut prev_r_trig = false;
+        // v115 exact guide-window lead-in. `--guide-m64 --guide-from F` keeps the
+        // route states at frames `F+1..` (run.rs pushes the state AFTER each kept
+        // input), so `route.pts[0].frame == F+1` and the loop convention is
+        // `cur_st == pts[j]` -> play `inputs[j+1]`. A `--seed`/`--load-m64` whose
+        // archive cell ends exactly at frame `F` (the state BEFORE the first kept
+        // guide input, i.e. `cell_frames + 1 == pts[0].frame`) therefore has no
+        // route point at all: the nearest is `pts[0]` (one shell-speed frame,
+        // ~50-100u, ahead) and the loop silently drops `inputs[0]`, leaving a
+        // permanent 1-frame lag. That is why the `SL:100c` micro-stage at
+        // `j=520` reported `med=104u` and failed the Moneybag dupe even at `k=0`
+        // (REPORT_v115_us_sl_native_phase_cost_curve.md §3). Replay that first
+        // guide input once so a verbatim seed re-enters the guide exactly.
+        if !goal_reached
+            && min_j == 0
+            && !route.inputs.is_empty()
+            && cells_before_guide(route.pts[0].frame, cell_frames)
+        {
+            let step_t = inputs.len();
+            if cell_frames + step_t as u32 + 1 < self.archive.trial_cap {
+                let pad = self.cfg.buttons.apply(route.inputs[0]);
+                inputs.push(pad);
+                if game.step_game(pad).is_ok() {
+                    let frames = cell_frames + step_t as u32 + 1;
+                    cur_st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+                    let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                        prev_level, coin_sig, area_mask, &cur_st,
+                    );
+                    coin_sig = nsig;
+                    area_mask = namask;
+                    prev_level = cur_st.level;
+                    record_state!(game, cur_st, step_t, frames);
+                    if trial_goal_hit(self.archive.trial_goal, game, &cur_st, self.tree.busy(&cur_st)) {
+                        goal_reached = true;
+                    }
+                } else {
+                    inputs.truncate(step_t);
+                }
+            }
+        }
         // v107: poll the v98 cooperative stop between frames. The v85 unlimited
         // freewheel otherwise kept one worker playing thousands of frames after the
         // deadline while `run_async` waited (run2b: 6 min sleep past `--minutes 10`).
-        while wait_ok && j < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
+        while !goal_reached && wait_ok && j < last && inputs.len() < max_total && iters < max_iters && !obrrt_search::cancel::requested() {
             // Deterministic per-pass work budget (`max_frames` can be
             // `PROP_HOP_MAX_SPAN = usize::MAX`): never spin past the pass budget.
             if !budget.spend(1) {
@@ -3057,8 +3104,37 @@ impl Search {
             }};
         }
 
+        // v115: exact guide-window lead-in (see `play_guide_graft`): a graft
+        // source that ends exactly at `--guide-from` is missing the first kept
+        // guide input, so replay it once before the verbatim transplant loop.
+        let mut lead_in_goal = false;
+        if min_j == 0 && !route.inputs.is_empty() && cells_before_guide(route.pts[0].frame, cell_frames) {
+            let step_t = inputs.len();
+            if cell_frames + step_t as u32 + 1 < self.archive.trial_cap {
+                let pad = self.cfg.buttons.apply(route.inputs[0]);
+                inputs.push(pad);
+                if game.step_game(pad).is_ok() {
+                    let frames = cell_frames + step_t as u32 + 1;
+                    cur_st = crate::speed::read_phase_state(game, frames, self.tree.objects, version);
+                    let z = zone(&cur_st);
+                    let (nsig, namask) = objective_scattershot::objectives::coin_clusters::merge_coin_sig(
+                        prev_level, coin_sig, area_mask, &cur_st,
+                    );
+                    coin_sig = nsig;
+                    area_mask = namask;
+                    prev_level = cur_st.level;
+                    record_transplant_state!(game, cur_st, step_t, frames, z);
+                    if trial_goal_hit(self.archive.trial_goal, game, &cur_st, self.tree.busy(&cur_st)) {
+                        lead_in_goal = true;
+                    }
+                } else {
+                    inputs.truncate(step_t);
+                }
+            }
+        }
+
         // v107: wind down on the cooperative stop (see `play_guide_graft`).
-        while j < last && inputs.len() < max_frames && !obrrt_search::cancel::requested() {
+        while !lead_in_goal && j < last && inputs.len() < max_frames && !obrrt_search::cancel::requested() {
             if cell_frames + inputs.len() as u32 + 1 >= self.archive.trial_cap {
                 break;
             }
