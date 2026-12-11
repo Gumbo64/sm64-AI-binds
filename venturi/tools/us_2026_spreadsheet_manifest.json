@@ -1,0 +1,113 @@
+{
+  "source": "SM64 TAS Times v2 (gid=2040638581, 8/102 Improved Times vs 7310M)",
+  "rom": "us",
+  "segments": [
+    {
+      "id": 1,
+      "name": "Behind Chain Chomp's Gate",
+      "course": "BoB:S6",
+      "level": 9,
+      "visit_match_stars": 19,
+      "star_gain": 1,
+      "sheet_frames": 299,
+      "claimed_delta": -10,
+      "position": "Pre-SL",
+      "file": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/tas_archive_refs/bob.btccg997U.m64",
+      "banked_prefix": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/shared_notes/us_v115_m24f_cf4_84star_94162_VERIFIED.m64",
+      "note": "DSG timing; stacked with VCutM->DDD (-9f) & HMC/LLL to -24f @ 84*; SL:100c k=40 cracked (102,567f), needs final SL compression + THI bridge"
+    },
+    {
+      "id": 2,
+      "name": "LLL 100 Coins (Hot-Foot-It into the Volcano)",
+      "course": "LLL:100c",
+      "level": 22,
+      "visit_match_stars": 57,
+      "star_gain": 2,
+      "sheet_frames": 1829,
+      "claimed_delta": -1,
+      "position": "Pre-SL",
+      "file": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/tas_archive_refs/lll.100c6123.m64",
+      "note": "At live RNG collects 89c (misses both bullies); mod-2 gt gate"
+    },
+    {
+      "id": 3,
+      "name": "Free Flying for 8 Red Coins",
+      "course": "SSL:S5",
+      "level": 8,
+      "star_gain": 1,
+      "sheet_frames": 846,
+      "claimed_delta": -4,
+      "position": "Pre-SL",
+      "file": null,
+      "note": "28.20 (846f) YouTube-only on sheet (no .m64 file posted); extracted 28.33 video matched 7310M (0f)"
+    },
+    {
+      "id": 4,
+      "name": "Roll into the Cage",
+      "course": "TTC:S1",
+      "level": 14,
+      "visit_match_stars": 115,
+      "star_gain": 1,
+      "sheet_frames": 160,
+      "claimed_delta": -4,
+      "position": "Post-SL",
+      "file": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/tas_archive_refs/ttc60370.ritc533.n64_251209.m64",
+      "il_rng_hex": "0x1c38",
+      "note": "TTC_SPEED_RANDOM exact-seed IL; requires T3 guided re-derivation at live RNG"
+    },
+    {
+      "id": 5,
+      "name": "The Pit and the Pendulums",
+      "course": "TTC:S2",
+      "level": 14,
+      "visit_match_stars": 116,
+      "star_gain": 1,
+      "sheet_frames": 173,
+      "claimed_delta": -4,
+      "position": "Post-SL",
+      "file": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/tas_archive_refs/ttc39301.patp577.n64_251210.m64",
+      "il_rng_hex": "0x012d",
+      "note": "TTC_SPEED_RANDOM exact-seed IL; requires T3 guided re-derivation at live RNG"
+    },
+    {
+      "id": 6,
+      "name": "Stomp on the Thwomp",
+      "course": "TTC:S4",
+      "level": 14,
+      "visit_match_stars": 114,
+      "star_gain": 1,
+      "sheet_frames": 284,
+      "claimed_delta": -4,
+      "position": "Post-SL",
+      "file": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/tas_archive_refs/ttc36581.sott947.n64_251210.m64",
+      "il_rng_hex": "0xf926",
+      "note": "TTC_SPEED_RANDOM exact-seed IL; requires T3 guided re-derivation at live RNG"
+    },
+    {
+      "id": 7,
+      "name": "Timed Jumps on Moving Bars",
+      "course": "TTC:S5",
+      "level": 14,
+      "visit_match_stars": 117,
+      "star_gain": 1,
+      "sheet_frames": 203,
+      "claimed_delta": -3,
+      "position": "Post-SL",
+      "file": "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/tas_archive_refs/ttc35153.tjmb677.n64_251211.m64",
+      "il_rng_hex": "0x8783",
+      "note": "TTC_SPEED_RANDOM exact-seed IL; zero downstream RNG/GT gates (WMotR->BitS->B3 invariant)"
+    },
+    {
+      "id": 8,
+      "name": "Wing Mario over the Rainbow",
+      "course": "WMotR",
+      "level": 31,
+      "star_gain": 1,
+      "sheet_frames": 1091,
+      "claimed_delta": -21,
+      "position": "Post-SL",
+      "already_merged_status": "MERGED",
+      "note": "Frame-0 verified in live US 120* WR `128,778f` (`-21f` WMotR + Venturi `WDW -8f` + `RR:100c -1f` = `-30f` vs 7310M)"
+    }
+  ]
+}

@@ -4669,6 +4669,12 @@ def cmd_splice_bench(args):
     return splice_bench.main(list(args.extra or []))
 
 
+def cmd_autosplice(args):
+    """Unified 4-tier segment/IL autosplicer (tools/autosplice.py); flags are forwarded verbatim."""
+    import autosplice
+    return autosplice.main(list(args.extra or []))
+
+
 def cmd_gate_map(args):
     """End-to-end downstream gate map for a stranded prefix (tools/gate_map.py)."""
     import gate_map
@@ -5195,6 +5201,15 @@ def main(argv=None):
              "all flags are forwarded verbatim; see `venturi_cli.py splice-bench --help` for the full list.")
     sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/splice_bench.py")
 
+    sp = add("autosplice", cmd_autosplice,
+             "Unified 4-tier segment/IL autosplicer: ingest an IL (start_type=1) or prefix (start_type=2) .m64 "
+             "at a visit/frame into a full 120* .m64 via T0 Freewheel -> T1 Forward Absorb -> T2 Backward Spread -> T3 atlas_search.",
+             "examples:\n"
+             "  venturi_cli.py autosplice --segment il.m64 --into wr.m64 --rom us --at-level 14 --at-stars 117 --out out.m64\n"
+             "  venturi_cli.py autosplice --manifest sheet.json --into wr.m64 --rom us --report-md table.md\n"
+             "all flags are forwarded verbatim; see `venturi_cli.py autosplice --help` for the full list.")
+    sp.add_argument("extra", nargs="*", help="arguments forwarded to tools/autosplice.py")
+
     sp = add("midlevel-0f", cmd_midlevel_0f,
              "0f mid-level RNG manip & Class-C divergence absorber (stick1, wiggle2, snow cam, btn): mine toggle banks, "
              "solve exact target RNG seeds via 1/2-site MITM, or absorb mid-level divergences in-place at 0f cost.",
@@ -5251,6 +5266,9 @@ def main(argv=None):
     if argv and argv[0] == "splice-bench":
         import splice_bench
         return splice_bench.main([a for a in argv[1:] if a != "--"])
+    if argv and argv[0] == "autosplice":
+        import autosplice
+        return autosplice.main([a for a in argv[1:] if a != "--"])
     if argv and argv[0] == "seed-census":
         # Forward verbatim (incl. --help) so `seed-census --help` shows tools/seed_census.py's full help.
         import seed_census

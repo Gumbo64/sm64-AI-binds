@@ -2226,7 +2226,7 @@ impl SLPost100cStarApproach {
 
 impl Objective for SLPost100cStarApproach {
     fn fields(&self) -> &[&'static str] {
-        &["sl_post100c_star"]
+        &["sl_post100c_star", "red_star_ready"]
     }
 
     fn needs_objects(&self) -> bool {
@@ -2236,6 +2236,25 @@ impl Objective for SLPost100cStarApproach {
     fn eval(&self, st: &St, cx: &mut Cx) {
         if let Some(v) = self.value(st) {
             cx.put(0, v);
+            // v116 cutscene-overlap lane (Fable W2): keep the branch where the
+            // 8-red-coin star (`SL:5`) ALREADY spawned overlapping the 100c star
+            // cutscene separate from the sequential branch (+45f slower to SL:7
+            // but -115f faster to SL:5!). Only emits 1 when a live uncollected
+            // star object is present while SL:5 is still uncollected.
+            let red_star = self.red_star;
+            if red_star[1] >= 0 && !st.has_star(red_star[0], red_star[1] as u8) {
+                let bhvs: Vec<u32> = self.star_bhvs.iter().filter_map(|n| bhv_addr(n)).collect();
+                let course = self.star_100c[0];
+                let ready = st.objects().iter().any(|o| {
+                    bhvs.contains(&o.bhv) && {
+                        let idx = (o.beh_params >> 24) as u8;
+                        idx == red_star[1] as u8 || (idx > 6 && !st.has_star(course, red_star[1] as u8))
+                    }
+                });
+                if ready {
+                    cx.put(1, 1);
+                }
+            }
             cx.all_children();
         }
     }
