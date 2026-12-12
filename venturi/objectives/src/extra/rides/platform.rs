@@ -173,6 +173,14 @@ fn on(spec: &Spec, s: &St, o: &Obj) -> bool {
     grounded(s) && spec.shape.contains(o, s.pos, 30.0, 40.0 + spec.tilt)
 }
 
+/// v126b: Prevent `Platform::Board` / `Platform::Ride` from firing for platforms
+/// thousands of units away or high above Mario (e.g. `bhvThwomp2` at `y=+6000`
+/// from the bottom of TTC `y=-4800`, which caused `Platform::Board 0/25`!).
+fn board_reachable(spec: &Spec, s: &St, o: &Obj) -> bool {
+    let top = spec.shape.top(o);
+    dist(s.pos, top) <= 2200.0 && (top[1] - s.pos[1]) <= 650.0
+}
+
 fn star_open(spec: &Spec, s: &St) -> bool {
     spec.star.is_none_or(|(c, i)| !s.has_star(c, i))
 }
@@ -208,7 +216,8 @@ impl Objective for Board {
         if self.spec.seesaw { self.spec.weight } else { self.spec.weight * 0.6 }
     }
     fn base_criteria(&self, s: &St) -> bool {
-        star_open(&self.spec, s) && self.plat(s).is_some_and(|p| usable(p) && !on(&self.spec, s, p))
+        star_open(&self.spec, s)
+            && self.plat(s).is_some_and(|p| usable(p) && !on(&self.spec, s, p) && board_reachable(&self.spec, s, p))
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 150 })
@@ -271,7 +280,8 @@ impl Objective for Ride {
         self.spec.weight
     }
     fn base_criteria(&self, s: &St) -> bool {
-        star_open(&self.spec, s) && self.plat(s).is_some_and(usable)
+        star_open(&self.spec, s)
+            && self.plat(s).is_some_and(|p| usable(p) && (on(&self.spec, s, p) || board_reachable(&self.spec, s, p)))
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 12, generations: 4, horizon: 300 })
@@ -352,7 +362,8 @@ impl Objective for ApexJump {
         self.spec.weight + 2.0
     }
     fn base_criteria(&self, s: &St) -> bool {
-        star_open(&self.spec, s) && self.plat(s).is_some_and(usable)
+        star_open(&self.spec, s)
+            && self.plat(s).is_some_and(|p| usable(p) && (on(&self.spec, s, p) || board_reachable(&self.spec, s, p)))
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 300 })
@@ -653,5 +664,43 @@ mod v103_tests {
         let o = WdwRide { zone: (LEVEL_WDW as u16, 1) };
         assert_eq!(o.kind(), "WdwRide::Cage");
         assert_eq!(o.target_star(), Some((11, 3)));
+    }
+
+    #[test]
+    fn platform_board_skips_unreachable_high_platforms() {
+        let mk = |slot: u16, name: &str, pos: [f32; 3]| {
+            let bhv = obrrt_core::bhv_addr(name).unwrap();
+            Obj {
+                id: obrrt_core::ObjId { bhv, home: pos.map(|v| v as i32) },
+                slot,
+                bhv,
+                pos,
+                home: pos,
+                interact_type: 0,
+                interact_status: 0,
+                action: 0,
+                health: 0,
+                value: 0,
+                loot_coins: 0,
+                beh_params: 0,
+                held_state: 0,
+                intangible_timer: 0,
+                timer: 0,
+                yaw: 0,
+                pitch_roll: [0, 0],
+                raw_1ac: [0; 4],
+            }
+        };
+        let mut s = St { level: LEVEL_TTC as u16, area: 1, pos: [0.0, -4500.0, 0.0], ..Default::default() };
+        let high_thwomp = mk(10, "bhvThwomp2", [0.0, 2000.0, 0.0]);
+        let near_elev = mk(11, "bhvTTCElevator", [300.0, -4300.0, 0.0]);
+        s.objects = Some(Arc::new(vec![high_thwomp.clone(), near_elev.clone()]));
+        let mut objs = Vec::new();
+        generate(&s, &high_thwomp, &mut objs);
+        assert!(objs.iter().all(|o| !o.base_criteria(&s)), "6500u-high Thwomp must not be eligible");
+        objs.clear();
+        generate(&s, &near_elev, &mut objs);
+        assert!(objs.iter().any(|o| o.kind() == "Platform::Board" && o.base_criteria(&s)));
+        assert!(objs.iter().any(|o| o.kind() == "Platform::Ride" && o.base_criteria(&s)));
     }
 }
