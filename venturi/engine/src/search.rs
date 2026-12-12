@@ -833,6 +833,7 @@ enum AsyncJob {
         inputs: Vec<GamePad>,
         guide_press_through: bool,
         ga_fallback: bool,
+        is_prop: bool,
         recipe: crate::archive::RestoreRecipe,
     },
     /// v124/v125: Route-guided speed job (`ReachRoute`, `InverseFollow`, `Trim`,
@@ -5264,6 +5265,7 @@ impl Search {
                     inputs,
                     guide_press_through,
                     ga_fallback: false,
+                    is_prop: true,
                     recipe,
                 },
                 true,
@@ -5574,6 +5576,7 @@ impl Search {
                     inputs,
                     guide_press_through,
                     ga_fallback,
+                    is_prop: false,
                     recipe,
                 },
                 false,
@@ -5604,6 +5607,7 @@ impl Search {
             inputs,
             guide_press_through,
             ga_fallback,
+            is_prop: false,
             recipe,
         })
     }
@@ -5917,6 +5921,7 @@ impl Search {
                                 inputs,
                                 guide_press_through,
                                 ga_fallback,
+                                is_prop,
                                 recipe,
                             } => (|| -> Result<AsyncDone> {
                                 recipe.apply_with_remat(&buckets, &mut w.ga.tmp)?;
@@ -5961,7 +5966,7 @@ impl Search {
                                 let sim_frames = r.inputs.len() as u64;
                                 Ok(AsyncDone::Work {
                                     wid,
-                                    is_prop: false,
+                                    is_prop,
                                     kind: AsyncDoneKind::Pellet {
                                         op,
                                         src,
