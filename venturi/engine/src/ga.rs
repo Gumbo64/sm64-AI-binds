@@ -327,19 +327,25 @@ fn single_area_100c(course: i16, area: u8) -> bool {
     matches!((course, area), (10, 1) | (13, 1) | (13, 2))
 }
 
-/// v116: coins a red coin is worth, and the coin count from which the 8th red
-/// coin itself completes the 100c (`98 + 2 = 100`).
+/// v116/v120: coins a red coin is worth, and the minimum coin count from which
+/// taking the 8th red coin enables single-cutscene overlap:
+/// - At `97c`, taking the 8th red (`97 -> 99`) arms `bhvRedCoinStarMarker`'s
+///   4-frame spawn delay, and grabbing 1 nearby yellow coin (`99 -> 100`, e.g.
+///   SL Spindrift coin) during those 4 frames spawns BOTH stars inside ONE
+///   single `time_stop=0x4a` cutscene (saving ~115-125f vs `98 -> 100`, which
+///   triggers the 100c cutscene FIRST and queues the red-star cutscene second!).
+/// - Below `97c` (`<= 96c`), the 8th red coin would play the red-star cutscene
+///   well before 100c, so `RedCoin::Next` / `RedCoin::Chain2` stay gated off.
 pub(crate) const RED_COIN_VALUE: i16 = 2;
-pub(crate) const PRE_100C_LAST_RED_MIN_COINS: i16 = 100 - RED_COIN_VALUE;
+pub(crate) const PRE_100C_LAST_RED_MIN_COINS: i16 = 100 - RED_COIN_VALUE - 1; // 97c!
 
-/// v116: pre-100c 8th-red-coin cutscene guard. In `SL:100c+S5` `RedCoin::Next`
-/// took the 8th red coin at `96c`: the red-coin star spawn cutscene (`115f`)
-/// then played BEFORE the 100c star. While `--trial-goal` pins the current
-/// course's 100c star (`COURSE:7`, bit 6) as still missing AND the course's
-/// red-coin star is uncollected, `RedCoin::Next` / `RedCoin::Chain2` are off
-/// at `red_coins >= 7 && coins < 98`: the 8th red is always taken at `>= 98c`,
-/// so it is the 100th coin and both stars spawn back to back. Earlier reds
-/// (`red_coins < 7`) and goals that do not pin the 100c are untouched.
+/// v116/v120: pre-100c 8th-red-coin cutscene guard. While `--trial-goal` pins
+/// the current course's 100c star (`COURSE:7`, bit 6) as still missing AND the
+/// course's red-coin star is uncollected, `RedCoin::Next` / `RedCoin::Chain2`
+/// are off at `red_coins >= 7 && coins < 97`: premature `<= 96c` grabs are
+/// held back while `97c` (4-frame `97->99+1=100` single-cutscene overlap!) and
+/// `98..99c` stay open. Earlier reds (`red_coins < 7`) and goals that do not
+/// pin the 100c are untouched.
 pub(crate) fn pre_100c_last_red_gated_off(okind: &str, st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
     if !matches!(okind, "RedCoin::Next" | "RedCoin::Chain2") {
         return false;
@@ -2075,12 +2081,13 @@ mod speedbuild_ga_tests {
         for k in ["RedCoin::Next", "RedCoin::Chain2"] {
             assert!(pre_100c_last_red_gated_off(k, &st, g), "{k}: 7 reds at 96c must wait");
             assert!(course_focus_gated_off(k, &st, g), "{k}: wired into course_focus_gated_off");
-            for coins in [0, 50, 97] {
+            for coins in [0, 50, 96] {
                 let s = St { coins, ..st.clone() };
                 assert!(course_focus_gated_off(k, &s, g), "{k}: gated at {coins}c");
             }
-            // 98c: the 8th red is the 100th coin -> re-enabled.
-            for coins in [98, 99] {
+            // v120: 97c unlocks 4-frame single-cutscene overlap (97->99 on 8th red + 1 yellow -> 100);
+            // 98c/99c also stay open.
+            for coins in [97, 98, 99] {
                 let s = St { coins, ..st.clone() };
                 assert!(!pre_100c_last_red_gated_off(k, &s, g), "{k}: guard open at {coins}c");
                 assert!(!course_focus_gated_off(k, &s, g), "{k}: eligible at {coins}c");
