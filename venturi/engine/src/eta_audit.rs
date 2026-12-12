@@ -210,6 +210,61 @@ mod tests {
         turn.forward_vel = 0.0;
         assert!(regime_eta_frames(&turn, [150.0, 0.0, 0.0]) > frames_for(150.0));
 
+        // High-speed 180-deg velocity reversal costs more than standstill facing away!
+        let mut reverse = turn.clone();
+        reverse.forward_vel = 48.0;
+        reverse.vel = [-48.0, 0.0, 0.0]; // moving fast in -X while target is +X!
+        let mut forward_aligned = St::default();
+        forward_aligned.pos = [0.0, 0.0, 0.0];
+        forward_aligned.yaw = 16384; // facing +X
+        forward_aligned.forward_vel = 48.0;
+        forward_aligned.vel = [48.0, 0.0, 0.0];
+        assert!(
+            regime_eta_frames(&reverse, [400.0, 0.0, 0.0])
+                > regime_eta_frames(&forward_aligned, [400.0, 0.0, 0.0]) + 8.0
+        );
+
+        // Diverse terrain: uphill slower than flat, downhill faster, ice increases reversal,
+        // quicksand & shallow water clamp speed, dry->underwater splits at swim pace!
+        let mut flat_g = forward_aligned.clone();
+        flat_g.floor_normal = [0.0, 1.0, 0.0];
+        flat_g.water_level = -11000;
+        let e_flat = regime_eta_frames(&flat_g, target);
+
+        let mut uphill = flat_g.clone();
+        uphill.floor_normal = [-0.65, 0.76, 0.0]; // normal points -X, target is +X -> steep uphill!
+        let e_up = regime_eta_frames(&uphill, target);
+        assert!(e_up > e_flat * 1.25, "uphill={e_up} flat={e_flat}");
+
+        let mut downhill = flat_g.clone();
+        downhill.floor_normal = [0.65, 0.76, 0.0]; // normal points +X -> downhill!
+        let e_down = regime_eta_frames(&downhill, target);
+        assert!(e_down < e_flat, "downhill={e_down} flat={e_flat}");
+
+        let mut ice_rev = reverse.clone();
+        ice_rev.floor_type = 0x13; // SURFACE_VERY_SLIPPERY
+        assert!(
+            regime_eta_frames(&ice_rev, [400.0, 0.0, 0.0])
+                > regime_eta_frames(&reverse, [400.0, 0.0, 0.0]) + 3.0
+        );
+
+        let mut qsand = flat_g.clone();
+        qsand.floor_type = 0x22; // SURFACE_DEEP_QUICKSAND
+        assert!(regime_eta_frames(&qsand, target) > e_flat * 2.0);
+
+        let mut wade = flat_g.clone();
+        wade.water_level = 100; // Mario at y=0 wading in water!
+        assert!(regime_eta_frames(&wade, target) > e_flat * 1.8);
+
+        // Shell, Swim, and WingFlight all penalize 180-deg misalignment
+        let mut shell_back = shell.clone();
+        shell_back.yaw = -16384;
+        shell_back.vel = [-62.0, 0.0, 0.0];
+        let mut shell_fwd = shell.clone();
+        shell_fwd.yaw = 16384;
+        shell_fwd.vel = [62.0, 0.0, 0.0];
+        assert!(regime_eta_frames(&shell_back, target) > regime_eta_frames(&shell_fwd, target) + 5.0);
+
         // Exactly 0 at target
         let mut at_t = s.clone();
         at_t.pos = target;
@@ -233,6 +288,8 @@ mod tests {
         let mut g = game_gen.create_game()?;
         let mut before_by_reg: BTreeMap<MotionRegime, Vec<(f64, f64, f64)>> = BTreeMap::new();
         let mut after_by_reg: BTreeMap<MotionRegime, Vec<(f64, f64, f64)>> = BTreeMap::new();
+        let mut before_by_terrain: BTreeMap<&'static str, Vec<(f64, f64, f64)>> = BTreeMap::new();
+        let mut after_by_terrain: BTreeMap<&'static str, Vec<(f64, f64, f64)>> = BTreeMap::new();
         let mut inv_before: BTreeMap<MotionRegime, Vec<(f64, f64, f64)>> = BTreeMap::new();
         let mut inv_after: BTreeMap<MotionRegime, Vec<(f64, f64, f64)>> = BTreeMap::new();
         let mut inv_attempted = 0usize;
@@ -282,6 +339,51 @@ mod tests {
                                     .entry(reg)
                                     .or_default()
                                     .push((h as f64, regime_eta_frames(s0, s1.pos), d as f64));
+                            }
+                            // Diverse terrain & velocity-reversal slice audit
+                            let dx = s1.pos[0] - s0.pos[0];
+                            let dz = s1.pos[2] - s0.pos[2];
+                            let hdist = dx.hypot(dz);
+                            let vh = s0.vel[0].hypot(s0.vel[2]);
+                            let terrain_slice: Option<&'static str> = if hdist > 5.0
+                                && vh > 15.0
+                                && (dx * s0.vel[0] + dz * s0.vel[2]) / (hdist * vh) < -0.5
+                            {
+                                Some("T1. VelReversal>120deg")
+                            } else if matches!(s0.floor_type, 0x13 | 0x23 | 0x2E | 0x35..=0x37) {
+                                Some("T2. Ice/VerySlippery")
+                            } else if (s0.action & obrrt_core::layout::ACT_FLAG_AIR) == 0
+                                && (s0.action & obrrt_core::layout::ACT_FLAG_SWIMMING) == 0
+                                && s0.water_level > -10000
+                                && s0.pos[1] < (s0.water_level as f32) - 5.0
+                            {
+                                Some("T3. ShallowWaterWade")
+                            } else if (s0.action & obrrt_core::layout::ACT_FLAG_AIR) == 0
+                                && s0.floor_normal[1] > 0.05
+                                && s0.floor_normal[1] < 0.94
+                                && hdist > 5.0
+                            {
+                                let nh = s0.floor_normal[0].hypot(s0.floor_normal[2]).max(1e-4);
+                                let sd = (s0.floor_normal[0] * dx + s0.floor_normal[2] * dz) / (nh * hdist);
+                                if sd < -0.25 {
+                                    Some("T4. UphillSlope")
+                                } else if sd > 0.25 {
+                                    Some("T5. DownhillSlope")
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+                            if let Some(tname) = terrain_slice {
+                                let tb = before_by_terrain.entry(tname).or_default();
+                                if tb.len() < 400 {
+                                    tb.push((h as f64, frames_for(d), d as f64));
+                                    after_by_terrain
+                                        .entry(tname)
+                                        .or_default()
+                                        .push((h as f64, regime_eta_frames(s0, s1.pos), d as f64));
+                                }
                             }
                         }
                     }
@@ -527,6 +629,24 @@ mod tests {
             100.0 * mono_dec_new as f64 / mono_steps.max(1) as f64,
             mono_steps
         );
+
+        println!("\n================ DIVERSE TERRAIN & VELOCITY-REVERSAL SLICES ================");
+        for (tname, vb) in &before_by_terrain {
+            if let Some(va) = after_by_terrain.get(tname) {
+                let sb = summarize_samples(vb);
+                let sa = summarize_samples(va);
+                println!(
+                    "  {:<24} N={:>3} | MedR {:>5.2} -> {:>5.2} | P90Err {:>5.1} -> {:>5.1}f | speed={:>5.1} u/f",
+                    tname,
+                    sb.count,
+                    sb.median_ratio,
+                    sa.median_ratio,
+                    sb.p90_abs_err,
+                    sa.p90_abs_err,
+                    sb.mean_speed_uf,
+                );
+            }
+        }
 
         println!(
             "\n================ LIVE INVERSE MOTION SOLVERS ({}/{} REACHED) ================",

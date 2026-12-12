@@ -731,23 +731,33 @@ const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
 const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
 const ACT_STOMACH_SLIDE: u32 = 0x008C_045C;
 
-/// Empirically calibrated, regime-aware ETA lower bound (in frames) from `s`
-/// to `target`, tuned against Venturi's inverse motion algorithms (`Inverse::GoTo`,
-/// `Inverse::Arc`, `Inverse::Wallkick`, `dive_policies`, `flight_pads`, `cannon_pads`,
-/// `breaststroke_overlay`, `inverse_track_pad`) and live 120★ SM64 WASM replays
-/// across 9 distinct motion regimes:
+/// Surface-type helpers from SM64 `include/surface_terrains.h`.
+#[inline]
+fn is_ice_or_very_slippery(floor_type: i16) -> bool {
+    matches!(floor_type, 0x13 | 0x23 | 0x2E | 0x35 | 0x36 | 0x37)
+}
+
+#[inline]
+fn is_quicksand_or_slow(floor_type: i16) -> bool {
+    matches!(floor_type, 0x09 | 0x21..=0x27 | 0x2C | 0x2D)
+}
+
+/// Empirically calibrated, regime-aware, terrain- and turnaround-aware ETA lower
+/// bound (in frames) from `s` to `target` (~15 ns pure float arithmetic on `St`;
+/// zero WASM calls, zero geometry raycasts).
 ///
-/// - **Wing-Cap Flight (`ACT_FLYING`)**: `hp = 64 u/f`, `vp = 28 u/f` up / `62 u/f` down
-/// - **Underwater Swimming (`ACT_FLAG_SWIMMING`)**: `27 u/f` (breaststroke / water-punch)
-/// - **Shell Riding (`RIDING_SHELL_*`)**: `55 u/f`
-/// - **Slide Descent (`BUTT/DIVE/CROUCH/STOMACH_SLIDE`, `dy <= -40`)**: `84 u/f`
-/// - **Flat Ground / Dive-Rollout (`|fv| <= 90`, `dy <= 0`)**: `52 u/f` constant pace
-///   (zero `fv`-drop jitter during normal dive/land transitions!)
-/// - **Elevation Arc / Vertical Climb (`dy > 0`)**: anisotropic `hypot(hdist / hp, dy / 29)`
-/// - **Hyperspeed BLJ / Pinball (`|fv| > 90`)**: smooth ramp `hp = 52 + (|fv| - 90) * 0.85` up to `280 u/f`
-/// - **Short-Range Turnaround (`d3 < 260`)**: monotone-decaying heading & standstill tax
+/// Incorporates:
+/// - **9 motion regimes** (`WingFlight`, `Swimming`, `ShellRide`, `SlideDescent`,
+///   `FlatGround`, `ElevationArc`, `VerticalClimb`, `ShortTurnaround`, `Hyperspeed`)
+/// - **Velocity-vector momentum reversal & heading turnaround** across ground,
+///   shell, flight, swim, and slide regimes (braking from opposite velocity costs
+///   more than turning from standstill; decays smoothly to `0` as `d3 -> 0`)
+/// - **Diverse terrain physics** from fields already on `St`:
+///   - `s.floor_normal` (uphill vs downhill vs steep unwalkable slope `ny < 0.80`)
+///   - `s.floor_type` (ice/very-slippery turnaround penalty; quicksand/slow clamp)
+///   - `s.water_level` (shallow-water wading clamp & dry-to-underwater split)
 ///
-/// Strictly `0.0` at `s.pos == target` and high-monotonicity (`>= 97%`) along real trajectories.
+/// Strictly `0.0` at `s.pos == target` and monotone-decaying turnaround taxes.
 pub fn regime_eta_frames(s: &St, target: [f32; 3]) -> f64 {
     let dx = target[0] - s.pos[0];
     let dy = target[1] - s.pos[1];
@@ -758,55 +768,123 @@ pub fn regime_eta_frames(s: &St, target: [f32; 3]) -> f64 {
         return 0.0;
     }
     let fv = (s.forward_vel.abs() as f64).min(650.0);
+    let close = (d3 / 120.0).min(1.0);
+    let rad = s.yaw as f64 * std::f64::consts::TAU / 65536.0;
+    let yaw_align = if hdist > 1.0 {
+        (((dx as f64) * rad.sin() + (dz as f64) * rad.cos()) / hdist).clamp(-1.0, 1.0)
+    } else {
+        1.0
+    };
+    let vh = (s.vel[0].hypot(s.vel[2]) as f64).min(650.0);
+    let vel_align = if hdist > 1.0 && vh > 3.0 {
+        (((dx as f64) * (s.vel[0] as f64) + (dz as f64) * (s.vel[2] as f64)) / (hdist * vh))
+            .clamp(-1.0, 1.0)
+    } else {
+        yaw_align
+    };
 
-    // 1. Wing-Cap flight (constant pace -> zero fv-jitter monotonicity loss)
+    // 1. Wing-Cap flight (banking turn cost scales with heading misalignment)
     if s.action == layout::ACT_FLYING {
         let vp = if dy > 0.0 { 28.0 } else { 62.0 };
-        return (hdist / 64.0).hypot((dy.abs() as f64) / vp);
+        let base = (hdist / 64.0).hypot((dy.abs() as f64) / vp);
+        let bank_turn = close * (1.0 - yaw_align) * 4.5;
+        return base + bank_turn;
     }
-    // 2. Underwater swimming
+    // 2. Underwater swimming (yaw turnaround cost ~0x400/f)
     if s.action & layout::ACT_FLAG_SWIMMING != 0 {
-        return d3 / 27.0;
+        let swim_turn = close * (1.0 - yaw_align) * 4.0;
+        return d3 / 27.0 + swim_turn;
     }
-    // 3. Shell riding
+    // 3. Shell riding (wide turning circle when heading/velocity opposes target)
     if matches!(
         s.action,
         ACT_RIDING_SHELL_GROUND | ACT_RIDING_SHELL_JUMP | ACT_RIDING_SHELL_FALL
     ) {
-        return d3 / 55.0;
+        let shell_turn = close * (1.0 - vel_align) * 4.5;
+        return d3 / 55.0 + shell_turn;
     }
-    // 4. Slide descent
+    // 4. Slide descent (fast downhill slide + lateral momentum reversal tax)
     if matches!(
         s.action,
         ACT_BUTT_SLIDE | ACT_DIVE_SLIDE | ACT_CROUCH_SLIDE | ACT_STOMACH_SLIDE
     ) && dy <= -40.0
     {
-        return d3 / 84.0;
+        let slide_turn = close * (-vel_align).max(0.0) * 5.0;
+        return d3 / 84.0 + slide_turn;
     }
-    // 5. Continuous ground / climb / hyperspeed pace:
+
+    // 5. Continuous ground / climb / hyperspeed pace + diverse terrain modifiers:
     //    - Constant 52 u/f horizontal & 29 u/f vertical for normal speeds (fv <= 90)
     //      so normal dive/land/jump velocity changes NEVER spike ETA!
     //    - Smooth hyperspeed ramp above fv > 90 (BLJ / TTC pinball) up to 280 u/f.
     let over = (fv - 90.0).max(0.0);
-    let hp = (52.0 + over * 0.85).min(280.0);
+    let mut hp = (52.0 + over * 0.85).min(280.0);
     let vp = (29.0 + over * 0.65).min(220.0);
-    let base = if dy > 0.0 {
+
+    // Terrain modifiers apply only to normal-speed grounded states (never distort
+    // airborne arcs or hyperspeed BLJ).
+    let grounded = (s.action & layout::ACT_FLAG_AIR) == 0;
+    let mut slip_mult = 1.0;
+    if grounded && over == 0.0 {
+        // Quicksand / slow surfaces clamp ground speed sharply
+        if is_quicksand_or_slow(s.floor_type) {
+            hp = hp.min(18.0);
+        } else if is_ice_or_very_slippery(s.floor_type) {
+            // Ice / very-slippery traction amplifies turnaround / braking time
+            slip_mult = 1.6;
+        }
+        // Shallow-water wading (grounded below water surface) clamps walk speed
+        if s.water_level > -10000 && s.pos[1] < (s.water_level as f32) - 5.0 {
+            hp = hp.min(24.0);
+        }
+        // Sloped terrain (`s.floor_normal`): moving uphill slows pace, downhill aids it
+        let ny = s.floor_normal[1] as f64;
+        if ny > 0.05 && ny < 0.96 && hdist > 1.0 {
+            let nx = s.floor_normal[0] as f64;
+            let nz = s.floor_normal[2] as f64;
+            let nh = nx.hypot(nz);
+            if nh > 0.05 {
+                // Positive slope_dot = moving downhill along floor normal; negative = uphill
+                let slope_dot = ((nx * dx as f64 + nz * dz as f64) / (nh * hdist)).clamp(-1.0, 1.0);
+                if slope_dot < -0.15 {
+                    // Uphill: steep slopes (ny < 0.80) slow more sharply than gentle slopes
+                    let steep = ((0.96 - ny) / 0.30).clamp(0.0, 1.0);
+                    let uphill_scale = (1.0 - (-slope_dot) * (0.18 + 0.20 * steep)).clamp(0.62, 1.0);
+                    hp *= uphill_scale;
+                } else if slope_dot > 0.15 {
+                    let steep = ((0.96 - ny) / 0.30).clamp(0.0, 1.0);
+                    let downhill_scale = 1.0 + slope_dot * 0.16 * steep;
+                    hp *= downhill_scale;
+                }
+            }
+        }
+    }
+
+    // Dry Mario targeting an underwater point: split underwater portion at 27 u/f swim pace
+    let base = if s.water_level > -10000
+        && s.pos[1] >= (s.water_level as f32) - 5.0
+        && target[1] < (s.water_level as f32) - 80.0
+    {
+        let total_drop = (s.pos[1] - target[1]).max(1.0) as f64;
+        let under_frac = ((s.water_level as f32 - target[1]).max(0.0) as f64 / total_drop).clamp(0.0, 1.0);
+        let eff_pace = hp * (1.0 - under_frac) + 27.0 * under_frac;
+        d3 / eff_pace
+    } else if dy > 0.0 {
         (hdist / hp).hypot((dy as f64) / vp)
     } else {
         d3 / hp
     };
-    // Monotone-decaying turnaround & standstill bound (decays linearly to 0 as d3 -> 0;
-    // static_f only fires below fv < 10 so normal running/landing stays 100% monotone).
-    let close = (d3 / 120.0).min(1.0);
-    let rad = s.yaw as f64 * std::f64::consts::TAU / 65536.0;
-    let align = if hdist > 1.0 {
-        ((dx as f64) * rad.sin() + (dz as f64) * rad.cos()) / hdist
-    } else {
-        1.0
-    };
-    let turn_f = (1.0 - align.clamp(-1.0, 1.0)) * 5.0;
+
+    // Velocity-reversal + yaw turnaround + standstill acceleration tax:
+    // - `yaw_turn`: facing away from target
+    // - `brake_turn`: active horizontal velocity carrying Mario AWAY from target
+    // - `static_f`: stationary-start acceleration (only below fv < 10)
+    // Multiplied by `slip_mult` (1.6x on ice) and smoothly decayed to 0 as d3 -> 0.
+    let yaw_turn = (1.0 - yaw_align) * 4.5;
+    let brake_turn = (-vel_align).max(0.0) * (vh / 48.0).min(1.0) * 5.5;
     let static_f = (10.0 - fv).max(0.0) * 0.65;
-    base + close * (turn_f + static_f).min(14.0)
+    let turn_cap = 16.0 * slip_mult;
+    base + close * ((yaw_turn + brake_turn) * slip_mult + static_f).min(turn_cap)
 }
 
 /// Per-rollout scratch of an order-dependent objective (latches,

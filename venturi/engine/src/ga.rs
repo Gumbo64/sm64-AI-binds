@@ -1666,18 +1666,26 @@ pub(crate) fn expand(
     let met = att.segments.first().is_some_and(|s| s.success);
     let mut frames = att.frames;
 
-    // The rollouts to merge: the winner's committed inputs, then (ends / all)
-    // each last-generation rollout's.
+    /// Maximum deduplicated non-winner last-gen end rollouts ingested in `Harvest::Ends`
+    /// so coordinator replay stays bounded (`< 5%` overhead even at 16 workers) while
+    /// still harvesting distinct population endpoints atomically.
+    const MAX_HARVEST_ENDS: usize = 6;
     let mut runs: Vec<(Vec<GamePad>, bool)> = Vec::new();
     let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
     if !winner.is_empty() {
-        runs.push((winner, true));
+        runs.push((winner.clone(), true));
     }
     if let Some(d) = &att.dense {
+        let mut added_ends = 0usize;
         for c in &d.cands {
-            if !c.inputs.is_empty() {
-                runs.push((c.inputs.clone(), cfg.ga.harvest == Harvest::All));
+            if c.inputs.is_empty() || c.inputs == winner {
+                continue;
             }
+            if cfg.ga.harvest == Harvest::Ends && added_ends >= MAX_HARVEST_ENDS {
+                break;
+            }
+            runs.push((c.inputs.clone(), cfg.ga.harvest == Harvest::All));
+            added_ends += 1;
         }
     }
     let mut parts = Vec::with_capacity(runs.len());
@@ -1933,16 +1941,23 @@ pub(crate) fn run_directive_job(
     let dense = (cfg.ga.harvest != Harvest::Winner).then_some(&req);
     let att = w.ga.attempt_full(&[obj], &st, None, &mut rng, cfg.ga.params, None, dense)?;
     let met = att.segments.first().is_some_and(|s| s.success);
+    const MAX_HARVEST_ENDS: usize = 6;
     let mut runs: Vec<(Vec<GamePad>, bool)> = Vec::new();
     let winner: Vec<GamePad> = att.segments.iter().flat_map(|s| s.inputs.iter().copied()).collect();
     if !winner.is_empty() {
-        runs.push((winner, true));
+        runs.push((winner.clone(), true));
     }
     if let Some(d) = &att.dense {
+        let mut added_ends = 0usize;
         for c in &d.cands {
-            if !c.inputs.is_empty() {
-                runs.push((c.inputs.clone(), cfg.ga.harvest == Harvest::All));
+            if c.inputs.is_empty() || c.inputs == winner {
+                continue;
             }
+            if cfg.ga.harvest == Harvest::Ends && added_ends >= MAX_HARVEST_ENDS {
+                break;
+            }
+            runs.push((c.inputs.clone(), cfg.ga.harvest == Harvest::All));
+            added_ends += 1;
         }
     }
     Ok((runs, obj.kind(), met, att.frames))

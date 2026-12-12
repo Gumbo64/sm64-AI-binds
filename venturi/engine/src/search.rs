@@ -4643,24 +4643,14 @@ impl Search {
         Ok(())
     }
 
-    /// Merges a GA expansion's rollouts (or its fallback pellet) and credits
-    /// its source once.
+    /// Atomically merges a GA expansion's rollouts (or its fallback pellet)
+    /// and credits its source once.
     fn merge_ga(&mut self, g: GaOut) {
         let (src, p) = (g.src, g.p);
-        let mut m = Merged::default();
-        let mut stale = false;
-        for r in g.parts {
-            match self.archive.merge_part(r) {
-                Some(x) => m.add(&x),
-                None => {
-                    stale = true;
-                    break;
-                }
-            }
-        }
-        if !stale {
-            self.archive.credit(src, &m);
-        }
+        let (m, stale) = match self.archive.merge_batch(src, g.parts) {
+            Some(m) => (m, false),
+            None => (Merged::default(), true),
+        };
         self.count(g.op, p, &m, g.frames);
         let s = &mut self.ga;
         if g.op != Operator::Ga {

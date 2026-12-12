@@ -93,11 +93,35 @@ while _c not in RNG_INDEX:
 RNG_CYCLE_LEN = len(RNG_FROM_INDEX)
 
 
+def _atomic_write_bytes(path: str, data: bytes) -> None:
+    """Crash-safe atomic file write: temp sibling -> flush + fsync -> os.replace."""
+    abs_p = os.path.abspath(path)
+    os.makedirs(os.path.dirname(abs_p), exist_ok=True)
+    tmp_p = f"{abs_p}.{os.getpid()}.tmp"
+    try:
+        with open(tmp_p, "wb") as fp:
+            fp.write(data)
+            fp.flush()
+            os.fsync(fp.fileno())
+        os.replace(tmp_p, abs_p)
+    except BaseException:
+        try:
+            if os.path.exists(tmp_p):
+                os.remove(tmp_p)
+        except OSError:
+            pass
+        raise
+
+
+def _atomic_write_json(path: str, payload: Any, **dump_kwargs: Any) -> None:
+    """Crash-safe atomic JSON write via UTF-8 bytes + fsync + os.replace."""
+    raw = json.dumps(payload, **dump_kwargs).encode("utf-8")
+    _atomic_write_bytes(path, raw)
+
+
 def save_slice_bin(path: str, pads: Sequence[GamePad]) -> str:
-    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     raw = b"".join(struct.pack(">Hbb", p.button & 0xFFFF, int(p.stick_x), int(p.stick_y)) for p in pads)
-    with open(path, "wb") as fp:
-        fp.write(raw)
+    _atomic_write_bytes(path, raw)
     return os.path.relpath(path, BASE_DIR)
 
 
@@ -504,8 +528,7 @@ def cmd_init(rom: str, workers: int = 4) -> None:
         "visits": db_visits,
     }
     out_p = _db_path(rom)
-    with open(out_p, "w") as fp:
-        json.dump(db, fp, indent=2)
+    _atomic_write_json(out_p, db, indent=2)
     print(
         f"  Saved {out_p} | {len(db_visits)} visits | "
         f"gt-inv={n_gt_inv}/{len(db_visits)}, rng-inv={n_rng_inv}/{len(db_visits)}",
@@ -643,8 +666,7 @@ def cmd_ingest(rom: str, m64_path: str, tag: Optional[str] = None, workers: int 
                             "zero_f_toggles": [], "source_m64": os.path.relpath(m64_path, BASE_DIR),
                         })
                         _recompute_db_stats(db)
-                        with open(db_p, "w") as fp:
-                            json.dump(db, fp, indent=2)
+                        _atomic_write_json(db_p, db, indent=2)
                         print(
                             f"  [INGESTED HUB-ALIGN] {sol_id}: V{span_start:03d}..V{span_end:03d} "
                             f"dur={pr['dur']} ({delta_f:+d}f!) | gt_mod={pr['gt_mod']} rng_inv={pr['is_rng_invariant']} "
@@ -729,8 +751,7 @@ def cmd_ingest(rom: str, m64_path: str, tag: Optional[str] = None, workers: int 
     })
 
     _recompute_db_stats(db)
-    with open(db_p, "w") as fp:
-        json.dump(db, fp, indent=2)
+    _atomic_write_json(db_p, db, indent=2)
     export_hashmap(rom, db)
     print(
         f"  [INGESTED] {sol_id}: V{span_start:03d}..V{span_end:03d} ({master_visits[span_start]['course']}..{master_visits[span_end]['course']}) "
@@ -812,8 +833,7 @@ def cmd_ingest_class_c(rom: str) -> None:
         print(f"  [INGESTED CLASS-C] {sol_id} ({v['course']}): covers dgt={pr['pass_dgts']} (gt_mods={pr['pass_gt_mods']}) at 0f cost!", flush=True)
 
     _recompute_db_stats(db)
-    with open(db_p, "w") as fp:
-        json.dump(db, fp, indent=2)
+    _atomic_write_json(db_p, db, indent=2)
     export_hashmap(rom, db)
 
 
@@ -900,8 +920,7 @@ def export_hashmap(rom: str, db: Optional[Dict[str, Any]] = None) -> str:
         "invariant_visits": invariant_visits,
         "hashmap": entries,
     }
-    with open(out_path, "w") as fp:
-        json.dump(payload, fp, separators=(",", ":"))
+    _atomic_write_json(out_path, payload, separators=(",", ":"))
     print(f"  [HASHMAP] {out_path} ({len(entries)} keys, {len(invariant_visits)} inv visits, {os.path.getsize(out_path)/1024:.1f} KB)", flush=True)
     return out_path
 

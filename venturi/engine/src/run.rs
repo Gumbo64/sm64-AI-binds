@@ -108,6 +108,8 @@ pub struct Args {
     pub select: Option<crate::config::Select>,
     /// `--ga-target route|hybrid|registry`.
     pub ga_target: Option<crate::config::GaTarget>,
+    /// `--harvest winner|ends|all`: GA rollout ingestion mode (`ends` default: winner + up to 6 deduped last-gen ends).
+    pub harvest: Option<crate::config::Harvest>,
     /// `--no-auto-speed`: never enter auto-speedup epochs or live-promote into solved regime.
     pub no_auto_speed: bool,
     /// `--promote-under <frames>`: only live-promote a goal completion strictly faster than this.
@@ -250,8 +252,8 @@ impl Args {
             (None, None, None, None, None, None);
         let (mut minutes_flag, mut rng_seed_flag): (Option<f64>, Option<u64>) = (None, None);
         let (mut trial_from, mut trial_goal, mut speed_from, mut speed_to) = (None, None, None, None);
-        let (mut select, mut ga_target, mut no_auto_speed, mut promote_under, mut max_save_mb) =
-            (None, None, false, None, None);
+        let (mut select, mut ga_target, mut harvest, mut no_auto_speed, mut promote_under, mut max_save_mb) =
+            (None, None, None, false, None, None);
         let (mut grid_add, mut params, mut rng_targets, mut directives, mut policy_seed) = (None, None, None, None, false);
         let (mut forbid_buttons, mut hold_buttons) = (0u16, 0u16);
         // A flag given twice is a mistake (which one wins?): reject it.
@@ -316,6 +318,7 @@ impl Args {
                 "--speed-to" => speed_to = Some(parse_num("--speed-to", &val()?)?),
                 "--select" => select = Some(Select::parse(&val()?)?),
                 "--ga-target" => ga_target = Some(GaTarget::parse(&val()?)?),
+                "--harvest" => harvest = Some(crate::config::Harvest::parse(&val()?)?),
                 "--no-auto-speed" => no_auto_speed = true,
                 "--promote-under" => {
                     let n: u32 = parse_num("--promote-under", &val()?)?;
@@ -423,6 +426,7 @@ impl Args {
             speed_to,
             select,
             ga_target,
+            harvest,
             no_auto_speed,
             promote_under,
             max_save_mb,
@@ -509,6 +513,9 @@ pub fn config_from_args(
         if sel == Select::Flat {
             c.grouped = false;
         }
+    }
+    if let Some(h) = args.harvest {
+        c.ga.harvest = h;
     }
     if let Some(t) = args.ga_target {
         sp.ga_target_explicit = true;

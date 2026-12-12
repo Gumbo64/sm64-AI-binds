@@ -301,7 +301,18 @@ def open_dag(db_path: str, *, create: bool = False) -> sqlite3.Connection:
 # ---------------------------------------------------------------------------
 
 class PackStore:
-    """Content-addressed append-only per-visit packfile manager."""
+    """Atomic, content-addressed append-only per-visit packfile manager.
+
+    Guarantees crash & exception atomicity across `.pack` files and the SQLite
+    `chunks` table:
+    - On init, truncates any orphaned trailing bytes in `{visit_id}.pack` past
+      the highest committed `byte_offset + byte_len` in SQLite (recovering cleanly
+      from a prior hard `SIGKILL`).
+    - `with pstore.transaction():` snapshots pre-transaction `.pack` sizes and
+      in-memory index entries, flushes + `os.fsync`s every modified `.pack` file
+      BEFORE `conn.commit()`, and on any exception rolls back SQLite and
+      truncates/unlinks every uncommitted `.pack` append.
+    """
 
     def __init__(self, conn: sqlite3.Connection, rom: str, pdir: str):
         self.conn = conn
@@ -323,9 +334,97 @@ class PackStore:
             end = int(row["byte_offset"]) + int(row["byte_len"])
             if end > self._pack_sizes.get(row["pack_id"], 0):
                 self._pack_sizes[row["pack_id"]] = end
+        # Crash recovery: trim any uncommitted trailing bytes from a prior hard kill.
+        if os.path.isdir(self.pdir):
+            for fname in os.listdir(self.pdir):
+                if not fname.endswith(".pack"):
+                    continue
+                ppath = os.path.join(self.pdir, fname)
+                if not os.path.isfile(ppath):
+                    continue
+                committed = self._pack_sizes.get(fname, 0)
+                actual = os.path.getsize(ppath)
+                if actual > committed:
+                    if committed == 0:
+                        os.remove(ppath)
+                    else:
+                        with open(ppath, "r+b") as fp:
+                            fp.truncate(committed)
+                            fp.flush()
+                            os.fsync(fp.fileno())
+        self._tx_orig_sizes: Optional[Dict[str, Optional[int]]] = None
+        self._tx_added_hashes: Optional[List[str]] = None
+        self._tx_touched_packs: Optional[Set[str]] = None
         self.raw_bytes_submitted = 0
         self.new_bytes_written = 0
         self.dedup_hits = 0
+
+    def transaction(self):
+        """Atomic context manager spanning `.pack` appends and SQLite rows."""
+        store = self
+
+        class _PackTx:
+            def __enter__(self_tx):
+                if store._tx_orig_sizes is not None:
+                    raise RuntimeError("Nested PackStore.transaction() is not supported")
+                store._tx_orig_sizes = {}
+                store._tx_added_hashes = []
+                store._tx_touched_packs = set()
+                if not store.conn.in_transaction:
+                    store.conn.execute("BEGIN IMMEDIATE")
+                return store
+
+            def __exit__(self_tx, exc_type, exc, tb):
+                orig_sizes = store._tx_orig_sizes or {}
+                added_hashes = store._tx_added_hashes or []
+                touched = store._tx_touched_packs or set()
+                store._tx_orig_sizes = None
+                store._tx_added_hashes = None
+                store._tx_touched_packs = None
+                if exc_type is None:
+                    try:
+                        # Durable ordering: fsync every touched pack BEFORE committing SQLite!
+                        for pid in touched:
+                            ppath = os.path.join(store.pdir, pid)
+                            if os.path.isfile(ppath):
+                                with open(ppath, "r+b") as fp:
+                                    fp.flush()
+                                    os.fsync(fp.fileno())
+                        store.conn.commit()
+                        return False
+                    except BaseException:
+                        exc_type = RuntimeError
+                        # Fall through to rollback below and re-raise!
+                        store._rollback_tx(orig_sizes, added_hashes)
+                        raise
+                store._rollback_tx(orig_sizes, added_hashes)
+                return False
+
+        return _PackTx()
+
+    def _rollback_tx(self, orig_sizes: Dict[str, Optional[int]], added_hashes: List[str]) -> None:
+        try:
+            self.conn.rollback()
+        except Exception:
+            pass
+        for h in added_hashes:
+            self._known.pop(h, None)
+        for pid, prev_sz in orig_sizes.items():
+            ppath = os.path.join(self.pdir, pid)
+            if prev_sz is None or prev_sz == 0:
+                self._pack_sizes.pop(pid, None)
+                if os.path.exists(ppath):
+                    try:
+                        os.remove(ppath)
+                    except OSError:
+                        pass
+            else:
+                self._pack_sizes[pid] = prev_sz
+                if os.path.isfile(ppath):
+                    with open(ppath, "r+b") as fp:
+                        fp.truncate(prev_sz)
+                        fp.flush()
+                        os.fsync(fp.fileno())
 
     def put(self, visit_id: str, raw: bytes) -> str:
         """Store `raw` once (deduped by sha256) in `{visit_id}.pack` and return `chunk_hash`."""
@@ -341,11 +440,20 @@ class PackStore:
         offset = self._pack_sizes.get(pack_id)
         if offset is None:
             offset = os.path.getsize(pack_path) if os.path.isfile(pack_path) else 0
+        if self._tx_orig_sizes is not None and pack_id not in self._tx_orig_sizes:
+            self._tx_orig_sizes[pack_id] = offset if os.path.isfile(pack_path) else None
         with open(pack_path, "ab") as fp:
             fp.write(raw)
+            fp.flush()
+            if self._tx_touched_packs is None:
+                os.fsync(fp.fileno())
         nframes = len(raw) // FRAME_BYTES
         self._pack_sizes[pack_id] = offset + len(raw)
         self._known[h] = (pack_id, offset, len(raw), nframes)
+        if self._tx_added_hashes is not None:
+            self._tx_added_hashes.append(h)
+        if self._tx_touched_packs is not None:
+            self._tx_touched_packs.add(pack_id)
         self.new_bytes_written += len(raw)
         self.conn.execute(
             """

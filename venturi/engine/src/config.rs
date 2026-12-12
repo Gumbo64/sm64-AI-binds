@@ -668,6 +668,15 @@ impl Harvest {
             Harvest::All => "all",
         }
     }
+
+    pub fn parse(s: &str) -> anyhow::Result<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "winner" => Ok(Harvest::Winner),
+            "ends" => Ok(Harvest::Ends),
+            "all" => Ok(Harvest::All),
+            other => anyhow::bail!("--harvest expects winner|ends|all, got {other:?}"),
+        }
+    }
 }
 
 /// The GA expansion's settings.
@@ -782,7 +791,7 @@ impl Config {
         c.frontier_bias = 0.98;
         c.ga.share = 0.95;
         c.ga.by_frames = true;
-        c.ga.harvest = Harvest::Winner;
+        c.ga.harvest = Harvest::Ends;
         c.async_workers = true;
         c
     }

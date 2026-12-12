@@ -2620,11 +2620,40 @@ impl Archive {
         }
     }
 
+    /// Atomically ingests a multi-part expansion (e.g. a GA winner plus its
+    /// deduplicated last-generation ends) from a single `(src, expected_node)`
+    /// snapshot:
+    ///
+    /// - Staleness is validated ONCE across ALL parts before any archive
+    ///   mutation occurs (if stale, returns `None` with zero state modified).
+    /// - Once admitted, ALL parts commit even if part 0 self-improves
+    ///   `cells[src]`, preventing partial-batch drops or lost credit.
+    /// - Credits `src` ONCE for the combined batch result.
+    pub fn merge_batch(&mut self, src: usize, parts: Vec<Rollout>) -> Option<Merged> {
+        if parts.is_empty() {
+            let m = Merged::default();
+            self.credit(src, &m);
+            return Some(m);
+        }
+        if self.drop_stale {
+            let cur_node = self.cells[src].node as usize;
+            if parts.iter().any(|p| p.src != src || p.node != cur_node) {
+                self.stale += 1;
+                return None;
+            }
+        }
+        let mut total = Merged::default();
+        for r in parts {
+            let m = self.merge_part_unchecked(r);
+            total.add(&m);
+        }
+        self.credit(src, &total);
+        Some(total)
+    }
+
     /// [`Archive::merge`] without the credit, for an expansion made of several
-    /// rollouts from one source (a GA attempt's winner and its last
-    /// generation's ends): merge each, sum the results ([`Merged::add`]) and
-    /// [`Archive::credit`] the source once. None if the rollout is stale
-    /// (its source cell was replaced earlier in the batch; dropped, no credit).
+    /// rollouts from one source. None if the rollout is stale (its source cell
+    /// was replaced earlier in the batch; dropped, no credit).
     pub fn merge_part(&mut self, r: Rollout) -> Option<Merged> {
         // The source cell was replaced by a faster state earlier in this batch:
         // the rollout started from the slower one, so what it found is mostly
@@ -2633,6 +2662,10 @@ impl Archive {
             self.stale += 1;
             return None;
         }
+        Some(self.merge_part_unchecked(r))
+    }
+
+    fn merge_part_unchecked(&mut self, r: Rollout) -> Merged {
         let (mut parent, mut start, mut entered) = (r.node, 0, false);
         let mut entry_frames = self.entry_frames(r.node);
         let src_group = self.cells[r.src].group as usize;
@@ -2668,7 +2701,7 @@ impl Archive {
                 }
             }
         }
-        Some(m)
+        m
     }
 
     /// Credits an expansion of `src` that did `m`: one visit, a success if it
@@ -3714,6 +3747,60 @@ mod tests {
 
         // With 80 (unavailable) returns None rather than falling back to 10c!
         assert_eq!(a.find_pareto_min_coins(&stripped, 80), None);
+    }
+
+    #[test]
+    fn merge_batch_is_atomic_on_stale_and_survives_part0_self_improvement() {
+        let mut a = mk_archive();
+        a.drop_stale = true;
+        let k_src = vec![(0, 0, (9 << 8) | 1), (0, 3, 1)];
+        let k_end1 = vec![(0, 0, (9 << 8) | 1), (0, 3, 2)];
+        let k_end2 = vec![(0, 0, (9 << 8) | 1), (0, 3, 3)];
+        // Seed cell `src` at frame 100
+        merge_one(&mut a, mk_found(k_src.clone(), 99, 1, [0; 3], 8, false));
+        let src = a.find(&k_src).unwrap();
+        let src_node = a.cells[src].node as usize;
+        let visits_before = a.cells[src].visits;
+
+        // 1. Stale batch (wrong node ID): must return None with ZERO mutations to archive or visits.
+        let stale_part = Rollout {
+            src,
+            node: src_node + 99,
+            frames: 100,
+            p: 0.5,
+            inputs: vec![GamePad::default(); 20],
+            found: vec![mk_found(k_end1.clone(), 10, 1, [0; 3], 8, false)],
+        };
+        let nodes_before = a.nodes.len();
+        let cells_before = a.cells.len();
+        assert!(a.merge_batch(src, vec![stale_part]).is_none());
+        assert_eq!(a.nodes.len(), nodes_before, "stale batch must not insert any nodes");
+        assert_eq!(a.cells.len(), cells_before, "stale batch must not insert any cells");
+        assert_eq!(a.cells[src].visits, visits_before, "stale batch must not credit src");
+
+        // 2. Fresh 2-part batch where part 0 improves `k_src` (changing `cells[src].node`!)
+        //    and part 1 adds `k_end2`: BOTH parts must commit atomically and credit `src` ONCE!
+        let p0 = Rollout {
+            src,
+            node: src_node,
+            frames: 50, // faster than 100 -> replaces `cells[src].node`!
+            p: 0.5,
+            inputs: vec![GamePad::default(); 20],
+            found: vec![mk_found(k_src.clone(), 10, 1, [0; 3], 8, false)],
+        };
+        let p1 = Rollout {
+            src,
+            node: src_node,
+            frames: 100,
+            p: 0.5,
+            inputs: vec![GamePad::default(); 20],
+            found: vec![mk_found(k_end2.clone(), 10, 1, [0; 3], 8, false)],
+        };
+        let merged = a.merge_batch(src, vec![p0, p1]).expect("fresh batch must commit");
+        assert_eq!(merged.improved, 1);
+        assert_eq!(merged.added, 1);
+        assert!(a.find(&k_end2).is_some(), "part 1 must NOT be dropped after part 0 self-improved src");
+        assert!((a.cells[src].visits - (visits_before + 1.0)).abs() < 1e-6, "src must be credited once");
     }
 
     #[test]
