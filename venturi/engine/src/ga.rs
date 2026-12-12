@@ -1709,6 +1709,7 @@ pub(crate) fn expand(
 
 /// Self-contained Directive GA job planned on the coordinator and executed
 /// 100% lock-free on an async worker thread.
+#[allow(dead_code)]
 pub(crate) struct DirectivePlan {
     pub src: usize,
     pub node: usize,
@@ -1724,7 +1725,7 @@ pub(crate) struct DirectivePlan {
 /// Coordinator-side planner for async Directive GA jobs. Assumes `game` already
 /// holds cell `src`'s state; may snap `src` to a closer frontier bucket when
 /// `cfg.frontier_bias > 0.0`.
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(crate) fn plan_directive_job(
     game: &mut SM64Game,
     archive: &Archive,
@@ -1884,6 +1885,7 @@ pub(crate) fn plan_directive_job(
 /// Coordinator-side planner that launches `Tech::ShellRejump` directly from an incumbent
 /// `JUMP/FALL -> GROUND` shell-landing seed (`Speed::shell_seeds`), attaching the incumbent's
 /// exact coin curve so the GA stays on the 100-coin line while fixing missed 1f re-jumps.
+#[allow(dead_code)]
 pub(crate) fn plan_shell_rejump_seed_job(
     game: &mut SM64Game,
     archive: &Archive,
@@ -1925,16 +1927,160 @@ pub(crate) fn plan_shell_rejump_seed_job(
     }))
 }
 
-/// Lock-free worker execution of a [`DirectivePlan`]. Returns `(runs, kind, met, sim_frames)`.
-pub(crate) fn run_directive_job(
+/// v125: Pure worker-side directive pick result (zero `coord_game`, zero 8.3 MB
+/// `SaveState` clone). If `snap_req` is `Some`, the worker leaves `w.ga.base`
+/// loaded with `src` and asks the coordinator for a pure-RAM frontier-snap
+/// candidate (~5-15 us), then tests the snapped cell on `w.ga.tmp`.
+pub(crate) struct SnapRequest {
+    pub tgt: [f32; 3],
+    pub stay_in_lane: bool,
+    pub keep_coins: bool,
+    pub level: u16,
+}
+
+pub(crate) struct DirectivePick {
+    pub obj: Arc<dyn Objective>,
+    pub eligible: usize,
+    pub snap_req: Option<SnapRequest>,
+}
+
+/// v125: Runs directive eligibility + selection completely on a worker thread
+/// whose `game` (`w.ga.base`) already holds cell `src`'s restored state.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn pick_directive_on_worker(
+    game: &SM64Game,
+    tree: &Tree,
+    cfg: &Config,
+    group: u16,
+    frames: u32,
+    entry_frames: u32,
+    key: &[crate::archive::Entry],
+    guide_anchor: Option<usize>,
+    kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    stage_kinds: Option<&BTreeMap<&'static str, KindStats>>,
+    guide: Option<&crate::speed::Route>,
+    trial_goal: Option<crate::config::TrialGoal>,
+    rng: &mut SmallRng,
+) -> Option<DirectivePick> {
+    let st = read_state(game, frames, true);
+    let allow_red_coins = tree.tracks_red_coins(&st);
+    let allow_coins = tree.tracks_coins(&st);
+    let bindings = crate::bindings::objectives_from_meta(
+        game,
+        &st,
+        tree,
+        group,
+        frames.saturating_sub(entry_frames),
+        key,
+        guide,
+        guide_anchor,
+    );
+    let shell_boost = route_has_shell_boost(guide, cfg);
+    let cands = eligible_with_bindings_opts(
+        &st,
+        rng,
+        cfg.ga.learn.then_some(kinds).flatten(),
+        cfg.ga.learn.then_some(stage_kinds).flatten(),
+        Some(tree),
+        trial_goal,
+        cfg.frontier_bias > 0.0,
+        allow_red_coins,
+        allow_coins,
+        bindings,
+        shell_boost,
+    );
+    if cands.is_empty() {
+        return None;
+    }
+    let (obj, _) = &cands[pick(cands.iter().map(|c| c.1), rng)];
+    let obj: Arc<dyn Objective> = if obj.kind() == "Tech::ShellRejump"
+        && let Some(r) = guide.filter(|r| !r.guide_mode)
+    {
+        let rc = r.ref_coins_slice(st.frame, 130);
+        Arc::new(obrrt_objectives::extra::tech::shell_rejump::ShellRejump::new(&st).with_ref_coins(rc))
+    } else {
+        obj.clone()
+    };
+    let eligible = cands.len();
+    let snap_req = if cfg.frontier_bias > 0.0
+        && !is_snap_excluded(obj.kind())
+        && rng.random_bool(0.88)
+        && let Some(tgt) = obj.steer_target(&st)
+    {
+        let keep_coins = allow_coins && (1..=15).contains(&st.course) && !st.has_star(st.course, 6);
+        let stay_in_lane = matches!(
+            obj.kind(),
+            "RedCoin::Next"
+                | "RedCoin::Chain2"
+                | "RedCoin::Ride"
+                | "WingRed::Next"
+                | "Hmc::DriveCoin"
+                | "Mission::ReachRedCoinStar"
+                | "Secrets::Tour"
+                | "SecretTrigger::Touch"
+                | "Mission::ReachHiddenStar"
+                | "Pyramid::TopHole"
+                | "PyramidPillar::Touch"
+                | "Tech::MipsDoor1Clip"
+                | "Tech::MipsClip"
+                | "Bowser::ThrowAtBomb"
+                | "Tuxie::ReturnBaby"
+        ) || (obj.kind() == "Mission::BowserCourse" && allow_red_coins)
+            || st.holding
+            || keep_coins;
+        Some(SnapRequest { tgt, stay_in_lane, keep_coins, level: st.level })
+    } else {
+        None
+    };
+    Some(DirectivePick { obj, eligible, snap_req })
+}
+
+/// v125: Worker-side check for snapped frontier candidate loaded into `game`.
+pub(crate) fn snap_candidate_valid(game: &SM64Game, frames: u32, obj: &dyn Objective) -> bool {
+    let st2 = read_state(game, frames, true);
+    !st2.modal() && obj.base_criteria(&st2) && obj.exists_in(&st2) && start_eta(obj, &st2).is_finite()
+}
+
+/// v125: Worker-side `Tech::ShellRejump` seed check directly on restored `w.ga.base`.
+pub(crate) fn build_shell_rejump_on_worker(
+    game: &SM64Game,
+    tree: &Tree,
+    seed: &crate::speed::ShellLandingSeed,
+) -> Option<Arc<dyn Objective>> {
+    use obrrt_objectives::extra::tech::shell_rejump::ShellRejump;
+    if let Some(allow) = ONLY_KINDS.get().and_then(|v| v.as_deref())
+        && !allow.iter().any(|pat| matches_directive_entry(pat, "Tech::ShellRejump"))
+    {
+        return None;
+    }
+    if tree
+        .exclude_directives()
+        .iter()
+        .any(|pat| matches_directive_entry(pat, "Tech::ShellRejump"))
+    {
+        return None;
+    }
+    let st = read_state(game, seed.frame, true);
+    if !ShellRejump::applies(&st) {
+        return None;
+    }
+    if tree.directive_weight(&st, "Tech::ShellRejump").is_some_and(|w| w <= 0.0) {
+        return None;
+    }
+    Some(Arc::new(ShellRejump::new(&st).with_ref_coins(seed.ref_coins.clone())))
+}
+
+/// Lock-free worker execution of a directive whose starting state is ALREADY
+/// loaded in `w.ga.base` (zero 8.3 MB `SaveState` allocation!). Returns
+/// `(runs, kind, met, sim_frames)`. `w.ga.base` remains unmodified on return so
+/// callers can replay each run via `w.ga.tmp.sync_from(&w.ga.base)`.
+pub(crate) fn run_directive_on_base(
     w: &mut Worker,
     cfg: &Config,
-    save: &SaveState,
     cell_frames: u32,
     obj: &dyn Objective,
     mut rng: SmallRng,
 ) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
-    w.ga.base.load_state(save)?;
     let st = read_state(&w.ga.base, cell_frames, true);
     let novel = |_: u64, _: u32| true;
     let pack = |_: &SaveState| Delta::none();
@@ -1970,6 +2116,20 @@ pub(crate) fn run_directive_job(
         }
     }
     Ok((runs, obj.kind(), met, att.frames))
+}
+
+/// Lock-free worker execution of a [`DirectivePlan`]. Returns `(runs, kind, met, sim_frames)`.
+#[allow(dead_code)]
+pub(crate) fn run_directive_job(
+    w: &mut Worker,
+    cfg: &Config,
+    save: &SaveState,
+    cell_frames: u32,
+    obj: &dyn Objective,
+    rng: SmallRng,
+) -> Result<(Vec<(Vec<GamePad>, bool)>, &'static str, bool, u64)> {
+    w.ga.base.load_state(save)?;
+    run_directive_on_base(w, cfg, cell_frames, obj, rng)
 }
 
 #[cfg(test)]

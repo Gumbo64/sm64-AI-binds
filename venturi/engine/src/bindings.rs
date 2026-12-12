@@ -96,24 +96,22 @@ pub(crate) fn coin_star_only(st: &St, tree: &Tree) -> bool {
         && (tree.require_100c_first(st) || (st.coins >= 100 && tree.tracks_coins(st)))
 }
 
-pub(crate) fn objectives(
+pub(crate) fn objectives_from_meta(
     game: &SM64Game,
     st: &St,
     tree: &Tree,
-    archive: &Archive,
-    cell: &Cell,
+    group: u16,
+    zone_frames: u32,
+    key: &[crate::archive::Entry],
     route: Option<&Route>,
+    guide_anchor: Option<usize>,
 ) -> Vec<Arc<dyn Objective>> {
-    let anchor = std::cell::OnceCell::new();
     let coin_star_only = coin_star_only(st, tree);
     tree.active_bindings(
         st,
-        cell.group as usize,
-        Some(
-            cell.frames
-                .saturating_sub(archive.entry_frames(cell.node as usize)),
-        ),
-        &cell.key,
+        group as usize,
+        Some(zone_frames),
+        key,
     )
     .filter_map(|b| {
         let guide = if let TargetVolume::GuideTransition {
@@ -123,9 +121,7 @@ pub(crate) fn objectives(
         } = b.target
         {
             let r = route.filter(|r| r.guide_mode)?;
-            let &(idx, _) = anchor
-                .get_or_init(|| r.guide_anchor(archive, cell))
-                .as_ref()?;
+            let idx = guide_anchor?;
             Some(transition(&r.pts, idx, lookahead_min, lookahead_max, pad)?)
         } else {
             None
@@ -139,6 +135,30 @@ pub(crate) fn objectives(
     // loaded (no atlas edits); `ga::eligible_*` applies weights / excludes / `--only-kinds`.
     .chain(crate::follow_guide::objective(route, st))
     .collect()
+}
+
+pub(crate) fn objectives(
+    game: &SM64Game,
+    st: &St,
+    tree: &Tree,
+    archive: &Archive,
+    cell: &Cell,
+    route: Option<&Route>,
+) -> Vec<Arc<dyn Objective>> {
+    let guide_anchor = route
+        .filter(|r| r.guide_mode)
+        .and_then(|r| r.guide_anchor(archive, cell).map(|(idx, _)| idx));
+    objectives_from_meta(
+        game,
+        st,
+        tree,
+        cell.group,
+        cell.frames
+            .saturating_sub(archive.entry_frames(cell.node as usize)),
+        &cell.key,
+        route,
+        guide_anchor,
+    )
 }
 
 #[cfg(test)]

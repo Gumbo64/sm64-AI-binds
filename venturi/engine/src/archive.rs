@@ -340,12 +340,12 @@ struct SaveEntry {
 /// `Arc<SaveState>` snapshots for hot nodes restored repeatedly (`hits >= 2`),
 /// so hot frontier / closest-bucket-snap / shared-parent restores take ~170 µs
 /// with 0 LZ4 decode, 0 page XOR, and 0 ancestor replay frames.
-struct PriorityCache {
+pub(crate) struct PriorityCache {
     cap: usize,
     /// `(node, state, last_ds)` — tiny (`<= 16`), so linear scan under read lock
-    /// is ~20 ns and uncontended across Rayon worker threads.
+    /// is ~20 ns and uncontended across worker threads.
     entries: RwLock<Vec<(u32, Arc<SaveState>, u32)>>,
-    seen: Mutex<HashMap<u32, u16>>,
+    pub(crate) seen: Mutex<HashMap<u32, u16>>,
     hits: AtomicU64,
     misses: AtomicU64,
 }
@@ -430,24 +430,74 @@ fn key_hash(key: &[Entry]) -> u64 {
     h.finish()
 }
 
-/// v124: Self-contained restore recipe extracted in pure RAM (~1-2 us, zero WASM
-/// and zero 8.3 MB `SaveState` clone) so worker threads decode LZ4 saves and
-/// replay ancestor inputs completely in parallel on their own cores.
+/// v125: Read-only base checkpoint inside a [`RestoreRecipe`].
+/// Hot nodes reuse a zero-copy `Arc<SaveState>` from `PriorityCache` (0 bytes
+/// copied, 0 LZ4 decode, 0 replay); cold nodes carry their compact LZ4 delta
+/// + ancestor inputs to replay on the worker thread.
+pub enum RestoreBase {
+    Hot(Arc<SaveState>),
+    Packed {
+        base_save: Box<[u8]>,
+        replay_inputs: Vec<GamePad>,
+    },
+}
+
+/// v124/v125: Self-contained restore recipe extracted in pure RAM (~1-2 us, zero
+/// WASM and zero 8.3 MB `SaveState` clone) so worker threads decode LZ4 saves
+/// and replay ancestor inputs completely in parallel on their own cores.
 pub struct RestoreRecipe {
     pub node: usize,
     pub zone: u32,
-    pub base_save: Box<[u8]>,
-    pub replay_inputs: Vec<GamePad>,
+    pub base: RestoreBase,
 }
 
 impl RestoreRecipe {
     /// Restores `game` to the exact end state of `self.node` on a worker thread.
     pub fn apply(&self, packer: &Packer, game: &mut SM64Game) -> Result<u32> {
-        packer.restore_into(game, &self.base_save)?;
-        for &pad in &self.replay_inputs {
-            game.step_game(pad)?;
+        match &self.base {
+            RestoreBase::Hot(sv) => {
+                game.load_state(sv)?;
+                Ok(0)
+            }
+            RestoreBase::Packed { base_save, replay_inputs } => {
+                packer.restore_into(game, base_save)?;
+                for &pad in replay_inputs {
+                    game.step_game(pad)?;
+                }
+                Ok(replay_inputs.len() as u32)
+            }
         }
-        Ok(self.replay_inputs.len() as u32)
+    }
+
+    /// Worker-side restore that also feeds hot-node packed re-materialization
+    /// (`remat`) so frequently restored frontier nodes drop to 0 replay frames.
+    pub fn apply_with_remat(
+        &self,
+        buckets: &StripedBuckets,
+        game: &mut SM64Game,
+    ) -> Result<u32> {
+        let replayed = self.apply(&buckets.packer, game)?;
+        if self.node != 0 && replayed >= 48 {
+            let count = if let Ok(mut s) = buckets.hot.seen.try_lock() {
+                if s.len() >= 65_536 {
+                    s.clear();
+                }
+                let entry = s.entry(self.node as u32).or_insert(0);
+                *entry = entry.saturating_add(1);
+                *entry
+            } else {
+                0
+            };
+            let promote = (buckets.save_budget > 0 && replayed > buckets.remat_frames)
+                || count == 2;
+            if promote
+                && let Ok(mut q) = buckets.remat.try_lock()
+                && q.len() < 64
+            {
+                q.push((self.node as u32, buckets.packer.pack_game(game, self.zone)));
+            }
+        }
+        Ok(replayed)
     }
 }
 
@@ -474,6 +524,10 @@ struct BucketEntry {
 pub struct StripedBuckets {
     stripes: Vec<Mutex<HashMap<u64, Vec<BucketEntry>>>>,
     pub packer: Arc<Packer>,
+    pub(crate) hot: Arc<PriorityCache>,
+    pub(crate) remat: Arc<Mutex<Vec<(u32, Box<[u8]>)>>>,
+    pub(crate) save_budget: usize,
+    pub(crate) remat_frames: u32,
     pub corridor: Option<Arc<crate::speed::Corridor>>,
     stage_ids: Vec<bool>,
     stage_max_frames: Vec<Option<u32>>,
@@ -718,19 +772,19 @@ pub struct Archive {
     save_arena: Vec<u8>,
     save_bytes: usize,
     /// Tier-0 priority-state exact-node cache ([`HOT_STATES`], off).
-    hot: PriorityCache,
+    hot: Arc<PriorityCache>,
     /// `--save-budget-mb`: bytes of saves (references included) kept at
     /// most, by evicting the least useful checkpoints (default 2048 MB; `0` =
     /// unbounded, never evict). Evicted nodes are rebuilt from a further ancestor.
     pub save_budget: usize,
-    /// [`REMAT_FRAMES`]: with a budget, a restore that replays more than
-    /// this re-saves the node it rebuilt (hot cells regain a near save).
+    /// [`REMAT_FRAMES`]: with a budget, a restore that replays more than this
+    /// re-saves the node it rebuilt (hot cells regain a near save).
     pub remat_frames: u32,
     /// Saves younger than this (deciseconds) are never evicted.
     pub save_grace_ds: u32,
     /// Never evict the bases of the frontier (see [`Archive::evict_to`]).
     pub pin_frontier: bool,
-    remat: Mutex<Vec<(u32, Box<[u8]>)>>,
+    remat: Arc<Mutex<Vec<(u32, Box<[u8]>)>>>,
     born: Instant,
     /// Saves evicted / re-materialized, restores, and frames they replayed.
     pub evicted: u64,
@@ -928,12 +982,12 @@ impl Archive {
             saves: HashMap::new(),
             save_arena: Vec::new(),
             save_bytes: 0,
-            hot: PriorityCache::new(hot_cap),
+            hot: Arc::new(PriorityCache::new(hot_cap)),
             save_budget,
             remat_frames: REMAT_FRAMES,
             save_grace_ds: SAVE_GRACE_DS,
             pin_frontier: true,
-            remat: Mutex::new(Vec::new()),
+            remat: Arc::new(Mutex::new(Vec::new())),
             born: Instant::now(),
             evicted: 0,
             rematerialized: 0,
@@ -1207,6 +1261,10 @@ impl Archive {
         let sb = Arc::new(StripedBuckets {
             stripes,
             packer: self.packer.clone(),
+            hot: self.hot.clone(),
+            remat: self.remat.clone(),
+            save_budget: self.save_budget,
+            remat_frames: self.remat_frames,
             corridor: self.corridor.clone(),
             stage_ids: self.stage_ids.clone(),
             stage_max_frames: self.stage_max_frames.clone(),
@@ -1231,9 +1289,18 @@ impl Archive {
         self.striped = None;
     }
 
-    /// v124: Extracts a pure-RAM [`RestoreRecipe`] for `node` (~1-2 us, zero WASM
-    /// on the coordinator) so a worker thread can restore & replay in parallel.
+    /// v124/v125: Extracts a pure-RAM [`RestoreRecipe`] for `node` (~1-2 us,
+    /// zero WASM on the coordinator) so a worker thread can restore & replay
+    /// in parallel. Checks the zero-copy `PriorityCache` (`Arc<SaveState>`) first.
     pub fn restore_recipe(&self, node: usize) -> Result<RestoreRecipe> {
+        if let Some(hot) = self.hot.get(node as u32) {
+            self.restores.fetch_add(1, Ordering::Relaxed);
+            return Ok(RestoreRecipe {
+                node,
+                zone: self.nodes[node].zone,
+                base: RestoreBase::Hot(hot),
+            });
+        }
         let mut chain = Vec::new();
         let mut i = node;
         let e = loop {
@@ -1259,7 +1326,86 @@ impl Archive {
         }
         self.restores.fetch_add(1, Ordering::Relaxed);
         self.restore_frames.fetch_add(replay_len as u64, Ordering::Relaxed);
-        Ok(RestoreRecipe { node, zone: self.nodes[node].zone, base_save, replay_inputs })
+        Ok(RestoreRecipe {
+            node,
+            zone: self.nodes[node].zone,
+            base: RestoreBase::Packed { base_save, replay_inputs },
+        })
+    }
+
+    /// v125: Pure-RAM frontier-bias snap candidate lookup (~5-15 us, zero WASM).
+    /// Returns the winning closer cell index `best_i` (when `best_i != src`).
+    #[allow(clippy::too_many_arguments)]
+    pub fn find_snap_candidate(
+        &self,
+        src: usize,
+        kind: &'static str,
+        tgt: [f32; 3],
+        stay_in_lane: bool,
+        keep_coins: bool,
+        level: u16,
+        from_frame: u32,
+        to_frame: u32,
+        rng: &mut impl Rng,
+    ) -> Option<usize> {
+        let cell = self.cells.get(src)?;
+        let grp = self.groups.get(cell.group as usize)?;
+        let pool: &[u32] = if stay_in_lane {
+            grp.lanes
+                .get(cell.lane as usize)
+                .map(|l| l.cells.as_slice())
+                .filter(|c| !c.is_empty())
+                .unwrap_or(&grp.cells)
+        } else {
+            &grp.cells
+        };
+        let my_prog = crate::speed::progress(cell);
+        let mut best_cand: Option<(usize, f32)> = None;
+        let path_guide = if kind == "Mission::BowserCourse" {
+            obrrt_objectives::extra::slides::bowser_path(level as u32)
+        } else if kind == "Tech::MipsDoor1Clip" {
+            Some(obrrt_objectives::extra::slides::mips_north())
+        } else if kind == "Tech::MipsClip" {
+            Some(obrrt_objectives::extra::slides::mips_clip())
+        } else if kind == "Mission::DddSubBoard" {
+            Some(obrrt_objectives::extra::slides::ddd_sub())
+        } else if kind == "Mission::CcmSlideFinish" {
+            Some(obrrt_objectives::extra::slides::ccm())
+        } else if kind == "Mission::PssSlideFinish" {
+            Some(obrrt_objectives::extra::slides::pss())
+        } else {
+            None
+        };
+        for &cid in pool {
+            let i = cid as usize;
+            let c = &self.cells[i];
+            if c.busy
+                || c.dominated
+                || !self.in_search_window(c.frames, from_frame, to_frame)
+                || (!stay_in_lane && crate::speed::progress(c) != my_prog)
+                || (keep_coins && c.coins < cell.coins)
+            {
+                continue;
+            }
+            let score = if let Some(sp) = path_guide {
+                let pr = sp.progress([c.pos[0] as f32, c.pos[1] as f32, c.pos[2] as f32]);
+                let max_off = if level as u32 == obrrt_core::layout::LEVEL_BITS { 3800.0 } else { 2400.0 };
+                if pr.off > max_off {
+                    continue;
+                }
+                pr.remaining + 2.0 * pr.off + 380.0 * c.visits + rng.random_range(0.0..180.0)
+            } else {
+                let dx = c.pos[0] as f32 - tgt[0];
+                let dy = (c.pos[1] as f32 - tgt[1]) * 1.5;
+                let dz = c.pos[2] as f32 - tgt[2];
+                let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+                dist + 280.0 * c.visits + rng.random_range(0.0..120.0)
+            };
+            if best_cand.is_none_or(|(_, bs)| score < bs) {
+                best_cand = Some((i, score));
+            }
+        }
+        best_cand.map(|(i, _)| i).filter(|&i| i != src)
     }
 
     /// `s` packed against the reference of its area `zone`.
@@ -4438,6 +4584,10 @@ mod v98_riding_harvest_tests {
         let sb = Arc::new(StripedBuckets {
             stripes,
             packer: Arc::new(Packer::new(&dummy, 0)),
+            hot: Arc::new(PriorityCache::new(0)),
+            remat: Arc::new(Mutex::new(Vec::new())),
+            save_budget: 0,
+            remat_frames: REMAT_FRAMES,
             corridor: None,
             stage_ids: vec![false, true],
             stage_max_frames: Vec::new(),

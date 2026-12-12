@@ -2772,6 +2772,9 @@ impl Worker {
             let mut repolicies: Vec<usize> = Vec::new();
             let mut gen0_origins = [0u64; ORIGINS.len()];
             for i in 0..population + if extra { plans.len() } else { 0 } {
+                if crate::cancel::requested() && !pop.is_empty() {
+                    break;
+                }
                 let k = if extra { i.checked_sub(population) } else { crate::movegenome::slot(i, pass).filter(|&k| k < plans.len()) };
                 if let Some(k) = k {
                     let mut r = self.rollout_inner(dc, stages, start, &[], Some(4), None, Some(&plans[k]), horizon)?;
@@ -3007,6 +3010,9 @@ impl Worker {
                     }
                 }
                 while pop.len() < population {
+                    if crate::cancel::requested() {
+                        break;
+                    }
                     // OBRRT_POLICY_REPOLICY: cut a parent, let an inventory policy play on.
                     if let (Some(sess), Some(sv)) = (rp_session.as_mut(), rp_save.as_ref()) {
                         let p_eff = if repolicy_market() {
