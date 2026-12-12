@@ -357,8 +357,24 @@ pub(crate) fn pre_100c_last_red_gated_off(okind: &str, st: &St, trial_goal: Opti
     needs_100c && red_star_open && (7..8).contains(&st.red_coins) && st.coins < PRE_100C_LAST_RED_MIN_COINS
 }
 
+/// v117: While Mario is actively flying/pinballing at hyperspeed (`|fv| >= 120`,
+/// e.g. TTC `V094-V097` 200-600 u/f post-BLJ climbs), slow `32 u/f` walking/pole/
+/// platform directives cannot fire usefully and previously wasted >55% of GA tries
+/// (`Platform::Board 93`, `Pole::Climb 93`, `Platform::Ride 27/0`). Gate them off
+/// so `Tech::HyperClimb`, `WallKick::*`, and `Speed::ReachRoute` get the budget.
+#[inline]
+pub(crate) fn hyperspeed_slow_directive_gated_off(okind: &str, st: &St) -> bool {
+    st.forward_vel.abs() >= 120.0
+        && matches!(
+            okind,
+            "Platform::Board" | "Platform::Ride" | "Platform::ApexJump" | "Pole::Climb"
+        )
+}
+
 pub(crate) fn course_focus_gated_off(okind: &str, st: &St, trial_goal: Option<crate::config::TrialGoal>) -> bool {
-    if pre_100c_last_red_gated_off(okind, st, trial_goal) {
+    if pre_100c_last_red_gated_off(okind, st, trial_goal)
+        || hyperspeed_slow_directive_gated_off(okind, st)
+    {
         return true;
     }
     if !matches!(
@@ -2021,6 +2037,20 @@ mod speedbuild_ga_tests {
     /// v116: the 8th red coin is held back until it is the 100th coin
     /// (`red_coins == 7 && coins < 98`), so the red-coin star cutscene never
     /// plays before the 100c star.
+    #[test]
+    fn v117_hyperspeed_gates_off_slow_directives() {
+        let fast = St { level: 14, area: 1, course: 14, forward_vel: 467.8, ..Default::default() };
+        for slow_k in ["Platform::Board", "Platform::Ride", "Platform::ApexJump", "Pole::Climb"] {
+            assert!(hyperspeed_slow_directive_gated_off(slow_k, &fast), "{slow_k} must gate off at fv=467.8");
+            assert!(course_focus_gated_off(slow_k, &fast, None));
+        }
+        for fast_k in ["Tech::HyperClimb", "WallKick::Climb", "WallKick::Chain", "Speed::ReachRoute", "Star::Collect"] {
+            assert!(!hyperspeed_slow_directive_gated_off(fast_k, &fast), "{fast_k} must stay open at hyperspeed");
+        }
+        let slow = St { forward_vel: 32.0, ..fast };
+        assert!(!hyperspeed_slow_directive_gated_off("Platform::Board", &slow));
+    }
+
     #[test]
     fn v116_pre_100c_last_red_coin_guard() {
         let tg = |s: &str| Some(crate::config::TrialGoal::parse(s).unwrap());

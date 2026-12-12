@@ -30,6 +30,8 @@ use obrrt_core::{GamePad, PadOverlay, St};
 
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
 const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_JUMP_LAND: u32 = 0x0400_0470;
+const ACT_DOUBLE_JUMP_LAND: u32 = 0x0400_0472;
 const ACT_AIR_HIT_WALL: u32 = 0x0000_08A7;
 const ACT_SOFT_BONK: u32 = 0x0102_08B6;
 
@@ -78,12 +80,14 @@ fn open_seq(played: &[GamePad]) -> Option<u16> {
 
 /// Non-BLJ states where pause-buffering an `A` press re-arms `INPUT_A_PRESSED`
 /// on the very next game frame: wall-hit/bonk windows and high-speed (`|fv| > 80`)
-/// `ACT_WALKING` jumps into a wall.
+/// `ACT_WALKING` / `ACT_JUMP_LAND` / `ACT_DOUBLE_JUMP_LAND` jumps (e.g. TTC
+/// `V094-V097` hyperspeed pinball double-jump resets off moving platforms).
 fn wallkick_eligible(s: &St, pad: GamePad) -> bool {
     s.play_mode == 0
         && pad.button & A_BUTTON != 0
         && (matches!(s.action, ACT_AIR_HIT_WALL | ACT_SOFT_BONK)
-            || (s.action == ACT_WALKING && s.forward_vel.abs() > 80.0))
+            || (matches!(s.action, ACT_WALKING | ACT_JUMP_LAND | ACT_DOUBLE_JUMP_LAND)
+                && s.forward_vel.abs() > 80.0))
 }
 
 /// The backward speed from which a chain press is buffered
@@ -228,6 +232,17 @@ mod tests {
     use super::*;
     use crate::extra::tech::testkit::st;
     use obrrt_core::layout::LEVEL_BOB;
+
+    #[test]
+    fn v117_wallkick_eligible_includes_hyperspeed_jump_land() {
+        let mut s = st(LEVEL_BOB, 1, [0.0; 3], ACT_JUMP_LAND);
+        s.forward_vel = 467.9;
+        assert!(wallkick_eligible(&s, GamePad::new(A_BUTTON, 0, 0)));
+        s.action = ACT_DOUBLE_JUMP_LAND;
+        assert!(wallkick_eligible(&s, GamePad::new(A_BUTTON, 0, 0)));
+        s.forward_vel = 32.0;
+        assert!(!wallkick_eligible(&s, GamePad::new(A_BUTTON, 0, 0)));
+    }
 
     fn passthrough() -> PadOverlay {
         PadOverlay::new(|_, _, g| g)

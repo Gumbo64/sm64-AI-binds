@@ -106,8 +106,15 @@ pub struct HyperClimb {
 }
 
 impl HyperClimb {
+    /// Applies both on hyperspeed ground states (post-redirect launch) AND
+    /// mid-air hyperspeed pinball climbs (`fv >= MIN_FV`, e.g. TTC `V094-V097`
+    /// 200-600 u/f wall-kick + pause-buffered double-jump climbs).
     pub fn applies(b: &St) -> bool {
-        b.controllable() && b.alive() && !b.holding && b.forward_vel >= MIN_FV && grounded(b)
+        b.controllable()
+            && b.alive()
+            && !b.holding
+            && b.forward_vel >= MIN_FV
+            && (grounded(b) || (b.action & ACT_FLAG_AIR != 0 && b.action & ACT_FLAG_SWIMMING == 0))
     }
 
     pub fn generate(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
@@ -234,7 +241,7 @@ impl Objective for HyperClimb {
         let i = if mem.flags & M_SEEN == 0 { 0.0 } else { mem.f[0] + 1.0 };
         mem.f[0] = i;
         mem.flags |= M_SEEN;
-        if launched(s) {
+        if launched(s) || (start.action & ACT_FLAG_AIR != 0 && start.forward_vel >= MIN_FV) {
             mem.flags |= M_LAUNCH;
         }
         let launched = mem.flags & M_LAUNCH != 0;
@@ -273,7 +280,7 @@ impl Objective for HyperClimb {
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         let target = self.target.map(|t| t.pos);
-        Some(PadOverlay::keyed(move |traj, played, g| {
+        let inner = PadOverlay::keyed(move |traj, played, g| {
             let s = traj.last().unwrap();
             let held = |b: u16| played.last().is_some_and(|p| p.button & b != 0);
             let (sx, sy) = (g.stick_x, g.stick_y);
@@ -311,6 +318,33 @@ impl Objective for HyperClimb {
             // to a quarter: the TAS does that to come down on the second BoB
             // tree, f22626); no Z or B otherwise.
             (GamePad::new(g.button & A_BUTTON, sx, sy), false)
-        }))
+        });
+        Some(super::pausebuf::wrap_wallkick(inner))
+    }
+}
+
+#[cfg(test)]
+mod v117_tests {
+    use super::*;
+    use crate::extra::tech::testkit::st;
+    use obrrt_core::buttons::START_BUTTON;
+
+    #[test]
+    fn v117_hyperclimb_applies_midair_hyperspeed_and_pausebuffers_jump_land() {
+        let mut air = st(14, 1, [505.0, -4407.0, -721.0], ACT_AIR_HIT_WALL);
+        air.forward_vel = 467.8;
+        assert!(HyperClimb::applies(&air));
+        let mut slow_air = air.clone();
+        slow_air.forward_vel = 40.0;
+        assert!(!HyperClimb::applies(&slow_air));
+
+        // On ACT_JUMP_LAND at fv=467.9 with genome A|B, pausebuf::wrap_wallkick adds START!
+        let hc = HyperClimb { zone: (14, 1), target: None };
+        let ov = hc.pad_overlay().unwrap();
+        let mut land = st(14, 1, [-1520.0, -2899.0, 1186.0], 0x0400_0470);
+        land.forward_vel = 467.9;
+        let pad = ov.pad(&[land], &[], GamePad::new(A_BUTTON | B_BUTTON, 10, 20));
+        assert_ne!(pad.button & START_BUTTON, 0, "expected START pause-buffer on hyperspeed ACT_JUMP_LAND");
+        assert_ne!(pad.button & A_BUTTON, 0);
     }
 }
