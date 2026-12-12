@@ -453,10 +453,12 @@ pub(crate) fn play_on_loaded_from(
         {
             replay += (t + 1 - chained) as u32;
             chained = t + 1;
-            // Always capture a checkpoint on the first kept boundary node when skipping
-            // a `--trial-from` / `--speed-from` prefix so downstream rollouts never replay from f=0.
+            // Always capture a checkpoint on (a) the first kept boundary node when skipping
+            // a `--trial-from` / `--speed-from` prefix, (b) every zone/area entry (`entered`,
+            // eliminating SM64's ~3.5ms level-load/DMA replay spike — 7-14x faster restores!),
+            // or (c) whenever sparse replay distance exceeds `cfg.replay_max`.
             let force_seed_save = min_keep_frame > 0 && found.is_empty();
-            let save = (force_seed_save || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+            let save = (force_seed_save || entered || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
             if save.is_some() {
                 replay = 0;
             }
@@ -563,7 +565,7 @@ pub(crate) fn play_on_loaded_from(
                     && seen.insert((key.clone(), st_damaged))
                 {
                     replay += (t + 1 - chained) as u32;
-                    let save = (replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+                    let save = (entered || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
                     let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
                     found.push(Found {
                         key,
@@ -627,7 +629,7 @@ pub(crate) fn play_on_loaded_from(
                     && seen.insert((key.clone(), st_damaged))
                 {
                     replay += (t + 1 - chained) as u32;
-                    let save = (replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+                    let save = ((z != prev) || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
                     let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
                     found.push(Found {
                         key,

@@ -215,19 +215,53 @@ pub struct Stats {
     pub atlas_updates: u64,
 }
 
-/// Bounded O(1) cache of verified 256-frame-aligned raw prefix byte slices,
-/// keyed by `(prefix_frames, blake3(prefix_raw))` for Bao `ChunkRanges` tail fetches.
+/// Bounded O(1) cache of verified flat 256-frame (`FRAMES_PER_CHUNK`) Bao prefix
+/// byte slices, PLUS intra-chunk pinned zone/area-entry checkpoints (`entry_at`)
+/// stored inside the exact same chunk entry (`chunk_idx = entry_at / 256`,
+/// `intra_offset = entry_at % 256`).
+///
+/// - Wire transfers (`iroh-blobs`) always fetch flat 256-frame Bao `ChunkRanges`
+///   keyed by `(pf, blake3(raw[..pf*4]))`.
+/// - Local zone-entry restores can ALSO match the exact pinned `entry_at` inside
+///   that same 256-frame chunk (`0f` replay, skipping SM64's ~3.5ms level-load DMA!).
 const MAX_PREFIX_CACHE: usize = 256;
+
+#[derive(Clone)]
+struct ChunkPrefixEntry {
+    /// Raw 4-byte frames up to the flat 256-frame boundary (`pf * 4` bytes).
+    raw: Arc<Vec<u8>>,
+    /// Optional intra-chunk pinned zone-entry checkpoints inside `[pf..pf+256)`:
+    /// `(exact_entry_at, exact_prefix_hash, intra_chunk_tail_bytes)`.
+    zone_pins: Vec<(u32, Hash, Vec<u8>)>,
+}
 
 #[derive(Default)]
 struct PrefixCache {
-    map: HashMap<(u32, Hash), Arc<Vec<u8>>>,
+    map: HashMap<(u32, Hash), ChunkPrefixEntry>,
+    /// Secondary O(1) index from exact pinned `(entry_at, exact_hash)` -> owning flat `(pf, ph)`.
+    zone_index: HashMap<(u32, Hash), (u32, Hash)>,
     order: VecDeque<(u32, Hash)>,
 }
 
 impl PrefixCache {
     fn get(&self, pf: u32, ph: Hash) -> Option<Arc<Vec<u8>>> {
-        self.map.get(&(pf, ph)).cloned()
+        self.map.get(&(pf, ph)).map(|e| e.raw.clone())
+    }
+
+    /// Resolves either an exact intra-chunk pinned zone-entry `(frame, hash)` (0f
+    /// replay past level-load DMA!) OR a flat 256-frame Bao prefix `(pf, ph)`.
+    #[allow(dead_code)]
+    fn get_exact_or_flat(&self, frame: u32, hash: Hash) -> Option<Vec<u8>> {
+        if let Some(flat) = self.map.get(&(frame, hash)) {
+            return Some((*flat.raw).clone());
+        }
+        let parent_key = self.zone_index.get(&(frame, hash))?;
+        let parent = self.map.get(parent_key)?;
+        let (_, _, tail) = parent.zone_pins.iter().find(|(ef, eh, _)| *ef == frame && *eh == hash)?;
+        let mut full = Vec::with_capacity(parent.raw.len() + tail.len());
+        full.extend_from_slice(&parent.raw);
+        full.extend_from_slice(tail);
+        Some(full)
     }
 
     fn insert_from_raw(&mut self, raw: &[u8], entry_at: u32) {
@@ -236,15 +270,31 @@ impl PrefixCache {
             return;
         }
         let key = (pf, ph);
-        if self.map.contains_key(&key) {
-            return;
+        let entry = self.map.entry(key).or_insert_with(|| {
+            self.order.push_back(key);
+            ChunkPrefixEntry {
+                raw: Arc::new(raw[..pf as usize * 4].to_vec()),
+                zone_pins: Vec::new(),
+            }
+        });
+        // If `entry_at` sits strictly inside this 256-frame chunk (`pf < entry_at < pf + 256`),
+        // pin the exact intra-chunk zone-entry bytes inside the SAME flat-256 chunk entry!
+        let total_frames = (raw.len() / 4) as u32;
+        if entry_at > pf && entry_at < pf + wire::FRAMES_PER_CHUNK && entry_at <= total_frames {
+            let exact_hash = *blake3::hash(&raw[..entry_at as usize * 4]).as_bytes();
+            if !entry.zone_pins.iter().any(|(ef, eh, _)| *ef == entry_at && *eh == exact_hash) {
+                let tail = raw[pf as usize * 4..entry_at as usize * 4].to_vec();
+                entry.zone_pins.push((entry_at, exact_hash, tail));
+                self.zone_index.insert((entry_at, exact_hash), key);
+            }
         }
-        let slice = Arc::new(raw[..pf as usize * 4].to_vec());
-        self.map.insert(key, slice);
-        self.order.push_back(key);
         while self.order.len() > MAX_PREFIX_CACHE {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
+            if let Some(old) = self.order.pop_front()
+                && let Some(evicted) = self.map.remove(&old)
+            {
+                for (ef, eh, _) in evicted.zone_pins {
+                    self.zone_index.remove(&(ef, eh));
+                }
             }
         }
     }
@@ -2107,6 +2157,16 @@ mod tests {
         n2.sh.learn(n3.sh.ep.id(), Some(n3.addr.clone()), 0.0, true);
         let _ = n3.publish_atlas(br#"{"name":"evil","root":{"kind":"Root"}}"#.to_vec()).await?;
         assert!(n2.fetch_atlas(n3.sh.ep.id()).await.is_err(), "stranger-signed atlas must be rejected");
+
+        // 3. Intra-chunk pinned zone-entry save inside the SAME flat-256 chunk!
+        let mut pcache = PrefixCache::default();
+        let zone_entry_f = 2048 + 111; // 111 frames inside flat 256-frame chunk #8
+        pcache.insert_from_raw(&full_raw, zone_entry_f);
+        let flat_h = *blake3::hash(&full_raw[..2048 * 4]).as_bytes();
+        let exact_h = *blake3::hash(&full_raw[..zone_entry_f as usize * 4]).as_bytes();
+        assert_eq!(pcache.get_exact_or_flat(2048, flat_h).unwrap(), full_raw[..2048 * 4]);
+        assert_eq!(pcache.get_exact_or_flat(zone_entry_f, exact_h).unwrap(), full_raw[..zone_entry_f as usize * 4]);
+        assert_eq!(pcache.map.len(), 1, "zone pin must live inside the SAME flat-256 chunk entry!");
 
         n3.shutdown().await?;
         n2.shutdown().await?;
