@@ -4660,9 +4660,13 @@ impl Speed {
             if r < 0.55 {
                 // Human-guide tracking: score archive cells closest to & furthest along
                 // the human path, favoring faster JP frames and less-visited frontier cells!
+                let wpool = a.window_pool();
                 let mut best: Option<(f64, usize)> = None;
                 for _ in 0..24 {
-                    let c = rng.random_range(0..a.cells.len());
+                    let c = match wpool {
+                        Some(p) => p[rng.random_range(0..p.len())] as usize,
+                        None => rng.random_range(0..a.cells.len()),
+                    };
                     let cell = &a.cells[c];
                     if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
                         continue;
@@ -4680,11 +4684,16 @@ impl Speed {
                 if let Some((_, c)) = best {
                     return Some(c);
                 }
-                // Prefix cells `< from` can bury active-window cells in 24 uniform draws:
-                // reservoir-sample up to 24 eligible in-window cells and score them by guide anchor.
+                // v126: O(1) bounded reservoir probe (never scan 100k+ cells linearly!).
+                let total = wpool.map_or(a.cells.len(), |p| p.len());
+                let stride = (total / 512).max(1);
+                let start = if total > 0 { rng.random_range(0..total) } else { 0 };
                 let mut pool: Vec<usize> = Vec::with_capacity(24);
                 let mut seen = 0usize;
-                for (i, cell) in a.cells.iter().enumerate() {
+                for step in 0..total.min(512) {
+                    let idx = (start + step * stride) % total;
+                    let i = wpool.map_or(idx, |p| p[idx] as usize);
+                    let cell = &a.cells[i];
                     if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
                         continue;
                     }
@@ -4832,9 +4841,13 @@ impl Speed {
 
     fn select_in_window(&self, a: &Archive, rng: &mut impl Rng, from: u32, to: u32) -> Option<usize> {
         let eligible = |c: &Cell| a.in_search_window(c.frames, from, to) && !self.dominated(a, c);
+        let wpool = a.window_pool();
         let mut busy = None;
         for _ in 0..64 {
-            let i = rng.random_range(0..a.cells.len());
+            let i = match wpool {
+                Some(p) => p[rng.random_range(0..p.len())] as usize,
+                None => rng.random_range(0..a.cells.len()),
+            };
             let c = &a.cells[i];
             if eligible(c) {
                 if !c.busy {
@@ -4843,25 +4856,55 @@ impl Speed {
                 busy = Some(i);
             }
         }
-        // A long prefix can bury eligible cells in 64 uniform draws: reservoir-sample
-        // across all eligible cells (preferring non-busy) instead of always picking the first.
+        // v126: O(1) bounded strided probe (512 cells max) instead of O(N) full-archive scan!
+        // Only fall back to full scan on tiny archives (`<= 1024` cells, e.g. unit tests).
+        let total = wpool.map_or(a.cells.len(), |p| p.len());
+        if total == 0 {
+            return busy;
+        }
         let mut pick: Option<usize> = None;
         let mut count = 0usize;
         let mut busy_pick = busy;
         let mut busy_count = usize::from(busy.is_some());
-        for (i, c) in a.cells.iter().enumerate() {
-            if !eligible(c) {
-                continue;
-            }
-            if !c.busy {
-                count += 1;
-                if rng.random_range(0..count) == 0 {
-                    pick = Some(i);
+        if total <= 1024 {
+            for idx in 0..total {
+                let i = wpool.map_or(idx, |p| p[idx] as usize);
+                let c = &a.cells[i];
+                if !eligible(c) {
+                    continue;
                 }
-            } else {
-                busy_count += 1;
-                if rng.random_range(0..busy_count) == 0 {
-                    busy_pick = Some(i);
+                if !c.busy {
+                    count += 1;
+                    if rng.random_range(0..count) == 0 {
+                        pick = Some(i);
+                    }
+                } else {
+                    busy_count += 1;
+                    if rng.random_range(0..busy_count) == 0 {
+                        busy_pick = Some(i);
+                    }
+                }
+            }
+        } else {
+            let start = rng.random_range(0..total);
+            let stride = (total / 512).max(1);
+            for step in 0..512 {
+                let idx = (start + step * stride) % total;
+                let i = wpool.map_or(idx, |p| p[idx] as usize);
+                let c = &a.cells[i];
+                if !eligible(c) {
+                    continue;
+                }
+                if !c.busy {
+                    count += 1;
+                    if rng.random_range(0..count) == 0 {
+                        pick = Some(i);
+                    }
+                } else {
+                    busy_count += 1;
+                    if rng.random_range(0..busy_count) == 0 {
+                        busy_pick = Some(i);
+                    }
                 }
             }
         }
@@ -4878,10 +4921,14 @@ impl Speed {
     ///   without comparing against any external reference run.
     pub fn select_explore(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> Option<usize> {
         let in_win = |f| a.in_search_window(f, from_frame, to_frame);
+        let wpool = a.window_pool();
         if self.route.guide_mode {
             let mut best: Option<(f64, usize)> = None;
             for _ in 0..24 {
-                let c = rng.random_range(0..a.cells.len());
+                let c = match wpool {
+                    Some(p) => p[rng.random_range(0..p.len())] as usize,
+                    None => rng.random_range(0..a.cells.len()),
+                };
                 let cell = &a.cells[c];
                 if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
                     continue;
@@ -4903,7 +4950,10 @@ impl Speed {
             // Least-visited frontier cell in the active window (bonus for off-route cells!).
             let mut best: Option<(f64, usize)> = None;
             for _ in 0..24 {
-                let c = rng.random_range(0..a.cells.len());
+                let c = match wpool {
+                    Some(p) => p[rng.random_range(0..p.len())] as usize,
+                    None => rng.random_range(0..a.cells.len()),
+                };
                 let cell = &a.cells[c];
                 if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
                     continue;
@@ -4948,9 +4998,13 @@ impl Speed {
     /// keep compounding instead of snapping back onto the incumbent route.
     pub fn select_macro_escape(&self, a: &Archive, rng: &mut impl Rng, from_frame: u32, to_frame: u32) -> Option<usize> {
         let in_win = |f| a.in_search_window(f, from_frame, to_frame);
+        let wpool = a.window_pool();
         let mut best: Option<(f64, usize)> = None;
         for _ in 0..32 {
-            let c = rng.random_range(0..a.cells.len());
+            let c = match wpool {
+                Some(p) => p[rng.random_range(0..p.len())] as usize,
+                None => rng.random_range(0..a.cells.len()),
+            };
             let cell = &a.cells[c];
             if cell.busy || !in_win(cell.frames) || self.dominated(a, cell) {
                 continue;

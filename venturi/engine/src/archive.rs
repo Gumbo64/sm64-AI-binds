@@ -874,6 +874,11 @@ pub struct Archive {
     pub trial_goal: Option<crate::config::TrialGoal>,
     pub trial_cap: u32,
     pub trial_best: Option<usize>,
+    /// v126: O(1) incremental index of cells with `frames >= trial_from` so
+    /// late-game `--load-m64` selectors never waste probes or O(N) scans over
+    /// 25k–100k prefix cells.
+    window_from: u32,
+    window_cells: Vec<u32>,
     /// Interned 120-star bitsets (`St::collected()`) referenced by `Cell::star_set`.
     star_sets: Vec<[u8; 26]>,
     star_set_map: HashMap<[u8; 26], u32>,
@@ -1031,6 +1036,8 @@ impl Archive {
             trial_goal: None,
             trial_cap: u32::MAX,
             trial_best: None,
+            window_from: 0,
+            window_cells: Vec::new(),
             star_sets: vec![[0u8; 26]],
             star_set_map: HashMap::from([([0u8; 26], 0u32)]),
             route_policy: None,
@@ -1376,7 +1383,16 @@ impl Archive {
         } else {
             None
         };
-        for &cid in pool {
+        // v126: O(1) bounded sampling on large stage pools (95k+ cells in
+        // single-course `--load-m64` runs caused 4ms coordinator stalls per WantSnap!).
+        const SNAP_SAMPLE_CAP: usize = 256;
+        let sample_n = if pool.len() > 512 { SNAP_SAMPLE_CAP } else { pool.len() };
+        for s_idx in 0..sample_n {
+            let cid = if pool.len() > 512 {
+                pool[rng.random_range(0..pool.len())]
+            } else {
+                pool[s_idx]
+            };
             let i = cid as usize;
             let c = &self.cells[i];
             if c.busy
@@ -1406,6 +1422,16 @@ impl Archive {
             }
         }
         best_cand.map(|(i, _)| i).filter(|&i| i != src)
+    }
+
+    /// v126: O(1) slice of cell indices with `frames >= trial_from` when active.
+    #[inline]
+    pub fn window_pool(&self) -> Option<&[u32]> {
+        if self.trial_from > 0 && self.window_from == self.trial_from && !self.window_cells.is_empty() {
+            Some(&self.window_cells)
+        } else {
+            None
+        }
     }
 
     /// `s` packed against the reference of its area `zone`.
@@ -2514,6 +2540,15 @@ impl Archive {
             gt_mod64,
             fight_phase,
         });
+        if self.trial_from > 0 {
+            if self.window_from != self.trial_from {
+                self.window_from = self.trial_from;
+                self.window_cells.clear();
+            }
+            if frames >= self.trial_from {
+                self.window_cells.push(i as u32);
+            }
+        }
         let (ky, st) = crate::speed::progress(&self.cells[i]);
         let mut lv_ar = 0i32;
         let mut rc = 0i32;
@@ -3285,10 +3320,14 @@ impl Archive {
         // slight preference for less-visited / earlier cells!
         if self.trial_cap < u32::MAX && rng.random_bool(0.75) {
             let mut best: Option<(usize, f32)> = None;
-            let n = self.cells.len();
+            let wpool = self.window_pool();
+            let n = wpool.map_or(self.cells.len(), |p| p.len());
             let draws = (k * 2).min(512).max(64);
             for _ in 0..draws {
-                let i = rng.random_range(0..n);
+                let i = match wpool {
+                    Some(p) => p[rng.random_range(0..n)] as usize,
+                    None => rng.random_range(0..n),
+                };
                 let c = &self.cells[i];
                 if !ok(c) {
                     continue;
