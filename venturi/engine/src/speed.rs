@@ -1577,6 +1577,9 @@ pub struct ReachRoute<'a> {
     pub frame: u32,
     pub record: u32,
     pos: [f32; 3],
+    /// Downstream route velocity at `self.pos` (`RoutePt::vel`) for end-to-end
+    /// exit-momentum continuity scoring in [`ReachRoute::done_frames`].
+    target_vel: [f32; 3],
     phase: Phase,
     guide_mode: bool,
     target_zone: u32,
@@ -1650,7 +1653,7 @@ impl<'a> ReachRoute<'a> {
             target_final_coins = target_final_coins.max(pt.coins);
         }
         let span = target.saturating_sub(anchor);
-        let h = (span + 40).min(360);
+        let h = (span + 45).min(560);
         let (pop, gens) = if span <= 96 { (20, 8) } else { (24, 10) };
         let underwater = route.pts[anchor..=target].iter().any(|pt| pt.swimming);
         ReachRoute {
@@ -1658,6 +1661,7 @@ impl<'a> ReachRoute<'a> {
             frame: t.frame,
             record,
             pos: t.pos,
+            target_vel: t.vel,
             phase: t.phase,
             guide_mode: route.guide_mode,
             target_zone: t.phase.0,
@@ -1700,18 +1704,18 @@ impl<'a> ReachRoute<'a> {
                 && (cur_cbits & self.gained_course_bits) == self.gained_course_bits
                 && rc >= self.target_red_coins
             {
-                return Some((self.pos, frames_for(dist(s.pos, self.pos))));
+                return Some((self.pos, obrrt_core::regime_eta_frames(s, self.pos)));
             }
             let exact = (self.guide_legs.iter())
                 .filter(|l| l.0 == z && act_ok(l.1) && (cur_cbits & l.2) == l.2 && l.3 == rc)
-                .map(|l| (l.4, frames_for(dist(s.pos, l.4)) + self.frame.saturating_sub(l.5) as f64))
+                .map(|l| (l.4, obrrt_core::regime_eta_frames(s, l.4) + self.frame.saturating_sub(l.5) as f64))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             if exact.is_some() {
                 return exact;
             }
             let ge_rc = (self.guide_legs.iter())
                 .filter(|l| l.0 == z && act_ok(l.1) && (cur_cbits & l.2) == l.2 && rc >= l.3)
-                .map(|l| (l.4, frames_for(dist(s.pos, l.4)) + self.frame.saturating_sub(l.5) as f64))
+                .map(|l| (l.4, obrrt_core::regime_eta_frames(s, l.4) + self.frame.saturating_sub(l.5) as f64))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             if ge_rc.is_some() {
                 return ge_rc;
@@ -1721,32 +1725,46 @@ impl<'a> ReachRoute<'a> {
             // smoothly toward the next leg / target instead of returning Lost!
             let any_leg = (self.guide_legs.iter())
                 .filter(|l| l.0 == z && act_ok(l.1))
-                .map(|l| (l.4, frames_for(dist(s.pos, l.4)) + self.frame.saturating_sub(l.5) as f64))
+                .map(|l| (l.4, obrrt_core::regime_eta_frames(s, l.4) + self.frame.saturating_sub(l.5) as f64))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
             if any_leg.is_some() {
                 return any_leg;
             }
             if z == self.target_zone {
-                return Some((self.pos, frames_for(dist(s.pos, self.pos))));
+                return Some((self.pos, obrrt_core::regime_eta_frames(s, self.pos)));
             }
             return None;
         }
         let ph = phase(s);
         if ph == self.phase && rc >= self.target_red_coins {
-            return Some((self.pos, frames_for(dist(s.pos, self.pos))));
+            return Some((self.pos, obrrt_core::regime_eta_frames(s, self.pos)));
         }
         let exact = (self.legs.iter())
             .filter(|l| l.0 == ph && l.1 == rc)
-            .map(|l| (l.2, frames_for(dist(s.pos, l.2)) + (self.frame - l.3) as f64))
+            .map(|l| (l.2, obrrt_core::regime_eta_frames(s, l.2) + (self.frame - l.3) as f64))
             .min_by(|a, b| a.1.total_cmp(&b.1));
         if exact.is_some() {
             return exact;
         }
         (self.legs.iter())
             .filter(|l| l.0 == ph && rc >= l.1)
-            .map(|l| (l.2, frames_for(dist(s.pos, l.2)) + (self.frame - l.3) as f64))
+            .map(|l| (l.2, obrrt_core::regime_eta_frames(s, l.2) + (self.frame - l.3) as f64))
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
+}
+
+/// End-to-end exit-momentum continuity cost (in frames, `0.0..=8.0`) when
+/// `ReachRoute` finishes at a moving route waypoint (`target_hspeed >= 16 u/f`).
+/// Rewards arriving at or above `target_vel` in the downstream direction (`0.0`)
+/// and penalizes brake/bonk/misaligned rejoins that would bleed time downstream.
+pub(crate) fn velocity_match_done_frames(s_vel: [f32; 3], target_vel: [f32; 3]) -> f64 {
+    let tv = (target_vel[0].hypot(target_vel[2]) as f64).min(200.0);
+    if tv < 16.0 {
+        return 0.0;
+    }
+    let proj = ((s_vel[0] * target_vel[0] + s_vel[2] * target_vel[2]) as f64) / tv;
+    let deficit = (tv - proj).max(0.0);
+    (deficit / 10.0).min(8.0)
 }
 
 impl Objective for ReachRoute<'_> {
@@ -1835,6 +1853,9 @@ impl Objective for ReachRoute<'_> {
             Some((_, e)) => Eta::Frames(e),
             None => Eta::Lost,
         }
+    }
+    fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
+        velocity_match_done_frames(s.vel, self.target_vel)
     }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(self.budget)
@@ -3438,7 +3459,7 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
                     }
                 }
             }
-            let lens = [30usize, 48, 80, 128, 200, 300];
+            let lens = [30usize, 48, 80, 128, 200, 300, 440];
             let dl = lens[rng.random_range(0..lens.len())];
             let t = (a + dl).min(last);
             let human_dt = (t - a) as u32;
@@ -3723,7 +3744,7 @@ pub(crate) fn plan_route_job(
         {
             return Some(RoutePlan::InverseFollow { anchor: a, target: t, carry_end });
         }
-        let lens = [30usize, 48, 80, 128, 200, 300];
+        let lens = [30usize, 48, 80, 128, 200, 300, 440];
         let dl = lens[rng.random_range(0..lens.len())];
         let t = (a + dl).min(last);
         let human_dt = (t - a) as u32;
@@ -3776,7 +3797,7 @@ pub(crate) fn plan_route_job(
         }
     }
     for _ in 0..4 {
-        let lens = [24usize, 48, 96, 160, 256];
+        let lens = [24usize, 48, 96, 160, 256, 384, 512];
         let dl = lens[rng.random_range(0..lens.len())];
         let t = (a + dl).min(last);
         let rp = &route.pts[t];
@@ -5366,6 +5387,24 @@ mod tests {
         let mut act = at(0, 500.0, 9, 1);
         act.act = 2;
         assert!(!c.admits(&act), "another act is another phase");
+    }
+
+    #[test]
+    fn v121_e2e_smoothness_velocity_match_and_long_spans() {
+        // Stationary target waypoint -> 0 penalty regardless of arrival velocity.
+        assert_eq!(velocity_match_done_frames([0.0, 0.0, 0.0], [5.0, 0.0, 0.0]), 0.0);
+        // Moving target (60 u/f along +X): matched or faster arrival -> 0.0 penalty.
+        assert_eq!(velocity_match_done_frames([60.0, 0.0, 0.0], [60.0, 0.0, 0.0]), 0.0);
+        assert_eq!(velocity_match_done_frames([75.0, 0.0, 0.0], [60.0, 0.0, 0.0]), 0.0);
+        // Dead-stopped arrival against 60 u/f downstream route -> +6.0f penalty.
+        let stop_pen = velocity_match_done_frames([0.0, 0.0, 0.0], [60.0, 0.0, 0.0]);
+        assert!((stop_pen - 6.0).abs() < 1e-6, "stop_pen={stop_pen}");
+        // Reversed arrival (-40 u/f vs +60 u/f) -> capped at +8.0f penalty.
+        let rev_pen = velocity_match_done_frames([-40.0, 0.0, 0.0], [60.0, 0.0, 0.0]);
+        assert_eq!(rev_pen, 8.0);
+        // Half-speed aligned arrival (+30 vs +60) strictly beats dead-stop (+3.0 < +6.0).
+        let half_pen = velocity_match_done_frames([30.0, 0.0, 0.0], [60.0, 0.0, 0.0]);
+        assert!(half_pen > 0.0 && half_pen < stop_pen);
     }
 
     #[test]
