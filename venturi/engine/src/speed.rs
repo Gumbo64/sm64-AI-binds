@@ -1653,7 +1653,7 @@ impl<'a> ReachRoute<'a> {
             target_final_coins = target_final_coins.max(pt.coins);
         }
         let span = target.saturating_sub(anchor);
-        let h = (span + 45).min(560);
+        let h = (span + 40).min(360);
         let (pop, gens) = if span <= 96 { (20, 8) } else { (24, 10) };
         let underwater = route.pts[anchor..=target].iter().any(|pt| pt.swimming);
         ReachRoute {
@@ -3459,7 +3459,7 @@ pub(crate) fn expand_route(w: &mut Worker, archive: &Archive, tree: &Tree, cfg: 
                     }
                 }
             }
-            let lens = [30usize, 48, 80, 128, 200, 300, 440];
+            let lens = [30usize, 48, 80, 128, 200, 300];
             let dl = lens[rng.random_range(0..lens.len())];
             let t = (a + dl).min(last);
             let human_dt = (t - a) as u32;
@@ -3744,7 +3744,7 @@ pub(crate) fn plan_route_job(
         {
             return Some(RoutePlan::InverseFollow { anchor: a, target: t, carry_end });
         }
-        let lens = [30usize, 48, 80, 128, 200, 300, 440];
+        let lens = [30usize, 48, 80, 128, 200, 300];
         let dl = lens[rng.random_range(0..lens.len())];
         let t = (a + dl).min(last);
         let human_dt = (t - a) as u32;
@@ -3764,8 +3764,8 @@ pub(crate) fn plan_route_job(
         });
     }
     let a = route.anchor(archive, cell).filter(|&a| a < last)?;
-    // 12% zero-GA fast frame trim: delete 1, 2, 4, 8, or 16 frames at `a` and inverse-carry!
-    if rng.random_bool(0.12) && a + 20 < last {
+    // 18% zero-GA fast frame trim: delete 1, 2, 4, 8, or 16 frames at `a` and inverse-carry!
+    if rng.random_bool(0.18) && a + 20 < last {
         let n = [1usize, 2, 4, 8, 16][rng.random_range(0..5)];
         if cell.frames < route.pts[a + n].frame {
             return Some(RoutePlan::Trim { a_next: a + n, carry_end });
@@ -3797,7 +3797,7 @@ pub(crate) fn plan_route_job(
         }
     }
     for _ in 0..4 {
-        let lens = [24usize, 48, 96, 160, 256, 384, 512];
+        let lens = [24usize, 48, 96, 160, 256];
         let dl = lens[rng.random_range(0..lens.len())];
         let t = (a + dl).min(last);
         let rp = &route.pts[t];
