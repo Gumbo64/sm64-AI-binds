@@ -281,6 +281,71 @@ pub(crate) fn should_enforce_coin_feasibility(
     objective_scattershot::objectives::coin_clusters::is_coin_feasible(start_st, start_coin_sig)
 }
 
+/// v124: Compact immutable node metadata copied once on job dispatch so
+/// worker threads run `play_on_loaded_from_view` without touching `Archive`.
+#[derive(Clone, Copy)]
+pub(crate) struct StartMeta {
+    pub entry_frames: u32,
+    pub start_replay: u32,
+    pub coin_sig: u16,
+    pub area_mask: u8,
+}
+
+impl StartMeta {
+    pub(crate) fn from_archive(archive: &Archive, node: usize) -> Self {
+        let n = &archive.nodes[node];
+        Self {
+            entry_frames: archive.entry_frames(node),
+            start_replay: n.replay,
+            coin_sig: n.coin_sig,
+            area_mask: n.area_mask,
+        }
+    }
+}
+
+/// v124: Read/filter/pack interface used by [`play_on_loaded_from_view`],
+/// implemented by both single-thread [`Archive`] and per-bucket striped
+/// [`crate::archive::StripedBuckets`] so workers execute rollouts, bucket
+/// checks, and LZ4 save packing completely in parallel.
+pub(crate) trait RolloutView {
+    fn enforce_stage_barriers(&self) -> bool;
+    fn trial_goal(&self) -> Option<crate::config::TrialGoal>;
+    fn trial_from(&self) -> u32;
+    fn trial_cap(&self) -> u32;
+    fn tag_trial_req_key(&self, key: &mut Vec<crate::archive::Entry>, star_bits: &[u8; 26]);
+    fn wanted_tier(&self, key: &[crate::archive::Entry], frames: u32, damaged: bool) -> bool;
+    fn admits(&self, st: &St) -> bool;
+    fn admits_time(&self, group: u16, frames: u32, entry_frames: u32) -> bool;
+    fn pack_game(&self, game: &SM64Game, zone: u32) -> Box<[u8]>;
+    fn next_terminal_tag(&self) -> i32;
+}
+
+impl RolloutView for Archive {
+    #[inline] fn enforce_stage_barriers(&self) -> bool { self.enforce_stage_barriers }
+    #[inline] fn trial_goal(&self) -> Option<crate::config::TrialGoal> { self.trial_goal }
+    #[inline] fn trial_from(&self) -> u32 { self.trial_from }
+    #[inline] fn trial_cap(&self) -> u32 { self.trial_cap }
+    #[inline] fn tag_trial_req_key(&self, key: &mut Vec<crate::archive::Entry>, star_bits: &[u8; 26]) { Archive::tag_trial_req_key(self, key, star_bits); }
+    #[inline] fn wanted_tier(&self, key: &[crate::archive::Entry], frames: u32, damaged: bool) -> bool { Archive::wanted_tier(self, key, frames, damaged) }
+    #[inline] fn admits(&self, st: &St) -> bool { Archive::admits(self, st) }
+    #[inline] fn admits_time(&self, group: u16, frames: u32, entry_frames: u32) -> bool { Archive::admits_time(self, group, frames, entry_frames) }
+    #[inline] fn pack_game(&self, game: &SM64Game, zone: u32) -> Box<[u8]> { Archive::pack_game(self, game, zone) }
+    #[inline] fn next_terminal_tag(&self) -> i32 { self.cells.len() as i32 }
+}
+
+impl RolloutView for crate::archive::StripedBuckets {
+    #[inline] fn enforce_stage_barriers(&self) -> bool { crate::archive::StripedBuckets::enforce_stage_barriers(self) }
+    #[inline] fn trial_goal(&self) -> Option<crate::config::TrialGoal> { self.trial_goal }
+    #[inline] fn trial_from(&self) -> u32 { self.trial_from }
+    #[inline] fn trial_cap(&self) -> u32 { crate::archive::StripedBuckets::trial_cap(self) }
+    #[inline] fn tag_trial_req_key(&self, key: &mut Vec<crate::archive::Entry>, star_bits: &[u8; 26]) { crate::archive::StripedBuckets::tag_trial_req_key(self, key, star_bits); }
+    #[inline] fn wanted_tier(&self, key: &[crate::archive::Entry], frames: u32, damaged: bool) -> bool { crate::archive::StripedBuckets::wanted_tier(self, key, frames, damaged) }
+    #[inline] fn admits(&self, st: &St) -> bool { crate::archive::StripedBuckets::admits(self, st) }
+    #[inline] fn admits_time(&self, group: u16, frames: u32, entry_frames: u32) -> bool { crate::archive::StripedBuckets::admits_time(self, group, frames, entry_frames) }
+    #[inline] fn pack_game(&self, game: &SM64Game, zone: u32) -> Box<[u8]> { self.packer.pack_game(game, zone) }
+    #[inline] fn next_terminal_tag(&self) -> i32 { crate::archive::StripedBuckets::next_terminal_tag(self) }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn play_on_loaded_from(
     game: &mut SM64Game,
@@ -293,6 +358,48 @@ pub(crate) fn play_on_loaded_from(
     cell_p: f32,
     cell_busy: bool,
     start_zone: u32,
+    inputs: Vec<GamePad>,
+    stay: bool,
+    every: bool,
+    deaths: bool,
+    pin_terminal: bool,
+    min_keep_frame: u32,
+) -> Result<Rollout> {
+    let meta = StartMeta::from_archive(archive, node);
+    play_on_loaded_from_view(
+        game,
+        archive,
+        tree,
+        cfg,
+        src,
+        node,
+        cell_frames,
+        cell_p,
+        cell_busy,
+        start_zone,
+        meta,
+        inputs,
+        stay,
+        every,
+        deaths,
+        pin_terminal,
+        min_keep_frame,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn play_on_loaded_from_view<V: RolloutView>(
+    game: &mut SM64Game,
+    view: &V,
+    tree: &Tree,
+    cfg: &Config,
+    src: usize,
+    node: usize,
+    cell_frames: u32,
+    cell_p: f32,
+    cell_busy: bool,
+    start_zone: u32,
+    meta: StartMeta,
     mut inputs: Vec<GamePad>,
     stay: bool,
     every: bool,
@@ -300,35 +407,37 @@ pub(crate) fn play_on_loaded_from(
     pin_terminal: bool,
     min_keep_frame: u32,
 ) -> Result<Rollout> {
+    let enforce_barriers = view.enforce_stage_barriers();
+    let trial_goal = view.trial_goal();
+    let trial_from = view.trial_from();
     let start_st = crate::speed::read_phase_state(
         game,
         cell_frames,
-        tree.objects && archive.enforce_stage_barriers,
+        tree.objects && enforce_barriers,
         obrrt_core::version::current(),
     );
     let start_alive = deaths && start_st.level != 1 && start_st.alive() && !is_death_action(start_st.action);
     let start_lives = start_st.lives;
-    let mut entry_frames = archive.entry_frames(node);
-    let start_node = &archive.nodes[node];
-    let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, start_node.coin_sig, start_node.area_mask);
+    let mut entry_frames = meta.entry_frames;
+    let (mut prev_level, mut coin_sig, mut area_mask) = ((start_zone / 256) as u16, meta.coin_sig, meta.area_mask);
     let start_coin_sig = coin_sig;
     let (mut found, mut seen, mut prev, mut entered) = (Vec::new(), HashSet::new(), start_zone, false);
     // Frames a state found now would need replayed from its saved ancestor.
-    let (mut replay, mut chained) = (archive.nodes[node].replay, 0);
+    let (mut replay, mut chained) = (meta.start_replay, 0);
     let mut last_star_fall = false;
     let mut cur_pure_ts = is_pure_time_stop_cutscene(&start_st);
     let mut found_controllable = false;
     let mut unfroze_at: Option<usize> = None;
     let n = inputs.len();
     // A final-fight rollout must offer the first grab even with end-only harvest.
-    let watch_grand_star = archive.trial_goal == Some(crate::config::TrialGoal::GrandStar { rng: crate::config::RngReqs::NONE })
+    let watch_grand_star = trial_goal == Some(crate::config::TrialGoal::GrandStar { rng: crate::config::RngReqs::NONE })
         && start_st.level == 34;
-    let watch_dialog = matches!(archive.trial_goal, Some(crate::config::TrialGoal::Dialog { .. }));
-    let keep_obj = archive.trial_goal.and_then(|tg| tg.keep_obj());
-    let near_obj = archive.trial_goal.and_then(|tg| tg.near_obj());
+    let watch_dialog = matches!(trial_goal, Some(crate::config::TrialGoal::Dialog { .. }));
+    let keep_obj = trial_goal.and_then(|tg| tg.keep_obj());
+    let near_obj = trial_goal.and_then(|tg| tg.near_obj());
     for t in 0..n {
         let next_frames = cell_frames + t as u32 + 1;
-        if next_frames >= archive.trial_cap {
+        if next_frames >= view.trial_cap() {
             inputs.truncate(t);
             last_star_fall = false;
             cur_pure_ts = false;
@@ -347,7 +456,7 @@ pub(crate) fn play_on_loaded_from(
             break;
         }
         if deaths
-            && next_frames >= archive.trial_from
+            && next_frames >= trial_from
             && let Some((slot, req_bhv)) = keep_obj
             && !object_slot_alive(game, slot, req_bhv)
         {
@@ -375,14 +484,14 @@ pub(crate) fn play_on_loaded_from(
             && (!st.alive()
                 || ((st.lives < start_lives || is_death_action(st.action))
                     && (st.lives < 1 || !gained_star_or_cap)));
-        let early_non_100c = archive.enforce_stage_barriers
+        let early_non_100c = enforce_barriers
             && deaths
             && tree.require_100c_first(&start_st)
             && (1..=15).contains(&start_st.course)
             && !start_st.has_star(start_st.course, 6)
             && st.stars > start_st.stars
             && !st.has_star(start_st.course, 6)
-            || (deaths && !skip_prefix && crate::config::premature_course_exit(archive.trial_goal, archive.trial_from, &start_st, &st));
+            || (deaths && !skip_prefix && crate::config::premature_course_exit(trial_goal, trial_from, &start_st, &st));
         if died || early_non_100c || (stay && z != start_zone) {
             inputs.truncate(t);
             cur_pure_ts = false;
@@ -402,19 +511,19 @@ pub(crate) fn play_on_loaded_from(
         if skip_prefix {
             continue;
         }
-        if archive.enforce_stage_barriers
+        if enforce_barriers
             && deaths
             && st.controllable()
             && !st.act_select
             && tree.tracks_coins(&st)
-            && should_enforce_coin_feasibility(archive.trial_goal, &start_st, start_coin_sig, &st)
+            && should_enforce_coin_feasibility(trial_goal, &start_st, start_coin_sig, &st)
             && !objective_scattershot::objectives::coin_clusters::is_coin_feasible(&st, coin_sig)
         {
             inputs.truncate(t);
             break;
         }
         let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
-        archive.tag_trial_req_key(&mut key, &st.collected());
+        view.tag_trial_req_key(&mut key, &st.collected());
         if watch_dialog
             && st.action == obrrt_core::layout::ACT_READING_NPC_DIALOG
             && near_obj.is_none_or(|(slot, max_r)| object_slot_within(game, slot, st.pos, max_r as f32))
@@ -431,12 +540,12 @@ pub(crate) fn play_on_loaded_from(
         let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
         let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
         let terminal = pin_terminal && t + 1 == n;
-        if terminal && (!archive.wanted_tier(&key, frames, st_damaged) || seen.contains(&(key.clone(), st_damaged))) {
+        if terminal && (!view.wanted_tier(&key, frames, st_damaged) || seen.contains(&(key.clone(), st_damaged))) {
             // Preserve the actual prefix end when its normal key aliases an
             // earlier state in the same menu, transition, or spatial bucket.
-            key.push((0, 255, archive.cells.len() as i32));
+            key.push((0, 255, view.next_terminal_tag()));
         }
-        let time_ok = archive.admits_time(group, frames, entry_frames);
+        let time_ok = view.admits_time(group, frames, entry_frames);
         if !time_ok {
             // Stop extending once controllable Mario exceeds this Stage's time
             // barrier; in-flight busy transitions (star dances, door animations,
@@ -447,8 +556,8 @@ pub(crate) fn play_on_loaded_from(
                 cur_pure_ts = false;
                 break;
             }
-        } else if archive.wanted_tier(&key, frames, st_damaged)
-            && (archive.admits(&st) || terminal)
+        } else if view.wanted_tier(&key, frames, st_damaged)
+            && (view.admits(&st) || terminal)
             && seen.insert((key.clone(), st_damaged))
         {
             replay += (t + 1 - chained) as u32;
@@ -458,7 +567,7 @@ pub(crate) fn play_on_loaded_from(
             // eliminating SM64's ~3.5ms level-load/DMA replay spike — 7-14x faster restores!),
             // or (c) whenever sparse replay distance exceeds `cfg.replay_max`.
             let force_seed_save = min_keep_frame > 0 && found.is_empty();
-            let save = (force_seed_save || entered || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+            let save = (force_seed_save || entered || replay > cfg.replay_max).then(|| view.pack_game(game, z));
             if save.is_some() {
                 replay = 0;
             }
@@ -511,14 +620,14 @@ pub(crate) fn play_on_loaded_from(
         for _ in 0..PURE_TIME_STOP_FF_MAX {
             let t = inputs.len();
             let frames = cell_frames + t as u32 + 1;
-            if frames >= archive.trial_cap {
+            if frames >= view.trial_cap() {
                 break;
             }
             let pad = cfg.buttons.apply(GamePad::default());
             if game.step_game(pad).is_err() {
                 break;
             }
-            if frames >= archive.trial_from
+            if frames >= trial_from
                 && let Some((slot, req_bhv)) = keep_obj
                 && !object_slot_alive(game, slot, req_bhv)
             {
@@ -550,7 +659,7 @@ pub(crate) fn play_on_loaded_from(
             prev_level = st.level;
             if !is_pure_time_stop_cutscene(&st) {
                 let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
-                archive.tag_trial_req_key(&mut key, &st.collected());
+                view.tag_trial_req_key(&mut key, &st.collected());
                 if coin_sig != 0 && tree.tracks_coins(&st) {
                     or_supply_sig_in_key(&mut key, tree, coin_sig);
                 }
@@ -559,13 +668,13 @@ pub(crate) fn play_on_loaded_from(
                 let st_wedges = st.wedges().clamp(0, 8) as u8;
                 let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
                 let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if archive.admits_time(group, frames, entry_frames)
-                    && archive.wanted_tier(&key, frames, st_damaged)
-                    && archive.admits(&st)
+                if view.admits_time(group, frames, entry_frames)
+                    && view.wanted_tier(&key, frames, st_damaged)
+                    && view.admits(&st)
                     && seen.insert((key.clone(), st_damaged))
                 {
                     replay += (t + 1 - chained) as u32;
-                    let save = (entered || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+                    let save = (entered || replay > cfg.replay_max).then(|| view.pack_game(game, z));
                     let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
                     found.push(Found {
                         key,
@@ -602,7 +711,7 @@ pub(crate) fn play_on_loaded_from(
         for _ in 0..60 {
             let t = inputs.len();
             let frames = cell_frames + t as u32 + 1;
-            if frames >= archive.trial_cap {
+            if frames >= view.trial_cap() {
                 break;
             }
             let pad = cfg.buttons.apply(GamePad::default());
@@ -614,7 +723,7 @@ pub(crate) fn play_on_loaded_from(
             if st.action != obrrt_core::layout::ACT_FALL_AFTER_STAR_GRAB {
                 let z = zone(&st);
                 let mut key = tree.key_with_zone_frames(&st, Some(frames.saturating_sub(entry_frames)));
-        archive.tag_trial_req_key(&mut key, &st.collected());
+                view.tag_trial_req_key(&mut key, &st.collected());
                 if coin_sig != 0 && tree.tracks_coins(&st) {
                     or_supply_sig_in_key(&mut key, tree, coin_sig);
                 }
@@ -623,13 +732,13 @@ pub(crate) fn play_on_loaded_from(
                 let st_wedges = st.wedges().clamp(0, 8) as u8;
                 let st_lava = st.action == obrrt_core::ACT_LAVA_BOOST;
                 let st_damaged = crate::archive::is_damaged_tier(st_busy, st_wedges, st_lava);
-                if archive.admits_time(group, frames, entry_frames)
-                    && archive.wanted_tier(&key, frames, st_damaged)
-                    && archive.admits(&st)
+                if view.admits_time(group, frames, entry_frames)
+                    && view.wanted_tier(&key, frames, st_damaged)
+                    && view.admits(&st)
                     && seen.insert((key.clone(), st_damaged))
                 {
                     replay += (t + 1 - chained) as u32;
-                    let save = ((z != prev) || replay > cfg.replay_max).then(|| archive.pack_game(game, z));
+                    let save = ((z != prev) || replay > cfg.replay_max).then(|| view.pack_game(game, z));
                     let pos = st.pos.map(|v| v.clamp(i16::MIN as f32, i16::MAX as f32) as i16);
                     found.push(Found {
                         key,
@@ -693,6 +802,20 @@ enum Done {
 }
 
 enum AsyncJob {
+    /// v124: Fast pellet / PressThrough rollout dispatched to the worker pool
+    /// with a lightweight `RestoreRecipe` (zero coordinator WASM!).
+    Pellet {
+        src: usize,
+        node: usize,
+        frames: u32,
+        p: f32,
+        busy: bool,
+        start_zone: u32,
+        meta: StartMeta,
+        op: Operator,
+        inputs: Vec<GamePad>,
+        recipe: crate::archive::RestoreRecipe,
+    },
     Route {
         src: usize,
         node: usize,
@@ -700,13 +823,15 @@ enum AsyncJob {
         p: f32,
         busy: bool,
         start_zone: u32,
+        meta: StartMeta,
         coin_sig: u16,
         area_mask: u8,
-        save: SaveState,
+        recipe: crate::archive::RestoreRecipe,
         plan: crate::speed::RoutePlan,
         rng: SmallRng,
     },
     Directive {
+        meta: StartMeta,
         plan: crate::ga::DirectivePlan,
         rng: SmallRng,
     },
@@ -714,19 +839,17 @@ enum AsyncJob {
 
 struct AsyncDone {
     wid: usize,
+    op: Operator,
     src: usize,
     node: usize,
-    frames: u32,
     p: f32,
-    busy: bool,
-    start_zone: u32,
-    save: SaveState,
-    runs: Vec<(Vec<GamePad>, bool)>,
+    parts: Vec<Rollout>,
     kind: Option<&'static str>,
     met: bool,
     eligible: usize,
     sim_frames: u64,
     inv: crate::speed::InverseCounters,
+    skipped_inverse_follow: bool,
 }
 
 /// Formats a compact top-N per-directive-kind summary (`kind:tried/met/+cells`),
@@ -1624,7 +1747,7 @@ impl Search {
             self.archive.keep_kids();
         }
         if let Some(w) = self.cfg.speed.corridor {
-            self.archive.corridor = Some(Corridor::new(w, &route.pts));
+            self.archive.corridor = Some(Arc::new(Corridor::new(w, &route.pts)));
         }
         let mut sp = Speed::new(route);
         if self.cfg.speed.prop > 0.0 {
@@ -2053,7 +2176,7 @@ impl Search {
         self.archive.log.clear();
         self.archive.track = true;
         if let Some(w) = self.cfg.speed.corridor {
-            self.archive.corridor = Some(Corridor::new(w, &route.pts));
+            self.archive.corridor = Some(Arc::new(Corridor::new(w, &route.pts)));
         }
         println!(
             "pipe: {source} node {node}: {} frames, {stars} stars, {n} cells; control from frame {}; milestones: {}",
@@ -2093,7 +2216,7 @@ impl Search {
             self.archive.keep_kids();
         }
         if let Some(w) = self.cfg.speed.corridor {
-            self.archive.corridor = Some(Corridor::new(w, &route.pts));
+            self.archive.corridor = Some(Arc::new(Corridor::new(w, &route.pts)));
         }
         println!(
             "load-m64 (speedup{}): {source}: {} frames, {end_stars} stars, {end_keys} keys; control from frame {}; milestones: {}",
@@ -2256,7 +2379,7 @@ impl Search {
             self.archive.keep_kids();
         }
         if let Some(w) = self.cfg.speed.corridor {
-            self.archive.corridor = Some(Corridor::new_guide(w, &route.pts));
+            self.archive.corridor = Some(Arc::new(Corridor::new_guide(w, &route.pts)));
         }
         self.archive.log.clear();
         self.archive.track = true;
@@ -4818,7 +4941,8 @@ impl Search {
                     &self.tree,
                     &seed,
                 )? {
-                    return Ok(Some(AsyncJob::Directive { plan, rng }));
+                    let meta = StartMeta::from_archive(&self.archive, plan.node);
+                    return Ok(Some(AsyncJob::Directive { meta, plan, rng }));
                 }
                 let sub_prog = self.archive.groups[cell.group as usize]
                     .lanes
@@ -4841,20 +4965,8 @@ impl Search {
                     if let Some(plan) = plan {
                         let coin_sig = self.archive.nodes[node].coin_sig;
                         let area_mask = self.archive.nodes[node].area_mask;
-                        self.archive.restore(&mut self.coord_game, node)?;
-                        // v114: honour an Atlas `Speed::InverseFollow: 0.0` at this cell's state.
-                        if matches!(plan, crate::speed::RoutePlan::InverseFollow { .. }) {
-                            let st = crate::speed::read_phase_state(
-                                &self.coord_game,
-                                cell_frames,
-                                self.tree.objects,
-                                obrrt_core::version::current(),
-                            );
-                            if crate::speed::inverse_follow_disabled(&self.tree, &st) {
-                                return Ok(None);
-                            }
-                        }
-                        let save = self.coord_game.save_state();
+                        let meta = StartMeta::from_archive(&self.archive, node);
+                        let recipe = self.archive.restore_recipe(node)?;
                         return Ok(Some(AsyncJob::Route {
                             src,
                             node,
@@ -4862,9 +4974,10 @@ impl Search {
                             p: cell_p,
                             busy: cell_busy,
                             start_zone,
+                            meta,
                             coin_sig,
                             area_mask,
-                            save,
+                            recipe,
                             plan,
                             rng,
                         }));
@@ -4883,41 +4996,82 @@ impl Search {
                         src,
                         &mut rng,
                     )? {
-                        return Ok(Some(AsyncJob::Directive { plan, rng }));
+                        let meta = StartMeta::from_archive(&self.archive, plan.node);
+                        return Ok(Some(AsyncJob::Directive { meta, plan, rng }));
                     }
                 }
             }
 
-            // Fast inline pellet / PressThrough / fallback on coordinator.
+            // v124: Dispatch Noise / Fitted / PressThrough pellets to the async
+            // worker pool via lightweight `RestoreRecipe` (zero coordinator WASM!).
             let (op, inputs) = plan(&self.archive, &self.cfg, src, &mut rng);
-            let r = if op == Operator::PressThrough && self.speed.as_ref().is_some_and(|sp| sp.route.guide_mode) {
-                self.play_press_through_with_guide(src, inputs)?
-            } else {
-                self.archive.restore(&mut self.coord_game, node)?;
-                play_on(&mut self.coord_game, &self.archive, &self.tree, &self.cfg, src, inputs, false, true)?
-            };
-            let frames = r.inputs.len() as u64;
-            let m = self.archive.merge(r);
-            self.count(op, cell_p, &m, frames);
+            if op == Operator::PressThrough && self.speed.as_ref().is_some_and(|sp| sp.route.guide_mode) {
+                let r = self.play_press_through_with_guide(src, inputs)?;
+                let frames = r.inputs.len() as u64;
+                let m = self.archive.merge(r);
+                self.count(op, cell_p, &m, frames);
+                if want_ga && !cell_busy {
+                    self.ga.fallbacks += 1;
+                }
+                self.drain_log();
+                self.archive.free_pending();
+                continue;
+            }
             if want_ga && !cell_busy {
                 self.ga.fallbacks += 1;
             }
-            self.drain_log();
-            self.archive.free_pending();
+            let meta = StartMeta::from_archive(&self.archive, node);
+            let recipe = self.archive.restore_recipe(node)?;
+            return Ok(Some(AsyncJob::Pellet {
+                src,
+                node,
+                frames: cell_frames,
+                p: cell_p,
+                busy: cell_busy,
+                start_zone,
+                meta,
+                op,
+                inputs,
+                recipe,
+            }));
         }
         Ok(None)
     }
 
-    /// Merges one finished async worker's result on the coordinator.
-    fn merge_async_done(&mut self, d: AsyncDone) -> Result<()> {
+    /// v124: Pure-RAM atomic merge of one finished async worker's pre-played,
+    /// per-bucket-filtered, LZ4-packed rollouts (ZERO coordinator WASM!).
+    /// Returns `true` iff at least one cell was added or improved.
+    fn merge_async_done(&mut self, d: AsyncDone) -> Result<bool> {
+        if d.skipped_inverse_follow {
+            return Ok(false);
+        }
         if let Some(sp) = self.speed.as_mut() {
             sp.prop.inverse_rejoins_tried += d.inv.tried;
             sp.prop.inverse_rejoins_hit += d.inv.hit;
             sp.prop.dominance_cutoffs += d.inv.dom_cutoffs;
         }
-        // Guard against stale source cells (whose old node's base save may have
-        // been freed while the worker was in flight): drop cleanly before replay.
-        // Never drop anchored incumbent ShellLandingSeed nodes.
+        if d.op != Operator::Ga {
+            let mut total = Merged::default();
+            let mut stale = false;
+            if let Some(m) = self.archive.merge_batch(d.src, d.parts) {
+                total = m;
+            } else {
+                stale = true;
+            }
+            if stale {
+                let s = &mut self.operators[d.op.index()];
+                s.rollouts += 1;
+                s.frames += d.sim_frames;
+                self.frames += d.sim_frames;
+                self.rollouts += 1;
+                return Ok(false);
+            }
+            self.count(d.op, d.p, &total, d.sim_frames);
+            self.drain_log();
+            self.archive.free_pending();
+            return Ok(total.changed > 0 || total.added > 0 || total.improved > 0);
+        }
+        // Guard against stale source cells (never drop anchored incumbent ShellLandingSeed nodes).
         let is_shell_seed = self
             .speed
             .as_ref()
@@ -4929,48 +5083,23 @@ impl Search {
             self.ga.frames += d.sim_frames;
             self.frames += d.sim_frames;
             self.rollouts += 1;
-            return Ok(());
+            return Ok(false);
         }
-        let mut parts = Vec::with_capacity(d.runs.len());
-        let mut total_frames = d.sim_frames;
-        for (inputs, every) in d.runs {
-            if inputs.is_empty() {
-                continue;
-            }
-            self.coord_game.load_state(&d.save)?;
-            let r = play_on_loaded(
-                &mut self.coord_game,
-                &self.archive,
-                &self.tree,
-                &self.cfg,
-                d.src,
-                d.node,
-                d.frames,
-                d.p,
-                d.busy,
-                d.start_zone,
-                inputs,
-                false,
-                every,
-                true,
-                false,
-            )?;
-            total_frames += r.inputs.len() as u64;
-            parts.push(r);
-        }
+        let changed_before = self.archive.cells.len() as u64 + self.archive.replaced;
         self.merge_ga(GaOut {
             src: d.src,
             p: d.p,
             op: Operator::Ga,
-            parts,
+            parts: d.parts,
             kind: d.kind,
             met: d.met,
             eligible: d.eligible,
-            frames: total_frames,
+            frames: d.sim_frames,
         });
         self.drain_log();
         self.archive.free_pending();
-        Ok(())
+        let changed_after = self.archive.cells.len() as u64 + self.archive.replaced;
+        Ok(changed_after > changed_before)
     }
 
     /// A3C-style asynchronous worker streaming loop: spawns one persistent OS
@@ -5025,7 +5154,7 @@ impl Search {
     where
         F: FnMut(&mut Search) -> Result<bool>,
     {
-        if self.cfg.ga.share <= 0.0 || self.workers.is_empty() {
+        if self.workers.is_empty() {
             loop {
                 let before = self.rollouts;
                 self.iterate()?;
@@ -5039,6 +5168,7 @@ impl Search {
         let tree_arc = self.tree.clone();
         let cfg_copy = self.cfg;
         let route_arc = self.speed.as_ref().map(|s| s.route.clone());
+        let buckets_arc = self.archive.attach_striped_buckets();
 
         let (done_tx, done_rx) = mpsc::channel::<Result<AsyncDone>>();
         let mut job_txs: Vec<Option<mpsc::Sender<AsyncJob>>> = Vec::with_capacity(n_workers);
@@ -5062,50 +5192,176 @@ impl Search {
                 let tx = done_tx.clone();
                 let tree = tree_arc.clone();
                 let route = route_arc.clone();
+                let buckets = buckets_arc.clone();
                 let stop_flag = job_stop.clone();
                 let h = scope.spawn(move || -> Worker {
                     let _stop_guard = obrrt_search::cancel::install(stop_flag);
                     while let Ok(job) = rx.recv() {
-                        let out = match job {
-                            AsyncJob::Route { src, node, frames, p, busy, start_zone, coin_sig, area_mask, save, plan, rng } => {
-                                let r_ref = route.as_deref().expect("route job requires route");
-                                crate::speed::run_route_job(&mut w, &tree, &cfg_copy, r_ref, &save, frames, coin_sig, area_mask, plan, rng)
-                                    .map(|(runs, kind, met, sim_frames, inv)| AsyncDone {
-                                        wid,
+                        let out: Result<AsyncDone> = match job {
+                            AsyncJob::Pellet { src, node, frames, p, busy, start_zone, meta, op, inputs, recipe } => {
+                                (|| -> Result<AsyncDone> {
+                                    recipe.apply(&buckets.packer, &mut w.ga.tmp)?;
+                                    let r = play_on_loaded_from_view(
+                                        &mut w.ga.tmp,
+                                        buckets.as_ref(),
+                                        &tree,
+                                        &cfg_copy,
                                         src,
                                         node,
                                         frames,
                                         p,
                                         busy,
                                         start_zone,
-                                        save,
-                                        runs,
+                                        meta,
+                                        inputs,
+                                        false,
+                                        true,
+                                        true,
+                                        false,
+                                        0,
+                                    )?;
+                                    let sim_frames = r.inputs.len() as u64;
+                                    Ok(AsyncDone {
+                                        wid,
+                                        op,
+                                        src,
+                                        node,
+                                        p,
+                                        parts: vec![r],
+                                        kind: None,
+                                        met: false,
+                                        eligible: 0,
+                                        sim_frames,
+                                        inv: crate::speed::InverseCounters::default(),
+                                        skipped_inverse_follow: false,
+                                    })
+                                })()
+                            }
+                            AsyncJob::Route { src, node, frames, p, busy, start_zone, meta, coin_sig, area_mask, recipe, plan, rng } => {
+                                (|| -> Result<AsyncDone> {
+                                    recipe.apply(&buckets.packer, &mut w.ga.tmp)?;
+                                    // v114: honour an Atlas `Speed::InverseFollow: 0.0` at this cell's state.
+                                    if matches!(plan, crate::speed::RoutePlan::InverseFollow { .. }) {
+                                        let st = crate::speed::read_phase_state(
+                                            &w.ga.tmp,
+                                            frames,
+                                            tree.objects,
+                                            obrrt_core::version::current(),
+                                        );
+                                        if crate::speed::inverse_follow_disabled(&tree, &st) {
+                                            return Ok(AsyncDone {
+                                                wid,
+                                                op: Operator::Ga,
+                                                src,
+                                                node,
+                                                p,
+                                                parts: Vec::new(),
+                                                kind: None,
+                                                met: false,
+                                                eligible: 0,
+                                                sim_frames: 0,
+                                                inv: crate::speed::InverseCounters::default(),
+                                                skipped_inverse_follow: true,
+                                            });
+                                        }
+                                    }
+                                    let save = w.ga.tmp.save_state();
+                                    let r_ref = route.as_deref().expect("route job requires route");
+                                    let (runs, kind, met, mut sim_frames, inv) = crate::speed::run_route_job(
+                                        &mut w, &tree, &cfg_copy, r_ref, &save, frames, coin_sig, area_mask, plan, rng,
+                                    )?;
+                                    let mut parts = Vec::with_capacity(runs.len());
+                                    for (inputs, every) in runs {
+                                        if inputs.is_empty() {
+                                            continue;
+                                        }
+                                        w.ga.tmp.load_state(&save)?;
+                                        let r = play_on_loaded_from_view(
+                                            &mut w.ga.tmp,
+                                            buckets.as_ref(),
+                                            &tree,
+                                            &cfg_copy,
+                                            src,
+                                            node,
+                                            frames,
+                                            p,
+                                            busy,
+                                            start_zone,
+                                            meta,
+                                            inputs,
+                                            false,
+                                            every,
+                                            true,
+                                            false,
+                                            0,
+                                        )?;
+                                        sim_frames += r.inputs.len() as u64;
+                                        parts.push(r);
+                                    }
+                                    Ok(AsyncDone {
+                                        wid,
+                                        op: Operator::Ga,
+                                        src,
+                                        node,
+                                        p,
+                                        parts,
                                         kind: Some(kind),
                                         met,
                                         eligible: 1,
                                         sim_frames,
                                         inv,
+                                        skipped_inverse_follow: false,
                                     })
+                                })()
                             }
-                            AsyncJob::Directive { plan, rng } => {
-                                let crate::ga::DirectivePlan { src, node, frames, p, busy, start_zone, save, obj, eligible } = plan;
-                                crate::ga::run_directive_job(&mut w, &cfg_copy, &save, frames, obj.as_ref(), rng)
-                                    .map(|(runs, kind, met, sim_frames)| AsyncDone {
+                            AsyncJob::Directive { meta, plan, rng } => {
+                                (|| -> Result<AsyncDone> {
+                                    let crate::ga::DirectivePlan { src, node, frames, p, busy, start_zone, save, obj, eligible } = plan;
+                                    let (runs, kind, met, mut sim_frames) =
+                                        crate::ga::run_directive_job(&mut w, &cfg_copy, &save, frames, obj.as_ref(), rng)?;
+                                    let mut parts = Vec::with_capacity(runs.len());
+                                    for (inputs, every) in runs {
+                                        if inputs.is_empty() {
+                                            continue;
+                                        }
+                                        w.ga.tmp.load_state(&save)?;
+                                        let r = play_on_loaded_from_view(
+                                            &mut w.ga.tmp,
+                                            buckets.as_ref(),
+                                            &tree,
+                                            &cfg_copy,
+                                            src,
+                                            node,
+                                            frames,
+                                            p,
+                                            busy,
+                                            start_zone,
+                                            meta,
+                                            inputs,
+                                            false,
+                                            every,
+                                            true,
+                                            false,
+                                            0,
+                                        )?;
+                                        sim_frames += r.inputs.len() as u64;
+                                        parts.push(r);
+                                    }
+                                    Ok(AsyncDone {
                                         wid,
+                                        op: Operator::Ga,
                                         src,
                                         node,
-                                        frames,
                                         p,
-                                        busy,
-                                        start_zone,
-                                        save,
-                                        runs,
+                                        parts,
                                         kind: Some(kind),
                                         met,
                                         eligible,
                                         sim_frames,
                                         inv: crate::speed::InverseCounters::default(),
+                                        skipped_inverse_follow: false,
                                     })
+                                })()
                             }
                         };
                         if tx.send(out).is_err() {
@@ -5151,14 +5407,18 @@ impl Search {
                 while let Ok(more) = done_rx.try_recv() {
                     ready.push(more);
                 }
+                let mut any_changed = false;
                 for item in ready {
                     in_flight -= 1;
                     match item {
                         Ok(done) => {
                             let wid = done.wid;
-                            if let Err(e) = self.merge_async_done(done) {
-                                loop_err = Some(e);
-                                stop = true;
+                            match self.merge_async_done(done) {
+                                Ok(changed) => any_changed |= changed,
+                                Err(e) => {
+                                    loop_err = Some(e);
+                                    stop = true;
+                                }
                             }
                             if !stop {
                                 match on_step(self) {
@@ -5210,7 +5470,7 @@ impl Search {
                         }
                     }
                 }
-                if !stop && let Err(e) = self.propagate_bounded(2, 64) {
+                if !stop && any_changed && let Err(e) = self.propagate_bounded(2, 64) {
                     loop_err = Some(e);
                     stop = true;
                     for slot in &mut job_txs {
@@ -5230,6 +5490,7 @@ impl Search {
             }
             Ok(returned)
         });
+        self.archive.detach_striped_buckets();
         match res {
             Ok(returned) => {
                 self.workers = returned;
