@@ -215,6 +215,26 @@ pub fn measure(before: &Snap, a: &Archive, w: &Weights) -> Delta {
     d
 }
 
+/// Hot-swaps a running [`Search`]'s Atlas from host-signed JSON and consolidates
+/// its archive under the new lenses while preserving the best verified completion
+/// and frontier trajectories (old bloated buckets are immediately collected).
+pub fn hot_reload_atlas(s: &mut Search, atlas_json: &str) -> Result<(usize, usize)> {
+    let mut keep_runs: Vec<Vec<GamePad>> = Vec::new();
+    if let Ok(Some(comp)) = s.full_run()
+        && !comp.is_empty()
+    {
+        keep_runs.push(comp);
+    }
+    let front = s.export_cell();
+    if front < s.archive.cells.len() && s.archive.cells[front].frames > 0 {
+        let f_pads = s.archive.path(s.archive.cells[front].node as usize);
+        if !f_pads.is_empty() && !keep_runs.iter().any(|r| r == &f_pads) {
+            keep_runs.push(f_pads);
+        }
+    }
+    s.hot_swap_atlas_json(atlas_json, keep_runs)
+}
+
 pub struct Bridge {
     pub o: Opts,
     pub rx: mpsc::Receiver<Inbound>,

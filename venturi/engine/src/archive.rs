@@ -1337,6 +1337,11 @@ impl Archive {
         self.kids = Some(k);
     }
 
+    /// Whether child-node tracking (`keep_kids`) is enabled on this archive.
+    pub fn has_kids(&self) -> bool {
+        self.kids.is_some()
+    }
+
     /// The child nodes of `node` (empty unless [`Archive::keep_kids`]).
     pub fn kids(&self, node: usize) -> &[u32] {
         self.kids.as_ref().and_then(|k| k.get(node)).map_or(&[], |v| v.as_slice())

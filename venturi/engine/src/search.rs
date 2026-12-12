@@ -1222,14 +1222,15 @@ mod route_tests {
 impl Search {
     /// A search whose only cell is power-on; give it a start with
     /// [`Search::seed`] (e.g. `skip_menu_pads()`).
-    pub fn new(game_gen: &SM64GameGenerator, tree: Tree, cfg: Config, seed: u64) -> Result<Search> {
-        let mut game = game_gen.create_game()?;
-        let st = read_state(&game, 0, tree.objects);
-        let power_on = game.save_state();
-        for pad in skip_menu_pads() {
-            game.step_game(pad)?;
-        }
-        check_layout(&game)?;
+    /// Builds an [`Archive`] configured with all milestone masks, barriers,
+    /// progresses, and countdown bonuses derived from `tree` and `cfg`.
+    fn build_archive_for_tree(
+        power_on: &SaveState,
+        ref_save: &SaveState,
+        st: &St,
+        tree: &Tree,
+        cfg: &Config,
+    ) -> Archive {
         let milestone_masks: Vec<u32> = tree
             .insts
             .iter()
@@ -1329,7 +1330,7 @@ impl Search {
             .collect();
         let stage_max_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_frames(i)).collect();
         let stage_max_zone_frames: Vec<Option<u32>> = (0..tree.insts.len()).map(|i| tree.group_max_zone_frames(i)).collect();
-        let mut archive = Archive::new(&power_on, &game.save_state(), tree.key(&st), zone(&st))
+        let mut archive = Archive::new(power_on, ref_save, tree.key(st), zone(st))
             .with_save_budget_mb(cfg.save_budget_mb)
             .with_groups(tree.rank(), cfg.grouped)
             .with_milestone_masks(milestone_masks, star_collect_ids, boss_ids, switch_ids, stage_ids, lens_ids, held_fields, stage_bonuses)
@@ -1347,6 +1348,54 @@ impl Search {
             archive.keep_kids();
             archive.track = true;
         }
+        archive
+    }
+
+    /// Hot-swaps the running search's Atlas from validated JSON and consolidates
+    /// the archive under the new lenses (preserving `keep_kids`, `trial_from`,
+    /// `trial_goal`, and replaying any `preserve_runs` verified trajectories).
+    /// Invalid JSON/schema returns `Err` leaving the running search untouched.
+    pub fn hot_swap_atlas_json(&mut self, atlas_json: &str, preserve_runs: Vec<Vec<GamePad>>) -> Result<(usize, usize)> {
+        let new_tree = Tree::load(atlas_json)?;
+        let keep_kids = self.archive.has_kids();
+        let track = self.archive.track;
+        self.archive.restore(&mut self.coord_game, 0)?;
+        let st0 = read_state(&self.coord_game, 0, new_tree.objects);
+        let power_on = self.coord_game.save_state();
+        for pad in skip_menu_pads() {
+            self.coord_game.step_game(pad)?;
+        }
+        let ref_save = self.coord_game.save_state();
+        let mut new_archive = Self::build_archive_for_tree(&power_on, &ref_save, &st0, &new_tree, &self.cfg);
+        if keep_kids {
+            new_archive.keep_kids();
+        }
+        new_archive.track = track;
+        self.tree = Arc::new(new_tree);
+        self.archive = new_archive;
+        self.stage_kinds.clear();
+        let mut replayed = 0usize;
+        for pads in preserve_runs {
+            if pads.is_empty() {
+                continue;
+            }
+            self.archive.restore(&mut self.coord_game, 0)?;
+            let r = play_on(&mut self.coord_game, &self.archive, &self.tree, &self.cfg, 0, pads, false, true)?;
+            let _ = self.archive.merge(r);
+            replayed += 1;
+        }
+        Ok((replayed, self.archive.cells.len()))
+    }
+
+    pub fn new(game_gen: &SM64GameGenerator, tree: Tree, cfg: Config, seed: u64) -> Result<Search> {
+        let mut game = game_gen.create_game()?;
+        let st = read_state(&game, 0, tree.objects);
+        let power_on = game.save_state();
+        for pad in skip_menu_pads() {
+            game.step_game(pad)?;
+        }
+        check_layout(&game)?;
+        let archive = Self::build_archive_for_tree(&power_on, &game.save_state(), &st, &tree, &cfg);
         let workers = (0..rayon::current_num_threads())
             .map(|_| {
                 let mut ga = obrrt_search::ga::Worker::new(game_gen)?;

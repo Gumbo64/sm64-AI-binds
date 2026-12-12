@@ -58,6 +58,9 @@ pub struct Config {
     /// Where the served bests are kept between runs, and the key (ROM version
     /// and atlas hash) a cache file is good for.
     pub cache: Option<(std::path::PathBuf, String)>,
+    /// Optional pinned host Ed25519 public key allowed to push signed live
+    /// [`wire::AtlasUpdate`] hotfixes (`--trust-host`). None = ignore atlas updates.
+    pub trust_host: Option<iroh::PublicKey>,
 }
 
 impl Default for Config {
@@ -80,6 +83,7 @@ impl Default for Config {
             best: true,
             refresh_every: Duration::from_secs(60),
             cache: None,
+            trust_host: None,
         }
     }
 }
@@ -204,6 +208,46 @@ pub struct Stats {
     pub refresh_played: u64,
     pub refresh_helped: u64,
     pub refresh_frames: u64,
+    /// Native Bao `ChunkRanges` partial tail fetches & raw bytes avoided over wire.
+    pub bao_tail_hits: u64,
+    pub bao_bytes_saved: u64,
+    /// Host-signed Atlas hotfixes accepted.
+    pub atlas_updates: u64,
+}
+
+/// Bounded O(1) cache of verified 256-frame-aligned raw prefix byte slices,
+/// keyed by `(prefix_frames, blake3(prefix_raw))` for Bao `ChunkRanges` tail fetches.
+const MAX_PREFIX_CACHE: usize = 256;
+
+#[derive(Default)]
+struct PrefixCache {
+    map: HashMap<(u32, Hash), Arc<Vec<u8>>>,
+    order: VecDeque<(u32, Hash)>,
+}
+
+impl PrefixCache {
+    fn get(&self, pf: u32, ph: Hash) -> Option<Arc<Vec<u8>>> {
+        self.map.get(&(pf, ph)).cloned()
+    }
+
+    fn insert_from_raw(&mut self, raw: &[u8], entry_at: u32) {
+        let (pf, ph) = wire::prefix_checkpoint(raw, entry_at);
+        if pf == 0 {
+            return;
+        }
+        let key = (pf, ph);
+        if self.map.contains_key(&key) {
+            return;
+        }
+        let slice = Arc::new(raw[..pf as usize * 4].to_vec());
+        self.map.insert(key, slice);
+        self.order.push_back(key);
+        while self.order.len() > MAX_PREFIX_CACHE {
+            if let Some(old) = self.order.pop_front() {
+                self.map.remove(&old);
+            }
+        }
+    }
 }
 
 struct State {
@@ -233,6 +277,10 @@ struct State {
     cfg: Arc<Config>,
     view: View,
     best: BestState,
+    /// Local verified 256-frame prefix cache for Bao tail range transfers.
+    prefixes: PrefixCache,
+    /// Latest signed host-only Atlas hotfix: `(update, signed_header, raw_json)`.
+    atlas: Option<(wire::AtlasUpdate, Arc<Vec<u8>>, Arc<Vec<u8>>)>,
 }
 
 /// Best and refresh bookkeeping (see `best`).
@@ -589,10 +637,38 @@ impl Shared {
         .await
     }
 
-    /// Puts a replay in the store and our feed.
+    /// Native Bao `ChunkRanges` partial tail download: fetches ONLY chunks
+    /// `start_chunk..` (each chunk = 1,024 bytes = 256 SM64 frames) plus Bao
+    /// Merkle proof verified against `hash` as it streams.
+    async fn get_blob_tail(&self, id: EndpointId, hash: Hash, start_chunk: u64, expected_total_bytes: u64) -> Result<Vec<u8>> {
+        use iroh_blobs::get::fsm;
+        use iroh_blobs::protocol::{ChunkRanges, ChunkRangesExt, GetRequest};
+        self.with_conn(id, iroh_blobs::ALPN, |conn| async move {
+            let req = GetRequest::blob_ranges(
+                iroh_blobs::Hash::from_bytes(hash),
+                ChunkRanges::chunks(start_chunk..),
+            );
+            let connected = fsm::start(conn, req, Default::default()).next().await?;
+            let fsm::ConnectedNext::StartRoot(root) = connected.next().await? else { bail!("no root") };
+            let (content, size) = root.next().next().await?;
+            ensure!(size == expected_total_bytes, "tail blob size {size} != expected {expected_total_bytes}");
+            let start_byte = start_chunk * (wire::FRAMES_PER_CHUNK as u64 * 4);
+            ensure!(start_byte < size, "tail start_byte {start_byte} >= size {size}");
+            let (end, tail) = content.concatenate_into_vec().await?;
+            let fsm::EndBlobNext::Closing(closing) = end.next() else { bail!("more than one blob") };
+            closing.next().await?;
+            ensure!(tail.len() as u64 == size - start_byte, "tail len {} != {}", tail.len(), size - start_byte);
+            Ok(tail)
+        })
+        .await
+    }
+
+    /// Puts a replay in the store and our feed, indexing its 256-frame prefix checkpoint.
     async fn hold(&self, hash: Hash, z: Vec<u8>, signed: Arc<Vec<u8>>) -> Result<()> {
         // The temp tag keeps it until it is in the outbox, which then keeps it
         // (see the GC's protect callback).
+        let entry_at = wire::verify(&signed).map(|(_, a)| a.entry.entry_at).unwrap_or(0);
+        self.lock().prefixes.insert_from_raw(&z, entry_at);
         let tag = self.store.add_bytes(z).temp_tag().await?;
         ensure!(tag.hash().as_bytes() == &hash, "stored under another hash");
         self.lock().push_outbox(hash, signed);
@@ -601,14 +677,42 @@ impl Shared {
     }
 
     /// A replay from the first of `providers` that has it, checked against its hash and length.
+    /// Uses native Bao `ChunkRanges` tail transfer when we already hold `e.prefix_hash` locally!
     async fn fetch_replay(&self, providers: &[EndpointId], e: &Entry, limit: u32) -> Result<(Vec<sm64_binds::GamePad>, Vec<u8>)> {
         let cap = e.frames.min(limit);
         ensure!(e.frames <= limit, "replay of {} frames (limit {limit})", e.frames);
+        let cached_prefix = if e.prefix_frames > 0
+            && e.prefix_frames < e.frames
+            && e.prefix_frames % wire::FRAMES_PER_CHUNK == 0
+        {
+            self.lock().prefixes.get(e.prefix_frames, e.prefix_hash)
+        } else {
+            None
+        };
         let mut r = Err(anyhow!("no providers"));
         for &p in providers {
+            if let Some(ref pfx) = cached_prefix {
+                let start_chunk = (e.prefix_frames / wire::FRAMES_PER_CHUNK) as u64;
+                let total_bytes = wire::max_packed(e.frames);
+                if let Ok(tail) = self.get_blob_tail(p, e.hash, start_chunk, total_bytes).await {
+                    let mut full = Vec::with_capacity(pfx.len() + tail.len());
+                    full.extend_from_slice(pfx);
+                    full.extend_from_slice(&tail);
+                    if let Ok(pads) = wire::unpack(&e.hash, &full, cap)
+                        && pads.len() == e.frames as usize
+                    {
+                        let mut st = self.lock();
+                        st.stats.bao_tail_hits += 1;
+                        st.stats.bao_bytes_saved += pfx.len() as u64;
+                        st.prefixes.insert_from_raw(&full, e.entry_at);
+                        return Ok((pads, full));
+                    }
+                }
+            }
             r = self.get_blob(p, e.hash, wire::max_packed(cap)).await.and_then(|z| {
                 let pads = wire::unpack(&e.hash, &z, cap)?;
                 ensure!(pads.len() == e.frames as usize, "replay has {} frames (announced {})", pads.len(), e.frames);
+                self.lock().prefixes.insert_from_raw(&z, e.entry_at);
                 Ok((pads, z))
             });
             if r.is_ok() {
@@ -616,6 +720,60 @@ impl Shared {
             }
         }
         r
+    }
+
+    /// Host-only: signs and publishes an Atlas JSON hotfix into the local `iroh-blobs`
+    /// store so peers trusting this node's public key can fetch & hot-reload it.
+    pub async fn publish_atlas(&self, json_bytes: Vec<u8>) -> Result<wire::AtlasUpdate> {
+        ensure!(
+            !json_bytes.is_empty() && json_bytes.len() <= wire::MAX_ATLAS_BYTES as usize,
+            "atlas size {} out of bounds",
+            json_bytes.len()
+        );
+        let hash: Hash = *blake3::hash(&json_bytes).as_bytes();
+        let next_seq = self.lock().atlas.as_ref().map_or(1, |(u, _, _)| u.seq + 1);
+        let update = wire::AtlasUpdate { seq: next_seq, hash, size: json_bytes.len() as u32 };
+        let signed = Arc::new(wire::sign_atlas(self.ep.secret_key(), &update)?);
+        let raw = Arc::new(json_bytes);
+        let tag = self.store.add_bytes(raw.to_vec()).temp_tag().await?;
+        ensure!(tag.hash().as_bytes() == &hash, "atlas stored under another hash");
+        {
+            let mut st = self.lock();
+            st.atlas = Some((update.clone(), signed, raw));
+        }
+        drop(tag);
+        Ok(update)
+    }
+
+    /// Peer-side: asks `id` for a host-signed Atlas hotfix; verifies signature
+    /// strictly against `cfg.trust_host`, enforces monotone `seq`, and downloads
+    /// & BLAKE3-verifies the JSON bytes over `iroh-blobs`.
+    pub async fn fetch_atlas(&self, id: EndpointId) -> Result<Option<(wire::AtlasUpdate, Vec<u8>)>> {
+        let Some(trusted) = self.cfg.trust_host else {
+            return Ok(None);
+        };
+        let Resp::Atlas(Some(signed_bytes)) = self.request(id, &Req::Atlas).await? else {
+            return Ok(None);
+        };
+        let update = wire::verify_atlas(&signed_bytes, &trusted)?;
+        let cur_seq = self.lock().atlas.as_ref().map_or(0, |(u, _, _)| u.seq);
+        if update.seq <= cur_seq {
+            return Ok(None);
+        }
+        let json = self.get_blob(id, update.hash, update.size as u64).await?;
+        ensure!(json.len() == update.size as usize, "atlas size mismatch");
+        ensure!(blake3::hash(&json).as_bytes() == &update.hash, "atlas hash mismatch");
+        let signed = Arc::new(signed_bytes);
+        let raw = Arc::new(json.clone());
+        let tag = self.store.add_bytes(json.clone()).temp_tag().await?;
+        ensure!(tag.hash().as_bytes() == &update.hash, "atlas stored under another hash");
+        {
+            let mut st = self.lock();
+            st.atlas = Some((update.clone(), signed, raw));
+            st.stats.atlas_updates += 1;
+        }
+        drop(tag);
+        Ok(Some((update, json)))
     }
 
     /// Asks `id` for its best replays and queues what could beat ours.
@@ -648,7 +806,9 @@ impl Shared {
             Some((signed, z)) => (blake3::hash(&z).into(), signed, z),
             None => {
                 let (hash, z) = wire::pack(&b.pads);
-                let entry = Entry { seq: 0, hash, frames: b.pads.len() as u32, novelty: 0.0, zone: b.zone, entry_at: b.entry_at, kind: b.kind, rank: b.rank };
+                let (prefix_frames, prefix_hash) = wire::prefix_checkpoint(&z, b.entry_at);
+                self.lock().prefixes.insert_from_raw(&z, b.entry_at);
+                let entry = Entry { seq: 0, hash, frames: b.pads.len() as u32, novelty: 0.0, zone: b.zone, entry_at: b.entry_at, kind: b.kind, rank: b.rank, prefix_frames, prefix_hash };
                 let signed = wire::sign(self.ep.secret_key(), &Announce { addr: self.ep.addr(), entry, nonce: rand::random() })?;
                 (hash, Arc::new(signed), Arc::new(z))
             }
@@ -705,6 +865,7 @@ impl Shared {
                 let refer = st.scorer.top(3).into_iter().filter_map(|k| st.peers.get(&k)?.addr.clone()).collect();
                 Resp::Feed { items, next, refer }
             }
+            Req::Atlas => Resp::Atlas(st.atlas.as_ref().map(|(_, signed, _)| signed.to_vec())),
         }
     }
 }
@@ -902,6 +1063,8 @@ impl Node {
             cfg: cfg.clone(),
             view: view.clone(),
             best: BestState::new(&cfg),
+            prefixes: PrefixCache::default(),
+            atlas: None,
         };
         let st = Arc::new(Mutex::new(st));
         // The store keeps the replays in our feed; the rest are collected.
@@ -910,6 +1073,9 @@ impl Node {
             let st = held.lock().unwrap();
             live.extend(st.outbox.iter().map(|o| iroh_blobs::Hash::from_bytes(o.1)));
             live.extend(st.best.slots.iter().flatten().map(|x| iroh_blobs::Hash::from_bytes(x.hash)));
+            if let Some((u, _, _)) = &st.atlas {
+                live.insert(iroh_blobs::Hash::from_bytes(u.hash));
+            }
             Box::pin(async { ProtectOutcome::Continue })
         });
         let store = MemStore::new_with_opts(MemOptions { gc_config: Some(GcConfig { interval: Duration::from_secs(60), add_protected: Some(protect) }) });
@@ -976,12 +1142,13 @@ impl Node {
                         continue;
                     }
                     let (hash, z) = wire::pack(&p.pads);
+                    let (prefix_frames, prefix_hash) = wire::prefix_checkpoint(&z, p.entry_at);
                     let entry = {
                         let mut st = s.lock();
                         if !st.seen.insert(hash) {
                             continue;
                         }
-                        Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, novelty: p.novelty, zone: p.zone, entry_at: p.entry_at, ..Default::default() }
+                        Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, novelty: p.novelty, zone: p.zone, entry_at: p.entry_at, prefix_frames, prefix_hash, ..Default::default() }
                     };
                     let Ok(signed) = wire::sign(s.ep.secret_key(), &Announce { addr: s.ep.addr(), entry, nonce: rand::random() }) else { continue };
                     let signed = Arc::new(signed);
@@ -999,9 +1166,10 @@ impl Node {
                     && !s.cfg.refresh_every.is_zero()
                 {
                     let (hash, z) = wire::pack(&p.pads);
+                    let (prefix_frames, prefix_hash) = wire::prefix_checkpoint(&z, p.entry_at);
                     let entry = {
                         let mut st = s.lock();
-                        st.seen.insert(hash).then(|| Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, zone: p.zone, entry_at: p.entry_at, kind: KIND_REFRESH, ..Default::default() })
+                        st.seen.insert(hash).then(|| Entry { seq: st.seq + 1, hash, frames: p.pads.len() as u32, zone: p.zone, entry_at: p.entry_at, kind: KIND_REFRESH, prefix_frames, prefix_hash, ..Default::default() })
                     };
                     if let Some(entry) = entry
                         && let Ok(signed) = wire::sign(s.ep.secret_key(), &Announce { addr: s.ep.addr(), entry, nonce: rand::random() })
@@ -1574,6 +1742,16 @@ impl Node {
         st.peers.contains_key(id).then(|| (st.scorer.mean(id), st.scorer.tuned_out(id), st.scorer.proven(id)))
     }
 
+    /// Host-only: signs & serves an Atlas JSON hotfix over `iroh-blobs` (`Req::Atlas`).
+    pub async fn publish_atlas(&self, json_bytes: Vec<u8>) -> Result<wire::AtlasUpdate> {
+        self.sh.publish_atlas(json_bytes).await
+    }
+
+    /// Peer-side: fetches and verifies a host-signed Atlas JSON hotfix from `id`.
+    pub async fn fetch_atlas(&self, id: EndpointId) -> Result<Option<(wire::AtlasUpdate, Vec<u8>)>> {
+        self.sh.fetch_atlas(id).await
+    }
+
     pub fn stats(&self) -> Stats {
         self.sh.lock().stats
     }
@@ -1665,6 +1843,8 @@ mod tests {
             cfg: Arc::new(Config::default()),
             view: Arc::default(),
             best: BestState::new(&Config::default()),
+            prefixes: PrefixCache::default(),
+            atlas: None,
         }
     }
 
@@ -1848,6 +2028,90 @@ mod tests {
         let a = peer(&mut st);
         st.offer_best(a, offer_of(KIND_COMPLETION, 1, 1000));
         assert!(st.best.queue.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bao_tail_range_fetch_and_host_signed_atlas_hotfix() -> Result<()> {
+        let host_key = SecretKey::generate();
+        let host_pub = host_key.public();
+
+        let mut c1 = Config::default();
+        c1.local = true;
+        c1.verbose = false;
+        c1.key = host_key;
+        let (n1, _e1) = Node::start(c1).await?;
+
+        let mut c2 = Config::default();
+        c2.local = true;
+        c2.verbose = false;
+        c2.join = vec![n1.addr.clone()];
+        c2.trust_host = Some(host_pub);
+        let (n2, _e2) = Node::start(c2).await?;
+
+        // 1. Seed n2's local prefix cache with a shared 2,048-frame prefix (8 native BLAKE3 chunks).
+        let shared: Vec<sm64_binds::GamePad> = (0..2048u32)
+            .map(|i| sm64_binds::GamePad::new((i % 16) as u16, (i % 64) as i8, -((i % 64) as i8)))
+            .collect();
+        let mut full = shared.clone();
+        // Append a new 300-frame tail (2 chunks = 1,200 bytes vs 9,392 bytes total!).
+        for i in 0..300 {
+            full.push(sm64_binds::GamePad::new(0x8000, (i % 50) as i8, 40));
+        }
+        let (full_hash, full_raw) = wire::pack(&full);
+        let (pf, ph) = wire::prefix_checkpoint(&full_raw, 2048);
+        assert_eq!(pf, 2048);
+        n2.sh.lock().prefixes.insert_from_raw(&full_raw[..2048 * 4 + 4], 2048);
+
+        // Publish full replay on n1's iroh-blobs store.
+        let entry = Entry {
+            seq: 1,
+            hash: full_hash,
+            frames: full.len() as u32,
+            novelty: 1.0,
+            zone: 0,
+            entry_at: 2048,
+            kind: KIND_NEW,
+            rank: 0,
+            prefix_frames: pf,
+            prefix_hash: ph,
+        };
+        let signed = Arc::new(wire::sign(
+            n1.sh.ep.secret_key(),
+            &Announce { addr: n1.addr.clone(), entry: entry.clone(), nonce: 1 },
+        )?);
+        n1.sh.hold(full_hash, full_raw.clone(), signed).await?;
+
+        // Fetch on n2: MUST take the Bao tail ChunkRanges fast path, saving all 8,192 prefix bytes!
+        let (got_pads, got_raw) = n2.sh.fetch_replay(&[n1.sh.ep.id()], &entry, 10_000).await?;
+        assert_eq!(got_pads, full);
+        assert_eq!(got_raw, full_raw);
+        let st2 = n2.stats();
+        assert_eq!(st2.bao_tail_hits, 1, "expected native Bao tail ChunkRanges hit");
+        assert_eq!(st2.bao_bytes_saved, 2048 * 4, "expected exact 8,192 prefix bytes skipped over wire");
+
+        // 2. Host-signed Atlas hotfix: n1 publishes Atlas JSON -> n2 verifies & downloads it!
+        let atlas_v1 = br#"{"name":"hotfix_v1","root":{"kind":"Root"}}"#.to_vec();
+        let u1 = n1.publish_atlas(atlas_v1.clone()).await?;
+        assert_eq!(u1.seq, 1);
+        let got = n2.fetch_atlas(n1.sh.ep.id()).await?.expect("trusted host atlas must be accepted");
+        assert_eq!(got.0, u1);
+        assert_eq!(got.1, atlas_v1);
+        // Same seq again -> None (no redundant reload).
+        assert!(n2.fetch_atlas(n1.sh.ep.id()).await?.is_none());
+
+        // Untrusted stranger publishing an atlas MUST be rejected by n2!
+        let mut c3 = Config::default();
+        c3.local = true;
+        c3.verbose = false;
+        let (n3, _e3) = Node::start(c3).await?;
+        n2.sh.learn(n3.sh.ep.id(), Some(n3.addr.clone()), 0.0, true);
+        let _ = n3.publish_atlas(br#"{"name":"evil","root":{"kind":"Root"}}"#.to_vec()).await?;
+        assert!(n2.fetch_atlas(n3.sh.ep.id()).await.is_err(), "stranger-signed atlas must be rejected");
+
+        n3.shutdown().await?;
+        n2.shutdown().await?;
+        n1.shutdown().await?;
+        Ok(())
     }
 
 }

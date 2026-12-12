@@ -8,16 +8,25 @@
 //! - Replays are iroh-blobs (`iroh_blobs::ALPN`), fetched from their author or
 //!   from any peer that relayed them.
 //!
-//! A replay is its pads as `.m64` frames (4 bytes, big-endian buttons then
-//! stick x, y), lz4-compressed; its hash is the BLAKE3 of the compressed bytes
-//! (the iroh-blobs hash), so it is checked on arrival whoever served it.
+//! A replay is its raw `.m64` frames (4 bytes per frame, big-endian buttons
+//! then stick x, y), aligned 1-to-1 with BLAKE3's native 1,024-byte Bao leaf
+//! chunks (`256` frames = `1,024` bytes). Its hash is the BLAKE3 of the raw
+//! bytes (the `iroh-blobs` hash), so peers holding a shared 256-frame prefix
+//! can fetch ONLY the tail `ChunkRanges` with a native Bao Merkle proof!
 
 use anyhow::{Context, Result, bail, ensure};
 use iroh::{EndpointAddr, PublicKey, SecretKey, Signature};
 use serde::{Deserialize, Serialize};
 use sm64_binds::GamePad;
 
-pub const ALPN: &[u8] = b"venturi-p2p/3";
+pub const ALPN: &[u8] = b"venturi-p2p/4";
+
+/// Exact SM64 frames per 1,024-byte BLAKE3 / Bao leaf chunk (`256 * 4 = 1024`).
+pub const FRAMES_PER_CHUNK: u32 = 256;
+/// Hard cap on signed Atlas JSON hot-updates (`8 MiB`, matching `--atlas-url`).
+pub const MAX_ATLAS_BYTES: u32 = 8 * 1024 * 1024;
+/// Hard cap on a serialized signed [`AtlasUpdate`] header.
+pub const MAX_ATLAS_UPDATE_BYTES: usize = 512;
 
 /// What an [`Entry`] is. Only `NEW` claims to be news (and is scored as such).
 pub const KIND_NEW: u8 = 0;
@@ -55,6 +64,26 @@ pub struct Entry {
     /// A hint, never trusted. Best entries: how far the replay is
     /// (`Archive::progress_rank`). Refreshes: the atlas group it is the fastest to.
     pub rank: u64,
+    /// Largest 256-frame-aligned (`FRAMES_PER_CHUNK`) prefix boundary for Bao
+    /// tail `ChunkRanges` fetching (0 when replay < 256 frames).
+    pub prefix_frames: u32,
+    /// BLAKE3 hash of `raw_frames[..prefix_frames * 4]`; peers holding this
+    /// prefix locally fetch ONLY chunks `prefix_frames / 256..` over `iroh-blobs`.
+    pub prefix_hash: Hash,
+}
+
+/// Host-only signed Atlas JSON hotfix announcement. Peers with `--trust-host`
+/// verify the signature against the pinned host `PublicKey`, enforce strictly
+/// increasing `seq`, fetch `hash` over `iroh-blobs`, validate the Atlas JSON,
+/// and consolidate their archive under the new lenses without restarting.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct AtlasUpdate {
+    /// Strictly increasing host revision counter (rejects replay/downgrade).
+    pub seq: u64,
+    /// BLAKE3 (`iroh-blobs`) hash of the raw Atlas JSON bytes.
+    pub hash: Hash,
+    /// Exact byte size of the Atlas JSON (`<= MAX_ATLAS_BYTES`).
+    pub size: u32,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -72,6 +101,8 @@ pub enum Req {
     Feed { since: u64, max: u32 },
     /// The server's best completion and furthest replay (once per connection).
     Best,
+    /// The latest host-signed [`AtlasUpdate`] (if any).
+    Atlas,
 }
 
 #[derive(Serialize, Deserialize, Debug)]
@@ -83,6 +114,8 @@ pub enum Resp {
     /// Signed announces (see [`sign`]; the author's own signature if the server
     /// is passing on a replay it played), `KIND_COMPLETION` and `KIND_FRONTIER`.
     Best { completion: Option<Vec<u8>>, frontier: Option<Vec<u8>> },
+    /// Host-signed [`AtlasUpdate`] bytes (verified strictly against `trust_host`).
+    Atlas(Option<Vec<u8>>),
     /// Best is off, or asked too often.
     Unavailable,
 }
@@ -115,6 +148,29 @@ pub fn verify(bytes: &[u8]) -> Result<(PublicKey, Announce)> {
     Ok((s.from, a))
 }
 
+/// Sign a host-only [`AtlasUpdate`] with the host's Ed25519 secret key.
+pub fn sign_atlas(key: &SecretKey, u: &AtlasUpdate) -> Result<Vec<u8>> {
+    ensure!(u.size > 0 && u.size <= MAX_ATLAS_BYTES, "atlas size {} out of range", u.size);
+    let data = postcard::to_stdvec(u)?;
+    let sig = key.sign(&data).to_bytes().to_vec();
+    Ok(postcard::to_stdvec(&Signed { from: key.public(), data, sig })?)
+}
+
+/// Verify a host-signed [`AtlasUpdate`] strictly against `trusted_host`.
+/// Rejects any signature from a different key, tampered payload, or oversized atlas.
+pub fn verify_atlas(bytes: &[u8], trusted_host: &PublicKey) -> Result<AtlasUpdate> {
+    ensure!(bytes.len() <= MAX_ATLAS_UPDATE_BYTES, "atlas update too large: {} bytes", bytes.len());
+    let (s, rest): (Signed, _) = postcard::take_from_bytes(bytes)?;
+    ensure!(rest.is_empty(), "trailing bytes in signed atlas update");
+    ensure!(&s.from == trusted_host, "atlas update signed by untrusted peer");
+    let sig: [u8; Signature::LENGTH] = s.sig.as_slice().try_into().context("signature length")?;
+    s.from.verify(&s.data, &Signature::from_bytes(&sig))?;
+    let (u, rest): (AtlasUpdate, _) = postcard::take_from_bytes(&s.data)?;
+    ensure!(rest.is_empty(), "trailing bytes in atlas update");
+    ensure!(u.size > 0 && u.size <= MAX_ATLAS_BYTES, "atlas size {} out of range", u.size);
+    Ok(u)
+}
+
 pub fn frames_bytes(pads: &[GamePad]) -> Vec<u8> {
     pads.iter().flat_map(|p| {
         let b = p.button.to_be_bytes();
@@ -122,29 +178,48 @@ pub fn frames_bytes(pads: &[GamePad]) -> Vec<u8> {
     }).collect()
 }
 
-/// (hash, compressed) of a replay.
+/// Raw 4-byte-per-frame replay payload aligned to 1,024-byte (256-frame) BLAKE3/Bao chunks.
 pub fn pack(pads: &[GamePad]) -> (Hash, Vec<u8>) {
-    let z = lz4_flex::compress_prepend_size(&frames_bytes(pads));
-    (*blake3::hash(&z).as_bytes(), z)
+    let raw = frames_bytes(pads);
+    (*blake3::hash(&raw).as_bytes(), raw)
 }
 
-/// The most bytes a compressed replay of `frames` frames can take (lz4's
-/// worst case plus the size prefix).
-pub fn max_packed(frames: u32) -> u64 {
-    let raw = frames as u64 * 4;
-    raw + raw / 255 + 16 + 4
-}
-
-/// The pads of a compressed replay, if it is `hash` and at most `max_frames` long.
-pub fn unpack(hash: &Hash, z: &[u8], max_frames: u32) -> Result<Vec<GamePad>> {
-    ensure!(z.len() >= 4, "short replay");
-    ensure!(blake3::hash(z).as_bytes() == hash, "hash mismatch");
-    let n = u32::from_le_bytes(z[..4].try_into().unwrap());
-    if n == 0 || n % 4 != 0 || n / 4 > max_frames {
-        bail!("replay of {} bytes (limit {max_frames} frames)", n);
+/// Computes the 256-frame-aligned Bao prefix checkpoint `(prefix_frames, prefix_hash)`
+/// for a raw frame buffer (`4` bytes/frame). Uses `entry_at` rounded down to a
+/// `FRAMES_PER_CHUNK` boundary when positive (or the last full chunk strictly
+/// before the end of the replay when `entry_at == 0`).
+pub fn prefix_checkpoint(raw: &[u8], entry_at: u32) -> (u32, Hash) {
+    let total_frames = (raw.len() / 4) as u32;
+    if total_frames <= FRAMES_PER_CHUNK {
+        return (0, [0u8; 32]);
     }
-    let raw = lz4_flex::decompress_size_prepended(z)?;
-    ensure!(raw.len() == n as usize && raw.len() % 4 == 0, "replay decompressed to {} bytes (header {n})", raw.len());
+    let anchor = if entry_at >= FRAMES_PER_CHUNK && entry_at < total_frames {
+        entry_at
+    } else {
+        total_frames - 1
+    };
+    let pf = (anchor / FRAMES_PER_CHUNK) * FRAMES_PER_CHUNK;
+    if pf == 0 {
+        return (0, [0u8; 32]);
+    }
+    let h = *blake3::hash(&raw[..pf as usize * 4]).as_bytes();
+    (pf, h)
+}
+
+/// Exact raw byte size of `frames` frames (`4` bytes/frame).
+pub fn max_packed(frames: u32) -> u64 {
+    frames as u64 * 4
+}
+
+/// The pads of a raw 4-byte-per-frame replay, if its BLAKE3 matches `hash` and
+/// it is at most `max_frames` long.
+pub fn unpack(hash: &Hash, raw: &[u8], max_frames: u32) -> Result<Vec<GamePad>> {
+    ensure!(!raw.is_empty() && raw.len() % 4 == 0, "bad replay length: {} bytes", raw.len());
+    let frames = (raw.len() / 4) as u32;
+    if frames > max_frames {
+        bail!("replay of {} bytes (limit {max_frames} frames)", raw.len());
+    }
+    ensure!(blake3::hash(raw).as_bytes() == hash, "hash mismatch");
     Ok(raw.chunks_exact(4).map(|c| GamePad::new(u16::from_be_bytes([c[0], c[1]]), c[2] as i8, c[3] as i8)).collect())
 }
 
@@ -162,6 +237,28 @@ mod tests {
         assert!(unpack(&h, &z, 499).is_err(), "over the frame limit");
         let (h2, _) = pack(&pads[1..]);
         assert!(unpack(&h2, &z, 500).is_err(), "served under another hash");
+        // Native 256-frame (1,024-byte) BLAKE3/Bao prefix checkpoint:
+        assert_eq!(z.len(), 500 * 4);
+        let (pf, ph) = prefix_checkpoint(&z, 300);
+        assert_eq!(pf, FRAMES_PER_CHUNK);
+        assert_eq!(ph, *blake3::hash(&z[..FRAMES_PER_CHUNK as usize * 4]).as_bytes());
+    }
+
+    #[test]
+    fn host_signed_atlas_update_rejects_untrusted_and_tampered() {
+        let host = SecretKey::generate();
+        let stranger = SecretKey::generate();
+        let json = br#"{"name":"test","root":{"kind":"Root"}}"#;
+        let u = AtlasUpdate { seq: 7, hash: *blake3::hash(json).as_bytes(), size: json.len() as u32 };
+        let signed = sign_atlas(&host, &u).unwrap();
+        assert_eq!(verify_atlas(&signed, &host.public()).unwrap(), u);
+        // Any other peer's signature MUST be rejected even with identical payload!
+        let forged = sign_atlas(&stranger, &u).unwrap();
+        assert!(verify_atlas(&forged, &host.public()).is_err());
+        // Tampered byte MUST be rejected!
+        let mut bad = signed.clone();
+        bad[10] ^= 0xFF;
+        assert!(verify_atlas(&bad, &host.public()).is_err());
     }
 
     #[test]
