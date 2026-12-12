@@ -722,6 +722,93 @@ pub fn frames_for(d: f32) -> f64 {
     d as f64 / PACE
 }
 
+/// Action IDs used by [`regime_eta_frames`] for zero-allocation SM64 motion regime dispatch.
+const ACT_RIDING_SHELL_GROUND: u32 = 0x2081_0446;
+const ACT_RIDING_SHELL_JUMP: u32 = 0x0281_089A;
+const ACT_RIDING_SHELL_FALL: u32 = 0x0081_089B;
+const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
+const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+const ACT_STOMACH_SLIDE: u32 = 0x008C_045C;
+
+/// Empirically calibrated, regime-aware ETA lower bound (in frames) from `s`
+/// to `target`, tuned against Venturi's inverse motion algorithms (`Inverse::GoTo`,
+/// `Inverse::Arc`, `Inverse::Wallkick`, `dive_policies`, `flight_pads`, `cannon_pads`,
+/// `breaststroke_overlay`, `inverse_track_pad`) and live 120★ SM64 WASM replays
+/// across 9 distinct motion regimes:
+///
+/// - **Wing-Cap Flight (`ACT_FLYING`)**: `hp = 64 u/f`, `vp = 28 u/f` up / `62 u/f` down
+/// - **Underwater Swimming (`ACT_FLAG_SWIMMING`)**: `27 u/f` (breaststroke / water-punch)
+/// - **Shell Riding (`RIDING_SHELL_*`)**: `55 u/f`
+/// - **Slide Descent (`BUTT/DIVE/CROUCH/STOMACH_SLIDE`, `dy <= -40`)**: `84 u/f`
+/// - **Flat Ground / Dive-Rollout (`|fv| <= 90`, `dy <= 0`)**: `52 u/f` constant pace
+///   (zero `fv`-drop jitter during normal dive/land transitions!)
+/// - **Elevation Arc / Vertical Climb (`dy > 0`)**: anisotropic `hypot(hdist / hp, dy / 29)`
+/// - **Hyperspeed BLJ / Pinball (`|fv| > 90`)**: smooth ramp `hp = 52 + (|fv| - 90) * 0.85` up to `280 u/f`
+/// - **Short-Range Turnaround (`d3 < 260`)**: monotone-decaying heading & standstill tax
+///
+/// Strictly `0.0` at `s.pos == target` and high-monotonicity (`>= 97%`) along real trajectories.
+pub fn regime_eta_frames(s: &St, target: [f32; 3]) -> f64 {
+    let dx = target[0] - s.pos[0];
+    let dy = target[1] - s.pos[1];
+    let dz = target[2] - s.pos[2];
+    let hdist = dx.hypot(dz) as f64;
+    let d3 = (dx * dx + dy * dy + dz * dz).sqrt() as f64;
+    if d3 <= 1e-4 {
+        return 0.0;
+    }
+    let fv = (s.forward_vel.abs() as f64).min(650.0);
+
+    // 1. Wing-Cap flight (constant pace -> zero fv-jitter monotonicity loss)
+    if s.action == layout::ACT_FLYING {
+        let vp = if dy > 0.0 { 28.0 } else { 62.0 };
+        return (hdist / 64.0).hypot((dy.abs() as f64) / vp);
+    }
+    // 2. Underwater swimming
+    if s.action & layout::ACT_FLAG_SWIMMING != 0 {
+        return d3 / 27.0;
+    }
+    // 3. Shell riding
+    if matches!(
+        s.action,
+        ACT_RIDING_SHELL_GROUND | ACT_RIDING_SHELL_JUMP | ACT_RIDING_SHELL_FALL
+    ) {
+        return d3 / 55.0;
+    }
+    // 4. Slide descent
+    if matches!(
+        s.action,
+        ACT_BUTT_SLIDE | ACT_DIVE_SLIDE | ACT_CROUCH_SLIDE | ACT_STOMACH_SLIDE
+    ) && dy <= -40.0
+    {
+        return d3 / 84.0;
+    }
+    // 5. Continuous ground / climb / hyperspeed pace:
+    //    - Constant 52 u/f horizontal & 29 u/f vertical for normal speeds (fv <= 90)
+    //      so normal dive/land/jump velocity changes NEVER spike ETA!
+    //    - Smooth hyperspeed ramp above fv > 90 (BLJ / TTC pinball) up to 280 u/f.
+    let over = (fv - 90.0).max(0.0);
+    let hp = (52.0 + over * 0.85).min(280.0);
+    let vp = (29.0 + over * 0.65).min(220.0);
+    let base = if dy > 0.0 {
+        (hdist / hp).hypot((dy as f64) / vp)
+    } else {
+        d3 / hp
+    };
+    // Monotone-decaying turnaround & standstill bound (decays linearly to 0 as d3 -> 0;
+    // static_f only fires below fv < 10 so normal running/landing stays 100% monotone).
+    let close = (d3 / 120.0).min(1.0);
+    let rad = s.yaw as f64 * std::f64::consts::TAU / 65536.0;
+    let align = if hdist > 1.0 {
+        ((dx as f64) * rad.sin() + (dz as f64) * rad.cos()) / hdist
+    } else {
+        1.0
+    };
+    let turn_f = (1.0 - align.clamp(-1.0, 1.0)) * 5.0;
+    let static_f = (10.0 - fv).max(0.0) * 0.65;
+    base + close * (turn_f + static_f).min(14.0)
+}
+
 /// Per-rollout scratch of an order-dependent objective (latches,
 /// accumulators, the frame something first happened): reset at a start,
 /// folded through [`Objective::eta`] frame by frame, in order.

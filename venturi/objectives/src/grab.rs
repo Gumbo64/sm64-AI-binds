@@ -3,7 +3,7 @@
 //! start of throwing it.
 
 use obrrt_core::buttons::B_BUTTON;
-use obrrt_core::{Eta, Mem, Obj, ObjId, Objective, St, dist, frames_for};
+use obrrt_core::{Eta, Mem, Obj, ObjId, Objective, St, dist};
 
 pub struct Grab {
     id: ObjId,
@@ -54,7 +54,7 @@ impl Objective for Grab {
         }
         // Gone without being held (exploded, broken, unloaded): can't be grabbed.
         match self.pos_in(s) {
-            Some(p) => Eta::Frames(frames_for(dist(s.pos, p))),
+            Some(p) => Eta::Frames(obrrt_core::regime_eta_frames(s, p)),
             None => Eta::Lost,
         }
     }

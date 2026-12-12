@@ -375,7 +375,15 @@ impl Objective for Collect {
             static_fall
         };
         let turn_eta = crate::extra::tech::swim::swim_turn_eta(s, target);
-        Eta::Frames(frames_for(crate::walk::dist(s, target).max(s.dist(target))) + fall_est + turn_eta)
+        let direct = s.dist(target);
+        let walk_d = crate::walk::dist(s, target).max(direct);
+        let base_eta = obrrt_core::regime_eta_frames(s, target);
+        let travel_eta = if direct > 1.0 && walk_d > direct * 1.01 {
+            base_eta * (walk_d as f64 / direct as f64)
+        } else {
+            base_eta
+        };
+        Eta::Frames(travel_eta + fall_est + turn_eta)
     }
     fn done_frames(&self, s: &St, _mem: &Mem) -> f64 {
         // G06: the dance starts on landing, so an airborne grab costs its

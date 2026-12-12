@@ -152,7 +152,7 @@ impl Objective for PosDist {
             let down = (y - self.p[1]).max(0.0);
             return Eta::Frames(frames_for(s.hdist(self.p).max(down * 0.5)) + per * up as f64);
         }
-        Eta::Frames(frames_for(d))
+        Eta::Frames(obrrt_core::regime_eta_frames(s, self.p))
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         if let Some(h) = self.leg {

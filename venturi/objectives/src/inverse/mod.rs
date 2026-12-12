@@ -20,7 +20,7 @@ pub use speedbuild::{
 };
 mod solver;
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
-use obrrt_core::{Eta, GamePad, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo};
+use obrrt_core::{Eta, GamePad, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo, regime_eta_frames};
 pub use resolve::{bind, bind_for_search};
 pub use solver::{
     PreStepAnglePlan, adjust_n64_stick, exact_stick_for_yaw, intended_yaw_for_stick,
@@ -420,7 +420,9 @@ impl Objective for InverseGoTo {
             {
                 return Eta::Done;
             }
-            let raw = frames_for((hdist - r).max(0.).hypot((y.abs() - half_y).max(0.))) + 0.01;
+            let raw = regime_eta_frames(s, center).min(
+                frames_for((hdist - r).max(0.).hypot((y.abs() - half_y).max(0.))) * 1.5 + 0.01,
+            ) + 0.01;
             if center[1] - s.pos[1] > 250.0 && s.action == ACT_GROUND_POUND && s.vel[1] <= 0.0 {
                 let start_d = dist(start.pos, center);
                 return Eta::Frames(frames_for(start_d).max(raw) + 40.0);
@@ -441,9 +443,9 @@ impl Objective for InverseGoTo {
         } else if p[1] - s.pos[1] > 250.0 && s.action == ACT_GROUND_POUND && s.vel[1] <= 0.0 {
             // Exclude midair ACT_GROUND_POUND stalls (vy <= 0) from improving ETA when target sits
             // >250u above Mario (prevents straight-up jump + GP stall overhang trap!).
-            Eta::Frames(frames_for(dist(start.pos, p)).max(frames_for(d)) + 40.0)
+            Eta::Frames(frames_for(dist(start.pos, p)).max(regime_eta_frames(s, p)) + 40.0)
         } else {
-            Eta::Frames(frames_for(d) + 0.01)
+            Eta::Frames(regime_eta_frames(s, p) + 0.01)
         }
     }
     fn steer_target(&self, s: &St) -> Option<Point> {
