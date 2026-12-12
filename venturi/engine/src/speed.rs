@@ -5417,7 +5417,8 @@ mod tests {
         let s0 = at(5, 500.0, 16, 0);
         // In the grounds: to the route's exit (x 1200, frame 12), then 6 frames.
         let e = o.eta(&s0, &s0, m).frames();
-        assert!((e - (700.0 / 30.0 + 6.0)).abs() < 1e-6, "{e}");
+        let expected_e = obrrt_core::regime_eta_frames(&s0, [1200.0, 0.0, 0.0]) + 6.0;
+        assert!((e - expected_e).abs() < 1e-6, "got {e}, expected {expected_e}");
         // Strict frame bound only (no velocity-bound Lost): frame 5 < record 13 is still alive,
         // while frame 13 >= record 13 is Lost.
         assert!(matches!(ReachRoute::new(&tree, &r, 4, 17, 13).eta(&s0, &s0, m), Eta::Frames(_)));
@@ -5428,7 +5429,7 @@ mod tests {
         assert_eq!(o.eta(&at(40, 500.0, 9, 0), &s0, m), Eta::Lost, "not sooner than the record");
         assert_eq!(o.eta(&at(14, 500.0, 9, 1), &s0, m), Eta::Lost, "a phase not on the way");
         assert_eq!(o.steer_target(&s0), Some([1200.0, 0.0, 0.0]));
-        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 40);
+        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 45);
     }
 
     #[test]

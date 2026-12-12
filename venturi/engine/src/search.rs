@@ -4740,8 +4740,13 @@ impl Search {
             let start_zone = self.archive.nodes[node].zone;
 
             if want_ga && !cell_busy {
+                let shell_rejump_dead = self
+                    .kinds
+                    .get("Tech::ShellRejump")
+                    .is_some_and(crate::ga::KindStats::is_dead_throttled);
+                let shell_seed_p = if shell_rejump_dead { 0.01 } else { 0.15 };
                 if let Some(seed) = self.speed.as_ref().and_then(|sp| {
-                    if sp.route.guide_mode || sp.shell_seeds.is_empty() || !rng.random_bool(0.15) {
+                    if sp.route.guide_mode || sp.shell_seeds.is_empty() || !rng.random_bool(shell_seed_p) {
                         return None;
                     }
                     let from = self.cfg.speed.from_frame.max(self.cfg.trial_from);

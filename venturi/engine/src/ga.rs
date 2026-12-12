@@ -1415,7 +1415,10 @@ fn eligible_with_bindings_opts(
             {
                 fm = fm.max(RNG_DIAL_HUB_DUST_BURN_WEIGHT);
             }
-            if okind == "Tech::ShellRejump" && shell_window_boost {
+            if okind == "Tech::ShellRejump"
+                && shell_window_boost
+                && !eff_ks.is_some_and(KindStats::is_dead_throttled)
+            {
                 fm *= 5.0;
             }
             let high_wk_boost = high_goto_target
