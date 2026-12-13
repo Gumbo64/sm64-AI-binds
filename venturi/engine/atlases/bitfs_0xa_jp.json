@@ -557,7 +557,7 @@
               {
                 "kind": "Lens",
                 "name": "BitFSBullyInteraction",
-                "doc": "Signed speed within 900u of a Small Bully. Throw drives bully 27 toward the first sinking ridge with a punch and a fast crouch slide. The Launch contact is the bully speed-transfer receiver (inverse::bullyfst): wait on the bridge side of bully 27's home and take a full 20 u/f charge.",
+                "doc": "Signed speed within 900u of a Small Bully. Throw drives bully 27 toward the first sinking ridge or across both valleys to the west ridge, then to its outer edge. The Launch contact is the bully speed-transfer receiver (inverse::bullyfst): wait on the bridge side of bully 27's home and take a full 20 u/f charge.",
                 "params": {
                   "bound_directives": [
                     {
@@ -569,6 +569,28 @@
                         "behavior": "bhvSmallBully",
                         "mode": "Throw",
                         "pos": [1740, -3009, 100]
+                      }
+                    },
+                    {
+                      "kind": "Inverse::EnemyLure",
+                      "weight": 6,
+                      "target": {
+                        "kind": "Contact",
+                        "slot": 27,
+                        "behavior": "bhvSmallBully",
+                        "mode": "Throw",
+                        "pos": [320, -3055, 280]
+                      }
+                    },
+                    {
+                      "kind": "Inverse::EnemyLure",
+                      "weight": 6,
+                      "target": {
+                        "kind": "Contact",
+                        "slot": 27,
+                        "behavior": "bhvSmallBully",
+                        "mode": "Throw",
+                        "pos": [206, -3065, 185]
                       }
                     },
                     {

@@ -1,7 +1,7 @@
 //! Live JP WASM checks for the BitFS 0xA upper-deck audit
 //! (`docs/FABLE_BITFS_0XA_UPPER_DECK.md`).
 //!
-//! Except for the isolated PU diagnostic, each test replays power-on JP movies with **zero RAM edits** and zero A
+//! Except for the isolated placement and PU diagnostics, each test replays power-on JP movies with **zero RAM edits** and zero A
 //! presses in BitFS. The tests skip (pass) when the ROM or the
 //! `runs/bitfs_0xa` movies are absent; override the locations with
 //! `VENTURI_JP_ROM` and `BITFS_0XA_RUNS`.
@@ -332,13 +332,6 @@ fn live_receiver_takes_a_full_charge_toward_the_bridge() -> anyhow::Result<()> {
 #[test]
 fn live_escort() -> anyhow::Result<()> {
     use obrrt_core::{geo, layout};
-    use serde_json::Value;
-    fn interaction(node: &Value) -> Option<&Value> {
-        if node["name"] == "BitFSBullyInteraction" {
-            return Some(&node["params"]["bound_directives"]);
-        }
-        node["children"].as_array()?.iter().find_map(interaction)
-    }
     const PREFIX: u32 = 3867;
     let Some(mut live) = load("v9_bully_pole_f4251_jp.m64")? else {
         return Ok(());
@@ -347,15 +340,7 @@ fn live_escort() -> anyhow::Result<()> {
     let mut prefix = replay(&mut live, A_FREE_FROM as u32, PREFIX)?;
     let mut traj = vec![prefix.pop().unwrap()];
     assert!(prefix.iter().filter(|s| s.zone() == (19, 1)).filter_map(bully).all(|o| o.pos[0] >= 2048.));
-    let atlas: Value = serde_json::from_str(include_str!("../atlases/bitfs_0xa_jp.json"))?;
-    let throw = interaction(&atlas["atlas"])
-        .unwrap()
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["target"]["mode"] == "Throw")
-        .unwrap();
-    let binding = serde_json::from_value(throw.clone())?;
+    let binding = throw_binding(1740)?;
     let obj = obrrt_objectives::inverse::bind(&traj[0], &[], &binding, None).expect("escort");
     assert!(obj.base_criteria(&traj[0]));
     let (budget, policy) = obj
@@ -419,6 +404,167 @@ fn live_escort() -> anyhow::Result<()> {
         let path = PathBuf::from(dir).join("v12_bully_escort_west_jp.m64");
         venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
         assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
+    }
+    Ok(())
+}
+
+fn throw_binding(x: i32) -> anyhow::Result<obrrt_core::target::BoundDirective> {
+    use serde_json::Value;
+    fn interaction(node: &Value) -> Option<&Value> {
+        if node["name"] == "BitFSBullyInteraction" {
+            return Some(&node["params"]["bound_directives"]);
+        }
+        node["children"].as_array()?.iter().find_map(interaction)
+    }
+    let atlas: Value = serde_json::from_str(include_str!("../atlases/bitfs_0xa_jp.json"))?;
+    let throw = interaction(&atlas["atlas"])
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["target"]["mode"] == "Throw" && v["target"]["pos"][0] == x)
+        .unwrap();
+    Ok(serde_json::from_value(throw.clone())?)
+}
+
+#[test]
+fn live_west_ridge() -> anyhow::Result<()> {
+    use obrrt_core::{geo, layout};
+    const PREFIX: u32 = 3951;
+    let Some(mut live) = load("v12_bully_escort_west_jp.m64")? else { return Ok(()) };
+    let trace = std::env::var_os("BITFS_0XA_TRACE").is_some();
+    let mut traj = replay(&mut live, if trace { 3867 } else { PREFIX }, PREFIX)?;
+    if trace {
+        for s in &traj {
+            let b = bully(s).unwrap();
+            eprintln!("{} {:?} {} {} {:?}", s.frame, b.pos, b.action, b.timer, s.pos);
+        }
+    }
+    live.pads.truncate(PREFIX as usize);
+    let initial = bully(traj.last().unwrap()).unwrap();
+    assert_eq!((initial.slot, initial.pos[0]), (27, 1696.0895));
+    let mut west = (PREFIX, initial.pos);
+    for (target, end) in [(320, 4322), (206, 4552)] {
+        let start = traj.len() - 1;
+        let obj =
+            obrrt_objectives::inverse::bind(&traj[start], &[], &throw_binding(target)?, None).expect("west escort");
+        let (budget, policy) =
+            obj.gen0_policies_with_buttons(&traj[start], ButtonConstraints::new(A_BUTTON, 0)?).remove(0);
+        let mut mem = Mem::default();
+        for _ in 0..budget {
+            let pad = policy.pad(&traj[start..], &live.pads[traj[start].frame as usize..]);
+            live.game.step_game(pad)?;
+            live.pads.push(pad);
+            let s = read_state(&live.game, live.pads.len() as u32, true);
+            let b = bully(&s).unwrap();
+            let ridge =
+                s.objects().iter().find(|o| o.slot == 81 && o.bhv_name() == "bhvBitfsSinkingPlatforms").unwrap();
+            let ptr = layout::addrs().gObjectPool + u32::from(ridge.slot) * layout::OBJECT_SIZE as u32;
+            let floors = live.game.with_memory(|ram| geo::platform_floors(ram, ptr));
+            if trace {
+                eprintln!("{} {:?} {} {} {:?}", s.frame, b.pos, b.action, b.timer, s.pos);
+            }
+            if matches!(s.frame, 4032 | 4306 | 4322 | 4534 | 4552) {
+                let [x, y, z] = b.pos;
+                let floor = geo::floor_below(&floors, x.trunc(), z.trunc(), y + 78.).unwrap();
+                assert!(floor > -3071. && (floor - y).abs() < 2., "f{} y={y} floor={floor}", s.frame);
+            }
+            assert_eq!((s.zone(), b.slot, b.id), ((19, 1), 27, initial.id));
+            assert!(s.health > 0xff && (0..=3).contains(&b.action) && !floors.is_empty());
+            if b.pos[0] < west.1[0] {
+                west = (s.frame, b.pos);
+            }
+            let eta = obj.eta(&s, &traj[start], &mut mem);
+            assert_ne!(eta, Eta::Lost);
+            traj.push(s);
+            if eta == Eta::Done {
+                break;
+            }
+        }
+        let last = traj.last().unwrap();
+        assert_eq!(last.frame, end);
+        assert_eq!(bully(last).unwrap().action, bullyfst::BULLY_ACT_CHASE);
+        assert_eq!(last.health, 0x880);
+    }
+    eprintln!("west {west:?}");
+    assert_eq!(west, (4534, [206.31088, -3065., 195.85358]));
+    assert_eq!(bully(traj.last().unwrap()).unwrap().pos, [211.87892, -3064.9092, 180.97302]);
+    assert_eq!(a_presses(&live.pads), 0);
+    if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
+        let path = PathBuf::from(dir).join("v13_bully_escort_shelf_jp.m64");
+        venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
+        assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
+    }
+    Ok(())
+}
+
+/// Isolated placements only. Never pass a modified game to the movie writer.
+#[test]
+fn diagnostic_bully_support() -> anyhow::Result<()> {
+    use obrrt_core::layout::*;
+    // Set the initial knockback only. All subsequent movement, floor
+    // selection, recovery and death are performed by the JP game.
+    fn knock(live: &mut Live, start: u32, pos: [f32; 3], yaw: i32, ticks: u32) -> anyhow::Result<Vec<St>> {
+        let s = read_state(&live.game, start, true);
+        let b = bully(&s).unwrap();
+        assert_eq!(b.slot, 27);
+        let base = addrs().gObjectPool as usize + b.slot as usize * OBJECT_SIZE;
+        let ro = live.game.read_only_memory();
+        let pristine = live.game.save_state();
+        let mut bytes = pristine.as_bytes().to_vec();
+        for (field, word) in [
+            (OBJ_oPosX, pos[0].to_bits()),
+            (OBJ_oPosY, pos[1].to_bits()),
+            (OBJ_oPosZ, pos[2].to_bits()),
+            (OBJ_oForwardVel, (3392. / SMALL_BULLY_RADIUS).to_bits()),
+            (OBJ_oVelY, 0),
+            (OBJ_oMoveAngleYaw, yaw as u32),
+            (OBJ_oFaceAngleYaw, yaw as u32),
+            (OBJ_oAction, bullyfst::BULLY_ACT_KNOCKBACK as u32),
+        ] {
+            let off = 44 + base + field - ro.len();
+            bytes[off..off + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        live.game.load_state(&sm64_binds::SaveState::from_bytes(bytes)?)?;
+        let mut trace = Vec::new();
+        for f in start + 1..=start + ticks {
+            live.game.step_game(GamePad::default())?;
+            let s = read_state(&live.game, f, true);
+            assert_eq!(bully(&s).unwrap().id, b.id);
+            trace.push(s);
+        }
+        live.game.load_state(&pristine)?;
+        Ok(trace)
+    }
+    if let Some(mut live) = load("v12_bully_escort_west_jp.m64")? {
+        replay(&mut live, 3867, 3867)?;
+        for start in [[2860., -2764., 61.], [1200., -2457., -920.]] {
+            let trace = knock(&mut live, 3867, start, -32768, 18)?;
+            let peak = bully(&trace[8]).unwrap();
+            assert!((peak.pos[1] - start[1] - 169.).abs() < 2.);
+            assert!(bully(&trace[17]).unwrap().pos[2] > peak.pos[2]);
+        }
+    }
+    if let Some(mut live) = load("v13_bully_escort_shelf_jp.m64")? {
+        replay(&mut live, 4280, 4280)?;
+        let trace = knock(&mut live, 4280, [251., -3057., 287.], -16384, 3)?;
+        let b = bully(&trace[2]).unwrap();
+        assert_eq!((b.action, b.pos[1]), (100, -3071.));
+        assert!((135.0..136.0).contains(&b.pos[0]));
+    }
+    if let Some(mut live) = load("v5_track_full_hp_f3682_jp.m64")? {
+        replay(&mut live, 3656, 3656)?;
+        let trace = knock(&mut live, 3656, [-270., -2866., 80.], -16384, 45)?;
+        let track = |s: &St| s.objects().iter().find(|o| o.bhv_name() == "bhvPlatformOnTrack").unwrap().pos;
+        let before = &trace[23];
+        let after = &trace[33];
+        let a = bully(before).unwrap();
+        let b = bully(after).unwrap();
+        assert!(a.pos[0] < -608. && a.pos[1] == -2867. && b.pos[1] == -2867.);
+        assert!((track(before)[0] - track(after)[0] - 100.).abs() < 0.01);
+        assert!((before.pos[0] - after.pos[0] - 100.).abs() < 0.01);
+        assert!((a.pos[0] - b.pos[0]).abs() < 2.);
+        assert_eq!(bully(&trace[44]).unwrap().action, 100);
     }
     Ok(())
 }
