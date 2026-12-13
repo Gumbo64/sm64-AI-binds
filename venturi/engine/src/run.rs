@@ -112,6 +112,8 @@ pub struct Args {
     pub harvest: Option<crate::config::Harvest>,
     /// `--no-auto-speed`: never enter auto-speedup epochs or live-promote into solved regime.
     pub no_auto_speed: bool,
+    /// Apply discounted lane rewards to Op 10.
+    pub ts_frontier: bool,
     /// `--promote-under <frames>`: only live-promote a goal completion strictly faster than this.
     pub promote_under: Option<u32>,
     /// `--max-save-mb <MB>`: auto-speedup compacts the archive above this (4096).
@@ -186,6 +188,7 @@ pub fn atlas_search_help() -> &'static str {
         "  --only-kinds <csv>           Restrict GA to these Directive kinds\n",
         "  --save-budget-mb <MB>        Save-state RAM cap in MB (default 2048; 0 = unbounded)\n",
         "  --max-save-mb <MB>           Auto-speedup archive compaction threshold (default 4096)\n",
+        "  --ts-frontier                Weight GPU Thompson draws by recent lane rewards (default off)\n",
         "  --no-auto-speed              Never enter auto-speedup epochs or live-promote into solved regime\n",
         "  --promote-under <frames>     Only live-promote a goal completion strictly under <frames>\n",
         "  --grid-add <k>               Coarsen every atlas grid_log2 by k\n",
@@ -247,6 +250,7 @@ impl Args {
         let (mut load_m64, mut export_m64, mut atlas_flag, mut matrix_seeds) = (None, None, None, None);
         let (mut guide_m64, mut guide_rom, mut guide_from, mut guide_to) = (None, None, None, None);
         let mut keep_guide = false;
+        let mut ts_frontier = false;
         let (mut validate_atlas, mut json) = (false, false);
         let (mut corridor, mut only_kinds, mut save_budget_mb, mut threads, mut prop, mut speed_explore) =
             (None, None, None, None, None, None);
@@ -319,6 +323,7 @@ impl Args {
                 "--select" => select = Some(Select::parse(&val()?)?),
                 "--ga-target" => ga_target = Some(GaTarget::parse(&val()?)?),
                 "--harvest" => harvest = Some(crate::config::Harvest::parse(&val()?)?),
+                "--ts-frontier" => ts_frontier = true,
                 "--no-auto-speed" => no_auto_speed = true,
                 "--promote-under" => {
                     let n: u32 = parse_num("--promote-under", &val()?)?;
@@ -428,6 +433,7 @@ impl Args {
             ga_target,
             harvest,
             no_auto_speed,
+            ts_frontier,
             promote_under,
             max_save_mb,
             grid_add: grid_add.unwrap_or(0),
@@ -736,6 +742,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         println!("speed: {:?}", cfg.speed);
     }
     let mut search = Search::new(&game_gen, tree, cfg, args.seed)?;
+    search.ts_frontier = args.ts_frontier;
     search.archive.enable_cold_storage(std::path::Path::new(&dir))?;
     let load_items = |search: &mut Search, loads: &[LoadItem]| -> Result<()> {
         for (idx, item) in loads.iter().enumerate() {

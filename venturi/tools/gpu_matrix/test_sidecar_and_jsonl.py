@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """End-to-End Integration Test for:
-  1. `engine/tools/venturi_gpu_sidecar.py` binary TCP protocol (Ops 1, 6, 7, 8, 9) on RTX 4080.
+  1. `engine/tools/venturi_gpu_sidecar.py` binary TCP protocol (Ops 1, 6, 7, 8, 9, 10) on RTX 4080.
   2. `atlas_search --matrix-seeds <dir>` manifest export -> JSONL ingestion -> `solve_from_atlas_jsonl` DP.
   3. Bit-exact 64-bit FNV-1a `StateHash` reference vectors (for Rust `venturi` cross-check!).
 """
@@ -19,7 +19,7 @@ import numpy as np
 
 THIS_DIR = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.dirname(THIS_DIR)
-VENTURI_TOOLS_DIR = os.path.abspath(os.path.join(TOOLS_DIR, "..", "venturi", "tools"))
+VENTURI_TOOLS_DIR = os.path.abspath(os.path.join(TOOLS_DIR, "..", "engine", "tools"))
 for p in (TOOLS_DIR, VENTURI_TOOLS_DIR):
     if p not in sys.path:
         sys.path.insert(0, p)
@@ -54,7 +54,7 @@ def test_state_hash_reference_vectors() -> None:
 
 
 def test_sidecar_tcp_ops() -> None:
-    print("\n=== 2. Live Binary TCP Sidecar Test (Ops 1, 8, 9, 6, 7) on RTX 4080 ===")
+    print("\n=== 2. Live Binary TCP Sidecar Test (Ops 1, 8, 9, 10, 6, 7) on RTX 4080 ===")
     # Pick ephemeral free port
     tmp = socket.socket()
     tmp.bind(("127.0.0.1", 0))
@@ -124,8 +124,20 @@ def test_sidecar_tcp_ops() -> None:
         print(f"  Op 9 GPU_MARIO_SCATTERSHOT (65,536 x 64f -> top 8): gpu={gpu9_us/1e3:.2f}ms rtt={rtt9_ms:.2f}ms "
               f"best=(dist={b_dist:.1f}u @ f{b_frame}) pad0=(btn=0x{btn0:04x}, sx={sx0}, sy={sy0})")
 
+        # Op 10: construct both versions independently of the Python dtype.
+        assert 10 in info["ops"] and info["op10_discounted_lane_gain"]
+        for tag in (0, 0x51404000):
+            req = struct.pack("<Q8I", 140, 1, 256, 256, 0, 0, 64, 0, 0)
+            req += b"".join(struct.pack("<I3f4I", i, 1., 1., 0., i, i % 8, i % 2, tag)
+                            for i in range(256))
+            rep = _rpc(conn, 10, req)
+            _, count, eligible, *ids = struct.unpack("<67I", rep)
+            assert (count, eligible) == (64, 128)
+            assert all(i < 256 and i % 2 for i in ids)
+
         # Op 6: STATS
         st = json.loads(_rpc(conn, 6, b"").decode())
+        assert st["op10_thompson_batch"]["calls"] == 2
         assert st["op8_rng_screen"]["calls"] == 2
         assert st["op9_mario_scattershot"]["calls"] == 1
         print(f"  Op 6 STATS: op8_calls={st['op8_rng_screen']['calls']} op9_calls={st['op9_mario_scattershot']['calls']}")

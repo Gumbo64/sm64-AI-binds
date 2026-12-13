@@ -152,7 +152,11 @@ def _sample_cells(sess, k, mode, lane_k):
     mean = a / (a + b)
     # Spread padding across lanes to avoid atomics serializing on lane zero.
     inv_lane = torch.where(active, rows[:, 5].long(), sess["padding"])
-    lane_counts, inv_grp = sess["device_lanes"].long().unbind()
+    lane_counts, inv_grp, word = sess["device_lanes"].long().unbind()
+    # v140: Rust snapshots Archive::credit's discounted lane yield into
+    # the reserved word (tag + Q14 gain). Legacy progress has no weight.
+    recent = torch.where(word >> 16 == 0x5140,
+                         ((word & 65535).float() / 16384.).clamp_(.6, 1.4), 1.)
     n_lanes = lane_counts.numel()
     n_groups = sess["group_cap"]
 
@@ -185,9 +189,9 @@ def _sample_cells(sess, k, mode, lane_k):
     # single lane. Draw on device so graph replay resamples the decision.
     exploit = torch.rand((), device="cuda") >= .125
 
-    def gain(cost):
+    def gain(cost, reward=1.):
         # Cap at 2 so even the off-route bonus fits the signed packed key.
-        return torch.where(exploit, (typical / cost).sqrt().clamp_(.5, 2.), 1.)
+        return torch.where(exploit, ((typical / cost).sqrt() * reward).clamp_(.5, 2.), 1.)
 
     # Independent draws for both halves. Blend in the posterior mean to
     # retain yield information even when many Beta samples saturate near 1.
@@ -196,7 +200,7 @@ def _sample_cells(sess, k, mode, lane_k):
     scores = 0.65 * ga / (ga + gb + 1e-12) + 0.35 * (a_eb / (a_eb + b_eb))
     if mode in (1, 2):
         scores += (0.15 if mode == 1 else 0.25) * ((flags & 2) != 0)
-    scores *= gain(cell_cost)
+    scores *= gain(cell_cost, recent.index_select(0, inv_lane))
     score, score2 = scores.unbind()
     k1 = max(1, k // 2)
     k2 = k - k1
@@ -211,7 +215,7 @@ def _sample_cells(sess, k, mode, lane_k):
         lane_scores = lane_ts + 0.20 / (1. + torch.log1p(lane_counts.float()))
         # Exponential race samples lanes without replacement, proportional
         # to squared yield. Keep keys bounded for the stage quota priority.
-        weight = (lane_scores * gain(lane_cost)).square()
+        weight = (lane_scores * gain(lane_cost, recent)).square()
         lane_scores = weight / (weight + torch.empty_like(weight).exponential_())
         live = lane_counts > 0
         lane_scores.masked_fill_(~live, -4.)
@@ -262,6 +266,7 @@ class TritonComputeSidecar:
         return {
             "service": "venturi_gpu_sidecar_triton",
             "has_gpu": HAS_GPU,
+            "op10_discounted_lane_gain": True,
             "device": self.device_name,
             "rng_bit_exact_65536": self.rng_verified,
             "ops": [OP_INFO, OP_STATS, OP_SHUTDOWN, OP_GPU_RNG_SCREEN, OP_GPU_MARIO_SCATTERSHOT, OP_GPU_THOMPSON_BATCH],
@@ -404,7 +409,7 @@ class TritonComputeSidecar:
                 oldest = min(self._ts_sessions.items(), key=lambda kv: kv[1]["last_t"])[0]
                 del self._ts_sessions[oldest]
             sess = {"cap": 0, "lanes": {}, "groups": {}, "group_cap": 64,
-                    "lane_data": np.zeros((2, 4096), dtype="<i4"), "graphs": {}}
+                    "lane_data": np.zeros((3, 4096), dtype="<i4"), "graphs": {}, "captures": 0}
             self._ts_sessions[session_id] = sess
         if need_cap > sess["cap"] or not sess["cap"]:
             cap = max(131072, 1 << (max(1, need_cap) - 1).bit_length())
@@ -439,11 +444,14 @@ class TritonComputeSidecar:
             hashes = deltas["lane_hash"].tolist()
             raw[:, 5] = [lanes.setdefault(h, len(lanes)) for h in hashes]
             if len(lanes) > counts.size:
-                data = np.zeros((2, 1 << (len(lanes) - 1).bit_length()), dtype="<i4")
+                data = np.zeros((3, 1 << (len(lanes) - 1).bit_length()), dtype="<i4")
                 data[:, :counts.size] = sess["lane_data"]
                 sess["lane_data"] = data
                 counts = data[0]
                 sess["graphs"].clear()
+            # Update all siblings, even fresh ones absent from this delta.
+            # Equal lane IDs have identical snapshots within a request.
+            sess["lane_data"][2, raw[:, 5]] = raw[:, 7]
             if len(lanes) != first_new:
                 # dict preserves insertion order. Only newly interned lanes
                 # need a group, even on a full archive upload.
@@ -489,7 +497,7 @@ class TritonComputeSidecar:
             update = torch.from_numpy(raw).to("cuda", non_blocking=True)
             sess["device_rows"].index_copy_(0, update[:, 0].long(), update)
         if "device_lanes" not in sess or sess["device_lanes"].size(1) != counts.size:
-            sess["device_lanes"] = torch.empty((2, counts.size), dtype=torch.int32, device="cuda")
+            sess["device_lanes"] = torch.empty((3, counts.size), dtype=torch.int32, device="cuda")
         if not sess["graphs"]:
             sess["padding"] = torch.arange(sess["cap"], device="cuda") % counts.size
         sess["device_lanes"].copy_(torch.from_numpy(sess["lane_data"]), non_blocking=True)
@@ -554,6 +562,7 @@ class TritonComputeSidecar:
                         finally:
                             graph.capture_end()
                     torch.cuda.current_stream().wait_stream(stream)
+                    sess["captures"] += 1
                     graphs[signature] = graph, picks
                 graph, picks = graphs[signature]
                 graph.replay()

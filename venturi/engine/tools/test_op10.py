@@ -125,7 +125,57 @@ class Thompson(unittest.TestCase):
 
     def test_growing(self):
         from bench_op10 import growing
-        self.assertLess(max(growing(self.engine)), 1.)
+        median, p95 = growing(self.engine)
+        self.assertLessEqual(median, .75)
+        self.assertLess(p95, 1.)
+
+    def test_discounted_frontier(self):
+        from bench_op10 import frontier
+        for layout in [(1, 1400), (4, 1400), (4, 800)]:
+            with self.subTest(layout=layout):
+                discovery, rate = frontier(self.engine, *layout)
+                self.assertGreater(discovery[1], discovery[0])
+                self.assertGreaterEqual(rate[1], rate[0])
+
+    def test_lane_snapshot_follows_one_dirty_sibling(self):
+        rows = archive(4096, 2)
+        self.request(len(rows), rows, True)
+        self.request(len(rows))
+        sess = self.engine._ts_sessions[137]
+        graph = sess["graphs"][(64, 0, 2)][0]
+        dirty = rows[:2].copy()
+        posterior(dirty, 4, .5)
+        for hot in (0, 1):
+            dirty["prog"].view("<u4")[:] = 0x51402666
+            dirty["prog"].view("<u4")[hot] = 0x51405000
+            self.request(len(rows), dirty)
+            ids = np.concatenate([self.request(len(rows)) for _ in range(96)])
+            fresh = ids[ids >= 2]
+            self.assertGreater(len(fresh), 5000)
+            self.assertGreater(np.mean(fresh % 2 == hot), .78)
+            self.assertIs(sess["graphs"][(64, 0, 2)][0], graph)
+        # Legacy clients still get symmetric draws on a new session.
+        rows["prog"][::2] = 1.
+        rows["prog"][1::2] = 0.
+        self.assertTrue(.45 < np.mean(self.sample(rows) % 2) < .55)
+
+    def test_neutral_tag_matches_legacy(self):
+        rows = archive(4096, 128)
+        posterior(rows, 8, .5)
+        cost(rows[::2], 500)
+        cost(rows[1::2], 1600)
+        rows["prog"].view("<u4")[::2] = 0x51404000
+        rows["prog"][1::2] = 0.
+        self.assertGreater(np.mean(self.sample(rows) % 2 == 0), .80)
+
+    def test_lane_buffer_growth_preserves_snapshot(self):
+        rows = archive(5000, 5000)
+        rows["prog"].view("<u4")[0] = 0x51405000
+        self.request(1024, rows[:1024], True)
+        self.request(5000, rows[1024:])
+        sess = self.engine._ts_sessions[137]
+        self.assertEqual(sess["device_lanes"][2, 0].item(), 0x51405000)
+        self.assertEqual(sess["eligible"], 5000)
 
     def test_growth_reuses_graph_and_masks_retired_lanes(self):
         rows = archive(4096, 256)
