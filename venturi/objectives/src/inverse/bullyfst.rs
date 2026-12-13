@@ -347,7 +347,7 @@ impl Objective for BullyTarget {
 
 /// Throw on a small bully means drive it to a landing zone. There is no
 /// held-object throw. The first blow sets up the run-up for a sliding hit.
-pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point) -> Option<Box<dyn Objective>> {
+pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point, uphill: bool) -> Option<Box<dyn Objective>> {
     if !s.controllable() || s.holding {
         return None;
     }
@@ -357,6 +357,25 @@ pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point) -> Op
         .find(|o| o.slot == slot && o.bhv_name() == "bhvSmallBully" && (0..=3).contains(&o.action))?;
     if s.hdist(o.pos) > 900. || (s.pos[1] - o.pos[1]).abs() > 350. {
         return None;
+    }
+    let target = BullyTarget { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight };
+    if uphill {
+        let route = match toward {
+            [x, -2457., z] if (2662. ..=3072.).contains(&x) && (-921. ..=-306.).contains(&z) => {
+                if o.pos[0] < 2048. || o.pos[1] >= -2457. {
+                    return None;
+                }
+                Route::Bridge
+            }
+            [x, -2149., z] if (768. ..=1024.).contains(&x) && (-2211. ..=-1289.).contains(&z) => {
+                if o.pos[1] < -2457. {
+                    return None;
+                }
+                Route::Rim
+            }
+            _ => return None,
+        };
+        return Some(Box::new(Escort(target, route)));
     }
     let ridge = s.objects().iter().find(|r| {
         r.bhv_name() == "bhvBitfsSinkingPlatforms"
@@ -373,18 +392,124 @@ pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point) -> Op
     }) {
         return None;
     }
-    Some(Box::new(Escort(
-        BullyTarget { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight },
-        ridge.map(|r| r.id),
-    )))
+    Some(Box::new(Escort(target, ridge.map_or(Route::Home, |r| Route::Ridges(r.id)))))
 }
 
 #[derive(Clone, Copy)]
-struct Escort(BullyTarget, Option<ObjId>);
+enum Route {
+    Home,
+    Ridges(ObjId),
+    Bridge,
+    Rim,
+}
+
+#[derive(Clone, Copy)]
+struct Escort(BullyTarget, Route);
 
 impl Escort {
     const SLIDE: u32 = 0x0480_8459;
     const LAVA: f32 = -3071.;
+
+    /// Face along the desired impulse before punching. Slide into the first
+    /// contact at speed, then kick while the bully is still in knockback.
+    /// The two bends on the deck require opposite Z offsets to miss the gaps.
+    fn uphill(&self, s: &St, o: &Obj) -> GamePad {
+        use obrrt_core::buttons::{B_BUTTON, Z_TRIG};
+        const NORTH: i16 = i16::MIN;
+        const WEST: i16 = -0x4000;
+        const WALK: u32 = 0x0400_0440;
+        let [x, _, z] = s.pos;
+        let [bx, _, bz] = o.pos;
+        let gap = s.hdist(o.pos);
+        let kb = o.action == BULLY_ACT_KNOCKBACK;
+        let run = |yaw| (yaw, 0);
+        let punch = |yaw, reach| (yaw, if s.action == WALK && gap < reach { B_BUTTON } else { 0 });
+        let slide = |yaw| (yaw, if s.action == WALK && s.forward_vel > 28. && gap < 110. { Z_TRIG } else { 0 });
+        let kick = |approach, yaw, speed| {
+            if kb && s.forward_vel <= speed { (yaw, B_BUTTON) } else { run(approach) }
+        };
+
+        let (yaw, button) = if matches!(self.1, Route::Bridge) {
+            // Drive east in two blows, then turn north from the south rail.
+            if bx < 2450. {
+                if z > 580. { run(-31000) } else { punch(21600, 220.) }
+            } else if bx < 2700. {
+                if z > 300. { run(26000) } else { punch(18000, 180.) }
+            } else if !kb && bz > 0. {
+                if x < 2760. { run(14900) } else { slide(NORTH) }
+            } else if bz > 70. {
+                run(14900)
+            } else if s.action == Self::SLIDE {
+                kick(NORTH, NORTH, 19.)
+            } else if bz < -306. {
+                if z > -255. { run(28200) } else { run(-26000) }
+            } else if o.action == 3 && z > -80. {
+                run(26700)
+            } else {
+                punch(NORTH, 130.)
+            }
+        } else if bx > 2900. && bz > -610. {
+            punch(-26000, 170.)
+        } else if bx > 2050. && s.action == Self::SLIDE {
+            kick(-13000, WEST, 13.5)
+        } else if bx > 2600. {
+            if kb && o.timer < 19 {
+                run(-25500)
+            } else if kb {
+                run(29000)
+            } else if z > -695. {
+                run(-25000)
+            } else if gap < 85. {
+                slide(-6000)
+            } else {
+                run(WEST)
+            }
+        } else if bx > 2050. {
+            // Brake after the kick and angle south for the next notch.
+            if kb && o.timer <= 30 {
+                run(-15300)
+            } else if kb || o.timer < 15 {
+                run(16384)
+            } else if o.timer < 28 {
+                run(WEST)
+            } else if z < -738. {
+                run(-8400)
+            } else {
+                punch(-13100, 145.)
+            }
+        } else if bx > 1750. {
+            punch(-13000, 170.)
+        } else if bx > 1434. {
+            if x > 1920. { run(-10800) } else { punch(-20100, 190.) }
+        } else if bz > -610. && s.action != Self::SLIDE {
+            // Round the south end of the second bridge.
+            if x > 1695. {
+                run(-8500)
+            } else if x > 1480. {
+                run(WEST)
+            } else {
+                slide(NORTH)
+            }
+        } else if bz > -920. && s.action == Self::SLIDE {
+            // Brake the slide, then follow the bully up with moving punches.
+            run(0)
+        } else if bz > -900. || (bz > -920. && kb && o.timer > 10) {
+            punch(NORTH, 125.)
+        } else if bz > -1100. {
+            if kb && o.timer < 20 { run(-28600) } else { punch(NORTH, 150.) }
+        } else if o.pos[1] < -2170. {
+            // Bias the last hit west so one slide lands beside the outer edge.
+            if z > -985. { run(NORTH) } else { punch(-28320, 160.) }
+        } else if kb && z > -1300. {
+            run(30000)
+        } else if z > -1330. {
+            run(-26000)
+        } else {
+            slide(WEST)
+        };
+        let (sx, sy, _) = solver::exact_stick_for_yaw(yaw, s.cam_yaw, 32.);
+        GamePad::new(button, sx, sy)
+    }
 
     /// Hold the last crest while the valleys are submerged. A straight attack here
     /// overshoots the mesh. Approach from the north and spend most of
@@ -536,28 +661,33 @@ impl Objective for Escort {
     }
     fn steer_target(&self, s: &St) -> Option<Point> {
         let o = self.0.live(s)?;
-        if self.1.is_some() {
+        if !matches!(self.1, Route::Home) {
             return Some(o.pos);
         }
         let ([x, z], _) = self.aim(s, o);
         Some([x, s.pos[1], z])
     }
     fn eta(&self, s: &St, start: &St, _: &mut Mem) -> Eta {
-        let Some(o) = self.0.live(s) else { return Eta::Lost };
+        let Some(o) = self.0.live(s) else {
+            return Eta::Lost;
+        };
         if s.zone() != start.zone() || s.health < start.health || !(0..=3).contains(&o.action) {
             return Eta::Lost;
         }
         let t = self.0.toward;
         let d = (t[0] - o.pos[0]).hypot(t[2] - o.pos[2]);
         // Don't accept a flyover. Recovery requires 18 slow, grounded ticks.
-        let edge = if let Some(id) = self.1 {
-            let Some(r) = s.objects().iter().find(|r| r.id == id) else { return Eta::Lost };
-            t[0] <= r.pos[0] - 900.
-        } else {
-            false
+        let (radius, height) = match self.1 {
+            Route::Ridges(id) => {
+                let Some(r) = s.objects().iter().find(|r| r.id == id) else {
+                    return Eta::Lost;
+                };
+                (if t[0] <= r.pos[0] - 900. { 25. } else { 140. }, 60.)
+            }
+            Route::Home => (140., 60.),
+            Route::Bridge | Route::Rim => (32., 1.),
         };
-        let radius = if edge { 25. } else { 140. };
-        if d < radius && (t[1] - o.pos[1]).abs() < 60. && o.action == BULLY_ACT_CHASE {
+        if d < radius && (t[1] - o.pos[1]).abs() < height && o.action == BULLY_ACT_CHASE {
             return Eta::Done;
         }
         Eta::Frames(1. + frames_for(s.hdist(o.pos)) + f64::from(d / SMALL_CHASE_SPEED))
@@ -571,8 +701,13 @@ impl Objective for Escort {
         let policy = PadPolicy::new(move |traj, _| {
             let neutral = buttons.apply(GamePad::default());
             let Some(s) = traj.last() else { return neutral };
-            let Some(o) = me.0.live(s) else { return neutral };
-            if let Some(ridge) = me.1 {
+            let Some(o) = me.0.live(s) else {
+                return neutral;
+            };
+            if matches!(me.1, Route::Bridge | Route::Rim) {
+                return buttons.apply(me.uphill(s, o));
+            }
+            if let Route::Ridges(ridge) = me.1 {
                 // The calibrated stick basis is camera yaw -0x4000.
                 let pad = me.ridges(traj, s, o, ridge);
                 if s.cam_yaw == -0x4000 || pad == GamePad::default() {
@@ -603,7 +738,7 @@ impl Objective for Escort {
             };
             buttons.apply(GamePad::new(button, x, y))
         });
-        vec![(if me.1.is_some() { 512 } else { 150 }, policy)]
+        vec![(if matches!(me.1, Route::Home) { 150 } else { 512 }, policy)]
     }
 }
 

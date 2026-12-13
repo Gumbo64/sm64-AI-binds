@@ -181,7 +181,8 @@ pub fn bind_for_search(
     if let TargetVolume::Contact { slot, behavior, mode, pos } = &binding.target {
         use obrrt_core::target::ContactMode;
         if *mode == ContactMode::Throw && matches!(binding.kind, BoundKind::EnemyLure) && behavior == "bhvSmallBully" {
-            return super::bullyfst::escort(st, binding, *slot, *pos);
+            let uphill = st.zone() == (19, 1) && *slot == 27 && matches!(pos[1], -2457. | -2149.);
+            return super::bullyfst::escort(st, binding, *slot, *pos, uphill);
         }
         if *mode == ContactMode::Launch && matches!(behavior.as_str(), "bhvSmallBully" | "bhvBigBully") {
             return super::bullyfst::bind(st, binding, *slot, behavior, *pos);
