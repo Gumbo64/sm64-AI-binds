@@ -1830,7 +1830,9 @@
             "name": "BBHBlueSwitch",
             "params": {
               "level": 4,
-              "area": 1
+              "area": 1,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -2415,7 +2417,9 @@
             "name": "DDDBlueSwitch",
             "params": {
               "level": 23,
-              "area": 2
+              "area": 2,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -2860,7 +2864,9 @@
             "name": "HMCBlueSwitch",
             "params": {
               "level": 7,
-              "area": 1
+              "area": 1,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -3923,7 +3929,9 @@
             "name": "SSLBlueSwitch",
             "params": {
               "level": 8,
-              "area": 2
+              "area": 2,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -4097,7 +4105,9 @@
             "name": "JRBBlueSwitch",
             "params": {
               "level": 12,
-              "area": 1
+              "area": 1,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -6411,7 +6421,9 @@
             "name": "WDWTownBlueSwitch",
             "params": {
               "level": 11,
-              "area": 2
+              "area": 2,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -6733,7 +6745,9 @@
             "name": "RRBlueSwitch",
             "params": {
               "level": 15,
-              "area": 1
+              "area": 1,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
@@ -7118,7 +7132,9 @@
             "name": "TTCBlueSwitch",
             "params": {
               "level": 14,
-              "area": 1
+              "area": 1,
+              "coin_tiers": 3,
+              "coin_step": 2
             }
           },
           {
