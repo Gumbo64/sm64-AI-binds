@@ -110,9 +110,29 @@ pub fn generator(path: &str) -> Result<SM64GameGenerator> {
     generator_from_bytes(bytes)
 }
 
+/// Load a simulator without changing the process version (also used by guides).
+/// Only the ABC Trials cartridge opts into a separate US-layout module.
+/// Retail ROMs always follow sm64-binds' normal detection and digest checks.
+pub fn simulator(bytes: Vec<u8>) -> Result<SM64GameGenerator> {
+    if bytes.len() == 64 * 1024 * 1024
+        && bytes[16..20] == 0xfd4f4fb8_u32.to_be_bytes()
+        && let Some(path) = std::env::var_os("VENTURI_WASM_OVERRIDE")
+    {
+        let path = std::path::Path::new(&path);
+        let wasm = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
+        let g = SM64GameGenerator::from_wasm(wasm)?;
+        if g.get_version() != RomVersion::Us {
+            bail!("ABC Trials requires a US-layout WASM");
+        }
+        eprintln!("ABC Trials simulator from {}", path.display());
+        return Ok(g);
+    }
+    Ok(SM64GameGenerator::new(bytes)?)
+}
+
 /// [`generator`] from the ROM's bytes.
 pub fn generator_from_bytes(bytes: Vec<u8>) -> Result<SM64GameGenerator> {
-    let g = SM64GameGenerator::new(bytes)?;
+    let g = simulator(bytes)?;
     let v = Version::from(g.get_version());
     try_set(v)?;
     eprintln!("game version: {v}");
