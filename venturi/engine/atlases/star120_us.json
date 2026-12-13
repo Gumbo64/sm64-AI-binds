@@ -5272,28 +5272,7 @@
                 "SL:7"
               ],
               "coin_tier": false,
-              "pop_tiers": true,
-              "cloud_tightness": true
-            }
-          },
-          {
-            "kind": "Lens",
-            "name": "SLMeadowShellSpeed",
-            "doc": "v135: Dubins velocity x yaw separation (<=12v, zero spatial grid) over the SL Moneybag meadow so low-speed tight-turning shell spirals (~14 u/f) are never overwritten by 60 u/f overshoot trajectories.",
-            "params": {
-              "center": [
-                -2380.0,
-                1180.0,
-                -4050.0
-              ],
-              "radius": 950.0,
-              "incomplete_course": 10,
-              "grid_log2": 0,
-              "speed_step": 22.0,
-              "max_speed_bucket": 2,
-              "vspeed_step": 0,
-              "yaw_sectors": 4,
-              "actions": []
+              "pop_tiers": true
             }
           },
           {
