@@ -688,7 +688,7 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
     if guide:
         pads[101714:] = jc.load_m64(guide)[1][101736:101812]
     end = 102397 if returning else 101790
-    lower = 102275 if returning else 101590
+    lower = 102275 if returning else 101500
     if red6:
         lower, end = 101628, 101850
     if merge:
