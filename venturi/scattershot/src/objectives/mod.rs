@@ -63,6 +63,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "KoopaRace" => Box::new(serde_json::from_value::<lenses120::KoopaRace>(p)?),
         "BigBooHitPos" => Box::new(serde_json::from_value::<lenses120::BigBooHitPos>(p)?),
         "SLMeadowHarvest" => Box::new(serde_json::from_value::<lenses120::SLMeadowHarvest>(p)?),
+        "SLMeadowRed6Exit" => Box::new(serde_json::from_value::<lenses120::SLMeadowRed6Exit>(p)?),
         "SLMeadowLastCoin" => Box::new(serde_json::from_value::<lenses120::SLMeadowLastCoin>(p)?),
         "SLPost100cStarApproach" => Box::new(serde_json::from_value::<lenses120::SLPost100cStarApproach>(p)?),
         "SSLPokeyBlueCoinImmune" => Box::new(serde_json::from_value::<lenses120::SSLPokeyBlueCoinImmune>(p)?),

@@ -1869,6 +1869,9 @@ pub struct SLMeadowHarvest {
     /// and were bucketed as "harvest" anyway.
     #[serde(default = "default_meadow_min_coins")]
     pub min_coins: i16,
+    /// Require a shell ride when the lens is used for the shell sweep.
+    #[serde(default)]
+    pub shell_only: bool,
     /// v127: `true` keys loose meadow coin supply (`<20 / 20..54 / 55..84 / >=85`
     /// or `coins >= 75`, strictly `<= 4v`), so fast 1-bag drive-bys never overwrite
     /// 15-bag cluster pops across `c=10..84`.
@@ -1898,6 +1901,9 @@ impl SLMeadowHarvest {
             return None;
         }
         if st.has_star(self.star_100c[0], self.star_100c[1] as u8) {
+            return None;
+        }
+        if self.shell_only && !st.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
             return None;
         }
         let bag = [bhv_addr("bhvMoneybag"), bhv_addr("bhvMoneybagHidden")];
@@ -1991,6 +1997,35 @@ impl Objective for SLMeadowHarvest {
             cx.put(0, v);
             cx.all_children();
         }
+    }
+}
+
+/// Separate a committed return from a crossing in the wrong direction.
+/// Position only gates the lens. The key has three pickup milestones and
+/// one approach bit relative to the live red, independent of world yaw.
+#[derive(Deserialize)]
+pub struct SLMeadowRed6Exit {}
+
+impl Objective for SLMeadowRed6Exit {
+    fn fields(&self) -> &[&'static str] {
+        &["sl_meadow_red6_exit"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if st.coins < 70 || st.pos[0] <= -2000.0 {
+            return;
+        }
+        let Some(red) = st.sl_meadow_exit() else { return };
+        let (dx, dz) = (red[0] - st.pos[0], red[2] - st.pos[2]);
+        let (x, z) = (st.yaw as f32 * std::f32::consts::TAU / 65536.0).sin_cos();
+        let aligned = st.forward_vel > 0.0 && dx * x + dz * z > 0.5 * dx.hypot(dz);
+        let tier = i32::from(st.coins >= 85) + i32::from(st.coins >= 93);
+        cx.put(0, tier * 2 + i32::from(aligned));
+        cx.all_children();
     }
 }
 
