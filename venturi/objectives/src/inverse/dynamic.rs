@@ -162,11 +162,18 @@ impl Objective for Dynamic {
         let approach = frames_for(s.hdist(self.target));
         match self.goal {
             Goal::Tilt(t, point) => {
+                // A squish pocket only counts on a non-burning floor with no
+                // damage: the atlas pocket at the lava sheet (y -3071) is the
+                // v3 burning squish (boost + 3 wedges), never a clean cancel.
+                if point.is_some() && (super::lipsquish::on_lava(s) || s.health < start.health) {
+                    return Eta::Lost;
+                }
                 // The tilt is a setup target. The actual pocket can open a
                 // little earlier, or remain open as the rider steps off.
                 if let Some(p) = point
                     && s.is_squished()
                     && s.ceil_obj == Some(self.slot)
+                    && s.floor_type != super::lipsquish::SURFACE_BURNING
                     && (0.0..=SQUISH_MAX_GAP).contains(&s.ceil_gap())
                     && s.hdist(p) < 80.
                 {
@@ -465,5 +472,44 @@ mod tests {
         ));
         task.goal = Goal::Launch(1);
         assert!(task.gen0_seeds_with_buttons(&start, mask).is_empty());
+    }
+
+    /// A PyramidTilt pocket squish over the burning sheet is a loss, a
+    /// squish on a non-burning floor with full health is the success.
+    #[test]
+    fn pyramid_pocket_rejects_lava_squish() {
+        let mut pyr = obj("bhvBitfsTiltingInvertedPyramid", 84, [-1945., -3225., -715.], 0, 0);
+        pyr.pyramid_normal = [0.0, 0.83, 0.19];
+        let task = Dynamic {
+            slot: 84,
+            id: pyr.id,
+            goal: Goal::Tilt(TiltTarget([0.0, 0.19]), Some([-1945., -3071., -356.])),
+            target: [-1945., -3071., -356.],
+            frames: 1,
+            weight: 1.,
+        };
+        let start = St {
+            level: 19,
+            area: 1,
+            health: 0x880,
+            pos: [-1945., -3000., -500.],
+            objects: Some(Arc::new(vec![pyr])),
+            ..Default::default()
+        };
+        let mut sq = start.clone();
+        sq.pos = [-1945., -3071., -356.];
+        sq.action = obrrt_core::ACT_SQUISHED;
+        sq.squish_timer = 0xff;
+        sq.ceil_obj = Some(84);
+        sq.floor_y = -3071.;
+        sq.ceil_y = -2984.3;
+        sq.floor_type = super::super::lipsquish::SURFACE_BURNING;
+        assert_eq!(task.eta(&sq, &start, &mut Mem::default()), Eta::Lost);
+        sq.floor_type = 0;
+        sq.floor_obj = Some(85);
+        assert!(sq.is_squished());
+        assert_eq!(task.eta(&sq, &start, &mut Mem::default()), Eta::Done);
+        sq.health = 0x780;
+        assert_eq!(task.eta(&sq, &start, &mut Mem::default()), Eta::Lost);
     }
 }

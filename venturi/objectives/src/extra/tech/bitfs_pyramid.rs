@@ -1,13 +1,32 @@
-//! Zero-A steering across the -X/+Z chord of the second BitFS pyramid.
+//! `BitFS::PyramidOscillate`: zero-A load of BitFS Pyramid 2 toward the
+//! **Track-lip squish manifold** (`inverse::lipsquish`).
+//!
+//! The old directive drove the scalar tilt `hypot(nx, nz) >= 0.52` along the
+//! `-X/+Z` chord. That target is the wrong manifold: every clean Track-lip
+//! cancel needs **`nz >= ~0.41` and an X load of the opposite sign to the
+//! corner where Mario meets the lip** (`docs/OPUS_BITFS_0XA_SQUISH_RUST.md`).
+//! A pure `-X/+Z` chord can satisfy `hypot >= 0.52` with `nz ~ 0.2`, and the
+//! v9 lip landings reached `nz 0.447` with `nx ~ 0.06`: both miss.
+//!
+//! The target is now [`LipTarget`] with departure values ([`DEPART_NX`],
+//! [`DEPART_NZ`]) on the **lava frontier**: Mario's own loaded corner sinks as
+//! the tilt grows and must stay above the lava sheet, which caps a stationary
+//! rider at a horizontal tilt of about 0.545 (`lipsquish::lava_frontier_nz`).
+use crate::inverse::dyngeo::pyramid_top_offset;
+use crate::inverse::lipsquish::{LipTarget, PYRAMID2_PIVOT};
 use obrrt_core::layout::ACT_FLAG_AIR;
 use obrrt_core::{ButtonConstraints, Eta, GaBudget, GamePad, Mem, Obj, Objective, PadOverlay, St};
 use std::sync::Arc;
 
 pub const KIND: &str = "BitFS::PyramidOscillate";
-const TARGET: f32 = 0.52;
-const CENTER: [f32; 3] = [-1945., -3225., -715.];
+/// Departure `side * nx`: the X load a parked rider holds on the lava
+/// frontier (live JP: `(0.306, 0.846, 0.437)` at local `(122, 136)`).
+pub const DEPART_NX: f32 = 0.30;
+/// Departure `nz` (entry census minimum 0.41 at `ny 0.80`).
+pub const DEPART_NZ: f32 = 0.42;
+const CENTER: [f32; 3] = PYRAMID2_PIVOT;
 
-struct PyramidOscillate;
+pub struct PyramidOscillate;
 
 fn platform(s: &St) -> Option<&Obj> {
     // The behavior flag reflects the previous contact. Check the current floor
@@ -23,9 +42,12 @@ fn platform(s: &St) -> Option<&Obj> {
     })
 }
 
-fn tilt(o: &Obj) -> f32 {
-    let [nx, _, nz] = o.pyramid_normal;
-    nx.hypot(nz)
+/// The departure target for the live normal.
+pub fn target(normal: [f32; 3]) -> LipTarget {
+    let mut t = LipTarget::for_state(normal, CENTER, 0.0);
+    t.nx_min = DEPART_NX;
+    t.nz_min = DEPART_NZ;
+    t
 }
 
 pub fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
@@ -34,41 +56,39 @@ pub fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
     }
 }
 
-// The top face is offset 307 units along its rotated normal. Project the
-// stopping point relative to this moving center, not the object's pivot.
-fn chord(s: &St, o: &Obj, genome: GamePad) -> [f32; 2] {
-    let [nx, ny, nz] = o.pyramid_normal;
-    let scale = 307. / nx.hypot(nz).hypot(ny).max(0.5);
-    let x = s.pos[0] - o.pos[0];
-    let z = s.pos[2] - o.pos[2];
-    let [vx, _, vz] = s.vel;
-    // Allow mutations to tune braking lead and distance from the pivot.
-    let lead = 7. + genome.stick_x as f32 / 64.;
-    let px = x + lead * vx - nx * scale;
-    let pz = z + lead * vz - nz * scale;
-    let along = x + z + lead * (vx + vz);
-    let dir = if along < -330. || px.min(pz) < -260. {
-        1.
-    } else if along > 330. || px.max(pz) > 260. {
-        -1.
-    } else if (vx + vz).abs() > 2. {
-        (vx + vz).signum()
-    } else if x + z > 0. {
-        -1.
-    } else {
-        1.
-    };
-    // During buildup both components must get ahead of the lagging
-    // normal. Once loaded, alternate which component gets the longer run.
-    let d = (x * x + 250000. + z * z).sqrt();
-    let offset = 390. - 0.42 * (x + z).abs() + genome.stick_y as f32 * 0.4;
-    let correction = ((offset - (z - x) - 3. * (vz - vx)) / 140.).clamp(-1.5, 1.5);
-    let drive = if tilt(o) < 0.26 && (x / d > nx - 0.01 || z / d < nz + 0.01) {
-        0.4
-    } else {
-        1.
-    };
-    [dir * drive - correction, dir * drive + correction]
+/// World point of the load corner (`side * 250, +250` on the top face),
+/// recomputed from the live normal; the genome nudges it by up to 32 units.
+pub fn load_aim(o: &Obj, genome: GamePad) -> [f32; 3] {
+    let t = target(o.pyramid_normal);
+    let [lx, lz] = t.load_local();
+    let nudge = |v: i8| (v as f32 / 4.0).clamp(-32.0, 32.0);
+    let local = [lx + nudge(genome.stick_x), lz + nudge(genome.stick_y)];
+    let off = pyramid_top_offset(o.pyramid_normal, local);
+    [o.pos[0] + off[0], o.pos[1] + off[1], o.pos[2] + off[2]]
+}
+
+/// Camera-relative stick toward `aim`, slow near it so Mario parks on the
+/// corner instead of overrunning the edge (raw magnitude 10..48). Walking
+/// downhill on the tilted top keeps accelerating, so once the closing speed
+/// cannot stop within the remaining distance (`v^2 / 6`, skid decel ~3/f)
+/// the stick reverses (turn-around skid) or goes neutral below 6 u/f.
+pub fn stick_toward(s: &St, aim: [f32; 3]) -> (i8, i8) {
+    let (dx, dz) = (aim[0] - s.pos[0], aim[2] - s.pos[2]);
+    let d = dx.hypot(dz);
+    if d < 10.0 {
+        return (0, 0);
+    }
+    let closing = (s.vel[0] * dx + s.vel[2] * dz) / d;
+    // Coast (ACT_DECELERATING sheds 1 u/f, no slope term) once the closing
+    // speed cannot stop in the remaining distance; never reverse (a
+    // turn-around ends in ACT_FINISH_TURNING_AROUND moving downhill).
+    if closing > 0.0 && closing * closing / 2.0 > d - 10.0 {
+        return (0, 0);
+    }
+    let mag = (6.0 + d / 6.0).clamp(8.0, 32.0);
+    let rel = dx.atan2(dz) - s.cam_yaw as f32 * std::f32::consts::TAU / 65536.;
+    let raw = |v: f32| (mag * v + 6.0 * v.signum()).round().clamp(-127.0, 127.0) as i8;
+    (raw(rel.sin()), raw(-rel.cos()))
 }
 
 impl Objective for PyramidOscillate {
@@ -85,7 +105,7 @@ impl Objective for PyramidOscillate {
         true
     }
     fn base_criteria(&self, s: &St) -> bool {
-        platform(s).is_some_and(|o| tilt(o) < TARGET)
+        platform(s).is_some_and(|o| !target(o.pyramid_normal).met(o.pyramid_normal))
     }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget {
@@ -98,12 +118,14 @@ impl Objective for PyramidOscillate {
         let Some(o) = platform(s) else {
             return Eta::Lost;
         };
-        let remaining = TARGET - tilt(o);
-        if remaining <= 0. {
-            Eta::Done
-        } else {
-            Eta::Frames((remaining / (0.01 * std::f32::consts::SQRT_2)).ceil() as f64)
+        let t = target(o.pyramid_normal);
+        if t.met(o.pyramid_normal) {
+            return Eta::Done;
         }
+        // Rate-limited tilt frames plus the walk to the load corner.
+        let aim = load_aim(o, GamePad::default());
+        let walk = (s.hdist(aim) / 24.0) as f64;
+        Eta::Frames(f64::from(t.deficit_frames(o.pyramid_normal)).max(walk) + walk.min(4.0) * 0.25)
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         self.pad_overlay_with_buttons(ButtonConstraints::default())
@@ -114,19 +136,8 @@ impl Objective for PyramidOscillate {
             if let Some(s) = traj.last()
                 && let Some(o) = platform(s)
             {
-                let x = s.pos[0] - o.pos[0];
-                let z = s.pos[2] - o.pos[2];
-                // Load the corner gently while there is room to turn.
-                let build = tilt(o) < 0.39 && z - x < 400. && (x + z).abs() < 130.;
-                let [dx, dz] = if build {
-                    [-1., 0.35]
-                } else {
-                    chord(s, o, genome)
-                };
-                let rel = dx.atan2(dz) - s.cam_yaw as f32 * std::f32::consts::TAU / 65536.;
-                let stick =
-                    |v: f32| ((if build { 24. } else { 121. }) * v + 6. * v.signum()).round() as i8;
-                pad = GamePad::new(0, stick(rel.sin()), stick(-rel.cos()));
+                let (x, y) = stick_toward(s, load_aim(o, genome));
+                pad = GamePad::new(0, x, y);
             }
             buttons.apply(pad)
         }))
@@ -142,7 +153,7 @@ mod tests {
     fn sample(nx: f32, nz: f32) -> St {
         let mut s = st(19, 1, [-2115., -2960., -545.], ACT_WALKING);
         let mut o = obj("bhvBitfsTiltingInvertedPyramid", 84, CENTER, 0, 0);
-        o.pyramid_normal = [nx, 0.9, nz];
+        o.pyramid_normal = [nx, 0.85, nz];
         o.pyramid_mario_on_platform = 1;
         s.floor_obj = Some(84);
         with(s, vec![o])
@@ -150,8 +161,8 @@ mod tests {
 
     #[test]
     fn contact_and_survival_required() {
-        let start = sample(-0.2, 0.2);
-        let mut cases = vec![sample(-0.5, 0.2); 7];
+        let start = sample(0.1, 0.2);
+        let mut cases = vec![sample(0.4, 0.45); 7];
         cases[0].level = 22;
         cases[1].area = 2;
         cases[2].floor_obj = None;
@@ -160,94 +171,52 @@ mod tests {
         Arc::make_mut(cases[5].objects.as_mut().unwrap())[0].pyramid_mario_on_platform = 0;
         Arc::make_mut(cases[6].objects.as_mut().unwrap())[0].pos[0] = -2866.;
         for s in cases {
-            assert_eq!(
-                PyramidOscillate.eta(&s, &start, &mut Mem::default()),
-                Eta::Lost
-            );
+            assert_eq!(PyramidOscillate.eta(&s, &start, &mut Mem::default()), Eta::Lost);
         }
     }
 
+    /// The old scalar target accepted chord tilts that cannot squish on the lip.
     #[test]
-    fn tilt_progress_and_completion() {
-        let a = sample(0., 0.);
-        let b = sample(-0.3, 0.3);
-        let c = sample(-0.5, 0.2);
-        assert!(PyramidOscillate.base_criteria(&a));
-        assert!(
-            obrrt_core::start_eta(&PyramidOscillate, &a)
-                > obrrt_core::start_eta(&PyramidOscillate, &b)
-        );
-        assert_eq!(PyramidOscillate.eta(&c, &a, &mut Mem::default()), Eta::Done);
-        assert!(!PyramidOscillate.base_criteria(&c));
+    fn needs_both_components_on_one_side() {
+        let start = sample(0., 0.);
+        assert!(PyramidOscillate.base_criteria(&start));
+        // hypot 0.52 along -X/+Z (old Done): not the lip manifold.
+        let chord = sample(-0.37, 0.37);
+        assert!(matches!(PyramidOscillate.eta(&chord, &start, &mut Mem::default()), Eta::Frames(_)));
+        // nz alone (the v9 lip landings).
+        let nz_only = sample(0.06, 0.447);
+        assert!(matches!(PyramidOscillate.eta(&nz_only, &start, &mut Mem::default()), Eta::Frames(_)));
+        // Both components (+x load, meet the lip at the -x corner).
+        let both = sample(DEPART_NX, DEPART_NZ);
+        assert_eq!(PyramidOscillate.eta(&both, &start, &mut Mem::default()), Eta::Done);
+        assert!(!PyramidOscillate.base_criteria(&both));
+        // Mirror: an existing -x load keeps its side.
+        assert_eq!(PyramidOscillate.eta(&sample(-0.37, DEPART_NZ), &start, &mut Mem::default()), Eta::Done);
+        // Progress is monotone in the slower component.
+        let e = |s: &St| obrrt_core::start_eta(&PyramidOscillate, s);
+        assert!(e(&sample(0.1, 0.2)) > e(&sample(0.2, 0.3)));
+        assert!(e(&sample(0.3, 0.3)) > e(&sample(0.3, 0.4)));
     }
 
     #[test]
-    fn projected_edge_reversal_and_constraints() {
-        let mut s = sample(-0.3, 0.3);
+    fn steers_to_the_loaded_corner_without_a() {
+        let mut s = sample(0.1, 0.1);
+        s.pos = [CENTER[0], -2920., CENTER[2]];
+        let o = s.objects()[0].clone();
+        let aim = load_aim(&o, GamePad::default());
+        assert!(aim[0] > CENTER[0] + 100. && aim[2] > CENTER[2] + 100., "{aim:?}");
         let genome = GamePad::new(A_BUTTON | B_BUTTON, 0, 0);
         let overlay = PyramidOscillate
             .pad_overlay_with_buttons(ButtonConstraints::new(A_BUTTON | B_BUTTON, Z_TRIG).unwrap())
             .unwrap();
-        for dir in [-1., 1.] {
-            s.pos[0] = CENTER[0] - 170. + 150. * dir;
-            s.pos[2] = CENTER[2] + 170. + 150. * dir;
-            s.vel = [20. * dir, 0., 20. * dir];
-            let pad = overlay.pad(std::slice::from_ref(&s), &[], genome);
-            assert_eq!(pad.button, Z_TRIG);
-            assert!(pad.stick_x as f32 * dir < 0. && pad.stick_y as f32 * dir > 0.);
-        }
+        let pad = overlay.pad(std::slice::from_ref(&s), &[], genome);
+        assert_eq!(pad.button, Z_TRIG);
+        // Camera yaw 0: stick (x, -y) maps to world (+x, +z).
+        assert!(pad.stick_x > 0 && pad.stick_y < 0, "{pad:?}");
+        // Parked on the aim point: neutral.
+        s.pos = aim;
         let ov = PyramidOscillate.pad_overlay().unwrap();
-        assert_eq!(ov.pad(&[s], &[], genome).button, 0);
-    }
-
-    // Optional replay fixture. Python checks live contact, action and health
-    // each tick. Only the state consumed by steering crosses the pipe.
-    #[test]
-    fn jp_bitfs_pyramid_overlay() {
-        use std::io::{BufRead, Write};
-        use std::process::{Command, Stdio};
-        let Some(movie) = std::env::var_os("BITFS_JP_MOVIE") else {
-            return;
-        };
-        let mut child =
-            Command::new("/workspaces/sm64-combined/sm64-binds/python/.venv/bin/python")
-                .args(["../tools/gpu_matrix/bitfs_pyramid_gpu_screen.py", "--steer"])
-                .arg(movie)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .spawn()
-                .unwrap();
-        let overlay = PyramidOscillate.pad_overlay().unwrap();
-        let mut peak = 0f32;
-        let mut count = 0;
-        for row in std::io::BufReader::new(child.stdout.take().unwrap()).lines() {
-            let v: Vec<f32> = row
-                .unwrap()
-                .split_whitespace()
-                .map(|x| x.parse().unwrap())
-                .collect();
-            let mut s = sample(v[6], v[8]);
-            s.pos = v[0..3].try_into().unwrap();
-            s.vel = v[3..6].try_into().unwrap();
-            s.cam_yaw = v[9] as i16;
-            Arc::make_mut(s.objects.as_mut().unwrap())[0].pyramid_normal[1] = v[7];
-            peak = peak.max(tilt(&s.objects()[0]));
-            if count < 80 {
-                let pad = overlay.pad(&[s], &[], GamePad::default());
-                assert_eq!(pad.button, 0);
-                writeln!(
-                    child.stdin.as_mut().unwrap(),
-                    "0 {} {}",
-                    pad.stick_x,
-                    pad.stick_y
-                )
-                .unwrap();
-            }
-            count += 1;
-        }
-        assert!(child.wait().unwrap().success());
-        assert_eq!(count, 81);
-        eprintln!("JP f3286..3366 overlay peak {peak:.6}");
-        assert!(peak >= TARGET);
+        let p = ov.pad(&[s], &[], GamePad::default());
+        assert_eq!((p.button, p.stick_x, p.stick_y), (0, 0, 0));
     }
 }

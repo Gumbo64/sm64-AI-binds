@@ -34,6 +34,8 @@ use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_IDLE};
 use obrrt_core::{ACT_SQUISHED, DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St, dist};
 
+use crate::inverse::lipsquish::{self, LipCtx, LipTarget, PYRAMID2_PIVOT, SURFACE_BURNING};
+
 const ACT_DISAPPEARED: u32 = 0x0000_1300;
 const ACT_FREEFALL: u32 = 0x0100_088C;
 const ACT_DIVE: u32 = 0x0188_088A;
@@ -205,6 +207,72 @@ fn stick_along(s: &St, yaw: i16) -> (i8, i8) {
 
 pub struct SquishCancel;
 
+/// Hand-off tilt for the BitFS lip mode: `PyramidOscillate` builds to its
+/// departure target, `SquishCancel` takes over once both components are
+/// at least this large (the entry census minimum at the earliest phase).
+const LIP_HANDOFF_NX: f32 = 0.27;
+const LIP_HANDOFF_NZ: f32 = 0.38;
+
+/// **BitFS Track-lip mode** (`inverse::lipsquish`): Pyramid 2 is loaded and
+/// Mario is either riding it with a usable two-component tilt, or standing on
+/// the Track near the lip strip. Returns the live context and lip target.
+pub fn lip_mode(s: &St) -> Option<(LipCtx, LipTarget)> {
+    let ctx = LipCtx::read(s)?;
+    if lipsquish::on_lava(s) {
+        return None;
+    }
+    let mut t = LipTarget::for_state(ctx.normal, PYRAMID2_PIVOT, s.pos[0]);
+    let [lx, lz] = t.lip_point(PYRAMID2_PIVOT);
+    let near_lip = (s.pos[0] - lx).hypot(s.pos[2] - lz) < 700.0;
+    let loaded = t.side * ctx.normal[0] >= LIP_HANDOFF_NX && ctx.normal[2] >= LIP_HANDOFF_NZ;
+    if (ctx.on_pyramid && loaded) || (ctx.on_track(s) && near_lip && (s.pos[2] + 306.0).abs() < 260.0) {
+        t.nx_min = LIP_HANDOFF_NX;
+        t.nz_min = LIP_HANDOFF_NZ;
+        return Some((ctx, t));
+    }
+    None
+}
+
+/// Frames for the Track (moving `+8` x per tick near Pyramid 2) to bring its
+/// centre into the lip phase window, given Mario arrives in `travel` frames.
+fn lip_phase_frames(ctx: &LipCtx, t: &LipTarget, travel: f32) -> f32 {
+    let Some((_, c)) = ctx.track else {
+        return 20.0;
+    };
+    let (lo, hi) = t.track_window();
+    let at = c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel;
+    // Waiting for a Track that has not arrived costs frames; a Track that
+    // already passed the window is (nearly) unrecoverable this lap.
+    if at < lo { (lo - at) / 8.0 } else if at > hi { 30.0 + (at - hi) / 8.0 } else { 0.0 }
+}
+
+/// BitFS Phase-0/1 ETA toward a clean Track-lip cancel (22.5..74 frames,
+/// or 1.5..11 frames once Mario rides the Track under the raised corner).
+fn lip_eta(s: &St, ctx: &LipCtx, t: &LipTarget) -> f64 {
+    if let Some(f) = ctx.next_tick(s) {
+        if f.clean_cancel() {
+            return 1.5;
+        }
+        if let Some(g) = f.entry.gap() {
+            // Under the raised corner: distance of the gap from the window.
+            let miss = if g < lipsquish::CRUSH_GAP { lipsquish::CRUSH_GAP - g } else { (g - 150.0).max(0.0) };
+            return (4.0 + f64::from(miss) / 10.0).min(11.0);
+        }
+    }
+    let [lx, lz] = t.lip_point(PYRAMID2_PIVOT);
+    let travel = (s.pos[0] - lx).hypot(s.pos[2] - lz) / s.forward_vel.abs().max(16.0);
+    // Tilt builds only while riding; afterwards it decays 0.01 per tick.
+    let tilt = if t.met(ctx.normal) {
+        0.0
+    } else if ctx.on_pyramid {
+        t.deficit_frames(ctx.normal)
+    } else {
+        40.0
+    };
+    let phase = lip_phase_frames(ctx, t, travel);
+    f64::from(22.5 + travel.max(tilt) + phase).clamp(22.5, 74.0)
+}
+
 impl SquishCancel {
     /// Eligibility gate:
     /// - **(a)** Already in `ACT_SQUISHED` (`0x0002_0339`, note `ACT_GROUP_CUTSCENE`
@@ -228,6 +296,11 @@ impl SquishCancel {
         }
         let gap = s.ceil_gap();
         let has_dynamic_surf = s.floor_obj.is_some() || s.ceil_obj.is_some();
+        // (b4) BitFS Pyramid-2 Track-lip mode: eligible at any speed (the tilt
+        // is built standing still, which (b3) never saw: 25 tries / 0 met).
+        if lip_mode(s).is_some() {
+            return true;
+        }
         // (b1) Low-ceiling dynamic pinch (INPUT_SQUISHED triggers at <= 150u).
         if (0.0..=PINCH_ACTIVATION_GAP).contains(&gap)
             && (has_dynamic_surf || nearest_squisher(s, 900.0).is_some())
@@ -273,10 +346,13 @@ impl Objective for SquishCancel {
         if !s.alive() || s.zone() != start.zone() || s.action == ACT_DISAPPEARED {
             return Eta::Lost;
         }
-        // Allow one cumulative wedge around BitFS lava. Crush and timer
-        // failures still lose even when their damage has not landed yet.
-        let allowance = if (start.level, start.area) == (19, 1) { 0x100 } else { 0 };
-        if start.health.saturating_sub(s.health) > allowance {
+        // No damage budget: the old one-wedge BitFS allowance let a lava
+        // squish (burning floor, boost) look like a clean cancel before the
+        // hurt counter landed. Burning contact itself is a loss in BitFS.
+        if start.health.saturating_sub(s.health) > 0 {
+            return Eta::Lost;
+        }
+        if start.level == 19 && lipsquish::on_lava(s) {
             return Eta::Lost;
         }
         // Exited squish with pancake penalty (`squishTimer > 0`, e.g. 30 frames).
@@ -304,6 +380,7 @@ impl Objective for SquishCancel {
             && s.action != ACT_SQUISHED
             && s.squish_timer == 0
             && s.controllable()
+            && s.floor_type != SURFACE_BURNING
         {
             return Eta::Done;
         }
@@ -317,6 +394,11 @@ impl Objective for SquishCancel {
             }
             let need = (160.0 - gap) as f64;
             return Eta::Frames((1.5 + need / 20.0).clamp(1.5, 10.0));
+        }
+
+        // BitFS Track-lip mode (Pyramid 2 underside over the Track lip).
+        if let Some((ctx, t)) = lip_mode(s) {
+            return Eta::Frames(lip_eta(s, &ctx, &t));
         }
 
         // Phase 1: Inside dynamic pinch zone (0..180u clearance -> 11.0..22.0 frames).
@@ -352,6 +434,14 @@ impl Objective for SquishCancel {
         8.0
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
+        if s.action != ACT_SQUISHED
+            && let Some((_, t)) = lip_mode(s)
+        {
+            // The raised corner of the +z edge over the Track lip, not the
+            // pyramid pivot (which sits under the pyramid, above the lava).
+            let [x, z] = t.lip_point(PYRAMID2_PIVOT);
+            return Some([x, s.pos[1], z]);
+        }
         if s.action == ACT_SQUISHED || s.ceil_gap() <= PINCH_ACTIVATION_GAP {
             if let Some((nx, nz)) = steep_escape_xz(s) {
                 return Some([s.pos[0] + nx * 300.0, s.pos[1], s.pos[2] + nz * 300.0]);
@@ -424,6 +514,11 @@ impl Objective for SquishCancel {
             if s.action == ACT_IDLE && s.prev_action == ACT_SQUISHED && s.squish_timer == 0 {
                 return (genome, true);
             }
+            // BitFS Track-lip mode: walk the +z edge to the raised corner,
+            // then stand still on the lip and let the Track carry Mario under it.
+            if let Some((ctx, t)) = lip_mode(s) {
+                return lip_pad(s, &ctx, &t, genome);
+            }
             // Approaching / inside the low-ceiling pinch or closing dynamic ceiling: mark key.
             let near_pinch = s.ceil_gap() <= PINCH_ACTIVATION_GAP
                 || (s.ceil_obj.is_some() && s.ceil_gap() <= 260.0);
@@ -442,6 +537,69 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if SquishCancel::applies(b) {
         out.push(Arc::new(SquishCancel));
     }
+}
+
+/// Lip-mode stick (zero A, the genome's B/Z only far from the lip):
+/// 1. On Pyramid 2 while the Track is still early: keep loading the corner
+///    (`PyramidOscillate`'s aim), so the tilt keeps growing instead of decaying.
+/// 2. Then traverse the `+z` edge to the raised `-side` top-face corner,
+///    staying on the pyramid (its rider keeps `nz` loaded).
+/// 3. Step off onto the Track lip at `lip_point`, and stand still there: the
+///    Track's `+8` carry brings Mario under the raised corner.
+///
+/// The genome rotates the heading by up to ~22 degrees.
+pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad, bool) {
+    let [lx, lz] = t.lip_point(PYRAMID2_PIVOT);
+    let d = (lx - s.pos[0]).hypot(lz - s.pos[2]);
+    if ctx.on_track(s) && d < 24.0 {
+        return (GamePad::default(), true);
+    }
+    let mut aim = [lx, s.pos[1], lz];
+    if ctx.on_pyramid
+        && let Some(o) = s.objects().iter().find(|o| o.slot == ctx.pyramid_slot)
+    {
+        // Waypoints on the top face: across the middle at local z 150 (the
+        // +z edge middle is below the lava sheet at this tilt), then out to
+        // the raised -side corner, which stays above it.
+        let top = |l: [f32; 2]| {
+            let off = crate::inverse::dyngeo::pyramid_top_offset(ctx.normal, l);
+            [o.pos[0] + off[0], o.pos[1] + off[1], o.pos[2] + off[2]]
+        };
+        let mid = top([-t.side * 200.0, 150.0]);
+        let corner = top([-t.side * 285.0, 285.0]);
+        let to_mid = s.hdist(mid);
+        let travel = (to_mid + dist(mid, corner) + 60.0) / 24.0;
+        // Only an early Track is worth waiting for; a late one gets the best
+        // effort now (the next lap is ~80 s away).
+        let early = ctx.track.is_some_and(|(_, c)| {
+            c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel < t.track_window().0
+        });
+        if early {
+            let (x, y) = super::bitfs_pyramid::stick_toward(s, super::bitfs_pyramid::load_aim(o, genome));
+            return (GamePad::new(0, x, y), false);
+        }
+        if t.side * (s.pos[0] - mid[0]) > 20.0 {
+            aim = mid;
+        } else if s.hdist(corner) > 30.0 {
+            aim = corner;
+        }
+    }
+    let (dx, dz) = (aim[0] - s.pos[0], aim[2] - s.pos[2]);
+    let yaw = world_yaw(dx, dz).wrapping_add((genome.stick_x as i32 * 32) as i16);
+    // A walking/decelerating Mario turns at most 0x800 per frame while still
+    // accelerating along his old heading (downhill into the lava here); only
+    // ACT_IDLE snaps faceAngle to the stick. Stop fully first, then turn.
+    if yaw.wrapping_sub(s.yaw).unsigned_abs() > 0x3000 && s.action != ACT_IDLE && !s.action_has(ACT_FLAG_AIR) {
+        return (GamePad::default(), d < 160.0);
+    }
+    let (sx, sy) = if ctx.on_pyramid {
+        // Same slope-safe speed control as the load (the top is ~30 degrees).
+        super::bitfs_pyramid::stick_toward(s, aim)
+    } else {
+        stick_along(s, yaw)
+    };
+    let btn = if d > 150.0 { genome.button & (B_BUTTON | Z_TRIG) } else { 0 };
+    (GamePad::new(btn, sx, sy), d < 160.0)
 }
 
 #[cfg(test)]
@@ -472,7 +630,8 @@ mod tests {
                 assert_eq!(next.button, Z_TRIG);
             }
         }
-        for (level, damage, expected) in [(19, 0x100, Eta::Done), (19, 0x101, Eta::Lost), (14, 1, Eta::Lost)] {
+        // No BitFS damage allowance any more (a lava squish is never clean).
+        for (level, damage, expected) in [(19, 0, Eta::Done), (19, 0x100, Eta::Lost), (14, 1, Eta::Lost)] {
             start.level = level;
             let mut exit = start.clone();
             exit.frame += 1;
@@ -481,6 +640,66 @@ mod tests {
             exit.health -= damage;
             assert_eq!(SquishCancel.eta(&exit, &start, &mut Mem::default()), expected);
         }
+    }
+
+    fn bitfs_lip_state(normal: [f32; 3], pos: [f32; 3], on_track: bool) -> St {
+        let mut pyr = obj("bhvBitfsTiltingInvertedPyramid", 84, PYRAMID2_PIVOT, 0, 0);
+        pyr.pyramid_normal = normal;
+        pyr.pyramid_mario_on_platform = i32::from(!on_track);
+        let track = obj("bhvPlatformOnTrack", 85, [-1951.6484375, -3263.736328125, 0.0], 2, 0);
+        let mut s = st(19, 1, pos, ACT_IDLE);
+        s.floor_obj = Some(if on_track { 85 } else { 84 });
+        s.floor_y = pos[1];
+        with(s, vec![pyr, track])
+    }
+
+    /// The lip mode fires while standing still (old (b3) needed fv >= 16),
+    /// aims at the raised corner over the Track lip instead of the pyramid
+    /// pivot, turns lava into a loss and scores the exact next-tick squish.
+    #[test]
+    fn bitfs_track_lip_mode() {
+        // Idle on Pyramid 2 with a +x/+z load: eligible, target = -x corner lip.
+        let loaded = bitfs_lip_state([0.30, 0.85, 0.42], [-1700., -3040., -480.], false);
+        assert!(SquishCancel::applies(&loaded));
+        let tgt = SquishCancel.steer_target(&loaded).unwrap();
+        assert!((tgt[0] - (PYRAMID2_PIVOT[0] - 240.)).abs() < 1. && (tgt[2] + 305.5).abs() < 1., "{tgt:?}");
+        // The old target was the pyramid object position.
+        assert!(dist(tgt, PYRAMID2_PIVOT) > 400.);
+        // nz-only tilt (v9 lip landings): not handed off yet.
+        let nz_only = bitfs_lip_state([0.06, 0.85, 0.447], [-1700., -3040., -480.], false);
+        assert!(lip_mode(&nz_only).is_none());
+        // The lip ETA counts the tilt deficit and the Track phase.
+        let mut m = Mem::default();
+        let e_loaded = SquishCancel.eta(&loaded, &loaded, &mut m).frames();
+        assert!((22.5..=74.0).contains(&e_loaded), "{e_loaded}");
+
+        // Standing on the Track lip one tick before the JP diagnostic squish:
+        // the forecast is the exact clean cancel, ETA collapses to 1.5.
+        let pre = bitfs_lip_state([-0.50, 0.70, 0.42], [-1846., -3058., -306.], true);
+        let (ctx, t) = lip_mode(&pre).expect("lip mode on the Track");
+        assert_eq!(t.side, -1.0);
+        assert!(ctx.next_tick(&pre).unwrap().clean_cancel());
+        assert_eq!(SquishCancel.eta(&pre, &pre, &mut Mem::default()), Eta::Frames(1.5));
+        let (pad, key) = lip_pad(&pre, &ctx, &t, GamePad::new(B_BUTTON, 0, 0));
+        assert!(key && pad.button == 0);
+
+        // Touching the burning sheet is a loss, never a clean cancel.
+        let mut lava = loaded.clone();
+        lava.floor_obj = None;
+        lava.floor_type = SURFACE_BURNING;
+        lava.pos[1] = -3071.;
+        lava.floor_y = -3071.;
+        assert_eq!(SquishCancel.eta(&lava, &loaded, &mut Mem::default()), Eta::Lost);
+        // A squish released onto the burning floor is not Done either.
+        let mut sq = loaded.clone();
+        sq.action = ACT_SQUISHED;
+        let mut out = sq.clone();
+        out.frame += 1;
+        out.action = ACT_IDLE;
+        out.prev_action = ACT_SQUISHED;
+        out.floor_type = SURFACE_BURNING;
+        out.pos[1] = out.floor_y + 30.;
+        assert_ne!(SquishCancel.eta(&out, &sq, &mut Mem::default()), Eta::Done);
     }
 
     #[test]
