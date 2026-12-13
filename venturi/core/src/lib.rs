@@ -103,6 +103,10 @@ pub struct Obj {
     pub yaw: i32,
     /// Unclamped object face pitch and roll (collision rotation uses their low 16 bits).
     pub pitch_roll: [i32; 2],
+    /// BitFS tilting pyramid normal, upright for unrelated objects.
+    pub pyramid_normal: [f32; 3],
+    /// oTiltingPyramidMarioOnPlatform (s32), zero for unrelated objects.
+    pub pyramid_mario_on_platform: i32,
     /// The four s16 fields at 0x1AC..0x1B4 (rawData words 0x49-0x4A),
     /// behaviour-specific. The racing penguin's: oRacingPenguinFinalTextbox,
     /// oRacingPenguinMarioWon, oRacingPenguinReachedBottom,
@@ -978,6 +982,11 @@ pub trait Objective: Send + Sync {
     /// Analytic input proposals evaluated as ordinary first-generation individuals.
     fn gen0_seeds(&self, _start: &St) -> Vec<Vec<GamePad>> { Vec::new() }
 
+    /// Give planners the input constraints before producing raw seeds.
+    fn gen0_seeds_with_buttons(&self, start: &St, _buttons: ButtonConstraints) -> Vec<Vec<GamePad>> {
+        self.gen0_seeds(start)
+    }
+
     /// Analytic proposals whose world-space stick needs the live camera or
     /// contact state. Replay them once to record raw first-generation inputs.
     fn gen0_policies(&self, _start: &St) -> Vec<(usize, PadPolicy)> { Vec::new() }
@@ -1071,6 +1080,10 @@ pub trait Objective: Send + Sync {
     /// rest. The played pad is what the genome keeps. Only GA rollouts use it.
     fn pad_overlay(&self) -> Option<PadOverlay> {
         None
+    }
+    /// Let reactive objectives choose legal alternatives before the final mask.
+    fn pad_overlay_with_buttons(&self, _buttons: ButtonConstraints) -> Option<PadOverlay> {
+        self.pad_overlay()
     }
     /// A dialog or menu option: attempted only from modal states
     /// ([`St::modal`]), where nothing else is. In a modal state these are

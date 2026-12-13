@@ -67,6 +67,7 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "TTMCoinOrder" => Box::new(serde_json::from_value::<lenses120::TTMCoinOrder>(p)?),
         "DelayedWarp" => Box::new(serde_json::from_value::<lenses120::DelayedWarp>(p)?),
         "ObjSlotLens" => Box::new(serde_json::from_value::<lenses120::ObjSlotLens>(p)?),
+        "BitFSPyramidTilt" => Box::new(serde_json::from_value::<lenses120::BitFSPyramidTilt>(p)?),
         "TTCPendulumAccel" => Box::new(serde_json::from_value::<lenses120::TTCPendulumAccel>(p)?),
         "TTCAscentCog" => Box::new(serde_json::from_value::<lenses120::TTCAscentCog>(p)?),
         "HubDustLane" | "RngPhaseLane" => Box::new(serde_json::from_value::<lenses120::HubDustLane>(p)?.checked()?),

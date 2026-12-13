@@ -1874,6 +1874,9 @@ pub struct SLMeadowHarvest {
     /// 15-bag cluster pops across `c=10..84`.
     #[serde(default)]
     pub pop_tiers: bool,
+    /// Replace the coin-count split with three moving-coin spread tiers (4 x 3).
+    #[serde(default)]
+    pub cloud_tightness: bool,
 }
 
 fn default_true_meadow() -> bool {
@@ -1945,6 +1948,24 @@ impl SLMeadowHarvest {
                 0
             }
         };
+        if self.cloud_tightness {
+            // Horizontal spread ignores the vertical bounce phase of the drops.
+            let moving = || st.objects().iter().filter(|o| Some(o.bhv) == myc && self.in_meadow(o.pos));
+            let (mut x, mut z, mut count) = (0., 0., 0usize);
+            for o in moving() {
+                x += o.pos[0];
+                z += o.pos[2];
+                count += 1;
+            }
+            if count < SL_MEADOW_MIN_MOVING_COINS {
+                return None;
+            }
+            x /= count as f32;
+            z /= count as f32;
+            let radius = moving().map(|o| (o.pos[0] - x).hypot(o.pos[2] - z)).sum::<f32>() / count as f32;
+            let spread = i32::from(radius >= 100.) + i32::from(radius >= 250.);
+            return Some(harvest * 3 + spread);
+        }
         if !self.coin_tier {
             return Some(harvest);
         }
@@ -2512,6 +2533,32 @@ mod sl_meadow_harvest_tests {
         s.course = 10;
         s.coins = coins;
         s
+    }
+
+    #[test]
+    fn sl_cloud_tightness_is_opt_in_and_bounded() {
+        let json = r#"{"kind":"Root","params":{},"children":[
+            {"kind":"SLMeadowHarvest","params":{"pop_tiers":true}}]}"#;
+        let old = Tree::load(json).unwrap();
+        let load = |enabled| Tree::load(&json.replace(r#""pop_tiers""#,
+            &format!(r#""cloud_tightness":{enabled},"pop_tiers""#))).unwrap();
+        let (off, on) = (load(false), load(true));
+        let mut seen = HashSet::new();
+        for coins in [10, 15, 60, 84] {
+            for count in [4, 20, 56, 86] {
+                for (tier, r) in [50., 100., 250.].into_iter().enumerate() {
+                    let mut s = sl([-2400., 1150., -4100.], coins, 0, count);
+                    for (i, o) in std::sync::Arc::make_mut(s.objects.as_mut().unwrap()).iter_mut().enumerate() {
+                        o.pos[0] = -2400. + if i % 2 == 0 { r } else { -r };
+                    }
+                    assert_eq!(key(&old, &s), key(&off, &s));
+                    let v = key(&on, &s).unwrap();
+                    assert_eq!(v % 3, tier as i32);
+                    seen.insert(v);
+                }
+            }
+        }
+        assert_eq!(seen, (0..12).collect::<std::collections::HashSet<_>>());
     }
 
     #[test]
@@ -4379,5 +4426,81 @@ mod v113_ssl_pokey_blue_coin_tests {
         assert_eq!(inst.obj.pos_grid(), None, "zero spatial grid");
         assert_eq!(inst.obj.fields().len(), 1, "single field");
         assert!(serde_json::from_value::<SSLPokeyBlueCoinImmune>(serde_json::json!({"grid_log2": 4})).is_err());
+    }
+}
+
+/// Nearest BitFS pyramid, four magnitude tiers by four tilt quadrants.
+#[derive(Debug, Clone, Deserialize)]
+pub struct BitFSPyramidTilt {
+    #[serde(default = "default_pyramid_range")]
+    pub max_dist: f32,
+    #[serde(default)]
+    pub slot: Option<u16>,
+}
+
+fn default_pyramid_range() -> f32 {
+    800.
+}
+
+impl Objective for BitFSPyramidTilt {
+    fn fields(&self) -> &[&'static str] {
+        &["tilt"]
+    }
+
+    fn needs_objects(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, st: &St, cx: &mut Cx) {
+        if (st.level, st.area) != (19, 1) {
+            return;
+        }
+        let Some(bhv) = bhv_addr("bhvBitfsTiltingInvertedPyramid") else { return };
+        let Some((_, p)) = st.objects().iter()
+            .filter(|o| o.bhv == bhv && self.slot.is_none_or(|slot| slot == o.slot))
+            .map(|o| (dist(st.pos, o.pos), o))
+            .filter(|(d, _)| *d <= self.max_dist)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+        else { return };
+        let [x, _, z] = p.pyramid_normal;
+        let magnitude = x.hypot(z);
+        if !magnitude.is_finite() || magnitude < 0.05 {
+            return;
+        }
+        let tier = (magnitude / 0.12).floor().min(3.) as i32;
+        cx.put(0, tier * 4 + 2 * i32::from(x >= 0.) + i32::from(z >= 0.));
+        cx.all_children();
+    }
+}
+
+#[cfg(test)]
+mod pyramid_tests {
+    use crate::objective::Tree;
+    use crate::testutil::{obj, st, with_objects};
+
+    #[test]
+    fn bitfs_pyramid_tilt_scope_and_all_sixteen_values() {
+        let json = r#"{"kind":"Root","params":{},"children":[{"kind":"BitFSPyramidTilt","params":{"slot":84}}]}"#;
+        let tree = Tree::load(json).unwrap();
+        assert!(tree.objects);
+        let key = |level, area, slot, d, x, z| {
+            let mut p = obj("bhvBitfsTiltingInvertedPyramid", slot, [0., d, 0.]);
+            p.pyramid_normal = [x, 1., z];
+            let s = with_objects(st([0.; 3], 0., level, area, 0), vec![p]);
+            tree.key(&s).iter().find(|e| e.0 == 1).map(|e| e.2)
+        };
+        for (l, a, slot, d, x) in [(19, 1, 84, 801., 0.3), (19, 1, 83, 0., 0.3),
+            (19, 2, 84, 0., 0.3), (6, 1, 84, 0., 0.3), (19, 1, 84, 0., 0.049)] {
+            assert_eq!(key(l, a, slot, d, x, 0.), None);
+        }
+        let mut seen = std::collections::HashSet::new();
+        for x in [0.05, 0.12, 0.26, 0.53] {
+            for sign in [-1., 1.] {
+                for z in [-0.001, 0.001] {
+                    seen.insert(key(19, 1, 84, 800., sign * x, z).unwrap());
+                }
+            }
+        }
+        assert_eq!(seen, (0..16).collect::<std::collections::HashSet<_>>());
     }
 }

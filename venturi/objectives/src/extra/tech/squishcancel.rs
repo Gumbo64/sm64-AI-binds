@@ -66,6 +66,8 @@ const APPROACH_TRACK_DIST: f32 = 1100.0;
 /// Behaviours that commonly produce dynamic squish pinches (TTC blocks/hands,
 /// WF Whomps/Thwomps, SSL Grindel/Spindel/ToxBox, LLL/BitFS Bullies, elevators).
 const SQUISHER_BHVS: &[&str] = &[
+    "bhvBitfsTiltingInvertedPyramid",
+    "bhvPlatformOnTrack",
     "bhvThwomp",
     "bhvThwomp2",
     "bhvGrindel",
@@ -271,8 +273,10 @@ impl Objective for SquishCancel {
         if !s.alive() || s.zone() != start.zone() || s.action == ACT_DISAPPEARED {
             return Eta::Lost;
         }
-        // Zero damage taken.
-        if s.health < start.health {
+        // Allow one cumulative wedge around BitFS lava. Crush and timer
+        // failures still lose even when their damage has not landed yet.
+        let allowance = if (start.level, start.area) == (19, 1) { 0x100 } else { 0 };
+        if start.health.saturating_sub(s.health) > allowance {
             return Eta::Lost;
         }
         // Exited squish with pancake penalty (`squishTimer > 0`, e.g. 30 frames).
@@ -293,7 +297,7 @@ impl Objective for SquishCancel {
             || (s.prev_action == ACT_SQUISHED && start.prev_action != ACT_SQUISHED);
 
         // Success: transitioned ACT_SQUISHED -> non-ACT_SQUISHED with squish_timer == 0
-        // and zero damage (covers steep-surface instant un-squish, 1-frame space-release
+        // and damage within budget (covers steep-surface instant un-squish, 1-frame space-release
         // cancel into ACT_IDLE / ACT_WALKING / ACT_JUMP, and same-frame laggy -> ACT_IDLE).
         if advanced
             && (mem.flags & MEM_SEEN_SQUISH != 0)
@@ -368,6 +372,32 @@ impl Objective for SquishCancel {
         }
         0
     }
+    fn pad_overlay_with_buttons(&self, buttons: obrrt_core::ButtonConstraints) -> Option<PadOverlay> {
+        let base = self.pad_overlay()?;
+        if buttons.forbid & A_BUTTON == 0 {
+            return Some(base);
+        }
+        Some(PadOverlay::keyed(move |traj, played, genome| {
+            let (mut pad, key) = base.pad_keyed(traj, played, genome);
+            if let Some(s) = traj.last()
+                && SquishCancel.steer_button(s) == A_BUTTON
+            {
+                // Keep a directional escape even when squishTimer blocks B/Z.
+                if pad.stick_x.unsigned_abs().max(pad.stick_y.unsigned_abs()) < 8 {
+                    let yaw = steep_escape_xz(s).map_or(s.yaw, |(x, z)| world_yaw(x, z));
+                    (pad.stick_x, pad.stick_y) = stick_along(s, yaw);
+                }
+                pad.button &= !buttons.forbid;
+                if pad.button & (B_BUTTON | Z_TRIG) == 0 {
+                    // Release B between taps so a multi-frame squeeze can
+                    // still yield a fresh press on the first actionable frame.
+                    let held_b = played.last().is_some_and(|p| p.button & B_BUTTON != 0);
+                    pad.button |= if !held_b && buttons.forbid & B_BUTTON == 0 { B_BUTTON } else { Z_TRIG };
+                }
+            }
+            (buttons.apply(pad), key)
+        }))
+    }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         Some(PadOverlay::keyed(|traj, _played, genome| {
             let Some(s) = traj.last() else {
@@ -419,6 +449,39 @@ mod tests {
     use super::*;
     use crate::extra::tech::testkit::{ACT_WALKING, obj, st, with};
     use obrrt_core::fold;
+
+    #[test]
+    fn bitfs_squishers_escape_and_damage_budget() {
+        for bhv in ["bhvBitfsTiltingInvertedPyramid", "bhvPlatformOnTrack"] {
+            let mut s = st(19, 1, [0.; 3], ACT_WALKING);
+            s.forward_vel = 32.;
+            assert!(SquishCancel::applies(&with(s, vec![obj(bhv, 84, [0., 0., 500.], 0, 0)])));
+        }
+        let mut start = st(19, 1, [0.; 3], ACT_SQUISHED);
+        start.ceil_y = 165.;
+        start.floor_y = 0.;
+        for (forbid, expected) in [(A_BUTTON, B_BUTTON), (A_BUTTON | B_BUTTON, Z_TRIG),
+                                   (A_BUTTON | B_BUTTON | Z_TRIG, 0)] {
+            let ov = SquishCancel.pad_overlay_with_buttons(obrrt_core::ButtonConstraints::new(forbid, 0).unwrap()).unwrap();
+            let (pad, key) = ov.pad_keyed(std::slice::from_ref(&start), &[], GamePad::new(A_BUTTON, 0, 0));
+            assert!(key);
+            assert_eq!(pad.button, expected);
+            assert_ne!((pad.stick_x, pad.stick_y), (0, 0));
+            if expected == B_BUTTON {
+                let next = ov.pad(std::slice::from_ref(&start), &[pad], GamePad::default());
+                assert_eq!(next.button, Z_TRIG);
+            }
+        }
+        for (level, damage, expected) in [(19, 0x100, Eta::Done), (19, 0x101, Eta::Lost), (14, 1, Eta::Lost)] {
+            start.level = level;
+            let mut exit = start.clone();
+            exit.frame += 1;
+            exit.prev_action = ACT_SQUISHED;
+            exit.action = ACT_IDLE;
+            exit.health -= damage;
+            assert_eq!(SquishCancel.eta(&exit, &start, &mut Mem::default()), expected);
+        }
+    }
 
     #[test]
     fn applies_in_squished_and_low_ceiling_pinch_not_open_field() {

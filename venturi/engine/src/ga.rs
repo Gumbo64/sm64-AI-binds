@@ -2503,6 +2503,7 @@ mod speedbuild_ga_tests {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2],
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
             raw_1ac: [0; 4],
         };
         let mut st = St {
@@ -2826,6 +2827,7 @@ mod speedbuild_ga_tests {
                 intangible_timer: 0, timer: 0,
                 yaw: 0,
                 pitch_roll: [0; 2],
+                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
                 raw_1ac: [0; 4],
             }
         };
@@ -3040,6 +3042,7 @@ mod speedbuild_ga_tests {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2],
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
             raw_1ac: [0; 4],
         };
         let ddd_s1 = mk_star(1, [2000.0, -500.0, -3500.0], 0);
@@ -3220,6 +3223,7 @@ mod speedbuild_ga_tests {
                 intangible_timer: 0, timer: 0,
                 yaw: 0,
                 pitch_roll: [0; 2],
+                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
                 raw_1ac: [0; 4],
             }
         };

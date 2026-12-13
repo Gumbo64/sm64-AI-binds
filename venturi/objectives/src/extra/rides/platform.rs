@@ -688,6 +688,7 @@ mod v103_tests {
                 timer: 0,
                 yaw: 0,
                 pitch_roll: [0, 0],
+                pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
                 raw_1ac: [0; 4],
             }
         };
