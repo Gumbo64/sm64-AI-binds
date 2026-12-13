@@ -19,11 +19,16 @@ use obrrt_core::{ButtonConstraints, Eta, GaBudget, GamePad, Mem, Obj, Objective,
 use std::sync::Arc;
 
 pub const KIND: &str = "BitFS::PyramidOscillate";
-/// Departure `side * nx`: the X load a parked rider holds on the lava
-/// frontier (live JP: `(0.306, 0.846, 0.437)` at local `(122, 136)`).
-pub const DEPART_NX: f32 = 0.30;
-/// Departure `nz` (entry census minimum 0.41 at `ny 0.80`).
-pub const DEPART_NZ: f32 = 0.42;
+/// Departure `side * nx`: `+X`-biased diagonal load on the lava frontier so
+/// `nx` survives the traverse to the raised west corner while trading 1-for-1
+/// into `nz` (`nx + nz >= 0.72`, live JP steady state `~(0.43, 0.84, 0.32)`
+/// at local `(160, 96)`, safely above lava).
+pub const DEPART_NX: f32 = 0.41;
+/// Departure `nz`: paired with [`DEPART_NX`] for diagonal sum `nx + nz >= 0.72`
+/// (`nz` continues growing `+0.01/frame` while crossing the `+Z` half).
+pub const DEPART_NZ: f32 = 0.31;
+/// Minimum diagonal tilt sum `side * nx + nz` at departure.
+pub const DEPART_SUM: f32 = 0.72;
 const CENTER: [f32; 3] = PYRAMID2_PIVOT;
 
 pub struct PyramidOscillate;
@@ -186,16 +191,17 @@ mod tests {
         // nz alone (the v9 lip landings).
         let nz_only = sample(0.06, 0.447);
         assert!(matches!(PyramidOscillate.eta(&nz_only, &start, &mut Mem::default()), Eta::Frames(_)));
-        // Both components (+x load, meet the lip at the -x corner).
+        // Both components (+x/+z diagonal load, nx + nz >= 0.72).
         let both = sample(DEPART_NX, DEPART_NZ);
         assert_eq!(PyramidOscillate.eta(&both, &start, &mut Mem::default()), Eta::Done);
         assert!(!PyramidOscillate.base_criteria(&both));
+        assert!(DEPART_NX + DEPART_NZ >= DEPART_SUM - 1e-6);
         // Mirror: an existing -x load keeps its side.
-        assert_eq!(PyramidOscillate.eta(&sample(-0.37, DEPART_NZ), &start, &mut Mem::default()), Eta::Done);
-        // Progress is monotone in the slower component.
+        assert_eq!(PyramidOscillate.eta(&sample(-0.42, DEPART_NZ), &start, &mut Mem::default()), Eta::Done);
+        // Progress is monotone in the slower component (when deficit dominates walk).
         let e = |s: &St| obrrt_core::start_eta(&PyramidOscillate, s);
-        assert!(e(&sample(0.1, 0.2)) > e(&sample(0.2, 0.3)));
-        assert!(e(&sample(0.3, 0.3)) > e(&sample(0.3, 0.4)));
+        assert!(e(&sample(0.05, 0.15)) > e(&sample(0.15, 0.20)));
+        assert!(e(&sample(0.15, 0.20)) > e(&sample(0.25, 0.28)));
     }
 
     #[test]

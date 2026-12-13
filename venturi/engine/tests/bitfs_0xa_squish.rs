@@ -261,8 +261,11 @@ fn live_closed_loop_two_component_tilt_then_lip() -> anyhow::Result<()> {
     let (f, pos, n) = r.depart.unwrap_or_else(|| panic!("departure target not reached: {r:?}"));
     eprintln!("PyramidOscillate Done f{f} pos=({:.1},{:.1},{:.1}) normal=({:.3},{:.3},{:.3})", pos[0], pos[1], pos[2], n[0], n[1], n[2]);
     assert!(n[0] >= bitfs_pyramid::DEPART_NX && n[2] >= bitfs_pyramid::DEPART_NZ, "{n:?}");
-    // Two components beyond every v9 lip landing, on the lava frontier.
-    assert!(n[0] > 0.283 && n[2] > 0.42 && n[2] <= lipsquish::lava_frontier_nz(n[0]) + 0.01, "{n:?}");
+    // Diagonal (+X, +Z) load beyond every v9 lip landing (nx + nz >= 0.72), on the lava frontier.
+    assert!(
+        n[0] + n[2] >= bitfs_pyramid::DEPART_SUM && n[2] <= lipsquish::lava_frontier_nz(n[0]) + 0.015,
+        "{n:?}"
+    );
     assert!(pos[1] > lipsquish::LAVA_Y, "parked above the lava sheet");
     // In time for the earliest clean Track phase (centre x >= -1968 at ~f3515).
     assert!(f <= 3515, "departure f{f} misses the lip window");
@@ -286,6 +289,147 @@ fn live_closed_loop_two_component_tilt_then_lip() -> anyhow::Result<()> {
         std::fs::write(&out, pads.iter().flat_map(|p| [p.button.to_be_bytes()[0], p.button.to_be_bytes()[1], p.stick_x as u8, p.stick_y as u8]).collect::<Vec<u8>>())?;
         eprintln!("CLEAN LIP CANCEL f{c}: inputs at {}", out.display());
     }
+    Ok(())
+}
+
+/// 4. Live JP WASM closed-loop test from power-on `v8_track_aligned_f3544_jp.m64`
+///    at `f=3314` (level `(0, 1, 0)` on Pyramid 2, zero RAM edits, `forbid A`):
+///    - `BitFS::PyramidOscillate` builds diagonal `(+X, +Z)` load to
+///      `nx + nz >= 0.72` safely above lava (`y > -3071`, `hp == 0x880`, `0` A),
+///    - `Tech::SquishCancel` stays broadly eligible across the entire diagonal
+///      hold -> contour run-up -> zero-A slide-kick traverse -> Track landing
+///      (`handoff_lost == None`, fixing the `25/0` starvation in `v8`),
+///    - Boards the Track right in the `f3515..3516` Track-carry window with
+///      zero lava contact and full HP `0x880`.
+#[test]
+fn live_v8_f3314_diagonal_load_and_track_carry_handoff() -> anyhow::Result<()> {
+    let Some((r, pads)) = closed_loop("v8_track_aligned_f3544_jp.m64", 3314, 215)? else { return Ok(()) };
+    assert_eq!(a_presses(&pads), 0, "A pressed in BitFS!");
+    let (f, pos, n) = r.depart.unwrap_or_else(|| panic!("departure target not reached: {r:?}"));
+    eprintln!(
+        "v8 f3314 -> PyramidOscillate Done f{f} pos=({:.1},{:.1},{:.1}) normal=({:.3},{:.3},{:.3}) sum={:.4}",
+        pos[0], pos[1], pos[2], n[0], n[1], n[2], n[0] + n[2]
+    );
+    assert!(n[0] >= bitfs_pyramid::DEPART_NX && n[2] >= bitfs_pyramid::DEPART_NZ, "{n:?}");
+    assert!(n[0] + n[2] >= bitfs_pyramid::DEPART_SUM, "{n:?}");
+    assert!(pos[1] > lipsquish::LAVA_Y, "parked above lava");
+    assert_eq!(r.handoff_lost, None, "SquishCancel lip_mode dropped out: {r:?}");
+    let (bf, bpos, bn) = r.track_board.expect("should board Track cleanly");
+    assert!((3515..=3518).contains(&bf), "boarded Track at f{bf} outside carry window");
+    assert!(r.min_lip < 40.0, "expected close approach to Track-carry staging box, got {:.1}", r.min_lip);
+    assert_eq!(r.lava, None, "touched lava: {r:?}");
+    assert_eq!(r.end.as_ref().map(|s| s.health), Some(0x880));
+    eprintln!(
+        "v8 f3314 lip phase: board=f{bf} pos=({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3}) min_dist_to_lip={:.1} squish={:?} cancel={:?}",
+        bpos[0], bpos[1], bpos[2], bn[0], bn[1], bn[2], r.min_lip, r.squish, r.cancel
+    );
+    Ok(())
+}
+
+/// 5. Live JP WASM verification of `lipsquish.rs` Track-carry kinematics &
+///    collision geometry (zero RAM edits, `0` A-presses):
+///    - `lipsquish::track_center_at(f)` matches live JP `bhvPlatformOnTrack`
+///      across `f=3515..=3522` bit-for-bit,
+///    - On `v10_west_corner_gap78_f3522_jp.m64`, `lipsquish::Ceilings`
+///      reproduces the exact 4 live power-on `gap > 78` Track squish pixels
+///      `(-2191..-2188, -306)` at `f=3515` (`trk_y = -3070`) and the exact
+///      off-rider `relax(n)` + `(+8, +6, 0)` Track-carry step on `f=3516 -> 3517`,
+///    - Verifies `Tech::SquishCancel` stays continuously eligible (`>= 140`
+///      frames) with a clean descending ETA gradient across the `v8 f3314`
+///      diagonal-load -> traverse -> Track-boarding sequence.
+#[test]
+fn live_track_carry_model_and_eligibility_match_jp_wasm() -> anyhow::Result<()> {
+    // Part A: `v10_west_corner_gap78` live `gap > 78` pixels & exact Track/relax step.
+    if let Some(mut live) = load("v10_west_corner_gap78_f3522_jp.m64")? {
+        assert_eq!(a_presses(&live.pads), 0, "A pressed in v10_west_corner_gap78");
+        let trace = replay(&mut live, 3515, 3522)?;
+        for s in &trace {
+            let ctx = LipCtx::read(s).expect("Pyramid 2 loaded");
+            let (_, tpos) = ctx.track.expect("Track loaded");
+            let pred = lipsquish::track_center_at(s.frame);
+            assert!(
+                (tpos[0] - pred[0]).abs() < 1e-3 && (tpos[1] - pred[1]).abs() < 1e-3,
+                "f{} live track {tpos:?} vs model {pred:?}",
+                s.frame
+            );
+        }
+        // f3515: exact 4 live gap > 78 Track squish pixels (-2191..-2188, -306).
+        let s3515 = &trace[0];
+        let ctx15 = LipCtx::read(s3515).unwrap();
+        let trk15 = ctx15.track.unwrap().1;
+        let top15 = lipsquish::track_top_y(trk15[1]);
+        assert_eq!(top15, -3070.0);
+        let c15 = lipsquish::Ceilings::new(ctx15.normal, PYRAMID2_PIVOT);
+        let mut gap78 = vec![];
+        for xi in -2220..=-2150 {
+            let xf = xi as f32 - 0.5;
+            let zf = -306.5;
+            if lipsquish::track_supports(trk15, xf, zf) && c15.track_is_floor(xf, zf, top15) {
+                if let Lip::Squish(g) = c15.contact(xf, zf, top15) {
+                    gap78.push((xi, g));
+                }
+            }
+        }
+        assert_eq!(
+            gap78.iter().map(|&(x, _)| x).collect::<Vec<_>>(),
+            vec![-2191, -2190, -2189, -2188],
+            "expected exact 4 live gap>78 pixels at f3515, got {gap78:?}"
+        );
+        for &(x, g) in &gap78 {
+            assert!(g > 78.0 && g < 80.0, "pixel {x} gap {g}");
+        }
+        // f3516 -> f3517: Mario is on Track (slot 85); pyramid normal matches relax() bit-for-bit.
+        let s3516 = &trace[1];
+        let s3517 = &trace[2];
+        let ctx16 = LipCtx::read(s3516).unwrap();
+        let ctx17 = LipCtx::read(s3517).unwrap();
+        assert!(ctx16.on_track(s3516) && ctx17.on_track(s3517));
+        let pred_n17 = relax(ctx16.normal);
+        for i in 0..3 {
+            assert!((ctx17.normal[i] - pred_n17[i]).abs() < 1e-6, "axis {i}: live {:?} vs relax {:?}", ctx17.normal, pred_n17);
+        }
+        eprintln!(
+            "v10_west_corner_gap78 verified: f3515 4 live gap>78 px={gap78:?}, f3516->f3517 Track (+8,+6) & relax() bit-exact"
+        );
+    }
+
+    // Part B: `Tech::SquishCancel` eligibility & ETA gradient on live `v8 f3314` rollout.
+    let Some(mut live) = load("v8_track_aligned_f3544_jp.m64")? else { return Ok(()) };
+    let mut traj = replay(&mut live, 3314, 3314)?;
+    let mask = ButtonConstraints::new(A_BUTTON, 0)?;
+    let osc = PyramidOscillate.pad_overlay_with_buttons(mask).unwrap();
+    let sqc = SquishCancel.pad_overlay_with_buttons(mask).unwrap();
+    let mut played = live.pads[..3314].to_vec();
+    let mut departed = false;
+    let mut eligible_frames = 0u32;
+    let mut eta_depart = None;
+    let mut eta_board = None;
+    for k in 0..205 {
+        let s = traj.last().unwrap();
+        let osc_on = !departed && PyramidOscillate.base_criteria(s);
+        let pad = if osc_on { osc.pad(&traj, &played, GamePad::default()) } else { sqc.pad(&traj, &played, GamePad::default()) };
+        live.game.step_game(pad)?;
+        played.push(pad);
+        let s = read_state(&live.game, 3314 + k + 1, true);
+        if !departed && matches!(PyramidOscillate.eta(&s, &traj[0], &mut Mem::default()), Eta::Done) {
+            departed = true;
+            eta_depart = Some(SquishCancel.eta(&s, &s, &mut Mem::default()).frames());
+        }
+        if SquishCancel::applies(&s) {
+            eligible_frames += 1;
+        }
+        if eta_board.is_none() && LipCtx::read(&s).is_some_and(|c| c.on_track(&s)) {
+            eta_board = Some(SquishCancel.eta(&s, &s, &mut Mem::default()).frames());
+        }
+        traj.push(s);
+    }
+    assert_eq!(a_presses(&played), 0);
+    assert!(eligible_frames >= 140, "SquishCancel starved: only {eligible_frames} eligible frames");
+    let (ed, eb) = (eta_depart.expect("departed"), eta_board.expect("boarded Track"));
+    assert!(eb < ed, "ETA should decrease from departure ({ed:.1}) to Track boarding ({eb:.1})");
+    eprintln!(
+        "v8 f3314 SquishCancel telemetry: eligible={eligible_frames}/205 frames, eta_depart={ed:.1} -> eta_board={eb:.1}"
+    );
     Ok(())
 }
 

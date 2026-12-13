@@ -160,6 +160,12 @@ impl Ceilings {
     pub fn contact(&self, x: f32, z: f32, floor_y: f32) -> Lip {
         classify(self.ceil(x, floor_y + 80.0, z), floor_y)
     }
+    /// The ceiling `find_ceil` selects and its unit normal (for the
+    /// `act_squished` steep-ceiling push, `ceil->normal.y > -0.5`).
+    pub fn ceil_surf(&self, x: f32, y: f32, z: f32) -> Option<(f32, [f32; 3])> {
+        let cast = |v: f32| i32::from(v as i32 as i16);
+        self.0.iter().find_map(|s| s.ceil_at(cast(x), cast(y), cast(z)).map(|h| (h, s.n)))
+    }
 }
 
 fn classify(ceil: Option<f32>, floor_y: f32) -> Lip {
@@ -293,21 +299,37 @@ impl LipTarget {
     pub fn lip_point(&self, pivot: Point) -> [f32; 2] {
         [pivot[0] - self.side * 240.0, -305.5]
     }
-    /// Track-centre `x` window (on the squish tick) in which the census
-    /// finds clean cancels for this side: the Track top must already be above
-    /// the lava (`> -3071`) and still low enough to leave `>= 10.1` under the
-    /// raised corner. `+x` loads open first (f3515..f3522 phases) and need
-    /// the smallest `|nx|`; `-x` loads only from f3520 with `|nx| >= 0.42`.
+    /// Track-carry staging point just west of the raised corner (`side = +1`)
+    /// for a boarding Track centre `track_x` (defaulting to the earliest
+    /// above-lava boarding tick f3515, `track_x = -1967.6`). Matches the
+    /// census staging-box centre across f3515..=f3522 (`-2191..=-2141`,
+    /// `z = -306.5`, which truncates to `s16(-306)` on the Track lip).
+    /// For `side = -1` (east corner, where Track carry moves away from the
+    /// corner), falls back to [`Self::lip_point`].
+    pub fn carry_staging_point(&self, pivot: Point, track_x: Option<f32>) -> [f32; 2] {
+        if self.side < 0.0 {
+            return self.lip_point(pivot);
+        }
+        let dx = track_x.map_or(0.0, |tx| (tx - (-1967.6484)).clamp(0.0, 56.0));
+        [pivot[0] - 246.0 + 0.9 * dx, -306.5]
+    }
+    /// Track-centre `x` window (on the boarding tick for `+1` carry: f3515..f3522)
+    /// in which the census finds clean cancels for this side: the Track top must
+    /// already be above the lava (`> -3071`) and still low enough to leave
+    /// `>= 10.1` under the raised corner. `+x` loads open first (f3515..f3522
+    /// phases) and need the smallest `|nx|`; `-x` loads only from f3520 with
+    /// `|nx| >= 0.42` (and never via Track carry).
     pub fn track_window(&self) -> (f32, f32) {
         if self.side > 0.0 { (-1968.0, -1910.0) } else { (-1928.0, -1894.0) }
     }
-    /// The top-face local point that loads this target. Mario must stay above
-    /// the lava sheet (`y >= -3071`, local height `>= 154`); for a stationary
-    /// rider that caps the horizontal tilt near `0.545` ([`lava_frontier_nz`]).
-    /// At local `(122, 136)` the steady state is about `(0.32, 0.84, 0.43)`,
-    /// a few units above the lava.
+    /// The top-face local point that loads this target on the diagonal
+    /// `(+X, +Z)` lava frontier (`nx + nz >= 0.74`, safely above lava
+    /// `y >= -3071` / local height `>= 154`). `+X`-biased (`160, 96`) so
+    /// steady-state `nx ~ 0.435, nz ~ 0.32` (`nx + nz ~ 0.755`) and during
+    /// the zero-A traverse across the `+Z` half to the west corner, `nx`
+    /// trades 1-for-1 into `nz` while `ny` drops toward `0.76..0.80`.
     pub fn load_local(&self) -> [f32; 2] {
-        [self.side * 122.0, 136.0]
+        [self.side * 160.0, 96.0]
     }
 }
 
@@ -360,6 +382,378 @@ impl LipCtx {
         let next = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
         Some(lip_forecast(self.normal, PYRAMID2_PIVOT, s.pos[0] + step[0], s.pos[2] + step[2], next, step))
     }
+    /// Multi-tick Track-carry forecast for Mario standing still on the Track
+    /// (horizon 4 ticks, 1- or 2-tick entry).
+    pub fn carry(&self, s: &St) -> Option<CarryForecast> {
+        let (_, c) = self.track.filter(|_| self.on_track(s))?;
+        Some(carry_forecast(self.normal, PYRAMID2_PIVOT, [s.pos[0], s.pos[2]], c, TRACK_STEP_NEAR_PYRAMID2, 4))
+    }
+    /// Live one-tick Track-carry staging box for the current pyramid normal
+    /// and Track pose (fast narrow scan around the raised west corner).
+    pub fn staging_box(&self) -> Option<StagingBox> {
+        let (_, c) = self.track?;
+        staging_box_fast(self.normal, PYRAMID2_PIVOT, c, TRACK_STEP_NEAR_PYRAMID2)
+    }
+    /// Live staging aim point: exact [`Self::staging_box`] centre when the
+    /// box is already open for the current normal/Track, otherwise the
+    /// Track-phase-adjusted west-corner staging point from [`LipTarget`].
+    pub fn carry_aim(&self, t: &LipTarget) -> [f32; 2] {
+        if let Some(sb) = self.staging_box() {
+            return sb.center();
+        }
+        t.carry_staging_point(PYRAMID2_PIVOT, self.track.map(|(_, c)| c[0]))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Track carry: board the Track just west of the raised corner, let the
+// platform displacement carry Mario under it.
+// ---------------------------------------------------------------------------
+
+/// Why only the Track can put Mario into a lip squish pixel: every
+/// `perform_ground_quarter_step` refuses a step with `floorHeight + 160 >=
+/// ceilHeight`, and an air step into such a pixel lands without moving
+/// (`AIR_STEP_LANDED`, `x`/`z` unchanged). `apply_mario_platform_displacement`
+/// runs after `update_terrain_objects` and before Mario, with no ceiling
+/// check. So Mario stands (or walks off the pyramid corner) on the Track at
+/// tick `f` outside the overhang, and on tick `f+1` the Track's `(+8, +6, 0)`
+/// carries him under it, where `INPUT_SQUISHED` fires before his own step.
+///
+/// One tick of the carry model. Tick 0 is the boarding tick `f`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarryTick {
+    pub tick: u32,
+    /// Mario's `(x, z)` at `update_mario_geometry_inputs` time (after the carry).
+    pub pos: [f32; 2],
+    /// Track top (`floorHeight`) on this tick.
+    pub top: f32,
+    /// Pyramid normal used by this tick's collision (post-update).
+    pub normal: [f32; 3],
+    pub lip: Lip,
+    /// On the Track footprint, above the lava, no pyramid top face within
+    /// 78 above (`find_floor` keeps the Track).
+    pub supported: bool,
+    /// The selected ceiling is steep (`normal.y > -0.5`): `act_squished`
+    /// pushes Mario 10 units along it.
+    pub steep: bool,
+}
+
+/// Outcome of [`carry_forecast`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Carry {
+    /// `(x0, z0)` is not a valid boarding point at tick 0 (off the Track, on
+    /// the lava, under a pyramid top within 78, or already under a ceiling).
+    BadBoard,
+    /// No `INPUT_SQUISHED` within the horizon (or the Track was lost first).
+    NoEntry,
+    /// `ACT_SQUISHED` on tick `entry` with `gap`, released by `act_squished`
+    /// state 0 (`spaceUnderCeil > 160`, `squishTimer = 0`) on tick `release`
+    /// with the Track still the floor: a clean, damage-free squish cancel.
+    Clean { entry: u32, gap: f32, release: u32 },
+    /// `spaceUnderCeil < 10.1` on tick `tick`: crush damage.
+    Crush { entry: u32, tick: u32 },
+    /// The Track stopped being Mario's floor while squished (lava, footprint).
+    Unsupported { entry: u32, tick: u32 },
+}
+
+impl Carry {
+    pub fn clean(self) -> bool {
+        matches!(self, Carry::Clean { .. })
+    }
+    pub fn entry(self) -> Option<u32> {
+        match self {
+            Carry::Clean { entry, .. } | Carry::Crush { entry, .. } | Carry::Unsupported { entry, .. } => Some(entry),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct CarryForecast {
+    pub ticks: Vec<CarryTick>,
+    pub outcome: Carry,
+}
+
+/// Precomputed collision for a relaxing pyramid: `chain[k]` is tick `k`'s
+/// geometry (`chain[0]` uses `n_board`, then one off-rider relax per tick).
+pub struct CarryChain {
+    pub pivot: Point,
+    pub normals: Vec<[f32; 3]>,
+    pub ceilings: Vec<Ceilings>,
+}
+
+impl CarryChain {
+    pub fn new(n_board: [f32; 3], pivot: Point, horizon: u32) -> Self {
+        let mut normals = vec![n_board];
+        for _ in 0..horizon {
+            normals.push(relax(*normals.last().unwrap()));
+        }
+        let ceilings = normals.iter().map(|&n| Ceilings::new(n, pivot)).collect();
+        Self { pivot, normals, ceilings }
+    }
+    pub fn horizon(&self) -> u32 {
+        self.normals.len() as u32 - 1
+    }
+}
+
+fn add(a: Point, b: Point, k: f32) -> Point {
+    [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k]
+}
+
+/// Track-supported test for tick `k` (footprint, lava, 78u snap-up rule).
+fn carry_supported(c: &Ceilings, center: Point, x: f32, z: f32, top: f32) -> bool {
+    track_supports(center, x, z) && c.track_is_floor(x, z, top)
+}
+
+/// `act_squished`'s steep push: `perform_ground_step` with a 10 u/f velocity
+/// along the ceiling's horizontal normal (Track floor `normal.y == 1`, so a
+/// quarter step is 2.5 units). Returns the new position, or `None` when a
+/// quarter step leaves the Track (Mario would drop onto the lava sheet).
+fn steep_push(c: &Ceilings, center: Point, pos: [f32; 2], top: f32, n: [f32; 3]) -> Option<[f32; 2]> {
+    let h = n[0].hypot(n[2]);
+    if h < 1e-6 {
+        return Some(pos);
+    }
+    let q = [n[0] / h * 2.5, n[2] / h * 2.5];
+    let mut p = pos;
+    for _ in 0..4 {
+        let next = [p[0] + q[0], p[1] + q[1]];
+        if c.floor(next[0], top, next[1]).is_some_and(|f| f >= top) {
+            // Steps up onto the pyramid top: no ceiling there next tick.
+            return Some(next);
+        }
+        if !track_supports(center, next[0], next[1]) {
+            return None;
+        }
+        if c.ceil(next[0], top + 80.0, next[1]).is_some_and(|ce| top + 160.0 >= ce) {
+            break; // GROUND_STEP_HIT_WALL_STOP_QSTEPS
+        }
+        p = next;
+    }
+    Some(p)
+}
+
+/// **Track-carry forecast.** Mario boards the Track at `board` on tick 0
+/// (Track centre `track_board`, pyramid normal `n_board`: the live
+/// `oTiltingPyramidNormal` read on the boarding tick) and then stands still.
+/// Each later tick the Track moves by `step` carrying him, the off-rider
+/// pyramid relaxes 0.01, and his geometry query runs. Once `ACT_SQUISHED`,
+/// state 0 releases at `gap > 160`, crushes at `gap < 10.1`, and pushes him
+/// 10 units along a steep ceiling (quarter steps blocked at `gap <= 160`).
+pub fn carry_forecast(n_board: [f32; 3], pivot: Point, board: [f32; 2], track_board: Point, step: Point, horizon: u32) -> CarryForecast {
+    carry_with(&CarryChain::new(n_board, pivot, horizon), board, track_board, step, true, horizon)
+}
+
+/// [`carry_forecast`] on a precomputed chain (`trace = false` skips the tick
+/// log; no entry by tick `max_entry` ends the forecast as `NoEntry`).
+pub fn carry_with(chain: &CarryChain, board: [f32; 2], track_board: Point, step: Point, trace: bool, max_entry: u32) -> CarryForecast {
+    let mut ticks = vec![];
+    let mut pos = board;
+    let mut entry: Option<(u32, f32)> = None;
+    for k in 0..=chain.horizon() {
+        let c = &chain.ceilings[k as usize];
+        let center = add(track_board, step, k as f32);
+        if k > 0 {
+            pos = [pos[0] + step[0], pos[1] + step[2]];
+        }
+        let top = track_top_y(center[1]);
+        let surf = c.ceil_surf(pos[0], top + 80.0, pos[1]);
+        let lip = classify(surf.map(|s| s.0), top);
+        let supported = carry_supported(c, center, pos[0], pos[1], top);
+        let steep = surf.is_some_and(|s| s.1[1] > -0.5);
+        if trace {
+            ticks.push(CarryTick { tick: k, pos, top, normal: chain.normals[k as usize], lip, supported, steep });
+        }
+        let outcome = match entry {
+            None if k == 0 => (!supported || !matches!(lip, Lip::NoCeiling | Lip::Clear(_))).then_some(Carry::BadBoard),
+            None if !supported => Some(Carry::NoEntry),
+            None => match lip {
+                Lip::Crush(_) => Some(Carry::Crush { entry: k, tick: k }),
+                Lip::Squish(g) => {
+                    entry = Some((k, g));
+                    None
+                }
+                _ => (k >= max_entry).then_some(Carry::NoEntry),
+            },
+            Some((e, g)) => {
+                if !supported {
+                    Some(Carry::Unsupported { entry: e, tick: k })
+                } else if lip.releases() {
+                    Some(Carry::Clean { entry: e, gap: g, release: k })
+                } else if lip.gap().is_some_and(|g| g < CRUSH_GAP) {
+                    Some(Carry::Crush { entry: e, tick: k })
+                } else {
+                    None
+                }
+            }
+        };
+        if let Some(outcome) = outcome {
+            return CarryForecast { ticks, outcome };
+        }
+        // Squished this tick (entry or still pinned): steep-ceiling push.
+        if entry.is_some()
+            && let Some((_, n)) = surf.filter(|_| steep)
+        {
+            match steep_push(c, center, pos, top, n) {
+                Some(p) => pos = p,
+                None => {
+                    let e = entry.unwrap().0;
+                    return CarryForecast { ticks, outcome: Carry::Unsupported { entry: e, tick: k } };
+                }
+            }
+        }
+    }
+    let outcome = match entry {
+        // Still pinned at the horizon: not a usable cancel.
+        Some((e, _)) => Carry::Crush { entry: e, tick: chain.horizon() + 1 },
+        None => Carry::NoEntry,
+    };
+    CarryForecast { ticks, outcome }
+}
+
+/// A clean Track-carry boarding point for one boarding-tick normal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarryBoard {
+    pub board: [f32; 2],
+    pub entry: u32,
+    pub gap: f32,
+    pub release: u32,
+}
+
+/// Every integer boarding pixel on the Track lip strip (`z` in `z_range`,
+/// `x` across the Track footprint) whose carry forecast is clean with the
+/// squish entered on a tick in `1..=max_entry` (tick 1 is the one-tick carry
+/// that needs no waiting on the Track). Pixel centres `+0.5` are used so the
+/// truncation matches a float position inside that pixel.
+pub fn carry_boards(chain: &CarryChain, track_board: Point, step: Point, z_range: (i32, i32), max_entry: u32) -> Vec<CarryBoard> {
+    let mut out = vec![];
+    // The tilted top face never reaches 480 units past the pivot.
+    let lo = (s16(track_board[0] + TRACK_LOCAL_MIN) as i32).max(chain.pivot[0] as i32 - 480);
+    let hi = (s16(track_board[0] + TRACK_LOCAL_MAX) as i32).min(chain.pivot[0] as i32 + 480);
+    for zi in z_range.0..=z_range.1 {
+        for xi in lo..=hi {
+            // Truncation toward zero: negative pixel `xi` holds (xi - 1, xi].
+            let p = [xi as f32 + 0.5 * (xi as f32).signum(), zi as f32 + 0.5 * (zi as f32).signum()];
+            if let Carry::Clean { entry, gap, release } = carry_with(chain, p, track_board, step, false, max_entry).outcome {
+                out.push(CarryBoard { board: p, entry, gap, release });
+            }
+        }
+    }
+    out
+}
+
+/// The Track-carry staging box for one boarding normal: the bounding box of
+/// [`carry_boards`] with a one-tick entry, or `None` when no pixel works.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StagingBox {
+    pub x: (f32, f32),
+    pub z: (f32, f32),
+    pub pixels: usize,
+    pub best_gap: f32,
+}
+
+impl StagingBox {
+    pub fn of(boards: &[CarryBoard]) -> Option<Self> {
+        let first = boards.first()?;
+        let mut b = Self { x: (first.board[0], first.board[0]), z: (first.board[1], first.board[1]), pixels: 0, best_gap: first.gap };
+        for c in boards {
+            b.x = (b.x.0.min(c.board[0]), b.x.1.max(c.board[0]));
+            b.z = (b.z.0.min(c.board[1]), b.z.1.max(c.board[1]));
+            b.best_gap = b.best_gap.max(c.gap);
+            b.pixels += 1;
+        }
+        Some(b)
+    }
+    pub fn center(&self) -> [f32; 2] {
+        [(self.x.0 + self.x.1) / 2.0, (self.z.0 + self.z.1) / 2.0]
+    }
+}
+
+/// Fast one-tick Track-carry staging box around the raised west corner
+/// (`z in -306..=-304`, `x` within `pivot_x - 280..=pivot_x - 180`, horizon 3).
+/// Returns `None` when the Track is below lava or no pixel yields a clean
+/// one-tick carry. Safe to call per-step inside objective `eta`/`pad_overlay`.
+pub fn staging_box_fast(n_board: [f32; 3], pivot: Point, track_board: Point, step: Point) -> Option<StagingBox> {
+    if n_board[0] < 0.20 || n_board[2] < 0.34 || track_top_y(track_board[1]) <= LAVA_Y {
+        return None;
+    }
+    let chain = CarryChain::new(n_board, pivot, 3);
+    let lo = (s16(track_board[0] + TRACK_LOCAL_MIN) as i32).max(pivot[0] as i32 - 280);
+    let hi = (s16(track_board[0] + TRACK_LOCAL_MAX) as i32).min(pivot[0] as i32 - 180);
+    if lo > hi {
+        return None;
+    }
+    let mut boards = Vec::new();
+    for zi in -306..=-304 {
+        for xi in lo..=hi {
+            let p = [xi as f32 + 0.5 * (xi as f32).signum(), zi as f32 + 0.5 * (zi as f32).signum()];
+            if let Carry::Clean { entry, gap, release } = carry_with(&chain, p, track_board, step, false, 1).outcome {
+                boards.push(CarryBoard { board: p, entry, gap, release });
+            }
+        }
+    }
+    StagingBox::of(&boards)
+}
+
+/// Track centre on JP/US tick `f` near Pyramid 2 (v8/v9/v10 Track lap:
+/// `(-1959.6484, -3269.7363)` on f3516, `(+8, +6)` per tick).
+pub fn track_center_at(frame: u32) -> Point {
+    let k = frame as f32 - 3516.0;
+    [-1959.6484375 + 8.0 * k, -3269.736328125 + 6.0 * k, 0.0]
+}
+
+/// The first clean carry board (west to east, `z` rows ascending), if any.
+pub fn first_carry_board(chain: &CarryChain, track_board: Point, step: Point, z_range: (i32, i32), max_entry: u32) -> Option<CarryBoard> {
+    let lo = (s16(track_board[0] + TRACK_LOCAL_MIN) as i32).max(chain.pivot[0] as i32 - 340);
+    let hi = (s16(track_board[0] + TRACK_LOCAL_MAX) as i32).min(chain.pivot[0] as i32 + 340);
+    (lo..=hi).find_map(|xi| {
+        (z_range.0..=z_range.1).find_map(|zi| {
+            let p = [xi as f32 + 0.5 * (xi as f32).signum(), zi as f32 + 0.5 * (zi as f32).signum()];
+            match carry_with(chain, p, track_board, step, false, max_entry).outcome {
+                Carry::Clean { entry, gap, release } => Some(CarryBoard { board: p, entry, gap, release }),
+                _ => None,
+            }
+        })
+    })
+}
+
+/// One row of the Track-carry frontier: for boarding normals with this
+/// `ny`/`nz`, the smallest `|nx|` (on the given side) with a clean one-tick
+/// carry, and its first board.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CarryFrontier {
+    pub normal: [f32; 3],
+    pub board: CarryBoard,
+}
+
+/// Track-carry frontier in boarding-tick normals (`side = +1`: `+x` load,
+/// west corner; `-1`: `-x` load, east corner): per `ny` and `nz` on the
+/// grid, scan `|nx|` upward and keep the first normal with a clean board.
+/// Measures the manifold; not for search loops.
+pub fn carry_frontier(
+    pivot: Point,
+    track_board: Point,
+    step: Point,
+    side: f32,
+    ny: &[f32],
+    nx_abs: (f32, f32),
+    nz_range: (f32, f32),
+    grid: f32,
+) -> Vec<CarryFrontier> {
+    let n = |r: (f32, f32)| ((r.1 - r.0) / grid).round() as i32;
+    let mut out = vec![];
+    for &y in ny {
+        for k in 0..=n(nz_range) {
+            let nz = nz_range.0 + k as f32 * grid;
+            let hit = (0..=n(nx_abs)).find_map(|i| {
+                let normal = [side * (nx_abs.0 + i as f32 * grid), y, nz];
+                let chain = CarryChain::new(normal, pivot, 12);
+                first_carry_board(&chain, track_board, step, (-306, -294), 1).map(|board| CarryFrontier { normal, board })
+            });
+            out.extend(hit);
+        }
+    }
+    out
 }
 
 /// Mario touching the burning sheet (or already lava-boosting): every BitFS
@@ -376,7 +770,7 @@ pub fn on_lava(s: &St) -> bool {
 /// by riding the exact recurrence to rest on a 4-unit grid of top-face points
 /// (`frontier_matches_the_rider_recurrence`); linear between samples.
 pub fn lava_frontier_nz(nx_abs: f32) -> f32 {
-    const T: [(f32, f32); 10] = [
+    const T: [(f32, f32); 17] = [
         (0.00, 0.545),
         (0.10, 0.536),
         (0.15, 0.521),
@@ -387,12 +781,19 @@ pub fn lava_frontier_nz(nx_abs: f32) -> f32 {
         (0.32, 0.438),
         (0.35, 0.416),
         (0.40, 0.372),
+        (0.42, 0.350),
+        (0.45, 0.308),
+        (0.48, 0.260),
+        (0.50, 0.218),
+        (0.52, 0.166),
+        (0.535, 0.105),
+        (0.545, 0.000),
     ];
-    let x = nx_abs.clamp(0.0, 0.40);
+    let x = nx_abs.clamp(0.0, 0.545);
     T.windows(2)
         .find(|w| x <= w[1].0)
         .map(|w| w[0].1 + (w[1].1 - w[0].1) * (x - w[0].0) / (w[1].0 - w[0].0))
-        .unwrap_or(0.372)
+        .unwrap_or(0.0)
 }
 
 /// Every pre-update raw normal `(nx, ny, nz)` on a `step` grid whose
@@ -524,10 +925,109 @@ mod tests {
             }
         }
         let (n, h) = rest(LipTarget::new(1.0).load_local());
-        assert!(h >= 154.0 && n[0] >= 0.31 && n[2] >= 0.42, "{n:?} h={h}");
+        assert!(h >= 154.0 && n[0] >= 0.42 && n[2] >= 0.30 && n[0] + n[2] >= 0.74, "{n:?} h={h}");
         // Earliest clean entry (census f3516, ny 0.85): (0.31, 0.44) sits on
         // the frontier, so any traverse decay (0.01/tick) pushes it out.
         assert!(0.44 > lava_frontier_nz(0.31 + 0.05));
+    }
+
+    /// Census minimum at the f3516 boarding phase (ny 0.80): boarding the
+    /// Track at (-2186.5, -306.5) just west of the raised corner, the Track
+    /// carries Mario 8 units under it on the next tick (gap ~80.0) and the
+    /// corner retreats one tick later. The carried tick agrees with the
+    /// validated two-tick lip forecast, and tick 0 is outside the overhang.
+    #[test]
+    fn carry_one_tick_entry_matches_the_lip_forecast() {
+        let n = [0.32f32, 0.80, 0.42];
+        let (board, track) = ([-2186.5f32, -306.5], track_center_at(3516));
+        let f = carry_forecast(n, PYRAMID2_PIVOT, board, track, TRACK_STEP_NEAR_PYRAMID2, 12);
+        assert!(
+            matches!(f.outcome, Carry::Clean { entry: 1, gap, release: 2 } if (gap - 80.0).abs() < 1e-3),
+            "{f:?}"
+        );
+        assert!(matches!(f.ticks[0].lip, Lip::NoCeiling | Lip::Clear(_)) && f.ticks[0].supported);
+        assert_eq!(f.ticks[0].top, -3064.0);
+        let lip2 = lip_forecast(n, PYRAMID2_PIVOT, board[0] + 8.0, board[1], track_center_at(3517), TRACK_STEP_NEAR_PYRAMID2);
+        assert_eq!((f.ticks[1].pos, f.ticks[1].lip, f.ticks[2].lip), ([board[0] + 8.0, board[1]], lip2.entry, lip2.next));
+        assert!(lip2.clean_cancel());
+        // Fast staging box agrees with full carry_boards scan.
+        let fast = staging_box_fast(n, PYRAMID2_PIVOT, track, TRACK_STEP_NEAR_PYRAMID2).expect("fast staging box");
+        assert_eq!((fast.x, fast.z, fast.pixels), ((-2186.5, -2181.5), (-306.5, -306.5), 6));
+        // One hundredth less X load: the corner no longer clears 78 + carry.
+        let weak = carry_forecast([0.31, 0.80, 0.42], PYRAMID2_PIVOT, board, track, TRACK_STEP_NEAR_PYRAMID2, 12);
+        assert!(!weak.outcome.clean(), "{weak:?}");
+    }
+
+    /// Pixel truncation, the staging box, the board validity rules and the
+    /// east corner (a `-x` load) never working: the Track moves `+x`, away
+    /// from the raised east corner.
+    #[test]
+    fn carry_boards_staging_box_and_sides() {
+        let track = track_center_at(3516);
+        let chain = CarryChain::new([0.32, 0.80, 0.42], PYRAMID2_PIVOT, 12);
+        let boards = carry_boards(&chain, track, TRACK_STEP_NEAR_PYRAMID2, (-306, -294), 1);
+        let sb = StagingBox::of(&boards).expect("census staging box");
+        assert_eq!((sb.x, sb.z, sb.pixels), ((-2186.5, -2181.5), (-306.5, -306.5), 6), "{boards:?}");
+        assert_eq!(first_carry_board(&chain, track, TRACK_STEP_NEAR_PYRAMID2, (-306, -294), 1).map(|b| b.board), Some([-2186.5, -306.5]));
+        for b in &boards {
+            assert_eq!((b.entry, b.release, s16(b.board[1])), (1, 2, -306.0));
+        }
+        // Off the Track footprint (north of the lip) is the lava sheet.
+        let f = carry_forecast([0.32, 0.80, 0.42], PYRAMID2_PIVOT, [-2186.5, -307.5], track, TRACK_STEP_NEAR_PYRAMID2, 12);
+        assert_eq!(f.outcome, Carry::BadBoard);
+        // f3514: the Track top (-3076) is under the lava sheet.
+        let f = carry_forecast([0.32, 0.80, 0.42], PYRAMID2_PIVOT, [-2194.5, -306.5], track_center_at(3514), TRACK_STEP_NEAR_PYRAMID2, 12);
+        assert_eq!(f.outcome, Carry::BadBoard);
+        assert_eq!(track_center_at(3518), [-1943.6484375, -3257.736328125, 0.0]);
+        for n in [[-0.45f32, 0.80, 0.45], [-0.55, 0.75, 0.50], [-0.40, 0.85, 0.55]] {
+            let c = CarryChain::new(n, PYRAMID2_PIVOT, 12);
+            assert_eq!(first_carry_board(&c, track, TRACK_STEP_NEAR_PYRAMID2, (-306, -294), 1), None, "{n:?}");
+        }
+    }
+
+    /// Track-carry census (`--ignored --nocapture`): per boarding tick and
+    /// side, the smallest boarding normal (raw, by `|nx| + nz`) with a clean
+    /// one-tick carry, per `ny`, with its board and staging box.
+    #[test]
+    #[ignore]
+    fn print_carry_census() {
+        let ny = [0.72f32, 0.76, 0.80, 0.84, 0.88];
+        let frames: Vec<u32> = std::env::var("CARRY_FRAMES")
+            .ok()
+            .map(|v| v.split(',').filter_map(|x| x.parse().ok()).collect())
+            .unwrap_or_else(|| (3515..=3522).collect());
+        for f in frames {
+            let c = track_center_at(f);
+            let sides: Vec<f32> = if std::env::var_os("CARRY_WEST_ONLY").is_some() { vec![1.0] } else { vec![1.0, -1.0] };
+            for side in sides {
+                let w = carry_frontier(PYRAMID2_PIVOT, c, TRACK_STEP_NEAR_PYRAMID2, side, &ny, (0.10, 0.60), (0.30, 0.60), 0.01);
+                println!("board f{f} top={} side {side:+}: {} frontier rows", track_top_y(c[1]), w.len());
+                for y in ny {
+                    if let Some(r) = w
+                        .iter()
+                        .filter(|r| r.normal[1] == y)
+                        .min_by(|a, b| (a.normal[0].abs() + a.normal[2]).total_cmp(&(b.normal[0].abs() + b.normal[2])))
+                    {
+                        let n = r.normal;
+                        let chain = CarryChain::new(n, PYRAMID2_PIVOT, 12);
+                        let sb = StagingBox::of(&carry_boards(&chain, c, TRACK_STEP_NEAR_PYRAMID2, (-306, -294), 1)).unwrap();
+                        let norm = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                        println!(
+                            "   ny={y:.2} min n=({:.2},{:.2},{:.2}) unit=({:.3},{:.3}) board=({:.1},{:.1}) gap={:.2} rel=t{} box x[{:.1},{:.1}] z[{:.1},{:.1}] px={}",
+                            n[0], n[1], n[2], n[0] / norm, n[2] / norm, r.board.board[0], r.board.board[1], r.board.gap, r.board.release,
+                            sb.x.0, sb.x.1, sb.z.0, sb.z.1, sb.pixels
+                        );
+                    }
+                }
+                // Frontier line at ny 0.80: smallest nx per nz.
+                let line: Vec<String> = w
+                    .iter()
+                    .filter(|r| r.normal[1] == 0.80)
+                    .map(|r| format!("{:.2}:{:.2}", r.normal[2], r.normal[0]))
+                    .collect();
+                println!("   ny=0.80 nz:nx {}", line.join(" "));
+            }
+        }
     }
 
     /// Manifold census printed for the report (`--ignored --nocapture`).

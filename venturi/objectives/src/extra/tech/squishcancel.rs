@@ -34,9 +34,12 @@ use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_IDLE};
 use obrrt_core::{ACT_SQUISHED, DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St, dist};
 
-use crate::inverse::lipsquish::{self, LipCtx, LipTarget, PYRAMID2_PIVOT, SURFACE_BURNING};
+use crate::inverse::lipsquish::{self, Carry, LipCtx, LipTarget, PYRAMID2_PIVOT, SURFACE_BURNING};
 
 const ACT_DISAPPEARED: u32 = 0x0000_1300;
+const ACT_WALKING: u32 = 0x0400_0440;
+const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+const ACT_SLIDE_KICK: u32 = 0x0180_08AA;
 const ACT_FREEFALL: u32 = 0x0100_088C;
 const ACT_DIVE: u32 = 0x0188_088A;
 const ACT_GROUND_POUND: u32 = 0x0080_08A9;
@@ -207,27 +210,41 @@ fn stick_along(s: &St, yaw: i16) -> (i8, i8) {
 
 pub struct SquishCancel;
 
-/// Hand-off tilt for the BitFS lip mode: `PyramidOscillate` builds to its
-/// departure target, `SquishCancel` takes over once both components are
-/// at least this large (the entry census minimum at the earliest phase).
-const LIP_HANDOFF_NX: f32 = 0.27;
-const LIP_HANDOFF_NZ: f32 = 0.38;
+/// Hand-off tilt for the BitFS lip mode: `PyramidOscillate` builds diagonal
+/// `(+X, +Z)` load (`nx + nz >= 0.72`), and `SquishCancel` stays broadly
+/// eligible across diagonal load -> west-corner slide-kick traverse ->
+/// Track-carry staging so it never starves while `nx` trades into `nz`.
+const LIP_HANDOFF_NX: f32 = 0.15;
+const LIP_HANDOFF_NZ: f32 = 0.15;
+const LIP_HANDOFF_SUM: f32 = 0.45;
+
+/// Whether Mario is riding Pyramid 2 or airborne directly over it (e.g., mid
+/// `ACT_SLIDE_KICK` crossing toward the raised west corner).
+fn over_pyramid2(s: &St, ctx: &LipCtx) -> bool {
+    ctx.on_pyramid
+        || (s.pos[1] > lipsquish::LAVA_Y
+            && (s.pos[0] - PYRAMID2_PIVOT[0]).abs() < 420.0
+            && (s.pos[2] - PYRAMID2_PIVOT[2]).abs() < 450.0
+            && s.action & ACT_FLAG_AIR != 0)
+}
 
 /// **BitFS Track-lip mode** (`inverse::lipsquish`): Pyramid 2 is loaded and
-/// Mario is either riding it with a usable two-component tilt, or standing on
-/// the Track near the lip strip. Returns the live context and lip target.
+/// Mario is either riding/crossing it with a usable two-component diagonal
+/// tilt (`nx >= 0.15, nz >= 0.15, nx + nz >= 0.45`), or standing on the Track
+/// near the lip strip. Returns the live context and lip target.
 pub fn lip_mode(s: &St) -> Option<(LipCtx, LipTarget)> {
     let ctx = LipCtx::read(s)?;
     if lipsquish::on_lava(s) {
         return None;
     }
     let mut t = LipTarget::for_state(ctx.normal, PYRAMID2_PIVOT, s.pos[0]);
-    let [lx, lz] = t.lip_point(PYRAMID2_PIVOT);
-    let near_lip = (s.pos[0] - lx).hypot(s.pos[2] - lz) < 700.0;
-    let loaded = t.side * ctx.normal[0] >= LIP_HANDOFF_NX && ctx.normal[2] >= LIP_HANDOFF_NZ;
-    if (ctx.on_pyramid && loaded) || (ctx.on_track(s) && near_lip && (s.pos[2] + 306.0).abs() < 260.0) {
-        t.nx_min = LIP_HANDOFF_NX;
-        t.nz_min = LIP_HANDOFF_NZ;
+    let [lx, lz] = ctx.carry_aim(&t);
+    let near_lip = (s.pos[0] - lx).hypot(s.pos[2] - lz) < 750.0;
+    let snx = t.side * ctx.normal[0];
+    let loaded = snx >= LIP_HANDOFF_NX && ctx.normal[2] >= LIP_HANDOFF_NZ && snx + ctx.normal[2] >= LIP_HANDOFF_SUM;
+    if (over_pyramid2(s, &ctx) && loaded) || (ctx.on_track(s) && near_lip && (s.pos[2] + 306.0).abs() < 260.0) {
+        t.nx_min = 0.28;
+        t.nz_min = 0.34;
         return Some((ctx, t));
     }
     None
@@ -246,9 +263,26 @@ fn lip_phase_frames(ctx: &LipCtx, t: &LipTarget, travel: f32) -> f32 {
     if at < lo { (lo - at) / 8.0 } else if at > hi { 30.0 + (at - hi) / 8.0 } else { 0.0 }
 }
 
-/// BitFS Phase-0/1 ETA toward a clean Track-lip cancel (22.5..74 frames,
-/// or 1.5..11 frames once Mario rides the Track under the raised corner).
+/// Euclidean distance from `(x, z)` to a [`lipsquish::StagingBox`] (0 inside).
+fn dist_to_box(x: f32, z: f32, sb: &lipsquish::StagingBox) -> f32 {
+    let dx = (sb.x.0 - x).max(0.0).max(x - sb.x.1);
+    let dz = (sb.z.0 - z).max(0.0).max(z - sb.z.1);
+    dx.hypot(dz)
+}
+
+/// BitFS Phase-0/1 ETA toward a clean Track-carry / Track-lip cancel:
+/// - `1.5..2.5` frames when standing in a clean Track-carry pixel (`Carry::Clean`
+///   or direct next-tick `clean_cancel`),
+/// - `3.5..11.5` frames when on the Track approaching the live `StagingBox` or
+///   under the raised corner ceiling,
+/// - `12.5..74.0` frames while diagonal-loading / crossing Pyramid 2 toward
+///   the Track-carry staging box.
 fn lip_eta(s: &St, ctx: &LipCtx, t: &LipTarget) -> f64 {
+    if let Some(cf) = ctx.carry(s)
+        && let Carry::Clean { entry, .. } = cf.outcome
+    {
+        return (1.0 + 0.5 * f64::from(entry)).min(3.0);
+    }
     if let Some(f) = ctx.next_tick(s) {
         if f.clean_cancel() {
             return 1.5;
@@ -259,18 +293,37 @@ fn lip_eta(s: &St, ctx: &LipCtx, t: &LipTarget) -> f64 {
             return (4.0 + f64::from(miss) / 10.0).min(11.0);
         }
     }
-    let [lx, lz] = t.lip_point(PYRAMID2_PIVOT);
-    let travel = (s.pos[0] - lx).hypot(s.pos[2] - lz) / s.forward_vel.abs().max(16.0);
-    // Tilt builds only while riding; afterwards it decays 0.01 per tick.
-    let tilt = if t.met(ctx.normal) {
+    if ctx.on_track(s)
+        && let Some(sb) = ctx.staging_box()
+    {
+        let d_box = dist_to_box(s.pos[0], s.pos[2], &sb);
+        if d_box < 80.0 {
+            return (3.5 + f64::from(d_box) / 10.0).min(11.5);
+        }
+    }
+    let [lx, lz] = ctx.carry_aim(t);
+    let dist_stage = (s.pos[0] - lx).hypot(s.pos[2] - lz);
+    let travel = dist_stage / s.forward_vel.abs().max(24.0);
+    // On Pyramid 2, nx + nz is conserved during the +Z-rim traverse (nx trades
+    // 1-for-1 into nz while ny drops), so score the diagonal sum deficit as
+    // well as component floors.
+    let snx = t.side * ctx.normal[0];
+    let sum_def = ((0.72 - (snx + ctx.normal[2])).max(0.0) / 0.01).min(30.0);
+    let tilt = if over_pyramid2(s, ctx) {
+        let on_load_half = t.side * (s.pos[0] - PYRAMID2_PIVOT[0]) > 40.0;
+        if on_load_half {
+            sum_def.max(((0.38 - snx).max(0.0) / 0.01).min(25.0))
+        } else {
+            sum_def.max(((0.26 - snx).max(0.0) / 0.01).min(25.0))
+                .max(((0.37 - ctx.normal[2]).max(0.0) / 0.01).min(25.0))
+        }
+    } else if ctx.staging_box().is_some() {
         0.0
-    } else if ctx.on_pyramid {
-        t.deficit_frames(ctx.normal)
     } else {
-        40.0
+        35.0
     };
     let phase = lip_phase_frames(ctx, t, travel);
-    f64::from(22.5 + travel.max(tilt) + phase).clamp(22.5, 74.0)
+    f64::from(12.5 + travel.max(tilt) + phase).clamp(12.5, 74.0)
 }
 
 impl SquishCancel {
@@ -435,11 +488,11 @@ impl Objective for SquishCancel {
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         if s.action != ACT_SQUISHED
-            && let Some((_, t)) = lip_mode(s)
+            && let Some((ctx, t)) = lip_mode(s)
         {
-            // The raised corner of the +z edge over the Track lip, not the
-            // pyramid pivot (which sits under the pyramid, above the lava).
-            let [x, z] = t.lip_point(PYRAMID2_PIVOT);
+            // Track-carry staging box just west of the raised corner (not the
+            // pyramid pivot, which sits under the pyramid above the lava).
+            let [x, z] = ctx.carry_aim(&t);
             return Some([x, s.pos[1], z]);
         }
         if s.action == ACT_SQUISHED || s.ceil_gap() <= PINCH_ACTIVATION_GAP {
@@ -539,67 +592,145 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     }
 }
 
-/// Lip-mode stick (zero A, the genome's B/Z only far from the lip):
-/// 1. On Pyramid 2 while the Track is still early: keep loading the corner
-///    (`PyramidOscillate`'s aim), so the tilt keeps growing instead of decaying.
-/// 2. Then traverse the `+z` edge to the raised `-side` top-face corner,
-///    staying on the pyramid (its rider keeps `nz` loaded).
-/// 3. Step off onto the Track lip at `lip_point`, and stand still there: the
-///    Track's `+8` carry brings Mario under the raised corner.
+/// Lip-mode Track-carry controller (zero A; uses zero-A `Z` -> `Z|B` slide
+/// kick for the fast ~15-frame traverse across Pyramid 2):
+/// 1. On the Track: if already in a clean Track-carry pixel (`Carry::Clean` or
+///    next-tick `clean_cancel`), hold neutral so Track's `(+8, +6, 0)` carries
+///    Mario under the overhanging corner into `gap > 78` `ACT_SQUISHED`.
+///    Otherwise nudge carefully toward the live `StagingBox` centre without
+///    stepping north off the Track lip into the lava.
+/// 2. On Pyramid 2 while the Track is still early: keep parking on the
+///    diagonal `(+X, +Z)` load point (`PyramidOscillate::load_aim`) so
+///    `nx + nz` climbs to `~0.75` above the lava.
+/// 3. Once the Track is within crossing time of f3515 (`track_x >= -1968`):
+///    align toward the west-corner Track-carry staging box, launch a zero-A
+///    slide kick (`Z` -> `Z|B`) across the `+Z` half so `nx` trades 1-for-1
+///    into `nz` while `ny` drops toward `0.76`, and drop straight off the west
+///    corner onto the Track staging pixel.
 ///
-/// The genome rotates the heading by up to ~22 degrees.
+/// The genome rotates the crossing heading by up to ~22 degrees and nudges the
+/// departure timing / load point.
 pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad, bool) {
-    let [lx, lz] = t.lip_point(PYRAMID2_PIVOT);
+    let [lx, lz] = ctx.carry_aim(t);
     let d = (lx - s.pos[0]).hypot(lz - s.pos[2]);
-    if ctx.on_track(s) && d < 24.0 {
-        return (GamePad::default(), true);
+    if ctx.on_track(s) && s.action & ACT_FLAG_AIR == 0 {
+        if ctx.carry(s).is_some_and(|cf| cf.outcome.clean())
+            || ctx.next_tick(s).is_some_and(|f| f.clean_cancel())
+            || (d < 10.0 && s.pos[2] <= -304.0)
+        {
+            return (GamePad::default(), true);
+        }
+        // Track-safe approach to the staging box (clamp inside the Track
+        // footprint so Mario never steps/slides north or west off the Track
+        // edge into the lava). If sliding fast near the west edge, brake pure
+        // east toward the Track centre so Mario never slides off into lava.
+        let min_x = ctx
+            .track
+            .map_or(lx, |(_, c)| c[0] + lipsquish::TRACK_LOCAL_MIN + 40.0);
+        let max_x = ctx
+            .track
+            .map_or(lx, |(_, c)| c[0] + lipsquish::TRACK_LOCAL_MAX - 40.0);
+        let safe_aim = [lx.clamp(min_x, max_x), s.pos[1], lz.max(-306.4)];
+        let (sx, sy) = if matches!(s.action, ACT_SLIDE_KICK_SLIDE | ACT_DIVE_SLIDE)
+            && s.pos[0] < min_x + 120.0
+        {
+            stick_along(s, world_yaw(1.0, 0.0))
+        } else {
+            super::bitfs_pyramid::stick_toward(s, safe_aim)
+        };
+        return (GamePad::new(0, sx, sy), true);
     }
     let mut aim = [lx, s.pos[1], lz];
     if ctx.on_pyramid
         && let Some(o) = s.objects().iter().find(|o| o.slot == ctx.pyramid_slot)
     {
-        // Waypoints on the top face: across the middle at local z 150 (the
-        // +z edge middle is below the lava sheet at this tilt), then out to
-        // the raised -side corner, which stays above it.
-        let top = |l: [f32; 2]| {
-            let off = crate::inverse::dyngeo::pyramid_top_offset(ctx.normal, l);
-            [o.pos[0] + off[0], o.pos[1] + off[1], o.pos[2] + off[2]]
-        };
-        let mid = top([-t.side * 200.0, 150.0]);
-        let corner = top([-t.side * 285.0, 285.0]);
-        let to_mid = s.hdist(mid);
-        let travel = (to_mid + dist(mid, corner) + 60.0) / 24.0;
-        // Only an early Track is worth waiting for; a late one gets the best
-        // effort now (the next lap is ~80 s away).
+        // Crossing time: ~6f contour run-up (to fv >= 22) + ~8f fast sprint to
+        // mid-pyramid + ~9f slide kick to west corner = ~23f. Genome stick_y
+        // shifts departure by +/-4 frames.
+        let timing_nudge = (genome.stick_y as f32 / 32.0).clamp(-4.0, 4.0);
+        let travel = (d / 25.0 + 4.0 + timing_nudge).max(8.0);
+        // Only an early Track is worth waiting for; if the Track has already
+        // moved east past the west corner, do not step off into empty lava.
         let early = ctx.track.is_some_and(|(_, c)| {
             c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel < t.track_window().0
         });
-        if early {
+        let track_passed = ctx.track.is_some_and(|(_, c)| {
+            c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel + lipsquish::TRACK_LOCAL_MIN > lx - 20.0
+        });
+        if early || track_passed {
             let (x, y) = super::bitfs_pyramid::stick_toward(s, super::bitfs_pyramid::load_aim(o, genome));
             return (GamePad::new(0, x, y), false);
         }
-        if t.side * (s.pos[0] - mid[0]) > 20.0 {
-            aim = mid;
-        } else if s.hdist(corner) > 30.0 {
-            aim = corner;
+        // Aim slightly north of the Track lip while crossing Pyramid 2 so Mario
+        // crosses the middle cleanly and compensates for +Z slide gravity near
+        // the west corner without slipping off the +Z edge early.
+        if t.side * (s.pos[0] - (lx + t.side * 40.0)) > 0.0 {
+            let lead_z = if matches!(s.action, ACT_SLIDE_KICK_SLIDE) { 80.0 } else { 32.0 };
+            aim = [lx, s.pos[1], lz - lead_z];
         }
     }
     let (dx, dz) = (aim[0] - s.pos[0], aim[2] - s.pos[2]);
-    let yaw = world_yaw(dx, dz).wrapping_add((genome.stick_x as i32 * 32) as i16);
-    // A walking/decelerating Mario turns at most 0x800 per frame while still
-    // accelerating along his old heading (downhill into the lava here); only
-    // ACT_IDLE snaps faceAngle to the stick. Stop fully first, then turn.
-    if yaw.wrapping_sub(s.yaw).unsigned_abs() > 0x3000 && s.action != ACT_IDLE && !s.action_has(ACT_FLAG_AIR) {
-        return (GamePad::default(), d < 160.0);
-    }
-    let (sx, sy) = if ctx.on_pyramid {
-        // Same slope-safe speed control as the load (the top is ~30 degrees).
-        super::bitfs_pyramid::stick_toward(s, aim)
+    let aim_yaw = world_yaw(dx, dz).wrapping_add((genome.stick_x as i32 * 32) as i16);
+    let aim_yaw_err = aim_yaw.wrapping_sub(s.yaw).unsigned_abs();
+    let sliding = matches!(s.action, ACT_SLIDE_KICK | ACT_SLIDE_KICK_SLIDE | ACT_CROUCH_SLIDE);
+    // On a 30-degree tilted pyramid, walking straight uphill from rest stalls
+    // at fv ~ 8..12, whereas running along the exact level contour
+    // (-side * nz, |nx|) keeps y constant above lava while building fv >= 22
+    // (or >= 29 for a zero-A uphill ACT_DIVE when runway permits), then firing
+    // Z -> Z|B slide kick across the western half to the Track-carry box.
+    let seg_d = dx.hypot(dz).max(1.0);
+    let uphill = -(dx * ctx.normal[0] + dz * ctx.normal[2]) / seg_d;
+    let building_speed = ctx.on_pyramid
+        && !sliding
+        && !matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE)
+        && s.forward_vel < 22.0
+        && d > 360.0
+        && uphill > 0.22
+        && s.pos[1] > lipsquish::LAVA_Y + 6.0
+        && s.pos[2] < -465.0;
+    let yaw = if building_speed {
+        world_yaw(-t.side * ctx.normal[2], ctx.normal[0].abs())
     } else {
-        stick_along(s, yaw)
+        aim_yaw
     };
-    let btn = if d > 150.0 { genome.button & (B_BUTTON | Z_TRIG) } else { 0 };
-    (GamePad::new(btn, sx, sy), d < 160.0)
+    let yaw_err = yaw.wrapping_sub(s.yaw).unsigned_abs();
+    // On the tilted pyramid, turning sharply while not in ACT_IDLE walks
+    // downhill into lava; only ACT_IDLE snaps faceAngle to the stick.
+    if ctx.on_pyramid && !sliding && !matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE)
+        && yaw_err > 0x3000 && s.action != ACT_IDLE
+    {
+        return (GamePad::default(), d < 200.0);
+    }
+    let (sx, sy) = stick_along(s, yaw);
+    // Fast zero-A traverse across Pyramid 2:
+    // - If fv >= 29.0 and aligned: zero-A uphill ACT_DIVE (B_BUTTON -> 44+ u/f!).
+    // - Otherwise from mid-pyramid: Z -> Z|B slide kick (32+ u/f), launched
+    //   early enough to settle into ACT_SLIDE_KICK_SLIDE before the west corner
+    //   so Mario snaps down onto the Track instead of sailing past its west edge.
+    let near_mid = t.side * (s.pos[0] - (PYRAMID2_PIVOT[0] + t.side * 135.0)) <= 0.0;
+    let btn = if ctx.on_pyramid
+        && s.action == ACT_WALKING
+        && s.forward_vel >= 29.0
+        && aim_yaw_err < 0x1800
+        && d > 160.0
+    {
+        B_BUTTON
+    } else if ctx.on_pyramid && s.action == ACT_CROUCH_SLIDE && d > 110.0 {
+        Z_TRIG | B_BUTTON
+    } else if ctx.on_pyramid
+        && s.action == ACT_WALKING
+        && near_mid
+        && aim_yaw_err < 0x1000
+        && s.forward_vel >= 11.0
+        && d > 150.0
+    {
+        Z_TRIG
+    } else if d > 150.0 && !sliding && !matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE) {
+        genome.button & (B_BUTTON | Z_TRIG)
+    } else {
+        0
+    };
+    (GamePad::new(btn, sx, sy), d < 260.0 || sliding || matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE))
 }
 
 #[cfg(test)]
@@ -658,20 +789,34 @@ mod tests {
     /// pivot, turns lava into a loss and scores the exact next-tick squish.
     #[test]
     fn bitfs_track_lip_mode() {
-        // Idle on Pyramid 2 with a +x/+z load: eligible, target = -x corner lip.
-        let loaded = bitfs_lip_state([0.30, 0.85, 0.42], [-1700., -3040., -480.], false);
+        // Idle on Pyramid 2 with a +x/+z diagonal load: eligible, target =
+        // west-corner Track-carry staging box (not the pyramid pivot).
+        let loaded = bitfs_lip_state([0.38, 0.84, 0.34], [-1780., -3040., -580.], false);
         assert!(SquishCancel::applies(&loaded));
         let tgt = SquishCancel.steer_target(&loaded).unwrap();
-        assert!((tgt[0] - (PYRAMID2_PIVOT[0] - 240.)).abs() < 1. && (tgt[2] + 305.5).abs() < 1., "{tgt:?}");
+        assert!((tgt[0] - (PYRAMID2_PIVOT[0] - 246.)).abs() < 20. && (tgt[2] + 306.5).abs() < 2., "{tgt:?}");
         // The old target was the pyramid object position.
         assert!(dist(tgt, PYRAMID2_PIVOT) > 400.);
+        // Crossing transient (nx decaying as nz grows) stays eligible!
+        let crossing = bitfs_lip_state([0.24, 0.78, 0.38], [-2100., -2990., -350.], false);
+        assert!(lip_mode(&crossing).is_some());
         // nz-only tilt (v9 lip landings): not handed off yet.
         let nz_only = bitfs_lip_state([0.06, 0.85, 0.447], [-1700., -3040., -480.], false);
         assert!(lip_mode(&nz_only).is_none());
-        // The lip ETA counts the tilt deficit and the Track phase.
+        // The lip ETA counts the diagonal sum, travel and Track phase.
         let mut m = Mem::default();
         let e_loaded = SquishCancel.eta(&loaded, &loaded, &mut m).frames();
-        assert!((22.5..=74.0).contains(&e_loaded), "{e_loaded}");
+        assert!((12.5..=74.0).contains(&e_loaded), "{e_loaded}");
+
+        // Standing in the f3516 Track-carry staging box (-2186.5, -306.5):
+        // Carry::Clean fires and ETA collapses to 1.5 with neutral hold.
+        let mut carry_board = bitfs_lip_state([0.32, 0.80, 0.42], [-2186.5, -3064., -306.5], true);
+        Arc::make_mut(carry_board.objects.as_mut().unwrap())[1].pos = lipsquish::track_center_at(3516);
+        let (c_ctx, c_t) = lip_mode(&carry_board).expect("carry staging on Track");
+        assert!(c_ctx.carry(&carry_board).unwrap().outcome.clean());
+        assert_eq!(SquishCancel.eta(&carry_board, &carry_board, &mut Mem::default()), Eta::Frames(1.5));
+        let (c_pad, c_key) = lip_pad(&carry_board, &c_ctx, &c_t, GamePad::new(B_BUTTON, 40, 40));
+        assert!(c_key && c_pad == GamePad::default());
 
         // Standing on the Track lip one tick before the JP diagnostic squish:
         // the forecast is the exact clean cancel, ETA collapses to 1.5.
