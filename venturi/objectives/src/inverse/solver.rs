@@ -17,7 +17,7 @@ const DOUBLE_LAND: u32 = 0x04000472;
 const WING_CAP: u32 = 8;
 const MAX_FRAMES: usize = 240;
 
-fn angle(x: f32, z: f32) -> i16 {
+pub(super) fn angle(x: f32, z: f32) -> i16 {
     (x.atan2(z) / RAD).round() as i32 as i16
 }
 
@@ -744,11 +744,12 @@ fn slope_release(s: &St, target: Point) -> Option<Vec<GamePad>> {
     Some(pads)
 }
 
-const DIVE_SLIDE: u32 = 0x0088_0456;
+pub(super) const DIVE_SLIDE: u32 = 0x0088_0456;
 const STOMACH_SLIDE: u32 = 0x008c_0453;
 const LEDGE_GRAB: u32 = 0x0800_034b;
-const WALKING: u32 = 0x0400_0440;
-const FREEFALL: u32 = 0x0100_088c;
+pub(super) const WALKING: u32 = 0x0400_0440;
+pub(super) const FREEFALL: u32 = 0x0100_088c;
+pub(super) const ROLLOUT: u32 = 0x0100_08a6;
 const BURNING_JUMP: u32 = 0x0102_08b4;
 const BURNING_GROUND: u32 = 0x0002_0449;
 
@@ -759,7 +760,7 @@ fn protected_motion(s: &St) -> bool {
 
 /// A slide may last only one update between ledges. Drive B from the
 /// observed action and release it between presses, even after an air dive.
-pub(super) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints) -> PadPolicy {
+pub(crate) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints) -> PadPolicy {
     PadPolicy::new(move |states, inputs| {
         let s = states.last().unwrap();
         let rising = target[1] > s.pos[1] + 8.;
@@ -770,7 +771,9 @@ pub(super) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints
             WALKING => {
                 // Leave room for a full dive (11 updates) and the rising
                 // half of a rollout (8). Run the long approach first.
-                let reach = 19. * (s.forward_vel + 15.).min(48.);
+                // Full forward air control adds 1.5 - 1.35 per update
+                // at running speed. Center the half-wall-radius allowance.
+                let reach = 19. * (s.forward_vel + 15.).min(48.) + 0.15 * 190. + 25.;
                 s.forward_vel >= 29. && if rising {
                     s.hdist(target) <= reach
                 } else {
@@ -789,6 +792,119 @@ pub(super) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints
             crate::moves::camera_stick(s, target)
         };
         buttons.apply(GamePad::new(if attack { B_BUTTON } else { 0 }, x, y))
+    })
+}
+
+/// On a descending rollout, solve for lateral motion to an enemy's top.
+/// Retain the ordinary direct policy as an alternative for moving enemies.
+pub(super) fn bounce_policy(
+    start: &St,
+    target: Point,
+    buttons: obrrt_core::ButtonConstraints,
+) -> Option<PadPolicy> {
+    if start.action != ROLLOUT || start.holding || target[1] < start.pos[1] + 100. {
+        return None;
+    }
+    let (contact, time, twirl) = start
+        .objects()
+        .iter()
+        .filter(|o| o.intangible_timer == 0 && start.hdist(o.pos) <= 450.)
+        .filter_map(|o| {
+            let height = match o.bhv_name() {
+                "bhvGoomba" => 50.,
+                "bhvSkeeter" => 100.,
+                "bhvSpindrift" => 80.,
+                "bhvBoo" => 60.,
+                _ => return None,
+            };
+            let top = add(o.pos, [0., height, 0.]);
+            let t = *air_times(start.vel[1], 4., top[1] - start.pos[1]).last()?;
+            (t <= 15. && start.hdist(top) <= t * (start.forward_vel.abs() + 10.) + 100.)
+                .then_some((top, t, o.bhv_name() == "bhvSpindrift"))
+        })
+        .min_by(|a, b| start.hdist(a.0).total_cmp(&start.hdist(b.0)))?;
+    let exit = climb_policy(target, buttons);
+    Some(PadPolicy::new(move |states, pads| {
+        let s = states.last().unwrap();
+        // A rising enemy beside Mario can also cause airborne knockback.
+        // Steer into the body until the action changes.
+        if states[0].vel[1] > 0.
+            && contact[1] > states[0].pos[1] + 20.
+            && s.action == ROLLOUT
+            && s.vel[1] > 0.
+        {
+            let (x, y) = crate::moves::camera_stick(s, contact);
+            return buttons.apply(GamePad::new(0, x, y));
+        }
+        if !twirl
+            && s.action == ROLLOUT
+            && s.vel[1] > 0.
+            && s.forward_vel > 45.
+            && s.hdist(target) < 240.
+        {
+            let yaw = s.yaw as f32 * RAD;
+            let [x, _, z] = sub(target, s.pos);
+            let side = (x * yaw.cos() - z * yaw.sin()).signum();
+            let (x, y) = crate::moves::stick_dir(s, yaw + side * 1.6);
+            return buttons.apply(GamePad::new(0, x, y));
+        }
+        if pads.len() as f32 > time
+            || s.action != ROLLOUT
+            || states.windows(2).any(|w| w[1].vel[1] > w[0].vel[1] + 5.)
+        {
+            return exit.pad(states, pads);
+        }
+        let n = (time - pads.len() as f32).max(1.);
+        // A regular stomp only buys eight updates to the apex. Preserve
+        // speed when braking into the enemy would strand us at the wall.
+        if !twirl && s.hdist(target) > (n + 8.) * (s.forward_vel - 5.) {
+            return exit.pad(states, pads);
+        }
+        let yaw = s.yaw as f32 * RAD;
+        let (sin, cos) = yaw.sin_cos();
+        let [dx, _, dz] = sub(contact, s.pos);
+        let side = (dx * cos - dz * sin) / (10. * n);
+        let ahead = (dx * sin + dz * cos) - s.forward_vel * n;
+        let longitudinal = (ahead / (n * n)).clamp(-0.6, 1.);
+        let (x, y) = crate::moves::stick_dir(s, yaw + side.atan2(longitudinal));
+        let pad = GamePad::new(0, x, y);
+        buttons.apply(pad)
+    }))
+}
+
+/// Launch near the farthest point from which the kick can still clear
+/// the gap. On a drop the kick keeps vy=12 initially, losing 2 per tick.
+/// Do not substitute B for A on SLIDE_KICK_SLIDE (A-only rollout).
+pub(crate) fn kick_policy(target: Point, buttons: obrrt_core::ButtonConstraints) -> PadPolicy {
+    PadPolicy::new(move |states, pads| {
+        let s = states.last().unwrap();
+        let prev = pads.last().map_or(s.prev_button, |p| p.button);
+        let speed = s.forward_vel;
+        let drop = (s.pos[1] - target[1]).max(0.);
+        // Solve -drop = 12t - t(t-1), including one crouch step.
+        let ticks = 6.5 + (42.25 + drop).sqrt();
+        let reach = speed + ticks * speed.max(32.) + 0.075 * ticks * (ticks + 1.);
+        let b = match s.action {
+            CROUCH_SLIDE if speed >= 10. && prev & B_BUTTON == 0 => B_BUTTON,
+            WALKING | 0x0c00_0232
+                if speed >= 12.
+                    && prev & Z_TRIG == 0
+                    && (drop == 0. || s.hdist(target) <= reach + 50.) =>
+            {
+                Z_TRIG
+            }
+            _ => 0,
+        };
+        let (x, y) = crate::moves::camera_stick(s, target);
+        buttons.apply(GamePad::new(
+            if s.holding || protected_motion(s) {
+                0
+            } else {
+                b
+            },
+            x,
+            y,
+        ))
     })
 }
 
@@ -867,7 +983,7 @@ pub(super) fn arc_without_a(
                 let release = usize::from(s.prev_button & B_BUTTON != 0);
                 flight(30., fv, 4., B_BUTTON, release);
             } else if s.action == CROUCH_SLIDE && fv >= 10. {
-                flight(12., fv.max(32.), 4., B_BUTTON, 0);
+                flight(12., fv.max(32.), 2., B_BUTTON, 0);
             } else {
                 // Ground dive needs >=29 speed and stick magnitude >48.
                 // A short acceleration prefix lets slower entries build speed.

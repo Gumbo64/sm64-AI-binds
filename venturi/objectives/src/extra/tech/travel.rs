@@ -576,6 +576,15 @@ impl Objective for Dash {
     fn steer_target(&self, _s: &St) -> Option<[f32; 3]> {
         Some(self.boost.as_ref().map_or(self.p, |bo| bo.p))
     }
+    fn gen0_policies_with_buttons(
+        &self, start: &St, buttons: obrrt_core::ButtonConstraints,
+    ) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        if buttons.forbid & buttons::A_BUTTON != 0 && self.mv == Move::DiveRollout && self.var == Variant::Plain {
+            let limit = self.limit(start.dist(self.p));
+            return vec![(limit, crate::inverse::climb_policy(self.p, buttons))];
+        }
+        Vec::new()
+    }
     fn steer_button(&self, s: &St) -> u16 {
         use buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
         let air = s.action & ACT_FLAG_AIR != 0;

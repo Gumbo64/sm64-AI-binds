@@ -476,6 +476,15 @@ impl Objective for KickRun {
         }
         (self.kick == Kick::Jump && fix("jk")).then(landing_kick_overlay)
     }
+    fn gen0_policies_with_buttons(
+        &self, start: &St, buttons: obrrt_core::ButtonConstraints,
+    ) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        if buttons.forbid & buttons::A_BUTTON != 0 && self.kick == Kick::Slide && self.boost.is_none() {
+            let limit = self.limit(start.dist(self.p));
+            return vec![(limit, crate::inverse::kick_policy(self.p, buttons))];
+        }
+        Vec::new()
+    }
     fn steer_button(&self, s: &St) -> u16 {
         use buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
         if self.boost.is_some() {
