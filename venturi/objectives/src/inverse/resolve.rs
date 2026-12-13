@@ -187,7 +187,7 @@ pub fn bind_for_search(
         if *mode == ContactMode::Launch && matches!(behavior.as_str(), "bhvSmallBully" | "bhvBigBully") {
             return super::bullyfst::bind(st, binding, *slot, behavior, *pos);
         }
-        return super::contact::bind(st, binding, *slot, behavior, *mode, *pos);
+        return super::contact::bind(st, mem, binding, *slot, behavior, *mode, *pos);
     }
     match binding.kind {
         BoundKind::RngSteer => return rng_inv::bind(st, binding),

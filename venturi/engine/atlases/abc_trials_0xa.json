@@ -605,7 +605,7 @@
           },
           {"kind": "Lens", "name": "TripletSetup", "params": {"min": [7040, 5706, 40], "max": [7220, 5707, 170], "actions": ["walking"], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "y_tiers": [5706], "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoombaTripletSpawner", "slot": 122, "mode": "Launch", "pos": [7100, 5706, 4410]}, "weight": 8}]}},
           {"kind": "Lens", "name": "SnufitRunway", "params": {"min": [6044, 5706, 4400], "max": [7644, 5707, 5200], "y_tiers": [5706], "actions": [], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvSnufit", "slot": 132, "mode": "Launch", "pos": [6920, 6079, 6050]}, "weight": 8}]}},
-          {"kind": "Lens", "name": "Ascent16", "params": {"min": [6850, 6079, 5985], "max": [6943, 6080, 6033], "actions": [], "y_tiers": [6079], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent16", "params": {"min": [6850, 6079, 5985], "max": [6943, 6080, 6033], "actions": [], "y_tiers": [6079], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvGoomba", "slot": 121, "mode": "Launch", "pos": [5500, 6359, 6930]}, "weight": 16}, {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5672, 6347, 6392], "max": [5864, 6479, 6584]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse16",
@@ -624,7 +624,7 @@
               ]
             }
           },
-          {"kind": "Lens", "name": "Ascent17", "params": {"min": [5744, 6359, 6464], "max": [5792, 6360, 6512], "actions": [], "y_tiers": [6359], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2437, 6576, 6437], "max": [-2245, 6708, 6629]}, "weight": 2}]}},
+          {"kind": "Lens", "name": "Ascent17", "params": {"min": [5400, 6359, 6464], "max": [5744, 6360, 7170], "actions": [], "y_tiers": [6359], "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0, "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2437, 6576, 6437], "max": [-2245, 6708, 6629]}, "weight": 2}]}},
           {
             "kind": "Lens",
             "name": "Traverse17",

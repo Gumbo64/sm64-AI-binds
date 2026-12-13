@@ -219,6 +219,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
         );
         let mut upright = false;
         let mut buffered_exit = false;
+        let mut drop_roll = false;
         for (height, contact) in [
             (3984., None),
             (4279., Some((135, ContactMode::Launch))),
@@ -229,6 +230,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             (5706., Some((133, ContactMode::Launch))),
             (5706., Some((122, ContactMode::Launch))),
             (6079., Some((132, ContactMode::Launch))),
+            (6359., Some((121, ContactMode::Launch))),
         ] {
             let st = read_state(&game, f, true);
             let key = tree.key(&st);
@@ -258,6 +260,11 @@ fn opening_from_power_on() -> anyhow::Result<()> {
                 assert!(s.health > 0x100);
                 upright |= s.floor_obj == Some(134) && s.pos[1] == 5059. && s.floor_y == 5059.;
                 buffered_exit |= upright && s.play_mode == 2 && s.action == 0x0088_0456;
+                if height == 6359. && s.action == 0x0100_08a6 && pad.button & obrrt_core::buttons::B_BUTTON != 0 {
+                    drop_roll |= s.objects().iter().any(|o| {
+                        o.slot == 121 && o.bhv_name() == "bhvGoomba" && o.pos[1] < o.home[1]
+                    });
+                }
                 eta = obj.eta(&s, &st, &mut mem);
             }
             let end = read_state(&game, f, true);
@@ -266,6 +273,7 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             eprintln!("{opening:?} landing f{f} {:.2?}", end.pos);
         }
         assert!(upright && buffered_exit);
+        assert!(drop_roll, "missing rollout on the falling Goomba");
         assert_eq!(movie.len(), f as usize);
         assert!(movie.iter().all(|p| p.button & A_BUTTON == 0));
         if matches!(opening, BoundKind::Arc)
@@ -913,9 +921,9 @@ fn reference_lens_variants() -> anyhow::Result<()> {
 /// forbidden A-presses, `ga.met > 0` on iter 0, and autonomous Frame-0 climbing
 /// all the way through `Ascent01 -> ... -> Ascent04 -> RunwayEdge -> StepRunway
 /// -> StepEdge -> Ascent05 (Y>=1186) -> UpperApproach -> Ascent06 (Y>=2555) ->
-/// Ascent07 (Y>=2809) -> ... -> Ascent16 (Y>=6079)` with a fresh Frame-0 replay.
+/// Ascent07 (Y>=2809) -> ... -> Ascent17 (Y>=6359)` with a fresh Frame-0 replay.
 #[test]
-fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
+fn atlas_search_frame0_climbs_past_ascent16() -> anyhow::Result<()> {
     let Ok(rom) = std::env::var("ABC_TRIALS_ROM") else {
         return Ok(());
     };
@@ -949,7 +957,7 @@ fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
         );
     }
 
-    let mut hit_asc16 = false;
+    let mut hit_asc17 = false;
     for it in 0..80 {
         search.iterate()?;
         let best_map = search.best();
@@ -963,7 +971,7 @@ fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
             assert!(has("Ascent01"), "iter=0 must include Ascent01");
             assert!(has("Traverse02"), "iter=0 must reach Traverse02");
         }
-        if it % 10 == 0 || has("Ascent16") {
+        if it % 10 == 0 || has("Ascent17") {
             let max_y = search.archive.cells.iter().map(|c| c.pos[1]).max().unwrap_or(0);
             eprintln!(
                 "atlas_search_frame0 iter={it} cells={} max_y={max_y} met={} ops={} dirs={:?}",
@@ -973,14 +981,14 @@ fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
                 search.directives_line(6),
             );
         }
-        if has("Ascent16") {
-            hit_asc16 = true;
+        if has("Ascent17") {
+            hit_asc17 = true;
             break;
         }
     }
     assert!(
-        hit_asc16,
-        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent16"
+        hit_asc17,
+        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent17"
     );
     let best_map = search.best();
     for milestone in [
@@ -1011,27 +1019,28 @@ fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
         "TripletSetup",
         "SnufitRunway",
         "Ascent16",
+        "Ascent17",
     ] {
         assert!(
             best_map.iter().any(|(k, v)| *k == milestone && v.is_some()),
             "missing milestone {milestone} in best={best_map:?}"
         );
     }
-    let asc16_cell = search
+    let asc17_cell = search
         .archive
         .cells
         .iter()
         .filter(|c| {
             c.key
                 .iter()
-                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent16"))
+                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent17"))
         })
         .min_by_key(|c| c.frames)
-        .expect("Ascent16 cell");
-    let asc16_pads = search.archive.path(asc16_cell.node as usize);
+        .expect("Ascent17 cell");
+    let asc17_pads = search.archive.path(asc17_cell.node as usize);
     assert!(
-        asc16_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
-        "Ascent16 path violated --forbid-buttons A!"
+        asc17_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
+        "Ascent17 path violated --forbid-buttons A!"
     );
     // Fresh Frame-0 replay verification (zero RAM edits, zero A-presses).
     let mut verify = generator.create_game()?;
@@ -1041,11 +1050,17 @@ fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
     let mut frozen = 0;
     let mut frozen_pos = None;
     let mut bounced = false;
-    for (i, &pad) in asc16_pads.iter().enumerate() {
-        let s = read_state(&verify, i as u32, false);
+    let mut falling_roll = false;
+    for (i, &pad) in asc17_pads.iter().enumerate() {
+        let s = read_state(&verify, i as u32, bounced);
+        if bounced && s.action == ROLLOUT && s.pos[1] > 6079. {
+            falling_roll |= s.objects().iter().any(|o| {
+                o.slot == 121 && o.bhv_name() == "bhvGoomba" && o.pos[1] < o.home[1]
+            });
+        }
         if i >= 5 && s.action == ROLLOUT && s.pos[1] > 5000.0
-            && asc16_pads[i - 5].button & (START_BUTTON | B_BUTTON) == START_BUTTON | B_BUTTON
-            && asc16_pads[i - 1].button & B_BUTTON != 0
+            && asc17_pads[i - 5].button & (START_BUTTON | B_BUTTON) == START_BUTTON | B_BUTTON
+            && asc17_pads[i - 1].button & B_BUTTON != 0
         {
             recovered = true;
         }
@@ -1064,13 +1079,14 @@ fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
         assert_eq!(pad.button & A_BUTTON, 0);
         verify.step_game(pad)?;
     }
+    assert!(falling_roll, "missing Goomba drop during rollout");
     assert!(recovered, "missing Pause::DiveRecover at the Whomp lip");
     assert!(frozen > 3 && bounced, "missing Pause::GtPhase and Snufit rebound");
-    let end = read_state(&verify, asc16_pads.len() as u32, false);
-    assert_eq!(end.zone(), (9, 1), "Ascent16 replay must stay in Trials");
+    let end = read_state(&verify, asc17_pads.len() as u32, false);
+    assert_eq!(end.zone(), (9, 1), "Ascent17 replay must stay in Trials");
     assert!(
-        end.pos[1] >= 6079.0 - 0.1 && (end.pos[1] - end.floor_y).abs() < 0.5,
-        "Ascent16 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
+        end.pos[1] == 6359.0 && end.floor_y == end.pos[1] && !end.action_has(obrrt_core::layout::ACT_FLAG_AIR),
+        "Ascent17 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
         end.pos,
         end.floor_y
     );
