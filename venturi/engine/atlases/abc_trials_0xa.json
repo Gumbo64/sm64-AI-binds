@@ -7,15 +7,18 @@
     "name": "ABCTrials",
     "params": {"grid_log2": 11, "key_holding": true, "key_red_coins": false},
     "children": [
-      {"kind": "Stage", "name": "Boot", "params": {"level": 1, "grid_log2": 11}},
+      {"kind": "Stage", "name": "Boot", "params": {"level": 1, "grid_log2": 14}},
       {
         "kind": "Stage",
         "name": "Trials",
         "params": {
           "level": 9,
           "area": 1,
-          "grid_log2": 11,
-          "y_grid_log2": 10,
+          "grid_log2": 8,
+          "y_grid_log2": 7,
+          "detail_max_y": 4700,
+          "key_vy_sign": true,
+          "key_health": true,
           "progress": {
             "kind": "thresholds",
             "steps": [
@@ -133,14 +136,14 @@
             "params": {
               "center": [-7006, 0, 7756],
               "radius": 850,
-              "actions": [],
+              "actions": ["idle", "freefall", "dive"],
               "y_tiers": [110, 225],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7144, 224, 7207], "max": [-6952, 356, 7399]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7144, 224, 7207], "max": [-6952, 356, 7399]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7144, 236, 7207], "max": [-6952, 356, 7399]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7144, 236, 7207], "max": [-6952, 356, 7399]}, "weight": 2}
               ]
             }
           },
@@ -148,7 +151,7 @@
             "kind": "Lens",
             "name": "Ascent02",
             "params": {
-              "actions": [],
+              "actions": ["walking", "dive", "freefall"],
               "y_tiers": [365],
               "grid_log2": 0,
               "yaw_sectors": 0,
@@ -174,6 +177,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7500, 531, 3830], "max": [-7300, 560, 3850]}, "weight": 5},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "weight": 2},
                 {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "min_speed": 32, "weight": 2}
@@ -221,15 +225,15 @@
             "name": "Ascent06",
             "params": {
               "center": [-4509, 2578, -6672],
-              "radius": 850,
+              "radius": 1750,
               "actions": [],
               "y_tiers": [2809],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3048, 2797, -5838], "max": [-2856, 2929, -5646]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-3048, 2797, -5838], "max": [-2856, 2929, -5646]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2957, 2809, -5838], "max": [-2856, 2929, -5646]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2957, 2809, -5838], "max": [-2856, 2929, -5646]}, "weight": 2}
               ]
             }
           },
@@ -238,15 +242,15 @@
             "name": "Ascent07",
             "params": {
               "center": [-2952, 2809, -5742],
-              "radius": 850,
+              "radius": 2490,
               "actions": [],
               "y_tiers": [3038],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-449, 3026, -6424], "max": [-257, 3158, -6232]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-449, 3026, -6424], "max": [-257, 3158, -6232]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-357, 3038, -6424], "max": [-257, 3158, -6232]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-357, 3038, -6424], "max": [-257, 3158, -6232]}, "weight": 2}
               ]
             }
           },
@@ -262,8 +266,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1153, 3972, -6315], "max": [1345, 4104, -6123]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1153, 3972, -6315], "max": [1345, 4104, -6123]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1244, 3984, -6315], "max": [1345, 4104, -6123]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1244, 3984, -6315], "max": [1345, 4104, -6123]}, "weight": 2}
               ]
             }
           },
@@ -272,15 +276,15 @@
             "name": "Ascent09",
             "params": {
               "center": [1249, 3984, -6219],
-              "radius": 850,
+              "radius": 1480,
               "actions": [],
               "y_tiers": [4279],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [2759, 4267, -6348], "max": [2951, 4399, -6156]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [2759, 4267, -6348], "max": [2951, 4399, -6156]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [2844, 4279, -6348], "max": [2951, 4399, -6156]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [2844, 4279, -6348], "max": [2951, 4399, -6156]}, "weight": 2}
               ]
             }
           },
@@ -288,16 +292,16 @@
             "kind": "Lens",
             "name": "Ascent10",
             "params": {
-              "center": [2855, 4279, -6252],
-              "radius": 850,
+              "min": [2800, 4279, -7250],
+              "max": [4600, 4629, -5500],
               "actions": [],
               "y_tiers": [4629],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [4350, 4617, -6508], "max": [4542, 4749, -6316]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [4350, 4617, -6508], "max": [4542, 4749, -6316]}, "weight": 2}
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [4444, 4629, -6508], "max": [4542, 4749, -6316]}, "weight": 2},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [4444, 4629, -6508], "max": [4542, 4749, -6316]}, "weight": 2}
               ]
             }
           },
@@ -1272,9 +1276,98 @@
               "phase_bins": 4,
               "actions": [],
               "bound_directives": [
-                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-7096, 213, 6704], "max": [-6904, 345, 6896]}, "weight": 2, "min_speed": 32},
-                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-7140, -48, 7840], "max": [-7060, -8, 7890]}, "weight": 2},
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7130, 115, 7500], "max": [-6970, 175, 7620]}, "weight": 3}
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-7144, 236, 7207], "max": [-6952, 356, 7399]}, "weight": 2, "min_speed": 32}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "GapTakeoff",
+            "params": {
+              "min": [-7900, 960, 1100], "max": [-7300, 1030, 1300],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": [],
+              "y_tiers": [1000],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 1186, 660], "max": [-7700, 1210, 738]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Stair1",
+            "params": {
+              "min": [-7535, 531, 3650], "max": [-7190, 680, 3900],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": ["walking", "freefall", "dive"],
+              "y_tiers": [631],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7100, 681, 3800], "max": [-7000, 716, 3851]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Stair2",
+            "params": {
+              "min": [-7135, 681, 3650], "max": [-6790, 830, 3900],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": ["walking", "freefall", "dive"],
+              "y_tiers": [781],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6700, 831, 3800], "max": [-6600, 866, 3851]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "Stair3",
+            "params": {
+              "min": [-6735, 831, 3650], "max": [-6390, 979, 3900],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": ["walking", "freefall", "dive"],
+              "y_tiers": [931],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6250, 980, 3600], "max": [-6150, 1015, 3701]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "SlipperyRamp",
+            "params": {
+              "min": [-7900, 2365, -5629], "max": [-6200, 2965, -4849],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": ["walking", "freefall", "dive"],
+              "y_tiers": [2665, 2965],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 2965, -5799], "max": [-7400, 2975, -5599]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "SteepRamp",
+            "params": {
+              "min": [-7900, 1186, -3429], "max": [-6200, 2365, -2891],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": ["walking", "freefall", "dive"],
+              "y_tiers": [1775, 2365],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7801, 2365, -3599], "max": [-7400, 2375, -3399]}, "weight": 4}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "GapLaunch",
+            "params": {
+              "min": [-7200, 2900, -7200], "max": [-5950, 3150, -5599],
+              "grid_log2": 0, "yaw_sectors": 0, "speed_step": 0,
+              "actions": ["walking", "freefall", "slide_kick"],
+              "y_tiers": [3000],
+              "bound_directives": [
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-4557, 2555, -6750], "max": [-4477, 2600, -6594]}, "weight": 4}
               ]
             }
           },
@@ -1401,6 +1494,9 @@
           }
         ]
       },
+      {"kind": "Stage", "name": "GroundsExit", "params": {"level": 16, "grid_log2": 14, "max_frames": 0}},
+      {"kind": "Stage", "name": "CourtyardExit", "params": {"level": 26, "grid_log2": 14, "max_frames": 0}},
+      {"kind": "Stage", "name": "CastleExit", "params": {"level": 6, "grid_log2": 14, "max_frames": 0}},
       {"kind": "Stage", "name": "Ending", "params": {"level": 25, "grid_log2": 9}}
     ]
   }

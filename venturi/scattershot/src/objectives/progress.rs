@@ -453,6 +453,10 @@ pub struct Stage {
     /// prevents jump arcs from oscillating across Y boundaries while compressing state space).
     #[serde(default)]
     pub y_grid_log2: Option<u32>,
+    /// Above this height inherit Root spacing and omit the airborne split.
+    /// Useful when a vertical precision section opens into a long traversal.
+    #[serde(default)]
+    pub detail_max_y: Option<f32>,
     /// Key rising (1) vs falling (2) when airborne so jump/wall-kick arcs never loop on Y boundaries.
     #[serde(default)]
     pub key_vy_sign: bool,
@@ -763,14 +767,15 @@ impl Objective for Stage {
         if !self.inside(st) {
             return;
         }
-        if let Some(k) = self.grid_log2 {
+        let detailed = self.detail_max_y.is_none_or(|y| st.pos[1] <= y);
+        if let Some(k) = self.grid_log2.filter(|_| detailed) {
             let v = match self.y_grid_log2 {
                 Some(yk) => pack_pos_y(st.pos, k, yk),
                 None => pack_pos(st.pos, k),
             };
             cx.put(0, v);
         }
-        if self.key_vy_sign && (st.action & 0x800) != 0 {
+        if detailed && self.key_vy_sign && (st.action & 0x800) != 0 {
             let vd = if st.vel[1] > 1.0 { 1 } else if st.vel[1] < -1.0 { 2 } else { 0 };
             if vd != 0 {
                 cx.put(1, vd);

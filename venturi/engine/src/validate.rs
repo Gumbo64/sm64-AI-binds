@@ -343,6 +343,7 @@ const KNOWN_STAGE_PARAMS: &[&str] = &[
     "require_ddd_sub",
     "grid_log2",
     "y_grid_log2",
+    "detail_max_y",
     "key_vy_sign",
     "key_yaw_quad",
     "key_health",
@@ -1314,6 +1315,39 @@ mod tests {
             "expected stage_impossible_range error: {:?}",
             rep_bad.findings
         );
+    }
+
+    #[test]
+    fn abc_trials_stage_keys_and_exit_caps() {
+        let tree = crate::objective::Tree::load(include_str!("../atlases/abc_trials_0xa.json")).unwrap();
+        let mut st = obrrt_core::St {
+            level: 9, area: 1, pos: [0., 2000., 0.], health: 0x880,
+            action: 0x0100_088c, ..Default::default()
+        };
+        let initial = tree.key(&st);
+        st.pos[0] += 256.;
+        assert_ne!(initial, tree.key(&st));
+        st.pos[0] = 0.;
+        st.pos[1] += 128.;
+        assert_ne!(initial, tree.key(&st));
+        st.pos[1] = 2000.;
+        st.health -= 256;
+        assert_ne!(initial, tree.key(&st));
+        st.vel[1] = 10.;
+        let rising = tree.key(&st);
+        st.vel[1] = -10.;
+        assert_ne!(rising, tree.key(&st));
+        st.pos[1] = 6000.;
+        let upper = tree.key(&st);
+        st.vel[1] = 10.;
+        st.pos[0] += 256.;
+        assert_eq!(upper, tree.key(&st));
+        for (level, area) in [(16, 1), (26, 1), (6, 1), (6, 3)] {
+            st.level = level;
+            st.area = area;
+            assert_ne!(tree.group(&st), 0);
+            assert_eq!(tree.stage_max_frames(&st), Some(0));
+        }
     }
 
     #[test]
