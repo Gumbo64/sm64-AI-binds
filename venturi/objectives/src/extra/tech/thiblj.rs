@@ -35,7 +35,7 @@ use std::sync::Arc;
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, R_TRIG, START_BUTTON, Z_TRIG};
 use obrrt_core::layout::LEVEL_THI;
-use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, Precision, St};
+use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Objective, PadOverlay, PadPolicy, Precision, St};
 
 use crate::inverse::{exact_stick_for_yaw, rotate_pad_for_cam_yaw, stick_for_yaw_and_mag};
 
@@ -403,6 +403,180 @@ fn overhang_seam_stick(s: &St, fv_next: f32, sw_gene: i32, front_branch: bool) -
     stick_for_yaw_mag(wyaw, s.cam_yaw, r_scale)
 }
 
+// At integer X = -1027 - 7n the floor edge is Z = 5119 - 2n
+// plus 1/7. The underside extends that far only when the separation
+// of the two edges covers 1/7, up to its west vertex at X = -2578.
+fn seam_index(x: f32) -> Option<f32> {
+    let n = ((-1027.5 - x) / 7.0).round();
+    (111.0..=221.0).contains(&n).then_some(n)
+}
+
+/// Enter the lip on the second quarter-step. The first step must
+/// advance, then the low underside stops ascent at y = -503.5.
+fn launch_bonk(s: &St) -> Option<(i8, i8)> {
+    let angle = (s.yaw & !15) as f32 * std::f32::consts::TAU / 65536.0;
+    let (sy, cy) = angle.sin_cos();
+    let base = 1.5 * s.forward_vel - 0.35;
+    let n = seam_index(s.pos[0] + 0.5 * base * sy)?;
+    // Leave clearance inside the near corner for stick quantization.
+    let dx = -1027.94 - 7.0 * n - s.pos[0];
+    let dz = 5119.06 - 2.0 * n - s.pos[2];
+    let side = (dx * cy - dz * sy) * 0.2;
+    let along = (2. * (dx * sy + dz * cy) - base) / 1.5;
+    if side.hypot(along) > 1. {
+        return None;
+    }
+    let yaw = s.yaw as i32 + (side.atan2(along) * 32768.0 / std::f32::consts::PI).round() as i32;
+    Some(stick_for_yaw_mag(yaw, s.cam_yaw, 32. * side.hypot(along)))
+}
+
+/// The ledge and the underside have slightly different gradients (2/7 vs
+/// 444/1555). After s16 truncation their overlap is one unit wide every
+/// seven units of X. Aim a quarter-step into the nearest such square.
+/// A bonk cancels translation, so use the *live* position on every hop.
+fn seam_pin(s: &St, launch: bool) -> Option<(i8, i8)> {
+    if s.forward_vel > -16.0 || s.pos[1] != -511.0 || yaw_err(s.yaw as i32, OVERHANG_YAW) > 800 {
+        return None;
+    }
+    let angle = (s.yaw & !15) as f32 * std::f32::consts::TAU / 65536.0;
+    let (sy, cy) = angle.sin_cos();
+    // update_air_without_turn: drag and the backwards soft cap.
+    let base = s.forward_vel * if launch { 1.5 } else { 1.0 } + 2.35;
+    if !launch && base < -240.0 && base > -300.0 {
+        // Let the penultimate landing advance along the ledge. Brake
+        // longitudinally to leave space for the final west-edge bonk.
+        let sw = (s.pos[2] - overhang_z_edge(s.pos[0]) - 0.80 + 0.25 * (base + 1.5) * (cy - sy * 2.0 / 7.0)) * 4.0
+            / (sy + cy * 2.0 / 7.0);
+        let turn = (sw / 10.0).clamp(-1., 1.).asin();
+        return Some(stick_for_yaw_mag(
+            s.yaw as i32 + (turn * 32768.0 / std::f32::consts::PI) as i32,
+            s.cam_yaw,
+            32.0,
+        ));
+    }
+    let x = s.pos[0] + base * sy * 0.25;
+    let z = s.pos[2] + base * cy * 0.25;
+    let n = seam_index(x)?;
+    // Use the eastern side of the square on the penultimate launch:
+    // excess speed here overshoots the finite ceiling on the final hop.
+    let bias = if launch && base < -240.0 && base > -300.0 {
+        0.44
+    } else {
+        0.0
+    };
+    let tx = -1027.5 - 7.0 * n + bias;
+    let tz = 5119.5 - 2.0 * n + bias;
+
+    // Invert the longitudinal (1.5) and transverse (10) accelerations.
+    let side = ((tx - x) * cy - (tz - z) * sy) * 0.4;
+    let along = ((tx - x) * sy + (tz - z) * cy) * (4.0 / 1.5);
+    let limit = (1.0 - side * side).max(0.0).sqrt();
+    let f = along.clamp(-limit, limit);
+    if side.abs() > 1.0 || (along - f).abs() > 1.2 {
+        return None;
+    }
+    let yaw = s.yaw as i32 + (side.atan2(f) * 32768.0 / std::f32::consts::PI).round() as i32;
+    Some(stick_for_yaw_mag(yaw, s.cam_yaw, 32.0 * f.hypot(side)))
+}
+
+// The Goomba shelf is outside the local setup radius. Only extend the
+// rollout for a live unfinished rematch, never during the other THI stars.
+fn race_approach(s: &St) -> bool {
+    s.cam_selection & 4 != 0
+        && !s.has_star(s.course, 2)
+        && !s.has_star(s.course, 6)
+        && (-4100.0..=-1400.0).contains(&s.pos[0])
+        && (2100.0..=4650.0).contains(&s.pos[2])
+        && (-525.0..=-200.0).contains(&s.pos[1])
+        && s.objects()
+            .iter()
+            .any(|o| o.bhv_name() == "bhvKoopa" && o.action == 3 && (o.beh_params >> 16) & 255 == 3)
+        && s.objects()
+            .iter()
+            .any(|o| o.bhv_name() == "bhvKoopaRaceEndpoint" && o.value == 0)
+}
+
+/// Route via the live giant pair and their blue drops. Stick mutations
+/// trim the approach, while B with full stick permits a manual dive.
+fn approach_pad(traj: &[St], genome: GamePad) -> GamePad {
+    let s = traj.last().unwrap();
+    if genome.button & B_BUTTON != 0 && genome.stick_y.unsigned_abs() > 100 {
+        return GamePad::new(
+            genome.button & (A_BUTTON | B_BUTTON | Z_TRIG),
+            genome.stick_x,
+            genome.stick_y,
+        );
+    }
+    let steer = |target, button| {
+        let (x, y) = stick_tilt_yaw(
+            yaw_to(s.pos, target) + dz(genome.stick_x as i32, 48, 1) * 6,
+            s.cam_yaw,
+            127.,
+        );
+        GamePad::new(button, x, y)
+    };
+    let blue = s
+        .objects()
+        .iter()
+        .filter(|o| o.interact_type == obrrt_core::layout::INTERACT_COIN && o.value == 5 && s.dist(o.pos) < 700.)
+        .min_by(|a, b| s.dist(a.pos).total_cmp(&s.dist(b.pos)));
+    if let Some(o) = blue {
+        return steer(o.pos, 0);
+    }
+    const DIVE_SLIDE: u32 = 0x0088_0456;
+    const POUND: u32 = 0x0080_08a9;
+    const TURN: u32 = 0x0000_0443;
+    if s.pos[2] < 3300. && !traj.iter().any(|t| t.action == POUND) {
+        let mut center = [0.; 3];
+        let mut count = 0;
+        for o in s.objects().iter().filter(|o| {
+            o.bhv_name() == "bhvGoomba"
+                && (o.beh_params >> 16) & 255 == 1
+                && o.intangible_timer == 0
+                && o.pos[0] < -2600.
+                && (2000.0..3300.0).contains(&o.pos[2])
+        }) {
+            center[0] += o.pos[0];
+            center[2] += o.pos[2];
+            count += 1;
+        }
+        if count > 0 {
+            center[0] /= count as f32;
+            center[2] /= count as f32;
+            // Clear the wall tip before cutting back into the pair. Carry
+            // the dialogue exit speed through a slide and jump kick.
+            if s.pos[0] > -2950. && s.forward_vel > 48. {
+                let tip = [-2950., -511., 2950.];
+                let buttons = match s.action {
+                    obrrt_core::layout::ACT_IDLE | ACT_CROUCH_SLIDE => Z_TRIG | obrrt_core::buttons::U_CBUTTONS,
+                    _ => A_BUTTON | B_BUTTON,
+                };
+                return steer(tip, buttons);
+            }
+            if s.action == TURN || s.hdist(center) < 110. {
+                return GamePad::new(A_BUTTON | Z_TRIG, 0, 0);
+            }
+            if s.hdist(center) < 165. && s.forward_vel > 16. {
+                return steer([2. * s.pos[0] - center[0], 0., 2. * s.pos[2] - center[2]], 0);
+            }
+            return steer(center, 0);
+        }
+    }
+    let line = [-2460., -511., 4650.];
+    let button = if s.action == ACT_WALKING
+        && s.forward_vel >= 29.
+        && yaw_err(s.yaw as i32, yaw_to(s.pos, line)) < 300
+        && s.hdist(line) > 1250.
+    {
+        B_BUTTON
+    } else if s.action == DIVE_SLIDE {
+        A_BUTTON
+    } else {
+        0
+    };
+    steer(line, button)
+}
+
 /// Dedicated deterministic-nominal + GA-perturbation overlay for Site 2 (`thi-overhang`):
 /// 1. Ensures Mario camera parity (`sSelectionFlags` bit 0 == 0 via `R_TRIG` if needed).
 /// 2. Approaches `OVERHANG_LAUNCH` (`(-2309.9, -511.0, 4751.0)`), decelerating smoothly
@@ -458,9 +632,18 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
                 t.action == ACT_LONG_JUMP && t.pos[1] <= -500.0 && t.vel[1] <= 0.0
             });
             let cam_ok = ((traj[c0].cam_yaw as i32 - OVERHANG_CHAIN[0].3 as i32) as i16).unsigned_abs() <= 600;
+            if !exact_nominal
+                && s.action == ACT_CROUCH_SLIDE
+                && !held_a
+                && gsx.abs() < 96
+                && gsy.abs() < 96
+                && let Some((x, y)) = launch_bonk(s)
+            {
+                return (GamePad::new(A_BUTTON | Z_TRIG, x, y), true);
+            }
             let near_nominal = (exact_nominal && cam_ok) || bonked_qs1;
             let idx = traj.len() - 1 - c0;
-            let use_chain = if near_nominal {
+            let use_chain = if near_nominal && (exact_nominal || s.forward_vel > -80.0) {
                 idx < OVERHANG_CHAIN.len()
             } else {
                 idx < 6 && s.forward_vel >= -1.0
@@ -516,6 +699,19 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
             if s.action == ACT_LONG_JUMP_LAND && -s.forward_vel >= stop_speed {
                 return (GamePad::new(0, 0, 0), true);
             }
+            if gsx.abs() < 96
+                && gsy.abs() < 96
+                && genome.button & B_BUTTON == 0
+                && (s.action == ACT_LONG_JUMP || !held_a)
+                && let Some((x, y)) = seam_pin(s, s.action == ACT_LONG_JUMP_LAND)
+            {
+                let button = if s.action == ACT_LONG_JUMP {
+                    Z_TRIG
+                } else {
+                    Z_TRIG | A_BUTTON
+                };
+                return (GamePad::new(button, x, y), true);
+            }
             let front_thresh = if s.pos[0] < -2415.0 { -40.0 } else { -70.0 };
             if s.action == ACT_LONG_JUMP {
                 // Air frame uses `gsy` (zero-centered, decoupled); even-symmetric `gsx.abs() > 55`
@@ -527,8 +723,8 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
             // ACT_LONG_JUMP_LAND
             if s.forward_vel < 0.0 && !held_a {
                 // Allow optional 1-frame neutral floor slide (like TAS f=97418 at fv=-27) via B
-                // or near-zero stick to shift off dead integer coordinates along the seam.
-                if ((gsx.abs() < 12 && gsy.abs() < 12) || (genome.button & B_BUTTON) != 0)
+                // to shift off dead integer coordinates along the seam.
+                if (genome.button & B_BUTTON) != 0
                     && s.forward_vel < -12.0
                     && s.forward_vel > -100.0
                     && s.action_timer < 2
@@ -574,11 +770,20 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
         let (sin13, cos13) = (r.sin(), r.cos());
         let slope13 = cos13 / sin13;
         let pre = [tx - 150.0 * sin13, OVERHANG_LAUNCH[1], tz - 150.0 * cos13 - 2.0];
+        // Bleed excess dive speed before the turn. Braking once on the
+        // launch ray leaves too little room to turn at 0x800 per frame.
+        if s.forward_vel > 19.0
+            && s.hdist(pre) > 75.
+            && s.hdist(target) < 400.
+            && yaw_err(s.yaw as i32, yaw_to(s.pos, pre)) < 1400
+        {
+            return (GamePad::new(r_btn, 0, 0), false);
+        }
         let d_t = s.hdist(target);
 
-        if d_t > 188.0
+        if d_t > 205.0
             || s.pos[0] > tx + 10.0
-            || (s.pos[0] > pre[0] && yaw_err(s.yaw as i32, aim_yaw) > 4000)
+            || (s.pos[0] > pre[0] && yaw_err(s.yaw as i32, aim_yaw) > 4000 && s.pos[2] > tz)
         {
             let ty = yaw_to(s.pos, pre) + gx * 4;
             let (sx, sy) = stick_tilt_yaw(ty, s.cam_yaw, 127.0);
@@ -587,13 +792,13 @@ fn overhang_overlay(stop_speed: f32) -> PadOverlay {
             let z_ray = tz + slope13 * (s.pos[0] - tx);
             let err_z = s.pos[2] - z_ray;
             let rad = std::f32::consts::TAU / 65536.0;
-            // Far approach (`d_t >= 80`): strong 600 gain; final settling (`d_t < 80`):
+            // Far approach (`d_t >= 80`): wider steering range for the dive exit; final settling (`d_t < 80`):
             // exact SM64 discrete-time `tau = 1.5f` damping so `err_z` decays smoothly
             // onto `z_ray` with zero zig-zag overshoot before `x = tx`.
             let (err_gain, err_clamp) = if d_t < 80.0 {
                 (sin13 / (1.5 * s.forward_vel.max(10.0) * rad), 2200.0)
             } else {
-                (600.0, 1600.0)
+                (380.0, 6400.0)
             };
             let ty = aim_yaw + (err_z * err_gain).clamp(-err_clamp, err_clamp) as i32 + gx * 4;
             // Exact SM64 ground deceleration with neutral `(0, 0)` is -4.0 u/f -> stopping distance `(fv^2 - 169)/8`.
@@ -650,6 +855,7 @@ pub struct ThiBlj {
     /// True when generated from an active backwards long-jump archive cell:
     /// shrinks horizon to focus GA density on the 2-frame seam re-jump cycles!
     mid_chain: bool,
+    approach: bool,
 }
 
 impl ThiBlj {
@@ -659,7 +865,14 @@ impl ThiBlj {
         }
         let mid_chain = long_jumping(b) && b.forward_vel < -1.0;
         for spot in THI_SPOTS {
-            let o = ThiBlj { spot, mid_chain };
+            let approach = spot.name == "thi-overhang"
+                && !mid_chain
+                && b.dist(spot.start) >= spot.start_radius;
+            let o = ThiBlj {
+                spot,
+                mid_chain,
+                approach,
+            };
             if o.start(b) {
                 out.push(Arc::new(o));
             }
@@ -687,7 +900,11 @@ impl ThiBlj {
             && s.controllable()
             && !s.holding
             && s.forward_vel > -self.spot.handoff
-            && s.dist(self.spot.start) < radius
+            && if self.approach {
+                race_approach(s)
+            } else {
+                s.dist(self.spot.start) < radius
+            }
     }
 
     fn arrived(&self, s: &St) -> bool {
@@ -703,6 +920,21 @@ impl ThiBlj {
 }
 
 impl Objective for ThiBlj {
+    fn needs_objects(&self) -> bool {
+        self.approach
+    }
+
+    // Score the live controller once without random stick perturbations.
+    // Raw gen-0 seeds bypass overlays, so use a policy for camera feedback.
+    fn gen0_policies(&self, start: &St) -> Vec<(usize, PadPolicy)> {
+        if !self.is_overhang() || !(self.approach || self.mid_chain) || !self.start(start) {
+            return Vec::new();
+        }
+        let overlay = self.pad_overlay().unwrap();
+        let policy = PadPolicy::new(move |traj, played| overlay.pad(traj, played, GamePad::new(0, 0, 0)));
+        vec![(self.ga_budget().unwrap().horizon, policy)]
+    }
+
     fn dense_keep(&self) -> DenseKeep {
         DenseKeep::Every { n: 1, air: true }
     }
@@ -734,7 +966,7 @@ impl Objective for ThiBlj {
         Some(GaBudget {
             population: 48,
             generations: 7,
-            horizon: self.spot.horizon,
+            horizon: if self.approach { 210 } else { self.spot.horizon },
         })
     }
 
@@ -771,6 +1003,13 @@ impl Objective for ThiBlj {
                 && s.forward_vel > -target
             {
                 return Eta::Lost;
+            }
+            // A race-start slide is still 2,000 units from the lip. Scoring
+            // it as a setup crouch makes the first input beat the entire
+            // approach. Reward the two blue drops without requiring them.
+            if self.approach && !built && s.hdist(OVERHANG_LAUNCH) >= 400.0 {
+                let missing = (10 - (s.coins - start.coins)).clamp(0, 10);
+                return Eta::Frames(38.0 + obrrt_core::frames_for(s.hdist(OVERHANG_LAUNCH)) + 4.0 * f64::from(missing));
             }
             // Site 2 is a pure exposed-seam BLJ all the way from -2.6 to -386: every frame
             // must stay seam-bonked (y <= -488, vy <= 10) rather than popping into open air
@@ -872,7 +1111,17 @@ impl Objective for ThiBlj {
 
     fn pad_overlay(&self) -> Option<PadOverlay> {
         if self.is_overhang() {
-            return Some(overhang_overlay(self.spot.stop_speed));
+            let local = overhang_overlay(self.spot.stop_speed);
+            if self.approach {
+                return Some(PadOverlay::keyed(move |traj, played, gene| {
+                    if let Some(i) = traj.iter().position(|t| t.hdist(OVERHANG_LAUNCH) < 400.) {
+                        local.pad_keyed(&traj[i..], &played[i..], gene)
+                    } else {
+                        (approach_pad(traj, gene), false)
+                    }
+                }));
+            }
+            return Some(local);
         }
         let inner = staged_overlay_custom(
             self.spot.start,
@@ -932,7 +1181,7 @@ mod tests {
     #[test]
     fn overhang_same_frame_ceiling_bonk_rejump_reaches_done() {
         let spot = THI_SPOTS.iter().find(|s| s.name == "thi-overhang").unwrap();
-        let obj = ThiBlj { spot, mid_chain: false };
+        let obj = ThiBlj { spot, mid_chain: false, approach: false };
         let start = st(LEVEL_THI, THI_HUGE_AREA, spot.start, ACT_WALKING);
         let mut mem = Mem::default();
         let e0 = obj.eta(&start, &start, &mut mem);
@@ -976,7 +1225,7 @@ mod tests {
     #[test]
     fn overhang_overlay_triggers_r_trig_for_cam_parity_and_chains_mid_blj() {
         let spot = THI_SPOTS.iter().find(|s| s.name == "thi-overhang").unwrap();
-        let obj = ThiBlj { spot, mid_chain: false };
+        let obj = ThiBlj { spot, mid_chain: false, approach: false };
         let ov = obj.pad_overlay().unwrap();
 
         // 1. Approaching from seed_ramp_sf0004 with sf=0x0005 emits R_TRIG to align camera mode.
@@ -1006,7 +1255,7 @@ mod tests {
     fn hillside_cave_entry_and_koopa_ramp_handoff_succeed() {
         // 1. Hillside -> Red Coin Cave (L13A3) arrival after chain built.
         let hill = &THI_SPOTS[0];
-        let obj = ThiBlj { spot: hill, mid_chain: false };
+        let obj = ThiBlj { spot: hill, mid_chain: false, approach: false };
         let start = st(LEVEL_THI, THI_HUGE_AREA, hill.start, ACT_WALKING);
         let mut mem = Mem::default();
         let _ = obj.eta(&start, &start, &mut mem);
@@ -1021,7 +1270,7 @@ mod tests {
 
         // 2. Koopa Ramp hits Done at handoff (-110, matching 7310M's -128.3).
         let ramp = THI_SPOTS.iter().find(|s| s.name == "thi-koopa-ramp").unwrap();
-        let obj = ThiBlj { spot: ramp, mid_chain: false };
+        let obj = ThiBlj { spot: ramp, mid_chain: false, approach: false };
         let start = st(LEVEL_THI, THI_HUGE_AREA, ramp.start, ACT_WALKING);
         let mut mem = Mem::default();
         let _ = obj.eta(&start, &start, &mut mem);
@@ -1065,7 +1314,7 @@ mod tests {
     #[test]
     fn overhang_phase1_symmetric_pd_steer_decel_and_decelerating_crouch() {
         let spot = THI_SPOTS.iter().find(|s| s.name == "thi-overhang").unwrap();
-        let obj = ThiBlj { spot, mid_chain: false };
+        let obj = ThiBlj { spot, mid_chain: false, approach: false };
         let ov = obj.pad_overlay().unwrap();
 
         // 1. Mid-speed off-ray approach (like seed_m1_97335: d_t=174 < 188, fv=24.7, err_z=-11.7):
@@ -1108,7 +1357,7 @@ mod tests {
     #[test]
     fn overhang_guards_airborne_place_ok_preserves_seam_yaw_and_penalizes_west_drift() {
         let spot = THI_SPOTS.iter().find(|s| s.name == "thi-overhang").unwrap();
-        let obj = ThiBlj { spot, mid_chain: true };
+        let obj = ThiBlj { spot, mid_chain: true, approach: false };
 
         // 1. Airborne cliff fly-off inside spot.goal radius (y = -481 > -505):
         // must NOT trigger false place_ok Eta::Done even after chain built >= 100!
@@ -1140,7 +1389,7 @@ mod tests {
         assert_eq!(overhang_target_yaw(13550), 13550);
         assert_eq!(overhang_target_yaw(13262), 13262);
         assert_eq!(overhang_target_yaw(12000), OVERHANG_YAW);
-        let ov = ThiBlj { spot, mid_chain: false }.pad_overlay().unwrap();
+        let ov = ThiBlj { spot, mid_chain: false, approach: false }.pad_overlay().unwrap();
         let mut launch_13550 = st(LEVEL_THI, THI_HUGE_AREA, [-2321.5, -511.0, 4747.5], ACT_WALKING);
         launch_13550.forward_vel = 13.0;
         launch_13550.yaw = 13550;
@@ -1171,7 +1420,7 @@ mod tests {
     #[test]
     fn overhang_phase1_precrouch_dz_window_blocks_popup_and_fires_in_bonk_band() {
         let spot = THI_SPOTS.iter().find(|s| s.name == "thi-overhang").unwrap();
-        let ov = ThiBlj { spot, mid_chain: false }.pad_overlay().unwrap();
+        let ov = ThiBlj { spot, mid_chain: false, approach: false }.pad_overlay().unwrap();
 
         let mk_walk = |dz_edge: f32| {
             let x = -2321.5;
@@ -1281,7 +1530,7 @@ mod tests {
 
         // 2. Upper bound `x_after_cs <= tx + 12.0` blocks overshot east crouch-slides (e.g. x=-2274.6)!
         let spot = THI_SPOTS.iter().find(|sp| sp.name == "thi-overhang").unwrap();
-        let ov = ThiBlj { spot, mid_chain: false }.pad_overlay().unwrap();
+        let ov = ThiBlj { spot, mid_chain: false, approach: false }.pad_overlay().unwrap();
         let mut overshot = st(
             LEVEL_THI,
             THI_HUGE_AREA,
@@ -1323,7 +1572,7 @@ mod tests {
     #[test]
     fn overhang_ignores_distant_unaligned_crouch_slide_and_steers_safely() {
         let spot = THI_SPOTS.iter().find(|sp| sp.name == "thi-overhang").unwrap();
-        let ov = ThiBlj { spot, mid_chain: false }.pad_overlay().unwrap();
+        let ov = ThiBlj { spot, mid_chain: false, approach: false }.pad_overlay().unwrap();
 
         // Distant unaligned ACT_CROUCH_SLIDE (dz=-26.2, yaw=9844): must NOT fire open-air A+Z!
         let mut distant = st(LEVEL_THI, THI_HUGE_AREA, [-2398.3, -511.0, 4700.8], ACT_CROUCH_SLIDE);
