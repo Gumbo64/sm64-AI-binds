@@ -26,7 +26,6 @@ use std::time::Instant;
 
 use anyhow::{Context, Result, bail};
 use sm64_ai::noise::Variant;
-use sm64_ai::util::skip_menu_pads;
 
 use crate::config::Config;
 use crate::objective::Tree;
@@ -807,7 +806,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         if !args.loads.is_empty() {
             load_items(&mut search, &args.loads)?;
         } else if args.load_m64.is_none() {
-            search.seed(skip_menu_pads())?;
+            search.seed_boot()?;
         }
         // Replay `--guide-m64` on an independent SM64GameGenerator so a US human guide can
         // track a JP search cleanly without mutating global `obrrt_core::version::current()`.
@@ -861,7 +860,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         }
         search.pipe_m64(m64_path, pads)?;
     } else if args.loads.is_empty() {
-        search.seed(skip_menu_pads())?;
+        search.seed_boot()?;
     } else {
         load_items(&mut search, &args.loads)?;
     }

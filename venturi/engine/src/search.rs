@@ -3939,6 +3939,51 @@ impl Search {
         result
     }
 
+    /// Builds the initial boot-skip input sequence from power-on (`node 0`)
+    /// while strictly honoring `cfg.buttons` (`--forbid-buttons` / `--require-buttons`):
+    ///
+    /// 1. First probes up to `60` neutral frames (with `cfg.buttons` applied).
+    ///    ROM hacks that boot directly into gameplay (such as ABC Trials at
+    ///    f21) reach a controllable non-boot state (`level != 1 && controllable
+    ///    && !busy`) cleanly in `ACT_IDLE` with zero spurious button presses.
+    /// 2. Otherwise falls back to `skip_menu_pads()` filtered through
+    ///    `cfg.buttons`, stopping immediately upon the first controllable
+    ///    non-boot frame (or returning all 1,680 filtered frames on standard
+    ///    SM64 where Lakitu's intro is still running at f1,680).
+    pub fn boot_seed_pads(&mut self) -> Result<Vec<GamePad>> {
+        let buttons = self.cfg.buttons;
+        let neutral = buttons.apply(GamePad::default());
+        self.archive.restore(&mut self.coord_game, 0)?;
+        let mut probe = Vec::with_capacity(60);
+        for f in 1..=60u32 {
+            self.coord_game.step_game(neutral)?;
+            probe.push(neutral);
+            let st = read_state(&self.coord_game, f, self.tree.objects);
+            if st.level != 1 && st.controllable() && !self.tree.busy(&st) {
+                return Ok(probe);
+            }
+        }
+        self.archive.restore(&mut self.coord_game, 0)?;
+        let raw = skip_menu_pads();
+        let mut pads = Vec::with_capacity(raw.len());
+        for (i, pad) in raw.into_iter().enumerate() {
+            let p = buttons.apply(pad);
+            self.coord_game.step_game(p)?;
+            pads.push(p);
+            let st = read_state(&self.coord_game, (i + 1) as u32, self.tree.objects);
+            if st.level != 1 && st.controllable() && !self.tree.busy(&st) {
+                break;
+            }
+        }
+        Ok(pads)
+    }
+
+    /// Seeds the archive with [`Search::boot_seed_pads`] from power-on.
+    pub fn seed_boot(&mut self) -> Result<usize> {
+        let pads = self.boot_seed_pads()?;
+        self.seed(pads)
+    }
+
     /// Plays `inputs` from cell `src` as [`Search::seed`] plays them once it
     /// has reached `src`'s state: it doesn't stop when Mario dies or regains
     /// control (power-on is neither alive nor busy). If `src`'s path is a
@@ -5567,7 +5612,12 @@ impl Search {
     /// and credits its source once.
     fn merge_ga(&mut self, g: GaOut) {
         let (src, p) = (g.src, g.p);
-        let (m, stale) = match self.archive.merge_batch(src, g.parts) {
+        let merged = if g.op == Operator::Ga {
+            self.archive.merge_batch(src, g.parts)
+        } else {
+            self.archive.merge_batch_fallback(src, g.parts)
+        };
+        let (m, stale) = match merged {
             Some(m) => (m, false),
             None => (Merged::default(), true),
         };
@@ -6060,7 +6110,12 @@ impl Search {
                 if ga_fallback {
                     self.ga.fallbacks += 1;
                 }
-                if let Some(m) = self.archive.merge_batch(src, parts) {
+                let merged = if ga_fallback {
+                    self.archive.merge_batch_fallback(src, parts)
+                } else {
+                    self.archive.merge_batch(src, parts)
+                };
+                if let Some(m) = merged {
                     self.count(src, op, p, &m, sim_frames);
                 } else {
                     let s = &mut self.operators[op.index()];
