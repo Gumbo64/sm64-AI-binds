@@ -152,5 +152,39 @@ class ShellTests(unittest.TestCase):
         )
 
 
+class PlannerTests(unittest.TestCase):
+    def test_relative_turns_use_live_yaw_at_arc_boundary(self):
+        plan = dict(start=100, rates=[2048, -512], cuts=[3])
+        self.assertEqual(sl.steering_goal(plan, 102, 32000, 0), 34048)
+        self.assertEqual(sl.steering_goal(plan, 103, -31000, 0), -31512)
+
+    def test_tangent_uses_reference_yaw_and_original_cuts(self):
+        plan = dict(start=101741, offsets=[-128, -128, 384, -128, 0, -512])
+        self.assertEqual(sl.steering_goal(plan, 101751, 10, 800), 672)
+        self.assertEqual(sl.steering_goal(plan, 101752, 10, 800), 1184)
+        self.assertEqual(sl.steering_goal(plan, 101770, 10, 800), 288)
+
+    def test_bad_grid_is_rejected_before_allocation(self):
+        for options in (dict(tangent=0), dict(turns=True, tangent=128)):
+            with self.assertRaises(ValueError):
+                sl.coverage({}, {}, 0, 50, "cpu", **options)
+
+    def test_direct_guide_alignment_repeats_one_observation(self):
+        guide = {101843: dict(intended=-123, pad=[1, 2, 3])}
+        for frame in (101870, 101871):
+            self.assertEqual(sl.direct_heading(frame, guide), (-123, 1))
+
+    def test_braking_and_last_red_jump(self):
+        for frame, yaw, button in [
+            (101890, 17400, 0x8000),
+            (101891, 17400, 0),
+            (101911, 50168, 0x8000),
+            (101924, 50168, 0),
+            (101925, 17400, 0),
+            (101928, 17400, 0x8000),
+        ]:
+            self.assertEqual(sl.direct_heading(frame, {}), (yaw, button))
+
+
 if __name__ == "__main__":
     unittest.main()
