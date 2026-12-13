@@ -76,6 +76,19 @@ impl KindStats {
         self.tried > 0 && self.added.saturating_add(self.improved) >= self.tried
     }
 
+    /// These two precise controllers can churn neighboring cells indefinitely
+    /// without completing. Cool only their productive zero-met contexts after
+    /// 256 real tries. Keep at least 10% of the normal pre-share-floor weight.
+    fn completion_decay(&self, kind: &str) -> f64 {
+        if self.met == 0 && self.tried > 256 && self.productive()
+            && matches!(kind, "Inverse::Wallkick" | "Inverse::Arc")
+        {
+            (256.0 / self.tried as f64).max(0.1)
+        } else {
+            1.0
+        }
+    }
+
     fn loses_explicit_floor(&self) -> bool {
         !self.productive()
             && ((self.tried >= EXPLICIT_HIGH_WEIGHT_TRIALS && self.met == 0)
@@ -1483,8 +1496,9 @@ fn eligible_with_bindings_opts(
             } else {
                 kind_bandit_mult(eff_ks, raw_m, fm, frontier_focus, star_far_or_pre100c)
             };
-            let w = o.obj_weight(st) * m * fm;
-            let explicit_dead = eff_ks.is_some_and(KindStats::loses_explicit_floor);
+            let decay = eff_ks.map_or(1.0, |s| s.completion_decay(okind));
+            let w = o.obj_weight(st) * m * fm * decay;
+            let explicit_dead = decay < 1.0 || eff_ks.is_some_and(KindStats::loses_explicit_floor);
             let floor_aw = atlas_w
                 .filter(|&aw| aw >= EXPLICIT_HIGH_WEIGHT_MIN && !star_far_or_pre100c && !explicit_dead);
             (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
@@ -2786,6 +2800,25 @@ mod speedbuild_ga_tests {
             !cands.iter().any(|(o, _)| o.kind().starts_with("Tech::")),
             "exclude_directives: [Tech::*] must exclude every Tech::* directive"
         );
+    }
+
+    #[test]
+    fn productive_inverse_misses_cool_locally_and_recover_on_completion() {
+        for kind in ["Inverse::Wallkick", "Inverse::Arc"] {
+            let mut s = KindStats { added: 4096, prior: [2000.0, 50.0, 10.0], ..Default::default() };
+            for (tried, factor) in [(256, 1.0), (512, 0.5), (1024, 0.25), (4096, 0.1)] {
+                s.tried = tried;
+                assert_eq!(s.completion_decay(kind), factor);
+                assert_eq!(s.completion_decay("Inverse::FollowGuide"), 1.0);
+                assert_eq!(s.completion_decay("Coins::ClusterTour"), 1.0);
+            }
+            s.met = 1;
+            assert_eq!(s.completion_decay(kind), 1.0);
+            s.met = 0;
+            s.added = 0;
+            assert!(s.is_dead_throttled());
+            assert_eq!(s.completion_decay(kind), 1.0, "do not double throttle");
+        }
     }
 
     #[test]
