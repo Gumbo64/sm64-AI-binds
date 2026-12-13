@@ -2842,11 +2842,59 @@ fn lane_gain_word(succ: f32, visits: f32, arrivals: bool) -> f32 {
     f32::from_bits(0x5140_0000 | (gain * 16384.0).round() as u32)
 }
 
+/// CPU counterpart to Op 10. Sample lanes before cells so a
+/// large lane gets just one draw. Uniform rounds give low-evidence lanes
+/// support even after an unlucky streak. No frame or progress ranking.
+fn frontier_pick<'a>(
+    lanes: impl Iterator<Item = &'a crate::archive::Lane>,
+    cells: &[crate::archive::Cell],
+    rng: &mut SmallRng,
+    arrivals: bool,
+    hist: &[(u64, u64); 4],
+    eligible: impl Fn(usize) -> bool,
+) -> Option<usize> {
+    // Estimate discovery vs revisit yield from actual pre-credit buckets.
+    // Keep both arms alive even when one posterior is very concentrated.
+    let rate = |(n, hits): (u64, u64)| (hits as f64 + 1.) / (n as f64 + 2.);
+    let repeats = hist[1..].iter().fold((0, 0), |(n, h), &(m, k)| (n + m, h + k));
+    let fresh = rng.random_bool(0.15 + 0.70 / (1. + (10. * (rate(repeats) - rate(hist[0]))).exp()));
+    let uniform = rng.random_bool(0.5);
+    // Check a bounded tail for discovery, then sample the whole lane.
+    // Draw exactly once per lane, never inside a sort comparator.
+    let (lane, _) = lanes
+        .filter(|l| !l.cells.is_empty())
+        .filter(|l| !fresh || l.cells.iter().rev().take(32).any(|&id| cells[id as usize].visits == 0.))
+        .map(|l| (l, if uniform { rng.random::<f32>() } else { l.sample(rng) }))
+        .max_by(|a, b| a.1.total_cmp(&b.1))?;
+    let pool = &lane.cells;
+    if arrivals && fresh && rng.random_bool(0.5)
+        && let Some(id) = pool.iter().rev().take(64).map(|&i| i as usize)
+            .find(|&i| cells[i].visits == 0. && eligible(i))
+    {
+        return Some(id);
+    }
+    let mut best = None;
+    let mut scores = (false, -1.);
+    for index in rand::seq::index::sample(rng, pool.len(), pool.len().min(32)) {
+        let id = pool[index] as usize;
+        if eligible(id) {
+            let c = &cells[id];
+            let score = ((c.visits == 0.) == fresh, 0.65 * c.sample(rng) + 0.35 * c.p());
+            if score > scores {
+                scores = score;
+                best = Some(id);
+            }
+        }
+    }
+    best
+}
+
 /// Newest first. Prefer different observed groups, then different lanes.
 /// Only displace a draw when its replacement isn't already in the queue.
 fn reserve_arrivals(
     queue: &mut std::collections::VecDeque<usize>,
     candidates: impl Iterator<Item = (usize, u16, u32)>,
+    lane_of: impl Fn(usize) -> (u16, u32),
     yield_estimate: impl Fn(usize) -> f32,
 ) -> usize {
     let budget = queue.len() / 16;
@@ -2874,12 +2922,22 @@ fn reserve_arrivals(
             queue.remove(i);
         }
     }
-    // The GPU shuffled the batch. Compare just two draws per vacancy to
-    // preserve high recent yield without purging all low-evidence lanes.
-    while queue.len() + picked.len() > original_len {
-        let last = queue.len() - 1;
-        let offset = usize::from(yield_estimate(queue[last - 1]) < yield_estimate(queue[last]));
-        queue.remove(last - offset);
+    // Preserve Op 10's lane coverage when promoting recent arrivals.
+    // Evict from overrepresented lanes first, comparing yield only within
+    // the same multiplicity. The queue contains at most 64 draws.
+    if queue.len() + picked.len() > original_len {
+        let mut counts = std::collections::HashMap::new();
+        for &id in queue.iter().chain(picked.iter().map(|p| &p.0)) {
+            *counts.entry(lane_of(id)).or_insert(0usize) += 1;
+        }
+        while queue.len() + picked.len() > original_len {
+            let i = (0..queue.len()).max_by(|&a, &b| {
+                let (x, y) = (queue[a], queue[b]);
+                counts[&lane_of(x)].cmp(&counts[&lane_of(y)])
+                    .then_with(|| yield_estimate(y).total_cmp(&yield_estimate(x)))
+            }).unwrap();
+            *counts.get_mut(&lane_of(queue.remove(i).unwrap())).unwrap() -= 1;
+        }
     }
     for &(id, _, _) in picked.iter().rev() {
         queue.push_front(id);
@@ -2904,6 +2962,66 @@ impl Op10Latency {
         let handler = (self.handler_us - last.handler_us) / calls;
         let rpc = (self.rpc_us - last.rpc_us) / calls;
         format!("op10_recent={calls}calls handler={handler}us rpc_recent={rpc}us")
+    }
+}
+
+#[cfg(test)]
+mod frontier_tests {
+    use super::*;
+
+    #[test]
+    fn rare_lane_survives_stage_flood() {
+        let mut archive = crate::tests::archive().with_groups(vec![0, 1], true)
+            .with_milestone_masks(vec![0, 1], vec![], vec![], vec![], vec![], vec![], vec![], vec![]);
+        // 49k ordinary cells, 21 intermediate lanes and 12 Q4 arrivals.
+        for i in 0..49_306 {
+            let lane = if i < 49_000 { 0 } else if i < 49_294 { 1 + i % 21 } else { 22 };
+            let f = Found { key: vec![(1, 0, lane), (1, 1, i)], group: 1, ..Default::default() };
+            let frame = if lane == 22 { 800 } else { 209 };
+            let (id, _) = archive.insert(f, frame, 0, &[], 0, false).unwrap();
+            if i < 3500 {
+                archive.cells[id].visits = 25.;
+                archive.cells[id].succ = 2.;
+            }
+        }
+        let lanes = &mut archive.groups[1].lanes;
+        assert_eq!(lanes.len(), 23);
+        assert_eq!(lanes[22].cells.len(), 12);
+        for l in lanes.iter_mut() {
+            l.visits = 50.;
+            l.succ = 4.;
+        }
+        let hist = [(5148, 1853), (10210, 2757), (16946, 3559), (55719, 4458)];
+        let mut rng = SmallRng::seed_from_u64(144);
+        let mut q4 = 0;
+        let mut fresh = 0;
+        let mut newest = 0;
+        for _ in 0..4096 {
+            let id = frontier_pick(lanes.iter(), &archive.cells, &mut rng, true, &hist, |_| true).unwrap();
+            let c = &archive.cells[id];
+            q4 += usize::from(c.frames >= 750);
+            fresh += usize::from(c.visits == 0.);
+            newest += usize::from(id == 49306);
+        }
+        eprintln!("4096 draws: Q4={q4}, fresh={fresh}, newest={newest}");
+        assert!(q4 > 100 && newest > 10 && fresh > 3500);
+
+        // Same evidence, but force both visit classes to compete inside one lane.
+        let mut stage_fresh = 0;
+        for _ in 0..2048 {
+            let id = frontier_pick(lanes[..1].iter(), &archive.cells, &mut rng, false, &hist, |_| true).unwrap();
+            stage_fresh += usize::from(archive.cells[id].visits == 0.);
+        }
+        eprintln!("2048 Stage draws: fresh={stage_fresh}");
+        assert!((1450..1900).contains(&stage_fresh));
+        // Reversing the observed yield must move the quota toward revisits.
+        let reversed = [(1000, 80), (0, 0), (0, 0), (1000, 360)];
+        let repeats = (0..1024).filter(|_| {
+            let id = frontier_pick(lanes[..1].iter(), &archive.cells, &mut rng, false, &reversed, |_| true).unwrap();
+            archive.cells[id].visits > 0.
+        }).count();
+        assert!(repeats > 650);
+        assert!(frontier_pick(lanes.iter(), &archive.cells, &mut rng, true, &hist, |_| false).is_none());
     }
 }
 
@@ -2936,16 +3054,26 @@ mod rollout_cost_tests {
     fn arrival_budget_prefers_distinct_groups_and_keeps_queue_size() {
         let mut q = (0..64).collect();
         let candidates = [(100, 2, 3), (99, 2, 3), (98, 2, 4), (60, 1, 3), (55, 3, 3)];
-        assert_eq!(super::reserve_arrivals(&mut q, candidates.into_iter(), |id| id as f32), 4);
+        assert_eq!(super::reserve_arrivals(&mut q, candidates.into_iter(), |_| (0, 0), |id| id as f32), 4);
         assert_eq!(q.len(), 64);
         assert_eq!(&q.make_contiguous()[..4], &[100, 60, 55, 98]);
         assert_eq!(q.iter().filter(|&&id| id == 60).count(), 1);
         assert!(q.contains(&63));
         let before = q.clone();
-        assert_eq!(super::reserve_arrivals(&mut q, std::iter::empty(), |_| 0.), 0);
+        assert_eq!(super::reserve_arrivals(&mut q, std::iter::empty(), |_| (0, 0), |_| 0.), 0);
         assert_eq!(before, q);
         assert!(super::lane_gain_word(64., 64., true) < super::lane_gain_word(64., 64., false));
         assert_eq!(super::lane_gain_word(0., 0., true).to_bits(), 0x5140_4000);
+    }
+
+    #[test]
+    fn arrivals_preserve_rare_op10_lane() {
+        let mut q = (0..64).collect();
+        let lane = |id| (0, u32::from(id == 63));
+        super::reserve_arrivals(&mut q, [(64, 0, 0)].into_iter(), lane, |id| if id == 63 { 0. } else { 1. });
+        assert_eq!(q.len(), 64);
+        assert_eq!(q[0], 64);
+        assert!(q.contains(&63));
     }
 
     #[test]
@@ -3037,6 +3165,8 @@ pub struct Search {
     unsolved_prop_queue: std::collections::VecDeque<(u32, u32)>,
     unsolved_prop_frames: u64,
     pending_trial_seed: Option<usize>,
+    /// Newly admitted winning endpoints and GA follow-up counts.
+    ga_arrivals: std::collections::VecDeque<(usize, u8)>,
     started: Instant,
     /// While set, [`maybe_promote_live_route`](Self::maybe_promote_live_route)
     /// waits: a replay from a peer is being played in slices, and a goal seen
@@ -3143,7 +3273,7 @@ mod route_tests {
             &movie, pads[seed_frame..end].to_vec(), &states[seed_frame..end], from, end as u32,
             obrrt_core::version::current(),
         )?;
-        let src = search.select(false).expect("the seed endpoint must be selectable");
+        let src = search.select(false, false).expect("the seed endpoint must be selectable");
         assert_eq!(search.archive.cells[src].frames, from);
         assert!(search.archive.cells[src].busy);
         assert_eq!(search.archive.path(search.archive.cells[src].node as usize).len(), seed_frame);
@@ -3153,7 +3283,7 @@ mod route_tests {
             search.cfg.speed.select_explicit = explicit;
             search.cfg.speed.select_route = route;
             for _ in 0..16 {
-                let cid = search.select(false).expect("the active window has candidates");
+                let cid = search.select(false, false).expect("the active window has candidates");
                 assert!(search.archive.cells[cid].frames >= from);
             }
         }
@@ -3239,7 +3369,7 @@ mod route_tests {
             );
         }
         for _ in 0..32 {
-            let cid = s_trial.select(false).expect("must select an active >=trial_from cell");
+            let cid = s_trial.select(false, false).expect("must select an active >=trial_from cell");
             assert!(
                 s_trial.archive.cells[cid].frames >= trial_from,
                 "select() returned prefix frame {} < {trial_from}",
@@ -3687,6 +3817,7 @@ impl Search {
             unsolved_prop_queue: std::collections::VecDeque::new(),
             unsolved_prop_frames: 0,
             pending_trial_seed: None,
+            ga_arrivals: Default::default(),
             started: Instant::now(),
             hold_promotion: false,
             goal: None,
@@ -4725,6 +4856,7 @@ impl Search {
     }
 
     fn reset_gpu_cells(&mut self) {
+        self.ga_arrivals.clear();
         self.rollout_costs.clear();
         self.gpu_q_main.clear();
         self.gpu_q_explore.clear();
@@ -4767,6 +4899,25 @@ impl Search {
         (reset, deltas)
     }
 
+    fn ts_valid(arch: &Archive, sp: Option<&crate::speed::Speed>, cid: usize, from: u32, to: u32) -> bool {
+        let Some(c) = arch.cells.get(cid) else { return false };
+        if c.dominated || c.busy || !arch.in_search_window(c.frames, from, to) {
+            return false;
+        }
+        if sp.is_some_and(|s| s.dominated(arch, c)) {
+            return false;
+        }
+        !arch.trial_goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &arch.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
+    }
+
+    /// Configure the same optional arms as --ts-frontier and --ts-arrivals.
+    pub fn set_thompson_frontier(&mut self, frontier: bool, arrivals: bool) {
+        self.ts_frontier = frontier || arrivals;
+        self.ts_arrivals = arrivals;
+        self.reset_gpu_cells();
+        self.archive.invalidate_gpu_sync();
+    }
+
     /// Op 10 uses observed expansion costs and hierarchical Thompson draws.
     fn select_gpu_thompson(&mut self, mode: u32, from: u32, to: u32) -> Option<usize> {
         let client = self.gpu_ts.as_ref()?.clone();
@@ -4785,18 +4936,6 @@ impl Search {
             self.gpu_q_window = (lo, hi);
         }
 
-        let goal = self.archive.trial_goal;
-        let is_valid = |arch: &Archive, sp: Option<&crate::speed::Speed>, cid: usize| -> bool {
-            let Some(c) = arch.cells.get(cid) else { return false };
-            if c.dominated || c.busy || !arch.in_search_window(c.frames, from, to) {
-                return false;
-            }
-            if sp.is_some_and(|s| s.dominated(arch, c)) {
-                return false;
-            }
-            !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &arch.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
-        };
-
         // Fast O(1) pop from mode-dedicated refill queue; mark any newly-invalidated
         // cell dirty so GPU flips `elig=0` on the very next batch (eliminates the v130
         // `sp.dominated` 96%-rejection feedback loop!).
@@ -4807,7 +4946,7 @@ impl Search {
                 _ => &mut self.gpu_q_escape,
             };
             while let Some(cid) = q.pop_front() {
-                if is_valid(&self.archive, self.speed.as_ref(), cid) {
+                if Self::ts_valid(&self.archive, self.speed.as_ref(), cid, from, to) {
                     return Some(cid);
                 }
                 self.gpu_ts_rej += 1;
@@ -4851,7 +4990,7 @@ impl Search {
             _ => &mut self.gpu_q_escape,
         };
         for cid in picks {
-            if is_valid(&self.archive, self.speed.as_ref(), cid) {
+            if Self::ts_valid(&self.archive, self.speed.as_ref(), cid, from, to) {
                 q.push_back(cid);
             } else {
                 self.gpu_ts_rej += 1;
@@ -4860,7 +4999,7 @@ impl Search {
         }
         if self.ts_arrivals {
             let recent = self.archive.cells.iter().enumerate().rev().take(1024).filter_map(|(id, c)| {
-                (c.visits == 0.0 && is_valid(&self.archive, self.speed.as_ref(), id))
+                (c.visits == 0.0 && Self::ts_valid(&self.archive, self.speed.as_ref(), id, from, to))
                     .then_some((id, c.group, c.lane))
             });
             let yield_estimate = |id: usize| {
@@ -4868,7 +5007,11 @@ impl Search {
                 self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
                     .map_or(0.5, |l| (l.succ + 4.0) / (l.visits + 8.0))
             };
-            self.gpu_reserved += reserve_arrivals(q, recent, yield_estimate) as u64;
+            let lane_of = |id: usize| {
+                let c = &self.archive.cells[id];
+                (c.group, c.lane)
+            };
+            self.gpu_reserved += reserve_arrivals(q, recent, lane_of, yield_estimate) as u64;
         }
         let out = q.pop_front();
         for rcid in rejected_now {
@@ -4878,7 +5021,7 @@ impl Search {
     }
 
     /// The base cell of the next expansion.
-    fn select(&mut self, explore: bool) -> Option<usize> {
+    fn select(&mut self, explore: bool, ga: bool) -> Option<usize> {
         if let Some(seed) = self.pending_trial_seed.take()
             && self.can_propagate_from(seed as u32)
         {
@@ -4903,19 +5046,48 @@ impl Search {
         {
             return Some(self.note_select_arm(cell, 5));
         }
-        // v131: Full-Archive Hierarchical GPU Thompson Sampling (Op 10 on `:18099`):
-        // - 75% on explore / trial / frontier (100% global + 2-level hierarchical Lens TS)
-        // - 65% on speed route mode (cost-aware with dynamic dominance filtering).
-        if self.gpu_ts.is_some() && self.archive.cells.len() >= 256 {
-            let (gpu_prob, mode) = match &self.speed {
-                Some(_) if explore => (0.75, 1u32),
-                Some(_) if self.cfg.speed.select_route => (0.65, 0u32),
-                _ => (0.75, 0u32),
-            };
-            if self.rng.random_bool(gpu_prob)
-                && let Some(c) = self.select_gpu_thompson(mode, from, to)
-            {
+        // Pellet visits do not consume a successful directive's follow-ups.
+        // Sample recent successful arrivals separately, with a bounded number
+        // of GA draws per endpoint even when the posterior stays optimistic.
+        if ga && self.ts_arrivals && self.speed.is_none() && !self.ga_arrivals.is_empty()
+            && self.rng.random_bool(0.75)
+        {
+            let mut best = None;
+            for (i, &(id, attempts)) in self.ga_arrivals.iter().enumerate() {
+                if Self::ts_valid(&self.archive, None, id, from, to) {
+                    let score = self.archive.cells[id].sample(&mut self.rng) / (1. + attempts as f32);
+                    if best.is_none_or(|(_, s)| score > s) {
+                        best = Some((i, score));
+                    }
+                }
+            }
+            if let Some((index, _)) = best {
+                let (id, attempts) = self.ga_arrivals[index];
+                if attempts >= 3 {
+                    self.ga_arrivals.remove(index);
+                } else {
+                    self.ga_arrivals[index].1 += 1;
+                }
+                return Some(self.note_select_arm(id, 4));
+            }
+        }
+        // One dispatch probability for both backends. Retain the legacy
+        // press-through path and route mix. Cold, failed or absent Op 10
+        // calls fall back to empirical CPU selection when requested.
+        let gpu = self.gpu_ts.is_some() && self.archive.cells.len() >= 256;
+        let route = self.speed.is_some() && !explore && self.cfg.speed.select_route;
+        let frontier = self.ts_frontier && !route;
+        if (gpu || frontier) && self.rng.random_bool(if route { 0.65 } else { 0.75 }) {
+            let mode = u32::from(self.speed.is_some() && explore);
+            if gpu && let Some(c) = self.select_gpu_thompson(mode, from, to) {
                 return Some(self.note_select_arm(c, 8));
+            }
+            if frontier && let Some(c) = frontier_pick(
+                self.archive.groups.iter().flat_map(|g| &g.lanes),
+                &self.archive.cells, &mut self.rng, self.ts_arrivals, &self.visit_hist,
+                |id| Self::ts_valid(&self.archive, self.speed.as_ref(), id, from, to),
+            ) {
+                return Some(self.note_select_arm(c, 4));
             }
         }
         let (cell, arm) = match &self.speed {
@@ -5555,7 +5727,7 @@ impl Search {
         self.ga.batches += ga as u64;
         let jobs: Vec<Job> = (0..self.workers.len())
             .filter_map(|_| {
-                let src = self.select(false)?;
+                let src = self.select(false, ga)?;
                 let mut rng = SmallRng::seed_from_u64(self.rng.random());
                 if ga && !self.archive.cells[src].busy {
                     return Some(Job::Ga { src, rng });
@@ -5651,6 +5823,18 @@ impl Search {
     /// and credits its source once.
     fn merge_ga(&mut self, g: GaOut) {
         let (src, p) = (g.src, g.p);
+        // The first rollout is the observed winner. Save its last candidate
+        // before the merge consumes the rollouts. Only queue new cells.
+        let before = self.archive.cells.len();
+        let arrival = if self.ts_arrivals && self.speed.is_none() && g.met {
+            g.parts.first().and_then(|r| r.found.last()).map(|f| {
+                let mut key = f.key.clone();
+                self.archive.tag_trial_req_key(&mut key, &f.star_bits);
+                key
+            })
+        } else {
+            None
+        };
         let merged = if g.op == Operator::Ga {
             self.archive.merge_batch(src, g.parts)
         } else {
@@ -5660,6 +5844,15 @@ impl Search {
             Some(m) => (m, false),
             None => (Merged::default(), true),
         };
+        if let Some(key) = arrival
+            && let Some(id) = self.archive.find(&key)
+            && id >= before
+        {
+            if self.ga_arrivals.len() == 64 {
+                self.ga_arrivals.pop_front();
+            }
+            self.ga_arrivals.push_back((id, 0));
+        }
         self.count(src, g.op, p, &m, g.frames);
         let s = &mut self.ga;
         if g.op != Operator::Ga {
@@ -5969,9 +6162,9 @@ impl Search {
                             .and_then(|sp| sp.select_macro_escape(&self.archive, &mut self.rng, from, to))
                             .map(|c| self.note_select_arm(c, 2))
                     })
-                    .or_else(|| self.select(true))
+                    .or_else(|| self.select(true, want_ga))
             } else {
-                self.select(explore_step)
+                self.select(explore_step, want_ga)
             };
             let Some(src) = src else { return Ok(None) };
             let cell = &self.archive.cells[src];
@@ -7489,6 +7682,8 @@ impl Search {
                 self.ts_frontier, self.ts_arrivals, self.gpu_reserved, self.gpu_recent,
                 ga.frames / ga.rollouts.max(1)
             )
+        } else if self.ts_frontier {
+            format!(" | ts_frontier=true ts_arrivals={} win_quart={win_quart:?}", self.ts_arrivals)
         } else {
             String::new()
         };
