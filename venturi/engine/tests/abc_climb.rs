@@ -225,6 +225,10 @@ fn opening_from_power_on() -> anyhow::Result<()> {
             (4629., Some((125, ContactMode::Launch))),
             (4729., Some((134, ContactMode::Board))),
             (5213., Some((134, ContactMode::Exit))),
+            (5442., Some((124, ContactMode::Launch))),
+            (5706., Some((133, ContactMode::Launch))),
+            (5706., Some((122, ContactMode::Launch))),
+            (6079., Some((132, ContactMode::Launch))),
         ] {
             let st = read_state(&game, f, true);
             let key = tree.key(&st);
@@ -909,9 +913,9 @@ fn reference_lens_variants() -> anyhow::Result<()> {
 /// forbidden A-presses, `ga.met > 0` on iter 0, and autonomous Frame-0 climbing
 /// all the way through `Ascent01 -> ... -> Ascent04 -> RunwayEdge -> StepRunway
 /// -> StepEdge -> Ascent05 (Y>=1186) -> UpperApproach -> Ascent06 (Y>=2555) ->
-/// Ascent07 (Y>=2809) -> ... -> Ascent13 (Y>=5213)` with a fresh Frame-0 replay.
+/// Ascent07 (Y>=2809) -> ... -> Ascent16 (Y>=6079)` with a fresh Frame-0 replay.
 #[test]
-fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
+fn atlas_search_frame0_climbs_past_ascent13() -> anyhow::Result<()> {
     let Ok(rom) = std::env::var("ABC_TRIALS_ROM") else {
         return Ok(());
     };
@@ -945,7 +949,7 @@ fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
         );
     }
 
-    let mut hit_asc13 = false;
+    let mut hit_asc16 = false;
     for it in 0..80 {
         search.iterate()?;
         let best_map = search.best();
@@ -959,7 +963,7 @@ fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
             assert!(has("Ascent01"), "iter=0 must include Ascent01");
             assert!(has("Traverse02"), "iter=0 must reach Traverse02");
         }
-        if it % 10 == 0 || has("Ascent13") {
+        if it % 10 == 0 || has("Ascent16") {
             let max_y = search.archive.cells.iter().map(|c| c.pos[1]).max().unwrap_or(0);
             eprintln!(
                 "atlas_search_frame0 iter={it} cells={} max_y={max_y} met={} ops={} dirs={:?}",
@@ -969,14 +973,14 @@ fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
                 search.directives_line(6),
             );
         }
-        if has("Ascent13") {
-            hit_asc13 = true;
+        if has("Ascent16") {
+            hit_asc16 = true;
             break;
         }
     }
     assert!(
-        hit_asc13,
-        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent13"
+        hit_asc16,
+        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent16"
     );
     let best_map = search.best();
     for milestone in [
@@ -1002,39 +1006,71 @@ fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
         "Ascent11",
         "Ascent12",
         "Ascent13",
+        "Ascent14",
+        "Ascent15",
+        "TripletSetup",
+        "SnufitRunway",
+        "Ascent16",
     ] {
         assert!(
             best_map.iter().any(|(k, v)| *k == milestone && v.is_some()),
             "missing milestone {milestone} in best={best_map:?}"
         );
     }
-    let asc13_cell = search
+    let asc16_cell = search
         .archive
         .cells
         .iter()
         .filter(|c| {
             c.key
                 .iter()
-                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent13"))
+                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent16"))
         })
         .min_by_key(|c| c.frames)
-        .expect("Ascent13 cell");
-    let asc13_pads = search.archive.path(asc13_cell.node as usize);
+        .expect("Ascent16 cell");
+    let asc16_pads = search.archive.path(asc16_cell.node as usize);
     assert!(
-        asc13_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
-        "Ascent13 path violated --forbid-buttons A!"
+        asc16_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
+        "Ascent16 path violated --forbid-buttons A!"
     );
     // Fresh Frame-0 replay verification (zero RAM edits, zero A-presses).
     let mut verify = generator.create_game()?;
-    for &pad in &asc13_pads {
+    use obrrt_core::buttons::{B_BUTTON, START_BUTTON};
+    const ROLLOUT: u32 = 0x0100_08a6;
+    let mut recovered = false;
+    let mut frozen = 0;
+    let mut frozen_pos = None;
+    let mut bounced = false;
+    for (i, &pad) in asc16_pads.iter().enumerate() {
+        let s = read_state(&verify, i as u32, false);
+        if i >= 5 && s.action == ROLLOUT && s.pos[1] > 5000.0
+            && asc16_pads[i - 5].button & (START_BUTTON | B_BUTTON) == START_BUTTON | B_BUTTON
+            && asc16_pads[i - 1].button & B_BUTTON != 0
+        {
+            recovered = true;
+        }
+        if s.action == ROLLOUT && s.pos[1] > 5706.0 && s.pos[2] > 4400.0 {
+            if s.play_mode == 2 {
+                assert_eq!(*frozen_pos.get_or_insert(s.pos), s.pos);
+                frozen += 1;
+            } else if !bounced && frozen > 0 && s.vel[1] > 10.0 {
+                // The pre-step timer drives a 4000-unit cosine. Allow
+                // rounding to the closest tick at the top of the cycle.
+                let phase = s.global_timer.wrapping_sub(2).wrapping_mul(4000) as u16;
+                assert!((phase as i16).unsigned_abs() <= 2000);
+                bounced = true;
+            }
+        }
         assert_eq!(pad.button & A_BUTTON, 0);
         verify.step_game(pad)?;
     }
-    let end = read_state(&verify, asc13_pads.len() as u32, false);
-    assert_eq!(end.zone(), (9, 1), "Ascent13 replay must stay in Trials");
+    assert!(recovered, "missing Pause::DiveRecover at the Whomp lip");
+    assert!(frozen > 3 && bounced, "missing Pause::GtPhase and Snufit rebound");
+    let end = read_state(&verify, asc16_pads.len() as u32, false);
+    assert_eq!(end.zone(), (9, 1), "Ascent16 replay must stay in Trials");
     assert!(
-        end.pos[1] >= 5213.0 - 0.1 && (end.pos[1] - end.floor_y).abs() < 0.5,
-        "Ascent13 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
+        end.pos[1] >= 6079.0 - 0.1 && (end.pos[1] - end.floor_y).abs() < 0.5,
+        "Ascent16 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
         end.pos,
         end.floor_y
     );
