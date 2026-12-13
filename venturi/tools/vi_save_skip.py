@@ -67,6 +67,26 @@ STICK_FULL = 127                  # |rawStick| > 60 is one menu scroll edge
 EST_LAG_FILE, EST_LAG_FILE_AND_MENU = 9, 15   # floor: measured saves cost +9..+16 lag VIs each
 
 AVOIDABLE = ("menu_save_continue", "dialog_yes")
+# `_stick_patterns("menu_save_continue")` indices that leave `gMenuHoldKeyIndex == 0` when the menu closes.
+MENU_CLEAN_PATTERNS = (0, 1, 2)
+
+
+def menu_scroll(line: int, hold: int, timer: int, index: int, lo: int, hi: int) -> Tuple[int, int, int]:
+    """One `handle_menu_scrolling` call (ingame_menu.c): `index` is 2 for down / right, 1 for up / left,
+    0 for a centred stick (|raw| <= 60).  The cursor moves only on an edge against the latch
+    `gMenuHoldKeyIndex`, and the latch survives between menus.  Returns (line, hold, timer)."""
+    edge = (index ^ hold) & index
+    if edge == 2 and line != hi:
+        line += 1
+    if edge == 1 and line != lo:
+        line -= 1
+    if timer == 10:
+        timer, hold = 8, 0
+    else:
+        timer, hold = timer + 1, index
+    if (index & 3) == 0:
+        timer = 0
+    return line, hold, timer
 
 
 def _stick_patterns(kind: str) -> List[List[Tuple[int, Optional[int], Optional[int]]]]:
@@ -78,12 +98,31 @@ def _stick_patterns(kind: str) -> List[List[Tuple[int, Optional[int], Optional[i
     call, so the second edge may sit on `fa` itself.
     dialog: offsets are relative to the save frame; one fresh "right" edge moves Yes -> No."""
     if kind == "menu_save_continue":
+        # Latch-clean patterns first (see `MENU_CLEAN_PATTERNS`): both edges before `fa` and a neutral
+        # Y on `fa` itself, so the scroll that still runs on the closing frame leaves
+        # `gMenuHoldKeyIndex = 0`.  The legacy patterns put the second "down" on `fa`; the menu then
+        # closes with the latch stuck at 2, and nothing clears it until the next
+        # `handle_menu_scrolling` call (the act selector, a pause menu, a dialog choice).  A
+        # `DIALOG_013/014` prompt met before any of those has ONE scrollable frame (A-mash closes
+        # the last page on the next), and "right" is the same index 2: `(2 ^ 2) & 2 == 0`, no
+        # edge, the cursor stays on Yes.  That is exactly how the last 3/67 JP saves survived
+        # v135: two Toad stars and the BitS red-coin star, each reached from a course exit with
+        # no act selector in between (the castle, a Bowser stage).
         return [
+            [(-4, 0, 0), (-3, 0, -STICK_FULL), (-2, 0, 0), (-1, 0, -STICK_FULL), (0, None, 0)],
+            [(-5, 0, 0), (-4, 0, -STICK_FULL), (-3, 0, 0), (-2, 0, -STICK_FULL), (-1, None, 0), (0, None, 0)],
+            [(-6, 0, 0), (-5, 0, -STICK_FULL), (-4, 0, 0), (-3, 0, -STICK_FULL), (-2, None, 0), (-1, None, 0), (0, None, 0)],
             [(-3, 0, 0), (-2, 0, -STICK_FULL), (-1, 0, 0), (0, None, -STICK_FULL)],
-            [(-4, 0, 0), (-3, 0, -STICK_FULL), (-2, 0, 0), (-1, 0, -STICK_FULL)],
-            [(-5, 0, 0), (-4, 0, -STICK_FULL), (-3, 0, 0), (-2, 0, -STICK_FULL)],
             [(-3, 0, 0), (-2, 0, -STICK_FULL), (-1, 0, 0), (0, 0, -STICK_FULL)],
-            [(-6, 0, 0), (-5, 0, -STICK_FULL), (-4, 0, 0), (-3, 0, -STICK_FULL)],
+        ]
+    if kind == "menu_latch":
+        # Not a save: a course-complete menu the movie itself already closes on "Continue, Don't
+        # Save", but with its last "down" on the closing frame `fa` (latch left at 2).  Re-enter
+        # the same choice with both edges before `fa` and release the stick on it.
+        quiet = lambda a, b: [(-k, None, 0) for k in range(a, b, -1)]
+        return [
+            quiet(9, 4) + [(-4, 0, 0), (-3, 0, -STICK_FULL), (-2, 0, 0), (-1, 0, -STICK_FULL), (0, None, 0)],
+            quiet(10, 5) + [(-5, 0, 0), (-4, 0, -STICK_FULL), (-3, 0, 0), (-2, 0, -STICK_FULL), (-1, None, 0), (0, None, 0)],
         ]
     if kind == "dialog_yes":
         pats = []
@@ -123,11 +162,14 @@ def replay(rom: str, pads: Sequence[Tuple[int, int, int]], *, want_fp: bool = Tr
     a_ms, a_rng, a_gt = A["gMarioStates"], A["gRandomSeed16"], A["gGlobalTimer"]
     a_lv, a_ar, a_cf = A["gCurrLevelNum"], A["gCurrAreaIndex"], A["sSelectionFlags"]
     a_soi, a_sfm, a_mmm = S["gSaveOptSelectIndex"], S["gSaveFileModified"], S["gMainMenuDataModified"]
-    a_dlg, a_line = A["gDialogID"], A["gDialogLineNum"]
+    a_dlg, a_line, a_hold = A["gDialogID"], A["gDialogLineNum"], S["gMenuHoldKeyIndex"]
     sat = ctypes.string_at
     fps: List[bytes] = []
     events: List[Dict[str, Any]] = []
     psfm = pmmm = psoi = 0
+    phold, pdlg = 0, -1
+    latch = (-1, 0)            # (frame, value) of the last change of gMenuHoldKeyIndex
+    latch_at_open = (-1, 0)    # the latch when the current dialog opened: what its first scroll frame meets
     menu_close: Optional[Tuple[int, int]] = None   # (frame, option) of the last course-complete menu close
     ever_modified = False
     max_stars = 0
@@ -146,9 +188,15 @@ def replay(rom: str, pads: Sequence[Tuple[int, int, int]], *, want_fp: bool = Tr
             menu_close = (f, soi)
         if sfm:
             ever_modified = True
+        hold, dlg_now = jc.read_i8(base, a_hold), jc.read_i16(base, a_dlg)
+        if dlg_now != pdlg and dlg_now >= 0:
+            latch_at_open = latch
+        if hold != phold:
+            latch = (f, hold)
+        phold, pdlg = hold, dlg_now
         saved_file, saved_menu = (psfm == 1 and sfm == 0), (pmmm == 1 and mmm == 0)
         if saved_file or saved_menu:
-            dlg = jc.read_i16(base, a_dlg)
+            dlg = dlg_now
             if menu_close and f - menu_close[0] <= 8 and soi in (MENU_OPT_SAVE_AND_CONTINUE, MENU_OPT_SAVE_AND_QUIT):
                 kind = "menu_save_continue" if soi == MENU_OPT_SAVE_AND_CONTINUE else "menu_save_quit"
                 anchor = menu_close[0]
@@ -159,6 +207,8 @@ def replay(rom: str, pads: Sequence[Tuple[int, int, int]], *, want_fp: bool = Tr
             events.append({"frame": f, "kind": kind, "anchor": anchor, "dialog": dlg, "option": soi,
                            "line": jc.read_i8(base, a_line), "file": saved_file, "menu_data": saved_menu,
                            "level": st.level, "stars": st.stars, "action": hex(st.action),
+                           "stale_hold": latch_at_open[1] if kind == "dialog_yes" else 0,
+                           "stale_hold_from": latch_at_open[0] if kind == "dialog_yes" else -1,
                            "est_lag_vis": EST_LAG_FILE_AND_MENU if (saved_file and saved_menu) else EST_LAG_FILE})
         psfm, pmmm, psoi = sfm, mmm, soi
         s = st.stars
@@ -206,13 +256,43 @@ def first_divergence(fp_a: List[bytes], fp_b: List[bytes], windows: List[Tuple[i
     return None
 
 
+def latch_release_targets(failed: List[Dict[str, Any]], have: set) -> List[Dict[str, Any]]:
+    """Pseudo-targets (`menu_latch`) for failed prompts whose latch was left by a menu that is not
+    one of our edits: the movie's own "Continue, Don't Save" with "down" on its closing frame."""
+    out = []
+    for e in failed:
+        src = e.get("stale_hold_from", -1)
+        if e.get("stale_hold") == 2 and src >= 0 and src not in have and all(x["frame"] != src for x in out):
+            out.append({"frame": src, "kind": "menu_latch", "anchor": src, "dialog": -1, "option": 3, "line": 3,
+                        "file": False, "menu_data": False, "level": e["level"], "stars": e["stars"],
+                        "action": "", "est_lag_vis": 0, "releases": e["frame"]})
+    return out
+
+
 def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[set] = None,
           max_rounds: int = 16, log=print) -> Dict[str, Any]:
-    """Pick a stick pattern for every avoidable save so the whole movie stays gameplay bit-exact."""
+    """Pick a stick pattern for every avoidable save so the whole movie stays gameplay bit-exact.
+
+    A prompt that fails only because an untargeted earlier menu left `gMenuHoldKeyIndex` stuck gets
+    one more pass with that menu added as a `menu_latch` pseudo-target."""
     base = replay(rom, pads)
     _check_symbols(base)
+    extra: List[Dict[str, Any]] = []
+    while True:
+        sol = _solve(rom, pads, base, extra, only_frames, max_rounds, log)
+        more = latch_release_targets(sol["failed"], {e["frame"] for e in extra})
+        if not more:
+            return sol
+        log(f"  latch release: {len(more)} earlier menu(s) left gMenuHoldKeyIndex stuck "
+            f"(closing frames {[e['frame'] for e in more]}) -> retry with them released")
+        extra += more
+
+
+def _solve(rom: str, pads: List[Tuple[int, int, int]], base: Dict[str, Any], extra: List[Dict[str, Any]],
+           only_frames: Optional[set], max_rounds: int, log) -> Dict[str, Any]:
     targets = [e for e in base["events"] if e["kind"] in AVOIDABLE and (only_frames is None or e["frame"] in only_frames)]
     keep = {e["frame"] for e in base["events"]} - {e["frame"] for e in targets}
+    targets = sorted(targets + extra, key=lambda e: e["frame"])
     choice = {e["frame"]: 0 for e in targets}          # pattern index per target; -1 = given up
     npat = {e["frame"]: len(_stick_patterns(e["kind"])) for e in targets}
     out_pads, windows, res = list(pads), [], base
@@ -228,9 +308,15 @@ def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[s
         res = replay(rom, out_pads)
         bad: set = set()
         new_saves = {x["frame"] for x in res["events"]}
+        still = {x["frame"]: x for x in res["events"]}
         for e in targets:                                # 1. targeted save must be gone
             if choice[e["frame"]] >= 0 and e["frame"] in new_saves:
-                bad.add(e["frame"])
+                # A prompt that met a stuck latch cannot be fixed at the prompt: blame the edit that
+                # left it (an earlier menu closed by a legacy pattern), if it is one of ours.
+                src = still[e["frame"]].get("stale_hold_from", -1) if still[e["frame"]].get("stale_hold") else -1
+                owner = [m["frame"] for m in targets if choice[m["frame"]] >= 0 and m["frame"] != e["frame"]
+                         and win_of[m["frame"]][0] <= src <= win_of[m["frame"]][1]]
+                bad.add(owner[0] if owner else e["frame"])
         extra = new_saves - keep - {e["frame"] for e in targets}
         div = first_divergence(base["fp"], res["fp"], windows)
         for f in sorted(extra) + ([div] if div is not None else []):   # 2. blame the latest edit before it
@@ -247,7 +333,8 @@ def solve(rom: str, pads: List[Tuple[int, int, int]], *, only_frames: Optional[s
     else:
         raise RuntimeError("no consistent edit set found within max_rounds")
     applied = [dict(e, pattern=choice[e["frame"]], window=list(win_of[e["frame"]])) for e in targets if choice[e["frame"]] >= 0]
-    failed = [e for e in targets if choice[e["frame"]] < 0]
+    # A failed prompt is reported as the final replay saw it (its latch diagnosis included).
+    failed = [still.get(e["frame"], e) for e in targets if choice[e["frame"]] < 0 and e["kind"] != "menu_latch"]
     return {"base": base, "result": res, "pads": out_pads, "applied": applied, "failed": failed,
             "kept": [e for e in base["events"] if e["frame"] in keep]}
 
@@ -337,15 +424,21 @@ def cmd_apply(args) -> int:
         e["visit"] = _visit_of(visits, e["frame"])
         print(_fmt_event(e, e["visit"]) + f"  -> pattern {e['pattern']} @f{e['window'][0]}..{e['window'][1]}")
     for e in sol["failed"]:
-        print(_fmt_event(e, _visit_of(visits, e["frame"])) + "  -> NO bit-exact pattern (left untouched)")
+        why = ""
+        if e.get("stale_hold"):
+            why = (f" [gMenuHoldKeyIndex stuck at {e['stale_hold']} since f{e['stale_hold_from']}: the prompt's "
+                   f"only scroll frame sees no edge; clear the latch at that earlier menu]")
+        print(_fmt_event(e, _visit_of(visits, e["frame"])) + "  -> NO bit-exact pattern (left untouched)" + why)
     for e in sol["kept"]:
         print(_fmt_event(e, _visit_of(visits, e["frame"])) + "  (structural, untouched)")
     est = sum(e["est_lag_vis"] for e in sol["applied"])
+    saves = [e for e in sol["applied"] if e["kind"] in AVOIDABLE]
     changed = sum(1 for a, b in zip(pads, sol["pads"]) if a != b)
     btn_changed = sum(1 for a, b in zip(pads, sol["pads"]) if a[0] != b[0])
     assert btn_changed == 0 and len(pads) == len(sol["pads"])
     _write_m64(args.out, hdr, sol["pads"])
-    print(f"applied {len(sol['applied'])}/{len(sol['applied']) + len(sol['failed'])} avoidable saves; "
+    print(f"applied {len(saves)}/{len(saves) + len(sol['failed'])} avoidable saves"
+          f"{' (+%d latch release)' % (len(sol['applied']) - len(saves)) if len(saves) != len(sol['applied']) else ''}; "
           f"{changed} stick frames rewritten, 0 buttons, 0 frames added; est -{est} VIs")
     print(f"WASM end state identical: {sol['result']['end']}")
     doc: Dict[str, Any] = {"m64": args.m64, "out": args.out, "rom": args.rom, "applied": sol["applied"],
@@ -367,28 +460,67 @@ def cmd_apply(args) -> int:
 
 def self_test() -> int:
     """Pure-logic checks (no ROM / emulator needed)."""
-    # menu pattern: two fresh down edges ending on the A frame, buttons untouched, frame count unchanged
+    # menu pattern: two fresh down edges before the A frame, buttons untouched, frame count unchanged
     pads = [(0, 5, 5)] * 20
     pads[10] = (0x8000, 7, 9)
     lo, hi = overlay(pads, 10, _stick_patterns("menu_save_continue")[0])
-    assert (lo, hi) == (7, 10) and len(pads) == 20
-    assert pads[8] == (0, 0, -127) and pads[9] == (0, 0, 0) and pads[10] == (0x8000, 7, -127)
-    assert pads[7] == (0, 0, 0) and pads[6] == (0, 5, 5) and pads[11] == (0, 5, 5)
-    # replicate handle_menu_scrolling(MENU_SCROLL_VERTICAL, 1..3) on the overlaid sticks
-    line, hold, timer = 1, 0, 0
-    for _, _, sy in pads[2:11]:
-        idx = (1 if sy > 60 else 0) + (2 if sy < -60 else 0)
-        if ((idx ^ hold) & idx) == 2 and line != 3:
-            line += 1
-        if ((idx ^ hold) & idx) == 1 and line != 1:
-            line -= 1
-        if timer == 10:
-            timer, hold = 8, 0
-        else:
-            timer, hold = timer + 1, idx
-        if (idx & 3) == 0:
-            timer = 0
-    assert line == MENU_OPT_CONTINUE_DONT_SAVE, line
+    assert (lo, hi) == (6, 10) and len(pads) == 20
+    assert pads[7] == (0, 0, -127) and pads[8] == (0, 0, 0) and pads[9] == (0, 0, -127)
+    assert pads[10] == (0x8000, 7, 0) and pads[6] == (0, 0, 0) and pads[5] == (0, 5, 5) and pads[11] == (0, 5, 5)
+
+    def vert(sy):                                       # MENU_SCROLL_VERTICAL index of a raw stick Y
+        return (1 if sy > 60 else 0) + (2 if sy < -60 else 0)
+
+    def horiz(sx):                                      # MENU_SCROLL_HORIZONTAL index of a raw stick X
+        return (2 if sx > 60 else 0) + (1 if sx < -60 else 0)
+
+    def close_menu(pattern, stale=0):
+        """Cursor and latch after the course-complete menu closes on frame 10 under `pattern`."""
+        pads = [(0, 0, 0)] * 20
+        pads[10] = (0x8000, 0, 0)
+        overlay(pads, 10, pattern)
+        line, hold, timer = 1, stale, 0
+        for _, _, sy in pads[2:11]:                     # the scroll runs on the closing frame too
+            line, hold, timer = menu_scroll(line, hold, timer, vert(sy), 1, 3)
+        return line, hold
+
+    # every menu pattern reaches "Continue, Don't Save"; the clean ones also release the latch
+    pats = _stick_patterns("menu_save_continue")
+    for i, pat in enumerate(pats):
+        line, hold = close_menu(pat)
+        assert line == MENU_OPT_CONTINUE_DONT_SAVE, (i, line)
+        assert (hold == 0) == (i in MENU_CLEAN_PATTERNS), (i, hold)
+    assert MENU_CLEAN_PATTERNS == (0, 1, 2), "the solver tries the latch-clean patterns first"
+    # the v135 failure: a save prompt with ONE scrollable frame right after a menu.  The dialog
+    # pattern's "right" is index 2 as well, so a latch stuck at 2 swallows the edge.
+    dlg_pat = _stick_patterns("dialog_yes")[0]
+    for i, pat in enumerate(pats):
+        _, hold = close_menu(pat)
+        pads = [(0x1000, 0, 0)] * 30
+        overlay(pads, 20, dlg_pat)                      # neutral @18, right @19; only f19 is scrollable
+        line, _, _ = menu_scroll(1, hold, 0, horiz(pads[19][1]), 1, 2)
+        assert (line == 2) == (i in MENU_CLEAN_PATTERNS), (i, line)   # 2 = "No": the save is skipped
+    # latch release: the movie's own don't-save menu (down/up/down, neutral, down/up/down/up, down on
+    # the closing frame; JP master f126,315..126,323) ends on option 3 with the latch at 2.  Every
+    # `menu_latch` pattern keeps option 3 and releases the latch, without touching a button.
+    own = [(0, 0, -128), (0, 0, 127), (0, 0, -128), (0, 0, 0), (0, 0, -128), (0, 0, 127), (0, 0, -128), (0, 0, 127),
+           (0x8000, 0, -128)]
+
+    def run_menu(pads):
+        line, hold, timer = 1, 0, 0
+        for _, _, sy in pads:
+            line, hold, timer = menu_scroll(line, hold, timer, vert(sy), 1, 3)
+        return line, hold
+    assert run_menu(own) == (3, 2)
+    for pat in _stick_patterns("menu_latch"):
+        pads = [(0, 0, 0)] * 6 + list(own)
+        overlay(pads, len(pads) - 1, pat)
+        assert run_menu(pads) == (3, 0), run_menu(pads)
+        assert pads[-1][0] == 0x8000
+    ev = {"frame": 127982, "kind": "dialog_yes", "stale_hold": 2, "stale_hold_from": 126323, "level": 21, "stars": 120}
+    rel = latch_release_targets([ev], set())
+    assert [(r["frame"], r["kind"], r["releases"]) for r in rel] == [(126323, "menu_latch", 127982)]
+    assert latch_release_targets([ev], {126323}) == [] and latch_release_targets([dict(ev, stale_hold=0)], set()) == []
     # dialog pattern: neutral then one right edge, Y untouched
     pads = [(0x1000, 3, 4)] * 30
     lo, hi = overlay(pads, 20, _stick_patterns("dialog_yes")[0])
@@ -401,6 +533,7 @@ def self_test() -> int:
     for k in AVOIDABLE:
         assert _stick_patterns(k)
     assert not _stick_patterns("menu_save_quit") and not _stick_patterns("forced")
+    assert "menu_latch" not in AVOIDABLE
     print("vi_save_skip self-test: PASS")
     return 0
 

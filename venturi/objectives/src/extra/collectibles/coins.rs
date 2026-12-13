@@ -25,6 +25,7 @@ use obrrt_core::layout::{ACT_FLYING, INT_STATUS_INTERACTED, INTERACT_COIN, LEVEL
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, Precision, St, dist, frames_for};
 
 use super::common::{approach, find, gone};
+use super::shell_kin;
 use crate::moves::modes::pad as fly_stick_pad;
 use crate::moves::water_air::{clamp_fly_stick, fly_pd};
 
@@ -780,6 +781,42 @@ pub const SHELL_SWEEP_MIN_COINS: usize = 6;
 pub const SHELL_SWEEP_GAIN: i16 = 10;
 /// Frames charged per coin still owed in this sweep.
 const SHELL_SWEEP_COIN_FRAMES: f64 = 6.0;
+/// Brake axis, read off the genome's raw stick magnitude. At or above this
+/// the stick is `Auto`: the overlay may brake it (see [`ShellBrake`]).
+pub const SHELL_AUTO_MAG: f32 = 96.0;
+/// From here up to [`SHELL_AUTO_MAG`] the stick is `Full`: the game already
+/// reads it as full throttle (processed magnitude 64), and the overlay never
+/// brakes it. Below, the genome's own magnitude is played as it is.
+#[allow(dead_code)] // documents the band edge; the tests pin it
+pub const SHELL_FULL_MAG: f32 = 72.0;
+/// Awake bags this close together count as one stack (their contact discs
+/// all cover the stack's middle).
+const SHELL_STACK_RADIUS: f32 = shell_kin::BAG_CONTACT;
+/// `ACT_RIDING_SHELL_JUMP` (sm64.h): the only riding action whose height A controls.
+const ACT_RIDING_SHELL_JUMP: u32 = 0x0281_089A;
+
+/// What the Dubins rule asks of the shell's speed in one state.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ShellBrake {
+    /// Keep the genome's stick.
+    None,
+    /// On the ground above 24: cut the stick's magnitude (direction kept),
+    /// so the shell loses 1 a frame while still turning `0x800` a frame.
+    Ground,
+    /// In the air: the stick in Mario's facing frame, in units of a full
+    /// stick. `fwd` is along the facing (negative pulls back: the air brake),
+    /// `side` towards yaw + 90 deg (the strafe).
+    Air { fwd: f32, side: f32 },
+}
+/// Frames over which the air rule closes its gap to the stack along the
+/// facing: `v -> stack speed + gap / 8`. At 8 the closing speed sheds 1/8 of
+/// itself a frame, within the air brake's 1.85 for gaps the jump can reach.
+const SHELL_AIR_CLOSE_FRAMES: f32 = 8.0;
+/// The same for the strafe, which has no inertia (10 u/f at once).
+const SHELL_AIR_STRAFE_FRAMES: f32 = 3.0;
+/// A jump is held while the stack's lowest bag in contact is still this far
+/// above Mario's feet: the bag's 60u box then sits inside Mario's 160u one.
+const SHELL_HOLD_MARGIN: f32 = 50.0;
 
 /// `Coins::ShellMeadowSweep`: route-independent shell-riding harvest of a dense
 /// loose-coin cloud (e.g. SL's duplicated-Moneybag meadow, 100+ live
@@ -795,6 +832,29 @@ const SHELL_SWEEP_COIN_FRAMES: f64 = 6.0;
 /// `Done` after `+SHELL_SWEEP_GAIN` coins, at `100` coins, or when `< 3` live
 /// coins remain in range (after taking at least one). No seeds, no positions:
 /// works for any RNG / `gt` / route.
+///
+/// v136 Dubins brake-turn axis (physics in [`shell_kin`]). The shell turns
+/// `0x800` a frame at any speed, so its turn radius is `v / 0.19635`, and a
+/// bag is hit within 157u. Above 30.83 u/f the turn circle no longer fits in
+/// a bag's contact disc: the shell crosses a stack once and must loop back.
+/// The genome's raw stick magnitude selects how the overlay treats speed:
+///
+/// - `>= SHELL_AUTO_MAG` (96), `Auto`: when [`ShellMeadowSweep::brake_tracking`] says
+///   so, on the ground the stick is cut to the brake band (`-1` a frame down
+///   to 24, same turn rate). In a shell jump near a stack the stick keeps
+///   station on it: the forward part matches the stack's own speed (the bags
+///   travel ~12 u/f while they hop) and closes the gap, braking up to `-1.85`
+///   a frame with no floor, and the side part strafes onto it.
+/// - `SHELL_FULL_MAG..SHELL_AUTO_MAG` (72..96), `Full`: full throttle, never braked.
+/// - below 72: the genome's own magnitude, played as it is.
+///
+/// Every rewritten stick lands under the `Auto` band, so replaying the
+/// played pads through the overlay changes nothing. In a shell jump's ascent
+/// A is held while the stack in contact is still above Mario's hitbox middle.
+/// An `Auto` stick also hops (rising-edge A) inside the disc of a stack of
+/// five or more once the shell is past 15.4 u/f: the ground cannot brake
+/// under 24, the air can, and that hop, brake, land, spiral cycle is how the
+/// WR stays on its 24-bag stack at 2 to 15 u/f.
 pub struct ShellMeadowSweep {
     level: u16,
     course: i16,
@@ -927,8 +987,11 @@ impl ShellMeadowSweep {
             let (dx, dz) = (c[0] - s.pos[0], c[2] - s.pos[2]);
             let d = (dx * dx + dz * dz).sqrt().max(1.0);
             let cos_a = ((dx * fwd[0] + dz * fwd[1]) / d).clamp(-1.0, 1.0);
-            let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
-            let in_forbidden_turn = fvel >= 20.0 && d > 100.0 && d < 2.0 * r_min * sin_a;
+            // v136: exact turning-circle hole, with the pickup radius.
+            let contact = if is_bag { shell_kin::BAG_CONTACT } else { shell_kin::COIN_CONTACT };
+            let in_forbidden_turn = fvel >= 20.0
+                && d > 100.0
+                && shell_kin::in_turn_hole([s.pos[0], s.pos[2]], s.yaw, fvel, [c[0], c[2]], contact);
             let turn_score = if cos_a < 0.25 || in_forbidden_turn { -8.0 } else { 0.5 };
             let score = density + turn_score - d / 400.0;
             (c, n, is_bag, score)
@@ -946,6 +1009,172 @@ impl ShellMeadowSweep {
     #[cfg(test)]
     pub fn densest(s: &St) -> Option<([f32; 3], usize)> {
         Self::densest_inner(s).map(|(c, n, _)| (c, n))
+    }
+
+    /// The shell's forward speed (states built without one fall back on the velocity).
+    fn speed(s: &St) -> f32 {
+        if s.forward_vel != 0.0 { s.forward_vel } else { s.vel[0].hypot(s.vel[2]) }
+    }
+
+    /// The nearest awake bag (horizontally) and how many awake bags stack with it.
+    fn nearest_stack(s: &St) -> Option<([f32; 3], usize)> {
+        Self::nearest_stack_slot(s).map(|(p, n, _)| (p, n))
+    }
+
+    /// [`Self::nearest_stack`] with the nearest bag's pool slot.
+    fn nearest_stack_slot(s: &St) -> Option<([f32; 3], usize, u16)> {
+        let d = |b: &[f32; 3]| (b[0] - s.pos[0]).hypot(b[2] - s.pos[2]);
+        let in_range = |o: &&Obj| {
+            Self::awake_bag(o) && (o.pos[1] - s.pos[1]).abs() <= SHELL_SWEEP_MAX_DY && dist(o.pos, s.pos) <= SHELL_SWEEP_RADIUS
+        };
+        let near = s.objects().iter().filter(in_range).min_by(|a, b| d(&a.pos).total_cmp(&d(&b.pos)))?;
+        let n = s
+            .objects()
+            .iter()
+            .filter(in_range)
+            .filter(|b| (b.pos[0] - near.pos[0]).hypot(b.pos[2] - near.pos[2]) <= SHELL_STACK_RADIUS)
+            .count();
+        Some((near.pos, n, near.slot))
+    }
+
+    /// The (x, z) step the bag in `slot` made since `prev`: hopping bags
+    /// travel, and a shell that only brakes to a stop is left behind.
+    fn bag_step(s: &St, prev: Option<&St>, slot: u16) -> [f32; 2] {
+        let find = |st: &St| st.objects().iter().find(|o| o.slot == slot && Self::awake_bag(o)).map(|o| o.pos);
+        match (find(s), prev.and_then(find)) {
+            (Some(a), Some(b)) if prev.is_some_and(|p| p.frame + 1 == s.frame) => [a[0] - b[0], a[2] - b[2]],
+            _ => [0.0; 2],
+        }
+    }
+
+    /// v136 Dubins speed rule while bags are still wanted (`coins + live < 105`).
+    ///
+    /// A stack of `n` bags needs `n * POP_CADENCE` frames of contact. One
+    /// straight pass gives `2 * 157 / v`, so up to [`shell_kin::dwell_speed`]
+    /// no brake is needed. Faster than that:
+    ///
+    /// - Ground, on a floor that brakes (`normal.y >= 0.95`): brake from the
+    ///   latest braking point (`-1` a frame) so the shell meets the stack's
+    ///   contact disc at `max(dwell_speed, 24)`. Also brake, above
+    ///   [`shell_kin::ORBIT_SPEED`], for any awake bag in a turning circle's
+    ///   hole (no turn at this speed touches it).
+    /// - Air, a stack of two or more within the jump's reach: keep station
+    ///   on it (see [`Self::brake_tracking`]; here the stack is taken as still).
+    #[cfg(test)]
+    pub fn brake(s: &St) -> ShellBrake {
+        Self::brake_tracking(s, None)
+    }
+
+    /// The rule of `brake` with the state one frame earlier, which gives the
+    /// stack's own step. In the air the shell cannot turn, so the rule is a
+    /// stick in the facing frame: forward speed goes to the stack's speed
+    /// along the facing plus the gap over [`SHELL_AIR_CLOSE_FRAMES`] (through
+    /// `update_air_without_turn`'s `v' = v - 0.35 + 1.5 fwd`), and the strafe
+    /// (`10 side` a frame) to the stack's sideways speed plus the offset over
+    /// [`SHELL_AIR_STRAFE_FRAMES`].
+    pub fn brake_tracking(s: &St, prev: Option<&St>) -> ShellBrake {
+        if !Self::riding(s) || (s.coins as usize) + Self::live_coins(s).len() >= 105 {
+            return ShellBrake::None;
+        }
+        let v = Self::speed(s);
+        let Some((near, n, slot)) = Self::nearest_stack_slot(s) else { return ShellBrake::None };
+        let (dx, dz) = (near[0] - s.pos[0], near[2] - s.pos[2]);
+        let d = dx.hypot(dz);
+        let dwell = shell_kin::dwell_speed(n);
+        if s.action & obrrt_core::layout::ACT_FLAG_AIR != 0 {
+            let reach = shell_kin::BAG_CONTACT + (12.0 * v.abs()).max(100.0);
+            if n < 2 || d > reach {
+                return ShellBrake::None;
+            }
+            let a = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+            // Components along the facing, and towards yaw + 90 deg.
+            let frame = |x: f32, z: f32| (x * a.sin() + z * a.cos(), x * a.cos() - z * a.sin());
+            let (along, lateral) = frame(dx, dz);
+            let step = Self::bag_step(s, prev, slot);
+            let (u_along, u_side) = frame(step[0], step[1]);
+            let want = (u_along + along / SHELL_AIR_CLOSE_FRAMES).clamp(-16.0, 32.0);
+            let drag = if v > 0.35 { 0.35 } else if v < -0.35 { -0.35 } else { v };
+            let fwd = ((want - v + drag) / 1.5).clamp(-1.0, 1.0);
+            let side = ((u_side + lateral / SHELL_AIR_STRAFE_FRAMES) / 10.0).clamp(-1.0, 1.0);
+            return ShellBrake::Air { fwd, side };
+        }
+        if v <= shell_kin::MIN_TARGET || s.floor_normal[1] < 0.95 {
+            return ShellBrake::None;
+        }
+        // Latest braking point: at -1 a frame, v -> goal takes (v^2 - goal^2) / 2 units.
+        let goal = dwell.max(shell_kin::MIN_TARGET);
+        if n >= 2 && v > goal && d - shell_kin::BAG_CONTACT <= (v * v - goal * goal) / 2.0 {
+            return ShellBrake::Ground;
+        }
+        let pos = [s.pos[0], s.pos[2]];
+        let engage = 2.0 * shell_kin::r_min(v);
+        let hole = v > shell_kin::ORBIT_SPEED
+            && Self::live_bags(s).iter().any(|b| {
+                (b[0] - pos[0]).hypot(b[2] - pos[1]) <= engage
+                    && shell_kin::in_turn_hole(pos, s.yaw, v, [b[0], b[2]], shell_kin::BAG_CONTACT)
+            });
+        if hole { ShellBrake::Ground } else { ShellBrake::None }
+    }
+
+    /// Whether to hop for the air brake: on the ground inside the contact
+    /// disc of a stack too big for the ground's slowest pass
+    /// (`dwell_speed < 24`, five bags or more), faster than
+    /// [`shell_kin::PURSUIT_SPEED`]. From there a turn back at the stack
+    /// would leave the disc, and only the air can slow the shell further.
+    pub fn hop_brake(s: &St) -> bool {
+        if s.action & obrrt_core::layout::ACT_FLAG_AIR != 0
+            || !Self::riding(s)
+            || (s.coins as usize) + Self::live_coins(s).len() >= 105
+        {
+            return false;
+        }
+        let Some((near, n)) = Self::nearest_stack(s) else { return false };
+        shell_kin::dwell_speed(n) < shell_kin::MIN_TARGET
+            && (near[0] - s.pos[0]).hypot(near[2] - s.pos[2]) <= shell_kin::BAG_CONTACT
+            && Self::speed(s) > shell_kin::PURSUIT_SPEED
+    }
+
+    /// Whether to hold A through a shell jump's ascent: releasing it above
+    /// `vel.y = 20` quarters the rise. Held while a stack of awake bags in
+    /// horizontal contact is still above the middle of Mario's hitbox (its
+    /// lowest bag more than [`SHELL_HOLD_MARGIN`] over his feet): the bags
+    /// hop ~250u, and a tapped jump tops out ~100u up and falls away under them.
+    fn hold_jump(s: &St) -> bool {
+        if s.action != ACT_RIDING_SHELL_JUMP || s.vel[1] <= 20.0 || (s.coins as usize) + Self::live_coins(s).len() >= 105 {
+            return false;
+        }
+        let over: Vec<f32> = Self::live_bags(s)
+            .iter()
+            .filter(|b| (b[0] - s.pos[0]).hypot(b[2] - s.pos[2]) <= shell_kin::BAG_CONTACT)
+            .map(|b| b[1])
+            .collect();
+        over.len() >= 2 && over.iter().fold(f32::INFINITY, |a, &b| a.min(b)) > s.pos[1] + SHELL_HOLD_MARGIN
+    }
+
+    /// The overlay's stick: the genome's, rewritten per [`Self::brake_tracking`]
+    /// when its raw magnitude is in the `Auto` band. Returns the stick and
+    /// whether it changed.
+    fn brake_stick(s: &St, prev: Option<&St>, g: GamePad) -> (i8, i8, bool) {
+        let raw = (g.stick_x as f32).hypot(g.stick_y as f32);
+        if raw < SHELL_AUTO_MAG {
+            return (g.stick_x, g.stick_y, false);
+        }
+        match Self::brake_tracking(s, prev) {
+            ShellBrake::None => (g.stick_x, g.stick_y, false),
+            ShellBrake::Ground => {
+                let (x, y) = shell_kin::limit_stick(g.stick_x, g.stick_y, shell_kin::BRAKE_MAG);
+                (x, y, true)
+            }
+            ShellBrake::Air { fwd, side } => {
+                // intendedMag / 32 = (stickMag / 64)^2, so a fraction m of a
+                // full stick is processed magnitude 64 sqrt(m): raw <= 70,
+                // under the Auto band.
+                let m = fwd.hypot(side).min(1.0);
+                let a = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
+                let (x, y) = shell_kin::stick_towards(a + side.atan2(fwd), s.cam_yaw, 64.0 * m.sqrt());
+                (x, y, true)
+            }
+        }
     }
 }
 
@@ -1025,6 +1254,7 @@ impl Objective for ShellMeadowSweep {
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         // v128: Koopa-shell meadow overlay.
+        // 0) v136: Dubins brake-turn stick and shell-jump A hold (see the type's doc).
         // 1) Never press Z while riding the shell (prevents accidental dismounts).
         // 2) Rising-edge A (midair shell jump) when grounded on the shell near >= 2
         //    hopping bhvMoneybag (> 55u above Mario, <= 450u horizontally) while total
@@ -1038,6 +1268,13 @@ impl Objective for ShellMeadowSweep {
             }
             let mut btn = g.button & !Z_TRIG;
             let mut keyed = (g.button & Z_TRIG) != 0;
+            // v136: Dubins brake-turn (Auto band only) and the jump hold.
+            let prev = traj.len().checked_sub(2).map(|i| &traj[i]);
+            let (stick_x, stick_y, braked) = Self::brake_stick(s, prev, g);
+            keyed |= braked;
+            if Self::hold_jump(s) {
+                btn |= A_BUTTON;
+            }
             if (s.action & obrrt_core::layout::ACT_FLAG_AIR) == 0 {
                 let live_coins = Self::live_coins(s).len();
                 if (s.coins as usize) + live_coins < 105 {
@@ -1049,7 +1286,9 @@ impl Objective for ShellMeadowSweep {
                             b[1] > s.pos[1] + 55.0 && (dx * dx + dz * dz) <= 450.0 * 450.0
                         })
                         .count();
-                    if hopping_near >= 2 {
+                    // v136: or hop to air-brake over a big stack (Auto sticks only).
+                    let hop = (g.stick_x as f32).hypot(g.stick_y as f32) >= SHELL_AUTO_MAG && Self::hop_brake(s);
+                    if hopping_near >= 2 || hop {
                         let last_a = played.last().is_some_and(|p| (p.button & A_BUTTON) != 0);
                         if last_a {
                             btn &= !A_BUTTON;
@@ -1060,7 +1299,7 @@ impl Objective for ShellMeadowSweep {
                     }
                 }
             }
-            (GamePad::new(btn, g.stick_x, g.stick_y), keyed)
+            (GamePad::new(btn, stick_x, stick_y), keyed)
         }))
     }
     fn exists_in(&self, s: &St) -> bool {
@@ -2202,6 +2441,266 @@ mod tests {
         assert_ne!(p_jump.button & A_BUTTON, 0, "must press A to shell-jump into hopping bags");
         let p_release = ov.pad(&[s_near], &[GamePad::new(A_BUTTON, 12, 99)], GamePad::new(A_BUTTON, 12, 99));
         assert_eq!(p_release.button & A_BUTTON, 0, "must release A on next frame for rising edge");
+    }
+
+    /// A riding state in SL at speed `v` along +z with awake bags at `bags`.
+    fn shell_state(v: f32, action: u32, bags: &[[f32; 3]]) -> St {
+        use obrrt_core::layout::LEVEL_SL;
+        let objs = bags.iter().enumerate().map(|(i, &p)| obj("bhvMoneybag", 1 + i as u16, p, MONEYBAG_ACT_MOVE_AROUND, 1)).collect();
+        let mut s = st(LEVEL_SL as u32, [0.0; 3], objs);
+        s.course = 10;
+        s.coins = 10;
+        s.yaw = 0;
+        s.forward_vel = v;
+        s.vel = [0.0, 0.0, v];
+        s.action = action;
+        s
+    }
+    const RIDE_GROUND: u32 = 0x2081_0446;
+    const RIDE_FALL: u32 = 0x0081_089B;
+
+    /// v136: the Dubins rule on the ground. Brake for a bag in a turning
+    /// circle's hole, and from the latest braking point before a stack too
+    /// big for one pass; only on floors that brake, only while bags are wanted.
+    #[test]
+    fn v136_ground_brake_rule() {
+        let r = shell_kin::r_min(50.0);
+        // One bag at the right circle's centre: no turn at 50 u/f touches it.
+        let hole = shell_state(50.0, RIDE_GROUND, &[[r, 0.0, 0.0]]);
+        assert_eq!(ShellMeadowSweep::brake(&hole), ShellBrake::Ground);
+        // The same bag straight ahead: reachable, and one touch needs no dwell.
+        assert_eq!(ShellMeadowSweep::brake(&shell_state(50.0, RIDE_GROUND, &[[0.0, 0.0, 150.0]])), ShellBrake::None);
+        // Under the orbit speed no hole exists.
+        for v in [25.0, 30.8] {
+            assert_eq!(ShellMeadowSweep::brake(&shell_state(v, RIDE_GROUND, &[[shell_kin::r_min(v), 0.0, 0.0]])), ShellBrake::None);
+        }
+        // A stack of n bags `z` ahead at speed v.
+        let at = |v: f32, n: usize, z: f32| {
+            let bags: Vec<[f32; 3]> = (0..n).map(|i| [i as f32, 0.0, z]).collect();
+            ShellMeadowSweep::brake(&shell_state(v, RIDE_GROUND, &bags))
+        };
+        // Three bags need 8 frames of contact: a pass at up to 38.8 u/f gives
+        // that, so 35 u/f is left alone and 50 u/f brakes to 38.8 (497u).
+        assert_eq!(at(35.0, 3, 150.0), ShellBrake::None);
+        assert_eq!(at(50.0, 3, 157.0 + 490.0), ShellBrake::Ground);
+        assert_eq!(at(50.0, 3, 157.0 + 510.0), ShellBrake::None);
+        // Twenty-four need 65 frames: brake all the way to the floor of 24,
+        // from 962u out at 50 u/f and 157 + 324 at 35; at 24 the ground is spent.
+        assert_eq!(at(50.0, 24, 157.0 + 950.0), ShellBrake::Ground);
+        assert_eq!(at(50.0, 24, 157.0 + 975.0), ShellBrake::None);
+        assert_eq!(at(35.0, 24, 157.0 + 320.0), ShellBrake::Ground);
+        assert_eq!(at(35.0, 24, 157.0 + 330.0), ShellBrake::None);
+        assert_eq!(at(24.0, 24, 50.0), ShellBrake::None);
+        // update_shell_speed brakes only where normal.y >= 0.95.
+        let mut slope = hole.clone();
+        slope.floor_normal = [0.44, 0.9, 0.0];
+        assert_eq!(ShellMeadowSweep::brake(&slope), ShellBrake::None);
+        // Enough coins already: the bags are not worth slowing for.
+        let mut rich = hole.clone();
+        rich.coins = 105;
+        assert_eq!(ShellMeadowSweep::brake(&rich), ShellBrake::None);
+        // Off the shell there is nothing to brake.
+        let mut walking = hole.clone();
+        walking.action = 0x0400_0440;
+        assert_eq!(ShellMeadowSweep::brake(&walking), ShellBrake::None);
+    }
+
+    /// v136: the hop that reaches the air brake. Inside a big stack's disc
+    /// above the pursuit speed an Auto stick presses A on a rising edge; the
+    /// Full band, a small stack, a slow shell or a stack out of contact don't.
+    #[test]
+    fn v136_hop_brake_trigger() {
+        let big: Vec<[f32; 3]> = (0..8).map(|i| [i as f32, 0.0, 100.0]).collect();
+        let s = shell_state(20.0, RIDE_GROUND, &big);
+        assert!(ShellMeadowSweep::hop_brake(&s));
+        let d = ShellMeadowSweep::new(&s).unwrap();
+        let ov = d.pad_overlay().unwrap();
+        let a = |s: &St, played: &[GamePad], g: GamePad| ov.pad(&[s.clone()], played, g).button & A_BUTTON != 0;
+        assert!(a(&s, &[], GamePad::new(0, 0, -127)), "Auto stick hops");
+        assert!(!a(&s, &[GamePad::new(A_BUTTON, 0, -127)], GamePad::new(A_BUTTON, 0, -127)), "rising edge only");
+        assert!(!a(&s, &[], GamePad::new(0, 0, -80)), "the Full band vetoes the hop");
+        let mut slow = s.clone();
+        slow.forward_vel = 15.0;
+        assert!(!ShellMeadowSweep::hop_brake(&slow), "under 15.4 u/f a turn at the stack stays in its disc");
+        assert!(!ShellMeadowSweep::hop_brake(&shell_state(20.0, RIDE_GROUND, &big[..4])), "four bags: one slow pass does it");
+        let far: Vec<[f32; 3]> = (0..8).map(|i| [i as f32, 0.0, 200.0]).collect();
+        assert!(!ShellMeadowSweep::hop_brake(&shell_state(20.0, RIDE_GROUND, &far)), "not in contact yet");
+        let mut air = s.clone();
+        air.action = RIDE_FALL;
+        assert!(!ShellMeadowSweep::hop_brake(&air));
+    }
+
+    /// v136: the brake axis is the genome's raw stick magnitude. `Auto`
+    /// sticks are cut to the brake band with their direction kept, `Full` and
+    /// explicit sticks pass, and a braked pad replays unchanged.
+    #[test]
+    fn v136_brake_axis_bands_are_idempotent() {
+        let r = shell_kin::r_min(50.0);
+        let s = shell_state(50.0, RIDE_GROUND, &[[r, 0.0, 0.0]]);
+        let d = ShellMeadowSweep::new(&s).unwrap();
+        let ov = d.pad_overlay().unwrap();
+        // Auto band (magnitude 127): braked, keyed, direction kept.
+        let (p, keyed) = ov.pad_keyed(&[s.clone()], &[], GamePad::new(0, 90, -90));
+        assert!(keyed, "a braked frame is a key frame");
+        assert_eq!(shell_kin::target_speed(p.stick_x, p.stick_y), shell_kin::MIN_TARGET);
+        assert_eq!(shell_kin::target_speed(90, -90), shell_kin::MAX_SPEED);
+        assert!(p.stick_x > 0 && p.stick_y < 0 && (p.stick_x as i32 + p.stick_y as i32).abs() <= 1, "{p:?}");
+        // One frame of the game's speed update: 50 -> 49 braked, 50 -> 50.24 unbraked.
+        assert_eq!(shell_kin::ground_step(50.0, shell_kin::target_speed(p.stick_x, p.stick_y), true), 49.0);
+        assert!(shell_kin::ground_step(50.0, shell_kin::target_speed(90, -90), true) > 50.0);
+        // Replaying the played pad changes nothing (explicit band).
+        let (again, keyed2) = ov.pad_keyed(&[s.clone()], &[p], p);
+        assert_eq!((again.stick_x, again.stick_y, keyed2), (p.stick_x, p.stick_y, false));
+        // Full band (72..96): the genome's veto, physically full throttle.
+        let m = (60.0f32).hypot(60.0);
+        assert!((SHELL_FULL_MAG..SHELL_AUTO_MAG).contains(&m));
+        assert_eq!(shell_kin::target_speed(SHELL_FULL_MAG as i8, 0), shell_kin::MAX_SPEED);
+        let (full, k) = ov.pad_keyed(&[s.clone()], &[], GamePad::new(0, 60, -60));
+        assert_eq!((full.stick_x, full.stick_y, k), (60, -60, false));
+        // Explicit magnitudes pass, neutral included.
+        for g in [(30, -30), (0, 0), (0, 50)] {
+            let (e, k) = ov.pad_keyed(&[s.clone()], &[], GamePad::new(0, g.0, g.1));
+            assert_eq!((e.stick_x, e.stick_y, k), (g.0, g.1, false));
+        }
+        // No brake wanted: Auto sticks pass too.
+        let free = shell_state(50.0, RIDE_GROUND, &[[0.0, 0.0, 400.0]]);
+        let (f, k) = ov.pad_keyed(&[free], &[], GamePad::new(0, 90, -90));
+        assert_eq!((f.stick_x, f.stick_y, k), (90, -90, false));
+    }
+
+    /// v136: in the air the shell cannot turn and has no speed floor. Near a
+    /// stack an Auto stick keeps station: it brakes onto a still stack, holds
+    /// a hopping stack's own speed, and strafes onto its side.
+    #[test]
+    fn v136_air_station_keeping_and_jump_hold() {
+        use std::f32::consts::TAU;
+        let stack = |x: f32, z: f32| -> Vec<[f32; 3]> { (0..24).map(|_| [x, 40.0, z]).collect() };
+        // A still stack 100u ahead, 60u to the +x side (yaw 0: +x is yaw + 90 deg).
+        let mut s = shell_state(13.0, ACT_RIDING_SHELL_JUMP, &stack(60.0, 100.0));
+        s.cam_yaw = 0x2000;
+        let ShellBrake::Air { fwd, side } = ShellMeadowSweep::brake(&s) else { panic!("air rule") };
+        // Closing speed 100 / 8 = 12.5: from 13 that is -0.5 + 0.35 drag, over 1.5 a full stick.
+        assert!((fwd - (12.5 - 13.0 + 0.35) / 1.5).abs() < 1e-4, "{fwd}");
+        assert_eq!(side, 1.0, "60u off: full strafe (10 u/f) towards the stack");
+        let d = ShellMeadowSweep::new(&s).unwrap();
+        let ov = d.pad_overlay().unwrap();
+        let (p, keyed) = ov.pad_keyed(&[s.clone()], &[], GamePad::new(0, 0, 127));
+        assert!(keyed);
+        // The game's reading of the played stick is that vector, in the facing frame.
+        let read = |p: GamePad, s: &St| -> (f32, f32) {
+            let (sx, sy, mag) = shell_kin::processed_stick(p.stick_x, p.stick_y);
+            let dyaw = sx.atan2(-sy) + (s.cam_yaw as f32 - s.yaw as f32) * TAU / 65536.0;
+            let m = (mag / 64.0).powi(2);
+            (m * dyaw.cos(), m * dyaw.sin())
+        };
+        let (c, l) = read(p, &s);
+        let norm = fwd.hypot(side);
+        assert!((c - fwd / norm).abs() < 0.06 && (l - side / norm).abs() < 0.06, "{c} {l}");
+        let v1 = shell_kin::air_step(13.0, c, 1.0);
+        assert!(v1 < 13.0 - 0.35 && v1 > 12.4, "eases towards the closing speed: {v1}");
+        // The rewritten stick is under the Auto band: replaying it changes nothing.
+        assert!((p.stick_x as f32).hypot(p.stick_y as f32) < SHELL_AUTO_MAG);
+        let (again, k) = ov.pad_keyed(&[s.clone()], &[p], p);
+        assert_eq!((again.stick_x, again.stick_y, k), (p.stick_x, p.stick_y, false));
+
+        // Dead ahead and still: straight back at the full -1.85 while too fast.
+        let ahead = shell_state(30.0, RIDE_FALL, &stack(0.0, 100.0));
+        assert_eq!(ShellMeadowSweep::brake(&ahead), ShellBrake::Air { fwd: -1.0, side: 0.0 });
+        // On the stack at its speed: only the drag is fed back.
+        let on = shell_state(0.0, RIDE_FALL, &stack(0.0, 0.0));
+        assert_eq!(ShellMeadowSweep::brake(&on), ShellBrake::Air { fwd: 0.0, side: 0.0 });
+
+        // A hopping stack travels (12 u/f along +z here). With the previous
+        // frame the rule holds that speed instead of braking to a stop:
+        // the measured failure of a plain air brake on the real game.
+        let mut prev = shell_state(12.0, RIDE_FALL, &stack(0.0, -12.0));
+        prev.frame = 99;
+        let now = shell_state(12.0, RIDE_FALL, &stack(0.0, 0.0));
+        let ShellBrake::Air { fwd: hold, side: hs } = ShellMeadowSweep::brake_tracking(&now, Some(&prev)) else { panic!() };
+        assert!((hold - 0.35 / 1.5).abs() < 1e-4 && hs == 0.0, "holds 12 u/f against the drag: {hold}");
+        let ShellBrake::Air { fwd: stop, .. } = ShellMeadowSweep::brake(&now) else { panic!() };
+        assert_eq!(stop, -1.0, "without the stack's step it would brake away from it");
+        assert!((shell_kin::air_step(12.0, hold, 1.0) - 12.0).abs() < 1e-3);
+        // A sideways-moving stack is followed by the strafe.
+        let mut prev_side = shell_state(0.0, RIDE_FALL, &stack(-6.0, 0.0));
+        prev_side.frame = 99;
+        let ShellBrake::Air { side: follow, .. } = ShellMeadowSweep::brake_tracking(&on, Some(&prev_side)) else { panic!() };
+        assert!((follow - 0.6).abs() < 1e-4, "{follow}");
+        // A stale previous frame is not a velocity.
+        prev.frame = 90;
+        assert_eq!(ShellMeadowSweep::brake_tracking(&now, Some(&prev)), ShellMeadowSweep::brake(&now));
+
+        // Out of the jump's reach, or a lone bag: the genome's stick.
+        assert_eq!(ShellMeadowSweep::brake(&shell_state(5.0, RIDE_FALL, &stack(0.0, 300.0))), ShellBrake::None);
+        assert_eq!(ShellMeadowSweep::brake(&shell_state(5.0, RIDE_FALL, &stack(0.0, 50.0)[..1])), ShellBrake::None);
+        // The Full band vetoes the air rule as well.
+        let (veto, k) = ov.pad_keyed(&[s.clone()], &[], GamePad::new(0, 0, 80));
+        assert_eq!((veto.stick_x, veto.stick_y, k), (0, 80, false));
+
+        // Jump hold: rising with the stack's lowest bag still above Mario's hitbox middle.
+        let high: Vec<[f32; 3]> = (0..3).map(|i| [20.0 * i as f32, 120.0 + 10.0 * i as f32, 30.0]).collect();
+        let mut up = shell_state(10.0, ACT_RIDING_SHELL_JUMP, &high);
+        up.vel[1] = 38.0;
+        let hold = |s: &St| ov.pad(&[s.clone()], &[], GamePad::new(0, 0, 50)).button & A_BUTTON != 0;
+        assert!(hold(&up), "A held while the stack is above the hitbox's middle");
+        let mut apex = up.clone();
+        apex.vel[1] = 12.0;
+        assert!(!hold(&apex), "past vel.y = 20 A no longer shapes the jump");
+        let mut level = up.clone();
+        level.pos[1] = 80.0;
+        assert!(!hold(&level), "the lowest bag is within 50u of Mario's feet: high enough");
+        let mut fall = up.clone();
+        fall.action = RIDE_FALL;
+        assert!(!hold(&fall), "only ACT_RIDING_SHELL_JUMP has a controllable height");
+        let mut aside = up.clone();
+        aside.pos[0] = 400.0;
+        assert!(!hold(&aside), "no stack in horizontal contact");
+    }
+
+    /// v136: why speed decides the sweep, in the game's own kinematics. A
+    /// shell that passes through a stack's middle and turns back at the max
+    /// rate rides a circle through it. At 50 u/f that circle is 509u wide and
+    /// spends most of each lap outside the 157u contact disc; at the ground
+    /// brake's floor of 24 it is 244u wide; at the pursuit speed it never
+    /// leaves. The brake rule's speeds are these thresholds.
+    #[test]
+    fn v136_turn_back_loop_leaves_the_disc_above_the_pursuit_speed() {
+        // Frames in contact over one full max-rate lap from the stack's middle.
+        let lap = |v: f32| -> (usize, usize, f32) {
+            let (mut x, mut z, mut yaw) = (0.0f32, 0.0f32, 0i32);
+            let (mut contact, mut far) = (0, 0.0f32);
+            let frames = 0x10000 / shell_kin::TURN_RATE as usize;
+            for _ in 0..frames {
+                yaw += shell_kin::TURN_RATE;
+                let a = yaw as f32 * std::f32::consts::TAU / 65536.0;
+                x += v * a.sin();
+                z += v * a.cos();
+                let d = x.hypot(z);
+                far = far.max(d);
+                if d < shell_kin::BAG_CONTACT {
+                    contact += 1;
+                }
+            }
+            (contact, frames, far)
+        };
+        let (c50, n, far50) = lap(50.0);
+        let (c24, _, far24) = lap(shell_kin::MIN_TARGET);
+        let (c15, _, far15) = lap(shell_kin::PURSUIT_SPEED);
+        assert_eq!(n, 32, "a lap is 32 frames at 0x800 a frame");
+        assert!((far50 - 2.0 * shell_kin::r_min(50.0)).abs() < 3.0 && far50 > 500.0, "{far50}");
+        assert!((far24 - 244.0).abs() < 3.0, "{far24}");
+        // The 32-gon's width is v / sin(omega / 2), 0.16% over the circle's.
+        assert!(far15 < shell_kin::BAG_CONTACT * 1.002, "{far15}");
+        assert!(c15 >= n - 1, "at the pursuit speed the lap only grazes the disc's edge ({c15} of {n})");
+        assert!(c50 <= 8 && c24 >= 2 * c50 && c24 < n, "contact frames a lap: 50 u/f {c50}, 24 u/f {c24}, of {n}");
+        // The rule asks for exactly these: brake to 24 on the ground before a
+        // 24-bag stack, then hop for the air brake until under 15.4.
+        let stack: Vec<[f32; 3]> = (0..24).map(|i| [i as f32 % 3.0, 0.0, 120.0]).collect();
+        assert_eq!(ShellMeadowSweep::brake(&shell_state(50.0, RIDE_GROUND, &stack)), ShellBrake::Ground);
+        assert_eq!(ShellMeadowSweep::brake(&shell_state(24.0, RIDE_GROUND, &stack)), ShellBrake::None);
+        assert!(ShellMeadowSweep::hop_brake(&shell_state(24.0, RIDE_GROUND, &stack)));
+        assert!(matches!(ShellMeadowSweep::brake(&shell_state(24.0, RIDE_FALL, &stack)), ShellBrake::Air { fwd, .. } if fwd < 0.0));
+        assert!(!ShellMeadowSweep::hop_brake(&shell_state(shell_kin::PURSUIT_SPEED, RIDE_GROUND, &stack)));
     }
 
     /// Approach, holding, three bounces (counted in `mem`), broken with the

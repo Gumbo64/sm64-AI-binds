@@ -29,6 +29,7 @@ mod common;
 mod ddd_pole;
 mod heart;
 mod oneup;
+pub mod shell_kin;
 mod triggers;
 
 /// Objectives `o` offers, seen from base state `b` (called for every
