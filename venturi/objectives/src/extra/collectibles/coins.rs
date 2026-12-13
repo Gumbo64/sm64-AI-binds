@@ -825,13 +825,17 @@ impl ShellMeadowSweep {
             .collect()
     }
 
+    fn awake_bag(o: &Obj) -> bool {
+        o.bhv_name() == "bhvMoneybag"
+            && (MONEYBAG_ACT_MOVE_AROUND..MONEYBAG_ACT_DISAPPEAR).contains(&o.action)
+    }
+
     /// v127: live Moneybags in shell-sweep range (each pops 5 moving yellow coins).
     fn live_bags(s: &St) -> Vec<[f32; 3]> {
         s.objects()
             .iter()
             .filter(|o| {
-                o.bhv_name() == "bhvMoneybag"
-                    && (MONEYBAG_ACT_MOVE_AROUND..MONEYBAG_ACT_DISAPPEAR).contains(&o.action)
+                Self::awake_bag(o)
                     && (o.pos[1] - s.pos[1]).abs() <= SHELL_SWEEP_MAX_DY
                     && dist(o.pos, s.pos) <= SHELL_SWEEP_RADIUS
             })
@@ -860,6 +864,46 @@ impl ShellMeadowSweep {
         let fvel = (s.vel[0] * s.vel[0] + s.vel[2] * s.vel[2]).sqrt();
         // Shell turn rate is capped at 0x800 (11.25 deg/f = 0.19635 rad/f).
         let r_min = fvel / 0.19635;
+
+        // Before cleanup, prefer a short reachable pass through multiple bags.
+        // A loose coin can inherit the same neighbourhood score as a bag even
+        // when steering to it would take us past the edge of the pack.
+        if s.level as u32 == obrrt_core::layout::LEVEL_SL
+            && bags.len() >= 2
+            && s.coins + SHELL_SWEEP_GAIN <= 100
+        {
+            let reach = SHELL_SWEEP_NEIGHBOR * 0.5;
+            let mut best = None;
+            let mut best_rate = 0.0;
+            for &c in &bags {
+                let (dx, dz) = (c[0] - s.pos[0], c[2] - s.pos[2]);
+                let d = dx.hypot(dz);
+                if !(1.0..=900.0).contains(&d) {
+                    continue;
+                }
+                let (x, z) = (dx / d, dz / d);
+                let lateral = (x * fwd[1] - z * fwd[0]).abs();
+                if x * fwd[0] + z * fwd[1] < 0.5 || d < 2.0 * r_min * lateral {
+                    continue;
+                }
+                let hits = bags.iter().filter(|b| {
+                    let (bx, bz) = (b[0] - s.pos[0], b[2] - s.pos[2]);
+                    let along = bx * x + bz * z;
+                    (0.0..=d + reach).contains(&along)
+                        && (bx * z - bz * x).abs() <= reach
+                        && (b[1] - c[1]).abs() <= reach
+                }).count();
+                // Charge for turning and one pickup radius of follow-through.
+                let rate = hits as f32 / (d + reach + r_min * lateral);
+                if hits >= 2 && rate > best_rate {
+                    best = Some((c, hits * 5, true));
+                    best_rate = rate;
+                }
+            }
+            if best.is_some() {
+                return best;
+            }
+        }
 
         let score_pt = |c: [f32; 3], is_bag: bool| -> ([f32; 3], usize, bool, f32) {
             let n_coins = coins
@@ -938,8 +982,11 @@ impl Objective for ShellMeadowSweep {
         }
         let live = Self::live_coins(s);
         let cur_bags = Self::live_bags(s).len();
-        let start_bags = Self::live_bags(start).len();
-        let popped = start_bags.saturating_sub(cur_bags);
+        // Leaving the local scan sphere is not a pop. Count awake bags
+        // across the loaded pool for progress, keeping steering local.
+        let awake = |st: &St| st.objects().iter().filter(|o| Self::awake_bag(o)).count();
+        let start_bags = awake(start);
+        let popped = start_bags.saturating_sub(awake(s));
         let need_supply = (s.coins as usize) + live.len() < 105;
         if start_bags >= 4 && popped >= 4 && need_supply {
             return Eta::Done;
@@ -2067,6 +2114,36 @@ mod tests {
         assert_eq!(d.eta(&hundred, &start96, &mut mem), Eta::Done);
         // No directive at 100 coins.
         assert!(ShellMeadowSweep::new(&hundred).is_none());
+    }
+
+    #[test]
+    fn shell_sweep_prefers_reachable_pass_until_cleanup() {
+        use obrrt_core::layout::{ACT_FLAG_RIDING_SHELL, LEVEL_SL};
+        let mut objects = Vec::new();
+        for i in 0..18 {
+            let mut coin = obj("bhvSingleCoinGetsSpawned", i, [500.0, 0.0, 600.0], 0, 0);
+            coin.interact_type = INTERACT_COIN;
+            objects.push(coin);
+        }
+        for (i, z) in [300.0, 400.0, 500.0, 600.0].into_iter().enumerate() {
+            objects.push(obj("bhvMoneybag", 20 + i as u16, [0.0, 0.0, z], MONEYBAG_ACT_MOVE_AROUND, 1));
+        }
+        let mut s = st(LEVEL_SL as u32, [0.0; 3], objects);
+        s.action = ACT_FLAG_RIDING_SHELL;
+        s.course = 10;
+        s.yaw = 0;
+        s.vel = [0.0, 0.0, 50.0];
+        s.coins = 88; // already enough loose coins, still a productive pass
+        let d = ShellMeadowSweep::new(&s).unwrap();
+        assert_eq!(d.steer_target(&s), Some([0.0, 0.0, 500.0]));
+        s.coins = 96;
+        assert_eq!(d.steer_target(&s), Some([500.0, 0.0, 600.0]));
+        s.coins = 10;
+        s.yaw = 0x4000;
+        assert_eq!(d.steer_target(&s), Some([500.0, 0.0, 600.0]));
+        let mut far = s.clone();
+        far.pos[0] = 1700.0;
+        assert_ne!(d.eta(&far, &s, &mut Mem::default()), Eta::Done);
     }
 
     #[test]
