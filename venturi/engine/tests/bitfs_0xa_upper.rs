@@ -1,7 +1,7 @@
 //! Live JP WASM checks for the BitFS 0xA upper-deck audit
 //! (`docs/FABLE_BITFS_0XA_UPPER_DECK.md`).
 //!
-//! Everything replays power-on JP movies with **zero RAM edits** and zero A
+//! Except for the isolated PU diagnostic, each test replays power-on JP movies with **zero RAM edits** and zero A
 //! presses in BitFS. The tests skip (pass) when the ROM or the
 //! `runs/bitfs_0xa` movies are absent; override the locations with
 //! `VENTURI_JP_ROM` and `BITFS_0XA_RUNS`.
@@ -323,6 +323,209 @@ fn live_receiver_takes_a_full_charge_toward_the_bridge() -> anyhow::Result<()> {
         let path = PathBuf::from(dir).join(format!("v11_bully_fst_f{}_jp.m64", played.len()));
         venturi::archive::write_m64_pads(path.to_str().unwrap(), &played)?;
         eprintln!("wrote {}", path.display());
+    }
+    Ok(())
+}
+
+/// The actual atlas binding drives every input after the prefix. This game
+/// starts from power-on and has no access to the diagnostic state below.
+#[test]
+fn live_escort() -> anyhow::Result<()> {
+    use obrrt_core::{geo, layout};
+    use serde_json::Value;
+    fn interaction(node: &Value) -> Option<&Value> {
+        if node["name"] == "BitFSBullyInteraction" {
+            return Some(&node["params"]["bound_directives"]);
+        }
+        node["children"].as_array()?.iter().find_map(interaction)
+    }
+    const PREFIX: u32 = 3867;
+    let Some(mut live) = load("v9_bully_pole_f4251_jp.m64")? else {
+        return Ok(());
+    };
+    live.pads.truncate(PREFIX as usize);
+    let mut prefix = replay(&mut live, A_FREE_FROM as u32, PREFIX)?;
+    let mut traj = vec![prefix.pop().unwrap()];
+    assert!(prefix.iter().filter(|s| s.zone() == (19, 1)).filter_map(bully).all(|o| o.pos[0] >= 2048.));
+    let atlas: Value = serde_json::from_str(include_str!("../atlases/bitfs_0xa_jp.json"))?;
+    let throw = interaction(&atlas["atlas"])
+        .unwrap()
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["target"]["mode"] == "Throw")
+        .unwrap();
+    let binding = serde_json::from_value(throw.clone())?;
+    let obj = obrrt_objectives::inverse::bind(&traj[0], &[], &binding, None).expect("escort");
+    assert!(obj.base_criteria(&traj[0]));
+    let (budget, policy) = obj
+        .gen0_policies_with_buttons(&traj[0], ButtonConstraints::new(A_BUTTON, 0)?)
+        .remove(0);
+    let mut mem = Mem::default();
+    let initial = bully(&traj[0]).unwrap();
+    assert_eq!((initial.slot, initial.home[0], initial.home[2]), (27, 2340., 580.));
+    let mut west = (PREFIX, initial.pos);
+    let mut crossing = None;
+    for k in 0..budget {
+        let pad = policy.pad(&traj, &live.pads[PREFIX as usize..]);
+        live.game.step_game(pad)?;
+        live.pads.push(pad);
+        let s = read_state(&live.game, PREFIX + k as u32 + 1, true);
+        assert_eq!((s.zone(), s.health), ((19, 1), traj[0].health));
+        let b = bully(&s).expect("lower bully loaded");
+        assert_eq!((b.slot, b.id), (27, initial.id));
+        assert!((0..=3).contains(&b.action));
+        if b.pos[0] < west.1[0] {
+            west = (s.frame, b.pos);
+        }
+        if b.pos[0] < 2048. {
+            crossing.get_or_insert((s.frame, b.pos));
+        }
+        let eta = obj.eta(&s, &traj[0], &mut mem);
+        if matches!(s.frame, 3872 | 3920) {
+            assert_eq!((b.action, b.timer), (bullyfst::BULLY_ACT_KNOCKBACK, 0));
+            assert_eq!(s.action, if s.frame == 3872 { 0x0080_0457 } else { 0x0480_8459 });
+        }
+        if matches!(s.frame, 3937 | 3951 | 3969) {
+            let ridge = s
+                .objects()
+                .iter()
+                .find(|o| o.bhv_name() == "bhvBitfsSinkingPlatforms" && o.pos[1] < 0.)
+                .unwrap();
+            let ptr = layout::addrs().gObjectPool + u32::from(ridge.slot) * layout::OBJECT_SIZE as u32;
+            let floors = live.game.with_memory(|ram| geo::platform_floors(ram, ptr));
+            let [x, y, z] = b.pos;
+            let floor = geo::floor_below(&floors, x.trunc(), z.trunc(), y + 78.).unwrap();
+            // object_step samples the projected XZ before applying friction.
+            assert!(floor > -3071. && (y - floor).abs() < 2.);
+            eprintln!(
+                "f{} bully {:?} action {} ridge {} floor {} Mario {:?} hp {:x}",
+                s.frame, b.pos, b.action, ridge.slot, floor, s.pos, s.health
+            );
+        }
+        traj.push(s);
+        assert_ne!(eta, Eta::Lost);
+        if eta == Eta::Done {
+            break;
+        }
+    }
+    let end = traj.last().unwrap();
+    assert_eq!(end.frame, 3969);
+    assert_eq!(bully(end).unwrap().action, bullyfst::BULLY_ACT_CHASE);
+    assert_eq!(crossing, Some((3926, [2041.1924, -2768., 528.3647])));
+    assert_eq!(west, (3951, [1696.0895, -3046.2085, 146.13606]));
+    assert_eq!(a_presses(&live.pads), 0);
+    if let Some(dir) = std::env::var_os("BITFS_0XA_EXPORT") {
+        let path = PathBuf::from(dir).join("v12_bully_escort_west_jp.m64");
+        venturi::archive::write_m64_pads(path.to_str().unwrap(), &live.pads)?;
+        assert_eq!(venturi::util::load_m64(path.to_str().unwrap())?, live.pads);
+    }
+    Ok(())
+}
+
+/// Artificial one-tick lever experiments ONLY. No movie writer or shared game.
+#[test]
+fn diagnostic_pu_lift() -> anyhow::Result<()> {
+    use obrrt_core::layout::*;
+    use obrrt_objectives::inverse::{
+        dyngeo::{TiltingPyramid, align_terrain_normal, pyramid_top_offset},
+        lipsquish::{Ceilings, PYRAMID2_PIVOT as pivot, pyramid_carry},
+    };
+    let Some(mut live) = load("v9_bully_pole_f4251_jp.m64")? else {
+        return Ok(());
+    };
+    let start = replay(&mut live, 3400, 3400)?.pop().unwrap();
+    assert_eq!(start.vel, [0., -34., 0.]);
+    let slot = start.floor_obj.unwrap();
+    assert_eq!(start.objects().iter().find(|o| o.slot == slot).unwrap().pos, pivot);
+    let p = addrs().gObjectPool as usize + slot as usize * OBJECT_SIZE;
+    let m = addrs().gMarioStates as usize;
+    let word = |game: &SM64Game, addr: usize| {
+        game.with_memory(|ram| u32::from_le_bytes(ram[addr..addr + 4].try_into().unwrap()))
+    };
+    let mo = word(&live.game, m + MARIO_marioObj) as usize;
+    assert_eq!(word(&live.game, mo + 0x214), p as u32);
+    assert_eq!(word(&live.game, p + 0x10c), 1);
+    assert_eq!(f32::from_bits(word(&live.game, p + 0x194)), 1000.);
+    let pristine = live.game.save_state();
+    let ro = live.game.read_only_memory();
+    // Control: move only the rider state into the PU. The object used
+    // for this tick's surface loading is still in the original universe.
+    let mut arrival = pristine.as_bytes().to_vec();
+    let off = 44 + m + MARIO_pos + 8 - ro.len();
+    arrival[off..off + 4].copy_from_slice(&(start.pos[2] + 65536.).to_le_bytes());
+    live.game.load_state(&sm64_binds::SaveState::from_bytes(arrival)?)?;
+    for f in 3401..=3403 {
+        live.game.step_game(GamePad::default())?;
+        let s = read_state(&live.game, f, true);
+        assert!(s.pos[2] > 64000.);
+        assert_eq!(word(&live.game, mo + 0x214), if f == 3401 { p as u32 } else { 0 });
+        assert_eq!(word(&live.game, p + 0x10c), u32::from(f < 3403));
+        assert_eq!(s.floor_obj, if f == 3401 { Some(slot) } else { None });
+    }
+    for (px, pz, normal) in [
+        (0, 1, [0.7, 0.1, 0.7]),
+        (0, -1, [0.7, 0.1, -0.7]),
+        (1, 1, [0.7, 0.1, 0.7]),
+        (-1, 1, [-0.7, 0.1, 0.7]),
+        (0, 4, [0.7, 0.1, 0.7]),
+    ] {
+        // Preserve the real pointer and latch from f3400. Inject the pose,
+        // raw normal and matching old matrix, never the collision distance.
+        let mut bytes = pristine.as_bytes().to_vec();
+        let mut put = |addr: usize, v: f32| {
+            assert!(addr >= ro.end);
+            // SM64SAVE v1 omits the read-only region after its 44-byte header.
+            let off = 44 + addr - ro.len();
+            bytes[off..off + 4].copy_from_slice(&v.to_le_bytes());
+        };
+        let matrix = align_terrain_normal(normal);
+        let offset = pyramid_top_offset(normal, [if px < 0 { 250. } else { -250. }, -250.]);
+        let mut pos = [
+            pivot[0] + offset[0] + px as f32 * 65536.,
+            pivot[1] + offset[1],
+            pivot[2] + offset[2] + pz as f32 * 65536.,
+        ];
+        pos[1] = Ceilings::new(normal, pivot).floor(pos[0], pos[1], pos[2]).unwrap();
+        for i in 0..3 {
+            put(m + MARIO_pos + 4 * i, pos[i]);
+            put(mo + OBJ_oPosX + 4 * i, pos[i]);
+            put(p + 0xf4 + 4 * i, normal[i]);
+            for j in 0..3 {
+                put(p + 0x21c + 16 * i + 4 * j, matrix[i][j]);
+            }
+        }
+        live.game.load_state(&sm64_binds::SaveState::from_bytes(bytes)?)?;
+        let mut model = TiltingPyramid { normal, mario_on: true };
+        let delta = pyramid_carry(&mut model, pivot, pos, true);
+        live.game.step_game(GamePad::default())?;
+        let s = read_state(&live.game, 3401, true);
+        eprintln!(
+            "PU ({px},{pz}) {normal:?} start {pos:?} delta {delta:?} live {:?} dy {} floor {} ceil {}",
+            s.pos,
+            s.pos[1] - pos[1],
+            s.floor_y,
+            s.ceil_y
+        );
+        assert!(f32::from_bits(word(&live.game, p + 0x15c)) > 65500.);
+        assert_eq!(word(&live.game, mo + 0x214), 0);
+        assert_eq!(word(&live.game, p + 0x10c), 1);
+        assert!(
+            live.game
+                .with_memory(|ram| obrrt_core::geo::platform_floors(ram, p as u32).is_empty())
+        );
+        assert!(s.pos[1] > pos[1]);
+
+        if pz == 4 {
+            assert!(s.pos[1] > -1279.);
+        }
+        for i in 0..3 {
+            assert_eq!(word(&live.game, p + 0xf4 + 4 * i), model.normal[i].to_bits());
+            assert_eq!(s.pos[i], pos[i] + delta[i] + start.vel[i]);
+        }
+        live.game.step_game(GamePad::default())?;
+        assert_eq!(word(&live.game, p + 0x10c), 0);
+        assert_eq!(word(&live.game, mo + 0x214), 0);
     }
     Ok(())
 }
