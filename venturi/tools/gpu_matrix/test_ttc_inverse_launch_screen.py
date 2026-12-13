@@ -29,8 +29,20 @@ class InverseTests(unittest.TestCase):
             self.assertEqual(screen.factors(self.table, limit)["pairs"].tolist(), [[0, 0]])
         sets = screen.factors(self.table, 122)
         self.assertEqual(sets["pairs"].tolist(), [[0, 0], [0, 5], [5, 0]])
+        for limit in (123, 124):
+            pairs = screen.factors(self.table, limit)["pairs"].tolist()
+            self.assertEqual(pairs, [[a, b] for a in (0, 5, 6, 7)
+                                     for b in (0, 5, 6, 7) if 117 + a + b <= limit])
         with self.assertRaises(ValueError):
-            screen.factors(self.table, 123)
+            screen.factors(self.table, 125)
+
+    def test_s1_solid_redraws_at_105(self):
+        # K=52526. Solids 1 and 5 each reset their timer on this frame.
+        _, accel, delay, _, _ = self.table
+        first, second = screen.pendulum_indices(
+            self.table, torch.tensor([56386]), torch.tensor([55421]), torch.tensor([2]))
+        self.assertEqual((accel[first].item(), delay[first].item()), (42, 6))
+        self.assertEqual((accel[second].item(), delay[second].item()), (13, 0))
 
     def test_s5_il_call_order(self):
         _, accel, delay, _, _ = self.table

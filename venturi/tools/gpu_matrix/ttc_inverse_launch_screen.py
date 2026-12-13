@@ -5,6 +5,7 @@ A row of 'pairs' indexes two sets by delay. Take their Cartesian product
 with the chosen gate set, then intersect with reachable replay histories.
 """
 import argparse
+import json
 from pathlib import Path
 
 import numpy as np
@@ -47,8 +48,8 @@ CONTACT = {
 }
 
 
-def pendulum_indices(table, frame1, frame2):
-    """Advance past slots 8..10. Frame 2 is +99 or +104, depending on 11."""
+def pendulum_indices(table, frame1, frame2, solid_calls=0):
+    """Advance past slots 8..10. Frame 2 is +99 plus the delay of slot 11."""
     seed, accel, delay, _, _ = table
     lookup = torch.full((65536,), -1, dtype=torch.long, device=seed.device)
     lookup[seed.long()] = torch.arange(len(seed), device=seed.device)
@@ -57,7 +58,7 @@ def pendulum_indices(table, frame1, frame2):
     for _ in range(3):
         prior.append(first)
         first = (first + 2 + (delay[first] != 0)) % len(seed)
-    second = lookup[frame2]
+    second = (lookup[frame2] + solid_calls) % len(seed)
     for index in prior:
         redraw = (accel[index] == 42) & (delay[index] == delay[first])
         second = (second + redraw * (2 + (delay[second] != 0))) % len(seed)
@@ -75,8 +76,10 @@ def joint(path, star, table, limit):
         raise ValueError("expected one row per cycle seed")
     data = torch.tensor([[int(x) for x in row[:7]] + [0] * max(0, 7 - len(row))
                          for row in rows], device=seed.device)
-    first, second = pendulum_indices(table, data[:, 1], data[:, 4])
-    paired = (accel[first] == 42) & (delay[first] <= 5)
+    solid_calls = torch.tensor([int(row[-1]) if len(row) in (8, 16) else 0
+                                for row in rows], device=seed.device)
+    first, second = pendulum_indices(table, data[:, 1], data[:, 4], solid_calls)
+    paired = (accel[first] == 42) & (delay[first] <= limit - 117)
     for indices, observed in ((first, data[:, 2:4]), (second[paired], data[paired, 5:7])):
         if not torch.equal(torch.stack((accel[indices], delay[indices]), 1), observed):
             raise ValueError("pre-draw offsets failed WASM parity")
@@ -145,11 +148,11 @@ def verify(directory, accel, delay, target, dwell):
 
 def factors(table, limit):
     seed, accel, delay, target, dwell = table
-    if not 117 <= limit <= 122:
-        raise ValueError("expected launch limit in 117..122")
+    if not 117 <= limit <= 124:
+        raise ValueError("expected launch limit in 117..124")
     result = {}
     # The 42/13 branch only. A second 42 does not produce the IL roll.
-    delays = [0, 5] if limit == 122 else [0]
+    delays = [0, *range(5, limit - 116)]
     for d in delays:
         for name, value in (("first", 42), ("second", 13)):
             result[f"{name}_{d}"] = seed[(accel == value) & (delay == d)].cpu().numpy()
@@ -166,8 +169,9 @@ def factors(table, limit):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cuda")
-    parser.add_argument("--limit", type=int, choices=range(117, 123), default=122)
+    parser.add_argument("--limit", type=int, choices=range(117, 125), default=122)
     parser.add_argument("--verify", type=Path)
+    parser.add_argument("--contacts-out", type=Path, help="write joint K seeds as JSON")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--census", type=Path, help="S5.csv etc. from ttc_inverse_trace")
     args = parser.parse_args()
@@ -179,6 +183,8 @@ def main():
         print(name, values.tolist() if name == "pairs" else len(values))
     if args.census:
         sets["joint"] = joint(args.census, args.census.stem, table, args.limit)
+        if args.contacts_out:
+            args.contacts_out.write_text(json.dumps(sets["joint"][:, 0].tolist()) + "\n")
     if args.out:
         np.savez_compressed(args.out, **sets)
 
