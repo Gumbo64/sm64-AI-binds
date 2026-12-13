@@ -2115,8 +2115,8 @@ fn transplant_replays_relative_inputs_and_prunes_divergent_branches() {
 fn trial_goal_coins_parses_and_gates_on_cell_coins() {
     use crate::config::TrialGoal;
     let g = TrialGoal::parse("coins:76@13.1").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: None, keep_obj: None, rng: crate::config::RngReqs::NONE });
-    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, zone: None, bbox: None, keep_obj: None, rng: crate::config::RngReqs::NONE });
+    assert_eq!(g, TrialGoal::Coins { n: 76, max: i16::MAX, zone: Some((13, 1)), bbox: None, keep_obj: None, rng: crate::config::RngReqs::NONE });
+    assert_eq!(TrialGoal::parse("coins:10").unwrap(), TrialGoal::Coins { n: 10, max: i16::MAX, zone: None, bbox: None, keep_obj: None, rng: crate::config::RngReqs::NONE });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let castle = vec![(0, 0, (6 << 8) | 1)];
     let z = [0u8; 26];
@@ -2125,6 +2125,24 @@ fn trial_goal_coins_parses_and_gates_on_cell_coins() {
     assert!(!g.met_cell(&thi, true, [0; 3], &z, 80, 0, 0), "zoned coins goal waits for a non-busy cell");
     assert!(!g.met_cell(&castle, false, [0; 3], &z, 99, 0, 0));
     assert!(TrialGoal::parse("coins:10").unwrap().met_cell(&castle, true, [0; 3], &z, 10, 0, 0));
+
+    // `coins:N..M`: a count past M is no goal (SL: 95 at the sixth red needs
+    // exactly 93 before it; 94 yellows and the red make 96).
+    let exact = TrialGoal::parse("coins:95..95@10.1+box:-574,900,-5374,-484,1150,-5284").unwrap();
+    assert_eq!(
+        exact,
+        TrialGoal::Coins { n: 95, max: 95, zone: Some((10, 1)), bbox: Some([-574, 900, -5374, -484, 1150, -5284]), keep_obj: None, rng: crate::config::RngReqs::NONE }
+    );
+    let sl = vec![(0, 0, (10 << 8) | 1)];
+    let at_red = [-529, 973, -5329];
+    assert!(exact.met_cell(&sl, false, at_red, &z, 95, 0, 0));
+    assert!(!exact.met_cell(&sl, false, at_red, &z, 96, 0, 0), "one coin too many");
+    assert!(!exact.met_cell(&sl, false, at_red, &z, 94, 0, 0));
+    assert!(!exact.met_cell(&sl, false, [-700, 973, -5400], &z, 95, 0, 0), "outside the red's contact box");
+    let st = obrrt_core::St { level: 10, area: 1, coins: 96, pos: [-529.0, 973.0, -5329.0], ..Default::default() };
+    assert!(!exact.met_state(&st, false));
+    assert!(exact.met_state(&obrrt_core::St { coins: 95, ..st }, false));
+    assert!(TrialGoal::parse("coins:96..95").is_err());
 }
 
 #[test]
@@ -2134,7 +2152,7 @@ fn trial_goal_coins_box_and_keep_obj_parse_and_check_mem() {
     use obrrt_core::layout::{ACTIVE_FLAG_ACTIVE, OBJ_activeFlags, OBJ_behavior, OBJECT_SIZE};
 
     let g = TrialGoal::parse("coins:76@13.1+box:-2250,-480,4780,-2480,-520,4660").unwrap();
-    assert_eq!(g, TrialGoal::Coins { n: 76, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]), keep_obj: None, rng: crate::config::RngReqs::NONE });
+    assert_eq!(g, TrialGoal::Coins { n: 76, max: i16::MAX, zone: Some((13, 1)), bbox: Some([-2480, -520, 4660, -2250, -480, 4780]), keep_obj: None, rng: crate::config::RngReqs::NONE });
     let thi = vec![(0, 0, (13 << 8) | 1)];
     let z = [0u8; 26];
     let inside = [-2300, -511, 4755];
