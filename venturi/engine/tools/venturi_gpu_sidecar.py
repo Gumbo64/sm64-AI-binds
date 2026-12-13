@@ -84,9 +84,10 @@ OP10_DELTA_DTYPE = np.dtype(
         ("frames", "<u4"),
         ("lane_hash", "<u4"),
         ("flags", "<u4"),
+        ("prog", "<f4"),
     ]
 )
-OP10_DELTA_BYTES = OP10_DELTA_DTYPE.itemsize  # 28
+OP10_DELTA_BYTES = OP10_DELTA_DTYPE.itemsize  # 32
 
 
 def _recv_exact(conn: socket.socket, n: int) -> bytes:
@@ -277,6 +278,7 @@ class TritonComputeSidecar:
                 "frames": torch.zeros(cap, dtype=torch.int64, device=dev),
                 "lane": torch.zeros(cap, dtype=torch.int64, device=dev),
                 "flags": torch.zeros(cap, dtype=torch.int32, device=dev),
+                "prog": torch.zeros(cap, dtype=torch.float32, device=dev),
                 "last_t": time.perf_counter(),
             }
             self._ts_sessions[session_id] = sess
@@ -293,6 +295,7 @@ class TritonComputeSidecar:
                 ("frames", 0, torch.int64),
                 ("lane", 0, torch.int64),
                 ("flags", 0, torch.int32),
+                ("prog", 0.0, torch.float32),
             ):
                 t = torch.full((new_cap,), fill, dtype=dt, device=dev)
                 t[:old_cap].copy_(sess[key])
@@ -341,6 +344,7 @@ class TritonComputeSidecar:
                 sess["frames"].index_copy_(0, idx, torch.from_numpy(deltas["frames"].astype(np.int64, copy=False)).to("cuda", non_blocking=True))
                 sess["lane"].index_copy_(0, idx, torch.from_numpy(deltas["lane_hash"].astype(np.int64, copy=False)).to("cuda", non_blocking=True))
                 sess["flags"].index_copy_(0, idx, torch.from_numpy(deltas["flags"].astype(np.int32, copy=False)).to("cuda", non_blocking=True))
+                sess["prog"].index_copy_(0, idx, torch.from_numpy(deltas["prog"].copy()).to("cuda", non_blocking=True).clamp_(0.0, 1.0))
 
             n = min(int(n_total), sess["cap"])
             if n <= 0:
@@ -364,6 +368,7 @@ class TritonComputeSidecar:
             v_e = sess["visits"].index_select(0, elig_idx)
             f_e = flags_v.index_select(0, elig_idx)
             l_e = sess["lane"].index_select(0, elig_idx)
+            p_e = sess["prog"].index_select(0, elig_idx)
 
             # Exact CUDA Beta sampling across 100% of eligible cells simultaneously!
             ga = torch._standard_gamma(a_e)
@@ -371,11 +376,11 @@ class TritonComputeSidecar:
             score = ga / (ga + gb + 1e-12)
             off_route = ((f_e & 2) != 0).to(torch.float32)
             if mode == 1:  # explore
-                score = score + (0.25 / (1.0 + v_e)) + 0.15 * off_route
+                score = score + (0.25 / (1.0 + v_e)) + 0.15 * off_route + 0.08 * p_e
             elif mode == 2:  # escape
                 score = score + (0.20 / (1.0 + v_e)) + 0.25 * off_route
-            else:  # main thorough mode: mild unvisited nudge so fresh cells enter cleanly
-                score = score + (0.12 / (1.0 + v_e))
+            else:  # main thorough mode: unvisited nudge + frontier/guide progress prior
+                score = score + (0.12 / (1.0 + v_e)) + 0.18 * p_e
 
             k_out = min(batch_k, n_elig)
             k1 = max(1, k_out // 2)
@@ -385,32 +390,50 @@ class TritonComputeSidecar:
             _, top_local = torch.topk(score, k1, largest=True, sorted=False)
             picks_global = elig_idx.index_select(0, top_local)
 
-            # Half 2: Exact Lens-Stratified global sweep across ALL active (group, lane) buckets!
+            # Half 2 (v131): TRUE 2-Level Hierarchical GPU Lens Thompson Sampling!
+            # Level 1: aggregate each Lens lane's discounted posterior Beta(la, lb) via
+            #          scatter_add_ + max frontier progress + rarity -> ONE Beta draw per lane
+            #          (ZERO extreme-value max_N bias against rare golden lanes!).
+            # Level 2: pick the winning cell inside each selected lane from cell-level Beta!
             if k2 > 0:
                 ga2 = torch._standard_gamma(a_e)
                 gb2 = torch._standard_gamma(b_e)
                 score2 = ga2 / (ga2 + gb2 + 1e-12)
                 if mode == 1:
-                    score2 = score2 + (0.25 / (1.0 + v_e)) + 0.15 * off_route
+                    score2 = score2 + (0.25 / (1.0 + v_e)) + 0.15 * off_route + 0.08 * p_e
                 elif mode == 2:
                     score2 = score2 + (0.20 / (1.0 + v_e)) + 0.25 * off_route
                 else:
-                    score2 = score2 + (0.12 / (1.0 + v_e))
-                # Map lane hashes -> compact [0..n_lanes-1], find best cell per lane in O(M) GPU ops!
+                    score2 = score2 + (0.12 / (1.0 + v_e)) + 0.18 * p_e
                 _, inv_lane, lane_counts = torch.unique(l_e, return_inverse=True, return_counts=True)
                 n_lanes = int(lane_counts.numel())
                 if n_lanes > 1:
-                    # Pack (score_u32 << 32) | local_idx into int64 so scatter_reduce("amax")
-                    # returns BOTH each lane's winning score AND exact winning cell index!
-                    score_q = (score2.clamp(0.0, 2.0) * 1.0e9).to(torch.int64)
+                    # Level 2 cell-winner per lane: pack (score_q << 24) | local_idx
+                    score_q = (score2.clamp(0.0, 2.5) * 8.0e8).to(torch.int64)
                     local_ids = torch.arange(n_elig, device="cuda", dtype=torch.int64)
                     packed = (score_q << 24) | (local_ids & 0xFFFFFF)
                     lane_best = torch.full((n_lanes,), -1, device="cuda", dtype=torch.int64)
                     lane_best.scatter_reduce_(0, inv_lane, packed, reduce="amax", include_self=False)
-                    # Add mild rarity bonus per lane (1 / (1 + ln(lane_size))) so rare Lens lanes stay represented!
-                    lane_scores = (lane_best >> 24).to(torch.float32) * 1.0e-9 + 0.20 / (
-                        1.0 + torch.log1p(lane_counts.to(torch.float32))
-                    )
+
+                    # Level 1 true Lens-level posterior Beta(la, lb), discounted to 200 visits
+                    lane_succ = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
+                    lane_fail = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
+                    lane_succ.scatter_add_(0, inv_lane, (a_e - 1.0).clamp(min=0.0))
+                    lane_fail.scatter_add_(0, inv_lane, (b_e - 1.0).clamp(min=0.0))
+                    lane_tot = lane_succ + lane_fail
+                    disc = 200.0 / lane_tot.clamp(min=200.0)
+                    la = (1.0 + lane_succ * disc).clamp(min=1e-3)
+                    lb = (1.0 + lane_fail * disc).clamp(min=1e-3)
+                    lga = torch._standard_gamma(la)
+                    lgb = torch._standard_gamma(lb)
+                    lane_ts = lga / (lga + lgb + 1e-12)
+
+                    lane_prog = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
+                    lane_prog.scatter_reduce_(0, inv_lane, p_e, reduce="amax", include_self=False)
+                    lane_prog_w = 0.22 if mode == 0 else (0.10 if mode == 1 else 0.0)
+                    rarity = 0.20 / (1.0 + torch.log1p(lane_counts.to(torch.float32)))
+                    lane_scores = lane_ts + lane_prog_w * lane_prog + rarity
+
                     n_pick_lanes = min(k2, n_lanes)
                     _, win_lanes = torch.topk(lane_scores, n_pick_lanes, largest=True, sorted=False)
                     win_local = lane_best.index_select(0, win_lanes) & 0xFFFFFF

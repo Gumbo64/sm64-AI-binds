@@ -3349,6 +3349,13 @@ impl Archive {
         warmed
     }
 
+    /// v131: Mark a single cell dirty for GPU Op 10 VRAM sync (e.g. when `speed::dominated`
+    /// transitions dynamically after a milestone or `trial_cap` tightens).
+    #[inline]
+    pub(crate) fn mark_dirty_gpu(&mut self, cid: u32) {
+        self.dirty_gpu.push(cid);
+    }
+
     /// v130: Drains dirty cell IDs for incremental GPU Thompson Op 10 VRAM sync.
     /// First call returns `(true, all_cells)` to initialize the GPU session cleanly.
     pub(crate) fn take_dirty_gpu(&mut self) -> (bool, Vec<u32>) {

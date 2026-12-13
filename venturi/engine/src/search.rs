@@ -2835,13 +2835,17 @@ pub struct Search {
     visit_hist: [(u64, u64); 4],
     /// Selected-cell temporal window quartiles `Q1..Q4` `(picks, improved)` across `[from .. cap]`.
     time_quart: [(u64, u64); 4],
-    /// v130: Full-Archive Exact GPU Thompson Sampling client (Op 10 on `:18099`).
+    /// v131: Full-Archive Hierarchical GPU Thompson Sampling client (Op 10 on `:18099`).
     gpu_ts: Option<Arc<crate::gpu_seed::GpuSidecarClient>>,
     gpu_ts_sid: u64,
     gpu_q_main: std::collections::VecDeque<usize>,
     gpu_q_explore: std::collections::VecDeque<usize>,
+    gpu_q_escape: std::collections::VecDeque<usize>,
+    gpu_q_window: (u32, u32),
     gpu_ts_calls: u64,
     gpu_ts_us: u64,
+    gpu_ts_picks: u64,
+    gpu_ts_rej: u64,
     pub ga: GaStats,
     /// Per objective kind, for GA learning and the stats.
     pub kinds: BTreeMap<&'static str, KindStats>,
@@ -3431,6 +3435,8 @@ impl Search {
         self.archive = new_archive;
         self.gpu_q_main.clear();
         self.gpu_q_explore.clear();
+        self.gpu_q_escape.clear();
+        self.gpu_q_window = (0, 0);
         self.stage_kinds.clear();
         self.stage_kinds_arc.clear();
         let mut replayed = 0usize;
@@ -3488,8 +3494,12 @@ impl Search {
             gpu_ts_sid: ((std::process::id() as u64) << 32) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             gpu_q_main: std::collections::VecDeque::new(),
             gpu_q_explore: std::collections::VecDeque::new(),
+            gpu_q_escape: std::collections::VecDeque::new(),
+            gpu_q_window: (0, 0),
             gpu_ts_calls: 0,
             gpu_ts_us: 0,
+            gpu_ts_picks: 0,
+            gpu_ts_rej: 0,
             ga: Default::default(),
             kinds: BTreeMap::new(),
             stage_kinds: BTreeMap::new(),
@@ -4490,15 +4500,28 @@ impl Search {
         cell
     }
 
-    /// v130: Full-Archive Exact GPU Thompson Sampling via Op 10 (`:18099`).
-    /// Evaluates 100% of eligible cells + all active Lens lanes in ~0.7 ms per
-    /// 64-pick refill batch (~11 us/pick amortized); returns `None` cleanly if
-    /// unavailable or archive < 256 cells (seamless CPU fallback).
+    /// v131: Full-Archive Hierarchical GPU Thompson Sampling via Op 10 (`:18099`).
+    /// Evaluates 100% of eligible cells (with dynamic `speed::dominated` invalidation
+    /// & frontier/guide progress prior) + true 2-level hierarchical GPU Lens Thompson
+    /// across all active `(group, lane)` buckets; returns `None` cleanly if unavailable
+    /// or archive < 256 cells (seamless CPU fallback).
     fn select_gpu_thompson(&mut self, mode: u32, from: u32, to: u32) -> Option<usize> {
         let client = self.gpu_ts.as_ref()?.clone();
         if self.archive.cells.len() < 256 {
             return None;
         }
+        let lo = from.max(self.archive.trial_from);
+        let mut hi = if to > 0 { to.saturating_add(1) } else { u32::MAX };
+        if self.archive.trial_cap < hi {
+            hi = self.archive.trial_cap;
+        }
+        if self.gpu_q_window != (lo, hi) {
+            self.gpu_q_main.clear();
+            self.gpu_q_explore.clear();
+            self.gpu_q_escape.clear();
+            self.gpu_q_window = (lo, hi);
+        }
+
         let goal = self.archive.trial_goal;
         let is_valid = |arch: &Archive, sp: Option<&crate::speed::Speed>, cid: usize| -> bool {
             let Some(c) = arch.cells.get(cid) else { return false };
@@ -4511,28 +4534,56 @@ impl Search {
             !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &arch.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
         };
 
-        // Fast O(1) pop from refill queue (skipping any cell invalidated since refill).
+        // Fast O(1) pop from mode-dedicated refill queue; mark any newly-invalidated
+        // cell dirty so GPU flips `elig=0` on the very next batch (eliminates the v130
+        // `sp.dominated` 96%-rejection feedback loop!).
         {
-            let q = if mode == 0 { &mut self.gpu_q_main } else { &mut self.gpu_q_explore };
+            let q = match mode {
+                0 => &mut self.gpu_q_main,
+                1 => &mut self.gpu_q_explore,
+                _ => &mut self.gpu_q_escape,
+            };
             while let Some(cid) = q.pop_front() {
                 if is_valid(&self.archive, self.speed.as_ref(), cid) {
                     return Some(cid);
                 }
+                self.gpu_ts_rej += 1;
+                self.archive.mark_dirty_gpu(cid as u32);
             }
         }
 
-        // Refill batch of 64 exact global + lens-stratified picks from RTX GPU!
+        // Refill batch of 64 exact global + 2-level hierarchical lens-stratified picks from RTX GPU!
         let (reset, dirty_ids) = self.archive.take_dirty_gpu();
         let mut deltas = Vec::with_capacity(dirty_ids.len());
+        let sp_ref = self.speed.as_ref();
         for cid in dirty_ids {
             let Some(c) = self.archive.cells.get(cid as usize) else { continue };
             let met = goal.is_some_and(|tg| {
                 tg.met_cell(&c.key, c.busy, c.pos, &self.archive.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
             });
-            let elig = !c.dominated && !c.busy && !met;
-            let off_route = self.speed.as_ref().is_some_and(|sp| sp.route.index_of(&c.key).is_none());
+            let sp_dom = sp_ref.is_some_and(|sp| sp.dominated(&self.archive, c));
+            let elig = !c.dominated && !c.busy && !met && !sp_dom;
+            let off_route = sp_ref.is_some_and(|sp| sp.route.index_of(&c.key).is_none());
             let flags = u32::from(elig) | (u32::from(off_route) << 1);
             let lane_hash = ((c.group as u32) << 16) ^ (c.lane & 0xFFFF);
+            let prog = if let Some(crate::config::TrialGoal::Coins { n, .. }) = goal {
+                (c.coins.max(0) as f32 / (n.max(1) as f32)).clamp(0.0, 1.0)
+            } else if let Some(sp) = sp_ref
+                && sp.route.guide_mode
+                && let Some((t, d)) = sp.route.guide_anchor(&self.archive, c)
+            {
+                let frac = (t as f32 / (sp.route.pts.len().max(1) as f32)).clamp(0.0, 1.0);
+                let prox = (1.0 - d / 1500.0).clamp(0.0, 1.0);
+                (0.75 * frac + 0.25 * prox).clamp(0.0, 1.0)
+            } else {
+                let g = &self.archive.groups[c.group as usize];
+                let lp = g.lanes.get(c.lane as usize).map_or(0, |l| l.prog);
+                if g.max_prog > 0 {
+                    (lp.max(0) as f32 / (g.max_prog as f32)).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                }
+            };
             deltas.push(crate::gpu_seed::ThompsonDelta {
                 cell_id: cid,
                 a: (c.a0 + c.succ).max(1e-3),
@@ -4541,12 +4592,8 @@ impl Search {
                 frames: c.frames,
                 lane_hash,
                 flags,
+                prog,
             });
-        }
-        let lo = from.max(self.archive.trial_from);
-        let mut hi = if to > 0 { to.saturating_add(1) } else { u32::MAX };
-        if self.archive.trial_cap < hi {
-            hi = self.archive.trial_cap;
         }
         let seed: u32 = self.rng.random();
         let Ok((gpu_us, _n_elig, picks)) = client.thompson_batch(
@@ -4564,14 +4611,27 @@ impl Search {
         };
         self.gpu_ts_calls += 1;
         self.gpu_ts_us += gpu_us as u64;
+        self.gpu_ts_picks += picks.len() as u64;
 
-        let q = if mode == 0 { &mut self.gpu_q_main } else { &mut self.gpu_q_explore };
+        let mut rejected_now = Vec::new();
+        let q = match mode {
+            0 => &mut self.gpu_q_main,
+            1 => &mut self.gpu_q_explore,
+            _ => &mut self.gpu_q_escape,
+        };
         for cid in picks {
             if is_valid(&self.archive, self.speed.as_ref(), cid) {
                 q.push_back(cid);
+            } else {
+                self.gpu_ts_rej += 1;
+                rejected_now.push(cid as u32);
             }
         }
-        q.pop_front()
+        let out = q.pop_front();
+        for rcid in rejected_now {
+            self.archive.mark_dirty_gpu(rcid);
+        }
+        out
     }
 
     /// The base cell of the next expansion.
@@ -4600,14 +4660,13 @@ impl Search {
         {
             return Some(self.note_select_arm(cell, 5));
         }
-        // v130: Full-Archive Exact GPU Thompson Sampling (Op 10 on `:18099`):
-        // - 75% on explore / trial / frontier (100% global + lens-stratified coverage)
-        // - 50% on speed route mode (breaks top-10 route-cell collapse while keeping
-        //   50% targeted route-gap anchoring).
+        // v131: Full-Archive Hierarchical GPU Thompson Sampling (Op 10 on `:18099`):
+        // - 75% on explore / trial / frontier (100% global + 2-level hierarchical Lens TS)
+        // - 65% on speed route mode (now frontier/guide-aware with zero sp.dominated rejects).
         if self.gpu_ts.is_some() && self.archive.cells.len() >= 256 {
             let (gpu_prob, mode) = match &self.speed {
                 Some(_) if explore => (0.75, 1u32),
-                Some(_) if self.cfg.speed.select_route => (0.50, 0u32),
+                Some(_) if self.cfg.speed.select_route => (0.65, 0u32),
                 _ => (0.75, 0u32),
             };
             if self.rng.random_bool(gpu_prob)
@@ -7134,7 +7193,17 @@ impl Search {
             })
             .collect();
         let gpu_tag = if self.gpu_ts_calls > 0 {
-            format!(" | gpu_op10={}calls/{}us", self.gpu_ts_calls, self.gpu_ts_us / self.gpu_ts_calls)
+            let rej_pct = if self.gpu_ts_picks > 0 {
+                100.0 * self.gpu_ts_rej as f64 / self.gpu_ts_picks as f64
+            } else {
+                0.0
+            };
+            format!(
+                " | gpu_op10={}calls/{}us(rej={:.1}%)",
+                self.gpu_ts_calls,
+                self.gpu_ts_us / self.gpu_ts_calls,
+                rej_pct
+            )
         } else {
             String::new()
         };

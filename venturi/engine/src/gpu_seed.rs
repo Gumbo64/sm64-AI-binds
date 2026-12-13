@@ -28,7 +28,7 @@ pub const OP_GPU_RNG_SCREEN: u32 = 8;
 pub const OP_GPU_MARIO_SCATTERSHOT: u32 = 9;
 pub const OP_GPU_THOMPSON_BATCH: u32 = 10;
 
-/// Incremental cell state delta sent to Op 10 (`GPU_THOMPSON_BATCH`, 28 B packed).
+/// Incremental cell state delta sent to Op 10 (`GPU_THOMPSON_BATCH`, 32 B packed).
 #[derive(Clone, Copy, Debug)]
 pub struct ThompsonDelta {
     pub cell_id: u32,
@@ -37,8 +37,10 @@ pub struct ThompsonDelta {
     pub visits: f32,
     pub frames: u32,
     pub lane_hash: u32,
-    /// `bit 0 = eligible (!dominated && !busy)`, `bit 1 = off_route`.
+    /// `bit 0 = eligible (!dominated && !busy && !sp.dominated)`, `bit 1 = off_route`.
     pub flags: u32,
+    /// Normalized frontier / guide / milestone progress prior in `[0.0, 1.0]`.
+    pub prog: f32,
 }
 
 #[inline]
@@ -329,9 +331,9 @@ pub fn connect_thompson_from_env() -> Option<Arc<GpuSidecarClient>> {
 }
 
 impl GpuSidecarClient {
-    /// v130 Op 10 (`GPU_THOMPSON_BATCH`): incrementally sync dirty cells into VRAM
-    /// and run exact full-archive CUDA Beta sampling (50% global top-K + 50%
-    /// Lens-stratified across all active `(group, lane)` buckets).
+    /// v131 Op 10 (`GPU_THOMPSON_BATCH`): incrementally sync dirty cells (32 B each) into
+    /// VRAM and run exact full-archive CUDA Beta sampling (50% global frontier-aware top-K
+    /// + 50% true 2-level hierarchical GPU Lens Thompson across all active `(group, lane)`).
     #[allow(clippy::too_many_arguments)]
     pub fn thompson_batch(
         &self,
@@ -345,7 +347,7 @@ impl GpuSidecarClient {
         mode: u32,
         seed: u32,
     ) -> Result<(u32, u32, Vec<usize>)> {
-        let mut req = Vec::with_capacity(40 + deltas.len() * 28);
+        let mut req = Vec::with_capacity(40 + deltas.len() * 32);
         req.extend_from_slice(&session_id.to_le_bytes());
         req.extend_from_slice(&(u32::from(reset)).to_le_bytes());
         req.extend_from_slice(&n_total.to_le_bytes());
@@ -363,6 +365,7 @@ impl GpuSidecarClient {
             req.extend_from_slice(&d.frames.to_le_bytes());
             req.extend_from_slice(&d.lane_hash.to_le_bytes());
             req.extend_from_slice(&d.flags.to_le_bytes());
+            req.extend_from_slice(&d.prog.to_le_bytes());
         }
         let rep = self.call(OP_GPU_THOMPSON_BATCH, &req)?;
         if rep.len() < 12 {
