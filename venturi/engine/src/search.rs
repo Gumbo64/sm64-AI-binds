@@ -4703,6 +4703,41 @@ impl Search {
         self.gpu_q_window = (0, 0);
     }
 
+    fn pack_thompson(&mut self) -> (bool, Vec<crate::gpu_seed::ThompsonDelta>) {
+        let goal = self.archive.trial_goal;
+        let (reset, dirty_ids) = self.archive.take_dirty_gpu();
+        let mut deltas = Vec::with_capacity(dirty_ids.len());
+        let sp_ref = self.speed.as_ref();
+        for cid in dirty_ids {
+            let Some(c) = self.archive.cells.get(cid as usize) else { continue };
+            let met = goal.is_some_and(|tg| {
+                tg.met_cell(&c.key, c.busy, c.pos, &self.archive.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
+            });
+            let sp_dom = sp_ref.is_some_and(|sp| sp.dominated(&self.archive, c));
+            let elig = !c.dominated && !c.busy && !met && !sp_dom;
+            let off_route = sp_ref.is_some_and(|sp| sp.route.index_of(&c.key).is_none());
+            let cost = self.rollout_costs.get(cid as usize).copied().unwrap_or_default();
+            let lane_hash = ((c.group as u32) << 16) ^ (c.lane & 0xFFFF);
+            deltas.push(crate::gpu_seed::ThompsonDelta {
+                cell_id: cid,
+                a: (c.a0 + c.succ).max(1e-3),
+                b: (c.b0 + c.visits - c.succ).max(1e-3),
+                visits: c.visits,
+                frames: c.frames,
+                lane_hash,
+                flags: cost.flags(elig, off_route),
+                // All dirty rows in a lane carry the same current snapshot.
+                prog: if self.ts_frontier {
+                    self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
+                        .map_or(0.0, |l| lane_gain_word(l.succ, l.visits, self.ts_arrivals))
+                } else {
+                    0.0
+                },
+            });
+        }
+        (reset, deltas)
+    }
+
     /// Op 10 uses observed expansion costs and hierarchical Thompson draws.
     fn select_gpu_thompson(&mut self, mode: u32, from: u32, to: u32) -> Option<usize> {
         let client = self.gpu_ts.as_ref()?.clone();
@@ -4752,55 +4787,30 @@ impl Search {
         }
 
         // Refill batch of 64 exact global + 2-level hierarchical lens-stratified picks from RTX GPU!
-        let pack_start = Instant::now();
-        let (reset, dirty_ids) = self.archive.take_dirty_gpu();
-        let mut deltas = Vec::with_capacity(dirty_ids.len());
-        let sp_ref = self.speed.as_ref();
-        for cid in dirty_ids {
-            let Some(c) = self.archive.cells.get(cid as usize) else { continue };
-            let met = goal.is_some_and(|tg| {
-                tg.met_cell(&c.key, c.busy, c.pos, &self.archive.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
-            });
-            let sp_dom = sp_ref.is_some_and(|sp| sp.dominated(&self.archive, c));
-            let elig = !c.dominated && !c.busy && !met && !sp_dom;
-            let off_route = sp_ref.is_some_and(|sp| sp.route.index_of(&c.key).is_none());
-            let cost = self.rollout_costs.get(cid as usize).copied().unwrap_or_default();
-            let lane_hash = ((c.group as u32) << 16) ^ (c.lane & 0xFFFF);
-            deltas.push(crate::gpu_seed::ThompsonDelta {
-                cell_id: cid,
-                a: (c.a0 + c.succ).max(1e-3),
-                b: (c.b0 + c.visits - c.succ).max(1e-3),
-                visits: c.visits,
-                frames: c.frames,
-                lane_hash,
-                flags: cost.flags(elig, off_route),
-                // All dirty rows in a lane carry the same current snapshot.
-                prog: if self.ts_frontier {
-                    self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
-                        .map_or(0.0, |l| lane_gain_word(l.succ, l.visits, self.ts_arrivals))
-                } else {
-                    0.0
-                },
-            });
-        }
         let seed: u32 = self.rng.random();
-        let rpc_start = Instant::now();
-        let Ok((gpu_us, _n_elig, picks)) = client.thompson_batch(
-            self.gpu_ts_sid,
-            reset,
-            self.archive.cells.len() as u32,
-            &deltas,
-            lo,
-            hi,
-            64,
-            mode,
-            seed,
-        ) else {
+        let (mut pack_us, mut rpc_us, mut rows) = (0, 0, 0);
+        let result = client.thompson_refill(|full| {
+            let pack_start = Instant::now();
+            if full {
+                self.archive.invalidate_gpu_sync();
+            }
+            let (reset, deltas) = self.pack_thompson();
+            pack_us += pack_start.elapsed().as_micros() as u64;
+            rows += deltas.len() as u64;
+            let rpc_start = Instant::now();
+            let reply = client.thompson_batch(
+                self.gpu_ts_sid, reset, self.archive.cells.len() as u32, &deltas, lo, hi, 64, mode, seed,
+            );
+            rpc_us += rpc_start.elapsed().as_micros() as u64;
+            reply
+        });
+        let Ok((gpu_us, _n_elig, picks)) = result else {
+            self.archive.invalidate_gpu_sync();
             return None;
         };
-        self.gpu_ts_rpc_us += rpc_start.elapsed().as_micros() as u64;
-        self.gpu_ts_pack_us += (rpc_start - pack_start).as_micros() as u64;
-        self.gpu_ts_deltas += deltas.len() as u64;
+        self.gpu_ts_rpc_us += rpc_us;
+        self.gpu_ts_pack_us += pack_us;
+        self.gpu_ts_deltas += rows;
         self.gpu_ts_calls += 1;
         self.gpu_ts_us += gpu_us as u64;
         self.gpu_ts_picks += picks.len() as u64;

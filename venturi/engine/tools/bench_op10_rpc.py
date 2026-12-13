@@ -88,7 +88,7 @@ def measure(addr):
         return reference
 
 
-def run(script):
+def run(script, measure=measure):
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         addr = probe.getsockname()

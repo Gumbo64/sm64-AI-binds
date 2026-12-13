@@ -1,4 +1,4 @@
-"""Offline GPU regression tests for the Op 10 wire handler. No server required."""
+"""GPU regression tests for Op 10, including a private loopback server."""
 import struct
 import unittest
 
@@ -308,6 +308,45 @@ class Thompson(unittest.TestCase):
         self.assertTrue((self.request(100, lo=0x80000000) >= 50).all())
         self.assertEqual(len(self.request(70000, k=1)), 1)
         self.assertEqual(len(self.request(100, reset=True)), 0)
+
+    def test_v143_unknown_delta_neither_scores_nor_allocates(self):
+        sessions = set(self.engine._ts_sessions)
+        calls = self.engine.op_stats["op10_thompson_batch"]["calls"]
+        for n in (0, 1):
+            hdr = struct.pack(gpu.OP10_HDR_FMT, 93331, 0, 256, n, 0, 0, 64, 0, 0)
+            reply = self.engine.handle_op10(hdr + archive(256)[:n].tobytes())
+            self.assertEqual(struct.unpack("<III", reply), (0xFFFFFFFF, 0, 0))
+        self.assertEqual(set(self.engine._ts_sessions), sessions)
+        self.assertEqual(self.engine.op_stats["op10_thompson_batch"]["calls"], calls)
+
+    def test_v143_eviction_rpc(self):
+        import socket
+        from bench_op10_rpc import rpc, run
+
+        def measure(addr):
+            with socket.create_connection(addr, timeout=10) as sock:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+                def batch(sid, reset, rows):
+                    hdr = struct.pack(gpu.OP10_HDR_FMT, sid, reset, 512, len(rows), 0, 0, 64, 0, 42)
+                    return rpc(sock, 10, hdr + rows.tobytes())
+
+                a, b = archive(512), archive(512)
+                a["flags"][256:] = b["flags"][:256] = 0
+                batch(1, True, a)
+                for sid in range(2, gpu.MAX_SESSIONS + 2):
+                    batch(sid, True, b)
+                a["flags"][0] = 0
+                reply = batch(1, False, a[:1])
+                self.assertEqual(reply, gpu.OP10_NEED_FULL)
+                for reset, rows in [(True, a), (False, a[:0])]:
+                    reply = batch(1, reset, rows)
+                    self.assertEqual(struct.unpack_from("<III", reply)[1:], (64, 255))
+                    ids = np.frombuffer(reply, "<u4", offset=12)
+                    self.assertEqual(len(ids), 64)
+                    self.assertTrue(((ids > 0) & (ids < 256)).all())
+                rpc(sock, 7, b"")
+
+        run(gpu.__file__, measure)
 
     def test_v142_graph_pool_shared_across_sessions_and_modes(self):
         rows = archive(8192, 64)

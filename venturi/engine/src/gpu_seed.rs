@@ -99,12 +99,13 @@ fn connect_bounded(addr: &str, timeout: Duration) -> std::io::Result<TcpStream> 
 
 pub struct GpuSidecarClient {
     addr: String,
+    supports_resend: bool,
     pub stats: Arc<GpuSidecarStats>,
 }
 
 impl GpuSidecarClient {
     pub fn new(addr: impl Into<String>) -> Self {
-        Self { addr: addr.into(), stats: Arc::new(GpuSidecarStats::default()) }
+        Self { addr: addr.into(), supports_resend: false, stats: Arc::new(GpuSidecarStats::default()) }
     }
 
     pub fn call(&self, op: u32, payload: &[u8]) -> Result<Vec<u8>> {
@@ -321,19 +322,37 @@ impl SeedSource for GpuScattershotSeedSource {
 /// advertising Op 10 (`GPU_THOMPSON_BATCH`), else `None` (clean CPU fallback).
 pub fn connect_thompson_from_env() -> Option<Arc<GpuSidecarClient>> {
     let addr = obrrt_core::flags::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty())?;
-    let client = Arc::new(GpuSidecarClient::new(addr.clone()));
-    let info_bytes = client.call(OP_INFO, &[]).ok()?;
-    let info_str = std::str::from_utf8(&info_bytes).ok()?;
-    if !info_str.contains("10") {
+    let mut client = GpuSidecarClient::new(addr.clone());
+    let info: serde_json::Value = serde_json::from_slice(&client.call(OP_INFO, &[]).ok()?).ok()?;
+    if !info["ops"].as_array()?.iter().any(|op| op == OP_GPU_THOMPSON_BATCH) {
         return None;
     }
-    let supports_frontier = serde_json::from_slice::<serde_json::Value>(&info_bytes)
-        .is_ok_and(|info| info["op10_discounted_lane_gain"] == true);
-    println!("GPU Thompson Op 10 connected at {addr} (full-archive global + lens-stratified sampling active) supports_frontier={supports_frontier}");
-    Some(client)
+    client.supports_resend = info["op10_need_full"] == true;
+    let supports_frontier = info["op10_discounted_lane_gain"] == true;
+    println!("GPU Thompson Op 10 connected at {addr} supports_frontier={supports_frontier} incremental={}", client.supports_resend);
+    Some(Arc::new(client))
 }
 
 impl GpuSidecarClient {
+    /// Older servers cannot detect an evicted mirror, so always reset there.
+    /// A v143 miss retries once, keeping the original sampling parameters.
+    pub(crate) fn thompson_refill(
+        &self,
+        mut send: impl FnMut(bool) -> Result<(u32, u32, Vec<usize>)>,
+    ) -> Result<(u32, u32, Vec<usize>)> {
+        let mut full = !self.supports_resend;
+        loop {
+            let reply = send(full)?;
+            if reply.0 != u32::MAX {
+                return Ok(reply);
+            }
+            if full || reply.1 != 0 || !reply.2.is_empty() {
+                bail!("invalid Op 10 resend request");
+            }
+            full = true;
+        }
+    }
+
     /// v131 Op 10 (`GPU_THOMPSON_BATCH`): incrementally sync dirty cells (32 B each) into
     /// VRAM and run cost-aware CUDA Beta sampling (50% global top-K
     /// + 50% true 2-level hierarchical GPU Lens Thompson across all active `(group, lane)`).
@@ -377,6 +396,10 @@ impl GpuSidecarClient {
         let gpu_us = u32::from_le_bytes(rep[0..4].try_into().unwrap());
         let k_out = u32::from_le_bytes(rep[4..8].try_into().unwrap()) as usize;
         let n_elig = u32::from_le_bytes(rep[8..12].try_into().unwrap());
+        // OP10_NEED_FULL is exactly (UINT32_MAX, 0, 0), never valid on reset.
+        if gpu_us == u32::MAX && (reset || rep.len() != 12 || k_out != 0 || n_elig != 0) {
+            bail!("unexpected Op 10 resend reply");
+        }
         if rep.len() < 12 + k_out * 4 {
             bail!("Op 10 reply truncated: {} < {}", rep.len(), 12 + k_out * 4);
         }
@@ -415,6 +438,57 @@ pub fn maybe_install_from_env() -> anyhow::Result<Option<Arc<GpuSidecarClient>>>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn thompson_evicted_delta_retries_full_on_loopback() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = GpuSidecarClient::new(listener.local_addr().unwrap().to_string());
+        client.supports_resend = true;
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            for reset in [0, 1] {
+                let mut header = [0; 8];
+                socket.read_exact(&mut header).unwrap();
+                let word = |buf: &[u8], i: usize| u32::from_le_bytes(buf[i..i + 4].try_into().unwrap());
+                assert_eq!(word(&header, 0), OP_GPU_THOMPSON_BATCH);
+                let mut req = vec![0; word(&header, 4) as usize];
+                socket.read_exact(&mut req).unwrap();
+                assert_eq!((word(&req, 8), word(&req, 12), word(&req, 16)), (reset, 2, 1 + reset));
+                assert_eq!(word(&req, 36), 42);
+                let reply = if reset == 0 {
+                    vec![12, u32::MAX, 0, 0]
+                } else {
+                    assert_eq!((word(&req, 40), word(&req, 72)), (0, 1));
+                    vec![16, 321, 1, 1, 1]
+                };
+                for w in reply {
+                    socket.write_all(&w.to_le_bytes()).unwrap();
+                }
+            }
+        });
+        let row = ThompsonDelta { cell_id: 0, a: 1., b: 1., visits: 0., frames: 0, lane_hash: 0, flags: 0, prog: 0. };
+        let rows = [row, ThompsonDelta { cell_id: 1, flags: 1, ..row }];
+        let result = client.thompson_refill(|full| {
+            client.thompson_batch(17, full, 2, &rows[..1 + usize::from(full)], 0, 0, 1, 0, 42)
+        }).unwrap();
+        assert_eq!(result, (321, 1, vec![1]));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn thompson_resend_is_bounded_and_legacy_starts_full() {
+        let mut client = GpuSidecarClient::new("unused");
+        for incremental in [false, true] {
+            client.supports_resend = incremental;
+            let mut attempts = vec![];
+            let result = client.thompson_refill(|full| {
+                attempts.push(full);
+                Ok((u32::MAX, 0, vec![]))
+            });
+            assert!(result.is_err());
+            assert_eq!(attempts, if incremental { vec![false, true] } else { vec![true] });
+        }
+    }
 
     #[test]
     fn v107_sidecar_connect_is_bounded() {
