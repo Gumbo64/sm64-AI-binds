@@ -35,7 +35,7 @@ pub const COIN_INTANGIBLE_FRAMES: i32 = 10;
 const OBJ_GRAVITY: f32 = 3.0;
 /// Contact margin the plan keeps (float drift, slope).
 const MARGIN: f32 = 1.0;
-/// Frames per rollout segment and segments per candidate.
+/// Nominal frames per segment and segments per candidate.
 const SEG: usize = 8;
 const SEGS: usize = 3;
 /// Planning horizon in frames.
@@ -64,6 +64,8 @@ const CRASH_COST: f32 = 1000.0;
 const ASTRAY_COST: f32 = 3.0;
 /// Coins owed above which the exit tour is not planned (the supply turns over).
 const TOUR_MAX_NEED: usize = 8;
+/// Under four potential contacts, let the coin planner make finer turns.
+pub(super) const STACK_MIN: usize = 4;
 
 /// The floor: the plane under the rider, corrected near resting coins by
 /// their own heights (a meadow rolls, and a coin on the ground marks it).
@@ -229,7 +231,9 @@ impl Scene {
             lo = [lo[0].min(p[0]), lo[1].min(p[2])];
             hi = [hi[0].max(p[0]), hi[1].max(p[2])];
         }
-        (lo, hi)
+        // A tight turn can cross the bounding box even in the middle of
+        // a dense group. Allow one contact radius to round its edge.
+        (lo.map(|x| x - BAG_CONTACT), hi.map(|x| x + BAG_CONTACT))
     }
 }
 
@@ -441,12 +445,19 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
     let supply = last.iter().filter(|m| reach(m)).count();
     let touring = scene.exit.is_some() && scene.need <= TOUR_MAX_NEED && supply >= scene.need;
 
+    // Use sustained turns through a group. Once the bags thin out,
+    // correct sooner, keeping the same horizon and 125 candidate arcs.
+    let cuts = if scene.bags.len() >= STACK_MIN { [SEG, 2 * SEG] } else { [SEG / 2, SEG + SEG / 2] };
+    // As loose supply grows, trade burst credit for an arc that leaves
+    // more of the falling coins within reach on the next pass.
+    let bag_value = if scene.coins.len() * 2 >= scene.need { scene.bag_value * 0.5 } else { scene.bag_value };
+    let weight = if scene.need > TOUR_MAX_NEED && scene.bag_value == 0.0 { 2.0 } else { 1.0 };
     let mut best: Option<(f32, [i32; SEGS], usize)> = None;
     for a in RATES {
         for b in RATES {
             for c in RATES {
                 let rates = [a, b, c];
-                let r = rollout(scene, &coins, &bags, |t| rates[t / SEG]);
+                let r = rollout(scene, &coins, &bags, |t| rates[usize::from(t >= cuts[0]) + usize::from(t >= cuts[1])]);
                 // A knock off the shell ends the sweep: later is less bad
                 // only so that an escape is still ranked when all arcs crash.
                 let crash = r.crash.map_or(0.0, |t| CRASH_COST * (2.0 - t as f32 / HORIZON as f32));
@@ -473,12 +484,17 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                             let (path, len) = tour(from, [exit[0], exit[2]], &pts, owed);
                             let first = path.first().map_or([exit[0], exit[2]], |&i| pts[i]);
                             let v = (r.end.v + MAX_SPEED) * 0.5;
-                            -(HORIZON as f32 + (len - PASS).max(0.0) / v + turn_frames(&r.end, first))
+                            // A future disc crossing is less certain than a pickup
+                            // inside the rollout. Budget one burst interval per
+                            // speculative pickup, even on a straight return.
+                            let reserve = owed as f32 * shell_kin::POP_CADENCE;
+                            -(HORIZON as f32 + reserve + (len - PASS).max(0.0) / v + turn_frames(&r.end, first))
                         }
                     }
                     _ => {
                         let capped = if r.picks.len() > scene.need { continue } else { r.pick_score };
-                        capped + scene.bag_value * r.bag_score + density(&r.end, last, &r.picks)
+                        let return_cost = if r.exit_at.is_some_and(|(_, n)| n != scene.need) { CRASH_COST } else { 0.0 };
+                        capped + bag_value * r.bag_score + weight * density(&r.end, last, &r.picks) - return_cost
                     }
                 };
                 let score = score - crash - ASTRAY_COST * r.astray as f32;

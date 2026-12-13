@@ -809,11 +809,27 @@ const SHELL_ROUTE_FULL_MAG: f32 = 76.0;
 /// The same on a stack: raw 66 to 69, under the `Full` band, so the
 /// overlay's hop and hold rules fly the shell with the bags.
 const SHELL_ROUTE_STACK_MAG: f32 = 60.0;
-/// Frames of a stack's travel the routed stick leads it by.
-const SHELL_STACK_LEAD: f32 = 10.0;
-/// Bags in one contact disc that are worth flying with: fewer are scattered
-/// ground targets for the coin route (each still worth a pass).
-const SHELL_STACK_MIN: usize = 12;
+/// Ground lookahead, air stand-off in frames of travel, and the height
+/// at which to allow the overlay's rising-edge hop.
+#[derive(Clone, Copy)]
+struct StackRide {
+    lead: f32,
+    /// Frames behind the centre along the facing and across it.
+    trail: [f32; 2],
+    hop_height: f32,
+}
+
+impl StackRide {
+    // Let the stack rise before committing to the heading. Ride its
+    // trailing edge, where the previous bursts are coming down.
+    const TRAIL: Self = Self {
+        lead: 4.0,
+        trail: [3.0, 5.0],
+        hop_height: shell_kin::MARIO_HEIGHT + 0.5 * shell_kin::BAG_HEIGHT,
+    };
+    // Launch early into the centre of a fast-moving pack.
+    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0 };
+}
 /// A stack further than this is a coin-route matter, not a tracking one.
 const SHELL_STACK_REACH: f32 = 700.0;
 /// Frames the routed gen-0 policy plays at most (the GA horizon).
@@ -971,10 +987,7 @@ impl ShellMeadowSweep {
         // Before cleanup, prefer a short reachable pass through multiple bags.
         // A loose coin can inherit the same neighbourhood score as a bag even
         // when steering to it would take us past the edge of the pack.
-        if s.level as u32 == obrrt_core::layout::LEVEL_SL
-            && bags.len() >= 2
-            && s.coins + SHELL_SWEEP_GAIN <= 100
-        {
+        if bags.len() >= 2 && s.coins + SHELL_SWEEP_GAIN <= 100 {
             let reach = SHELL_SWEEP_NEIGHBOR * 0.5;
             let mut best = None;
             let mut best_rate = 0.0;
@@ -1227,17 +1240,10 @@ impl ShellMeadowSweep {
         Some(if frames > 0 { shell_kin::apex_hold(s.vel[1], frames, goal) > 0 } else { goal > 0.0 })
     }
 
-    /// Coins the sweep may hold before its exit: on SL with five reds the
-    /// sixth must make 95, so 93; otherwise the hundredth coin ends it.
-    fn quota(s: &St) -> i16 {
-        if s.level as u32 == obrrt_core::layout::LEVEL_SL && s.red_coins == 5 { 93 } else { 100 }
-    }
-
-    /// Where the route ends once the quota is met: the SL return's live red
-    /// (looked up without [`St::sl_meadow_exit`]'s 60-coin floor, so the
-    /// planner can count the supply towards it earlier).
+    /// On the five-red return, reserve three two-coin pickups and the
+    /// final yellow. Look for the exit before the local cleanup phase.
     fn route_exit(s: &St) -> Option<[f32; 3]> {
-        if Self::quota(s) != 93 || s.coins > 93 {
+        if s.red_coins != 5 || s.coins > 93 {
             return None;
         }
         s.objects()
@@ -1292,7 +1298,8 @@ impl ShellMeadowSweep {
             .collect();
         let bags: Vec<Mote> = s.objects().iter().filter(near).filter(|o| Self::awake_bag(o)).map(|o| Self::mote(o, prev, older, 0)).collect();
         let samples: Vec<[f32; 3]> = coins.iter().filter(|m| m.grounded).map(|m| m.p).collect();
-        let quota = Self::quota(s);
+        let exit = Self::route_exit(s);
+        let quota = if exit.is_some() { 93 } else { 100 };
         let need = (quota - s.coins).max(0) as usize;
         // Bags are worth striking while the loose supply does not cover the quota.
         let bag_value = if coins.len() < need + SHELL_ROUTE_SPARE { SHELL_ROUTE_BAG_VALUE } else { 0.0 };
@@ -1308,7 +1315,7 @@ impl ShellMeadowSweep {
             coins,
             bags,
             need,
-            exit: Self::route_exit(s),
+            exit,
             bag_value,
             hazards: s
                 .objects()
@@ -1322,11 +1329,11 @@ impl ShellMeadowSweep {
         }
     }
 
-    /// The nearest stack of [`SHELL_STACK_MIN`] or more awake bags within
+    /// The nearest stack of [`shell_route::STACK_MIN`] or more awake bags within
     /// [`SHELL_STACK_REACH`]: its centre and its median step since `prev`.
     fn stack_track(s: &St, prev: Option<&St>) -> Option<([f32; 3], [f32; 3])> {
         let (near, n, slot) = Self::nearest_stack_slot(s)?;
-        if n < SHELL_STACK_MIN || s.hdist(near) > SHELL_STACK_REACH {
+        if n < shell_route::STACK_MIN || s.hdist(near) > SHELL_STACK_REACH {
             return None;
         }
         let mates: Vec<[f32; 3]> = s
@@ -1340,20 +1347,10 @@ impl ShellMeadowSweep {
         Some(([mean(0), mean(1), mean(2)], Self::stack_step(s, prev, slot)))
     }
 
-    /// The routed genome pad for one frame, always under the `Auto` band (the
-    /// overlay's brake rules stay out). On a stack it is under the `Full`
-    /// band too, so the overlay's A rules fly it; off one it is in the
-    /// `Full` band, which the overlay leaves alone:
-    ///
-    /// - With a stack in reach and bags still wanted, on the ground: a full
-    ///   stick at the stack's centre led by [`SHELL_STACK_LEAD`] frames of its
-    ///   travel, so the shell leaves the ground facing along a hopping stack.
-    /// - The same in the air, where the shell cannot turn: the stick in the
-    ///   facing frame that matches the stack's speed along the facing and
-    ///   closes the gap over [`SHELL_AIR_CLOSE_FRAMES`], and strafes onto it.
-    /// - Otherwise the route planner's yaw as a full stick (straight on in
-    ///   the air).
-    pub fn route_pad(s: &St, prev: Option<&St>, older: Option<&St>) -> Option<GamePad> {
+    /// The Full band suppresses automatic jumps until the pack reaches
+    /// the chosen height. In the air yaw is locked, so match the pack's
+    /// median velocity and steer towards a point behind its centre.
+    fn route_pad(s: &St, prev: Option<&St>, older: Option<&St>, ride: StackRide) -> Option<GamePad> {
         if !Self::riding(s) {
             return None;
         }
@@ -1367,16 +1364,21 @@ impl ShellMeadowSweep {
                 let (along, lateral) = frame(centre[0] - s.pos[0], centre[2] - s.pos[2]);
                 let (u_along, u_side) = frame(step[0], step[2]);
                 let v = Self::speed(s);
-                let want = (u_along + along / SHELL_AIR_CLOSE_FRAMES).clamp(-16.0, 32.0);
+                let want = (u_along + (along - ride.trail[0] * u_along) / SHELL_AIR_CLOSE_FRAMES).clamp(-16.0, 32.0);
                 let fwd = ((want - v + 0.35) / 1.5).clamp(-1.0, 1.0);
-                let side = ((u_side + lateral / SHELL_AIR_STRAFE_FRAMES) / 10.0).clamp(-1.0, 1.0);
+                let side = ((u_side + (lateral - ride.trail[1] * u_side) / SHELL_AIR_STRAFE_FRAMES) / 10.0).clamp(-1.0, 1.0);
                 // The strafe has no inertia: give it the stick first.
                 let fwd = fwd.clamp(-(1.0 - side * side).sqrt(), (1.0 - side * side).sqrt());
                 (a + side.atan2(fwd), SHELL_ROUTE_STACK_MAG * fwd.hypot(side).min(1.0).sqrt())
             }
             (Some((centre, step)), false) => {
-                let (dx, dz) = (centre[0] + SHELL_STACK_LEAD * step[0] - s.pos[0], centre[2] + SHELL_STACK_LEAD * step[2] - s.pos[2]);
-                (dx.atan2(dz), SHELL_ROUTE_STACK_MAG)
+                let (dx, dz) = (centre[0] + ride.lead * step[0] - s.pos[0], centre[2] + ride.lead * step[2] - s.pos[2]);
+                let mag = if centre[1] - s.pos[1] < ride.hop_height {
+                    SHELL_ROUTE_FULL_MAG
+                } else {
+                    SHELL_ROUTE_STACK_MAG
+                };
+                (dx.atan2(dz), mag)
             }
             (None, true) => (a, SHELL_ROUTE_FULL_MAG),
             (None, false) => (shell_route::steer(&scene)?.yaw as f32 * std::f32::consts::TAU / 65536.0, SHELL_ROUTE_FULL_MAG),
@@ -1494,26 +1496,29 @@ impl Objective for ShellMeadowSweep {
             }
         })
     }
-    /// The routed sweep as a closed-loop first-generation individual: the
-    /// planner's stick each frame, through the same overlay the GA plays
-    /// genomes through (so the recorded pads replay unchanged).
+    /// Seed the trailing and early-hop strategies only while there is a
+    /// stack to ride. Both use the same overlay as the GA.
     fn gen0_policies(&self, start: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
         if !Self::riding(start) {
             return Vec::new();
         }
-        let overlay = self.pad_overlay().expect("the sweep's overlay");
-        vec![(
-            SHELL_ROUTE_POLICY_FRAMES,
-            obrrt_core::PadPolicy::new(move |traj, played| {
+        let mut rides = vec![StackRide::TRAIL];
+        if Self::stack_track(start, None).is_some() && Self::scene(start, None, None).bag_value > 0.0 {
+            rides.push(StackRide::CENTRE);
+        }
+        rides.into_iter().map(|ride| {
+            let overlay = self.pad_overlay().expect("the sweep's overlay");
+            let policy = obrrt_core::PadPolicy::new(move |traj, played| {
                 let Some(s) = traj.last() else { return GamePad::new(0, 0, 0) };
                 let prev = traj.len().checked_sub(2).map(|i| &traj[i]);
                 let older = traj.len().checked_sub(3).map(|i| &traj[i]);
-                match Self::route_pad(s, prev, older) {
+                match Self::route_pad(s, prev, older, ride) {
                     Some(g) => overlay.pad(traj, played, g),
                     None => GamePad::new(0, 0, 0),
                 }
-            }),
-        )]
+            });
+            (SHELL_ROUTE_POLICY_FRAMES, policy)
+        }).collect()
     }
     fn pad_overlay(&self) -> Option<PadOverlay> {
         // v128: Koopa-shell meadow overlay.
@@ -2862,14 +2867,12 @@ mod tests {
         assert_eq!((m.v, m.wait, m.grounded), ([5.0, 0.0, 0.0], 0, true));
     }
 
-    /// The routed pad's bands: off a stack it is in the `Full` band (the
-    /// overlay neither brakes nor hops), on a stack under it (the overlay's
-    /// A rules fly the shell), never `Auto`; and it replays unchanged.
+    /// Only the early policy enables a hop while the stack is low.
     #[test]
     fn routed_pad_keeps_to_its_stick_bands() {
         let mut s = shell_state(40.0, RIDE_GROUND, &[]);
         s.objects = Some(std::sync::Arc::new((0..8).map(|i| loose(2 + i, [300.0, 0.0, 400.0 + 80.0 * i as f32])).collect()));
-        let g = ShellMeadowSweep::route_pad(&s, None, None).expect("riding with coins ahead");
+        let g = ShellMeadowSweep::route_pad(&s, None, None, StackRide::CENTRE).expect("riding with coins ahead");
         assert!((SHELL_FULL_MAG..SHELL_AUTO_MAG).contains(&raw_mag(g)), "{g:?}");
         assert!(g.stick_x > 0, "coins to +x: {g:?}");
         let d = ShellMeadowSweep::new(&s).unwrap();
@@ -2879,15 +2882,33 @@ mod tests {
         // Twelve bags in one disc ahead and no loose coins: fly with the stack.
         let stack: Vec<[f32; 3]> = (0..12).map(|i| [i as f32, 0.0, 300.0]).collect();
         let on = shell_state(12.0, RIDE_GROUND, &stack);
-        let g = ShellMeadowSweep::route_pad(&on, None, None).unwrap();
+        let g = ShellMeadowSweep::route_pad(&on, None, None, StackRide::CENTRE).unwrap();
         assert!(raw_mag(g) < SHELL_FULL_MAG, "{g:?}");
         assert!(g.stick_y < 0 && g.stick_x.abs() <= 8, "at the stack, straight ahead: {g:?}");
         // Off the shell there is nothing to route.
         let mut walking = on.clone();
         walking.action = 0x0400_0440;
-        assert_eq!(ShellMeadowSweep::route_pad(&walking, None, None), None);
+        assert_eq!(ShellMeadowSweep::route_pad(&walking, None, None, StackRide::CENTRE), None);
         assert!(d.gen0_policies(&walking).is_empty());
-        assert_eq!(d.gen0_policies(&on).len(), 1);
+        let policies = d.gen0_policies(&on);
+        assert_eq!(policies.len(), 2);
+        let pad = |i: usize| policies[i].1.pad(std::slice::from_ref(&on), &[]);
+        assert!(raw_mag(pad(0)) >= SHELL_FULL_MAG);
+        assert_eq!(pad(1), g);
+        assert_eq!(d.gen0_policies(&s).len(), 1);
+    }
+
+    #[test]
+    fn small_stack_policies_split_at_takeoff_and_release_when_scattered() {
+        let stack = |n, height| shell_state(12.0, RIDE_GROUND, &vec![[0.0, height, 100.0]; n]);
+        let low = stack(4, 90.0);
+        let d = ShellMeadowSweep::new(&low).unwrap();
+        let policies = d.gen0_policies(&low);
+        let jumps = |i: usize, state: &St| policies[i].1.pad(std::slice::from_ref(state), &[]).button & A_BUTTON != 0;
+        assert!(!jumps(0, &low));
+        assert!(jumps(1, &low));
+        assert!(jumps(0, &stack(4, 200.0)));
+        assert_eq!(d.gen0_policies(&stack(3, 90.0)).len(), 1);
     }
 
     /// In the air over a stack the routed stick matches the stack's own
@@ -2902,10 +2923,10 @@ mod tests {
             s
         };
         // 20 a frame along +z, dead ahead: full forward stick.
-        let g = ShellMeadowSweep::route_pad(&at(0.0, 60.0, 100), Some(&at(0.0, 40.0, 99)), None).unwrap();
+        let g = ShellMeadowSweep::route_pad(&at(0.0, 60.0, 100), Some(&at(0.0, 40.0, 99)), None, StackRide::CENTRE).unwrap();
         assert!(g.stick_y < -50 && g.stick_x.abs() <= 8, "{g:?}");
         // 10 a frame towards +x (yaw + 90 deg): the strafe takes the stick.
-        let g = ShellMeadowSweep::route_pad(&at(60.0, 0.0, 100), Some(&at(50.0, 0.0, 99)), None).unwrap();
+        let g = ShellMeadowSweep::route_pad(&at(60.0, 0.0, 100), Some(&at(50.0, 0.0, 99)), None, StackRide::CENTRE).unwrap();
         assert!(g.stick_x > 50, "{g:?}");
         assert!(raw_mag(g) < SHELL_FULL_MAG);
     }
