@@ -1869,6 +1869,11 @@ pub struct SLMeadowHarvest {
     /// and were bucketed as "harvest" anyway.
     #[serde(default = "default_meadow_min_coins")]
     pub min_coins: i16,
+    /// v127: `true` keys loose meadow coin supply (`<20 / 20..54 / 55..84 / >=85`
+    /// or `coins >= 75`, strictly `<= 4v`), so fast 1-bag drive-bys never overwrite
+    /// 15-bag cluster pops across `c=10..84`.
+    #[serde(default)]
+    pub pop_tiers: bool,
 }
 
 fn default_true_meadow() -> bool {
@@ -1918,15 +1923,27 @@ impl SLMeadowHarvest {
         if !self.in_meadow(st.pos) && !((bags >= 2 || coins >= 8) && near) {
             return None;
         }
-        let copies = bags + coins;
-        let harvest = if st.coins >= 85 || (st.coins >= 70 && st.pos[0] > self.max_xz[0]) {
-            3
-        } else if copies >= 25 || coins >= 15 {
-            2
-        } else if copies >= 10 {
-            1
+        let harvest = if self.pop_tiers {
+            if st.coins >= 85 || (st.coins >= 70 && st.pos[0] > self.max_xz[0]) || coins >= 85 || st.coins >= 75 {
+                3
+            } else if coins >= 55 {
+                2
+            } else if coins >= 20 {
+                1
+            } else {
+                0
+            }
         } else {
-            0
+            let copies = bags + coins;
+            if st.coins >= 85 || (st.coins >= 70 && st.pos[0] > self.max_xz[0]) {
+                3
+            } else if copies >= 25 || coins >= 15 {
+                2
+            } else if copies >= 10 {
+                1
+            } else {
+                0
+            }
         };
         if !self.coin_tier {
             return Some(harvest);
@@ -2023,6 +2040,18 @@ pub fn last_coin_rem_tier4(coins: i16) -> i32 {
     }
 }
 
+/// v127: 5-tier variant separating 97c / 98c / 99c so `(c=98, rc=7)` (double-cutscene
+/// trap) never merges with `(c=97, rc=7)` (`5 * 3 = 15v <= 16v`).
+pub fn last_coin_rem_tier5(coins: i16) -> i32 {
+    match coins {
+        c if c >= 99 => 4,
+        98 => 3,
+        97 => 2,
+        95..=96 => 1,
+        _ => 0,
+    }
+}
+
 /// v116: 2-bucket variant of [`last_coin_red_bucket`] (`< 7 / >= 7` reds).
 pub fn last_coin_red_bucket2(reds: i16) -> i32 {
     (reds >= 7) as i32
@@ -2064,7 +2093,11 @@ impl SLMeadowLastCoin {
         {
             return None;
         }
-        let tier = if self.coin_tiers == 4 { last_coin_rem_tier4(st.coins) } else { last_coin_rem_tier(st.coins) };
+        let tier = match self.coin_tiers {
+            4 => last_coin_rem_tier4(st.coins),
+            5 => last_coin_rem_tier5(st.coins),
+            _ => last_coin_rem_tier(st.coins),
+        };
         let (buckets, red) = if self.red_buckets == 2 {
             (2, last_coin_red_bucket2(st.red_coins))
         } else {
@@ -2503,6 +2536,41 @@ mod sl_meadow_harvest_tests {
         assert_eq!(key(&t, &sl(meadow, 40, 4, 20)), Some(2));
         assert_eq!(key(&t, &sl(meadow, 65, 4, 20)), Some(2), "no 60c split");
         assert_eq!(key(&t, &sl(meadow, 90, 0, 5)), Some(3));
+    }
+
+    #[test]
+    fn v127_sl_meadow_harvest_pop_tiers_and_last_coin_5_tiers() {
+        let t = Tree::load(
+            r#"{"kind":"Root","params":{"grid_log2":10},"children":[
+                {"kind":"SLMeadowHarvest","name":"SLMeadowHarvest","params":{"coin_tier":false,"pop_tiers":true,"min_coins":10}}]}"#,
+        )
+        .unwrap();
+        let meadow = [-2400.0, 1177.0, -4200.0];
+        // Distinguishes 1-bag pop (5 loose) vs 6-bag pop (30) vs 13-bag pop (65) vs 18-bag pop (90).
+        assert_eq!(key(&t, &sl(meadow, 10, 28, 5)), Some(0));
+        assert_eq!(key(&t, &sl(meadow, 15, 22, 30)), Some(1));
+        assert_eq!(key(&t, &sl(meadow, 25, 15, 65)), Some(2));
+        assert_eq!(key(&t, &sl(meadow, 35, 10, 90)), Some(3));
+
+        // SLMeadowLastCoin coin_tiers=5 x red_buckets=3 separates (97,7), (98,7), (99,8).
+        let t2 = Tree::load(
+            r#"{"kind":"Root","params":{"grid_log2":10},"children":[
+                {"kind":"SLMeadowLastCoin","name":"SLMeadowLastCoin","params":{"min_coins":85,"max_coins":99,"coin_tiers":5,"red_buckets":3}}]}"#,
+        )
+        .unwrap();
+        let mk = |c: i16, rc: i16| {
+            let mut s = st(meadow, 0.0, 10, 1, 0);
+            s.course = 10;
+            s.coins = c;
+            s.red_coins = rc;
+            key(&t2, &s)
+        };
+        let k97_7 = mk(97, 7);
+        let k98_7 = mk(98, 7);
+        let k99_8 = mk(99, 8);
+        assert!(k97_7.is_some() && k98_7.is_some() && k99_8.is_some());
+        assert_ne!(k97_7, k98_7, "97c and 98c must never merge");
+        assert_ne!(k98_7, k99_8, "98c and 99c must never merge");
     }
 
     #[test]

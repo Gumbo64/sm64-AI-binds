@@ -825,39 +825,82 @@ impl ShellMeadowSweep {
             .collect()
     }
 
+    /// v127: live Moneybags in shell-sweep range (each pops 5 moving yellow coins).
+    fn live_bags(s: &St) -> Vec<[f32; 3]> {
+        s.objects()
+            .iter()
+            .filter(|o| {
+                o.bhv_name() == "bhvMoneybag"
+                    && (MONEYBAG_ACT_MOVE_AROUND..MONEYBAG_ACT_DISAPPEAR).contains(&o.action)
+                    && (o.pos[1] - s.pos[1]).abs() <= SHELL_SWEEP_MAX_DY
+                    && dist(o.pos, s.pos) <= SHELL_SWEEP_RADIUS
+            })
+            .map(|o| o.pos)
+            .collect()
+    }
+
     fn riding(s: &St) -> bool {
         s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
     }
 
-    /// Densest coin `(target, neighbours)` (cone-biased), or `None`.
-    pub fn densest(s: &St) -> Option<([f32; 3], usize)> {
+    /// v127: Bag-aware, shell-kinematic densest cluster `(target, neighbours, is_bag)`.
+    /// Includes unpopped `bhvMoneybag` (`w = 5.0` until `coins + live_coins >= 105`,
+    /// else `1.5`) and penalizes targets behind Mario (`cos < 0.25`) or inside the
+    /// Koopa Shell's forbidden turning circle (`R_min = fvel / 0.19635`).
+    fn densest_inner(s: &St) -> Option<([f32; 3], usize, bool)> {
         let coins = Self::live_coins(s);
-        if coins.is_empty() {
+        let bags = Self::live_bags(s);
+        if coins.is_empty() && bags.is_empty() {
             return None;
         }
+        let bag_w: f32 = if (s.coins as usize) + coins.len() < 105 { 5.0 } else { 1.5 };
         let r2 = SHELL_SWEEP_NEIGHBOR * SHELL_SWEEP_NEIGHBOR;
         let yaw = (s.yaw as f32) * std::f32::consts::TAU / 65536.0;
         let fwd = [yaw.sin(), yaw.cos()];
+        let fvel = (s.vel[0] * s.vel[0] + s.vel[2] * s.vel[2]).sqrt();
+        // Shell turn rate is capped at 0x800 (11.25 deg/f = 0.19635 rad/f).
+        let r_min = fvel / 0.19635;
+
+        let score_pt = |c: [f32; 3], is_bag: bool| -> ([f32; 3], usize, bool, f32) {
+            let n_coins = coins
+                .iter()
+                .filter(|o| {
+                    let dx = o[0] - c[0];
+                    let dz = o[2] - c[2];
+                    dx * dx + dz * dz <= r2
+                })
+                .count();
+            let n_bags = bags
+                .iter()
+                .filter(|o| {
+                    let dx = o[0] - c[0];
+                    let dz = o[2] - c[2];
+                    dx * dx + dz * dz <= r2
+                })
+                .count();
+            let n = n_coins + n_bags * 5;
+            let density = n_coins as f32 + n_bags as f32 * bag_w;
+            let (dx, dz) = (c[0] - s.pos[0], c[2] - s.pos[2]);
+            let d = (dx * dx + dz * dz).sqrt().max(1.0);
+            let cos_a = ((dx * fwd[0] + dz * fwd[1]) / d).clamp(-1.0, 1.0);
+            let sin_a = (1.0 - cos_a * cos_a).max(0.0).sqrt();
+            let in_forbidden_turn = fvel >= 20.0 && d > 100.0 && d < 2.0 * r_min * sin_a;
+            let turn_score = if cos_a < 0.25 || in_forbidden_turn { -8.0 } else { 0.5 };
+            let score = density + turn_score - d / 400.0;
+            (c, n, is_bag, score)
+        };
+
         coins
             .iter()
-            .map(|&c| {
-                let n = coins
-                    .iter()
-                    .filter(|o| {
-                        let dx = o[0] - c[0];
-                        let dz = o[2] - c[2];
-                        dx * dx + dz * dz <= r2
-                    })
-                    .count();
-                let (dx, dz) = (c[0] - s.pos[0], c[2] - s.pos[2]);
-                let d = (dx * dx + dz * dz).sqrt().max(1.0);
-                let in_cone = (dx * fwd[0] + dz * fwd[1]) / d > 0.0;
-                // Density dominates; cone bonus < 1 neighbour; distance breaks ties.
-                let score = n as f32 + if in_cone { 0.5 } else { 0.0 } - d / (4.0 * SHELL_SWEEP_RADIUS);
-                (c, n, score)
-            })
-            .max_by(|a, b| a.2.total_cmp(&b.2))
-            .map(|(c, n, _)| (c, n))
+            .map(|&c| score_pt(c, false))
+            .chain(bags.iter().map(|&b| score_pt(b, true)))
+            .max_by(|a, b| a.3.total_cmp(&b.3))
+            .map(|(c, n, is_bag, _)| (c, n, is_bag))
+    }
+
+    /// Densest coin/bag target `(target, weighted_neighbours)` (kinematic-biased), or `None`.
+    pub fn densest(s: &St) -> Option<([f32; 3], usize)> {
+        Self::densest_inner(s).map(|(c, n, _)| (c, n))
     }
 }
 
@@ -879,7 +922,7 @@ impl Objective for ShellMeadowSweep {
             && s.coins < 100
             && !s.has_star(self.course, 6)
             && Self::riding(s)
-            && Self::live_coins(s).len() >= SHELL_SWEEP_MIN_COINS
+            && (Self::live_coins(s).len() + Self::live_bags(s).len() * 5) >= SHELL_SWEEP_MIN_COINS
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 240 })
@@ -893,19 +936,27 @@ impl Objective for ShellMeadowSweep {
             return Eta::Done;
         }
         let live = Self::live_coins(s);
-        if live.len() < 3 && s.coins > start.coins {
+        let cur_bags = Self::live_bags(s).len();
+        let start_bags = Self::live_bags(start).len();
+        let popped = start_bags.saturating_sub(cur_bags);
+        let need_supply = (s.coins as usize) + live.len() < 105;
+        if start_bags >= 4 && popped >= 4 && need_supply {
+            return Eta::Done;
+        }
+        if live.len() < 3 && cur_bags == 0 && s.coins > start.coins {
             return Eta::Done;
         }
         if !Self::riding(s) {
             // Fell off / lost the shell mid-sweep.
             return Eta::Lost;
         }
-        let owed = (goal - s.coins).max(0) as f64;
-        let travel = match Self::densest(s) {
-            Some((c, _)) => frames_for(dist(s.pos, c)),
+        let bag_credit = if need_supply { popped as f64 * 2.5 } else { 0.0 };
+        let owed = ((goal - s.coins) as f64 - bag_credit).max(0.0);
+        let travel = match Self::densest_inner(s) {
+            Some((c, _, _)) => frames_for(dist(s.pos, c)),
             None => return Eta::Lost,
         };
-        // Coins owed dominate (each pickup drops ETA by ~COIN_FRAMES*... > any re-target jump).
+        // Coins owed (and early bag pops) dominate over re-target jumps.
         Eta::Frames(owed * SHELL_SWEEP_COIN_FRAMES * 8.0 + travel.min(40.0))
     }
     fn success_value(&self) -> f64 {
@@ -915,7 +966,14 @@ impl Objective for ShellMeadowSweep {
         true
     }
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
-        Self::densest(s).map(|(c, _)| c)
+        Self::densest_inner(s).map(|(c, _, is_bag)| {
+            // v127: match hopping Moneybag height (+20u) for midair shell jumps.
+            if is_bag && c[1] > s.pos[1] + 55.0 {
+                [c[0], c[1] + 20.0, c[2]]
+            } else {
+                c
+            }
+        })
     }
     fn exists_in(&self, s: &St) -> bool {
         s.level == self.level && s.coins < 100 && !s.has_star(self.course, 6)
@@ -1725,9 +1783,9 @@ impl MoneybagDupeOscillate {
     /// `D_SL = -24` run) keeps duplicating instead of harvesting 20 coins.
     fn harvest(&self, s: &St) -> bool {
         let bags = self.live_bags(s);
-        bags > 0
-            && (bags >= HARVEST_MIN_BAGS
-                || s.coins as i32 + self.count(s) as i32 * 5 >= DUPE_MAX_COINS as i32)
+        // v127: stop cutting off duping at 17 hidden bags (coins + count*5 >= 95);
+        // keep duping on the ring until HARVEST_MIN_BAGS awake OR >= 24 total copies.
+        bags > 0 && (bags >= HARVEST_MIN_BAGS || self.count(s) >= 24)
     }
 
     /// v115: Mario riding a Koopa Shell kills a Moneybag on contact at ground
@@ -1790,7 +1848,10 @@ impl Objective for MoneybagDupeOscillate {
         // kill bags and collect coins instead of duping more.
         let pool_full = self.count(start) >= DUPE_MAX_BAGS;
         if self.harvest(start) || pool_full {
-            if gained >= 5 || self.bags(s).any(|o| o.action == MONEYBAG_ACT_DEATH) {
+            // v127: removed 1-frame fake `Done` on any pre-existing `MONEYBAG_ACT_DEATH`;
+            // require real coin gain (>=5) or >=3 newly popped live bags.
+            let popped = self.live_bags(start).saturating_sub(self.live_bags(s));
+            if gained >= 5 || popped >= 3 {
                 return Eta::Done;
             }
             if let Some(bag) = self.stomp_target(s) {
@@ -1845,9 +1906,15 @@ impl Objective for MoneybagDupeOscillate {
     fn steer_target(&self, s: &St) -> Option<[f32; 3]> {
         // Harvest phase: grab the coins a killed bag dropped, else line up
         // above the nearest awake bag to stomp it.
+        // v127: on a shell while >=8 bags remain and supply <105, keep aiming at
+        // bags (matching `eta()`) instead of pulling off onto stray loose coins.
         if self.harvest(s) || self.count(s) >= DUPE_MAX_BAGS {
-            if let Some(c) = self.harvest_coin(s) {
-                return Some(c.pos);
+            let live_coins = s.objects().iter().filter(|o| o.interact_type == INTERACT_COIN).count();
+            let focus_bags = self.riding_shell(s) && self.live_bags(s) >= 8 && (s.coins as usize + live_coins) < 105;
+            if !focus_bags {
+                if let Some(c) = self.harvest_coin(s) {
+                    return Some(c.pos);
+                }
             }
             if let Some(bag) = self.stomp_target(s) {
                 // v115: riding a shell kills the bag at ground height; aiming
@@ -1958,6 +2025,48 @@ mod tests {
         assert_eq!(d.eta(&hundred, &start96, &mut mem), Eta::Done);
         // No directive at 100 coins.
         assert!(ShellMeadowSweep::new(&hundred).is_none());
+    }
+
+    #[test]
+    fn v127_shell_meadow_sweep_sees_bags_and_avoids_behind_targets() {
+        use obrrt_core::layout::{ACT_FLAG_RIDING_SHELL, LEVEL_SL};
+        // Cold-start at 0 loose coins with awake Moneybags (like k=42 @ 101,628).
+        let bags = vec![
+            obj("bhvMoneybag", 1, [0.0, 120.0, 500.0], MONEYBAG_ACT_MOVE_AROUND, 1),
+            obj("bhvMoneybag", 2, [40.0, 120.0, 520.0], MONEYBAG_ACT_MOVE_AROUND, 1),
+        ];
+        let mut s = st(LEVEL_SL as u32, [0.0, 0.0, 0.0], bags);
+        s.course = 10;
+        s.coins = 10;
+        s.vel = [0.0, 0.0, 50.0];
+        s.yaw = 0; // +Z forward
+        s.action = ACT_FLAG_RIDING_SHELL | 0x0000_0446;
+        let d = ShellMeadowSweep::new(&s).expect("built in SL below 100c");
+        assert!(d.base_criteria(&s), "must activate on awake Moneybags with 0 loose coins");
+        let tgt = d.steer_target(&s).expect("must target hopping bag");
+        assert!((tgt[1] - 140.0).abs() < 0.01, "must add +20u midair height aim, got {tgt:?}");
+
+        // Forward coin cluster beats slightly denser cluster directly behind Mario.
+        let coin = |slot: u16, x: f32, z: f32| {
+            let mut o = obj("bhvSingleCoinGetsSpawned", slot, [x, 0.0, z], 0, 0);
+            o.interact_type = INTERACT_COIN;
+            o
+        };
+        let mut objs = Vec::new();
+        for i in 0..4u16 {
+            objs.push(coin(10 + i, 0.0, 500.0 + i as f32 * 20.0)); // 4 coins ahead
+        }
+        for i in 0..6u16 {
+            objs.push(coin(30 + i, 0.0, -500.0 - i as f32 * 20.0)); // 6 coins behind
+        }
+        let mut s2 = st(LEVEL_SL as u32, [0.0; 3], objs);
+        s2.course = 10;
+        s2.coins = 50;
+        s2.vel = [0.0, 0.0, 50.0];
+        s2.yaw = 0; // +Z forward
+        s2.action = ACT_FLAG_RIDING_SHELL | 0x0000_0446;
+        let (tgt2, _) = ShellMeadowSweep::densest(&s2).unwrap();
+        assert!(tgt2[2] > 0.0, "must prefer forward cluster over behind cluster, got {tgt2:?}");
     }
 
     /// Approach, holding, three bounces (counted in `mem`), broken with the
@@ -2431,8 +2540,9 @@ mod tests {
         five.coins = 23;
         assert_eq!(d.eta(&five, &s, &mut Mem::default()), Eta::Done);
 
-        // A bag entering MONEYBAG_ACT_DEATH completes it even before the coins are grabbed.
-        let mut dead = s.clone();
+        // v127: 1 bag in MONEYBAG_ACT_DEATH no longer triggers a 1-frame fake Done;
+        // killing >= 3 live bags (or gaining +5 coins) completes the harvest pass.
+        let mut one_dead = s.clone();
         let mut dead_objs = vec![
             bag(1, -200.0, MONEYBAG_ACT_DEATH),
             bag(2, 200.0, 2),
@@ -2442,8 +2552,15 @@ mod tests {
         for slot in 5..=(HARVEST_MIN_BAGS as u16) {
             dead_objs.push(bag(slot, 600.0 + slot as f32 * 90.0, 2));
         }
-        dead.objects = Some(std::sync::Arc::new(dead_objs));
-        assert_eq!(d.eta(&dead, &s, &mut Mem::default()), Eta::Done);
+        one_dead.objects = Some(std::sync::Arc::new(dead_objs));
+        assert!(!d.eta(&one_dead, &s, &mut Mem::default()).done());
+        let mut three_dead = s.clone();
+        let mut td_objs: Vec<Obj> = s.objects().iter().cloned().collect();
+        for o in td_objs.iter_mut().take(3) {
+            o.action = MONEYBAG_ACT_DEATH;
+        }
+        three_dead.objects = Some(std::sync::Arc::new(td_objs));
+        assert_eq!(d.eta(&three_dead, &s, &mut Mem::default()), Eta::Done);
 
         // A bag 5 coins from Mario yields a finite stomp ETA that is shorter when closer.
         let mut far = s.clone();
