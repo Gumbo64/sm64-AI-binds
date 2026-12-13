@@ -11,7 +11,7 @@ use obrrt_core::{
     target::{BoundDirective, Point, TargetVolume, add, dot, scale, sub},
 };
 
-const PEDRO: Point = [505., -4407., -721.];
+pub(super) const PEDRO: Point = [505., -4407., -721.];
 #[derive(Clone, Copy, Debug)]
 enum Goal {
     Tilt(TiltTarget, Option<Point>),
@@ -403,6 +403,78 @@ pub(super) fn pedro_ready(s: &St, remaining: u32) -> bool {
     .is_some()
 }
 
+/// Use the real truncated floor cell. A nearby point on the other side
+/// of either seam cannot support the first quarter step of the ladder.
+pub(super) fn on_pin(s: &St) -> bool {
+    s.pos.map(|v| v as i32) == [504, -4407, -720] && s.pos[1] == PEDRO[1]
+}
+
+/// Back up only if the predicted step improves the landing. Positive
+/// speed after a dusty landing would carry Mario away from the corner.
+pub(super) fn recover_pin(s: &St, remaining: u32) -> Option<GamePad> {
+    if s.action == LONG_JUMP && !on_pin(s) {
+        return land_pin(s, remaining);
+    }
+    if on_pin(s) && s.hdist(PEDRO) <= 0.75 {
+        return pedro_setup(s, remaining);
+    }
+    if s.action != LONG_JUMP_LAND
+        || s.pos[1] != PEDRO[1]
+        || !(-16.0..0.0).contains(&s.forward_vel)
+        || s.hdist(PEDRO) >= 24.
+    {
+        return None;
+    }
+    let held = walk_in(s, true);
+    let neutral = walk_in(s, false);
+    if held.min(neutral) >= (s.pos[0] - PIN[0]).hypot(s.pos[2] - PIN[1]) {
+        return None;
+    }
+    if neutral < held {
+        Some(GamePad::new(Z_TRIG, 0, 0))
+    } else {
+        let (x, y) = super::stick_for_yaw_and_mag(s.yaw.wrapping_add(i16::MIN), s.cam_yaw, 32.);
+        Some(GamePad::new(Z_TRIG, x, y))
+    }
+}
+
+/// Invert the last airborne quarter steps of a slow long jump. The first
+/// blocked step ends horizontal travel, so the floor can catch us after
+/// any of one through four steps. Require a backward landing from which
+/// the remaining ladder can still be charged.
+fn land_pin(s: &St, remaining: u32) -> Option<GamePad> {
+    use crate::moves::cannon::{coss, sins};
+    if s.action != LONG_JUMP
+        || s.vel[1] >= 0.
+        || s.pos[1] + s.vel[1] > PEDRO[1]
+        || (s.pos[1] - PEDRO[1]).abs() > 12.
+        || s.hdist(PEDRO) > 4.
+        || s.forward_vel.abs() > 3.
+        || remaining <= 1
+    {
+        return None;
+    }
+    let yaw = i32::from(s.yaw);
+    let (dx, dz) = (PIN[0] - s.pos[0], PIN[1] - s.pos[2]);
+    let forward = dx * sins(yaw) + dz * coss(yaw);
+    let side = dx * coss(yaw) - dz * sins(yaw);
+    let coast = rung(s.forward_vel, false, 0.);
+    for quarters in 1..=4 {
+        let scale = 4. / quarters as f32;
+        let speed = forward * scale;
+        let along = (speed - coast) / 1.5;
+        let lateral = side * scale / 10.;
+        let mag = along.hypot(lateral);
+        if speed >= 0. || mag > 1.1 || schedule(speed, true, (remaining - 1, false)).is_none() {
+            continue;
+        }
+        let heading = s.yaw.wrapping_add(super::solver::angle(lateral, along));
+        let (x, y) = super::stick_for_yaw_and_mag(heading, s.cam_yaw, 32. * mag);
+        return Some(GamePad::new(Z_TRIG, x, y));
+    }
+    None
+}
+
 pub(super) fn pedro_setup(s: &St, remaining: u32) -> Option<GamePad> {
     pedro_ready(s, remaining).then(|| launch_pad(s, Some((remaining, false)), RELEASES[0]))
 }
@@ -419,11 +491,16 @@ fn pedro_policies(
     let policy = move |release| {
         obrrt_core::PadPolicy::new(move |states, _| {
             let s = states.last().unwrap();
-            let pass = s
-                .objects()
-                .iter()
-                .find(|o| o.slot == slot && o.id == id)
-                .and_then(|o| pass(pendulum(o, s)));
+            let actor = s.objects().iter().find(|o| o.slot == slot && o.id == id);
+            // Keep the same ladder as RngSteer until the return is known.
+            if let Some(o) = actor
+                && s.zone() == (14, 1) && s.cam_selection & 4 != 0
+                && fast_return(o, s)
+                && let Some(pad) = recover_pin(s, (FAST_PASS - o.timer) as u32)
+            {
+                return buttons.apply(pad);
+            }
+            let pass = actor.and_then(|o| pass(pendulum(o, s)));
             buttons.apply(launch_pad(s, pass, release))
         })
     };
@@ -431,6 +508,17 @@ fn pedro_policies(
         .into_iter()
         .map(|release| (frames as usize + 9, policy(release)))
         .collect()
+}
+
+// Object time leads area time by one update.
+pub(super) const FAST_RETURN: i32 = 64 + 36;
+pub(super) const FAST_PASS: i32 = FAST_RETURN + 5 + 18;
+
+pub(super) fn fast_return(o: &Obj, s: &St) -> bool {
+    obrrt_core::version::current() == obrrt_core::version::Version::Us
+        && (64..FAST_RETURN).contains(&o.timer)
+        && o.value % 100 == 42
+        && pendulum(o, s).frames_to_reversal(36) == Some((FAST_RETURN - o.timer) as u32)
 }
 
 fn pendulum(o: &Obj, s: &St) -> TtcPendulum {
@@ -513,32 +601,43 @@ pub(super) fn bind(s: &St, mem: &[u8], b: &BoundDirective) -> Option<Box<dyn Obj
             if s.level == 14
                 && s.ttc_speed == TTC_SPEED_RANDOM
                 && s.hdist(PEDRO) < 24.
-                && (s.pos[1] - PEDRO[1]).abs() < 1.
                 && matches!(s.action, LONG_JUMP | LONG_JUMP_LAND) =>
         {
             let o = actor(slot, "bhvTTCPendulum")?;
             if !(64..=160).contains(&o.timer) {
                 return None;
             }
-            // The ladder starts on the corner. A cell that landed short
-            // first backs up at its own speed. The launch frame follows from
-            // the live bob, the ladder parity and the speed still to build.
-            let landed = s.action == LONG_JUMP_LAND;
-            let walk = if landed && s.hdist(PEDRO) > 0.75 {
-                ((s.hdist(PEDRO) - 0.5) / s.forward_vel.abs().max(1.)).ceil() as u32
+            if fast_return(o, s)
+                && s.zone() == (14, 1)
+                && s.cam_selection & 4 != 0
+                && land_pin(s, (FAST_PASS - o.timer) as u32).is_some()
+            {
+                let n = (FAST_PASS - o.timer) as u32;
+                (o, Goal::Launch(n), PEDRO, n)
             } else {
-                0
-            };
-            let (k, pending) = pass(pendulum(o, s))?;
-            let after = (k.checked_sub(walk)?, pending);
-            // A charged landing on the pass frame only has to step off.
-            let charged = landed && (s.forward_vel - LAUNCH_SPEED).abs() < 40.;
-            let n = if charged && after.0 == 0 {
-                0
-            } else {
-                schedule(s.forward_vel, landed, after)?.0
-            };
-            (o, Goal::Launch(n + walk), PEDRO, n + walk)
+                if (s.pos[1] - PEDRO[1]).abs() >= 1. {
+                    return None;
+                }
+                // The ladder starts on the corner. A cell that landed short
+                // first backs up at its own speed. The launch frame follows from
+                // the live bob, the ladder parity and the speed still to build.
+                let landed = s.action == LONG_JUMP_LAND;
+                let walk = if landed && s.hdist(PEDRO) > 0.75 {
+                    ((s.hdist(PEDRO) - 0.5) / s.forward_vel.abs().max(1.)).ceil() as u32
+                } else {
+                    0
+                };
+                let (k, pending) = pass(pendulum(o, s))?;
+                let after = (k.checked_sub(walk)?, pending);
+                // A charged landing on the pass frame only has to step off.
+                let charged = landed && (s.forward_vel - LAUNCH_SPEED).abs() < 40.;
+                let n = if charged && after.0 == 0 {
+                    0
+                } else {
+                    schedule(s.forward_vel, landed, after)?.0
+                };
+                (o, Goal::Launch(n + walk), PEDRO, n + walk)
+            }
         }
         _ => return None,
     };
@@ -641,6 +740,11 @@ impl Objective for Dynamic {
                 }
             }
             Goal::Launch(_) => {
+                if obrrt_core::version::current() == obrrt_core::version::Version::Us
+                    && (s.cam_selection ^ start.cam_selection) & 4 != 0
+                {
+                    return Eta::Lost;
+                }
                 // On the reference, the wall contact at roll 4573 precedes
                 // BACKWARD_AIR_KB by three frames. Re-evaluate the phase
                 // after each actual redraw instead of timing out at d2 = 0.

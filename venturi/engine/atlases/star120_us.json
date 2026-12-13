@@ -6994,6 +6994,19 @@
           "directive_rules": [
             {
               "min_stars": 114,
+              "max_stars": 117,
+              "has_stars": ["TTC:6", "TTC:7"],
+              "max_coins": 0,
+              "max_y": -4300,
+              "weights": {
+                "Inverse::Arc": 0.0,
+                "Inverse::Wallkick": 0.0,
+                "Inverse::RngSteer": 48.0,
+                "Inverse::DynGeo": 56.0
+              }
+            },
+            {
+              "min_stars": 114,
               "has_stars": [
                 "TTC:6",
                 "TTC:7"

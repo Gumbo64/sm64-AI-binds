@@ -1,3 +1,5 @@
+#[path = "rng_steer.rs"]
+mod rng_steer;
 use super::*;
 use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
 use obrrt_core::{Obj, geo, layout::*};
@@ -190,7 +192,7 @@ pub fn bind_for_search(
         return super::contact::bind(st, mem, binding, *slot, behavior, *mode, *pos);
     }
     match binding.kind {
-        BoundKind::RngSteer => return rng_inv::bind(st, binding),
+        BoundKind::RngSteer => return rng_steer::bind(st, binding),
         BoundKind::DynGeo => return dynamic::bind(st, mem, binding),
         BoundKind::Wallclip | BoundKind::PusherClip => return clip::bind(st, mem, binding),
         BoundKind::EnemyLure => return enemy::bind(st, mem, binding),
