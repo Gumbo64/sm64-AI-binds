@@ -279,6 +279,12 @@ impl InverseGoTo {
         })
     }
 
+    fn nearest_volume(&self, s: &St) -> Option<Volume> {
+        self.shapes.iter()
+            .filter_map(|shape| self.pose(s, shape, 0.))
+            .min_by(|a, b| dist(s.pos, a.project(s.pos)).total_cmp(&dist(s.pos, b.project(s.pos))))
+    }
+
     fn nearest(&self, s: &St) -> Option<Point> {
         self.shapes
             .iter()
@@ -415,10 +421,29 @@ impl Objective for InverseGoTo {
         if !matches!(self.kind, BoundKind::InverseGoTo | BoundKind::Arc | BoundKind::Wallkick) {
             return vec![];
         }
-        self.shapes.iter()
-            .filter_map(|shape| self.pose(s, shape, 0.))
-            .min_by(|a, b| dist(s.pos, a.project(s.pos)).total_cmp(&dist(s.pos, b.project(s.pos))))
+        self.nearest_volume(s)
             .map_or_else(Vec::new, |volume| solver::dive_policies(s, &volume, self.kind))
+    }
+    fn gen0_policies_with_buttons(
+        &self, s: &St, buttons: obrrt_core::ButtonConstraints,
+    ) -> Vec<(usize, PadPolicy)> {
+        if buttons.forbid & obrrt_core::buttons::A_BUTTON != 0 {
+            if !matches!(self.kind, BoundKind::InverseGoTo | BoundKind::Arc)
+                || s.action == obrrt_core::layout::ACT_IN_CANNON
+            {
+                return vec![];
+            }
+            // Aim through the near face so steering survives the last few
+            // frames of a rollout onto the top of a ledge.
+            return self.nearest_volume(s).map_or_else(Vec::new, |v| {
+                let target = v.center();
+                let limit = (s.hdist(target) / 24.).ceil() as usize;
+                vec![(limit.saturating_add(24).min(120), solver::climb_policy(target, buttons))]
+            });
+        }
+        self.gen0_policies(s).into_iter().map(|(n, policy)| {
+            (n, PadPolicy::new(move |states, pads| buttons.apply(policy.pad(states, pads))))
+        }).collect()
     }
     fn gen0_seeds(&self, s: &St) -> Vec<Vec<obrrt_core::GamePad>> {
         self.gen0_seeds_with_buttons(s, Default::default())
@@ -530,6 +555,45 @@ impl Objective for InverseGoTo {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn no_a_policies_recover_dive_and_reach_raised_box() {
+        use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
+        for kind in [BoundKind::InverseGoTo, BoundKind::Arc] {
+            let mut s = St { action: 0x0400_0440, forward_vel: 32., ..Default::default() };
+            let start = s.clone();
+            let obj = InverseGoTo {
+                kind, zone: s.zone(), collision: Collision::default(),
+                shapes: vec![Volume::cuboid([0., 120., 384.], [48., 12., 48.])],
+                motion: None, translation: None, weight: 1., label: "ledge".into(),
+                painting_types: vec![], pickup: None, next_target: None,
+            };
+            let seeds = obj.gen0_seeds_with_buttons(&s, mask);
+            assert!(!seeds.is_empty() && seeds.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+            let (_, policy) = obj.gen0_policies_with_buttons(&s, mask).pop().unwrap();
+            let mut played = vec![];
+            // Synthetic flat landing after a dive, then a discrete 30 u/f rollout.
+            for frame in 0..8 {
+                let pad = policy.pad(std::slice::from_ref(&s), &played);
+                assert_eq!(pad.button, if matches!(frame, 0 | 2) { B_BUTTON } else { 0 });
+                assert!(pad.stick_y < 0);
+                played.push(pad);
+                s.pos[2] += 48.;
+                s.action = match frame {
+                    0 => 0x0188_088a,
+                    1 => 0x0088_0456,
+                    _ => {
+                        if frame == 2 { s.vel[1] = 30.; }
+                        s.pos[1] += s.vel[1];
+                        s.vel[1] -= 4.;
+                        0x0100_08a6
+                    }
+                };
+            }
+            assert!(matches!(obj.eta(&s, &start, &mut Mem::default()), Eta::Done));
+        }
+    }
+
     #[test]
     fn platform_forecasts_turn_corners_and_reverse_at_the_elevator_limit() {
         let carpet = Translation::Track(dyngeo::TrackPlatform {

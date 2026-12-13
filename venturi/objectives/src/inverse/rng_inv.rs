@@ -392,5 +392,14 @@ mod tests {
         assert_eq!(perturb(&s, GamePad::default(), Lever::Snow, 1, 0).button, 0);
         s.level = 6;
         assert_eq!(obj.gen0_policies(&s).len(), 5);
+        let mask = obrrt_core::ButtonConstraints::new(0x8000, 0).unwrap();
+        for (n, policy) in obj.gen0_policies_with_buttons(&s, mask) {
+            let mut played = vec![];
+            for _ in 0..n {
+                let pad = policy.pad(std::slice::from_ref(&s), &played);
+                assert_eq!(pad.button & mask.forbid, 0);
+                played.push(pad);
+            }
+        }
     }
 }
