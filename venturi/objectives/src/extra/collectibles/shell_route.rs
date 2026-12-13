@@ -219,7 +219,30 @@ pub struct Scene {
     pub hazards: Vec<([f32; 3], f32)>,
 }
 
+/// More than a horizon of potential pickups at one coin per frame.
+pub(super) const CLOUD_MIN: usize = HORIZON + 1;
+
 impl Scene {
+    /// Count distinct coins entering ground pickup height within one
+    /// steering segment, including coins that bounce back out of reach.
+    pub(super) fn landing_cloud(&self) -> bool {
+        if self.coins.len() < CLOUD_MIN {
+            return false;
+        }
+        self.coins.iter().filter(|&&coin| {
+            let mut m = coin;
+            for _ in 0..SEG {
+                m.step(&self.floor);
+                if m.wait == 0 && hd(m.p, self.rider.p) <= DENSITY_RADIUS
+                    && (m.grounded || (m.p[1] - self.floor.y(m.p[0], m.p[2])).abs() < MARIO_HEIGHT)
+                {
+                    return true;
+                }
+            }
+            false
+        }).take(CLOUD_MIN).count() == CLOUD_MIN
+    }
+
     /// The box (x, z) around everything known to stand on reachable ground:
     /// the rider, the coins, the bags and the exit. Beyond it lie walls and
     /// drops the planner cannot see, and a wall knocks the rider off.
@@ -450,7 +473,7 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
     let cuts = if scene.bags.len() >= STACK_MIN { [SEG, 2 * SEG] } else { [SEG / 2, SEG + SEG / 2] };
     // As loose supply grows, trade burst credit for an arc that leaves
     // more of the falling coins within reach on the next pass.
-    let bag_value = if scene.coins.len() * 2 >= scene.need { scene.bag_value * 0.5 } else { scene.bag_value };
+    let bag_value = if scene.coins.len() < scene.need { scene.bag_value } else { scene.bag_value * 0.5 };
     let weight = if scene.need > TOUR_MAX_NEED && scene.bag_value == 0.0 { 2.0 } else { 1.0 };
     let mut best: Option<(f32, [i32; SEGS], usize)> = None;
     for a in RATES {
@@ -485,16 +508,23 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                             let first = path.first().map_or([exit[0], exit[2]], |&i| pts[i]);
                             let v = (r.end.v + MAX_SPEED) * 0.5;
                             // A future disc crossing is less certain than a pickup
-                            // inside the rollout. Budget one burst interval per
+                            // inside the rollout. Budget one steering segment per
                             // speculative pickup, even on a straight return.
-                            let reserve = owed as f32 * shell_kin::POP_CADENCE;
+                            let reserve = owed as f32 * SEG as f32;
                             -(HORIZON as f32 + reserve + (len - PASS).max(0.0) / v + turn_frames(&r.end, first))
                         }
                     }
                     _ => {
                         let capped = if r.picks.len() > scene.need { continue } else { r.pick_score };
                         let return_cost = if r.exit_at.is_some_and(|(_, n)| n != scene.need) { CRASH_COST } else { 0.0 };
-                        capped + bag_value * r.bag_score + weight * density(&r.end, last, &r.picks) - return_cost
+                        // Within two horizons of the quota, gradually pay
+                        // one pickup per segment of progress toward the exit.
+                        let home = scene.exit.map_or(0.0, |exit| {
+                            let left = scene.need - r.picks.len();
+                            (1.0 - left as f32 / (2 * HORIZON) as f32).max(0.0)
+                                * (hd(scene.rider.p, exit) - hd(r.end.p, exit)) / (MAX_SPEED * SEG as f32)
+                        });
+                        capped + home + bag_value * r.bag_score + weight * density(&r.end, last, &r.picks) - return_cost
                     }
                 };
                 let score = score - crash - ASTRAY_COST * r.astray as f32;
@@ -588,6 +618,19 @@ mod tests {
         assert_eq!(steer(&sc).unwrap().yaw, 0, "nothing in the way: straight on");
         sc.hazards = vec![([0.0, 0.0, 420.0], 157.0)];
         assert_ne!(steer(&sc).unwrap().yaw, 0);
+    }
+
+    #[test]
+    fn cloud_counts_distinct_tangible_landings_with_horizontal_drift() {
+        let falling = Mote { p: [0.0, 300.0, 0.0], v: [0.0, -15.0, 0.0], wait: 5, grounded: false };
+        let mut sc = scene(24.0, vec![falling; CLOUD_MIN]);
+        assert!(sc.landing_cloud());
+        sc.coins[0].wait = SEG as u16 + 1;
+        assert!(!sc.landing_cloud());
+        sc.coins[0] = Mote { v: [0.0, 15.0, 0.0], ..falling };
+        assert!(!sc.landing_cloud());
+        sc.coins[0] = Mote { p: [DENSITY_RADIUS - 20.0, 300.0, 0.0], v: [10.0, -15.0, 0.0], ..falling };
+        assert!(!sc.landing_cloud());
     }
 
     #[test]

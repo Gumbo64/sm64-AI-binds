@@ -91,8 +91,8 @@ fn row(out: &mut String, prev: &St, s: &St, pad: GamePad) {
     let hit = bl.iter().filter(|o| s.hdist(o.pos) <= 157.0 && o.pos[1] < s.pos[1] + 160.0 && o.pos[1] + 60.0 > s.pos[1]).count();
     writeln!(
         out,
-        "{} c={} r={} pos=({:.0},{:.0},{:.0}) yaw={} v={:.1} {} bags={} [d={:.0} rms={:.0} in={} hit={}] coins={}/{} cf={} rng={:04x} pad=({},{},{:04x})",
-        s.frame, s.coins, s.red_coins, s.pos[0], s.pos[1], s.pos[2], s.yaw, s.forward_vel,
+        "{} c={} r={} pos=({:.0},{:.0},{:.0}) yaw={} vel={:?} act={:#x} v={:.1} {} bags={} [d={:.0} rms={:.0} in={} hit={}] coins={}/{} cf={} rng={:04x} pad=({},{},{:04x})",
+        s.frame, s.coins, s.red_coins, s.pos[0], s.pos[1], s.pos[2], s.yaw, s.vel, s.action, s.forward_vel,
         if airborne(s) { "air" } else { "gnd" }, bl.len(), (cx - s.pos[0]).hypot(cz - s.pos[2]), rms, inr, hit,
         near, coins, s.cam_selection, s.rng_seed, pad.stick_x, pad.stick_y, pad.button,
     )
@@ -310,7 +310,7 @@ fn routed_run(limit: u32) -> anyhow::Result<Option<Run>> {
 /// - the recorded inputs replay to the same state from power-on.
 ///
 /// It does not reach the red by the WR's f101813: see
-/// `docs/ASTRA_US_SL_K42_STACK_HOLD.md` for the measured gap. The frame
+/// `docs/ASTRA_US_SL_K42_HOP2_SWEEP.md` for the measured gap. The frame
 /// asserted here is a regression bound on the zero-search seed, not a claim.
 #[test]
 fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
@@ -330,6 +330,7 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     assert!(bags(at(45)) <= 14, "lost the stack: {} bags at t+45", bags(at(45)));
     assert!(bags(at(50)) <= 12 && bags(at(80)) <= 3);
     assert!(at(50).coins >= 22 && at(80).coins >= 26);
+    assert!(at(110).coins >= 48 && at(130).coins >= 56);
     // Never off the shell, never out of the course.
     for s in &run.states {
         assert_eq!(s.cam_selection & 4, 4, "camera mode at f{}", s.frame);
@@ -344,7 +345,7 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     assert_eq!((end.area, end.stars), (1, 89));
     let [x, y, z] = end.pos;
     assert!((-690.0..=-360.0).contains(&x) && (900.0..=1150.0).contains(&y) && (-5490.0..=-5160.0).contains(&z));
-    assert!(red6 <= 101_911, "the zero-search seed regressed: Red #6 at f{red6}");
+    assert!(red6 <= 101_882, "the zero-search seed regressed: Red #6 at f{red6}");
 
     // The inputs alone reproduce it from power-on.
     let Some(generator) = boot()? else { return Ok(()) };

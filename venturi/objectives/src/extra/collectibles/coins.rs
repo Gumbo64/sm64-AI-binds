@@ -817,6 +817,8 @@ struct StackRide {
     /// Frames behind the centre along the facing and across it.
     trail: [f32; 2],
     hop_height: f32,
+    /// Turn back for a full segment of pickups even before the quota is covered.
+    early_sweep: bool,
 }
 
 impl StackRide {
@@ -825,10 +827,12 @@ impl StackRide {
     const TRAIL: Self = Self {
         lead: 4.0,
         trail: [3.0, 5.0],
+        early_sweep: false,
         hop_height: shell_kin::MARIO_HEIGHT + 0.5 * shell_kin::BAG_HEIGHT,
     };
+    const SWEEP: Self = Self { early_sweep: true, ..Self::TRAIL };
     // Launch early into the centre of a fast-moving pack.
-    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0 };
+    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0, early_sweep: false };
 }
 /// A stack further than this is a coin-route matter, not a tracking one.
 const SHELL_STACK_REACH: f32 = 700.0;
@@ -1357,7 +1361,12 @@ impl ShellMeadowSweep {
         let scene = Self::scene(s, prev, older);
         let air = s.action & obrrt_core::layout::ACT_FLAG_AIR != 0;
         let a = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
-        let stack = Self::stack_track(s, prev).filter(|_| scene.bag_value > 0.0);
+        // Once enough bursts are coming down, let the joint coin/bag
+        // rollout choose the turn. Its Full stick also vetoes the next hop.
+        let stack = Self::stack_track(s, prev).filter(|_| {
+            let short = scene.coins.len() < scene.need && !ride.early_sweep;
+            scene.bag_value > 0.0 && (air || short || !scene.landing_cloud())
+        });
         let (yaw, mag) = match (stack, air) {
             (Some((centre, step)), true) => {
                 let frame = |x: f32, z: f32| (x * a.sin() + z * a.cos(), x * a.cos() - z * a.sin());
@@ -1496,15 +1505,21 @@ impl Objective for ShellMeadowSweep {
             }
         })
     }
-    /// Seed the trailing and early-hop strategies only while there is a
-    /// stack to ride. Both use the same overlay as the GA.
+    /// Vary takeoff and turnback independently. Only spend a third seed
+    /// on early release when there is already a cloud to turn back for.
     fn gen0_policies(&self, start: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
         if !Self::riding(start) {
             return Vec::new();
         }
         let mut rides = vec![StackRide::TRAIL];
-        if Self::stack_track(start, None).is_some() && Self::scene(start, None, None).bag_value > 0.0 {
-            rides.push(StackRide::CENTRE);
+        if Self::stack_track(start, None).is_some() {
+            let scene = Self::scene(start, None, None);
+            if scene.bag_value > 0.0 {
+                rides.push(StackRide::CENTRE);
+                if scene.coins.len() < scene.need && scene.coins.len() >= shell_route::CLOUD_MIN {
+                    rides.push(StackRide::SWEEP);
+                }
+            }
         }
         rides.into_iter().map(|ride| {
             let overlay = self.pad_overlay().expect("the sweep's overlay");
@@ -2896,6 +2911,20 @@ mod tests {
         assert!(raw_mag(pad(0)) >= SHELL_FULL_MAG);
         assert_eq!(pad(1), g);
         assert_eq!(d.gen0_policies(&s).len(), 1);
+    }
+
+    #[test]
+    fn early_sweep_stays_down_when_the_stack_rises_over_a_cloud() {
+        let mut s = shell_state(24.0, RIDE_GROUND, &[[0.0, 200.0, 100.0]; 8]);
+        let mut objects = s.objects().to_vec();
+        objects.extend((0..shell_route::CLOUD_MIN).map(|i| loose(20 + i as u16, [200.0, 0.0, 200.0])));
+        s.objects = Some(std::sync::Arc::new(objects));
+        s.coins = 10;
+        let policies = ShellMeadowSweep::new(&s).unwrap().gen0_policies(&s);
+        assert_eq!(policies.len(), 3);
+        let jump = |i: usize| policies[i].1.pad(std::slice::from_ref(&s), &[]).button & A_BUTTON != 0;
+        assert!(jump(0));
+        assert!(!jump(2));
     }
 
     #[test]
