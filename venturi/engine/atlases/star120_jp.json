@@ -4599,18 +4599,18 @@
             }
           },
           {
-            "kind": "NpcTalk",
+            "kind": "EnemyHit",
             "name": "THIKoopaTalk",
+            "doc": "Use the object action filter for Koopa's 400u talk range. Wait (0), initial text (2) and after-race (6) only. Two distance bands x three phases x held flag <= 12 values.",
             "params": {
-              "bhv": [
-                "bhvKoopa"
-              ],
-              "param2": [
-                3
-              ],
-              "star_bhv": "self",
+              "bhv": "bhvKoopa",
+              "param2": 3,
+              "silent_if_star": ["THI:3"],
+              "live_actions": [0, 2, 6],
+              "actions": [0, 2, 6],
               "max_dist": 400,
-              "max_action_buckets": 8
+              "step": 250,
+              "grid_log2": 0
             }
           },
           {

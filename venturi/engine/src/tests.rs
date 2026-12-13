@@ -1036,6 +1036,48 @@ fn updated_atlases_load_declarative_stage_progress() {
     }
 }
 
+#[test]
+fn thi_koopa_talk_only_keys_nearby_talk_phases() {
+    use obrrt_core::{Obj, ObjId, bhv_addr};
+    let bhv = bhv_addr("bhvKoopa").unwrap();
+    for rom in ["jp", "us"] {
+        let path = format!("{}/atlases/star120_{rom}.json", env!("CARGO_MANIFEST_DIR"));
+        let tree = Tree::load(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let id = tree.insts.iter().find(|i| i.name.as_deref() == Some("THIKoopaTalk")).unwrap().id as u16;
+        let mut s = st([0.0; 3], 0.0, 13, 1, 1);
+        s.course = 13;
+        s.stars = 85;
+        s.objects = Some(std::sync::Arc::new(vec![]));
+        assert!(of(&tree.key(&s), id).is_empty());
+        let mut keys = HashSet::new();
+        for action in 0..=7 {
+            for param in [2, 3] {
+                let koopa = Obj {
+                    id: ObjId { bhv, home: [0; 3] }, slot: 1, bhv, pos: [0.0; 3], home: [0.0; 3],
+                    interact_type: 0, interact_status: 0, action, health: 1, value: 0, loot_coins: 0,
+                    beh_params: (2 << 24) | (param << 16), held_state: 0, intangible_timer: 0,
+                    timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
+                    pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+                };
+                s.objects = Some(std::sync::Arc::new(vec![koopa]));
+                for d in [0., 249., 250., 400., 401., 1600.] {
+                    s.pos[0] = d;
+                    for bits in [0, 4] {
+                        s.course_stars[12] = bits;
+                        let key = of(&tree.key(&s), id);
+                        let active = param == 3 && matches!(action, 0 | 2 | 6) && d <= 400. && bits == 0;
+                        assert_eq!(!key.is_empty(), active, "{rom} action={action} param={param} d={d} bits={bits}");
+                        if active {
+                            keys.insert(key);
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(keys.len(), 6);
+    }
+}
+
 /// v105: generic lens gates (`silent_if_star`, `gate_near_*`) and star-conditioned
 /// directive rules (`has_stars` / `missing_stars`) in BOTH 120-star atlases.
 #[test]
