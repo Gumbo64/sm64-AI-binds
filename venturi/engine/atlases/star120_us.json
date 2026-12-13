@@ -6081,7 +6081,9 @@
                 "Tech::Blj": 24.0,
                 "Tech::BljAny": 24.0,
                 "WallKick::Climb": 16.0,
-                "Star::Collect": 24.0
+                "Inverse::RngSteer": 24.0,
+                "Inverse::DynGeo": 28.0,
+                "Star::Collect": 3.0
               }
             },
             {
