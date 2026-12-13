@@ -203,6 +203,29 @@ fn fast_draw_seeds_pass_before_the_ladder_can_finish() -> anyhow::Result<()> {
             let k = at + 1 - a1;
             if k == 63 {
                 assert_eq!(bob(&s), (42, 0), "{seed}: opening draw");
+                // Input-only negative controls. Run the actual overlay on
+                // the legal hub prefixes before resuming the unedited IL.
+                let obj = game
+                    .with_memory(|m| obrrt_objectives::inverse::bind(&s, m, &steer(), None))
+                    .unwrap();
+                let overlay = obj.pad_overlay().unwrap();
+                guide.sync_from(&game)?;
+                let mut states = vec![s.clone()];
+                let mut played = Vec::new();
+                let mut mem = Mem::default();
+                for rel in 63..99 {
+                    let pad = overlay.pad(&states, &played, il[rel + 20]);
+                    guide.step_game(pad)?;
+                    played.push(pad);
+                    let next = read_state(&guide, (a1 + rel + 1) as u32, true);
+                    assert_eq!(next.cam_selection & 4, 4);
+                    let eta = obj.eta(&next, &s, &mut mem);
+                    if rel == 98 {
+                        eprintln!("{seed} overlay +99 {:?} {eta:?}", bob(&next));
+                        assert_eq!(eta, Eta::Lost);
+                    }
+                    states.push(next);
+                }
             }
             if k == 99 {
                 assert_eq!(bob(&s), (13, 0), "{seed}: return draw");
@@ -235,6 +258,155 @@ fn fast_draw_seeds_pass_before_the_ladder_can_finish() -> anyhow::Result<()> {
         assert_eq!(k, 95, "{seed}");
         assert!((v + 1.5).abs() < 0.2, "{seed}: {v}");
         assert!(bound.is_empty(), "{seed}: bound at {bound:?}");
+    }
+    Ok(())
+}
+
+fn steer() -> BoundDirective {
+    BoundDirective {
+        kind: BoundKind::RngSteer,
+        target: TargetVolume::TtcFastDraw { slot: 11 },
+        ..launch()
+    }
+}
+
+/// Counterfactual timing fixtures only. The four IL entry RNG states and
+/// a delayed opening from the S5 v135 seed census are installed in a
+/// disposable copy at K. No movie can be exported from these diagnostics.
+#[test]
+fn diagnostic_t122_handoff() -> anyhow::Result<()> {
+    let (Some(wr), Some(rom)) = (movie(NOTES, WR), asset("baserom.us.z64")) else {
+        eprintln!("Missing US ROM or v135");
+        return Ok(());
+    };
+    let generator = obrrt_core::version::generator(rom.to_str().unwrap())?;
+    let mut game = generator.create_game()?;
+    let mut probe = generator.create_game()?;
+    let mut frame = 0;
+    for (visit, file, seed) in [
+        (0, "ttc36581.sott947.n64_251210.m64", 0xf926u16),
+        (1, "ttc60370.ritc533.n64_251209.m64", 0x1c38),
+        (2, "ttc39301.patp577.n64_251210.m64", 0x012d),
+        (3, "ttc35153.tjmb677.n64_251211.m64", 0x8783),
+    ] {
+        let Some(il) = movie(REFS, file) else {
+            eprintln!("Missing {file}");
+            return Ok(());
+        };
+        let (name, a1, _, old_pass, _) = VISITS[visit];
+        for &pad in &wr[frame..a1 - 17] {
+            game.step_game(pad)?;
+        }
+        frame = a1 - 17;
+        probe.sync_from(&game)?;
+        let addr = obrrt_core::layout::addrs().gRandomSeed16;
+        let (store, _, memory) = probe.wasm_parts();
+        memory
+            .view(&*store)
+            .write(addr.into(), &seed.to_le_bytes())?;
+        for &pad in &il[3..82] {
+            probe.step_game(pad)?;
+        }
+        let mut s = read_state(&probe, (a1 + 62) as u32, true);
+        for (first, last, binding) in [(62, 63, steer()), (63, 99, steer()), (99, 126, launch())] {
+            let start = s.clone();
+            let obj = probe
+                .with_memory(|m| obrrt_objectives::inverse::bind(&s, m, &binding, None))
+                .expect("bind");
+            let mut mem = Mem::default();
+            let overlay = obj.pad_overlay();
+            let policies = obj.gen0_policies(&s);
+            let mut states = vec![start.clone()];
+            let mut played = vec![];
+            for k in first..last {
+                let pad = if first >= 99 {
+                    policies[1].1.pad(&states, &played)
+                } else {
+                    overlay.as_ref().unwrap().pad(&states, &played, il[20 + k])
+                };
+
+                probe.step_game(pad)?;
+                played.push(pad);
+                s = read_state(&probe, (a1 + k + 1) as u32, true);
+                states.push(s.clone());
+                assert_eq!(s.cam_selection & 4, 4);
+                match k + 1 {
+                    63 => assert_eq!(bob(&s), (42, 0)),
+                    99 => assert_eq!(bob(&s), (13, 5)),
+                    122 => {
+                        assert_eq!(s.action, LONG_JUMP_LAND);
+                        assert_eq!(
+                            s.objects()
+                                .iter()
+                                .find(|o| o.slot == 11)
+                                .unwrap()
+                                .pitch_roll[1],
+                            4573
+                        );
+                    }
+                    _ => (),
+                }
+                let eta = obj.eta(&s, &start, &mut mem);
+                assert!(
+                    if k + 1 == last {
+                        eta == Eta::Done
+                    } else {
+                        matches!(eta, Eta::Frames(_))
+                    },
+                    "{name} +{} {eta:?} {:?} {} {:x} {:?}",
+                    k + 1,
+                    s.pos,
+                    s.forward_vel,
+                    s.action,
+                    bob(&s)
+                );
+            }
+        }
+        assert_eq!(s.action, IDLE);
+        assert!((s.forward_vel - 598.).abs() < 0.1);
+        eprintln!("{name} +126 {:?} fv={}", s.pos, s.forward_vel);
+        for (i, &pad) in wr[a1 + old_pass + 4..].iter().enumerate() {
+            probe.step_game(pad)?;
+            s = read_state(&probe, (a1 + 127 + i) as u32, false);
+            assert_eq!(s.cam_selection & 4, 4);
+        }
+        eprintln!(
+            "{name} shifted v135 tail stars={} level={} action={:#x}",
+            s.stars, s.level, s.action
+        );
+    }
+
+    // Same S5 approach, diagnostic K with the right draws in reverse
+    // order. The delayed bob knocks Mario away before the pin deadline.
+    let a1 = VISITS[3].1;
+    probe.sync_from(&game)?;
+    let (store, _, memory) = probe.wasm_parts();
+    memory.view(&*store).write(
+        obrrt_core::layout::addrs().gRandomSeed16.into(),
+        &28588u16.to_le_bytes(),
+    )?;
+    for &pad in &wr[frame..a1 + 63] {
+        probe.step_game(pad)?;
+    }
+    let start = read_state(&probe, (a1 + 63) as u32, true);
+    assert_eq!(bob(&start), (42, 5));
+    let obj = probe
+        .with_memory(|m| obrrt_objectives::inverse::bind(&start, m, &steer(), None))
+        .unwrap();
+    let mut mem = Mem::default();
+    for k in 64..=104 {
+        probe.step_game(wr[a1 + k - 1])?;
+        let s = read_state(&probe, (a1 + k) as u32, true);
+        assert_eq!(s.cam_selection & 4, 4);
+        let eta = obj.eta(&s, &start, &mut mem);
+        if k < 96 {
+            assert!(matches!(eta, Eta::Frames(_)));
+        } else {
+            assert_eq!(eta, Eta::Lost);
+        }
+        if k == 104 {
+            assert_eq!(bob(&s), (13, 0));
+        }
     }
     Ok(())
 }
