@@ -67,6 +67,19 @@ pub const LIP_OPPOSITE_SIDE: f32 = 106.0;
 /// BitFS Track direction near Pyramid 2 (waypoints 14..16 rise 0.75 per x).
 pub const TRACK_STEP_NEAR_PYRAMID2: Point = [8.0, 6.0, 0.0];
 
+/// One pyramid tick before Mario's action. A PU affects the full lever arm,
+/// whereas only the later floor query wraps to s16. The platform pointer
+/// and the behavior's previous-contact latch are independent.
+pub fn pyramid_carry(
+    pyramid: &mut super::dyngeo::TiltingPyramid,
+    pivot: Point,
+    mario_object: Point,
+    attached: bool,
+) -> Point {
+    let dist = std::array::from_fn(|i| mario_object[i] - pivot[i]);
+    pyramid.step(attached.then_some(dist))
+}
+
 /// One off-rider `bhv_tilting_inverted_pyramid_loop` update (goal `(0,1,0)`).
 pub fn relax(n: [f32; 3]) -> [f32; 3] {
     [
@@ -1298,6 +1311,27 @@ pub fn lip_window(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pu_lift_uses_normalized_rows_and_requires_consecutive_contact() {
+        use crate::inverse::dyngeo::{TiltingPyramid, align_terrain_normal};
+        let normal = [0.7, 0.1, 0.7];
+        let mut p = TiltingPyramid { normal, mario_on: false };
+        let pivot = PYRAMID2_PIVOT;
+        let pos = [pivot[0], pivot[1] + 307., pivot[2] + 65536.];
+        assert_eq!(pyramid_carry(&mut p, pivot, pos, true), [0.; 3]);
+        assert!(p.mario_on);
+        p.normal = normal;
+        let dy = pyramid_carry(&mut p, pivot, pos, true)[1];
+        let before = align_terrain_normal(normal);
+        let after = align_terrain_normal(p.normal);
+        let forward = (after[2][1] - before[2][1]) * 65536.;
+        eprintln!("forward {} -> {}, z term {forward}, total {dy}", before[2][1], after[2][1]);
+        assert!((forward - 466.67432).abs() < 0.001);
+        assert!((dy - 463.6128).abs() < 0.001);
+        assert_eq!(pyramid_carry(&mut p, pivot, pos, false), [0.; 3]);
+        assert!(!p.mario_on);
+    }
 
     /// `docs/ASTRA_BITFS_INVERSE_MANIFOLD.md` JP diagnostic: pre-update raw
     /// normal (-0.50, 0.70, 0.42), Mario idle at (-1838, -3052, -306), Track

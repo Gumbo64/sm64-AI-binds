@@ -226,7 +226,8 @@ const RUN_END: i32 = 31;
 /// End-of-frame speed that only a clamped (raw > 32) transfer leaves.
 const CLAMPED_FV: f32 = KB_CLAMP * KB_FRICTION - 0.5;
 
-struct Receiver {
+#[derive(Clone, Copy)]
+struct BullyTarget {
     kind: &'static str,
     slot: u16,
     id: ObjId,
@@ -245,10 +246,10 @@ pub(super) fn bind(s: &St, b: &BoundDirective, slot: u16, behavior: &str, toward
     if o.action >= 100 || s.hdist([o.home[0], s.pos[1], o.home[2]]) > 1000. || (s.pos[1] - o.pos[1]).abs() > 300. {
         return None;
     }
-    Some(Box::new(Receiver { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight }))
+    Some(Box::new(BullyTarget { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight }))
 }
 
-impl Receiver {
+impl BullyTarget {
     fn live<'a>(&self, s: &'a St) -> Option<&'a Obj> {
         s.objects().iter().find(|o| o.slot == self.slot && o.id == self.id && o.action < 100)
     }
@@ -280,7 +281,7 @@ impl Receiver {
     }
 }
 
-impl Objective for Receiver {
+impl Objective for BullyTarget {
     fn kind(&self) -> &'static str {
         self.kind
     }
@@ -324,8 +325,7 @@ impl Objective for Receiver {
         Eta::Frames(1. + frames_for(walk) + f64::from(LEASH / charge_speed(SMALL_CHASE_SPEED, SMALL_FRICTION)))
     }
     fn gen0_policies_with_buttons(&self, _: &St, buttons: ButtonConstraints) -> Vec<(usize, PadPolicy)> {
-        let (slot, id, toward) = (self.slot, self.id, self.toward);
-        let me = Receiver { kind: self.kind, slot, id, toward, weight: self.weight };
+        let me = *self;
         let policy = PadPolicy::new(move |traj, _| {
             let Some(s) = traj.last() else { return GamePad::default() };
             let Some(o) = me.live(s) else { return GamePad::default() };
@@ -342,6 +342,116 @@ impl Objective for Receiver {
             buttons.apply(GamePad::new(0, (f32::from(x) * scale) as i8, (f32::from(y) * scale) as i8))
         });
         vec![(600, policy)]
+    }
+}
+
+/// Throw on a small bully means drive it to a landing zone. There is no
+/// held-object throw. The first blow sets up the run-up for a sliding hit.
+pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point) -> Option<Box<dyn Objective>> {
+    if !s.controllable() || s.holding {
+        return None;
+    }
+    let o = s
+        .objects()
+        .iter()
+        .find(|o| o.slot == slot && o.bhv_name() == "bhvSmallBully" && (0..=3).contains(&o.action))?;
+    if s.hdist(o.pos) > 900. || (s.pos[1] - o.pos[1]).abs() > 350. {
+        return None;
+    }
+    Some(Box::new(Escort(BullyTarget {
+        kind: b.kind.name(),
+        slot,
+        id: o.id,
+        toward,
+        weight: b.weight,
+    })))
+}
+
+#[derive(Clone, Copy)]
+struct Escort(BullyTarget);
+
+impl Escort {
+    // Stage behind the bully on the home side of the ridge. Keep enough
+    // lateral separation to accelerate before turning through the target.
+    fn aim(&self, s: &St, o: &Obj) -> ([f32; 2], bool) {
+        let [tx, _, tz] = self.0.toward;
+        let dir = (tx - o.home[0]).signum();
+        if (tx - o.pos[0]) * dir >= 500. {
+            return ([o.pos[0] + dir * 12., o.pos[2]], false);
+        }
+        let side = (o.home[2] - tz).signum();
+        if (o.pos[2] - s.pos[2]) * side > 60. && s.hdist(o.pos) > 270. {
+            return ([o.pos[0] - dir * 380., o.pos[2] + side * 80.], true);
+        }
+        ([tx, tz], true)
+    }
+}
+
+impl Objective for Escort {
+    fn kind(&self) -> &'static str {
+        self.0.kind
+    }
+    fn key(&self) -> String {
+        format!("{}:{}:Escort:{:?}", self.kind(), self.0.slot, self.0.toward)
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn obj_weight(&self, _: &St) -> f64 {
+        self.0.weight
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        matches!(self.eta(s, s, &mut Mem::default()), Eta::Frames(_))
+    }
+    fn steer_target(&self, s: &St) -> Option<Point> {
+        let ([x, z], _) = self.aim(s, self.0.live(s)?);
+        Some([x, s.pos[1], z])
+    }
+    fn eta(&self, s: &St, start: &St, _: &mut Mem) -> Eta {
+        let Some(o) = self.0.live(s) else { return Eta::Lost };
+        if s.zone() != start.zone() || s.health < start.health || !(0..=3).contains(&o.action) {
+            return Eta::Lost;
+        }
+        let t = self.0.toward;
+        let d = (t[0] - o.pos[0]).hypot(t[2] - o.pos[2]);
+        // Don't accept a flyover. Recovery requires 18 slow, grounded ticks.
+        if d < 140. && (t[1] - o.pos[1]).abs() < 60. && o.action == BULLY_ACT_CHASE {
+            return Eta::Done;
+        }
+        Eta::Frames(1. + frames_for(s.hdist(o.pos)) + f64::from(d / SMALL_CHASE_SPEED))
+    }
+    fn gen0_policies_with_buttons(&self, _: &St, buttons: ButtonConstraints) -> Vec<(usize, PadPolicy)> {
+        use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
+        if buttons.hold & A_BUTTON != 0 {
+            return vec![];
+        }
+        let me = *self;
+        let policy = PadPolicy::new(move |traj, _| {
+            let neutral = buttons.apply(GamePad::default());
+            let Some(s) = traj.last() else { return neutral };
+            let Some(o) = me.0.live(s) else { return neutral };
+            if o.action == BULLY_ACT_KNOCKBACK && o.timer < 10 {
+                return neutral;
+            }
+            let ([x, z], sliding) = me.aim(s, o);
+            let mut yaw = solver::angle(x - s.pos[0], z - s.pos[2]);
+            if sliding && s.forward_vel > 16. {
+                // Avoid triggering ACT_TURNING_AROUND during the run-up.
+                yaw = s.yaw.wrapping_add(yaw.wrapping_sub(s.yaw).clamp(-12000, 12000));
+            }
+            let (x, y, _) = solver::exact_stick_for_yaw(yaw, s.cam_yaw, 32.);
+            let d = s.hdist(o.pos);
+            let button = if sliding && d < 100. && s.forward_vel > 26. {
+                // A fast crouch slide attacks while preserving slide velocity.
+                Z_TRIG
+            } else if !sliding && d < 210. && s.prev_button & B_BUTTON == 0 {
+                B_BUTTON
+            } else {
+                0
+            };
+            buttons.apply(GamePad::new(button, x, y))
+        });
+        vec![(150, policy)]
     }
 }
 
