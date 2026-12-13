@@ -901,3 +901,98 @@ fn reference_lens_variants() -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+/// Regression test for the `v6_paused` Frame-0 `0 met` stall: runs the actual
+/// `Search` + `seed_boot()` + `ga::expand` directive runner on `abc_trials_0xa.json`
+/// from power-on with `--forbid-buttons A` and `--only-kinds Inverse::*,Pause::*`,
+/// asserting zero forbidden A-presses, `ga.met > 0` on iter 0, and climbing cleanly
+/// through `Ascent01 -> Ascent02 -> Ascent03 -> Stair1 -> Stair2 -> Stair3 -> Ascent04`.
+#[test]
+fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
+    let Ok(rom) = std::env::var("ABC_TRIALS_ROM") else {
+        return Ok(());
+    };
+    assert!(std::env::var_os("VENTURI_WASM_OVERRIDE").is_some());
+    let generator = obrrt_core::version::generator(&rom)?;
+    let tree = Tree::load(include_str!("../atlases/abc_trials_0xa.json"))?;
+    let mask = ButtonConstraints::new(A_BUTTON, 0)?;
+
+    obrrt_objectives::setup::configure(&obrrt_objectives::setup::ObjCfg::default())
+        .map_err(anyhow::Error::msg)?;
+    venturi::ga::set_only_kinds(Some(vec!["Inverse::*".into(), "Pause::*".into()]));
+    let mut cfg = venturi::config::Config::unified(sm64_ai::noise::Variant::named("pink").unwrap());
+    cfg.buttons = mask;
+    cfg.trial_from = 0;
+    cfg.trial_goal = Some(venturi::config::TrialGoal::parse("zone:25.1")?);
+    cfg.speed.apply_regime_defaults(venturi::speed::AdaptiveRegime::Explore);
+    // Keep the exact GA directive runner + Thompson archive selection while
+    // using a lightweight GA budget so debug `cargo test` climbs cleanly in seconds.
+    cfg.ga.by_frames = false;
+    cfg.ga.share = 0.85;
+    cfg.ga.params.scale = 0.25;
+
+    let mut search = venturi::search::Search::new(&generator, tree, cfg, 1)?;
+    let n_seeded = search.seed_boot()?;
+    assert!(n_seeded >= 1, "seed_boot must seed initial gameplay cell");
+    for (cid, c) in search.archive.cells.iter().enumerate() {
+        let pads = search.archive.path(c.node as usize);
+        assert!(
+            pads.iter().all(|p| (p.button & A_BUTTON) == 0),
+            "seeded cell {cid} violated --forbid-buttons A"
+        );
+    }
+
+    let mut hit_asc4 = false;
+    for it in 0..80 {
+        search.iterate()?;
+        let best_map = search.best();
+        let has = |name: &str| best_map.iter().any(|(k, v)| *k == name && v.is_some());
+        if it == 0 {
+            assert!(
+                search.ga.met > 0,
+                "iter=0 GA must score met > 0 from seed_boot (got 0, ops={})",
+                search.operators_line()
+            );
+            assert!(has("Ascent01"), "iter=0 must include Ascent01");
+            assert!(has("Traverse02"), "iter=0 must reach Traverse02");
+        }
+        if it % 10 == 0 || has("Ascent04") {
+            let max_y = search.archive.cells.iter().map(|c| c.pos[1]).max().unwrap_or(0);
+            eprintln!(
+                "atlas_search_frame0 iter={it} max_y={max_y} met={} ops={} dirs={:?}",
+                search.ga.met,
+                search.operators_line(),
+                search.directives_line(6),
+            );
+        }
+        if has("Ascent04") {
+            hit_asc4 = true;
+            break;
+        }
+    }
+    assert!(hit_asc4, "expected Search to climb Ascent01 -> Ascent02 -> Ascent04+");
+    let best_map = search.best();
+    for milestone in ["Ascent01", "Ascent02", "Ascent03", "Stair1", "Stair2", "Stair3", "Ascent04"] {
+        assert!(
+            best_map.iter().any(|(k, v)| *k == milestone && v.is_some()),
+            "missing milestone {milestone} in best={best_map:?}"
+        );
+    }
+    let asc4_cell = search
+        .archive
+        .cells
+        .iter()
+        .filter(|c| {
+            c.key
+                .iter()
+                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent04"))
+        })
+        .min_by_key(|c| c.frames)
+        .expect("Ascent04 cell");
+    let asc4_pads = search.archive.path(asc4_cell.node as usize);
+    assert!(
+        asc4_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
+        "Ascent04 path violated --forbid-buttons A!"
+    );
+    Ok(())
+}

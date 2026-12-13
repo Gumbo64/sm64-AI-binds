@@ -3189,9 +3189,21 @@ impl Archive {
     ///   `cells[src]`, preventing partial-batch drops or lost credit.
     /// - Credits `src` ONCE for the combined batch result.
     pub fn merge_batch(&mut self, src: usize, parts: Vec<Rollout>) -> Option<Merged> {
+        self.merge_batch_inner(src, parts, true)
+    }
+
+    /// Like [`Archive::merge_batch`], but for GA-fallback pellets (0 eligible
+    /// directives): still admits all discovered/improved cells and credits real
+    /// milestone advances, without letting empty-space fallback novelty inflate
+    /// the source lane's Thompson posterior above directive-bearing Lens lanes.
+    pub fn merge_batch_fallback(&mut self, src: usize, parts: Vec<Rollout>) -> Option<Merged> {
+        self.merge_batch_inner(src, parts, false)
+    }
+
+    fn merge_batch_inner(&mut self, src: usize, parts: Vec<Rollout>, lane_novelty: bool) -> Option<Merged> {
         if parts.is_empty() {
             let m = Merged::default();
-            self.credit(src, &m);
+            self.credit_inner(src, &m, lane_novelty);
             return Some(m);
         }
         if self.drop_stale {
@@ -3206,7 +3218,7 @@ impl Archive {
             let m = self.merge_part_unchecked(r);
             total.add(&m);
         }
-        self.credit(src, &total);
+        self.credit_inner(src, &total, lane_novelty);
         Some(total)
     }
 
@@ -3269,6 +3281,10 @@ impl Archive {
     /// Discounted Thompson (`gamma = 0.985`) on `Group` & `Lane` once `visits >= 32`
     /// so non-stationary saturated lanes cool down automatically.
     pub fn credit(&mut self, src: usize, m: &Merged) {
+        self.credit_inner(src, m, true);
+    }
+
+    fn credit_inner(&mut self, src: usize, m: &Merged, lane_novelty: bool) {
         const DISCOUNT: f32 = 0.985;
         const DISCOUNT_AT: f32 = 32.0;
         let src_group = self.cells[src].group as usize;
@@ -3280,7 +3296,11 @@ impl Archive {
         } else {
             0.0
         };
-        let lane_hit: f32 = if m.improved > 0 || m.advanced {
+        let lane_hit: f32 = if m.advanced {
+            1.0
+        } else if !lane_novelty {
+            0.0
+        } else if m.improved > 0 {
             1.0
         } else if m.changed > 0 {
             0.25
@@ -4805,5 +4825,23 @@ mod v98_riding_harvest_tests {
         assert_eq!(n, 1);
         assert!((a.cells[c_warm].visits - 8.0).abs() < 1e-5, "median visits=8.0, got {}", a.cells[c_warm].visits);
         assert!((a.cells[c_warm].succ - 2.0).abs() < 1e-5, "median succ=8*0.25=2.0, got {}", a.cells[c_warm].succ);
+    }
+
+    #[test]
+    fn ga_fallback_does_not_inflate_lane_succ() {
+        let dummy = super::tests::dummy_save();
+        let mut a = Archive::new(&dummy, &dummy, vec![(0, 0, 0)], 0);
+        let c0 = a.add_cell(vec![(0, 0, 1)].into(), 0, 10, 1.0, 1.0, 0, false, [0, 0, 0], 8, false, 0, 0, 0, 0, 0, 0, None);
+        let lane_idx = a.cells[c0].lane as usize;
+        // Empty-space novelty/improvement from a GA-fallback pellet does NOT inflate lane.succ.
+        let m_sprawl = Merged { changed: 2, added: 1, improved: 1, advanced: false };
+        a.credit_inner(c0, &m_sprawl, false);
+        assert_eq!(a.groups[0].lanes[lane_idx].visits, 1.0);
+        assert_eq!(a.groups[0].lanes[lane_idx].succ, 0.0);
+        // Real milestone advance STILL earns lane credit even on fallback.
+        let m_adv = Merged { changed: 1, added: 1, improved: 0, advanced: true };
+        a.credit_inner(c0, &m_adv, false);
+        assert_eq!(a.groups[0].lanes[lane_idx].visits, 2.0);
+        assert_eq!(a.groups[0].lanes[lane_idx].succ, 1.0);
     }
 }

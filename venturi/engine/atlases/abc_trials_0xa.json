@@ -165,7 +165,7 @@
             "name": "Traverse02",
             "params": {
               "actions": ["walking", "dive", "freefall"],
-              "y_tiers": [365],
+              "y_tiers": [235, 365],
               "grid_log2": 0,
               "yaw_sectors": 0,
               "speed_step": 0,
@@ -190,7 +190,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
-                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7500, 531, 3830], "max": [-7300, 560, 3850]}, "weight": 5},
+                {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-7450, 531, 3830], "max": [-7350, 560, 3850]}, "weight": 5},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "weight": 2},
                 {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [-6346, 968, 3605], "max": [-6154, 1100, 3797]}, "min_speed": 32, "weight": 2}
