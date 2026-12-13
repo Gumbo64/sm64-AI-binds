@@ -477,26 +477,6 @@
             }
           },
           {
-            "kind": "Lens",
-            "name": "CourtyardChaseYaw",
-            "doc": "v103: debloated (v101 telemetry: yaw_sectors 4 = 4v / 54% cells, non-Stage zero-sector guardrail). yaw_sectors 0 + zero grid/speed/actions = no extra key fields (only scopes children); silent after 30 stars (max_stars 30: the BBH entry is behind the route).",
-            "params": {
-              "center": [
-                -950,
-                150,
-                -1400
-              ],
-              "radius": 2200,
-              "grid_log2": 0,
-              "speed_step": 0,
-              "yaw_sectors": 0,
-              "level": 26,
-              "area": 1,
-              "max_stars": 30,
-              "actions": []
-            }
-          },
-          {
             "kind": "HubDustLane",
             "name": "BBHCourtyardRngLane",
             "doc": "v90: RNG-call-offset lane for dialing V027 BBH entry RNG (0xba8d) on the L26 approach to the Boo cage. (cycle_index/16)%8 = <=8v, zero grid; silent outside L26A1, stars 26..31, or >500u from bhvBooCage. track_dust off here: the dust bit flickers every hop/land and (with a 64-call wrap) added +27 audit loops on the JP master.",
@@ -612,22 +592,6 @@
             "params": {
               "max_dist": 1200,
               "max_bucket": 3
-            }
-          },
-          {
-            "kind": "CannonFire",
-            "name": "CCMCannonFire",
-            "params": {
-              "yaw_sectors": 8,
-              "pitch_sectors": 2,
-              "miss_step": 500.0
-            }
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "CCMCannonFlight",
-            "params": {
-              "flight_step": 500.0
             }
           }
         ]
@@ -836,21 +800,7 @@
             "Object::Grab": 0.0
           }
         },
-        "children": [
-          {
-            "kind": "Boss",
-            "name": "Bowser1Fight",
-            "params": {
-              "bhv": "bhvBowser",
-              "boss_grid_log2": 8,
-              "step": 200,
-              "sectors": 8,
-              "spin_step": 1024,
-              "dy_step": 0,
-              "allow_spatial_grid": true
-            }
-          }
-        ]
+        "children": []
       },
       {
         "kind": "Stage",
@@ -1066,29 +1016,6 @@
             "kind": "BossWhompFast",
             "name": "WFWhompFast",
             "params": {}
-          },
-          {
-            "kind": "CannonFire",
-            "name": "WFCannonFire",
-            "params": {
-              "yaw_sectors": 8,
-              "pitch_sectors": 2,
-              "miss_step": 500.0
-            }
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "WFCannonFlight",
-            "params": {
-              "flight_step": 500.0
-            }
-          },
-          {
-            "kind": "HootRide",
-            "name": "WFHoot",
-            "params": {
-              "max_dist": 1200
-            }
           },
           {
             "kind": "Near",
@@ -1329,22 +1256,6 @@
                 }
               }
             ]
-          },
-          {
-            "kind": "CannonFire",
-            "name": "BoBCannonFire",
-            "params": {
-              "yaw_sectors": 8,
-              "pitch_sectors": 2,
-              "miss_step": 500.0
-            }
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "BoBCannonFlight",
-            "params": {
-              "flight_step": 500.0
-            }
           },
           {
             "kind": "NpcTalk",
@@ -3650,22 +3561,6 @@
             }
           },
           {
-            "kind": "CannonFire",
-            "name": "JRBCannonFire",
-            "params": {
-              "yaw_sectors": 8,
-              "pitch_sectors": 2,
-              "miss_step": 500.0
-            }
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "JRBCannonFlight",
-            "params": {
-              "flight_step": 500.0
-            }
-          },
-          {
             "kind": "Near",
             "name": "JRBCaveChestNear",
             "params": {
@@ -4275,22 +4170,6 @@
             }
           },
           {
-            "kind": "CannonFire",
-            "name": "TTMCannonFire",
-            "params": {
-              "yaw_sectors": 8,
-              "pitch_sectors": 2,
-              "miss_step": 500.0
-            }
-          },
-          {
-            "kind": "CannonFlight",
-            "name": "TTMCannonFlight",
-            "params": {
-              "flight_step": 500.0
-            }
-          },
-          {
             "kind": "DelayedWarp",
             "name": "TTMDeathWarpArmed",
             "params": {
@@ -4715,15 +4594,6 @@
               "star_bhv": "self",
               "max_dist": 1600,
               "step": 400
-            }
-          },
-          {
-            "kind": "CannonFire",
-            "name": "THICannonFire",
-            "params": {
-              "yaw_sectors": 8,
-              "pitch_sectors": 2,
-              "miss_step": 500.0
             }
           },
           {
@@ -6130,6 +6000,28 @@
           },
           "directive_rules": [
             {
+              "min_stars": 114,
+              "has_stars": [
+                "TTC:6",
+                "TTC:7"
+              ],
+              "doc": "fable v135: post-100c single-star TTC visits (V094..V097, 114..117*). Every known line (7310M + the four 2026 ILs) is pedro-spot BLJ ladder -> wall-kick hyperspeed ascent; Platform::Board/Ride + Pole::Climb measured tried>=20/met=0 in 4 separate V097 runs, and the red star (TTC:6) is already owned. First-match rule => must stay in front.",
+              "weights": {
+                "RedCoin::Next": 0.0,
+                "RedCoin::Chain2": 0.0,
+                "Mission::ReachRedCoinStar": 0.0,
+                "Coins::ClusterTour": 0.0,
+                "Coins::Reach100": 0.0,
+                "Platform::Board": 1.0,
+                "Platform::Ride": 1.0,
+                "Pole::Climb": 1.0,
+                "Tech::Blj": 24.0,
+                "Tech::BljAny": 24.0,
+                "WallKick::Climb": 16.0,
+                "Star::Collect": 24.0
+              }
+            },
+            {
               "has_100c": false,
               "min_coins": 100,
               "weights": {
@@ -6199,6 +6091,24 @@
             }
           },
           {
+            "kind": "Lens",
+            "name": "TTCPedroBljLow",
+            "doc": "fable v135/v136: low-speed tier of the TTC pedro-spot BLJ ladder (505,-4407,-721). TTCBLJLens (speed_step 40) puts fv -1.5..-40 in ONE bucket = zero gradient across the first 12f of the 27f ladder (measured fv per frame: -1.5 -3.3 -4.5 -7.9 -9.0 -14.6 -15.8 -22.8 -22.0 -30.6 -28.2 -41.5 ... -629.6). 8u/tier clamped to +-6 => <=13v, no grid/yaw/action, silent outside the 120u sphere (one entry per visit, monotone on the WR => 0 loops). NOTE: every arrival (WR + the four 2026 ILs) lands with fv -1.2..-1.5 because the final approach returns AIR_STEP_HIT_WALL each frame (fv := 0); a negative-speed arrival is not available, so the ladder is 27f and the lever is the launch frame (see TTCPendulumOpening.launch).",
+            "params": {
+              "center": [
+                505,
+                -4407,
+                -721
+              ],
+              "radius": 120,
+              "grid_log2": 0,
+              "speed_step": 8.0,
+              "yaw_sectors": 0,
+              "max_speed_bucket": 6,
+              "actions": []
+            }
+          },
+          {
             "kind": "BlueSwitchLens",
             "name": "TTCBlueSwitch",
             "params": {
@@ -6218,12 +6128,14 @@
           {
             "kind": "TTCPendulumAccel",
             "name": "TTCPendulumOpening",
-            "doc": "v86: 2026 TTC IL opening dives onto pendulum obj[11] that drew oTTCPendulumAngleAccel=42 (fast) vs 13 (slow). 2 values (1 slow / 2 fast), silent >1200u (1500u grazed the edge -> audit FLICKER at 124187) or after the first coin (max_coins 0: opening only; V93 100c passes flickered), outside L14A1, or when stopped. Route-independent: loaded object outcome only.",
+            "doc": "v86: 2026 TTC IL opening dives onto pendulum obj[11] that drew oTTCPendulumAngleAccel=42 (fast) vs 13 (slow). accel field: 2 values (1 slow / 2 fast), silent >1200u (1500u grazed the edge -> audit FLICKER at 124187) or after the first coin (max_coins 0: opening only; V93 100c passes flickered), outside L14A1, or when stopped. Route-independent: loaded object outcome only. fable v136: + `launch` field (launch_step 1, slot 11) = tier of the PREDICTED LAUNCH FRAME of the pedro-spot BLJ ladder (exact bhv_ttc_pendulum_update simulation from roll/vel/accel/delay, pendulum oTimer 116..124+ => <= 9v, silent before the first redraw at oTimer 64 and after 140). Measured 8/8 (WR S4/S1/S2/S5 + the four ILs) and confirmed by diagnostic pokes: the bob is the REFLECTOR of the fv -630 launch (BACKWARD_AIR_KB at (1049,-4411,-1248) -> fv +598), so the ladder can only launch when the first return swing is back at roll 4573: oTimer = 118 + delay1 + delay2 for draws 42.0 then 13.0 (110 + d1 + d2 for 42.0/42.0). WR: 126/125/124/124, ILs: 123. The accel field alone is 2/2/2/2 on all of them (every WR visit already draws 42.0 first), i.e. it could not see the 3/2/1/1f the ILs gain at the launch. Mario's own walking dust re-rolls the draws in-level (398/400 seeds differ WR pads vs neutral by +62), so this is a searchable in-level outcome, not a hub needle. See docs/FABLE_BEYOND_7310M_PLAYBOOK.md.",
             "params": {
               "level": 14,
               "area": 1,
               "max_dist": 1200.0,
-              "max_coins": 0
+              "max_coins": 0,
+              "slot": 11,
+              "launch_step": 1
             }
           },
           {

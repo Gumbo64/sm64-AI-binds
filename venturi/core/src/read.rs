@@ -326,7 +326,19 @@ fn read_objects(m: &Mem) -> Vec<Obj> {
                     // The TTC pendulum's swing accel (`oTTCPendulumAngleAccel`, f32 at 0x100,
                     // ttc_pendulum.inc.c), rounded: 13 (slow draw) / 42 (fast draw) / 0 (stopped).
                     // The 2026 TTC ILs dive onto a pendulum that drew 42.0 (`TTCPendulumAccel` lens).
-                    m.f32(o + 0x100).round() as i32
+                    // v136: packed with the rest of the swing state so the lens can predict the launch frame:
+                    // `sign(vel) * (accel + 100 * delay + 10_000 * |vel / accel|)` with `oTTCPendulumAngleVel`
+                    // (0xFC, always a multiple of the accel) and `oTTCPendulumDelay` (0x104, 0 or 5..=34).
+                    // `|value| % 100` is still the accel; the angle itself is `pitch_roll[1]` (oFaceAngleRoll).
+                    let accel = m.f32(o + 0x100).round() as i32;
+                    if accel == 0 {
+                        0
+                    } else {
+                        let vel = m.f32(o + 0xFC);
+                        let n = (vel / accel as f32).round() as i32;
+                        let mag = accel + 100 * m.i32(o + 0x104).clamp(0, 99) + 10_000 * n.abs().min(99);
+                        if n < 0 { -mag } else { mag }
+                    }
                 } else if name == Some("bhvClockMinuteHand") {
                     // The TTC clock painting's minute hand roll (`oFaceAngleRoll`, 0xD8; clock_arm.inc.c):
                     // determines `gTTCSpeedSetting` when Mario enters TTC.
