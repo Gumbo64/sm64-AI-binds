@@ -865,6 +865,22 @@
         "name": "Course_WF",
         "doc": "Phase 1 (Visits #11-16): Whomp's Fortress (100c+S4, Whomp King, Owlless, Cannonless; Tower y=5376 17f ledge-skip pocket).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::Arc",
+              "weight": 2,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::Wallkick",
+              "weight": 2,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            }
+          ],
           "level": 24,
           "grid_log2": 8,
           "y_grid_log2": 8,
@@ -2631,6 +2647,23 @@
         "name": "Course_LLL",
         "doc": "Phase 2 (Visits #48-53): Lethal Lava Land exterior (100c+S5 shell, 8r, Bullies; 17f ledge-skip pockets).",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::EnemyLure",
+              "weight": 2,
+              "target": {
+                "kind": "EnemyPose",
+                "behavior": "bhvBigBully",
+                "pos": [
+                  0,
+                  307,
+                  -4500
+                ],
+                "yaw": 32768,
+                "frames": 8
+              }
+            }
+          ],
           "level": 22,
           "area": 1,
           "grid_log2": 8,
@@ -5956,6 +5989,36 @@
         "doc": "Phase 3 (Visits #100-105): Tick Tock Clock with key_ttc_speed: true (100c+S6, S1-S5).",
         "params": {
           "bound_directives": [
+            {
+              "kind": "Inverse::RngSteer",
+              "weight": 4,
+              "target": {
+                "kind": "TtcFastDraw",
+                "slot": 11
+              }
+            },
+            {
+              "kind": "Inverse::DynGeo",
+              "weight": 3,
+              "target": {
+                "kind": "PedroLaunch",
+                "slot": 11
+              }
+            },
+            {
+              "kind": "Inverse::Wallkick",
+              "weight": 2,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
+            {
+              "kind": "Inverse::Arc",
+              "weight": 2,
+              "target": {
+                "kind": "ActiveStar"
+              }
+            },
             {
               "kind": "Inverse::GoTo",
               "weight": 3.0,

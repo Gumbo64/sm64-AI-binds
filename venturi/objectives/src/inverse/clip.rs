@@ -954,7 +954,7 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
         clip.pusher = Some(
             st.objects()
                 .iter()
-                .filter(|o| st.hdist(o.pos) < 600.)
+                .filter(|o| st.hdist(o.pos) < 600. && binding.actor_slot.is_none_or(|slot| slot == o.slot))
                 .filter_map(|o| {
                     let address = resolve::object_address(o);
                     let actor_hitbox = resolve::hitbox(mem, address)?;
@@ -1236,6 +1236,9 @@ mod tests {
         };
         let mut mem = Mem::default();
         assert!(clip.base_criteria(&start));
+        let mask = obrrt_core::ButtonConstraints::new(obrrt_core::buttons::A_BUTTON, 0).unwrap();
+        let plans = clip.gen0_seeds_with_buttons(&start, mask);
+        assert!(!plans.is_empty() && plans.iter().flatten().all(|p| p.button & mask.forbid == 0));
         assert_eq!(clip.eta(&start, &start, &mut mem), Eta::Frames(1.));
         let mut end = St {
             frame: start.frame + 1,
@@ -1265,6 +1268,9 @@ mod tests {
             }.explicit(),
         };
         let mut mem = Mem::default();
+        let mask = obrrt_core::ButtonConstraints::new(obrrt_core::buttons::A_BUTTON, 0).unwrap();
+        let plans = clip.gen0_seeds_with_buttons(&start, mask);
+        assert!(!plans.is_empty() && plans.iter().flatten().all(|p| p.button & mask.forbid == 0));
         assert_eq!(clip.eta(&start, &start, &mut mem), Eta::Frames(1.));
         let mut end = start.clone();
         end.frame += 1;

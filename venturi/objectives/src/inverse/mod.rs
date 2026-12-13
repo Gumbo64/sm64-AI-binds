@@ -1,6 +1,9 @@
 //! Target-bound inverse movement. Predictions propose controller inputs; the
 //! objective scores the state reached by the emulator on every rollout frame.
 mod clip;
+pub mod dyngeo;
+mod dynamic;
+pub mod rng_inv;
 pub mod enemy;
 pub mod reffollow;
 mod resolve;
@@ -80,59 +83,21 @@ struct Motion {
     seesaw_velocity: Option<f32>,
 }
 
-/// TTC advances angle velocity before angle. Prediction stops at the next
-/// RNG-dependent reversal in random mode rather than guessing a new delay.
-#[derive(Clone, Copy)]
-struct Pendulum {
-    angle: f32,
-    velocity: f32,
-    accel: f32,
-    direction: f32,
-    delay: i32,
-    setting: u8,
-}
+use dyngeo::TtcPendulum as Pendulum;
 
-impl Pendulum {
-    fn roll(mut self, frames: u32) -> Option<f32> {
-        if self.setting != 3 {
-            for _ in 0..frames {
-                if self.delay > 0 {
-                    self.delay -= 1;
-                    continue;
-                }
-                if self.angle * self.direction > 0. {
-                    self.direction = -self.direction;
-                }
-                self.velocity += self.accel * self.direction;
-                if self.velocity == 0. && self.setting == 2 {
-                    return None;
-                }
-                self.angle += self.velocity;
-            }
-        }
-        Some((self.angle as i32 as i16) as f32 * std::f32::consts::TAU / 65536.)
-    }
-}
-
-/// Unridden seesaws advance once before oscillate_toward advances again.
-fn seesaw_pitch(mut pitch: i32, mut velocity: f32, frames: u32) -> f32 {
+fn forecast_roll(mut p: Pendulum, frames: u32) -> Option<f32> {
     for _ in 0..frames {
-        let step = velocity as i32;
-        let start = pitch.wrapping_add(step);
-        pitch = start.wrapping_add(step);
-        if pitch == 0 || (pitch.wrapping_mul(start) < 0 && velocity.abs() < 6.) {
-            pitch = 0;
-            velocity = 0.;
-        } else {
-            let accel = if pitch >= 0 { -3. } else { 3. };
-            velocity += if velocity * accel < 0. {
-                3. * accel
-            } else {
-                accel
-            };
-        }
+        p.step(&mut |_| None).ok()?;
     }
-    pitch as i16 as f32 * std::f32::consts::TAU / 65536.
+    Some(p.roll() as i16 as f32 * std::f32::consts::TAU / 65536.)
+}
+
+fn seesaw_pitch(pitch: i32, vel: f32, frames: u32) -> f32 {
+    let mut plank = dyngeo::Seesaw { pitch, vel };
+    for _ in 0..frames {
+        plank.step(None);
+    }
+    plank.pitch as i16 as f32 * std::f32::consts::TAU / 65536.
 }
 
 fn rotate([x, y, z]: Point, [pitch, yaw, roll]: Point) -> Point {
@@ -192,10 +157,8 @@ impl Collision {
 }
 
 enum Translation {
-    Track {
-        points: Vec<Point>,
-        speed: f32,
-    },
+    Track(dyngeo::TrackPlatform),
+    Activated(dyngeo::BackAndForth),
     Elevator {
         low: f32,
         high: f32,
@@ -209,19 +172,13 @@ enum Translation {
 impl Translation {
     fn at(&self, mut pos: Point, frames: u32) -> Option<Point> {
         match self {
-            Self::Track { points, speed } => {
-                let mut left = *speed * frames as f32;
-                for &next in points {
-                    let len = dist(pos, next);
-                    if left <= len && len > 0. {
-                        return Some(add(pos, scale(sub(next, pos), left / len)));
-                    }
-                    left -= len;
-                    pos = next;
+            Self::Track(track) => return track.at(frames),
+            Self::Activated(initial) => {
+                let mut lift = *initial;
+                for _ in 0..frames {
+                    lift.step(false, false);
                 }
-                if left > 0. {
-                    return None;
-                } // branch, pause or end of track
+                pos[1] += lift.offset - initial.offset;
             }
             Self::Elevator {
                 low,
@@ -300,7 +257,7 @@ impl InverseGoTo {
         if ahead > 0.
             && let Some(pendulum) = m.pendulum
         {
-            angles[2] = pendulum.roll(ahead.round() as u32)?;
+            angles[2] = forecast_roll(pendulum, ahead.round() as u32)?;
         }
         Some(match *shape {
             Volume::Floor { vertices, height } => {
@@ -469,13 +426,7 @@ impl Objective for InverseGoTo {
     fn gen0_seeds_with_buttons(
         &self, s: &St, buttons: obrrt_core::ButtonConstraints,
     ) -> Vec<Vec<obrrt_core::GamePad>> {
-        let solve = |target| {
-            if matches!(self.kind, BoundKind::Arc) && buttons.forbid & obrrt_core::buttons::A_BUTTON != 0 {
-                solver::arc_without_a(s, target, buttons)
-            } else {
-                solver::solve(s, target, &self.collision, self.kind)
-            }
-        };
+        let solve = |target| solver::constrained(s, target, &self.collision, self.kind, buttons);
         let faces: Vec<_> = self
             .shapes
             .iter()
@@ -529,7 +480,13 @@ impl Objective for InverseGoTo {
                     && !s.action_has(obrrt_core::layout::ACT_FLAG_AIR)
                     && s.forward_vel.abs() < 1.
                 {
-                    for arrival in [8, 16, 32, 64] {
+                    let intercept = match &self.translation {
+                        Some(Translation::Track(p)) => p.arrival(|at| s.hdist(at) / 32., 120).map(|(k, _)| k),
+                        Some(Translation::Activated(p)) => p.frames_until(|_| false,
+                            |q| (q.offset - p.offset + self.motion.unwrap().origin[1] - s.pos[1]).abs() <= 160., 180),
+                        _ => None,
+                    };
+                    for arrival in intercept.map(|k| k as usize).into_iter().chain([8, 16, 32, 64]) {
                         let Some(t) = sample(arrival as f32) else {
                             continue;
                         };
@@ -538,7 +495,7 @@ impl Objective for InverseGoTo {
                             .filter(|p| p.len() <= arrival)
                         {
                             let mut delayed =
-                                vec![obrrt_core::GamePad::default(); arrival - p.len()];
+                                vec![buttons.apply(GamePad::default()); arrival - p.len()];
                             delayed.extend(p);
                             plans.push(delayed);
                         }
@@ -575,12 +532,14 @@ mod tests {
     use super::*;
     #[test]
     fn platform_forecasts_turn_corners_and_reverse_at_the_elevator_limit() {
-        let carpet = Translation::Track {
-            points: vec![[10., 0., 0.], [10., 0., 30.]],
-            speed: 5.,
-        };
-        assert_eq!(carpet.at([0.; 3], 4), Some([10., 0., 10.]));
-        assert!(carpet.at([0.; 3], 9).is_none());
+        let carpet = Translation::Track(dyngeo::TrackPlatform {
+            pos: [0.; 3], speed: 10., prev: 0, prev_flags: 0,
+            ski_lift: false, return_to_start: false,
+            waypoints: [[0.; 3], [10., 0., 0.], [10., 0., 30.]]
+                .map(|pos| dyngeo::Waypoint { flags: 0, pos }).to_vec(),
+        });
+        assert_eq!(carpet.at([0.; 3], 2), Some([10., 0., 10.]));
+        assert!(carpet.at([0.; 3], 5).is_none());
         let lift = Translation::Elevator {
             low: 0.,
             high: 20.,
@@ -601,20 +560,19 @@ mod tests {
         );
         let pendulum = Pendulum {
             angle: 100.,
-            velocity: 13.,
+            vel: 13.,
             accel: 13.,
-            direction: -1.,
+            accel_dir: -1.,
             delay: 1,
             setting: 2,
         };
-        assert_eq!(pendulum.roll(1), Some(100. * rad));
-        assert!(pendulum.roll(2).is_none());
+        assert_eq!(forecast_roll(pendulum, 1), Some(100. * rad));
+        assert!(forecast_roll(pendulum, 2).is_none());
         assert_eq!(
-            Pendulum {
+            forecast_roll(Pendulum {
                 setting: 3,
                 ..pendulum
-            }
-            .roll(60),
+            }, 60),
             Some(100. * rad)
         );
     }

@@ -107,13 +107,15 @@ pub(crate) fn objectives_from_meta(
     guide_anchor: Option<usize>,
 ) -> Vec<Arc<dyn Objective>> {
     let coin_star_only = coin_star_only(st, tree);
-    tree.active_bindings(
+    let mut explicit_rng = false;
+    let mut resolved: Vec<_> = tree.active_bindings(
         st,
         group as usize,
         Some(zone_frames),
         key,
     )
     .filter_map(|b| {
+        explicit_rng |= matches!(b.target, TargetVolume::RuntimeRng);
         let guide = if let TargetVolume::GuideTransition {
             lookahead_min,
             lookahead_max,
@@ -134,7 +136,11 @@ pub(crate) fn objectives_from_meta(
     // v106: `Inverse::FollowGuide` is implicitly available whenever a guide route is
     // loaded (no atlas edits); `ga::eligible_*` applies weights / excludes / `--only-kinds`.
     .chain(crate::follow_guide::objective(route, st))
-    .collect()
+    .collect();
+    if !explicit_rng && let Some(obj) = obrrt_objectives::inverse::rng_inv::runtime(st, 1.) {
+        resolved.push(Arc::from(obj));
+    }
+    resolved
 }
 
 pub(crate) fn objectives(
@@ -252,6 +258,9 @@ mod tests {
                 json!({"kind":"GuideTransition","lookahead_min":12,"lookahead_max":8,"pad":1})
             )]),
             json!([binding(enemy(3))]),
+            json!([binding(json!({"kind":"RuntimeRng"}))]),
+            json!([{"kind":"Inverse::RngSteer","weight":1,"target":{"kind":"ActiveStar"}}]),
+            json!([{"kind":"Inverse::DynGeo","weight":1,"target":{"kind":"PyramidTilt","slot":84,"nx":1,"nz":1}}]),
             json!([lure(enemy(0))]),
             json!([lure(json!({"kind":"NearestCoin"}))]),
             json!([{"kind":"Inverse::Arc","target":{"kind":"ActiveStar"},"weight":1,
@@ -337,6 +346,7 @@ mod tests {
                 next_target: None,
                 min_speed: None,
                 target_yaw: None,
+                actor_slot: None,
                 required_action: None,
                 target,
             };
@@ -389,6 +399,7 @@ mod tests {
                 next_target: None,
                 min_speed: None,
                 target_yaw: None,
+                actor_slot: None,
                 required_action: None,
                 target,
             };
@@ -418,6 +429,7 @@ mod tests {
             next_target: None,
             min_speed: None,
             target_yaw: None,
+            actor_slot: None,
             required_action: None,
         };
         let bind = |st: &St, coin_only| obrrt_objectives::inverse::bind_for_search(st, &mem, &cannon, None, coin_only);
@@ -634,5 +646,10 @@ mod tests {
         assert!(obj.base_criteria(&st));
         assert!(!obj.gen0_seeds(&st).is_empty());
         assert!(!obj.gen0_policies(&st).is_empty());
+        let mask = obrrt_core::ButtonConstraints::new(obrrt_core::buttons::A_BUTTON | obrrt_core::buttons::B_BUTTON, 0).unwrap();
+        assert!(obj.gen0_seeds_with_buttons(&st, mask).iter().flatten().all(|p| p.button & mask.forbid == 0));
+        for (_, policy) in obj.gen0_policies_with_buttons(&st, mask) {
+            assert_eq!(policy.pad(std::slice::from_ref(&st), &[]).button & mask.forbid, 0);
+        }
     }
 }

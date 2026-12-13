@@ -81,6 +81,33 @@
         "name": "Course_BitFS",
         "doc": "BitFS 0xA main course stage (L19A1): tilting pyramids, track platform, small bullies, squish-cancel recovery, poles, and Bowser 2 warp pipe.",
         "params": {
+          "bound_directives": [
+            {
+              "kind": "Inverse::DynGeo",
+              "weight": 3,
+              "target": {
+                "kind": "ElevatorRide",
+                "slot": 75
+              }
+            },
+            {
+              "kind": "Inverse::DynGeo",
+              "weight": 2,
+              "target": {
+                "kind": "SeesawPitch",
+                "slot": 73,
+                "pitch": 1600
+              }
+            },
+            {
+              "kind": "Inverse::Arc",
+              "weight": 2,
+              "target": {
+                "kind": "Platform",
+                "beh_hint": "bhvActivatedBackAndForthPlatform"
+              }
+            }
+          ],
           "level": 19,
           "area": 1,
           "grid_log2": 6,
@@ -300,6 +327,57 @@
             "params": {
               "bound_directives": [
                 {
+                  "kind": "Inverse::SpeedBuild",
+                  "weight": 3,
+                  "target": {
+                    "kind": "Box",
+                    "min": [
+                      -2300,
+                      -3100,
+                      -280
+                    ],
+                    "max": [
+                      -1400,
+                      -2700,
+                      280
+                    ]
+                  },
+                  "min_speed": 48
+                },
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 4,
+                  "target": {
+                    "kind": "PyramidTilt",
+                    "slot": 84,
+                    "nx": -0.41,
+                    "nz": 0
+                  }
+                },
+                {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 4,
+                  "target": {
+                    "kind": "PyramidTilt",
+                    "slot": 84,
+                    "nx": 0,
+                    "nz": 0.19,
+                    "squish": [
+                      -1945,
+                      -3071,
+                      -356
+                    ]
+                  }
+                },
+                {
+                  "kind": "Inverse::Arc",
+                  "weight": 2,
+                  "target": {
+                    "kind": "Platform",
+                    "beh_hint": "bhvPlatformOnTrack"
+                  }
+                },
+                {
                   "kind": "Inverse::Arc",
                   "weight": 3.0,
                   "target": {
@@ -391,6 +469,47 @@
                 "name": "BitFSBullyInteraction",
                 "doc": "Signed speed within 900u of a Small Bully.",
                 "params": {
+                  "bound_directives": [
+                    {
+                      "kind": "Inverse::EnemyLure",
+                      "weight": 4,
+                      "target": {
+                        "kind": "EnemyPose",
+                        "behavior": "bhvSmallBully",
+                        "pos": [
+                          2590,
+                          -2764,
+                          266
+                        ],
+                        "yaw": 16384,
+                        "frames": 8
+                      },
+                      "actor_slot": 27
+                    },
+                    {
+                      "kind": "Inverse::PusherClip",
+                      "weight": 4,
+                      "target": {
+                        "kind": "Slab",
+                        "center": [
+                          2662,
+                          -2720,
+                          266
+                        ],
+                        "normal": [
+                          1,
+                          0,
+                          0
+                        ],
+                        "half_extents": [
+                          206,
+                          160,
+                          5
+                        ]
+                      },
+                      "actor_slot": 27
+                    }
+                  ],
                   "center": [
                     0.0,
                     -1500.0,

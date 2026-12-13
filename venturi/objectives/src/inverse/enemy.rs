@@ -560,8 +560,11 @@ impl Objective for EnemyLure {
             .min_by(|a, b| dist(st.pos, *a).total_cmp(&dist(st.pos, *b)))
     }
     fn gen0_seeds(&self, st: &St) -> Vec<Vec<GamePad>> {
+        self.gen0_seeds_with_buttons(st, Default::default())
+    }
+    fn gen0_seeds_with_buttons(&self, st: &St, buttons: obrrt_core::ButtonConstraints) -> Vec<Vec<GamePad>> {
         let mut seeds = Vec::new();
-        let hold = || std::iter::repeat_n(GamePad::default(), self.hold_frames);
+        let hold = || std::iter::repeat_n(buttons.apply(GamePad::default()), self.hold_frames);
         if self.volumes.iter().any(|v| v.contains(st.pos)) {
             seeds.push(hold().collect());
         }
@@ -569,7 +572,7 @@ impl Objective for EnemyLure {
             self.volumes
                 .iter()
                 .take(3)
-                .flat_map(|v| solver::solve(st, v.center(), &self.collision, BoundKind::InverseGoTo))
+                .flat_map(|v| solver::constrained(st, v.center(), &self.collision, BoundKind::InverseGoTo, buttons))
                 .map(|mut pads| {
                     pads.extend(hold());
                     pads
@@ -659,7 +662,7 @@ pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<
     let found = st
         .objects()
         .iter()
-        .filter(|o| o.bhv_name() == behavior && o.held_state == 0)
+        .filter(|o| o.bhv_name() == behavior && o.held_state == 0 && binding.actor_slot.is_none_or(|slot| slot == o.slot))
         .filter_map(|o| {
             saw_actor = true;
             let addr = object_address(o);
@@ -975,6 +978,7 @@ mod tests {
             next_target: None,
             min_speed: None,
             target_yaw: None,
+            actor_slot: None,
             required_action: None,
             target: TargetVolume::EnemyPose {
                 behavior: "bhvBobomb".into(),
@@ -987,6 +991,11 @@ mod tests {
         assert_eq!(objective.kind(), "Inverse::EnemyLure");
         assert_eq!(objective.steer_target(&state), Some(state.pos));
         assert_eq!(objective.gen0_seeds(&state)[0], vec![GamePad::default(); 3]);
+        let mask = obrrt_core::ButtonConstraints::new(obrrt_core::buttons::A_BUTTON, 0).unwrap();
+        let plans = objective.gen0_seeds_with_buttons(&state, mask);
+        assert!(!plans.is_empty() && plans.iter().flatten().all(|p| p.button & mask.forbid == 0));
+        let wrong_slot = BoundDirective { actor_slot: Some(27), ..binding.clone() };
+        assert!(super::super::bind(&state, &memory, &wrong_slot, None).is_none());
         assert!(!objective.eta(&state, &state, &mut Mem::default()).done());
         enemy.pos[2] = 60.;
         state.objects = Some(Arc::new(vec![enemy]));
@@ -1081,6 +1090,7 @@ mod tests {
             next_target: None,
             min_speed: None,
             target_yaw: None,
+            actor_slot: None,
             required_action: None,
             target: TargetVolume::EnemyPose {
                 behavior: "bhvGhostHuntBigBoo".into(),

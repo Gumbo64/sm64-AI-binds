@@ -36,6 +36,12 @@ pub enum TargetVolume {
     Painting {
         course: u8,
     },
+    RuntimeRng,
+    TtcFastDraw { slot: u16 },
+    PyramidTilt { slot: u16, nx: f32, nz: f32, squish: Option<Point> },
+    SeesawPitch { slot: u16, pitch: i32 },
+    PedroLaunch { slot: u16 },
+    ElevatorRide { slot: u16 },
     NearestDoor,
     Warp {
         id: u8,
@@ -80,6 +86,10 @@ pub enum TargetVolume {
 pub enum BoundKind {
     #[serde(rename = "Inverse::GoTo", alias = "inverse_goto")]
     InverseGoTo,
+    #[serde(rename = "Inverse::RngSteer")]
+    RngSteer,
+    #[serde(rename = "Inverse::DynGeo")]
+    DynGeo,
     #[serde(rename = "Inverse::Arc")]
     Arc,
     #[serde(rename = "Inverse::Wallkick")]
@@ -101,6 +111,8 @@ pub enum BoundKind {
 impl BoundKind {
     pub fn name(self) -> &'static str {
         match self {
+            Self::RngSteer => "Inverse::RngSteer",
+            Self::DynGeo => "Inverse::DynGeo",
             Self::InverseGoTo => "Inverse::GoTo",
             Self::Arc => "Inverse::Arc",
             Self::Wallkick => "Inverse::Wallkick",
@@ -132,6 +144,9 @@ pub struct BoundDirective {
     /// Optional required SM64 action ID on arrival (`Inverse::SpeedBuild`).
     #[serde(default)]
     pub required_action: Option<u32>,
+    /// Restrict enemy steering or radial push to this live pool slot.
+    #[serde(default)]
+    pub actor_slot: Option<u16>,
 }
 
 impl BoundDirective {
@@ -140,9 +155,18 @@ impl BoundDirective {
             return Err("weight must be finite and nonnegative");
         }
         self.target.validate()?;
+        if self.actor_slot.is_some() && !matches!(self.kind, BoundKind::EnemyLure | BoundKind::PusherClip) {
+            return Err("actor_slot requires EnemyLure or PusherClip");
+        }
+        if matches!(self.kind, BoundKind::RngSteer) != matches!(self.target, TargetVolume::RuntimeRng | TargetVolume::TtcFastDraw { .. }) {
+            return Err("Inverse::RngSteer requires RuntimeRng or TtcFastDraw");
+        }
+        if matches!(self.kind, BoundKind::DynGeo) != matches!(self.target, TargetVolume::PyramidTilt { .. } | TargetVolume::SeesawPitch { .. } | TargetVolume::PedroLaunch { .. } | TargetVolume::ElevatorRide { .. }) {
+            return Err("Inverse::DynGeo requires PyramidTilt, SeesawPitch, PedroLaunch or ElevatorRide");
+        }
         if let Some(target) = &self.next_target {
             target.validate()?;
-            if target.explicit().is_none() || matches!(self.kind, BoundKind::EnemyLure) {
+            if target.explicit().is_none() || matches!(self.kind, BoundKind::EnemyLure | BoundKind::RngSteer | BoundKind::DynGeo) {
                 return Err("next_target requires an explicit Box, Slab or Cylinder on a movement binding");
             }
         }
@@ -218,6 +242,9 @@ impl TargetVolume {
             {
                 Err("guide requires an ordered forward window and positive pad")
             }
+            Self::PyramidTilt { nx, nz, squish, .. } if !(0.0..1.0).contains(&(nx*nx + nz*nz))
+                || (*nx == 0. && *nz == 0.) || squish.as_ref().is_some_and(|p| !finite(p)) =>
+                Err("pyramid requires a nonzero tilt inside the unit disc and a finite squish point"),
             Self::Painting { course } if !(1..=25).contains(course) => Err("course must be 1..25"),
             Self::Platform { beh_hint } if beh_hint.trim().is_empty() => {
                 Err("platform requires a behavior hint")
@@ -474,6 +501,7 @@ mod tests {
             next_target: None,
             min_speed: Some(150.0),
             target_yaw: Some(0x4000),
+            actor_slot: None,
             required_action: Some(0x0100_088C),
         };
         assert!(ok.validate().is_ok());

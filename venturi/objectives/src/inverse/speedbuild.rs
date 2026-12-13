@@ -763,6 +763,10 @@ pub fn scan_pin_sites(
 /// Deterministic noise-free open-loop input sequence for charging at `site` and releasing
 /// into `site.transfer` (using exact N64 stick lattice quantization via `exact_stick_for_yaw`).
 pub fn deterministic_seed_for_site(s: &St, site: &PinSite, goal: &SpeedBuildGoal) -> Vec<GamePad> {
+    seed_with_buttons(s, site, goal, Default::default())
+}
+
+fn seed_with_buttons(s: &St, site: &PinSite, goal: &SpeedBuildGoal, buttons: obrrt_core::ButtonConstraints) -> Vec<GamePad> {
     let target_spd = site
         .transfer
         .map_or(goal.min_speed, |t| t.launch_speed)
@@ -834,9 +838,17 @@ pub fn deterministic_seed_for_site(s: &St, site: &PinSite, goal: &SpeedBuildGoal
             }
         }
     } else if matches!(site.method, SpeedBuildMethod::BrakingHsg(_)) {
-        pads.push(GamePad::new(A_BUTTON | B_BUTTON, 0, 0));
+        // A jump release is impossible in 0xA. Carry the launch heading into
+        // a B dive, or use a pure stick redirect if B is forbidden too.
+        if buttons.forbid & A_BUTTON != 0 {
+            let (x, y) = crate::moves::camera_stick(s, goal.target_pos);
+            pads.push(GamePad::new(B_BUTTON, x, y));
+        } else {
+            pads.push(GamePad::new(A_BUTTON | B_BUTTON, 0, 0));
+        }
     }
 
+    for pad in &mut pads { *pad = buttons.apply(*pad); }
     pads
 }
 
@@ -982,10 +994,14 @@ impl Objective for InverseSpeedBuild {
     }
 
     fn gen0_seeds(&self, s: &St) -> Vec<Vec<GamePad>> {
+        self.gen0_seeds_with_buttons(s, Default::default())
+    }
+
+    fn gen0_seeds_with_buttons(&self, s: &St, buttons: obrrt_core::ButtonConstraints) -> Vec<Vec<GamePad>> {
         let mut seeds = Vec::new();
         for site in self.sites.iter().take(4) {
             if dist(s.pos, site.pin_pos) <= 220.0 || s.forward_vel.abs() >= 20.0 {
-                let pads = deterministic_seed_for_site(s, site, &self.goal);
+                let pads = seed_with_buttons(s, site, &self.goal, buttons);
                 if !pads.is_empty() && !seeds.contains(&pads) {
                     seeds.push(pads);
                 }

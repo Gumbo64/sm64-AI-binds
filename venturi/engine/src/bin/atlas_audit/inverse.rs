@@ -60,6 +60,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
             .transpose()?,
         min_speed: opts.get("--min-speed").map(|v| v.parse()).transpose()?,
         target_yaw: opts.get("--target-yaw").map(|v| v.parse()).transpose()?,
+        actor_slot: None,
         required_action: opts
             .get("--required-action")
             .map(|v| {
