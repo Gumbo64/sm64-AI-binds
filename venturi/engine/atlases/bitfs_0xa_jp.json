@@ -1,0 +1,466 @@
+{
+  "kind": "Root",
+  "name": "Bitfs0xAJpAtlas",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. Explores pyramid tilting, track-platform boarding, real-Bully squish cancels (SquishState + Tech::SquishCancel), pole climbs, and pipe entry to L33A1 under --forbid-buttons A.",
+  "params": {
+    "grid_log2": 9,
+    "key_red_coins": false,
+    "key_holding": false
+  },
+  "children": [
+    {
+      "kind": "Busy",
+      "name": "Busy",
+      "params": {}
+    },
+    {
+      "kind": "DialogOption",
+      "name": "Dialog",
+      "params": {}
+    },
+    {
+      "kind": "SaveMenuOption",
+      "name": "SaveMenu",
+      "params": {}
+    },
+    {
+      "kind": "Stage",
+      "name": "CastleGrounds",
+      "params": {
+        "level": 16,
+        "area": 1,
+        "grid_log2": 9,
+        "stage_bonus": 2
+      }
+    },
+    {
+      "kind": "Stage",
+      "name": "CastleLobby",
+      "params": {
+        "level": 6,
+        "area": 1,
+        "grid_log2": 9,
+        "stage_bonus": 4
+      }
+    },
+    {
+      "kind": "Stage",
+      "name": "CastleBasement",
+      "params": {
+        "level": 6,
+        "area": 3,
+        "grid_log2": 9,
+        "stage_bonus": 8
+      }
+    },
+    {
+      "kind": "Stage",
+      "name": "VCutM_Moat",
+      "params": {
+        "level": 18,
+        "area": 1,
+        "grid_log2": 9,
+        "stage_bonus": 6
+      }
+    },
+    {
+      "kind": "Stage",
+      "name": "Course_BitFS",
+      "doc": "BitFS 0xA main course stage (L19A1): tilting pyramids, track platform, small bullies, squish-cancel recovery, poles, and Bowser 2 warp pipe.",
+      "params": {
+        "level": 19,
+        "area": 1,
+        "grid_log2": 7,
+        "y_grid_log2": 7,
+        "stage_bonus": 32,
+        "bound_directives": [
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 5.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                -2400.0,
+                -3450.0,
+                -280.0
+              ],
+              "max": [
+                -1100.0,
+                -2500.0,
+                280.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 3.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                800.0,
+                -3150.0,
+                -200.0
+              ],
+              "max": [
+                2600.0,
+                -2400.0,
+                1000.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 5.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                4100.0,
+                -2500.0,
+                0.0
+              ],
+              "max": [
+                6100.0,
+                -1950.0,
+                550.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 6.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                4250.0,
+                -1800.0,
+                0.0
+              ],
+              "max": [
+                5050.0,
+                -1400.0,
+                600.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 6.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                2500.0,
+                -1400.0,
+                0.0
+              ],
+              "max": [
+                3250.0,
+                -900.0,
+                600.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 5.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                2750.0,
+                -650.0,
+                0.0
+              ],
+              "max": [
+                3500.0,
+                -200.0,
+                600.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 4.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                1750.0,
+                50.0,
+                0.0
+              ],
+              "max": [
+                2450.0,
+                450.0,
+                600.0
+              ]
+            }
+          },
+          {
+            "kind": "Inverse::GoTo",
+            "weight": 3.0,
+            "target": {
+              "kind": "Box",
+              "min": [
+                6400.0,
+                3500.0,
+                -200.0
+              ],
+              "max": [
+                7000.0,
+                4000.0,
+                400.0
+              ]
+            }
+          }
+        ],
+        "exclude_directives": [
+          "WallKick::Climb",
+          "TripleJumpWallKick::Climb",
+          "WallKick::SideFlip",
+          "WallKick::Redirect",
+          "Mission::BowserCourse",
+          "BowserStage::Enter",
+          "Object::Break",
+          "Coin::Collect"
+        ],
+        "directive_weights": {
+          "BitFS::PyramidOscillate": 18.0,
+          "Tech::SquishCancel": 24.0,
+          "Platform::Board": 32.0,
+          "Platform::Ride": 28.0,
+          "Seesaw::Board": 20.0,
+          "Pipe::Enter": 24.0,
+          "Tech::LedgeSkip": 16.0,
+          "Bully::PushOff": 12.0,
+          "Tech::SafeLand": 8.0,
+          "Pole::Climb": 4.0,
+          "Enemy::Defeat": 2.0,
+          "Mission::BowserCourse": 0.0,
+          "BowserStage::Enter": 0.0,
+          "WallKick::Climb": 0.0,
+          "TripleJumpWallKick::Climb": 0.0,
+          "WallKick::SideFlip": 0.0,
+          "WallKick::Redirect": 0.0,
+          "Object::Break": 0.0,
+          "Coin::Collect": 0.0,
+          "RedCoin::Next": 0.0,
+          "Mission::ReachRedCoinStar": 0.0,
+          "Star::Collect": 0.0
+        },
+        "progress": {
+          "kind": "spline",
+          "name": "bitfs"
+        }
+      },
+      "children": [
+        {
+          "kind": "SquishState",
+          "name": "BitFSSquishState",
+          "doc": "Silent unless squish_timer > 0; preserves squished and squish-cancel states separately from normal frames.",
+          "params": {
+            "level": 19,
+            "area": 1
+          }
+        },
+        {
+          "kind": "BitFSPyramidTilt",
+          "name": "BitFSPyramid2Tilt",
+          "doc": "4 magnitude tiers (0.12 steps, silent <0.05) x 4 sign quadrants <=16v, zero spatial grid; prevents Go-Explore from overwriting high-tilt Pyramid 2 oscillations.",
+          "params": {
+            "max_dist": 800.0,
+            "slot": 84
+          }
+        },
+        {
+          "kind": "Lens",
+          "name": "BitFSPyramid2Zone",
+          "doc": "Speed and facing-yaw buckets over Tilting Inverted Pyramid 2 ([-1945,-3225,-715]) and its squish edge (z~-473); zero spatial grid.",
+          "params": {
+            "bound_directives": [
+              {
+                "kind": "Inverse::Arc",
+                "weight": 3.0,
+                "target": {
+                  "kind": "Box",
+                  "min": [
+                    -2400.0,
+                    -3450.0,
+                    -280.0
+                  ],
+                  "max": [
+                    -1100.0,
+                    -2000.0,
+                    280.0
+                  ]
+                }
+              },
+              {
+                "kind": "Inverse::GoTo",
+                "weight": 6.0,
+                "target": {
+                  "kind": "Box",
+                  "min": [
+                    -2250.0,
+                    -3450.0,
+                    -280.0
+                  ],
+                  "max": [
+                    -1550.0,
+                    -3000.0,
+                    280.0
+                  ]
+                }
+              },
+              {
+                "kind": "Inverse::GoTo",
+                "weight": 4.0,
+                "target": {
+                  "kind": "Box",
+                  "min": [
+                    -2300.0,
+                    -3050.0,
+                    -520.0
+                  ],
+                  "max": [
+                    -2000.0,
+                    -2200.0,
+                    -350.0
+                  ]
+                }
+              }
+            ],
+            "center": [
+              -1945.0,
+              -3000.0,
+              -600.0
+            ],
+            "radius": 750.0,
+            "grid_log2": 0,
+            "speed_step": 20.0,
+            "max_speed_bucket": 6,
+            "vspeed_step": 0,
+            "yaw_sectors": 4,
+            "actions": []
+          }
+        },
+        {
+          "kind": "PhaseLens",
+          "name": "BitFSTrackPlatformPhase",
+          "doc": "Track platform (slot 85) cycle phase buckets around the Pyramid 2 -> Track Platform transfer zone.",
+          "params": {
+            "center": [
+              -2200.0,
+              -3100.0,
+              -350.0
+            ],
+            "radius": 1100.0,
+            "phase_step": 30,
+            "phase_bins": 8
+          }
+        },
+        {
+          "kind": "Near",
+          "name": "BitFSBullyNear",
+          "params": {
+            "bhv": [
+              "bhvSmallBully"
+            ],
+            "radius": 900.0
+          },
+          "children": [
+            {
+              "kind": "Lens",
+              "name": "BitFSBullyInteraction",
+              "doc": "Speed/yaw separation within 900u of any Small Bully for knockback bounces and real-Bully squish cancels.",
+              "params": {
+                "center": [
+                  0.0,
+                  -1500.0,
+                  0.0
+                ],
+                "radius": 12000.0,
+                "grid_log2": 0,
+                "speed_step": 25.0,
+                "max_speed_bucket": 4,
+                "vspeed_step": 0,
+                "yaw_sectors": 4,
+                "actions": []
+              }
+            }
+          ]
+        },
+        {
+          "kind": "PhaseLens",
+          "name": "BitFSMovingPlats",
+          "params": {
+            "center": [
+              1200.0,
+              -1800.0,
+              0.0
+            ],
+            "radius": 1000.0,
+            "phase_step": 30,
+            "phase_bins": 8
+          }
+        },
+        {
+          "kind": "Near",
+          "name": "BitFSPoleNear",
+          "params": {
+            "bhv": [
+              "bhvPoleGrabbing"
+            ],
+            "radius": 800.0
+          },
+          "children": [
+            {
+              "kind": "PoleClimb",
+              "name": "BitFSPoles",
+              "params": {
+                "step": 350
+              }
+            }
+          ]
+        },
+        {
+          "kind": "PhaseLens",
+          "name": "BitFSMidPolesPlats",
+          "params": {
+            "center": [
+              3500.0,
+              -1100.0,
+              200.0
+            ],
+            "radius": 1500.0,
+            "phase_step": 20,
+            "phase_bins": 8
+          }
+        },
+        {
+          "kind": "Lens",
+          "name": "BitFSPipe",
+          "params": {
+            "center": [
+              6735.0,
+              3681.0,
+              99.0
+            ],
+            "radius": 600.0,
+            "grid_log2": 0,
+            "speed_step": 0,
+            "yaw_sectors": 4,
+            "actions": []
+          }
+        }
+      ]
+    },
+    {
+      "kind": "Stage",
+      "name": "Bowser2_Goal",
+      "params": {
+        "level": 33,
+        "area": 1,
+        "grid_log2": 9,
+        "stage_bonus": 64
+      }
+    }
+  ]
+}
