@@ -41,6 +41,8 @@ fn build_kind(kind: &str, p: Value) -> Result<Box<dyn Objective>> {
         "Root" => Box::new(serde_json::from_value::<progress::Root>(p)?),
         "Stage" => Box::new(serde_json::from_value::<progress::Stage>(p)?),
         "Lens" => Box::new(serde_json::from_value::<lens::Lens>(p)?),
+        "PauseGtLens" => Box::new(serde_json::from_value::<lens::PauseGtLens>(p)?),
+        "HolpFreezeLens" => Box::new(serde_json::from_value::<lens::HolpFreezeLens>(p)?),
         "PhaseLens" => Box::new(lens::Lens::from(serde_json::from_value::<lens::PhaseLens>(p)?)),
         "RngLens" => Box::new(serde_json::from_value::<lens::RngLens>(p)?),
         "RamEquiv" => Box::new(serde_json::from_value::<ram_equiv::RamEquiv>(p)?.checked()?),

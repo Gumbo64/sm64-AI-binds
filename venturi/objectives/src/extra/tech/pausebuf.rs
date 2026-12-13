@@ -1,5 +1,6 @@
-//! Pause buffering for BLJ chains (`OBRRT_PAUSE_BUF=1`, default off): a
-//! structured overlay on a chain overlay, not a genome bit.
+//! Reactive pause buffering for button edges, timer phases, held-object
+//! position, BLJ chains and wall kicks. The optional wrappers honor
+//! `OBRRT_PAUSE_BUF` (auto by default).
 //!
 //! Mechanism (game_init.c read_controller_inputs: `buttonPressed = button &
 //! (button ^ buttonDown)`, polled every frame, paused or not): a chain press
@@ -26,7 +27,7 @@
 use std::sync::OnceLock;
 
 use obrrt_core::buttons::{A_BUTTON, B_BUTTON, START_BUTTON, Z_TRIG};
-use obrrt_core::{GamePad, PadOverlay, St};
+use obrrt_core::{ButtonConstraints, GamePad, PadOverlay, St};
 
 const ACT_LONG_JUMP_LAND: u32 = 0x0000_0479;
 const ACT_WALKING: u32 = 0x0400_0440;
@@ -42,6 +43,156 @@ pub const TAIL: [u16; 3] = [Z_TRIG, Z_TRIG | START_BUTTON, Z_TRIG];
 /// The 3-frame unpause tail after a non-BLJ buffered press (no Z held so air
 /// states do not trigger ground pound): release A, START (unpause), release.
 pub const TAIL_NOZ: [u16; 3] = [0, START_BUTTON, 0];
+
+pub(crate) const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+pub(crate) const ACT_PICKING_UP: u32 = 0x0000_0383;
+pub(crate) const ACT_FORWARD_ROLLOUT: u32 = 0x0100_08a6;
+const ACT_FREEFALL: u32 = 0x0100_088c;
+const ACT_DIVE: u32 = 0x0188_088a;
+
+/// Neutral menu input avoids changing the pause cursor. START is consumed
+/// by the menu, then the level script resumes on the following poll.
+pub(crate) fn resume_button(s: &St) -> u16 {
+    if s.play_mode == 2 && s.menu_mode >= 0 && s.prev_button & START_BUTTON == 0 {
+        START_BUTTON
+    } else {
+        0
+    }
+}
+
+pub(crate) fn can_dive(s: &St) -> bool {
+    if s.holding { return false; }
+    match s.action {
+        ACT_FREEFALL => true,
+        ACT_WALKING => s.forward_vel >= 29.,
+        ACT_DIVE | ACT_FORWARD_ROLLOUT => false,
+        _ => s.action_has(obrrt_core::layout::ACT_FLAG_AIR)
+            && s.forward_vel > 28. && s.vel[1] <= 0.,
+    }
+}
+
+fn reset(inner: PadOverlay, mask: u16, dive: bool, auto: bool) -> PadOverlay {
+    PadOverlay::keyed(move |traj, played, genome| {
+        let Some(s) = traj.last() else {
+            return inner.pad_keyed(traj, played, genome);
+        };
+        if s.play_mode == 2 {
+            return (GamePad::new(resume_button(s), 0, 0), false);
+        }
+        let (mut pad, key) = inner.pad_keyed(traj, played, genome);
+        if dive {
+            pad.button &= !A_BUTTON;
+        }
+        if s.play_mode == 0 {
+            // Only repeat a press after an actual pause, never after a rejected START.
+            if traj.iter().rev().nth(1).is_some_and(|p| p.play_mode == 2) {
+                if let [.., press, _, _, _] = played {
+                    if press.button & START_BUTTON != 0 && (!dive || s.action == ACT_DIVE_SLIDE) {
+                        pad.button |= press.button & mask;
+                    }
+                }
+            } else if pad.button & mask & !s.prev_button != 0
+                && s.prev_button & START_BUTTON == 0
+                && (!dive || can_dive(s))
+                && (!auto || genome.button & B_BUTTON != 0)
+            {
+                pad.button |= START_BUTTON;
+            }
+        }
+        (pad, key)
+    })
+}
+
+/// Buffer fresh presses of the selected A/B/Z buttons.
+pub fn wrap_edge_reset(inner: PadOverlay, button_mask: u16) -> PadOverlay {
+    wrap_edge_reset_with_buttons(inner, button_mask, ButtonConstraints::default())
+}
+
+/// Filter locked edges before deciding whether to spend a pause. Apply the
+/// final mask to menu polls too, including when used outside the GA.
+pub fn wrap_edge_reset_with_buttons(
+    inner: PadOverlay,
+    button_mask: u16,
+    buttons: ButtonConstraints,
+) -> PadOverlay {
+    let locked = buttons.forbid | buttons.hold;
+    let mask = button_mask & (A_BUTTON | B_BUTTON | Z_TRIG) & !locked;
+    let overlay = if mask == 0 || locked & START_BUTTON != 0 {
+        inner
+    } else {
+        reset(inner, mask, false, false)
+    };
+    if buttons.is_empty() {
+        return overlay;
+    }
+    PadOverlay::keyed(move |t, p, g| {
+        let (pad, key) = overlay.pad_keyed(t, p, g);
+        (buttons.apply(pad), key)
+    })
+}
+
+pub fn wrap_b_dive_recover(inner: PadOverlay) -> PadOverlay {
+    reset(inner, B_BUTTON, true, false)
+}
+
+pub fn maybe_b_dive_recover(inner: PadOverlay) -> PadOverlay {
+    match mode() {
+        Mode::Off => inner,
+        Mode::Always => wrap_b_dive_recover(inner),
+        Mode::Auto => reset(inner, B_BUTTON, true, true),
+    }
+}
+
+/// One phase adjustment per rollout. START commits the current game tick.
+/// Extend the frozen tail until the two remaining menu polls land on target.
+pub fn wrap_gt_pause(inner: PadOverlay, gt_mod: u32, target_rem: u32) -> PadOverlay {
+    let m = gt_mod.max(1);
+    let target = target_rem % m;
+    PadOverlay::keyed(move |traj, played, genome| {
+        let done = |s: &St| s.play_mode == 0 && s.global_timer % m == target;
+        let Some(s) = traj.last() else {
+            return inner.pad_keyed(traj, played, genome);
+        };
+        if traj.iter().any(done) {
+            return inner.pad_keyed(traj, played, genome);
+        }
+        match s.play_mode {
+            0 => (GamePad::new(START_BUTTON, 0, 0), false),
+            2 => {
+                let b = if s.global_timer.wrapping_add(2) % m == target {
+                    resume_button(s)
+                } else {
+                    0
+                };
+                (GamePad::new(b, 0, 0), false)
+            }
+            _ => inner.pad_keyed(traj, played, genome),
+        }
+    })
+}
+
+/// Rendering uses the pre-step timer. On odd ticks Mario is invisible
+/// if invincTimer is still >= 3 after interaction processing. Pause on
+/// that tick to keep the *following* update odd too, including pickup.
+pub fn wrap_holp_freeze(inner: PadOverlay) -> PadOverlay {
+    PadOverlay::keyed(move |traj, played, genome| {
+        if let Some(s) = traj.last() {
+            if s.play_mode == 2 {
+                return (GamePad::new(resume_button(s), 0, 0), false);
+            }
+            if s.play_mode == 0
+                && s.invinc_timer >= 4
+                && s.global_timer & 1 == 1
+                && (s.holding || s.action == ACT_PICKING_UP)
+            {
+                let (mut pad, key) = inner.pad_keyed(traj, played, genome);
+                pad.button |= START_BUTTON;
+                return (pad, key);
+            }
+        }
+        inner.pad_keyed(traj, played, genome)
+    })
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {

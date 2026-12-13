@@ -478,6 +478,9 @@ impl Objective for InverseGoTo {
                     policies.push((horizon, kick_policy(target, buttons)));
                 }
                 policies.push((horizon, climb_policy(target, buttons)));
+                if let Some(policy) = edge::buffered_climb(target, buttons) {
+                    policies.push((horizon + 3, policy));
+                }
                 policies
             });
         }
@@ -610,7 +613,11 @@ mod tests {
             };
             let seeds = obj.gen0_seeds_with_buttons(&s, mask);
             assert!(!seeds.is_empty() && seeds.iter().flatten().all(|p| p.button & A_BUTTON == 0));
-            let (_, policy) = obj.gen0_policies_with_buttons(&s, mask).pop().unwrap();
+            let mut plans = obj.gen0_policies_with_buttons(&s, mask);
+            let (_, buffered) = plans.pop().unwrap();
+            assert_eq!(buffered.pad(std::slice::from_ref(&s), &[]).button,
+                B_BUTTON | obrrt_core::buttons::START_BUTTON);
+            let (_, policy) = plans.pop().unwrap();
             let mut played = vec![];
             // Synthetic flat landing after a dive, then a discrete 30 u/f rollout.
             for frame in 0..8 {

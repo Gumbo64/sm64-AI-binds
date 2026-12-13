@@ -96,6 +96,26 @@ pub(crate) fn coin_star_only(st: &St, tree: &Tree) -> bool {
         && (tree.require_100c_first(st) || (st.coins >= 100 && tree.tracks_coins(st)))
 }
 
+fn add_pause_phases(
+    st: &St, tree: &Tree, key: &[crate::archive::Entry], resolved: &mut Vec<Arc<dyn Objective>>,
+) {
+    // Only propose phase changes where the active lens will preserve them.
+    if obrrt_objectives::extra::tech::enabled("pause") {
+        for &(id, _, _) in key {
+            let Some(lens) = tree.insts.get(id as usize) else { continue };
+            if lens.kind == "PauseGtLens" {
+                let gt_mod = lens.params["gt_mod"].as_u64().unwrap_or(2).clamp(2, 16) as u32;
+                for target_rem in 0..gt_mod {
+                    let d = obrrt_objectives::extra::tech::pause_dir::Pause::GtPhase { gt_mod, target_rem };
+                    if d.base_criteria(st) {
+                        resolved.push(Arc::new(d));
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn objectives_from_meta(
     game: &SM64Game,
     st: &St,
@@ -137,6 +157,7 @@ pub(crate) fn objectives_from_meta(
     // loaded (no atlas edits); `ga::eligible_*` applies weights / excludes / `--only-kinds`.
     .chain(crate::follow_guide::objective(route, st))
     .collect();
+    add_pause_phases(st, tree, key, &mut resolved);
     if !explicit_rng && let Some(obj) = obrrt_objectives::inverse::rng_inv::runtime(st, 1.) {
         resolved.push(Arc::from(obj));
     }
@@ -171,6 +192,23 @@ pub(crate) fn objectives(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn phase_targets_only_for_active_keys() {
+        let spec = json!({"kind":"Root","children":[
+            {"kind":"PauseGtLens","params":{"level":9,"center":[0,0,0],"radius":100,"gt_mod":8}}
+        ]});
+        let tree = Tree::load(&spec.to_string()).unwrap();
+        let mut s = St { level:9, health:0x880, action:0x0400_0440, dialog:-1, menu_mode:-1, ..Default::default() };
+        let mut out = vec![];
+        add_pause_phases(&s, &tree, &tree.key(&s), &mut out);
+        assert_eq!(out.len(), 7);
+        assert!(out.iter().all(|o| o.kind() == "Pause::GtPhase"));
+        s.pos[0] = 101.;
+        out.clear();
+        add_pause_phases(&s, &tree, &tree.key(&s), &mut out);
+        assert!(out.is_empty());
+    }
 
     #[test]
     fn arc_and_wallkick_are_distinct_stage_bindings() {

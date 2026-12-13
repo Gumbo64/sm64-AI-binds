@@ -7,6 +7,61 @@ use serde::Deserialize;
 use super::util::{ActionGroup, action_class, bucket, dist, in_box, pack_pos, side, yaw_bucket, yaw_sector};
 use crate::objective::{Cx, Objective};
 
+/// Preserve phase without repeating the parent Stage's spatial key.
+#[derive(Deserialize)]
+pub struct PauseGtLens {
+    level: u16,
+    area: Option<u8>,
+    center: [f32; 3],
+    radius: f32,
+    gt_mod: u32,
+}
+
+impl Objective for PauseGtLens {
+    fn fields(&self) -> &[&'static str] { &["gt"] }
+
+    fn eval(&self, s: &St, cx: &mut Cx) {
+        if s.level == self.level && self.area.is_none_or(|a| a == s.area)
+            && dist(s.pos, self.center) <= self.radius
+        {
+            cx.put(0, (s.global_timer % self.gt_mod.clamp(2, 16)) as i32);
+            cx.all_children();
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub struct HolpFreezeLens {
+    level: u16,
+    area: Option<u8>,
+    center: Option<[f32; 3]>,
+    radius: Option<f32>,
+}
+
+impl Objective for HolpFreezeLens {
+    fn fields(&self) -> &[&'static str] { &["hold_flash_distance"] }
+
+    fn eval(&self, s: &St, cx: &mut Cx) {
+        let flashing = s.invinc_timer > 0;
+        if s.level != self.level || self.area.is_some_and(|a| a != s.area)
+            || !(s.holding || flashing)
+        {
+            return;
+        }
+        match (self.center, self.radius) {
+            (None, None) => (),
+            (Some(c), Some(r)) if dist(s.pos, c) <= r => (),
+            _ => return,
+        }
+        let d = s.hdist(s.holp);
+        if d.is_finite() {
+            let tier = [80., 250., 600.].partition_point(|&threshold| d >= threshold);
+            cx.put(0, (s.holding as i32) * 8 + (flashing as i32) * 4 + tier as i32);
+            cx.all_children();
+        }
+    }
+}
+
 /// A region (a sphere `center`/`radius`, or a box `min`/`max`) where the
 /// key gets fine: position, forward speed (buckets of `speed_step`), facing
 /// (`yaw_sectors`) and action (classes, see `actions`), and the children. Outside it, while |forward speed| > `payoff_speed` (the trick's

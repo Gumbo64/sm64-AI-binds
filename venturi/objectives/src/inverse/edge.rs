@@ -13,10 +13,25 @@ use solver::{DIVE_SLIDE, FREEFALL, ROLLOUT};
 // pause menu once open, then roll on the first live slide update.
 fn buffered_roll(s: &St) -> u16 {
     match (s.play_mode, s.menu_mode, s.prev_button) {
-        (2, menu, prev) if menu >= 0 && prev & START_BUTTON == 0 => START_BUTTON,
+        (2, _, _) => crate::extra::tech::pausebuf::resume_button(s),
         (0, _, prev) if prev & B_BUTTON == 0 => B_BUTTON,
         _ => 0,
     }
+}
+
+/// Additional 0xA rollout. Preserve the ordinary climb steering and
+/// button decisions, including their relative priority among gen-0 plans.
+pub(super) fn buffered_climb(target: Point, buttons: ButtonConstraints) -> Option<PadPolicy> {
+    if (buttons.forbid | buttons.hold) & (B_BUTTON | START_BUTTON) != 0 {
+        return None;
+    }
+    let base = solver::climb_policy(target, buttons);
+    let overlay = crate::extra::tech::pausebuf::wrap_b_dive_recover(
+        obrrt_core::PadOverlay::new(move |t, p, _| base.pad(t, p)),
+    );
+    Some(PadPolicy::new(move |t, p| {
+        buttons.apply(overlay.pad(t, p, GamePad::new(0, 0, 0)))
+    }))
 }
 
 const LAND_STOP: u32 = 0x0c00_0232;

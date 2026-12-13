@@ -62,6 +62,7 @@ pub mod bombclip;
 pub mod moatwarp;
 pub mod vcutm_sblj;
 pub mod pausebuf;
+pub mod pause_dir;
 mod fastexit;
 pub mod waterwarp;
 pub mod freesetup;
@@ -144,6 +145,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if b.level == 19 && enabled("pyramidoscillate") { bitfs_pyramid::generate_level(b, out); }
     if enabled("boooverlap") { boo_overlap::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
+    if enabled("pause") { pause_dir::generate_level(b, out); }
     if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
     if enabled("rngdustburn") { rng_dust_burn::RngDustBurn::generate_level(b, out); }
     if enabled("rrcarpetblj") { rr_carpet_blj::RrCarpetBlj::generate(b, out); }
@@ -447,6 +449,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
     tags: &[Tag::Movement],
     course: None,
 }, Technique {
+    name: "pause",
+    description: "Pause::DiveRecover, Pause::GtPhase and Pause::HolpFreeze",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
     name: "rnggrind",
     description: "Rng::Toggle: generalized movement-preserving RNG branching macro (0f-2f dust/skid wiggle, hop dust, water splash) to smoothly branch gRandomSeed16 mid-stage toward RngLens choke points or OBRRT_RNG_TARGETS",
     tags: &[Tag::Movement],
@@ -621,7 +628,7 @@ pub(crate) mod testkit {
             action,
             mario_flags: 0,
             holding: false,
-            holp: [0.; 3],
+            invinc_timer: 0, holp: [0.; 3],
             held_slot: None,
             red_coins: 0,
             level: level as u16,

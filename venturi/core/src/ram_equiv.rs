@@ -405,7 +405,7 @@ impl RamFingerprint {
         sbuf[70..72].copy_from_slice(&st.delayed_warp_op.to_le_bytes());
         let structural_hash = fnv1a_64(&sbuf);
 
-        let mut ebuf = [0u8; 64];
+        let mut ebuf = [0u8; 66];
         ebuf[0..8].copy_from_slice(&structural_hash.to_le_bytes());
         ebuf[8..12].copy_from_slice(&st.pos[0].to_bits().to_le_bytes());
         ebuf[12..16].copy_from_slice(&st.pos[1].to_bits().to_le_bytes());
@@ -425,7 +425,9 @@ impl RamFingerprint {
         ebuf[58..60].copy_from_slice(&st.angle_vel[1].to_le_bytes());
         ebuf[60..62].copy_from_slice(&st.angle_vel[2].to_le_bytes());
         ebuf[62..64].copy_from_slice(&st.transition.to_le_bytes());
-        let exact_hash = fnv1a_64(&ebuf);
+        // Match the raw structural mask. Keep existing non-flashing hashes stable.
+        ebuf[64..66].copy_from_slice(&st.invinc_timer.to_le_bytes());
+        let exact_hash = fnv1a_64(if st.invinc_timer == 0 { &ebuf[..64] } else { &ebuf });
 
         Self {
             exact_hash,
@@ -582,6 +584,16 @@ mod tests {
         st.holp = [0.0, 0.0, 0.0];
         st.save_flags = 0x1b00_018f;
         st
+    }
+
+    #[test]
+    fn flashing_timer_is_exact_but_not_structural() {
+        let mut s = sample_st();
+        let a = RamFingerprint::from_st(&s);
+        s.invinc_timer = 4;
+        let b = RamFingerprint::from_st(&s);
+        assert_ne!(a.exact_hash, b.exact_hash);
+        assert_eq!(a.structural_hash, b.structural_hash);
     }
 
     #[test]

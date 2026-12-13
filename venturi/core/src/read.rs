@@ -147,6 +147,7 @@ pub fn read_state_for_version(game: &SM64Game, frame: u32, objects: bool, versio
             action: m.u32(mario + MARIO_action),
             mario_flags: m.u32(mario + MARIO_flags),
             holding: m.u32(mario + MARIO_heldObj) != 0,
+            invinc_timer: m.i16(mario + MARIO_invincTimer),
             holp,
             held_slot: {
                 let h = m.u32(mario + MARIO_heldObj) as usize;

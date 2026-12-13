@@ -986,7 +986,9 @@ fn play(
         // ACT_SQUISHED is a cutscene action, but a directional escape still
         // works. Auto-pressing a forbidden A would replace it with neutral.
         let escape = last.is_squished() && buttons.forbid & A_BUTTON != 0;
-        let pad = if rh.press && !escape && !obj.modal() && (!last.controllable() || last.modal()) {
+        // A policy or overlay opening the pause menu owns its START tail.
+        let buffered = last.play_mode == 2 && (overlays.get(stage).is_some_and(Option::is_some) || matches!(src, Src::Policy(_)));
+        let pad = if rh.press && !buffered && !escape && !obj.modal() && (!last.controllable() || last.modal()) {
             GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0)
         } else {
             pad
