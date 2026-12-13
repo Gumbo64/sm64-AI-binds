@@ -62,6 +62,7 @@ pub mod bombclip;
 pub mod moatwarp;
 pub mod vcutm_sblj;
 pub mod pausebuf;
+pub mod pause_dir;
 mod fastexit;
 pub mod waterwarp;
 pub mod freesetup;
@@ -144,6 +145,7 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if b.level == 19 && enabled("pyramidoscillate") { bitfs_pyramid::generate_level(b, out); }
     if enabled("boooverlap") { boo_overlap::generate_level(b, out); }
     if enabled("lllvolcano") { lllvolcano::generate_level(b, out); }
+    if enabled("pause") { pause_dir::generate_level(b, out); }
     if enabled("rnggrind") { rng_grind::RngToggle::generate_level(b, out); }
     if enabled("rngdustburn") { rng_dust_burn::RngDustBurn::generate_level(b, out); }
     if enabled("rrcarpetblj") { rr_carpet_blj::RrCarpetBlj::generate(b, out); }
@@ -444,6 +446,11 @@ pub const TECHNIQUES: &[Technique] = &[Technique {
 }, Technique {
     name: "hyperfly",
     description: "Tech::HyperFly: Wing Cap hyperspeed flying (Launch via DJ->FTJ 6f A-cut->ACT_FLYING keeping 100% fv, DiveGain speed-building dives when high & slow, and Target flight to stars/red coins/sky places with momentum-aware fly_pd overlay)",
+    tags: &[Tag::Movement],
+    course: None,
+}, Technique {
+    name: "pause",
+    description: "Pause::DiveRecover, Pause::GtPhase and Pause::HolpFreeze",
     tags: &[Tag::Movement],
     course: None,
 }, Technique {
