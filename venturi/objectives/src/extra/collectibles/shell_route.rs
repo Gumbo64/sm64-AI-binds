@@ -212,7 +212,7 @@ pub struct Scene {
     pub need: usize,
     /// Where to end, once `need` coins are taken.
     pub exit: Option<[f32; 3]>,
-    /// Coin-equivalents a bag contact is worth (0: supply is covered).
+    /// Base value of a bag contact (0: loose supply covers the quota).
     pub bag_value: f32,
     /// Objects that knock the rider off the shell (damage hitboxes), with
     /// their contact radius: no arc may touch one.
@@ -223,6 +223,13 @@ pub struct Scene {
 pub(super) const CLOUD_MIN: usize = HORIZON + 1;
 
 impl Scene {
+    /// A short jump spends roughly half a horizon above the ground.
+    /// Require another horizon of nearby drops for the turn after landing.
+    pub(super) fn burst_cloud(&self) -> bool {
+        let count = HORIZON + HORIZON / 2;
+        self.coins.iter().filter(|m| hd(m.p, self.rider.p) <= DENSITY_RADIUS + COIN_CONTACT).take(count).count() == count
+    }
+
     /// Count distinct coins entering ground pickup height within one
     /// steering segment, including coins that bounce back out of reach.
     pub(super) fn landing_cloud(&self) -> bool {
@@ -474,6 +481,10 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
     // As loose supply grows, trade burst credit for an arc that leaves
     // more of the falling coins within reach on the next pass.
     let bag_value = if scene.coins.len() < scene.need { scene.bag_value } else { scene.bag_value * 0.5 };
+    // Once the rider can cross the cloud in a half-turn, replenish
+    // from the remaining bags before they disperse beyond reach.
+    let refill = scene.bags.len() >= STACK_MIN && scene.bag_value == 0.0
+        && scene.need > HORIZON / 2 && scene.rider.v * std::f32::consts::PI / OMEGA >= DENSITY_RADIUS;
     let weight = if scene.need > TOUR_MAX_NEED && scene.bag_value == 0.0 { 2.0 } else { 1.0 };
     let mut best: Option<(f32, [i32; SEGS], usize)> = None;
     for a in RATES {
@@ -524,7 +535,14 @@ pub fn steer(scene: &Scene) -> Option<Steer> {
                             (1.0 - left as f32 / (2 * HORIZON) as f32).max(0.0)
                                 * (hd(scene.rider.p, exit) - hd(r.end.p, exit)) / (MAX_SPEED * SEG as f32)
                         });
-                        capped + home + bag_value * r.bag_score + weight * density(&r.end, last, &r.picks) - return_cost
+                        let more = if refill {
+                            let proximity = bags[HORIZON].iter()
+                                .map(|m| (1.0 - hd(m.p, r.end.p) / DENSITY_RADIUS).max(0.0)).sum::<f32>();
+                            // Five drops per contact, discounted by one
+                            // for the risk of scattering beyond the turn.
+                            proximity + 4.0 * r.bag_score
+                        } else { 0.0 };
+                        capped + more + home + bag_value * r.bag_score + weight * density(&r.end, last, &r.picks) - return_cost
                     }
                 };
                 let score = score - crash - ASTRAY_COST * r.astray as f32;

@@ -819,6 +819,9 @@ struct StackRide {
     hop_height: f32,
     /// Turn back for a full segment of pickups even before the quota is covered.
     early_sweep: bool,
+    /// Reserve enough forward speed for a short accelerating jump
+    /// through the drops when the stack touches down.
+    sync: bool,
 }
 
 impl StackRide {
@@ -828,11 +831,13 @@ impl StackRide {
         lead: 4.0,
         trail: [3.0, 5.0],
         early_sweep: false,
+        sync: false,
         hop_height: shell_kin::MARIO_HEIGHT + 0.5 * shell_kin::BAG_HEIGHT,
     };
+    const SYNC: Self = Self { sync: true, lead: 3.5, ..Self::TRAIL };
     const SWEEP: Self = Self { early_sweep: true, ..Self::TRAIL };
     // Launch early into the centre of a fast-moving pack.
-    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0, early_sweep: false };
+    const CENTRE: Self = Self { lead: 10.0, trail: [0.0; 2], hop_height: 0.0, early_sweep: false, sync: false };
 }
 /// A stack further than this is a coin-route matter, not a tracking one.
 const SHELL_STACK_REACH: f32 = 700.0;
@@ -1361,9 +1366,24 @@ impl ShellMeadowSweep {
         let scene = Self::scene(s, prev, older);
         let air = s.action & obrrt_core::layout::ACT_FLAG_AIR != 0;
         let a = s.yaw as f32 * std::f32::consts::TAU / 65536.0;
-        // Once enough bursts are coming down, let the joint coin/bag
-        // rollout choose the turn. Its Full stick also vetoes the next hop.
-        let stack = Self::stack_track(s, prev).filter(|_| {
+        let stack = Self::stack_track(s, prev);
+        // Accelerating through a short hop adds about 15 u/f. Launch
+        // above 13 to land at speed, but below 18 to avoid the air cap.
+        let cloud = ride.sync && scene.burst_cloud();
+        if cloud && scene.rider.v >= 13.0 {
+            let jump = !air && scene.rider.v < 18.0 && scene.bag_value > 0.0
+                && stack.is_some_and(|(p, _)| s.hdist(p) < shell_kin::BAG_CONTACT && p[1] < s.pos[1] + shell_kin::BAG_HEIGHT);
+            if air || jump {
+                let (x, y) = shell_kin::stick_towards(a, s.cam_yaw, SHELL_ROUTE_FULL_MAG);
+                return Some(GamePad::new(if jump { A_BUTTON } else { 0 }, x, y));
+            }
+        }
+        // At speed, release to the ground rollout. Its Full stick
+        // vetoes late jumps even if the pack starts rising again.
+        let stack = stack.filter(|_| {
+            if cloud && scene.rider.v >= 18.0 {
+                return false;
+            }
             let short = scene.coins.len() < scene.need && !ride.early_sweep;
             scene.bag_value > 0.0 && (air || short || !scene.landing_cloud())
         });
@@ -1374,14 +1394,21 @@ impl ShellMeadowSweep {
                 let (u_along, u_side) = frame(step[0], step[2]);
                 let v = Self::speed(s);
                 let want = (u_along + (along - ride.trail[0] * u_along) / SHELL_AIR_CLOSE_FRAMES).clamp(-16.0, 32.0);
+                // Keep a walking bag's pace on descent. Leave a little
+                // stick for forward thrust even during a hard strafe.
+                let want = if ride.sync { want.clamp(9.0, 10.0) } else { want };
                 let fwd = ((want - v + 0.35) / 1.5).clamp(-1.0, 1.0);
                 let side = ((u_side + (lateral - ride.trail[1] * u_side) / SHELL_AIR_STRAFE_FRAMES) / 10.0).clamp(-1.0, 1.0);
+                let side = if ride.sync && s.vel[1] < 0.0 { side.clamp(-0.95, 0.95) } else { side };
                 // The strafe has no inertia: give it the stick first.
                 let fwd = fwd.clamp(-(1.0 - side * side).sqrt(), (1.0 - side * side).sqrt());
                 (a + side.atan2(fwd), SHELL_ROUTE_STACK_MAG * fwd.hypot(side).min(1.0).sqrt())
             }
             (Some((centre, step)), false) => {
-                let (dx, dz) = (centre[0] + ride.lead * step[0] - s.pos[0], centre[2] + ride.lead * step[2] - s.pos[2]);
+                // Once the drops fill a horizon, turn across the current
+                // stack before takeoff locks yaw.
+                let lead = if ride.sync && scene.coins.len() >= shell_route::HORIZON { 0.0 } else { ride.lead };
+                let (dx, dz) = (centre[0] + lead * step[0] - s.pos[0], centre[2] + lead * step[2] - s.pos[2]);
                 let mag = if centre[1] - s.pos[1] < ride.hop_height {
                     SHELL_ROUTE_FULL_MAG
                 } else {
@@ -1516,6 +1543,11 @@ impl Objective for ShellMeadowSweep {
             let scene = Self::scene(start, None, None);
             if scene.bag_value > 0.0 {
                 rides.push(StackRide::CENTRE);
+                // Only commit to two hops with enough bags for more
+                // than three four-pop stages.
+                if scene.bags.len() > shell_route::STACK_MIN * 3 {
+                    rides.push(StackRide::SYNC);
+                }
                 if scene.coins.len() < scene.need && scene.coins.len() >= shell_route::CLOUD_MIN {
                     rides.push(StackRide::SWEEP);
                 }
