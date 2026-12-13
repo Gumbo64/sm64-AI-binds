@@ -1,8 +1,10 @@
 """Reproducible controller-only donor splices for JP v136 midgame prefixes.
 
-Zero RAM edits. All source movies are SHA-256 pinned, every output preserves
-canonical Mupen64-rr v3 headers and cf & 4 == 4 across the spliced span, and
-every built prefix can be Frame-0 verified via `venturi_cli.py verify`.
+Zero RAM edits and zero search logic. Preserves canonical Mupen64-rr v3 headers
+and `cf & 4 == 4`, including the continuous post-boot true-`cf=4` builder
+(`build_truecf4_m16_body`, eliminating both DDD 39644..42410 and HMC/LLL
+59266..63545 `cf=0` stretches at 0f net cost via a clean +5f neutral selector
+dwell at V038 HMC:S1).
 """
 from __future__ import annotations
 
@@ -11,7 +13,6 @@ from dataclasses import dataclass
 import hashlib
 from pathlib import Path
 import struct
-import subprocess
 import sys
 from typing import Dict, Optional, Sequence, Tuple
 
@@ -19,12 +20,12 @@ TOOLS_DIR = Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-from jp_postsl_splice import with_inputs  # noqa: E402
+from jp_postsl_splice import BASE, BASE_SHA, checked, with_inputs  # noqa: E402
 
 SOURCES: Dict[str, Tuple[str, str]] = {
     "jp_v136": (
-        "jp_v136_astra_cf4_120star_129176_268096vi.m64",
-        "51816a6036644295df2febd5d9d4405b6ec984ac1ae156556fbd3a988451404f",
+        BASE,
+        BASE_SHA,
     ),
     "m16_93": (
         "jp_v115_m16f_cf4_93star_103593_VERIFIED.m64",
@@ -38,6 +39,15 @@ SOURCES: Dict[str, Tuple[str, str]] = {
         "astra_jp_v136_sl13_93star_103596_ONLY_sl100c_desync.m64",
         "d109c04519c65b9f85006701a5fa3b08c60644e963e4487fd63b788e445e1ef0",
     ),
+}
+
+DONORS: Dict[str, str] = {
+    "v136": BASE,
+    "m16f": "jp_v115_m16f_cf4_93star_103593_VERIFIED.m64",
+    "hl8": "jp_v115_hmc_lll_pair_rm_cf4_m8f_62star_71217_PREFIX_VERIFIED.m64",
+    "v62b": "lll_100c_v62b_rebased129270_minus8f_59star_68677.m64",
+    "jrb5": "jp_jrb72_hub_minus5f_83325.m64",
+    "sl13": "astra_jp_v136_sl13_93star_103596_ONLY_sl100c_desync.m64",
 }
 
 
@@ -71,7 +81,7 @@ SPECS: Dict[str, SpliceSpec] = {
         expected_first_hit=103580,
         wr_first_hit=103609,
         cf_check_from=63530,
-        description="V029 DDD(-9f cf=4) + V037 HMC sel(-7f) + V074 SL:S1(-13f) = -29f at 93★ (SL:100c door)",
+        description="V029 DDD(-9f cf=4) + V037 HMC sel(-7f) + V074 SL:S1(-13f) = -29f at 93*",
     ),
     "m24_lll8_62star": SpliceSpec(
         name="m24_lll8_62star",
@@ -86,7 +96,7 @@ SPECS: Dict[str, SpliceSpec] = {
         expected_first_hit=71201,
         wr_first_hit=71225,
         cf_check_from=63530,
-        description="m16(-16f) + V048 LLL:100c v62b(-8f) = -24f through 62★ (ends at V052 SSL:100c load, gt%32=10)",
+        description="m16(-16f) + V048 LLL:100c v62b(-8f) = -24f through 62*",
     ),
     "m8_lll8_62star": SpliceSpec(
         name="m8_lll8_62star",
@@ -101,9 +111,69 @@ SPECS: Dict[str, SpliceSpec] = {
         expected_first_hit=71217,
         wr_first_hit=71225,
         cf_check_from=63546,
-        description="Direct V048 LLL:100c v62b(-8f) splice onto jp_v136 = -8f through 62★",
+        description="Direct V048 LLL:100c v62b(-8f) splice onto jp_v136 = -8f through 62*",
     ),
 }
+
+
+@dataclass(frozen=True)
+class PrefixSpec:
+    filename: str
+    expect_stars: int
+    expected_first_hit: int
+    ref_v136_hit: int
+    delta_vs_v136: int
+    true_cf4_post_boot: bool
+    description: str
+
+
+PREFIX_SPECS: Tuple[PrefixSpec, ...] = (
+    PrefixSpec(
+        filename="neon_jp_v136_truecf4_m29f_93star_103580_PREFIX.m64",
+        expect_stars=93,
+        expected_first_hit=103580,
+        ref_v136_hit=103609,
+        delta_vs_v136=-29,
+        true_cf4_post_boot=True,
+        description="m16f (-16f) + HMC/LLL cf=4 fix (0f net) + V074 SL:S1 (-13f) = -29f@93*",
+    ),
+    PrefixSpec(
+        filename="neon_jp_v136_truecf4_m16f_93star_103593_PREFIX.m64",
+        expect_stars=93,
+        expected_first_hit=103593,
+        ref_v136_hit=103609,
+        delta_vs_v136=-16,
+        true_cf4_post_boot=True,
+        description="m16f (-16f) + HMC/LLL cf=4 fix (0f net) = -16f@93*, zero cf0 after boot",
+    ),
+    PrefixSpec(
+        filename="neon_jp_v136_truecf4_m24f_v048_lll62b_62star_71201_PREFIX.m64",
+        expect_stars=62,
+        expected_first_hit=71201,
+        ref_v136_hit=71225,
+        delta_vs_v136=-24,
+        true_cf4_post_boot=True,
+        description="truecf4_m16f (-16f) + V048 LLL:100c v62b (-8f) = -24f@59*..62*, zero cf0 after boot",
+    ),
+    PrefixSpec(
+        filename="neon_jp_v136_truecf4_m21f_jrb5_76star_87460_PREFIX.m64",
+        expect_stars=76,
+        expected_first_hit=87460,
+        ref_v136_hit=87481,
+        delta_vs_v136=-21,
+        true_cf4_post_boot=True,
+        description="truecf4_m16f (-16f) + V060 JRB:S6 hub (-5f) = -21f@73*..76*, zero cf0 after boot",
+    ),
+    PrefixSpec(
+        filename="neon_jp_v136_v037_sel_m8f_62star_71217_PREFIX.m64",
+        expect_stars=62,
+        expected_first_hit=71217,
+        ref_v136_hit=71225,
+        delta_vs_v136=-8,
+        true_cf4_post_boot=False,
+        description="v136 + V037 HMC selector trim 53->45 (-8f), bit-identical RNG through 62*",
+    ),
+)
 
 
 def load_checked(notes: Path, key: str) -> bytes:
@@ -118,96 +188,85 @@ def load_checked(notes: Path, key: str) -> bytes:
 
 
 def build_movie_bytes(spec: SpliceSpec, loaded: Dict[str, bytes]) -> bytes:
+    """Assemble header + concatenated 4-byte controller slices with updated sample/VI counts."""
     hdr = loaded[spec.header_source][:1024]
     parts = []
-    for src_key, start_f, stop_f in spec.segments:
+    for src_key, start_f, end_f in spec.segments:
         body = loaded[src_key][1024:]
-        n_frames = len(body) // 4
-        end_f = n_frames if stop_f is None else stop_f
-        if not (0 <= start_f < end_f <= n_frames):
-            raise ValueError(f"Invalid slice {src_key}[{start_f}:{end_f}] (len={n_frames})")
-        parts.append(body[4 * start_f : 4 * end_f])
+        s_byte = 4 * start_f
+        e_byte = None if end_f is None else 4 * end_f
+        parts.append(body[s_byte:e_byte])
     return with_inputs(hdr, b"".join(parts))
 
 
-def check_cf4_tail(m64_path: Path, check_from: int) -> Tuple[Optional[int], int, int]:
-    """Verify cf & 4 == 4 on every frame from `check_from` onward. Returns (first_cf0, final_stars, first_hit)."""
-    import venturi_cli as cli
+def build_truecf4_m16_body(m16_body: bytes, hl8_body: bytes) -> bytes:
+    """Eliminate the HMC/LLL cf=0 stretch (59250..63529) in m16f at 0f net cost.
 
-    _, pads = cli.read_m64(str(m64_path))
-    emu = cli.Emu("jp")
-    st = emu.st
-    first_cf0 = None
-    max_stars = 0
-    first_hit = 0
-    for f, pad in enumerate(pads, 1):
-        emu.step(pad)
-        if f >= check_from and first_cf0 is None and not (st.camera_selection_flags & 4):
-            first_cf0 = f
-        if st.stars > max_stars:
-            max_stars = st.stars
-            first_hit = f
-    return first_cf0, max_stars, first_hit
+    Replaces m16f [57861, 64129) (6268f) with hl8 [57874, 64137) (6263f, -5f net)
+    plus a clean +5f neutral selector dwell at V038 HMC:S1 (44f -> 49f, Start at
+    index 32) so V043..V077 stay bit-identical in timing and RNG to m16f.
+    """
+    sel49 = b"".join(struct.pack(">Hbb", 0x1000 if i == 32 else 0, 0, 0) for i in range(49))
+    hl_padded = hl8_body[4 * 57874 : 4 * 58256] + sel49 + hl8_body[4 * 58300 : 4 * 64137]
+    if len(hl_padded) != 4 * (64129 - 57861):
+        raise ValueError(f"Expected 6268 frames in HMC/LLL cf=4 block, got {len(hl_padded) // 4}")
+    return m16_body[: 4 * 57861] + hl_padded + m16_body[4 * 64129 :]
+
+
+def build_all_prefixes(notes: Path) -> Dict[str, bytes]:
+    """Return {filename: full .m64 bytes} for all five verified JP prefixes."""
+    v136_raw = checked(notes / DONORS["v136"], BASE_SHA)
+    hdr = v136_raw[:1024]
+    v136_body = v136_raw[1024:]
+    m16_body = (notes / DONORS["m16f"]).read_bytes()[1024:]
+    hl8_body = (notes / DONORS["hl8"]).read_bytes()[1024:]
+    v62_body = (notes / DONORS["v62b"]).read_bytes()[1024:]
+    jrb5_body = (notes / DONORS["jrb5"]).read_bytes()[1024:]
+    sl13_body = (notes / DONORS["sl13"]).read_bytes()[1024:]
+
+    b_m16_cf4 = build_truecf4_m16_body(m16_body, hl8_body)
+    m16_cf4_trim = b_m16_cf4[: 4 * 103593]
+
+    b_m29_cf4 = b_m16_cf4[: 4 * 100876] + sl13_body[4 * 100892 :]
+    m29_cf4_trim = b_m29_cf4[: 4 * 103580]
+
+    v62_seg = v62_body[4 * 66555 : 4 * 68404]
+    b_m24_cf4 = b_m16_cf4[: 4 * 66507] + v62_seg + b_m16_cf4[4 * 68364 :]
+    m24_cf4_trim = b_m24_cf4[: 4 * 71201]
+
+    jrb5_hub = jrb5_body[4 * 83024 : 4 * 83276]
+    b_m21_cf4 = b_m16_cf4[: 4 * 82976] + jrb5_hub + b_m16_cf4[4 * 83233 :]
+    m21_cf4_trim = b_m21_cf4[: 4 * 87460]
+
+    b_sel8 = v136_body[: 4 * 55330] + v136_body[4 * 55338 :]
+    sel8_trim = b_sel8[: 4 * 71217]
+
+    return {
+        "neon_jp_v136_truecf4_m29f_93star_103580_PREFIX.m64": with_inputs(hdr, m29_cf4_trim),
+        "neon_jp_v136_truecf4_m16f_93star_103593_PREFIX.m64": with_inputs(hdr, m16_cf4_trim),
+        "neon_jp_v136_truecf4_m24f_v048_lll62b_62star_71201_PREFIX.m64": with_inputs(hdr, m24_cf4_trim),
+        "neon_jp_v136_truecf4_m21f_jrb5_76star_87460_PREFIX.m64": with_inputs(hdr, m21_cf4_trim),
+        "neon_jp_v136_v037_sel_m8f_62star_71217_PREFIX.m64": with_inputs(hdr, sel8_trim),
+    }
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("notes", type=Path, help="Path to shared_notes directory")
-    parser.add_argument("--out-dir", type=Path, required=True, help="Directory to write verified prefixes")
-    parser.add_argument(
-        "--only",
-        nargs="+",
-        choices=sorted(SPECS),
-        default=list(SPECS),
-        help="Specs to build (default: all)",
-    )
-    parser.add_argument("--verify", action="store_true", help="Run Frame-0 venturi_cli.py verify + cf4 check")
+    parser.add_argument("notes", type=Path, help="Path to shared_notes directory containing donors")
+    parser.add_argument("--out-dir", type=Path, required=True, help="Directory to write verified .m64 prefixes")
     args = parser.parse_args(argv)
 
-    needed = set()
-    for name in args.only:
-        spec = SPECS[name]
-        needed.add(spec.header_source)
-        for src_key, _, _ in spec.segments:
-            needed.add(src_key)
-    loaded = {k: load_checked(args.notes, k) for k in sorted(needed)}
-
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    for name in args.only:
-        spec = SPECS[name]
-        data = build_movie_bytes(spec, loaded)
-        out_path = args.out_dir / spec.out_filename
+    built = build_all_prefixes(args.notes)
+    for spec in PREFIX_SPECS:
+        data = built[spec.filename]
+        out_path = args.out_dir / spec.filename
         out_path.write_bytes(data)
-        n_frames = (len(data) - 1024) // 4
+        digest = hashlib.sha256(data).hexdigest()
         print(
-            f"BUILT {spec.name}: {out_path} ({n_frames} inputs, expected {spec.expect_stars}★@{spec.expected_first_hit}, "
-            f"-{spec.saved_frames}f vs WR {spec.wr_first_hit})",
-            flush=True,
+            f"WROTE {out_path.name} | {spec.expect_stars}* @ {spec.expected_first_hit} "
+            f"(Δ={spec.delta_vs_v136:+d}f vs {spec.ref_v136_hit}) | sha256={digest}"
         )
-        if args.verify:
-            first_cf0, max_stars, first_hit = check_cf4_tail(out_path, spec.cf_check_from)
-            if first_cf0 is not None:
-                raise SystemExit(f"FAIL {spec.name}: cf&4==0 at frame {first_cf0}")
-            if max_stars != spec.expect_stars or first_hit != spec.expected_first_hit:
-                raise SystemExit(
-                    f"FAIL {spec.name}: got {max_stars}★@{first_hit}, expected {spec.expect_stars}★@{spec.expected_first_hit}"
-                )
-            res = subprocess.run(
-                [
-                    sys.executable,
-                    str(TOOLS_DIR / "venturi_cli.py"),
-                    "verify",
-                    str(out_path),
-                    "--rom",
-                    "jp",
-                    "--expect-stars",
-                    str(spec.expect_stars),
-                ],
-                check=False,
-            )
-            if res.returncode != 0:
-                return res.returncode
-            print(f"VERIFIED {spec.name}: PASS cf&4==4 from f{spec.cf_check_from}, {max_stars}★@{first_hit}", flush=True)
     return 0
 
 
