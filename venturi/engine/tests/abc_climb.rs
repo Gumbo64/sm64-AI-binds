@@ -902,11 +902,14 @@ fn reference_lens_variants() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Regression test for the `v6_paused` Frame-0 `0 met` stall: runs the actual
-/// `Search` + `seed_boot()` + `ga::expand` directive runner on `abc_trials_0xa.json`
-/// from power-on with `--forbid-buttons A` and `--only-kinds Inverse::*,Pause::*`,
-/// asserting zero forbidden A-presses, `ga.met > 0` on iter 0, and climbing cleanly
-/// through `Ascent01 -> Ascent02 -> Ascent03 -> Stair1 -> Stair2 -> Stair3 -> Ascent04`.
+/// Regression test for the `v6_paused` Frame-0 `0 met` stall and `v7_paused`
+/// `Ascent04 -> Ascent05+` bridge: runs the actual `Search` + `seed_boot()` +
+/// `ga::expand` directive runner on `abc_trials_0xa.json` from power-on with
+/// `--forbid-buttons A` and `--only-kinds Inverse::*,Pause::*`, asserting zero
+/// forbidden A-presses, `ga.met > 0` on iter 0, and autonomous Frame-0 climbing
+/// all the way through `Ascent01 -> ... -> Ascent04 -> RunwayEdge -> StepRunway
+/// -> StepEdge -> Ascent05 (Y>=1186) -> UpperApproach -> Ascent06 (Y>=2555) ->
+/// Ascent07 (Y>=2809) -> ... -> Ascent13 (Y>=5213)` with a fresh Frame-0 replay.
 #[test]
 fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
     let Ok(rom) = std::env::var("ABC_TRIALS_ROM") else {
@@ -942,7 +945,7 @@ fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
         );
     }
 
-    let mut hit_asc4 = false;
+    let mut hit_asc13 = false;
     for it in 0..80 {
         search.iterate()?;
         let best_map = search.best();
@@ -956,43 +959,84 @@ fn atlas_search_frame0_climbs_past_ascent04() -> anyhow::Result<()> {
             assert!(has("Ascent01"), "iter=0 must include Ascent01");
             assert!(has("Traverse02"), "iter=0 must reach Traverse02");
         }
-        if it % 10 == 0 || has("Ascent04") {
+        if it % 10 == 0 || has("Ascent13") {
             let max_y = search.archive.cells.iter().map(|c| c.pos[1]).max().unwrap_or(0);
             eprintln!(
-                "atlas_search_frame0 iter={it} max_y={max_y} met={} ops={} dirs={:?}",
+                "atlas_search_frame0 iter={it} cells={} max_y={max_y} met={} ops={} dirs={:?}",
+                search.archive.cells.len(),
                 search.ga.met,
                 search.operators_line(),
                 search.directives_line(6),
             );
         }
-        if has("Ascent04") {
-            hit_asc4 = true;
+        if has("Ascent13") {
+            hit_asc13 = true;
             break;
         }
     }
-    assert!(hit_asc4, "expected Search to climb Ascent01 -> Ascent02 -> Ascent04+");
+    assert!(
+        hit_asc13,
+        "expected Search to climb autonomously from Frame 0 through Ascent04..Ascent13"
+    );
     let best_map = search.best();
-    for milestone in ["Ascent01", "Ascent02", "Ascent03", "Stair1", "Stair2", "Stair3", "Ascent04"] {
+    for milestone in [
+        "Ascent01",
+        "Ascent02",
+        "Ascent03",
+        "Stair1",
+        "Stair2",
+        "Stair3",
+        "Ascent04",
+        "RunwayEdge",
+        "StepRunway",
+        "StepEdge",
+        "Ascent05",
+        "UpperApproach",
+        "KickTurn",
+        "SkeeterLanding",
+        "Ascent06",
+        "Ascent07",
+        "Ascent08",
+        "Ascent09",
+        "Ascent10",
+        "Ascent11",
+        "Ascent12",
+        "Ascent13",
+    ] {
         assert!(
             best_map.iter().any(|(k, v)| *k == milestone && v.is_some()),
             "missing milestone {milestone} in best={best_map:?}"
         );
     }
-    let asc4_cell = search
+    let asc13_cell = search
         .archive
         .cells
         .iter()
         .filter(|c| {
             c.key
                 .iter()
-                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent04"))
+                .any(|&(id, _, _)| search.tree.insts[id as usize].name.as_deref() == Some("Ascent13"))
         })
         .min_by_key(|c| c.frames)
-        .expect("Ascent04 cell");
-    let asc4_pads = search.archive.path(asc4_cell.node as usize);
+        .expect("Ascent13 cell");
+    let asc13_pads = search.archive.path(asc13_cell.node as usize);
     assert!(
-        asc4_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
-        "Ascent04 path violated --forbid-buttons A!"
+        asc13_pads.iter().all(|p| (p.button & A_BUTTON) == 0),
+        "Ascent13 path violated --forbid-buttons A!"
+    );
+    // Fresh Frame-0 replay verification (zero RAM edits, zero A-presses).
+    let mut verify = generator.create_game()?;
+    for &pad in &asc13_pads {
+        assert_eq!(pad.button & A_BUTTON, 0);
+        verify.step_game(pad)?;
+    }
+    let end = read_state(&verify, asc13_pads.len() as u32, false);
+    assert_eq!(end.zone(), (9, 1), "Ascent13 replay must stay in Trials");
+    assert!(
+        end.pos[1] >= 5213.0 - 0.1 && (end.pos[1] - end.floor_y).abs() < 0.5,
+        "Ascent13 Frame-0 replay landed at {:.2?} (floor_y={:.2})",
+        end.pos,
+        end.floor_y
     );
     Ok(())
 }
