@@ -210,13 +210,27 @@ fn stick_along(s: &St, yaw: i16) -> (i8, i8) {
 
 pub struct SquishCancel;
 
-/// Hand-off tilt for the BitFS lip mode: `PyramidOscillate` builds diagonal
-/// `(+X, +Z)` load (`nx + nz >= 0.72`), and `SquishCancel` stays broadly
+/// Hand-off tilt for the BitFS lip mode: `PyramidOscillate` builds the
+/// `+X`-heavy load (`nx + nz >= 0.69`), and `SquishCancel` stays broadly
 /// eligible across diagonal load -> west-corner slide-kick traverse ->
 /// Track-carry staging so it never starves while `nx` trades into `nz`.
 const LIP_HANDOFF_NX: f32 = 0.15;
 const LIP_HANDOFF_NZ: f32 = 0.15;
 const LIP_HANDOFF_SUM: f32 = 0.45;
+/// Rider ticks the zero-A crossing from the `+X` load point to the Track
+/// staging box takes (live JP, `engine/tests/bitfs_0xa_squish.rs`).
+const CROSS_FRAMES: f32 = 25.0;
+
+/// Largest top-face rise per unit of travel a zero-A slide kick still leaves
+/// the ground on (live JP: launches at 0.29 land at once, 0.19 fly).
+const KICK_MAX_RISE: f32 = 0.30;
+
+/// Rise of the tilted top face per unit travelled along world yaw `yaw`
+/// (positive: uphill) for the raw pyramid normal `n`.
+fn heading_rise(n: [f32; 3], yaw: i16) -> f32 {
+    let a = yaw as f32 * TAU / 65536.0;
+    -(a.sin() * n[0] + a.cos() * n[2]) / n[1].max(0.1)
+}
 
 /// Whether Mario is riding Pyramid 2 or airborne directly over it (e.g., mid
 /// `ACT_SLIDE_KICK` crossing toward the raised west corner).
@@ -308,7 +322,7 @@ fn lip_eta(s: &St, ctx: &LipCtx, t: &LipTarget) -> f64 {
     // 1-for-1 into nz while ny drops), so score the diagonal sum deficit as
     // well as component floors.
     let snx = t.side * ctx.normal[0];
-    let sum_def = ((0.72 - (snx + ctx.normal[2])).max(0.0) / 0.01).min(30.0);
+    let sum_def = ((0.69 - (snx + ctx.normal[2])).max(0.0) / 0.01).min(30.0);
     let tilt = if over_pyramid2(s, ctx) {
         let on_load_half = t.side * (s.pos[0] - PYRAMID2_PIVOT[0]) > 40.0;
         if on_load_half {
@@ -592,21 +606,26 @@ pub fn generate_level(b: &St, out: &mut Vec<Arc<dyn Objective>>) {
     }
 }
 
-/// Lip-mode Track-carry controller (zero A; uses zero-A `Z` -> `Z|B` slide
-/// kick for the fast ~15-frame traverse across Pyramid 2):
+/// Lip-mode Track-carry controller (zero A; uses a zero-A `Z` -> `Z|B` slide
+/// kick mid-pyramid; live JP crossing: 25 rider ticks, boarding f3515):
 /// 1. On the Track: if already in a clean Track-carry pixel (`Carry::Clean` or
 ///    next-tick `clean_cancel`), hold neutral so Track's `(+8, +6, 0)` carries
 ///    Mario under the overhanging corner into `gap > 78` `ACT_SQUISHED`.
 ///    Otherwise nudge carefully toward the live `StagingBox` centre without
 ///    stepping north off the Track lip into the lava.
-/// 2. On Pyramid 2 while the Track is still early: keep parking on the
-///    diagonal `(+X, +Z)` load point (`PyramidOscillate::load_aim`) so
-///    `nx + nz` climbs to `~0.75` above the lava.
-/// 3. Once the Track is within crossing time of f3515 (`track_x >= -1968`):
-///    align toward the west-corner Track-carry staging box, launch a zero-A
-///    slide kick (`Z` -> `Z|B`) across the `+Z` half so `nx` trades 1-for-1
-///    into `nz` while `ny` drops toward `0.76`, and drop straight off the west
-///    corner onto the Track staging pixel.
+/// 2. On Pyramid 2 while still parked and the Track is early: keep parking
+///    on the `+X`-heavy load point (`PyramidOscillate::load_aim`).
+/// 3. `CROSS_FRAMES` ticks before the first above-lava Track tick (f3515):
+///    leave the load point, **committed** (no re-parking once moving), run
+///    the level contour to `fv ~ 22`, turn toward the west corner on a
+///    heading the slide kick can still fly on (`KICK_MAX_RISE`), launch the
+///    zero-A slide kick (`Z` -> `Z|B`) mid-pyramid and slide off the `+Z`
+///    edge onto the Track as it surfaces.
+///
+/// Live JP (`engine/tests/bitfs_0xa_squish.rs`): boards f3515 with
+/// `N = (0.239, 0.788, 0.445)`, `carry_shortfall` 0.05, about 70 units east
+/// of the staging box. `lipsquish::cross_budget` shows why this cannot be
+/// closed by steering alone: a clean boarding needs a mean 29+ u/f.
 ///
 /// The genome rotates the crossing heading by up to ~22 degrees and nudges the
 /// departure timing / load point.
@@ -644,22 +663,31 @@ pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad
     if ctx.on_pyramid
         && let Some(o) = s.objects().iter().find(|o| o.slot == ctx.pyramid_slot)
     {
-        // Crossing time: ~6f contour run-up (to fv >= 22) + ~8f fast sprint to
-        // mid-pyramid + ~9f slide kick to west corner = ~23f. Genome stick_y
-        // shifts departure by +/-4 frames.
-        let timing_nudge = (genome.stick_y as f32 / 32.0).clamp(-4.0, 4.0);
-        let travel = (d / 25.0 + 4.0 + timing_nudge).max(8.0);
-        // Only an early Track is worth waiting for; if the Track has already
-        // moved east past the west corner, do not step off into empty lava.
-        let early = ctx.track.is_some_and(|(_, c)| {
-            c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel < t.track_window().0
-        });
-        let track_passed = ctx.track.is_some_and(|(_, c)| {
-            c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel + lipsquish::TRACK_LOCAL_MIN > lx - 20.0
-        });
-        if early || track_passed {
-            let (x, y) = super::bitfs_pyramid::stick_toward(s, super::bitfs_pyramid::load_aim(o, genome));
-            return (GamePad::new(0, x, y), false);
+        // Departure is decided once, while still parked on the load point
+        // (within 40 units, slower than 10 u/f): the crossing from the
+        // `+X` load takes about `CROSS_FRAMES` rider ticks, and boarding
+        // must land on the first above-lava Track tick. Once Mario has
+        // left the load point the crossing is committed; re-parking there
+        // (the old per-frame re-check) braked on the slope into the lava.
+        let park = super::bitfs_pyramid::load_aim(o, genome);
+        let parked = (park[0] - s.pos[0]).hypot(park[2] - s.pos[2]) < 40.0 && s.forward_vel < 10.0;
+        if parked {
+            // Genome stick_y shifts departure by +/-4 frames.
+            let timing_nudge = (genome.stick_y as f32 / 32.0).clamp(-4.0, 4.0);
+            let travel = CROSS_FRAMES + timing_nudge;
+            // Only an early Track is worth waiting for; if the Track has
+            // already moved east past the west corner, do not step off
+            // into empty lava.
+            let early = ctx.track.is_some_and(|(_, c)| {
+                c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel < t.track_window().0
+            });
+            let track_passed = ctx.track.is_some_and(|(_, c)| {
+                c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel + lipsquish::TRACK_LOCAL_MIN > lx - 20.0
+            });
+            if early || track_passed || ctx.track.is_none() {
+                let (x, y) = super::bitfs_pyramid::stick_toward(s, park);
+                return (GamePad::new(0, x, y), false);
+            }
         }
         // Aim slightly north of the Track lip while crossing Pyramid 2 so Mario
         // crosses the middle cleanly and compensates for +Z slide gravity near
@@ -670,9 +698,22 @@ pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad
         }
     }
     let (dx, dz) = (aim[0] - s.pos[0], aim[2] - s.pos[2]);
-    let aim_yaw = world_yaw(dx, dz).wrapping_add((genome.stick_x as i32 * 32) as i16);
-    let aim_yaw_err = aim_yaw.wrapping_sub(s.yaw).unsigned_abs();
+    let mut aim_yaw = world_yaw(dx, dz).wrapping_add((genome.stick_x as i32 * 32) as i16);
     let sliding = matches!(s.action, ACT_SLIDE_KICK | ACT_SLIDE_KICK_SLIDE | ACT_CROUCH_SLIDE);
+    // The slide kick only flies (7 ticks at 32 u/f) when the top face rises
+    // less than its 12 u/f launch along the heading; on a steeper heading it
+    // lands on its first quarter step and the ground slide (x0.92..0.94 per
+    // tick, 3.7 u/f^2 downhill) curls into the lava mid-pyramid. Before the
+    // launch, rotate the walking heading toward the `+z` contour until the
+    // rise along it is at most `KICK_MAX_RISE` per unit.
+    if ctx.on_pyramid && !sliding && !matches!(s.action, ACT_DIVE | ACT_DIVE_SLIDE) {
+        let mut k = 0;
+        while k < 32 && heading_rise(ctx.normal, aim_yaw) > KICK_MAX_RISE {
+            aim_yaw = aim_yaw.wrapping_add((t.side * 256.0) as i16);
+            k += 1;
+        }
+    }
+    let aim_yaw_err = aim_yaw.wrapping_sub(s.yaw).unsigned_abs();
     // On a 30-degree tilted pyramid, walking straight uphill from rest stalls
     // at fv ~ 8..12, whereas running along the exact level contour
     // (-side * nz, |nx|) keeps y constant above lava while building fv >= 22

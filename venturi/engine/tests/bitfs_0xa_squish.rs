@@ -173,6 +173,9 @@ struct Loop {
     lava: Option<u32>,
     best_forecast: Option<(u32, Lip)>,
     handoff_lost: Option<(u32, [f32; 3], [f32; 3])>,
+    /// Last frame Mario stood still on Pyramid 2 before the crossing
+    /// (frame, position, pyramid normal).
+    parked: Option<(u32, [f32; 3], [f32; 3])>,
     end: Option<St>,
 }
 
@@ -208,6 +211,9 @@ fn closed_loop(name: &str, prefix: u32, frames: u32) -> anyhow::Result<Option<(L
         }
         if r.depart.is_none() && matches!(PyramidOscillate.eta(&s, &start, &mut Mem::default()), Eta::Done) {
             r.depart = Some((f, s.pos, ctx.normal));
+        }
+        if r.track_board.is_none() && ctx.on_pyramid && s.forward_vel.abs() < 0.5 {
+            r.parked = Some((f, s.pos, ctx.normal));
         }
         if r.track_board.is_none() && ctx.on_track(&s) {
             r.track_board = Some((f, s.pos, ctx.normal));
@@ -248,7 +254,7 @@ fn closed_loop(name: &str, prefix: u32, frames: u32) -> anyhow::Result<Option<(L
 /// 3. Closed loop on live JP WASM from the v9 cross prefix (Mario idle on
 ///    Pyramid 2 at f3440 with a `-x` load left over): the upgraded
 ///    `PyramidOscillate` re-loads `+x` and parks on the lava frontier, holding
-///    **both** components (`nx >= 0.30`, `nz >= 0.42`) with zero A presses,
+///    **both** components (`nx >= 0.45`, `nz >= 0.24`) with zero A presses,
 ///    full HP and no lava contact, before the Track enters the lip window.
 ///    v9 cross itself only reached `(0.283, 0.444)` and v9 angled
 ///    `(0.104, 0.467)`. The lip phase that follows is measured and reported:
@@ -261,7 +267,7 @@ fn live_closed_loop_two_component_tilt_then_lip() -> anyhow::Result<()> {
     let (f, pos, n) = r.depart.unwrap_or_else(|| panic!("departure target not reached: {r:?}"));
     eprintln!("PyramidOscillate Done f{f} pos=({:.1},{:.1},{:.1}) normal=({:.3},{:.3},{:.3})", pos[0], pos[1], pos[2], n[0], n[1], n[2]);
     assert!(n[0] >= bitfs_pyramid::DEPART_NX && n[2] >= bitfs_pyramid::DEPART_NZ, "{n:?}");
-    // Diagonal (+X, +Z) load beyond every v9 lip landing (nx + nz >= 0.72), on the lava frontier.
+    // +X-heavy load beyond every v9 lip landing (nx + nz >= DEPART_SUM), on the lava frontier.
     assert!(
         n[0] + n[2] >= bitfs_pyramid::DEPART_SUM && n[2] <= lipsquish::lava_frontier_nz(n[0]) + 0.015,
         "{n:?}"
@@ -292,15 +298,19 @@ fn live_closed_loop_two_component_tilt_then_lip() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// 4. Live JP WASM closed-loop test from power-on `v8_track_aligned_f3544_jp.m64`
-///    at `f=3314` (level `(0, 1, 0)` on Pyramid 2, zero RAM edits, `forbid A`):
-///    - `BitFS::PyramidOscillate` builds diagonal `(+X, +Z)` load to
-///      `nx + nz >= 0.72` safely above lava (`y > -3071`, `hp == 0x880`, `0` A),
-///    - `Tech::SquishCancel` stays broadly eligible across the entire diagonal
-///      hold -> contour run-up -> zero-A slide-kick traverse -> Track landing
-///      (`handoff_lost == None`, fixing the `25/0` starvation in `v8`),
-///    - Boards the Track right in the `f3515..3516` Track-carry window with
-///      zero lava contact and full HP `0x880`.
+/// 4. Live JP WASM closed loop from power-on `v8_track_aligned_f3544_jp.m64`
+///    at `f=3314` (level `(0, 1, 0)` on Pyramid 2, zero RAM edits, `forbid A`),
+///    with the `+X`-biased load and the committed, flight-safe crossing:
+///    - `BitFS::PyramidOscillate` parks on the lava frontier at about
+///      `(0.46, 0.85, 0.25)` (was `(0.413, 0.849, 0.328)`), above the lava,
+///    - `Tech::SquishCancel` stays eligible through the whole crossing and
+///      boards the Track on **f3515**, the first tick its top is above the
+///      lava (was f3516), after **25** rider ticks (was 26),
+///    - the boarding normal is `(0.239, 0.788, 0.445)` (was
+///      `(0.176, 0.799, 0.495)`): `carry_shortfall` drops from 0.14 to 0.05,
+///    - it is still **not** a clean carry: no `ACT_SQUISHED`. The measured
+///      mean crossing speed (about 21 u/f) is below what any frontier load
+///      needs (`lipsquish::cross_budget`, at least 29 u/f).
 #[test]
 fn live_v8_f3314_diagonal_load_and_track_carry_handoff() -> anyhow::Result<()> {
     let Some((r, pads)) = closed_loop("v8_track_aligned_f3544_jp.m64", 3314, 215)? else { return Ok(()) };
@@ -315,14 +325,44 @@ fn live_v8_f3314_diagonal_load_and_track_carry_handoff() -> anyhow::Result<()> {
     assert!(pos[1] > lipsquish::LAVA_Y, "parked above lava");
     assert_eq!(r.handoff_lost, None, "SquishCancel lip_mode dropped out: {r:?}");
     let (bf, bpos, bn) = r.track_board.expect("should board Track cleanly");
-    assert!((3515..=3518).contains(&bf), "boarded Track at f{bf} outside carry window");
-    assert!(r.min_lip < 40.0, "expected close approach to Track-carry staging box, got {:.1}", r.min_lip);
+    let (pf, ppos, pn) = r.parked.expect("parked on the load point before crossing");
+    let track = lipsquish::track_center_at(bf);
+    let step = lipsquish::TRACK_STEP_NEAR_PYRAMID2;
+    let short = lipsquish::carry_shortfall(bn, PYRAMID2_PIVOT, track, step).expect("Track above lava");
+    let frames = bf - pf;
+    let travelled = (bpos[0] - ppos[0]).hypot(bpos[2] - ppos[2]);
+    let speed = travelled / frames as f32;
+    eprintln!(
+        "v8 f3314 crossing: parked f{pf} pos=({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3}) -> board f{bf} pos=({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3})",
+        ppos[0], ppos[1], ppos[2], pn[0], pn[1], pn[2], bpos[0], bpos[1], bpos[2], bn[0], bn[1], bn[2]
+    );
+    eprintln!(
+        "v8 f3314 crossing: {frames} rider frames, {travelled:.1} units, mean {speed:.1} u/f; carry_shortfall(d_nx,d_nz)=({:.2},{:.2}) min_dist_to_lip={:.1} squish={:?} cancel={:?}",
+        short[0], short[1], r.min_lip, r.squish, r.cancel
+    );
+    // Boards on the first above-lava Track tick, standing on the Track top.
+    assert_eq!(bf, 3515, "boarded Track at f{bf}");
+    assert_eq!(bpos[1], lipsquish::track_top_y(track[1]));
+    assert!(frames <= 25, "crossing took {frames} rider frames");
+    // Closer to Carry::Clean than the old diagonal load (0.14 at f3516).
+    assert!(bn[0] >= 0.23, "{bn:?}");
+    assert!(short[0].max(short[1].abs()) <= 0.06, "{short:?}");
+    // The staging box itself is still ~70 units west of the landing.
+    assert!(r.min_lip < 80.0, "landed {:.1} from the staging point", r.min_lip);
     assert_eq!(r.lava, None, "touched lava: {r:?}");
     assert_eq!(r.end.as_ref().map(|s| s.health), Some(0x880));
-    eprintln!(
-        "v8 f3314 lip phase: board=f{bf} pos=({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3}) min_dist_to_lip={:.1} squish={:?} cancel={:?}",
-        bpos[0], bpos[1], bpos[2], bn[0], bn[1], bn[2], r.min_lip, r.squish, r.cancel
-    );
+    // The barrier, live: the crossing is slower than every frontier budget.
+    let need = (0..=50)
+        .filter_map(|i| lipsquish::cross_budget(0.30 + i as f32 * 0.005).min_speed())
+        .fold(f32::INFINITY, f32::min);
+    eprintln!("v8 f3314 crossing: best frontier budget needs a mean {need:.1} u/f (measured {speed:.1} u/f)");
+    assert!(speed < need - 5.0, "measured {speed:.1} u/f vs budget {need:.1} u/f");
+    if let Some(c) = r.cancel {
+        // A real power-on clean cancel: keep the inputs for Frame-0 verification.
+        let out = std::env::temp_dir().join(format!("bitfs_0xa_track_carry_cancel_f{c}_jp.pads"));
+        std::fs::write(&out, pads.iter().flat_map(|p| [(p.button >> 8) as u8, p.button as u8, p.stick_x as u8, p.stick_y as u8]).collect::<Vec<u8>>())?;
+        eprintln!("CLEAN TRACK-CARRY CANCEL f{c}: inputs at {}", out.display());
+    }
     Ok(())
 }
 
@@ -451,4 +491,97 @@ fn trace_dump() -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// Scratch scripted-crossing probe (`--ignored --nocapture`): park on a
+/// top-face local load point with the `PyramidOscillate` stick law until
+/// `PROBE_DEPART`, then play `PROBE_SCRIPT` (`frames:heading:mag:buttons_hex`
+/// segments joined by `;`). Headings are degrees from `+x` toward `+z`:
+/// `a<deg>` absolute, `c<deg>` relative to the live downhill direction
+/// `atan2(nz, nx)`, `t<deg>` relative to the bearing of the carry aim.
+/// Zero RAM edits; prints the per-frame state and the Track-carry forecast.
+#[test]
+#[ignore]
+fn probe_fast_cross() -> anyhow::Result<()> {
+    use obrrt_objectives::inverse::dyngeo::pyramid_top_offset;
+    let env = |k: &str| std::env::var(k).ok();
+    let load: Vec<f32> = env("PROBE_LOAD").unwrap_or("160,96".into()).split(',').map(|v| v.parse().unwrap()).collect();
+    let depart: u32 = env("PROBE_DEPART").and_then(|v| v.parse().ok()).unwrap_or(3491);
+    let script = env("PROBE_SCRIPT").unwrap_or("30:t0:127:0".into());
+    let quiet_until: u32 = env("PROBE_FROM").and_then(|v| v.parse().ok()).unwrap_or(depart.saturating_sub(3));
+    let Some(mut live) = load_movie_or_skip()? else { return Ok(()) };
+    let mut traj = replay(&mut live, 3314, 3314)?;
+    let mut played: Vec<GamePad> = live.pads[..3314].to_vec();
+    let mut segs: Vec<(u32, String, f32, u16)> = script
+        .split(';')
+        .filter(|t| !t.is_empty())
+        .map(|t| {
+            let p: Vec<&str> = t.split(':').collect();
+            (p[0].parse().unwrap(), p[1].to_string(), p[2].parse().unwrap(), u16::from_str_radix(p[3], 16).unwrap())
+        })
+        .collect();
+    segs.reverse();
+    let mut cur: Option<(u32, String, f32, u16)> = None;
+    let mut f = 3314u32;
+    loop {
+        let s = traj.last().unwrap().clone();
+        let Some(ctx) = LipCtx::read(&s) else { break };
+        let n = ctx.normal;
+        let pad = if f < depart {
+            let off = pyramid_top_offset(n, [load[0], load[1]]);
+            let aim = [PYRAMID2_PIVOT[0] + off[0], PYRAMID2_PIVOT[1] + off[1], PYRAMID2_PIVOT[2] + off[2]];
+            let (x, y) = bitfs_pyramid::stick_toward(&s, aim);
+            GamePad::new(0, x, y)
+        } else {
+            if cur.as_ref().is_none_or(|c| c.0 == 0) {
+                cur = segs.pop();
+            }
+            let Some(c) = cur.as_mut() else { break };
+            c.0 -= 1;
+            let t = LipTarget::for_state(n, PYRAMID2_PIVOT, s.pos[0]);
+            let [ax, az] = ctx.carry_aim(&t);
+            let deg: f32 = c.1[1..].parse().unwrap();
+            let base = match &c.1[..1] {
+                "c" => n[2].atan2(n[0]).to_degrees(),
+                "t" => (az - s.pos[2]).atan2(ax - s.pos[0]).to_degrees(),
+                _ => 0.0,
+            };
+            let h = (base + deg).to_radians();
+            // Camera-relative stick for world direction (cos h, sin h).
+            let rel = h.cos().atan2(h.sin()) - s.cam_yaw as f32 * std::f32::consts::TAU / 65536.;
+            let raw = |v: f32| if (c.2 * v).abs() < 0.5 { 0 } else { (c.2 * v + 6.0 * v.signum()).round().clamp(-127.0, 127.0) as i8 };
+            GamePad::new(c.3, raw(rel.sin()), raw(-rel.cos()))
+        };
+        assert_eq!(pad.button & A_BUTTON, 0);
+        live.game.step_game(pad)?;
+        played.push(pad);
+        f += 1;
+        let s = read_state(&live.game, f, true);
+        if f >= quiet_until
+            && let Some(ctx) = LipCtx::read(&s)
+        {
+            let n = ctx.normal;
+            let carry = ctx.carry(&s).map(|c| c.outcome);
+            let sbox = ctx.staging_box().map(|b| (b.x, b.z, b.pixels));
+            println!(
+                "f{f} pad({:x},{},{}) act={:08x} pos=({:.1},{:.1},{:.1}) fv={:.1} yaw={:.0} fl={:?} N=({:.3},{:.3},{:.3}) hp={:x} carry={carry:?} box={sbox:?}",
+                pad.button, pad.stick_x, pad.stick_y, s.action, s.pos[0], s.pos[1], s.pos[2], s.forward_vel,
+                90.0 - s.yaw as f32 * 360.0 / 65536.0, s.floor_obj, n[0], n[1], n[2], s.health
+            );
+        }
+        let dead = lipsquish::on_lava(&s) || s.health != 0x880;
+        traj.push(s);
+        if dead {
+            println!("LAVA/DAMAGE at f{f}");
+            break;
+        }
+    }
+    if let Some(out) = env("PROBE_OUT") {
+        std::fs::write(&out, played.iter().flat_map(|p| [(p.button >> 8) as u8, p.button as u8, p.stick_x as u8, p.stick_y as u8]).collect::<Vec<u8>>())?;
+    }
+    Ok(())
+}
+
+fn load_movie_or_skip() -> anyhow::Result<Option<Live>> {
+    load("v8_track_aligned_f3544_jp.m64")
 }

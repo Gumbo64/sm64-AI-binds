@@ -28,7 +28,8 @@
 //! from the loaded corner to the raised one (0.01 `nx` per tick) is the open
 //! problem (`docs/OPUS_BITFS_0XA_SQUISH_RUST.md`).
 use super::dyngeo::{
-    DynSurface, SQUISH_MAX_GAP, SurfaceClass, TILT_RATE, approach_by_increment, pyramid_surfaces,
+    DynSurface, SQUISH_MAX_GAP, SurfaceClass, TILT_LEVER, TILT_RATE, approach_by_increment, pyramid_surfaces,
+    tilt_goal,
 };
 use obrrt_core::layout::ACT_FLAG_AIR;
 use obrrt_core::target::Point;
@@ -322,14 +323,15 @@ impl LipTarget {
     pub fn track_window(&self) -> (f32, f32) {
         if self.side > 0.0 { (-1968.0, -1910.0) } else { (-1928.0, -1894.0) }
     }
-    /// The top-face local point that loads this target on the diagonal
-    /// `(+X, +Z)` lava frontier (`nx + nz >= 0.74`, safely above lava
-    /// `y >= -3071` / local height `>= 154`). `+X`-biased (`160, 96`) so
-    /// steady-state `nx ~ 0.435, nz ~ 0.32` (`nx + nz ~ 0.755`) and during
-    /// the zero-A traverse across the `+Z` half to the west corner, `nx`
-    /// trades 1-for-1 into `nz` while `ny` drops toward `0.76..0.80`.
+    /// The top-face local point that loads this target on the lava
+    /// frontier (rest normal `nx >= 0.47`, `nz >= 0.22`, local height
+    /// `>= 154`, i.e. above the lava sheet; `frontier_matches_the_rider_recurrence`).
+    /// `+X`-heavy (`175, 70`): [`cross_budget`] shows the clean boarding
+    /// window opens latest for `nx ~ 0.50`. During the zero-A traverse across
+    /// the `+Z` half to the west corner `nx` trades 1-for-1 into `nz` while
+    /// `ny` drops toward `0.79`.
     pub fn load_local(&self) -> [f32; 2] {
-        [self.side * 160.0, 96.0]
+        [self.side * 175.0, 70.0]
     }
 }
 
@@ -796,6 +798,106 @@ pub fn lava_frontier_nz(nx_abs: f32) -> f32 {
         .unwrap_or(0.0)
 }
 
+/// Smallest tilt correction `(d_nx, d_nz)` (max-norm, 0.01 grid, `d_nx` in
+/// `0..=0.30`, `d_nz` in `-0.20..=0.10`) that turns the boarding normal
+/// `n_board` into one with a clean one-tick Track carry on this Track pose:
+/// the exact distance of a live boarding from `Carry::Clean`, in tilt units
+/// (`0.01` = one rider frame). `Some([0, 0])` when a staging box is already
+/// open; `None` when nothing in the scanned range works (Track below lava).
+pub fn carry_shortfall(n_board: [f32; 3], pivot: Point, track_board: Point, step: Point) -> Option<[f32; 2]> {
+    let open = |dx: i32, dz: i32| {
+        let n = [n_board[0] + dx as f32 * 0.01, n_board[1], n_board[2] + dz as f32 * 0.01];
+        staging_box_fast(n, pivot, track_board, step).is_some()
+    };
+    (0..=30).find_map(|r: i32| {
+        // Ring of max-norm radius r, smallest |d_nz| first.
+        let mut ring: Vec<(i32, i32)> = (0..=r.min(30))
+            .flat_map(|dx| (-r.min(20)..=r.min(10)).map(move |dz| (dx, dz)))
+            .filter(|&(dx, dz): &(i32, i32)| dx.max(dz.abs()) == r)
+            .collect();
+        ring.sort_by_key(|&(dx, dz)| (dz.abs(), dx));
+        ring.into_iter().find(|&(dx, dz)| open(dx, dz)).map(|(dx, dz)| [dx as f32 * 0.01, dz as f32 * 0.01])
+    })
+}
+
+/// World offset from the pivot of the rest point of a unit rider normal
+/// (`tilt_goal(offset) == n`): `(nx, nz) * 500 / ny`.
+pub fn rest_offset(n: [f32; 3]) -> [f32; 2] {
+    [n[0] * TILT_LEVER / n[1], n[2] * TILT_LEVER / n[1]]
+}
+
+/// The rest normal on the lava frontier with this `+x` load (unit length).
+pub fn frontier_normal(nx: f32) -> [f32; 3] {
+    let nz = lava_frontier_nz(nx);
+    [nx, (1.0 - nx * nx - nz * nz).max(0.0).sqrt(), nz]
+}
+
+/// Raw normal Mario's first Track tick reads after a **ground** crossing of
+/// `frames` rider ticks along the straight line `from -> to` (world offsets
+/// from the pivot, constant speed), starting from `n_depart`: the exact
+/// `bhv_tilting_inverted_pyramid_loop` recurrence, each component moving
+/// `0.01` toward `(dx, 500, dz) / |.|`. The last rider tick is the boarding
+/// tick (the pyramid updates before Mario, from his previous platform), so
+/// the result is the `n_board` that `carry_forecast` expects.
+pub fn cross_normal(n_depart: [f32; 3], from: [f32; 2], to: [f32; 2], frames: u32) -> [f32; 3] {
+    let mut n = n_depart;
+    for k in 1..=frames {
+        let t = k as f32 / frames as f32;
+        let goal = tilt_goal(Some([from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t]));
+        for i in 0..3 {
+            n[i] = approach_by_increment(goal[i], n[i], TILT_RATE);
+        }
+    }
+    n
+}
+
+/// **Crossing budget** for one frontier load: how many rider frames a
+/// straight ground crossing from the rest point to the f3515 staging point
+/// may take and still board with a clean one-tick Track carry.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CrossBudget {
+    /// Rest normal at departure and its rest point (world offset from the pivot).
+    pub depart: [f32; 3],
+    pub start: [f32; 2],
+    /// Straight-line distance to the staging point.
+    pub dist: f32,
+    /// Smallest and largest crossing frame count with `Carry::Clean` at f3515.
+    pub frames: Option<(u32, u32)>,
+}
+
+impl CrossBudget {
+    /// Mean horizontal world speed the slowest clean crossing needs.
+    pub fn min_speed(&self) -> Option<f32> {
+        self.frames.map(|(_, hi)| self.dist / hi as f32)
+    }
+}
+
+/// [`CrossBudget`] from an arbitrary departure normal/position to the
+/// staging point of boarding tick `board_frame` (f3515 is the first tick the
+/// Track top is above the lava).
+pub fn cross_budget_from(n_depart: [f32; 3], start: [f32; 2], board_frame: u32) -> CrossBudget {
+    let track = track_center_at(board_frame);
+    let t = LipTarget::new(1.0);
+    let [sx, sz] = t.carry_staging_point(PYRAMID2_PIVOT, Some(track[0]));
+    let to = [sx - PYRAMID2_PIVOT[0], sz - PYRAMID2_PIVOT[2]];
+    let clean = |k: u32| {
+        staging_box_fast(cross_normal(n_depart, start, to, k), PYRAMID2_PIVOT, track, TRACK_STEP_NEAR_PYRAMID2).is_some()
+    };
+    let ok: Vec<u32> = (1..=45).filter(|&k| clean(k)).collect();
+    CrossBudget {
+        depart: n_depart,
+        start,
+        dist: (to[0] - start[0]).hypot(to[1] - start[1]),
+        frames: ok.first().zip(ok.last()).map(|(&a, &b)| (a, b)),
+    }
+}
+
+/// [`cross_budget_from`] for the lava-frontier rest load `nx` at f3515.
+pub fn cross_budget(nx: f32) -> CrossBudget {
+    let n = frontier_normal(nx);
+    cross_budget_from(n, rest_offset(n), 3515)
+}
+
 /// Every pre-update raw normal `(nx, ny, nz)` on a `step` grid whose
 /// forecast is a clean cancel for **some** truncated lip point on the Track
 /// at `track_center` (`x` scanned every `dx` units across the Track,
@@ -925,7 +1027,7 @@ mod tests {
             }
         }
         let (n, h) = rest(LipTarget::new(1.0).load_local());
-        assert!(h >= 154.0 && n[0] >= 0.42 && n[2] >= 0.30 && n[0] + n[2] >= 0.74, "{n:?} h={h}");
+        assert!(h >= 154.0 && n[0] >= 0.47 && n[2] >= 0.22 && n[0] + n[2] >= 0.70, "{n:?} h={h}");
         // Earliest clean entry (census f3516, ny 0.85): (0.31, 0.44) sits on
         // the frontier, so any traverse decay (0.01/tick) pushes it out.
         assert!(0.44 > lava_frontier_nz(0.31 + 0.05));
@@ -1072,5 +1174,87 @@ mod tests {
                 }
             }
         }
+    }
+    /// Fast-cross budget table (`--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn print_cross_budget() {
+        for i in 0..=24 {
+            let nx = 0.30 + i as f32 * 0.01;
+            let b = cross_budget(nx);
+            println!(
+                "nx0={nx:.2} depart=({:.3},{:.3},{:.3}) start=({:.0},{:.0}) dist={:.0} clean_frames={:?} min_speed={:?}",
+                b.depart[0], b.depart[1], b.depart[2], b.start[0], b.start[1], b.dist, b.frames, b.min_speed()
+            );
+        }
+        for f in 3515..=3518 {
+            let n = [0.413, 0.849, 0.328];
+            let b = cross_budget_from(n, rest_offset(n), f);
+            println!("v8 depart (0.413,0.849,0.328) board f{f}: dist={:.0} clean_frames={:?} min_speed={:?}", b.dist, b.frames, b.min_speed());
+        }
+    }
+    /// **Fast-cross budget** (the barrier behind the 26-frame crossing).
+    /// From a rest load on the lava frontier a straight ground crossing must
+    /// reach the f3515 staging point inside a 1..3-frame window. The window
+    /// is latest (20..21 rider frames) for the `+x`-heavy load
+    /// `(0.505, 0.205)` and even there needs a mean world speed above 29 u/f
+    /// from a standing start. Even an idealised slide kick (three set-up
+    /// ticks at <= 10 u/f, then 32 u/f with no friction, ignoring that its
+    /// airborne ticks unload the rider) covers less than the distance in the
+    /// latest clean frame count of every frontier load.
+    #[test]
+    fn fast_cross_budget_exceeds_zero_a_ground_speed() {
+        let mut best: Option<CrossBudget> = None;
+        for i in 0..=50 {
+            let b = cross_budget(0.30 + i as f32 * 0.005);
+            let Some((lo, hi)) = b.frames else { continue };
+            // The clean window is never wider than three rider frames.
+            assert!(hi - lo <= 2, "{b:?}");
+            // Idealised slide-kick reach in `hi` ticks.
+            let reach = 30.0 + 32.0 * (hi as f32 - 3.0).max(0.0);
+            assert!(b.dist > reach, "{b:?} reach {reach}");
+            if best.is_none_or(|x| b.min_speed() < x.min_speed()) {
+                best = Some(b);
+            }
+        }
+        let best = best.expect("some frontier load has a clean window");
+        assert!((0.49..=0.51).contains(&best.depart[0]), "{best:?}");
+        assert!(best.frames.is_some_and(|(_, hi)| (20..=21).contains(&hi)), "{best:?}");
+        assert!((29.0..31.0).contains(&best.min_speed().unwrap()), "{best:?}");
+        // The old diagonal departure `(0.413, 0.849, 0.328)` had exactly one
+        // clean frame count (10) at 53 u/f, and none on any later Track tick.
+        let old = [0.413f32, 0.849, 0.328];
+        let b = cross_budget_from(old, rest_offset(old), 3515);
+        assert_eq!(b.frames, Some((10, 10)), "{b:?}");
+        assert!(b.min_speed().unwrap() > 50.0);
+        assert!((3516..=3522).all(|f| cross_budget_from(old, rest_offset(old), f).frames.is_none()));
+        // No frontier load opens a window on a later boarding tick either.
+        for f in 3516..=3519 {
+            for i in 0..=24 {
+                let n = frontier_normal(0.30 + i as f32 * 0.01);
+                if let Some((_, hi)) = cross_budget_from(n, rest_offset(n), f).frames {
+                    let b = cross_budget_from(n, rest_offset(n), f);
+                    assert!(b.dist > 30.0 + 32.0 * (hi as f32 - 3.0).max(0.0), "f{f} {b:?}");
+                }
+            }
+        }
+    }
+
+    /// `carry_shortfall` is zero on a clean boarding normal and measures the
+    /// tilt missing from the two live v8 boardings (old diagonal load,
+    /// `+x`-biased load) in rider frames (0.01 per frame).
+    #[test]
+    fn carry_shortfall_measures_the_distance_to_a_clean_carry() {
+        let step = TRACK_STEP_NEAR_PYRAMID2;
+        let s = |n: [f32; 3], f: u32| carry_shortfall(n, PYRAMID2_PIVOT, track_center_at(f), step);
+        assert_eq!(s([0.32, 0.80, 0.42], 3516), Some([0.0, 0.0]));
+        // Old live boarding (f3516): 14 rider frames of nx short.
+        let old = s([0.176, 0.799, 0.495], 3516).unwrap();
+        assert!((old[0] - 0.14).abs() < 0.011 && old[1] <= 0.0, "{old:?}");
+        // +x-biased live boarding (f3515): 5 frames short.
+        let new = s([0.239, 0.788, 0.445], 3515).unwrap();
+        assert!((new[0] - 0.05).abs() < 0.011 && new[0].max(new[1].abs()) < old[0], "{new:?}");
+        // Below the lava no correction helps.
+        assert_eq!(s([0.32, 0.80, 0.42], 3514), None);
     }
 }
