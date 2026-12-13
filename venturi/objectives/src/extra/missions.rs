@@ -776,7 +776,6 @@ impl Objective for SecretTour {
 /// script.c); the end x -6869..-5845, z 3047..3251 at y ~-4500.
 const PSS_START_X: f32 = 2872.0;
 const PSS_END: ([f32; 2], [f32; 2], f32) = ([-6869.0, -5845.0], [3047.0, 3251.0], -4300.0);
-const PSS_END_CENTER: [f32; 3] = [-6357.0, -4500.0, 3149.0];
 /// `pss_end_slide`: the star needs a timer under 630 frames; frames since a
 /// start before the timer starts bound it from above.
 const PSS_FRAMES: u32 = 620;

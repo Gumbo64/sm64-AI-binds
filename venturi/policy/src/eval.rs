@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use anyhow::Result;
 use obrrt_core::{Eta, GamePad, Mem, St, buttons, read_state};
-use obrrt_gp::lang::{Ctx, MAX_POINTS, RefNow};
+use obrrt_gp::lang::{Ctx, RefNow};
 use obrrt_gp::rollout::{Case, End, Outcome, Roll, Task};
 use sm64_binds::SM64Game;
 

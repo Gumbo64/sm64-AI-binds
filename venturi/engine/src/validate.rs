@@ -608,7 +608,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                 code: "tree_load",
                 path: atlas_path.to_string(),
                 message: format!("failed to build Atlas tree: {e}"),
-                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, ObjSlotLens, TTCPendulumAccel, Tech*, ...) and parameter types.".into(),
+                hint: "Check lens `kind` spelling (Root, Stage, Lens, PhaseLens, RngLens, HolpLens, Side, Busy, Boss, ClockHand, CapState, ObjectCount, BlueSwitchLens, MoneybagDupeLens, CorkBoxDupeLens, CloneHoldLens, SquishState, SquishCancel, BooDialogMerge, KoopaRace, BigBooHitPos, DelayedWarp, ObjSlotLens, BitFSPyramidTilt, TTCPendulumAccel, Tech*, ...) and parameter types.".into(),
             });
             return finish(atlas_path, None, 0, 0, false, findings);
         }
@@ -1058,6 +1058,7 @@ pub fn validate_atlas_str(atlas_path: &str, raw: &str) -> ValidationReport {
                             intangible_timer: 0, timer: 0,
                             yaw: 0,
                             pitch_roll: [0; 2],
+                            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
                             raw_1ac: [0; 4],
                         });
                     }
@@ -1663,5 +1664,14 @@ mod tests {
             "Discrete y_tiers Lens with grid_log2=0 must pass with 0 warnings: {:?}",
             rep_wdw_ok.findings
         );
+    }
+
+    #[test]
+    fn bitfs_pyramid_tilt_validates() {
+        let json = r#"{"version":"jp","atlas":{"kind":"Root","name":"Root","params":{},
+            "children":[{"kind":"Stage","name":"BitFS","params":{"level":19,"area":1,"stage_bonus":1},
+            "children":[{"kind":"BitFSPyramidTilt","name":"Tilt","params":{"slot":84}}]}]}}"#;
+        let report = validate_atlas_str("bitfs.json", json);
+        assert!(report.ok && report.warnings == 0, "{:?}", report.findings);
     }
 }

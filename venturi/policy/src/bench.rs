@@ -2,7 +2,6 @@
 //! search per start) and shared table printing. Policy evaluation lives in
 //! `policy.rs`; the commands in `bin/policy.rs`.
 
-use anyhow::Result;
 use obrrt_gp::problems::Problem;
 
 pub fn split(c: &obrrt_gp::rollout::Case) -> &'static str {

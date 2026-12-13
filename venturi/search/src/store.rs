@@ -73,7 +73,7 @@ impl Delta {
         #[cfg(feature = "hooked")]
         let pert = self.pert.as_ref().ok_or_else(|| anyhow::anyhow!("delta without its perturbation"))?;
         #[cfg(not(feature = "hooked"))]
-        let pert = &();
+        let pert = self.pert.as_ref().unwrap_or(&());
         Ok(crate::game::wrap(save, pert))
     }
 }

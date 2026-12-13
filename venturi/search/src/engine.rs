@@ -1346,7 +1346,7 @@ impl Engine {
         if let Some(r) = self.road.as_mut() {
             r.observe(&self.tree);
         }
-        tick!(6);
+        self.diag_pre[6] += lap.elapsed().as_secs_f64();
         let skip = |i: u32| {
             let st = &self.tree.nodes[i as usize].st;
             // A course with every star had has nothing left to find, unless the run is only to leave it
@@ -1621,7 +1621,7 @@ impl Engine {
                 self.diag.route_chain.route_keys = self.route_met.len() as u64;
             }
         }
-        tick!(10);
+        self.diag_pre[10] += lap.elapsed().as_secs_f64();
     }
 
     /// A dialog or menu state as b: its options have infinite weight (and

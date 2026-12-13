@@ -464,6 +464,18 @@ impl Objective for InverseGoTo {
             .map_or_else(Vec::new, |volume| solver::dive_policies(s, &volume, self.kind))
     }
     fn gen0_seeds(&self, s: &St) -> Vec<Vec<obrrt_core::GamePad>> {
+        self.gen0_seeds_with_buttons(s, Default::default())
+    }
+    fn gen0_seeds_with_buttons(
+        &self, s: &St, buttons: obrrt_core::ButtonConstraints,
+    ) -> Vec<Vec<obrrt_core::GamePad>> {
+        let solve = |target| {
+            if matches!(self.kind, BoundKind::Arc) && buttons.forbid & obrrt_core::buttons::A_BUTTON != 0 {
+                solver::arc_without_a(s, target, buttons)
+            } else {
+                solver::solve(s, target, &self.collision, self.kind)
+            }
+        };
         let faces: Vec<_> = self
             .shapes
             .iter()
@@ -497,13 +509,13 @@ impl Objective for InverseGoTo {
                     .map(|v| v.samples(s.pos, s.vel)[i])
             };
             if let Some(target) = sample(0.) {
-                let mut plans = solver::solve(s, target, &self.collision, self.kind);
+                let mut plans = solve(target);
                 if self.motion.is_some() {
                     plans = plans
                         .into_iter()
                         .filter_map(|p| {
                             sample(p.len() as f32).and_then(|predicted| {
-                                solver::solve(s, predicted, &self.collision, self.kind)
+                                solve(predicted)
                                     .into_iter()
                                     .min_by_key(|v| v.len().abs_diff(p.len()))
                             })
@@ -521,7 +533,7 @@ impl Objective for InverseGoTo {
                         let Some(t) = sample(arrival as f32) else {
                             continue;
                         };
-                        for p in solver::solve(s, t, &self.collision, self.kind)
+                        for p in solve(t)
                             .into_iter()
                             .filter(|p| p.len() <= arrival)
                         {

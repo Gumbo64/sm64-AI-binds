@@ -26,6 +26,7 @@ pub fn obj(bhv: &str, slot: u16, pos: [f32; 3]) -> Obj {
     Obj {
         id: ObjId { bhv: b, home: [0; 3] }, slot, bhv: b, pos, home: pos, interact_type: 0, interact_status: 0, action: 0,
         health: 0, value: 0, loot_coins: 0, beh_params: 0, held_state: 0, intangible_timer: 0, timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
+        pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
     }
 }
 

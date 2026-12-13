@@ -956,6 +956,7 @@ mod tests {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2],
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
             raw_1ac: [0; 4],
         };
         let mut state = St {
@@ -1054,6 +1055,7 @@ mod tests {
             intangible_timer: 0, timer: 0,
             yaw: 0,
             pitch_roll: [0; 2],
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
             raw_1ac: [0; 4],
         };
         let obj_addr = object_address(&enemy);

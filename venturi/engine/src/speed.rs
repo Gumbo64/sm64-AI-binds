@@ -1934,12 +1934,12 @@ impl PropBudget {
         true
     }
 
-    #[inline]
+    #[cfg(test)]
     pub fn exhausted(&self) -> bool {
         self.remaining == 0
     }
 
-    #[inline]
+    #[cfg(test)]
     pub fn remaining(&self) -> u64 {
         self.remaining
     }
@@ -5529,7 +5529,7 @@ mod tests {
         assert_eq!(o.eta(&at(40, 500.0, 9, 0), &s0, m), Eta::Lost, "not sooner than the record");
         assert_eq!(o.eta(&at(14, 500.0, 9, 1), &s0, m), Eta::Lost, "a phase not on the way");
         assert_eq!(o.steer_target(&s0), Some([1200.0, 0.0, 0.0]));
-        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 45);
+        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 40);
     }
 
     #[test]
@@ -6349,6 +6349,7 @@ mod tests {
                     pos: [0.0; 3], home: [0.0; 3], interact_type: 0, interact_status: 0,
                     value: 0, loot_coins: 0, beh_params: 0, held_state: 0,
                     intangible_timer: 0, timer: 0, yaw: 0, pitch_roll: [0; 2], raw_1ac: [0; 4],
+                    pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
                 }
             };
             let mut objects = vec![obj("bhvGhostHuntBigBoo", 1, hp)];

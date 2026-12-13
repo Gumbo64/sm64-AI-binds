@@ -449,6 +449,7 @@ fn extra_genomes(
     obj: &dyn Objective,
     start: &St,
     policy_limit: usize,
+    buttons: obrrt_core::ButtonConstraints,
 ) -> impl Iterator<Item = Vec<GamePad>> {
     EXTRA_SEEDS
         .with(|e| std::mem::take(&mut *e.borrow_mut()))
@@ -458,7 +459,7 @@ fn extra_genomes(
             pads
         })
         .chain(
-            obj.gen0_seeds(start)
+            obj.gen0_seeds_with_buttons(start, buttons)
                 .into_iter()
                 .filter(|pads| !pads.is_empty()),
         )
@@ -908,7 +909,7 @@ fn play(
     // Objectives' per-frame overlays on the controller's pads (not on
     // policies, which play their own inputs, or replays, already applied).
     let (overlays, raw): (Vec<Option<PadOverlay>>, usize) = match src {
-        Src::Plan { raw, .. } => (stages.iter().map(|o| o.pad_overlay()).collect(), raw),
+        Src::Plan { raw, .. } => (stages.iter().map(|o| o.pad_overlay_with_buttons(buttons)).collect(), raw),
         _ => (Vec::new(), 0),
     };
     // Overlays and policies see the trajectory and inputs from the start.
@@ -982,7 +983,14 @@ fn play(
             }
             _ => pad,
         };
-        let pad = if rh.press && !obj.modal() && (!last.controllable() || last.modal()) { GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0) } else { pad };
+        // ACT_SQUISHED is a cutscene action, but a directional escape still
+        // works. Auto-pressing a forbidden A would replace it with neutral.
+        let escape = last.is_squished() && buttons.forbid & A_BUTTON != 0;
+        let pad = if rh.press && !escape && !obj.modal() && (!last.controllable() || last.modal()) {
+            GamePad::new(if abs % 2 == 0 { A_BUTTON } else { 0 }, 0, 0)
+        } else {
+            pad
+        };
         let pad = buttons.apply(pad);
         if game.step_game(pad).is_err() {
             if regret > 0 {
@@ -1727,7 +1735,7 @@ impl Worker {
             });
         }
         let policies = materialize_gen0_policies_with_buttons(stages[0], start, &self.cur, &mut self.tmp, self.buttons)?;
-        for mut x in extra_genomes(stages[0], start, usize::MAX).chain(policies) {
+        for mut x in extra_genomes(stages[0], start, usize::MAX, self.buttons).chain(policies) {
             if !self.buttons.is_empty() {
                 for p in &mut x {
                     *p = self.buttons.apply(*p);
@@ -2385,7 +2393,7 @@ impl Worker {
         // Objectives' per-frame overlays on the GA's pads (none for policies,
         // which play their own inputs).
         let overlays: Vec<Option<PadOverlay>> =
-            if policy.is_some() { Vec::new() } else { stages.iter().map(|o| o.pad_overlay()).collect() };
+            if policy.is_some() { Vec::new() } else { stages.iter().map(|o| o.pad_overlay_with_buttons(self.buttons)).collect() };
         let joined = WINDOW.with(|w| {
             let w = w.borrow();
             (!w.is_empty()).then(|| [&w[..], prefix].concat())
@@ -2866,7 +2874,7 @@ impl Worker {
             }
             // OBRRT_POLICY_SEED (+_EXTRA): further source plans, played as given.
             let policies = materialize_gen0_policies_with_buttons(stages[0], start, &self.base, &mut self.tmp, self.buttons)?;
-            for mut g in extra_genomes(stages[0], start, horizon).chain(policies) {
+            for mut g in extra_genomes(stages[0], start, horizon, self.buttons).chain(policies) {
                 if !self.buttons.is_empty() {
                     for p in &mut g {
                         *p = self.buttons.apply(*p);
@@ -3375,6 +3383,29 @@ mod tests {
 
     #[test]
     #[cfg(not(feature = "hooked"))]
+    fn constrained_arc_reaches_gen0_before_masking() {
+        use obrrt_core::buttons::{B_BUTTON, Z_TRIG};
+        use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
+        let start = St { level: 19, area: 1, action: 0x04000440, forward_vel: 32., ..Default::default() };
+        let binding = BoundDirective {
+            kind: BoundKind::Arc,
+            weight: 1.,
+            next_target: None,
+            min_speed: None,
+            target_yaw: None,
+            required_action: None,
+            target: TargetVolume::Box { min: [-20., -10., 440.], max: [20., 10., 480.] },
+        };
+        let obj = obrrt_objectives::inverse::bind(&start, &[], &binding, None).unwrap();
+        let buttons = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
+        let plans: Vec<_> = extra_genomes(obj.as_ref(), &start, usize::MAX, buttons).collect();
+        assert!(plans.iter().any(|p| p[0].button == B_BUTTON));
+        assert!(plans.iter().any(|p| p[0].button == Z_TRIG));
+        assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+    }
+
+    #[test]
+    #[cfg(not(feature = "hooked"))]
     fn inverse_plans_enter_gen0_alongside_a_route_seed() {
         use obrrt_core::target::{BoundDirective, BoundKind, TargetVolume};
         use rand::SeedableRng;
@@ -3401,7 +3432,7 @@ mod tests {
         let expected = obj.gen0_seeds(&start);
         assert!(!expected.is_empty());
         assert_eq!(
-            extra_genomes(obj.as_ref(), &start, usize::MAX).collect::<Vec<_>>(),
+            extra_genomes(obj.as_ref(), &start, usize::MAX, Default::default()).collect::<Vec<_>>(),
             expected
         );
         let path = obrrt_core::version::default_rom();

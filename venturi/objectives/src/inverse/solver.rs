@@ -182,12 +182,13 @@ fn air_times(vy: f32, g: f32, dy: f32) -> Vec<f32> {
     if disc < 0. {
         return vec![];
     }
-    let terminal = ((vy + 75.) / g).ceil().max(0.);
+    let fall_limit = if g == 3.2 { 65. } else { 75. };
+    let terminal = ((vy + fall_limit) / g).ceil().max(0.);
     let at_terminal = terminal * (vy - 0.5 * g * (terminal - 1.));
     let mut roots = Vec::new();
     for mut t in [(b - disc.sqrt()) / g, (b + disc.sqrt()) / g] {
         if t > terminal {
-            t = terminal + (at_terminal - dy) / 75.;
+            t = terminal + (at_terminal - dy) / fall_limit;
         }
         if (0.5..=MAX_FRAMES as f32).contains(&t) && !roots.contains(&t) {
             roots.push(t)
@@ -743,6 +744,72 @@ fn slope_release(s: &St, target: Point) -> Option<Vec<GamePad>> {
     Some(pads)
 }
 
+/// In ABC mode, seed dives, rollouts and surface redirects instead of
+/// predicting jump impulses that the final input mask would remove.
+pub(super) fn arc_without_a(
+    s: &St, target: Point, buttons: obrrt_core::ButtonConstraints,
+) -> Vec<Vec<GamePad>> {
+    const DIVE_SLIDE: u32 = 0x0088_0456;
+    const LAVA_BOOST: u32 = 0x0102_08B7;
+    let [dx, _, dz] = sub(target, s.pos);
+    let yaw = if dx == 0. && dz == 0. { s.yaw as f32 * RAD } else { dx.atan2(dz) };
+    let (x, y) = crate::moves::stick_dir(s, yaw);
+    let push = GamePad::new(0, x, y);
+    let fv = s.forward_vel;
+    let mut plans = Vec::new();
+    let can_dive = buttons.forbid & B_BUTTON == 0;
+    let mut flight = |vy, speed, gravity, first, runup| {
+        let times = air_times(vy, gravity, target[1] - s.pos[1]);
+        // A target above the apex can still benefit from a partial approach.
+        let apex = (vy / gravity).ceil().clamp(1., 60.);
+        for t in times.iter().copied().chain(times.is_empty().then_some(apex)) {
+            let aim = drift(s, target, t, speed, s.action == LONG_JUMP, s.yaw).unwrap_or(push);
+            let mut pads = vec![push; runup];
+            pads.push(GamePad::new(first, x, y));
+            pads.resize(runup + t.round().max(1.) as usize, GamePad::new(0, aim.stick_x, aim.stick_y));
+            plans.push(pads);
+        }
+    };
+    if s.action_has(ACT_FLAG_AIR) {
+        let lava = s.action == LAVA_BOOST;
+        let gravity = match s.action {
+            LAVA_BOOST => 3.2,
+            LONG_JUMP => 2.,
+            _ => 4.,
+        };
+        flight(s.vel[1], fv, gravity, 0, 0);
+        if can_dive && !lava && s.action != DIVE {
+            flight(s.vel[1], (fv + 15.).min(48.), 4., B_BUTTON, 0);
+        }
+    } else {
+        if can_dive {
+            if s.action == DIVE_SLIDE {
+                flight(30., fv, 4., B_BUTTON, 0);
+            } else {
+                // Ground dive needs >=29 speed and stick magnitude >48.
+                // A short acceleration prefix lets slower entries build speed.
+                let runup = ((29. - fv) / 1.1).ceil().clamp(0., 32.) as usize;
+                flight(20., (fv.max(29.) + 15.).min(48.), 4., B_BUTTON, runup);
+            }
+        }
+        if buttons.forbid & Z_TRIG == 0 {
+            let n = (s.hdist(target) / fv.abs().max(12.)).ceil().clamp(2., 60.) as usize;
+            let mut slide = vec![push; n];
+            slide[0].button = Z_TRIG;
+            if s.floor_normal[1] > 0. && s.floor_normal[1] < 0.99 {
+                // Start downhill to gain speed, then redirect toward the target.
+                let [nx, _, nz] = s.floor_normal;
+                (slide[0].stick_x, slide[0].stick_y) = crate::moves::stick_dir(s, nx.atan2(nz));
+            }
+            plans.push(slide);
+        }
+    }
+    for p in plans.iter_mut().flatten() {
+        *p = buttons.apply(*p);
+    }
+    plans
+}
+
 pub(super) fn solve(
     s: &St,
     target: Point,
@@ -864,6 +931,33 @@ pub(super) fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arc_without_a_dives_rolls_slides_and_redirects_lava() {
+        let buttons = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
+        let target = [0., 0., 500.];
+        let mut s = St { forward_vel: 32., floor_normal: [0.8, 0.6, 0.], ..Default::default() };
+        let plans = arc_without_a(&s, target, buttons);
+        assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
+        assert_eq!(plans[0][0].button, B_BUTTON);
+        assert_eq!(plans[0].len(), 11);
+        assert_eq!(plans[1][0].button, Z_TRIG);
+        assert_ne!(plans[1][0].stick_x, plans[1][1].stick_x);
+        let no_b = obrrt_core::ButtonConstraints::new(A_BUTTON | B_BUTTON, 0).unwrap();
+        let slides = arc_without_a(&s, target, no_b);
+        assert_eq!(slides.len(), 1);
+        assert_eq!(slides[0][0].button, Z_TRIG);
+        s.action = 0x0088_0456;
+        let rolls = arc_without_a(&s, target, buttons);
+        assert_eq!(rolls[0][0].button, B_BUTTON);
+        assert_eq!(rolls[0].len(), 16);
+        s.action = 0x0102_08B7;
+        s.vel[1] = 32.;
+        let lava = arc_without_a(&s, target, buttons);
+        assert_eq!(lava[0].len(), 21);
+        assert!(lava.iter().flatten().all(|p| p.button == 0));
+        assert_ne!(lava[0][0].stick_y, 0);
+    }
 
     #[test]
     fn rollout_cost_prefers_aligned_slide_velocity_and_heading() {
