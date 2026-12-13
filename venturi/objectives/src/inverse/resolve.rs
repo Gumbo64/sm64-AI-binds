@@ -179,6 +179,9 @@ pub fn bind_for_search(
 ) -> Option<Box<dyn Objective>> {
     binding.validate().ok()?;
     if let TargetVolume::Contact { slot, behavior, mode, pos } = &binding.target {
+        if *mode == obrrt_core::target::ContactMode::Launch && matches!(behavior.as_str(), "bhvSmallBully" | "bhvBigBully") {
+            return super::bullyfst::bind(st, binding, *slot, behavior, *pos);
+        }
         return super::contact::bind(st, binding, *slot, behavior, *mode, *pos);
     }
     match binding.kind {

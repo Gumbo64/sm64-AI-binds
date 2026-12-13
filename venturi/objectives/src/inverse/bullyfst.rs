@@ -1,0 +1,406 @@
+//! Bully <-> Mario speed transfer ("bully battery", final speed transfer).
+//!
+//! A port of `transfer_bully_speed` / `init_bully_collision_data`
+//! (`mario_step.c`) and `bully_knock_back_mario` / `push_mario_out_of_object`
+//! (`interaction.c`), plus the same-frame clamp of
+//! `common_ground_knockback_action` (`mario_actions_moving.c`):
+//!
+//! * the components along the centre line are **exchanged**: Mario receives
+//!   `radius * 3 / 53` of the bully's, the bully `53 / radius` of Mario's;
+//!   the product is 3 for every bully size ([`BATTERY_GAIN`]);
+//! * the knockback action runs in the same `execute_mario_action` call as the
+//!   interaction, so a grounded Mario is clamped to `+-32` and scaled by 0.9
+//!   before the frame ends; an airborne one is reset to `-+16`.
+//!
+//! [`bind`] is the zero-A receiver bound from an atlas as
+//! `Inverse::EnemyLure` + `Contact { mode: Launch }` on a bully: stand on the
+//! line from the bully to the launch target and take its charge.
+use super::solver;
+use obrrt_core::{
+    ButtonConstraints, Eta, GamePad, Mem, Obj, ObjId, Objective, PadPolicy, St, frames_for,
+    target::{BoundDirective, Point},
+};
+
+pub const SMALL_BULLY_RADIUS: f32 = 73.;
+pub const BIG_BULLY_RADIUS: f32 = 115.;
+/// Mario's hitbox radius (`bhvMario`).
+pub const MARIO_RADIUS: f32 = 37.;
+/// `push_mario_out_of_object(m, o, 5.0f)`.
+pub const PUSH_PADDING: f32 = 5.;
+/// Mario -> bully -> Mario multiplies the centre-line speed by this.
+pub const BATTERY_GAIN: f32 = 3.;
+/// `common_ground_knockback_action` clamp and `apply_landing_accel` factor.
+pub const KB_CLAMP: f32 = 32.;
+pub const KB_FRICTION: f32 = 0.9;
+/// `common_air_knockback_step` overwrites the speed with this magnitude.
+pub const AIR_KB_SPEED: f32 = 16.;
+/// `bully_act_chase_mario`: small bully run speed and `oFriction`.
+pub const SMALL_CHASE_SPEED: f32 = 20.;
+pub const SMALL_FRICTION: f32 = 0.91;
+pub const BULLY_ACT_CHASE: i32 = 1;
+pub const BULLY_ACT_KNOCKBACK: i32 = 2;
+
+pub const SOFT_BACKWARD_GROUND_KB: u32 = 0x0002_0464;
+pub const SOFT_FORWARD_GROUND_KB: u32 = 0x0002_0465;
+pub const BACKWARD_AIR_KB: u32 = 0x0102_08b0;
+pub const FORWARD_AIR_KB: u32 = 0x0102_08b1;
+
+const RAD: f32 = std::f32::consts::TAU / 65536.;
+
+/// `bullyToMarioRatio`.
+pub fn bully_to_mario(radius: f32) -> f32 {
+    radius * 3. / 53.
+}
+
+/// `marioToBullyRatio`.
+pub fn mario_to_bully(radius: f32) -> f32 {
+    53. / radius
+}
+
+/// The speed a bully stores between its updates while running at `chase`:
+/// `object_step` applies `oFriction` before moving it.
+pub fn charge_speed(chase: f32, friction: f32) -> f32 {
+    chase * friction
+}
+
+/// Mario's raw speed from a head-on small-bully charge (75.20).
+pub fn full_charge_fst() -> f32 {
+    charge_speed(SMALL_CHASE_SPEED, SMALL_FRICTION) * bully_to_mario(SMALL_BULLY_RADIUS)
+}
+
+/// Complete Mario -> bully -> Mario round trips that take a centre-line
+/// speed `from` to at least `to`, were nothing lost between them.
+pub fn round_trips(from: f32, to: f32) -> u32 {
+    if from <= 0. || to <= from {
+        return 0;
+    }
+    ((to / from).ln() / BATTERY_GAIN.ln()).ceil() as u32
+}
+
+fn sins(yaw: i16) -> f32 {
+    (f32::from((yaw as u16) >> 4) * 16. * RAD).sin()
+}
+
+fn coss(yaw: i16) -> f32 {
+    (f32::from((yaw as u16) >> 4) * 16. * RAD).cos()
+}
+
+/// `struct BullyCollisionData` in the XZ plane.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Body {
+    pub pos: [f32; 2],
+    pub vel: [f32; 2],
+    pub conv: f32,
+}
+
+impl Body {
+    /// `init_bully_collision_data`.
+    pub fn new(pos: [f32; 2], mut forward_vel: f32, mut yaw: i16, conv: f32) -> Self {
+        if forward_vel < 0. {
+            forward_vel = -forward_vel;
+            yaw = yaw.wrapping_add(i16::MIN);
+        }
+        Body { pos, vel: [forward_vel * sins(yaw), forward_vel * coss(yaw)], conv }
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.vel[0].hypot(self.vel[1])
+    }
+}
+
+/// `transfer_bully_speed(a, b)`: kill each body's speed along the centre line
+/// and hand it, scaled by the receiver's ratio, to the other.
+pub fn transfer(a: &mut Body, b: &mut Body) {
+    let (rx, rz) = (b.pos[0] - a.pos[0], b.pos[1] - a.pos[1]);
+    let rr = rx * rx + rz * rz;
+    let pa = (rx * a.vel[0] + rz * a.vel[1]) / rr;
+    let pb = (-rx * b.vel[0] - rz * b.vel[1]) / rr;
+    b.vel[0] += b.conv * pa * rx - pb * -rx;
+    b.vel[1] += b.conv * pa * rz - pb * -rz;
+    a.vel[0] += -pa * rx + a.conv * pb * -rx;
+    a.vel[1] += -pa * rz + a.conv * pb * -rz;
+}
+
+/// `push_mario_out_of_object` without the wall and floor queries.
+pub fn push_out(mario: [f32; 2], face_yaw: i16, bully: [f32; 2], radius: f32) -> [f32; 2] {
+    let min = radius + MARIO_RADIUS + PUSH_PADDING;
+    let (dx, dz) = (mario[0] - bully[0], mario[1] - bully[1]);
+    let d = dx.hypot(dz);
+    if d >= min {
+        return mario;
+    }
+    let yaw = if d == 0. { face_yaw } else { solver::angle(dx, dz) };
+    [bully[0] + min * sins(yaw), bully[1] + min * coss(yaw)]
+}
+
+/// The state `bully_knock_back_mario` leaves behind.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// Mario after the push-out.
+    pub mario_pos: [f32; 2],
+    /// Signed `forwardVel` before any knockback action runs.
+    pub raw_fv: f32,
+    pub mario_yaw: i16,
+    /// `ACT_*_BACKWARD_*_KB` (the transfer turned Mario by more than 90 degrees).
+    pub backward: bool,
+    pub bully_fv: f32,
+    pub bully_yaw: i16,
+}
+
+impl Hit {
+    /// `forwardVel` once the same-frame knockback action has run.
+    pub fn frame_fv(&self, airborne: bool) -> f32 {
+        if airborne {
+            return if self.backward { -AIR_KB_SPEED } else { AIR_KB_SPEED };
+        }
+        let fv = self.raw_fv.clamp(-KB_CLAMP, KB_CLAMP) * KB_FRICTION;
+        if fv * fv < 1. { 0. } else { fv }
+    }
+
+    /// Mario's XZ at the end of the hit frame on level, unobstructed ground.
+    /// `apply_landing_accel` copies the clamped speed into `vel` before it
+    /// applies the 0.9 factor, so the step itself is not yet slowed.
+    pub fn frame_pos(&self) -> [f32; 2] {
+        let fv = self.raw_fv.clamp(-KB_CLAMP, KB_CLAMP);
+        [self.mario_pos[0] + fv * sins(self.mario_yaw), self.mario_pos[1] + fv * coss(self.mario_yaw)]
+    }
+
+    /// What the same-frame clamp discards.
+    pub fn clamped_away(&self) -> f32 {
+        (self.raw_fv.abs() - KB_CLAMP).max(0.)
+    }
+}
+
+/// `interact_bully`'s non-attack branch: push-out, then
+/// `bully_knock_back_mario`. Yaws are `faceAngle[1]` and `oMoveAngleYaw`.
+pub fn knock_back(
+    mario_pos: [f32; 2],
+    mario_fv: f32,
+    mario_yaw: i16,
+    bully_pos: [f32; 2],
+    bully_fv: f32,
+    bully_yaw: i16,
+    radius: f32,
+) -> Hit {
+    let mario_pos = push_out(mario_pos, mario_yaw, bully_pos, radius);
+    let mut m = Body::new(mario_pos, mario_fv, mario_yaw, bully_to_mario(radius));
+    let mut b = Body::new(bully_pos, bully_fv, bully_yaw, mario_to_bully(radius));
+    if mario_fv != 0. {
+        transfer(&mut m, &mut b);
+    } else {
+        transfer(&mut b, &mut m);
+    }
+    let new_yaw = solver::angle(m.vel[0], m.vel[1]);
+    let dyaw = new_yaw.wrapping_sub(mario_yaw);
+    let backward = !(-0x4000..=0x4000).contains(&dyaw);
+    Hit {
+        mario_pos,
+        raw_fv: if backward { -m.speed() } else { m.speed() },
+        mario_yaw: if backward { new_yaw.wrapping_add(i16::MIN) } else { new_yaw },
+        backward,
+        bully_fv: b.speed(),
+        bully_yaw: solver::angle(b.vel[0], b.vel[1]),
+    }
+}
+
+
+/// Hitbox radius of a live bully (`sSmallBullyHitbox` / `sBigBullyHitbox`).
+pub fn bully_radius(o: &Obj) -> f32 {
+    if o.bhv_name() == "bhvSmallBully" { SMALL_BULLY_RADIUS } else { BIG_BULLY_RADIUS }
+}
+
+/// Whether `s` is the frame a bully hit landed: Mario entered a bully
+/// knockback action and the bully restarted its knockback act.
+pub fn hit_frame(s: &St, bully: &Obj) -> bool {
+    matches!(s.action, SOFT_BACKWARD_GROUND_KB | SOFT_FORWARD_GROUND_KB | BACKWARD_AIR_KB | FORWARD_AIR_KB)
+        && bully.action == BULLY_ACT_KNOCKBACK
+        && bully.timer == 0
+}
+
+/// Distance from the bully's home at which the receiver waits: beyond the
+/// 115-unit push-out ring, inside one 21-frame charge (382 units).
+const LEASH: f32 = 260.;
+/// `bully_act_chase_mario`: `oTimer < 10` turns, `oTimer >= 31` restarts.
+const TURN_FRAMES: i32 = 10;
+const RUN_END: i32 = 31;
+/// End-of-frame speed that only a clamped (raw > 32) transfer leaves.
+const CLAMPED_FV: f32 = KB_CLAMP * KB_FRICTION - 0.5;
+
+struct Receiver {
+    kind: &'static str,
+    slot: u16,
+    id: ObjId,
+    toward: Point,
+    weight: f64,
+}
+
+/// Bind the receiver for `Contact { slot, behavior, mode: Launch, pos }` on a
+/// bully: `pos` is the point Mario should be launched toward.
+pub(super) fn bind(s: &St, b: &BoundDirective, slot: u16, behavior: &str, toward: Point) -> Option<Box<dyn Objective>> {
+    if !s.controllable() || s.holding {
+        return None;
+    }
+    let o = s.objects().iter().find(|o| o.slot == slot && o.bhv_name() == behavior)?;
+    // bully_act_chase_mario gives up once Mario is 1000 units from its home.
+    if o.action >= 100 || s.hdist([o.home[0], s.pos[1], o.home[2]]) > 1000. || (s.pos[1] - o.pos[1]).abs() > 300. {
+        return None;
+    }
+    Some(Box::new(Receiver { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight }))
+}
+
+impl Receiver {
+    fn live<'a>(&self, s: &'a St) -> Option<&'a Obj> {
+        s.objects().iter().find(|o| o.slot == self.slot && o.id == self.id && o.action < 100)
+    }
+
+    /// Where to wait, and whether a charge worth taking is already inbound.
+    ///
+    /// The wait point is `LEASH` from the bully's home on the target side.
+    /// `bully_act_chase_mario` only runs while Mario is within 1000 units of
+    /// that home, turning toward him for 10 frames at 3 u/f and then running
+    /// 21 frames at a locked yaw, so a Mario standing on the target-side rim
+    /// is charged from the home side and launched toward the target.
+    fn stand(&self, s: &St, o: &Obj) -> ([f32; 2], bool) {
+        let (dx, dz) = (self.toward[0] - o.home[0], self.toward[2] - o.home[2]);
+        let d = dx.hypot(dz).max(1.);
+        let p = [o.home[0] + LEASH * dx / d, o.home[2] + LEASH * dz / d];
+        let mut incoming = false;
+        if o.action == BULLY_ACT_CHASE && o.timer >= TURN_FRAMES {
+            let (sy, cy) = (sins(o.yaw as i16), coss(o.yaw as i16));
+            let left = (RUN_END - o.timer).max(0) as f32 * charge_speed(SMALL_CHASE_SPEED, SMALL_FRICTION);
+            let (rx, rz) = (s.pos[0] - o.pos[0], s.pos[2] - o.pos[2]);
+            let ahead = rx * sy + rz * cy;
+            let aside = (rx * cy - rz * sy).abs();
+            // Only a run that carries Mario toward the target is worth taking.
+            let (tx, tz) = (self.toward[0] - s.pos[0], self.toward[2] - s.pos[2]);
+            let good = (sy * tx + cy * tz) / tx.hypot(tz).max(1.) > 0.7;
+            incoming = good && ahead > 0. && ahead < left + bully_radius(o) + MARIO_RADIUS && aside < bully_radius(o);
+        }
+        (p, incoming)
+    }
+}
+
+impl Objective for Receiver {
+    fn kind(&self) -> &'static str {
+        self.kind
+    }
+    fn key(&self) -> String {
+        format!("{}:{}:BullyFst:{:?}", self.kind, self.slot, self.toward)
+    }
+    fn needs_objects(&self) -> bool {
+        true
+    }
+    fn obj_weight(&self, _: &St) -> f64 {
+        self.weight
+    }
+    fn base_criteria(&self, s: &St) -> bool {
+        matches!(self.eta(s, s, &mut Mem::default()), Eta::Frames(_))
+    }
+    fn steer_target(&self, s: &St) -> Option<Point> {
+        let (p, _) = self.stand(s, self.live(s)?);
+        Some([p[0], s.pos[1], p[1]])
+    }
+    fn eta(&self, s: &St, start: &St, m: &mut Mem) -> Eta {
+        if s.zone() != start.zone() || s.health < start.health {
+            return Eta::Lost;
+        }
+        let Some(o) = self.live(s) else { return Eta::Lost };
+        // m.f[0] carries the previous frame's |forwardVel| + 1 (0 = unset).
+        let braced = m.f[0] == 1.;
+        m.f[0] = f64::from(s.forward_vel.abs()) + 1.;
+        if hit_frame(s, o) {
+            // Done only for a full-speed charge into a standing Mario that
+            // launches him toward the target. Anything else is a bump to
+            // recover from: the policy walks back and waits again.
+            let (dx, dz) = (self.toward[0] - s.pos[0], self.toward[2] - s.pos[2]);
+            let along = s.forward_vel * (sins(s.yaw) * dx + coss(s.yaw) * dz) / dx.hypot(dz).max(1.);
+            let grounded = matches!(s.action, SOFT_BACKWARD_GROUND_KB | SOFT_FORWARD_GROUND_KB);
+            if braced && grounded && s.forward_vel.abs() >= CLAMPED_FV && along > 0.5 * CLAMPED_FV {
+                return Eta::Done;
+            }
+        }
+        let (p, _) = self.stand(s, o);
+        let walk = (s.pos[0] - p[0]).hypot(s.pos[2] - p[1]);
+        Eta::Frames(1. + frames_for(walk) + f64::from(LEASH / charge_speed(SMALL_CHASE_SPEED, SMALL_FRICTION)))
+    }
+    fn gen0_policies_with_buttons(&self, _: &St, buttons: ButtonConstraints) -> Vec<(usize, PadPolicy)> {
+        let (slot, id, toward) = (self.slot, self.id, self.toward);
+        let me = Receiver { kind: self.kind, slot, id, toward, weight: self.weight };
+        let policy = PadPolicy::new(move |traj, _| {
+            let Some(s) = traj.last() else { return GamePad::default() };
+            let Some(o) = me.live(s) else { return GamePad::default() };
+            let (p, incoming) = me.stand(s, o);
+            let (dx, dz) = (p[0] - s.pos[0], p[1] - s.pos[2]);
+            let gap = dx.hypot(dz);
+            // Brace: a neutral stick lets the walking speed decay to an
+            // exact 0, so the whole transfer comes from the bully.
+            if incoming || !s.controllable() || gap < 30. {
+                return buttons.apply(GamePad::default());
+            }
+            let (x, y, _) = solver::exact_stick_for_yaw(solver::angle(dx, dz), s.cam_yaw, 32.);
+            let scale = if gap < 100. { 0.4 } else { 1. };
+            buttons.apply(GamePad::new(0, (f32::from(x) * scale) as i8, (f32::from(y) * scale) as i8))
+        });
+        vec![(600, policy)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ratios_multiply_to_three_for_every_bully() {
+        for r in [SMALL_BULLY_RADIUS, BIG_BULLY_RADIUS] {
+            assert!((bully_to_mario(r) * mario_to_bully(r) - BATTERY_GAIN).abs() < 1e-5);
+        }
+        assert!((full_charge_fst() - 75.20).abs() < 0.01);
+        // 32 u/f to a quarter-step-aligned parallel universe (4 * 65536 u/f).
+        assert_eq!(round_trips(32., 262_144.), 9);
+        assert_eq!(round_trips(32., 32.), 0);
+    }
+
+    #[test]
+    fn head_on_charge_into_idle_mario_is_a_pure_exchange() {
+        // Bully runs +x at its stored charge speed into a standing Mario.
+        let hit = knock_back([200., 0.], 0., -0x4000, [100., 0.], 18.2, 0x4000, SMALL_BULLY_RADIUS);
+        assert!((hit.mario_pos[0] - 215.).abs() < 1e-3 && hit.mario_pos[1].abs() < 1e-3);
+        assert!((hit.raw_fv.abs() - full_charge_fst()).abs() < 1e-3, "{hit:?}");
+        // Mario faced the bully, so he flies backward along +x.
+        assert!(hit.backward && hit.raw_fv < 0. && hit.mario_yaw == -0x4000);
+        assert!(hit.bully_fv.abs() < 1e-4);
+        assert!((hit.frame_fv(false) + 28.8).abs() < 1e-4);
+        assert!((hit.clamped_away() - 43.20).abs() < 0.01);
+        assert_eq!(hit.frame_fv(true), -AIR_KB_SPEED);
+        assert!((hit.frame_pos()[0] - 247.).abs() < 1e-3);
+    }
+
+    #[test]
+    fn slow_phase_bump_matches_the_v6_power_on_hit() {
+        // v6_bully_recovery f3812 -> f3813: bully in the 3 u/f turn phase.
+        let hit = knock_back([2058., 169.7], 0., 16384, [2111.7449, 199.1339], 2.73, -21619, SMALL_BULLY_RADIUS);
+        assert!(hit.raw_fv.abs() < 2.73 * bully_to_mario(SMALL_BULLY_RADIUS) + 1e-3);
+        assert!(hit.raw_fv.abs() > 10.5, "{hit:?}");
+        assert_eq!(hit.clamped_away(), 0.);
+    }
+
+    #[test]
+    fn moving_mario_charges_the_battery() {
+        // Mario dives at 48 u/f into a resting bully: it stores 53/73 of it.
+        let hit = knock_back([0., 0.], 48., 0x4000, [100., 0.], 0., 0, SMALL_BULLY_RADIUS);
+        assert!((hit.bully_fv - 48. * mario_to_bully(SMALL_BULLY_RADIUS)).abs() < 1e-3);
+        assert!(hit.raw_fv.abs() < 1e-3);
+        // Handing it back to a standing Mario completes the x3 round trip.
+        let back = knock_back([0., 0.], 0., 0x4000, [-100., 0.], hit.bully_fv, 0x4000, SMALL_BULLY_RADIUS);
+        assert!((back.raw_fv.abs() - 48. * BATTERY_GAIN).abs() < 1e-2, "{back:?}");
+        assert!((back.frame_fv(false).abs() - 28.8).abs() < 1e-4);
+    }
+
+    #[test]
+    fn glancing_contact_keeps_the_tangential_component() {
+        let hit = knock_back([100., 100.], 30., 0, [100., 215.], 0., 0, SMALL_BULLY_RADIUS);
+        assert!(hit.raw_fv.abs() < 1e-3 && (hit.bully_fv - 30. * mario_to_bully(SMALL_BULLY_RADIUS)).abs() < 1e-3);
+        let side = knock_back([0., 0.], 30., 0, [115., 0.], 0., 0, SMALL_BULLY_RADIUS);
+        assert!((side.raw_fv - 30.).abs() < 1e-3 && side.bully_fv.abs() < 1e-3 && !side.backward);
+    }
+}

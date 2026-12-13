@@ -1,5 +1,6 @@
 //! Target-bound inverse movement. Predictions propose controller inputs; the
 //! objective scores the state reached by the emulator on every rollout frame.
+pub mod bullyfst;
 mod clip;
 mod contact;
 pub mod dyngeo;
