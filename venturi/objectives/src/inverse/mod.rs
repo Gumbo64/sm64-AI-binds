@@ -22,6 +22,8 @@ pub use speedbuild::{
     scan_pin_sites, triangle_span_along,
 };
 mod solver;
+mod edge;
+pub(crate) use solver::{climb_policy, kick_policy};
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
 use obrrt_core::{Eta, GamePad, Mem, ObjId, Objective, PadPolicy, St, dist, frames_for, geo, regime_eta_frames};
 pub use resolve::{bind, bind_for_search};
@@ -438,7 +440,29 @@ impl Objective for InverseGoTo {
             return self.nearest_volume(s).map_or_else(Vec::new, |v| {
                 let target = v.center();
                 let limit = (s.hdist(target) / 24.).ceil() as usize;
-                vec![(limit.saturating_add(24).min(120), solver::climb_policy(target, buttons))]
+                let mut policies = Vec::new();
+                if let Some(edge) = edge::EdgeRun::detect(s, target, &self.collision.floors)
+                    && let Some(policy) = edge.policy(target, buttons)
+                {
+                    policies.push((120, policy));
+                }
+                if let Some(policy) = solver::bounce_policy(s, target, buttons) {
+                    policies.push((60, policy));
+                }
+                if let Some(policy) = edge::uphill(s, target, &self.collision.floors, buttons) {
+                    policies.push((120, policy));
+                }
+                if let Some(policy) = edge::step_policy(s, target, &self.collision.floors, buttons) {
+                    policies.push((48, policy));
+                }
+                let horizon = limit.saturating_add(24).min(120);
+                if target[1] + 150. < s.pos[1] && !s.holding
+                    && buttons.forbid & (obrrt_core::buttons::B_BUTTON | obrrt_core::buttons::Z_TRIG) == 0
+                {
+                    policies.push((horizon, kick_policy(target, buttons)));
+                }
+                policies.push((horizon, climb_policy(target, buttons)));
+                policies
             });
         }
         self.gen0_policies(s).into_iter().map(|(n, policy)| {

@@ -854,6 +854,7 @@ fn seed_with_buttons(s: &St, site: &PinSite, goal: &SpeedBuildGoal, buttons: obr
 
 /// Live `Inverse::SpeedBuild` bound directive objective.
 pub struct InverseSpeedBuild {
+    edge: Option<super::edge::EdgeRun>,
     zone: (u16, u8),
     shapes: Vec<Volume>,
     goal: SpeedBuildGoal,
@@ -937,7 +938,7 @@ impl Objective for InverseSpeedBuild {
             && s.alive()
             && s.controllable()
             && s.action & ACT_FLAG_SWIMMING == 0
-            && (!self.sites.is_empty() || s.forward_vel.abs() >= self.goal.min_speed)
+            && (self.edge.is_some() || !self.sites.is_empty() || s.forward_vel.abs() >= self.goal.min_speed)
     }
 
     fn steer_target(&self, s: &St) -> Option<Point> {
@@ -1016,6 +1017,22 @@ impl Objective for InverseSpeedBuild {
             }
         }
         seeds
+    }
+
+    fn gen0_policies_with_buttons(
+        &self, s: &St, buttons: obrrt_core::ButtonConstraints,
+    ) -> Vec<(usize, PadPolicy)> {
+        let mut plans = Vec::new();
+        if (buttons.forbid & A_BUTTON != 0 || self.sites.is_empty())
+            && let Some(edge) = self.edge
+            && let Some(policy) = edge.policy(self.goal.target_pos, buttons)
+        {
+            plans.push((120, policy));
+        }
+        plans.extend(self.gen0_policies(s).into_iter().map(|(n, policy)| {
+            (n, PadPolicy::new(move |states, pads| buttons.apply(policy.pad(states, pads))))
+        }));
+        plans
     }
 
     fn gen0_policies(&self, s: &St) -> Vec<(usize, PadPolicy)> {
@@ -1161,10 +1178,14 @@ pub(super) fn bind(
         terrain_type,
         &goal,
     );
-    if sites.is_empty() && st.forward_vel.abs() < goal.min_speed {
+    let edge = (goal.min_speed <= 48.).then(|| {
+        super::edge::EdgeRun::detect(st, target_pos, &collision.floors)
+    }).flatten();
+    if edge.is_none() && sites.is_empty() && st.forward_vel.abs() < goal.min_speed {
         return None;
     }
     Some(Box::new(InverseSpeedBuild {
+        edge,
         zone: st.zone(),
         shapes,
         goal,
@@ -1190,6 +1211,7 @@ mod tests {
         s.forward_vel = 40.;
         let target = [400., 100., 0.];
         let obj = InverseSpeedBuild {
+            edge: None,
             zone: s.zone(), shapes: vec![Volume::cuboid(target, [1.; 3])],
             goal: SpeedBuildGoal { target_pos: target, min_speed: 32., target_yaw: None, required_action: None },
             sites: vec![], weight: 1., label: "ramp".into(),
@@ -1345,6 +1367,7 @@ mod tests {
         );
 
         let obj = InverseSpeedBuild {
+            edge: None,
             zone: mario.zone(),
             shapes: vec![Volume::cuboid(target, [80.0, 80.0, 80.0])],
             goal,
