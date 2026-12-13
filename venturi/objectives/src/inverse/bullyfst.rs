@@ -358,19 +358,150 @@ pub(super) fn escort(s: &St, b: &BoundDirective, slot: u16, toward: Point) -> Op
     if s.hdist(o.pos) > 900. || (s.pos[1] - o.pos[1]).abs() > 350. {
         return None;
     }
-    Some(Box::new(Escort(BullyTarget {
-        kind: b.kind.name(),
-        slot,
-        id: o.id,
-        toward,
-        weight: b.weight,
-    })))
+    let ridge = s.objects().iter().find(|r| {
+        r.bhv_name() == "bhvBitfsSinkingPlatforms"
+            && (r.pos[1] - toward[1]).abs() < 150.
+            && (toward[0] - r.pos[0]) < -400.
+            && (toward[0] - r.pos[0]) >= -921.
+            && (toward[2] - r.pos[2]).abs() <= 614.
+    });
+    // Hand off from the first Throw while the bully is settling on the mesh.
+    if ridge.is_some_and(|r| {
+        (o.pos[0] - r.pos[0]).abs() > 922.
+            || (o.pos[1] - r.pos[1]).abs() > 100.
+            || (toward[0] <= r.pos[0] - 900. && o.pos[0] > r.pos[0] - 400.)
+    }) {
+        return None;
+    }
+    Some(Box::new(Escort(
+        BullyTarget { kind: b.kind.name(), slot, id: o.id, toward, weight: b.weight },
+        ridge.map(|r| r.id),
+    )))
 }
 
 #[derive(Clone, Copy)]
-struct Escort(BullyTarget);
+struct Escort(BullyTarget, Option<ObjId>);
 
 impl Escort {
+    const SLIDE: u32 = 0x0480_8459;
+    const LAVA: f32 = -3071.;
+
+    /// Hold the last crest while the valleys are submerged. A straight attack here
+    /// overshoots the mesh. Approach from the north and spend most of
+    /// the impulse along the edge, braking Mario after contact.
+    fn edge(s: &St, o: &Obj, r: &Obj) -> GamePad {
+        use obrrt_core::buttons::Z_TRIG;
+        let crest = r.pos[0] - 613.;
+        let idle = GamePad::default();
+        let west = GamePad::new(0, 0, -80);
+        let gap = s.hdist(o.pos);
+        if s.action == Self::SLIDE {
+            return if o.action == BULLY_ACT_KNOCKBACK { GamePad::new(0, 25, 110) } else { GamePad::new(0, 100, 32) };
+        }
+        if o.action != 0 || matches!(s.action, SOFT_FORWARD_GROUND_KB | SOFT_BACKWARD_GROUND_KB) {
+            return west;
+        }
+        // Redirect patrol twice instead of letting it walk east off the crest.
+        if o.pos[2] > r.pos[2] - 90. {
+            if s.pos[2] < r.pos[2] - 100. && o.timer >= 6 {
+                return GamePad::new(0, 80, -40);
+            }
+            return west;
+        }
+        if o.pos[2] > r.pos[2] - 230. {
+            return if o.timer >= 26 { GamePad::new(0, 24, 80) } else { idle };
+        }
+        // Wait for the mesh to rise, then circle behind the patrol.
+        if r.pos[1] < -3082.8 {
+            idle
+        } else if s.pos[2] > r.pos[2] - 345. {
+            GamePad::new(0, -80, 69)
+        } else if s.pos[2] > r.pos[2] - 445. && s.pos[0] > crest + 150. {
+            GamePad::new(0, -80, -20)
+        } else if s.pos[0] > crest + 95. {
+            west
+        } else if gap > 95. || s.forward_vel < 27. || r.pos[1] <= Self::LAVA {
+            GamePad::new(0, 80, -65)
+        } else {
+            GamePad::new(Z_TRIG, 100, 32)
+        }
+    }
+
+    /// Keep the bully on the middle crest through the trough, then approach
+    /// from the east for a sliding double hit. Distances are local to the
+    /// loaded three-ridge mesh. No global timer, RNG or input index.
+    fn ridges(&self, traj: &[St], s: &St, o: &Obj, ridge: ObjId) -> GamePad {
+        use obrrt_core::buttons::{B_BUTTON, Z_TRIG};
+        const WALK: u32 = 0x0400_0440;
+        const PUNCH: u32 = 0x0080_0457;
+        let Some(r) = s.objects().iter().find(|r| r.id == ridge) else { return GamePad::default() };
+        if self.0.toward[0] <= r.pos[0] - 900. {
+            return Self::edge(s, o, r);
+        }
+        let x = o.pos[0] - r.pos[0];
+        let z = o.pos[2] - r.pos[2];
+        let gap = s.hdist(o.pos);
+        let west = |button| GamePad::new(button, 0, -80);
+        let idle = GamePad::default();
+        let high = r.pos[1] > Self::LAVA;
+        // The first blow takes about twelve ticks to reach the valley.
+        if x > 450. && s.action != PUNCH {
+            if o.action != BULLY_ACT_CHASE || o.timer < TURN_FRAMES - 3 || r.pos[1] < -3080. {
+                return idle;
+            }
+            return west(if s.action == WALK && gap < 160. { B_BUTTON } else { 0 });
+        }
+        if x > 180. {
+            return west(if high && s.action == WALK && gap < 200. { B_BUTTON } else { 0 });
+        }
+        // The diagonal punch crosses the crest. Use the last punch's
+        // position to distinguish the run-up from the hold on the middle crest.
+        let launched = traj.iter().rev().find(|p| p.action == PUNCH).is_some_and(|p| p.pos[2] > r.pos[2]);
+        if launched || x < -200. || s.action == Self::SLIDE {
+            let lateral = s.pos[2] - o.pos[2];
+            if x > -200. && s.action != Self::SLIDE && lateral > 185. {
+                return GamePad::new(0, -80, 42);
+            }
+            if x > -200. && s.action != Self::SLIDE && lateral > 120. {
+                return GamePad::new(0, -80, -22);
+            }
+            let button = if high && s.action == WALK && gap < 85. && s.forward_vel > 27. {
+                Z_TRIG
+            } else if high && s.action == Self::SLIDE && gap < 120. && s.forward_vel >= 10. && x < -300. {
+                B_BUTTON
+            } else {
+                0
+            };
+            return west(button);
+        }
+        // Outside the chase leash, patrol curves back home. Intercept
+        // sideways with ordinary contact instead of punching into lava.
+        if s.pos[2] < r.pos[2] && s.action != SOFT_FORWARD_GROUND_KB {
+            return west(0);
+        }
+        if o.action != 0 || matches!(s.action, SOFT_FORWARD_GROUND_KB | SOFT_BACKWARD_GROUND_KB) {
+            return idle;
+        }
+        if z < 0. || (gap < 80. && s.action != WALK) {
+            return if o.timer >= 5 && gap > 190. { GamePad::new(0, -80, 38) } else { idle };
+        }
+        if z < 100. {
+            return if o.timer >= 9 { GamePad::new(0, -80, -30) } else { idle };
+        }
+        if z < 190. {
+            return if o.timer >= 7 { GamePad::new(0, -80, 40) } else { idle };
+        }
+        if r.pos[1] < -3092.5 || o.timer < 9 {
+            idle
+        } else if gap > 195. {
+            GamePad::new(0, -80, 0)
+        } else if gap > 130. {
+            GamePad::new(0, -80, -70)
+        } else {
+            west(B_BUTTON)
+        }
+    }
+
     // Stage behind the bully on the home side of the ridge. Keep enough
     // lateral separation to accelerate before turning through the target.
     fn aim(&self, s: &St, o: &Obj) -> ([f32; 2], bool) {
@@ -404,7 +535,11 @@ impl Objective for Escort {
         matches!(self.eta(s, s, &mut Mem::default()), Eta::Frames(_))
     }
     fn steer_target(&self, s: &St) -> Option<Point> {
-        let ([x, z], _) = self.aim(s, self.0.live(s)?);
+        let o = self.0.live(s)?;
+        if self.1.is_some() {
+            return Some(o.pos);
+        }
+        let ([x, z], _) = self.aim(s, o);
         Some([x, s.pos[1], z])
     }
     fn eta(&self, s: &St, start: &St, _: &mut Mem) -> Eta {
@@ -415,7 +550,14 @@ impl Objective for Escort {
         let t = self.0.toward;
         let d = (t[0] - o.pos[0]).hypot(t[2] - o.pos[2]);
         // Don't accept a flyover. Recovery requires 18 slow, grounded ticks.
-        if d < 140. && (t[1] - o.pos[1]).abs() < 60. && o.action == BULLY_ACT_CHASE {
+        let edge = if let Some(id) = self.1 {
+            let Some(r) = s.objects().iter().find(|r| r.id == id) else { return Eta::Lost };
+            t[0] <= r.pos[0] - 900.
+        } else {
+            false
+        };
+        let radius = if edge { 25. } else { 140. };
+        if d < radius && (t[1] - o.pos[1]).abs() < 60. && o.action == BULLY_ACT_CHASE {
             return Eta::Done;
         }
         Eta::Frames(1. + frames_for(s.hdist(o.pos)) + f64::from(d / SMALL_CHASE_SPEED))
@@ -430,6 +572,16 @@ impl Objective for Escort {
             let neutral = buttons.apply(GamePad::default());
             let Some(s) = traj.last() else { return neutral };
             let Some(o) = me.0.live(s) else { return neutral };
+            if let Some(ridge) = me.1 {
+                // The calibrated stick basis is camera yaw -0x4000.
+                let pad = me.ridges(traj, s, o, ridge);
+                if s.cam_yaw == -0x4000 || pad == GamePad::default() {
+                    return buttons.apply(pad);
+                }
+                let (yaw, _) = solver::intended_yaw_for_stick(pad.stick_x, pad.stick_y, -0x4000).unwrap();
+                let (x, y, _) = solver::exact_stick_for_yaw(yaw, s.cam_yaw, 32.);
+                return buttons.apply(GamePad::new(pad.button, x, y));
+            }
             if o.action == BULLY_ACT_KNOCKBACK && o.timer < 10 {
                 return neutral;
             }
@@ -451,7 +603,7 @@ impl Objective for Escort {
             };
             buttons.apply(GamePad::new(button, x, y))
         });
-        vec![(150, policy)]
+        vec![(if me.1.is_some() { 512 } else { 150 }, policy)]
     }
 }
 
