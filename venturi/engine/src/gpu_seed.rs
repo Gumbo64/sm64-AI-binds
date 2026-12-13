@@ -418,7 +418,7 @@ mod tests {
         // 192.0.2.1 (TEST-NET-1) is unroutable: an unbounded connect would sit in
         // the kernel SYN timeout; a refused/unreachable error is also fine.
         let t0 = std::time::Instant::now();
-        let r = connect_bounded("192.0.2.1:18099", Duration::from_millis(300));
+        let r = connect_bounded("192.0.2.1:9", Duration::from_millis(300));
         assert!(r.is_err());
         assert!(t0.elapsed() < Duration::from_secs(5), "connect took {:?}", t0.elapsed());
         assert!(connect_bounded("not a host:port", Duration::from_millis(50)).is_err());

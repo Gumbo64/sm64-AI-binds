@@ -4162,6 +4162,8 @@ dependencies = [
 [[package]]
 name = "sm64-binds"
 version = "2.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8c7e51a917ed20aa1c839d340ddddc5eafa0ecf1644000f349442dbad790df76"
 dependencies = [
  "anyhow",
  "flate2",

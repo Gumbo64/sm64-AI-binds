@@ -193,6 +193,9 @@ impl Objective for Gated {
     fn busy(&self, st: &St) -> bool {
         self.inner.busy(st)
     }
+    fn can_be_busy(&self) -> bool {
+        self.inner.can_be_busy()
+    }
     fn tracks_red_coins(&self, st: &St) -> bool {
         self.gate.active(st) && self.inner.tracks_red_coins(st)
     }

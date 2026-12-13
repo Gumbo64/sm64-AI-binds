@@ -17,7 +17,8 @@ use obrrt_core::buttons::A_BUTTON;
 use obrrt_core::layout::*;
 use obrrt_core::{Eta, Mem, Obj, Objective, St, dist, frames_for};
 
-use super::common::{Ident, Shape, grounded};
+use super::common::{Ident, Shape, grounded, to_local};
+use super::intercept;
 
 /// Units a frame these platforms carry Mario at (elevators and track
 /// platforms move ~5-15 u/frame), for the ride's remaining distance.
@@ -181,6 +182,43 @@ fn board_reachable(spec: &Spec, s: &St, o: &Obj) -> bool {
     dist(s.pos, top) <= 2200.0 && (top[1] - s.pos[1]) <= 650.0
 }
 
+/// The ride as [`intercept`]'s controller sees it in `s`.
+fn target(spec: &Spec, s: &St, o: &Obj) -> intercept::Target {
+    let sh = &spec.shape;
+    let (lx, lz) = to_local(o, s.pos);
+    let out = |v: f32, [lo, hi]: [f32; 2]| (lo - v).max(v - hi).max(0.0);
+    intercept::Target {
+        top: sh.top(o),
+        on: on(spec, s, o),
+        half: ((sh.x[1] - sh.x[0]).min(sh.z[1] - sh.z[0]) / 2.0).max(1.0),
+        edge: out(lx, sh.x).hypot(out(lz, sh.z)),
+    }
+}
+
+/// The closed-loop board-and-hold controller for this ride, as a gen-0 individual of
+/// `frames` frames (see [`intercept`]).
+fn ride_policy(ident: Ident, zone: (u16, u8), spec: Spec, frames: usize) -> Vec<(usize, obrrt_core::PadPolicy)> {
+    vec![(
+        frames,
+        intercept::policy(move |s| {
+            if s.zone() != zone {
+                return None;
+            }
+            ident.find(s).map(|o| target(&spec, s, o))
+        }),
+    )]
+}
+
+/// The ride's top velocity over the last frame, kept in the rollout's scratch
+/// (`f[0..3]` its top on the previous frame, flag bit 0 once set).
+fn top_velocity(top: [f32; 3], mem: &mut Mem) -> [f32; 3] {
+    let prev = [mem.f[0] as f32, mem.f[1] as f32, mem.f[2] as f32];
+    let had = mem.flags & 1 != 0;
+    (mem.f[0], mem.f[1], mem.f[2]) = (top[0] as f64, top[1] as f64, top[2] as f64);
+    mem.flags |= 1;
+    if had { intercept::observed_velocity(prev, top) } else { [0.0; 3] }
+}
+
 fn star_open(spec: &Spec, s: &St) -> bool {
     spec.star.is_none_or(|(c, i)| !s.has_star(c, i))
 }
@@ -222,12 +260,18 @@ impl Objective for Board {
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 150 })
     }
-    fn eta(&self, s: &St, _start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, _start: &St, mem: &mut Mem) -> Eta {
         let Some(p) = self.plat(s) else { return Eta::Lost };
+        let top = self.spec.shape.top(p);
+        let vel = top_velocity(top, mem);
         if on(&self.spec, s, p) {
             return Eta::Done;
         }
-        Eta::Frames(frames_for(dist(s.pos, self.spec.shape.top(p))))
+        // Where it will be met, not where it is (the same frames for a ride at rest).
+        Eta::Frames(intercept::lead_eta_frames(s.pos, top, vel))
+    }
+    fn gen0_policies(&self, _s: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        ride_policy(self.ident, self.zone, self.spec, 150)
     }
     fn success_value(&self) -> f64 {
         0.3
@@ -286,7 +330,7 @@ impl Objective for Ride {
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 12, generations: 4, horizon: 300 })
     }
-    fn eta(&self, s: &St, start: &St, _mem: &mut Mem) -> Eta {
+    fn eta(&self, s: &St, start: &St, mem: &mut Mem) -> Eta {
         // How far it carried Mario is measured from where it was at the start
         // (including rotational arc carry for in-place rotating platforms like `bhvTTC2DRotator`).
         let Some(p0) = self.plat(start) else { return Eta::Lost };
@@ -296,13 +340,18 @@ impl Objective for Ride {
         let dyaw_rad = dyaw_raw.min(65536 - dyaw_raw) as f32 * std::f32::consts::TAU / 65536.0;
         let moved = pos_moved.max(dyaw_rad * 900.0);
         let ride = (self.travel() - moved).max(0.0) as f64 / PLATFORM_SPEED;
+        let top = self.spec.shape.top(p);
+        let vel = top_velocity(top, mem);
         if on(&self.spec, s, p) {
             if moved >= self.travel() {
                 return Eta::Done;
             }
             return Eta::Frames(ride);
         }
-        Eta::Frames(frames_for(dist(s.pos, self.spec.shape.top(p))) + BOARD_FRAMES + ride)
+        Eta::Frames(intercept::lead_eta_frames(s.pos, top, vel) + BOARD_FRAMES + ride)
+    }
+    fn gen0_policies(&self, _s: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        ride_policy(self.ident, self.zone, self.spec, 300)
     }
     fn success_value(&self) -> f64 {
         if self.spec.star.is_some() { 3.0 } else { 1.0 }
@@ -703,5 +752,144 @@ mod v103_tests {
         generate(&s, &near_elev, &mut objs);
         assert!(objs.iter().any(|o| o.kind() == "Platform::Board" && o.base_criteria(&s)));
         assert!(objs.iter().any(|o| o.kind() == "Platform::Ride" && o.base_criteria(&s)));
+    }
+}
+
+#[cfg(test)]
+mod intercept_tests {
+    use super::*;
+    use obrrt_core::{GamePad, fold};
+
+    fn plat(name: &str, pos: [f32; 3]) -> Obj {
+        let bhv = obrrt_core::bhv_addr(name).unwrap();
+        Obj {
+            id: obrrt_core::ObjId { bhv, home: [100, 200, 300] },
+            slot: 7,
+            pyramid_normal: [0., 1., 0.], pyramid_mario_on_platform: 0,
+            bhv,
+            pos,
+            home: [100.0, 200.0, 300.0],
+            interact_type: 0,
+            interact_status: 0,
+            action: 1,
+            health: 0,
+            value: 0,
+            loot_coins: 0,
+            beh_params: 0,
+            held_state: 0,
+            intangible_timer: 0,
+            timer: 0,
+            yaw: 0,
+            pitch_roll: [0, 0],
+            raw_1ac: [0; 4],
+        }
+    }
+
+    /// Mario walking at `pos` in BitDW with one square-path platform at `ride`.
+    fn state(frame: u32, pos: [f32; 3], ride: [f32; 3]) -> St {
+        St {
+            frame,
+            level: LEVEL_BITDW as u16,
+            area: 1,
+            pos,
+            forward_vel: 30.0,
+            action: 0x0400_0440,
+            lives: 4,
+            health: 0x880,
+            objects: Some(Arc::new(vec![plat("bhvSquarishPathMoving", ride)])),
+            ..Default::default()
+        }
+    }
+
+    fn objectives(s: &St) -> (Arc<dyn Objective>, Arc<dyn Objective>) {
+        let mut out = Vec::new();
+        generate(s, &s.objects()[0], &mut out);
+        let find = |k: &str| out.iter().find(|o| o.kind() == k).cloned().unwrap_or_else(|| panic!("{k} generated"));
+        (find("Platform::Board"), find("Platform::Ride"))
+    }
+
+    #[test]
+    fn eta_of_a_ride_at_rest_is_the_plain_distance_as_before() {
+        // bitdw/square_platform: the middle of its top is (0.5, 102, 0.5) from its origin.
+        let s = state(0, [0.0, 0.0, 0.0], [899.5, -102.0, -0.5]);
+        let (board, ride) = objectives(&s);
+        let d = frames_for(900.0);
+        let mut m = Mem::default();
+        assert_eq!(board.eta(&s, &s, &mut m), Eta::Frames(d));
+        // Folded over a rollout in which nothing moves, every frame reads the same.
+        let (_, etas) = fold(board.as_ref(), &[s.clone(), s.clone(), s.clone()]);
+        assert!(etas.iter().all(|e| *e == Eta::Frames(d)), "{etas:?}");
+        let mut m = Mem::default();
+        assert_eq!(ride.eta(&s, &s, &mut m), Eta::Frames(d + BOARD_FRAMES + 300.0 / PLATFORM_SPEED));
+    }
+
+    #[test]
+    fn eta_leads_a_moving_ride_once_the_rollout_has_seen_it_move() {
+        // The platform comes towards a standing Mario at 10 u/f (cur_obj_move_using_fvel,
+        // oForwardVel = 10 in square_platform_cycle.inc.c).
+        let traj: Vec<St> = (0..4).map(|f| state(f, [0.0, 0.0, 0.0], [899.5 - 10.0 * f as f32, -102.0, -0.5])).collect();
+        let (board, _) = objectives(&traj[0]);
+        let (_, etas) = fold(board.as_ref(), &traj);
+        // First frame: no velocity yet, the plain distance.
+        assert_eq!(etas[0], Eta::Frames(frames_for(900.0)));
+        // After: it is met where the two closing speeds meet, (900 − 10f) / (30 + 10).
+        for (f, e) in etas.iter().enumerate().skip(1) {
+            let want = (900.0 - 10.0 * f as f64) / 40.0;
+            assert!((e.frames() - want).abs() < 1e-3, "frame {f}: {e:?} vs {want}");
+        }
+        // Going away at 10 u/f: (800 + 10f) / (30 − 10), later than the plain distance says.
+        let away: Vec<St> = (0..3).map(|f| state(f, [0.0, 0.0, 0.0], [799.5 + 10.0 * f as f32, -102.0, -0.5])).collect();
+        let (_, etas) = fold(board.as_ref(), &away);
+        assert!((etas[2].frames() - 820.0 / 20.0).abs() < 1e-3, "{:?}", etas[2]);
+        assert!(etas[2].frames() > frames_for(820.0));
+        // Beyond the forecast's horizon (45 frames) the plain distance stands.
+        let far: Vec<St> = (0..3).map(|f| state(f, [0.0, 0.0, 0.0], [1499.5 + 10.0 * f as f32, -102.0, -0.5])).collect();
+        let (_, etas) = fold(board.as_ref(), &far);
+        assert_eq!(etas[2], Eta::Frames(frames_for(1520.0)));
+    }
+
+    #[test]
+    fn board_and_ride_seed_the_ga_with_the_board_and_hold_controller() {
+        let s0 = state(0, [0.0, 0.0, 0.0], [900.0, -102.0, 0.0]);
+        let s1 = state(1, [0.0, 0.0, 0.0], [900.0, -102.0, 12.0]);
+        let (board, ride) = objectives(&s0);
+        for (o, frames) in [(&board, 150), (&ride, 300)] {
+            let policies = o.gen0_policies(&s0);
+            assert_eq!(policies.len(), 1, "{}", o.kind());
+            assert_eq!(policies[0].0, frames, "{}: its GA horizon", o.kind());
+            let p = &policies[0].1;
+            // At rest: straight at it (+x: stick right).
+            let first = p.pad(&[s0.clone()], &[]);
+            assert!(first.stick_x > 60 && first.stick_y.abs() < 20, "{first:?}");
+            // It moved +12 in z over the frame: the aim leads it (world +z is stick down).
+            let led = p.pad(&[s0.clone(), s1.clone()], &[first]);
+            assert!(led.stick_x > 40 && led.stick_y < -15, "{led:?}");
+        }
+        // Standing in the middle of its top: nothing to press.
+        let aboard = state(5, [900.0, 0.0, 0.0], [900.0, -102.0, 0.0]);
+        assert!(on(&spec_of(&aboard.objects()[0]).unwrap(), &aboard, &aboard.objects()[0]));
+        assert_eq!(ride.gen0_policies(&aboard)[0].1.pad(&[aboard.clone()], &[]), GamePad::default());
+        assert_eq!(board.eta(&aboard, &aboard, &mut Mem::default()), Eta::Done);
+        // In another zone the ride isn't there: neutral, never a panic.
+        let mut elsewhere = s0.clone();
+        elsewhere.area = 2;
+        assert_eq!(board.gen0_policies(&s0)[0].1.pad(&[elsewhere], &[]), GamePad::default());
+    }
+
+    #[test]
+    fn target_measures_the_footprint_in_the_rides_own_frame() {
+        // bitdw/square_platform is 613 square; turned 90 degrees it still is.
+        let mut o = plat("bhvSquarishPathMoving", [0.0, 0.0, 0.0]);
+        let spec = spec_of(&o).unwrap();
+        let s = state(0, [806.5, 102.0, 0.0], [0.0, 0.0, 0.0]);
+        let t = target(&spec, &s, &o);
+        assert!((t.edge - 499.5).abs() < 1.0 && (t.half - 306.5).abs() < 1.0 && !t.on, "{t:?}");
+        assert_eq!(t.top, [0.5, 102.0, 0.5]);
+        o.yaw = 0x4000;
+        assert!((target(&spec, &s, &o).edge - 500.5).abs() < 1.5);
+        // Over it: no distance to the edge.
+        let over = state(0, [100.0, 102.0, -200.0], [0.0, 0.0, 0.0]);
+        let t = target(&spec, &over, &o);
+        assert!(t.edge == 0.0 && t.on, "{t:?}");
     }
 }

@@ -26,6 +26,7 @@ mod archive_cold;
 mod archive_port;
 pub mod build_guard;
 pub mod config;
+pub mod directive_bandit;
 pub mod eta_audit;
 pub mod follow_guide;
 pub mod ga;
@@ -47,6 +48,8 @@ pub mod splice;
 pub mod store;
 pub mod validate;
 
+#[cfg(test)]
+mod perf_bench;
 #[cfg(test)]
 pub mod testutil;
 #[cfg(test)]

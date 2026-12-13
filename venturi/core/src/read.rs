@@ -243,133 +243,451 @@ const STATIC_BHV: [&str; 12] = [
     "bhvWarpPipe",
 ];
 
+/// How [`read_objects`] derives an object's id (see the comments there).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum IdRule {
+    Plain,
+    /// `bhvSpawnedStar` / `bhvSpawnedStarNoLevelExit`: by star number under `OBRRT_STATIC_ID`.
+    SpawnedStar,
+    /// One of [`STATIC_BHV`]: by position under `OBRRT_STATIC_ID`.
+    Static,
+}
+
+/// Which behaviour-specific field [`read_objects`] reports as [`Obj::value`].
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ValueRule {
+    /// `oDamageOrCoinValue`.
+    Default,
+    Pyramid,
+    CoinFormation,
+    KoopaRaceEndpoint,
+    SnowmansBottom,
+    /// `oFaceAngleRoll`: `bhvSwingPlatform`, `bhvClockMinuteHand`.
+    FaceRoll,
+    TtcPendulum,
+    MrI,
+    DddPole,
+    /// `oTimer`: `bhvGhostHuntBoo`, `bhvMerryGoRoundBoo`.
+    Timer,
+    Koopa,
+    WaterRing,
+    RingManager,
+}
+
+fn classify(name: &str) -> (IdRule, ValueRule) {
+    let id = if matches!(name, "bhvSpawnedStar" | "bhvSpawnedStarNoLevelExit") {
+        IdRule::SpawnedStar
+    } else if STATIC_BHV.contains(&name) {
+        IdRule::Static
+    } else {
+        IdRule::Plain
+    };
+    let value = match name {
+        "bhvBitfsTiltingInvertedPyramid" => ValueRule::Pyramid,
+        "bhvCoinFormation" => ValueRule::CoinFormation,
+        "bhvKoopaRaceEndpoint" => ValueRule::KoopaRaceEndpoint,
+        "bhvSnowmansBottom" => ValueRule::SnowmansBottom,
+        "bhvSwingPlatform" | "bhvClockMinuteHand" => ValueRule::FaceRoll,
+        "bhvTTCPendulum" => ValueRule::TtcPendulum,
+        "bhvMrI" => ValueRule::MrI,
+        "bhvDDDPole" => ValueRule::DddPole,
+        "bhvGhostHuntBoo" | "bhvMerryGoRoundBoo" => ValueRule::Timer,
+        "bhvKoopa" => ValueRule::Koopa,
+        "bhvJetStreamWaterRing" | "bhvMantaRayWaterRing" => ValueRule::WaterRing,
+        "bhvJetStreamRingSpawner" | "bhvMantaRayRingManager" => ValueRule::RingManager,
+        _ => ValueRule::Default,
+    };
+    (id, value)
+}
+
+/// Classify each script once per ROM. Cross-ROM diagnostics can read a layout
+/// other than the process default.
+fn bhv_rules(layout: &'static Addrs) -> &'static [(IdRule, ValueRule)] {
+    static RULES: [OnceLock<Box<[(IdRule, ValueRule)]>>; 2] = [OnceLock::new(), OnceLock::new()];
+    let jp = std::ptr::eq(layout, &jp::ADDRS);
+    RULES[jp as usize].get_or_init(|| layout.behaviours.iter().map(|&(_, n)| classify(n)).collect())
+}
+
 fn read_objects(m: &Mem) -> Vec<Obj> {
     let (mario, pool) = (m.1.gMarioStates as usize, m.1.gObjectPool as usize);
     let mario_obj = m.u32(mario + MARIO_marioObj) as usize;
-    (0..OBJECT_POOL_CAPACITY as usize)
-        .filter_map(|i| {
-            let o = pool + i * OBJECT_SIZE;
-            let active = m.i16(o + OBJ_activeFlags) as u16 as u32;
-            if active & ACTIVE_FLAG_ACTIVE == 0 || o == mario_obj {
-                return None;
+    let (table, rules) = (m.1.behaviours, bhv_rules(m.1));
+    let static_id = static_id();
+    let live = |i: usize| {
+        let o = pool + i * OBJECT_SIZE;
+        (m.i16(o + OBJ_activeFlags) as u16 as u32 & ACTIVE_FLAG_ACTIVE != 0 && o != mario_obj).then_some(o)
+    };
+    let n = (0..OBJECT_POOL_CAPACITY as usize).filter(|&i| live(i).is_some()).count();
+    let mut out = Vec::with_capacity(n);
+    for i in 0..OBJECT_POOL_CAPACITY as usize {
+        let Some(o) = live(i) else { continue };
+        let bhv = m.u32(o + OBJ_behavior);
+        let (id_rule, value_rule) =
+            table.binary_search_by_key(&bhv, |&(a, _)| a).map_or((IdRule::Plain, ValueRule::Default), |k| rules[k]);
+        let home = m.vec3(o + OBJ_oHomeX);
+        // oHome is only set by SET_HOME in a behaviour script; objects
+        // without it have home 0,0,0, and every one of a behaviour would
+        // share an id. Those are told apart by pool slot (stable while the
+        // level stays loaded; objects spawn in the same order).
+        let rounded = home.map(|v| v.round() as i32);
+        // OBRRT_STATIC_ID=1: the ones that never move (stars, coins
+        // placed by the level, secrets, warps) are told apart by position
+        // instead. The slot differs by the way an area was entered (SSL's
+        // pyramid in campaign t1 step 153: the star inside was
+        // `bhvStar@-2147483648,<slot>,0` under 11 slots, 11 goals for one
+        // star, each with its own cells, wear and checkpoints).
+        // A spawned star (Toad's, MIPS's, a box's) takes its home from where
+        // Mario stands as it appears (sparkle_spawn_star.inc.c): its id was
+        // a new one for every such place. The castle tree zt-totwc-1 of
+        // 2026-11-10 had all twelve of its goals on Toad's one star
+        // (`bhvSpawnedStarNoLevelExit@1740,-1131,-1918`, `...-2026`, ...),
+        // 332 collections, 38.5% of its frames, and the goal it was sent
+        // for (`Zone::Go`, a lower weight) off the list. By its star number.
+        let id_home = if static_id && id_rule == IdRule::SpawnedStar {
+            [i32::MIN, -1 - (m.u32(o + OBJ_oBehParams) >> 24) as i32, 0]
+        } else if rounded != [0, 0, 0] {
+            rounded
+        } else if static_id && id_rule == IdRule::Static {
+            m.vec3(o + OBJ_oPosX).map(|v| v.round() as i32)
+        } else {
+            [i32::MIN, i as i32, 0]
+        };
+        let value = match value_rule {
+            // A coin formation (bhvCoinFormation) has no coin value: its `value` is the
+            // coins it would still spawn, from its collected-coin bits (oCoinUnkF4 at 0xF4,
+            // coin.inc.c): 5 for a line (types 0, 1), 8 for a ring or an arrow. They are
+            // unspawned until Mario is within 2000 units, and the 100-coin macro counts
+            // them (twostar.rs `coin_sources`).
+            ValueRule::CoinFormation => {
+                let n = if (m.u32(o + OBJ_oBehParams) >> 16) & 7 < 2 { 5 } else { 8 };
+                let got = m.u32(o + 0xF4) & 0xFF;
+                (0..n).filter(|b| got & (1 << b) == 0).count() as i32
             }
-            let bhv = m.u32(o + OBJ_behavior);
-            // Use this memory image's version even in cross-ROM diagnostics.
-            let scripts = m.1.behaviours;
-            let name = scripts.binary_search_by_key(&bhv, |&(addr, _)| addr).ok().map(|i| scripts[i].1);
-            let home = m.vec3(o + OBJ_oHomeX);
-            // oHome is only set by SET_HOME in a behaviour script; objects
-            // without it have home 0,0,0, and every one of a behaviour would
-            // share an id. Those are told apart by pool slot (stable while the
-            // level stays loaded; objects spawn in the same order).
-            let rounded = home.map(|v| v.round() as i32);
-            // OBRRT_STATIC_ID=1: the ones that never move (stars, coins
-            // placed by the level, secrets, warps) are told apart by position
-            // instead. The slot differs by the way an area was entered (SSL's
-            // pyramid in campaign t1 step 153: the star inside was
-            // `bhvStar@-2147483648,<slot>,0` under 11 slots, 11 goals for one
-            // star, each with its own cells, wear and checkpoints).
-            // A spawned star (Toad's, MIPS's, a box's) takes its home from where
-            // Mario stands as it appears (sparkle_spawn_star.inc.c): its id was
-            // a new one for every such place. The castle tree zt-totwc-1 of
-            // 2026-11-10 had all twelve of its goals on Toad's one star
-            // (`bhvSpawnedStarNoLevelExit@1740,-1131,-1918`, `...-2026`, ...),
-            // 332 collections, 38.5% of its frames, and the goal it was sent
-            // for (`Zone::Go`, a lower weight) off the list. By its star number.
-            let id_home = if static_id() && matches!(name, Some("bhvSpawnedStar" | "bhvSpawnedStarNoLevelExit")) {
-                [i32::MIN, -1 - (m.u32(o + OBJ_oBehParams) >> 24) as i32, 0]
-            } else if rounded != [0, 0, 0] {
-                rounded
-            } else if static_id() && STATIC_BHV.contains(&name.unwrap_or("")) {
-                m.vec3(o + OBJ_oPosX).map(|v| v.round() as i32)
-            } else {
-                [i32::MIN, i as i32, 0]
-            };
-            let pyramid = name == Some("bhvBitfsTiltingInvertedPyramid");
-            Some(Obj {
-                // JP and US object_fields.h: f32 words 0x1B..0x1D and s32 word 0x21.
-                pyramid_normal: if pyramid { m.vec3(o + 0xF4) } else { [0., 1., 0.] },
-                pyramid_mario_on_platform: if pyramid { m.i32(o + 0x10C) } else { 0 },
-                id: crate::ObjId { bhv, home: id_home },
-                slot: i as u16,
-                bhv,
-                pos: m.vec3(o + OBJ_oPosX),
-                home,
-                interact_type: m.u32(o + OBJ_oInteractType),
-                interact_status: m.u32(o + OBJ_oInteractStatus),
-                action: m.i32(o + OBJ_oAction),
-                health: m.i32(o + OBJ_oHealth),
-                // A coin formation (bhvCoinFormation) has no coin value: its `value` is the
-                // coins it would still spawn, from its collected-coin bits (oCoinUnkF4 at 0xF4,
-                // coin.inc.c): 5 for a line (types 0, 1), 8 for a ring or an arrow. They are
-                // unspawned until Mario is within 2000 units, and the 100-coin macro counts
-                // them (twostar.rs `coin_sources`).
-                value: if name == Some("bhvCoinFormation") {
-                    let n = if (m.u32(o + OBJ_oBehParams) >> 16) & 7 < 2 { 5 } else { 8 };
-                    let got = m.u32(o + 0xF4) & 0xFF;
-                    (0..n).filter(|b| got & (1 << b) == 0).count() as i32
-                } else if name == Some("bhvKoopaRaceEndpoint") {
-                    // The race's outcome (koopa.inc.c bhv_koopa_race_endpoint_update): 10 once the race has
-                    // ended (oKoopaRaceEndpointRaceEnded, 0x104) plus oKoopaRaceEndpointRaceStatus (0xFC: 1 Mario
-                    // won, -1 he was shot from a cannon, back to 0 when the star spawns). 11: won, star to come.
-                    if m.i32(o + 0x104) != 0 { 10 + m.i32(o + 0xFC) } else { m.i32(o + 0xFC) }
-                } else if name == Some("bhvSnowmansBottom") {
-                    // The heading it rolls on (oSnowmansBottomUnkF8, 0xF8, snowman.inc.c): the path's target yaw in
-                    // action 1; in action 2 the yaw fixed at the path's end (towards Mario if he passed the
-                    // checkpoint and stood within 0x2000 of the roll's heading, else straight on).
-                    m.i32(o + 0xF8)
-                } else if name == Some("bhvSwingPlatform") {
-                    // The pendulum's roll (oFaceAngleRoll, 0xD8; swing_platform.inc.c): +-0x2000 over a
-                    // 256-frame period, so the objective can time the crossing.
-                    m.i32(o + OBJ_oFaceAngleRoll)
-                } else if name == Some("bhvTTCPendulum") {
-                    // The TTC pendulum's swing accel (`oTTCPendulumAngleAccel`, f32 at 0x100,
-                    // ttc_pendulum.inc.c), rounded: 13 (slow draw) / 42 (fast draw) / 0 (stopped).
-                    // The 2026 TTC ILs dive onto a pendulum that drew 42.0 (`TTCPendulumAccel` lens).
-                    m.f32(o + 0x100).round() as i32
-                } else if name == Some("bhvClockMinuteHand") {
-                    // The TTC clock painting's minute hand roll (`oFaceAngleRoll`, 0xD8; clock_arm.inc.c):
-                    // determines `gTTCSpeedSetting` when Mario enters TTC.
-                    m.i32(o + OBJ_oFaceAngleRoll)
-                } else if name == Some("bhvMrI") {
-                    // Mr. I's turn so far in one direction (oMrIUnkFC, 0xFC, mr_i.inc.c mr_i_act_2): at
-                    // 0x10000 he dies. Reset to 0 whenever his yaw pauses or reverses.
-                    m.i32(o + 0xFC)
-                } else if name == Some("bhvDDDPole") {
-                    // DDD's sliding poles (ddd_pole.inc.c): the sign is oDDDPoleVel's (0xF4, 10 or -10), the
-                    // magnitude oTimer + 1 capped at 31 (it moves only once oTimer > 20).
-                    let sign = if m.f32(o + 0xF4) < 0.0 { -1 } else { 1 };
-                    sign * (m.i32(o + OBJ_oTimer).clamp(0, 30) + 1)
-                } else if matches!(name, Some("bhvGhostHuntBoo" | "bhvMerryGoRoundBoo")) {
-                    // Boo action timer (`oTimer`, boo.inc.c): in `oAction == 3` (`boo_update_during_death`)
-                    // the Boo flies off until `oTimer > 30 || (oMoveFlags & OBJ_MOVE_HIT_WALL)` before
-                    // entering `oAction == 4` (`DIALOG_107` / `DIALOG_108`), so `oTimer` lets
-                    // `BooDialogMerge` and `Tech::BooOverlap` align same-frame dialog merges.
-                    m.i32(o + OBJ_oTimer)
-                } else if name == Some("bhvKoopa") {
-                    // Koopa the Quick's previous waypoint flags (`oPathedPrevWaypointFlags`, 0x104,
-                    // koopa.inc.c) for the `KoopaRace` lens alongside `oFaceAngleYaw` (`o.yaw`).
-                    m.i32(o + 0x104)
-                } else if matches!(name, Some("bhvJetStreamWaterRing" | "bhvMantaRayWaterRing")) {
-                    // Water ring sequence index (`oWaterRingIndex`, 0x110, water_ring.inc.c).
-                    m.i32(o + 0x110)
-                } else if matches!(name, Some("bhvJetStreamRingSpawner" | "bhvMantaRayRingManager")) {
-                    // Last collected ring index (`oWaterRingMgrLastRingCollected`, 0xF8, water_ring.inc.c).
-                    // Note: `oWaterRingSpawnerRingsCollected` (0x1AC) is already read in `raw_1ac`.
-                    m.i32(o + 0xF8)
+            // The race's outcome (koopa.inc.c bhv_koopa_race_endpoint_update): 10 once the race has
+            // ended (oKoopaRaceEndpointRaceEnded, 0x104) plus oKoopaRaceEndpointRaceStatus (0xFC: 1 Mario
+            // won, -1 he was shot from a cannon, back to 0 when the star spawns). 11: won, star to come.
+            ValueRule::KoopaRaceEndpoint => {
+                if m.i32(o + 0x104) != 0 { 10 + m.i32(o + 0xFC) } else { m.i32(o + 0xFC) }
+            }
+            // The heading it rolls on (oSnowmansBottomUnkF8, 0xF8, snowman.inc.c): the path's target yaw in
+            // action 1; in action 2 the yaw fixed at the path's end (towards Mario if he passed the
+            // checkpoint and stood within 0x2000 of the roll's heading, else straight on).
+            ValueRule::SnowmansBottom => m.i32(o + 0xF8),
+            // bhvSwingPlatform: the pendulum's roll (oFaceAngleRoll, 0xD8; swing_platform.inc.c): +-0x2000
+            // over a 256-frame period, so the objective can time the crossing.
+            // bhvClockMinuteHand: the TTC clock painting's minute hand roll (clock_arm.inc.c):
+            // determines `gTTCSpeedSetting` when Mario enters TTC.
+            ValueRule::FaceRoll => m.i32(o + OBJ_oFaceAngleRoll),
+            // The TTC pendulum's swing accel (`oTTCPendulumAngleAccel`, f32 at 0x100,
+            // ttc_pendulum.inc.c), rounded: 13 (slow draw) / 42 (fast draw) / 0 (stopped).
+            // The 2026 TTC ILs dive onto a pendulum that drew 42.0 (`TTCPendulumAccel` lens).
+            ValueRule::TtcPendulum => m.f32(o + 0x100).round() as i32,
+            // Mr. I's turn so far in one direction (oMrIUnkFC, 0xFC, mr_i.inc.c mr_i_act_2): at
+            // 0x10000 he dies. Reset to 0 whenever his yaw pauses or reverses.
+            ValueRule::MrI => m.i32(o + 0xFC),
+            // DDD's sliding poles (ddd_pole.inc.c): the sign is oDDDPoleVel's (0xF4, 10 or -10), the
+            // magnitude oTimer + 1 capped at 31 (it moves only once oTimer > 20).
+            ValueRule::DddPole => {
+                let sign = if m.f32(o + 0xF4) < 0.0 { -1 } else { 1 };
+                sign * (m.i32(o + OBJ_oTimer).clamp(0, 30) + 1)
+            }
+            // Boo action timer (`oTimer`, boo.inc.c): in `oAction == 3` (`boo_update_during_death`)
+            // the Boo flies off until `oTimer > 30 || (oMoveFlags & OBJ_MOVE_HIT_WALL)` before
+            // entering `oAction == 4` (`DIALOG_107` / `DIALOG_108`), so `oTimer` lets
+            // `BooDialogMerge` and `Tech::BooOverlap` align same-frame dialog merges.
+            ValueRule::Timer => m.i32(o + OBJ_oTimer),
+            // Koopa the Quick's previous waypoint flags (`oPathedPrevWaypointFlags`, 0x104,
+            // koopa.inc.c) for the `KoopaRace` lens alongside `oFaceAngleYaw` (`o.yaw`).
+            ValueRule::Koopa => m.i32(o + 0x104),
+            // Water ring sequence index (`oWaterRingIndex`, 0x110, water_ring.inc.c).
+            ValueRule::WaterRing => m.i32(o + 0x110),
+            // Last collected ring index (`oWaterRingMgrLastRingCollected`, 0xF8, water_ring.inc.c).
+            // Note: `oWaterRingSpawnerRingsCollected` (0x1AC) is already read in `raw_1ac`.
+            ValueRule::RingManager => m.i32(o + 0xF8),
+            ValueRule::Pyramid | ValueRule::Default => m.i32(o + OBJ_oDamageOrCoinValue),
+        };
+        let pyramid = value_rule == ValueRule::Pyramid;
+        out.push(Obj {
+            pyramid_normal: if pyramid { m.vec3(o + 0xF4) } else { [0., 1., 0.] },
+            pyramid_mario_on_platform: if pyramid { m.i32(o + 0x10C) } else { 0 },
+            id: crate::ObjId { bhv, home: id_home },
+            slot: i as u16,
+            bhv,
+            pos: m.vec3(o + OBJ_oPosX),
+            home,
+            interact_type: m.u32(o + OBJ_oInteractType),
+            interact_status: m.u32(o + OBJ_oInteractStatus),
+            action: m.i32(o + OBJ_oAction),
+            health: m.i32(o + OBJ_oHealth),
+            value,
+            loot_coins: m.i32(o + OBJ_oNumLootCoins),
+            beh_params: m.u32(o + OBJ_oBehParams),
+            held_state: m.u32(o + OBJ_oHeldState),
+            intangible_timer: m.i32(o + OBJ_oIntangibleTimer),
+            timer: m.i32(o + OBJ_oTimer),
+            yaw: m.i32(o + OBJ_oFaceAngleYaw),
+            pitch_roll: [m.i32(o + OBJ_oFaceAngleYaw - 4), m.i32(o + OBJ_oFaceAngleRoll)],
+            raw_1ac: [0, 2, 4, 6].map(|k| m.i16(o + 0x1AC + k)),
+        });
+    }
+    out
+}
+
+#[cfg(test)]
+mod read_objects_tests {
+    use super::*;
+
+    // Reference implementation from a684ccc.
+    fn read_objects_reference(m: &Mem) -> Vec<Obj> {
+        let (mario, pool) = (m.1.gMarioStates as usize, m.1.gObjectPool as usize);
+        let mario_obj = m.u32(mario + MARIO_marioObj) as usize;
+        (0..OBJECT_POOL_CAPACITY as usize)
+            .filter_map(|i| {
+                let o = pool + i * OBJECT_SIZE;
+                let active = m.i16(o + OBJ_activeFlags) as u16 as u32;
+                if active & ACTIVE_FLAG_ACTIVE == 0 || o == mario_obj {
+                    return None;
+                }
+                let bhv = m.u32(o + OBJ_behavior);
+                // Use this memory image's version even in cross-ROM diagnostics.
+                let scripts = m.1.behaviours;
+                let name = scripts.binary_search_by_key(&bhv, |&(addr, _)| addr).ok().map(|i| scripts[i].1);
+                let home = m.vec3(o + OBJ_oHomeX);
+                // oHome is only set by SET_HOME in a behaviour script; objects
+                // without it have home 0,0,0, and every one of a behaviour would
+                // share an id. Those are told apart by pool slot (stable while the
+                // level stays loaded; objects spawn in the same order).
+                let rounded = home.map(|v| v.round() as i32);
+                // OBRRT_STATIC_ID=1: the ones that never move (stars, coins
+                // placed by the level, secrets, warps) are told apart by position
+                // instead. The slot differs by the way an area was entered (SSL's
+                // pyramid in campaign t1 step 153: the star inside was
+                // `bhvStar@-2147483648,<slot>,0` under 11 slots, 11 goals for one
+                // star, each with its own cells, wear and checkpoints).
+                // A spawned star (Toad's, MIPS's, a box's) takes its home from where
+                // Mario stands as it appears (sparkle_spawn_star.inc.c): its id was
+                // a new one for every such place. The castle tree zt-totwc-1 of
+                // 2026-11-10 had all twelve of its goals on Toad's one star
+                // (`bhvSpawnedStarNoLevelExit@1740,-1131,-1918`, `...-2026`, ...),
+                // 332 collections, 38.5% of its frames, and the goal it was sent
+                // for (`Zone::Go`, a lower weight) off the list. By its star number.
+                let id_home = if static_id() && matches!(name, Some("bhvSpawnedStar" | "bhvSpawnedStarNoLevelExit")) {
+                    [i32::MIN, -1 - (m.u32(o + OBJ_oBehParams) >> 24) as i32, 0]
+                } else if rounded != [0, 0, 0] {
+                    rounded
+                } else if static_id() && STATIC_BHV.contains(&name.unwrap_or("")) {
+                    m.vec3(o + OBJ_oPosX).map(|v| v.round() as i32)
                 } else {
-                    m.i32(o + OBJ_oDamageOrCoinValue)
-                },
-                loot_coins: m.i32(o + OBJ_oNumLootCoins),
-                beh_params: m.u32(o + OBJ_oBehParams),
-                held_state: m.u32(o + OBJ_oHeldState),
-                intangible_timer: m.i32(o + OBJ_oIntangibleTimer), timer: m.i32(o + OBJ_oTimer),
-                yaw: m.i32(o + OBJ_oFaceAngleYaw),
-                pitch_roll: [m.i32(o + OBJ_oFaceAngleYaw - 4), m.i32(o + OBJ_oFaceAngleRoll)],
-                raw_1ac: [0, 2, 4, 6].map(|k| m.i16(o + 0x1AC + k)),
+                    [i32::MIN, i as i32, 0]
+                };
+                let pyramid = name == Some("bhvBitfsTiltingInvertedPyramid");
+                Some(Obj {
+                    // JP and US object_fields.h: f32 words 0x1B..0x1D and s32 word 0x21.
+                    pyramid_normal: if pyramid { m.vec3(o + 0xF4) } else { [0., 1., 0.] },
+                    pyramid_mario_on_platform: if pyramid { m.i32(o + 0x10C) } else { 0 },
+                    id: crate::ObjId { bhv, home: id_home },
+                    slot: i as u16,
+                    bhv,
+                    pos: m.vec3(o + OBJ_oPosX),
+                    home,
+                    interact_type: m.u32(o + OBJ_oInteractType),
+                    interact_status: m.u32(o + OBJ_oInteractStatus),
+                    action: m.i32(o + OBJ_oAction),
+                    health: m.i32(o + OBJ_oHealth),
+                    // A coin formation (bhvCoinFormation) has no coin value: its `value` is the
+                    // coins it would still spawn, from its collected-coin bits (oCoinUnkF4 at 0xF4,
+                    // coin.inc.c): 5 for a line (types 0, 1), 8 for a ring or an arrow. They are
+                    // unspawned until Mario is within 2000 units, and the 100-coin macro counts
+                    // them (twostar.rs `coin_sources`).
+                    value: if name == Some("bhvCoinFormation") {
+                        let n = if (m.u32(o + OBJ_oBehParams) >> 16) & 7 < 2 { 5 } else { 8 };
+                        let got = m.u32(o + 0xF4) & 0xFF;
+                        (0..n).filter(|b| got & (1 << b) == 0).count() as i32
+                    } else if name == Some("bhvKoopaRaceEndpoint") {
+                        // The race's outcome (koopa.inc.c bhv_koopa_race_endpoint_update): 10 once the race has
+                        // ended (oKoopaRaceEndpointRaceEnded, 0x104) plus oKoopaRaceEndpointRaceStatus (0xFC: 1 Mario
+                        // won, -1 he was shot from a cannon, back to 0 when the star spawns). 11: won, star to come.
+                        if m.i32(o + 0x104) != 0 { 10 + m.i32(o + 0xFC) } else { m.i32(o + 0xFC) }
+                    } else if name == Some("bhvSnowmansBottom") {
+                        // The heading it rolls on (oSnowmansBottomUnkF8, 0xF8, snowman.inc.c): the path's target yaw in
+                        // action 1; in action 2 the yaw fixed at the path's end (towards Mario if he passed the
+                        // checkpoint and stood within 0x2000 of the roll's heading, else straight on).
+                        m.i32(o + 0xF8)
+                    } else if name == Some("bhvSwingPlatform") {
+                        // The pendulum's roll (oFaceAngleRoll, 0xD8; swing_platform.inc.c): +-0x2000 over a
+                        // 256-frame period, so the objective can time the crossing.
+                        m.i32(o + OBJ_oFaceAngleRoll)
+                    } else if name == Some("bhvTTCPendulum") {
+                        // The TTC pendulum's swing accel (`oTTCPendulumAngleAccel`, f32 at 0x100,
+                        // ttc_pendulum.inc.c), rounded: 13 (slow draw) / 42 (fast draw) / 0 (stopped).
+                        // The 2026 TTC ILs dive onto a pendulum that drew 42.0 (`TTCPendulumAccel` lens).
+                        m.f32(o + 0x100).round() as i32
+                    } else if name == Some("bhvClockMinuteHand") {
+                        // The TTC clock painting's minute hand roll (`oFaceAngleRoll`, 0xD8; clock_arm.inc.c):
+                        // determines `gTTCSpeedSetting` when Mario enters TTC.
+                        m.i32(o + OBJ_oFaceAngleRoll)
+                    } else if name == Some("bhvMrI") {
+                        // Mr. I's turn so far in one direction (oMrIUnkFC, 0xFC, mr_i.inc.c mr_i_act_2): at
+                        // 0x10000 he dies. Reset to 0 whenever his yaw pauses or reverses.
+                        m.i32(o + 0xFC)
+                    } else if name == Some("bhvDDDPole") {
+                        // DDD's sliding poles (ddd_pole.inc.c): the sign is oDDDPoleVel's (0xF4, 10 or -10), the
+                        // magnitude oTimer + 1 capped at 31 (it moves only once oTimer > 20).
+                        let sign = if m.f32(o + 0xF4) < 0.0 { -1 } else { 1 };
+                        sign * (m.i32(o + OBJ_oTimer).clamp(0, 30) + 1)
+                    } else if matches!(name, Some("bhvGhostHuntBoo" | "bhvMerryGoRoundBoo")) {
+                        // Boo action timer (`oTimer`, boo.inc.c): in `oAction == 3` (`boo_update_during_death`)
+                        // the Boo flies off until `oTimer > 30 || (oMoveFlags & OBJ_MOVE_HIT_WALL)` before
+                        // entering `oAction == 4` (`DIALOG_107` / `DIALOG_108`), so `oTimer` lets
+                        // `BooDialogMerge` and `Tech::BooOverlap` align same-frame dialog merges.
+                        m.i32(o + OBJ_oTimer)
+                    } else if name == Some("bhvKoopa") {
+                        // Koopa the Quick's previous waypoint flags (`oPathedPrevWaypointFlags`, 0x104,
+                        // koopa.inc.c) for the `KoopaRace` lens alongside `oFaceAngleYaw` (`o.yaw`).
+                        m.i32(o + 0x104)
+                    } else if matches!(name, Some("bhvJetStreamWaterRing" | "bhvMantaRayWaterRing")) {
+                        // Water ring sequence index (`oWaterRingIndex`, 0x110, water_ring.inc.c).
+                        m.i32(o + 0x110)
+                    } else if matches!(name, Some("bhvJetStreamRingSpawner" | "bhvMantaRayRingManager")) {
+                        // Last collected ring index (`oWaterRingMgrLastRingCollected`, 0xF8, water_ring.inc.c).
+                        // Note: `oWaterRingSpawnerRingsCollected` (0x1AC) is already read in `raw_1ac`.
+                        m.i32(o + 0xF8)
+                    } else {
+                        m.i32(o + OBJ_oDamageOrCoinValue)
+                    },
+                    loot_coins: m.i32(o + OBJ_oNumLootCoins),
+                    beh_params: m.u32(o + OBJ_oBehParams),
+                    held_state: m.u32(o + OBJ_oHeldState),
+                    intangible_timer: m.i32(o + OBJ_oIntangibleTimer), timer: m.i32(o + OBJ_oTimer),
+                    yaw: m.i32(o + OBJ_oFaceAngleYaw),
+                    pitch_roll: [m.i32(o + OBJ_oFaceAngleYaw - 4), m.i32(o + OBJ_oFaceAngleRoll)],
+                    raw_1ac: [0, 2, 4, 6].map(|k| m.i16(o + 0x1AC + k)),
+                })
             })
-        })
-        .collect()
+            .collect()
+    }
+
+    /// A deterministic pseudo-random byte stream (xorshift), for filling object slots.
+    fn fill(buf: &mut [u8], mut x: u64) {
+        for b in buf {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            *b = x as u8;
+        }
+    }
+
+    #[test]
+    fn rule_table_reader_matches_master() {
+        for v in crate::Version::ALL {
+            compare_readers(crate::layout::of(v));
+        }
+    }
+
+    fn compare_readers(a: &'static Addrs) {
+        let pool = a.gObjectPool as usize;
+        let mario = a.gMarioStates as usize;
+        let cap = OBJECT_POOL_CAPACITY as usize;
+        let len = pool.max(mario) + cap * OBJECT_SIZE + 4096;
+        let mut mem = vec![0u8; len];
+        // Every behaviour of the table plus unknown addresses, a pool-full at a time; slots
+        // alternate between a zero home (slot / position ids) and a random one, some inactive.
+        let mut bhvs: Vec<u32> = a.behaviours.iter().map(|&(addr, _)| addr).collect();
+        bhvs.extend([0, 1, 0xDEAD_BEEF, a.behaviours[0].0 + 1]);
+        let mut objects = 0;
+        // Reserve one active slot for Mario and one inactive slot so every
+        // script in each chunk is actually included in the comparison.
+        for (round, chunk) in bhvs.chunks(cap - 2).enumerate() {
+            for i in 0..cap {
+                let o = pool + i * OBJECT_SIZE;
+                fill(&mut mem[o..o + OBJECT_SIZE], 0x9E37_79B9_7F4A_7C15 ^ ((round * cap + i) as u64 + 1));
+                let active: i16 = if i < chunk.len() || i == cap - 1 { ACTIVE_FLAG_ACTIVE as i16 } else { 0 };
+                mem[o + OBJ_activeFlags..o + OBJ_activeFlags + 2].copy_from_slice(&active.to_le_bytes());
+                let bhv = chunk.get(i).copied().unwrap_or(0);
+                mem[o + OBJ_behavior..o + OBJ_behavior + 4].copy_from_slice(&bhv.to_le_bytes());
+                if i % 2 == 0 {
+                    mem[o + OBJ_oHomeX..o + OBJ_oHomeX + 12].fill(0);
+                }
+            }
+            // Mario's own object (last slot) is never listed.
+            let mario_obj = (pool + (cap - 1) * OBJECT_SIZE) as u32;
+            mem[mario + MARIO_marioObj..mario + MARIO_marioObj + 4].copy_from_slice(&mario_obj.to_le_bytes());
+            let m = Mem(&mem, a);
+            let (new, old) = (read_objects(&m), read_objects_reference(&m));
+            assert_eq!(new.len(), old.len(), "round {round}");
+            assert!(new.iter().all(|o| o.slot as usize != cap - 1));
+            assert_eq!(new.capacity(), new.len(), "exact allocation");
+            for (n, o) in new.iter().zip(&old) {
+                assert_eq!(format!("{n:?}"), format!("{o:?}"), "round {round} slot {} ({})", o.slot, o.bhv_name());
+            }
+            objects += new.len();
+        }
+        assert_eq!(objects, bhvs.len());
+    }
+
+    #[test]
+    #[ignore = "release microbenchmark"]
+    fn bench_object_reader() {
+        use std::{hint::black_box, time::Instant};
+        for version in crate::Version::ALL {
+            let a = crate::layout::of(version);
+            let pool = a.gObjectPool as usize;
+            let mut ram = vec![0; pool.max(a.gMarioStates as usize) + OBJECT_POOL_CAPACITY as usize * OBJECT_SIZE + 4096];
+            for i in 0..100 {
+                let o = pool + i * OBJECT_SIZE;
+                ram[o + OBJ_activeFlags] = ACTIVE_FLAG_ACTIVE as u8;
+                let bhv = a.behaviours[i * a.behaviours.len() / 100].0;
+                ram[o + OBJ_behavior..o + OBJ_behavior + 4].copy_from_slice(&bhv.to_le_bytes());
+            }
+            let m = Mem(&ram, a);
+            for (label, reader) in [("a684ccc", read_objects_reference as fn(&Mem) -> Vec<Obj>), ("rules", read_objects)] {
+                assert_eq!(reader(&m).len(), 100);
+                let mut samples = [0; 7];
+                for ns in &mut samples {
+                    let start = Instant::now();
+                    for _ in 0..20_000 {
+                        black_box(reader(black_box(&m)));
+                    }
+                    *ns = start.elapsed().as_nanos() / 20_000;
+                }
+                samples.sort_unstable();
+                println!("{version:?} {label} median {} ns/pool", samples[3]);
+            }
+        }
+    }
+
+    #[test]
+    fn every_special_cased_behaviour_name_exists_in_both_versions() {
+        // A typo in `classify` would silently fall back to the default rule.
+        let names = [
+            "bhvSpawnedStar",
+            "bhvSpawnedStarNoLevelExit",
+            "bhvCoinFormation",
+            "bhvKoopaRaceEndpoint",
+            "bhvSnowmansBottom",
+            "bhvSwingPlatform",
+            "bhvClockMinuteHand",
+            "bhvTTCPendulum",
+            "bhvMrI",
+            "bhvDDDPole",
+            "bhvGhostHuntBoo",
+            "bhvMerryGoRoundBoo",
+            "bhvKoopa",
+            "bhvJetStreamWaterRing",
+            "bhvMantaRayWaterRing",
+            "bhvJetStreamRingSpawner",
+            "bhvMantaRayRingManager",
+        ];
+        for v in [crate::Version::Us, crate::Version::Jp] {
+            let table = crate::layout::of(v).behaviours;
+            for n in names.iter().chain(STATIC_BHV.iter()) {
+                assert!(table.iter().any(|&(_, name)| name == *n), "{n} missing from {v:?}");
+                assert_ne!(classify(n), (IdRule::Plain, ValueRule::Default), "{n}");
+            }
+            assert!(table.windows(2).all(|w| w[0].0 < w[1].0), "{v:?} behaviours sorted by address");
+        }
+        assert_eq!(classify("bhvGoomba"), (IdRule::Plain, ValueRule::Default));
+    }
 }
 
 #[test]

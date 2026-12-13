@@ -127,6 +127,10 @@ impl Objective for Busy {
         !matches!(busy_kind(st), 0 | 7)
     }
 
+    fn can_be_busy(&self) -> bool {
+        true
+    }
+
     fn eval(&self, st: &St, cx: &mut Cx) {
         match busy_kind(st) {
             0 => {}
