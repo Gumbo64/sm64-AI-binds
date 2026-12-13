@@ -22,6 +22,47 @@ def scatter_margin(origin_x, burst_frame, red_frame, delay=4, mario_speed=65):
     return origin_x + steps * 10 + delay * mario_speed + 2 * 137 - 4750
 
 
+def intercept_budget(rows, red_frame=101935, extra=420):
+    """Conditional reach for the observed burst origin and normal coin drag.
+
+    Project each leg onto its centerline. A red contact offset contributes
+    (incoming unit vector - outgoing unit vector) dot offset, so each red
+    can shorten the sum by at most 137 times the norm of that difference.
+    """
+    from math import ceil, dist
+
+    first = rows[0]
+    if first["count"] != 88 or extra < 0:
+        raise ValueError("expected 88c start and nonnegative extra displacement")
+    for i, row in enumerate(rows[1:], 1):
+        fresh = [o for o in row["approach"].values()
+                 if o["behavior"] == YELLOW and o["timer"] == 1
+                 and o["pos"][0] > 3000 and o["pos"][2] < -4000]
+        if len(fresh) == 3:
+            break
+    else:
+        raise ValueError("missing eastern burst")
+    enemies = [o for o in rows[i - 1]["approach"].values()
+               if o["behavior"] == SPINDRIFT and o["pos"][0] > 3000 and o["pos"][2] < -4000]
+    enemy, = enemies
+    origin = enemy["pos"][::2]
+    centers = [first["pos"][::2], (-529, -5329), (416, -4522), origin]
+    lengths = [dist(a, b) for a, b in zip(centers, centers[1:])]
+    unit = [((b[0] - a[0]) / d, (b[1] - a[1]) / d)
+            for a, b, d in zip(centers, centers[1:], lengths)]
+    lower = sum(lengths) - 137 * sum(dist(a, b) for a, b in zip(unit, unit[1:])) - 127
+    travel = [dist(a["pos"][::2], b["pos"][::2]) for a, b in zip(rows[:i-1], rows[1:i])]
+    earliest = first["f"] + max(0, ceil((lower - extra) / 64)) + 1
+    # Relax the two-axis drag to a scalar envelope for speed <= 10.
+    speed, reach = 10.0, 0.0
+    for _ in range(max(0, red_frame + 4 - earliest)):
+        speed -= 0.0007 * speed ** 2
+        reach += speed
+    return dict(burst=row["f"], observed=sum(travel), lower=lower,
+                excess=sum(max(0, d - 64) for d in travel), earliest=earliest,
+                reach=reach, margin=origin[0] + reach + 4 * 65 + 274 - 4750)
+
+
 def nearest_yellow_xz(pos, approach, coins):
     """Horizontal distance only. Overlap still requires height and tangibility."""
     from math import dist
@@ -71,6 +112,7 @@ def trace(rom, movie, start, end, out, coast=None, guide=None, bank=None, hop=No
                     continue
                 obj = {
                     "pos": [jc.read_f32(base, a + jc.OBJ_oPosX + j) for j in (0, 4, 8)],
+                    "vel": [jc.read_f32(base, a + jc.OBJ_oVelY + j) for j in (-4, 0, 4)],
                     "vy": jc.read_f32(base, a + jc.OBJ_oVelY),
                     "action": jc.read_i32(base, a + jc.OBJ_oAction),
                     "timer": jc.read_i32(base, a + jc.OBJ_oTimer),
@@ -510,6 +552,24 @@ def hops(data, device):
     return {f: p[lane].tolist() for f, p in controls.items()}
 
 
+def burst_signature(base, frame):
+    """Identify fresh eastern drops by type, position and age before time stop."""
+    from sl_moneybag_trace import jc, POOL
+
+    drops = []
+    for slot in range(jc.OBJECT_COUNT):
+        a = POOL + slot * jc.OBJECT_SIZE
+        if (jc.read_i16(base, a + jc.OBJ_activeFlags)
+                and jc.read_u32(base, a + jc.OBJ_behavior) == YELLOW
+                and jc.read_f32(base, a + jc.OBJ_oPosX) > 3000
+                and jc.read_f32(base, a + jc.OBJ_oPosZ) < -4000):
+            age = jc.read_i32(base, a + jc.OBJ_oTimer)
+            if 1 <= age <= 32:
+                vel = [jc.read_f32(base, a + jc.OBJ_oVelY + j) for j in (-4, 0, 4)]
+                drops.append((frame + 1 - age, vel))
+    return sorted(drops)
+
+
 def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge=False):
     """Measure midlevel-0f stick options on the actual pickup timeline."""
     import sys
@@ -525,6 +585,9 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
     lower = 102275 if returning else 101590
     if merge:
         lower, end = 101786, 101950
+        # Complete the diagnostic window even when a nudge delays the freeze.
+        if len(pads) == 101932:
+            pads.extend(jc.GamePad(0, 0, 0) for _ in range(end - len(pads)))
     if not lower <= start < stop < end or len(pads) < end:
         raise ValueError("expected k42 harvest range")
     raw = [(p.button, p.stick_x, p.stick_y) for p in pads]
@@ -542,6 +605,7 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
                 jc.restore_mutable(gen, game, snap)
                 span = pads[i:end]
                 span[:len(edits)] = [jc.GamePad(*e) for e in edits]
+                burst = None
                 counts = {}
                 hit = None
                 previous = state.coins
@@ -550,6 +614,8 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
                     if not state.camera_selection_flags & 4:
                         break
                     if merge:
+                        if frame == 101911:
+                            burst = burst_signature(state.base, frame)
                         if state.coins != previous:
                             counts[frame] = state.coins
                             previous = state.coins
@@ -565,6 +631,8 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge
                         hit = frame
                 else:
                     row = dict(index=i, label=label, edits=edits, counts=counts, hit=hit)
+                    if burst is not None:
+                        row["burst"] = burst
                     print(json.dumps(row), file=stream)
             jc.restore_mutable(gen, game, snap)
             game.step_game(pads[i])
@@ -583,6 +651,58 @@ def direct_heading(frame, guide):
     braking = 101911 <= frame <= 101924
     jump = frame <= 101890 or frame in (101911, 101928)
     return 17400 + 32768 * braking, 0x8000 if jump else 0
+
+
+def intercept_heading(frame):
+    """World yaw for the k42 hop, wind crossing and return arc."""
+    for end, yaw in (
+        (101831, 23900), (101833, 16500), (101850, 9900),
+        (101865, 17400), (101879, 16700), (101900, 20700),
+        (101917, 22900), (101928, 0), (101950, -16384),
+    ):
+        if 101808 <= frame <= end:
+            jump = frame in (101811, 101855) or 101882 <= frame <= 101886
+            return yaw, jump
+    raise ValueError("outside intercept")
+
+
+def intercept(rom, seed, skip, out):
+    """Use skip's camera buttons unchanged through its final input."""
+    import math
+    from sl_moneybag_trace import jc
+
+    hdr, pads = jc.load_m64(seed)
+    guide = jc.load_m64(skip)[1]
+
+    def raw(p):
+        return p.button, p.stick_x, p.stick_y
+
+    if (len(pads) != 101786 or len(guide) != 101932
+            or any(raw(a) != raw(b) for a, b in zip(pads, guide))
+            or raw(guide[101786]) != (0, -95, 58)):
+        raise ValueError("expected k42 88c seed and 99c skip")
+    if out.exists():
+        raise FileExistsError(out)
+    pads.append(jc.GamePad(0, -103, 58))
+    pads.extend(guide[101787:101807])
+    gen = jc.SM64GameGenerator.new(rom.read_bytes())
+    game = gen.create_game()
+    state = jc.FastState(game, jc.US)
+    checks = {101786: 88, 101807: 93, 101836: 95, 101853: 97,
+              101933: 97, 101934: 99}
+    for frame in range(1, 101951):
+        if frame > 101807:
+            yaw, jump = intercept_heading(frame)
+            angle = (yaw - state.lakitu_yaw) * math.tau / 65536
+            buttons = guide[frame - 1].button & ~0x8000 if frame <= len(guide) else 0
+            pads.append(jc.GamePad(buttons | (0x8000 if jump else 0),
+                                   raw_stick(math.sin(angle)), raw_stick(-math.cos(angle))))
+        game.step_game(pads[frame - 1])
+        if frame >= 101786 and not state.camera_selection_flags & 4:
+            raise ValueError(f"camera mode changed at {frame}")
+        if frame in checks and (state.level, state.stars, state.coins) != (10, 89, checks[frame]):
+            raise ValueError(f"unexpected intercept state at {frame}")
+    jc.save_m64(out, hdr, pads, rom="us")
 
 
 def reverse_heading(frame):
@@ -682,6 +802,10 @@ def main():
     )
     capture.add_argument("--bank", type=Path, help="report midlevel-0f stick variants")
     capture.add_argument("--hop", type=Path, help="play inverse air controls")
+    budget = sub.add_parser("budget", help="conditional path and burst timing bounds")
+    budget.add_argument("data", type=Path)
+    budget.add_argument("--red-frame", type=int, default=101935)
+    budget.add_argument("--extra", type=float, default=420)
     check = sub.add_parser("audit", help="compare every one-step prediction with WASM")
     check.add_argument("start", type=int)
     check.add_argument("end", type=int)
@@ -711,6 +835,9 @@ def main():
     mode.add_argument("--guide", type=Path, help="use aligned WR after 101714")
     mode.add_argument("--returning", action="store_true", help="measure star 91 by f102397")
     mode.add_argument("--merge", action="store_true", help="record coin changes through f101950")
+    cross = sub.add_parser("intercept", help="play the k42 Spindrift hop and return")
+    for key in ("rom", "seed", "skip", "out"):
+        cross.add_argument(key, type=Path)
     probe = sub.add_parser("skip", help="replay the one-yellow skip on the direct movie")
     for key in ("rom", "movie", "out"):
         probe.add_argument(key, type=Path)
@@ -719,6 +846,9 @@ def main():
     for key in ("rom", "movie", "data", "out"):
         route.add_argument(key, type=Path)
     args = parser.parse_args()
+    if args.command == "intercept":
+        intercept(args.rom, args.seed, args.skip, args.out)
+        return
     if args.command == "skip":
         skip_probe(args.rom, args.movie, args.out, args.reverse)
         return
@@ -745,7 +875,9 @@ def main():
         )
         return
     data = read(args.data)
-    if args.command == "direct":
+    if args.command == "budget":
+        print(json.dumps(intercept_budget(data["rows"], args.red_frame, args.extra)))
+    elif args.command == "direct":
         direct(args.rom, args.movie, data, args.out)
     elif args.command == "audit":
         rows = [r for r in data["rows"] if args.start <= r["f"] <= args.end]

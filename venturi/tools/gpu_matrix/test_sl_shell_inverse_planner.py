@@ -153,6 +153,33 @@ class ShellTests(unittest.TestCase):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_intercept_jump_schedule(self):
+        held = [f for f in range(101808, 101951) if sl.intercept_heading(f)[1]]
+        self.assertEqual(held, [101811, 101855, *range(101882, 101887)])
+        self.assertEqual(sl.intercept_heading(101917), (22900, False))
+        self.assertEqual(sl.intercept_heading(101918), (0, False))
+        self.assertEqual(sl.intercept_heading(101929), (-16384, False))
+        with self.assertRaises(ValueError):
+            sl.intercept_heading(101807)
+
+    def test_budget_requires_three_fresh_eastern_drops(self):
+        enemy = dict(behavior=sl.SPINDRIFT, pos=[3802, 1054, -5196])
+        drop = dict(behavior=sl.YELLOW, pos=[3806, 1100, -5196], timer=1)
+        rows = [
+            dict(f=101786, count=88, pos=[-2445, 1104, -3142], approach={}),
+            dict(f=101906, pos=[3725, 1059, -5109], approach={9: enemy}),
+            dict(f=101907, approach={9: drop, 10: drop, 11: dict(drop, timer=2)}),
+        ]
+        with self.assertRaises(ValueError):
+            sl.intercept_budget(rows)
+        rows[-1]["approach"][11] = drop
+        budget = sl.intercept_budget(rows)
+        self.assertEqual(budget["burst"], 101907)
+        self.assertEqual(budget["earliest"], 101893)
+        self.assertAlmostEqual(budget["reach"], 397.232, places=3)
+        self.assertLess(budget["margin"], 0)
+        self.assertGreater(sl.intercept_budget(rows, red_frame=101939)["margin"], 0)
+
     def test_four_tick_scatter_margin(self):
         self.assertEqual(sl.scatter_margin(3802, 101907, 101928), -164)
         self.assertEqual(sl.scatter_margin(3802, 101907, 101934), -104)
