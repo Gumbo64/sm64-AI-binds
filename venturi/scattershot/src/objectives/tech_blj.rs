@@ -822,6 +822,9 @@ impl Objective for TechThiBlj {
 /// ```
 #[derive(Deserialize)]
 pub struct TechVcutmBasementSblj {
+    /// Keep the stored-speed milestones without keying PU coordinates or yaw.
+    #[serde(default)]
+    pub compact: bool,
     #[serde(default)]
     pub grid_log2: u32,
 }
@@ -861,7 +864,9 @@ impl Objective for TechVcutmBasementSblj {
             let stored = st.stored_speed();
             if st.in_pu() && stored >= STORED_SPEED_MIN {
                 cx.put(0, 5);
-                cx.put(1, sblj_rung(stored));
+                if !self.compact {
+                    cx.put(1, sblj_rung(stored));
+                }
                 cx.all_children();
                 return;
             }
@@ -884,6 +889,15 @@ impl Objective for TechVcutmBasementSblj {
                 4
             };
             cx.put(0, stage);
+            if self.compact {
+                // Jump, landing and crouch each get four speed bands. Stored
+                // speed and PU transfer have their own terminal phases.
+                if stage < 4 {
+                    cx.put(1, (sblj_rung(st.forward_vel.abs().max(stored)) / 8).min(3));
+                }
+                cx.all_children();
+                return;
+            }
             cx.put(1, sblj_rung(st.forward_vel.abs().max(stored)));
             cx.put(2, yaw_sector(st.yaw, 16));
             if self.grid_log2 > 0 && st.forward_vel.abs() < 500.0 {
@@ -917,6 +931,11 @@ impl Objective for TechVcutmBasementSblj {
                 // Separate dry PU2 (y ≈ -511) from PU1 (y > -475) and key PU coordinates + yaw!
                 let stage = if (-545.0..=-475.0).contains(&st.pos[1]) { 8 } else { 7 };
                 cx.put(0, stage);
+                if self.compact {
+                    cx.put(1, i32::from(spd.max(stored) >= 1_000_000.));
+                    cx.all_children();
+                    return;
+                }
                 cx.put(1, sblj_rung(spd.max(stored)));
                 cx.put(2, yaw_sector(st.yaw, 16));
                 cx.put(3, (pux & 0xFFFF) | ((puz & 0xFFFF) << 16));
@@ -944,6 +963,11 @@ impl Objective for TechVcutmBasementSblj {
                     62
                 };
                 cx.put(0, stage);
+                if self.compact {
+                    cx.put(1, i32::from(spd.max(stored) >= 1_000_000.));
+                    cx.all_children();
+                    return;
+                }
                 cx.put(1, sblj_rung(stored.max(spd)));
                 cx.put(2, yaw_sector(st.yaw, if stage == 61 { 16 } else { 8 }));
                 if self.grid_log2 > 0 {
