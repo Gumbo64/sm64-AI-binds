@@ -583,3 +583,174 @@ pub(super) fn ledge(target: Point, buttons: ButtonConstraints) -> PadPolicy {
         base.pad(states, pads)
     })
 }
+
+/// Reverse shell speeds still move along the *negative* facing axis.
+/// Keep the nose uphill when backing over a lip. Air control instead
+/// applies acceleration in the requested direction of travel.
+pub(super) fn shell_stick(s: &St, target: Point) -> (i8, i8) {
+    if s.forward_vel < 0. && !s.action_has(obrrt_core::layout::ACT_FLAG_AIR) {
+        let [x, _, z] = sub(s.pos, target);
+        crate::moves::stick_dir(s, x.atan2(z))
+    } else {
+        crate::moves::camera_stick(s, target)
+    }
+}
+
+/// Steer through a live flame on the way to a high target. Once struck,
+/// accelerate towards the exit even if the flame crosses behind Mario.
+fn flame(s: &St, target: Point, buttons: ButtonConstraints) -> Option<PadPolicy> {
+    if s.holding || target[1] < s.pos[1] + 100. {
+        return None;
+    }
+    let o = s
+        .objects()
+        .iter()
+        .filter(|o| {
+            o.bhv_name() == "bhvSmallPiranhaFlame"
+                && s.hdist(o.pos) < 450.
+                && (o.pos[1] - s.pos[1]).abs() < 180.
+                && dot(sub(o.pos, s.pos), sub(target, s.pos)) > 0.
+        })
+        .min_by(|a, b| s.hdist(a.pos).total_cmp(&s.hdist(b.pos)))?;
+    let aim = add(o.pos, scale(sub(target, o.pos), 0.5));
+    let approach = solver::climb_policy(aim, buttons);
+    let exit = solver::climb_policy(target, buttons);
+    Some(PadPolicy::new(move |states, pads| {
+        if states
+            .iter()
+            .any(|s| matches!(s.action, 0x010208b4 | 0x010208b5 | 0x20449))
+        {
+            exit.pad(states, pads)
+        } else {
+            approach.pad(states, pads)
+        }
+    }))
+}
+
+/// A pound adds height during startup before the downward step. Wait
+/// until the apex and keep the horizontal stop inside the landing pad.
+fn pound_step(target: Point, buttons: ButtonConstraints) -> PadPolicy {
+    PadPolicy::new(move |states, _| {
+        let s = states.last().unwrap();
+        let (x, y) = crate::moves::camera_stick(s, target);
+        let pound = s.action == FREEFALL && s.vel[1] <= 0. && s.hdist(target) < 90.;
+        buttons.apply(GamePad::new(
+            if pound {
+                obrrt_core::buttons::Z_TRIG
+            } else {
+                0
+            },
+            x,
+            y,
+        ))
+    })
+}
+
+/// On rotating support alternate braking and walking to minimize outward
+/// slide. Platform displacement supplies the vertical part of the transfer.
+fn balance(buttons: ButtonConstraints) -> PadPolicy {
+    PadPolicy::new(move |states, _| {
+        let s = states.last().unwrap();
+        let (x, y) = if s.action == 0x442 {
+            (0, 0)
+        } else {
+            crate::moves::stick_dir(s, s.yaw as f32 * RAD)
+        };
+        buttons.apply(GamePad::new(0, x, y))
+    })
+}
+
+/// Additional A-free transitions. Retain ordinary direct steering as a
+/// fallback when a moving actor or the next collision is out of phase.
+pub(super) fn add_transfer_policies(
+    s: &St,
+    target: Point,
+    buttons: ButtonConstraints,
+    policies: &mut Vec<(usize, PadPolicy)>,
+) {
+    // A narrow wall band can interrupt pole ascent. Offset the eight-unit
+    // steps by half a step (32 adjusted stick units) and release at the cap.
+    if s.hdist(target) < 48.
+        && (100. ..350.).contains(&(target[1] - s.pos[1]))
+        && s.objects()
+            .iter()
+            .any(|o| o.bhv_name() == "bhvPoleGrabbing" && s.hdist(o.pos) < 48.)
+    {
+        let base = solver::climb_policy(target, buttons);
+        policies.push((
+            180,
+            PadPolicy::new(move |states, pads| {
+                let s = states.last().unwrap();
+                if s.action_has(obrrt_core::layout::ACT_FLAG_ON_POLE) {
+                    let top = s.action == obrrt_core::layout::ACT_CLIMBING_POLE
+                        && states.len() > 1
+                        && states[states.len() - 2].pos[1] == s.pos[1];
+                    let half_step = s.action == obrrt_core::layout::ACT_CLIMBING_POLE
+                        && states[..states.len() - 1]
+                            .iter()
+                            .all(|q| q.action != obrrt_core::layout::ACT_CLIMBING_POLE);
+                    let y = if top {
+                        0
+                    } else if half_step {
+                        38
+                    } else {
+                        127
+                    };
+                    buttons.apply(GamePad::new(0, 0, y))
+                } else {
+                    base.pad(states, pads)
+                }
+            }),
+        ));
+    }
+    if s.holding && s.action == 0x385 && target[1] > s.pos[1] {
+        // Finish the dive pickup before walking on the rising platform.
+        let base = solver::climb_policy(target, buttons);
+        policies.push((
+            120,
+            PadPolicy::new(move |states, pads| {
+                let s = states.last().unwrap();
+                if s.action == 0x385 || s.hdist(target) < 60. {
+                    buttons.apply(Default::default())
+                } else {
+                    base.pad(states, pads)
+                }
+            }),
+        ));
+    }
+    if s.holding && s.floor_obj.is_some() && target[1] > s.pos[1] + 40. {
+        policies.push((60, balance(buttons)));
+    }
+    if !s.holding
+        && matches!(s.action, 0x800380 | ACT_IDLE)
+        && s.objects().iter().any(|o| {
+            o.bhv_name() == "bhvBreakableBoxSmall" && obrrt_core::dist(o.pos, s.pos) < 150.
+        })
+    {
+        let base = solver::climb_policy(target, buttons);
+        policies.push((
+            90,
+            PadPolicy::new(move |states, pads| {
+                let s = states.last().unwrap();
+                if !s.holding {
+                    let b = if s.action == ACT_IDLE { B_BUTTON } else { 0 };
+                    buttons.apply(GamePad::new(b, 0, 0))
+                } else {
+                    base.pad(states, pads)
+                }
+            }),
+        ));
+    }
+    if let Some(policy) = flame(s, target, buttons) {
+        policies.push((90, policy));
+    }
+    if s.action == solver::FREEFALL
+        && s.floor_obj.is_some()
+        && !s.holding
+        && s.vel[1] > 0.
+        && s.hdist(target) < 250.
+        && target[1] > s.pos[1] + 80.
+    {
+        policies.push((40, pound_step(target, buttons)));
+    }
+}

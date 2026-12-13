@@ -1012,6 +1012,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7054, 15562, 3907], "max": [7154, 15582, 4007]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6705, 15377, 3842], "max": [6825, 15417, 3962]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7008, 15560, 3861], "max": [7200, 15692, 4053]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7008, 15560, 3861], "max": [7200, 15692, 4053]}, "weight": 2}
@@ -1030,6 +1031,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7054, 15842, 3907], "max": [7154, 15862, 4007]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7054, 15750, 3907], "max": [7154, 15770, 4007]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7008, 15840, 3861], "max": [7200, 15972, 4053]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7008, 15840, 3861], "max": [7200, 15972, 4053]}, "weight": 2}
               ],
@@ -1047,6 +1050,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7072, 15826, 4008], "max": [7136, 15846, 4072]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7463, 16101, 5832], "max": [7655, 16233, 6024]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [7463, 16101, 5832], "max": [7655, 16233, 6024]}, "weight": 2}
               ],
@@ -1064,6 +1068,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7494, 16103, 5965], "max": [7624, 16123, 6095]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6669, 17749, 6774], "max": [6861, 17881, 6966]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6669, 17749, 6774], "max": [6861, 17881, 6966]}, "weight": 2},
                 {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [6669, 17749, 6774], "max": [6861, 17881, 6966]}, "min_speed": 32, "weight": 2}
@@ -1242,6 +1247,8 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-763, 23843, -4921], "max": [-663, 23863, -4821]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-763, 24343, -4921], "max": [-663, 24363, -4821]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-808, 24341, -4968], "max": [-616, 24473, -4776]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-808, 24341, -4968], "max": [-616, 24473, -4776]}, "weight": 2}
               ],
@@ -1294,6 +1301,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [7295, 25183, -8000], "max": [7385, 25191, -7910]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5911, 25811, -1613], "max": [6103, 25943, -1421]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [5911, 25811, -1613], "max": [6103, 25943, -1421]}, "weight": 2},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2},
@@ -1313,6 +1321,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6751, 26531, -2053], "max": [6851, 26551, -1953]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6705, 26529, -2099], "max": [6897, 26661, -1907]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6705, 26529, -2099], "max": [6897, 26661, -1907]}, "weight": 2}
               ],
@@ -1330,6 +1339,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvBreakableBoxSmall", "slot": 203, "mode": "Throw", "pos": [6570, 26541, -180]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6705, 27373, 1196], "max": [6897, 27505, 1388]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [6705, 27373, 1196], "max": [6897, 27505, 1388]}, "weight": 2}
               ],
@@ -1366,6 +1376,7 @@
               "yaw_sectors": 0,
               "speed_step": 0,
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-240, 27603, 1940], "max": [-160, 27623, 2020]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2445, 27806, -6569], "max": [-2253, 27938, -6377]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [-2445, 27806, -6569], "max": [-2253, 27938, -6377]}, "weight": 2},
                 {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2},
@@ -1576,6 +1587,159 @@
             }
           },
           {
+            "kind": "Lens",
+            "name": "WaterRamp",
+            "params": {
+              "center": [6765, 16108, 6921],
+              "radius": 900,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [16108],
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6680, 16018, 7115], "max": [6850, 16038, 7285]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6858, 16053, 6770], "max": [6958, 16073, 6870]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6710, 17703, 6850], "max": [6890, 17803, 7030]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BombRunway",
+            "params": {
+              "center": [3450, 19045, 7150],
+              "radius": 650,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [19045],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvBobomb", "slot": 80, "mode": "Throw", "pos": [3300, 19045, 7170]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BombLift",
+            "params": {
+              "center": [-953, 19283, 6900],
+              "radius": 550,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [19283],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvBobomb", "slot": 80, "mode": "Pound", "pos": [-953, 19283, 6800]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "LogEntry",
+            "params": {
+              "center": [-4152, 22153, 6000],
+              "radius": 550,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [22153],
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-4235, 22068, 5865], "max": [-4125, 22132, 5975]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "PoleApproach",
+            "params": {
+              "center": [-3846, 23053, -4020],
+              "radius": 640,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [23053],
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-3896, 23443, -4070], "max": [-3796, 23463, -3970]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "ShellRunway",
+            "params": {
+              "min": [-950, 23800, -8250],
+              "max": [2650, 24500, -4650],
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "phase_step": 50,
+              "phase_bins": 16,
+              "bound_directives": [
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [2825, 24320, -8190], "max": [3095, 24350, -7920]}, "min_speed": 220, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [5449, 24733, -8123], "max": [5549, 24753, -8023]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1720, 23843, -7295], "max": [1820, 23863, -7195]}, "weight": 2},
+                {"kind": "Inverse::SpeedBuild", "target": {"kind": "Box", "min": [1989, 23914, -7415], "max": [2139, 23944, -7265]}, "min_speed": 12, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "PenguinCarry",
+            "params": {
+              "center": [5700, 27129, 2850],
+              "radius": 650,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [27129],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvSmallPenguin", "slot": 44, "mode": "Drop", "pos": [5570, 27129, 3140]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "BoxPickup",
+            "params": {
+              "center": [-1100, 27613, 4928],
+              "radius": 300,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [27613],
+              "bound_directives": [
+                {"kind": "Inverse::EnemyLure", "target": {"kind": "Contact", "behavior": "bhvBreakableBoxSmall", "slot": 40, "mode": "Drop", "pos": [-1074, 27682, 4853]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1020, 27603, 4660], "max": [-920, 27623, 4760]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1027, 27603, 4775], "max": [-957, 27623, 4845]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1226, 27603, 4566], "max": [-1178, 27623, 4614]}, "weight": 2}
+              ]
+            }
+          },
+          {
+            "kind": "Lens",
+            "name": "CloneTraverse",
+            "params": {
+              "center": [-1230, 27818, -5552],
+              "radius": 500,
+              "actions": [],
+              "grid_log2": 0,
+              "yaw_sectors": 0,
+              "speed_step": 0,
+              "y_tiers": [27818],
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-1060, 27808, -5580], "max": [-1000, 27828, -5520]}, "weight": 2}
+              ]
+            }
+          },
+          {
             "kind": "PhaseLens",
             "name": "UpperBalance",
             "params": {
@@ -1596,7 +1760,11 @@
               "phase_step": 120,
               "phase_bins": 16,
               "actions": [],
-              "bound_directives": [{"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}]
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2495, 21235, 7455], "max": [-2325, 21295, 7625]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2406, 21784, 7470], "max": [-2226, 21824, 7650]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [-2350, 21719, 7180], "max": [-2250, 21731, 7280]}, "weight": 2},
+                {"kind": "Inverse::RngSteer", "target": {"kind": "RuntimeRng"}, "weight": 2}]
             }
           },
           {
@@ -1609,6 +1777,9 @@
               "phase_bins": 16,
               "actions": [],
               "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [570, 28335, -7092], "max": [730, 28355, -6932]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1560, 28335, -6997], "max": [1640, 28355, -6917]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1750, 28552.5, -6842], "max": [1930, 28553.5, -6662]}, "weight": 2},
                 {"kind": "Inverse::Arc", "target": {"kind": "Box", "min": [1744, 28541, -6848], "max": [1936, 28673, -6656]}, "weight": 2},
                 {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [1744, 28541, -6848], "max": [1936, 28673, -6656]}, "weight": 2}
               ]
@@ -1629,7 +1800,9 @@
               "phase_step": 120,
               "phase_bins": 8,
               "actions": [],
-              "bound_directives": [{"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "Thwomp"}, "weight": 2}]
+              "bound_directives": [
+                {"kind": "Inverse::GoTo", "target": {"kind": "Box", "min": [6430, 25620, -3310], "max": [6610, 25660, -3130]}, "weight": 2},
+                {"kind": "Inverse::GoTo", "target": {"kind": "Platform", "beh_hint": "Thwomp"}, "weight": 2}]
             }
           },
           {

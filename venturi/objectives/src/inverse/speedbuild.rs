@@ -938,7 +938,8 @@ impl Objective for InverseSpeedBuild {
             && s.alive()
             && s.controllable()
             && s.action & ACT_FLAG_SWIMMING == 0
-            && (self.edge.is_some() || !self.sites.is_empty() || s.forward_vel.abs() >= self.goal.min_speed)
+            && (self.edge.is_some() || !self.sites.is_empty() || s.forward_vel.abs() >= self.goal.min_speed
+                || s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL))
     }
 
     fn steer_target(&self, s: &St) -> Option<Point> {
@@ -1003,7 +1004,7 @@ impl Objective for InverseSpeedBuild {
         // would dismount, and an already fast rider may have no pin at all.
         if buttons.forbid & A_BUTTON != 0 && s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
             let target = self.nearest(s);
-            let (x, y) = crate::moves::camera_stick(s, target);
+            let (x, y) = super::edge::shell_stick(s, target);
             let n = (s.hdist(target) / s.forward_vel.abs().max(1.)).ceil().clamp(1., 60.) as usize;
             return vec![vec![buttons.apply(GamePad::new(0, x, y)); n]];
         }
@@ -1039,7 +1040,7 @@ impl Objective for InverseSpeedBuild {
         if s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
             let target = self.goal.target_pos;
             return vec![(60, PadPolicy::new(move |states, _| {
-                let (x, y) = crate::moves::camera_stick(states.last().unwrap(), target);
+                let (x, y) = super::edge::shell_stick(states.last().unwrap(), target);
                 GamePad::new(0, x, y)
             }))];
         }
@@ -1181,7 +1182,9 @@ pub(super) fn bind(
     let edge = (goal.min_speed <= 48.).then(|| {
         super::edge::EdgeRun::detect(st, target_pos, &collision.floors)
     }).flatten();
-    if edge.is_none() && sites.is_empty() && st.forward_vel.abs() < goal.min_speed {
+    if edge.is_none() && sites.is_empty() && st.forward_vel.abs() < goal.min_speed
+        && !st.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
+    {
         return None;
     }
     Some(Box::new(InverseSpeedBuild {
@@ -1219,6 +1222,12 @@ mod tests {
         let mask = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
         let start = s.clone();
         let (_, policy) = obj.gen0_policies_with_buttons(&s, mask).pop().unwrap();
+        s.forward_vel = -20.;
+        assert!(obj.base_criteria(&s));
+        let reverse = policy.pad(std::slice::from_ref(&s), &[]);
+        assert!(reverse.stick_x < 0 && reverse.button == 0);
+        assert_eq!(reverse, obj.gen0_seeds_with_buttons(&s, mask)[0][0]);
+        s.forward_vel = 40.;
         for seed in &obj.gen0_seeds_with_buttons(&s, mask)[0] {
             let p = policy.pad(std::slice::from_ref(&s), &[]);
             assert_eq!(p, *seed);
