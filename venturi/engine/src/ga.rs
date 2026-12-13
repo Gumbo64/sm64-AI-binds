@@ -8,9 +8,9 @@
 //!    start here: `base_criteria`, `exists_in`, a finite `start_eta`, not
 //!    modal. (A busy cell never gets here: it is a press-through pellet; a
 //!    modal state or one with no objective falls back to a pellet.)
-//! 3. Pick one with probability ∝ `obj_weight` × (with GA learning, on by
-//!    default) its kind's success rate in this run, (succ + 1) / (tried + 2),
-//!    from the kind table as of the batch's start (so it is deterministic).
+//! 3. With learning on, sample a completion rate for each kind from its stage
+//!    posterior, then apply the progress bonus, atlas weights and share floors.
+//!    Draw one directive in proportion to the resulting weights.
 //! 4. Run `obrrt_search::ga::Worker::attempt_full` from that state with
 //!    obrrt2's `GaParams` (budgets from the objective's `ga_budget`, else
 //!    16 / 5 / 150 with 3x generations: up to 36 000 simulated frames).
@@ -54,6 +54,11 @@ pub struct KindStats {
     pub added: u64,
     pub improved: u64,
     pub frames: u64,
+    /// Pseudo-counts `[tried, met, succ]` borrowed from the other stages
+    /// (`crate::directive_bandit::contextual`); zero in the tables that count real tries.
+    /// [`rate`](Self::rate) and [`is_dead_throttled`](Self::is_dead_throttled) read them
+    /// with the counts; the counts themselves stay this table's own evidence.
+    pub prior: [f64; 3],
 }
 
 impl KindStats {
@@ -61,14 +66,16 @@ impl KindStats {
     /// *complete* (`met`) so impossible/0%-met Directives decay quickly instead
     /// of hogging budget merely by wandering into adjacent buckets.
     pub fn rate(&self) -> f64 {
-        (self.met as f64 + 0.15 * self.succ as f64 + 1.0) / (self.tried as f64 + 2.0)
+        let [tried, met, succ] = self.prior;
+        (self.met as f64 + met + 0.15 * (self.succ as f64 + succ) + 1.0) / (self.tried as f64 + tried + 2.0)
     }
 
     /// True when a directive has proven persistently unproductive in this stage/run:
-    /// `tried >= 20 && met == 0`, or `tried >= 30 && met / tried < 2%`.
+    /// `tried >= 20 && met == 0`, or `tried >= 30 && met / tried < 2%` (pseudo-counts
+    /// included; less than half a met counts as none).
     pub fn is_dead_throttled(&self) -> bool {
-        (self.tried >= 20 && self.met == 0)
-            || (self.tried >= 30 && (self.met as f64) / (self.tried as f64) < 0.02)
+        let (tried, met) = (self.tried as f64 + self.prior[0], self.met as f64 + self.prior[1]);
+        (tried >= 20.0 && met < 0.5) || (tried >= 30.0 && met / tried < 0.02)
     }
 
     pub fn json(&self) -> Value {
@@ -229,11 +236,11 @@ fn apply_explicit_high_weight_floors(
 ///   flows immediately to working movement & proactive tech directives.
 pub(crate) fn kind_bandit_mult(
     ks: Option<&KindStats>,
+    raw_m: f64,
     fm: f64,
     frontier_focus: bool,
     star_far_or_pre100c: bool,
 ) -> (f64, f64) {
-    let raw_m = ks.map_or(1.0, KindStats::rate);
     if ks.is_some_and(KindStats::is_dead_throttled) {
         return (fm.min(1.0), (raw_m * 0.02).min(0.02));
     }
@@ -1033,6 +1040,7 @@ pub(crate) fn eligible_with_bindings(
         allow_coins,
         bindings,
         false,
+        false,
     )
 }
 
@@ -1049,6 +1057,7 @@ fn eligible_with_bindings_opts(
     allow_coins: bool,
     bindings: Vec<Arc<dyn Objective>>,
     shell_window_boost: bool,
+    sample: bool,
 ) -> Vec<(Arc<dyn Objective>, f64)> {
     if st.modal() {
         return Vec::new();
@@ -1069,6 +1078,7 @@ fn eligible_with_bindings_opts(
     // When a Stage explicitly binds `WallKick::Climb` to a target volume, suppress
     // unbound `Registry` `WallKick::Climb` instances so Mario climbs the target wall
     // instead of random nearby walls.
+    let mut draws = crate::directive_bandit::Draws::default();
     let scored: Vec<(Arc<dyn Objective>, f64, Option<f64>)> = (obrrt_objectives::Registry
         .generate(st, rng)
         .into_iter()
@@ -1155,11 +1165,16 @@ fn eligible_with_bindings_opts(
             if !eta0.is_finite() {
                 return None;
             }
+            // The kind's statistics in this cell's stage (its own tries, shrunk towards the
+            // other stages' by `directive_bandit`); the run-wide table without a stage context.
             let eff_ks = stage_kinds
                 .and_then(|sk| sk.get(o.kind()))
-                .filter(|s| s.tried >= 8)
                 .or_else(|| kinds.and_then(|k| k.get(o.kind())));
-            let raw_m = eff_ks.map_or(1.0, KindStats::rate);
+            let raw_m = if sample {
+                draws.weight(okind, eff_ks, rng)
+            } else {
+                eff_ks.map_or(1.0, KindStats::rate)
+            };
             // Declarative per-Stage directive weights declared in the Atlas JSON take precedence
             // (0.0 cleanly disables a directive in that Stage; works in both explore and speedup).
             // Never let a generic `Star::Collect: 0.0` rule accidentally suppress the spawned 100c star itself!
@@ -1450,7 +1465,7 @@ fn eligible_with_bindings_opts(
                 // target keep a bounded exploration floor so dead-throttling doesn't starve them to 0.1%.
                 (fm, raw_m.max(0.15))
             } else {
-                kind_bandit_mult(eff_ks, fm, frontier_focus, star_far_or_pre100c)
+                kind_bandit_mult(eff_ks, raw_m, fm, frontier_focus, star_far_or_pre100c)
             };
             let w = o.obj_weight(st) * m * fm;
             let explicit_dead = eff_ks.is_some_and(|s| {
@@ -1540,6 +1555,7 @@ pub(crate) fn expand(
         allow_coins,
         bindings,
         shell_boost,
+        cfg.ga.learn,
     );
     if cands.is_empty() {
         let (op, inputs) = plan(archive, cfg, src, &mut rng);
@@ -1759,6 +1775,7 @@ pub(crate) fn plan_directive_job(
         allow_coins,
         bindings,
         shell_boost,
+        cfg.ga.learn,
     );
     if cands.is_empty() {
         return Ok(None);
@@ -1992,6 +2009,7 @@ pub(crate) fn pick_directive_on_worker(
         allow_coins,
         bindings,
         shell_boost,
+        cfg.ga.learn,
     );
     if cands.is_empty() {
         return None;
@@ -2738,14 +2756,14 @@ mod speedbuild_ga_tests {
     #[test]
     fn dead_directive_cooling_throttles_without_starving_fresh_or_healthy() {
         // Fresh / untried directive: never starved!
-        let (fm_fresh, m_fresh) = kind_bandit_mult(None, 10.0, true, false);
+        let (fm_fresh, m_fresh) = kind_bandit_mult(None, 1.0, 10.0, true, false);
         assert_eq!(fm_fresh, 10.0);
         assert!(m_fresh >= 0.55);
 
         // Warming directive (<20 tries, met=0): loses 0.55 floor after 8 tries, not yet hard-throttled.
         let warm = KindStats { tried: 12, met: 0, succ: 4, ..Default::default() };
         assert!(!warm.is_dead_throttled());
-        let (fm_warm, m_warm) = kind_bandit_mult(Some(&warm), 10.0, true, false);
+        let (fm_warm, m_warm) = kind_bandit_mult(Some(&warm), warm.rate(), 10.0, true, false);
         assert_eq!(fm_warm, 10.0);
         assert!(m_warm > 0.05 && m_warm < 0.55);
 
@@ -2753,19 +2771,19 @@ mod speedbuild_ga_tests {
         // aggressively throttled to <= 0.02!
         let dead = KindStats { tried: 59, met: 0, succ: 59, ..Default::default() };
         assert!(dead.is_dead_throttled());
-        let (fm_dead, m_dead) = kind_bandit_mult(Some(&dead), 20.0, true, false);
+        let (fm_dead, m_dead) = kind_bandit_mult(Some(&dead), dead.rate(), 20.0, true, false);
         assert!(fm_dead * m_dead <= 0.02, "dead directive effective weight too high: {}", fm_dead * m_dead);
 
         // Chronic <2% directive (`tried=60, met=1` -> 1.67% < 2%): aggressively throttled!
         let chronic = KindStats { tried: 60, met: 1, succ: 30, ..Default::default() };
         assert!(chronic.is_dead_throttled());
-        let (fm_ch, m_ch) = kind_bandit_mult(Some(&chronic), 16.0, true, false);
+        let (fm_ch, m_ch) = kind_bandit_mult(Some(&chronic), chronic.rate(), 16.0, true, false);
         assert!(fm_ch * m_ch <= 0.02, "chronic <2% directive effective weight too high: {}", fm_ch * m_ch);
 
         // Healthy directive (`tried=30, met=5` -> 16.7%): keeps full atlas weight & frontier floor!
         let healthy = KindStats { tried: 30, met: 5, succ: 10, ..Default::default() };
         assert!(!healthy.is_dead_throttled());
-        let (fm_ok, m_ok) = kind_bandit_mult(Some(&healthy), 12.0, true, false);
+        let (fm_ok, m_ok) = kind_bandit_mult(Some(&healthy), healthy.rate(), 12.0, true, false);
         assert_eq!(fm_ok, 12.0);
         assert!(m_ok >= 0.55);
     }
@@ -3026,8 +3044,8 @@ mod speedbuild_ga_tests {
             ..Default::default()
         };
         let mut rng = SmallRng::seed_from_u64(7);
-        let cands_base = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), false);
-        let cands_boost = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), true);
+        let cands_base = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), false, false);
+        let cands_boost = eligible_with_bindings_opts(&st, &mut rng, None, None, None, None, false, false, true, Vec::new(), true, false);
         let w_base = cands_base
             .iter()
             .find(|(o, _)| o.kind() == "Tech::ShellRejump")
@@ -3466,5 +3484,92 @@ mod speedbuild_ga_tests {
             "dead Tech::BljAny (26/0) must cool cleanly below 1% (got {:.2}%)",
             (dead_blj / dead_total) * 100.0
         );
+    }
+
+    #[test]
+    fn directive_weights_read_the_stages_own_contextual_table() {
+        use crate::directive_bandit::contextual_kinds;
+        use obrrt_core::layout::{INTERACT_STAR_OR_KEY, LEVEL_TTC};
+
+        let mut star = crate::testutil::obj("bhvStar", 1, [200.0, 200.0, 0.0]);
+        star.interact_type = INTERACT_STAR_OR_KEY;
+        let mut st = St {
+            level: LEVEL_TTC as u16,
+            area: 1,
+            course: 14,
+            action: 0x0400_0440, // ACT_WALKING
+            floor_type: 0x15,
+            floor_normal: [0.0, 1.0, 0.0],
+            health: 0x880,
+            lives: 4,
+            dialog: -1,
+            menu_mode: -1,
+            ..Default::default()
+        };
+        st.objects = Some(Arc::new(vec![star]));
+        const KIND: &str = "Star::Collect";
+        // The weight of the kind when the run-wide table is `global` and the cell's stage
+        // reads `stage` (same RNG each time: only the statistics differ).
+        let weight = |global: &BTreeMap<&'static str, KindStats>, stage: Option<&BTreeMap<&'static str, KindStats>>| -> f64 {
+            let mut rng = SmallRng::seed_from_u64(5);
+            eligible_with_bindings(&st, &mut rng, Some(global), stage, None, None, false, false, false, vec![])
+                .iter()
+                .filter(|(o, _)| o.kind() == KIND)
+                .map(|(_, w)| *w)
+                .sum()
+        };
+        let tables = |per_stage: &[(u16, u64, u64)]| {
+            let (mut global, mut stages) = (BTreeMap::new(), BTreeMap::<u16, BTreeMap<&'static str, KindStats>>::new());
+            for &(g, tried, met) in per_stage {
+                stages.entry(g).or_default().insert(KIND, KindStats { tried, met, succ: met, ..Default::default() });
+                let e: &mut KindStats = global.entry(KIND).or_default();
+                (e.tried, e.met, e.succ) = (e.tried + tried, e.met + met, e.succ + met);
+            }
+            (global, stages)
+        };
+        let untried = weight(&BTreeMap::new(), None);
+        assert!(untried > 0.0, "{KIND} is eligible next to a star");
+
+        // Dead in stage 1 (60 tries, never met): the run-wide table throttles it to 2%.
+        let (global, stages) = tables(&[(1, 60, 0)]);
+        let run_wide = weight(&global, None);
+        assert!(run_wide <= untried * 0.03, "run-wide dead: {run_wide} vs {untried}");
+        // Live selection uses a seeded posterior draw, shared by all instances.
+        let ctx = contextual_kinds(2, &global, &stages);
+        let sampled = |seed, sample| {
+            let mut rng = SmallRng::seed_from_u64(seed);
+            eligible_with_bindings_opts(&st, &mut rng, Some(&global), Some(&ctx),
+                None, None, false, false, false, vec![], false, sample)
+                .iter().filter(|(o, _)| o.kind() == KIND).map(|(_, w)| *w).sum::<f64>()
+        };
+        assert_eq!(sampled(5, true), sampled(5, true));
+        assert_ne!(sampled(5, true), sampled(6, true));
+        assert_eq!(sampled(5, false), weight(&global, Some(&ctx)));
+        // Stage 1 itself stays throttled.
+        assert_eq!(weight(&global, Some(&contextual_kinds(1, &global, &stages))), run_wide);
+        // A cell in stage 2, which never tried it, is not throttled by stage 1's verdict
+        // (before: it read the run-wide table until it had 8 tries of its own, which at 2%
+        // of the weight it never got).
+        let fresh = weight(&global, Some(&contextual_kinds(2, &global, &stages)));
+        assert!(fresh >= run_wide * 8.0 && fresh < untried, "stage 2 gets a trial at a cautious rate: {fresh} vs {run_wide} / {untried}");
+
+        // The other way round: met 80% in stage 1, 25 misses in stage 2. Stage 2's own
+        // evidence throttles it there, whatever the run-wide rate says.
+        let (global, stages) = tables(&[(1, 200, 160), (2, 25, 0)]);
+        let pooled = weight(&global, None);
+        let here = weight(&global, Some(&contextual_kinds(2, &global, &stages)));
+        assert!(pooled > untried * 0.5 && here <= pooled * 0.03, "dead here: {here} vs pooled {pooled} / {untried}");
+        assert!(weight(&global, Some(&contextual_kinds(1, &global, &stages))) >= pooled, "and stage 1 no longer pays for stage 2's misses");
+
+        // Three misses in a new stage are not a verdict when the kind is met 30% elsewhere:
+        // the weight eases down from the prior instead of switching tables at 8 tries.
+        let w = |own: u64| {
+            let (global, stages) = tables(&[(1, 200, 60), (2, own, 0)]);
+            weight(&global, Some(&contextual_kinds(2, &global, &stages)))
+        };
+        let series: Vec<f64> = [0, 1, 3, 7, 8, 12, 19].into_iter().map(w).collect();
+        assert!(series.windows(2).all(|p| p[1] <= p[0] && p[1] >= p[0] * 0.5), "monotone, no cliff: {series:?}");
+        assert!(series[2] >= series[0] * 0.6, "three misses keep most of the prior: {series:?}");
+        assert!(w(20) <= series[0] * 0.1, "20 own misses: dead here: {} vs {series:?}", w(20));
     }
 }

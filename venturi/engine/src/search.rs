@@ -2849,12 +2849,13 @@ pub struct Search {
     pub ga: GaStats,
     /// Per objective kind, for GA learning and the stats.
     pub kinds: BTreeMap<&'static str, KindStats>,
-    /// Per-stage (`group_id -> kind -> KindStats`) GA stats for stage-local dead-directive cooling.
+    /// Per-stage (`group_id -> kind -> KindStats`) GA stats: each stage group is its own
+    /// bandit context (`crate::directive_bandit`).
     pub stage_kinds: BTreeMap<u16, BTreeMap<&'static str, KindStats>>,
-    /// v125: Read-only `Arc` snapshots refreshed only on `merge_ga` so worker
-    /// dispatch shares directive stats in O(1) without cloning maps per job.
-    kinds_arc: Arc<BTreeMap<&'static str, KindStats>>,
-    stage_kinds_arc: std::collections::HashMap<u16, Arc<BTreeMap<&'static str, KindStats>>>,
+    /// Read-only `Arc` snapshots of the run-wide table and of each stage's contextual
+    /// (Empirical-Bayes shrunk) table for worker dispatch, rebuilt lazily after a merge
+    /// (see [`crate::directive_bandit`]).
+    ctx_kinds: crate::directive_bandit::ContextCache,
     /// Consecutive GA expansions in `Solved` regime with 0f saved on trial/milestones
     /// (drives automatic macro-diversity escape & unseeded `SegmentReplan`).
     stalled_ga_expansions: u64,
@@ -3438,7 +3439,7 @@ impl Search {
         self.gpu_q_escape.clear();
         self.gpu_q_window = (0, 0);
         self.stage_kinds.clear();
-        self.stage_kinds_arc.clear();
+        self.ctx_kinds.clear();
         let mut replayed = 0usize;
         for pads in preserve_runs {
             if pads.is_empty() {
@@ -3503,8 +3504,7 @@ impl Search {
             ga: Default::default(),
             kinds: BTreeMap::new(),
             stage_kinds: BTreeMap::new(),
-            kinds_arc: Arc::new(BTreeMap::new()),
-            stage_kinds_arc: std::collections::HashMap::new(),
+            ctx_kinds: Default::default(),
             stalled_ga_expansions: 0,
             last_trial_best_frames: u32::MAX,
             last_milestone_saved: 0,
@@ -5334,7 +5334,15 @@ impl Search {
                 .1;
             assigned.push(jobs_opt[best_pos].take().unwrap());
         }
-        let (archive, tree, cfg, kinds, stage_kinds) = (&self.archive, &self.tree, &self.cfg, &self.kinds, &self.stage_kinds);
+        // Each GA job's stage reads its own contextual directive table.
+        let mut ctx_by_group: std::collections::HashMap<u16, Arc<BTreeMap<&'static str, KindStats>>> = Default::default();
+        for (_, job) in &assigned {
+            if self.cfg.ga.learn && let Job::Ga { src, .. } = job {
+                let g = self.archive.cells[*src].group;
+                ctx_by_group.entry(g).or_insert_with(|| self.ctx_kinds.group(g, &self.kinds, &self.stage_kinds));
+            }
+        }
+        let (archive, tree, cfg, kinds) = (&self.archive, &self.tree, &self.cfg, &self.kinds);
         let guide = self.speed.as_ref().map(|s| s.route.as_ref());
         let route = guide.filter(|_| cfg.speed.ga_route);
         let mut done: Vec<(usize, Done)> = (self.workers.par_iter_mut().zip(assigned))
@@ -5354,7 +5362,7 @@ impl Search {
                             Some(r) if !cfg.speed.ga_hybrid || rng.random_bool(route_p) => {
                                 crate::speed::expand_route(w, archive, tree, cfg, r, src, rng)?
                             }
-                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, stage_kinds.get(&g), guide, src, rng)?,
+                            _ => crate::ga::expand(w, archive, tree, cfg, kinds, ctx_by_group.get(&g).map(|m| m.as_ref()), guide, src, rng)?,
                         })
                     }
                 };
@@ -5417,8 +5425,7 @@ impl Search {
             sk.added += m.added as u64;
             sk.improved += m.improved as u64;
             sk.frames += g.frames;
-            self.kinds_arc = Arc::new(self.kinds.clone());
-            self.stage_kinds_arc.insert(grp, Arc::new(sk_map.clone()));
+            self.ctx_kinds.invalidate();
         }
         // Track solved-regime stall duration so macro-diversity escape ramps up cleanly on 0f plateaus.
         if self.regime() == crate::speed::AdaptiveRegime::Solved {
@@ -5789,8 +5796,8 @@ impl Search {
                     let meta = StartMeta::from_archive(&self.archive, node);
                     let key = cell.key.clone();
                     let recipe = self.archive.restore_recipe(node)?;
-                    let kinds = self.kinds_arc.clone();
-                    let stage_kinds = self.stage_kinds_arc.get(&cell_group).cloned();
+                    let kinds = self.ctx_kinds.global(&self.kinds);
+                    let stage_kinds = self.cfg.ga.learn.then(|| self.ctx_kinds.group(cell_group, &self.kinds, &self.stage_kinds));
                     return Ok(Some((
                         AsyncJob::DirectivePick {
                             src,
@@ -7264,7 +7271,8 @@ impl Search {
         let g = &self.ga;
         let ga = json!({"share": self.cfg.ga.share, "by_frames": self.cfg.ga.by_frames, "harvest": self.cfg.ga.harvest.name(), "learn": self.cfg.ga.learn,
             "batches": g.batches, "expansions": g.expansions, "fallbacks": g.fallbacks, "eligible": g.eligible, "met": g.met, "succ": g.succ,
-            "added": g.added, "improved": g.improved, "stale": g.stale, "frames": g.frames, "kinds": kinds});
+            "added": g.added, "improved": g.improved, "stale": g.stale, "frames": g.frames, "kinds": kinds,
+            "stage_kinds": crate::directive_bandit::stages_json(&self.kinds, &self.stage_kinds, |g| self.name(g as usize))});
         let stats = json!({"version": obrrt_core::version::current().as_str(), "elapsed_s": self.elapsed_s(), "frames": self.frames, "rollouts": self.rollouts,
             "cells": a.cells.len(), "nodes": a.nodes.len(), "stale_rollouts": a.stale, "checkpoints": a.checkpoints(), "save_bytes": a.save_bytes(), "references": a.references().0, "rss_bytes": rss,
             "replaced": a.replaced, "improved_per_mframe": self.improved_per_mframe(), "mem": mem,
