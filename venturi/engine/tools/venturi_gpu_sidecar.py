@@ -445,8 +445,50 @@ class TritonComputeSidecar:
                     rarity = 0.20 / (1.0 + torch.log1p(lane_counts.to(torch.float32)))
                     lane_scores = lane_ts + lane_prog_w * lane_prog + rarity
 
-                    n_pick_lanes = min(k2, n_lanes)
-                    _, win_lanes = torch.topk(lane_scores, n_pick_lanes, largest=True, sorted=False)
+                    # v133 Level 0 (Group / Stage stratification): prevent a 2,800-lane course
+                    # (e.g. Course_SL) from starving a 16-lane hub stage (e.g. PreSLPaintingRng,
+                    # 180:1 ratio -> only 1.1% Q1 picks in v132 whole-SL!). When n_groups == 1,
+                    # this reduces identically to v132 2-level Lane -> Cell Thompson.
+                    lane_group_raw = torch.zeros(n_lanes, dtype=torch.int64, device="cuda")
+                    lane_group_raw.scatter_(0, inv_lane, l_e >> 16)
+                    _, inv_grp, grp_lane_counts = torch.unique(
+                        lane_group_raw, return_inverse=True, return_counts=True
+                    )
+                    n_groups = int(grp_lane_counts.numel())
+                    if n_groups > 1:
+                        # Group-level discounted Beta posterior from aggregated lane stats
+                        grp_succ = torch.zeros(n_groups, dtype=torch.float32, device="cuda")
+                        grp_fail = torch.zeros(n_groups, dtype=torch.float32, device="cuda")
+                        grp_succ.scatter_add_(0, inv_grp, lane_succ)
+                        grp_fail.scatter_add_(0, inv_grp, lane_fail)
+                        grp_tot = grp_succ + grp_fail
+                        gdisc = 200.0 / grp_tot.clamp(min=200.0)
+                        gga = torch._standard_gamma((1.0 + grp_succ * gdisc).clamp(min=1e-3))
+                        ggb = torch._standard_gamma((1.0 + grp_fail * gdisc).clamp(min=1e-3))
+                        grp_ts = gga / (gga + ggb + 1e-12)
+                        # Sample k2 group slots via Gumbel/multinomial proportional to grp_ts^2
+                        # (smooth Thompson allocation across ALL active Stages/Groups!), then
+                        # take the top lanes inside each Group!
+                        grp_w = (grp_ts + 0.05).pow(2)
+                        grp_draws = torch.multinomial(grp_w, k2, replacement=True)
+                        grp_quota = torch.bincount(grp_draws, minlength=n_groups)
+                        grp_quota_cpu = grp_quota.cpu().tolist()
+                        # Sort all lanes once by -lane_scores and slice top quota per group
+                        order = torch.argsort(lane_scores, descending=True)
+                        order_grp = inv_grp.index_select(0, order)
+                        win_lane_chunks = [
+                            order[order_grp == gi][:q_g]
+                            for gi, q_g in enumerate(grp_quota_cpu)
+                            if q_g > 0
+                        ]
+                        if win_lane_chunks:
+                            win_lanes = torch.cat(win_lane_chunks, dim=0)
+                        else:
+                            _, win_lanes = torch.topk(lane_scores, min(k2, n_lanes), largest=True, sorted=False)
+                        n_pick_lanes = int(win_lanes.numel())
+                    else:
+                        n_pick_lanes = min(k2, n_lanes)
+                        _, win_lanes = torch.topk(lane_scores, n_pick_lanes, largest=True, sorted=False)
                     win_local = lane_best.index_select(0, win_lanes) & 0xFFFFFF
                     picks_lens = elig_idx.index_select(0, win_local)
                     if n_pick_lanes < k2:
