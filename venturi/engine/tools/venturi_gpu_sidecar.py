@@ -156,10 +156,20 @@ def _sample_cells(sess, k, mode, lane_k):
     n_lanes = lane_counts.numel()
     n_groups = sess["group_cap"]
 
+    # v139: bits 2..6 carry effective observations, bits 7..30 the cell
+    # mean in simulated frames. Old clients have zero evidence. Pool only
+    # active observations, independently of inherited success priors.
+    flags = rows[:, 6]
+    samples = torch.where(active, (flags >> 2) & 31, 0).float()
+    spent = samples * (flags >> 7).float()
+
     # Rust sends a two-count parent prior, potentially asymmetric. Weight
     # posterior means by visits so fresh priors contribute no lane evidence.
-    lane_tot = torch.zeros(n_lanes, device="cuda").scatter_add_(0, inv_lane, visits)
-    lane_succ = torch.zeros_like(lane_tot).scatter_add_(0, inv_lane, visits * mean)
+    def pool(size, index, *fields):
+        data = torch.stack(fields)
+        return data.new_zeros((len(fields), size)).scatter_add_(1, index.expand_as(data), data).unbind()
+
+    lane_tot, lane_succ, lane_n, lane_spent = pool(n_lanes, inv_lane, visits, visits * mean, samples, spent)
     lane_fail = (lane_tot - lane_succ).clamp_min_(0.)
     disc = 200. / lane_tot.clamp_min(200.)
     la, lb = 1. + lane_succ * disc, 1. + lane_fail * disc
@@ -167,14 +177,26 @@ def _sample_cells(sess, k, mode, lane_k):
     a_eb = a + (w * la / (la + lb)).index_select(0, inv_lane)
     b_eb = b + (w * lb / (la + lb)).index_select(0, inv_lane)
 
+    typical = (lane_spent.sum() / lane_n.sum().clamp_min(1.)).clamp_min(1.)
+    lane_cost = (lane_spent + 4. * typical) / (lane_n + 4.)
+    cell_cost = (spent + 3. * lane_cost.index_select(0, inv_lane)) / (samples + 3.)
+
+    # Leave one in eight batches cost-neutral in expectation, even for a
+    # single lane. Draw on device so graph replay resamples the decision.
+    exploit = torch.rand((), device="cuda") >= .125
+
+    def gain(cost):
+        # Cap at 2 so even the off-route bonus fits the signed packed key.
+        return torch.where(exploit, (typical / cost).sqrt().clamp_(.5, 2.), 1.)
+
     # Independent draws for both halves. Blend in the posterior mean to
     # retain yield information even when many Beta samples saturate near 1.
     ga = torch._standard_gamma(a_eb.expand(2, -1))
     gb = torch._standard_gamma(b_eb.expand(2, -1))
     scores = 0.65 * ga / (ga + gb + 1e-12) + 0.35 * (a_eb / (a_eb + b_eb))
     if mode in (1, 2):
-        flags = rows[:, 6]
         scores += (0.15 if mode == 1 else 0.25) * ((flags & 2) != 0)
+    scores *= gain(cell_cost)
     score, score2 = scores.unbind()
     k1 = max(1, k // 2)
     k2 = k - k1
@@ -189,19 +211,19 @@ def _sample_cells(sess, k, mode, lane_k):
         lane_scores = lane_ts + 0.20 / (1. + torch.log1p(lane_counts.float()))
         # Exponential race samples lanes without replacement, proportional
         # to squared yield. Keep keys bounded for the stage quota priority.
-        weight = lane_scores.square()
+        weight = (lane_scores * gain(lane_cost)).square()
         lane_scores = weight / (weight + torch.empty_like(weight).exponential_())
         live = lane_counts > 0
         lane_scores.masked_fill_(~live, -4.)
         # Keep padding after every live group so ranks use live prefix sums.
         inv_grp.masked_fill_(~live, n_groups - 1)
         grp_lane_counts = torch.zeros(n_groups, dtype=torch.long, device="cuda").scatter_add_(0, inv_grp, live.long())
-        succ = torch.zeros(n_groups, device="cuda").scatter_add_(0, inv_grp, lane_succ)
-        fail = torch.zeros_like(succ).scatter_add_(0, inv_grp, lane_fail)
+        succ, fail, group_n, group_spent = pool(n_groups, inv_grp, lane_succ, lane_fail, lane_n, lane_spent)
         disc = 200. / (succ + fail).clamp_min(200.)
         gga = torch._standard_gamma(1. + succ * disc)
         grp_ts = gga / (gga + torch._standard_gamma(1. + fail * disc) + 1e-12)
-        cdf = ((grp_ts + 0.05).square() * (grp_lane_counts > 0)).cumsum(0)
+        group_cost = (group_spent + 4. * typical) / (group_n + 4.)
+        cdf = (((grp_ts + 0.05) * gain(group_cost)).square() * (grp_lane_counts > 0)).cumsum(0)
         draws = torch.searchsorted(cdf, (1. - torch.rand(k2, device="cuda")) * cdf[-1])
         winners = _group_winners(lane_scores, inv_grp, grp_lane_counts, draws)[:lane_k]
         local = lane_best.index_select(0, winners) & 0xFFFFFFFF

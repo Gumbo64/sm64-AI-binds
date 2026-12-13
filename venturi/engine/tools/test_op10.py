@@ -24,6 +24,10 @@ def posterior(rows, visits, mean):
     rows["b"] = (2 + visits) * (1 - mean)
 
 
+def cost(rows, frames, samples=16):
+    rows["flags"] = (rows["flags"] & 3) | (samples << 2) | (frames << 7)
+
+
 @unittest.skipUnless(torch.cuda.is_available(), "Op 10 requires CUDA")
 class Thompson(unittest.TestCase):
     @classmethod
@@ -47,6 +51,77 @@ class Thompson(unittest.TestCase):
         samples = np.stack([self.request(n, mode=mode) for _ in range(96)])
         self.assertGreater(len(np.unique(np.sort(samples, axis=1), axis=0)), 90)
         return samples.ravel()
+
+    def test_bang_per_frame(self):
+        for layout in ("single", "mixed", "lanes", "stages"):
+            rows = archive(8192, 1 if layout == "single" else 128)
+            a, b = np.split(rows, 2)
+            if layout == "lanes":
+                b["lane_hash"] += 128
+            elif layout == "stages":
+                b["lane_hash"] += 65536
+            posterior(a, 16, .50)
+            posterior(b, 16, .35)
+            baseline = np.mean(self.sample(rows) < len(a))
+            cost(a, 1600)
+            cost(b, 500)
+            share = np.mean(self.sample(rows) < len(a))
+
+            def rate(p):
+                return 1e6 * (.50 * p + .35 * (1 - p)) / (1600 * p + 500 * (1 - p))
+
+            print(f"{layout}: A {baseline:.1%} -> {share:.1%}, "
+                  f"expected imp/Mframe {rate(baseline):.1f} -> {rate(share):.1f}")
+            self.assertTrue(.02 < share < .45)
+            self.assertGreater(rate(share), 1.20 * rate(baseline))
+
+    def test_cost_reversal_on_graph_replay(self):
+        rows = archive(4096, 1)
+        posterior(rows, 8, .5)
+        rows["flags"] |= 2
+        self.request(len(rows), rows, True, mode=2)
+        self.request(len(rows), mode=2)
+        sess = self.engine._ts_sessions[137]
+        graph = sess["graphs"][(64, 2, 0)][0]
+        for cheap in (0, 1):
+            cost(rows[cheap::2], 50)
+            cost(rows[1 - cheap::2], 10000)
+            self.request(len(rows), rows, mode=2)
+            ids = np.concatenate([self.request(len(rows), mode=2) for _ in range(64)])
+            self.assertGreater(np.mean(ids % 2 == cheap), .8)
+            self.assertIs(sess["graphs"][(64, 2, 0)][0], graph)
+
+    def test_fresh_inherits_active_lane_cost(self):
+        rows = archive(8192, 128)
+        a, b = np.split(rows, 2)
+        b["lane_hash"] += 128
+        for part, frames in ((a, 1600), (b, 500)):
+            posterior(part[:512], 8, .5)
+            cost(part[:512], frames, 1)
+        ids = self.sample(rows)
+        fresh = ids[rows["visits"][ids] == 0]
+        self.assertGreater(len(fresh), 1000)
+        self.assertGreater(np.mean(fresh >= len(a)), .70)
+        rows["flags"][rows["visits"] > 0] &= np.uint32(0xfffffffe)
+        ids = self.sample(rows)
+        self.assertTrue((rows["visits"][ids] == 0).all())
+        self.assertTrue(.45 < np.mean(ids >= len(a)) < .55)
+
+    def test_yield_can_outweigh_cost(self):
+        rows = archive(8192)
+        a, b = np.split(rows, 2)
+        posterior(a, 16, .75)
+        posterior(b, 16, .08)
+        cost(a, 1600)
+        cost(b, 500)
+        self.assertGreater(np.mean(self.sample(rows) < len(a)), .8)
+
+    def test_equal_cost_is_neutral(self):
+        rows = archive(8192)
+        posterior(rows, 8, .5)
+        cost(rows[:4096], 500, 1)
+        cost(rows[4096:], 500)
+        self.assertTrue(.45 < np.mean(self.sample(rows) >= 4096) < .55)
 
     def test_growing(self):
         from bench_op10 import growing

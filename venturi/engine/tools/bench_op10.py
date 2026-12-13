@@ -67,6 +67,11 @@ def growing(engine):
             old = rng.choice(start, 64, replace=False)
             rows["visits"][old] += 1
             rows["a"][old] += 1
+            # Include observed costs in incremental updates without changing
+            # the seeded growth sequence or low eligibility / route bits.
+            samples = np.minimum(rows["visits"][old], 16).astype(np.uint32)
+            rows["flags"][old] = (rows["flags"][old] & 3) | (samples << 2) | (
+                np.where(old % 2, 1600, 500).astype(np.uint32) << 7)
             delta = np.concatenate((delta, rows[old]))
         req = struct.pack(new.OP10_HDR_FMT, 138, not i, n, len(delta), 0, 0, 64, i % 3, i) + delta.tobytes()
         t = time.perf_counter_ns()

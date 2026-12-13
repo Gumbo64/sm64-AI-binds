@@ -2809,6 +2809,55 @@ pub(crate) fn play_suffix_on_route_view<V: RolloutView>(
 
 
 
+/// Observations belong to the current archive's cell IDs. Start with a sample
+/// mean, then discount old expansions as operators and the archive change.
+#[derive(Clone, Copy, Default)]
+struct RolloutCost {
+    mean: f32,
+    samples: u32,
+}
+
+impl RolloutCost {
+    fn observe(&mut self, frames: u64) {
+        if frames > 0 {
+            self.samples = (self.samples + 1).min(16);
+            self.mean += (frames as f32 - self.mean) / self.samples as f32;
+        }
+    }
+
+    fn flags(self, eligible: bool, off_route: bool) -> u32 {
+        let cost = (self.mean.round() as u32).min(0xff_ffff);
+        u32::from(eligible) | (u32::from(off_route) << 1) | (self.samples << 2) | (cost << 7)
+    }
+}
+
+#[cfg(test)]
+mod rollout_cost_tests {
+    use super::RolloutCost;
+
+    #[test]
+    fn cold_and_observed_wire_flags() {
+        let mut c = RolloutCost::default();
+        c.observe(0);
+        assert_eq!(c.flags(true, true), 3);
+        c.observe(1600);
+        c.observe(500);
+        assert_eq!(c.flags(false, true), (1050 << 7) | (2 << 2) | 2);
+    }
+
+    #[test]
+    fn mean_adapts_and_large_costs_do_not_wrap() {
+        let mut c = RolloutCost::default();
+        for _ in 0..32 {
+            c.observe(1600);
+        }
+        c.observe(800);
+        assert_eq!(c.flags(true, false), (1550 << 7) | (16 << 2) | 1);
+        c.observe(u64::MAX);
+        assert_eq!(c.flags(false, false) >> 7, 0xff_ffff);
+    }
+}
+
 pub struct Search {
     pub tree: Arc<Tree>,
     pub archive: Archive,
@@ -2838,6 +2887,7 @@ pub struct Search {
     /// v131: Full-Archive Hierarchical GPU Thompson Sampling client (Op 10 on `:18099`).
     gpu_ts: Option<Arc<crate::gpu_seed::GpuSidecarClient>>,
     gpu_ts_sid: u64,
+    rollout_costs: Vec<RolloutCost>,
     gpu_q_main: std::collections::VecDeque<usize>,
     gpu_q_explore: std::collections::VecDeque<usize>,
     gpu_q_escape: std::collections::VecDeque<usize>,
@@ -3434,10 +3484,7 @@ impl Search {
         new_archive.track = track;
         self.tree = Arc::new(new_tree);
         self.archive = new_archive;
-        self.gpu_q_main.clear();
-        self.gpu_q_explore.clear();
-        self.gpu_q_escape.clear();
-        self.gpu_q_window = (0, 0);
+        self.reset_gpu_cells();
         self.stage_kinds.clear();
         self.ctx_kinds.clear();
         let mut replayed = 0usize;
@@ -3492,6 +3539,7 @@ impl Search {
             visit_hist: [(0, 0); 4],
             time_quart: [(0, 0); 4],
             gpu_ts: crate::gpu_seed::connect_thompson_from_env(),
+            rollout_costs: Vec::new(),
             gpu_ts_sid: ((std::process::id() as u64) << 32) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             gpu_q_main: std::collections::VecDeque::new(),
             gpu_q_explore: std::collections::VecDeque::new(),
@@ -4445,6 +4493,7 @@ impl Search {
         let mut ports = self.archive.ports.take();
         let roots: Vec<_> = ports.iter().flat_map(|p| p.sources.iter())
             .map(|src| self.archive.path(src.root.new_root_node as usize)).collect();
+        self.reset_gpu_cells();
         self.archive = self.archive.fresh_like(&power_on, &ref_save, self.tree.key(&st0), zone(&st0));
         if let Some(dir) = &cold_dir {
             self.archive.enable_cold_storage(dir)?;
@@ -4500,11 +4549,15 @@ impl Search {
         cell
     }
 
-    /// v131: Full-Archive Hierarchical GPU Thompson Sampling via Op 10 (`:18099`).
-    /// Evaluates 100% of eligible cells (with dynamic `speed::dominated` invalidation
-    /// & frontier/guide progress prior) + true 2-level hierarchical GPU Lens Thompson
-    /// across all active `(group, lane)` buckets; returns `None` cleanly if unavailable
-    /// or archive < 256 cells (seamless CPU fallback).
+    fn reset_gpu_cells(&mut self) {
+        self.rollout_costs.clear();
+        self.gpu_q_main.clear();
+        self.gpu_q_explore.clear();
+        self.gpu_q_escape.clear();
+        self.gpu_q_window = (0, 0);
+    }
+
+    /// Op 10 uses observed expansion costs and hierarchical Thompson draws.
     fn select_gpu_thompson(&mut self, mode: u32, from: u32, to: u32) -> Option<usize> {
         let client = self.gpu_ts.as_ref()?.clone();
         if self.archive.cells.len() < 256 {
@@ -4564,26 +4617,8 @@ impl Search {
             let sp_dom = sp_ref.is_some_and(|sp| sp.dominated(&self.archive, c));
             let elig = !c.dominated && !c.busy && !met && !sp_dom;
             let off_route = sp_ref.is_some_and(|sp| sp.route.index_of(&c.key).is_none());
-            let flags = u32::from(elig) | (u32::from(off_route) << 1);
+            let cost = self.rollout_costs.get(cid as usize).copied().unwrap_or_default();
             let lane_hash = ((c.group as u32) << 16) ^ (c.lane & 0xFFFF);
-            let prog = if let Some(crate::config::TrialGoal::Coins { n, .. }) = goal {
-                (c.coins.max(0) as f32 / (n.max(1) as f32)).clamp(0.0, 1.0)
-            } else if let Some(sp) = sp_ref
-                && sp.route.guide_mode
-                && let Some((t, d)) = sp.route.guide_anchor(&self.archive, c)
-            {
-                let frac = (t as f32 / (sp.route.pts.len().max(1) as f32)).clamp(0.0, 1.0);
-                let prox = (1.0 - d / 1500.0).clamp(0.0, 1.0);
-                (0.75 * frac + 0.25 * prox).clamp(0.0, 1.0)
-            } else {
-                let g = &self.archive.groups[c.group as usize];
-                let lp = g.lanes.get(c.lane as usize).map_or(0, |l| l.prog);
-                if g.max_prog > 0 {
-                    (lp.max(0) as f32 / (g.max_prog as f32)).clamp(0.0, 1.0)
-                } else {
-                    0.0
-                }
-            };
             deltas.push(crate::gpu_seed::ThompsonDelta {
                 cell_id: cid,
                 a: (c.a0 + c.succ).max(1e-3),
@@ -4591,8 +4626,8 @@ impl Search {
                 visits: c.visits,
                 frames: c.frames,
                 lane_hash,
-                flags,
-                prog,
+                flags: cost.flags(elig, off_route),
+                prog: 0.0,
             });
         }
         let seed: u32 = self.rng.random();
@@ -4662,7 +4697,7 @@ impl Search {
         }
         // v131: Full-Archive Hierarchical GPU Thompson Sampling (Op 10 on `:18099`):
         // - 75% on explore / trial / frontier (100% global + 2-level hierarchical Lens TS)
-        // - 65% on speed route mode (now frontier/guide-aware with zero sp.dominated rejects).
+        // - 65% on speed route mode (cost-aware with dynamic dominance filtering).
         if self.gpu_ts.is_some() && self.archive.cells.len() >= 256 {
             let (gpu_prob, mode) = match &self.speed {
                 Some(_) if explore => (0.75, 1u32),
@@ -5246,9 +5281,22 @@ impl Search {
         }
     }
 
-    fn count(&mut self, src: usize, op: Operator, p: f32, m: &Merged, frames: u64) {
+    fn count_rollout_cost(&mut self, src: usize, frames: u64) {
         self.rollouts += 1;
         self.frames += frames;
+        if self.gpu_ts.is_some() && frames > 0 {
+            if self.rollout_costs.len() <= src {
+                self.rollout_costs.resize(src + 1, RolloutCost::default());
+            }
+            self.rollout_costs[src].observe(frames);
+            // Stale results consumed frames too, even without Archive::credit.
+            // take_dirty_gpu deduplicates IDs for credited expansions.
+            self.archive.mark_dirty_gpu(src as u32);
+        }
+    }
+
+    fn count(&mut self, src: usize, op: Operator, p: f32, m: &Merged, frames: u64) {
+        self.count_rollout_cost(src, frames);
         let s = &mut self.operators[op.index()];
         s.rollouts += 1;
         s.succ += (m.changed > 0) as u64;
@@ -5889,8 +5937,7 @@ impl Search {
                     let s = &mut self.operators[op.index()];
                     s.rollouts += 1;
                     s.frames += sim_frames;
-                    self.frames += sim_frames;
-                    self.rollouts += 1;
+                    self.count_rollout_cost(src, sim_frames);
                 }
                 self.drain_log();
                 self.archive.free_pending();
@@ -5913,8 +5960,7 @@ impl Search {
                     self.ga.stale += 1;
                     self.ga.expansions += 1;
                     self.ga.frames += sim_frames;
-                    self.frames += sim_frames;
-                    self.rollouts += 1;
+                    self.count_rollout_cost(src, sim_frames);
                     return Ok(());
                 }
                 self.merge_ga(GaOut {
