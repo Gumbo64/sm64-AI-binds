@@ -165,6 +165,8 @@ pub struct St {
     pub action: u32,
     pub mario_flags: u32,
     pub holding: bool,
+    /// Signed MarioState timer (+0x26 on US and JP).
+    pub invinc_timer: i16,
     /// Last rendered held-object position, which can persist through a zone change.
     pub holp: [f32; 3],
     /// Pool slot of the held object.

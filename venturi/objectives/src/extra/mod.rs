@@ -100,7 +100,7 @@ pub(crate) mod testkit {
             action: ACT_IDLE,
             mario_flags: 0,
             holding: false,
-            holp: [0.; 3],
+            invinc_timer: 0, holp: [0.; 3],
             held_slot: None,
             red_coins: 0,
             level: level as u16,
