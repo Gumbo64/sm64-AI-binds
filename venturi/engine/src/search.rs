@@ -2887,9 +2887,40 @@ fn reserve_arrivals(
     picked.len()
 }
 
+#[derive(Clone, Copy, Default)]
+struct Op10Latency {
+    calls: u64,
+    handler_us: u64,
+    rpc_us: u64,
+}
+
+impl Op10Latency {
+    fn interval(self, previous: &mut Self) -> String {
+        let last = std::mem::replace(previous, self);
+        let calls = self.calls - last.calls;
+        if calls == 0 {
+            return "op10_recent=0calls".into();
+        }
+        let handler = (self.handler_us - last.handler_us) / calls;
+        let rpc = (self.rpc_us - last.rpc_us) / calls;
+        format!("op10_recent={calls}calls handler={handler}us rpc_recent={rpc}us")
+    }
+}
+
 #[cfg(test)]
 mod rollout_cost_tests {
     use super::RolloutCost;
+
+    #[test]
+    fn op10_interval_excludes_previous_cold_start_and_handles_idle() {
+        use super::Op10Latency;
+        let mut previous = Op10Latency::default();
+        let cold = Op10Latency { calls: 1, handler_us: 17000, rpc_us: 18000 };
+        assert_eq!(cold.interval(&mut previous), "op10_recent=1calls handler=17000us rpc_recent=18000us");
+        assert_eq!(cold.interval(&mut previous), "op10_recent=0calls");
+        let total = Op10Latency { calls: 3, handler_us: 18200, rpc_us: 19400 };
+        assert_eq!(total.interval(&mut previous), "op10_recent=2calls handler=600us rpc_recent=700us");
+    }
 
     #[test]
     fn discounted_lane_wire_gain() {
@@ -2978,10 +3009,9 @@ pub struct Search {
     gpu_q_explore: std::collections::VecDeque<usize>,
     gpu_q_escape: std::collections::VecDeque<usize>,
     gpu_q_window: (u32, u32),
-    gpu_ts_calls: u64,
-    gpu_ts_us: u64,
+    gpu_latency: Op10Latency,
+    gpu_last_log: Op10Latency,
     gpu_ts_pack_us: u64,
-    gpu_ts_rpc_us: u64,
     gpu_ts_deltas: u64,
     gpu_ts_picks: u64,
     gpu_ts_rej: u64,
@@ -3640,10 +3670,9 @@ impl Search {
             gpu_q_explore: std::collections::VecDeque::new(),
             gpu_q_escape: std::collections::VecDeque::new(),
             gpu_q_window: (0, 0),
-            gpu_ts_calls: 0,
-            gpu_ts_us: 0,
+            gpu_latency: Op10Latency::default(),
+            gpu_last_log: Op10Latency::default(),
             gpu_ts_pack_us: 0,
-            gpu_ts_rpc_us: 0,
             gpu_ts_deltas: 0,
             gpu_ts_picks: 0,
             gpu_ts_rej: 0,
@@ -4808,11 +4837,11 @@ impl Search {
             self.archive.invalidate_gpu_sync();
             return None;
         };
-        self.gpu_ts_rpc_us += rpc_us;
+        self.gpu_latency.rpc_us += rpc_us;
         self.gpu_ts_pack_us += pack_us;
         self.gpu_ts_deltas += rows;
-        self.gpu_ts_calls += 1;
-        self.gpu_ts_us += gpu_us as u64;
+        self.gpu_latency.calls += 1;
+        self.gpu_latency.handler_us += gpu_us as u64;
         self.gpu_ts_picks += picks.len() as u64;
 
         let mut rejected_now = Vec::new();
@@ -7361,7 +7390,7 @@ impl Search {
     /// v129: Compact Thompson Sampling diagnostics (per-selector-arm yield,
     /// selected-cell visit histogram, temporal quartile focus, active window health
     /// & top-10 cell concentration, and operator frame share).
-    pub fn thompson_telemetry(&self) -> String {
+    pub fn thompson_telemetry(&mut self) -> String {
         const ARM_NAMES: [&str; 9] = ["route", "explore", "escape", "trial", "frontier", "riding", "port", "seed", "gpu_ts"];
         let arms: Vec<String> = self
             .arm_stats
@@ -7441,7 +7470,8 @@ impl Search {
                 format!("{}:{:.0}%", crate::inputs::Operator::ALL[i].name(), pct)
             })
             .collect();
-        let gpu_tag = if self.gpu_ts_calls > 0 {
+        let gpu_tag = if self.gpu_latency.calls > 0 {
+            let recent = self.gpu_latency.interval(&mut self.gpu_last_log);
             let rej_pct = if self.gpu_ts_picks > 0 {
                 100.0 * self.gpu_ts_rej as f64 / self.gpu_ts_picks as f64
             } else {
@@ -7449,13 +7479,13 @@ impl Search {
             };
             let ga = &self.operators[Operator::Ga.index()];
             format!(
-                " | gpu_op10={}calls/{}us(rej={:.1}%) dirty={} pack={}us rpc={}us ts_frontier={} ts_arrivals={} reserved={} recent1024={} win_quart={win_quart:?} ga_f_per_rollout={}",
-                self.gpu_ts_calls,
-                self.gpu_ts_us / self.gpu_ts_calls,
+                " | gpu_op10={}calls/{}us(rej={:.1}%) dirty={} pack={}us rpc={}us ts_frontier={} ts_arrivals={} reserved={} recent1024={} win_quart={win_quart:?} ga_f_per_rollout={} {recent}",
+                self.gpu_latency.calls,
+                self.gpu_latency.handler_us / self.gpu_latency.calls,
                 rej_pct,
-                self.gpu_ts_deltas / self.gpu_ts_calls,
-                self.gpu_ts_pack_us / self.gpu_ts_calls,
-                self.gpu_ts_rpc_us / self.gpu_ts_calls,
+                self.gpu_ts_deltas / self.gpu_latency.calls,
+                self.gpu_ts_pack_us / self.gpu_latency.calls,
+                self.gpu_latency.rpc_us / self.gpu_latency.calls,
                 self.ts_frontier, self.ts_arrivals, self.gpu_reserved, self.gpu_recent,
                 ga.frames / ga.rollouts.max(1)
             )
