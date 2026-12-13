@@ -33,6 +33,12 @@ CASES = {
                                (1, 60, -80, 0x2000), (1, 60, -80, 0x6000), (12, 60, -80)]),
     "walk": (TRACK, 3471, 10, LOAD + [(16, 80, 0)]),
     "diagonal": (TRACK, 3471, 0, [(13, 80, 70), (41, 0, 0)]),
+    "west_lip_overlap": (TRACK, 3531, -56, [(3, 0, 0), (10, 80, -10), (16, 10, -80),
+                                            (1, 10, -80, 0x2000), (1, 10, -80, 0x6000),
+                                            (9, 10, -80), (8, 0, 0)]),
+    "west_corner_gap78": (TRACK, 3531, -52, [(3, 0, 0), (8, 80, 0), (15, 24, -80),
+                                             (1, 24, -80, 0x2000), (1, 24, -80, 0x6000),
+                                             (15, 24, -80)]),
     "edge": (BULLY, 3769, 0, HIT + [(16, 0, 80), (75, 0, 0)]),
     "slope": (BULLY, 3769, 0, BRIDGE + [(167, 0, 0)]),
     "bully_pole": (BULLY, 3769, 0, POLE),
@@ -46,7 +52,12 @@ def replay(j, gen, case):
     if struct.unpack_from("<I", header, 24)[0] < cut or len(raw) < 1024 + 4 * cut:
         raise ValueError(f"Short prefix in {name}")
     source = [j.GamePad(*pad) for pad in struct.iter_unpack(">Hbb", raw[1024:1024 + 4 * cut])]
-    pads = source[:3394] + [j.NEUTRAL_PAD] * wait + source[3394:cut]
+    if wait >= 0:
+        pads = source[:3394] + [j.NEUTRAL_PAD] * wait + source[3394:cut]
+    else:
+        if name != TRACK or 80 + wait < 0:
+            raise ValueError("Negative wait only trims v8 neutral pad block")
+        pads = source[:3314] + [j.NEUTRAL_PAD] * (80 + wait) + source[3394:cut]
     for count, x, y, *buttons in holds:
         pads.extend([j.GamePad(buttons[0] if buttons else 0, x, y)] * count)
     if any(p.button & 0x8000 for p in pads[2960:]):
@@ -87,7 +98,7 @@ def replay(j, gen, case):
             row.update(normal=vec(obj(84) + 244), track=vec(obj(85) + 160),
                        platform=slot(j.read_u32(s.base, mario + 0x214)),
                        rider=vec(mario + 160))
-            if 3517 <= f <= 3526:
+            if 3514 <= f <= 3526:
                 row["cell"] = sq.surfaces(j, s.base, {0: "static", obj(84): "pyramid",
                                                       obj(85): "track"}, s.pos[0], s.pos[2])
         else:
@@ -119,6 +130,56 @@ def clean_release(a, b):
             and b["floor"] is not None and b["floor"][:2] == [85, 0] and b["hp"] == a["hp"])
 
 
+def gap78_squish_pixels(row):
+    """Return integer (x, z, gap) on Track where find_floor rejects Pyramid top (>78u) and find_ceil hits Pyramid."""
+    cell = row.get("cell")
+    if not cell or "track" not in row:
+        return []
+    trk_y = int(row["track"][1] + 205)
+    if trk_y <= -3071:
+        return []
+    pyr_floors = [s for s in cell if s[0] == "pyramid" and s[1] == 0]
+    pyr_ceils = [s for s in cell if s[0] == "pyramid" and s[1] == 1]
+    trk_floors = [s for s in cell if s[0] == "track" and s[1] == 0]
+    pixels = []
+    for z in range(-306, -294):
+        for x in range(-2260, -1600):
+            on_trk = any(
+                (s[5] - z) * (s[6] - s[3]) - (s[3] - x) * (s[8] - s[5]) >= 0
+                and (s[8] - z) * (s[9] - s[6]) - (s[6] - x) * (s[11] - s[8]) >= 0
+                and (s[11] - z) * (s[3] - s[9]) - (s[9] - x) * (s[5] - s[11]) >= 0
+                for s in trk_floors
+            )
+            if not on_trk:
+                continue
+            ce_h = None
+            for s in pyr_ceils:
+                if ((s[5] - z) * (s[6] - s[3]) - (s[3] - x) * (s[8] - s[5]) <= 0
+                        and (s[8] - z) * (s[9] - s[6]) - (s[6] - x) * (s[11] - s[8]) <= 0
+                        and (s[11] - z) * (s[3] - s[9]) - (s[9] - x) * (s[5] - s[11]) <= 0):
+                    h = -(x * s[12] + z * s[14] + s[15]) / s[13]
+                    if (trk_y + 80) - (h + 78.0) <= 0.0:
+                        ce_h = h
+                        break
+            if ce_h is None:
+                continue
+            gap = ce_h - trk_y
+            if not (0.0 <= gap <= 150.0):
+                continue
+            blocked = False
+            for s in pyr_floors:
+                if ((s[5] - z) * (s[6] - s[3]) - (s[3] - x) * (s[8] - s[5]) >= 0
+                        and (s[8] - z) * (s[9] - s[6]) - (s[6] - x) * (s[11] - s[8]) >= 0
+                        and (s[11] - z) * (s[3] - s[9]) - (s[9] - x) * (s[5] - s[11]) >= 0):
+                    h = -(x * s[12] + z * s[14] + s[15]) / s[13]
+                    if trk_y >= h - 78.0:
+                        blocked = True
+                        break
+            if not blocked:
+                pixels.append((x, z, round(gap, 2)))
+    return pixels
+
+
 def capture(path, export):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "jp_port"))
     import jp_core as j
@@ -139,14 +200,31 @@ def capture(path, export):
         if case in export:
             if case in ("track_lip", "cross", "early", "angled"):
                 ok = any(map(on_lip, rows)) and all(r["hp"] == 0x880 for r in rows)
+                prefix = "v9"
+            elif case == "west_lip_overlap":
+                ok = (any(r["f"] == 3515 and r["floor"] and r["floor"][:2] == [85, 0]
+                          and r["pos"][0] <= -2210 and -306 <= r["pos"][2] <= -304
+                          and r["normal"][2] >= .40 for r in rows)
+                      and all(r["hp"] == 0x880 for r in rows))
+                prefix = "v10"
+            elif case == "west_corner_gap78":
+                ok = (any(r["f"] == 3515 and r["normal"][0] >= .24 and r["normal"][2] >= .375
+                          for r in rows)
+                      and any(r["f"] == 3516 and r["floor"] and r["floor"][:2] == [85, 0]
+                              and r["pos"][0] <= -2170 and -306 <= r["pos"][2] <= -298
+                              for r in rows)
+                      and all(r["hp"] == 0x880 for r in rows))
+                prefix = "v10"
             elif case == "slope":
                 ok = len(hits(rows)) == 4 and rows[hits(rows)[-1] - rows[0]["f"]]["floor"][3] < .8
+                prefix = "v9"
             else:
                 ok = (len(hits(rows)) >= 3 and rows[-1]["action"] == "0x100345"
                       and rows[-1]["used"] == 67 and rows[-1]["pos"][1] > -1887)
+                prefix = "v9"
             if not ok:
                 raise ValueError(case)
-            target = sq.RUN / f"v9_{case}_f{len(pads)}_jp.m64"
+            target = sq.RUN / f"{prefix}_{case}_f{len(pads)}_jp.m64"
             if target.exists():
                 raise FileExistsError(target)
             j.save_m64(str(target), header, pads)
@@ -239,7 +317,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("capture", "analyse"))
     parser.add_argument("path", type=Path)
-    parser.add_argument("--export", nargs="+", choices=("track_lip", "cross", "early", "angled", "slope", "bully_pole"), default=[])
+    parser.add_argument("--export", nargs="+", choices=("track_lip", "cross", "early", "angled", "west_lip_overlap", "west_corner_gap78", "slope", "bully_pole"), default=[])
     args = parser.parse_args()
     if args.mode == "capture":
         capture(args.path, args.export)
