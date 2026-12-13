@@ -1,7 +1,7 @@
 {
   "version": "jp",
   "name": "Bitfs0xAJpAtlas",
-  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. Explores pyramid tilting, track-platform boarding, real-Bully squish cancels (SquishState + Tech::SquishCancel), pole climbs, and pipe entry to L33A1 under --forbid-buttons A.",
+  "doc": "Bowser in the Fire Sea (BitFS) 0xA (A-Button Challenge) Atlas for JP. Combines the ABC Trials Pause stack (Pause::DiveRecover, Pause::GtPhase + zero-grid PauseGtLens) and A-free Inverse stack (GoTo, Arc, DynGeo, SpeedBuild, PusherClip, EnemyLure) with pyramid tilting, track-platform boarding, squish cancels, seesaw crest, pole climbs, and Bowser 2 pipe entry to L33A1 under --forbid-buttons A.",
   "atlas": {
     "kind": "Root",
     "name": "Bitfs0xAJpAtlas",
@@ -10,6 +10,7 @@
       "key_red_coins": false,
       "key_holding": false,
       "exclude_directives": [
+        "Tech::BljAny",
         "WallKick::Climb",
         "TripleJumpWallKick::Climb",
         "WallKick::SideFlip",
@@ -81,10 +82,16 @@
         "name": "Course_BitFS",
         "doc": "BitFS 0xA main course stage (L19A1): tilting pyramids, track platform, small bullies, squish-cancel recovery, poles, and Bowser 2 warp pipe.",
         "params": {
+          "level": 19,
+          "area": 1,
+          "grid_log2": 6,
+          "key_yaw_quad": true,
+          "y_grid_log2": 7,
+          "stage_bonus": 32,
           "bound_directives": [
             {
               "kind": "Inverse::DynGeo",
-              "weight": 3,
+              "weight": 5.0,
               "target": {
                 "kind": "ElevatorRide",
                 "slot": 75
@@ -92,7 +99,7 @@
             },
             {
               "kind": "Inverse::DynGeo",
-              "weight": 2,
+              "weight": 4.0,
               "target": {
                 "kind": "SeesawPitch",
                 "slot": 73,
@@ -101,20 +108,12 @@
             },
             {
               "kind": "Inverse::Arc",
-              "weight": 2,
+              "weight": 4.0,
               "target": {
                 "kind": "Platform",
                 "beh_hint": "bhvActivatedBackAndForthPlatform"
               }
-            }
-          ],
-          "level": 19,
-          "area": 1,
-          "grid_log2": 6,
-          "key_yaw_quad": true,
-          "y_grid_log2": 7,
-          "stage_bonus": 32,
-          "bound_directives": [
+            },
             {
               "kind": "Inverse::GoTo",
               "weight": 5.0,
@@ -184,8 +183,42 @@
               }
             },
             {
+              "kind": "Inverse::Arc",
+              "weight": 6.0,
+              "target": {
+                "kind": "Box",
+                "min": [
+                  3380.0,
+                  -1280.0,
+                  -200.0
+                ],
+                "max": [
+                  3730.0,
+                  -1278.0,
+                  815.0
+                ]
+              }
+            },
+            {
               "kind": "Inverse::GoTo",
               "weight": 6.0,
+              "target": {
+                "kind": "Box",
+                "min": [
+                  2663.0,
+                  -1126.0,
+                  103.0
+                ],
+                "max": [
+                  3072.0,
+                  -1124.0,
+                  512.0
+                ]
+              }
+            },
+            {
+              "kind": "Inverse::Arc",
+              "weight": 5.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -236,7 +269,7 @@
             },
             {
               "kind": "Inverse::GoTo",
-              "weight": 3.0,
+              "weight": 4.0,
               "target": {
                 "kind": "Box",
                 "min": [
@@ -253,17 +286,28 @@
             }
           ],
           "directive_weights": {
+            "Pause::DiveRecover": 10.0,
+            "Pause::GtPhase": 8.0,
+            "Inverse::GoTo": 14.0,
+            "Inverse::Arc": 14.0,
+            "Inverse::DynGeo": 16.0,
+            "Inverse::SpeedBuild": 10.0,
+            "Inverse::PusherClip": 12.0,
+            "Inverse::EnemyLure": 12.0,
             "BitFS::PyramidOscillate": 18.0,
+            "BitFS::SeesawCrest": 24.0,
             "Tech::SquishCancel": 24.0,
-            "Platform::Board": 32.0,
-            "Platform::Ride": 28.0,
+            "Platform::Board": 28.0,
+            "Platform::Ride": 24.0,
             "Seesaw::Board": 20.0,
             "Pipe::Enter": 24.0,
             "Tech::LedgeSkip": 16.0,
             "Bully::PushOff": 12.0,
             "Tech::SafeLand": 8.0,
-            "Pole::Climb": 4.0,
+            "Pole::Climb": 6.0,
             "Enemy::Defeat": 2.0,
+            "Platform::ApexJump": 0.0,
+            "Tech::BljAny": 0.0,
             "Mission::BowserCourse": 0.0,
             "BowserStage::Enter": 0.0,
             "WallKick::Climb": 0.0,
@@ -274,8 +318,7 @@
             "Coin::Collect": 0.0,
             "RedCoin::Next": 0.0,
             "Mission::ReachRedCoinStar": 0.0,
-            "Star::Collect": 0.0,
-            "BitFS::SeesawCrest": 24.0
+            "Star::Collect": 0.0
           },
           "progress": {
             "kind": "spline",
@@ -370,6 +413,16 @@
                   }
                 },
                 {
+                  "kind": "Inverse::DynGeo",
+                  "weight": 4,
+                  "target": {
+                    "kind": "PyramidTilt",
+                    "slot": 84,
+                    "nx": 0.34,
+                    "nz": 0.42
+                  }
+                },
+                {
                   "kind": "Inverse::Arc",
                   "weight": 2,
                   "target": {
@@ -453,6 +506,22 @@
             "name": "BitFSTrackPlatformPhase",
             "doc": "Moving track only. Distinguish lip approach, clearance, squish, release and ride.",
             "params": {}
+          },
+          {
+            "kind": "PauseGtLens",
+            "name": "BitFSPyramidTrackPauseGt",
+            "doc": "Zero-grid GT modulo 16 phase lens on the Pyramid 2 -> Track lip transfer threshold; enables Pause::GtPhase with zero dwell-wrap loops.",
+            "params": {
+              "level": 19,
+              "area": 1,
+              "center": [
+                -1780.0,
+                -3000.0,
+                -220.0
+              ],
+              "radius": 230.0,
+              "gt_mod": 16
+            }
           },
           {
             "kind": "Near",
