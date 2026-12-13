@@ -38,8 +38,9 @@ pub struct ThompsonDelta {
     pub frames: u32,
     pub lane_hash: u32,
     /// `bit 0 = eligible (!dominated && !busy && !sp.dominated)`, `bit 1 = off_route`.
+    /// Bits 2..6 = observed cost weight (0..16), 7..30 = mean simulated frames.
     pub flags: u32,
-    /// Normalized frontier / guide / milestone progress prior in `[0.0, 1.0]`.
+    /// Reserved legacy progress word. Always zero for v139.
     pub prog: f32,
 }
 
@@ -332,7 +333,7 @@ pub fn connect_thompson_from_env() -> Option<Arc<GpuSidecarClient>> {
 
 impl GpuSidecarClient {
     /// v131 Op 10 (`GPU_THOMPSON_BATCH`): incrementally sync dirty cells (32 B each) into
-    /// VRAM and run exact full-archive CUDA Beta sampling (50% global frontier-aware top-K
+    /// VRAM and run cost-aware CUDA Beta sampling (50% global top-K
     /// + 50% true 2-level hierarchical GPU Lens Thompson across all active `(group, lane)`).
     #[allow(clippy::too_many_arguments)]
     pub fn thompson_batch(
