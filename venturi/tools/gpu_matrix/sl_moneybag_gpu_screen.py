@@ -32,16 +32,16 @@ def schedule(trace):
     return offsets
 
 
-def floor_patch(floors, origin):
-    """Rasterize only the integer find_floor coordinates reachable in one tick."""
+def floor_patch(floors, origin, radius=20):
+    """Rasterize integer find_floor coordinates around a bag or meadow tile."""
     x, y, z = map(int, origin)
-    dx, dz = np.mgrid[-20:21, -20:21]
+    dx, dz = np.mgrid[-radius:radius+1, -radius:radius+1]
     xx, zz = dx + x, dz + z
-    patch = np.full((41, 41, 3), np.nan, np.float32)
+    patch = np.full((*xx.shape, 3), np.nan, np.float32)
     for vertices, plane in floors:
         v = np.array(vertices).reshape(3, 3)
-        if (v[:, 0].min() > x+20 or v[:, 0].max() < x-20 or
-                v[:, 2].min() > z+20 or v[:, 2].max() < z-20):
+        if (v[:, 0].min() > x+radius or v[:, 0].max() < x-radius or
+                v[:, 2].min() > z+radius or v[:, 2].max() < z-radius):
             continue
         inside = np.isnan(patch[..., 0])
         for (a, _, b), (c, _, d) in zip(v, np.roll(v, -1, axis=0)):
@@ -67,11 +67,11 @@ def rng_step(s):
     return torch.where((a & 1) != 0, b ^ 0x8180, torch.where(b == 43605, 0, b ^ 0x1ff4))
 
 
-def pop_seeds(seeds, offsets, nxt):
+def pop_seeds(seeds, offsets, nxt, bits=16):
     # Binary lifting works even for seeds outside the main 65114-cycle.
-    state = seeds[:, None]
+    state = seeds[:, None] if seeds.ndim == 1 else seeds
     jump = nxt
-    for bit in range(16):
+    for bit in range(bits):
         state = torch.where((offsets & (1 << bit)) != 0, jump[state], state)
         jump = jump[jump]
     return state
@@ -135,12 +135,10 @@ class Meadow:
         speed, up, yaw = draws(state, self.nxt)
         speed = speed.float() * (20 / 65536)
         vy = up.float() * (40 / 65536) + 17
-        x, y, z = self.xyz.unbind(1)
+        x, y, z = self.xyz.unbind(-1)
         vx = speed * self.sine[yaw >> 4]
         vz = speed * self.sine[(yaw >> 4) + 1024]
-        ix = (x + vx).int() - x.int() + 20
-        iz = (z + vz).int() - z.int() + 20
-        floor, ax, az = self.patch[self.bag, ix, iz].unbind(-1)
+        floor, ax, az = self.floor(x, z, vx, vz)
         y1 = (y + vy).maximum(floor)
         near = y1.int() < floor.int() + 37
         u, v = vx + ax, vz + az
@@ -151,6 +149,11 @@ class Meadow:
         vx = speed * self.sine[yaw >> 4]
         vz = speed * self.sine[(yaw >> 4) + 1024]
         return torch.stack((x + vx, y1, z + vz, vy, yaw), -1), vx, vz
+
+    def floor(self, x, z, vx, vz):
+        ix = (x + vx).int() - x.int() + 20
+        iz = (z + vz).int() - z.int() + 20
+        return self.patch[self.bag, ix, iz].unbind(-1)
 
     def direct_table(self):
         """Row s contains the newborns for RNG s at each independent bag."""
