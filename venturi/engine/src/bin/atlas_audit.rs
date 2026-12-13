@@ -21,6 +21,37 @@ use venturi::objective::Tree;
 use venturi::util::load_m64;
 use sm64_binds::GamePad;
 
+/// Count each lens once per distinct replay bucket, even for multi-field keys.
+/// This is a reference-replay diagnostic, independent of archive occupancy.
+fn lens_bucket_counts(tree: &Tree, keys: &HashSet<Box<[Entry]>>) -> BTreeMap<String, usize> {
+    let mut counts = BTreeMap::new();
+    let mut seen = HashSet::new();
+    for key in keys {
+        seen.clear();
+        for &(id, _, _) in key.iter() {
+            let inst = &tree.insts[id as usize];
+            if seen.insert(id) && !matches!(inst.kind.as_str(), "Root" | "Stage") {
+                *counts.entry(id).or_default() += 1;
+            }
+        }
+    }
+    counts.into_iter().map(|(id, count)| {
+        let inst = &tree.insts[id as usize];
+        let name = inst.name.as_deref().unwrap_or(&inst.kind);
+        (format!("{name}#{id}"), count)
+    }).collect()
+}
+
+#[test]
+fn lens_counts_are_per_bucket() {
+    let t = Tree::load(r#"{"kind":"Root","params":{},"children":[{"kind":"Lens","name":"Edge","params":{}}]}"#).unwrap();
+    let keys = HashSet::from([
+        vec![(0, 0, 1), (1, 0, 1), (1, 1, 0)].into_boxed_slice(),
+        vec![(0, 0, 2)].into_boxed_slice(),
+    ]);
+    assert_eq!(lens_bucket_counts(&t, &keys), BTreeMap::from([("Edge#1".into(), 1)]));
+}
+
 fn fmt_key(tree: &Tree, key: &[Entry]) -> String {
     let mut parts = Vec::new();
     for &(oid, fld, val) in key {
@@ -298,6 +329,7 @@ fn audit_tas(opts: TasAuditOpts<'_>) -> Result<()> {
                     serde_json::json!({
                         "frames": fr,
                         "distinct_buckets": set.len(),
+                        "lens_bucket_counts": lens_bucket_counts(&tree, set),
                         "compression": *fr as f64 / set.len().max(1) as f64,
                     }),
                 )
