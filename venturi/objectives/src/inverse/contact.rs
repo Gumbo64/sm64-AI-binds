@@ -80,10 +80,23 @@ impl Contact {
             let mut aim = self.target;
             let mut b = 0;
             if s.held_slot == Some(self.slot) {
+                // For a small box, align the hand instead of Mario's origin.
+                // Ignore stale offsets from a previous or remote grab.
+                let offset = sub(s.holp, s.pos);
+                let place = self.mode == Drop
+                    && obrrt_core::bhv_name(self.id.bhv) == Some("bhvBreakableBoxSmall")
+                    && dist(s.holp, s.pos) < 200.;
+                if place {
+                    aim = sub(aim, offset);
+                }
                 let delta = sub(aim, s.pos);
                 let yaw = s.yaw as f32 * RAD;
                 let along = delta[0] * yaw.sin() + delta[2] * yaw.cos();
-                let close = s.hdist(aim) < 80. && along >= 0.;
+                let close = if place {
+                    dist(s.holp, self.target) < 55.
+                } else {
+                    s.hdist(aim) < 80. && along >= 0.
+                };
                 b = match self.mode {
                     AirThrow if s.action == HOLD_FREEFALL && ready => B_BUTTON,
                     Throw
