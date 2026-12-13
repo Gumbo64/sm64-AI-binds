@@ -1,0 +1,152 @@
+"""Offline GPU regression tests for the Op 10 wire handler. No server required."""
+import struct
+import unittest
+
+import numpy as np
+import torch
+import venturi_gpu_sidecar as gpu
+
+
+def archive(n, lanes=128):
+    rows = np.zeros(n, dtype=gpu.OP10_DELTA_DTYPE)
+    ids = np.arange(n)
+    rows["cell_id"] = rows["frames"] = ids
+    rows["flags"] = 1
+    rows["lane_hash"] = ids % lanes
+    rows["prog"] = ids / n
+    rows["a"] = rows["b"] = 1
+    return rows
+
+
+def posterior(rows, visits, mean):
+    rows["visits"] = visits
+    rows["a"] = (2 + visits) * mean
+    rows["b"] = (2 + visits) * (1 - mean)
+
+
+@unittest.skipUnless(torch.cuda.is_available(), "Op 10 requires CUDA")
+class Thompson(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        torch.cuda.manual_seed(137)
+        cls.engine = gpu.TritonComputeSidecar(warmup=False)
+
+    def request(self, n, rows=None, reset=False, k=64, mode=0, lo=0, hi=0):
+        data = b"" if rows is None else rows.tobytes()
+        hdr = struct.pack(gpu.OP10_HDR_FMT, 137, reset, n, len(data) // 32, lo, hi, k, mode, 0)
+        reply = self.engine.handle_op10(hdr + data)
+        _, count, eligible = struct.unpack_from("<III", reply)
+        ids = np.frombuffer(reply, "<u4", offset=12)
+        self.assertEqual(ids.size, count)
+        self.assertEqual(count, min(k, eligible))
+        return ids
+
+    def sample(self, rows, mode=0):
+        n = len(rows)
+        self.request(n, rows, True, mode=mode)
+        samples = np.stack([self.request(n, mode=mode) for _ in range(96)])
+        self.assertGreater(len(np.unique(np.sort(samples, axis=1), axis=0)), 90)
+        return samples.ravel()
+
+    def test_cold(self):
+        rows = archive(2048)
+        posterior(rows[:1536], 0, .65)
+        posterior(rows[1536:], 1, .35)
+        for mode in range(3):
+            share = np.mean(self.sample(rows, mode) < 1536)
+            print(f"cold {mode=} fresh {share:.1%}")
+            self.assertGreater(share, .75)
+
+    def test_loaded(self):
+        rows = archive(150000)
+        posterior(rows[:140000], 0, .35)
+        posterior(rows[140000:], 8, .65)
+        for mode in range(3):
+            share = np.mean(self.sample(rows, mode) >= 140000)
+            print(f"loaded {mode=} visited {share:.1%}")
+            self.assertGreater(share, .50)
+            self.assertLess(share, .95)
+
+    def test_neutral_prior(self):
+        rows = archive(150000)
+        posterior(rows[140000:], 16, .65)
+        share = np.mean(self.sample(rows) >= 140000)
+        print(f"neutral fresh prior, visited {share:.1%}")
+        self.assertGreater(share, .33)
+
+    def test_single_lane(self):
+        rows = archive(4096, 1)
+        posterior(rows[:4000], 0, .35)
+        posterior(rows[4000:], 8, .65)
+        share = np.mean(self.sample(rows) >= 4000)
+        self.assertTrue(.78 < share < .85)
+
+    def test_stages(self):
+        rows = archive(2816 * 32, 2816)
+        hub = rows["lane_hash"] < 16
+        rows["lane_hash"][~hub] += 0xFFFF0000
+        posterior(rows, 4, .5)
+        share = np.mean(hub[self.sample(rows)])
+        print(f"16 vs 2800 lanes, hub {share:.1%}")
+        self.assertTrue(.18 < share < .31)
+
+    def test_quartiles(self):
+        rows = archive(150000)
+        for q, part in enumerate(np.split(rows, 4)):
+            part["lane_hash"] += q * 128
+            posterior(part, 5, [.50, .48, .39, .17][q])
+        for mode in range(3):
+            shares = np.bincount(self.sample(rows, mode) // 37500, minlength=4) / (96 * 64)
+            print(f"{mode=} quartiles {shares.round(3)}")
+            self.assertGreater(min(shares[:2]), .20)
+            self.assertLess(shares[3], .1)
+            self.assertGreater(min(shares[2:]), .005)
+
+    def test_arm_capacity(self):
+        for count in (0, 1, 7, 8, 16, 17):
+            visits = (torch.arange(17, device="cuda") >= count).float()
+            for k in (1, 8, 17):
+                ids = gpu._visit_topk(torch.rand_like(visits), 1 - visits, visits, k)
+                self.assertEqual(len(ids.unique()), k)
+                self.assertTrue((ids < 17).all())
+
+    def test_group_overflow(self):
+        counts = torch.tensor([1, 1, 4], device="cuda")
+        groups = torch.tensor([0, 1, 2, 2, 2, 2], device="cuda")
+        scores = torch.tensor([.1, .2, .4, .5, .5, .9], device="cuda")
+        draws = torch.tensor([0, 0, 0, 1, 1], device="cuda")
+        ids = gpu._group_winners(scores, groups, counts, draws)
+        self.assertEqual(set(ids.tolist()), {0, 1, 3, 4, 5})
+
+    def test_replay_updates(self):
+        rows = archive(2048)
+        for i in range(6):
+            # Once captured, reverse the advantage without changing membership.
+            posterior(rows[:1024], 8, .9 if i < 3 else .1)
+            posterior(rows[1024:], 8, .1 if i < 3 else .9)
+            ids = self.request(len(rows), rows, reset=i == 0)
+            self.assertGreater(np.mean((ids < 1024) == (i < 3)), .90)
+
+    def test_progress_alone(self):
+        rows = archive(16384)
+        posterior(rows, 4, .5)
+        share = np.mean(self.sample(rows) >= 12288)
+        self.assertTrue(.21 < share < .29)
+
+    def test_cache_refresh(self):
+        rows = archive(100, 2)
+        for i in range(4):
+            ids = self.request(100, rows if not i else None, not i, lo=1, hi=41)
+            self.assertTrue(((ids >= 1) & (ids < 41)).all())
+        ids = self.request(100, lo=50, hi=90)
+        self.assertTrue(((ids >= 50) & (ids < 90)).all())
+        rows["flags"][:50] = 0
+        rows["frames"] += 0x80000000
+        self.assertEqual(len(self.request(100, rows, hi=90)), 0)
+        self.assertTrue((self.request(100, lo=0x80000000) >= 50).all())
+        self.assertEqual(len(self.request(70000, k=1)), 1)
+        self.assertEqual(len(self.request(100, reset=True)), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

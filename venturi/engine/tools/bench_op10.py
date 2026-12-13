@@ -1,4 +1,4 @@
-"""Offline paired Op 10 benchmark. Pass a trusted pre-change sidecar .py as argv[1]."""
+"""Offline Op 10 handler latency. Optionally pass a trusted baseline sidecar .py."""
 import importlib.util
 import statistics
 import struct
@@ -10,56 +10,55 @@ import torch
 import venturi_gpu_sidecar as new
 
 
-def check_group_winners():
-    # Include equal scores, skipped groups and quotas larger than a group.
-    for sizes in ([1, 1, 3], [3, 29, 4000, 1]):
-        counts = torch.tensor(sizes, device="cuda")
-        groups = torch.arange(len(sizes), device="cuda").repeat_interleave(counts)
-        scores = (torch.arange(sum(sizes), device="cuda") % 7).float()
-        draws = torch.tensor([0, 2, 2, 0, 2, 2], device="cuda")
-        order = torch.argsort(scores, descending=True)
-        expected = torch.cat((order[groups[order] == 0][:2], order[groups[order] == 2][:4]))
-        assert torch.equal(new._group_winners(scores, groups, counts, draws), expected)
-
-
-def run(old, n, groups):
+def run(engines, groups, dirty, batch, relane):
+    n = 150_000
     rng = np.random.default_rng(42)
     cells = np.zeros(n, dtype=new.OP10_DELTA_DTYPE)
     cells["cell_id"] = np.arange(n)
     cells["a"], cells["b"] = rng.integers(1, 40, (2, n))
-    cells["visits"] = cells["a"] + cells["b"]
+    cells["visits"] = cells["a"] + cells["b"] - 2
+    cells["a"][:100000] = cells["b"][:100000] = 1
+    cells["visits"][:100000] = 0
     cells["frames"] = np.arange(n)
     cells["lane_hash"] = rng.integers(0, groups, n) * 65536 + rng.integers(0, 128, n)
-    cells["flags"] = rng.integers(0, 4, n)
+    cells["flags"] = 1 + 2 * rng.integers(0, 2, n)
     cells["prog"] = rng.random(n)
-    init = struct.pack(new.OP10_HDR_FMT, 1, 1, n, n, 0, n, 512, 0, 0) + cells.tobytes()
-    engines = [m.TritonComputeSidecar(warmup=False) for m in (old, new)]
+    init = struct.pack(new.OP10_HDR_FMT, 1, 1, n, n, 0, n, batch, 0, 0) + cells.tobytes()
     for engine in engines:
         engine.handle_op10(init)
-    timings = [[], []]
-    for i in range(60):
-        req = struct.pack(new.OP10_HDR_FMT, 1, 0, n, 0, 100, n - 100, 512, i % 3, 0)
-        replies = []
-        for j in (i % 2, 1 - i % 2):
-            torch.cuda.manual_seed(i)
+    timings = [[] for engine in engines]
+    for i in range(120):
+        delta = cells[i * dirty:(i + 1) * dirty].copy()
+        delta["a"] += 1
+        delta["visits"] += 1
+        if relane:
+            delta["lane_hash"] ^= 1
+        req = struct.pack(new.OP10_HDR_FMT, 1, 0, n, dirty, 0, n, batch, i % 3, 0) + delta.tobytes()
+        for j in range(len(engines)):
+            index = (i + j) % len(engines)
             t = time.perf_counter_ns()
-            reply = engines[j].handle_op10(req)
+            reply = engines[index].handle_op10(req)
             elapsed = (time.perf_counter_ns() - t) / 1e6
-            if i >= 10:
-                timings[j].append(elapsed)
-            replies.append(reply[4:])  # exclude elapsed microseconds
-        assert replies[0] == replies[1], (i, n, groups)
-    before, after = map(statistics.median, timings)
-    print(f"{n=} {groups=} {before:.3f} -> {after:.3f} ms ({before/after:.2f}x)")
-    if groups >= 16:
-        assert after < before
+            if i >= 21:
+                timings[index].append(elapsed)
+            assert struct.unpack_from("<II", reply, 4) == (batch, n)
+            ids = np.frombuffer(reply, "<u4", offset=12)
+            assert ids.size == batch and ids.max() < n
+    medians = " -> ".join(f"{statistics.median(t):.3f}" for t in timings)
+    print(f"{n=} {groups=} {dirty=} {batch=} {relane=} median {medians} ms, new p95 {np.percentile(timings[-1], 95):.3f} ms")
+    return statistics.median(timings[-1])
 
 
 if __name__ == "__main__":
-    check_group_winners()
-    spec = importlib.util.spec_from_file_location("baseline", sys.argv[1])
-    baseline = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(baseline)
-    for size in (20000, 150000):
-        for count in (1, 2, 32):
-            run(baseline, size, count)
+    print(torch.cuda.get_device_name())
+    modules = [new]
+    if len(sys.argv) > 1:
+        spec = importlib.util.spec_from_file_location("baseline", sys.argv[1])
+        baseline = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(baseline)
+        modules.insert(0, baseline)
+    engines = [m.TritonComputeSidecar(warmup=False) for m in modules]
+    results = [run(engines, groups, dirty, batch, relane)
+               for dirty, batch, relane in [(0, 512, False), (64, 64, False), (64, 64, True)]
+               for groups in (1, 2, 32)]
+    assert max(results) <= 1.2, results

@@ -101,21 +101,111 @@ def _recv_exact(conn: socket.socket, n: int) -> bytes:
 
 
 def _group_winners(scores, groups, counts, draws):
-    """Return group-major winners, preserving original argsort tie order."""
+    """Honor sampled stage quotas, redistributing overflow to the best remaining lanes."""
     import torch
 
     quotas = torch.zeros_like(counts).scatter_add_(0, draws, torch.ones_like(draws))
     order = torch.argsort(scores, descending=True)
-    ranked_groups = groups.index_select(0, order)
-    by_group = torch.argsort(ranked_groups, stable=True)
+    by_group = torch.argsort(groups.index_select(0, order), stable=True)
     starts = counts.cumsum(0) - counts
-    # groups is already sorted. Compact once for the exact fallback topk size.
     rank = torch.arange(order.numel(), device=order.device) - starts.index_select(0, groups)
-    return order.index_select(0, by_group)[rank < quotas.index_select(0, groups)]
+    # Fixed shape, even if a small stage draws more slots than it has lanes.
+    ranked = order.index_select(0, by_group)
+    priority = scores.index_select(0, ranked) + 2.0 * (rank < quotas.index_select(0, groups))
+    return ranked.index_select(0, priority.topk(min(draws.numel(), order.numel())).indices)
+
+
+def _visit_topk(score, mean, visits, k):
+    """Budget discovery and revisits before comparing any extreme draws."""
+    import torch
+
+    fresh = visits == 0
+    n = fresh.sum()
+    # Fresh has only the inherited parent prior. Compare per-cell means so
+    # a single heavily visited cell cannot set the budget for the whole window.
+    fresh_mean = torch.where(fresh, mean, 0.).sum() / n.clamp_min(1)
+    repeat_mean = torch.where(fresh, 0., mean).sum() / (fresh.numel() - n).clamp_min(1)
+    gap = fresh_mean - repeat_mean
+    cold = 2.0 / (1.0 + visits.sum() / 256.0)
+    share = 0.15 + 0.70 * torch.sigmoid(10.0 * gap + cold)
+    # Stochastic rounding also works for a one-pick request.
+    quota = (k * share + torch.rand((), device=score.device)).long()
+    quota = quota.clamp(min=n + k - fresh.numel(), max=n)
+    arms = torch.stack((score.masked_fill(~fresh, -1.), score.masked_fill(fresh, -1.)))
+    discovery, repeat = arms.topk(k).indices.unbind()
+    return torch.where(torch.arange(k, device=score.device) < quota, discovery, repeat.flip(0))
+
+
+def _sample_cells(sess, topology, batch_k, mode):
+    import torch
+
+    elig_idx, inv_lane, lane_counts, inv_grp, grp_lane_counts = topology
+    n_elig = elig_idx.numel()
+    n_lanes = lane_counts.numel()
+    n_groups = grp_lane_counts.numel()
+    a = sess["a"].index_select(0, elig_idx)
+    b = sess["b"].index_select(0, elig_idx)
+    visits = sess["visits"].index_select(0, elig_idx)
+    mean = a / (a + b)
+
+    # Rust sends a two-count parent prior, potentially asymmetric. Weight
+    # posterior means by visits so fresh priors contribute no lane evidence.
+    lane_tot = torch.zeros(n_lanes, device="cuda").scatter_add_(0, inv_lane, visits)
+    lane_succ = torch.zeros_like(lane_tot).scatter_add_(0, inv_lane, visits * mean)
+    lane_fail = (lane_tot - lane_succ).clamp_min_(0.)
+    disc = 200. / lane_tot.clamp_min(200.)
+    la, lb = 1. + lane_succ * disc, 1. + lane_fail * disc
+    w = 2. * lane_tot / (lane_tot + 8.)
+    a_eb = a + (w * la / (la + lb)).index_select(0, inv_lane)
+    b_eb = b + (w * lb / (la + lb)).index_select(0, inv_lane)
+
+    # Independent draws for both halves. Blend in the posterior mean to
+    # retain yield information even when many Beta samples saturate near 1.
+    ga = torch._standard_gamma(a_eb.expand(2, -1))
+    gb = torch._standard_gamma(b_eb.expand(2, -1))
+    scores = 0.65 * ga / (ga + gb + 1e-12) + 0.35 * (a_eb / (a_eb + b_eb))
+    if mode in (1, 2):
+        flags = sess["flags"].index_select(0, elig_idx)
+        scores += (0.15 if mode == 1 else 0.25) * ((flags & 2) != 0)
+    score, score2 = scores.unbind()
+    k = min(batch_k, n_elig)
+    k1 = max(1, k // 2)
+    k2 = k - k1
+    picks = _visit_topk(score, mean, visits, k1)
+    if k2 and n_lanes > 1:
+        local_ids = torch.arange(n_elig, device="cuda")
+        packed = ((score2 * 8.e8).long() << 32) | local_ids
+        lane_best = torch.full_like(lane_counts, -1)
+        lane_best.scatter_reduce_(0, inv_lane, packed, reduce="amax")
+        lga = torch._standard_gamma(la)
+        lane_ts = lga / (lga + torch._standard_gamma(lb) + 1e-12)
+        lane_scores = lane_ts + 0.20 / (1. + torch.log1p(lane_counts.float()))
+        # Exponential race samples lanes without replacement, proportional
+        # to squared yield. Keep keys bounded for the stage quota priority.
+        weight = lane_scores.square()
+        lane_scores = weight / (weight + torch.empty_like(weight).exponential_())
+        if n_groups > 1:
+            succ = torch.zeros(n_groups, device="cuda").scatter_add_(0, inv_grp, lane_succ)
+            fail = torch.zeros_like(succ).scatter_add_(0, inv_grp, lane_fail)
+            disc = 200. / (succ + fail).clamp_min(200.)
+            gga = torch._standard_gamma(1. + succ * disc)
+            grp_ts = gga / (gga + torch._standard_gamma(1. + fail * disc) + 1e-12)
+            cdf = (grp_ts + 0.05).square().cumsum(0)
+            draws = torch.searchsorted(cdf, torch.rand(k2, device="cuda") * cdf[-1])
+            winners = _group_winners(lane_scores, inv_grp, grp_lane_counts, draws)
+        else:
+            winners = lane_scores.topk(min(k2, n_lanes)).indices
+        local = lane_best.index_select(0, winners) & 0xFFFFFFFF
+        picks = torch.cat((picks, local))
+        k2 -= winners.numel()
+    if k2:
+        picks = torch.cat((picks, _visit_topk(score2, mean, visits, k2)))
+    perm = torch.rand(k, device="cuda").argsort()
+    return elig_idx.index_select(0, picks.index_select(0, perm)).int()
 
 
 class TritonComputeSidecar:
-    """Thread-safe RTX 4080 Triton compute engine serving Ops 8 & 9."""
+    """Thread-safe RTX 4080 Triton compute engine serving Ops 8, 9 and 10."""
 
     def __init__(self, warmup: bool = True):
         self.gpu_lock = threading.Lock()
@@ -286,13 +376,13 @@ class TritonComputeSidecar:
             dev = "cuda"
             sess = {
                 "cap": cap,
+                "membership": np.zeros((cap, 3), dtype="<i4"),
                 "a": torch.ones(cap, dtype=torch.float32, device=dev),
                 "b": torch.ones(cap, dtype=torch.float32, device=dev),
                 "visits": torch.zeros(cap, dtype=torch.float32, device=dev),
                 "frames": torch.zeros(cap, dtype=torch.int64, device=dev),
                 "lane": torch.zeros(cap, dtype=torch.int64, device=dev),
                 "flags": torch.zeros(cap, dtype=torch.int32, device=dev),
-                "prog": torch.zeros(cap, dtype=torch.float32, device=dev),
                 "last_t": time.perf_counter(),
             }
             self._ts_sessions[session_id] = sess
@@ -309,17 +399,23 @@ class TritonComputeSidecar:
                 ("frames", 0, torch.int64),
                 ("lane", 0, torch.int64),
                 ("flags", 0, torch.int32),
-                ("prog", 0.0, torch.float32),
             ):
                 t = torch.full((new_cap,), fill, dtype=dt, device=dev)
                 t[:old_cap].copy_(sess[key])
                 sess[key] = t
+            membership = np.zeros((new_cap, 3), dtype="<i4")
+            membership[:old_cap] = sess["membership"]
+            sess["membership"] = membership
+            # Captured kernels reference the old storage.
+            sess.pop("topology", None)
+            sess.pop("window", None)
+            sess.pop("graphs", None)
             sess["cap"] = new_cap
         sess["last_t"] = time.perf_counter()
         return sess
 
     def handle_op10(self, payload: bytes) -> bytes:
-        """Op 10: Full-Archive Exact GPU Thompson Sampling (Global Top-K + Lens-Stratified)."""
+        """Op 10: Adaptive GPU Thompson sampling over eligible archive cells."""
         import torch
 
         if len(payload) < OP10_HDR_BYTES:
@@ -351,159 +447,87 @@ class TritonComputeSidecar:
             t0 = time.perf_counter()
             sess = self._ensure_ts_session(session_id, max_cid, bool(reset))
             if deltas is not None and deltas.size > 0:
-                idx = torch.from_numpy(deltas["cell_id"].astype(np.int64, copy=False)).to("cuda", non_blocking=True)
-                sess["a"].index_copy_(0, idx, torch.from_numpy(deltas["a"].copy()).to("cuda", non_blocking=True).clamp_(min=1e-3))
-                sess["b"].index_copy_(0, idx, torch.from_numpy(deltas["b"].copy()).to("cuda", non_blocking=True).clamp_(min=1e-3))
-                sess["visits"].index_copy_(0, idx, torch.from_numpy(deltas["visits"].copy()).to("cuda", non_blocking=True))
-                sess["frames"].index_copy_(0, idx, torch.from_numpy(deltas["frames"].astype(np.int64, copy=False)).to("cuda", non_blocking=True))
-                sess["lane"].index_copy_(0, idx, torch.from_numpy(deltas["lane_hash"].astype(np.int64, copy=False)).to("cuda", non_blocking=True))
-                sess["flags"].index_copy_(0, idx, torch.from_numpy(deltas["flags"].astype(np.int32, copy=False)).to("cuda", non_blocking=True))
-                sess["prog"].index_copy_(0, idx, torch.from_numpy(deltas["prog"].copy()).to("cuda", non_blocking=True).clamp_(0.0, 1.0))
+                # Compare only incoming frame/lane/flag words on the host. Pure
+                # posterior updates need neither a GPU readback nor a new sort.
+                raw = deltas.view("<i4").reshape(-1, 8)
+                ids = deltas["cell_id"]
+                membership = sess["membership"]
+                changed = "window" not in sess or not np.array_equal(membership[ids], raw[:, 4:7])
+                if changed:
+                    sess.pop("window", None)
+                    membership[ids] = raw[:, 4:7]
+                # One upload for the eight wire words. Preserve unsigned IDs.
+                words = torch.from_numpy(raw.copy()).to("cuda", non_blocking=True)
+                idx = words[:, 0].long() & 0xFFFFFFFF
+                values = words.view(torch.float32)
+                sess["a"].index_copy_(0, idx, values[:, 1].clamp_min(1e-3))
+                sess["b"].index_copy_(0, idx, values[:, 2].clamp_min(1e-3))
+                sess["visits"].index_copy_(0, idx, values[:, 3])
+                if changed:
+                    sess["frames"].index_copy_(0, idx, words[:, 4].long() & 0xFFFFFFFF)
+                    sess["lane"].index_copy_(0, idx, words[:, 5].long() & 0xFFFFFFFF)
+                    sess["flags"].index_copy_(0, idx, words[:, 6])
+                # Word 7 (guide progress) remains on the wire for compatibility.
 
             n = min(int(n_total), sess["cap"])
             if n <= 0:
                 return struct.pack("<III", 0, 0, 0)
 
-            flags_v = sess["flags"][:n]
-            frames_v = sess["frames"][:n]
-            mask = (flags_v & 1) != 0
-            if from_frame > 0:
-                mask = mask & (frames_v >= from_frame)
-            if to_frame > 0 and to_frame < 0xFFFFFFFF:
-                mask = mask & (frames_v < to_frame)
-
-            elig_idx = torch.nonzero(mask, as_tuple=False).squeeze(1)
-            n_elig = int(elig_idx.numel())
-            if n_elig == 0:
-                return struct.pack("<III", 0, 0, 0)
-
-            a_e = sess["a"].index_select(0, elig_idx)
-            b_e = sess["b"].index_select(0, elig_idx)
-            v_e = sess["visits"].index_select(0, elig_idx)
-            f_e = flags_v.index_select(0, elig_idx)
-            l_e = sess["lane"].index_select(0, elig_idx)
-            p_e = sess["prog"].index_select(0, elig_idx)
-
-            # v132: Lens-Respecting Empirical Bayes + 2-Level Hierarchical GPU Lens Thompson!
-            # Compute each Lens lane's discounted empirical posterior (la, lb) ONCE on GPU,
-            # then shrink each cell's prior toward its OWN Lens lane's empirical yield
-            # (zero spatial/holonomic assumptions; brand-new lanes with lane_tot=0 keep Beta(1,1)).
-            lanes, inv_lane, lane_counts = torch.unique(l_e, sorted=True, return_inverse=True, return_counts=True)
-            n_lanes = int(lane_counts.numel())
-            lane_succ = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
-            lane_fail = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
-            lane_succ.scatter_add_(0, inv_lane, (a_e - 1.0).clamp(min=0.0))
-            lane_fail.scatter_add_(0, inv_lane, (b_e - 1.0).clamp(min=0.0))
-            lane_tot = lane_succ + lane_fail
-            disc = 200.0 / lane_tot.clamp(min=200.0)
-            la = (1.0 + lane_succ * disc).clamp(min=1e-3)
-            lb = (1.0 + lane_fail * disc).clamp(min=1e-3)
-
-            # Empirical Bayes shrinkage prior (w up to 2.0 pseudo-counts from same Lens lane)
-            p_lane = la / (la + lb)
-            w_lane = 2.0 * (lane_tot / (lane_tot + 8.0))
-            p_cell_lane = p_lane.index_select(0, inv_lane)
-            w_cell_lane = w_lane.index_select(0, inv_lane)
-            a_eb = (a_e + w_cell_lane * p_cell_lane).clamp(min=1e-3)
-            b_eb = (b_e + w_cell_lane * (1.0 - p_cell_lane)).clamp(min=1e-3)
-
-            # Exact CUDA Beta sampling across 100% of eligible cells simultaneously!
-            ga = torch._standard_gamma(a_eb)
-            gb = torch._standard_gamma(b_eb)
-            score = ga / (ga + gb + 1e-12)
-            off_route = ((f_e & 2) != 0).to(torch.float32)
-            if mode == 1:  # explore
-                score = score + (0.25 / (1.0 + v_e)) + 0.15 * off_route + 0.08 * p_e
-            elif mode == 2:  # escape
-                score = score + (0.20 / (1.0 + v_e)) + 0.25 * off_route
-            else:  # main thorough mode: unvisited nudge + frontier/guide progress prior
-                score = score + (0.12 / (1.0 + v_e)) + 0.18 * p_e
-
-            k_out = min(batch_k, n_elig)
-            k1 = max(1, k_out // 2)
-            k2 = k_out - k1
-
-            # Half 1: Exact global top-k1 across 100% of eligible cells (zero needle-blindness!).
-            _, top_local = torch.topk(score, k1, largest=True, sorted=False)
-            picks_global = elig_idx.index_select(0, top_local)
-
-            # Half 2: TRUE 2-Level Hierarchical GPU Lens Thompson Sampling!
-            # Level 1: ONE Beta(la, lb) draw per Lens lane (ZERO extreme-value max_N bias).
-            # Level 2: pick the winning cell inside each selected lane from cell-level EB Beta!
-            if k2 > 0:
-                ga2 = torch._standard_gamma(a_eb)
-                gb2 = torch._standard_gamma(b_eb)
-                score2 = ga2 / (ga2 + gb2 + 1e-12)
-                if mode == 1:
-                    score2 = score2 + (0.25 / (1.0 + v_e)) + 0.15 * off_route + 0.08 * p_e
-                elif mode == 2:
-                    score2 = score2 + (0.20 / (1.0 + v_e)) + 0.25 * off_route
+            # Cache only the current window.
+            key = (n, from_frame, to_frame)
+            if sess.get("window") != key:
+                mask = (sess["flags"][:n] & 1) != 0
+                if from_frame:
+                    mask &= sess["frames"][:n] >= from_frame
+                if 0 < to_frame < 0xFFFFFFFF:
+                    mask &= sess["frames"][:n] < to_frame
+                idx = torch.nonzero(mask).flatten()
+                if not idx.numel():
+                    return struct.pack("<III", 0, 0, 0)
+                lanes, inv, counts = torch.unique(
+                    sess["lane"].index_select(0, idx), return_inverse=True, return_counts=True
+                )
+                _, groups, sizes = torch.unique_consecutive(
+                    lanes >> 16, return_inverse=True, return_counts=True
+                )
+                current = (idx, inv, counts, groups, sizes)
+                cached = sess.get("topology")
+                if cached and all(x.shape == y.shape for x, y in zip(cached, current)):
+                    # Same sizes can still mean different cells or stage membership.
+                    for dst, src in zip(cached, current):
+                        dst.copy_(src)
                 else:
-                    score2 = score2 + (0.12 / (1.0 + v_e)) + 0.18 * p_e
-                if n_lanes > 1:
-                    # Level 2 cell-winner per lane: pack (score_q << 24) | local_idx
-                    score_q = (score2.clamp(0.0, 2.5) * 8.0e8).to(torch.int64)
-                    local_ids = torch.arange(n_elig, device="cuda", dtype=torch.int64)
-                    packed = (score_q << 24) | (local_ids & 0xFFFFFF)
-                    lane_best = torch.full((n_lanes,), -1, device="cuda", dtype=torch.int64)
-                    lane_best.scatter_reduce_(0, inv_lane, packed, reduce="amax", include_self=False)
+                    sess["topology"] = current
+                    sess["graphs"] = {}
+                sess["window"] = key
 
-                    # Level 1 true Lens-level posterior Beta(la, lb)
-                    lga = torch._standard_gamma(la)
-                    lgb = torch._standard_gamma(lb)
-                    lane_ts = lga / (lga + lgb + 1e-12)
-
-                    lane_prog = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
-                    lane_prog.scatter_reduce_(0, inv_lane, p_e, reduce="amax", include_self=False)
-                    lane_prog_w = 0.22 if mode == 0 else (0.10 if mode == 1 else 0.0)
-                    rarity = 0.20 / (1.0 + torch.log1p(lane_counts.to(torch.float32)))
-                    lane_scores = lane_ts + lane_prog_w * lane_prog + rarity
-
-                    # v133 Level 0 (Group / Stage stratification): prevent a 2,800-lane course
-                    # (e.g. Course_SL) from starving a 16-lane hub stage (e.g. PreSLPaintingRng,
-                    # 180:1 ratio -> only 1.1% Q1 picks in v132 whole-SL!). When n_groups == 1,
-                    # this reduces identically to v132 2-level Lane -> Cell Thompson.
-                    # Sorted lane IDs already form contiguous high-16-bit groups.
-                    _, inv_grp, grp_lane_counts = torch.unique_consecutive(
-                        lanes >> 16, return_inverse=True, return_counts=True
-                    )
-                    n_groups = int(grp_lane_counts.numel())
-                    if n_groups > 1:
-                        # Group-level discounted Beta posterior from aggregated lane stats
-                        grp_succ = torch.zeros(n_groups, dtype=torch.float32, device="cuda")
-                        grp_fail = torch.zeros(n_groups, dtype=torch.float32, device="cuda")
-                        grp_succ.scatter_add_(0, inv_grp, lane_succ)
-                        grp_fail.scatter_add_(0, inv_grp, lane_fail)
-                        grp_tot = grp_succ + grp_fail
-                        gdisc = 200.0 / grp_tot.clamp(min=200.0)
-                        gga = torch._standard_gamma((1.0 + grp_succ * gdisc).clamp(min=1e-3))
-                        ggb = torch._standard_gamma((1.0 + grp_fail * gdisc).clamp(min=1e-3))
-                        grp_ts = gga / (gga + ggb + 1e-12)
-                        # Sample k2 group slots via Gumbel/multinomial proportional to grp_ts^2
-                        # (smooth Thompson allocation across ALL active Stages/Groups!), then
-                        # take the top lanes inside each Group!
-                        grp_w = (grp_ts + 0.05).pow(2)
-                        grp_draws = torch.multinomial(grp_w, k2, replacement=True)
-                        win_lanes = _group_winners(lane_scores, inv_grp, grp_lane_counts, grp_draws)
-                        n_pick_lanes = int(win_lanes.numel())
-                    else:
-                        n_pick_lanes = min(k2, n_lanes)
-                        _, win_lanes = torch.topk(lane_scores, n_pick_lanes, largest=True, sorted=False)
-                    win_local = lane_best.index_select(0, win_lanes) & 0xFFFFFF
-                    picks_lens = elig_idx.index_select(0, win_local)
-                    if n_pick_lanes < k2:
-                        _, extra = torch.topk(score2, k2 - n_pick_lanes, largest=True, sorted=False)
-                        picks_lens = torch.cat([picks_lens, elig_idx.index_select(0, extra)], dim=0)
-                else:
-                    _, top_local2 = torch.topk(score2, k2, largest=True, sorted=False)
-                    picks_lens = elig_idx.index_select(0, top_local2)
-                picks = torch.cat([picks_global, picks_lens], dim=0)
+            topology = sess["topology"]
+            n_elig = topology[0].numel()
+            graphs = sess["graphs"]
+            signature = (batch_k, mode)
+            if signature not in graphs:
+                # Warm up eagerly. Only capture on repeated stable requests.
+                if len(graphs) >= 3:
+                    graphs.clear()
+                graphs[signature] = None
+                picks = _sample_cells(sess, topology, batch_k, mode)
             else:
-                picks = picks_global
-
-            # Shuffle combined picks so global + lens-stratified interleave smoothly
-            perm = torch.randperm(int(picks.numel()), device="cuda")
-            picks_np = picks.index_select(0, perm).to(torch.int32).cpu().numpy().astype("<u4", copy=False)
+                if graphs[signature] is None:
+                    graph = torch.cuda.CUDAGraph()
+                    # Capture on a private stream without a device-wide barrier.
+                    stream = torch.cuda.Stream()
+                    stream.wait_stream(torch.cuda.current_stream())
+                    with torch.cuda.stream(stream):
+                        graph.capture_begin(capture_error_mode="thread_local")
+                        try:
+                            picks = _sample_cells(sess, topology, batch_k, mode)
+                        finally:
+                            graph.capture_end()
+                    torch.cuda.current_stream().wait_stream(stream)
+                    graphs[signature] = graph, picks
+                graph, picks = graphs[signature]
+                graph.replay()
+            picks_np = picks.cpu().numpy().astype("<u4", copy=False)
             gpu_ms = (time.perf_counter() - t0) * 1000.0
             gpu_us = int(round(gpu_ms * 1000.0))
 
