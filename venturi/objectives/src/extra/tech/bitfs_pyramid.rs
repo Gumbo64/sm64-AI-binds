@@ -19,16 +19,18 @@ use obrrt_core::{ButtonConstraints, Eta, GaBudget, GamePad, Mem, Obj, Objective,
 use std::sync::Arc;
 
 pub const KIND: &str = "BitFS::PyramidOscillate";
-/// Departure `side * nx`: `+X`-biased diagonal load on the lava frontier so
-/// `nx` survives the traverse to the raised west corner while trading 1-for-1
-/// into `nz` (`nx + nz >= 0.72`, live JP steady state `~(0.43, 0.84, 0.32)`
-/// at local `(160, 96)`, safely above lava).
-pub const DEPART_NX: f32 = 0.41;
-/// Departure `nz`: paired with [`DEPART_NX`] for diagonal sum `nx + nz >= 0.72`
-/// (`nz` continues growing `+0.01/frame` while crossing the `+Z` half).
-pub const DEPART_NZ: f32 = 0.31;
+/// Departure `side * nx`: `+X`-heavy load on the lava frontier. The crossing
+/// to the raised west corner costs `0.01` of `nx` per rider tick and gains
+/// `0.01` of `nz`, so the latest clean boarding (`lipsquish::cross_budget`:
+/// 20..21 ticks at `(0.505, 0.205)`, against 10 ticks for the old diagonal
+/// `(0.41, 0.33)`) starts from as much `nx` as the lava allows. Live JP park
+/// at local `(175, 70)`: `~(0.46..0.47, 0.85, 0.25)`, 10+ units above lava.
+pub const DEPART_NX: f32 = 0.45;
+/// Departure `nz`: paired with [`DEPART_NX`] (`nz` keeps growing
+/// `+0.01/frame` while crossing the `+Z` half).
+pub const DEPART_NZ: f32 = 0.24;
 /// Minimum diagonal tilt sum `side * nx + nz` at departure.
-pub const DEPART_SUM: f32 = 0.72;
+pub const DEPART_SUM: f32 = 0.69;
 const CENTER: [f32; 3] = PYRAMID2_PIVOT;
 
 pub struct PyramidOscillate;
@@ -191,13 +193,13 @@ mod tests {
         // nz alone (the v9 lip landings).
         let nz_only = sample(0.06, 0.447);
         assert!(matches!(PyramidOscillate.eta(&nz_only, &start, &mut Mem::default()), Eta::Frames(_)));
-        // Both components (+x/+z diagonal load, nx + nz >= 0.72).
+        // Both components (+x-heavy load, nx + nz >= DEPART_SUM).
         let both = sample(DEPART_NX, DEPART_NZ);
         assert_eq!(PyramidOscillate.eta(&both, &start, &mut Mem::default()), Eta::Done);
         assert!(!PyramidOscillate.base_criteria(&both));
         assert!(DEPART_NX + DEPART_NZ >= DEPART_SUM - 1e-6);
         // Mirror: an existing -x load keeps its side.
-        assert_eq!(PyramidOscillate.eta(&sample(-0.42, DEPART_NZ), &start, &mut Mem::default()), Eta::Done);
+        assert_eq!(PyramidOscillate.eta(&sample(-0.46, DEPART_NZ), &start, &mut Mem::default()), Eta::Done);
         // Progress is monotone in the slower component (when deficit dominates walk).
         let e = |s: &St| obrrt_core::start_eta(&PyramidOscillate, s);
         assert!(e(&sample(0.05, 0.15)) > e(&sample(0.15, 0.20)));
@@ -210,7 +212,7 @@ mod tests {
         s.pos = [CENTER[0], -2920., CENTER[2]];
         let o = s.objects()[0].clone();
         let aim = load_aim(&o, GamePad::default());
-        assert!(aim[0] > CENTER[0] + 100. && aim[2] > CENTER[2] + 100., "{aim:?}");
+        assert!(aim[0] > CENTER[0] + 150. && aim[2] > CENTER[2] + 60., "{aim:?}");
         let genome = GamePad::new(A_BUTTON | B_BUTTON, 0, 0);
         let overlay = PyramidOscillate
             .pad_overlay_with_buttons(ButtonConstraints::new(A_BUTTON | B_BUTTON, Z_TRIG).unwrap())
