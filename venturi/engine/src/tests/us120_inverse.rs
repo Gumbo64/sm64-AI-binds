@@ -114,10 +114,11 @@ fn us120_inverse() -> anyhow::Result<()> {
                 probe.step_game(input)?;
             }
             // At the final charged rung require an actual reflected launch
-            // from generated pads, without feeding any more movie inputs.
+            // from generated pads, without feeding any more movie inputs:
+            // the squish onto the bob that keeps the reflected speed.
             if *family == "DynGeo" && matches!(f, 122203 | 122915 | 123503 | 124105) {
                 let end = read_state(&probe, f + plan.len() as u32, true);
-                assert_eq!(end.action, 0x0102_08B0, "no reflection at {f}");
+                assert_eq!(end.action, 0x0C40_0201, "no reflection at {f}");
                 assert!(end.forward_vel > 400.);
                 assert!(matches!(
                     obj.eta(&end, &s, &mut Default::default()),
