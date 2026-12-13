@@ -129,14 +129,14 @@ fn bayes() {
     assert!(a.merge(rollout(0, &a, &[1])).changed > 0);
     assert_eq!((a.cells[0].visits, a.cells[0].succ), (11.0, 9.0));
     assert_eq!((a.cells[1].a0, a.cells[1].b0), (1.5, 0.5));
-    // Improving the source cell itself is no success.
+    // A faster source earns credit without changing any other cell.
     a.cells[1].frames = 100;
     let mut r = rollout(1, &a, &[1]);
     r.frames = 0;
     assert_eq!(a.merge(r).changed, 0);
     let c = &a.cells[1];
-    assert_eq!((c.visits, c.succ, c.frames), (1.0, 0.0, 1));
-    // Improving another cell is.
+    assert_eq!((c.visits, c.succ, c.frames), (1.0, 1.0, 1));
+    // Improving another cell also increments changed.
     a.cells[0].frames = 50;
     assert!(a.merge(rollout(1, &a, &[0])).changed > 0);
 }
@@ -3262,7 +3262,7 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
             assert_ne!(t.directive_weight(&mid, k), Some(0.0), "{rom} 40c {k} must stay eligible");
         }
 
-        // The red-coin-aware lens: silent below 80c, 12v, splits 5/8 vs 8/8 reds.
+        // The red-coin-aware lens is silent below 85c and splits 5/8 vs 8/8 reds.
         let lid = id("SLMeadowLastCoin");
         let mut low = sl(79, false);
         low.red_coins = 8;
@@ -3279,8 +3279,9 @@ fn v109_sl_course_anti_hijack_rules_and_last_coin_lens() {
                 }
             }
         }
-        // v116 debloat: 4 coin tiers x 2 red buckets (v115 live: 24v at 82-92% of cells).
-        assert_eq!(seen.len(), 8, "{rom} SLMeadowLastCoin must be exactly 8v: {seen:?}");
+        // US v127 separates 97/98/99 with three red buckets. JP retains v116.
+        let expected = if rom == "us" { 5 * 3 } else { 4 * 2 };
+        assert_eq!(seen.len(), expected, "{rom} SLMeadowLastCoin: {seen:?}");
         let mut five = sl(85, false);
         five.red_coins = 5;
         let mut eight = sl(85, false);

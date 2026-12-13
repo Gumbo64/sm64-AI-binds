@@ -185,7 +185,7 @@ fn main() -> Result<()> {
                 for k in 0..720 {
                     let yaw = (k * 91 - 32768) as i16;
                     for &fv0 in &[-55.0f32, 55.0f32] {
-                        let (f, mfv, ep, ea) = eval(g, &sv_base, pos, yaw, fv0, 25);
+                        let (f, mfv, _ep, ea) = eval(g, &sv_base, pos, yaw, fv0, 25);
                         if f >= 20 && ea == ACT_BRAKING && mfv.abs() > 56.5 {
                             // Refine & charge up to 1500f!
                             let (f2, mfv2, ep2, ea2) = eval(g, &sv_base, pos, yaw, fv0, 1500);

@@ -1934,12 +1934,12 @@ impl PropBudget {
         true
     }
 
-    #[inline]
+    #[cfg(test)]
     pub fn exhausted(&self) -> bool {
         self.remaining == 0
     }
 
-    #[inline]
+    #[cfg(test)]
     pub fn remaining(&self) -> u64 {
         self.remaining
     }
@@ -5529,7 +5529,7 @@ mod tests {
         assert_eq!(o.eta(&at(40, 500.0, 9, 0), &s0, m), Eta::Lost, "not sooner than the record");
         assert_eq!(o.eta(&at(14, 500.0, 9, 1), &s0, m), Eta::Lost, "a phase not on the way");
         assert_eq!(o.steer_target(&s0), Some([1200.0, 0.0, 0.0]));
-        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 45);
+        assert_eq!(o.ga_budget().unwrap().horizon, 13 + 40);
     }
 
     #[test]

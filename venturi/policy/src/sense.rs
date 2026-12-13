@@ -498,7 +498,6 @@ impl Default for Block {
 #[derive(Default)]
 pub struct SenseCtx {
     zones: HashMap<(u16, u8), ZoneGeo>,
-    cat: HashMap<u32, u8>,
     scratch: Vec<u32>,
     /// What the last [`SenseCtx::read`] found blocking in the four wall directions
     /// (forward, +0x4000, -0x4000, back); `Sense::wall` holds the distances.

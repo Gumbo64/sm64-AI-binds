@@ -10,9 +10,9 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Result, bail};
 use obrrt_gp::problems::Problem;
-use obrrt_gp::rollout::{Roll, par};
+use obrrt_gp::rollout::par;
 use rand::rngs::SmallRng;
-use rand::{Rng, SeedableRng};
+use rand::Rng;
 use serde::{Deserialize, Serialize};
 use sm64_binds::SM64Game;
 
@@ -390,7 +390,7 @@ impl Inventory {
     /// Produce one candidate by an operator drawn from the adaptive weights.
     pub fn make(&mut self, g: &Gen, r: &mut SmallRng) -> Option<(Pol, String, String, Vec<String>)> {
         let op = self.pick_op(r);
-        let mut body_of = |inv: &mut Inventory, r: &mut SmallRng| -> Option<(String, C)> {
+        let body_of = |inv: &mut Inventory, r: &mut SmallRng| -> Option<(String, C)> {
             let i = inv.draw(r)?;
             let id = inv.entries[i].id.clone();
             inv.bodies.get(&id).map(|p| (id, p.body.clone()))

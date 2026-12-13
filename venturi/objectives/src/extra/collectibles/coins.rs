@@ -899,6 +899,7 @@ impl ShellMeadowSweep {
     }
 
     /// Densest coin/bag target `(target, weighted_neighbours)` (kinematic-biased), or `None`.
+    #[cfg(test)]
     pub fn densest(s: &St) -> Option<([f32; 3], usize)> {
         Self::densest_inner(s).map(|(c, n, _)| (c, n))
     }
@@ -1683,6 +1684,7 @@ const RING_LOOKAHEAD: f32 = 420.0;
 const MONEYBAG_ACT_MOVE_AROUND: i32 = 2;
 const MONEYBAG_ACT_RETURN_HOME: i32 = 3;
 const MONEYBAG_ACT_DISAPPEAR: i32 = 4;
+#[cfg(test)]
 const MONEYBAG_ACT_DEATH: i32 = 5;
 /// Home-walking speed (`MONEYBAG_JUMP_WALK_HOME`, `oForwardVel = 5`).
 const WALK_HOME_SPEED: f32 = 5.0;

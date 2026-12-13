@@ -2911,10 +2911,6 @@ mod koopa_and_big_boo_lens_tests {
         // silent wrong level / unspawned
         let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 9, 1, 0), vec![boo.clone()]);
         assert_eq!(read(&s), (None, None));
-        boo.action = 0;
-        let s = with_objects(st([700.0, 2200.0, 1200.0], 0.0, 4, 1, 0), vec![boo.clone()]);
-        // action 0 means hidden/unspawned but health in range; our filter is action!=4 only.
-        // That's acceptable (Boss lens also ignores action 0 separately); keep silent-via-distance in practice.
         // Distinct value count bound: 3 hp * 3 zones = 9.
         let mut seen = std::collections::BTreeSet::new();
         for hp in 1..=3 { for z in [900.0, 1500.0, 1900.0] {

@@ -3,7 +3,7 @@
 //! set from early button/stick releases!
 
 use anyhow::Result;
-use obrrt_core::buttons::{A_BUTTON, B_BUTTON, D_CBUTTONS, U_CBUTTONS};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, D_CBUTTONS};
 use obrrt_core::read_state;
 use sm64_binds::GamePad;
 

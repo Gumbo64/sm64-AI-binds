@@ -3,7 +3,7 @@
 //! release from Arch3-W (runs/pss_abc_05a_hsg_max.m64).
 
 use anyhow::Result;
-use obrrt_core::buttons::{A_BUTTON, B_BUTTON, D_CBUTTONS, U_CBUTTONS, Z_TRIG};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, D_CBUTTONS, Z_TRIG};
 use obrrt_core::read_state;
 use sm64_binds::GamePad;
 

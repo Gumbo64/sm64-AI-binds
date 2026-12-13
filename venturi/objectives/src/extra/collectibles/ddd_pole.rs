@@ -135,7 +135,6 @@ impl Pole {
         loop {
             if tm <= 20 {
                 let w = (21 - tm).min(rem);
-                tm += w;
                 rem -= w;
             }
             if rem == 0 {
