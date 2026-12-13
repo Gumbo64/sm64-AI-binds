@@ -246,6 +246,64 @@ fn sweep(st: &St) -> Option<std::sync::Arc<dyn obrrt_core::Objective>> {
     out.into_iter().find(|o| o.kind() == "Coins::ShellMeadowSweep" && o.base_criteria(st))
 }
 
+/// Follow the short-hop genome while it is offered. Use the raw policy
+/// list because materialization coalesces identical inputs at rebinds.
+#[test]
+fn short_hop_cloud_from_k42_landing() -> anyhow::Result<()> {
+    let (Some(generator), Some(seed)) = (boot()?, note(SEED)) else { return Ok(()) };
+    let pads = venturi::util::load_m64(seed.to_str().unwrap())?;
+    let (mut game, mut history) = states(generator, &pads, LANDING as usize, LANDING as usize)?;
+    let mut played = Vec::new();
+    while played.len() < 520 && history.last().unwrap().red_coins == 5 {
+        let start = played.len();
+        let obj = sweep(&history[start]).expect("active sweep");
+        let policies = obj.gen0_policies(&history[start]);
+        let (limit, policy) = if bags(&history[start]) > 12 {
+            policies.get(2).unwrap_or(&policies[0])
+        } else {
+            &policies[0]
+        };
+        let mut mem = obrrt_core::Mem::default();
+        obj.eta(&history[start], &history[start], &mut mem);
+        while played.len() < 520 && played.len() - start < *limit {
+            let pad = policy.pad(&history[start..], &played[start..]);
+            game.step_game(pad)?;
+            played.push(pad);
+            let s = read_state(&game, LANDING + played.len() as u32, true);
+            assert_eq!(s.cam_selection & 4, 4);
+            assert!(s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL));
+            let eta = obj.eta(&s, &history[start], &mut mem);
+            history.push(s);
+            if !matches!(eta, obrrt_core::Eta::Frames(_)) {
+                break;
+            }
+        }
+    }
+    for t in [33, 38, 50, 80, 110, 130, 160] {
+        let s = &history[t];
+        eprintln!("short hop t+{t}: {} coins, {} bags, fv={:.1}", s.coins, bags(s), s.forward_vel);
+    }
+    let end = history.last().unwrap();
+    let before = &history[history.len() - 2];
+    eprintln!("short hop f{} {}c r{} -> f{} {}c r{}", before.frame, before.coins, before.red_coins, end.frame, end.coins, end.red_coins);
+    assert_eq!((before.coins, before.red_coins, end.coins, end.red_coins), (93, 5, 95, 6));
+    assert_eq!(end.frame, before.frame + 1);
+    assert_eq!((end.level, end.area, end.stars), (10, 1, 89));
+    let mut movie = pads;
+    movie.extend_from_slice(&played);
+    replay_parity(generator, &movie, end)?;
+    if let Ok(dir) = std::env::var("K42_OUT") {
+        venturi::speed::write_m64(&format!("{dir}/k42_short.m64"), &movie)?;
+    }
+    assert!(history[15..33].iter().all(airborne));
+    assert!(history[33..38].iter().all(|s| !airborne(s)));
+    assert!(history[38..50].iter().all(airborne));
+    assert!(history[50..=160].iter().all(|s| !airborne(s)));
+    assert!(history[50].forward_vel >= 28.0);
+    assert!(history[80].coins >= 35 && history[110].coins >= 57);
+    Ok(())
+}
+
 /// A run of the sweep's routed gen-0 policy from the k42 landing.
 struct Run {
     /// Every input from power-on.
@@ -310,7 +368,7 @@ fn routed_run(limit: u32) -> anyhow::Result<Option<Run>> {
 /// - the recorded inputs replay to the same state from power-on.
 ///
 /// It does not reach the red by the WR's f101813: see
-/// `docs/ASTRA_US_SL_K42_HOP2_SWEEP.md` for the measured gap. The frame
+/// `docs/ASTRA_US_SL_K42_HOP1_SYNC.md` for the measured gap. The frame
 /// asserted here is a regression bound on the zero-search seed, not a claim.
 #[test]
 fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
@@ -318,8 +376,8 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     let at = |t: u32| &run.states[(t as usize).min(run.states.len() - 1)];
     let end = run.states.last().unwrap();
     eprintln!(
-        "routed k42 (no search): coins t+50={} t+80={} t+110={} t+130={} t+185={} | bags t+30={} t+45={} t+50={} t+80={} | red6={:?} end f{} coins={} reds={}",
-        at(50).coins, at(80).coins, at(110).coins, at(130).coins, at(185).coins,
+        "routed k42 (no search): coins t+50={} t+80={} t+110={} t+130={} t+160={} | bags t+30={} t+45={} t+50={} t+80={} | red6={:?} end f{} coins={} reds={}",
+        at(50).coins, at(80).coins, at(110).coins, at(130).coins, at(160).coins,
         bags(at(30)), bags(at(45)), bags(at(50)), bags(at(80)), run.red6, end.frame, end.coins, end.red_coins
     );
     let land = at(0);
@@ -330,7 +388,7 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     assert!(bags(at(45)) <= 14, "lost the stack: {} bags at t+45", bags(at(45)));
     assert!(bags(at(50)) <= 12 && bags(at(80)) <= 3);
     assert!(at(50).coins >= 22 && at(80).coins >= 26);
-    assert!(at(110).coins >= 48 && at(130).coins >= 56);
+    assert!(at(110).coins >= 48 && at(130).coins >= 56 && at(160).coins >= 78);
     // Never off the shell, never out of the course.
     for s in &run.states {
         assert_eq!(s.cam_selection & 4, 4, "camera mode at f{}", s.frame);
@@ -349,11 +407,16 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
 
     // The inputs alone reproduce it from power-on.
     let Some(generator) = boot()? else { return Ok(()) };
+    replay_parity(generator, &run.pads, end)
+}
+
+fn replay_parity(generator: &SM64GameGenerator, pads: &[GamePad], end: &St) -> anyhow::Result<()> {
     let mut game = generator.create_game()?;
-    for &pad in &run.pads {
+    for &pad in pads {
         game.step_game(pad)?;
     }
-    let replay = read_state(&game, run.pads.len() as u32, false);
+    assert_eq!(pads.len(), end.frame as usize);
+    let replay = read_state(&game, pads.len() as u32, false);
     assert_eq!((replay.coins, replay.red_coins, replay.pos, replay.rng_seed), (end.coins, end.red_coins, end.pos, end.rng_seed));
     assert_eq!((replay.stars, replay.cam_selection & 4), (89, 4));
     Ok(())
