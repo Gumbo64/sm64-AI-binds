@@ -490,14 +490,14 @@ def gpu_rng_ttc_screen(
             _triton_rng_ttc_sim_kernel[grid](
                 t_seeds, t_end_rng, t_obj_sig, t_scores, n, HORIZON=horizon, BLOCK_SIZE=block
             )
-            torch.cuda.synchronize()
+            torch.cuda.current_stream().synchronize()
             _WARMED_KERNELS.add(wkey)
 
         t0 = time.perf_counter()
         _triton_rng_ttc_sim_kernel[grid](
             t_seeds, t_end_rng, t_obj_sig, t_scores, n, HORIZON=horizon, BLOCK_SIZE=block
         )
-        torch.cuda.synchronize()
+        torch.cuda.current_stream().synchronize()
         dt = time.perf_counter() - t0
 
         end_rng = t_end_rng.cpu().numpy()
@@ -645,7 +645,7 @@ def gpu_mario_scattershot(
                 t_best_d, t_best_f, t_end_p, t_end_fv,
                 n_trajectories, HORIZON=horizon, GOAL_RADIUS=goal_radius, BLOCK_SIZE=block,
             )
-            torch.cuda.synchronize()
+            torch.cuda.current_stream().synchronize()
             _WARMED_KERNELS.add(wkey)
 
         t0 = time.perf_counter()
@@ -654,7 +654,7 @@ def gpu_mario_scattershot(
             t_best_d, t_best_f, t_end_p, t_end_fv,
             n_trajectories, HORIZON=horizon, GOAL_RADIUS=goal_radius, BLOCK_SIZE=block,
         )
-        torch.cuda.synchronize()
+        torch.cuda.current_stream().synchronize()
         dt = time.perf_counter() - t0
 
         return t_best_d.cpu().numpy(), t_best_f.cpu().numpy(), prng, {
