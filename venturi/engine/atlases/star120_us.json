@@ -5112,6 +5112,7 @@
             "kind": "MoneybagDupeLens",
             "name": "SLMoneybagDupe",
             "params": {
+              "gate_max_coins": 29,
               "level": 10,
               "area": 1,
               "pos": [
@@ -5157,7 +5158,7 @@
           {
             "kind": "SLMeadowHarvest",
             "name": "SLMeadowHarvest",
-            "doc": "v127: pop_tiers=true + min_coins=10 keys loose meadow coin supply (<20 / 20..54 / 55..84 / >=85 or >=75c, <=4v) so fast 1-bag drive-bys never overwrite 15-bag cluster pops across c=10..84. Still gated by SL_MEADOW_MIN_MOVING_COINS=4 + silent_if_star SL:7.",
+            "doc": "West shell harvest only, 30..69c. Four loose supply tiers hand off to the live red approach.",
             "params": {
               "level": 10,
               "area": 1,
@@ -5169,14 +5170,22 @@
                 -800.0,
                 -2400.0
               ],
-              "reach": 2000.0,
-              "min_coins": 10,
+              "reach": 0.0,
+              "min_coins": 30,
+              "gate_max_coins": 69,
+              "shell_only": true,
               "silent_if_star": [
                 "SL:7"
               ],
               "coin_tier": false,
               "pop_tiers": true
             }
+          },
+          {
+            "kind": "SLMeadowRed6Exit",
+            "name": "SLMeadowRed6Exit",
+            "doc": "Shell return east of x=-2000 with five reds. 70..84, 85..92 and 93 coins crossed with alignment to the next live red (6 values).",
+            "params": {}
           },
           {
             "kind": "SLMeadowLastCoin",

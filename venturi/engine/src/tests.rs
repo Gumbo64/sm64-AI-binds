@@ -1727,6 +1727,52 @@ fn unknown_and_retired_oss_env_vars_are_reported() {
 }
 
 #[test]
+fn us_meadow_handoff_keys_the_live_red_approach() {
+    use crate::testutil::{obj, with_objects};
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/atlases/star120_us.json");
+    let report = crate::validate::validate_atlas_file(path).unwrap();
+    assert_eq!((report.errors, report.warnings), (0, 0), "{:?}", report.findings);
+    let t = Tree::load(include_str!("../atlases/star120_us.json")).unwrap();
+    let id = |name| t.insts.iter().find(|i| i.name.as_deref() == Some(name)).unwrap().id as u16;
+    let harvest = id("SLMeadowHarvest");
+    let exit = id("SLMeadowRed6Exit");
+    let mut s = st([-1800., 973., -5176.], 50., 10, 1, 2);
+    s.course = 10;
+    s.action = 0x20810446;
+    s.red_coins = 5;
+    let mut pool = vec![obj("bhvRedCoin", 1, [-510., 973., -5176.])];
+    pool.extend((2..8).map(|i| obj("bhvMovingYellowCoin", i, s.pos)));
+    s = with_objects(s, pool);
+    let mut seen = HashSet::new();
+    for c in 29..=95 {
+        s.coins = c;
+        for yaw in [-16384, 16384] {
+            s.yaw = yaw;
+            let key = t.key(&s);
+            assert_eq!(!of(&key, harvest).is_empty(), (30..=69).contains(&c));
+            let values = of(&key, exit);
+            assert_eq!(!values.is_empty(), (70..=93).contains(&c));
+            seen.extend(values);
+        }
+    }
+    assert_eq!(seen.len(), 6);
+    s.coins = 60;
+    s.action = 0;
+    assert!(of(&t.key(&s), harvest).is_empty());
+    s.coins = 88;
+    assert!(of(&t.key(&s), exit).is_empty());
+    s.action = 0x20810446;
+    s.pos[0] = -2000.;
+    assert!(of(&t.key(&s), exit).is_empty());
+    s.pos[0] = -1800.;
+    s.red_coins = 6;
+    assert!(of(&t.key(&s), exit).is_empty());
+    s.red_coins = 5;
+    s.course_stars[9] = 1 << 6;
+    assert!(of(&t.key(&s), exit).is_empty());
+}
+
+#[test]
 fn validate_atlas_lints_real_and_broken_schemas() {
     use crate::validate::{Severity, validate_atlas_file, validate_atlas_str};
 
