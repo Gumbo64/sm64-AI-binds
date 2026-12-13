@@ -442,6 +442,7 @@ impl Objective for InverseGoTo {
                 let target = v.center();
                 let limit = (s.hdist(target) / 24.).ceil() as usize;
                 let mut policies = Vec::new();
+                edge::add_transfer_policies(s, target, buttons, &mut policies);
                 if let Some(edge) = edge::EdgeRun::detect(s, target, &self.collision.floors)
                     && let Some(policy) = edge.policy(target, buttons)
                 {
@@ -466,9 +467,11 @@ impl Objective for InverseGoTo {
                 // Budget recovery before steering to the next runway.
                 let horizon = if matches!(s.action, 0x0002_0460..=0x0002_0465)
                     || s.action_has(obrrt_core::layout::ACT_FLAG_ON_POLE)
-                    || (rise > 350. && s.hdist(target) < 48.)
+                    || (rise > 100. && s.hdist(target) < 500.)
+                    || crate::moves::water_air::swimming(s)
+                    || s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
                 {
-                    120
+                    180
                 } else {
                     limit.saturating_add(24).min(120)
                 };

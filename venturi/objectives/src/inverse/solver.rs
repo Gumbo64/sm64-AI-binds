@@ -1,6 +1,6 @@
 use crate::moves::{cannon, modes::pad, slope, water_air};
 use obrrt_core::buttons::{
-    A_BUTTON, B_BUTTON, L_CBUTTONS, R_CBUTTONS, R_TRIG, START_BUTTON, Z_TRIG,
+    A_BUTTON, B_BUTTON, L_CBUTTONS, R_CBUTTONS, R_TRIG, START_BUTTON, U_CBUTTONS, Z_TRIG,
 };
 use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLYING, ACT_IN_CANNON};
 use obrrt_core::target::{BoundKind, Point, Volume, add, dot, scale, sub};
@@ -755,7 +755,7 @@ const BURNING_GROUND: u32 = 0x0002_0449;
 
 fn protected_motion(s: &St) -> bool {
     s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
-        || matches!(s.action, BURNING_JUMP | BURNING_GROUND)
+        || matches!(s.action, BURNING_JUMP | 0x0102_08b5 | BURNING_GROUND)
 }
 
 /// A slide may last only one update between ledges. Drive B from the
@@ -765,6 +765,38 @@ pub(crate) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints
         let s = states.last().unwrap();
         let rising = target[1] > s.pos[1] + 8.;
         let ready = inputs.last().map_or(s.prev_button, |p| p.button) & B_BUTTON == 0;
+        if s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
+            let (x, y) = super::edge::shell_stick(s, target);
+            return buttons.apply(GamePad::new(0, x, y));
+        }
+        // Swimming uses body-relative yaw and pitch. B gives a sustained
+        // forward stroke. Release it during the punch to re-arm at idle.
+        if let Some(p) = water_air::swim_pad(water_air::Swim::Tas, s, target, inputs.len()) {
+            if !s.holding && s.pos[1] > water_air::surface(s) + 1. && rising {
+                let (x, y) = crate::moves::camera_stick(s, target);
+                return buttons.apply(GamePad::new(Z_TRIG | U_CBUTTONS, x, y));
+            }
+            let punch = ready && !s.holding && s.action != 0x3000_24e1;
+            let y = if rising && s.pos[1] >= water_air::surface(s) - 1. {
+                0
+            } else {
+                p.stick_y
+            };
+            return buttons.apply(GamePad::new(if punch { B_BUTTON } else { 0 }, p.stick_x, y));
+        }
+        // On a shallow step, C-up brakes the crouch slide. Punch out of
+        // braking, then coast instead of diving off the steep ramp.
+        if rising && water_air::swimming(&states[0]) && !s.holding {
+            let b = match s.action {
+                CROUCH_SLIDE if s.forward_vel > 32. => Some(U_CBUTTONS),
+                crate::extra::tech::hyperbuild::ACT_BRAKING => Some(B_BUTTON),
+                WALKING if s.floor_normal[1] < 0.7 => Some(0),
+                _ => None,
+            };
+            if let Some(b) = b {
+                return buttons.apply(GamePad::new(b, 0, 0));
+            }
+        }
         let attack = !s.holding && ready && match s.action {
             DIVE_SLIDE | STOMACH_SLIDE => true,
             CROUCH_SLIDE => s.forward_vel >= 10.,
@@ -783,8 +815,8 @@ pub(crate) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints
             FREEFALL => {
                 // Directly under a pole target, use the dive impulse to
                 // change a stationary fall into a fast grab.
-                let under_pole = s.forward_vel == 0. && target[1] - s.pos[1] > 350.
-                    && s.objects().iter().any(|o| {
+                let under_pole = s.forward_vel == 0. && target[1] - s.pos[1] > 100.
+                    && states[0].objects().iter().any(|o| {
                         o.bhv_name() == "bhvPoleGrabbing" && s.hdist(o.pos) < 48.
                     });
                 s.vel[1] <= 0. && (s.hdist(target) > 48. || under_pole)
@@ -1170,6 +1202,22 @@ pub(super) fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_stroke_rearms_and_respects_masks() {
+        let target = [0., 100., 400.];
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON, R_TRIG).unwrap();
+        let policy = climb_policy(target, mask);
+        let mut s = St { action: 0x3800_22c0, water_level: 80, ..Default::default() };
+        let stroke = policy.pad(std::slice::from_ref(&s), &[]);
+        assert_eq!(stroke.button, B_BUTTON | R_TRIG);
+        s.action = 0x3000_24e1;
+        assert_eq!(policy.pad(std::slice::from_ref(&s), &[stroke]).button, R_TRIG);
+        s.pos[1] = 20.;
+        assert_eq!(policy.pad(std::slice::from_ref(&s), &[]).button, R_TRIG | Z_TRIG | U_CBUTTONS);
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON | B_BUTTON | Z_TRIG | U_CBUTTONS, 0).unwrap();
+        assert_eq!(climb_policy(target, mask).pad(&[s], &[]).button, 0);
+    }
 
     #[test]
     fn no_a_carry_keeps_hold_or_aligns_holp_before_release() {

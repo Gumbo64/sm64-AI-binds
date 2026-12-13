@@ -215,7 +215,8 @@ use obrrt_core::target::{
 #[derive(Clone, Copy, Debug)]
 enum Checkpoint {
     Contact(u16, ContactMode),
-    Pitch,
+    Pitch(u16),
+    Summit(i32, i32),
     Recover,
     Arc,
 }
@@ -223,7 +224,7 @@ enum Checkpoint {
 /// Each row gives a restored start, an atlas goal, and the observed first
 /// completion frame and rounded height. Only the prefix game reads the movie.
 /// The policy and its replay each start from a clean copy of that game.
-fn check_mid(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
+fn check_climb(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
     let (Ok(rom), Ok(movie)) = (
         std::env::var("ABC_TRIALS_ROM"),
         std::env::var("ABC_TRIALS_REFERENCE"),
@@ -256,7 +257,12 @@ fn check_mid(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
                         slot: q, mode: m, ..
                     },
                 ) => *q == slot && *m == mode,
-                (Pitch, TargetVolume::SeesawPitch { slot: 93, .. }) => true,
+                (Pitch(slot), TargetVolume::SeesawPitch { slot: q, .. }) => slot == *q,
+                (Summit(x, y), t) => {
+                    matches!(b.kind, BoundKind::InverseGoTo | BoundKind::SpeedBuild)
+                        && t.explicit()
+                            .is_some_and(|v| v.center()[..2] == [x as f32, y as f32])
+                }
                 (Recover, _) => {
                     matches!(b.kind, BoundKind::InverseGoTo)
                         && b.target
@@ -279,8 +285,10 @@ fn check_mid(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
         let plans =
             materialize_gen0_policies_with_buttons(obj.as_ref(), &st, &game, &mut probe, mask)?;
         assert!(plans.iter().flatten().all(|p| p.button & A_BUTTON == 0));
-        // These short exits use the second launch policy, which brakes laterally.
-        let plan = usize::from(matches!(goal, Contact(118 | 107 | 106, Launch)));
+        // Use lateral braking on short launches, and direct swimming on water entry.
+        let plan = usize::from(
+            matches!(goal, Contact(118 | 107 | 106, Launch)) || matches!(start, 13945),
+        );
         probe.sync_from(&game)?;
         let mut mem = Default::default();
         let mut eta = obj.eta(&st, &st, &mut mem);
@@ -351,6 +359,11 @@ fn check_mid(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
                 match mode {
                     Throw if slot == 130 => assert!(saw(0x447) && saw(0x80000589)),
                     Throw => assert!(saw(0x442) && saw(0x80000588)),
+                    Drop if slot == 40 => {
+                        assert!(saw(0x383) && saw(0xc008221));
+                        assert!(obrrt_core::dist(last.holp, [-1074., 27682., 4853.]) < 2.);
+                    }
+                    Drop if slot == 44 => assert!(saw(0x383) && saw(0x442) && saw(0x4808459)),
                     AirThrow => {
                         if !states[0].holding {
                             assert!(saw(0x385) && saw(0x442));
@@ -362,13 +375,114 @@ fn check_mid(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
                     _ => unreachable!(),
                 }
             }
-            Pitch => {
-                assert_eq!(last.floor_obj, Some(93));
-                assert!(
-                    last.objects()
-                        .iter()
-                        .any(|o| o.slot == 93 && o.pitch_roll[0] <= -8192)
-                );
+            Pitch(slot) => {
+                assert_eq!(last.floor_obj, Some(slot));
+                assert!(last.objects().iter().any(|o| o.slot == slot
+                    && if slot == 93 {
+                        o.pitch_roll[0] <= -8192
+                    } else {
+                        o.pitch_roll[0] >= 4096
+                    }));
+            }
+            Summit(..) => {
+                let held = |name: &str| {
+                    states.iter().any(|s| {
+                        s.objects()
+                            .iter()
+                            .any(|o| s.held_slot == Some(o.slot) && o.bhv_name() == name)
+                    })
+                };
+                let supported = |slot| states.iter().any(|s| s.floor_obj == Some(slot));
+                match start {
+                    13318 => assert!(saw(0x188088a) && last.action == 0x100088c),
+                    13320 => assert!(saw(0x100342) && saw(0x100343)),
+                    13370 => assert!(saw(0x100344)),
+                    13410 => assert!(saw(0x10208b6) && saw(0x4000471)),
+                    13539 => assert!(saw(0x800034b) && saw(0x54c) && saw(0x54d)),
+                    13945 => assert!(saw(0x300022c2) && saw(0x300024e1)),
+                    14504 => {
+                        assert!(saw(0x300024e1) && last.pos[1] > last.water_level as f32 - 80.)
+                    }
+                    15130 => assert!(saw(0x300024e1) && saw(0x4808459) && saw(0x4000445)),
+                    17796 => assert!(
+                        supported(74) && last.floor_obj == Some(73) && last.held_slot == Some(80)
+                    ),
+                    17932 => assert!(last.floor_obj == Some(73) && last.held_slot == Some(80)),
+                    19680 => assert!(
+                        supported(73) && last.floor_obj == Some(72) && held("bhvWhitePuff2")
+                    ),
+                    20240 => assert!(
+                        saw(0x10008a1) && last.floor_obj == Some(69) && last.held_slot == Some(80)
+                    ),
+                    22694 | 23416 | 30993 => {
+                        assert!(saw(0x188088a) && saw(0x100342) && saw(0x100343))
+                    }
+                    23490 => assert!(saw(0x100343)),
+                    23850 => assert!(saw(0x4000440) && last.action == 0x20810446),
+                    23857 => assert!(
+                        matches!(binding.kind, BoundKind::SpeedBuild)
+                            && last.action == 0x20810446
+                            && last.forward_vel > states[0].forward_vel
+                    ),
+                    24628 if height == 24331 => assert!(
+                        matches!(binding.kind, BoundKind::SpeedBuild)
+                            && last.action == 0x81089b
+                            && last.forward_vel <= -220.
+                    ),
+                    24628 => assert!(saw(0x81089b) && saw(0x100342) && saw(0x100343)),
+                    25121 => assert!(saw(0x10008a6) && last.floor_y == 25187.),
+                    30350 => assert!(
+                        states
+                            .iter()
+                            .all(|s| s.floor_obj == Some(61) && s.held_slot == Some(203))
+                            && saw(0x442)
+                    ),
+                    36748 => assert!(
+                        saw(0x800380)
+                            && saw(0x383)
+                            && last.held_slot == Some(40)
+                            && !last
+                                .objects()
+                                .iter()
+                                .any(|o| o.slot == 40 && o.bhv_name() == "bhvBreakableBoxSmall")
+                    ),
+                    42027 => assert!(held("bhvMistParticleSpawner") && last.held_slot == Some(188)),
+                    42591 => assert!(
+                        !states[0]
+                            .objects()
+                            .iter()
+                            .any(|o| o.bhv_name() == "bhvBreakableBoxSmall")
+                            && held("bhvGoomba")
+                            && last.held_slot == Some(188)
+                            && last
+                                .objects()
+                                .iter()
+                                .any(|o| o.bhv_name() == "bhvBreakableBoxSmall")
+                    ),
+                    52332 => assert!(held("bhvWhitePuff2") && last.held_slot == Some(222)),
+                    54170 => assert!(
+                        saw(0x10008a6)
+                            && saw(0x10208b4)
+                            && saw(0x1904)
+                            && last.stars == 1
+                            && states[0].stars == 0
+                    ),
+                    54289 => assert_eq!(last.floor_obj, Some(33)),
+                    54495 => {
+                        assert!(saw(0x8008a9) && last.floor_obj == Some(34));
+                        assert!(
+                            last.objects().iter().any(|o| o.bhv_name() == "bhvGrandStar"
+                                && o.pos == [1840., 28713., -6752.])
+                        );
+                        for frame in end + 1..=54534 {
+                            probe.step_game(mask.apply(GamePad::default()))?;
+                            let s = read_state(&probe, frame, false);
+                            assert_eq!(s.action, 0, "Grand Star contact at {frame}");
+                            assert_eq!(s.zone(), if frame < 54534 { (9, 1) } else { (25, 1) });
+                        }
+                    }
+                    _ => unreachable!(),
+                }
             }
             Recover => {
                 assert!(matches!(states[0].action, 0x0002_0460..=0x0002_0465));
@@ -385,7 +499,7 @@ fn check_mid(cases: &[(usize, Checkpoint, u32, i32)]) -> anyhow::Result<()> {
 
 #[test]
 fn enemy_launches_and_object_transfers() -> anyhow::Result<()> {
-    check_mid(&[
+    check_climb(&[
         (3367, Contact(134, Board), 3379, 4729),
         (3487, Contact(134, Exit), 3497, 5213),
         (3882, Contact(123, Launch), 3894, 5442),
@@ -409,7 +523,7 @@ fn enemy_launches_and_object_transfers() -> anyhow::Result<()> {
 
 #[test]
 fn moving_surfaces_and_post() -> anyhow::Result<()> {
-    check_mid(&[
+    check_climb(&[
         (9652, Contact(104, Board), 9671, 10327),
         (9752, Contact(103, Board), 9760, 10477),
         (9811, Contact(102, Board), 9825, 10627),
@@ -431,11 +545,11 @@ fn moving_surfaces_and_post() -> anyhow::Result<()> {
 
 #[test]
 fn ledges_balance_and_pole() -> anyhow::Result<()> {
-    check_mid(&[
+    check_climb(&[
         (11216, Arc, 11267, 13448),
         (11435, Arc, 11483, 13656),
         (11526, Contact(93, Board), 11534, 13862),
-        (11680, Pitch, 11700, 13879),
+        (11680, Pitch(93), 11700, 13879),
         (11868, Contact(93, Exit), 11879, 14720),
         (11918, Contact(92, Drop), 11967, 14720),
         (13079, Arc, 13172, 15387),
@@ -444,10 +558,51 @@ fn ledges_balance_and_pole() -> anyhow::Result<()> {
 
 #[test]
 fn knockback_recovery_and_rabbit_ledge() -> anyhow::Result<()> {
-    check_mid(&[
+    check_climb(&[
         (3758, Recover, 3805, 5213),
         (4267, Recover, 4316, 5442),
         (8449, Recover, 8546, 8612),
         (12908, Arc, 12958, 14937),
+    ])
+}
+
+#[test]
+fn summit() -> anyhow::Result<()> {
+    check_climb(&[
+        (13318, Summit(7104, 15572), 13320, 15572),
+        (13320, Summit(7104, 15760), 13367, 15752),
+        (13370, Summit(7104, 15852), 13379, 15852),
+        (13410, Summit(7104, 15836), 13415, 15836),
+        (13539, Summit(7559, 16113), 13582, 16113),
+        (13945, Summit(6765, 16028), 13956, 16020),
+        (14504, Summit(6908, 16063), 14509, 16063),
+        (15130, Summit(6800, 17753), 15150, 17705),
+        (15984, Contact(80, Throw), 16017, 19045),
+        (16840, Contact(80, Pound), 16847, 19303),
+        (17796, Summit(-2410, 21265), 17800, 21235),
+        (17932, Summit(-2316, 21804), 17936, 21785),
+        (19680, Summit(-2300, 21725), 19692, 21726),
+        (20240, Summit(-4180, 22100), 20251, 22113),
+        (22694, Summit(-3846, 23453), 22783, 23445),
+        (23416, Summit(-713, 23853), 23505, 23845),
+        (23490, Summit(-713, 24353), 23572, 24349),
+        (23850, Summit(1770, 23853), 23871, 23853),
+        (23857, Summit(2064, 23929), 23884, 23926),
+        (24628, Summit(2960, 24335), 24637, 24331),
+        (24628, Summit(5499, 24743), 24771, 24735),
+        (25121, Summit(7340, 25187), 25125, 25187),
+        (30350, Summit(6520, 25640), 30420, 25625),
+        (30993, Summit(6801, 26541), 31152, 26533),
+        (31141, Contact(203, Throw), 31276, 26541),
+        (32745, Pitch(53), 32773, 26195),
+        (33136, Contact(44, Drop), 33165, 27129),
+        (35834, Contact(40, Drop), 35850, 27613),
+        (36748, Summit(-992, 27613), 36772, 27613),
+        (42027, Summit(-1202, 27613), 42029, 27609),
+        (42591, Summit(-200, 27613), 42608, 27613),
+        (52332, Summit(-1030, 27818), 52334, 27814),
+        (54170, Summit(650, 28345), 54188, 28345),
+        (54289, Summit(1600, 28345), 54330, 28345),
+        (54495, Summit(1840, 28553), 54511, 28553),
     ])
 }
