@@ -223,6 +223,7 @@ fn wr_meadow_splits_and_model_fidelity() -> anyhow::Result<()> {
     // Stage 1: 93 coins, then the sixth red makes 95, 163 frames after landing.
     assert_eq!(splits.0, Some(WR_RED6));
     assert_eq!((at(WR_RED6 - 1).coins, at(WR_RED6).coins), (93, 95));
+    assert_eq!((bags(at(WR_LANDING + 50)), bags(at(WR_LANDING + 80))), (9, 2));
     // Stage 2: the last two reds and the hundredth coin four frames after
     // the eighth red (one merged cutscene), then out of the course.
     assert_eq!((splits.1, splits.2, splits.3), (Some(101_831), Some(101_939), Some(101_943)));
@@ -279,6 +280,9 @@ fn routed_run(limit: u32) -> anyhow::Result<Option<Run>> {
             break;
         };
         let plans = obrrt_search::ga::materialize_gen0_policies(obj.as_ref(), &st, &game, &mut probe)?;
+        if st.frame == LANDING {
+            assert!(plans.len() >= 2, "stack policies collapsed to one input sequence");
+        }
         let Some(plan) = plans.first().filter(|p| !p.is_empty()) else { break };
         for &pad in plan {
             game.step_game(pad)?;
@@ -306,7 +310,7 @@ fn routed_run(limit: u32) -> anyhow::Result<Option<Run>> {
 /// - the recorded inputs replay to the same state from power-on.
 ///
 /// It does not reach the red by the WR's f101813: see
-/// `docs/FABLE_US_SL_K42_SINGLE_CUTSCENE.md` for the measured gap. The frame
+/// `docs/ASTRA_US_SL_K42_STACK_HOLD.md` for the measured gap. The frame
 /// asserted here is a regression bound on the zero-search seed, not a claim.
 #[test]
 fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
@@ -314,18 +318,21 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     let at = |t: u32| &run.states[(t as usize).min(run.states.len() - 1)];
     let end = run.states.last().unwrap();
     eprintln!(
-        "routed k42 (no search): coins t+50={} t+80={} t+110={} t+140={} t+185={} | bags t+30={} t+45={} t+60={} t+75={} | red6={:?} end f{} coins={} reds={}",
-        at(50).coins, at(80).coins, at(110).coins, at(140).coins, at(185).coins,
-        bags(at(30)), bags(at(45)), bags(at(60)), bags(at(75)), run.red6, end.frame, end.coins, end.red_coins
+        "routed k42 (no search): coins t+50={} t+80={} t+110={} t+130={} t+185={} | bags t+30={} t+45={} t+50={} t+80={} | red6={:?} end f{} coins={} reds={}",
+        at(50).coins, at(80).coins, at(110).coins, at(130).coins, at(185).coins,
+        bags(at(30)), bags(at(45)), bags(at(50)), bags(at(80)), run.red6, end.frame, end.coins, end.red_coins
     );
     let land = at(0);
     assert_eq!((land.level, land.coins, land.red_coins, bags(land)), (10, 10, 5, 29));
 
-    // The bag stack: the sweep flies with it and bursts more than half of
-    // it in 45 frames (the WR has 12 left at that point).
+    // Check both supply and pickups. Chasing the last bags alone can
+    // leave the rider well outside the falling coins.
     assert!(bags(at(45)) <= 14, "lost the stack: {} bags at t+45", bags(at(45)));
+    assert!(bags(at(50)) <= 12 && bags(at(80)) <= 3);
+    assert!(at(50).coins >= 22 && at(80).coins >= 26);
     // Never off the shell, never out of the course.
     for s in &run.states {
+        assert_eq!(s.cam_selection & 4, 4, "camera mode at f{}", s.frame);
         assert!(s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL), "off the shell at f{} (action {:#x})", s.frame, s.action);
         assert_eq!(s.level, 10);
     }
@@ -334,8 +341,10 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     let before = at(red6 - LANDING - 1);
     assert_eq!((before.coins, before.red_coins), (93, 5));
     assert_eq!((end.frame, end.coins, end.red_coins), (red6, 95, 6));
-    assert!(end.cam_selection & 4 != 0, "cf={}", end.cam_selection);
-    assert!(red6 <= LANDING + 400, "the zero-search seed regressed: Red #6 at f{red6}");
+    assert_eq!((end.area, end.stars), (1, 89));
+    let [x, y, z] = end.pos;
+    assert!((-690.0..=-360.0).contains(&x) && (900.0..=1150.0).contains(&y) && (-5490.0..=-5160.0).contains(&z));
+    assert!(red6 <= 101_911, "the zero-search seed regressed: Red #6 at f{red6}");
 
     // The inputs alone reproduce it from power-on.
     let Some(generator) = boot()? else { return Ok(()) };
@@ -345,6 +354,6 @@ fn routed_sweep_from_k42_landing() -> anyhow::Result<()> {
     }
     let replay = read_state(&game, run.pads.len() as u32, false);
     assert_eq!((replay.coins, replay.red_coins, replay.pos, replay.rng_seed), (end.coins, end.red_coins, end.pos, end.rng_seed));
-    assert_eq!(replay.stars, 89);
+    assert_eq!((replay.stars, replay.cam_selection & 4), (89, 4));
     Ok(())
 }
