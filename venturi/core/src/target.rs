@@ -62,6 +62,7 @@ pub enum TargetVolume {
     },
     ActiveStar,
     NearestCoin,
+    NearestRedCoin,
     /// Pose to steer a live enemy toward during its chase branch.
     EnemyPose {
         behavior: String,

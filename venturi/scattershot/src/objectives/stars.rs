@@ -92,6 +92,9 @@ enum OneOrMany {
 
 #[derive(Deserialize)]
 pub struct Params {
+    /// Retain only the spawn action while the star is in flight.
+    #[serde(default)]
+    compact_spawn: bool,
     #[serde(default)]
     bhv: OneOrMany,
     #[serde(default = "step")]
@@ -289,7 +292,7 @@ impl Objective for Collect {
                 // action 1 (linear XZ flight toward oHome) keys horizontal distance
                 // to oHome so parabolic arcs and vertical bounces never oscillate.
                 let sp = if spawned_star(t) && t.action < 3 {
-                    if t.action == 1 {
+                    if t.action == 1 && !self.p.compact_spawn {
                         let hd = ((t.pos[0] - t.home[0]).powi(2) + (t.pos[2] - t.home[2]).powi(2)).sqrt();
                         1 + t.action * 16 + bucket(hd, 200.0).min(15)
                     } else {

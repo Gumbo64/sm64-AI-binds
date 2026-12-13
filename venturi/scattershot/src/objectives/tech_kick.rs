@@ -527,6 +527,9 @@ fn bearing_sector(st: &St, o: &Obj, n: u32) -> i32 {
 /// ```
 #[derive(Deserialize)]
 pub struct GrabRelease {
+    /// Four interaction phases per remaining hit, without bearing or distance grids.
+    #[serde(default)]
+    pub compact: bool,
     #[serde(default = "king_bhv")]
     pub bhv: String,
     #[serde(default = "bob")]
@@ -572,6 +575,14 @@ impl Objective for GrabRelease {
         let kings = objects(st).iter().filter(|o| o.bhv == bhv);
         let held = kings.clone().find(|o| Some(o.slot) == st.held_slot);
         let Some(k) = held.or_else(|| kings.min_by(|a, b| dist(a.pos, st.pos).total_cmp(&dist(b.pos, st.pos)))) else { return };
+        if self.compact {
+            let phase = if held.is_some() { 3 } else if st.action == ACT_GRABBED { 2 }
+                else { i32::from(dist(k.pos, st.pos) < 300.) };
+            cx.put(0, phase);
+            cx.put(5, k.health.clamp(0, 3));
+            cx.all_children();
+            return;
+        }
         cx.put(0, held.is_some() as i32);
         cx.put(1, (st.action == ACT_GRABBED) as i32);
         cx.put(2, bucket(dist(k.pos, st.pos), self.step).min(16));

@@ -349,6 +349,14 @@ pub fn solve_convex_corner_boost(
         if n1_len < 0.9 {
             continue;
         }
+        // The first probe must reach w1 before either wall can push Mario.
+        // Reject distant planes before considering the quadratic wall pairs.
+        if probes.iter().all(|&(height, radius)| {
+            let torso = add(st.pos, [0., height, 0.]);
+            dot(sub(torso, w1.v[0]), w1.n).abs() > max_speed * n1_len + radius + MARGIN
+        }) {
+            continue;
+        }
         for (j, w2) in walls.iter().enumerate() {
             if i == j || w2.kind as u32 == SURFACE_CAMERA_BOUNDARY {
                 continue;
@@ -920,8 +928,19 @@ impl Objective for Clip {
 
 pub(super) fn bind(st: &St, mem: &[u8], binding: &BoundDirective) -> Option<Box<dyn Objective>> {
     let barrier = Barrier::new(&binding.target)?;
-    if !st.controllable() {
+    if !st.controllable() || barrier.side(st.pos) >= 0. {
         return None;
+    }
+    if matches!(binding.kind, BoundKind::Wallclip) {
+        // A one-frame crossing can use current movement or the corner
+        // solver's entry speed plus two pushes of at most two radii each.
+        let reach = (st.forward_vel.abs().max(48.) + 24. + 4. * 50.)
+            .max(st.vel[0].hypot(st.vel[2]))
+            .max(st.slide_vel[0].hypot(st.slide_vel[1]));
+        let along = dot(sub(st.pos, barrier.center), barrier.tangent).abs();
+        if -barrier.side(st.pos) > reach + MARGIN || along > barrier.half[0] + reach + MARGIN {
+            return None;
+        }
     }
     geo::want_static_floors();
     geo::observe_floors(mem, st);

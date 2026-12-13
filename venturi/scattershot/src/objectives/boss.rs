@@ -169,7 +169,9 @@ impl Objective for Boss {
         if held.is_some() {
             cx.put(8, yaw_sector(st.yaw, self.sectors));
             let av = st.angle_vel[1];
-            let spin = if self.spin_step >= 1024.0 {
+            let spin = if self.spin_step <= 0.0 {
+                0
+            } else if self.spin_step >= 1024.0 {
                 bowser_spin_tier(av)
             } else if self.bhv == "bhvBowser" && (av as i32).abs() >= 0xF12 {
                 // Keep fine spin_step bucketing below 0xF12, and isolate >= 0xF12
@@ -307,6 +309,11 @@ mod tests {
             ]));
             field(&k, 1, 9).unwrap()
         };
+        let disabled = Tree::load(
+            r#"{"kind":"Root","children":[{"kind":"Boss","params":{"bhv":"bhvBowser","spin_step":0}}]}"#,
+        ).unwrap();
+        assert_eq!(spin_of(&disabled, 0x1000), 0);
+        assert_eq!(spin_of(&disabled, -0x1000), 0);
         // Explicit 0xF12 super-throw tier for spin_step >= 1024.
         assert_eq!(spin_of(&coarse, 0), 0);
         assert_eq!(spin_of(&coarse, 0x3FF), 0);

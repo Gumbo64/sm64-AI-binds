@@ -424,6 +424,18 @@ impl Objective for InverseGoTo {
         if !matches!(self.kind, BoundKind::InverseGoTo | BoundKind::Arc | BoundKind::Wallkick) {
             return vec![];
         }
+        if matches!(self.kind, BoundKind::InverseGoTo)
+            && matches!(self.pickup, Some(Pickup::Coin))
+            && s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
+            && let Some(volume) = self.nearest_volume(s)
+        {
+            // Keep the shell through the pickup. Dive arcs cannot steer a rider.
+            let target = volume.center();
+            return vec![(64, PadPolicy::new(move |states, _| {
+                let (x, y) = edge::shell_stick(states.last().unwrap(), target);
+                obrrt_core::GamePad::new(0, x, y)
+            }))];
+        }
         self.nearest_volume(s)
             .map_or_else(Vec::new, |volume| solver::dive_policies(s, &volume, self.kind))
     }
