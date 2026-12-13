@@ -34,13 +34,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import multiprocessing
 import os
 import socket
 import struct
 import sys
 import threading
 import time
+from collections import defaultdict
+from concurrent.futures import ProcessPoolExecutor
+from itertools import count
 from typing import Any, Dict, Tuple
+
 import numpy as np
 
 # Ensure `tools/gpu_matrix` is importable regardless of cwd
@@ -106,7 +111,7 @@ def _group_winners(scores, groups, counts, draws):
 
     quotas = torch.zeros_like(counts).scatter_add_(0, draws, torch.ones_like(draws))
     order = torch.argsort(scores, descending=True)
-    by_group = torch.argsort(groups.index_select(0, order), stable=True)
+    by_group = torch.argsort(groups.index_select(0, order).int(), stable=True)
     starts = counts.cumsum(0) - counts
     ranked = order.index_select(0, by_group)
     groups = groups.index_select(0, ranked)
@@ -116,26 +121,49 @@ def _group_winners(scores, groups, counts, draws):
     return ranked.index_select(0, priority.topk(min(draws.numel(), order.numel())).indices)
 
 
+if HAS_GPU:
+    import triton
+    import triton.language as tl
+
+    @triton.jit
+    def _visit_blocks(score, mean, visits, active, arms, sums, n, BLOCK: tl.constexpr):
+        # One pass over the cell vectors for both masked scores and all five
+        # quota statistics. Only block totals need another reduction.
+        block = tl.program_id(0)
+        i = block * BLOCK + tl.arange(0, BLOCK)
+        valid = i < n
+        live = tl.load(active + i, valid, other=0).to(tl.int1)
+        v = tl.load(visits + i, valid, other=0.)
+        m = tl.load(mean + i, valid, other=0.)
+        x = tl.load(score + i, valid, other=0.)
+        fresh = live & (v == 0.)
+        repeat = live & (v != 0.)
+        tl.store(arms + i, tl.where(fresh, x, -1.), valid)
+        tl.store(arms + n + i, tl.where(repeat, x, -1.), valid)
+        tl.store(sums + block * 5, tl.sum(fresh.to(tl.float32), 0))
+        tl.store(sums + block * 5 + 1, tl.sum(repeat.to(tl.float32), 0))
+        tl.store(sums + block * 5 + 2, tl.sum(tl.where(fresh, m, 0.), 0))
+        tl.store(sums + block * 5 + 3, tl.sum(tl.where(repeat, m, 0.), 0))
+        tl.store(sums + block * 5 + 4, tl.sum(v, 0))
+
+
 def _visit_topk(score, mean, visits, k, active=None):
     """Budget discovery and revisits before comparing any extreme draws."""
     import torch
 
     if active is None:
         active = torch.ones_like(visits, dtype=torch.bool)
-    fresh = active & (visits == 0)
-    repeat = active & ~fresh
-    n, repeats = fresh.sum(), repeat.sum()
-    # Fresh has only the inherited parent prior. Compare per-cell means so
-    # a single heavily visited cell cannot set the budget for the whole window.
-    fresh_mean = torch.where(fresh, mean, 0.).sum() / n.clamp_min(1)
-    repeat_mean = torch.where(repeat, mean, 0.).sum() / repeats.clamp_min(1)
-    gap = fresh_mean - repeat_mean
-    cold = 2.0 / (1.0 + visits.sum() / 256.0)
+    blocks = triton.cdiv(score.numel(), 512)
+    sums = score.new_empty((blocks, 5))
+    arms = score.new_empty((2, score.numel()))
+    _visit_blocks[(blocks,)](score, mean, visits, active, arms, sums, score.numel(), BLOCK=512)
+    n, repeats, new_sum, old_sum, total = sums.sum(0).unbind()
+    gap = new_sum / n.clamp_min(1) - old_sum / repeats.clamp_min(1)
+    cold = 2.0 / (1.0 + total / 256.0)
     share = 0.15 + 0.70 * torch.sigmoid(10.0 * gap + cold)
     # Stochastic rounding also works for a one-pick request.
     quota = (k * share + torch.rand((), device=score.device)).long()
-    quota = quota.clamp(min=k - repeats, max=n)
-    arms = torch.stack((score.masked_fill(~fresh, -1.), score.masked_fill(~repeat, -1.)))
+    quota = quota.clamp(min=k - repeats.long(), max=n.long())
     discovery, repeat = arms.topk(k).indices.unbind()
     return torch.where(torch.arange(k, device=score.device) < quota, discovery, repeat.flip(0))
 
@@ -244,6 +272,8 @@ class TritonComputeSidecar:
 
     def __init__(self, warmup: bool = True):
         self.gpu_lock = threading.Lock()
+        self.ts_lock = threading.Lock()
+        self.pad_pool = None
         self.stats_lock = threading.Lock()
         self.start_time = time.perf_counter()
         self.op_stats: Dict[str, Dict[str, float]] = {
@@ -257,6 +287,7 @@ class TritonComputeSidecar:
         if HAS_GPU:
             import torch
             self.device_name = torch.cuda.get_device_name(0)
+            self.ts_stream = torch.cuda.Stream(priority=-1)
         if warmup:
             # Pre-compile common horizons so first live Rust SeedSource call is sub-millisecond!
             gpu_rng_ttc_screen(np.arange(1024, dtype=np.int32), horizon=310)
@@ -374,7 +405,9 @@ class TritonComputeSidecar:
         top_idx = top_idx[np.argsort(rank_key[top_idx])]
 
         top_seeds = prng[top_idx]
-        pads = reconstruct_mario_pads(
+        # The per-frame NumPy loop holds the GIL across many small operations.
+        # In TCP service keep it off the interpreter that submits Op 10.
+        pad_args = dict(
             init_pos=init_pos,
             init_vel=init_vel,
             goal_pos=goal_pos,
@@ -384,6 +417,11 @@ class TritonComputeSidecar:
             floor_y=floor_y,
             wall_lim=wall_lim,
         )
+
+        if self.pad_pool is None:
+            pads = reconstruct_mario_pads(**pad_args)
+        else:
+            pads = self.pad_pool.submit(reconstruct_mario_pads, **pad_args).result()
 
         out = bytearray(struct.pack("<III", gpu_us, top_k, horizon))
         for j, idx in enumerate(top_idx):
@@ -408,11 +446,12 @@ class TritonComputeSidecar:
             if len(self._ts_sessions) >= 4 and session_id not in self._ts_sessions:
                 oldest = min(self._ts_sessions.items(), key=lambda kv: kv[1]["last_t"])[0]
                 del self._ts_sessions[oldest]
-            sess = {"cap": 0, "lanes": {}, "groups": {}, "group_cap": 64,
-                    "lane_data": np.zeros((3, 4096), dtype="<i4"), "graphs": {}, "captures": 0}
+            sess = {"cap": 0, "lanes": defaultdict(count().__next__), "groups": {}, "group_cap": 64,
+                    "lane_data": np.zeros((3, 2048), dtype="<i4"), "graphs": {}, "captures": 0}
             self._ts_sessions[session_id] = sess
         if need_cap > sess["cap"] or not sess["cap"]:
-            cap = max(131072, 1 << (max(1, need_cap) - 1).bit_length())
+            # Keep one stable shape through 100k without sampling 31k extra padding rows.
+            cap = 102400 if need_cap <= 102400 else 1 << (need_cap - 1).bit_length()
             rows = np.zeros((cap, 8), dtype="<i4")
             if sess["cap"]:
                 rows[:sess["cap"]] = sess["rows"]
@@ -438,11 +477,11 @@ class TritonComputeSidecar:
         rebuild = sess.get("window") != (lo, hi) or resize
         if deltas is not None:
             ids = deltas["cell_id"]
-            raw = deltas.view("<i4").reshape(-1, 8).copy()
+            raw = np.frombuffer(deltas, dtype="<i4").reshape(-1, 8).copy()
             # Stable lane ordinals allow new stages to arrive in any order.
             first_new = len(lanes)
             hashes = deltas["lane_hash"].tolist()
-            raw[:, 5] = [lanes.setdefault(h, len(lanes)) for h in hashes]
+            raw[:, 5] = list(map(lanes.__getitem__, hashes))
             if len(lanes) > counts.size:
                 data = np.zeros((3, 1 << (len(lanes) - 1).bit_length()), dtype="<i4")
                 data[:, :counts.size] = sess["lane_data"]
@@ -532,10 +571,13 @@ class TritonComputeSidecar:
             if deltas.size > 0:
                 max_cid = max(max_cid, int(deltas["cell_id"].max()) + 1)
 
-        with self.gpu_lock:
+        # Serialize session mutation and graph replay independently of Ops 8/9.
+        queued = time.perf_counter()
+        with self.ts_lock, torch.cuda.stream(self.ts_stream):
             t0 = time.perf_counter()
             sess = self._ensure_ts_session(session_id, max_cid, bool(reset))
             self._update_ts(sess, deltas, n_total, from_frame, to_frame)
+            updated = time.perf_counter()
             n_elig = sess["eligible"]
             if not n_elig:
                 return struct.pack("<III", 0, 0, 0)
@@ -573,6 +615,8 @@ class TritonComputeSidecar:
         with self.stats_lock:
             st = self.op_stats["op10_thompson_batch"]
             st["calls"] += 1
+            st["total_queue_ms"] = st.get("total_queue_ms", 0.) + (t0 - queued) * 1000.
+            st["total_update_ms"] = st.get("total_update_ms", 0.) + (updated - t0) * 1000.
             st["total_cells_scored"] += n_elig
             st["total_picks"] += int(picks_np.size)
             st["total_gpu_ms"] += gpu_ms
@@ -587,6 +631,10 @@ def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((host, port))
+    # Never fork a live CUDA context. Bound CPU parallelism across clients.
+    eng.pad_pool = ProcessPoolExecutor(max_workers=1, mp_context=multiprocessing.get_context("spawn"))
+    if not no_warmup:
+        eng.pad_pool.submit(os.getpid).result()
     srv.listen(64)
     srv.settimeout(0.5)
     print(f"[venturi_gpu_sidecar] Listening on {host}:{port} (device={eng.device_name}, ops=[1,6,7,8,9,10])", flush=True)
@@ -634,6 +682,7 @@ def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -
         pass
     finally:
         srv.close()
+        eng.pad_pool.shutdown()
         print("[venturi_gpu_sidecar] Shut down cleanly.", flush=True)
 
 
