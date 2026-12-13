@@ -100,6 +100,20 @@ def _recv_exact(conn: socket.socket, n: int) -> bytes:
     return bytes(buf)
 
 
+def _group_winners(scores, groups, counts, draws):
+    """Return group-major winners, preserving original argsort tie order."""
+    import torch
+
+    quotas = torch.zeros_like(counts).scatter_add_(0, draws, torch.ones_like(draws))
+    order = torch.argsort(scores, descending=True)
+    ranked_groups = groups.index_select(0, order)
+    by_group = torch.argsort(ranked_groups, stable=True)
+    starts = counts.cumsum(0) - counts
+    # groups is already sorted. Compact once for the exact fallback topk size.
+    rank = torch.arange(order.numel(), device=order.device) - starts.index_select(0, groups)
+    return order.index_select(0, by_group)[rank < quotas.index_select(0, groups)]
+
+
 class TritonComputeSidecar:
     """Thread-safe RTX 4080 Triton compute engine serving Ops 8 & 9."""
 
@@ -374,7 +388,7 @@ class TritonComputeSidecar:
             # Compute each Lens lane's discounted empirical posterior (la, lb) ONCE on GPU,
             # then shrink each cell's prior toward its OWN Lens lane's empirical yield
             # (zero spatial/holonomic assumptions; brand-new lanes with lane_tot=0 keep Beta(1,1)).
-            _, inv_lane, lane_counts = torch.unique(l_e, return_inverse=True, return_counts=True)
+            lanes, inv_lane, lane_counts = torch.unique(l_e, sorted=True, return_inverse=True, return_counts=True)
             n_lanes = int(lane_counts.numel())
             lane_succ = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
             lane_fail = torch.zeros(n_lanes, dtype=torch.float32, device="cuda")
@@ -449,10 +463,9 @@ class TritonComputeSidecar:
                     # (e.g. Course_SL) from starving a 16-lane hub stage (e.g. PreSLPaintingRng,
                     # 180:1 ratio -> only 1.1% Q1 picks in v132 whole-SL!). When n_groups == 1,
                     # this reduces identically to v132 2-level Lane -> Cell Thompson.
-                    lane_group_raw = torch.zeros(n_lanes, dtype=torch.int64, device="cuda")
-                    lane_group_raw.scatter_(0, inv_lane, l_e >> 16)
-                    _, inv_grp, grp_lane_counts = torch.unique(
-                        lane_group_raw, return_inverse=True, return_counts=True
+                    # Sorted lane IDs already form contiguous high-16-bit groups.
+                    _, inv_grp, grp_lane_counts = torch.unique_consecutive(
+                        lanes >> 16, return_inverse=True, return_counts=True
                     )
                     n_groups = int(grp_lane_counts.numel())
                     if n_groups > 1:
@@ -471,20 +484,7 @@ class TritonComputeSidecar:
                         # take the top lanes inside each Group!
                         grp_w = (grp_ts + 0.05).pow(2)
                         grp_draws = torch.multinomial(grp_w, k2, replacement=True)
-                        grp_quota = torch.bincount(grp_draws, minlength=n_groups)
-                        grp_quota_cpu = grp_quota.cpu().tolist()
-                        # Sort all lanes once by -lane_scores and slice top quota per group
-                        order = torch.argsort(lane_scores, descending=True)
-                        order_grp = inv_grp.index_select(0, order)
-                        win_lane_chunks = [
-                            order[order_grp == gi][:q_g]
-                            for gi, q_g in enumerate(grp_quota_cpu)
-                            if q_g > 0
-                        ]
-                        if win_lane_chunks:
-                            win_lanes = torch.cat(win_lane_chunks, dim=0)
-                        else:
-                            _, win_lanes = torch.topk(lane_scores, min(k2, n_lanes), largest=True, sorted=False)
+                        win_lanes = _group_winners(lane_scores, inv_grp, grp_lane_counts, grp_draws)
                         n_pick_lanes = int(win_lanes.numel())
                     else:
                         n_pick_lanes = min(k2, n_lanes)
@@ -504,7 +504,6 @@ class TritonComputeSidecar:
             # Shuffle combined picks so global + lens-stratified interleave smoothly
             perm = torch.randperm(int(picks.numel()), device="cuda")
             picks_np = picks.index_select(0, perm).to(torch.int32).cpu().numpy().astype("<u4", copy=False)
-            torch.cuda.synchronize()
             gpu_ms = (time.perf_counter() - t0) * 1000.0
             gpu_us = int(round(gpu_ms * 1000.0))
 
