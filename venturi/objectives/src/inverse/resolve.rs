@@ -227,6 +227,7 @@ pub fn bind_for_search(
         TargetVolume::NearestDoor
         | TargetVolume::Warp { .. }
         | TargetVolume::NearestCoin
+        | TargetVolume::NearestRedCoin
         | TargetVolume::ActiveStar => {
             let warp = if let TargetVolume::Warp { id } = target {
                 Some(warp_object(mem, area()?, *id)?)
@@ -244,6 +245,9 @@ pub fn bind_for_search(
                             }
                             TargetVolume::Warp { .. } => Some(object_address(o)) == warp,
                             TargetVolume::NearestCoin => o.interact_type & INTERACT_COIN != 0,
+                            TargetVolume::NearestRedCoin => {
+                                o.interact_type & INTERACT_COIN != 0 && o.bhv_name() == "bhvRedCoin"
+                            }
                             _ => {
                                 o.interact_type & INTERACT_STAR_OR_KEY != 0
                                     && !o.bhv_name().contains("Key")
@@ -261,7 +265,7 @@ pub fn bind_for_search(
                 })?;
             moving = Some(motion(mem, o, false, st.ttc_speed)?);
             pickup = match target {
-                TargetVolume::NearestCoin => Some(Pickup::Coin),
+                TargetVolume::NearestCoin | TargetVolume::NearestRedCoin => Some(Pickup::Coin),
                 TargetVolume::ActiveStar => Some(Pickup::Star(crate::star::star_of(st, o))),
                 _ => None,
             };

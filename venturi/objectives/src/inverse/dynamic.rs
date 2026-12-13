@@ -28,6 +28,83 @@ struct Dynamic {
     weight: f64,
 }
 
+// Solve the remaining ladder as a linear recurrence. Each press multiplies
+// speed by 1.5 before the air update. The last landing uses full back stick.
+fn pedro_stick(s: &St, fv: f32, left: u32, jump: bool) -> (i8, i8) {
+    let mut base = fv;
+    let mut gain = 0.;
+    for k in 0..left {
+        let scale = if (k % 2 == 0) == jump { 1.5 } else { 1. };
+        base = scale * base + if k + 1 == left { 0.85 } else { 2.35 };
+        gain = scale * gain + if k + 1 == left { 0. } else { 1.5 };
+    }
+    // At the Pedro spot the last landing before reflection is at fv -629.6.
+    debug_assert!(left >= 2);
+    let along = ((-629.6 - base) / gain).clamp(-1., 1.);
+    let rel = s.yaw.wrapping_sub(s.cam_yaw) as f32 * std::f32::consts::TAU / 65536.;
+    let mag = 64. * along.abs().sqrt() * along.signum();
+    let raw = |v: f32| (v.round() + 6. * v.signum()) as i8;
+    (raw(mag * rel.sin()), raw(-mag * rel.cos()))
+}
+
+fn pedro_seeds(s: &St, buttons: ButtonConstraints, wait: u32, frames: u32) -> Vec<Vec<GamePad>> {
+    if buttons.forbid & (A_BUTTON | Z_TRIG) != 0 {
+        return vec![];
+    }
+    let (x, y) = crate::moves::stick_dir(
+        s,
+        s.yaw as f32 * std::f32::consts::TAU / 65536. + std::f32::consts::PI,
+    );
+    let mut pads = vec![GamePad::default(); wait as usize];
+    // Preserve the A edge when starting mid-ladder.
+    let held = wait == 0 && s.prev_button & A_BUTTON != 0;
+    let charge = frames - wait;
+    let mut fv = s.forward_vel;
+    for k in 0..charge.saturating_sub(1) {
+        let jump = (k % 2 == 0) != held;
+        let left = charge - k;
+        let (sx, sy) = if wait == 0 && s.forward_vel < -16. {
+            pedro_stick(s, fv, left, jump)
+        } else {
+            (x, y)
+        };
+        let along = super::solver::intended_yaw_for_stick(sx, sy, s.cam_yaw)
+            .map_or(0., |(yaw, mag)| {
+                crate::moves::cannon::coss(yaw.wrapping_sub(s.yaw) as i32) * mag / 32.
+            });
+        fv = fv * if jump { 1.5 } else { 1. } + 2.35 + 1.5 * along;
+        pads.push(GamePad::new(
+            Z_TRIG | if jump { A_BUTTON } else { 0 },
+            sx,
+            sy,
+        ));
+    }
+    // Leave the lip without another jump, then dive into the bob.
+    let yaw = s.yaw as f32 * std::f32::consts::TAU / 65536.;
+    let exit = |angle, button| {
+        let (x, y) = crate::moves::stick_dir(s, yaw + angle);
+        GamePad::new(button, x, y)
+    };
+    // A slight lateral component on the final landing keeps Mario
+    // on the lip. The two exit headings account for quarter-step rounding.
+    [(0.16, -2.1, 1.9), (0.08, 1., 1.7)]
+        .into_iter()
+        .map(|(bias, angle, dive)| {
+            let release = [
+                exit(std::f32::consts::PI + bias, Z_TRIG | A_BUTTON),
+                exit(angle, Z_TRIG),
+                exit(dive, Z_TRIG | B_BUTTON),
+                GamePad::new(Z_TRIG, x, y),
+            ];
+            pads.iter()
+                .copied()
+                .chain(release)
+                .map(|p| buttons.apply(p))
+                .collect()
+        })
+        .collect()
+}
+
 fn pendulum(o: &Obj, s: &St) -> TtcPendulum {
     let accel = (o.value.abs() % 100) as f32;
     TtcPendulum::from_obj_fields(
@@ -108,13 +185,24 @@ pub(super) fn bind(s: &St, mem: &[u8], b: &BoundDirective) -> Option<Box<dyn Obj
             if s.level == 14
                 && s.ttc_speed == TTC_SPEED_RANDOM
                 && s.hdist(PEDRO) < 120.
-                && s.forward_vel.abs() < 16. =>
+                && (s.pos[1] - PEDRO[1]).abs() < 200. =>
         {
             let o = actor(slot, "bhvTTCPendulum")?;
             if !(64..=140).contains(&o.timer) {
                 return None;
             }
-            let hit = pendulum_intercept(pendulum(o, s), 4600., 27, &opening_draw, 64)?;
+            // A restored cell may already be partway through the ladder.
+            // Only resume on the Pedro spot, moving backwards. A fresh setup
+            // still needs the entire run-up before the return swing.
+            let resume = dist(s.pos, PEDRO) < 24. && s.forward_vel < -1.;
+            if !resume && s.forward_vel.abs() >= 16. {
+                return None;
+            }
+            let lead = if resume { 1 } else { 27 };
+            let mut hit = pendulum_intercept(pendulum(o, s), 4600., lead, &opening_draw, 64)?;
+            if resume {
+                hit.wait = 0;
+            }
             (o, Goal::Launch(hit.wait), PEDRO, hit.event_frame)
         }
         _ => return None,
@@ -289,34 +377,19 @@ impl Objective for Dynamic {
         self.gen0_seeds_with_buttons(s, Default::default())
     }
     fn gen0_seeds_with_buttons(&self, s: &St, buttons: ButtonConstraints) -> Vec<Vec<GamePad>> {
-        let mut plan =
-            match self.goal {
-                Goal::Ride(_) => vec![GamePad::default(); self.frames as usize],
-                Goal::Launch(wait) => {
-                    if buttons.forbid & (A_BUTTON | Z_TRIG) != 0 {
-                        return vec![];
-                    }
-                    let (x, y) = crate::moves::stick_dir(
-                        s,
-                        s.yaw as f32 * std::f32::consts::TAU / 65536. + std::f32::consts::PI,
-                    );
-                    let mut pads = vec![GamePad::default(); wait as usize];
-                    pads.extend((0..27).map(|k| {
-                        GamePad::new(Z_TRIG | if k % 2 == 0 { A_BUTTON } else { 0 }, x, y)
-                    }));
-                    // Release Z and steer through the reflection, allowing
-                    // the game to resolve the collision and knockback.
-                    pads.extend([GamePad::new(0, x, y); 3]);
-                    pads
-                }
-                _ => {
-                    let (x, y) = crate::moves::camera_stick(s, self.target);
-                    let n = (s.hdist(self.target) / 24.).ceil().clamp(1., 60.) as usize;
-                    let mut pads = vec![GamePad::new(0, x, y); n];
-                    pads.resize(n + self.frames as usize, GamePad::default());
-                    pads
-                }
-            };
+        let mut plan = match self.goal {
+            Goal::Ride(_) => vec![GamePad::default(); self.frames as usize],
+            Goal::Launch(wait) => {
+                return pedro_seeds(s, buttons, wait, self.frames);
+            }
+            _ => {
+                let (x, y) = crate::moves::camera_stick(s, self.target);
+                let n = (s.hdist(self.target) / 24.).ceil().clamp(1., 60.) as usize;
+                let mut pads = vec![GamePad::new(0, x, y); n];
+                pads.resize(n + self.frames as usize, GamePad::default());
+                pads
+            }
+        };
         for p in &mut plan {
             *p = buttons.apply(*p)
         }
