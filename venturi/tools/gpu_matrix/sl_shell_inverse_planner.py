@@ -5,6 +5,32 @@ import json
 from pathlib import Path
 
 
+# US headless behaviour pointers. Keep enemy drops separate from Moneybag coins.
+YELLOW, RED, SPINDRIFT = 0x7F7AD0, 0x7FB210, 0x7F84C0
+
+
+def scatter_margin(origin_x, burst_frame, red_frame, delay=4, mario_speed=65):
+    """Optimistic X overlap in units, assuming a normal shell crossing.
+
+    A coin first seen at burst_frame has moved once. The collision for
+    red_frame + delay uses the preceding state. Ignore drag, Z and height.
+    Each contact allows 37 (Mario) + 100 (coin) units of horizontal slack.
+    """
+    steps = red_frame + delay - burst_frame
+    if delay < 1 or steps < 0 or mario_speed < 0:
+        raise ValueError("invalid pickup window")
+    return origin_x + steps * 10 + delay * mario_speed + 2 * 137 - 4750
+
+
+def nearest_yellow_xz(pos, approach, coins):
+    """Horizontal distance only. Overlap still requires height and tangibility."""
+    from math import dist
+
+    drops = (o for o in approach.values() if o["behavior"] == YELLOW)
+    distances = (dist(pos[::2], o["pos"][::2]) for o in (*drops, *coins.values()))
+    return min(distances, default=None)
+
+
 def trace(rom, movie, start, end, out, coast=None, guide=None, bank=None, hop=None):
     from sl_moneybag_trace import BAG, COIN, POOL, geometry, jc
 
@@ -34,14 +60,14 @@ def trace(rom, movie, start, end, out, coast=None, guide=None, bank=None, hop=No
             continue
         if frame == start:
             tables = geometry(base)
-        bags, coins = {}, {}
+        bags, coins, approach = {}, {}, {}
         if state.level == 10:
             for slot in range(240):
                 a = POOL + slot * jc.OBJECT_SIZE
                 if not jc.read_i16(base, a + jc.OBJ_activeFlags):
                     continue
                 behavior = jc.read_u32(base, a + jc.OBJ_behavior)
-                if behavior not in (BAG, COIN):
+                if behavior not in (BAG, COIN, YELLOW, RED, SPINDRIFT):
                     continue
                 obj = {
                     "pos": [jc.read_f32(base, a + jc.OBJ_oPosX + j) for j in (0, 4, 8)],
@@ -51,6 +77,8 @@ def trace(rom, movie, start, end, out, coast=None, guide=None, bank=None, hop=No
                 }
                 if behavior == BAG:
                     bags[slot] = dict(obj, hop=jc.read_i32(base, a + 0xF4))
+                elif behavior != COIN:
+                    approach[slot] = dict(obj, behavior=behavior)
                 else:
                     coins[slot] = dict(
                         obj,
@@ -77,6 +105,8 @@ def trace(rom, movie, start, end, out, coast=None, guide=None, bank=None, hop=No
                 "stars": state.stars,
                 "count": state.coins,
                 "bags": bags,
+                "approach": approach,
+                "yellow_xz": nearest_yellow_xz(state.pos, approach, coins),
                 "coins": coins,
             }
         )
@@ -480,7 +510,7 @@ def hops(data, device):
     return {f: p[lane].tolist() for f, p in controls.items()}
 
 
-def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False):
+def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False, merge=False):
     """Measure midlevel-0f stick options on the actual pickup timeline."""
     import sys
     from sl_moneybag_trace import jc
@@ -493,6 +523,8 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False):
         pads[101714:] = jc.load_m64(guide)[1][101736:101812]
     end = 102397 if returning else 101790
     lower = 102275 if returning else 101590
+    if merge:
+        lower, end = 101786, 101950
     if not lower <= start < stop < end or len(pads) < end:
         raise ValueError("expected k42 harvest range")
     raw = [(p.button, p.stick_x, p.stick_y) for p in pads]
@@ -512,10 +544,18 @@ def pickup_bank(rom, movie, start, stop, out, guide=None, returning=False):
                 span[:len(edits)] = [jc.GamePad(*e) for e in edits]
                 counts = {}
                 hit = None
+                previous = state.coins
                 for frame, pad in enumerate(span, i + 1):
                     game.step_game(pad)
                     if not state.camera_selection_flags & 4:
                         break
+                    if merge:
+                        if state.coins != previous:
+                            counts[frame] = state.coins
+                            previous = state.coins
+                        if state.coins >= 100 and hit is None:
+                            hit = frame
+                        continue
                     if frame in (101678, 101714, 101741, 101756, 101778, 101790):
                         counts[frame] = state.coins
                     if returning and frame in (102361, 102380, end):
@@ -545,6 +585,51 @@ def direct_heading(frame, guide):
     return 17400 + 32768 * braking, 0x8000 if jump else 0
 
 
+def reverse_heading(frame):
+    """Fixed shell turn for the 97-coin approach, in world yaw units."""
+    return max(-16384, 26900 - 2048 * max(0, frame - 101919))
+
+
+def skip_probe(rom, movie, out, reverse=False):
+    """Replay a single stick edit on the direct movie through the red-star freeze."""
+    import math
+    from sl_moneybag_trace import jc
+
+    if out.exists():
+        raise FileExistsError(out)
+    hdr, pads = jc.load_m64(movie)
+    end = 101941 if reverse else 101932
+    if len(pads) < end:
+        raise ValueError("expected the direct k42 movie through the freeze")
+    pads = pads[:end]
+    p = pads[101786]
+    if (p.button, p.stick_x, p.stick_y) != (0, -103, 58):
+        raise ValueError("unexpected direct input at index 101786")
+    pads[101786] = jc.GamePad(0, -95, 58)
+    gen = jc.SM64GameGenerator.new(rom.read_bytes())
+    game = gen.create_game()
+    state = jc.FastState(game, jc.US)
+    checks = {101786: 88, 101816: 93, 101839: 95, 101857: 97,
+              end - 5: 97, end - 4: 99, end: 99}
+    for frame, pad in enumerate(pads, 1):
+        if reverse and frame > 101906:
+            angle = (reverse_heading(frame) - state.lakitu_yaw) * math.tau / 65536
+            # Keep all camera inputs and release A to stay on the ground.
+            pad = jc.GamePad(pad.button & ~0x8000, raw_stick(math.sin(angle)),
+                             raw_stick(-math.cos(angle)))
+            pads[frame - 1] = pad
+        game.step_game(pad)
+        if frame >= 101786 and not state.camera_selection_flags & 4:
+            raise ValueError(f"camera mode changed at {frame}")
+        if frame in checks and (state.level, state.stars, state.coins) != (10, 89, checks[frame]):
+            raise ValueError(f"unexpected pickup state at {frame}")
+    jc.save_m64(out, hdr, pads, rom="us")
+
+
+def raw_stick(v):
+    return round(110 * v) + (6 if v > 0 else -6)
+
+
 def direct(rom, movie, data, out):
     """Replay the fixed k42 route from 88 coins through SL star 7."""
     import math
@@ -564,14 +649,11 @@ def direct(rom, movie, data, out):
     if (state.level, state.stars, state.coins, state.rng) != (10, 89, 88, 0x9996):
         raise ValueError("unexpected meadow endpoint")
 
-    def raw(v):
-        return round(110 * v) + (6 if v > 0 else -6)
-
     for frame in range(101787, 102033):
         if frame <= 101928:
             yaw, button = direct_heading(frame, guide)
             angle = (yaw - state.lakitu_yaw) * math.tau / 65536
-            pad = jc.GamePad(button, raw(math.sin(angle)), raw(-math.cos(angle)))
+            pad = jc.GamePad(button, raw_stick(math.sin(angle)), raw_stick(-math.cos(angle)))
         else:
             pad = jc.GamePad(0x8000 if frame <= 102030 else 0, 0, 0)
         pads.append(pad)
@@ -628,13 +710,21 @@ def main():
     mode = bank.add_mutually_exclusive_group()
     mode.add_argument("--guide", type=Path, help="use aligned WR after 101714")
     mode.add_argument("--returning", action="store_true", help="measure star 91 by f102397")
+    mode.add_argument("--merge", action="store_true", help="record coin changes through f101950")
+    probe = sub.add_parser("skip", help="replay the one-yellow skip on the direct movie")
+    for key in ("rom", "movie", "out"):
+        probe.add_argument(key, type=Path)
+    probe.add_argument("--reverse", action="store_true", help="turn back toward the scatter")
     route = sub.add_parser("direct", help="play f101786 to star 90 using a WR trace")
     for key in ("rom", "movie", "data", "out"):
         route.add_argument(key, type=Path)
     args = parser.parse_args()
+    if args.command == "skip":
+        skip_probe(args.rom, args.movie, args.out, args.reverse)
+        return
     if args.command == "pickups":
         pickup_bank(
-            args.rom, args.movie, args.start, args.stop, args.out, args.guide, args.returning
+            args.rom, args.movie, args.start, args.stop, args.out, args.guide, args.returning, args.merge
         )
         return
 

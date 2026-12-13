@@ -153,6 +153,30 @@ class ShellTests(unittest.TestCase):
 
 
 class PlannerTests(unittest.TestCase):
+    def test_four_tick_scatter_margin(self):
+        self.assertEqual(sl.scatter_margin(3802, 101907, 101928), -164)
+        self.assertEqual(sl.scatter_margin(3802, 101907, 101934), -104)
+        self.assertGreater(sl.scatter_margin(3795, 101878, 101939), 0)
+        with self.assertRaises(ValueError):
+            sl.scatter_margin(3802, 101907, 101900)
+
+    def test_nearest_yellow_excludes_red_and_enemy(self):
+        approach = {
+            1: dict(behavior=sl.SPINDRIFT, pos=[0, 0, 0]),
+            2: dict(behavior=sl.RED, pos=[1, 0, 0]),
+            3: dict(behavior=sl.YELLOW, pos=[3, 200, 4]),
+        }
+        self.assertEqual(sl.nearest_yellow_xz([0, 0, 0], approach, {}), 5)
+        coins = {4: dict(pos=[0, 300, 2])}
+        self.assertEqual(sl.nearest_yellow_xz([0, 0, 0], approach, coins), 2)
+        self.assertIsNone(sl.nearest_yellow_xz([0, 0, 0], {}, {}))
+
+    def test_reverse_heading_turn_and_clamp(self):
+        self.assertEqual(sl.reverse_heading(101919), 26900)
+        self.assertEqual(sl.reverse_heading(101920), 24852)
+        self.assertEqual(sl.reverse_heading(101940), -16108)
+        self.assertEqual(sl.reverse_heading(101941), -16384)
+
     def test_relative_turns_use_live_yaw_at_arc_boundary(self):
         plan = dict(start=100, rates=[2048, -512], cuts=[3])
         self.assertEqual(sl.steering_goal(plan, 102, 32000, 0), 34048)
