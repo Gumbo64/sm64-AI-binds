@@ -121,7 +121,7 @@ pub fn prior_strength(stages: impl IntoIterator<Item = (u64, u64)>) -> f64 {
 /// stages really made) at the other stages' rates (`global − own`) as [`KindStats::prior`].
 ///
 /// The counts stay the stage's own, so the rules that read them directly (an explicit
-/// atlas weight's floor, lost after 25 tries without a completion) judge this stage's
+/// atlas weight's floor, lost after 25 low-yield tries without a completion) judge this stage's
 /// evidence alone. A kind the stage's own tries already show dead stays dead whatever the
 /// prior says.
 pub fn contextual(own: Option<&KindStats>, global: &KindStats, kappa: f64) -> KindStats {

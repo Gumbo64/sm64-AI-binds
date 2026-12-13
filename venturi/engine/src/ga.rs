@@ -70,12 +70,24 @@ impl KindStats {
         (self.met as f64 + met + 0.15 * (self.succ as f64 + succ) + 1.0) / (self.tried as f64 + tried + 2.0)
     }
 
-    /// True when a directive has proven persistently unproductive in this stage/run:
+    /// At least one added or improved cell per real try in this context.
+    /// Borrowed pseudo-tries have no corresponding archive yield.
+    fn productive(&self) -> bool {
+        self.tried > 0 && self.added.saturating_add(self.improved) >= self.tried
+    }
+
+    fn loses_explicit_floor(&self) -> bool {
+        !self.productive()
+            && ((self.tried >= EXPLICIT_HIGH_WEIGHT_TRIALS && self.met == 0)
+                || (self.tried >= 35 && (self.met as f64) / (self.tried as f64) < 0.02))
+    }
+
+    /// Throttle low-yield directives with poor completion rates:
     /// `tried >= 20 && met == 0`, or `tried >= 30 && met / tried < 2%` (pseudo-counts
     /// included; less than half a met counts as none).
     pub fn is_dead_throttled(&self) -> bool {
         let (tried, met) = (self.tried as f64 + self.prior[0], self.met as f64 + self.prior[1]);
-        (tried >= 20.0 && met < 0.5) || (tried >= 30.0 && met / tried < 0.02)
+        !self.productive() && ((tried >= 20.0 && met < 0.5) || (tried >= 30.0 && met / tried < 0.02))
     }
 
     pub fn json(&self) -> Value {
@@ -88,7 +100,7 @@ impl KindStats {
 /// kinds (`Star::Collect`, `BowserStage::Enter`, etc.) in `--load-m64` speed mode.
 const EXPLICIT_HIGH_WEIGHT_MIN: f64 = 10.0;
 /// Fair trial budget before an explicitly high-weighted directive (`atlas_w >= 10.0`) with
-/// `met == 0` loses its minimum-share floor and cools down cleanly.
+/// low yield and `met == 0` loses its minimum-share floor and cools down cleanly.
 const EXPLICIT_HIGH_WEIGHT_TRIALS: u64 = 25;
 /// Maximum combined share reserved for under-floored explicitly high-weighted kinds, and
 /// per-kind floor cap, so dominant working kinds (`Star::Collect`, etc.) retain >= 55%.
@@ -231,7 +243,7 @@ fn apply_explicit_high_weight_floors(
 /// [`KindStats`], atlas weight `fm`, and frontier focus flags.
 ///
 /// - Fresh / untried directives (`ks` is `None` or `tried < 20`) are never starved.
-/// - Dead directives (`tried >= 20 && met == 0`, or `tried >= 30 && met/tried < 2%`)
+/// - Low-yield directives (`tried >= 20 && met == 0`, or `tried >= 30 && met/tried < 2%`)
 ///   are aggressively cooled to `<= 0.02` with `fm` capped at `1.0` so GA budget
 ///   flows immediately to working movement & proactive tech directives.
 pub(crate) fn kind_bandit_mult(
@@ -244,7 +256,7 @@ pub(crate) fn kind_bandit_mult(
     if ks.is_some_and(KindStats::is_dead_throttled) {
         return (fm.min(1.0), (raw_m * 0.02).min(0.02));
     }
-    let dead_kind = ks.is_some_and(|s| s.tried >= 8 && s.met == 0);
+    let dead_kind = ks.is_some_and(|s| s.tried >= 8 && s.met == 0 && !s.productive());
     let floor_ok = !dead_kind && !star_far_or_pre100c;
     if frontier_focus && floor_ok && fm >= 6.0 {
         (fm, raw_m.max(0.55))
@@ -1472,10 +1484,7 @@ fn eligible_with_bindings_opts(
                 kind_bandit_mult(eff_ks, raw_m, fm, frontier_focus, star_far_or_pre100c)
             };
             let w = o.obj_weight(st) * m * fm;
-            let explicit_dead = eff_ks.is_some_and(|s| {
-                (s.tried >= EXPLICIT_HIGH_WEIGHT_TRIALS && s.met == 0)
-                    || (s.tried >= 35 && (s.met as f64) / (s.tried as f64) < 0.02)
-            });
+            let explicit_dead = eff_ks.is_some_and(KindStats::loses_explicit_floor);
             let floor_aw = atlas_w
                 .filter(|&aw| aw >= EXPLICIT_HIGH_WEIGHT_MIN && !star_far_or_pre100c && !explicit_dead);
             (w.is_finite() && w > 0.0).then_some((o, w, floor_aw))
@@ -2777,6 +2786,34 @@ mod speedbuild_ga_tests {
             !cands.iter().any(|(o, _)| o.kind().starts_with("Tech::")),
             "exclude_directives: [Tech::*] must exclude every Tech::* directive"
         );
+    }
+
+    #[test]
+    fn frontier_yield_keeps_zero_met_directives_active() {
+        for tried in 8..=101 {
+            for (added, improved) in [(tried, 3 * tried), (0, tried)] {
+                let s = KindStats { tried, added, improved, ..Default::default() };
+                assert!(!s.is_dead_throttled() && !s.loses_explicit_floor());
+                assert_eq!(kind_bandit_mult(Some(&s), s.rate(), 10.0, true, false), (10.0, 0.55));
+            }
+        }
+    }
+
+    #[test]
+    fn low_yield_zero_met_keeps_original_cooling_thresholds() {
+        for tried in 1..=101 {
+            for added in [0, tried - 1] {
+                let s = KindStats { tried, added, ..Default::default() };
+                assert_eq!(s.is_dead_throttled(), tried >= 20);
+                assert_eq!(s.loses_explicit_floor(), tried >= 25);
+                let expected = match tried {
+                    1..=7 => (10.0, 0.55),
+                    8..=19 => (10.0, s.rate()),
+                    _ => (1.0, s.rate() * 0.02),
+                };
+                assert_eq!(kind_bandit_mult(Some(&s), s.rate(), 10.0, true, false), expected);
+            }
+        }
     }
 
     #[test]
