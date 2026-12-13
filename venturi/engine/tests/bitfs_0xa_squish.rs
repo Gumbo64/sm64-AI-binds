@@ -183,7 +183,15 @@ struct Loop {
 /// both through their `forbid A` overlays with neutral genomes, from frame
 /// `prefix` of `name`. Zero RAM edits: every frame is a real JP tick.
 fn closed_loop(name: &str, prefix: u32, frames: u32) -> anyhow::Result<Option<(Loop, Vec<GamePad>)>> {
+    closed_loop_from(name, prefix, 0, frames)
+}
+
+/// [`closed_loop`] after `idle` neutral frames appended to the prefix.
+fn closed_loop_from(name: &str, prefix: u32, idle: u32, frames: u32) -> anyhow::Result<Option<(Loop, Vec<GamePad>)>> {
     let Some(mut live) = load(name)? else { return Ok(None) };
+    live.pads.truncate(prefix as usize);
+    live.pads.extend(std::iter::repeat_n(GamePad::default(), idle as usize));
+    let prefix = prefix + idle;
     let mut traj = replay(&mut live, prefix, prefix)?;
     let mask = ButtonConstraints::new(A_BUTTON, 0)?;
     let osc = PyramidOscillate.pad_overlay_with_buttons(mask).unwrap();
@@ -470,6 +478,241 @@ fn live_track_carry_model_and_eligibility_match_jp_wasm() -> anyhow::Result<()> 
     eprintln!(
         "v8 f3314 SquishCancel telemetry: eligible={eligible_frames}/205 frames, eta_depart={ed:.1} -> eta_board={eb:.1}"
     );
+    Ok(())
+}
+
+/// 6. **Full Track lap, live.** `v5_track_full_hp_f3682_jp.m64` rides the
+///    Track at full HP through its turn at `x = -608`; neutral input then
+///    rides it back down past Pyramid 2. Every live Track pose from f3516 on
+///    matches `lipsquish::track_lap` (the trajectory recurrence), the Track
+///    centre never leaves `z = 0` (its top only covers `z in -306..=307`: no
+///    Track surface exists at `z = -473`), `LipCtx::track_dir` reads the
+///    direction of travel, and the return pass is above the lava through
+///    f3798 (the outbound pass from f3515).
+#[test]
+fn live_track_lap_matches_model_and_stays_on_z0() -> anyhow::Result<()> {
+    let Some(mut live) = load("v5_track_full_hp_f3682_jp.m64")? else { return Ok(()) };
+    assert_eq!(a_presses(&live.pads), 0);
+    let end = live.pads.len() as u32;
+    let mut trace = replay(&mut live, 3516, end)?;
+    for f in end + 1..=3830 {
+        live.game.step_game(GamePad::default())?;
+        trace.push(read_state(&live.game, f, true));
+    }
+    let lap = lipsquish::track_lap(3830 - 3516 + 1);
+    let (mut checked, mut dir_checked, mut turn, mut last_above, mut burn) = (0, 0, None, None, None);
+    for (s, m) in trace.iter().zip(&lap) {
+        assert_eq!(s.frame, m.frame);
+        let Some(track) = s.objects().iter().find(|o| o.bhv_name() == "bhvPlatformOnTrack") else { break };
+        assert_eq!(track.pos[2], 0.0, "f{}: Track left z = 0", s.frame);
+        for i in 0..2 {
+            assert!((track.pos[i] - m.center[i]).abs() < 0.02, "f{} live {:?} vs model {:?}", s.frame, track.pos, m.center);
+        }
+        checked += 1;
+        // `oHome` trails the Track by up to 300 path units, so the direction
+        // read is only stale right after the turn (x > -1000), 390+ units
+        // east of every Pyramid 2 pose.
+        if let Some(ctx) = LipCtx::read(s).filter(|c| c.track.is_some() && track.pos[0] < -1000.0) {
+            assert_eq!(ctx.track_dir, m.step[0].signum(), "f{} dir (home {:?} pos {:?})", s.frame, track.home, track.pos);
+            dir_checked += 1;
+        }
+        if turn.is_none() && m.step[0] < 0.0 {
+            turn = Some((s.frame, track.pos[0]));
+        }
+        if m.returning() && m.top() > lipsquish::LAVA_Y {
+            last_above = Some((s.frame, m.top()));
+        }
+        if burn.is_none() && (lipsquish::on_lava(s) || s.health != 0x880) {
+            burn = Some((s.frame, s.pos, s.action));
+        }
+    }
+    eprintln!(
+        "Track lap live == model on {checked} ticks (f3516..), dir read on {dir_checked}; turns at {turn:?}; last above-lava return tick {last_above:?}; neutral rider burns at {burn:?}"
+    );
+    assert!(checked >= 280 && dir_checked >= 150, "{checked} {dir_checked}");
+    assert!(turn.is_some_and(|(f, x)| (3650..=3665).contains(&f) && x > -620.0), "{turn:?}");
+    assert_eq!(last_above.map(|t| t.0), Some(3798));
+    Ok(())
+}
+
+/// 7. **What is at `z = -473` with `nx > 0.4`, live.**
+///    `v7_positive_tilt_f3434_jp.m64` ends with Mario walking at
+///    `z = -479.8`, `nx = +0.462`, 4.7 units above the lava: he is the
+///    pyramid's rider on its top face with **no ceiling at all**, and
+///    walking on through the strip (`|z + 473| <= 12`) ends in a plain lava
+///    boost with no `ACT_SQUISHED`. The exact collision model agrees: at
+///    that pixel the only squish pair is underside-over-lava, which a rider
+///    on the top face is above. No non-lava squish exists there.
+#[test]
+fn live_z473_high_nx_is_top_face_or_burning_sheet() -> anyhow::Result<()> {
+    let Some(mut live) = load("v7_positive_tilt_f3434_jp.m64")? else { return Ok(()) };
+    assert_eq!(a_presses(&live.pads), 0);
+    let end = live.pads.len() as u32;
+    let mut trace = replay(&mut live, end - 6, end)?;
+    let last = *live.pads.last().unwrap();
+    for f in end + 1..=end + 14 {
+        live.game.step_game(last)?;
+        trace.push(read_state(&live.game, f, true));
+    }
+    let (mut strip, mut squished, mut boost) = (0, false, None);
+    for s in &trace {
+        let Some(ctx) = LipCtx::read(s) else { continue };
+        squished |= s.action == ACT_SQUISHED;
+        if boost.is_none() && s.action == obrrt_core::ACT_LAVA_BOOST {
+            boost = Some((s.frame, s.pos, s.health));
+        }
+        if (s.pos[2] + 473.0).abs() <= 12.0 && ctx.normal[0] > 0.40 && boost.is_none() {
+            strip += 1;
+            let c = lipsquish::Ceilings::new(ctx.normal, PYRAMID2_PIVOT);
+            let px = lipsquish::pixel_squish(&c, s.pos[0], s.pos[2]);
+            eprintln!(
+                "f{} z={:.1} x={:.1} y={:.1} nx={:.3} floor={:?}/{:.1}/type{} ceil={:?} gap={:.1} act={:#x} model={px:?}",
+                s.frame, s.pos[2], s.pos[0], s.pos[1], ctx.normal[0], s.floor_obj, s.floor_y, s.floor_type, s.ceil_obj, s.ceil_gap(), s.action
+            );
+            // Live: no dynamic ceiling over Mario in the strip.
+            assert!(s.ceil_obj.is_none(), "f{}: ceiling {:?}", s.frame, s.ceil_obj);
+            assert!(!matches!(px, lipsquish::PixelSquish::PyramidSelf { .. }));
+            if ctx.on_pyramid {
+                assert_eq!(s.floor_obj, Some(ctx.pyramid_slot));
+            }
+        }
+    }
+    eprintln!("z=-473 strip frames with nx>0.4: {strip}; ACT_SQUISHED seen: {squished}; lava boost: {boost:?}");
+    assert!(strip >= 1, "movie no longer crosses the z=-473 strip with nx>0.4");
+    assert!(!squished);
+    Ok(())
+}
+
+/// 8. **One-hit lava boost crossing, live** (`hp 0x880 -> 0x580`). From
+///    `v8[:3314]`, park on the `+X` frontier load, walk off the loaded east
+///    edge into the lava and steer the `ACT_LAVA_BOOST` flight west toward
+///    the Track-carry staging point. Measured: the boost zeroes `fv`, the
+///    flight lasts 50+ ticks, and the off-rider pyramid relaxes `0.01` per
+///    tick on **both** components the whole time, so the tilt is gone long
+///    before Mario is back over anything (`lipsquish::airborne_cross_frames`
+///    allows 0 ticks). No squish, three wedges spent.
+#[test]
+fn live_one_hit_lava_boost_cannot_keep_the_tilt() -> anyhow::Result<()> {
+    let Some(mut live) = load("v8_track_aligned_f3544_jp.m64")? else { return Ok(()) };
+    let mut traj = replay(&mut live, 3314, 3314)?;
+    let mask = ButtonConstraints::new(A_BUTTON, 0)?;
+    let osc = PyramidOscillate.pad_overlay_with_buttons(mask).unwrap();
+    let mut played: Vec<GamePad> = live.pads[..3314].to_vec();
+    let leave: u32 = std::env::var("BOOST_LEAVE").ok().and_then(|v| v.parse().ok()).unwrap_or(3462);
+    let (mut boost, mut depart_n, mut land, mut max_fv, mut squish, mut west) = (None, None, None, 0f32, false, None);
+    let mut f = 3314u32;
+    while f < leave + 220 {
+        let s = traj.last().unwrap().clone();
+        let ctx = LipCtx::read(&s).expect("Pyramid 2");
+        let pad = if f < leave {
+            osc.pad(&traj, &played, GamePad::default())
+        } else if boost.is_none() {
+            // Walk straight off the loaded (+x) edge.
+            let (x, y) = bitfs_pyramid::stick_toward(&s, [s.pos[0] + 400.0, s.pos[1], s.pos[2]]);
+            GamePad::new(0, x.saturating_mul(3), y.saturating_mul(3))
+        } else {
+            let [ax, az] = LipTarget::new(1.0).carry_staging_point(PYRAMID2_PIVOT, None);
+            let rel = (ax - s.pos[0]).atan2(az - s.pos[2]) - s.cam_yaw as f32 * std::f32::consts::TAU / 65536.;
+            GamePad::new(0, (120.0 * rel.sin()) as i8, (-120.0 * rel.cos()) as i8)
+        };
+        assert_eq!(pad.button & A_BUTTON, 0);
+        if f == leave {
+            depart_n = Some(ctx.normal);
+        }
+        live.game.step_game(pad)?;
+        played.push(pad);
+        f += 1;
+        let s = read_state(&live.game, f, true);
+        let n = LipCtx::read(&s).map(|c| c.normal).unwrap_or_default();
+        squish |= s.action == ACT_SQUISHED;
+        if boost.is_none() && s.action == obrrt_core::ACT_LAVA_BOOST {
+            boost = Some((f, s.pos, n));
+        } else if let Some((bf, ..)) = boost {
+            max_fv = max_fv.max(s.forward_vel.abs());
+            if west.is_none() && s.pos[0] <= PYRAMID2_PIVOT[0] - 200.0 {
+                west = Some((f - bf, s.pos, n));
+            }
+            // The flight ends on any landing; on the burning sheet that is a
+            // second hit (the action stays `ACT_LAVA_BOOST`, health drops again).
+            let second_hit = s.pos[1] <= lipsquish::LAVA_Y + 1.0 && f - bf > 10;
+            if land.is_none() && (s.action != obrrt_core::ACT_LAVA_BOOST || second_hit) {
+                land = Some((f - bf, s.pos, n, s.floor_obj, s.health, s.action));
+            }
+        }
+        traj.push(s);
+        if land.is_some() {
+            break;
+        }
+    }
+    assert_eq!(a_presses(&played), 0);
+    let (bf, bpos, bn) = boost.expect("walked into the lava");
+    let dn = depart_n.unwrap();
+    eprintln!("lava boost: left load f{leave} N=({:.3},{:.3},{:.3}); ACT_LAVA_BOOST f{bf} at ({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3})", dn[0], dn[1], dn[2], bpos[0], bpos[1], bpos[2], bn[0], bn[1], bn[2]);
+    eprintln!("lava boost: max |fv| in flight {max_fv:.1}; reached x <= pivot-200 after {west:?}; flight end {land:?}");
+    let (ticks, lpos, ln, _, hp, _) = land.expect("boost flight ended inside the horizon");
+    assert!(!squish, "ACT_SQUISHED during the boost crossing?");
+    assert!(ticks >= 30, "boost flight only {ticks} ticks");
+    assert!(hp <= 0x5c0, "hp {hp:#x}");
+    // The tilt has relaxed far below any clean boarding normal on every Track tick.
+    assert!(ln[0].abs() < 0.20 && ln[2].abs() < 0.20, "{ln:?}");
+    let short = lipsquish::carry_shortfall(ln, PYRAMID2_PIVOT, lipsquish::track_center_at(3515), lipsquish::TRACK_STEP_NEAR_PYRAMID2);
+    eprintln!("lava boost: landing pos ({:.1},{:.1},{:.1}) carry_shortfall vs f3515 = {short:?}", lpos[0], lpos[1], lpos[2]);
+    assert!(short.is_none_or(|d| d[0].max(d[1].abs()) >= 0.15), "{short:?}");
+    Ok(())
+}
+
+/// 9. **Return pass, live closed loop.** From `v8[:3314]` Mario idles on
+///    the level pyramid while the Track goes by outbound (neutral until
+///    f3530), then the same zero-A directives run: `BitFS::PyramidOscillate`
+///    now loads **`-x`** (`TrackPass::Return`), `Tech::SquishCancel` times
+///    the mirrored crossing for the descending Track (f3795/f3796 poses) and
+///    boards it east of the raised east corner. Reported: boarding tick,
+///    normal and `carry_shortfall` for the `(-8, -6)` carry.
+#[test]
+fn live_v8_return_pass_mirrored_load_and_crossing() -> anyhow::Result<()> {
+    let Some((r, pads)) = closed_loop_from("v8_track_aligned_f3544_jp.m64", 3314, 216, 290)? else { return Ok(()) };
+    assert_eq!(a_presses(&pads), 0, "A pressed in BitFS!");
+    let (f, pos, n) = r.depart.unwrap_or_else(|| panic!("return-pass departure target not reached: {r:?}"));
+    eprintln!("return pass: PyramidOscillate Done f{f} pos=({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3})", pos[0], pos[1], pos[2], n[0], n[1], n[2]);
+    assert!(n[0] <= -bitfs_pyramid::DEPART_NX && n[2] >= bitfs_pyramid::DEPART_NZ, "{n:?}");
+    assert!(pos[0] < PYRAMID2_PIVOT[0] && pos[1] > lipsquish::LAVA_Y, "{pos:?}");
+    eprintln!(
+        "return pass: parked={:?} board={:?} handoff_lost={:?} squish={:?} cancel={:?} lava={:?}",
+        r.parked, r.track_board, r.handoff_lost, r.squish, r.cancel, r.lava
+    );
+    if let (Some((bf, bpos, bn)), Some((pf, ppos, _))) = (r.track_board, r.parked) {
+        let lap = lipsquish::track_lap(bf - 3516 + 1);
+        let tick = *lap.last().unwrap();
+        let short = lipsquish::carry_shortfall(bn, PYRAMID2_PIVOT, tick.center, tick.step);
+        let frames = bf - pf;
+        let travelled = (bpos[0] - ppos[0]).hypot(bpos[2] - ppos[2]);
+        let need = (0..=50).filter_map(|i| lipsquish::cross_budget_tick(0.30 + i as f32 * 0.005, tick).min_speed()).fold(f32::INFINITY, f32::min);
+        eprintln!(
+            "return pass: board f{bf} top={} pos=({:.1},{:.1},{:.1}) N=({:.3},{:.3},{:.3}); {frames} rider frames, {travelled:.1} units, mean {:.1} u/f (budget {need:.1}); carry_shortfall={short:?}",
+            tick.top(), bpos[0], bpos[1], bpos[2], bn[0], bn[1], bn[2], travelled / frames as f32
+        );
+    }
+    // Measured: boards f3795 (the Track top at -3051, still descending),
+    // 27 rider frames, N = (-0.222, 0.797, 0.440), 0.10 of `-x` tilt short.
+    let (bf, bpos, bn) = r.track_board.expect("boards the returning Track");
+    let tick = *lipsquish::track_lap(bf - 3516 + 1).last().unwrap();
+    assert!(tick.returning() && (3793..=3796).contains(&bf), "boarded f{bf}");
+    assert_eq!(bpos[1], tick.top());
+    assert!(bpos[0] > PYRAMID2_PIVOT[0] + 150.0 && bn[0] <= -0.20 && bn[2] >= 0.40, "{bpos:?} {bn:?}");
+    assert_eq!(r.handoff_lost, None);
+    let short = lipsquish::carry_shortfall(bn, PYRAMID2_PIVOT, tick.center, tick.step).expect("Track above lava");
+    assert!(short[0] > 0.0 && short[0] <= 0.12, "{short:?}");
+    // Full HP until the Track itself sinks under the lava (f3799).
+    assert!(r.lava.is_none_or(|l| l > 3798), "{r:?}");
+    let (pf, ppos, _) = r.parked.unwrap();
+    let speed = (bpos[0] - ppos[0]).hypot(bpos[2] - ppos[2]) / (bf - pf) as f32;
+    let need = (0..=50).filter_map(|i| lipsquish::cross_budget_tick(0.30 + i as f32 * 0.005, tick).min_speed()).fold(f32::INFINITY, f32::min);
+    assert!(speed < need - 5.0, "measured {speed:.1} u/f vs budget {need:.1} u/f");
+    if let Some(c) = r.cancel {
+        let out = std::env::temp_dir().join(format!("bitfs_0xa_return_carry_cancel_f{c}_jp.pads"));
+        std::fs::write(&out, pads.iter().flat_map(|p| [(p.button >> 8) as u8, p.button as u8, p.stick_x as u8, p.stick_y as u8]).collect::<Vec<u8>>())?;
+        eprintln!("CLEAN RETURN-PASS CANCEL f{c}: inputs at {}", out.display());
+    }
     Ok(())
 }
 
