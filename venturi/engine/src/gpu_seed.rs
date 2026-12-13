@@ -26,6 +26,20 @@ pub const OP_INFO: u32 = 1;
 pub const OP_STATS: u32 = 6;
 pub const OP_GPU_RNG_SCREEN: u32 = 8;
 pub const OP_GPU_MARIO_SCATTERSHOT: u32 = 9;
+pub const OP_GPU_THOMPSON_BATCH: u32 = 10;
+
+/// Incremental cell state delta sent to Op 10 (`GPU_THOMPSON_BATCH`, 28 B packed).
+#[derive(Clone, Copy, Debug)]
+pub struct ThompsonDelta {
+    pub cell_id: u32,
+    pub a: f32,
+    pub b: f32,
+    pub visits: f32,
+    pub frames: u32,
+    pub lane_hash: u32,
+    /// `bit 0 = eligible (!dominated && !busy)`, `bit 1 = off_route`.
+    pub flags: u32,
+}
 
 #[inline]
 pub fn unpack_pad(w: u32) -> GamePad {
@@ -297,6 +311,75 @@ impl SeedSource for GpuScattershotSeedSource {
                 Vec::new()
             }
         }
+    }
+}
+
+/// Checks `OSS_GPU_SIDECAR=<host:port>` and returns a client if reachable and
+/// advertising Op 10 (`GPU_THOMPSON_BATCH`), else `None` (clean CPU fallback).
+pub fn connect_thompson_from_env() -> Option<Arc<GpuSidecarClient>> {
+    let addr = obrrt_core::flags::var("OSS_GPU_SIDECAR").ok().filter(|s| !s.is_empty())?;
+    let client = Arc::new(GpuSidecarClient::new(addr.clone()));
+    let info_bytes = client.call(OP_INFO, &[]).ok()?;
+    let info_str = std::str::from_utf8(&info_bytes).ok()?;
+    if !info_str.contains("10") {
+        return None;
+    }
+    println!("GPU Thompson Op 10 connected at {addr} (full-archive global + lens-stratified sampling active)");
+    Some(client)
+}
+
+impl GpuSidecarClient {
+    /// v130 Op 10 (`GPU_THOMPSON_BATCH`): incrementally sync dirty cells into VRAM
+    /// and run exact full-archive CUDA Beta sampling (50% global top-K + 50%
+    /// Lens-stratified across all active `(group, lane)` buckets).
+    #[allow(clippy::too_many_arguments)]
+    pub fn thompson_batch(
+        &self,
+        session_id: u64,
+        reset: bool,
+        n_total: u32,
+        deltas: &[ThompsonDelta],
+        from_frame: u32,
+        to_frame: u32,
+        batch_k: u32,
+        mode: u32,
+        seed: u32,
+    ) -> Result<(u32, u32, Vec<usize>)> {
+        let mut req = Vec::with_capacity(40 + deltas.len() * 28);
+        req.extend_from_slice(&session_id.to_le_bytes());
+        req.extend_from_slice(&(u32::from(reset)).to_le_bytes());
+        req.extend_from_slice(&n_total.to_le_bytes());
+        req.extend_from_slice(&(deltas.len() as u32).to_le_bytes());
+        req.extend_from_slice(&from_frame.to_le_bytes());
+        req.extend_from_slice(&to_frame.to_le_bytes());
+        req.extend_from_slice(&batch_k.to_le_bytes());
+        req.extend_from_slice(&mode.to_le_bytes());
+        req.extend_from_slice(&seed.to_le_bytes());
+        for d in deltas {
+            req.extend_from_slice(&d.cell_id.to_le_bytes());
+            req.extend_from_slice(&d.a.to_le_bytes());
+            req.extend_from_slice(&d.b.to_le_bytes());
+            req.extend_from_slice(&d.visits.to_le_bytes());
+            req.extend_from_slice(&d.frames.to_le_bytes());
+            req.extend_from_slice(&d.lane_hash.to_le_bytes());
+            req.extend_from_slice(&d.flags.to_le_bytes());
+        }
+        let rep = self.call(OP_GPU_THOMPSON_BATCH, &req)?;
+        if rep.len() < 12 {
+            bail!("Op 10 reply too short: {} B", rep.len());
+        }
+        let gpu_us = u32::from_le_bytes(rep[0..4].try_into().unwrap());
+        let k_out = u32::from_le_bytes(rep[4..8].try_into().unwrap()) as usize;
+        let n_elig = u32::from_le_bytes(rep[8..12].try_into().unwrap());
+        if rep.len() < 12 + k_out * 4 {
+            bail!("Op 10 reply truncated: {} < {}", rep.len(), 12 + k_out * 4);
+        }
+        let mut ids = Vec::with_capacity(k_out);
+        for j in 0..k_out {
+            let o = 12 + j * 4;
+            ids.push(u32::from_le_bytes(rep[o..o + 4].try_into().unwrap()) as usize);
+        }
+        Ok((gpu_us, n_elig, ids))
     }
 }
 

@@ -879,6 +879,9 @@ pub struct Archive {
     /// 25k–100k prefix cells.
     window_from: u32,
     window_cells: Vec<u32>,
+    /// v130: Incremental dirty cell IDs pending sync to GPU Thompson Op 10 VRAM.
+    dirty_gpu: Vec<u32>,
+    gpu_synced_len: usize,
     /// Interned 120-star bitsets (`St::collected()`) referenced by `Cell::star_set`.
     star_sets: Vec<[u8; 26]>,
     star_set_map: HashMap<[u8; 26], u32>,
@@ -1038,6 +1041,8 @@ impl Archive {
             trial_best: None,
             window_from: 0,
             window_cells: Vec::new(),
+            dirty_gpu: Vec::new(),
+            gpu_synced_len: 0,
             star_sets: vec![[0u8; 26]],
             star_set_map: HashMap::from([([0u8; 26], 0u32)]),
             route_policy: None,
@@ -2773,6 +2778,7 @@ impl Archive {
             g.lanes[lane_id as usize].sub_prog = sub_prog;
         }
         self.cells[i].lane = lane_id;
+        self.dirty_gpu.push(i as u32);
         self.note_best(i);
         i
     }
@@ -3056,6 +3062,7 @@ impl Archive {
                     if !c.dominated {
                         c.dominated = true;
                         self.pending_free.push(c.node);
+                        self.dirty_gpu.push(bi as u32);
                     }
                 } else if c.damaged == damaged {
                     if c.coins == coins {
@@ -3063,6 +3070,7 @@ impl Archive {
                     } else if c.coins <= coins && c.frames >= frames && !c.dominated {
                         c.dominated = true;
                         self.pending_free.push(c.node);
+                        self.dirty_gpu.push(bi as u32);
                     }
                 }
             }
@@ -3077,6 +3085,7 @@ impl Archive {
                 c.fight_phase = f.fight_phase;
                 c.visits *= RESET;
                 c.succ *= RESET;
+                self.dirty_gpu.push(i as u32);
                 self.pending_free.push(old);
                 self.replaced += 1;
                 if self.track {
@@ -3114,6 +3123,7 @@ impl Archive {
             // A healthy state at `<= damaged.frames` strictly Pareto-dominates the damaged tier.
             self.cells[d].dominated = true;
             self.pending_free.push(self.cells[d].node);
+            self.dirty_gpu.push(d as u32);
         }
         let existing = if damaged { damaged_idx } else { healthy_idx };
         if let Some(i) = existing {
@@ -3127,6 +3137,7 @@ impl Archive {
             c.fight_phase = f.fight_phase;
             c.visits *= RESET;
             c.succ *= RESET;
+            self.dirty_gpu.push(i as u32);
             self.pending_free.push(old);
             self.replaced += 1;
             if self.track {
@@ -3279,6 +3290,7 @@ impl Archive {
         let c = &mut self.cells[src];
         c.visits += 1.0;
         c.succ += cell_hit;
+        self.dirty_gpu.push(src as u32);
         let g = &mut self.groups[src_group];
         if g.visits >= DISCOUNT_AT {
             g.visits *= DISCOUNT;
@@ -3321,6 +3333,7 @@ impl Archive {
             if v_med > 0.0 {
                 c.visits = v_med;
                 c.succ = (v_med * p_med).clamp(0.0, v_med);
+                self.dirty_gpu.push(cid as u32);
                 lane_ps.entry((c.group as usize, c.lane as usize)).or_default().push(p_med);
                 warmed += 1;
             }
@@ -3334,6 +3347,25 @@ impl Archive {
             }
         }
         warmed
+    }
+
+    /// v130: Drains dirty cell IDs for incremental GPU Thompson Op 10 VRAM sync.
+    /// First call returns `(true, all_cells)` to initialize the GPU session cleanly.
+    pub(crate) fn take_dirty_gpu(&mut self) -> (bool, Vec<u32>) {
+        let n = self.cells.len();
+        if self.gpu_synced_len == 0 {
+            self.dirty_gpu.clear();
+            self.gpu_synced_len = n;
+            return (true, (0..n as u32).collect());
+        }
+        let mut ids = std::mem::take(&mut self.dirty_gpu);
+        if n > self.gpu_synced_len {
+            ids.extend(self.gpu_synced_len as u32..n as u32);
+        }
+        self.gpu_synced_len = n;
+        ids.sort_unstable();
+        ids.dedup();
+        (false, ids)
     }
 
     /// Whether `c` is eligible for the unvisited exploration bonus: always true for

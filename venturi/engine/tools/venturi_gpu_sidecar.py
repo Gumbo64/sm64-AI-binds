@@ -63,6 +63,7 @@ OP_STATS = 6
 OP_SHUTDOWN = 7
 OP_GPU_RNG_SCREEN = 8
 OP_GPU_MARIO_SCATTERSHOT = 9
+OP_GPU_THOMPSON_BATCH = 10
 
 OP8_HDR_FMT = "<IIII"
 OP8_HDR_BYTES = struct.calcsize(OP8_HDR_FMT)  # 16
@@ -71,6 +72,21 @@ OP8_REC_BYTES = struct.calcsize(OP8_REC_FMT)  # 32
 
 OP9_REQ_FMT = "<13f4I"
 OP9_REQ_BYTES = struct.calcsize(OP9_REQ_FMT)  # 68
+
+OP10_HDR_FMT = "<QIIIIIIII"
+OP10_HDR_BYTES = struct.calcsize(OP10_HDR_FMT)  # 40
+OP10_DELTA_DTYPE = np.dtype(
+    [
+        ("cell_id", "<u4"),
+        ("a", "<f4"),
+        ("b", "<f4"),
+        ("visits", "<f4"),
+        ("frames", "<u4"),
+        ("lane_hash", "<u4"),
+        ("flags", "<u4"),
+    ]
+)
+OP10_DELTA_BYTES = OP10_DELTA_DTYPE.itemsize  # 28
 
 
 def _recv_exact(conn: socket.socket, n: int) -> bytes:
@@ -93,7 +109,9 @@ class TritonComputeSidecar:
         self.op_stats: Dict[str, Dict[str, float]] = {
             "op8_rng_screen": {"calls": 0, "total_timelines": 0, "total_frames": 0, "total_gpu_ms": 0.0},
             "op9_mario_scattershot": {"calls": 0, "total_trajectories": 0, "total_frames": 0, "total_gpu_ms": 0.0},
+            "op10_thompson_batch": {"calls": 0, "total_cells_scored": 0, "total_picks": 0, "total_gpu_ms": 0.0},
         }
+        self._ts_sessions: Dict[int, Dict[str, Any]] = {}
         self.rng_verified, _ = verify_gpu_rng_bit_exact()
         self.device_name = "cpu_numpy_fallback"
         if HAS_GPU:
@@ -110,7 +128,7 @@ class TritonComputeSidecar:
             "has_gpu": HAS_GPU,
             "device": self.device_name,
             "rng_bit_exact_65536": self.rng_verified,
-            "ops": [OP_INFO, OP_STATS, OP_SHUTDOWN, OP_GPU_RNG_SCREEN, OP_GPU_MARIO_SCATTERSHOT],
+            "ops": [OP_INFO, OP_STATS, OP_SHUTDOWN, OP_GPU_RNG_SCREEN, OP_GPU_MARIO_SCATTERSHOT, OP_GPU_THOMPSON_BATCH],
             "wire_spec": {
                 "op8_req_hdr": OP8_HDR_FMT,
                 "op8_rec_fmt": OP8_REC_FMT,
@@ -240,6 +258,189 @@ class TritonComputeSidecar:
 
         return bytes(out)
 
+    def _ensure_ts_session(self, session_id: int, need_cap: int, reset: bool) -> Dict[str, Any]:
+        import torch
+
+        sess = self._ts_sessions.get(session_id)
+        if reset or sess is None:
+            # Keep at most 4 live sessions in VRAM (evict oldest if a stale process died).
+            if len(self._ts_sessions) >= 4 and session_id not in self._ts_sessions:
+                oldest = min(self._ts_sessions.items(), key=lambda kv: kv[1]["last_t"])[0]
+                del self._ts_sessions[oldest]
+            cap = max(65536, 1 << (max(1, need_cap) - 1).bit_length())
+            dev = "cuda"
+            sess = {
+                "cap": cap,
+                "a": torch.ones(cap, dtype=torch.float32, device=dev),
+                "b": torch.ones(cap, dtype=torch.float32, device=dev),
+                "visits": torch.zeros(cap, dtype=torch.float32, device=dev),
+                "frames": torch.zeros(cap, dtype=torch.int64, device=dev),
+                "lane": torch.zeros(cap, dtype=torch.int64, device=dev),
+                "flags": torch.zeros(cap, dtype=torch.int32, device=dev),
+                "last_t": time.perf_counter(),
+            }
+            self._ts_sessions[session_id] = sess
+            return sess
+
+        if need_cap > sess["cap"]:
+            new_cap = max(sess["cap"] * 2, 1 << (need_cap - 1).bit_length())
+            old_cap = sess["cap"]
+            dev = "cuda"
+            for key, fill, dt in (
+                ("a", 1.0, torch.float32),
+                ("b", 1.0, torch.float32),
+                ("visits", 0.0, torch.float32),
+                ("frames", 0, torch.int64),
+                ("lane", 0, torch.int64),
+                ("flags", 0, torch.int32),
+            ):
+                t = torch.full((new_cap,), fill, dtype=dt, device=dev)
+                t[:old_cap].copy_(sess[key])
+                sess[key] = t
+            sess["cap"] = new_cap
+        sess["last_t"] = time.perf_counter()
+        return sess
+
+    def handle_op10(self, payload: bytes) -> bytes:
+        """Op 10: Full-Archive Exact GPU Thompson Sampling (Global Top-K + Lens-Stratified)."""
+        import torch
+
+        if len(payload) < OP10_HDR_BYTES:
+            raise ValueError(f"Op 10 payload too short: {len(payload)} < {OP10_HDR_BYTES}")
+        (
+            session_id,
+            reset,
+            n_total,
+            n_deltas,
+            from_frame,
+            to_frame,
+            batch_k,
+            mode,
+            _seed,
+        ) = struct.unpack_from(OP10_HDR_FMT, payload, 0)
+        expect_len = OP10_HDR_BYTES + n_deltas * OP10_DELTA_BYTES
+        if len(payload) < expect_len:
+            raise ValueError(f"Op 10 truncated: {len(payload)} < {expect_len}")
+
+        batch_k = max(1, min(int(batch_k), 512))
+        deltas = None
+        max_cid = n_total
+        if n_deltas > 0:
+            deltas = np.frombuffer(payload, dtype=OP10_DELTA_DTYPE, count=n_deltas, offset=OP10_HDR_BYTES)
+            if deltas.size > 0:
+                max_cid = max(max_cid, int(deltas["cell_id"].max()) + 1)
+
+        with self.gpu_lock:
+            t0 = time.perf_counter()
+            sess = self._ensure_ts_session(session_id, max_cid, bool(reset))
+            if deltas is not None and deltas.size > 0:
+                idx = torch.from_numpy(deltas["cell_id"].astype(np.int64, copy=False)).to("cuda", non_blocking=True)
+                sess["a"].index_copy_(0, idx, torch.from_numpy(deltas["a"].copy()).to("cuda", non_blocking=True).clamp_(min=1e-3))
+                sess["b"].index_copy_(0, idx, torch.from_numpy(deltas["b"].copy()).to("cuda", non_blocking=True).clamp_(min=1e-3))
+                sess["visits"].index_copy_(0, idx, torch.from_numpy(deltas["visits"].copy()).to("cuda", non_blocking=True))
+                sess["frames"].index_copy_(0, idx, torch.from_numpy(deltas["frames"].astype(np.int64, copy=False)).to("cuda", non_blocking=True))
+                sess["lane"].index_copy_(0, idx, torch.from_numpy(deltas["lane_hash"].astype(np.int64, copy=False)).to("cuda", non_blocking=True))
+                sess["flags"].index_copy_(0, idx, torch.from_numpy(deltas["flags"].astype(np.int32, copy=False)).to("cuda", non_blocking=True))
+
+            n = min(int(n_total), sess["cap"])
+            if n <= 0:
+                return struct.pack("<III", 0, 0, 0)
+
+            flags_v = sess["flags"][:n]
+            frames_v = sess["frames"][:n]
+            mask = (flags_v & 1) != 0
+            if from_frame > 0:
+                mask = mask & (frames_v >= from_frame)
+            if to_frame > 0 and to_frame < 0xFFFFFFFF:
+                mask = mask & (frames_v < to_frame)
+
+            elig_idx = torch.nonzero(mask, as_tuple=False).squeeze(1)
+            n_elig = int(elig_idx.numel())
+            if n_elig == 0:
+                return struct.pack("<III", 0, 0, 0)
+
+            a_e = sess["a"].index_select(0, elig_idx)
+            b_e = sess["b"].index_select(0, elig_idx)
+            v_e = sess["visits"].index_select(0, elig_idx)
+            f_e = flags_v.index_select(0, elig_idx)
+            l_e = sess["lane"].index_select(0, elig_idx)
+
+            # Exact CUDA Beta sampling across 100% of eligible cells simultaneously!
+            ga = torch._standard_gamma(a_e)
+            gb = torch._standard_gamma(b_e)
+            score = ga / (ga + gb + 1e-12)
+            off_route = ((f_e & 2) != 0).to(torch.float32)
+            if mode == 1:  # explore
+                score = score + (0.25 / (1.0 + v_e)) + 0.15 * off_route
+            elif mode == 2:  # escape
+                score = score + (0.20 / (1.0 + v_e)) + 0.25 * off_route
+            else:  # main thorough mode: mild unvisited nudge so fresh cells enter cleanly
+                score = score + (0.12 / (1.0 + v_e))
+
+            k_out = min(batch_k, n_elig)
+            k1 = max(1, k_out // 2)
+            k2 = k_out - k1
+
+            # Half 1: Exact global top-k1 across 100% of eligible cells (zero needle-blindness!).
+            _, top_local = torch.topk(score, k1, largest=True, sorted=False)
+            picks_global = elig_idx.index_select(0, top_local)
+
+            # Half 2: Exact Lens-Stratified global sweep across ALL active (group, lane) buckets!
+            if k2 > 0:
+                ga2 = torch._standard_gamma(a_e)
+                gb2 = torch._standard_gamma(b_e)
+                score2 = ga2 / (ga2 + gb2 + 1e-12)
+                if mode == 1:
+                    score2 = score2 + (0.25 / (1.0 + v_e)) + 0.15 * off_route
+                elif mode == 2:
+                    score2 = score2 + (0.20 / (1.0 + v_e)) + 0.25 * off_route
+                else:
+                    score2 = score2 + (0.12 / (1.0 + v_e))
+                # Map lane hashes -> compact [0..n_lanes-1], find best cell per lane in O(M) GPU ops!
+                _, inv_lane, lane_counts = torch.unique(l_e, return_inverse=True, return_counts=True)
+                n_lanes = int(lane_counts.numel())
+                if n_lanes > 1:
+                    # Pack (score_u32 << 32) | local_idx into int64 so scatter_reduce("amax")
+                    # returns BOTH each lane's winning score AND exact winning cell index!
+                    score_q = (score2.clamp(0.0, 2.0) * 1.0e9).to(torch.int64)
+                    local_ids = torch.arange(n_elig, device="cuda", dtype=torch.int64)
+                    packed = (score_q << 24) | (local_ids & 0xFFFFFF)
+                    lane_best = torch.full((n_lanes,), -1, device="cuda", dtype=torch.int64)
+                    lane_best.scatter_reduce_(0, inv_lane, packed, reduce="amax", include_self=False)
+                    # Add mild rarity bonus per lane (1 / (1 + ln(lane_size))) so rare Lens lanes stay represented!
+                    lane_scores = (lane_best >> 24).to(torch.float32) * 1.0e-9 + 0.20 / (
+                        1.0 + torch.log1p(lane_counts.to(torch.float32))
+                    )
+                    n_pick_lanes = min(k2, n_lanes)
+                    _, win_lanes = torch.topk(lane_scores, n_pick_lanes, largest=True, sorted=False)
+                    win_local = lane_best.index_select(0, win_lanes) & 0xFFFFFF
+                    picks_lens = elig_idx.index_select(0, win_local)
+                    if n_pick_lanes < k2:
+                        _, extra = torch.topk(score2, k2 - n_pick_lanes, largest=True, sorted=False)
+                        picks_lens = torch.cat([picks_lens, elig_idx.index_select(0, extra)], dim=0)
+                else:
+                    _, top_local2 = torch.topk(score2, k2, largest=True, sorted=False)
+                    picks_lens = elig_idx.index_select(0, top_local2)
+                picks = torch.cat([picks_global, picks_lens], dim=0)
+            else:
+                picks = picks_global
+
+            # Shuffle combined picks so global + lens-stratified interleave smoothly
+            perm = torch.randperm(int(picks.numel()), device="cuda")
+            picks_np = picks.index_select(0, perm).to(torch.int32).cpu().numpy().astype("<u4", copy=False)
+            torch.cuda.synchronize()
+            gpu_ms = (time.perf_counter() - t0) * 1000.0
+            gpu_us = int(round(gpu_ms * 1000.0))
+
+        with self.stats_lock:
+            st = self.op_stats["op10_thompson_batch"]
+            st["calls"] += 1
+            st["total_cells_scored"] += n_elig
+            st["total_picks"] += int(picks_np.size)
+            st["total_gpu_ms"] += gpu_ms
+
+        return struct.pack("<III", gpu_us, int(picks_np.size), n_elig) + picks_np.tobytes()
+
 
 def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -> None:
     eng = TritonComputeSidecar(warmup=not no_warmup)
@@ -250,7 +451,7 @@ def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -
     srv.bind((host, port))
     srv.listen(64)
     srv.settimeout(0.5)
-    print(f"[venturi_gpu_sidecar] Listening on {host}:{port} (device={eng.device_name}, ops=[1,6,7,8,9])", flush=True)
+    print(f"[venturi_gpu_sidecar] Listening on {host}:{port} (device={eng.device_name}, ops=[1,6,7,8,9,10])", flush=True)
 
     def handle_conn(conn: socket.socket) -> None:
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -272,6 +473,8 @@ def serve(host: str = "127.0.0.1", port: int = 18099, no_warmup: bool = False) -
                     rep = eng.handle_op8(payload)
                 elif op == OP_GPU_MARIO_SCATTERSHOT:
                     rep = eng.handle_op9(payload)
+                elif op == OP_GPU_THOMPSON_BATCH:
+                    rep = eng.handle_op10(payload)
                 else:
                     raise ValueError(f"unsupported op {op}")
                 conn.sendall(struct.pack("<I", len(rep)) + rep)

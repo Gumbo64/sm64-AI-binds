@@ -2827,14 +2827,21 @@ pub struct Search {
     /// v129: Real frame-improvement successes (`m.improved > 0`) by predicted p decile.
     pub calib_imp: [f32; 10],
     /// v129: Per-selector-arm `(picks, changed, improved)` for Thompson telemetry:
-    /// 0=speed_route, 1=speed_explore, 2=speed_escape, 3=trial, 4=frontier, 5=riding, 6=port, 7=seed.
-    arm_stats: [(u64, u64, u64); 8],
+    /// 0=speed_route, 1=speed_explore, 2=speed_escape, 3=trial, 4=frontier, 5=riding, 6=port, 7=seed, 8=gpu_ts.
+    arm_stats: [(u64, u64, u64); 9],
     /// Maps cell index -> last selector arm that picked it (for outcome attribution).
     last_arm: std::collections::HashMap<usize, u8>,
     /// Selected-cell visit histogram `(picks, improved)` for `v=0`, `v=1..3`, `v=4..15`, `v=16+`.
     visit_hist: [(u64, u64); 4],
     /// Selected-cell temporal window quartiles `Q1..Q4` `(picks, improved)` across `[from .. cap]`.
     time_quart: [(u64, u64); 4],
+    /// v130: Full-Archive Exact GPU Thompson Sampling client (Op 10 on `:18099`).
+    gpu_ts: Option<Arc<crate::gpu_seed::GpuSidecarClient>>,
+    gpu_ts_sid: u64,
+    gpu_q_main: std::collections::VecDeque<usize>,
+    gpu_q_explore: std::collections::VecDeque<usize>,
+    gpu_ts_calls: u64,
+    gpu_ts_us: u64,
     pub ga: GaStats,
     /// Per objective kind, for GA learning and the stats.
     pub kinds: BTreeMap<&'static str, KindStats>,
@@ -3422,6 +3429,8 @@ impl Search {
         new_archive.track = track;
         self.tree = Arc::new(new_tree);
         self.archive = new_archive;
+        self.gpu_q_main.clear();
+        self.gpu_q_explore.clear();
         self.stage_kinds.clear();
         self.stage_kinds_arc.clear();
         let mut replayed = 0usize;
@@ -3471,10 +3480,16 @@ impl Search {
             operators: Default::default(),
             calib: [(0.0, 0.0); 10],
             calib_imp: [0.0; 10],
-            arm_stats: [(0, 0, 0); 8],
+            arm_stats: [(0, 0, 0); 9],
             last_arm: std::collections::HashMap::new(),
             visit_hist: [(0, 0); 4],
             time_quart: [(0, 0); 4],
+            gpu_ts: crate::gpu_seed::connect_thompson_from_env(),
+            gpu_ts_sid: ((std::process::id() as u64) << 32) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15),
+            gpu_q_main: std::collections::VecDeque::new(),
+            gpu_q_explore: std::collections::VecDeque::new(),
+            gpu_ts_calls: 0,
+            gpu_ts_us: 0,
             ga: Default::default(),
             kinds: BTreeMap::new(),
             stage_kinds: BTreeMap::new(),
@@ -4475,6 +4490,90 @@ impl Search {
         cell
     }
 
+    /// v130: Full-Archive Exact GPU Thompson Sampling via Op 10 (`:18099`).
+    /// Evaluates 100% of eligible cells + all active Lens lanes in ~0.7 ms per
+    /// 64-pick refill batch (~11 us/pick amortized); returns `None` cleanly if
+    /// unavailable or archive < 256 cells (seamless CPU fallback).
+    fn select_gpu_thompson(&mut self, mode: u32, from: u32, to: u32) -> Option<usize> {
+        let client = self.gpu_ts.as_ref()?.clone();
+        if self.archive.cells.len() < 256 {
+            return None;
+        }
+        let goal = self.archive.trial_goal;
+        let is_valid = |arch: &Archive, sp: Option<&crate::speed::Speed>, cid: usize| -> bool {
+            let Some(c) = arch.cells.get(cid) else { return false };
+            if c.dominated || c.busy || !arch.in_search_window(c.frames, from, to) {
+                return false;
+            }
+            if sp.is_some_and(|s| s.dominated(arch, c)) {
+                return false;
+            }
+            !goal.is_some_and(|tg| tg.met_cell(&c.key, c.busy, c.pos, &arch.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64))
+        };
+
+        // Fast O(1) pop from refill queue (skipping any cell invalidated since refill).
+        {
+            let q = if mode == 0 { &mut self.gpu_q_main } else { &mut self.gpu_q_explore };
+            while let Some(cid) = q.pop_front() {
+                if is_valid(&self.archive, self.speed.as_ref(), cid) {
+                    return Some(cid);
+                }
+            }
+        }
+
+        // Refill batch of 64 exact global + lens-stratified picks from RTX GPU!
+        let (reset, dirty_ids) = self.archive.take_dirty_gpu();
+        let mut deltas = Vec::with_capacity(dirty_ids.len());
+        for cid in dirty_ids {
+            let Some(c) = self.archive.cells.get(cid as usize) else { continue };
+            let met = goal.is_some_and(|tg| {
+                tg.met_cell(&c.key, c.busy, c.pos, &self.archive.cell_star_bits(c), c.coins, c.rng_seed, c.gt_mod64)
+            });
+            let elig = !c.dominated && !c.busy && !met;
+            let off_route = self.speed.as_ref().is_some_and(|sp| sp.route.index_of(&c.key).is_none());
+            let flags = u32::from(elig) | (u32::from(off_route) << 1);
+            let lane_hash = ((c.group as u32) << 16) ^ (c.lane & 0xFFFF);
+            deltas.push(crate::gpu_seed::ThompsonDelta {
+                cell_id: cid,
+                a: (c.a0 + c.succ).max(1e-3),
+                b: (c.b0 + c.visits - c.succ).max(1e-3),
+                visits: c.visits,
+                frames: c.frames,
+                lane_hash,
+                flags,
+            });
+        }
+        let lo = from.max(self.archive.trial_from);
+        let mut hi = if to > 0 { to.saturating_add(1) } else { u32::MAX };
+        if self.archive.trial_cap < hi {
+            hi = self.archive.trial_cap;
+        }
+        let seed: u32 = self.rng.random();
+        let Ok((gpu_us, _n_elig, picks)) = client.thompson_batch(
+            self.gpu_ts_sid,
+            reset,
+            self.archive.cells.len() as u32,
+            &deltas,
+            lo,
+            hi,
+            64,
+            mode,
+            seed,
+        ) else {
+            return None;
+        };
+        self.gpu_ts_calls += 1;
+        self.gpu_ts_us += gpu_us as u64;
+
+        let q = if mode == 0 { &mut self.gpu_q_main } else { &mut self.gpu_q_explore };
+        for cid in picks {
+            if is_valid(&self.archive, self.speed.as_ref(), cid) {
+                q.push_back(cid);
+            }
+        }
+        q.pop_front()
+    }
+
     /// The base cell of the next expansion.
     fn select(&mut self, explore: bool) -> Option<usize> {
         if let Some(seed) = self.pending_trial_seed.take()
@@ -4500,6 +4599,22 @@ impl Search {
             && self.can_propagate_from(cell as u32)
         {
             return Some(self.note_select_arm(cell, 5));
+        }
+        // v130: Full-Archive Exact GPU Thompson Sampling (Op 10 on `:18099`):
+        // - 75% on explore / trial / frontier (100% global + lens-stratified coverage)
+        // - 50% on speed route mode (breaks top-10 route-cell collapse while keeping
+        //   50% targeted route-gap anchoring).
+        if self.gpu_ts.is_some() && self.archive.cells.len() >= 256 {
+            let (gpu_prob, mode) = match &self.speed {
+                Some(_) if explore => (0.75, 1u32),
+                Some(_) if self.cfg.speed.select_route => (0.50, 0u32),
+                _ => (0.75, 0u32),
+            };
+            if self.rng.random_bool(gpu_prob)
+                && let Some(c) = self.select_gpu_thompson(mode, from, to)
+            {
+                return Some(self.note_select_arm(c, 8));
+            }
         }
         let (cell, arm) = match &self.speed {
             Some(sp) if explore => (sp.select_explore(&self.archive, &mut self.rng, from, to), 1u8),
@@ -5514,10 +5629,14 @@ impl Search {
                 && rng.random_bool(eff_explore);
             let src = if macro_escape {
                 let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
-                self.speed
-                    .as_ref()
-                    .and_then(|sp| sp.select_macro_escape(&self.archive, &mut self.rng, from, to))
-                    .map(|c| self.note_select_arm(c, 2))
+                self.select_gpu_thompson(2, from, to)
+                    .map(|c| self.note_select_arm(c, 8))
+                    .or_else(|| {
+                        self.speed
+                            .as_ref()
+                            .and_then(|sp| sp.select_macro_escape(&self.archive, &mut self.rng, from, to))
+                            .map(|c| self.note_select_arm(c, 2))
+                    })
                     .or_else(|| self.select(true))
             } else {
                 self.select(explore_step)
@@ -6937,7 +7056,7 @@ impl Search {
     /// selected-cell visit histogram, temporal quartile focus, active window health
     /// & top-10 cell concentration, and operator frame share).
     pub fn thompson_telemetry(&self) -> String {
-        const ARM_NAMES: [&str; 8] = ["route", "explore", "escape", "trial", "frontier", "riding", "port", "seed"];
+        const ARM_NAMES: [&str; 9] = ["route", "explore", "escape", "trial", "frontier", "riding", "port", "seed", "gpu_ts"];
         let arms: Vec<String> = self
             .arm_stats
             .iter()
@@ -7014,8 +7133,13 @@ impl Search {
                 format!("{}:{:.0}%", crate::inputs::Operator::ALL[i].name(), pct)
             })
             .collect();
+        let gpu_tag = if self.gpu_ts_calls > 0 {
+            format!(" | gpu_op10={}calls/{}us", self.gpu_ts_calls, self.gpu_ts_us / self.gpu_ts_calls)
+        } else {
+            String::new()
+        };
         format!(
-            "arms(chg/imp)=[{}] | visits(imp)=[{}] | quart(imp)=[{}] | win={} unvis={:.1}% p50={:.2} top10={:.1}% lanes={} | op_f=[{}]",
+            "arms(chg/imp)=[{}] | visits(imp)=[{}] | quart(imp)=[{}] | win={} unvis={:.1}% p50={:.2} top10={:.1}% lanes={} | op_f=[{}]{}",
             arms.join(" "),
             vhist.join(" "),
             tq.join(" "),
@@ -7024,7 +7148,8 @@ impl Search {
             p50,
             top10_pct,
             active_lanes,
-            op_f.join(" ")
+            op_f.join(" "),
+            gpu_tag
         )
     }
 
