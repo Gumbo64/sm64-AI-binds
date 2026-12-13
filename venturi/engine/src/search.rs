@@ -2834,9 +2834,54 @@ impl RolloutCost {
 /// Archive::credit discounts lane evidence after 32 visits. Shrink sparse
 /// lanes toward neutral and cap suppression of temporarily exhausted lanes.
 /// Tag the unused word so old progress values in [0,1] remain inert.
-fn lane_gain_word(succ: f32, visits: f32) -> f32 {
-    let gain = (2.0 * (succ + 4.0) / (visits + 8.0)).sqrt().clamp(0.6, 1.4);
+fn lane_gain_word(succ: f32, visits: f32, arrivals: bool) -> f32 {
+    let gain = (2.0 * (succ + 4.0) / (visits + 8.0)).sqrt().clamp(0.6, if arrivals { 1.15 } else { 1.4 });
     f32::from_bits(0x5140_0000 | (gain * 16384.0).round() as u32)
+}
+
+/// Newest first. Prefer different observed groups, then different lanes.
+/// Only displace a draw when its replacement isn't already in the queue.
+fn reserve_arrivals(
+    queue: &mut std::collections::VecDeque<usize>,
+    candidates: impl Iterator<Item = (usize, u16, u32)>,
+    yield_estimate: impl Fn(usize) -> f32,
+) -> usize {
+    let budget = queue.len() / 16;
+    if budget == 0 {
+        return 0;
+    }
+    let mut picked = Vec::with_capacity(budget);
+    let mut extra = Vec::with_capacity(budget);
+    for (id, group, lane) in candidates {
+        if !picked.iter().any(|&(_, g, _)| g == group) {
+            picked.push((id, group, lane));
+            if picked.len() == budget {
+                break;
+            }
+        } else if extra.len() < budget
+            && !picked.iter().chain(&extra).any(|&(_, g, l)| (g, l) == (group, lane))
+        {
+            extra.push((id, group, lane));
+        }
+    }
+    picked.extend(extra.into_iter().take(budget - picked.len()));
+    let original_len = queue.len();
+    for &(id, _, _) in &picked {
+        if let Some(i) = queue.iter().position(|&x| x == id) {
+            queue.remove(i);
+        }
+    }
+    // The GPU shuffled the batch. Compare just two draws per vacancy to
+    // preserve high recent yield without purging all low-evidence lanes.
+    while queue.len() + picked.len() > original_len {
+        let last = queue.len() - 1;
+        let offset = usize::from(yield_estimate(queue[last - 1]) < yield_estimate(queue[last]));
+        queue.remove(last - offset);
+    }
+    for &(id, _, _) in picked.iter().rev() {
+        queue.push_front(id);
+    }
+    picked.len()
 }
 
 #[cfg(test)]
@@ -2845,12 +2890,28 @@ mod rollout_cost_tests {
 
     #[test]
     fn discounted_lane_wire_gain() {
-        let word = |s, n| super::lane_gain_word(s, n).to_bits();
+        let word = |s, n| super::lane_gain_word(s, n, false).to_bits();
         assert_eq!(word(0., 0.), 0x5140_4000);
         assert_eq!(word(16., 32.), word(0., 0.));
         assert_eq!(word(0., 64.), 0x5140_2666);
         assert!(word(1., 1.) < word(64., 64.));
         assert!(word(0., 1.) > word(0., 64.));
+    }
+
+    #[test]
+    fn arrival_budget_prefers_distinct_groups_and_keeps_queue_size() {
+        let mut q = (0..64).collect();
+        let candidates = [(100, 2, 3), (99, 2, 3), (98, 2, 4), (60, 1, 3), (55, 3, 3)];
+        assert_eq!(super::reserve_arrivals(&mut q, candidates.into_iter(), |id| id as f32), 4);
+        assert_eq!(q.len(), 64);
+        assert_eq!(&q.make_contiguous()[..4], &[100, 60, 55, 98]);
+        assert_eq!(q.iter().filter(|&&id| id == 60).count(), 1);
+        assert!(q.contains(&63));
+        let before = q.clone();
+        assert_eq!(super::reserve_arrivals(&mut q, std::iter::empty(), |_| 0.), 0);
+        assert_eq!(before, q);
+        assert!(super::lane_gain_word(64., 64., true) < super::lane_gain_word(64., 64., false));
+        assert_eq!(super::lane_gain_word(0., 0., true).to_bits(), 0x5140_4000);
     }
 
     #[test]
@@ -2905,6 +2966,9 @@ pub struct Search {
     /// v131: Full-Archive Hierarchical GPU Thompson Sampling client (Op 10 on `:18099`).
     gpu_ts: Option<Arc<crate::gpu_seed::GpuSidecarClient>>,
     pub(crate) ts_frontier: bool,
+    pub(crate) ts_arrivals: bool,
+    gpu_reserved: u64,
+    gpu_recent: u64,
     gpu_ts_sid: u64,
     rollout_costs: Vec<RolloutCost>,
     gpu_q_main: std::collections::VecDeque<usize>,
@@ -3562,6 +3626,9 @@ impl Search {
             time_quart: [(0, 0); 4],
             gpu_ts: crate::gpu_seed::connect_thompson_from_env(),
             ts_frontier: false,
+            ts_arrivals: false,
+            gpu_reserved: 0,
+            gpu_recent: 0,
             rollout_costs: Vec::new(),
             gpu_ts_sid: ((std::process::id() as u64) << 32) ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15),
             gpu_q_main: std::collections::VecDeque::new(),
@@ -4571,6 +4638,9 @@ impl Search {
 
     fn note_select_arm(&mut self, cell: usize, arm: u8) -> usize {
         self.arm_stats[arm as usize].0 += 1;
+        if arm == 8 && self.archive.cells.len().saturating_sub(cell) <= 1024 {
+            self.gpu_recent += 1;
+        }
         self.last_arm.insert(cell, arm);
         cell
     }
@@ -4657,7 +4727,7 @@ impl Search {
                 // All dirty rows in a lane carry the same current snapshot.
                 prog: if self.ts_frontier {
                     self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
-                        .map_or(0.0, |l| lane_gain_word(l.succ, l.visits))
+                        .map_or(0.0, |l| lane_gain_word(l.succ, l.visits, self.ts_arrivals))
                 } else {
                     0.0
                 },
@@ -4698,6 +4768,18 @@ impl Search {
                 self.gpu_ts_rej += 1;
                 rejected_now.push(cid as u32);
             }
+        }
+        if self.ts_arrivals {
+            let recent = self.archive.cells.iter().enumerate().rev().take(1024).filter_map(|(id, c)| {
+                (c.visits == 0.0 && is_valid(&self.archive, self.speed.as_ref(), id))
+                    .then_some((id, c.group, c.lane))
+            });
+            let yield_estimate = |id: usize| {
+                let c = &self.archive.cells[id];
+                self.archive.groups[c.group as usize].lanes.get(c.lane as usize)
+                    .map_or(0.5, |l| (l.succ + 4.0) / (l.visits + 8.0))
+            };
+            self.gpu_reserved += reserve_arrivals(q, recent, yield_estimate) as u64;
         }
         let out = q.pop_front();
         for rcid in rejected_now {
@@ -5332,6 +5414,20 @@ impl Search {
         }
     }
 
+    /// Movie-time diagnostic only. The window can shrink after a trial hit.
+    fn time_bucket(&self, frames: u32) -> usize {
+        let lo = self.cfg.trial_from.max(self.cfg.speed.from_frame);
+        let hi = if self.archive.trial_cap < u32::MAX {
+            self.archive.trial_cap
+        } else if self.cfg.speed.to_frame > lo {
+            self.cfg.speed.to_frame
+        } else {
+            lo.saturating_add(1000)
+        };
+        let span = hi.saturating_sub(lo).max(1);
+        ((u64::from(frames.saturating_sub(lo)) * 4) / u64::from(span)).min(3) as usize
+    }
+
     fn count(&mut self, src: usize, op: Operator, p: f32, m: &Merged, frames: u64) {
         self.count_rollout_cost(src, frames);
         let s = &mut self.operators[op.index()];
@@ -5358,16 +5454,7 @@ impl Search {
             let vb = if v < 0.5 { 0 } else if v < 3.5 { 1 } else if v < 15.5 { 2 } else { 3 };
             self.visit_hist[vb].0 += 1;
             self.visit_hist[vb].1 += imp;
-            let lo = self.cfg.trial_from.max(self.cfg.speed.from_frame);
-            let hi = if self.archive.trial_cap < u32::MAX {
-                self.archive.trial_cap
-            } else if self.cfg.speed.to_frame > lo {
-                self.cfg.speed.to_frame
-            } else {
-                lo + 1000
-            };
-            let span = hi.saturating_sub(lo).max(1);
-            let q = (((c.frames.saturating_sub(lo)) as u64 * 4) / (span as u64)).min(3) as usize;
+            let q = self.time_bucket(c.frames);
             self.time_quart[q].0 += 1;
             self.time_quart[q].1 += imp;
         }
@@ -7240,12 +7327,14 @@ impl Search {
             .collect();
         // Window health: unvisited %, p50, top-10 visit share, active lane count.
         let (from, to) = (self.cfg.speed.from_frame, self.cfg.speed.to_frame);
+        let mut win_quart = [0usize; 4];
         let mut win_ps: Vec<f32> = Vec::new();
         let mut win_vis: Vec<f32> = Vec::new();
         let mut unvisited = 0usize;
         let mut total_vis = 0.0f64;
         for c in &self.archive.cells {
             if !c.dominated && self.archive.in_search_window(c.frames, from, to) {
+                win_quart[self.time_bucket(c.frames)] += 1;
                 win_ps.push(c.p());
                 win_vis.push(c.visits);
                 total_vis += c.visits as f64;
@@ -7288,15 +7377,17 @@ impl Search {
             } else {
                 0.0
             };
+            let ga = &self.operators[Operator::Ga.index()];
             format!(
-                " | gpu_op10={}calls/{}us(rej={:.1}%) dirty={} pack={}us rpc={}us ts_frontier={}",
+                " | gpu_op10={}calls/{}us(rej={:.1}%) dirty={} pack={}us rpc={}us ts_frontier={} ts_arrivals={} reserved={} recent1024={} win_quart={win_quart:?} ga_f_per_rollout={}",
                 self.gpu_ts_calls,
                 self.gpu_ts_us / self.gpu_ts_calls,
                 rej_pct,
                 self.gpu_ts_deltas / self.gpu_ts_calls,
                 self.gpu_ts_pack_us / self.gpu_ts_calls,
                 self.gpu_ts_rpc_us / self.gpu_ts_calls,
-                self.ts_frontier
+                self.ts_frontier, self.ts_arrivals, self.gpu_reserved, self.gpu_recent,
+                ga.frames / ga.rollouts.max(1)
             )
         } else {
             String::new()

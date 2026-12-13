@@ -136,6 +136,8 @@ class Thompson(unittest.TestCase):
                 discovery, rate = frontier(self.engine, *layout)
                 self.assertGreater(discovery[1], discovery[0])
                 self.assertGreaterEqual(rate[1], rate[0])
+                self.assertGreater(discovery[2], discovery[0])
+                self.assertGreater(rate[2], rate[0])
 
     def test_lane_snapshot_follows_one_dirty_sibling(self):
         rows = archive(4096, 2)
@@ -252,6 +254,12 @@ class Thompson(unittest.TestCase):
             self.assertGreater(min(shares[:2]), .20)
             self.assertLess(shares[3], .1)
             self.assertGreater(min(shares[2:]), .005)
+
+    def test_visit_blocks_partial_and_inactive(self):
+        visits = torch.arange(519, device="cuda").float() % 2
+        live = torch.arange(519, device="cuda") % 3 != 0
+        ids = gpu._visit_topk(torch.rand_like(visits), 1 - visits, visits, 346, live)
+        self.assertEqual(sorted(ids.tolist()), live.nonzero().flatten().tolist())
 
     def test_arm_capacity(self):
         for count in (0, 1, 7, 8, 16, 17):

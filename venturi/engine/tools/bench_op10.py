@@ -105,7 +105,7 @@ def frontier(engine, stages, active_cost):
     rows["lane_hash"] = (lane % stages << 16) + lane // stages
     rows["a"] = rows["b"] = rows["flags"] = 1
     rows["visits"][visited] = 16
-    totals = np.zeros((2, 4))
+    totals = np.zeros((3, 5))
     for phase in range(4):
         # Rotate which quarter is productive. Each lane saw 256 productive
         # and 256 exhausted outcomes. Only the order distinguishes them.
@@ -126,7 +126,9 @@ def frontier(engine, stages, active_cost):
             succ = discount * succ + reward
             visits = discount * visits + 1
         gain = np.sqrt(2 * (succ + 4) / (visits + 8)).clip(.6, 1.4)
-        for variant in range(2):
+        for variant in range(3):
+            if variant == 2:
+                gain = gain.clip(max=1.15)
             word = rows["prog"].view("<u4")
             word[:] = 0 if not variant else 0x51400000 | np.rint(gain[lane] * 16384).astype("<u4")
             n = len(rows)
@@ -135,15 +137,27 @@ def frontier(engine, stages, active_cost):
             for i in range(48):
                 hdr = struct.pack(new.OP10_HDR_FMT, 140, 0, n, 0, 0, 0, 64, i % 3, i)
                 picks = np.frombuffer(engine.handle_op10(hdr), "<u4", offset=12)
+                if variant == 2:
+                    # Each of the last four lanes has fresh cells. For these
+                    # layouts their groups are all distinct or all identical.
+                    queue = picks.tolist()
+                    reserved = list(range(n - 1, n - 4 * width, -width))
+                    for cid in reserved:
+                        if cid in queue:
+                            queue.remove(cid)
+                    while len(queue) + len(reserved) > len(picks):
+                        queue.pop(-2 if succ[lane[queue[-2]]] < succ[lane[queue[-1]]] else -1)
+                    picks = np.asarray(reserved + queue)
                 count = hot[picks].sum()
                 totals[variant] += (count, len(picks), .50 * count + .06 * (len(picks) - count),
-                                    frames[picks].sum())
-    count, draws, improvements, frames = totals.T
+                                    frames[picks].sum(), (picks >= n - 1024).sum())
+    count, draws, improvements, frames, recent = totals.T
     discovery = 1e6 * .25 * count / frames
     rate = 1e6 * improvements / frames
-    for i in range(2):
+    for i in range(3):
         print(f"{stages=} {active_cost=} v{139+i} active {count[i]/draws[i]:.1%}, "
-              f"frontier discoveries/Mf {discovery[i]:.1f}, improvements/Mf {rate[i]:.1f}")
+              f"recent {recent[i]/draws[i]:.1%}, frames/draw {frames[i]/draws[i]:.1f}, frontier discoveries/Mf {discovery[i]:.1f}, improvements/Mf {rate[i]:.1f}")
+    assert recent[2] >= draws[2] / 16
     return discovery, rate
 
 
@@ -162,7 +176,7 @@ if __name__ == "__main__":
                for groups in (1, 2, 32)]
     for engine in engines:
         latency = growing(engine)
-    assert latency[0] <= .75 and latency[1] < 1., latency
+    assert latency[0] <= .70 and latency[1] < 1., latency
     assert max(results) <= 1.2, results
     for layout in [(1, 1400), (4, 1400), (4, 800)]:
         frontier(engines[-1], *layout)

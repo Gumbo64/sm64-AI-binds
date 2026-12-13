@@ -1534,6 +1534,9 @@ fn cli(v: &[&str]) -> anyhow::Result<crate::run::Args> {
 #[test]
 fn cli_frontier_is_opt_in() {
     assert!(!cli(&["a.json"]).unwrap().ts_frontier);
+    assert!(!cli(&["a.json", "--ts-frontier"]).unwrap().ts_arrivals);
+    let arrivals = cli(&["a.json", "--ts-arrivals"]).unwrap();
+    assert!(arrivals.ts_frontier && arrivals.ts_arrivals);
     assert!(cli(&["a.json", "--ts-frontier"]).unwrap().ts_frontier);
 }
 
