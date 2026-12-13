@@ -3837,7 +3837,24 @@
             "TtcClock::EnterAt": 24.0,
             "Npc::Talk": 16.0,
             "Star::Collect": 24.0
-          }
+          },
+          "directive_rules": [
+            {
+              "min_stars": 89,
+              "max_stars": 89,
+              "missing_stars": [
+                "SL:7"
+              ],
+              "doc": "v134: Pre-SL hub RNG exploration at 89* before SL:100c — boost Rng::Toggle/DustBurn and cull dead BowserStage/SecretEntrance tries (42/0 in v133).",
+              "weights": {
+                "Rng::Toggle": 8.0,
+                "Rng::DustBurn": 8.0,
+                "BowserStage::Enter": 0.0,
+                "SecretEntrance::Enter": 0.0,
+                "Tech::Door50Blj": 0.0
+              }
+            }
+          ]
         },
         "children": [
           {
@@ -4080,6 +4097,16 @@
             "kind": "RngLens",
             "name": "PreSLPaintingRng",
             "params": {
+              "bound_directives": [
+                {
+                  "kind": "Inverse::GoTo",
+                  "weight": 4.0,
+                  "target": {
+                    "kind": "Painting",
+                    "course": 10
+                  }
+                }
+              ],
               "level": 6,
               "area": 2,
               "center": [
@@ -4094,7 +4121,7 @@
               "rng_buckets": 16,
               "gt_mod": 1
             },
-            "doc": "Route-independent RNG diversity before the SL painting: 16 seed buckets (no verbatim target seeds), no gt multiplier. SL:100c Moneybag dupe is RNG-basin dependent; snow zone L10A1 yields 20 unique Class B 0f exit deltas (stick_micro_1_3u + cam taps)."
+            "doc": "Route-independent RNG diversity before the SL painting: 16 seed buckets (no verbatim target seeds), no gt multiplier, bound to SL painting entry. SL:100c Moneybag dupe is RNG-basin dependent; snow zone L10A1 yields 20 unique Class B 0f exit deltas (stick_micro_1_3u + cam taps)."
           },
           {
             "kind": "RngLens",
@@ -5190,6 +5217,29 @@
                 -3900
               ],
               "radius": 900
+            }
+          },
+          {
+            "kind": "RngLens",
+            "name": "SLPrePopRng",
+            "doc": "v134: Route-independent 16-bucket RNG diversity right at the 30-Moneybag pop site (c<=12, 89*) so distinct snow/hub RNG coin clouds do NOT overwrite each other before popping (100% silent once c>12 or stars!=89).",
+            "params": {
+              "level": 10,
+              "area": 1,
+              "center": [
+                -2322.0,
+                1170.0,
+                -4076.0
+              ],
+              "radius": 500.0,
+              "min_stars": 89,
+              "max_stars": 89,
+              "min_coins": 0,
+              "max_coins": 12,
+              "controllable_only": true,
+              "grid_log2": 0,
+              "rng_buckets": 16,
+              "gt_mod": 1
             }
           },
           {
