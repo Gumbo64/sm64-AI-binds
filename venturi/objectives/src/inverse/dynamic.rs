@@ -125,20 +125,20 @@ fn pass(p: TtcPendulum) -> Option<(u32, bool)> {
     Some((hit.event_frame, !hit.exact))
 }
 
-/// Frames until the last landing, and idle frames to spend first. Only a
+/// Frames until the last landing and the number of parity waits. Only a
 /// launch on the pass frame is reflected and then squished onto the bob with
 /// its speed intact. A launch one frame early is reflected too but keeps
-/// falling at the knockback speed. An idle landing frame flips the ladder
-/// parity at walking speed. While the return draw is pending, the plan takes
-/// the earliest delay it can still meet (0 or 5..=12), since the first rungs
-/// are the same for all of them.
+/// falling at the knockback speed. Delay the parity wait until the penultimate
+/// landing. Neutral at walking speed can carry Mario off the pin, while
+/// the high-speed landing holds both position and velocity. Until the return
+/// draw, plan for the earliest feasible delay (0 or 5..=12).
 fn schedule(v: f32, landed: bool, (pass, pending): (u32, bool)) -> Option<(u32, u32)> {
     let delays = if pending { 12 } else { 0 };
     (0..=delays)
         .filter(|d| !(1..5).contains(d))
         .flat_map(|d| [(pass + d, 0), (pass + d, 1)])
         .find(|&(n, wait)| {
-            (wait == 0 || landed && v > -4. && n > 0)
+            (wait == 0 || n >= 3)
                 && Ladder {
                     v,
                     landed,
@@ -168,7 +168,7 @@ fn pin_margin(s: &St, speed: f32, sideways: f32) -> Option<f32> {
 
 /// The integer stick for one pinned BLJ frame: the stick share along the
 /// reversed facing closest to `back` whose endpoint keeps the pin.
-fn pin_stick(s: &St, jump: bool, back: f32) -> (i8, i8) {
+fn pin_stick(s: &St, jump: bool, back: f32, min_margin: f32) -> (i8, i8) {
     use crate::moves::cannon::{coss, sins};
     let rad = std::f32::consts::TAU / 65536.;
     let rel = (s.yaw.wrapping_add(i16::MIN).wrapping_sub(s.cam_yaw)) as f32 * rad;
@@ -201,7 +201,7 @@ fn pin_stick(s: &St, jump: bool, back: f32) -> (i8, i8) {
             };
             // Stay close to the requested share. A thin margin risks the
             // game's angle table rounding the endpoint into the next cell.
-            let cost = (along + back).abs() + 10. * (0.05 - margin).max(0.);
+            let cost = (along + back).abs() + 10. * (min_margin - margin).max(0.);
             if cost < best.1 {
                 best = ((x, y), cost);
             }
@@ -257,6 +257,37 @@ fn dive_stick(s: &St) -> Option<(i8, i8)> {
         }
     }
     best.0
+}
+
+/// A parity wait can leave the last landing a few hundredths of a unit
+/// beyond the reach of any dive stick. Project the step off (one ground
+/// quarter-step, 2% drag) and trim the last rung if necessary. The camera
+/// normally pans by -282 on release. The dive itself uses the live camera.
+fn final_pin(s: &St) -> (i8, i8) {
+    use crate::moves::cannon::{coss, sins};
+    let full = pin_stick(s, false, 1., 0.05);
+    let mut fall = s.clone();
+    fall.cam_yaw = s.cam_yaw.wrapping_sub(282);
+    let yaw = i32::from(s.yaw);
+    for i in 0..=3 {
+        let (x, y) = if i == 0 {
+            full
+        } else {
+            pin_stick(s, false, 1. - 0.03 * (i - 1) as f32, 0.005)
+        };
+        let Some((angle, mag)) = super::solver::intended_yaw_for_stick(x, y, s.cam_yaw) else {
+            continue;
+        };
+        let along = mag / 32. * coss(i32::from(angle.wrapping_sub(s.yaw)));
+        let speed = rung(s.forward_vel, false, -along);
+        fall.forward_vel = speed * 0.98;
+        fall.pos[0] = s.pos[0] + speed * sins(yaw) / 4.;
+        fall.pos[2] = s.pos[2] + speed * coss(yaw) / 4.;
+        if dive_stick(&fall).is_some() {
+            return (x, y);
+        }
+    }
+    full
 }
 
 /// Where the pinned ladder must stand for the dive to reach [`DIVE_END`].
@@ -336,14 +367,44 @@ fn launch_pad(s: &St, pass: Option<(u32, bool)>, angle: f32) -> GamePad {
             hold
         };
     };
-    if wait > 0 || landed && s.prev_button & A_BUTTON != 0 {
+    if (wait > 0 && n == 3) || (landed && s.prev_button & A_BUTTON != 0) {
         return GamePad::new(Z_TRIG, 0, 0);
     }
-    let share = Ladder { v, landed, n }.share().unwrap_or(1.);
-    let (x, y) = pin_stick(s, landed, share);
+    let share = Ladder {
+        v,
+        landed,
+        n: n - wait,
+    }
+    .share()
+    .unwrap_or(1.);
+    let (x, y) = if n == 1 {
+        final_pin(s)
+    } else {
+        pin_stick(s, landed, share, 0.05)
+    };
     // The final landing keeps A held so it cannot start another jump.
     let a = if landed || n == 1 { A_BUTTON } else { 0 };
     GamePad::new(Z_TRIG | a, x, y)
+}
+
+/// RngSteer may only hand off a pin with a feasible ladder on this pass.
+pub(super) fn pedro_ready(s: &St, remaining: u32) -> bool {
+    if !matches!(s.action, LONG_JUMP | LONG_JUMP_LAND)
+        || s.hdist(PEDRO) > 0.75
+        || s.pos[1] != PEDRO[1]
+    {
+        return false;
+    }
+    schedule(
+        s.forward_vel,
+        s.action == LONG_JUMP_LAND,
+        (remaining, false),
+    )
+    .is_some()
+}
+
+pub(super) fn pedro_setup(s: &St, remaining: u32) -> Option<GamePad> {
+    pedro_ready(s, remaining).then(|| launch_pad(s, Some((remaining, false)), RELEASES[0]))
 }
 
 fn pedro_policies(
