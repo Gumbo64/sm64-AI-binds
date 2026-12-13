@@ -780,7 +780,15 @@ pub(crate) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints
                     s.hdist(target) > 320.
                 }
             }
-            FREEFALL => s.vel[1] <= 0. && s.hdist(target) > 48.,
+            FREEFALL => {
+                // Directly under a pole target, use the dive impulse to
+                // change a stationary fall into a fast grab.
+                let under_pole = s.forward_vel == 0. && target[1] - s.pos[1] > 350.
+                    && s.objects().iter().any(|o| {
+                        o.bhv_name() == "bhvPoleGrabbing" && s.hdist(o.pos) < 48.
+                    });
+                s.vel[1] <= 0. && (s.hdist(target) > 48. || under_pole)
+            }
             _ => false,
         };
         let (x, y) = if s.action == LEDGE_GRAB {

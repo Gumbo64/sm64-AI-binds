@@ -178,6 +178,9 @@ pub fn bind_for_search(
     coin_star_only: bool,
 ) -> Option<Box<dyn Objective>> {
     binding.validate().ok()?;
+    if let TargetVolume::Contact { slot, behavior, mode, pos } = &binding.target {
+        return super::contact::bind(st, binding, *slot, behavior, *mode, *pos);
+    }
     match binding.kind {
         BoundKind::RngSteer => return rng_inv::bind(st, binding),
         BoundKind::DynGeo => return dynamic::bind(st, mem, binding),

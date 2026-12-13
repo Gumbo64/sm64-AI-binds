@@ -6,9 +6,9 @@ use super::{
 };
 use obrrt_core::{
     ButtonConstraints, Eta, GamePad, Mem, Obj, ObjId, Objective, St,
-    buttons::{A_BUTTON, Z_TRIG},
+    buttons::{A_BUTTON, B_BUTTON, Z_TRIG},
     dist, frames_for,
-    target::{BoundDirective, Point, TargetVolume, add},
+    target::{BoundDirective, Point, TargetVolume, add, dot, scale, sub},
 };
 
 const PEDRO: Point = [505., -4407., -721.];
@@ -87,6 +87,9 @@ pub(super) fn bind(s: &St, mem: &[u8], b: &BoundDirective) -> Option<Box<dyn Obj
             let yaw = word(mem, addr + obrrt_core::layout::OBJ_oMoveAngleYaw)? as i16 as f32
                 * std::f32::consts::TAU
                 / 65536.;
+            // Once angular velocity saturates, zero lever can satisfy the
+            // recurrence. Stay on the loaded side instead of crossing the pivot.
+            let l = lever.signum() * l.abs().max(170.);
             let target = add(o.pos, [l * yaw.sin(), 179., l * yaw.cos()]);
             (o, Goal::Pitch(pitch), target, frames)
         }
@@ -234,6 +237,25 @@ impl Objective for Dynamic {
         }
     }
     fn gen0_policies(&self, _: &St) -> Vec<(usize, obrrt_core::PadPolicy)> {
+        if let Goal::Pitch(_) = self.goal {
+            let aim = self.target;
+            return vec![(
+                180,
+                obrrt_core::PadPolicy::new(move |states, _| {
+                    let s = states.last().unwrap();
+                    if s.floor_normal[1] < 0.92 {
+                        let [nx, _, nz] = s.floor_normal;
+                        let (x, y) = crate::moves::stick_dir(s, (-nx).atan2(-nz));
+                        return GamePad::new(0, x, y);
+                    }
+                    if s.hdist(aim) < 50. {
+                        return GamePad::default();
+                    }
+                    let (x, y) = crate::moves::camera_stick(s, aim);
+                    GamePad::new(0, x, y)
+                }),
+            )];
+        }
         let Goal::Tilt(t, point) = self.goal else {
             return vec![];
         };
@@ -302,6 +324,109 @@ impl Objective for Dynamic {
     }
 }
 
+pub(super) fn board(
+    slot: u16,
+    id: ObjId,
+    target: Point,
+    buttons: ButtonConstraints,
+) -> obrrt_core::PadPolicy {
+    let base = super::solver::climb_policy(target, buttons);
+    let ledge = super::edge::ledge(target, buttons);
+    obrrt_core::PadPolicy::new(move |states, pads| {
+        let st = states.last().unwrap();
+        let matches = |o: &&Obj| o.slot == slot && o.id == id;
+        let Some(o) = st.objects().iter().find(matches) else {
+            return buttons.apply(GamePad::default());
+        };
+        let mut aim = target;
+        // Fit only the near term. Limit correction at the 206-unit snap
+        // boundary where one late quarter-step can lose the landing.
+        let dt = (st.hdist(target) / st.forward_vel.abs().max(20.)).clamp(1., 12.);
+        if let Some(prev) = states
+            .iter()
+            .rev()
+            .nth(1)
+            .and_then(|s| s.objects().iter().find(matches))
+        {
+            let predicted = lead(prev, o, target, dt);
+            let correction = sub(predicted, target);
+            let gain = if target[1] - states[0].pos[1] > 190. {
+                0.05
+            } else {
+                0.25
+            };
+            aim = add(target, scale(correction.map(|x| x.clamp(-40., 40.)), gain));
+        }
+        // Sliding preserves lateral control before committing to a rollout.
+        // If the predicted bar is outside the eight-update drift envelope,
+        // turn on the current surface until the near face becomes reachable.
+        if o.bhv_name() == "bhvTTCMovingBar"
+            && st.action == super::solver::DIVE_SLIDE
+            && st.floor_obj.is_some()
+            && st.floor_obj != Some(slot)
+            && st.frame.saturating_sub(states[0].frame) < 6
+        {
+            let yaw = st.yaw as f32 * std::f32::consts::TAU / 65536.;
+            let d = sub(aim, st.pos);
+            let side = d[0] * yaw.cos() - d[2] * yaw.sin();
+            if side.abs() > 90. {
+                let (x, y) =
+                    crate::moves::stick_dir(st, yaw + side.signum() * std::f32::consts::FRAC_PI_2);
+                return buttons.apply(GamePad::new(0, x, y));
+            }
+        }
+        if o.bhv_name() == "bhvSeesawPlatform"
+            && st.action == super::solver::ROLLOUT
+            && st.vel[1] > 2.
+        {
+            // Enter from the outside of the long edge to clear its side wall.
+            let yaw = o.yaw as f32 * std::f32::consts::TAU / 65536.;
+            let axis = [yaw.sin(), 0., yaw.cos()];
+            let side = dot(sub(aim, o.pos), axis).signum();
+            aim = add(aim, scale(axis, side * 12.));
+        }
+        if o.bhv_name() == "bhvTTCPendulum"
+            && matches!(
+                st.action,
+                super::solver::DIVE_SLIDE | super::solver::ROLLOUT
+            )
+        {
+            // Hold heading to the last two velocity steps before the pivot.
+            // Brake along the arm while cancelling lateral velocity on entry.
+            let rad = std::f32::consts::TAU / 65536.;
+            let yaw = st.yaw as f32 * rad;
+            let d = sub(aim, st.pos);
+            let to_pivot = sub(o.pos, st.pos);
+            let axis = o.yaw as f32 * rad;
+            let gap = (to_pivot[0] * axis.sin() + to_pivot[2] * axis.cos()) * (yaw - axis).cos();
+            let side = d[0] * yaw.cos() - d[2] * yaw.sin();
+            let rel = if gap > 2.15 * st.forward_vel {
+                0.
+            } else if gap > 10. {
+                let lateral = ((yaw - axis).sin() * st.forward_vel / 10.).clamp(-0.9, 0.9);
+                std::f32::consts::PI + lateral.asin()
+            } else {
+                side.signum() * std::f32::consts::FRAC_PI_2
+            };
+            let (x, y) = super::stick_for_yaw_and_mag(
+                st.yaw.wrapping_add((rel / rad) as i32 as i16),
+                st.cam_yaw,
+                32.,
+            );
+            let b = if st.action == super::solver::DIVE_SLIDE && st.prev_button & B_BUTTON == 0 {
+                B_BUTTON
+            } else {
+                0
+            };
+            return buttons.apply(GamePad::new(b, x, y));
+        }
+        if o.bhv_name() == "bhvTTCPendulum" {
+            return ledge.pad(states, pads);
+        }
+        super::edge::transfer_pad(aim, buttons, states, pads, &base)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -312,19 +437,32 @@ mod tests {
     fn no_a_seesaw_requires_contact_and_rejects_jump_launch() {
         let mut platform = obj("bhvSeesawPlatform", 93, [0.; 3], 1, 1);
         let mut task = Dynamic {
-            slot: 93, id: platform.id, goal: Goal::Pitch(4096),
-            target: [100., 0., 0.], frames: 8, weight: 1.,
+            slot: 93,
+            id: platform.id,
+            goal: Goal::Pitch(4096),
+            target: [100., 0., 0.],
+            frames: 8,
+            weight: 1.,
         };
-        let start = St { objects: Some(Arc::new(vec![platform.clone()])), ..Default::default() };
+        let start = St {
+            objects: Some(Arc::new(vec![platform.clone()])),
+            ..Default::default()
+        };
         let mask = ButtonConstraints::new(A_BUTTON, 0).unwrap();
         let plans = task.gen0_seeds_with_buttons(&start, mask);
         assert!(plans[0][0].stick_x > 0 && plans.iter().flatten().all(|p| p.button == 0));
         let mut s = start.clone();
         platform.pitch_roll[0] = 4096;
         s.objects = Some(Arc::new(vec![platform]));
-        assert!(matches!(task.eta(&s, &start, &mut Mem::default()), Eta::Frames(_)));
+        assert!(matches!(
+            task.eta(&s, &start, &mut Mem::default()),
+            Eta::Frames(_)
+        ));
         s.floor_obj = Some(93);
-        assert!(matches!(task.eta(&s, &start, &mut Mem::default()), Eta::Done));
+        assert!(matches!(
+            task.eta(&s, &start, &mut Mem::default()),
+            Eta::Done
+        ));
         task.goal = Goal::Launch(1);
         assert!(task.gen0_seeds_with_buttons(&start, mask).is_empty());
     }

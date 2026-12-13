@@ -30,6 +30,19 @@ fn unit(a: Point) -> Point {
     scale(a, 1.0 / a[0].hypot(a[1]).hypot(a[2]))
 }
 
+/// A live object interaction. Board, Cross and Exit refer to collision surfaces.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+pub enum ContactMode {
+    Board,
+    Cross,
+    Exit,
+    Launch,
+    Throw,
+    AirThrow,
+    Drop,
+    Pound,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum TargetVolume {
@@ -42,6 +55,7 @@ pub enum TargetVolume {
     SeesawPitch { slot: u16, pitch: i32 },
     PedroLaunch { slot: u16 },
     ElevatorRide { slot: u16 },
+    Contact { slot: u16, behavior: String, mode: ContactMode, pos: Point },
     NearestDoor,
     Warp {
         id: u8,
@@ -161,8 +175,13 @@ impl BoundDirective {
         if matches!(self.kind, BoundKind::RngSteer) != matches!(self.target, TargetVolume::RuntimeRng | TargetVolume::TtcFastDraw { .. }) {
             return Err("Inverse::RngSteer requires RuntimeRng or TtcFastDraw");
         }
-        if matches!(self.kind, BoundKind::DynGeo) != matches!(self.target, TargetVolume::PyramidTilt { .. } | TargetVolume::SeesawPitch { .. } | TargetVolume::PedroLaunch { .. } | TargetVolume::ElevatorRide { .. }) {
-            return Err("Inverse::DynGeo requires PyramidTilt, SeesawPitch, PedroLaunch or ElevatorRide");
+        let surface = matches!(self.target, TargetVolume::Contact { mode: ContactMode::Board | ContactMode::Cross | ContactMode::Exit, .. });
+        if matches!(self.kind, BoundKind::DynGeo) != (surface || matches!(self.target, TargetVolume::PyramidTilt { .. } | TargetVolume::SeesawPitch { .. } | TargetVolume::PedroLaunch { .. } | TargetVolume::ElevatorRide { .. })) {
+            return Err("Inverse::DynGeo requires a dynamic surface target");
+        }
+        if matches!(self.target, TargetVolume::Contact { .. })
+            && (self.actor_slot.is_some() || !matches!(self.kind, BoundKind::EnemyLure | BoundKind::DynGeo)) {
+            return Err("Contact requires EnemyLure or DynGeo and specifies its own slot");
         }
         if let Some(target) = &self.next_target {
             target.validate()?;
@@ -186,9 +205,9 @@ impl BoundDirective {
             (BoundKind::Wallclip | BoundKind::PusherClip, _) => return Err(
                 "clip directives require a Slab with a horizontal normal pointing toward the exit",
             ),
-            (BoundKind::EnemyLure, TargetVolume::EnemyPose { .. }) => (),
+            (BoundKind::EnemyLure, TargetVolume::EnemyPose { .. } | TargetVolume::Contact { .. }) => (),
             (BoundKind::EnemyLure, _) | (_, TargetVolume::EnemyPose { .. }) => {
-                return Err("Inverse::EnemyLure requires an EnemyPose target");
+                return Err("Inverse::EnemyLure requires EnemyPose or actor Contact");
             }
             _ => (),
         }
@@ -246,6 +265,8 @@ impl TargetVolume {
                 || (*nx == 0. && *nz == 0.) || squish.as_ref().is_some_and(|p| !finite(p)) =>
                 Err("pyramid requires a nonzero tilt inside the unit disc and a finite squish point"),
             Self::Painting { course } if !(1..=25).contains(course) => Err("course must be 1..25"),
+            Self::Contact { behavior, pos, .. } if behavior.trim().is_empty() || !finite(pos) =>
+                Err("contact requires a behavior and finite target"),
             Self::Platform { beh_hint } if beh_hint.trim().is_empty() => {
                 Err("platform requires a behavior hint")
             }

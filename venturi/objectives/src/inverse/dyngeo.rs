@@ -1079,6 +1079,28 @@ impl TrackPlatform {
     }
 }
 
+/// Short-horizon rigid-body extrapolation of a world-space contact point.
+/// Angles wrap at one turn. Refit from consecutive live poses every update.
+pub(super) fn lead(prev: &obrrt_core::Obj, now: &obrrt_core::Obj, point: Point, dt: f32) -> Point {
+    use obrrt_core::target::{add, scale, sub};
+    let mut r = sub(point, now.pos);
+    let rad = std::f32::consts::TAU / 65536.;
+    let rotate = |r: &mut Point, i: usize, j: usize, a: f32| {
+        let (s, c) = a.sin_cos();
+        (r[i], r[j]) = (c * r[i] - s * r[j], s * r[i] + c * r[j]);
+    };
+    let angle = |a: i32, b: i32| a.wrapping_sub(b) as i16 as f32 * rad * dt;
+    rotate(&mut r, 2, 0, -(now.yaw as f32) * rad);
+    rotate(&mut r, 0, 1, angle(now.pitch_roll[1], prev.pitch_roll[1]));
+    rotate(&mut r, 1, 2, angle(now.pitch_roll[0], prev.pitch_roll[0]));
+    rotate(
+        &mut r,
+        2,
+        0,
+        now.yaw as f32 * rad + angle(now.yaw, prev.yaw),
+    );
+    add(add(now.pos, r), scale(sub(now.pos, prev.pos), dt))
+}
 #[cfg(test)]
 mod tests {
     use super::*;
