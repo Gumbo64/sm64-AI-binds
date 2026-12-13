@@ -89,7 +89,7 @@ pub(super) fn run(args: &[String]) -> Result<()> {
         let pads = venturi::util::load_m64(arg("--guide-m64")?)?;
         ensure!(offset <= pads.len(), "guide anchor past movie end");
         let generator =
-            sm64_binds::SM64GameGenerator::new(venturi::run::rom_at(Some(arg("--guide-rom")?))?)?;
+            obrrt_core::version::simulator(venturi::run::rom_at(Some(arg("--guide-rom")?))?)?;
         let version = generator.get_version().into();
         let mut game = generator.create_game()?;
         let end = offset

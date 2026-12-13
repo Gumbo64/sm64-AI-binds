@@ -796,7 +796,7 @@ pub fn run_with(args: Args, share: bool, hook: &mut dyn FnMut(&mut Search) -> Re
         // track a JP search cleanly without mutating global `obrrt_core::version::current()`.
         let guide_t0 = Instant::now();
         let guide_rom_bytes = rom_at(args.guide_rom.as_deref().or(args.rom.as_deref()))?;
-        let guide_gen = sm64_binds::SM64GameGenerator::new(guide_rom_bytes)
+        let guide_gen = obrrt_core::version::simulator(guide_rom_bytes)
             .map_err(|e| anyhow::anyhow!("loading --guide-rom: {e}"))?;
         let guide_v = obrrt_core::Version::from(guide_gen.get_version());
         let guide_inputs = load_m64(guide_path)?;
