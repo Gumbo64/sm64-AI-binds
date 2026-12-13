@@ -20,7 +20,7 @@
 //!   (mario_actions_airborne.c, act_crazy_box_bounce). Dropping it instead
 //!   just deletes it on landing, with no coins.
 
-use obrrt_core::buttons::{A_BUTTON, B_BUTTON};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::layout::{ACT_FLYING, INT_STATUS_INTERACTED, INTERACT_COIN, LEVEL_BOB, LEVEL_THI};
 use obrrt_core::{DenseKeep, Eta, GaBudget, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, Precision, St, dist, frames_for};
 
@@ -974,6 +974,46 @@ impl Objective for ShellMeadowSweep {
                 c
             }
         })
+    }
+    fn pad_overlay(&self) -> Option<PadOverlay> {
+        // v128: Koopa-shell meadow overlay.
+        // 1) Never press Z while riding the shell (prevents accidental dismounts).
+        // 2) Rising-edge A (midair shell jump) when grounded on the shell near >= 2
+        //    hopping bhvMoneybag (> 55u above Mario, <= 450u horizontally) while total
+        //    coin supply < 105. Stick stays 100% the genome's so GA steers smoothly.
+        Some(PadOverlay::keyed(move |traj, played, g| {
+            let Some(s) = traj.last() else {
+                return (g, false);
+            };
+            if !Self::riding(s) {
+                return (g, false);
+            }
+            let mut btn = g.button & !Z_TRIG;
+            let mut keyed = (g.button & Z_TRIG) != 0;
+            if (s.action & obrrt_core::layout::ACT_FLAG_AIR) == 0 {
+                let live_coins = Self::live_coins(s).len();
+                if (s.coins as usize) + live_coins < 105 {
+                    let hopping_near = Self::live_bags(s)
+                        .into_iter()
+                        .filter(|b| {
+                            let dx = b[0] - s.pos[0];
+                            let dz = b[2] - s.pos[2];
+                            b[1] > s.pos[1] + 55.0 && (dx * dx + dz * dz) <= 450.0 * 450.0
+                        })
+                        .count();
+                    if hopping_near >= 2 {
+                        let last_a = played.last().is_some_and(|p| (p.button & A_BUTTON) != 0);
+                        if last_a {
+                            btn &= !A_BUTTON;
+                        } else {
+                            btn |= A_BUTTON;
+                        }
+                        keyed = true;
+                    }
+                }
+            }
+            (GamePad::new(btn, g.stick_x, g.stick_y), keyed)
+        }))
     }
     fn exists_in(&self, s: &St) -> bool {
         s.level == self.level && s.coins < 100 && !s.has_star(self.course, 6)
@@ -2067,6 +2107,22 @@ mod tests {
         s2.action = ACT_FLAG_RIDING_SHELL | 0x0000_0446;
         let (tgt2, _) = ShellMeadowSweep::densest(&s2).unwrap();
         assert!(tgt2[2] > 0.0, "must prefer forward cluster over behind cluster, got {tgt2:?}");
+
+        // v128: pad_overlay strips Z on shell and triggers rising-edge A near >= 2 hopping bags.
+        let ov = d.pad_overlay().expect("ShellMeadowSweep must attach v128 shell overlay");
+        let p_z = ov.pad(&[s.clone()], &[], GamePad::new(Z_TRIG, 40, 80));
+        assert_eq!(p_z.button & Z_TRIG, 0, "must strip Z to prevent shell dismount");
+        assert_eq!((p_z.stick_x, p_z.stick_y), (40, 80), "must preserve genome stick");
+        // Move bags within 450u horizontally and >55u vertically -> rising-edge A!
+        let mut s_near = s.clone();
+        s_near.objects = Some(std::sync::Arc::new(vec![
+            obj("bhvMoneybag", 1, [0.0, 120.0, 300.0], MONEYBAG_ACT_MOVE_AROUND, 1),
+            obj("bhvMoneybag", 2, [30.0, 140.0, 320.0], MONEYBAG_ACT_MOVE_AROUND, 1),
+        ]));
+        let p_jump = ov.pad(&[s_near.clone()], &[], GamePad::new(0, 12, 99));
+        assert_ne!(p_jump.button & A_BUTTON, 0, "must press A to shell-jump into hopping bags");
+        let p_release = ov.pad(&[s_near], &[GamePad::new(A_BUTTON, 12, 99)], GamePad::new(A_BUTTON, 12, 99));
+        assert_eq!(p_release.button & A_BUTTON, 0, "must release A on next frame for rising edge");
     }
 
     /// Approach, holding, three bounces (counted in `mem`), broken with the

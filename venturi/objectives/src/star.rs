@@ -14,9 +14,9 @@
 //! target, `set_y_home_to_pos` / `set_home_to_mario` for the others) and
 //! succeeds only on that star being collected.
 
-use obrrt_core::buttons::{B_BUTTON, Z_TRIG};
+use obrrt_core::buttons::{A_BUTTON, B_BUTTON, Z_TRIG};
 use obrrt_core::geo::{self, Tri};
-use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_SWIMMING};
+use obrrt_core::layout::{ACT_FLAG_AIR, ACT_FLAG_RIDING_SHELL, ACT_FLAG_SWIMMING};
 use obrrt_core::{Eta, GamePad, Mem, Obj, ObjId, Objective, PadOverlay, St, dist, frames_for};
 
 /// `ACT_GROUND_POUND` (sm64.h).
@@ -167,6 +167,46 @@ fn elevated_gp_overlay(star_pos: [f32; 3]) -> PadOverlay {
     })
 }
 
+/// v128: General dry-land high-speed slide-kick & crest-cancel overlay for
+/// long-range star approaches (`hdist > 450`, `fv >= 52`, not on shell).
+/// Preserves downhill momentum over flat/uphill crests via WR's
+/// `STOMACH/BUTT_SLIDE -> A (crest cancel) -> WALKING -> Z (CROUCH_SLIDE) -> Z+B (SLIDE_KICK)`.
+/// Stick stays 100% the genome's so GA bends the arc onto the star.
+fn fast_slide_chain_overlay(star_pos: [f32; 3]) -> PadOverlay {
+    const ACT_WALKING: u32 = 0x0400_0440;
+    const ACT_BUTT_SLIDE: u32 = 0x0084_0452;
+    const ACT_STOMACH_SLIDE: u32 = 0x008C_0453;
+    const ACT_DIVE_SLIDE: u32 = 0x0088_0456;
+    const ACT_CROUCH_SLIDE: u32 = 0x0480_8459;
+    const ACT_SLIDE_KICK_SLIDE: u32 = 0x0080_045A;
+    PadOverlay::keyed(move |traj, played, g| {
+        let Some(s) = traj.last() else {
+            return (g, false);
+        };
+        if !s.controllable()
+            || (s.action & ACT_FLAG_RIDING_SHELL) != 0
+            || (s.action & ACT_FLAG_SWIMMING) != 0
+            || s.forward_vel < 52.0
+            || s.hdist(star_pos) <= 450.0
+        {
+            return (g, false);
+        }
+        let last_a = played.last().is_some_and(|p| (p.button & A_BUTTON) != 0);
+        let btn = match s.action {
+            ACT_STOMACH_SLIDE | ACT_BUTT_SLIDE if s.floor_normal[1] > 0.94 => {
+                if last_a { 0 } else { A_BUTTON }
+            }
+            ACT_DIVE_SLIDE | ACT_SLIDE_KICK_SLIDE if s.floor_normal[1] > 0.96 => {
+                if last_a { 0 } else { A_BUTTON }
+            }
+            ACT_WALKING => Z_TRIG,
+            ACT_CROUCH_SLIDE => Z_TRIG | B_BUTTON,
+            _ => return (g, false),
+        };
+        (GamePad::new(btn, g.stick_x, g.stick_y), true)
+    })
+}
+
 pub struct Collect {
     id: ObjId,
     pos: [f32; 3],
@@ -185,6 +225,9 @@ pub struct Collect {
     /// True for nearby elevated dry stars (`hdist <= 1200`, `star_y - floor_y > 60`):
     /// attaches [`elevated_gp_overlay`] so GA discovers fast-landing GP grabs.
     elevated_gp: bool,
+    /// v128: True for long-range or high-speed dry star approaches (`hdist > 1200`
+    /// or `fv >= 52`): attaches [`fast_slide_chain_overlay`].
+    fast_sprint: bool,
 }
 
 /// A star object that flies in with a spawn cutscene (see the module doc).
@@ -302,7 +345,11 @@ impl Collect {
             && b.hdist(pos) <= 1200.0
             && (b.floor_y > -10000.0 && pos[1] - b.floor_y > 60.0
                 || touches.iter().any(|(_, f)| *f > 0.0));
-        Collect { id: o.id, pos, touches, zone: b.zone(), star, spawning: is_spawning, grand: is_grand, underwater, elevated_gp }
+        let fast_sprint = !underwater
+            && !elevated_gp
+            && b.pos[1] >= b.water_level as f32
+            && (b.hdist(pos) > 1200.0 || b.forward_vel >= 45.0);
+        Collect { id: o.id, pos, touches, zone: b.zone(), star, spawning: is_spawning, grand: is_grand, underwater, elevated_gp, fast_sprint }
     }
 
     fn here(&self, s: &St) -> bool {
@@ -435,6 +482,8 @@ impl Objective for Collect {
             Some(crate::extra::tech::swim::breaststroke_overlay())
         } else if self.elevated_gp {
             Some(elevated_gp_overlay(self.pos))
+        } else if self.fast_sprint {
+            Some(fast_slide_chain_overlay(self.pos))
         } else {
             None
         }
@@ -765,5 +814,39 @@ mod tests {
         low.pos = [-155.0, 1800.0, -460.0];
         assert!(!in_elevated_gp_zone(&low, star.pos));
         assert_eq!(ov.pad(&[low], &[], GamePad::new(0, 0, -127)).button & Z_TRIG, 0);
+    }
+
+    #[test]
+    fn v128_fast_slide_chain_overlay_cancels_crest_and_fires_slide_kick() {
+        use obrrt_core::layout::LEVEL_SL;
+        let star = obj("bhvStarSpawnCoordinates", 5, [5000.0, 1200.0, 0.0], 3, 0);
+        let mut b = st(LEVEL_SL as u32, [4400.0, 1066.0, -5100.0], vec![star.clone()]);
+        b.course = 10;
+        b.floor_y = 1066.0;
+        b.floor_normal = [0.0, 0.98, 0.0];
+        let collect = Collect::new(&b, &star);
+        let ov = collect.pad_overlay().expect("long-range dry star must attach fast_slide_chain_overlay");
+
+        // Flat crest STOMACH_SLIDE at fv=70 -> rising-edge A jump-cancel.
+        let mut s = b.clone();
+        s.action = 0x008C_0453; // ACT_STOMACH_SLIDE
+        s.forward_vel = 70.0;
+        assert_eq!(ov.pad(&[s.clone()], &[], GamePad::new(0, 10, 100)).button, A_BUTTON);
+        // Steep downhill slope (floor_normal.y = 0.85) -> stays sliding (no early cancel).
+        let mut steep = s.clone();
+        steep.floor_normal = [0.0, 0.85, 0.52];
+        assert_eq!(ov.pad(&[steep], &[], GamePad::new(0, 10, 100)).button, 0);
+        // WALKING at fv=69 -> Z (CROUCH_SLIDE).
+        let mut w = s.clone();
+        w.action = 0x0400_0440; // ACT_WALKING
+        assert_eq!(ov.pad(&[w], &[], GamePad::new(0, 10, 100)).button, Z_TRIG);
+        // CROUCH_SLIDE at fv=67 -> Z+B (SLIDE_KICK).
+        let mut cs = s.clone();
+        cs.action = 0x0480_8459; // ACT_CROUCH_SLIDE
+        assert_eq!(ov.pad(&[cs], &[], GamePad::new(0, 10, 100)).button, Z_TRIG | B_BUTTON);
+        // Close to star (hdist <= 450) -> silent so grab isn't disturbed.
+        let mut close = s.clone();
+        close.pos = [4900.0, 1066.0, -200.0];
+        assert_eq!(ov.pad(&[close], &[], GamePad::new(0, 10, 100)).button, 0);
     }
 }
