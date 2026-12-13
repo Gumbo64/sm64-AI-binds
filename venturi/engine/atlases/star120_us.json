@@ -7066,19 +7066,19 @@
                 -4407,
                 -721
               ],
-              "radius": 450,
+              "radius": 300,
               "grid_log2": 0,
-              "speed_step": 40.0,
+              "speed_step": 32.0,
               "yaw_sectors": 0,
               "payoff_speed": 90,
-              "max_speed_bucket": 3,
+              "max_speed_bucket": 5,
               "actions": []
             }
           },
           {
             "kind": "Lens",
             "name": "TTCPedroBljLow",
-            "doc": "fable v135/v136: low-speed tier of the TTC pedro-spot BLJ ladder (505,-4407,-721). TTCBLJLens (speed_step 40) puts fv -1.5..-40 in ONE bucket = zero gradient across the first 12f of the 27f ladder (measured fv per frame: -1.5 -3.3 -4.5 -7.9 -9.0 -14.6 -15.8 -22.8 -22.0 -30.6 -28.2 -41.5 ... -629.6). 8u/tier clamped to +-6 => <=13v, no grid/yaw/action, silent outside the 120u sphere (one entry per visit, monotone on the WR => 0 loops). NOTE: every arrival (WR + the four 2026 ILs) lands with fv -1.2..-1.5 because the final approach returns AIR_STEP_HIT_WALL each frame (fv := 0); a negative-speed arrival is not available, so the ladder is 27f and the lever is the launch frame (see TTCPendulumOpening.launch).",
+            "doc": "fable v135/v136 + v142: low-speed tier of the TTC pedro-spot BLJ ladder (505,-4407,-721). 4u/tier clamped to +-7 => <=15v, handing off cleanly to TTCBLJLens (32u/tier clamped to +-5 covering -32..-150) and TTCLowerRng fast tiers (>55 fv, step 75). Eliminates the -30..-150 gap loops when TTCLowerRng slow RNG is silenced on V094..V097 (114..117*).",
             "params": {
               "center": [
                 505,
@@ -7087,9 +7087,9 @@
               ],
               "radius": 120,
               "grid_log2": 0,
-              "speed_step": 8.0,
+              "speed_step": 4.0,
               "yaw_sectors": 0,
-              "max_speed_bucket": 6,
+              "max_speed_bucket": 7,
               "actions": [],
               "bound_directives": [
                 {
@@ -7133,16 +7133,17 @@
           {
             "kind": "TTCPendulumAccel",
             "name": "TTCPendulumOpening",
-            "doc": "v86: 2026 TTC IL opening dives onto pendulum obj[11] that drew oTTCPendulumAngleAccel=42 (fast) vs 13 (slow). accel field: 2 values (1 slow / 2 fast), silent >1200u (1500u grazed the edge -> audit FLICKER at 124187) or after the first coin (max_coins 0: opening only; V93 100c passes flickered), outside L14A1, or when stopped. Route-independent: loaded object outcome only. fable v136: + `launch` field (launch_step 1, slot 11) = tier of the PREDICTED LAUNCH FRAME of the pedro-spot BLJ ladder (exact bhv_ttc_pendulum_update simulation from roll/vel/accel/delay, pendulum oTimer 118..124+ => <= 7 launch tiers, silent before the first redraw at oTimer 64 and after 140). Measured 8/8 (WR S4/S1/S2/S5 + the four ILs) and confirmed by diagnostic pokes: the bob is the REFLECTOR of the fv -630 launch (BACKWARD_AIR_KB at (1049,-4411,-1248) -> fv +598), so the ladder can only launch when the first return swing is back at roll 4573: oTimer = 118 + delay1 + delay2 for draws 42.0 then 13.0 (110 + d1 + d2 for 42.0/42.0). WR: 126/125/124/124, ILs: 123. The accel field alone is 2/2/2/2 on all of them (every WR visit already draws 42.0 first), i.e. it could not see the 3/2/1/1f the ILs gain at the launch. Mario's own walking dust re-rolls the draws in-level (398/400 seeds differ WR pads vs neutral by +62), so this is a searchable in-level outcome, not a hub needle. See docs/FABLE_BEYOND_7310M_PLAYBOOK.md.",
+            "doc": "v86/v136/v142: 2026 TTC IL opening dives onto pendulum obj[11] (accel 1=slow/2=fast, silent >1200u or coins>0). launch field (slot 11, launch_step=2, launch_base=117, launch_max_tier=3, launch_max_timer=130): 4 compact tiers separating +117/+118 fast-draw seeds (tier 0), +119..+120 (tier 1), +121..+122 IL speed (tier 2), and +123+ WR (tier 3) => <=10v total (down from 16v / 70.8k cells in v142 TTC:S2). Spawn d=1178.8u stays active for Inverse::RngSteer (TtcFastDraw).",
             "params": {
               "level": 14,
               "area": 1,
               "max_dist": 1200.0,
               "max_coins": 0,
               "slot": 11,
-              "launch_step": 1,
-              "launch_base": 118,
-              "launch_max_tier": 6,
+              "launch_step": 2,
+              "launch_base": 117,
+              "launch_max_tier": 3,
+              "launch_max_timer": 130,
               "bound_directives": [
                 {
                   "kind": "Inverse::RngSteer",
@@ -7188,7 +7189,7 @@
           {
             "kind": "RngLens",
             "name": "TTCLowerRng",
-            "doc": "Ten slow RNG buckets through 116 stars and six fast speed tiers. At 117 stars only the speed tiers remain. TTCPendulumOpening keys the observed draw and return timing on all four single-star visits.",
+            "doc": "v142: Four slow RNG buckets through 113 stars (V093 TTC:100c+S6 only) and six fast BLJ speed tiers (>55 fv, step 75). At 114..117 stars (V094..V097 single-star visits: S4/S1/S2/S5) slow RNG is silent (previously 10v through 116* caused 115,272c = 61% archive bloat on TTC:S2) while fast BLJ speed tiers remain and TTCPendulumOpening keys the observed draw/return timing.",
             "params": {
               "level": 14,
               "area": 1,
@@ -7203,7 +7204,7 @@
                 2800.0
               ],
               "grid_log2": 0,
-              "rng_buckets": 10,
+              "rng_buckets": 4,
               "gt_mod": 0,
               "min_coins": 0,
               "max_coins": 85,
@@ -7213,17 +7214,17 @@
               },
               "ttc_speed": 2,
               "controllable_only": true,
-              "max_fv": 150.0,
-              "fv_step": 100.0,
+              "max_fv": 55.0,
+              "fv_step": 75.0,
               "fv_tiers": 6,
-              "rng_max_stars": 116,
+              "rng_max_stars": 113,
               "gate_min_stars": 100
             }
           },
           {
             "kind": "RngLens",
             "name": "TTCMidChokeRng",
-            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — saturated 24/24 buckets in Rung 4 (#109). v99: rng_max_stars 116 -> silent in V097 (TTC:S5, 117 stars): after v98 silenced TTCLowerRng there, the freed budget moved here (US v98 Run 1: 46,310/102,501 V097 cells = 45%, 8v, 0 hits during the post-BLJ hyperspeed ascent). The 112..116-star TTC visits keep 8 buckets.",
+            "doc": "Mid-climb & bhvBlueCoinSwitch (-1203, -19, -170) — v142: rng_max_stars 113 (was 116) so post-100c single-star visits V094..V097 (114..117*, S4/S1/S2/S5) do not absorb freed lower-TTC budget into 8 RNG buckets during hyperspeed ascent, while V093 (112..113*, TTC:100c+S6) keeps 8 buckets.",
             "params": {
               "level": 14,
               "area": 1,
@@ -7248,13 +7249,13 @@
               },
               "ttc_speed": 2,
               "controllable_only": true,
-              "rng_max_stars": 116
+              "rng_max_stars": 113
             }
           },
           {
             "kind": "RngLens",
             "name": "TTCUpperCogRng",
-            "doc": "Upper Thwomp / Moving Bars / Spinner cog choke.",
+            "doc": "Upper Thwomp / Moving Bars / Spinner cog choke. v142: rng_max_stars 113 keeps 8 buckets on V093 (TTC:100c+S6, 112..113*) and silences upper RNG bloat on V094..V097 single-star visits (114..117*).",
             "params": {
               "level": 14,
               "area": 1,
@@ -7279,6 +7280,7 @@
               },
               "ttc_speed": 2,
               "controllable_only": true,
+              "rng_max_stars": 113,
               "bound_directives": [
                 {
                   "kind": "Inverse::DynGeo",
