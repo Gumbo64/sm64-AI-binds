@@ -49,6 +49,39 @@ def run(engines, groups, dirty, batch, relane):
     return statistics.median(timings[-1])
 
 
+def growing(engine):
+    """Time all 198 appends, including new stages and changes to existing cells."""
+    rng = np.random.default_rng(138)
+    rows = np.zeros(100_000, dtype=new.OP10_DELTA_DTYPE)
+    ids = np.arange(len(rows))
+    rows["cell_id"] = rows["frames"] = ids
+    rows["flags"] = 1 + 2 * rng.integers(0, 2, len(rows))
+    rows["lane_hash"] = (ids // 6250 << 16) + rng.integers(0, 128, len(rows))
+    rows["a"], rows["b"] = rng.uniform(.5, 1.5, (2, len(rows)))
+    rows["prog"] = rng.random(len(rows))
+    timings = []
+    for i, n in enumerate(range(1000, 100001, 500)):
+        start = n - 500 if i else 0
+        delta = rows[start:n]
+        if i:
+            old = rng.choice(start, 64, replace=False)
+            rows["visits"][old] += 1
+            rows["a"][old] += 1
+            delta = np.concatenate((delta, rows[old]))
+        req = struct.pack(new.OP10_HDR_FMT, 138, not i, n, len(delta), 0, 0, 64, i % 3, i) + delta.tobytes()
+        t = time.perf_counter_ns()
+        reply = engine.handle_op10(req)
+        elapsed = (time.perf_counter_ns() - t) / 1e6
+        if i:
+            timings.append(elapsed)
+        assert struct.unpack_from("<II", reply, 4) == (64, n)
+        picks = np.frombuffer(reply, "<u4", offset=12)
+        assert len(picks) == 64 and picks.max() < n
+    median, p95 = np.percentile(timings, [50, 95])
+    print(f"growth 1k..100k +500, 64 updates, median {median:.3f} ms, p95 {p95:.3f} ms")
+    return median, p95
+
+
 if __name__ == "__main__":
     print(torch.cuda.get_device_name())
     modules = [new]
@@ -61,4 +94,7 @@ if __name__ == "__main__":
     results = [run(engines, groups, dirty, batch, relane)
                for dirty, batch, relane in [(0, 512, False), (64, 64, False), (64, 64, True)]
                for groups in (1, 2, 32)]
+    for engine in engines:
+        latency = growing(engine)
+    assert max(latency) < 1., latency
     assert max(results) <= 1.2, results

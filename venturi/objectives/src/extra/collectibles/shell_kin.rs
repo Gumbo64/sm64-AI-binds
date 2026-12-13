@@ -199,9 +199,63 @@ pub fn limit_stick(x: i8, y: i8, mag: f32) -> (i8, i8) {
     raw_stick(sx * mag / m, sy * mag / m)
 }
 
+/// Unobstructed shell launch (mario.c, set_mario_y_vel_based_on_fspeed).
+pub fn jump_vy(speed: f32, squished_or_in_quicksand: bool) -> f32 {
+    (42.0 + 0.25 * speed) * if squished_or_in_quicksand { 0.5 } else { 1.0 }
+}
+
+/// Moneybag object_step subtracts 3 BEFORE moving. A normal launch sets
+/// oVelY to 40 after object_step, so the first measured rise is 37.
+/// Choose the first frame at the maximum, including a possible flat top.
+pub fn bag_apex(y: f32, vy: f32) -> (u32, f32) {
+    let n = ((vy / 3.0).ceil() - 1.0).max(0.0);
+    (n as u32, y + n * (vy - 1.5 * (n + 1.0)))
+}
+
+/// Mario moves BEFORE apply_gravity. For a release after h held inputs,
+/// the release frame still moves at full speed, then quarters the next
+/// velocity instead of subtracting 4. Below the cutoff A has no effect.
+fn jump_rise(vy: f32, frames: u32, held: u32) -> f32 {
+    let advance = |v: f32, n: f32| n * (v - 2.0 * (n - 1.0));
+    let v = vy - 4.0 * held as f32;
+    if held >= frames || v <= 20.0 {
+        return advance(vy, frames as f32);
+    }
+    advance(vy, (held + 1) as f32) + advance(v * 0.25, (frames - held - 1) as f32)
+}
+
+/// Invert the discrete arc at the bag's apex. Choose the achievable
+/// release closest to concentric hitboxes, preferring earlier release on ties.
+pub fn apex_hold(vy: f32, frames: u32, target_rise: f32) -> u32 {
+    let last = frames.min(((vy - 20.0) / 4.0).ceil() as u32);
+    let error = |h| (jump_rise(vy, frames, h) - target_rise).abs();
+    (0..=last).min_by(|&a, &b| error(a).total_cmp(&error(b))).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inverse_jump_matches_discrete_updates() {
+        assert_eq!(jump_vy(8.0, true), 22.0);
+        assert_eq!(bag_apex(0.0, 40.0), (13, 247.0));
+        assert_eq!(bag_apex(37.0, 37.0), (12, 247.0));
+        assert_eq!(bag_apex(10.0, 6.0), (1, 13.0));
+        assert_eq!(bag_apex(10.0, -2.0), (0, 10.0));
+        for speed in [0.0, 8.0, 11.25, 50.0] {
+            let initial = jump_vy(speed, false);
+            for held in 0..=10 {
+                let (mut y, mut v) = (0.0, initial);
+                for t in 0..=13 {
+                    assert_eq!(jump_rise(initial, t, held), y);
+                    assert_eq!(jump_rise(initial, t, apex_hold(initial, t, y)), y);
+                    y += v;
+                    v = if t >= held && v > 20.0 { v / 4.0 } else { v - 4.0 };
+                }
+            }
+        }
+    }
 
     /// Speeds read from the real game (US ROM, headless WASM) on the 120-star
     /// WR's SL shell sweep: ground frames 101,650..=101,654 (full stick, flat

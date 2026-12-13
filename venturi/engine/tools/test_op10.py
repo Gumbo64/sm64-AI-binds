@@ -48,6 +48,32 @@ class Thompson(unittest.TestCase):
         self.assertGreater(len(np.unique(np.sort(samples, axis=1), axis=0)), 90)
         return samples.ravel()
 
+    def test_growing(self):
+        from bench_op10 import growing
+        self.assertLess(max(growing(self.engine)), 1.)
+
+    def test_growth_reuses_graph_and_masks_retired_lanes(self):
+        rows = archive(4096, 256)
+        rows["lane_hash"] += (np.arange(len(rows), dtype=np.uint32) % 3) << 16
+        self.request(1024, rows[:1024], True)
+        self.request(1024)
+        sess = self.engine._ts_sessions[137]
+        graph = next(iter(sess["graphs"].values()))[0]
+        rows["flags"][:1024] = 0
+        rows["lane_hash"][1024:] += 0x80000000
+        picks = self.request(len(rows), rows)
+        self.assertTrue((picks >= 1024).all())
+        self.assertEqual(sess["eligible"], 3072)
+        self.assertIs(next(iter(sess["graphs"].values()))[0], graph)
+        self.assertEqual(len(self.request(512)), 0)
+        self.assertTrue((self.request(4096) >= 1024).all())
+        # Cross a real buffer boundary and introduce a high unsigned stage.
+        tail = archive(128)
+        tail["cell_id"] += 131072
+        tail["lane_hash"] |= 0xFFFF0000
+        ids = self.request(131200, tail, hi=128)
+        self.assertTrue((ids >= 131072).all())
+
     def test_cold(self):
         rows = archive(2048)
         posterior(rows[:1536], 0, .65)

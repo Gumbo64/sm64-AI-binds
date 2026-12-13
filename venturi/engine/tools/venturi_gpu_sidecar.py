@@ -108,45 +108,53 @@ def _group_winners(scores, groups, counts, draws):
     order = torch.argsort(scores, descending=True)
     by_group = torch.argsort(groups.index_select(0, order), stable=True)
     starts = counts.cumsum(0) - counts
+    ranked = order.index_select(0, by_group)
+    groups = groups.index_select(0, ranked)
     rank = torch.arange(order.numel(), device=order.device) - starts.index_select(0, groups)
     # Fixed shape, even if a small stage draws more slots than it has lanes.
-    ranked = order.index_select(0, by_group)
     priority = scores.index_select(0, ranked) + 2.0 * (rank < quotas.index_select(0, groups))
     return ranked.index_select(0, priority.topk(min(draws.numel(), order.numel())).indices)
 
 
-def _visit_topk(score, mean, visits, k):
+def _visit_topk(score, mean, visits, k, active=None):
     """Budget discovery and revisits before comparing any extreme draws."""
     import torch
 
-    fresh = visits == 0
-    n = fresh.sum()
+    if active is None:
+        active = torch.ones_like(visits, dtype=torch.bool)
+    fresh = active & (visits == 0)
+    repeat = active & ~fresh
+    n, repeats = fresh.sum(), repeat.sum()
     # Fresh has only the inherited parent prior. Compare per-cell means so
     # a single heavily visited cell cannot set the budget for the whole window.
     fresh_mean = torch.where(fresh, mean, 0.).sum() / n.clamp_min(1)
-    repeat_mean = torch.where(fresh, 0., mean).sum() / (fresh.numel() - n).clamp_min(1)
+    repeat_mean = torch.where(repeat, mean, 0.).sum() / repeats.clamp_min(1)
     gap = fresh_mean - repeat_mean
     cold = 2.0 / (1.0 + visits.sum() / 256.0)
     share = 0.15 + 0.70 * torch.sigmoid(10.0 * gap + cold)
     # Stochastic rounding also works for a one-pick request.
     quota = (k * share + torch.rand((), device=score.device)).long()
-    quota = quota.clamp(min=n + k - fresh.numel(), max=n)
-    arms = torch.stack((score.masked_fill(~fresh, -1.), score.masked_fill(fresh, -1.)))
+    quota = quota.clamp(min=k - repeats, max=n)
+    arms = torch.stack((score.masked_fill(~fresh, -1.), score.masked_fill(~repeat, -1.)))
     discovery, repeat = arms.topk(k).indices.unbind()
     return torch.where(torch.arange(k, device=score.device) < quota, discovery, repeat.flip(0))
 
 
-def _sample_cells(sess, topology, batch_k, mode):
+def _sample_cells(sess, k, mode, lane_k):
     import torch
 
-    elig_idx, inv_lane, lane_counts, inv_grp, grp_lane_counts = topology
-    n_elig = elig_idx.numel()
-    n_lanes = lane_counts.numel()
-    n_groups = grp_lane_counts.numel()
-    a = sess["a"].index_select(0, elig_idx)
-    b = sess["b"].index_select(0, elig_idx)
-    visits = sess["visits"].index_select(0, elig_idx)
+    rows = sess["device_rows"]
+    values = rows.view(torch.float32)
+    active = rows[:, 7] != 0
+    a = values[:, 1].clamp_min(1e-3)
+    b = values[:, 2].clamp_min(1e-3)
+    visits = torch.where(active, values[:, 3], 0.)
     mean = a / (a + b)
+    # Spread padding across lanes to avoid atomics serializing on lane zero.
+    inv_lane = torch.where(active, rows[:, 5].long(), sess["padding"])
+    lane_counts, inv_grp = sess["device_lanes"].long().unbind()
+    n_lanes = lane_counts.numel()
+    n_groups = sess["group_cap"]
 
     # Rust sends a two-count parent prior, potentially asymmetric. Weight
     # posterior means by visits so fresh priors contribute no lane evidence.
@@ -165,18 +173,17 @@ def _sample_cells(sess, topology, batch_k, mode):
     gb = torch._standard_gamma(b_eb.expand(2, -1))
     scores = 0.65 * ga / (ga + gb + 1e-12) + 0.35 * (a_eb / (a_eb + b_eb))
     if mode in (1, 2):
-        flags = sess["flags"].index_select(0, elig_idx)
+        flags = rows[:, 6]
         scores += (0.15 if mode == 1 else 0.25) * ((flags & 2) != 0)
     score, score2 = scores.unbind()
-    k = min(batch_k, n_elig)
     k1 = max(1, k // 2)
     k2 = k - k1
-    picks = _visit_topk(score, mean, visits, k1)
-    if k2 and n_lanes > 1:
-        local_ids = torch.arange(n_elig, device="cuda")
+    picks = _visit_topk(score, mean, visits, k1, active)
+    if lane_k:
+        local_ids = torch.arange(rows.size(0), device="cuda")
         packed = ((score2 * 8.e8).long() << 32) | local_ids
         lane_best = torch.full_like(lane_counts, -1)
-        lane_best.scatter_reduce_(0, inv_lane, packed, reduce="amax")
+        lane_best.scatter_reduce_(0, inv_lane, packed.masked_fill(~active, -1), reduce="amax")
         lga = torch._standard_gamma(la)
         lane_ts = lga / (lga + torch._standard_gamma(lb) + 1e-12)
         lane_scores = lane_ts + 0.20 / (1. + torch.log1p(lane_counts.float()))
@@ -184,24 +191,26 @@ def _sample_cells(sess, topology, batch_k, mode):
         # to squared yield. Keep keys bounded for the stage quota priority.
         weight = lane_scores.square()
         lane_scores = weight / (weight + torch.empty_like(weight).exponential_())
-        if n_groups > 1:
-            succ = torch.zeros(n_groups, device="cuda").scatter_add_(0, inv_grp, lane_succ)
-            fail = torch.zeros_like(succ).scatter_add_(0, inv_grp, lane_fail)
-            disc = 200. / (succ + fail).clamp_min(200.)
-            gga = torch._standard_gamma(1. + succ * disc)
-            grp_ts = gga / (gga + torch._standard_gamma(1. + fail * disc) + 1e-12)
-            cdf = (grp_ts + 0.05).square().cumsum(0)
-            draws = torch.searchsorted(cdf, torch.rand(k2, device="cuda") * cdf[-1])
-            winners = _group_winners(lane_scores, inv_grp, grp_lane_counts, draws)
-        else:
-            winners = lane_scores.topk(min(k2, n_lanes)).indices
+        live = lane_counts > 0
+        lane_scores.masked_fill_(~live, -4.)
+        # Keep padding after every live group so ranks use live prefix sums.
+        inv_grp.masked_fill_(~live, n_groups - 1)
+        grp_lane_counts = torch.zeros(n_groups, dtype=torch.long, device="cuda").scatter_add_(0, inv_grp, live.long())
+        succ = torch.zeros(n_groups, device="cuda").scatter_add_(0, inv_grp, lane_succ)
+        fail = torch.zeros_like(succ).scatter_add_(0, inv_grp, lane_fail)
+        disc = 200. / (succ + fail).clamp_min(200.)
+        gga = torch._standard_gamma(1. + succ * disc)
+        grp_ts = gga / (gga + torch._standard_gamma(1. + fail * disc) + 1e-12)
+        cdf = ((grp_ts + 0.05).square() * (grp_lane_counts > 0)).cumsum(0)
+        draws = torch.searchsorted(cdf, (1. - torch.rand(k2, device="cuda")) * cdf[-1])
+        winners = _group_winners(lane_scores, inv_grp, grp_lane_counts, draws)[:lane_k]
         local = lane_best.index_select(0, winners) & 0xFFFFFFFF
         picks = torch.cat((picks, local))
         k2 -= winners.numel()
     if k2:
-        picks = torch.cat((picks, _visit_topk(score2, mean, visits, k2)))
+        picks = torch.cat((picks, _visit_topk(score2, mean, visits, k2, active)))
     perm = torch.rand(k, device="cuda").argsort()
-    return elig_idx.index_select(0, picks.index_select(0, perm)).int()
+    return picks.index_select(0, perm).int()
 
 
 class TritonComputeSidecar:
@@ -372,47 +381,97 @@ class TritonComputeSidecar:
             if len(self._ts_sessions) >= 4 and session_id not in self._ts_sessions:
                 oldest = min(self._ts_sessions.items(), key=lambda kv: kv[1]["last_t"])[0]
                 del self._ts_sessions[oldest]
-            cap = max(65536, 1 << (max(1, need_cap) - 1).bit_length())
-            dev = "cuda"
-            sess = {
-                "cap": cap,
-                "membership": np.zeros((cap, 3), dtype="<i4"),
-                "a": torch.ones(cap, dtype=torch.float32, device=dev),
-                "b": torch.ones(cap, dtype=torch.float32, device=dev),
-                "visits": torch.zeros(cap, dtype=torch.float32, device=dev),
-                "frames": torch.zeros(cap, dtype=torch.int64, device=dev),
-                "lane": torch.zeros(cap, dtype=torch.int64, device=dev),
-                "flags": torch.zeros(cap, dtype=torch.int32, device=dev),
-                "last_t": time.perf_counter(),
-            }
+            sess = {"cap": 0, "lanes": {}, "groups": {}, "group_cap": 64,
+                    "lane_data": np.zeros((2, 4096), dtype="<i4"), "graphs": {}}
             self._ts_sessions[session_id] = sess
-            return sess
-
-        if need_cap > sess["cap"]:
-            new_cap = max(sess["cap"] * 2, 1 << (need_cap - 1).bit_length())
-            old_cap = sess["cap"]
-            dev = "cuda"
-            for key, fill, dt in (
-                ("a", 1.0, torch.float32),
-                ("b", 1.0, torch.float32),
-                ("visits", 0.0, torch.float32),
-                ("frames", 0, torch.int64),
-                ("lane", 0, torch.int64),
-                ("flags", 0, torch.int32),
-            ):
-                t = torch.full((new_cap,), fill, dtype=dt, device=dev)
-                t[:old_cap].copy_(sess[key])
-                sess[key] = t
-            membership = np.zeros((new_cap, 3), dtype="<i4")
-            membership[:old_cap] = sess["membership"]
-            sess["membership"] = membership
-            # Captured kernels reference the old storage.
-            sess.pop("topology", None)
+        if need_cap > sess["cap"] or not sess["cap"]:
+            cap = max(131072, 1 << (max(1, need_cap) - 1).bit_length())
+            rows = np.zeros((cap, 8), dtype="<i4")
+            if sess["cap"]:
+                rows[:sess["cap"]] = sess["rows"]
+            rows[sess["cap"]:, 1:3].view("<f4")[:] = 1.0  # neutral Beta(1,1)
+            sess.update(cap=cap, rows=rows, device_rows=torch.from_numpy(rows).to("cuda"))
             sess.pop("window", None)
-            sess.pop("graphs", None)
-            sess["cap"] = new_cap
+            sess["graphs"].clear()
         sess["last_t"] = time.perf_counter()
         return sess
+
+    @staticmethod
+    def _update_ts(sess, deltas, n, lo, hi):
+        """Intern only dirty lane hashes. Words 5 and 7 become dense lane and active bit."""
+        import torch
+
+        rows = sess["rows"]
+        lanes, groups = sess["lanes"], sess["groups"]
+        counts = sess["lane_data"][0]
+        old_n = sess.get("n", 0)
+        # A shrink or re-exposure of previously hidden rows changes membership
+        # even without deltas. Ordinary growth only exposes empty slots.
+        resize = n < old_n or (n > old_n and old_n < sess.get("written", 0))
+        rebuild = sess.get("window") != (lo, hi) or resize
+        if deltas is not None:
+            ids = deltas["cell_id"]
+            raw = deltas.view("<i4").reshape(-1, 8).copy()
+            # Stable lane ordinals allow new stages to arrive in any order.
+            first_new = len(lanes)
+            hashes = deltas["lane_hash"].tolist()
+            raw[:, 5] = [lanes.setdefault(h, len(lanes)) for h in hashes]
+            if len(lanes) > counts.size:
+                data = np.zeros((2, 1 << (len(lanes) - 1).bit_length()), dtype="<i4")
+                data[:, :counts.size] = sess["lane_data"]
+                sess["lane_data"] = data
+                counts = data[0]
+                sess["graphs"].clear()
+            if len(lanes) != first_new:
+                # dict preserves insertion order. Only newly interned lanes
+                # need a group, even on a full archive upload.
+                for h in reversed(lanes):
+                    lane = lanes[h]
+                    if lane < first_new:
+                        break
+                    sess["lane_data"][1, lane] = groups.setdefault(h >> 16, len(groups))
+            if len(groups) > sess["group_cap"]:
+                sess["group_cap"] = max(64, 1 << (len(groups) - 1).bit_length())
+                sess["graphs"].clear()
+            if rebuild:
+                raw[:, 7] = 0
+                rows[ids] = raw
+            else:
+                # Archive::take_dirty_gpu emits unique IDs, including appends.
+                np.add.at(counts, rows[ids, 5], -rows[ids, 7])
+            sess["written"] = max(sess.get("written", 0), int(ids.max()) + 1)
+        if rebuild:
+            counts.fill(0)
+            raw = rows[:max(n, old_n)]
+            raw[n:, 7] = 0
+            dirty = raw[:n]
+        elif deltas is not None:
+            dirty = raw
+        else:
+            sess["n"] = n
+            return
+        frames = dirty[:, 4].view("<u4")
+        active = (dirty[:, 6] & 1) != 0
+        if lo:
+            active &= frames >= lo
+        if 0 < hi < 0xFFFFFFFF:
+            active &= frames < hi
+        if not rebuild and sess["written"] > n:
+            active &= ids < n
+        dirty[:, 7] = active
+        np.add.at(counts, dirty[:, 5], dirty[:, 7])
+        if rebuild:
+            sess["device_rows"][:len(raw)].copy_(torch.from_numpy(raw), non_blocking=True)
+        else:
+            rows[ids] = raw
+            update = torch.from_numpy(raw).to("cuda", non_blocking=True)
+            sess["device_rows"].index_copy_(0, update[:, 0].long(), update)
+        if "device_lanes" not in sess or sess["device_lanes"].size(1) != counts.size:
+            sess["device_lanes"] = torch.empty((2, counts.size), dtype=torch.int32, device="cuda")
+        if not sess["graphs"]:
+            sess["padding"] = torch.arange(sess["cap"], device="cuda") % counts.size
+        sess["device_lanes"].copy_(torch.from_numpy(sess["lane_data"]), non_blocking=True)
+        sess.update(n=n, window=(lo, hi), eligible=int(counts.sum()), live=int(np.count_nonzero(counts)))
 
     def handle_op10(self, payload: bytes) -> bytes:
         """Op 10: Adaptive GPU Thompson sampling over eligible archive cells."""
@@ -446,71 +505,20 @@ class TritonComputeSidecar:
         with self.gpu_lock:
             t0 = time.perf_counter()
             sess = self._ensure_ts_session(session_id, max_cid, bool(reset))
-            if deltas is not None and deltas.size > 0:
-                # Compare only incoming frame/lane/flag words on the host. Pure
-                # posterior updates need neither a GPU readback nor a new sort.
-                raw = deltas.view("<i4").reshape(-1, 8)
-                ids = deltas["cell_id"]
-                membership = sess["membership"]
-                changed = "window" not in sess or not np.array_equal(membership[ids], raw[:, 4:7])
-                if changed:
-                    sess.pop("window", None)
-                    membership[ids] = raw[:, 4:7]
-                # One upload for the eight wire words. Preserve unsigned IDs.
-                words = torch.from_numpy(raw.copy()).to("cuda", non_blocking=True)
-                idx = words[:, 0].long() & 0xFFFFFFFF
-                values = words.view(torch.float32)
-                sess["a"].index_copy_(0, idx, values[:, 1].clamp_min(1e-3))
-                sess["b"].index_copy_(0, idx, values[:, 2].clamp_min(1e-3))
-                sess["visits"].index_copy_(0, idx, values[:, 3])
-                if changed:
-                    sess["frames"].index_copy_(0, idx, words[:, 4].long() & 0xFFFFFFFF)
-                    sess["lane"].index_copy_(0, idx, words[:, 5].long() & 0xFFFFFFFF)
-                    sess["flags"].index_copy_(0, idx, words[:, 6])
-                # Word 7 (guide progress) remains on the wire for compatibility.
-
-            n = min(int(n_total), sess["cap"])
-            if n <= 0:
+            self._update_ts(sess, deltas, n_total, from_frame, to_frame)
+            n_elig = sess["eligible"]
+            if not n_elig:
                 return struct.pack("<III", 0, 0, 0)
-
-            # Cache only the current window.
-            key = (n, from_frame, to_frame)
-            if sess.get("window") != key:
-                mask = (sess["flags"][:n] & 1) != 0
-                if from_frame:
-                    mask &= sess["frames"][:n] >= from_frame
-                if 0 < to_frame < 0xFFFFFFFF:
-                    mask &= sess["frames"][:n] < to_frame
-                idx = torch.nonzero(mask).flatten()
-                if not idx.numel():
-                    return struct.pack("<III", 0, 0, 0)
-                lanes, inv, counts = torch.unique(
-                    sess["lane"].index_select(0, idx), return_inverse=True, return_counts=True
-                )
-                _, groups, sizes = torch.unique_consecutive(
-                    lanes >> 16, return_inverse=True, return_counts=True
-                )
-                current = (idx, inv, counts, groups, sizes)
-                cached = sess.get("topology")
-                if cached and all(x.shape == y.shape for x, y in zip(cached, current)):
-                    # Same sizes can still mean different cells or stage membership.
-                    for dst, src in zip(cached, current):
-                        dst.copy_(src)
-                else:
-                    sess["topology"] = current
-                    sess["graphs"] = {}
-                sess["window"] = key
-
-            topology = sess["topology"]
-            n_elig = topology[0].numel()
             graphs = sess["graphs"]
-            signature = (batch_k, mode)
+            k = min(batch_k, n_elig)
+            lane_k = min(k - max(1, k // 2), sess["live"]) if sess["live"] > 1 else 0
+            signature = (k, mode, lane_k)
             if signature not in graphs:
                 # Warm up eagerly. Only capture on repeated stable requests.
                 if len(graphs) >= 3:
                     graphs.clear()
                 graphs[signature] = None
-                picks = _sample_cells(sess, topology, batch_k, mode)
+                picks = _sample_cells(sess, *signature)
             else:
                 if graphs[signature] is None:
                     graph = torch.cuda.CUDAGraph()
@@ -520,7 +528,7 @@ class TritonComputeSidecar:
                     with torch.cuda.stream(stream):
                         graph.capture_begin(capture_error_mode="thread_local")
                         try:
-                            picks = _sample_cells(sess, topology, batch_k, mode)
+                            picks = _sample_cells(sess, *signature)
                         finally:
                             graph.capture_end()
                     torch.cuda.current_stream().wait_stream(stream)
