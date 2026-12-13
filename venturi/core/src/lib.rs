@@ -513,6 +513,23 @@ impl St {
         self.objects.as_deref().map_or(&[], |v| v.as_slice())
     }
 
+    /// The next loaded red on the SL shell return. Look beyond the local
+    /// yellow-coin scan so the turn can start on the west side of the meadow.
+    pub fn sl_meadow_exit(&self) -> Option<[f32; 3]> {
+        if self.zone() != (layout::LEVEL_SL as u16, 1) || !self.action_has(layout::ACT_FLAG_RIDING_SHELL)
+            || !(60..=93).contains(&self.coins) || self.red_coins != 5 || self.has_star(10, 6)
+        {
+            return None;
+        }
+        let red = bhv_addr("bhvRedCoin")?;
+        let distance = |p: &[f32; 3]| (p[0] - self.pos[0]).hypot(p[2] - self.pos[2]);
+        self.objects().iter()
+            .filter(|o| o.bhv == red && o.interact_status & layout::INT_STATUS_INTERACTED == 0)
+            .map(|o| o.pos)
+            .filter(|p| (p[1] - self.pos[1]).abs() <= 500.0 && distance(p) <= 3600.0)
+            .min_by(|a, b| distance(a).total_cmp(&distance(b)))
+    }
+
     /// Seesaws load collision even in action zero. Require current floor
     /// ownership, proximity and grounded contact instead of an action test.
     pub fn bitfs_seesaw(&self) -> Option<&Obj> {

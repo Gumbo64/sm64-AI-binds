@@ -832,6 +832,10 @@ const SHELL_HOLD_MARGIN: f32 = 50.0;
 /// coins remain in range (after taking at least one). No seeds, no positions:
 /// works for any RNG / `gt` / route.
 ///
+/// On the SL return with five reds, keep the sweep available even through
+/// sparse patches. Steer through the remaining supply toward the live red,
+/// then aim directly at it at 93 coins.
+///
 /// v136 Dubins brake-turn axis (physics in [`shell_kin`]). The shell turns
 /// `0x800` a frame at any speed, so its turn radius is `v / 0.19635`, and a
 /// bag is hit within 157u. Above 30.83 u/f the turn circle no longer fits in
@@ -911,12 +915,23 @@ impl ShellMeadowSweep {
     /// else `1.5`) and penalizes targets behind Mario (`cos < 0.25`) or inside the
     /// Koopa Shell's forbidden turning circle (`R_min = fvel / 0.19635`).
     fn densest_inner(s: &St) -> Option<([f32; 3], usize, bool)> {
-        let coins = Self::live_coins(s);
-        let bags = Self::live_bags(s);
-        if coins.is_empty() && bags.is_empty() {
-            return None;
+        let exit = s.sl_meadow_exit();
+        let mut coins = Self::live_coins(s);
+        let mut bags = Self::live_bags(s);
+        if let Some(red) = exit {
+            // Filter before the multi-bag shortcut as well as the density
+            // score. A large stack behind us must not win either comparison.
+            let ahead = |p: &[f32; 3]| shell_kin::on_return(s.pos, red, *p);
+            coins.retain(ahead);
+            bags.retain(ahead);
+            if s.coins == 93 {
+                return Some((red, 1, false));
+            }
         }
-        let bag_w: f32 = if (s.coins as usize) + coins.len() < 105 { 5.0 } else { 1.5 };
+        if coins.is_empty() && bags.is_empty() {
+            return exit.map(|red| (red, 1, false));
+        }
+        let bag_w: f32 = if exit.is_some() || (s.coins as usize) + coins.len() < 105 { 5.0 } else { 1.5 };
         let r2 = SHELL_SWEEP_NEIGHBOR * SHELL_SWEEP_NEIGHBOR;
         let yaw = (s.yaw as f32) * std::f32::consts::TAU / 65536.0;
         let fwd = [yaw.sin(), yaw.cos()];
@@ -992,7 +1007,8 @@ impl ShellMeadowSweep {
                 && d > 100.0
                 && shell_kin::in_turn_hole([s.pos[0], s.pos[2]], s.yaw, fvel, [c[0], c[2]], contact);
             let turn_score = if cos_a < 0.25 || in_forbidden_turn { -8.0 } else { 0.5 };
-            let score = density + turn_score - d / 400.0;
+            let detour = exit.map_or(0.0, |red| d + dist(c, red) - dist(s.pos, red));
+            let score = density + turn_score - d / 400.0 - detour / SHELL_SWEEP_NEIGHBOR;
             (c, n, is_bag, score)
         };
 
@@ -1198,7 +1214,8 @@ impl Objective for ShellMeadowSweep {
             && s.coins < 100
             && !s.has_star(self.course, 6)
             && Self::riding(s)
-            && (Self::live_coins(s).len() + Self::live_bags(s).len() * 5) >= SHELL_SWEEP_MIN_COINS
+            && (s.sl_meadow_exit().is_some()
+                || Self::live_coins(s).len() + Self::live_bags(s).len() * 5 >= SHELL_SWEEP_MIN_COINS)
     }
     fn ga_budget(&self) -> Option<obrrt_core::GaBudget> {
         Some(obrrt_core::GaBudget { population: 16, generations: 5, horizon: 240 })
@@ -1207,7 +1224,13 @@ impl Objective for ShellMeadowSweep {
         if s.level != self.level || !s.alive() {
             return Eta::Lost;
         }
-        let goal = (start.coins + SHELL_SWEEP_GAIN).min(100);
+        // In the final pass a wrong-side yellow pickup cannot substitute
+        // for the red. Keep earlier passes on the usual ten-coin cadence.
+        let finish = start.coins >= 85 && start.sl_meadow_exit().is_some();
+        if finish && s.red_coins == 5 && s.coins > 93 {
+            return Eta::Lost;
+        }
+        let goal = if finish { 95 } else { (start.coins + SHELL_SWEEP_GAIN).min(100) };
         if s.coins >= goal || s.has_star(self.course, 6) {
             return Eta::Done;
         }
@@ -1219,10 +1242,10 @@ impl Objective for ShellMeadowSweep {
         let start_bags = awake(start);
         let popped = start_bags.saturating_sub(awake(s));
         let need_supply = (s.coins as usize) + live.len() < 105;
-        if start_bags >= 4 && popped >= 4 && need_supply {
+        if !finish && start_bags >= 4 && popped >= 4 && need_supply {
             return Eta::Done;
         }
-        if live.len() < 3 && cur_bags == 0 && s.coins > start.coins {
+        if !finish && live.len() < 3 && cur_bags == 0 && s.coins > start.coins {
             return Eta::Done;
         }
         if !Self::riding(s) {
@@ -1236,7 +1259,8 @@ impl Objective for ShellMeadowSweep {
             None => return Eta::Lost,
         };
         // Coins owed (and early bag pops) dominate over re-target jumps.
-        Eta::Frames(owed * SHELL_SWEEP_COIN_FRAMES * 8.0 + travel.min(40.0))
+        let remaining = s.sl_meadow_exit().map_or(0.0, |red| dist(s.pos, red) as f64 / shell_kin::MAX_SPEED as f64);
+        Eta::Frames(owed * SHELL_SWEEP_COIN_FRAMES * 8.0 + travel.min(40.0) + remaining)
     }
     fn success_value(&self) -> f64 {
         2.5
@@ -2299,6 +2323,50 @@ mod tests {
     use super::*;
     use crate::extra::testkit::{obj, st};
     use obrrt_core::fold;
+
+    #[test]
+    fn shell_return_filters_both_bag_pass_and_coin_density() {
+        let red = [-510., 973., -5176.];
+        let bag = [-1700., 973., -5176.];
+        let yellow = [-1250., 973., -5176.];
+        let mut objects = vec![
+            obj("bhvRedCoin", 1, red, 0, 0),
+            obj("bhvMoneybag", 2, bag, MONEYBAG_ACT_MOVE_AROUND, 1),
+        ];
+        // Two reachable bags straight ahead on the wrong side of the turn.
+        for i in 3..5 {
+            objects.push(obj("bhvMoneybag", i, [-2100., 973., -4450.], MONEYBAG_ACT_MOVE_AROUND, 1));
+        }
+        for i in 5..18 {
+            let p = if i == 5 { yellow } else { [-2600., 973., -5000.] };
+            let mut coin = obj("bhvMovingYellowCoin", i, p, 0, 0);
+            coin.interact_type = INTERACT_COIN;
+            objects.push(coin);
+        }
+        let mut s = st(10, [-2100., 973., -5176.], objects);
+        s.action = RIDE_GROUND;
+        s.red_coins = 5;
+        s.coins = 59;
+        let sweep = ShellMeadowSweep::new(&s).unwrap();
+        assert_eq!(sweep.steer_target(&s), Some([-2100., 973., -4450.]));
+        s.coins = 60;
+        assert_eq!(sweep.steer_target(&s), Some(bag));
+        s.coins = 80;
+        std::sync::Arc::make_mut(s.objects.as_mut().unwrap())[1].action = MONEYBAG_ACT_DISAPPEAR;
+        assert_eq!(sweep.steer_target(&s), Some(yellow));
+        s.coins = 93;
+        assert_eq!(sweep.steer_target(&s), Some(red));
+        std::sync::Arc::make_mut(s.objects.as_mut().unwrap()).truncate(1);
+        assert!(sweep.base_criteria(&s));
+        let mut reached = s.clone();
+        reached.coins = 95;
+        assert!(matches!(sweep.eta(&reached, &s, &mut Mem::default()), Eta::Lost));
+        reached.red_coins = 6;
+        assert!(matches!(sweep.eta(&reached, &s, &mut Mem::default()), Eta::Done));
+        std::sync::Arc::make_mut(s.objects.as_mut().unwrap())[0].interact_status = INT_STATUS_INTERACTED;
+        assert!(!sweep.base_criteria(&s));
+        assert_eq!(sweep.steer_target(&s), None);
+    }
 
     /// Shell harvest: silent off-shell / without a cluster, targets the dense
     /// 10-coin cloud over a lone closer coin, ETA falls per coin, Done at +10.

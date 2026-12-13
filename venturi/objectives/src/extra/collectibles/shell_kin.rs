@@ -52,6 +52,17 @@ pub const MAX_SPEED: f32 = 64.0;
 pub const BAG_CONTACT: f32 = 157.0;
 /// Mario's hitbox radius (37) plus a yellow coin's (100).
 pub const COIN_CONTACT: f32 = 137.0;
+/// Is a pickup ahead on the segment to the exit? Allow a lateral sweep
+/// of two pickup diameters, narrowing to a single contact near the red.
+pub(super) fn on_return(pos: [f32; 3], exit: [f32; 3], p: [f32; 3]) -> bool {
+    let (dx, dz) = (exit[0] - pos[0], exit[2] - pos[2]);
+    let (x, z) = (p[0] - pos[0], p[2] - pos[2]);
+    let length = dx.hypot(dz);
+    let along = x * dx + z * dz;
+    let width = (length * 0.5).clamp(COIN_CONTACT, 4.0 * COIN_CONTACT);
+    along > 0.0 && along < length * length && (x * dz - z * dx).abs() <= width * length
+}
+
 /// Mario's hitbox height (`bhvMario`: `SET_HITBOX(37, 160)`).
 pub const MARIO_HEIGHT: f32 = 160.0;
 /// `sMoneybagHitbox.height`.
