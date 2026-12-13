@@ -45,6 +45,11 @@ class Thompson(unittest.TestCase):
         self.assertEqual(count, min(k, eligible))
         return ids
 
+    def graph(self, signature, sid=137):
+        graph = self.engine._ts_pool(self.engine._ts_sessions[sid])["graphs"][signature]
+        self.assertIsNotNone(graph)
+        return graph
+
     def sample(self, rows, mode=0):
         n = len(rows)
         self.request(n, rows, True, mode=mode)
@@ -81,15 +86,14 @@ class Thompson(unittest.TestCase):
         rows["flags"] |= 2
         self.request(len(rows), rows, True, mode=2)
         self.request(len(rows), mode=2)
-        sess = self.engine._ts_sessions[137]
-        graph = sess["graphs"][(64, 2, 0)][0]
+        graph = self.graph((64, 0))
         for cheap in (0, 1):
             cost(rows[cheap::2], 50)
             cost(rows[1 - cheap::2], 10000)
             self.request(len(rows), rows, mode=2)
             ids = np.concatenate([self.request(len(rows), mode=2) for _ in range(64)])
             self.assertGreater(np.mean(ids % 2 == cheap), .8)
-            self.assertIs(sess["graphs"][(64, 2, 0)][0], graph)
+            self.assertIs(self.graph((64, 0)), graph)
 
     def test_fresh_inherits_active_lane_cost(self):
         rows = archive(8192, 128)
@@ -143,8 +147,7 @@ class Thompson(unittest.TestCase):
         rows = archive(4096, 2)
         self.request(len(rows), rows, True)
         self.request(len(rows))
-        sess = self.engine._ts_sessions[137]
-        graph = sess["graphs"][(64, 0, 2)][0]
+        graph = self.graph((64, 2))
         dirty = rows[:2].copy()
         posterior(dirty, 4, .5)
         for hot in (0, 1):
@@ -155,7 +158,7 @@ class Thompson(unittest.TestCase):
             fresh = ids[ids >= 2]
             self.assertGreater(len(fresh), 5000)
             self.assertGreater(np.mean(fresh % 2 == hot), .78)
-            self.assertIs(sess["graphs"][(64, 0, 2)][0], graph)
+            self.assertIs(self.graph((64, 2)), graph)
         # Legacy clients still get symmetric draws on a new session.
         rows["prog"][::2] = 1.
         rows["prog"][1::2] = 0.
@@ -176,7 +179,7 @@ class Thompson(unittest.TestCase):
         self.request(1024, rows[:1024], True)
         self.request(5000, rows[1024:])
         sess = self.engine._ts_sessions[137]
-        self.assertEqual(sess["device_lanes"][2, 0].item(), 0x51405000)
+        self.assertEqual(self.engine._ts_pool(sess)["lanes"][2, 0].item(), 0x51405000)
         self.assertEqual(sess["eligible"], 5000)
 
     def test_growth_reuses_graph_and_masks_retired_lanes(self):
@@ -185,13 +188,13 @@ class Thompson(unittest.TestCase):
         self.request(1024, rows[:1024], True)
         self.request(1024)
         sess = self.engine._ts_sessions[137]
-        graph = next(iter(sess["graphs"].values()))[0]
+        graph = self.graph((64, 32))
         rows["flags"][:1024] = 0
         rows["lane_hash"][1024:] += 0x80000000
         picks = self.request(len(rows), rows)
         self.assertTrue((picks >= 1024).all())
         self.assertEqual(sess["eligible"], 3072)
-        self.assertIs(next(iter(sess["graphs"].values()))[0], graph)
+        self.assertIs(self.graph((64, 32)), graph)
         self.assertEqual(len(self.request(512)), 0)
         self.assertTrue((self.request(4096) >= 1024).all())
         # Cross a real buffer boundary and introduce a high unsigned stage.
@@ -305,6 +308,95 @@ class Thompson(unittest.TestCase):
         self.assertTrue((self.request(100, lo=0x80000000) >= 50).all())
         self.assertEqual(len(self.request(70000, k=1)), 1)
         self.assertEqual(len(self.request(100, reset=True)), 0)
+
+    def test_v142_graph_pool_shared_across_sessions_and_modes(self):
+        rows = archive(8192, 64)
+        posterior(rows, 8, .5)
+        rows["flags"][1::2] |= 2  # route bonus only on odd cells
+        self.request(len(rows), rows, True)
+        self.request(len(rows))
+        graph = self.graph((64, 32))
+        before = self.engine.op10_captures
+        # A brand-new session and every mode replay the same captured graph.
+        hdr = struct.pack(gpu.OP10_HDR_FMT, 990, 1, len(rows), len(rows), 0, 0, 64, 0, 0)
+        self.engine.handle_op10(hdr + rows.tobytes())
+        shares = {}
+        for mode in (0, 2):
+            ids = np.concatenate([np.frombuffer(self.engine.handle_op10(
+                struct.pack(gpu.OP10_HDR_FMT, 990, 0, len(rows), 0, 0, 0, 64, mode, i)), "<u4", offset=12)
+                for i in range(48)])
+            shares[mode] = np.mean(ids % 2 == 1)
+        self.assertEqual(self.engine.op10_captures, before)
+        self.assertIs(self.graph((64, 32), sid=990), graph)
+        print(f"v142 shared graph: flagged share mode0 {shares[0]:.1%} mode2 {shares[2]:.1%}")
+        self.assertTrue(.4 < shares[0] < .6)
+        self.assertGreater(shares[2], shares[0] + .15)
+
+    def test_v142_interleaved_sessions_keep_their_own_rows(self):
+        rows = archive(4096, 64)
+        posterior(rows, 4, .5)
+        a, b = rows.copy(), rows.copy()
+        a["flags"][2048:] = 0  # A: only low half eligible
+        b["flags"][:2048] = 0  # B: only high half eligible
+
+        def call(sid, n, data=None, reset=False):
+            body = b"" if data is None else data.tobytes()
+            hdr = struct.pack(gpu.OP10_HDR_FMT, sid, reset, n, len(body) // 32, 0, 0, 64, 0, 0)
+            return np.frombuffer(self.engine.handle_op10(hdr + body), "<u4", offset=12)
+
+        call(201, 4096, a, True)
+        call(202, 4096, b, True)
+        for i in range(6):
+            self.assertTrue((call(201, 4096) < 2048).all())
+            self.assertTrue((call(202, 4096) >= 2048).all())
+        # Dirty rows land in A's host mirror while B owns the device rows.
+        flip = a[:2048].copy()
+        flip["flags"] = 0
+        flip2 = a[2048:3072].copy()
+        flip2["flags"] = 1
+        call(202, 4096)
+        ids = call(201, 4096, np.concatenate((flip, flip2)))
+        self.assertTrue(((ids >= 2048) & (ids < 3072)).all())
+        self.assertTrue((call(202, 4096) >= 2048).all())
+        self.assertTrue(((call(201, 4096) >= 2048) & (call(201, 4096) < 3072)).all())
+
+    def test_v142_empty_window_and_oversized_delta_stay_consistent(self):
+        rows = archive(3000, 64)
+        posterior(rows, 4, .5)
+        self.request(len(rows), rows, True)
+        self.request(len(rows))
+        # Every cell turns ineligible: the staged delta is skipped and the pool
+        # re-binds from the pinned host mirror on the next request.
+        dead = rows.copy()
+        dead["flags"] = 0
+        self.assertEqual(len(self.request(len(rows), dead)), 0)
+        self.assertIsNone(self.engine._ts_pool(self.engine._ts_sessions[137])["owner"])
+        alive = rows[1000:1500].copy()
+        ids = np.concatenate([self.request(len(rows), alive if not i else None) for i in range(8)])
+        self.assertTrue(((ids >= 1000) & (ids < 1500)).all())
+        # A delta larger than the staging buffer takes the eager scatter.
+        rows = archive(12000, 64)
+        posterior(rows, 4, .5)
+        self.request(len(rows), rows, True)
+        self.request(len(rows))
+        self.assertLess(gpu.OP10_STAGE_ROWS, 6000)
+        revive = rows.copy()
+        revive["flags"][6000:] = 0
+        ids = np.concatenate([self.request(len(rows), revive if not i else None) for i in range(8)])
+        self.assertTrue((ids < 6000).all())
+
+    def test_v142_warmup_captures_standard_graph_and_clears_stats(self):
+        engine = gpu.TritonComputeSidecar(warmup=True)
+        pool = engine._ts_pools[(102400, 2048, 64)]
+        self.assertIsNotNone(pool["graphs"][(64, 32)])
+        self.assertEqual(engine.op_stats["op10_thompson_batch"]["calls"], 0)
+        self.assertEqual(engine._ts_sessions, {})
+        rows = archive(30000, 618)
+        hdr = struct.pack(gpu.OP10_HDR_FMT, 7, 1, len(rows), len(rows), 0, 0, 64, 1, 0)
+        engine.handle_op10(hdr + rows.tobytes())
+        for i in range(3):
+            engine.handle_op10(struct.pack(gpu.OP10_HDR_FMT, 7, 0, len(rows), 0, 0, 0, 64, i, i))
+        self.assertEqual(engine._ts_sessions[7]["captures"], 0)
 
 
 if __name__ == "__main__":

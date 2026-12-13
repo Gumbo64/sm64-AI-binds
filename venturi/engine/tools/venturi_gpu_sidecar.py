@@ -41,7 +41,7 @@ import struct
 import sys
 import threading
 import time
-from collections import defaultdict
+from collections import OrderedDict, defaultdict
 from concurrent.futures import ProcessPoolExecutor
 from itertools import count
 from typing import Any, Dict, Tuple
@@ -168,10 +168,15 @@ def _visit_topk(score, mean, visits, k, active=None):
     return torch.where(torch.arange(k, device=score.device) < quota, discovery, repeat.flip(0))
 
 
-def _sample_cells(sess, k, mode, lane_k):
+def _sample_cells(buf, k, lane_k):
+    """Pure device sampler over a graph pool's static buffers.
+
+    v142: the mode bonus is a device scalar staged with the request, so one
+    captured graph serves modes 0/1/2 (v141 captured one graph per mode).
+    """
     import torch
 
-    rows = sess["device_rows"]
+    rows = buf["rows_view"]
     values = rows.view(torch.float32)
     active = rows[:, 7] != 0
     a = values[:, 1].clamp_min(1e-3)
@@ -179,14 +184,14 @@ def _sample_cells(sess, k, mode, lane_k):
     visits = torch.where(active, values[:, 3], 0.)
     mean = a / (a + b)
     # Spread padding across lanes to avoid atomics serializing on lane zero.
-    inv_lane = torch.where(active, rows[:, 5].long(), sess["padding"])
-    lane_counts, inv_grp, word = sess["device_lanes"].long().unbind()
+    inv_lane = torch.where(active, rows[:, 5].long(), buf["padding"])
+    lane_counts, inv_grp, word = buf["lanes"].long().unbind()
     # v140: Rust snapshots Archive::credit's discounted lane yield into
     # the reserved word (tag + Q14 gain). Legacy progress has no weight.
     recent = torch.where(word >> 16 == 0x5140,
                          ((word & 65535).float() / 16384.).clamp_(.6, 1.4), 1.)
     n_lanes = lane_counts.numel()
-    n_groups = sess["group_cap"]
+    n_groups = buf["group_cap"]
 
     # v139: bits 2..6 carry effective observations, bits 7..30 the cell
     # mean in simulated frames. Old clients have zero evidence. Pool only
@@ -226,8 +231,8 @@ def _sample_cells(sess, k, mode, lane_k):
     ga = torch._standard_gamma(a_eb.expand(2, -1))
     gb = torch._standard_gamma(b_eb.expand(2, -1))
     scores = 0.65 * ga / (ga + gb + 1e-12) + 0.35 * (a_eb / (a_eb + b_eb))
-    if mode in (1, 2):
-        scores += (0.15 if mode == 1 else 0.25) * ((flags & 2) != 0)
+    # Mode 0 stages 0.0 (exact no-op), modes 1/2 stage 0.15/0.25 as in v141.
+    scores += buf["mode_bonus"] * ((flags & 2) != 0)
     scores *= gain(cell_cost, recent.index_select(0, inv_lane))
     score, score2 = scores.unbind()
     k1 = max(1, k // 2)
@@ -267,6 +272,29 @@ def _sample_cells(sess, k, mode, lane_k):
     return picks.index_select(0, perm).int()
 
 
+# v142: dirty rows staged per request inside the fused graph. Larger deltas
+# (rare: v141 live mean 1,072, max burst ~1.4k) take one eager scatter first.
+OP10_STAGE_ROWS = 4096
+OP10_MODE_BONUS = (0.0, 0.15, 0.25)
+_NO_ROWS = np.empty((0, 8), dtype="<i4")
+
+
+def _ts_step(pool, k, lane_k):
+    """One fused Op 10 step: staged row scatter -> sampling -> pinned D2H.
+
+    Identical when run eagerly or replayed from a CUDA graph. The caller
+    issues the pinned H2D staging copy just before: as a graph memcpy node it
+    costs one extra time slice whenever another CUDA context owns the GPU
+    (5.1 vs 2.8 ms under a foreign matmul loop, 0.44 vs 0.41 ms idle).
+    """
+    staged = pool["stage_rows"]
+    # Padding rows carry cell_id == cap and land in the trailing scratch row.
+    pool["rows"].index_copy_(0, staged[:, 0].long(), staged)
+    picks = _sample_cells(pool, k, lane_k)
+    pool["out"][:k].copy_(picks, non_blocking=True)
+    return picks
+
+
 class TritonComputeSidecar:
     """Thread-safe RTX 4080 Triton compute engine serving Ops 8, 9 and 10."""
 
@@ -282,6 +310,11 @@ class TritonComputeSidecar:
             "op10_thompson_batch": {"calls": 0, "total_cells_scored": 0, "total_picks": 0, "total_gpu_ms": 0.0},
         }
         self._ts_sessions: Dict[int, Dict[str, Any]] = {}
+        # v142: CUDA graphs live in shape-keyed pools shared by every session,
+        # so new searches (and new modes) replay instead of re-capturing.
+        self._ts_pools: "OrderedDict[Tuple[int, int, int], Dict[str, Any]]" = OrderedDict()
+        self.op10_captures = 0
+        self._ts_tokens = count(1)
         self.rng_verified, _ = verify_gpu_rng_bit_exact()
         self.device_name = "cpu_numpy_fallback"
         if HAS_GPU:
@@ -292,12 +325,15 @@ class TritonComputeSidecar:
             # Pre-compile common horizons so first live Rust SeedSource call is sub-millisecond!
             gpu_rng_ttc_screen(np.arange(1024, dtype=np.int32), horizon=310)
             gpu_mario_scattershot((0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (500.0, 0.0, 500.0), n_trajectories=4096, horizon=64)
+            if HAS_GPU:
+                self._warm_op10()
 
     def info(self) -> Dict[str, Any]:
         return {
             "service": "venturi_gpu_sidecar_triton",
             "has_gpu": HAS_GPU,
             "op10_discounted_lane_gain": True,
+            "op10_graph_pool": True,
             "device": self.device_name,
             "rng_bit_exact_65536": self.rng_verified,
             "ops": [OP_INFO, OP_STATS, OP_SHUTDOWN, OP_GPU_RNG_SCREEN, OP_GPU_MARIO_SCATTERSHOT, OP_GPU_THOMPSON_BATCH],
@@ -442,31 +478,37 @@ class TritonComputeSidecar:
 
         sess = self._ts_sessions.get(session_id)
         if reset or sess is None:
-            # Keep at most 4 live sessions in VRAM (evict oldest if a stale process died).
+            # Keep at most 4 live sessions (evict oldest if a stale process died).
             if len(self._ts_sessions) >= 4 and session_id not in self._ts_sessions:
                 oldest = min(self._ts_sessions.items(), key=lambda kv: kv[1]["last_t"])[0]
                 del self._ts_sessions[oldest]
             sess = {"cap": 0, "lanes": defaultdict(count().__next__), "groups": {}, "group_cap": 64,
-                    "lane_data": np.zeros((3, 2048), dtype="<i4"), "graphs": {}, "captures": 0}
+                    "lane_data": np.zeros((3, 2048), dtype="<i4"), "captures": 0,
+                    # Pools remember their owner by token so retired sessions free pinned rows.
+                    "token": next(self._ts_tokens)}
             self._ts_sessions[session_id] = sess
         if need_cap > sess["cap"] or not sess["cap"]:
             # Keep one stable shape through 100k without sampling 31k extra padding rows.
             cap = 102400 if need_cap <= 102400 else 1 << (need_cap - 1).bit_length()
-            rows = np.zeros((cap, 8), dtype="<i4")
+            # v142: the host mirror is the source of truth and lives in pinned
+            # memory, so binding a session to a graph pool is one async DMA.
+            host = torch.zeros((cap, 8), dtype=torch.int32, pin_memory=True)
+            rows = host.numpy()
             if sess["cap"]:
                 rows[:sess["cap"]] = sess["rows"]
             rows[sess["cap"]:, 1:3].view("<f4")[:] = 1.0  # neutral Beta(1,1)
-            sess.update(cap=cap, rows=rows, device_rows=torch.from_numpy(rows).to("cuda"))
+            sess.update(cap=cap, rows=rows, host_rows=host)
             sess.pop("window", None)
-            sess["graphs"].clear()
         sess["last_t"] = time.perf_counter()
         return sess
 
     @staticmethod
     def _update_ts(sess, deltas, n, lo, hi):
-        """Intern only dirty lane hashes. Words 5 and 7 become dense lane and active bit."""
-        import torch
+        """Apply deltas to the pinned host mirror. Words 5 and 7 become dense lane and active bit.
 
+        Returns the dirty rows the device copy still needs, or ``None`` when a
+        window change or resize rebuilt every row (full upload required).
+        """
         rows = sess["rows"]
         lanes, groups = sess["lanes"], sess["groups"]
         counts = sess["lane_data"][0]
@@ -487,7 +529,6 @@ class TritonComputeSidecar:
                 data[:, :counts.size] = sess["lane_data"]
                 sess["lane_data"] = data
                 counts = data[0]
-                sess["graphs"].clear()
             # Update all siblings, even fresh ones absent from this delta.
             # Equal lane IDs have identical snapshots within a request.
             sess["lane_data"][2, raw[:, 5]] = raw[:, 7]
@@ -501,7 +542,6 @@ class TritonComputeSidecar:
                     sess["lane_data"][1, lane] = groups.setdefault(h >> 16, len(groups))
             if len(groups) > sess["group_cap"]:
                 sess["group_cap"] = max(64, 1 << (len(groups) - 1).bit_length())
-                sess["graphs"].clear()
             if rebuild:
                 raw[:, 7] = 0
                 rows[ids] = raw
@@ -518,7 +558,7 @@ class TritonComputeSidecar:
             dirty = raw
         else:
             sess["n"] = n
-            return
+            return _NO_ROWS
         frames = dirty[:, 4].view("<u4")
         active = (dirty[:, 6] & 1) != 0
         if lo:
@@ -529,18 +569,90 @@ class TritonComputeSidecar:
             active &= ids < n
         dirty[:, 7] = active
         np.add.at(counts, dirty[:, 5], dirty[:, 7])
-        if rebuild:
-            sess["device_rows"][:len(raw)].copy_(torch.from_numpy(raw), non_blocking=True)
-        else:
+        if not rebuild:
             rows[ids] = raw
-            update = torch.from_numpy(raw).to("cuda", non_blocking=True)
-            sess["device_rows"].index_copy_(0, update[:, 0].long(), update)
-        if "device_lanes" not in sess or sess["device_lanes"].size(1) != counts.size:
-            sess["device_lanes"] = torch.empty((3, counts.size), dtype=torch.int32, device="cuda")
-        if not sess["graphs"]:
-            sess["padding"] = torch.arange(sess["cap"], device="cuda") % counts.size
-        sess["device_lanes"].copy_(torch.from_numpy(sess["lane_data"]), non_blocking=True)
         sess.update(n=n, window=(lo, hi), eligible=int(counts.sum()), live=int(np.count_nonzero(counts)))
+        return None if rebuild else raw
+
+    def _ts_pool(self, sess) -> Dict[str, Any]:
+        """Static device buffers + CUDA graphs for one (cap, lanes, groups) shape, shared by sessions."""
+        import torch
+
+        key = (sess["cap"], sess["lane_data"].shape[1], sess["group_cap"])
+        pool = self._ts_pools.get(key)
+        if pool is not None:
+            self._ts_pools.move_to_end(key)
+            return pool
+        if len(self._ts_pools) >= 4:
+            self._ts_pools.popitem(last=False)
+        cap, n_lanes, n_groups = key
+        s = OP10_STAGE_ROWS
+        size = s * 8 + 3 * n_lanes + 1
+        host = torch.zeros(size, dtype=torch.int32, pin_memory=True)
+        stage = torch.zeros(size, dtype=torch.int32, device="cuda")
+        # One trailing scratch row absorbs the padding of the staged scatter.
+        rows = torch.zeros((cap + 1, 8), dtype=torch.int32, device="cuda")
+        out = torch.zeros(512, dtype=torch.int32, pin_memory=True)
+        pool = {
+            "key": key, "cap": cap, "group_cap": n_groups, "rows": rows, "rows_view": rows[:cap],
+            "padding": torch.arange(cap, device="cuda") % n_lanes,
+            "host": host, "host_np": host.numpy(), "stage": stage,
+            "stage_rows": stage[:s * 8].view(s, 8),
+            "lanes": stage[s * 8:s * 8 + 3 * n_lanes].view(3, n_lanes),
+            "mode_bonus": stage[-1:].view(torch.float32)[0],
+            "out": out, "out_np": out.numpy(), "owner": None, "graphs": OrderedDict(),
+        }
+        pool["host_np"][:s * 8].reshape(s, 8)[:, 0] = cap
+        self._ts_pools[key] = pool
+        return pool
+
+    def _ts_run(self, pool, sess, signature):
+        """Eager on first sight of a signature, capture on its second, replay afterwards."""
+        import torch
+
+        graphs = pool["graphs"]
+        if signature not in graphs:
+            # Transient signatures (ramping lane count) stay eager-only.
+            while len(graphs) >= 4:
+                graphs.popitem(last=False)
+            graphs[signature] = None
+            _ts_step(pool, *signature)
+            return
+        graphs.move_to_end(signature)
+        graph = graphs[signature]
+        if graph is None:
+            graph = torch.cuda.CUDAGraph()
+            # Capture on a private stream without a device-wide barrier.
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(stream):
+                graph.capture_begin(capture_error_mode="thread_local")
+                try:
+                    _ts_step(pool, *signature)
+                finally:
+                    graph.capture_end()
+            torch.cuda.current_stream().wait_stream(stream)
+            sess["captures"] += 1
+            self.op10_captures += 1
+            graphs[signature] = graph
+        graph.replay()
+
+    def _warm_op10(self) -> None:
+        """Compile Triton/cuRAND paths and capture the standard live graph before any client."""
+        rows = np.zeros(4096, dtype=OP10_DELTA_DTYPE)
+        ids = np.arange(rows.size)
+        rows["cell_id"] = rows["frames"] = ids
+        rows["a"] = rows["b"] = 1
+        rows["flags"] = 1
+        rows["lane_hash"] = ids % 64
+        sid = (1 << 64) - 1
+        for i in range(3):
+            body = rows.tobytes() if not i else b""
+            hdr = struct.pack(OP10_HDR_FMT, sid, not i, rows.size, len(body) // OP10_DELTA_BYTES, 0, 0, 64, i % 3, 0)
+            self.handle_op10(hdr + body)
+        del self._ts_sessions[sid]
+        with self.stats_lock:
+            self.op_stats["op10_thompson_batch"] = {"calls": 0, "total_cells_scored": 0, "total_picks": 0, "total_gpu_ms": 0.0}
 
     def handle_op10(self, payload: bytes) -> bytes:
         """Op 10: Adaptive GPU Thompson sampling over eligible archive cells."""
@@ -576,39 +688,40 @@ class TritonComputeSidecar:
         with self.ts_lock, torch.cuda.stream(self.ts_stream):
             t0 = time.perf_counter()
             sess = self._ensure_ts_session(session_id, max_cid, bool(reset))
-            self._update_ts(sess, deltas, n_total, from_frame, to_frame)
+            staged = self._update_ts(sess, deltas, n_total, from_frame, to_frame)
+            pool = self._ts_pool(sess)
+            if staged is None or pool["owner"] != sess["token"]:
+                # New owner, rebuild or resize: one async DMA of the pinned mirror.
+                pool["rows_view"].copy_(sess["host_rows"], non_blocking=True)
+                pool["owner"] = sess["token"]
+                staged = _NO_ROWS
+            elif len(staged) > OP10_STAGE_ROWS:
+                update = torch.from_numpy(staged).to("cuda", non_blocking=True)
+                pool["rows"].index_copy_(0, update[:, 0].long(), update)
+                staged = _NO_ROWS
             updated = time.perf_counter()
             n_elig = sess["eligible"]
             if not n_elig:
+                if len(staged):
+                    pool["owner"] = None  # device copy is behind; re-bind next call
+                # Never let the next request rewrite pinned rows under a live DMA.
+                self.ts_stream.synchronize()
                 return struct.pack("<III", 0, 0, 0)
-            graphs = sess["graphs"]
             k = min(batch_k, n_elig)
             lane_k = min(k - max(1, k // 2), sess["live"]) if sess["live"] > 1 else 0
-            signature = (k, mode, lane_k)
-            if signature not in graphs:
-                # Warm up eagerly. Only capture on repeated stable requests.
-                if len(graphs) >= 3:
-                    graphs.clear()
-                graphs[signature] = None
-                picks = _sample_cells(sess, *signature)
-            else:
-                if graphs[signature] is None:
-                    graph = torch.cuda.CUDAGraph()
-                    # Capture on a private stream without a device-wide barrier.
-                    stream = torch.cuda.Stream()
-                    stream.wait_stream(torch.cuda.current_stream())
-                    with torch.cuda.stream(stream):
-                        graph.capture_begin(capture_error_mode="thread_local")
-                        try:
-                            picks = _sample_cells(sess, *signature)
-                        finally:
-                            graph.capture_end()
-                    torch.cuda.current_stream().wait_stream(stream)
-                    sess["captures"] += 1
-                    graphs[signature] = graph, picks
-                graph, picks = graphs[signature]
-                graph.replay()
-            picks_np = picks.cpu().numpy().astype("<u4", copy=False)
+            # Stage dirty rows, lane snapshot and mode bonus into one pinned buffer.
+            host = pool["host_np"]
+            m, s = len(staged), OP10_STAGE_ROWS
+            stage_rows = host[:s * 8].reshape(s, 8)
+            stage_rows[:m] = staged
+            stage_rows[m:pool.get("staged_m", s), 0] = pool["cap"]
+            pool["staged_m"] = m
+            host[s * 8:-1] = sess["lane_data"].ravel()
+            host[-1:].view("<f4")[0] = OP10_MODE_BONUS[mode] if mode < 3 else 0.0
+            pool["stage"].copy_(pool["host"], non_blocking=True)
+            self._ts_run(pool, sess, (k, lane_k))
+            self.ts_stream.synchronize()
+            picks_np = pool["out_np"][:k].astype("<u4")
             gpu_ms = (time.perf_counter() - t0) * 1000.0
             gpu_us = int(round(gpu_ms * 1000.0))
 
@@ -620,6 +733,7 @@ class TritonComputeSidecar:
             st["total_cells_scored"] += n_elig
             st["total_picks"] += int(picks_np.size)
             st["total_gpu_ms"] += gpu_ms
+            st["captures"] = self.op10_captures
 
         return struct.pack("<III", gpu_us, int(picks_np.size), n_elig) + picks_np.tobytes()
 
