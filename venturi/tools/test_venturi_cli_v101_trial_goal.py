@@ -186,6 +186,14 @@ class V103TrialGoalGt64Tests(unittest.TestCase):
             emu.st.gt = g
             self.assertTrue(venturi_cli._trial_goal_met(emu, plain, busy=True))
 
+    def test_coins_range_is_an_exact_count(self):
+        tg = venturi_cli._parse_trial_goal("coins:95..95@10.1+box:-574,900,-5374,-484,1150,-5284")
+        self.assertEqual((tg["kind"], tg["n"], tg["max"], tg["zone"]), ("coins", 95, 95, (10, 1)))
+        self.assertEqual(tg["bbox"], [-574, 900, -5374, -484, 1150, -5284])
+        self.assertIsNone(venturi_cli._parse_trial_goal("coins:95@10.1")["max"])
+        with self.assertRaises(venturi_cli.CliError):
+            venturi_cli._parse_trial_goal("coins:96..95")
+
 
 if __name__ == "__main__":
     unittest.main()

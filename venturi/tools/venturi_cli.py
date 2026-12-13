@@ -2436,7 +2436,7 @@ _TRIAL_COURSE_BY_IDX = {v: k for k, v in _TRIAL_COURSE_MAP.items()}
 _TRIAL_GOAL_RE = re.compile(
     r"^(stars:\d+(@\d+\.\d+)?(\+[A-Za-z0-9_]+:(0[xX][0-9a-fA-F]+|\d+))*|"
     r"keys:\d+(@\d+\.\d+)?|"
-    r"coins:\d+(@\d+\.\d+)?(\+(box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?))*|"
+    r"coins:\d+(\.\.\d+)?(@\d+\.\d+)?(\+(box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?))*|"
     r"dialog(@\d+\.\d+)?(\+(coins:\d+(\.\.\d+)?|box:-?\d+(,-?\d+){5}|keep:\d+(:0[xX][0-9a-fA-F]+)?|near:\d+:\d+))*|"
     r"entry:\d+\.\d+|zone:\d+\.\d+|ddd|grand-?star|ending|credits)$"
 )
@@ -2526,7 +2526,7 @@ def _parse_trial_goal(spec):
             )
         raise CliError(
             f"--trial-goal '{spec}' is invalid.{hex_hint}\n"
-            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | dialog[@L.A][+...] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits "
+            "FIX: use stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[..M][@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]] | dialog[@L.A][+...] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits "
             "(optionally append &rng=0xXXXX[,0xYYYY] (<= 16 seeds) and/or &gt64=NN[,MM] (gGlobalTimer % 64) to match the exact arrival; "
             "e.g. entry:4.2&rng=0xba8d, entry:10.2&rng=0x3f3e&gt64=41 or stars:27@26.1+BBH:1)"
         )
@@ -2599,7 +2599,10 @@ def _parse_trial_goal(spec):
                     raise CliError(f"--trial-goal '{spec}': +keep slot {slot} out of range 0..{jc.OBJECT_COUNT - 1}")
                 bhv = int(bhv_s, 16) if sep else None
                 keep_obj = (slot, bhv)
-        return _with_rng({"kind": "coins", "n": int(head), "zone": zone, "bbox": bbox, "keep_obj": keep_obj})
+        lo, _, hi = head.partition("..")
+        if hi and int(hi) < int(lo):
+            raise CliError(f"--trial-goal '{spec}': empty coins range {lo}..{hi}")
+        return _with_rng({"kind": "coins", "n": int(lo), "max": int(hi) if hi else None, "zone": zone, "bbox": bbox, "keep_obj": keep_obj})
     if s.startswith("keys:"):
         head, _, z = s[5:].partition("@")
         zone = tuple(int(x) for x in z.split(".")) if z else None
@@ -2831,7 +2834,8 @@ def _trial_goal_met(emu, tg, *, busy=None, arrival=False, masks=None):
             off = emu.A["gObjectPool"] + slot * jc.OBJECT_SIZE
             active = jc.read_i16(emu.b, off + jc.OBJ_activeFlags)
             keep_ok = bool(active & 0x0001) and (bhv is None or (jc.read_u32(emu.b, off + jc.OBJ_behavior) & 0xFFFFFF) == (bhv & 0xFFFFFF))
-        return st.coins >= tg["n"] and in_box and keep_ok and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
+        under = tg.get("max") is None or st.coins <= tg["max"]
+        return st.coins >= tg["n"] and under and in_box and keep_ok and (tg["zone"] is None or (accepts_zone and zone == tg["zone"]))
     if kind == "ddd":
         if not accepts_zone or zone != (6, 3):
             return False
@@ -4911,7 +4915,7 @@ def main(argv=None):
     sp.add_argument("--trial-from", type=int, metavar="FRAME",
                     help="time-trial start frame, usually the --seed length (passed as atlas_search --trial-from)")
     sp.add_argument("--trial-goal", metavar="SPEC",
-                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
+                    help="stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[..M][@L.A][+box:x0,y0,z0,x1,y1,z1] | zone:L.A | ddd | grandstar | ending | credits "
                          "(e.g. stars:27@26.1+BBH:1)")
     sp.add_argument("--speed-from", type=int, metavar="FRAME",
                     help="only optimize the loaded route from this frame on (atlas_search --speed-from)")

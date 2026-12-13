@@ -1,0 +1,587 @@
+//! Shell coin routing for `Coins::ShellMeadowSweep`: a receding-horizon
+//! planner over the live loose coins (and awake bags), on the exact shell
+//! kinematics of [`shell_kin`].
+//!
+//! The game's rules it plans with:
+//!
+//! - Mario interacts with **one coin a frame** (`mario_process_interactions`
+//!   takes one object per interaction type), within `37 + 100` horizontally
+//!   and with the two cylinders overlapping vertically (Mario 160 tall, a
+//!   coin 64).
+//! - A `bhvMovingYellowCoin` is intangible for its first 10 frames, falls at
+//!   3 a frame, bounces at half speed above 17.5 and then slides on at the
+//!   speed it has (`oFriction = 1`).
+//! - The shell turns `0x800` a frame on the ground and not at all in the
+//!   air; its ground speed only grows (`+1.1 - v / 58`) under a full stick.
+//!
+//! Two scores, one rollout. While coins are still owed beyond what lies
+//! around (`harvest`), a candidate arc is worth its discounted pickups, its
+//! bag contacts and the coin density ahead of where it ends. Once the live
+//! supply covers what is owed and an exit is known (`tour`), a candidate is
+//! worth the frames it leaves to the exit: the horizon, then a
+//! cheapest-insertion path from its end through the coins still owed.
+//! Nothing here is a position, a seed or a recorded input.
+
+use super::shell_kin::{self, BAG_CONTACT, COIN_CONTACT, MAX_SPEED, OMEGA, TURN_RATE};
+use std::f32::consts::TAU;
+
+/// Mario's hitbox height.
+const MARIO_HEIGHT: f32 = 160.0;
+/// A coin's hitbox height.
+const COIN_HEIGHT: f32 = 64.0;
+/// `bhvMovingYellowCoin`: intangible while `oTimer < 10`.
+pub const COIN_INTANGIBLE_FRAMES: i32 = 10;
+/// Object gravity of coins and bags (`oGravity = 3`).
+const OBJ_GRAVITY: f32 = 3.0;
+/// Contact margin the plan keeps (float drift, slope).
+const MARGIN: f32 = 1.0;
+/// Frames per rollout segment and segments per candidate.
+const SEG: usize = 8;
+const SEGS: usize = 3;
+/// Planning horizon in frames.
+pub const HORIZON: usize = SEG * SEGS;
+/// Turn rates tried per segment (yaw units a frame).
+const RATES: [i32; 5] = [-TURN_RATE, -TURN_RATE / 2, 0, TURN_RATE / 2, TURN_RATE];
+/// Pickup discount a frame: sooner is better, and nearer plans are surer.
+const DISCOUNT: f32 = 0.97;
+/// Radius of the density kernel ahead of a candidate's end.
+const DENSITY_RADIUS: f32 = 700.0;
+/// Coin-equivalents per unit of kernel density.
+const DENSITY_WEIGHT: f32 = 0.10;
+/// Frames ahead of a candidate's end at which the density is taken.
+const DENSITY_LEAD: f32 = 6.0;
+/// Nearest untaken coins the pull is measured to.
+const PULL_COINS: usize = 8;
+/// Coin-equivalents per frame of travel to them.
+const PULL_WEIGHT: f32 = 0.2;
+/// A path passing this close to a coin takes it.
+const PASS: f32 = COIN_CONTACT - 22.0;
+/// Clearance kept around a hazard's contact radius.
+const HAZARD_MARGIN: f32 = 30.0;
+/// What touching a hazard costs, in the score's units (coins or frames).
+const CRASH_COST: f32 = 1000.0;
+/// What a frame beyond the scene's bounds costs, in the score's units.
+const ASTRAY_COST: f32 = 3.0;
+/// Coins owed above which the exit tour is not planned (the supply turns over).
+const TOUR_MAX_NEED: usize = 8;
+
+/// The floor: the plane under the rider, corrected near resting coins by
+/// their own heights (a meadow rolls, and a coin on the ground marks it).
+#[derive(Debug, Clone)]
+pub struct Ground {
+    pub at: [f32; 3],
+    /// dy/dx and dy/dz of the rider's floor.
+    pub slope: [f32; 2],
+    /// Points known to be on the floor.
+    pub samples: Vec<[f32; 3]>,
+}
+
+/// Samples further than this say nothing about a point's floor.
+const SAMPLE_RADIUS: f32 = 450.0;
+
+impl Ground {
+    pub fn new(pos: [f32; 3], floor_y: f32, normal: [f32; 3], samples: Vec<[f32; 3]>) -> Ground {
+        let ny = if normal[1].abs() < 0.2 { 1.0 } else { normal[1] };
+        Ground { at: [pos[0], floor_y, pos[2]], slope: [-normal[0] / ny, -normal[2] / ny], samples }
+    }
+    fn plane(&self, x: f32, z: f32) -> f32 {
+        self.at[1] + self.slope[0] * (x - self.at[0]) + self.slope[1] * (z - self.at[2])
+    }
+    /// Floor height at (x, z): inverse-square blend of the rider's plane
+    /// (trusted near the rider) and the samples within [`SAMPLE_RADIUS`].
+    pub fn y(&self, x: f32, z: f32) -> f32 {
+        let w = |d: f32| 1.0 / (d * d + 2500.0);
+        let own = (x - self.at[0]).hypot(z - self.at[2]);
+        let (mut sum, mut tot) = (0.0f32, 0.0f32);
+        if own <= SAMPLE_RADIUS {
+            sum += w(own) * self.plane(x, z);
+            tot += w(own);
+        }
+        for q in &self.samples {
+            let d = (x - q[0]).hypot(z - q[2]);
+            if d <= SAMPLE_RADIUS {
+                sum += w(d) * q[1];
+                tot += w(d);
+            }
+        }
+        if tot > 0.0 { sum / tot } else { self.plane(x, z) }
+    }
+}
+
+/// A coin or a bag: where it is, its step a frame, frames until tangible.
+#[derive(Debug, Clone, Copy)]
+pub struct Mote {
+    pub p: [f32; 3],
+    pub v: [f32; 3],
+    pub wait: u16,
+    pub grounded: bool,
+}
+
+impl Mote {
+    /// One frame of `object_step` on `floor` (no walls).
+    fn step(&mut self, floor: &Ground) {
+        let before = floor.y(self.p[0], self.p[2]);
+        self.p[0] += self.v[0];
+        self.p[2] += self.v[2];
+        let fy = floor.y(self.p[0], self.p[2]);
+        if self.grounded {
+            self.p[1] += fy - before;
+        } else {
+            self.v[1] = (self.v[1] - OBJ_GRAVITY).max(-75.0);
+            self.p[1] += self.v[1];
+            if self.p[1] < fy {
+                self.p[1] = fy;
+                if self.v[1] < -17.5 {
+                    self.v[1] = -self.v[1] / 2.0;
+                } else {
+                    self.v[1] = 0.0;
+                    self.grounded = true;
+                }
+            }
+        }
+        self.wait = self.wait.saturating_sub(1);
+    }
+}
+
+/// The shell rider.
+#[derive(Debug, Clone, Copy)]
+pub struct Rider {
+    pub p: [f32; 3],
+    pub yaw: i32,
+    pub v: f32,
+    pub vy: f32,
+    pub air: bool,
+}
+
+impl Rider {
+    fn dir(&self) -> [f32; 2] {
+        let a = (self.yaw as i16) as f32 * TAU / 65536.0;
+        [a.sin(), a.cos()]
+    }
+
+    /// One frame at turn `rate` under a full forward stick.
+    fn step(&mut self, rate: i32, floor: &Ground) {
+        if self.air {
+            self.v = shell_kin::air_step(self.v, 1.0, 1.0);
+            self.vy = (self.vy - 4.0).max(-75.0);
+            let d = self.dir();
+            self.p[0] += self.v * d[0];
+            self.p[2] += self.v * d[1];
+            self.p[1] += self.vy;
+            let fy = floor.y(self.p[0], self.p[2]);
+            if self.p[1] <= fy {
+                self.p[1] = fy;
+                self.air = false;
+            }
+        } else {
+            self.yaw += rate.clamp(-TURN_RATE, TURN_RATE);
+            self.v = shell_kin::ground_step(self.v, MAX_SPEED, true);
+            let d = self.dir();
+            self.p[0] += self.v * d[0];
+            self.p[2] += self.v * d[1];
+            self.p[1] = floor.y(self.p[0], self.p[2]);
+        }
+    }
+}
+
+fn hd(a: [f32; 3], b: [f32; 3]) -> f32 {
+    (a[0] - b[0]).hypot(a[2] - b[2])
+}
+
+/// Heights above the local floor decide the vertical overlap: an error in
+/// the floor's own height then cancels for everything resting on it.
+fn touches(r: &Rider, floor: &Ground, m: &Mote, contact: f32, height: f32) -> bool {
+    if m.wait != 0 || hd(r.p, m.p) > contact - MARGIN {
+        return false;
+    }
+    let lift = |p: [f32; 3], resting: bool| if resting { 0.0 } else { (p[1] - floor.y(p[0], p[2])).max(0.0) };
+    let (rl, ml) = (lift(r.p, !r.air), lift(m.p, m.grounded));
+    ml < rl + MARIO_HEIGHT && ml + height > rl
+}
+
+/// What the planner is asked.
+#[derive(Debug, Clone)]
+pub struct Scene {
+    pub rider: Rider,
+    pub floor: Ground,
+    pub coins: Vec<Mote>,
+    pub bags: Vec<Mote>,
+    /// Coins still to take before the exit (exactly: one more loses).
+    pub need: usize,
+    /// Where to end, once `need` coins are taken.
+    pub exit: Option<[f32; 3]>,
+    /// Coin-equivalents a bag contact is worth (0: supply is covered).
+    pub bag_value: f32,
+    /// Objects that knock the rider off the shell (damage hitboxes), with
+    /// their contact radius: no arc may touch one.
+    pub hazards: Vec<([f32; 3], f32)>,
+}
+
+impl Scene {
+    /// The box (x, z) around everything known to stand on reachable ground:
+    /// the rider, the coins, the bags and the exit. Beyond it lie walls and
+    /// drops the planner cannot see, and a wall knocks the rider off.
+    fn bounds(&self) -> ([f32; 2], [f32; 2]) {
+        let mut lo = [self.rider.p[0], self.rider.p[2]];
+        let mut hi = lo;
+        let pts = self.coins.iter().chain(&self.bags).map(|m| m.p).chain(self.exit);
+        for p in pts {
+            lo = [lo[0].min(p[0]), lo[1].min(p[2])];
+            hi = [hi[0].max(p[0]), hi[1].max(p[2])];
+        }
+        (lo, hi)
+    }
+}
+
+/// The planner's answer for this frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Steer {
+    /// The yaw to hold the stick at.
+    pub yaw: i16,
+    /// The exit tour was planned (the supply covers what is owed).
+    pub tour: bool,
+    /// Pickups the chosen arc expects within the horizon.
+    pub picks: usize,
+}
+
+/// Predicted positions of `motes` for frames `0..=n`.
+fn predict(motes: &[Mote], floor: &Ground, n: usize) -> Vec<Vec<Mote>> {
+    let mut frames = Vec::with_capacity(n + 1);
+    let mut cur = motes.to_vec();
+    frames.push(cur.clone());
+    for _ in 0..n {
+        for m in &mut cur {
+            m.step(floor);
+        }
+        frames.push(cur.clone());
+    }
+    frames
+}
+
+/// Distance from `p` to segment `a`-`b` (x, z).
+fn seg_dist(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let (dx, dz) = (b[0] - a[0], b[1] - a[1]);
+    let l2 = dx * dx + dz * dz;
+    let t = if l2 < 1.0 { 0.0 } else { (((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / l2).clamp(0.0, 1.0) };
+    (p[0] - a[0] - t * dx).hypot(p[1] - a[1] - t * dz)
+}
+
+fn d2(a: [f32; 2], b: [f32; 2]) -> f32 {
+    (a[0] - b[0]).hypot(a[1] - b[1])
+}
+
+/// Extra path length to pass within [`PASS`] of `p` between `a` and `b`.
+fn insertion(p: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f32 {
+    let off = seg_dist(p, a, b);
+    if off <= PASS {
+        return 0.0;
+    }
+    // Aim at the near side of its pickup disc.
+    let k = (off - PASS) / off;
+    (d2(a, p) + d2(p, b) - d2(a, b)) * k
+}
+
+/// Cheapest-insertion open path `start -> k of pts -> end`: the order of the
+/// chosen points and the path's length. Points the path already passes
+/// within [`PASS`] of cost nothing, so a line of coins is one leg.
+pub fn tour(start: [f32; 2], end: [f32; 2], pts: &[[f32; 2]], k: usize) -> (Vec<usize>, f32) {
+    let mut path: Vec<usize> = Vec::new();
+    let mut used = vec![false; pts.len()];
+    let mut len = d2(start, end);
+    let node = |path: &[usize], i: usize| -> [f32; 2] {
+        if i == 0 {
+            start
+        } else if i > path.len() {
+            end
+        } else {
+            pts[path[i - 1]]
+        }
+    };
+    for _ in 0..k.min(pts.len()) {
+        let mut best: Option<(f32, usize, usize)> = None;
+        for (c, &p) in pts.iter().enumerate() {
+            if used[c] {
+                continue;
+            }
+            for e in 0..=path.len() {
+                let cost = insertion(p, node(&path, e), node(&path, e + 1));
+                if best.is_none_or(|b| cost < b.0) {
+                    best = Some((cost, c, e));
+                }
+            }
+        }
+        let Some((cost, c, e)) = best else { break };
+        used[c] = true;
+        if cost > 0.0 {
+            // Free coins ride on an existing leg: they are not waypoints.
+            path.insert(e, c);
+            len += cost;
+        }
+    }
+    (path, len)
+}
+
+/// Frames to turn onto the bearing of `to` from `r`, beyond the straight run.
+fn turn_frames(r: &Rider, to: [f32; 2]) -> f32 {
+    let (dx, dz) = (to[0] - r.p[0], to[1] - r.p[2]);
+    if dx.hypot(dz) < 1.0 {
+        return 0.0;
+    }
+    let bearing = dx.atan2(dz);
+    let a = (r.yaw as i16) as f32 * TAU / 65536.0;
+    let mut da = (bearing - a).rem_euclid(TAU);
+    if da > TAU / 2.0 {
+        da = TAU - da;
+    }
+    let hole = shell_kin::in_turn_hole([r.p[0], r.p[2]], r.yaw as i16, r.v, to, PASS);
+    0.5 * da / OMEGA + if hole { 0.75 * TAU / OMEGA } else { 0.0 }
+}
+
+struct Rolled {
+    end: Rider,
+    /// Coin index and frame of each pickup.
+    picks: Vec<(usize, usize)>,
+    bag_score: f32,
+    pick_score: f32,
+    /// First frame within reach of the exit, with the coins taken by then.
+    exit_at: Option<(usize, usize)>,
+    /// First frame in a hazard's reach.
+    crash: Option<usize>,
+    /// Frames spent outside the scene's known ground.
+    astray: usize,
+}
+
+fn rollout(scene: &Scene, coins: &[Vec<Mote>], bags: &[Vec<Mote>], rate: impl Fn(usize) -> i32) -> Rolled {
+    let mut r = scene.rider;
+    let mut taken = vec![false; scene.coins.len()];
+    let mut hit = vec![false; scene.bags.len()];
+    let mut out = Rolled { end: r, picks: Vec::new(), bag_score: 0.0, pick_score: 0.0, exit_at: None, crash: None, astray: 0 };
+    let mut busy = 0u32;
+    let mut w = 1.0f32;
+    let (lo, hi) = scene.bounds();
+    for t in 1..coins.len() {
+        r.step(rate(t - 1), &scene.floor);
+        w *= DISCOUNT;
+        if let Some(i) = (0..taken.len()).find(|&i| !taken[i] && touches(&r, &scene.floor, &coins[t][i], COIN_CONTACT, COIN_HEIGHT)) {
+            taken[i] = true;
+            out.picks.push((i, t));
+            out.pick_score += w;
+        }
+        // A struck bag holds the bounce slot until it bursts.
+        if busy > 0 {
+            busy -= 1;
+        } else if let Some(i) = (0..hit.len()).find(|&i| !hit[i] && touches(&r, &scene.floor, &bags[t][i], BAG_CONTACT, shell_kin::BAG_HEIGHT)) {
+            hit[i] = true;
+            busy = 2;
+            out.bag_score += w;
+        }
+        if r.p[0] < lo[0] || r.p[0] > hi[0] || r.p[2] < lo[1] || r.p[2] > hi[1] {
+            out.astray += 1;
+        }
+        if out.crash.is_none() && scene.hazards.iter().any(|(p, reach)| hd(r.p, *p) <= reach + HAZARD_MARGIN && (p[1] - r.p[1]).abs() <= 2.0 * MARIO_HEIGHT) {
+            out.crash = Some(t);
+        }
+        if let Some(exit) = scene.exit
+            && out.exit_at.is_none()
+            && hd(r.p, exit) <= COIN_CONTACT - MARGIN
+            && exit[1] < r.p[1] + MARIO_HEIGHT
+            && exit[1] + COIN_HEIGHT > r.p[1]
+        {
+            out.exit_at = Some((t, out.picks.len()));
+        }
+    }
+    out.end = r;
+    out
+}
+
+/// What lies ahead of a candidate's end, in coin-equivalents: the kernel
+/// density of untaken coins around a point [`DENSITY_LEAD`] frames on, less
+/// a pull towards the [`PULL_COINS`] nearest ones (so a sweep that has
+/// emptied its surroundings turns back to the rest instead of drifting).
+fn density(end: &Rider, coins: &[Mote], taken: &[(usize, usize)]) -> f32 {
+    let d = end.dir();
+    let lead = end.v * DENSITY_LEAD;
+    let q = [end.p[0] + d[0] * lead, end.p[2] + d[1] * lead];
+    let mut dist: Vec<f32> = coins
+        .iter()
+        .enumerate()
+        .filter(|(i, m)| m.wait <= 12 && !taken.iter().any(|t| t.0 == *i))
+        .map(|(_, m)| d2(q, [m.p[0], m.p[2]]))
+        .collect();
+    let kernel: f32 = dist.iter().map(|d| (1.0 - d / DENSITY_RADIUS).max(0.0)).sum();
+    if dist.is_empty() {
+        return 0.0;
+    }
+    dist.sort_by(f32::total_cmp);
+    let near = &dist[..dist.len().min(PULL_COINS)];
+    let mean = near.iter().sum::<f32>() / near.len() as f32;
+    DENSITY_WEIGHT * kernel - PULL_WEIGHT * mean / MAX_SPEED
+}
+
+/// The model's forecast for a given yaw-rate sequence (one a frame):
+/// the pickups it expects (coin index, frame) and where the rider ends. For audits against the
+/// real game.
+pub fn forecast(scene: &Scene, rates: &[i32]) -> (Vec<(usize, usize)>, [f32; 3]) {
+    let coins = predict(&scene.coins, &scene.floor, rates.len());
+    let bags = predict(&scene.bags, &scene.floor, rates.len());
+    let r = rollout(scene, &coins, &bags, |t| rates[t]);
+    (r.picks, r.end.p)
+}
+
+/// The stick yaw for this frame, or `None` with nothing to plan for.
+pub fn steer(scene: &Scene) -> Option<Steer> {
+    if scene.coins.is_empty() && scene.bags.is_empty() && scene.exit.is_none() {
+        return None;
+    }
+    let coins = predict(&scene.coins, &scene.floor, HORIZON);
+    let bags = predict(&scene.bags, &scene.floor, HORIZON);
+    let last = &coins[HORIZON];
+    // Coins a ground pass can take soon: the supply the exit tour may count on.
+    let reach = |m: &Mote| m.wait <= 12 && (m.grounded || (m.p[1] - scene.floor.y(m.p[0], m.p[2])).abs() <= MARIO_HEIGHT - 20.0);
+    let supply = last.iter().filter(|m| reach(m)).count();
+    let touring = scene.exit.is_some() && scene.need <= TOUR_MAX_NEED && supply >= scene.need;
+
+    let mut best: Option<(f32, [i32; SEGS], usize)> = None;
+    for a in RATES {
+        for b in RATES {
+            for c in RATES {
+                let rates = [a, b, c];
+                let r = rollout(scene, &coins, &bags, |t| rates[t / SEG]);
+                // A knock off the shell ends the sweep: later is less bad
+                // only so that an escape is still ranked when all arcs crash.
+                let crash = r.crash.map_or(0.0, |t| CRASH_COST * (2.0 - t as f32 / HORIZON as f32));
+                let score = match (touring, scene.exit) {
+                    (true, Some(exit)) => {
+                        let got = r.picks.len();
+                        if let Some((t, n)) = r.exit_at {
+                            // Reaching the exit short of coins, or with one too many, loses.
+                            if n == scene.need { -(t as f32) } else { continue }
+                        } else if got > scene.need {
+                            continue;
+                        } else {
+                            let owed = scene.need - got;
+                            let pts: Vec<[f32; 2]> = last
+                                .iter()
+                                .enumerate()
+                                .filter(|(i, m)| reach(m) && !r.picks.iter().any(|p| p.0 == *i))
+                                .map(|(_, m)| [m.p[0], m.p[2]])
+                                .collect();
+                            if pts.len() < owed {
+                                continue;
+                            }
+                            let from = [r.end.p[0], r.end.p[2]];
+                            let (path, len) = tour(from, [exit[0], exit[2]], &pts, owed);
+                            let first = path.first().map_or([exit[0], exit[2]], |&i| pts[i]);
+                            let v = (r.end.v + MAX_SPEED) * 0.5;
+                            -(HORIZON as f32 + (len - PASS).max(0.0) / v + turn_frames(&r.end, first))
+                        }
+                    }
+                    _ => {
+                        let capped = if r.picks.len() > scene.need { continue } else { r.pick_score };
+                        capped + scene.bag_value * r.bag_score + density(&r.end, last, &r.picks)
+                    }
+                };
+                let score = score - crash - ASTRAY_COST * r.astray as f32;
+                if best.is_none_or(|b| score > b.0) {
+                    best = Some((score, rates, r.picks.len()));
+                }
+            }
+        }
+    }
+    let (_, rates, picks) = best.or_else(|| {
+        // Every arc overshoots the count: head for the exit regardless.
+        let exit = scene.exit?;
+        let (dx, dz) = (exit[0] - scene.rider.p[0], exit[2] - scene.rider.p[2]);
+        let want = (dx.atan2(dz) * 65536.0 / TAU) as i32;
+        let turn = ((want - scene.rider.yaw) as i16 as i32).clamp(-TURN_RATE, TURN_RATE);
+        Some((0.0, [turn; SEGS], 0))
+    })?;
+    Some(Steer { yaw: (scene.rider.yaw + rates[0]) as i16, tour: touring, picks })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn coin(x: f32, z: f32) -> Mote {
+        Mote { p: [x, 0.0, z], v: [0.0; 3], wait: 0, grounded: true }
+    }
+
+    fn scene(v: f32, coins: Vec<Mote>) -> Scene {
+        Scene {
+            rider: Rider { p: [0.0; 3], yaw: 0, v, vy: 0.0, air: false },
+            floor: Ground::new([0.0; 3], 0.0, [0.0, 1.0, 0.0], vec![]),
+            coins,
+            bags: vec![],
+            need: 100,
+            exit: None,
+            bag_value: 0.0,
+            hazards: vec![],
+        }
+    }
+
+    #[test]
+    fn tour_rides_a_line_of_coins_as_one_leg() {
+        let pts: Vec<[f32; 2]> = (1..=5).map(|i| [0.0, 200.0 * i as f32]).chain([[900.0, 500.0]]).collect();
+        let (path, len) = tour([0.0, 0.0], [0.0, 1200.0], &pts, 5);
+        assert!(path.is_empty(), "the five on the line cost nothing: {path:?}");
+        assert_eq!(len, 1200.0);
+        let (path, len) = tour([0.0, 0.0], [0.0, 1200.0], &pts, 6);
+        assert_eq!(path, vec![5]);
+        assert!(len > 1200.0 && len < 1200.0 + 2.0 * 900.0);
+    }
+
+    #[test]
+    fn steers_into_the_denser_side() {
+        let right: Vec<Mote> = (0..6).map(|i| coin(500.0 + 60.0 * i as f32, 700.0)).collect();
+        let s = steer(&scene(40.0, right)).unwrap();
+        assert!(s.yaw > 0, "coins to +x need a turn to +yaw: {s:?}");
+        let left: Vec<Mote> = (0..6).map(|i| coin(-500.0 - 60.0 * i as f32, 700.0)).collect();
+        assert!(steer(&scene(40.0, left)).unwrap().yaw < 0);
+    }
+
+    #[test]
+    fn one_coin_a_frame_and_no_intangible_pickups() {
+        let mut stack: Vec<Mote> = (0..4).map(|_| coin(0.0, 200.0)).collect();
+        stack[3].wait = 200;
+        let sc = scene(30.0, stack);
+        let coins = predict(&sc.coins, &sc.floor, HORIZON);
+        let r = rollout(&sc, &coins, &vec![Vec::new(); HORIZON + 1], |_| 0);
+        let frames: Vec<usize> = r.picks.iter().map(|p| p.1).collect();
+        assert_eq!(r.picks.len(), 3, "the fresh coin stays: {frames:?}");
+        assert!(frames.windows(2).all(|w| w[1] == w[0] + 1), "{frames:?}");
+    }
+
+    #[test]
+    fn tour_never_takes_one_coin_too_many() {
+        // Two coins owed, a third dead ahead on the way to the exit.
+        let coins = vec![coin(0.0, 300.0), coin(0.0, 600.0), coin(0.0, 900.0)];
+        let mut sc = scene(60.0, coins);
+        sc.need = 2;
+        sc.exit = Some([0.0, 40.0, 2400.0]);
+        let s = steer(&sc).unwrap();
+        assert!(s.tour);
+        assert!(s.picks <= 2, "{s:?}");
+    }
+
+    #[test]
+    fn steers_round_a_hazard() {
+        // Coins dead ahead behind a damage hitbox: take them from the side.
+        let coins: Vec<Mote> = (0..6).map(|i| coin(0.0, 900.0 + 60.0 * i as f32)).collect();
+        let mut sc = scene(40.0, coins);
+        assert_eq!(steer(&sc).unwrap().yaw, 0, "nothing in the way: straight on");
+        sc.hazards = vec![([0.0, 0.0, 420.0], 157.0)];
+        assert_ne!(steer(&sc).unwrap().yaw, 0);
+    }
+
+    #[test]
+    fn falling_coins_land_and_slide() {
+        let floor = Ground::new([0.0; 3], 0.0, [0.0, 1.0, 0.0], vec![]);
+        let mut m = Mote { p: [0.0, 100.0, 0.0], v: [5.0, 30.0, 0.0], wait: 10, grounded: false };
+        for _ in 0..80 {
+            m.step(&floor);
+        }
+        assert!(m.grounded && m.p[1] == 0.0 && m.wait == 0);
+        assert_eq!(m.p[0], 400.0);
+    }
+}

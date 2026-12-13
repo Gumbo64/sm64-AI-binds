@@ -120,12 +120,14 @@ impl RngReqs {
 pub enum TrialGoal {
     Stars { n: i16, zone: Option<(u16, u8)>, req_stars: [u8; 26], rng: RngReqs },
     Keys { n: u8, zone: Option<(u16, u8)>, rng: RngReqs },
-    /// `coins:N[@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]]`:
-    /// the in-level coin counter (`st.coins`) reaches `N` (optionally while in
+    /// `coins:N[..M][@L.A][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]]`:
+    /// the in-level coin counter (`st.coins`) reaches `N` (and with `..M` is
+    /// at most `M`: `coins:95..95` is exactly 95, so a count that overshoots
+    /// the one a later pickup needs is not a goal; optionally while in
     /// zone `L.A` and not busy, inside the inclusive order-free box, and without
     /// consuming/despawning object pool slot `SLOT` [with optional low-24-bit
     /// behavior pointer `BHV`] at or after `--trial-from`).
-    Coins { n: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)>, rng: RngReqs },
+    Coins { n: i16, max: i16, zone: Option<(u16, u8)>, bbox: Option<[i16; 6]>, keep_obj: Option<(u16, Option<u32>)>, rng: RngReqs },
     /// `dialog[@L.A][+coins:LO..HI][+box:x0,y0,z0,x1,y1,z1][+keep:SLOT[:0xBHV]][+near:SLOT:R]`:
     /// Mario enters `ACT_READING_NPC_DIALOG` (`0x2000_1306`, even though busy)
     /// in optional zone `L.A`, with `st.coins` in `[min_coins..=max_coins]`,
@@ -306,11 +308,16 @@ impl TrialGoal {
                     anyhow::bail!("coins goal: unknown modifier '+{mod_spec}' (expected +box:... or +keep:SLOT[:0xBHV])");
                 }
             }
-            let (n, zone) = match head.split_once('@') {
-                Some((ns, zs)) => (ns.parse()?, Some(parse_zone(zs)?)),
-                None => (head.parse()?, None),
+            let (count, zone) = match head.split_once('@') {
+                Some((ns, zs)) => (ns, Some(parse_zone(zs)?)),
+                None => (head, None),
             };
-            return Ok(TrialGoal::Coins { n, zone, bbox, keep_obj, rng });
+            let (n, max): (i16, i16) = match count.split_once("..") {
+                Some((lo, hi)) => (lo.parse()?, hi.parse()?),
+                None => (count.parse()?, i16::MAX),
+            };
+            anyhow::ensure!(n <= max, "coins goal: empty range {n}..{max}");
+            return Ok(TrialGoal::Coins { n, max, zone, bbox, keep_obj, rng });
         }
         if let Some(rest) = s.strip_prefix("dialog") {
             let mut parts = rest.split('+');
@@ -387,7 +394,7 @@ impl TrialGoal {
             let (level, area) = parse_zone(rest)?;
             return Ok(TrialGoal::Zone { level, area, rng });
         }
-        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY] and/or &gt64=NN[,MM], got {s}")
+        anyhow::bail!("--trial-goal: expected stars:N[@L.A][+COURSE:BIT] | keys:K[@L.A] | coins:N[..M][@L.A][+box:...][+keep:SLOT[:0xBHV]] | dialog[@L.A][+coins:LO..HI][+box:...][+keep:SLOT[:0xBHV]][+near:SLOT:R] | zone:L.A | entry:L.A | ddd | grandstar | ending | credits, each optionally suffixed with &rng=0xXXXX[,0xYYYY] and/or &gt64=NN[,MM], got {s}")
     }
 
     /// Object pool slot (and optional behavior pointer) that must remain active
@@ -460,8 +467,9 @@ impl TrialGoal {
             TrialGoal::Keys { n, zone, .. } => {
                 keys >= n as i32 && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
             }
-            TrialGoal::Coins { n, zone, bbox, .. } => {
+            TrialGoal::Coins { n, max, zone, bbox, .. } => {
                 coins >= n
+                    && coins <= max
                     && zone.is_none_or(|(zl, za)| lv == zl && ar == za && !busy)
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
             }
@@ -507,8 +515,9 @@ impl TrialGoal {
             TrialGoal::Keys { n, zone, .. } => {
                 st.keys >= n && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za && !busy)
             }
-            TrialGoal::Coins { n, zone, bbox, .. } => {
+            TrialGoal::Coins { n, max, zone, bbox, .. } => {
                 (st.coins as i16) >= n
+                    && (st.coins as i16) <= max
                     && zone.is_none_or(|(zl, za)| st.level == zl && st.area == za && !busy)
                     && bbox.is_none_or(|b| (0..3).all(|i| pos[i] >= b[i] && pos[i] <= b[i + 3]))
             }
