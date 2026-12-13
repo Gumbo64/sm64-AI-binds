@@ -3,6 +3,7 @@
 mod clip;
 mod contact;
 pub mod dyngeo;
+pub mod lipsquish;
 mod dynamic;
 pub mod rng_inv;
 pub mod enemy;
