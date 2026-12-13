@@ -4609,8 +4609,8 @@
                 3
               ],
               "star_bhv": "self",
-              "max_dist": 1600,
-              "step": 400
+              "max_dist": 400,
+              "max_action_buckets": 8
             }
           },
           {
@@ -6048,7 +6048,7 @@
                 -4407,
                 -721
               ],
-              "radius": 450,
+              "radius": 300,
               "grid_log2": 0,
               "speed_step": 40.0,
               "yaw_sectors": 0,
