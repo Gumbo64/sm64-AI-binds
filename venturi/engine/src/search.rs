@@ -1066,6 +1066,9 @@ pub(crate) fn format_directives_line(kinds: &BTreeMap<&'static str, KindStats>, 
             .then_with(|| a.0.cmp(b.0))
     });
     let mut chosen: Vec<(&'static str, KindStats)> = entries.iter().copied().take(top_n).collect();
+    // Short inverse windows disappear from the top-N as a run progresses.
+    // Keep their cumulative counts visible for diagnosis, in ranked order.
+    chosen.extend(entries.into_iter().skip(top_n).filter(|(kind, _)| kind.starts_with("Inverse::")));
     for &tech in PROACTIVE_TECH {
         if let Some(&s) = kinds.get(tech)
             && s.tried > 0
@@ -3142,11 +3145,13 @@ mod route_tests {
         kinds.insert("Tech::SquishCancel", KindStats { tried: 3, met: 2, added: 5, improved: 1, ..Default::default() });
         kinds.insert("Tech::BooOverlap", KindStats { tried: 2, met: 1, added: 3, improved: 0, ..Default::default() });
 
+        kinds.insert("Inverse::DynGeo", KindStats { tried: 1, ..Default::default() });
         let line = format_directives_line(&kinds, 2).expect("non-empty");
         // Top 2 by tried: Speed::ReachRoute (80) and Star::Collect (50)
         assert!(line.starts_with("Speed::ReachRoute:80/60/+32 Star::Collect:50/40/+15"), "{line}");
         // Coins::Reach100 is 3rd (outside top 2) and not proactive tech -> omitted.
         assert!(!line.contains("Coins::Reach100"), "{line}");
+        assert!(line.contains("Inverse::DynGeo:1/0/+0"), "{line}");
         // Proactive tech directives tried > 0 MUST still be surfaced!
         assert!(line.contains("Tech::SquishCancel:3/2/+6"), "{line}");
         assert!(line.contains("Tech::BooOverlap:2/1/+3"), "{line}");
