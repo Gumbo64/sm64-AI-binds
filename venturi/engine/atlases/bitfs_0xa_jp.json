@@ -557,9 +557,24 @@
               {
                 "kind": "Lens",
                 "name": "BitFSBullyInteraction",
-                "doc": "Signed speed within 900u of a Small Bully.",
+                "doc": "Signed speed within 900u of a Small Bully. The Launch contact is the bully speed-transfer receiver (inverse::bullyfst): wait on the bridge side of bully 27's home and take a full 20 u/f charge.",
                 "params": {
                   "bound_directives": [
+                    {
+                      "kind": "Inverse::EnemyLure",
+                      "weight": 6,
+                      "target": {
+                        "kind": "Contact",
+                        "slot": 27,
+                        "behavior": "bhvSmallBully",
+                        "mode": "Launch",
+                        "pos": [
+                          3072,
+                          -2764,
+                          266
+                        ]
+                      }
+                    },
                     {
                       "kind": "Inverse::EnemyLure",
                       "weight": 4,
