@@ -3758,3 +3758,117 @@ fn v114_wdw_pre_town_rng_gate_and_sl_inverse_follow_cull() {
         assert!(!crate::speed::inverse_follow_disabled(&t, &wdw(40, 0)), "{rom}: WDW InverseFollow untouched");
     }
 }
+
+/// v136 live check of `Coins::ShellMeadowSweep`'s Dubins brake axis on the
+/// real game (US ROM, headless WASM): from the shared SL seed (`k=42`, 29
+/// awake Moneybags, Mario landing on the stack at 2 u/f) one reactive rollout
+/// of the steering controller through the overlay, once as shipped and once
+/// with every stick in the `Full` band (the brake vetoed). It asserts that
+/// [`shell_kin`]'s speed model is the game's on flat ground and in the air,
+/// and prints both rollouts' burst frames. One rollout each, no search:
+/// a diagnostic, never a result.
+///
+/// US-only (the process-wide ROM version must stay unset or US), so ignored:
+/// `cargo test -p venturi live_wasm_sl_shell_brake_axis -- --ignored --nocapture`.
+#[test]
+#[ignore = "live US WASM SL shell brake-axis rollout (needs baserom.us.z64 + seed_k42_30bags_101628.m64)"]
+fn live_wasm_sl_shell_brake_axis_matches_the_game() -> anyhow::Result<()> {
+    use obrrt_core::layout::ACT_FLAG_AIR;
+    use obrrt_core::{GamePad, Version, read_state_for_version};
+    use obrrt_objectives::extra::collectibles::shell_kin;
+
+    let rom = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .map(|p| p.join("baserom.us.z64"))
+        .find(|p| p.is_file())
+        .or_else(|| Some(std::path::PathBuf::from("/workspaces/sm64-combined/sm64-AI-binds/baserom.us.z64")).filter(|p| p.is_file()));
+    let seed = std::path::Path::new(
+        "/workspaces/sm64-combined/sm64-AI-binds/venturi/runs/ds_swarm/shared_notes/seed_k42_30bags_101628.m64",
+    );
+    let (Some(rom), true) = (rom, seed.is_file()) else {
+        eprintln!("skipped: baserom.us.z64 or seed_k42_30bags_101628.m64 not found");
+        return Ok(());
+    };
+    assert_eq!(obrrt_core::version::current(), Version::Us, "run this test alone (--ignored with its name)");
+    obrrt_objectives::moves::install_controller();
+    let game_gen = sm64_binds::SM64GameGenerator::new(std::fs::read(&rom)?)?;
+    let pads = objective_scattershot::util::load_m64(seed.to_str().unwrap())?;
+    let mut game = game_gen.create_game()?;
+    for &p in &pads {
+        game.step_game(p)?;
+    }
+    let f0 = pads.len() as u32;
+    let s0 = read_state_for_version(&game, f0, true, Version::Us);
+    assert_eq!((s0.level, s0.coins), (10, 10), "the seed ends in SL at 10 coins");
+    let sv0 = game.save_state();
+    let awake = |s: &St| s.objects().iter().filter(|o| o.bhv_name() == "bhvMoneybag" && (2..4).contains(&o.action)).count();
+    assert_eq!(awake(&s0), 29);
+
+    let mut out = Vec::new();
+    obrrt_objectives::extra::collectibles::generate_level(&s0, &mut out);
+    let obj = out.into_iter().find(|o| o.kind() == "Coins::ShellMeadowSweep").expect("the sweep is offered on the seed");
+    let ov = obj.pad_overlay().expect("overlay");
+
+    const FRAMES: usize = 150;
+    let mut report = Vec::new();
+    for veto in [false, true] {
+        game.load_state(&sv0)?;
+        let (mut traj, mut played) = (vec![s0.clone()], Vec::<GamePad>::new());
+        let (mut bursts, mut model_err, mut checked) = (Vec::new(), 0.0f32, 0);
+        let (mut braked, mut hops, mut slow) = (0, 0, 0);
+        for f in 0..FRAMES {
+            let s = traj.last().unwrap().clone();
+            if !s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) || s.coins >= 100 {
+                break;
+            }
+            let mut g = obrrt_search::steer::steer(obj.as_ref(), &s, f, 4);
+            if veto {
+                // 127 -> 84: the Full band, physically the same full throttle.
+                g = GamePad::new(g.button, (g.stick_x as f32 * 0.66) as i8, (g.stick_y as f32 * 0.66) as i8);
+            }
+            let (p, key) = ov.pad_keyed(&traj, &played, g);
+            braked += (key && (p.stick_x, p.stick_y) != (g.stick_x, g.stick_y)) as usize;
+            hops += (p.button & !g.button & sm64_binds::buttons::A_BUTTON != 0) as usize;
+            game.step_game(p)?;
+            let n = read_state_for_version(&game, f0 + f as u32 + 1, true, Version::Us);
+            // The model against the game, where it claims to be exact.
+            let air = s.action & ACT_FLAG_AIR != 0;
+            if !air && n.action & ACT_FLAG_AIR == 0 && s.floor_normal[1] >= 0.99 && n.floor_normal[1] >= 0.99 {
+                let want = shell_kin::ground_step(s.forward_vel, shell_kin::target_speed(p.stick_x, p.stick_y), true);
+                model_err = model_err.max((want - n.forward_vel).abs());
+                checked += 1;
+            }
+            slow += (n.forward_vel <= shell_kin::PURSUIT_SPEED) as usize;
+            if std::env::var("SHELL_TRACE").is_ok() {
+                let bags: Vec<[f32; 3]> = s.objects().iter().filter(|o| o.bhv_name() == "bhvMoneybag" && (2..4).contains(&o.action)).map(|o| o.pos).collect();
+                let near = bags.iter().map(|b| (b[0] - s.pos[0]).hypot(b[2] - s.pos[2])).fold(f32::INFINITY, f32::min);
+                let in_reach = bags.iter().filter(|b| (b[0] - s.pos[0]).hypot(b[2] - s.pos[2]) < 157.0 && s.pos[1] <= b[1] + 60.0 && s.pos[1] + 160.0 >= b[1]).count();
+                let ys: Vec<i32> = { let mut v: Vec<i32> = bags.iter().map(|b| b[1] as i32).collect(); v.sort(); v.dedup(); v.into_iter().take(4).collect() };
+                let tgt = obj.steer_target(&s).unwrap_or([0.0; 3]);
+                eprintln!(
+                    "  f{f:3} act={:08x} y={:.0} v={:5.1} near={near:4.0} reach={in_reach:2} awake={:2} bagy={ys:?} tgt_d={:.0} tgt_dy={:.0} g=({},{},{:04x}) p=({},{},{:04x})",
+                    s.action, s.pos[1], s.forward_vel, bags.len(),
+                    (tgt[0] - s.pos[0]).hypot(tgt[2] - s.pos[2]), tgt[1] - s.pos[1],
+                    g.stick_x, g.stick_y, g.button, p.stick_x, p.stick_y, p.button
+                );
+            }
+            for _ in awake(&n)..awake(&s) {
+                bursts.push(f + 1);
+            }
+            played.push(p);
+            traj.push(n);
+        }
+        let end = traj.last().unwrap();
+        eprintln!(
+            "veto={veto}: frames={} bursts={} coins={} braked={braked} hops={hops} frames<=15.4u/f={slow} model_err={model_err:.3} over {checked} ground frames\n  burst frames {bursts:?}",
+            played.len(),
+            bursts.len(),
+            end.coins
+        );
+        assert!(checked >= 10 && model_err < 0.05, "ground_step is the game's update_shell_speed: err {model_err} over {checked}");
+        report.push((bursts.len(), braked, hops));
+    }
+    // The veto really is one: no stick is rewritten (its hops are v128's, for bags overhead).
+    assert_eq!(report[1].1, 0);
+    Ok(())
+}
