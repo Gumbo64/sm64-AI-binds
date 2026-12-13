@@ -744,12 +744,81 @@ fn slope_release(s: &St, target: Point) -> Option<Vec<GamePad>> {
     Some(pads)
 }
 
+const DIVE_SLIDE: u32 = 0x0088_0456;
+const STOMACH_SLIDE: u32 = 0x008c_0453;
+const LEDGE_GRAB: u32 = 0x0800_034b;
+const WALKING: u32 = 0x0400_0440;
+const FREEFALL: u32 = 0x0100_088c;
+const BURNING_JUMP: u32 = 0x0102_08b4;
+const BURNING_GROUND: u32 = 0x0002_0449;
+
+fn protected_motion(s: &St) -> bool {
+    s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL)
+        || matches!(s.action, BURNING_JUMP | BURNING_GROUND)
+}
+
+/// A slide may last only one update between ledges. Drive B from the
+/// observed action and release it between presses, even after an air dive.
+pub(super) fn climb_policy(target: Point, buttons: obrrt_core::ButtonConstraints) -> PadPolicy {
+    PadPolicy::new(move |states, inputs| {
+        let s = states.last().unwrap();
+        let rising = target[1] > s.pos[1] + 8.;
+        let ready = inputs.last().map_or(s.prev_button, |p| p.button) & B_BUTTON == 0;
+        let attack = !s.holding && ready && match s.action {
+            DIVE_SLIDE | STOMACH_SLIDE => true,
+            CROUCH_SLIDE => s.forward_vel >= 10.,
+            WALKING => {
+                // Leave room for a full dive (11 updates) and the rising
+                // half of a rollout (8). Run the long approach first.
+                let reach = 19. * (s.forward_vel + 15.).min(48.);
+                s.forward_vel >= 29. && if rising {
+                    s.hdist(target) <= reach
+                } else {
+                    s.hdist(target) > 320.
+                }
+            }
+            FREEFALL => s.vel[1] <= 0. && s.hdist(target) > 48.,
+            _ => false,
+        };
+        let (x, y) = if s.action == LEDGE_GRAB {
+            // Stick toward the wall through the ten-frame slow-climb lockout.
+            crate::moves::stick_dir(s, s.yaw as f32 * RAD)
+        } else if s.action_has(obrrt_core::layout::ACT_FLAG_ON_POLE) && rising {
+            (0, if inputs.len() % 4 == 3 { 0 } else { 127 })
+        } else {
+            crate::moves::camera_stick(s, target)
+        };
+        buttons.apply(GamePad::new(if attack { B_BUTTON } else { 0 }, x, y))
+    })
+}
+
+/// Keep the object by default. A second candidate aligns its observed
+/// horizontal offset with the requested release point before throwing.
+fn carry_plans(s: &St, target: Point, buttons: obrrt_core::ButtonConstraints) -> Vec<Vec<GamePad>> {
+    let approach = |point| {
+        let (x, y) = crate::moves::camera_stick(s, point);
+        let n = (s.hdist(point) / s.forward_vel.clamp(8., 16.)).ceil().clamp(1., 60.) as usize;
+        vec![buttons.apply(GamePad::new(0, x, y)); n]
+    };
+    let mut plans = vec![approach(target)];
+    let offset = sub(s.holp, s.pos);
+    // HOLP may still belong to a previous grab or a distant clone.
+    if buttons.forbid & B_BUTTON == 0 && dot(offset, offset) <= 200. * 200. {
+        let point = sub(target, offset);
+        if s.hdist(point) <= 60. * s.forward_vel.clamp(8., 16.) {
+            let mut release = approach(point);
+            release.push(buttons.apply(GamePad::new(B_BUTTON, 0, 0)));
+            plans.push(release);
+        }
+    }
+    plans
+}
+
 /// In ABC mode, seed dives, rollouts and surface redirects instead of
 /// predicting jump impulses that the final input mask would remove.
 pub(super) fn arc_without_a(
     s: &St, target: Point, buttons: obrrt_core::ButtonConstraints,
 ) -> Vec<Vec<GamePad>> {
-    const DIVE_SLIDE: u32 = 0x0088_0456;
     const LAVA_BOOST: u32 = 0x0102_08B7;
     let [dx, _, dz] = sub(target, s.pos);
     let yaw = if dx == 0. && dz == 0. { s.yaw as f32 * RAD } else { dx.atan2(dz) };
@@ -757,7 +826,10 @@ pub(super) fn arc_without_a(
     let push = GamePad::new(0, x, y);
     let fv = s.forward_vel;
     let mut plans = Vec::new();
-    let can_dive = buttons.forbid & B_BUTTON == 0;
+    if s.holding {
+        return carry_plans(s, target, buttons);
+    }
+    let can_dive = buttons.forbid & B_BUTTON == 0 && !protected_motion(s);
     let mut flight = |vy, speed, gravity, first, runup| {
         let times = air_times(vy, gravity, target[1] - s.pos[1]);
         // A target above the apex can still benefit from a partial approach.
@@ -770,6 +842,14 @@ pub(super) fn arc_without_a(
             plans.push(pads);
         }
     };
+    if s.action == LEDGE_GRAB || s.action_has(obrrt_core::layout::ACT_FLAG_ON_POLE) {
+        let policy = climb_policy(target, buttons);
+        let mut pads = Vec::new();
+        for _ in 0..12 {
+            pads.push(policy.pad(std::slice::from_ref(s), &pads));
+        }
+        return vec![pads];
+    }
     if s.action_has(ACT_FLAG_AIR) {
         let lava = s.action == LAVA_BOOST;
         let gravity = match s.action {
@@ -783,8 +863,11 @@ pub(super) fn arc_without_a(
         }
     } else {
         if can_dive {
-            if s.action == DIVE_SLIDE {
-                flight(30., fv, 4., B_BUTTON, 0);
+            if matches!(s.action, DIVE_SLIDE | STOMACH_SLIDE) {
+                let release = usize::from(s.prev_button & B_BUTTON != 0);
+                flight(30., fv, 4., B_BUTTON, release);
+            } else if s.action == CROUCH_SLIDE && fv >= 10. {
+                flight(12., fv.max(32.), 4., B_BUTTON, 0);
             } else {
                 // Ground dive needs >=29 speed and stick magnitude >48.
                 // A short acceleration prefix lets slower entries build speed.
@@ -792,7 +875,7 @@ pub(super) fn arc_without_a(
                 flight(20., (fv.max(29.) + 15.).min(48.), 4., B_BUTTON, runup);
             }
         }
-        if buttons.forbid & Z_TRIG == 0 {
+        if buttons.forbid & Z_TRIG == 0 && !protected_motion(s) {
             let n = (s.hdist(target) / fv.abs().max(12.)).ceil().clamp(2., 60.) as usize;
             let mut slide = vec![push; n];
             slide[0].button = Z_TRIG;
@@ -802,7 +885,22 @@ pub(super) fn arc_without_a(
                 (slide[0].stick_x, slide[0].stick_y) = crate::moves::stick_dir(s, nx.atan2(nz));
             }
             plans.push(slide);
+            if can_dive && fv >= 10. && s.action != CROUCH_SLIDE {
+                let mut kick = vec![push; n.max(7)];
+                kick[0].button = Z_TRIG;
+                kick[1].button = B_BUTTON;
+                plans.push(kick);
+            }
         }
+    }
+    if s.action == FREEFALL && s.hdist(target) < 80. && target[1] < s.pos[1]
+        && buttons.forbid & Z_TRIG == 0
+    {
+        plans.push(vec![GamePad::new(Z_TRIG, 0, 0), push]);
+    }
+    if s.action == WALKING && can_dive && fv < 29. && s.hdist(target) <= 160. {
+        // Short-range punch/grab before acceleration turns B into a dive.
+        plans.push(vec![GamePad::new(B_BUTTON, x, y), push]);
     }
     // Walking off an edge remains available even with B and Z forbidden.
     plans.push(vec![push; (s.hdist(target) / 24.).ceil().clamp(1., 60.) as usize]);
@@ -948,6 +1046,68 @@ pub(super) fn solve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_a_carry_keeps_hold_or_aligns_holp_before_release() {
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON, R_TRIG).unwrap();
+        let mut s = St { holding: true, holp: [40., 60., 0.], forward_vel: 16., ..Default::default() };
+        let target = [200., 60., 0.];
+        let plans = arc_without_a(&s, target, mask);
+        assert!(plans[0].iter().all(|p| p.button == R_TRIG));
+        for p in &plans[1] {
+            assert_eq!(p.button & A_BUTTON, 0);
+            if p.button & B_BUTTON != 0 {
+                assert_eq!(s.holp, target);
+            } else {
+                assert!(p.stick_x > 0);
+                s.holp[0] += 16.;
+            }
+        }
+        assert_eq!(plans[1].last().unwrap().button, B_BUTTON | R_TRIG);
+        s.holp[0] = 5000.;
+        assert_eq!(arc_without_a(&s, target, mask).len(), 1);
+    }
+
+    #[test]
+    fn no_a_action_edges_and_protected_motion() {
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
+        let target = [120., 64., 0.];
+        let mut s = St { action: DIVE_SLIDE, prev_button: B_BUTTON, forward_vel: 22., ..Default::default() };
+        let policy = climb_policy(target, mask);
+        let pad = |s: &St| policy.pad(std::slice::from_ref(s), &[]);
+        assert_eq!(pad(&s).button, 0);
+        let rolls = arc_without_a(&s, target, mask);
+        assert_eq!((rolls[0][0].button, rolls[0][1].button), (0, B_BUTTON));
+        s.prev_button = 0;
+        for action in [STOMACH_SLIDE, CROUCH_SLIDE, DIVE_SLIDE] {
+            s.action = action;
+            assert_eq!(pad(&s).button, B_BUTTON);
+        }
+        s.action = WALKING;
+        s.forward_vel = 48.;
+        let approach = climb_policy([0., 156., 1500.], mask);
+        assert_eq!(approach.pad(std::slice::from_ref(&s), &[]).button, 0);
+        s.pos[2] = 600.;
+        assert_eq!(approach.pad(std::slice::from_ref(&s), &[]).button, B_BUTTON);
+        s.pos[2] = 0.;
+        s.forward_vel = 22.;
+        let plans = arc_without_a(&s, target, mask);
+        assert!(plans.iter().any(|p| p[0].button == Z_TRIG && p[1].button == B_BUTTON));
+        assert!(plans.iter().any(|p| p[0].button == B_BUTTON));
+        s.action = FREEFALL;
+        let drop = arc_without_a(&s, [0., -120., 0.], mask);
+        assert!(drop.iter().any(|p| p[0].button == Z_TRIG));
+        s.action = LEDGE_GRAB;
+        assert!(pad(&s).stick_y < 0);
+        s.action = obrrt_core::layout::ACT_HOLDING_POLE;
+        assert!(pad(&s).stick_y > 50);
+        for action in [0x2081_0446, 0x0081_089b, BURNING_JUMP, BURNING_GROUND] {
+            s.action = action;
+            let plans = arc_without_a(&s, target, mask);
+            assert!(plans.iter().flatten().all(|p| p.button == 0));
+            assert!(pad(&s).stick_x > 0);
+        }
+    }
 
     #[test]
     fn constrained_routes_omit_jump_only_actions_and_keep_walk() {

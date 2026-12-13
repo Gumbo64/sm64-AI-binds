@@ -301,3 +301,31 @@ impl Objective for Dynamic {
         vec![plan]
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extra::tech::testkit::obj;
+    use std::sync::Arc;
+
+    #[test]
+    fn no_a_seesaw_requires_contact_and_rejects_jump_launch() {
+        let mut platform = obj("bhvSeesawPlatform", 93, [0.; 3], 1, 1);
+        let mut task = Dynamic {
+            slot: 93, id: platform.id, goal: Goal::Pitch(4096),
+            target: [100., 0., 0.], frames: 8, weight: 1.,
+        };
+        let start = St { objects: Some(Arc::new(vec![platform.clone()])), ..Default::default() };
+        let mask = ButtonConstraints::new(A_BUTTON, 0).unwrap();
+        let plans = task.gen0_seeds_with_buttons(&start, mask);
+        assert!(plans[0][0].stick_x > 0 && plans.iter().flatten().all(|p| p.button == 0));
+        let mut s = start.clone();
+        platform.pitch_roll[0] = 4096;
+        s.objects = Some(Arc::new(vec![platform]));
+        assert!(matches!(task.eta(&s, &start, &mut Mem::default()), Eta::Frames(_)));
+        s.floor_obj = Some(93);
+        assert!(matches!(task.eta(&s, &start, &mut Mem::default()), Eta::Done));
+        task.goal = Goal::Launch(1);
+        assert!(task.gen0_seeds_with_buttons(&start, mask).is_empty());
+    }
+}

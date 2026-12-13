@@ -998,6 +998,14 @@ impl Objective for InverseSpeedBuild {
     }
 
     fn gen0_seeds_with_buttons(&self, s: &St, buttons: obrrt_core::ButtonConstraints) -> Vec<Vec<GamePad>> {
+        // Shell riders steer continuously. Crouching to charge a pin
+        // would dismount, and an already fast rider may have no pin at all.
+        if buttons.forbid & A_BUTTON != 0 && s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
+            let target = self.nearest(s);
+            let (x, y) = crate::moves::camera_stick(s, target);
+            let n = (s.hdist(target) / s.forward_vel.abs().max(1.)).ceil().clamp(1., 60.) as usize;
+            return vec![vec![buttons.apply(GamePad::new(0, x, y)); n]];
+        }
         let mut seeds = Vec::new();
         for site in self.sites.iter().take(4) {
             if dist(s.pos, site.pin_pos) <= 220.0 || s.forward_vel.abs() >= 20.0 {
@@ -1010,7 +1018,14 @@ impl Objective for InverseSpeedBuild {
         seeds
     }
 
-    fn gen0_policies(&self, _s: &St) -> Vec<(usize, PadPolicy)> {
+    fn gen0_policies(&self, s: &St) -> Vec<(usize, PadPolicy)> {
+        if s.action_has(obrrt_core::layout::ACT_FLAG_RIDING_SHELL) {
+            let target = self.goal.target_pos;
+            return vec![(60, PadPolicy::new(move |states, _| {
+                let (x, y) = crate::moves::camera_stick(states.last().unwrap(), target);
+                GamePad::new(0, x, y)
+            }))];
+        }
         let mut policies = Vec::new();
         let goal = self.goal.clone();
         for site in self.sites.iter().take(3).cloned() {
@@ -1167,6 +1182,29 @@ mod tests {
 
     fn tri(v: [[f32; 3]; 3], n: [f32; 3], kind: i16) -> geo::Tri {
         geo::Tri { v, n, kind, room: 0 }
+    }
+
+    #[test]
+    fn no_a_shell_steers_to_ramp_without_a_pin_or_dismount() {
+        let mut s = st(LEVEL_WF, 1, [0.; 3], 0x2081_0446);
+        s.forward_vel = 40.;
+        let target = [400., 100., 0.];
+        let obj = InverseSpeedBuild {
+            zone: s.zone(), shapes: vec![Volume::cuboid(target, [1.; 3])],
+            goal: SpeedBuildGoal { target_pos: target, min_speed: 32., target_yaw: None, required_action: None },
+            sites: vec![], weight: 1., label: "ramp".into(),
+        };
+        let mask = obrrt_core::ButtonConstraints::new(A_BUTTON, 0).unwrap();
+        let start = s.clone();
+        let (_, policy) = obj.gen0_policies_with_buttons(&s, mask).pop().unwrap();
+        for seed in &obj.gen0_seeds_with_buttons(&s, mask)[0] {
+            let p = policy.pad(std::slice::from_ref(&s), &[]);
+            assert_eq!(p, *seed);
+            assert!(p.stick_x > 0 && p.button == 0);
+            s.pos[0] += 40.;
+            s.pos[1] += 10.;
+        }
+        assert!(matches!(obj.eta(&s, &start, &mut Mem::default()), Eta::Done));
     }
 
     #[test]
