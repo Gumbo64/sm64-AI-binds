@@ -27,9 +27,17 @@
 //! (census: about `(0.31, 0.44)` at f3516) sits on that frontier, so the walk
 //! from the loaded corner to the raised one (0.01 `nx` per tick) is the open
 //! problem (`docs/OPUS_BITFS_0XA_SQUISH_RUST.md`).
+//!
+//! Whole-lap picture (`docs/FABLE_BITFS_0XA_Z473_FRONTIER.md`): the Track
+//! runs on the line `z = 0` ([`BITFS_TRACK_PATH`], [`track_lap`]), so no
+//! Track surface exists north of `z = -306`; at `z = -473` the only squish
+//! is the pyramid underside over the burning sheet ([`pixel_squish`]). The
+//! Track passes Pyramid 2 twice per lap ([`TrackPass`]): the return pass
+//! mirrors the outbound one (`-x` load, east corner, `(-8, -6)` carry) and
+//! has the same crossing budget ([`cross_budget_tick`]).
 use super::dyngeo::{
-    DynSurface, SQUISH_MAX_GAP, SurfaceClass, TILT_LEVER, TILT_RATE, approach_by_increment, pyramid_surfaces,
-    tilt_goal,
+    DynSurface, SQUISH_MAX_GAP, SurfaceClass, TILT_LEVER, TILT_RATE, TrackPlatform, TrackStep, WAYPOINT_FLAGS_END,
+    Waypoint, approach_by_increment, pyramid_surfaces, tilt_goal,
 };
 use obrrt_core::layout::ACT_FLAG_AIR;
 use obrrt_core::target::Point;
@@ -267,13 +275,52 @@ pub struct LipTarget {
     pub side: f32,
     pub nx_min: f32,
     pub nz_min: f32,
+    /// Which Track pass the carry is staged for.
+    pub pass: TrackPass,
+}
+
+/// The Track passes Pyramid 2 twice per lap (`track_lap`): **outbound**
+/// rising `(+8, +6)` per tick (f3515.., clean carries only for a `+x` load
+/// under the west corner) and, about 270 ticks later, on the **return**
+/// descending `(-8, -6)` (f3786..=f3796, clean carries only for a `-x` load
+/// under the east corner).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackPass {
+    Outbound,
+    Return,
+}
+
+/// Track centre `x` past which the outbound pass has no clean carry left
+/// (census: none from f3527, centre `-1871.6`).
+pub const OUTBOUND_SPENT_X: f32 = -1860.0;
+
+impl TrackPass {
+    /// The pass a rider on Pyramid 2 should stage for, from the Track centre
+    /// and its direction of travel (`dir_x`): the return pass once the Track
+    /// is east of the outbound window or already coming back above the lava.
+    pub fn next(center: Point, dir_x: f32) -> Self {
+        if (dir_x >= 0.0 && center[0] > OUTBOUND_SPENT_X) || (dir_x < 0.0 && center[0] >= -1975.0) {
+            TrackPass::Return
+        } else {
+            TrackPass::Outbound
+        }
+    }
+    /// X load sign the pass needs.
+    pub fn side(self) -> f32 {
+        if self == TrackPass::Return { -1.0 } else { 1.0 }
+    }
+    /// Rider displacement per tick near Pyramid 2 on this pass.
+    pub fn step(self) -> Point {
+        let [x, y, z] = TRACK_STEP_NEAR_PYRAMID2;
+        if self == TrackPass::Return { [-x, -y, z] } else { [x, y, z] }
+    }
 }
 
 impl LipTarget {
     /// Default from the inverse study: pre-update `nz >= 0.40`, and an X
     /// load the exact forecast still accepts after a short traverse.
     pub const fn new(side: f32) -> Self {
-        Self { side, nx_min: 0.30, nz_min: LIP_NZ_MIN }
+        Self { side, nx_min: 0.30, nz_min: LIP_NZ_MIN, pass: TrackPass::Outbound }
     }
     /// Keep an existing `-x` load only once it already meets the departure
     /// size (`nx <= -0.36`); otherwise load `+x`: the census shows `+x` loads
@@ -282,6 +329,19 @@ impl LipTarget {
     pub fn for_state(normal: [f32; 3], _pivot: Point, _x: f32) -> Self {
         let side = if normal[0] <= -0.36 { -1.0 } else { 1.0 };
         Self::new(side)
+    }
+    /// Target for the return pass: load `-x`, stage east of the raised east
+    /// corner, let the descending Track carry Mario `-8` under it.
+    pub const fn returning() -> Self {
+        Self { side: -1.0, nx_min: 0.30, nz_min: LIP_NZ_MIN, pass: TrackPass::Return }
+    }
+    /// [`Self::for_state`] on the outbound pass, [`Self::returning`] once
+    /// the live Track is on (or headed for) its return pass.
+    pub fn for_ctx(ctx: &LipCtx) -> Self {
+        match ctx.pass() {
+            Some(TrackPass::Return) => Self::returning(),
+            _ => Self::for_state(ctx.normal, PYRAMID2_PIVOT, 0.0),
+        }
     }
     pub fn met(&self, n: [f32; 3]) -> bool {
         self.side * n[0] >= self.nx_min && n[2] >= self.nz_min
@@ -307,7 +367,15 @@ impl LipTarget {
     /// `z = -306.5`, which truncates to `s16(-306)` on the Track lip).
     /// For `side = -1` (east corner, where Track carry moves away from the
     /// corner), falls back to [`Self::lip_point`].
+    ///
+    /// On the return pass (`side = -1`) the mirror: just east of the raised
+    /// east corner, census boards `x = -1711.5` (Track centre `-1949.7`,
+    /// f3796) to `-1782.5` (`-1869.7`, f3786).
     pub fn carry_staging_point(&self, pivot: Point, track_x: Option<f32>) -> [f32; 2] {
+        if self.pass == TrackPass::Return {
+            let dx = track_x.map_or(0.0, |tx| (tx - (-1949.6797)).clamp(0.0, 80.0));
+            return [pivot[0] + 236.0 - 0.85 * dx, -306.5];
+        }
         if self.side < 0.0 {
             return self.lip_point(pivot);
         }
@@ -318,9 +386,16 @@ impl LipTarget {
     /// in which the census finds clean cancels for this side: the Track top must
     /// already be above the lava (`> -3071`) and still low enough to leave
     /// `>= 10.1` under the raised corner. `+x` loads open first (f3515..f3522
-    /// phases) and need the smallest `|nx|`; `-x` loads only from f3520 with
-    /// `|nx| >= 0.42` (and never via Track carry).
+    /// phases) and need the smallest `|nx|`; on the outbound pass `-x` loads
+    /// only squish from f3520 with `|nx| >= 0.42` and never via Track carry
+    /// (the Track moves away from the east corner).
+    ///
+    /// Return pass: centre `-1950..=-1869` (f3796 back to f3786), entered
+    /// from the east.
     pub fn track_window(&self) -> (f32, f32) {
+        if self.pass == TrackPass::Return {
+            return (-1950.0, -1869.0);
+        }
         if self.side > 0.0 { (-1968.0, -1910.0) } else { (-1928.0, -1894.0) }
     }
     /// The top-face local point that loads this target on the lava
@@ -346,6 +421,9 @@ pub struct LipCtx {
     pub on_pyramid: bool,
     /// `(slot, oPos)` of the Track platform while it is within 1500 units.
     pub track: Option<(u16, Point)>,
+    /// Sign of the Track's travel in `x` (`oHome` trails `oPos` by less
+    /// than 300 path units: `platform_on_track_act_move_along_track`).
+    pub track_dir: f32,
 }
 
 impl LipCtx {
@@ -363,7 +441,13 @@ impl LipCtx {
             .find(|o| {
                 o.bhv_name() == "bhvPlatformOnTrack" && (o.pos[0] - PYRAMID2_PIVOT[0]).abs() < 1500.0
             })
-            .map(|o| (o.slot, o.pos));
+            .map(|o| {
+                // `oHome` is re-seated on the path every 300 units travelled.
+                let trailing = (o.pos[0] - o.home[0]).abs() <= 310.0 && (o.pos[1] - o.home[1]).abs() <= 310.0;
+                (o.slot, o.pos, if trailing && o.pos[0] < o.home[0] { -1.0f32 } else { 1.0 })
+            });
+        let track_dir = track.map_or(1.0, |t| t.2);
+        let track = track.map(|t| (t.0, t.1));
         Some(Self {
             pyramid_slot: p.slot,
             normal: p.pyramid_normal,
@@ -371,7 +455,22 @@ impl LipCtx {
                 && p.pyramid_mario_on_platform == 1
                 && s.action & ACT_FLAG_AIR == 0,
             track,
+            track_dir,
         })
+    }
+    /// The pass to stage for (`None` while the Track is out of range).
+    pub fn pass(&self) -> Option<TrackPass> {
+        self.track.map(|(_, c)| TrackPass::next(c, self.track_dir))
+    }
+    /// Ticks until the returning Track centre reaches `target_x`.
+    pub fn frames_until_return_x(&self, target_x: f32) -> Option<u32> {
+        let (_, c) = self.track?;
+        frames_until_return_x(c, self.track_dir, target_x, 400)
+    }
+    /// Rider displacement the Track applies on the next tick near Pyramid 2.
+    pub fn track_step(&self) -> Point {
+        let [x, y, z] = TRACK_STEP_NEAR_PYRAMID2;
+        [self.track_dir * x, self.track_dir * y, z]
     }
     pub fn on_track(&self, s: &St) -> bool {
         self.track.is_some_and(|(slot, _)| s.floor_obj == Some(slot))
@@ -380,7 +479,7 @@ impl LipCtx {
     /// carries him by `TRACK_STEP_NEAR_PYRAMID2` and the off-rider normal relaxes.
     pub fn next_tick(&self, s: &St) -> Option<LipForecast> {
         let (_, c) = self.track.filter(|_| self.on_track(s))?;
-        let step = TRACK_STEP_NEAR_PYRAMID2;
+        let step = self.track_step();
         let next = [c[0] + step[0], c[1] + step[1], c[2] + step[2]];
         Some(lip_forecast(self.normal, PYRAMID2_PIVOT, s.pos[0] + step[0], s.pos[2] + step[2], next, step))
     }
@@ -388,13 +487,13 @@ impl LipCtx {
     /// (horizon 4 ticks, 1- or 2-tick entry).
     pub fn carry(&self, s: &St) -> Option<CarryForecast> {
         let (_, c) = self.track.filter(|_| self.on_track(s))?;
-        Some(carry_forecast(self.normal, PYRAMID2_PIVOT, [s.pos[0], s.pos[2]], c, TRACK_STEP_NEAR_PYRAMID2, 4))
+        Some(carry_forecast(self.normal, PYRAMID2_PIVOT, [s.pos[0], s.pos[2]], c, self.track_step(), 4))
     }
     /// Live one-tick Track-carry staging box for the current pyramid normal
     /// and Track pose (fast narrow scan around the raised west corner).
     pub fn staging_box(&self) -> Option<StagingBox> {
         let (_, c) = self.track?;
-        staging_box_fast(self.normal, PYRAMID2_PIVOT, c, TRACK_STEP_NEAR_PYRAMID2)
+        staging_box_fast(self.normal, PYRAMID2_PIVOT, c, self.track_step())
     }
     /// Live staging aim point: exact [`Self::staging_box`] centre when the
     /// box is already open for the current normal/Track, otherwise the
@@ -672,16 +771,22 @@ impl StagingBox {
 }
 
 /// Fast one-tick Track-carry staging box around the raised west corner
-/// (`z in -306..=-304`, `x` within `pivot_x - 280..=pivot_x - 180`, horizon 3).
+/// (`z in -306..=-304`, `x` within `pivot_x - 280..=pivot_x - 180`, horizon 3),
+/// or around the raised east corner when `step` points `-x` (return pass).
 /// Returns `None` when the Track is below lava or no pixel yields a clean
 /// one-tick carry. Safe to call per-step inside objective `eta`/`pad_overlay`.
 pub fn staging_box_fast(n_board: [f32; 3], pivot: Point, track_board: Point, step: Point) -> Option<StagingBox> {
-    if n_board[0] < 0.20 || n_board[2] < 0.34 || track_top_y(track_board[1]) <= LAVA_Y {
+    // The carry runs toward the raised corner: `+x` (outbound) under the
+    // west corner with a `+x` load, `-x` (return) under the east corner with
+    // a `-x` load (`x` within `pivot_x + 140..=pivot_x + 300`).
+    let side = if step[0] < 0.0 { -1.0 } else { 1.0 };
+    if side * n_board[0] < 0.20 || n_board[2] < 0.34 || track_top_y(track_board[1]) <= LAVA_Y {
         return None;
     }
     let chain = CarryChain::new(n_board, pivot, 3);
-    let lo = (s16(track_board[0] + TRACK_LOCAL_MIN) as i32).max(pivot[0] as i32 - 280);
-    let hi = (s16(track_board[0] + TRACK_LOCAL_MAX) as i32).min(pivot[0] as i32 - 180);
+    let (near, far) = if side > 0.0 { (pivot[0] as i32 - 280, pivot[0] as i32 - 180) } else { (pivot[0] as i32 + 140, pivot[0] as i32 + 300) };
+    let lo = (s16(track_board[0] + TRACK_LOCAL_MIN) as i32).max(near);
+    let hi = (s16(track_board[0] + TRACK_LOCAL_MAX) as i32).min(far);
     if lo > hi {
         return None;
     }
@@ -758,6 +863,232 @@ pub fn carry_frontier(
     out
 }
 
+// ---------------------------------------------------------------------------
+// Full Track lap and the whole-lap squish frontier
+// ---------------------------------------------------------------------------
+
+/// `bitfs_seg7_trajectory_070159AC` (identical on JP and US): the Track's
+/// closed path. **Every waypoint has `z = 0`**, so the Track top only ever
+/// covers `z in -306..=307`: no Track surface exists at `z = -473`.
+pub const BITFS_TRACK_PATH: [[f32; 3]; 40] = [
+    [-5744.0, -3072.0, 0.0],
+    [-5444.0, -3072.0, 0.0],
+    [-5144.0, -3072.0, 0.0],
+    [-4954.0, -3122.0, 0.0],
+    [-4754.0, -3172.0, 0.0],
+    [-4300.0, -3172.0, 0.0],
+    [-3850.0, -3172.0, 0.0],
+    [-3650.0, -3122.0, 0.0],
+    [-3460.0, -3072.0, 0.0],
+    [-3160.0, -3072.0, 0.0],
+    [-3000.0, -3150.0, 0.0],
+    [-2800.0, -3300.0, 0.0],
+    [-2600.0, -3450.0, 0.0],
+    [-2400.0, -3500.0, 0.0],
+    [-2200.0, -3450.0, 0.0],
+    [-2000.0, -3300.0, 0.0],
+    [-1800.0, -3150.0, 0.0],
+    [-1600.0, -3072.0, 0.0],
+    [-1300.0, -3072.0, 0.0],
+    [-1000.0, -3072.0, 0.0],
+    [-608.0, -3072.0, 0.0],
+    [-1000.0, -3072.0, 0.0],
+    [-1300.0, -3072.0, 0.0],
+    [-1600.0, -3072.0, 0.0],
+    [-1800.0, -3150.0, 0.0],
+    [-2000.0, -3300.0, 0.0],
+    [-2200.0, -3450.0, 0.0],
+    [-2400.0, -3500.0, 0.0],
+    [-2600.0, -3450.0, 0.0],
+    [-2800.0, -3300.0, 0.0],
+    [-3000.0, -3150.0, 0.0],
+    [-3160.0, -3072.0, 0.0],
+    [-3460.0, -3072.0, 0.0],
+    [-3650.0, -3122.0, 0.0],
+    [-3850.0, -3172.0, 0.0],
+    [-4300.0, -3172.0, 0.0],
+    [-4754.0, -3172.0, 0.0],
+    [-4954.0, -3122.0, 0.0],
+    [-5144.0, -3072.0, 0.0],
+    [-5444.0, -3072.0, 0.0],
+];
+
+/// The Track (`bhvPlatformOnTrack`, behParam `0x0733`: return to start, never
+/// disappears) at its live f3516 pose of the v8/v9/v10 lap, between waypoints
+/// 15 and 16.
+pub fn bitfs_track_f3516() -> TrackPlatform {
+    let mut waypoints: Vec<Waypoint> = BITFS_TRACK_PATH.iter().map(|&pos| Waypoint { flags: 0, pos }).collect();
+    waypoints.push(Waypoint { flags: WAYPOINT_FLAGS_END, pos: [0.0; 3] });
+    TrackPlatform {
+        pos: track_center_at(3516),
+        speed: 10.0,
+        waypoints,
+        prev: 15,
+        prev_flags: 0,
+        return_to_start: true,
+        ski_lift: false,
+    }
+}
+
+/// The Track at `pos` travelling toward `dir_x` (`>= 0`: the outbound legs
+/// 0..20, `< 0`: the return legs 20..40): the path position is ambiguous
+/// without the direction because both halves share the same line.
+pub fn bitfs_track_from(pos: Point, dir_x: f32) -> Option<TrackPlatform> {
+    let legs = if dir_x >= 0.0 { 0..20 } else { 20..40 };
+    let prev = legs.into_iter().find(|&i| {
+        let (a, b) = (BITFS_TRACK_PATH[i][0], BITFS_TRACK_PATH[(i + 1) % 40][0]);
+        if dir_x >= 0.0 { a <= pos[0] && pos[0] < b } else { b < pos[0] && pos[0] <= a }
+    })?;
+    let mut t = bitfs_track_f3516();
+    t.pos = pos;
+    t.prev = prev;
+    Some(t)
+}
+
+/// Ticks until the Track, now at `pos` travelling toward `dir_x`, has its
+/// centre at or west of `target_x` while on the return (`-x`) half of the
+/// lap (`None`: not within `horizon`, or it already passed this lap).
+pub fn frames_until_return_x(pos: Point, dir_x: f32, target_x: f32, horizon: u32) -> Option<u32> {
+    if dir_x < 0.0 && pos[0] < target_x - 10.0 {
+        return None;
+    }
+    let mut t = bitfs_track_from(pos, dir_x)?;
+    for k in 0..=horizon {
+        if t.prev >= 20 && t.pos[0] <= target_x {
+            return Some(k);
+        }
+        if t.step() != TrackStep::Moved {
+            return None;
+        }
+    }
+    None
+}
+
+/// One Track tick near Pyramid 2: the frame, the Track centre on it and the
+/// displacement it applies to a rider on the **next** tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackTick {
+    pub frame: u32,
+    pub center: Point,
+    pub step: Point,
+}
+
+impl TrackTick {
+    pub fn top(&self) -> f32 {
+        track_top_y(self.center[1])
+    }
+    /// Moving `-x` (the return leg, descending past Pyramid 2).
+    pub fn returning(&self) -> bool {
+        self.step[0] < 0.0
+    }
+}
+
+/// Exact Track poses for frames `3516..3516 + frames` (the
+/// `platform_on_track_update_pos_or_spawn_ball` recurrence from the live
+/// f3516 pose).
+pub fn track_lap(frames: u32) -> Vec<TrackTick> {
+    let mut t = bitfs_track_f3516();
+    let mut out = Vec::with_capacity(frames as usize);
+    for k in 0..frames {
+        let center = t.pos;
+        if t.step() != TrackStep::Moved {
+            break;
+        }
+        out.push(TrackTick { frame: 3516 + k, center, step: [t.pos[0] - center[0], t.pos[1] - center[1], t.pos[2] - center[2]] });
+    }
+    out
+}
+
+/// The ticks of [`track_lap`] on which a Track-top squish under Pyramid 2 is
+/// geometrically possible at all: the top is above the lava sheet and below
+/// the highest point any top-face corner can reach, and the footprint
+/// overlaps the pyramid's reach in `x`.
+pub fn track_pyramid2_window(lap: &[TrackTick]) -> Vec<TrackTick> {
+    lap.iter()
+        .copied()
+        .filter(|t| {
+            let top = t.top();
+            top > LAVA_Y
+                && top < PYRAMID2_PIVOT[1] + 440.0
+                && t.center[0] + TRACK_LOCAL_MAX >= PYRAMID2_PIVOT[0] - 480.0
+                && t.center[0] + TRACK_LOCAL_MIN <= PYRAMID2_PIVOT[0] + 480.0
+        })
+        .collect()
+}
+
+/// Whole-lap Track-carry frontier for one Track tick: over a raw-normal grid
+/// (`nx` in `-0.60..=0.60`, `nz` in `0.30..=0.60`, the given `ny`), every boarding normal with
+/// a clean carry entered within `max_entry` ticks anywhere on the Track
+/// footprint under the pyramid (`z` rows `-306..=z_hi`). Returns
+/// `(normal, first board)`. Measures the manifold; not for search loops.
+pub fn lap_carry_frontier(tick: TrackTick, ny: &[f32], grid: f32, z_hi: i32, max_entry: u32) -> Vec<([f32; 3], CarryBoard)> {
+    let mut out = vec![];
+    let (nx_n, nz_n) = ((1.2 / grid).round() as i32, (0.3 / grid).round() as i32);
+    for &y in ny {
+        for i in 0..=nx_n {
+            for k in 0..=nz_n {
+                // `nz < 0.30` leaves the `+z` edge short of the Track lip (`z = -306`).
+                let normal = [-0.6 + i as f32 * grid, y, 0.3 + k as f32 * grid];
+                let chain = CarryChain::new(normal, PYRAMID2_PIVOT, max_entry + 6);
+                if let Some(b) = first_carry_board(&chain, tick.center, tick.step, (-306, z_hi), max_entry) {
+                    out.push((normal, b));
+                }
+            }
+        }
+    }
+    out
+}
+
+/// What can squish Mario at one `(x, z)` pixel for one pyramid normal.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PixelSquish {
+    /// No floor/ceiling pair within the squish range.
+    None,
+    /// Pyramid underside over the burning sheet: `ACT_SQUISHED` there always
+    /// ends in a lava boost (`gap`, ceiling unit normal).
+    Lava { gap: f32, ceil_normal: [f32; 3] },
+    /// The pyramid's own top face under one of its own ceilings (never
+    /// observed: the collision stays convex).
+    PyramidSelf { gap: f32 },
+}
+
+/// Static and pyramid-only squish census of one pixel (no Track): the only
+/// floors below `y = 0` in this part of BitFS are the burning sheet and the
+/// pyramid's top face (`areas/1/collision.inc.c`).
+pub fn pixel_squish(c: &Ceilings, x: f32, z: f32) -> PixelSquish {
+    // Mario on the pyramid top: only a pyramid ceiling above it could squish.
+    if let Some(h) = c.floor(x, 20000.0, z)
+        && let Some(g) = c.ceil(x, h + 80.0, z).map(|ce| ce - h).filter(|g| (0.0..=SQUISH_MAX_GAP).contains(g))
+    {
+        return PixelSquish::PyramidSelf { gap: g };
+    }
+    // Mario on the burning sheet: `find_floor` keeps it unless a top face
+    // sits within 78 above it (then he stands on the pyramid instead).
+    if c.floor(x, LAVA_Y, z).is_some_and(|h| h > LAVA_Y) {
+        return PixelSquish::None;
+    }
+    match c.ceil_surf(x, LAVA_Y + 80.0, z) {
+        Some((ce, n)) if (0.0..=SQUISH_MAX_GAP).contains(&(ce - LAVA_Y)) => PixelSquish::Lava { gap: ce - LAVA_Y, ceil_normal: n },
+        _ => PixelSquish::None,
+    }
+}
+
+/// Off-rider (airborne or lava-boosting) crossing: both tilt components
+/// relax by `0.01` per tick, so a crossing of `frames` ticks from the rest
+/// normal `n_depart` boards with `relax^frames(n_depart)`. Returns the
+/// largest `frames` that still leaves a clean one-tick carry at `tick`.
+pub fn airborne_cross_frames(n_depart: [f32; 3], tick: TrackTick) -> Option<u32> {
+    let mut n = n_depart;
+    let mut best = None;
+    for k in 0..=40 {
+        if staging_box_fast(n, PYRAMID2_PIVOT, tick.center, tick.step).is_some() {
+            best = Some(k);
+        }
+        n = relax(n);
+    }
+    best
+}
+
 /// Mario touching the burning sheet (or already lava-boosting): every BitFS
 /// squish there costs health, so it can never count as a clean cancel.
 pub fn on_lava(s: &St) -> bool {
@@ -798,15 +1129,17 @@ pub fn lava_frontier_nz(nx_abs: f32) -> f32 {
         .unwrap_or(0.0)
 }
 
-/// Smallest tilt correction `(d_nx, d_nz)` (max-norm, 0.01 grid, `d_nx` in
+/// Smallest tilt correction `(d_nx, d_nz)` (`d_nx` measured toward the load
+/// side of the pass, max-norm, 0.01 grid, `d_nx` in
 /// `0..=0.30`, `d_nz` in `-0.20..=0.10`) that turns the boarding normal
 /// `n_board` into one with a clean one-tick Track carry on this Track pose:
 /// the exact distance of a live boarding from `Carry::Clean`, in tilt units
 /// (`0.01` = one rider frame). `Some([0, 0])` when a staging box is already
 /// open; `None` when nothing in the scanned range works (Track below lava).
 pub fn carry_shortfall(n_board: [f32; 3], pivot: Point, track_board: Point, step: Point) -> Option<[f32; 2]> {
+    let side = if step[0] < 0.0 { -1.0 } else { 1.0 };
     let open = |dx: i32, dz: i32| {
-        let n = [n_board[0] + dx as f32 * 0.01, n_board[1], n_board[2] + dz as f32 * 0.01];
+        let n = [n_board[0] + side * dx as f32 * 0.01, n_board[1], n_board[2] + dz as f32 * 0.01];
         staging_box_fast(n, pivot, track_board, step).is_some()
     };
     (0..=30).find_map(|r: i32| {
@@ -883,6 +1216,28 @@ pub fn cross_budget_from(n_depart: [f32; 3], start: [f32; 2], board_frame: u32) 
     let clean = |k: u32| {
         staging_box_fast(cross_normal(n_depart, start, to, k), PYRAMID2_PIVOT, track, TRACK_STEP_NEAR_PYRAMID2).is_some()
     };
+    let ok: Vec<u32> = (1..=45).filter(|&k| clean(k)).collect();
+    CrossBudget {
+        depart: n_depart,
+        start,
+        dist: (to[0] - start[0]).hypot(to[1] - start[1]),
+        frames: ok.first().zip(ok.last()).map(|(&a, &b)| (a, b)),
+    }
+}
+
+/// [`CrossBudget`] for any Track tick of either pass: a straight ground
+/// crossing from the rest load `side * nx` on the lava frontier (side from
+/// the Track direction) to that tick's staging point.
+pub fn cross_budget_tick(nx: f32, tick: TrackTick) -> CrossBudget {
+    let pass = if tick.returning() { TrackPass::Return } else { TrackPass::Outbound };
+    let side = pass.side();
+    let f = frontier_normal(nx);
+    let n_depart = [side * f[0], f[1], f[2]];
+    let start = rest_offset(n_depart);
+    let t = LipTarget { pass, ..LipTarget::new(side) };
+    let [sx, sz] = t.carry_staging_point(PYRAMID2_PIVOT, Some(tick.center[0]));
+    let to = [sx - PYRAMID2_PIVOT[0], sz - PYRAMID2_PIVOT[2]];
+    let clean = |k: u32| staging_box_fast(cross_normal(n_depart, start, to, k), PYRAMID2_PIVOT, tick.center, tick.step).is_some();
     let ok: Vec<u32> = (1..=45).filter(|&k| clean(k)).collect();
     CrossBudget {
         depart: n_depart,
@@ -1175,6 +1530,260 @@ mod tests {
             }
         }
     }
+    /// **Full Track lap.** The path is a closed line at `z = 0` (JP and US
+    /// share `bitfs_seg7_trajectory_070159AC`), one lap is about 1081 ticks,
+    /// and the Track top is above the lava next to Pyramid 2 twice per lap:
+    /// outbound from f3515 (rising `(+8, +6)`) and on the return through
+    /// f3798 (descending `(-8, -6)`). The sub-tick phase drifts between laps
+    /// (the slope legs are not multiples of 10 units long).
+    #[test]
+    fn track_lap_is_a_z0_line_with_two_passes_per_lap() {
+        assert!(BITFS_TRACK_PATH.iter().all(|w| w[2] == 0.0));
+        let lap = track_lap(1300);
+        assert_eq!(lap.len(), 1300);
+        assert!(lap.iter().all(|t| t.center[2] == 0.0 && t.step[2] == 0.0));
+        // The outbound leg agrees with the validated near-pyramid formula.
+        for t in &lap[..8] {
+            let c = track_center_at(t.frame);
+            assert!((t.center[0] - c[0]).abs() < 1e-3 && (t.center[1] - c[1]).abs() < 1e-3, "{t:?}");
+            assert_eq!(t.step, TRACK_STEP_NEAR_PYRAMID2);
+        }
+        // Turn at x = -608, then the return pass.
+        let turn = lap.iter().find(|t| t.returning()).unwrap();
+        assert!((3655..=3658).contains(&turn.frame) && turn.center[0] > -620.0, "{turn:?}");
+        // (x > -2300: the Track also surfaces beside the west pyramid, f3898+.)
+        let low = |t: &&TrackTick| t.top() > LAVA_Y && t.top() <= -2990.0 && t.center[0] > -2300.0;
+        let ret: Vec<u32> = lap.iter().filter(low).filter(|t| t.returning()).map(|t| t.frame).collect();
+        assert_eq!((ret.first(), ret.last()), (Some(&3785), Some(&3798)), "{ret:?}");
+        assert!(lap.iter().filter(low).filter(|t| t.returning()).all(|t| t.step == [-8.0, -6.0, 0.0]));
+        // Next lap's outbound pass: 1081 ticks later, phase shifted by ~2 units.
+        let next = lap.iter().filter(low).find(|t| t.frame > 4000 && !t.returning()).unwrap();
+        assert_eq!((next.frame, next.top()), (4597, -3066.0), "{next:?}");
+        // Direction-aware reconstruction from a pose.
+        let t96 = lap.iter().find(|t| t.frame == 3796).unwrap();
+        let mut m = bitfs_track_from(t96.center, -1.0).unwrap();
+        m.step();
+        assert!((m.pos[0] - (t96.center[0] - 8.0)).abs() < 1e-3 && (m.pos[1] - (t96.center[1] - 6.0)).abs() < 1e-3);
+        let f = lap.iter().find(|t| t.frame == 3600).unwrap();
+        assert_eq!(frames_until_return_x(f.center, 1.0, t96.center[0], 400), Some(196));
+        assert_eq!(frames_until_return_x(t96.center, -1.0, t96.center[0] + 40.0, 400), None);
+        assert_eq!(TrackPass::next(f.center, 1.0), TrackPass::Return);
+        assert_eq!(TrackPass::next(track_center_at(3515), 1.0), TrackPass::Outbound);
+        assert_eq!(TrackPass::next(t96.center, -1.0), TrackPass::Return);
+    }
+
+    /// **Return-pass window.** On the descending return pass the mirrored
+    /// load works: a `-x` load with the east corner raised, boarding just
+    /// east of it, the Track's `(-8, -6)` carry entering a 77.8-unit squish
+    /// and releasing one tick later with the Track still above the lava.
+    /// `+x` loads never work on the return pass, `-x` loads never on the
+    /// outbound one, and the last two return ticks leave no room to release
+    /// before the Track is under the lava.
+    #[test]
+    fn return_pass_has_a_mirrored_clean_carry() {
+        let lap = track_lap(300);
+        let at = |f: u32| *lap.iter().find(|t| t.frame == f).unwrap();
+        let t = at(3796);
+        assert_eq!((t.top(), t.step), (-3057.0, [-8.0, -6.0, 0.0]));
+        let n = [-0.30f32, 0.74, 0.40];
+        let f = carry_forecast(n, PYRAMID2_PIVOT, [-1711.5, -305.5], t.center, t.step, 12);
+        assert!(matches!(f.outcome, Carry::Clean { entry: 1, gap, release: 2 } if (gap - 77.76).abs() < 0.01), "{f:?}");
+        assert!(f.ticks[2].supported && f.ticks[2].top == -3069.0);
+        let sb = staging_box_fast(n, PYRAMID2_PIVOT, t.center, t.step).expect("return staging box");
+        assert!(sb.x.0 >= PYRAMID2_PIVOT[0] + 200.0 && sb.x.1 <= PYRAMID2_PIVOT[0] + 260.0 && sb.z == (-306.5, -304.5) || sb.z.0 >= -306.5, "{sb:?}");
+        assert_eq!(carry_shortfall(n, PYRAMID2_PIVOT, t.center, t.step), Some([0.0, 0.0]));
+        // Wrong-sided loads.
+        assert!(staging_box_fast([0.30, 0.74, 0.40], PYRAMID2_PIVOT, t.center, t.step).is_none());
+        let out = track_center_at(3516);
+        assert!(staging_box_fast(n, PYRAMID2_PIVOT, out, TRACK_STEP_NEAR_PYRAMID2).is_none());
+        assert!(staging_box_fast([0.32, 0.80, 0.42], PYRAMID2_PIVOT, out, TRACK_STEP_NEAR_PYRAMID2).is_some());
+        // f3797/f3798: the release tick would be under the lava.
+        for late in [3797, 3798] {
+            let t = at(late);
+            let hit = (30..=60).any(|i| (34..=50).any(|k| staging_box_fast([-(i as f32) * 0.01, 0.78, k as f32 * 0.01], PYRAMID2_PIVOT, t.center, t.step).is_some()));
+            assert!(!hit, "f{late}");
+        }
+        // The return target and its staging point sit on the east corner.
+        let lt = LipTarget::returning();
+        assert_eq!((lt.side, lt.pass, lt.load_local()), (-1.0, TrackPass::Return, [-175.0, 70.0]));
+        let [sx, sz] = lt.carry_staging_point(PYRAMID2_PIVOT, Some(t.center[0]));
+        assert!((sx - (-1709.0)).abs() < 6.0 && sz == -306.5, "{sx}");
+        assert_eq!(lt.track_window(), (-1950.0, -1869.0));
+    }
+
+    /// **`z = -473`.** With no Track there (`z < -306`), the only floors
+    /// under Pyramid 2 are its own top face and the burning sheet. Over a
+    /// grid of normals up to `|nx|, |nz| <= 0.6` no pixel of the
+    /// `|z + 473| <= 12` strip ever has the top face under a pyramid ceiling
+    /// (the collision stays convex), so every squish there is on the lava.
+    /// With `nx > 0.4` those lava squishes exist and the ceiling over them
+    /// is steep (`normal.y > -0.5`): `act_squished` pushes Mario 10 u/f
+    /// along it (always with a westward component here), onto open lava.
+    #[test]
+    fn z473_strip_only_squishes_on_the_burning_sheet() {
+        let (mut lava, mut steep_west) = (0u32, 0u32);
+        for ny in [0.74f32, 0.84] {
+            for i in (-30..=30).step_by(3) {
+                for k in (-30..=30).step_by(3) {
+                    let n = [i as f32 * 0.02, ny, k as f32 * 0.02];
+                    let c = Ceilings::new(n, PYRAMID2_PIVOT);
+                    for zi in [-485, -473, -461] {
+                        for xi in (-2450..=-1440).step_by(7) {
+                            match pixel_squish(&c, xi as f32 - 0.5, zi as f32 - 0.5) {
+                                PixelSquish::PyramidSelf { gap } => panic!("self squish {n:?} ({xi},{zi}) gap {gap}"),
+                                PixelSquish::Lava { ceil_normal, .. } => {
+                                    lava += 1;
+                                    if n[0] > 0.4 && ceil_normal[1] > -0.5 {
+                                        steep_west += 1;
+                                        assert!(ceil_normal[0] < 0.0, "{n:?} {ceil_normal:?}");
+                                    }
+                                }
+                                PixelSquish::None => {}
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assert!(lava > 1000 && steep_west > 50, "{lava} {steep_west}");
+    }
+
+    /// **Neither pass nor a lava boost breaks the wall.** On every Track
+    /// tick of both passes, the best lava-frontier load needs a mean ground
+    /// speed of at least 29 u/f for a 19..21-tick straight crossing (return
+    /// pass: 30.1 u/f at f3795/f3796; outbound f3516: 30.6, f3515: 29.4).
+    /// An off-rider crossing (a lava-boost flight relaxes **both**
+    /// components by 0.01 per tick) has no budget at all: one airborne tick
+    /// after leaving any frontier load already closes every staging box.
+    #[test]
+    fn both_passes_keep_the_crossing_wall_and_lava_boost_has_no_budget() {
+        let lap = track_lap(300);
+        let mut best_ret = f32::INFINITY;
+        for f in [3516u32, 3517, 3794, 3795, 3796] {
+            let t = *lap.iter().find(|t| t.frame == f).unwrap();
+            let mut air = None;
+            for i in 0..=25 {
+                let nx = 0.30 + i as f32 * 0.01;
+                let b = cross_budget_tick(nx, t);
+                if let Some((lo, hi)) = b.frames {
+                    assert!(hi - lo <= 2 && b.min_speed().unwrap() > 29.0, "f{f} {b:?}");
+                    assert!(b.dist > 30.0 + 32.0 * (hi as f32 - 3.0).max(0.0), "f{f} {b:?}");
+                    if t.returning() {
+                        best_ret = best_ret.min(b.min_speed().unwrap());
+                    }
+                }
+                let fr = frontier_normal(nx);
+                let side = if t.returning() { -1.0 } else { 1.0 };
+                air = air.max(airborne_cross_frames([side * fr[0], fr[1], fr[2]], t));
+            }
+            assert!(air.is_none_or(|k| k == 0), "f{f}: airborne budget {air:?}");
+        }
+        assert!((29.5..31.0).contains(&best_ret), "{best_ret}");
+        // Later return ticks before f3794 have no frontier budget at all.
+        for f in 3786..=3793 {
+            let t = *lap.iter().find(|t| t.frame == f).unwrap();
+            assert!((0..=25).all(|i| cross_budget_tick(0.30 + i as f32 * 0.01, t).frames.is_none()), "f{f}");
+        }
+    }
+
+    /// Whole-lap census (`--ignored --nocapture`): Track path, both passes
+    /// under Pyramid 2, carry frontier per tick, `z = -473` pixel census.
+    #[test]
+    #[ignore]
+    fn print_lap_census() {
+        let lap = track_lap(2400);
+        println!("lap ticks simulated: {}", lap.len());
+        let zs: Vec<f32> = lap.iter().map(|t| t.center[2]).collect();
+        println!("track z range: {:?}..{:?}", zs.iter().cloned().fold(f32::INFINITY, f32::min), zs.iter().cloned().fold(f32::NEG_INFINITY, f32::max));
+        let win = track_pyramid2_window(&lap);
+        let mut last = 0;
+        for t in &win {
+            if t.frame != last + 1 {
+                println!("--- window starts f{}", t.frame);
+            }
+            last = t.frame;
+            if std::env::var_os("LAP_FRONTIER").is_none() {
+                println!("f{} c=({:.2},{:.2}) step=({:.2},{:.2}) top={}", t.frame, t.center[0], t.center[1], t.step[0], t.step[1], t.top());
+                continue;
+            }
+            let max_entry: u32 = std::env::var("LAP_ENTRY").ok().and_then(|v| v.parse().ok()).unwrap_or(1);
+            if t.top() > -2990.0 {
+                continue;
+            }
+            let w = lap_carry_frontier(*t, &[0.74, 0.80, 0.86], 0.02, -300, max_entry);
+            let stat = |f: &dyn Fn(&([f32; 3], CarryBoard)) -> bool| {
+                let v: Vec<_> = w.iter().filter(|r| f(r)).collect();
+                let m = v.iter().min_by(|a, b| (a.0[0].abs() + a.0[2].abs()).total_cmp(&(b.0[0].abs() + b.0[2].abs())));
+                format!("{} {:?}", v.len(), m.map(|r| (r.0, r.1.board, r.1.entry, r.1.gap, r.1.release)))
+            };
+            println!(
+                "f{} c=({:.1},{:.1}) step=({:.1},{:.1}) top={} clean: +x[{}] -x[{}]",
+                t.frame, t.center[0], t.center[1], t.step[0], t.step[1], t.top(),
+                stat(&|r| r.0[0] > 0.0), stat(&|r| r.0[0] < 0.0)
+            );
+        }
+    }
+
+    /// Crossing budget on every tick of both passes (`--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn print_lap_cross_budget() {
+        let lap = track_lap(1300);
+        for t in track_pyramid2_window(&lap).into_iter().filter(|t| t.top() <= -2990.0) {
+            let best = (0..=50)
+                .map(|i| cross_budget_tick(0.30 + i as f32 * 0.005, t))
+                .filter(|b| b.frames.is_some())
+                .min_by(|a, b| a.min_speed().unwrap().total_cmp(&b.min_speed().unwrap()));
+            let air = (0..=50)
+                .filter_map(|i| {
+                    let f = frontier_normal(0.30 + i as f32 * 0.005);
+                    let s = if t.returning() { -1.0 } else { 1.0 };
+                    airborne_cross_frames([s * f[0], f[1], f[2]], t)
+                })
+                .max();
+            println!(
+                "f{} step_x={:+.0} top={} best ground budget: {:?} airborne max frames: {air:?}",
+                t.frame, t.step[0], t.top(),
+                best.map(|b| (b.depart, b.dist, b.frames, b.min_speed()))
+            );
+        }
+    }
+
+    /// `z = -473` pixel census (`--ignored --nocapture`).
+    #[test]
+    #[ignore]
+    fn print_z473_census() {
+        for ny in [0.72f32, 0.78, 0.84, 0.90] {
+            let (mut lava, mut own, mut steep, mut total) = (0u32, 0u32, 0u32, 0u32);
+            let mut ex: Option<([f32; 3], [f32; 2], f32, [f32; 3])> = None;
+            for i in -30..=30 {
+                for k in -30..=30 {
+                    let n = [i as f32 * 0.02, ny, k as f32 * 0.02];
+                    let c = Ceilings::new(n, PYRAMID2_PIVOT);
+                    for zi in [-485, -479, -473, -467, -461] {
+                        for xi in (-2450..=-1440).step_by(3) {
+                            total += 1;
+                            match pixel_squish(&c, xi as f32 - 0.5, zi as f32 - 0.5) {
+                                PixelSquish::Lava { gap, ceil_normal } => {
+                                    lava += 1;
+                                    if ceil_normal[1] > -0.5 {
+                                        steep += 1;
+                                        if n[0] > 0.4 && ex.is_none() {
+                                            ex = Some((n, [xi as f32, zi as f32], gap, ceil_normal));
+                                        }
+                                    }
+                                }
+                                PixelSquish::PyramidSelf { .. } => own += 1,
+                                PixelSquish::None => {}
+                            }
+                        }
+                    }
+                }
+            }
+            println!("ny={ny}: pixels={total} lava_squish={lava} steep_ceiling={steep} pyramid_self={own} example(nx>0.4 steep)={ex:?}");
+        }
+    }
+
     /// Fast-cross budget table (`--ignored --nocapture`).
     #[test]
     #[ignore]

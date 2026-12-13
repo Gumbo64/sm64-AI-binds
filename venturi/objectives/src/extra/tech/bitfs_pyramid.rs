@@ -13,7 +13,7 @@
 //! the tilt grows and must stay above the lava sheet, which caps a stationary
 //! rider at a horizontal tilt of about 0.545 (`lipsquish::lava_frontier_nz`).
 use crate::inverse::dyngeo::pyramid_top_offset;
-use crate::inverse::lipsquish::{LipTarget, PYRAMID2_PIVOT};
+use crate::inverse::lipsquish::{LipCtx, LipTarget, PYRAMID2_PIVOT};
 use obrrt_core::layout::ACT_FLAG_AIR;
 use obrrt_core::{ButtonConstraints, Eta, GaBudget, GamePad, Mem, Obj, Objective, PadOverlay, St};
 use std::sync::Arc;
@@ -57,6 +57,16 @@ pub fn target(normal: [f32; 3]) -> LipTarget {
     t
 }
 
+/// [`target`] for the live state: once the Track is on (or headed for) its
+/// **return pass** the load flips to `-x` (`lipsquish::TrackPass`), so the
+/// descending Track can carry Mario under the raised east corner.
+pub fn target_for(s: &St, normal: [f32; 3]) -> LipTarget {
+    let mut t = LipCtx::read(s).map_or_else(|| LipTarget::for_state(normal, CENTER, 0.0), |c| LipTarget::for_ctx(&c));
+    t.nx_min = DEPART_NX;
+    t.nz_min = DEPART_NZ;
+    t
+}
+
 pub fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
     if PyramidOscillate.base_criteria(s) {
         out.push(Arc::new(PyramidOscillate));
@@ -66,7 +76,11 @@ pub fn generate_level(s: &St, out: &mut Vec<Arc<dyn Objective>>) {
 /// World point of the load corner (`side * 250, +250` on the top face),
 /// recomputed from the live normal; the genome nudges it by up to 32 units.
 pub fn load_aim(o: &Obj, genome: GamePad) -> [f32; 3] {
-    let t = target(o.pyramid_normal);
+    load_aim_for(&target(o.pyramid_normal), o, genome)
+}
+
+/// [`load_aim`] for an explicit target (side from the live Track pass).
+pub fn load_aim_for(t: &LipTarget, o: &Obj, genome: GamePad) -> [f32; 3] {
     let [lx, lz] = t.load_local();
     let nudge = |v: i8| (v as f32 / 4.0).clamp(-32.0, 32.0);
     let local = [lx + nudge(genome.stick_x), lz + nudge(genome.stick_y)];
@@ -112,7 +126,7 @@ impl Objective for PyramidOscillate {
         true
     }
     fn base_criteria(&self, s: &St) -> bool {
-        platform(s).is_some_and(|o| !target(o.pyramid_normal).met(o.pyramid_normal))
+        platform(s).is_some_and(|o| !target_for(s, o.pyramid_normal).met(o.pyramid_normal))
     }
     fn ga_budget(&self) -> Option<GaBudget> {
         Some(GaBudget {
@@ -125,12 +139,12 @@ impl Objective for PyramidOscillate {
         let Some(o) = platform(s) else {
             return Eta::Lost;
         };
-        let t = target(o.pyramid_normal);
+        let t = target_for(s, o.pyramid_normal);
         if t.met(o.pyramid_normal) {
             return Eta::Done;
         }
         // Rate-limited tilt frames plus the walk to the load corner.
-        let aim = load_aim(o, GamePad::default());
+        let aim = load_aim_for(&t, o, GamePad::default());
         let walk = (s.hdist(aim) / 24.0) as f64;
         Eta::Frames(f64::from(t.deficit_frames(o.pyramid_normal)).max(walk) + walk.min(4.0) * 0.25)
     }
@@ -143,7 +157,7 @@ impl Objective for PyramidOscillate {
             if let Some(s) = traj.last()
                 && let Some(o) = platform(s)
             {
-                let (x, y) = stick_toward(s, load_aim(o, genome));
+                let (x, y) = stick_toward(s, load_aim_for(&target_for(s, o.pyramid_normal), o, genome));
                 pad = GamePad::new(0, x, y);
             }
             buttons.apply(pad)

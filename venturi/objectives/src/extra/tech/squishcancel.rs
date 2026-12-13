@@ -225,6 +225,11 @@ const CROSS_FRAMES: f32 = 25.0;
 /// the ground on (live JP: launches at 0.29 land at once, 0.19 fly).
 const KICK_MAX_RISE: f32 = 0.30;
 
+/// Return pass: Track-centre offset east of the window's west end that the
+/// crossing is timed for (boards on the f3795/f3796-phase poses, the last
+/// two clean return ticks, which need the least `-x` tilt).
+const RETURN_BOARD_LEAD: f32 = 28.0;
+
 /// Rise of the tilted top face per unit travelled along world yaw `yaw`
 /// (positive: uphill) for the raw pyramid normal `n`.
 fn heading_rise(n: [f32; 3], yaw: i16) -> f32 {
@@ -251,7 +256,7 @@ pub fn lip_mode(s: &St) -> Option<(LipCtx, LipTarget)> {
     if lipsquish::on_lava(s) {
         return None;
     }
-    let mut t = LipTarget::for_state(ctx.normal, PYRAMID2_PIVOT, s.pos[0]);
+    let mut t = LipTarget::for_ctx(&ctx);
     let [lx, lz] = ctx.carry_aim(&t);
     let near_lip = (s.pos[0] - lx).hypot(s.pos[2] - lz) < 750.0;
     let snx = t.side * ctx.normal[0];
@@ -270,6 +275,14 @@ fn lip_phase_frames(ctx: &LipCtx, t: &LipTarget, travel: f32) -> f32 {
     let Some((_, c)) = ctx.track else {
         return 20.0;
     };
+    if t.pass == lipsquish::TrackPass::Return {
+        // The Track comes back from the east; exact path timing to the
+        // latest clean boarding pose (lowest `|nx|` needed).
+        return match ctx.frames_until_return_x(t.track_window().0 + RETURN_BOARD_LEAD) {
+            Some(f) => (f as f32 - travel).max(0.0),
+            None => 30.0,
+        };
+    }
     let (lo, hi) = t.track_window();
     let at = c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel;
     // Waiting for a Track that has not arrived costs frames; a Track that
@@ -650,10 +663,12 @@ pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad
             .track
             .map_or(lx, |(_, c)| c[0] + lipsquish::TRACK_LOCAL_MAX - 40.0);
         let safe_aim = [lx.clamp(min_x, max_x), s.pos[1], lz.max(-306.4)];
-        let (sx, sy) = if matches!(s.action, ACT_SLIDE_KICK_SLIDE | ACT_DIVE_SLIDE)
-            && s.pos[0] < min_x + 120.0
-        {
+        let sliding_on_track = matches!(s.action, ACT_SLIDE_KICK_SLIDE | ACT_DIVE_SLIDE);
+        let (sx, sy) = if sliding_on_track && t.pass != lipsquish::TrackPass::Return && s.pos[0] < min_x + 120.0 {
             stick_along(s, world_yaw(1.0, 0.0))
+        } else if sliding_on_track && t.pass == lipsquish::TrackPass::Return && s.pos[0] > max_x - 120.0 {
+            // Mirror: arriving eastbound on the return pass, brake west.
+            stick_along(s, world_yaw(-1.0, 0.0))
         } else {
             super::bitfs_pyramid::stick_toward(s, safe_aim)
         };
@@ -669,7 +684,7 @@ pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad
         // must land on the first above-lava Track tick. Once Mario has
         // left the load point the crossing is committed; re-parking there
         // (the old per-frame re-check) braked on the slope into the lava.
-        let park = super::bitfs_pyramid::load_aim(o, genome);
+        let park = super::bitfs_pyramid::load_aim_for(t, o, genome);
         let parked = (park[0] - s.pos[0]).hypot(park[2] - s.pos[2]) < 40.0 && s.forward_vel < 10.0;
         if parked {
             // Genome stick_y shifts departure by +/-4 frames.
@@ -678,12 +693,22 @@ pub fn lip_pad(s: &St, ctx: &LipCtx, t: &LipTarget, genome: GamePad) -> (GamePad
             // Only an early Track is worth waiting for; if the Track has
             // already moved east past the west corner, do not step off
             // into empty lava.
-            let early = ctx.track.is_some_and(|(_, c)| {
-                c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel < t.track_window().0
-            });
-            let track_passed = ctx.track.is_some_and(|(_, c)| {
-                c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel + lipsquish::TRACK_LOCAL_MIN > lx - 20.0
-            });
+            let returning = t.pass == lipsquish::TrackPass::Return;
+            let until = ctx.frames_until_return_x(t.track_window().0 + RETURN_BOARD_LEAD);
+            let early = if returning {
+                until.is_some_and(|f| f as f32 > travel)
+            } else {
+                ctx.track.is_some_and(|(_, c)| {
+                    c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel < t.track_window().0
+                })
+            };
+            let track_passed = if returning {
+                until.is_none()
+            } else {
+                ctx.track.is_some_and(|(_, c)| {
+                    c[0] + lipsquish::TRACK_STEP_NEAR_PYRAMID2[0] * travel + lipsquish::TRACK_LOCAL_MIN > lx - 20.0
+                })
+            };
             if early || track_passed || ctx.track.is_none() {
                 let (x, y) = super::bitfs_pyramid::stick_toward(s, park);
                 return (GamePad::new(0, x, y), false);
@@ -853,6 +878,8 @@ mod tests {
         // Carry::Clean fires and ETA collapses to 1.5 with neutral hold.
         let mut carry_board = bitfs_lip_state([0.32, 0.80, 0.42], [-2186.5, -3064., -306.5], true);
         Arc::make_mut(carry_board.objects.as_mut().unwrap())[1].pos = lipsquish::track_center_at(3516);
+        // Outbound: `oHome` trails the Track to the west.
+        Arc::make_mut(carry_board.objects.as_mut().unwrap())[1].home = lipsquish::track_center_at(3506);
         let (c_ctx, c_t) = lip_mode(&carry_board).expect("carry staging on Track");
         assert!(c_ctx.carry(&carry_board).unwrap().outcome.clean());
         assert_eq!(SquishCancel.eta(&carry_board, &carry_board, &mut Mem::default()), Eta::Frames(1.5));
@@ -886,6 +913,48 @@ mod tests {
         out.floor_type = SURFACE_BURNING;
         out.pos[1] = out.floor_y + 30.;
         assert_ne!(SquishCancel.eta(&out, &sq, &mut Mem::default()), Eta::Done);
+    }
+
+    /// Return pass (`lipsquish::TrackPass::Return`): with the Track coming
+    /// back (`oHome` trailing to the east) the lip target flips to a `-x`
+    /// load and the staging point to the east corner; standing in the census
+    /// board of the f3796 pose is a clean `-8` carry scored at 1.5 frames.
+    #[test]
+    fn bitfs_return_pass_lip_mode() {
+        let tick = lipsquish::track_lap(300).into_iter().find(|t| t.frame == 3796).unwrap();
+        assert!(tick.returning());
+        let mut s = bitfs_lip_state([-0.30, 0.74, 0.40], [-1711.5, tick.top(), -305.5], true);
+        {
+            let track = &mut Arc::make_mut(s.objects.as_mut().unwrap())[1];
+            track.pos = tick.center;
+            track.home = [tick.center[0] + 80.0, tick.center[1] + 60.0, 0.0];
+        }
+        let (ctx, t) = lip_mode(&s).expect("return-pass lip mode on the Track");
+        assert_eq!((ctx.track_dir, t.side, t.pass), (-1.0, -1.0, lipsquish::TrackPass::Return));
+        assert_eq!(ctx.track_step(), [-8.0, -6.0, 0.0]);
+        assert!(ctx.carry(&s).unwrap().outcome.clean(), "{:?}", ctx.carry(&s));
+        assert_eq!(SquishCancel.eta(&s, &s, &mut Mem::default()), Eta::Frames(1.5));
+        let (pad, key) = lip_pad(&s, &ctx, &t, GamePad::new(B_BUTTON, 40, 40));
+        assert!(key && pad == GamePad::default());
+        // The aim is east of the pivot, on the lip.
+        let [ax, az] = ctx.carry_aim(&t);
+        assert!(ax > PYRAMID2_PIVOT[0] + 150.0 && (az + 306.5).abs() < 2.0, "{ax} {az}");
+        // Riding Pyramid 2 with the mirrored load while the Track is still
+        // heading east past the outbound window: already staged for the return.
+        let mut early = bitfs_lip_state([-0.40, 0.84, 0.30], [-2110., -3040., -600.], false);
+        {
+            let track = &mut Arc::make_mut(early.objects.as_mut().unwrap())[1];
+            track.pos = [-1400.0, -3072.0, 0.0];
+            track.home = [-1500.0, -3072.0, 0.0];
+        }
+        let (ctx, t) = lip_mode(&early).expect("mirrored load is eligible");
+        assert_eq!((ctx.track_dir, t.pass), (1.0, lipsquish::TrackPass::Return));
+        // 20 flat legs out to x = -608 and back: about 220 ticks away.
+        let until = ctx.frames_until_return_x(-1946.0).unwrap();
+        assert!((200..=240).contains(&until), "{until}");
+        // The same `-x` load on the outbound pass keeps the legacy target.
+        let out = bitfs_lip_state([-0.40, 0.84, 0.30], [-2110., -3040., -600.], false);
+        assert_eq!(lip_mode(&out).map(|(_, t)| t.pass), Some(lipsquish::TrackPass::Outbound));
     }
 
     #[test]

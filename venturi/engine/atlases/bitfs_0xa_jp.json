@@ -344,6 +344,21 @@
             }
           },
           {
+            "kind": "SquishState",
+            "name": "BitFSSquishStateReturn",
+            "doc": "Return-pass twin of BitFSSquishState (lipsquish::TrackPass::Return): the descending Track carries Mario (-8, -6) under Pyramid 2's raised EAST corner on f3786..f3796 (squish x -1790..-1719, Track top y -3003..-3063, release by f3798 at y -3069). Sphere centre (-1740, -2470, -300) radius 600.5 again bottoms out at y = -3070.5: every burning-sheet squish (y = -3071) stays silent.",
+            "params": {
+              "level": 19,
+              "area": 1,
+              "center": [
+                -1740.0,
+                -2470.0,
+                -300.0
+              ],
+              "radius": 600.5
+            }
+          },
+          {
             "kind": "BitFSPyramidTilt",
             "name": "BitFSPyramid2Tilt",
             "doc": "4 magnitude tiers (0.30/0.40/0.48/0.52, silent below 0.30) x 4 sign quadrants <=16v, zero spatial grid; prevents Go-Explore from overwriting high-tilt Pyramid 2 oscillations.",
