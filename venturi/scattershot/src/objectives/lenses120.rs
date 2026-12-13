@@ -3218,17 +3218,25 @@ fn default_pendulum_max_dist() -> f32 {
 }
 
 /// TTC pendulum swing-accel Lens (`bhvTTCPendulum`, `oTTCPendulumAngleAccel` at
-/// `0x100`, ttc_pendulum.inc.c; exposed as the rounded `Obj::value`).
+/// `0x100`, ttc_pendulum.inc.c; exposed packed in `Obj::value`, see `core/src/read.rs`).
 ///
 /// The 2026 TTC ILs all open by diving onto a pendulum (`obj[11]`) whose random
 /// swing accel drew `42.0` (fast) instead of `13.0` (slow). This lens keys that
 /// loaded object outcome only (route-independent; no seeds, no grids):
 /// - `accel` = `1` slow (`< 27.5`), `2` fast (`>= 27.5`).
+/// - `launch` (only with `launch_step`): the tier of the **predicted launch frame**
+///   ([`pendulum_launch_timer`]), i.e. the pendulum `oTimer` at which the bob has swung back
+///   to `roll <= reflect_roll` on its first return swing. Measured on the US WR and the four
+///   2026 ILs (8/8): the pedro-spot BLJ ladder must launch exactly then, because the bob is the
+///   reflector that turns the `fv -630` launch into the `+598` ascent
+///   (`launch = 118 + delay1 + delay2` when the swings draw `42.0` then `13.0`). The accel
+///   alone (the old 2 values) cannot tell a `launch 118` seed from a `launch 126` one.
 ///
 /// Silent (zero bloat) outside `level`/`area` (default TTC `L14 A1`), when no
 /// pendulum (or the `slot` one) is within `max_dist` (default `1500u`) of
 /// Mario, when `st.coins > max_coins` (if set), or when the pendulum is stopped
-/// (`accel == 0`, `TTC_SPEED_STOPPED`).
+/// (`accel == 0`, `TTC_SPEED_STOPPED`). The `launch` field is silent outside the pendulum
+/// `oTimer` window `launch_min_timer..=launch_max_timer` (the opening only; later swings never key).
 #[derive(Debug, Clone, Deserialize)]
 pub struct TTCPendulumAccel {
     #[serde(default = "default_pendulum_level")]
@@ -3244,11 +3252,91 @@ pub struct TTCPendulumAccel {
     /// keeps the lens off mid-level pendulum passes that graze `max_dist`).
     #[serde(default)]
     pub max_coins: Option<i16>,
+    /// Frames per `launch` tier (e.g. `1`). Unset: no `launch` field (the v86 2-value lens).
+    #[serde(default)]
+    pub launch_step: Option<u8>,
+    /// Launch `oTimer` of tier 0 (default `116`: anything at or below it is one tier).
+    #[serde(default = "default_pendulum_launch_base")]
+    pub launch_base: i32,
+    /// Last tier; later launches clamp to it (default `8` => at most 9 values).
+    #[serde(default = "default_pendulum_launch_max_tier")]
+    pub launch_max_tier: u8,
+    /// The bob reflects the launch once its roll is back to this (default `4600`; measured `4573`).
+    #[serde(default = "default_pendulum_reflect_roll")]
+    pub reflect_roll: f32,
+    /// The `launch` field is silent once the pendulum's `oTimer` exceeds this (default `140`).
+    #[serde(default = "default_pendulum_launch_max_timer")]
+    pub launch_max_timer: i32,
+    /// ... and before this (default `64`, the first redraw): the spawn swing is the same for
+    /// every state (`13.0` from roll `6500`), so it carries no information.
+    #[serde(default = "default_pendulum_launch_min_timer")]
+    pub launch_min_timer: i32,
+}
+
+fn default_pendulum_launch_min_timer() -> i32 {
+    64
+}
+
+fn default_pendulum_launch_base() -> i32 {
+    116
+}
+fn default_pendulum_launch_max_tier() -> u8 {
+    8
+}
+fn default_pendulum_reflect_roll() -> f32 {
+    4600.0
+}
+fn default_pendulum_launch_max_timer() -> i32 {
+    140
+}
+
+/// Unpack `Obj::value` of a `bhvTTCPendulum` (`core/src/read.rs`): `(accel, delay, vel)`.
+pub fn pendulum_unpack(value: i32) -> (f32, i32, f32) {
+    let mag = value.abs();
+    let accel = (mag % 100) as f32;
+    let n = (mag / 10_000) as f32;
+    (accel, (mag / 100) % 100, if value < 0 { -n * accel } else { n * accel })
+}
+
+/// Frames until a TTC pendulum has swung back to `angle <= reflect` on a descending positive
+/// swing, by stepping `bhv_ttc_pendulum_update` (ttc_pendulum.inc.c) exactly: a pending
+/// `delay` burns one frame each; otherwise the bob accelerates towards `angle == 0`, and
+/// whenever its velocity returns to exactly `0` (an extreme) the game redraws accel and delay.
+/// A redraw that has not happened yet is unknowable, so it is assumed to be the outcome the
+/// opening needs (`42.0`/no delay at the negative extreme, `13.0`/no delay at the positive one)
+/// and the result is flagged inexact. `None` if stopped or not reached within 400 frames.
+pub fn pendulum_launch_eta(angle: f32, vel: f32, accel: f32, delay: i32, reflect: f32) -> Option<(i32, bool)> {
+    if accel <= 0.0 {
+        return None;
+    }
+    let (mut a, mut v, mut acc, mut d, mut exact) = (angle, vel, accel, delay, true);
+    for k in 0..400 {
+        if a > 0.0 && v < 0.0 && a <= reflect {
+            return Some((k, exact));
+        }
+        if d != 0 {
+            d -= 1;
+            continue;
+        }
+        v += if a > 0.0 { -acc } else { acc };
+        if v == 0.0 {
+            acc = if a > 0.0 { 13.0 } else { 42.0 };
+            exact = false;
+        }
+        a += v;
+    }
+    None
+}
+
+/// The pendulum `oTimer` at which the pedro-spot BLJ ladder can launch (see [`TTCPendulumAccel`]).
+pub fn pendulum_launch_timer(timer: i32, roll: i32, value: i32, reflect: f32) -> Option<(i32, bool)> {
+    let (accel, delay, vel) = pendulum_unpack(value);
+    pendulum_launch_eta(roll as f32, vel, accel, delay, reflect).map(|(k, exact)| (timer + k, exact))
 }
 
 impl Objective for TTCPendulumAccel {
     fn fields(&self) -> &[&'static str] {
-        &["accel"]
+        if self.launch_step.is_some() { &["accel", "launch"] } else { &["accel"] }
     }
 
     fn needs_objects(&self) -> bool {
@@ -3271,11 +3359,18 @@ impl Objective for TTCPendulumAccel {
         else {
             return;
         };
-        let accel = p.value.abs();
+        let accel = p.value.abs() % 100;
         if accel == 0 {
             return;
         }
         cx.put(0, if accel >= 28 { 2 } else { 1 });
+        if let Some(step) = self.launch_step
+            && (self.launch_min_timer..=self.launch_max_timer).contains(&p.timer)
+            && let Some((launch, _)) = pendulum_launch_timer(p.timer, p.pitch_roll[1], p.value, self.reflect_roll)
+        {
+            let tier = (launch - self.launch_base).max(0) / i32::from(step.max(1));
+            cx.put(1, tier.min(i32::from(self.launch_max_tier)));
+        }
         cx.all_children();
     }
 }
@@ -3325,6 +3420,86 @@ mod ttc_pendulum_accel_tests {
         let mut fast_coins = fast.clone();
         fast_coins.coins = 1;
         assert_eq!(glens(&fast_coins), None);
+    }
+
+    /// `Obj::value` as `core/src/read.rs` packs it.
+    fn pack(accel: i32, delay: i32, n: i32) -> i32 {
+        let mag = accel + 100 * delay + 10_000 * n.abs();
+        if n < 0 { -mag } else { mag }
+    }
+
+    #[test]
+    fn ttc_pendulum_launch_timer_matches_the_us_wr_and_the_2026_ils() {
+        use super::{pendulum_launch_timer, pendulum_unpack};
+        assert_eq!(pendulum_unpack(pack(42, 6, 0)), (42.0, 6, 0.0));
+        assert_eq!(pendulum_unpack(pack(13, 0, -18)), (13.0, 0, -234.0));
+        assert_eq!(pendulum_unpack(pack(42, 0, 7)), (42.0, 0, 294.0));
+        assert_eq!(pendulum_unpack(13), (13.0, 0, 0.0), "the pre-v136 plain accel still decodes");
+
+        // Live US WASM reads of obj[11] right after its return-swing redraw (roll 6796, vel 0), and the
+        // oTimer of the last frame on the pedro spot (= launch) in the same replay:
+        //   WR TTC:S4 f122,178 oTimer 100 13.0/delay 8 -> 126 | WR TTC:S1 13.0/delay 7 -> 125
+        //   WR TTC:S2, S5 oTimer 106 13.0/delay 0 -> 124      | all four 2026 ILs oTimer 100 13.0/delay 5 -> 123
+        assert_eq!(pendulum_launch_timer(100, 6796, pack(13, 8, 0), 4600.0), Some((126, true)));
+        assert_eq!(pendulum_launch_timer(100, 6796, pack(13, 7, 0), 4600.0), Some((125, true)));
+        assert_eq!(pendulum_launch_timer(106, 6796, pack(13, 0, 0), 4600.0), Some((124, true)));
+        assert_eq!(pendulum_launch_timer(100, 6796, pack(13, 5, 0), 4600.0), Some((123, true)));
+        // Mid return swing (WR TTC:S5 oTimer 123: roll 4807, vel -221 = -17 * 13): one frame to go.
+        assert_eq!(pendulum_launch_timer(123, 4807, pack(13, 0, -17), 4600.0), Some((124, true)));
+        assert_eq!(pendulum_launch_timer(124, 4573, pack(13, 0, -18), 4600.0), Some((124, true)));
+        // The unexplored fast outcomes: 13.0/no delay launches at 118, a 42.0 return swing at 110 + delay.
+        assert_eq!(pendulum_launch_timer(100, 6796, pack(13, 0, 0), 4600.0), Some((118, true)));
+        assert_eq!(pendulum_launch_timer(100, 6796, pack(42, 0, 0), 4600.0), Some((110, true)));
+        assert_eq!(pendulum_launch_timer(100, 6796, pack(42, 8, 0), 4600.0), Some((118, true)));
+        // Before the return-swing redraw the prediction assumes 13.0/no delay and says so:
+        // WR TTC:S4 oTimer 64 (first redraw: roll -6812, 42.0/delay 0) and TTC:S5 (42.0/delay 6).
+        assert_eq!(pendulum_launch_timer(64, -6812, pack(42, 0, 0), 4600.0), Some((118, false)));
+        assert_eq!(pendulum_launch_timer(64, -6812, pack(42, 6, 0), 4600.0), Some((124, false)));
+        // The spawn swing (oTimer 1: roll 6487, vel -13) is already a descending positive swing, but it is
+        // far above `reflect_roll`: it must predict the *first* pass, which is before the opening (oTimer 17).
+        assert_eq!(pendulum_launch_timer(1, 6487, pack(13, 0, -1), 4600.0), Some((17, true)));
+        assert_eq!(pendulum_launch_timer(0, 0, 0, 4600.0), None, "stopped clock");
+    }
+
+    #[test]
+    fn ttc_pendulum_launch_field_tiers_the_opening_and_then_goes_silent() {
+        let json = r#"{
+            "kind": "Root",
+            "params": { "grid_log2": 10 },
+            "children": [
+                { "kind": "TTCPendulumAccel", "name": "TTCPendulumOpening",
+                  "params": { "level": 14, "area": 1, "max_dist": 1500.0, "slot": 11, "launch_step": 1 } }
+            ]
+        }"#;
+        let tree = Tree::load(json).unwrap();
+        let field = |s: &obrrt_core::St, f: u8| tree.key(s).iter().find(|e| e.0 == 1 && e.1 == f).map(|e| e.2);
+        let near = [1000.0, -4000.0, 300.0];
+        let at = |timer: i32, roll: i32, value: i32| {
+            let mut o = obj("bhvTTCPendulum", 11, [1200.0, -4000.0, 0.0]);
+            (o.timer, o.pitch_roll, o.value) = (timer, [0, roll], value);
+            with_objects(st(near, 0.0, 14, 1, 0), vec![o])
+        };
+        // launch_base 116, step 1, max tier 8: IL 123 -> 7, WR 124/125/126 -> 8 (clamped), 118 -> 2.
+        assert_eq!(field(&at(100, 6796, pack(13, 5, 0)), 1), Some(7));
+        assert_eq!(field(&at(106, 6796, pack(13, 0, 0)), 1), Some(8));
+        assert_eq!(field(&at(100, 6796, pack(13, 8, 0)), 1), Some(8));
+        assert_eq!(field(&at(100, 6796, pack(13, 0, 0)), 1), Some(2));
+        assert_eq!(field(&at(100, 6796, pack(42, 0, 0)), 1), Some(0));
+        // The tier is constant along one swing (it is the launch frame, not a countdown).
+        assert_eq!(field(&at(110, 6081, pack(13, 0, -10)), 1), Some(2));
+        assert_eq!(field(&at(100, 6796, pack(13, 0, 0)), 0), Some(1), "accel field unchanged");
+        // Past `launch_max_timer` only the accel field is left; a slow first swing clamps.
+        assert_eq!(field(&at(141, 6796, pack(13, 0, 0)), 1), None);
+        assert_eq!(field(&at(141, 6796, pack(13, 0, 0)), 0), Some(1));
+        assert_eq!(field(&at(64, -6812, pack(13, 0, 0)), 1), Some(8));
+        assert_eq!(field(&at(64, -6812, pack(42, 0, 0)), 1), Some(2), "42.0/no delay first redraw: 118 if 13.0/0 follows");
+        // The spawn swing (before the first redraw at oTimer 64) is the same for every state: silent.
+        assert_eq!(field(&at(1, 6487, pack(13, 0, -1)), 1), None);
+        assert_eq!(field(&at(63, -6812, pack(13, 0, -1)), 1), None);
+        // Without `launch_step` the lens has the one v86 field.
+        let plain = Tree::load(&json.replace(r#", "launch_step": 1"#, "")).unwrap();
+        let s = at(100, 6796, pack(13, 5, 0));
+        assert_eq!(plain.key(&s).iter().filter(|e| e.0 == 1).count(), 1);
     }
 }
 
