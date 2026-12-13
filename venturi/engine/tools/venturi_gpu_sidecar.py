@@ -78,6 +78,10 @@ OP8_REC_BYTES = struct.calcsize(OP8_REC_FMT)  # 32
 OP9_REQ_FMT = "<13f4I"
 OP9_REQ_BYTES = struct.calcsize(OP9_REQ_FMT)  # 68
 
+MAX_SESSIONS = 4
+# Reserved handler time with zero picks and zero eligible rows. Legacy
+# clients see an empty batch and safely fall back to the CPU.
+OP10_NEED_FULL = struct.pack("<III", 0xFFFFFFFF, 0, 0)
 OP10_HDR_FMT = "<QIIIIIIII"
 OP10_HDR_BYTES = struct.calcsize(OP10_HDR_FMT)  # 40
 OP10_DELTA_DTYPE = np.dtype(
@@ -334,6 +338,7 @@ class TritonComputeSidecar:
             "has_gpu": HAS_GPU,
             "op10_discounted_lane_gain": True,
             "op10_graph_pool": True,
+            "op10_need_full": True,
             "device": self.device_name,
             "rng_bit_exact_65536": self.rng_verified,
             "ops": [OP_INFO, OP_STATS, OP_SHUTDOWN, OP_GPU_RNG_SCREEN, OP_GPU_MARIO_SCATTERSHOT, OP_GPU_THOMPSON_BATCH],
@@ -479,7 +484,7 @@ class TritonComputeSidecar:
         sess = self._ts_sessions.get(session_id)
         if reset or sess is None:
             # Keep at most 4 live sessions (evict oldest if a stale process died).
-            if len(self._ts_sessions) >= 4 and session_id not in self._ts_sessions:
+            if len(self._ts_sessions) >= MAX_SESSIONS and session_id not in self._ts_sessions:
                 oldest = min(self._ts_sessions.items(), key=lambda kv: kv[1]["last_t"])[0]
                 del self._ts_sessions[oldest]
             sess = {"cap": 0, "lanes": defaultdict(count().__next__), "groups": {}, "group_cap": 64,
@@ -687,6 +692,10 @@ class TritonComputeSidecar:
         queued = time.perf_counter()
         with self.ts_lock, torch.cuda.stream(self.ts_stream):
             t0 = time.perf_counter()
+            # Check under the mutation lock. A miss must neither score a
+            # partial mirror nor evict another session before the reset.
+            if not reset and session_id not in self._ts_sessions:
+                return OP10_NEED_FULL
             sess = self._ensure_ts_session(session_id, max_cid, bool(reset))
             staged = self._update_ts(sess, deltas, n_total, from_frame, to_frame)
             pool = self._ts_pool(sess)
